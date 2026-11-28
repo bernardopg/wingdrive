@@ -162,6 +162,13 @@ impl SyncResolver {
 				.await?;
 			for entry in children {
 				anyhow::ensure!(seen.insert(entry.id), "Cycle in conduit subtree");
+				// Undo stashes belong to the side they are on: syncing them would
+				// copy one side's replaced files to the other, or delete them.
+				if entry.entry_kind() == entry::EntryKind::Directory
+					&& crate::ops::files::journal::is_stash_name(&entry.name)
+				{
+					continue;
+				}
 				let name = match &entry.extension {
 					Some(extension) if !extension.is_empty() => {
 						format!("{}.{}", entry.name, extension)
@@ -191,45 +198,71 @@ impl SyncResolver {
 			.collect()
 	}
 
-	/// Resolve mirror mode: source -> target (one-way)
+	/// Resolve mirror mode: source -> target (one-way).
+	///
+	/// - A file missing from the target, or whose content differs, is copied.
+	/// - A folder missing from the target is copied whole, so nothing below it
+	///   is listed again; a folder on both sides is not copied, only compared
+	///   item by item.
+	/// - An item only in the target is deleted, again only the topmost one.
+	/// - A file on one side and a folder on the other is a conflict: mirror does
+	///   not delete a folder to write a file, so the path and everything below
+	///   it are left as they are.
+	///
+	/// Both lists are sorted by path, so a plan reads the same every time.
 	fn resolve_mirror(
 		&self,
 		source_map: &HashMap<PathBuf, EntryWithPath>,
 		target_map: &HashMap<PathBuf, EntryWithPath>,
 	) -> SyncOperations {
 		let mut operations = SyncOperations::default();
+		let is_dir =
+			|entry: &EntryWithPath| entry.entry.entry_kind() == entry::EntryKind::Directory;
 
-		// Files in source but not target, or files that differ -> copy
-		for (path, source_entry_with_path) in source_map {
-			if let Some(target_entry_with_path) = target_map.get(path) {
-				// File exists in both - check if content differs
-				if self
-					.content_differs(&source_entry_with_path.entry, &target_entry_with_path.entry)
-				{
-					operations
-						.source_to_target
-						.to_copy
-						.push(source_entry_with_path.clone());
-				}
-			} else {
-				// File only in source - copy it
-				operations
-					.source_to_target
-					.to_copy
-					.push(source_entry_with_path.clone());
+		let mut to_copy = Vec::new();
+		for (path, source) in source_map {
+			match target_map.get(path) {
+				None => to_copy.push(source.clone()),
+				Some(target) => match (is_dir(source), is_dir(target)) {
+					(true, true) => {}
+					(false, false) => {
+						if self.content_differs(&source.entry, &target.entry) {
+							to_copy.push(source.clone());
+						}
+					}
+					_ => operations.conflicts.push(SyncConflict {
+						relative_path: path.clone(),
+						source_entry: source.entry.clone(),
+						target_entry: target.entry.clone(),
+						conflict_type: ConflictType::TypeMismatch,
+					}),
+				},
 			}
 		}
 
-		// Files in target but not source -> delete
-		for (path, target_entry_with_path) in target_map {
-			if !source_map.contains_key(path) {
-				operations
-					.source_to_target
-					.to_delete
-					.push(target_entry_with_path.clone());
-			}
-		}
+		// Nothing inside a conflicting path is touched either.
+		let conflicts: HashSet<&PathBuf> = operations
+			.conflicts
+			.iter()
+			.map(|conflict| &conflict.relative_path)
+			.collect();
+		let to_delete: Vec<EntryWithPath> = target_map
+			.iter()
+			.filter(|(path, _)| !source_map.contains_key(*path))
+			.filter(|(path, _)| {
+				!path
+					.ancestors()
+					.skip(1)
+					.any(|a| conflicts.contains(&a.to_path_buf()))
+			})
+			.map(|(_, target)| target.clone())
+			.collect();
 
+		operations.source_to_target.to_copy = topmost(to_copy, is_dir);
+		operations.source_to_target.to_delete = topmost(to_delete, is_dir);
+		operations
+			.conflicts
+			.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
 		operations
 	}
 
@@ -359,6 +392,32 @@ impl SyncResolver {
 	}
 }
 
+/// Keeps only the entries no listed folder already contains, sorted by path.
+///
+/// Copying or deleting a folder covers everything below it, so listing its
+/// children too would copy them twice or delete them after they are gone.
+fn topmost(
+	mut entries: Vec<EntryWithPath>,
+	is_dir: impl Fn(&EntryWithPath) -> bool,
+) -> Vec<EntryWithPath> {
+	entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+	let folders: HashSet<PathBuf> = entries
+		.iter()
+		.filter(|entry| is_dir(entry))
+		.map(|entry| entry.relative_path.clone())
+		.collect();
+	entries
+		.into_iter()
+		.filter(|entry| {
+			!entry
+				.relative_path
+				.ancestors()
+				.skip(1)
+				.any(|ancestor| folders.contains(ancestor))
+		})
+		.collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -400,5 +459,139 @@ mod tests {
 		assert_eq!(config.path.as_local_path(), Some(path));
 
 		assert!(SyncResolver::coverage_scan_config(&conduit(true), path).is_none());
+	}
+
+	fn item(path: &str, dir: bool, size: i64, content: Option<i32>) -> (PathBuf, EntryWithPath) {
+		let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+		let relative = PathBuf::from(path);
+		let entry = entry::Model {
+			id: 0,
+			uuid: Some(Uuid::new_v4()),
+			name: relative.file_name().unwrap().to_string_lossy().into_owned(),
+			kind: i32::from(dir),
+			extension: None,
+			metadata_id: None,
+			content_id: content,
+			size,
+			aggregate_size: size,
+			child_count: 0,
+			file_count: 0,
+			created_at: now,
+			modified_at: now,
+			accessed_at: None,
+			indexed_at: Some(now),
+			permissions: None,
+			inode: None,
+			parent_id: None,
+			volume_id: None,
+		};
+		let full_path = Path::new("/root").join(&relative);
+		(
+			relative.clone(),
+			EntryWithPath {
+				entry,
+				relative_path: relative,
+				full_path,
+			},
+		)
+	}
+
+	fn paths(entries: &[EntryWithPath]) -> Vec<&str> {
+		entries
+			.iter()
+			.map(|entry| entry.relative_path.to_str().unwrap())
+			.collect()
+	}
+
+	fn resolver() -> SyncResolver {
+		SyncResolver::new(Arc::new(DatabaseConnection::default()))
+	}
+
+	#[test]
+	fn mirror_copies_new_and_changed_files_and_deletes_extra_ones() {
+		let source = HashMap::from([
+			item("same.txt", false, 10, Some(1)),
+			item("changed.txt", false, 10, Some(2)),
+			item("new.txt", false, 5, None),
+			item("docs", true, 0, None),
+			item("docs/a.md", false, 3, Some(3)),
+		]);
+		let target = HashMap::from([
+			item("same.txt", false, 10, Some(1)),
+			item("changed.txt", false, 10, Some(9)),
+			item("docs", true, 0, None),
+			item("docs/a.md", false, 3, Some(3)),
+			item("docs/old.md", false, 3, Some(4)),
+			item("stale.txt", false, 1, None),
+		]);
+
+		let ops = resolver().resolve_mirror(&source, &target);
+
+		assert_eq!(
+			paths(&ops.source_to_target.to_copy),
+			["changed.txt", "new.txt"]
+		);
+		assert_eq!(
+			paths(&ops.source_to_target.to_delete),
+			["docs/old.md", "stale.txt"]
+		);
+		assert!(ops.conflicts.is_empty());
+		assert!(ops.target_to_source.is_none());
+	}
+
+	#[test]
+	fn mirror_copies_and_deletes_only_the_topmost_folder() {
+		let source = HashMap::from([
+			item("photos", true, 0, None),
+			item("photos/2026", true, 0, None),
+			item("photos/2026/a.jpg", false, 7, None),
+			item("photos/b.jpg", false, 8, None),
+		]);
+		let target = HashMap::from([
+			item("archive", true, 0, None),
+			item("archive/x.zip", false, 9, None),
+			item("archive/deep", true, 0, None),
+			item("archive/deep/y.zip", false, 9, None),
+		]);
+
+		let ops = resolver().resolve_mirror(&source, &target);
+
+		assert_eq!(paths(&ops.source_to_target.to_copy), ["photos"]);
+		assert_eq!(paths(&ops.source_to_target.to_delete), ["archive"]);
+	}
+
+	#[test]
+	fn mirror_leaves_a_file_and_a_folder_with_the_same_path_as_a_conflict() {
+		let source = HashMap::from([item("notes", false, 4, None)]);
+		let target = HashMap::from([
+			item("notes", true, 0, None),
+			item("notes/x.txt", false, 1, None),
+		]);
+
+		let ops = resolver().resolve_mirror(&source, &target);
+
+		assert!(ops.source_to_target.to_copy.is_empty());
+		assert!(ops.source_to_target.to_delete.is_empty());
+		assert_eq!(ops.conflicts.len(), 1);
+		assert!(matches!(
+			ops.conflicts[0].conflict_type,
+			ConflictType::TypeMismatch
+		));
+	}
+
+	#[test]
+	fn mirror_compares_size_and_date_when_content_is_unknown() {
+		let source = HashMap::from([
+			item("a.bin", false, 10, None),
+			item("b.bin", false, 10, None),
+		]);
+		let target = HashMap::from([
+			item("a.bin", false, 10, None),
+			item("b.bin", false, 11, None),
+		]);
+
+		let ops = resolver().resolve_mirror(&source, &target);
+
+		assert_eq!(paths(&ops.source_to_target.to_copy), ["b.bin"]);
 	}
 }

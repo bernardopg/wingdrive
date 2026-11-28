@@ -7,7 +7,7 @@ parent: FSYNC-000
 priority: High
 tags: [service, core, orchestration, resolver, upstream-backlog]
 design_doc: workbench/FILE_SYNC_IMPLEMENTATION_PLAN.md
-last_updated: 2026-11-23
+last_updated: 2026-11-28
 related_tasks: [FSYNC-001, FSYNC-002, INDEX-010, INDEX-011, FILE-006]
 milestone: M4
 sprint: S07
@@ -204,17 +204,17 @@ pub enum ConflictStrategy {
 ## Acceptance Criteria
 
 - [x] FileSyncService struct with ConduitManager and SyncResolver (`core/src/service/file_sync/mod.rs`)
-- [ ] ConduitManager implements full CRUD for conduits
+- [x] ConduitManager implements full CRUD for conduits (`create_conduit`, `get_conduit`, `list_all`, `update_conduit`, `set_enabled`, `delete_conduit`; `conduit_settings_can_change_after_creation`)
 - [x] SyncResolver calculates operations from index queries (`test_sync_resolver_calculates_operations`)
-- [ ] Mirror mode sync works end-to-end (MVP)
+- [x] Mirror mode sync works end-to-end (MVP) (`mirror_sync_makes_the_target_match_the_source` on two indexed locations)
 - [x] sync_now() creates generation and dispatches jobs (`FileSyncService::sync_now`)
-- [ ] Job ordering enforced: copies complete before deletes
+- [x] Job ordering enforced: copies complete before deletes (`a_failed_copy_stops_the_sync_before_any_deletion`)
 - [x] Active sync tracking prevents duplicate syncs (`active_syncs`, `is_syncing`)
-- [ ] Monitor task waits for jobs and updates state
+- [x] Monitor task waits for jobs and updates state (`finish_sync` waits each `JobHandle`, records stats, errors and the verification status)
 - [ ] Library sync verification prevents operation when index stale
 - [ ] Trust Watcher verification flow implemented
-- [ ] Integration test: Mirror sync copies files source → target
-- [ ] Integration test: Mirror sync deletes extraneous files from target
+- [x] Integration test: Mirror sync copies files source → target (`mirror_sync_makes_the_target_match_the_source`, `test_mirror_sync_with_files`)
+- [x] Integration test: Mirror sync deletes extraneous files from target (`mirror_sync_makes_the_target_match_the_source`, `test_sync_resolver_calculates_operations`)
 - [ ] Integration test: Cannot start sync when library sync incomplete
 
 ## Verification Flow (Trust Watcher)
@@ -290,3 +290,16 @@ WingDrive code before pulling it into a sprint.
 ## Realignment (2026-11-23)
 
 - PR #490 merged with `preview_sync()` and Windows-safe staged receive replacement (`MoveFileExW` MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH). S07 step 3 evidence needs Windows CI/runtime confirmation; step 4 CLI consulta/obtenção flow remains pending. Kept In Progress.
+
+## Progress
+
+- 2026-11-28: Mirror works end to end on real files. The resolver copies a missing folder whole and
+  lists nothing below it, deletes only the topmost extra item, leaves a file/folder clash (and what is
+  inside it) as a `TypeMismatch` conflict, and skips the `.wing-undo-*` stash folders on both sides.
+  The service groups copies into one `FileCopyJob` per destination folder (before, every copy went to
+  the first source path), waits for them, then runs one `DeleteJob`; a failed copy ends the sync with
+  the error on the conduit and nothing deleted. The monitor no longer sleeps and assumes success: it
+  waits for the jobs, records files, bytes and errors on the generation and the conduit totals, and
+  verifies on disk (`verified` or `failed:<n> paths differ`). Two `sync_now` calls at once start one
+  sync. Left: refuse a sync while the library sync is behind, and replace the disk check with the
+  watcher-driven verification described above.

@@ -5,6 +5,27 @@ use sea_orm::{prelude::*, ActiveValue::Set, DatabaseConnection, QueryOrder};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Settings of a conduit that can change after it is created. `None` leaves a
+/// setting as it is.
+#[derive(Debug, Clone, Default)]
+pub struct ConduitUpdate {
+	pub sync_mode: Option<sync_conduit::SyncMode>,
+	pub schedule: Option<String>,
+	pub use_index_rules: Option<bool>,
+	pub parallel_transfers: Option<i32>,
+	/// `Some(None)` removes the limit.
+	pub bandwidth_limit_mbps: Option<Option<i32>>,
+}
+
+/// What one sync generation did, recorded when it finishes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GenerationStats {
+	pub files_copied: i32,
+	pub files_deleted: i32,
+	pub bytes_transferred: i64,
+	pub errors_encountered: i32,
+}
+
 /// Manages sync conduit CRUD operations
 pub struct ConduitManager {
 	db: Arc<DatabaseConnection>,
@@ -125,6 +146,63 @@ impl ConduitManager {
 		Ok(())
 	}
 
+	/// Change a conduit's settings. A sync already running keeps the settings
+	/// it started with.
+	pub async fn update_conduit(
+		&self,
+		conduit_id: i32,
+		update: ConduitUpdate,
+	) -> Result<sync_conduit::Model> {
+		let conduit = self.get_conduit(conduit_id).await?;
+		if let Some(schedule) = &update.schedule {
+			anyhow::ensure!(
+				is_valid_schedule(schedule),
+				"Schedule must be \"manual\", \"instant\" or \"interval:<n>m\": {schedule}"
+			);
+		}
+		if let Some(parallel) = update.parallel_transfers {
+			anyhow::ensure!(parallel >= 1, "Parallel transfers must be at least 1");
+		}
+		if let Some(Some(limit)) = update.bandwidth_limit_mbps {
+			anyhow::ensure!(limit >= 1, "Bandwidth limit must be at least 1 MB/s");
+		}
+
+		let mut active: sync_conduit::ActiveModel = conduit.into();
+		if let Some(mode) = update.sync_mode {
+			active.sync_mode = Set(mode.as_str().to_string());
+		}
+		if let Some(schedule) = update.schedule {
+			active.schedule = Set(schedule);
+		}
+		if let Some(use_index_rules) = update.use_index_rules {
+			active.use_index_rules = Set(use_index_rules);
+		}
+		if let Some(parallel) = update.parallel_transfers {
+			active.parallel_transfers = Set(parallel);
+		}
+		if let Some(limit) = update.bandwidth_limit_mbps {
+			active.bandwidth_limit_mbps = Set(limit);
+		}
+		active.updated_at = Set(Utc::now());
+
+		Ok(active.update(&*self.db).await?)
+	}
+
+	/// Add a finished generation's transfers to the conduit's totals.
+	pub async fn add_transfer_totals(&self, conduit_id: i32, stats: GenerationStats) -> Result<()> {
+		let conduit = self.get_conduit(conduit_id).await?;
+		let files = conduit.files_synced + i64::from(stats.files_copied);
+		let bytes = conduit.bytes_transferred + stats.bytes_transferred;
+
+		let mut active: sync_conduit::ActiveModel = conduit.into();
+		active.files_synced = Set(files);
+		active.bytes_transferred = Set(bytes);
+		active.updated_at = Set(Utc::now());
+		active.update(&*self.db).await?;
+
+		Ok(())
+	}
+
 	/// Update conduit after successful sync
 	pub async fn update_after_sync(&self, conduit_id: i32) -> Result<()> {
 		let conduit = self.get_conduit(conduit_id).await?;
@@ -180,6 +258,16 @@ impl ConduitManager {
 
 	/// Mark generation as complete
 	pub async fn complete_generation(&self, generation_id: i32) -> Result<()> {
+		self.complete_generation_with_stats(generation_id, GenerationStats::default())
+			.await
+	}
+
+	/// Mark generation as complete and record what it did.
+	pub async fn complete_generation_with_stats(
+		&self,
+		generation_id: i32,
+		stats: GenerationStats,
+	) -> Result<()> {
 		let gen = sync_generation::Entity::find_by_id(generation_id)
 			.one(&*self.db)
 			.await?
@@ -187,6 +275,10 @@ impl ConduitManager {
 
 		let mut active: sync_generation::ActiveModel = gen.into();
 		active.completed_at = Set(Some(Utc::now()));
+		active.files_copied = Set(stats.files_copied);
+		active.files_deleted = Set(stats.files_deleted);
+		active.bytes_transferred = Set(stats.bytes_transferred);
+		active.errors_encountered = Set(stats.errors_encountered);
 
 		active.update(&*self.db).await?;
 
@@ -240,5 +332,39 @@ impl ConduitManager {
 			.await?;
 
 		Ok(())
+	}
+}
+
+/// Whether `schedule` is one of the forms a conduit accepts.
+fn is_valid_schedule(schedule: &str) -> bool {
+	match schedule {
+		"manual" | "instant" => true,
+		other => other
+			.strip_prefix("interval:")
+			.and_then(|minutes| minutes.strip_suffix('m'))
+			.and_then(|minutes| minutes.parse::<u32>().ok())
+			.is_some_and(|minutes| minutes > 0),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_valid_schedule;
+
+	#[test]
+	fn schedules() {
+		for valid in ["manual", "instant", "interval:5m", "interval:120m"] {
+			assert!(is_valid_schedule(valid), "{valid}");
+		}
+		for invalid in [
+			"",
+			"hourly",
+			"interval:0m",
+			"interval:5",
+			"interval:m",
+			"interval:-1m",
+		] {
+			assert!(!is_valid_schedule(invalid), "{invalid}");
+		}
 	}
 }

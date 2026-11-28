@@ -124,6 +124,14 @@ impl FileSyncTestSetup {
 
 		let db = self.library.db().conn();
 		let entry = entry.insert(db).await?;
+		if kind == 0 {
+			use wing_core::ops::indexing::path_resolver::PathResolver;
+			let parent = match parent_id {
+				Some(id) => PathResolver::get_full_path(db, id).await?,
+				None => self._temp_dir.path().to_path_buf(),
+			};
+			fs::write(parent.join(name), vec![b'x'; size as usize]).await?;
+		}
 		if kind == 1 {
 			use wing_core::infra::db::entities::directory_paths;
 			use wing_core::ops::indexing::path_resolver::PathResolver;
@@ -321,8 +329,8 @@ async fn test_mirror_sync_empty_to_empty() {
 	println!("✓ Mirror sync completed for empty directories");
 	println!("  Generation: {}", handle.generation);
 	println!(
-		"  Copy job: {:?}",
-		handle.source_to_target.copy_job_id.is_some()
+		"  Copy jobs: {}",
+		handle.source_to_target.copy_job_ids.len()
 	);
 	println!(
 		"  Delete job: {:?}",
@@ -330,7 +338,7 @@ async fn test_mirror_sync_empty_to_empty() {
 	);
 
 	// Verify no jobs were created (nothing to sync)
-	assert!(handle.source_to_target.copy_job_id.is_none());
+	assert!(handle.source_to_target.copy_job_ids.is_empty());
 	assert!(handle.source_to_target.delete_job_id.is_none());
 }
 
@@ -374,12 +382,12 @@ async fn test_mirror_sync_with_files() {
 	println!("  Target files: 0");
 	println!("  Generation: {}", handle.generation);
 	println!(
-		"  Copy job created: {}",
-		handle.source_to_target.copy_job_id.is_some()
+		"  Copy jobs created: {}",
+		handle.source_to_target.copy_job_ids.len()
 	);
 
 	// Verify copy job was created
-	assert!(handle.source_to_target.copy_job_id.is_some());
+	assert!(!handle.source_to_target.copy_job_ids.is_empty());
 
 	// The monitor marks the generation complete once it stops tracking the sync
 	let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
@@ -391,10 +399,30 @@ async fn test_mirror_sync_with_files() {
 		tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 	}
 
+	// The files landed in the target
+	let target_dir = setup._temp_dir.path().join("target_dir");
+	assert_eq!(
+		fs::metadata(target_dir.join("file1.txt"))
+			.await
+			.unwrap()
+			.len(),
+		100
+	);
+	assert_eq!(
+		fs::metadata(target_dir.join("file2.txt"))
+			.await
+			.unwrap()
+			.len(),
+		200
+	);
+
 	// Verify conduit state was updated
 	let updated_conduit = conduit_manager.get_conduit(conduit.id).await.unwrap();
+	assert_eq!(updated_conduit.last_sync_error, None);
 	assert_eq!(updated_conduit.sync_generation, 1);
 	assert_eq!(updated_conduit.total_syncs, 1);
+	assert_eq!(updated_conduit.files_synced, 2);
+	assert_eq!(updated_conduit.bytes_transferred, 300);
 
 	println!("  Updated generation: {}", updated_conduit.sync_generation);
 	println!("  Total syncs: {}", updated_conduit.total_syncs);
@@ -443,17 +471,24 @@ async fn test_sync_resolver_calculates_operations() {
 	println!("  Files in target: 1");
 	println!("  Expected: Copy 2 files, Delete 1 file");
 	println!(
-		"  Copy job created: {}",
-		handle.source_to_target.copy_job_id.is_some()
-	);
-	println!(
-		"  Delete job created: {}",
-		handle.source_to_target.delete_job_id.is_some()
+		"  Copy jobs created: {}",
+		handle.source_to_target.copy_job_ids.len()
 	);
 
-	// Both copy and delete jobs should be created
-	assert!(handle.source_to_target.copy_job_id.is_some());
-	assert!(handle.source_to_target.delete_job_id.is_some());
+	// Copies start at once; the deletion waits for them
+	assert!(!handle.source_to_target.copy_job_ids.is_empty());
+	assert!(handle.source_to_target.delete_job_id.is_none());
+	assert!(
+		file_sync
+			.wait_for_sync(conduit.id, std::time::Duration::from_secs(30))
+			.await
+	);
+
+	let root = setup._temp_dir.path();
+	assert!(root.join("target/common.txt").exists());
+	assert!(root.join("target/source_only.txt").exists());
+	assert!(!root.join("target/target_only.txt").exists());
+	assert!(root.join("source/common.txt").exists());
 }
 
 #[tokio::test]
@@ -514,13 +549,22 @@ async fn test_cannot_sync_same_conduit_twice() {
 		.await
 		.unwrap();
 
-	// Start first sync
-	let _handle1 = file_sync.sync_now(conduit.id).await.unwrap();
-
-	// Try to start second sync immediately - should fail
-	let result = file_sync.sync_now(conduit.id).await;
-	assert!(result.is_err());
-	assert!(result.unwrap_err().to_string().contains("in progress"));
+	// Start two syncs at once: only one may run
+	let (first, second) = tokio::join!(
+		file_sync.sync_now(conduit.id),
+		file_sync.sync_now(conduit.id)
+	);
+	let errors: Vec<String> = [first, second]
+		.into_iter()
+		.filter_map(|result| result.err().map(|e| e.to_string()))
+		.collect();
+	assert_eq!(errors.len(), 1, "exactly one sync starts: {errors:?}");
+	assert!(errors[0].contains("in progress"));
+	assert!(
+		file_sync
+			.wait_for_sync(conduit.id, std::time::Duration::from_secs(30))
+			.await
+	);
 
 	println!("✓ Cannot start concurrent syncs for same conduit (as expected)");
 }
@@ -573,6 +617,8 @@ async fn conduit_preview_keeps_identically_named_files_in_different_directories(
 	let source = setup.create_entry("source", 1, None, 0).await?;
 	let target = setup.create_entry("target", 1, None, 0).await?;
 	for directory in ["north", "south"] {
+		// The folders exist on both sides, so the files are listed one by one.
+		setup.create_entry(directory, 1, Some(target.id), 0).await?;
 		let folder = setup.create_entry(directory, 1, Some(source.id), 0).await?;
 		setup
 			.create_entry("notes.txt", 0, Some(folder.id), 10)
@@ -599,5 +645,80 @@ async fn conduit_preview_keeps_identically_named_files_in_different_directories(
 			.any(|file| file.relative_path == relative
 				&& file.full_path == setup._temp_dir.path().join("source").join(&relative)));
 	}
+	Ok(())
+}
+
+#[tokio::test]
+async fn conduit_settings_can_change_after_creation() -> anyhow::Result<()> {
+	use wing_core::service::file_sync::conduit::ConduitUpdate;
+	let setup = FileSyncTestSetup::new().await?;
+	let source = setup.create_entry("source", 1, None, 0).await?;
+	let target = setup.create_entry("target", 1, None, 0).await?;
+	let manager = setup
+		.library
+		.file_sync_service()
+		.unwrap()
+		.conduit_manager()
+		.clone();
+	let conduit = manager
+		.create_conduit(
+			source.id,
+			target.id,
+			sync_conduit::SyncMode::Mirror,
+			"manual".into(),
+		)
+		.await?;
+
+	let updated = manager
+		.update_conduit(
+			conduit.id,
+			ConduitUpdate {
+				sync_mode: Some(sync_conduit::SyncMode::Bidirectional),
+				schedule: Some("interval:15m".into()),
+				use_index_rules: Some(false),
+				parallel_transfers: Some(5),
+				bandwidth_limit_mbps: Some(Some(20)),
+			},
+		)
+		.await?;
+	assert_eq!(updated.sync_mode, "bidirectional");
+	assert_eq!(updated.schedule, "interval:15m");
+	assert!(!updated.use_index_rules);
+	assert_eq!(updated.parallel_transfers, 5);
+	assert_eq!(updated.bandwidth_limit_mbps, Some(20));
+
+	// Only what is named changes; Some(None) clears the limit.
+	let cleared = manager
+		.update_conduit(
+			conduit.id,
+			ConduitUpdate {
+				bandwidth_limit_mbps: Some(None),
+				..Default::default()
+			},
+		)
+		.await?;
+	assert_eq!(cleared.bandwidth_limit_mbps, None);
+	assert_eq!(cleared.schedule, "interval:15m");
+
+	for bad in [
+		ConduitUpdate {
+			schedule: Some("hourly".into()),
+			..Default::default()
+		},
+		ConduitUpdate {
+			parallel_transfers: Some(0),
+			..Default::default()
+		},
+		ConduitUpdate {
+			bandwidth_limit_mbps: Some(Some(0)),
+			..Default::default()
+		},
+	] {
+		assert!(manager.update_conduit(conduit.id, bad).await.is_err());
+	}
+	assert_eq!(manager.get_conduit(conduit.id).await?.parallel_transfers, 5);
+
+	manager.delete_conduit(conduit.id).await?;
+	assert!(manager.get_conduit(conduit.id).await.is_err());
 	Ok(())
 }

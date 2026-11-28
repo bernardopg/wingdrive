@@ -32,6 +32,15 @@ use crate::infra::job::{context::JobContext, database::journal};
 /// How long a replaced file and its journal rows are kept.
 pub const RETENTION_DAYS: i64 = 7;
 
+/// Start of the name of every stash folder.
+pub const STASH_PREFIX: &str = ".wing-undo-";
+
+/// Whether `name` is a stash folder that holds replaced files for undo.
+/// Features that walk a folder (sync, for one) leave these alone.
+pub fn is_stash_name(name: &str) -> bool {
+	name.starts_with(STASH_PREFIX)
+}
+
 /// Rows read to build the list of recent operations.
 const HISTORY_SCAN_ROWS: u64 = 2000;
 
@@ -307,7 +316,7 @@ impl Journal {
 	/// made or recorded.
 	pub async fn stash(&self, path: &Path) -> std::io::Result<Stash> {
 		let folder = path.with_file_name(format!(
-			".wing-undo-{}",
+			"{STASH_PREFIX}{}",
 			&self.job_id.simple().to_string()[..12]
 		));
 		tokio::fs::create_dir_all(&folder).await?;
