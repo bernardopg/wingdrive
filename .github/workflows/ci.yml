@@ -106,6 +106,12 @@ jobs:
       - name: Check the changelog format
         run: python3 scripts/release/changelog.py check
 
+      # Google Play, F-Droid and IzzyOnDroid read the Android listing from fastlane/metadata.
+      - name: Check the Android store listing
+        run: |
+          python3 scripts/release/check_store_metadata.py
+          python3 scripts/release/play_notes.py --self-test
+
   frontend:
     name: TypeScript
     needs: changes

@@ -1,7 +1,7 @@
 ---
 id: DIST-001
 title: "Google Play: developer account, app signing key and the 14-day closed test"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: DIST-000
 priority: High
@@ -35,3 +35,16 @@ See "Google Play" in `docs/design/app-store-distribution.md`.
 
 - [ ] The GitHub Release APK and the Play build have the same signing certificate (`apksigner verify --print-certs`)
 - [ ] The closed test ran 14 days with 12 or more testers and production access was granted
+
+## Progress
+
+- 2026-11-28: Play Console sign-up filled up to the last page for a personal account of the author
+  (developer name WingDrive, existing Google payments profile, public email
+  bernardo.gomes@bebitterbebetter.com.br verified, contact email and phone, 1 app, no monetization,
+  site wingdrive.org). Left for the author: accept the Developer Distribution Agreement, pay the
+  USD 25 fee, verify identity with a document and verify the phone.
+- 2026-11-28: upload key created (PKCS12, RSA 4096, alias `wingdrive-play-upload`, certificate
+  SHA-256 `D5:BD:DE:03:83:75:E2:6D:16:A3:00:5D:F6:7D:00:2F:BE:2F:DB:6C:CC:49:AA:38:E3:1A:DD:A5:B2:62:5D:43`),
+  stored in Bitwarden ("WingDrive Google Play upload key"), `~/.config/wingdrive/play-upload.jks` and
+  the `WINGDRIVE_PLAY_UPLOAD_*` secrets. Register it in Play Console when the app is created; PEPK
+  needs the encryption key Play shows on that page.

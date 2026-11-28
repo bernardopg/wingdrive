@@ -21,7 +21,7 @@ file managers only after the Permissions Declaration Form and a demo video.
 ## Implementation Steps
 
 - [ ] Store listing in en-US and pt-BR from the Fastlane metadata (MOB-020): title, short and full description, icon, feature graphic, phone and tablet screenshots
-- [ ] Add an Android section to https://wingdrive.org/privacy: camera for pairing QR codes, local network discovery, All files access, no data sent to WingDrive servers
+- [x] Add an Android section to https://wingdrive.org/privacy: camera for pairing QR codes, local network discovery, All files access, no data sent to WingDrive servers
 - [ ] Data safety form: no data collected by the developer; user-initiated transfers to Google Drive and OneDrive; encryption in transit
 - [ ] All files access declaration with a demo video recorded on test files
 - [ ] Camera permission justification (pairing QR code)
@@ -33,3 +33,13 @@ file managers only after the Permissions Declaration Form and a demo video.
 
 - [ ] The All files access declaration is approved
 - [ ] WingDrive is public on Google Play in Brazil and every other country
+
+## Progress
+
+- 2026-11-28: the privacy policy has an "Android app" section in English and Portuguese listing each
+  permission and its use. The listing texts and images are in `fastlane/metadata/android` (MOB-020).
+- Review risks found in the manifest on `main`: `FOREGROUND_SERVICE_CONNECTED_DEVICE` (MOB-021)
+  needs the foreground service declaration in Play Console with a video, and
+  `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` is a restricted permission that Play allows only when the
+  core function needs it; prepare the justification (peer-to-peer sync with the screen off) or drop
+  the direct request and open the battery settings page instead.

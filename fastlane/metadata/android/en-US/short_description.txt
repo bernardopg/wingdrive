@@ -1,0 +1,1 @@
+Local-first file manager that syncs your library with your own computers.

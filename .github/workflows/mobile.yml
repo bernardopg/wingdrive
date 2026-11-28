@@ -51,6 +51,14 @@ on:
         required: false
       WINGDRIVE_ANDROID_KEY_PASSWORD:
         required: false
+      WINGDRIVE_PLAY_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      WINGDRIVE_PLAY_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      WINGDRIVE_PLAY_UPLOAD_KEY_ALIAS:
+        required: false
+      PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
 
 permissions:
   contents: read
@@ -345,6 +353,70 @@ jobs:
           cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "dist/WingDrive-$VERSION_NAME-android-$ANDROID_ABI.apk"
           cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "dist/WingDrive-$VERSION_NAME-android.aab"
           cd dist && sha256sum ./* > SHA256SUMS-android
+      # Google Play: the AAB on GitHub is signed with the app signing key; Play wants it signed
+      # with the upload key registered in Play Console, so a copy is re-signed. Without the
+      # secrets, or before the app exists in Play Console, the steps warn and the release goes on.
+      # See "Google Play" in docs/core/releases.mdx.
+      - name: Write the Play release notes
+        if: steps.keystore.outputs.signed == 'true'
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          notes="fastlane/metadata/android/en-US/changelogs/$VERSION_CODE.txt"
+          if ! python3 scripts/release/play_notes.py "$VERSION_NAME" "$notes"; then
+            echo "::warning::CHANGELOG.md has no section for $VERSION_NAME; Play gets a generic note."
+            printf '%s\n' "• Fixes and improvements." "Full changelog: https://wingdrive.org/changelog" > "$notes"
+          fi
+          mkdir -p dist-play && cp "$notes" dist-play/notes.txt
+      - name: Sign the AAB with the Play upload key
+        id: play-sign
+        if: steps.keystore.outputs.signed == 'true'
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.WINGDRIVE_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.WINGDRIVE_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.WINGDRIVE_PLAY_UPLOAD_KEY_ALIAS }}
+        run: |
+          if [ -z "$UPLOAD_KEYSTORE_BASE64" ]; then
+            echo "::warning::No Play upload key (WINGDRIVE_PLAY_UPLOAD_* secrets); the AAB is not uploaded to Google Play."
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/play-upload.keystore"
+          printf '%s' "$UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          aab=dist-play/app-release.aab
+          cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "$aab"
+          # Drop the app signing key's signature so the bundle has the upload key as its only signer.
+          zip -q -d "$aab" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' 'META-INF/MANIFEST.MF' || true
+          jarsigner -keystore "$keystore" -storepass:env UPLOAD_KEYSTORE_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 "$aab" "$UPLOAD_KEY_ALIAS" > /dev/null
+          jarsigner -verify -certs "$aab" | grep -q "jar verified"
+          rm -f "$keystore"
+          echo "aab=$aab" >> "$GITHUB_OUTPUT"
+      - name: Upload the AAB to Google Play
+        if: steps.play-sign.outputs.aab
+        continue-on-error: true
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          # draft until the app is published on Play; set the repository variable to "completed" then.
+          PLAY_RELEASE_STATUS: ${{ vars.WINGDRIVE_PLAY_RELEASE_STATUS || 'draft' }}
+          AAB: ${{ steps.play-sign.outputs.aab }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::warning::No PLAY_SERVICE_ACCOUNT_JSON secret; upload $AAB to Google Play by hand."
+            exit 0
+          fi
+          # Stable tags go to internal testing; alpha, beta and rc tags to the closed track.
+          track=internal
+          case "$RELEASE_TAG" in *-alpha.*|*-beta.*|*-rc.*) track=alpha ;; esac
+          account="$RUNNER_TEMP/play-service-account.json"
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$account"
+          if ! python3 scripts/release/play_upload.py "$account" "$AAB" "$track" dist-play/notes.txt --status "$PLAY_RELEASE_STATUS"; then
+            echo "::warning::The Google Play upload failed; the GitHub release is not affected. Upload $AAB by hand."
+            rm -f "$account"
+            exit 1
+          fi
+          rm -f "$account"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.keystore.outputs.signed == 'true'
         with:

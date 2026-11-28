@@ -1,7 +1,7 @@
 ---
 id: MOB-020
 title: "Android: store metadata and screenshots in the Fastlane layout"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: DIST-000
 priority: High
@@ -20,12 +20,20 @@ keeps the three listings equal.
 
 ## Implementation Steps
 
-- [ ] Create `fastlane/metadata/android/en-US` and `pt-BR` with `title.txt` (30 chars), `short_description.txt` (80 chars), `full_description.txt` (4000 chars)
-- [ ] Add `images/icon.png` (512x512), `images/featureGraphic.png` (1024x500) and 4 to 8 `images/phoneScreenshots`
-- [ ] Add `changelogs/<versionCode>.txt` (500 chars) from the release workflow, using the CHANGELOG summary
-- [ ] Add a CI check for the length limits
+- [x] Create `fastlane/metadata/android/en-US` and `pt-BR` with `title.txt` (30 chars), `short_description.txt` (80 chars), `full_description.txt` (4000 chars)
+- [x] Add `images/icon.png` (512x512), `images/featureGraphic.png` (1024x500) and 4 to 8 `images/phoneScreenshots`
+- [x] Add `changelogs/<versionCode>.txt` (500 chars) from the release workflow, using the CHANGELOG summary
+- [x] Add a CI check for the length limits
 
 ## Acceptance Criteria
 
-- [ ] Both locales have every text file within the limits and at least 4 phone screenshots
+- [x] Both locales have every text file within the limits and at least 4 phone screenshots
 - [ ] The tag run writes the changelog file for its versionCode
+
+## Progress
+
+- 2026-11-28: en-US and pt-BR texts, icon, feature graphic (brand lockup on the night color) and 7
+  phone screenshots per locale at 1080x1920, taken on the Moto G7 with the `.review` build, demo files
+  generated for the shots and a clean status bar (demo mode). `scripts/release/check_store_metadata.py`
+  runs in CI; `scripts/release/play_notes.py` writes the changelog file in the tag run of `mobile.yml`.
+  Left: see the changelog file appear in the next tag run.

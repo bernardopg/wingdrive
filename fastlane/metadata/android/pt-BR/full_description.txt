@@ -1,0 +1,21 @@
+WingDrive é um gerenciador de arquivos gratuito e de código aberto que mantém uma única biblioteca dos seus arquivos em todos os seus dispositivos: o celular, o computador com Linux, Windows ou Mac e o servidor de casa. Os arquivos ficam onde estão. O WingDrive os indexa para você navegar, buscar e reconhecer tudo a partir de qualquer dispositivo pareado. Sem conta, sem telemetria e sem servidor central.
+
+<b>O que dá para fazer no Android</b>
+• Navegar pelo armazenamento compartilhado e pelos cartões SD, e copiar, mover, renomear e mandar para a lixeira arquivos e pastas.
+• Parear com o WingDrive do computador lendo um QR code e ver os locais e volumes do computador ao lado dos do celular.
+• Sincronizar a biblioteca com os dispositivos pareados pela rede local, de ponta a ponta, com criptografia em trânsito.
+• Continuar sincronizando e recebendo arquivos em segundo plano com a tela desligada (opcional, com uma notificação).
+• Adicionar qualquer pasta como local, para que seja indexada e apareça na busca.
+• Usar o app em português ou inglês, no tema claro ou escuro.
+
+<b>Privacidade desde o início</b>
+O WingDrive conversa só com os dispositivos que você pareou. Nada é enviado para servidores do WingDrive, porque eles não existem. Google Drive e OneDrive só funcionam quando você conecta a sua própria conta.
+
+<b>Por que "Acesso a todos os arquivos"</b>
+O WingDrive é um gerenciador de arquivos: ele pede acesso a todos os arquivos para listar, copiar, mover e indexar as pastas que você escolher. Você pode revogar a permissão a qualquer momento nas configurações do Android.
+
+<b>Código aberto</b>
+O código está no GitHub sob a licença Apache 2.0: https://github.com/bernardopg/wingdrive
+Downloads para computador, documentação e histórico de mudanças: https://wingdrive.org
+
+O WingDrive para Android está em beta. Relate problemas no GitHub ou na comunidade do Discord indicada em wingdrive.org.

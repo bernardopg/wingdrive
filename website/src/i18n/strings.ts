@@ -281,7 +281,7 @@ const en = {
 	privacy: {
 		title: "Privacy Policy",
 		lead: "Short version: WingDrive collects nothing. Your files and accounts stay on your devices.",
-		updated: "Last updated: November 17, 2026",
+		updated: "Last updated: November 28, 2026",
 		sections: [
 			{
 				h: "The app",
@@ -303,6 +303,13 @@ const en = {
 				h: "Microsoft accounts",
 				p: [
 					"When you connect a Microsoft account, WingDrive asks for your basic profile and read and write access to your OneDrive. The same rules apply: the data is used only for the actions you start in the app, the refresh token is stored encrypted on your device, and nothing is shared, sold or sent to WingDrive.",
+				],
+			},
+			{
+				h: "The Android app",
+				p: [
+					"On Android, WingDrive asks for these permissions, and uses each only for the feature named: All files access, to list, copy, move, rename, trash and index the folders you choose; the camera, only to scan a pairing QR code, with no photo or video saved; local network and Wi-Fi multicast, to find and reach your paired devices; and notifications, a foreground service and battery optimization exemption, only when you turn on Settings > Background so syncing goes on with the screen off.",
+					"None of these permissions sends data to WingDrive. Files and metadata move only between your paired devices, encrypted in transit, or to the cloud accounts you connect. You can revoke any permission in Android settings.",
 				],
 			},
 			{
@@ -648,7 +655,7 @@ const pt: Strings = {
 	privacy: {
 		title: "Política de Privacidade",
 		lead: "Versão curta: o WingDrive não coleta nada. Seus arquivos e contas ficam nos seus dispositivos.",
-		updated: "Última atualização: 17 de novembro de 2026",
+		updated: "Última atualização: 28 de novembro de 2026",
 		sections: [
 			{
 				h: "O app",
@@ -670,6 +677,13 @@ const pt: Strings = {
 				h: "Contas Microsoft",
 				p: [
 					"Quando você conecta uma conta Microsoft, o WingDrive pede seu perfil básico e acesso de leitura e escrita ao seu OneDrive. Valem as mesmas regras: os dados servem só para as ações que você inicia no app, o token de atualização fica criptografado no seu dispositivo e nada é compartilhado, vendido ou enviado ao WingDrive.",
+				],
+			},
+			{
+				h: "O app Android",
+				p: [
+					"No Android, o WingDrive pede estas permissões e usa cada uma só para o recurso indicado: acesso a todos os arquivos, para listar, copiar, mover, renomear, mandar para a lixeira e indexar as pastas que você escolher; a câmera, só para ler o QR code de pareamento, sem salvar foto ou vídeo; rede local e multicast de Wi-Fi, para encontrar e alcançar seus dispositivos pareados; e notificações, serviço em primeiro plano e isenção da otimização de bateria, só quando você ativa Configurações > Segundo plano para a sincronização continuar com a tela desligada.",
+					"Nenhuma dessas permissões envia dados ao WingDrive. Arquivos e metadados só circulam entre os seus dispositivos pareados, com criptografia em trânsito, ou para as contas na nuvem que você conectar. Você pode revogar qualquer permissão nas configurações do Android.",
 				],
 			},
 			{
