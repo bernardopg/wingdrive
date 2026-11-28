@@ -93,6 +93,16 @@ With `drive.file`, Drive returns only the files WingDrive created or the user op
 
 The API key comes from `WINGDRIVE_GOOGLE_API_KEY` in the daemon's environment or at build time. Create it in the same Cloud project as the client, enable the Google Picker API, and restrict the key to that API. `IntegrationAccountInfo.drive_picker` is true when an account has `drive.file` access, its client ID carries a project number and a key is available. Custom clients see all of Drive, so they never need the Picker.
 
+To keep WingDrive's own client and key on a development machine, put the `WINGDRIVE_GOOGLE_*` variables in `.env.local` at the repository root. Git ignores the file, and `just` loads it for every recipe, so `just dev-daemon`, `just dev-desktop` and local release builds pick the values up. An installed daemon that runs as the `wingdrive-daemon` user service reads them from a systemd drop-in, which package updates leave alone:
+
+```ini
+# ~/.config/systemd/user/wingdrive-daemon.service.d/google-api-key.conf
+[Service]
+EnvironmentFile=-%h/.config/wingdrive-dev/google-api-key.env
+```
+
+Run `systemctl --user daemon-reload && systemctl --user restart wingdrive-daemon` after changing it.
+
 Users can untick scopes on the consent page. WingDrive reads the scopes Google actually granted and only offers the services they cover.
 
 ## OneDrive

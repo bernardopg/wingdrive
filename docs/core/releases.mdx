@@ -268,11 +268,42 @@ The `latest` tag only moves for stable releases (tags matching `vX.Y.Z` with no 
 Runs on pull requests and pushes that touch the mobile app: lint, clippy for the embedded core on
 `aarch64-linux-android`, and a Gradle release-variant build. `release.yml` calls it for every tag;
 the `Signed Android release` job then builds the `.apk` (arm64-v8a) and the `.aab`, signed when the
-four `WINGDRIVE_ANDROID_*` secrets exist, and hands them to the GitHub Release. Nothing is uploaded
-to Google Play yet (MOB-009, REL-001). There is no iOS build in CI.
+four `WINGDRIVE_ANDROID_*` secrets exist, and hands them to the GitHub Release. The same job sends
+the `.aab` to Google Play (see "Google Play" below). There is no iOS build in CI.
 
 The app bundles `wing-mobile-core`, a native Expo module that wraps the WingDrive Rust core, so the
 Android build needs the Cargo workspace and the Android NDK, not only JavaScript bundling.
+
+### Google Play
+
+The Play listing lives in `fastlane/metadata/android/<locale>/`: `title.txt`, `short_description.txt`,
+`full_description.txt`, `images/icon.png` (512x512), `images/featureGraphic.png` (1024x500) and
+`images/phoneScreenshots/` (2 to 8, at most 2:1). F-Droid and IzzyOnDroid read the same files. CI runs
+`scripts/release/check_store_metadata.py` on every change, so a text over the store limits fails the
+pull request.
+
+On a tag, after the signed build, the `Signed Android release` job:
+
+1. Writes `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` with
+   `scripts/release/play_notes.py <version>`: the first sentence of the CHANGELOG bullets that concern
+   the phone, Android ones first, within Play's 500 characters, and a link to the full changelog.
+2. Re-signs a copy of the `.aab` with the Play upload key (`WINGDRIVE_PLAY_UPLOAD_*` secrets). The
+   GitHub assets keep the app signing key, which Play also holds (Play App Signing with our own key), so
+   Play and GitHub builds update each other.
+3. Uploads it with `scripts/release/play_upload.py`, authenticated as the service account in
+   `PLAY_SERVICE_ACCOUNT_JSON`: stable tags go to the internal track, `alpha`, `beta` and `rc` tags to
+   the closed track (`alpha`). The release status comes from the repository variable
+   `WINGDRIVE_PLAY_RELEASE_STATUS`, `draft` by default: Play accepts only drafts until the app is
+   published, and a draft waits for someone to roll it out in Play Console.
+
+Each step warns and lets the release go on when its secret is missing or Play rejects the upload.
+Promotion to production stays a manual step in Play Console. To upload by hand:
+
+```bash
+python3 scripts/release/play_notes.py 3.9.0 /tmp/notes.txt
+python3 scripts/release/play_upload.py ~/.config/wingdrive/play-service-account.json \
+  WingDrive-3.9.0-android.aab internal /tmp/notes.txt --status draft --dry-run
+```
 
 ## Release Flow
 
@@ -322,6 +353,8 @@ The key pair was created on 2026-11-16 with `tauri signer generate`. The private
 ## Secrets
 
 The release requires `AUR_SSH_PRIVATE_KEY` and `AUR_KNOWN_HOSTS` for AUR publication. Android signing uses `WINGDRIVE_ANDROID_KEYSTORE_BASE64`, `WINGDRIVE_ANDROID_KEYSTORE_PASSWORD`, `WINGDRIVE_ANDROID_KEY_ALIAS` and `WINGDRIVE_ANDROID_KEY_PASSWORD`; without them the bundle builds unsigned.
+
+Google Play uses `WINGDRIVE_PLAY_UPLOAD_KEYSTORE_BASE64`, `WINGDRIVE_PLAY_UPLOAD_KEYSTORE_PASSWORD` and `WINGDRIVE_PLAY_UPLOAD_KEY_ALIAS` (the upload key registered in Play Console) and `PLAY_SERVICE_ACCOUNT_JSON` (the `play-publisher` service account of the `wingdrive-514618` Cloud project, with release rights in Play Console). Without them the release skips the Play upload with a warning. The keys are also in the maintainer's Bitwarden vault.
 
 `release.yml` and `windows-bundle.yml` pass `WINGDRIVE_GOOGLE_CLIENT_ID`, `WINGDRIVE_GOOGLE_CLIENT_SECRET` and `WINGDRIVE_MICROSOFT_CLIENT_ID` to the builds, which compile them into `wing-core` as WingDrive's own OAuth clients (the "Google account" and "Microsoft account" sign-in in `docs/core/integrations.mdx`). Without them the build still works and users sign in with a client of their own.
 

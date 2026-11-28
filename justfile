@@ -1,5 +1,9 @@
 # WingDrive development commands
 
+# Local secrets (WingDrive's Google client and API key). Git ignores .env.local.
+set dotenv-load
+set dotenv-filename := ".env.local"
+
 setup:
 	bun install
 	cargo xtask setup

@@ -1,0 +1,21 @@
+WingDrive is a free, open-source file manager that keeps one library of your files across your own devices: your phone, your Linux, Windows or Mac computer and your home server. Files stay where they are. WingDrive indexes them so you can browse, search and recognize them from any paired device. There is no account, no telemetry and no central server.
+
+<b>What you can do on Android</b>
+• Browse the phone's shared storage and SD cards, and copy, move, rename and trash files and folders.
+• Pair with WingDrive on your computer by scanning a QR code, then see the computer's locations and volumes next to the phone's.
+• Sync the library with your paired devices over your local network, peer to peer, encrypted in transit.
+• Keep syncing and receiving files in the background while the screen is off (optional, with a notification).
+• Add any folder as a location so it is indexed and searchable.
+• Use the app in English or Portuguese, in light or dark mode.
+
+<b>Private by design</b>
+WingDrive talks only to the devices you paired. Nothing is uploaded to WingDrive's servers, because there are none. Google Drive and OneDrive work only when you connect your own account.
+
+<b>Why "All files access"</b>
+WingDrive is a file manager: it asks for access to all files so it can list, copy, move and index the folders you choose. You can revoke it at any time in Android settings.
+
+<b>Open source</b>
+The code is on GitHub under the Apache 2.0 license: https://github.com/bernardopg/wingdrive
+Desktop downloads, documentation and the changelog: https://wingdrive.org
+
+WingDrive for Android is in beta. Please report problems on GitHub or in the Discord community linked on wingdrive.org.
