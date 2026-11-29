@@ -35,6 +35,14 @@ version in the workspace manifests and the matching `v*` git tag.
 - Add Storage no longer offers drives the library already tracks.
 - Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
   while one is sending, and pressing Space on a task's actions button no longer opens the task.
+- A device that reconnects keeps showing the jobs running on your other devices. Before, the
+  other device dropped its new subscription and remote job progress stopped.
+
+### Security
+
+- Devices refuse messaging and job activity messages larger than a fixed limit. Any device on
+  the network, paired or not, could make WingDrive reserve up to 4 GiB of memory with one
+  message.
 
 ## 3.9.0 — 2026-11-29
 
