@@ -27,6 +27,12 @@ version in the workspace manifests and the matching `v*` git tag.
 - Indexing that is paused, or stopped by quitting the app, finishes with every file when it
   resumes. A resume during the Processing phase skipped up to 1,000 files until the next rescan,
   and a resume during content identification left up to 100 files without a content identity.
+- Removing a tag from a file, or deleting a tag, now reaches your other devices. Before, the tag
+  came back on them.
+- Untracking a drive removes it on your other devices too.
+- Deleting a tag from the middle of a hierarchy no longer leaves its children under its parent, and
+  related tags no longer appear as children after a device syncs.
+- Add Storage no longer offers drives the library already tracks.
 
 ## 3.9.0 — 2026-11-29
 

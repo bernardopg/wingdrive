@@ -136,6 +136,9 @@ if [ "$(uname -s)" = Linux ]; then
 		wasm_extension_test
 		wasm_job_execution_test
 		relay_pairing_test
+		tags_rpc_e2e_test
+		volume_rpc_e2e_test
+		sync_rpc_e2e_test
 		# Each of these spawns its own test binary once per device (Alice, Bob, Carol)
 		# and pairs them over loopback with real networking.
 		device_pairing_test

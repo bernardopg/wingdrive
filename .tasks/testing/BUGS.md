@@ -1,5 +1,58 @@
 # Bugs encontrados na ampliação de cobertura
 
+## A deleted tag stays in the hierarchy of its parents and children
+
+- Status: fixed on 2026-11-29, Linux, on `88433fa62`. `tags_rpc_e2e_test::tag_hierarchy_queries_follow_parent_links` built Media > Photos > Travel and deleted Photos; `tags.ancestors` of Travel still returned Media.
+- Location: `core/src/ops/tags/manager.rs`, `delete_tag`.
+- Reproduction: create a chain of three tags, tag a file with the last one, delete the middle tag. Media keeps listing the file through `files.by_tag` with `include_children`, and Travel keeps Media as an ancestor.
+- Cause: the delete removed the closure rows of the deleted tag only. The rows that joined its parents to its children stayed.
+- Fix: `tag_closure::rebuild` rebuilds the closure from the parent-child links inside the delete's transaction.
+- Tests: `tag_hierarchy_queries_follow_parent_links`.
+
+## The closure rebuild after a backfill turns related tags into children
+
+- Status: fixed on 2026-11-29, Linux, on `88433fa62`. A probe linked two tags as `related` and ran `run_post_backfill_rebuilds`; `get_direct_children` then returned the related tag.
+- Location: `core/src/infra/db/entities/tag_relationship.rs`, `post_backfill_rebuild`.
+- Reproduction: link two tags with `RelationshipType::Related` or `Synonym` on one device and pair a second device. After its backfill, the second device shows the related tag as a child.
+- Cause: the rebuild copied every `tag_relationship` row into the closure, whatever its type. Local links add closure rows only for parent-child links.
+- Fix: the shared rebuild reads only `parent_child` links.
+- Tests: the backfill step of `tag_hierarchy_queries_follow_parent_links`.
+
+## A tag can be made its own parent, or linked twice to the same parent
+
+- Status: fixed on 2026-11-29, Linux, on `88433fa62`. `create_relationship(tag, tag)` returned `UNIQUE constraint failed: tag_closure.ancestor_id, tag_closure.descendant_id`; linking Media to Photos a second time failed the same way.
+- Location: `core/src/ops/tags/manager.rs`, `create_relationship`.
+- Cause: the cycle check reads ancestors at depth above zero, so a tag is never its own ancestor, and nothing checked for an existing link. The relationship row was written before the closure insert failed, so each attempt left a link that the closure did not reflect.
+- Fix: refuse a self link as a circular reference and an existing link as an invalid relationship, before writing anything.
+- Tests: `a_tag_cannot_be_its_own_parent`, `tag_hierarchy_queries_follow_parent_links`.
+
+## Removing or deleting a tag does not reach paired devices
+
+- Status: fixed on 2026-11-29, Linux, on `88433fa62`. `sync_rpc_e2e_test::tag_changes_on_alice_reach_bob` failed with `unapply: Bob still sees Some(1) applications of the tag`; a probe found the deleted tag still on Bob 10 seconds later.
+- Location: `core/src/ops/tags/unapply/action.rs` and `core/src/ops/tags/delete/action.rs`. Both had a `TODO(sync)` saying so.
+- Reproduction: pair two devices, tag a file on one, then remove the tag from the file or delete the tag. The other device keeps the tag on the file, and the deleted tag.
+- Cause: neither action sent the deletion. Creating and applying tags did.
+- Fix: unapply syncs each removed association, and delete syncs the deleted tag, with `ChangeType::Delete`. The peer's foreign keys drop the tag's applications, links and closure rows.
+- Tests: `tag_changes_on_alice_reach_bob`.
+
+## An untracked volume stays on paired devices
+
+- Status: fixed on 2026-11-29, Linux, on `88433fa62`. `sync_rpc_e2e_test::untracking_a_volume_on_alice_removes_it_from_bob` found no tombstone after `volumes.untrack`.
+- Location: `core/src/ops/volumes/untrack/action.rs`; `VolumeManager::untrack_volume_matching`.
+- Reproduction: pair two devices, track a drive on one and untrack it from the volume menu. The other device keeps listing the drive, and a device that pairs later still receives it.
+- Cause: the action deleted the row and wrote no tombstone and no announcement. The manager's path wrote the tombstone but did not announce it.
+- Fix: both sync the deletion, which records the tombstone and announces it to connected peers.
+- Tests: `untracking_a_volume_on_alice_removes_it_from_bob`, `volume_rpc_e2e_test`.
+
+## Add Storage offers drives the library already tracks
+
+- Status: fixed on 2026-11-29, Linux, on `88433fa62`. `volume_rpc_e2e_test` failed with "a volume is listed as tracked and untracked".
+- Location: `core/src/ops/volumes/list/query.rs`, the `UntrackedOnly` filter.
+- Reproduction: open Add Storage with the system drive tracked. The drive is offered for tracking again, and `volumes.list` lists it under both `TrackedOnly` and `UntrackedOnly`.
+- Cause: the filter trusted the `is_tracked` flag of live volumes, which the volume manager never sets for a library.
+- Fix: the filter checks the library's volume rows, as `TrackedOnly` does.
+- Tests: `volume_rpc_e2e_test`.
+
 ## An interrupted indexing job loses a batch of files when it resumes
 
 - Status: fixed on 2026-11-29, Linux, on `96326729e`. `job_resumption_integration_test` interrupted Content-mode indexing of 4,800 generated files after two Processing progress events, restarted the core and resumed the job. The finished index held 3,800 files.
