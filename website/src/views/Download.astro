@@ -138,7 +138,10 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 <script>
 	// Float the visitor's platform to the top and badge it.
 	const ua = navigator.userAgent;
-	const os = /Android/i.test(ua) ? "android" : /Windows/i.test(ua) ? "windows" : /Mac OS X|Macintosh/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) ? "linux" : null;
+	// iPhones say "like Mac OS X" and iPads ask for the desktop site as a Mac with a touch
+	// screen; WingDrive has no iOS app, so neither gets a recommendation.
+	const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+	const os = ios ? null : /Android/i.test(ua) ? "android" : /Windows/i.test(ua) ? "windows" : /Mac OS X|Macintosh/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) ? "linux" : null;
 	const grid = document.querySelector("[data-downloads]");
 	const card = os && grid?.querySelector<HTMLElement>(`[data-os="${os}"]`);
 	if (grid && card) {
@@ -177,15 +180,19 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 		gap: 5px;
 		color: var(--lavender);
 	}
+	/* minmax(0, …) and min-width: 0 let long commands scroll inside their block instead of
+	   widening the card past the screen. */
 	.grid {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 16px;
 	}
 	.plat {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		align-content: start;
 		gap: 14px;
+		min-width: 0;
 	}
 	.plat.is-rec {
 		border-color: var(--lavender);
@@ -260,6 +267,7 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 	}
 	.verify .card {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;
 	}
 	.verify h2 {
@@ -273,7 +281,7 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 	}
 	@media (max-width: 820px) {
 		.grid {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

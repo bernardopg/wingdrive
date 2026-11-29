@@ -43,6 +43,15 @@ html {
 	-webkit-text-size-adjust: 100%;
 }
 
+/* Decorative glows overflow their sections on purpose. Mobile browsers widen the layout
+   viewport to fit them even when body hides the overflow, which pushed every page to the
+   left on phones. `clip` cuts them without making html or body a scroll container, so
+   sticky elements such as the docs sidebar keep working. */
+html,
+body {
+	overflow-x: clip;
+}
+
 body {
 	margin: 0;
 	background: var(--bg);
