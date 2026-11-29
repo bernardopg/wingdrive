@@ -220,6 +220,8 @@ whisper-rs = { version = "0.16.0", features = ["metal"], optional = true }
 
 # iOS-specific dependencies for volume detection via Objective-C FFI
 [target.'cfg(target_os = "ios")'.dependencies]
+# keyring's Apple store only builds on iOS with its data protection keychain backend.
+apple-native-keyring-store = { version = "1.0", features = ["protected"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = [
 	"NSFileManager",

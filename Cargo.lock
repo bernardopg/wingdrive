@@ -13494,6 +13494,7 @@ name = "wing-core"
 version = "3.9.0"
 dependencies = [
  "anyhow",
+ "apple-native-keyring-store",
  "async-channel",
  "async-stream",
  "async-trait",
