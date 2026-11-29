@@ -32,8 +32,10 @@ pub async fn detect_volumes(
 		let mut volumes = Vec::new();
 
 		// Use df to get mounted filesystems
+		// The C locale keeps "1.5G" from turning into the localized "1,5G".
 		let output = Command::new("df")
 			.args(["-h", "-T"]) // -T shows filesystem type
+			.env("LC_ALL", "C")
 			.output()
 			.map_err(|e| VolumeError::platform(format!("Failed to run df: {}", e)))?;
 
@@ -72,7 +74,10 @@ fn parse_df_line(
 	let size_str = parts[2];
 	let _used_str = parts[3];
 	let available_str = parts[4];
-	let mount_point = parts[6];
+	// df separates columns with spaces and does not escape them in mount points, so
+	// "/media/alice/My Drive" spans the last columns.
+	let mount_point = &parts[6..].join(" ");
+	let mount_point = mount_point.as_str();
 
 	// Skip system filesystems unless requested
 	if !config.include_system && utils::is_system_filesystem(filesystem_device) {
@@ -203,21 +208,46 @@ fn classify_volume(
 
 /// Detect disk type (SSD vs HDD) using Linux /sys filesystem
 fn detect_disk_type_linux(device: &str) -> VolumeResult<DiskType> {
-	// Try to detect using /sys/block/*/queue/rotational
-	if let Some(device_name) = device.strip_prefix("/dev/") {
-		let base_device = device_name.trim_end_matches(char::is_numeric);
-		let rotational_path = format!("/sys/block/{}/queue/rotational", base_device);
+	Ok(detect_disk_type_in(
+		std::path::Path::new("/sys/block"),
+		device,
+	))
+}
 
+/// Read `<sys_block>/<disk>/queue/rotational` for the disk that holds `device`.
+///
+/// Whole disks (`nvme0n1`, `md0`, `dm-0`) have their own entry, so the device name is
+/// tried before the parent disk of a partition.
+fn detect_disk_type_in(sys_block: &std::path::Path, device: &str) -> DiskType {
+	let Some(device_name) = device.strip_prefix("/dev/") else {
+		return DiskType::Unknown;
+	};
+
+	for name in [device_name, parent_block_device(device_name)] {
+		let rotational_path = sys_block.join(name).join("queue").join("rotational");
 		if let Ok(contents) = std::fs::read_to_string(rotational_path) {
 			return match contents.trim() {
-				"0" => Ok(DiskType::SSD),
-				"1" => Ok(DiskType::HDD),
-				_ => Ok(DiskType::Unknown),
+				"0" => DiskType::SSD,
+				"1" => DiskType::HDD,
+				_ => DiskType::Unknown,
 			};
 		}
 	}
 
-	Ok(DiskType::Unknown)
+	DiskType::Unknown
+}
+
+/// Name of the disk that holds a partition: `sda1` -> `sda`, `nvme0n1p2` -> `nvme0n1`.
+///
+/// Disks whose names end in a digit separate the partition number with `p`. Trimming
+/// only the digits turned `nvme0n1p2` into `nvme0n1p`, which has no /sys entry, so every
+/// NVMe and SD card volume reported an unknown disk type.
+fn parent_block_device(name: &str) -> &str {
+	let without_number = name.trim_end_matches(|c: char| c.is_ascii_digit());
+	match without_number.strip_suffix('p') {
+		Some(disk) if disk.ends_with(|c: char| c.is_ascii_digit()) => disk,
+		_ => without_number,
+	}
 }
 
 /// Determine mount type based on mount point and device
@@ -241,35 +271,72 @@ pub async fn parse_proc_mounts() -> VolumeResult<Vec<MountInfo>> {
 
 		let mut mounts = Vec::new();
 
-		for line in contents.lines() {
-			let parts: Vec<&str> = line.split_whitespace().collect();
-			if parts.len() >= 3 {
-				let device = parts[0].to_string();
-				let mount_point = parts[1].to_string();
-				let filesystem_type = parts[2].to_string();
+		for (device, mount_point, filesystem_type) in parse_mounts_table(&contents) {
+			// Get size information using statvfs
+			let (total_bytes, available_bytes) = get_filesystem_space(&mount_point)?;
 
-				// Skip virtual filesystems
-				if utils::is_virtual_filesystem(&filesystem_type) {
-					continue;
-				}
-
-				// Get size information using statvfs
-				let (total_bytes, available_bytes) = get_filesystem_space(&mount_point)?;
-
-				mounts.push(MountInfo {
-					device,
-					mount_point,
-					filesystem_type,
-					total_bytes,
-					available_bytes,
-				});
-			}
+			mounts.push(MountInfo {
+				device,
+				mount_point,
+				filesystem_type,
+				total_bytes,
+				available_bytes,
+			});
 		}
 
 		Ok(mounts)
 	})
 	.await
 	.map_err(|e| VolumeError::platform(format!("Task join error: {}", e)))?
+}
+
+/// Device, mount point and filesystem type of each non-virtual entry in a mounts table.
+fn parse_mounts_table(contents: &str) -> Vec<(String, String, String)> {
+	contents
+		.lines()
+		.filter_map(|line| {
+			let mut parts = line.split_whitespace();
+			let device = parts.next()?;
+			let mount_point = parts.next()?;
+			let filesystem_type = parts.next()?;
+			if utils::is_virtual_filesystem(filesystem_type) {
+				return None;
+			}
+			Some((
+				unescape_mount_field(device),
+				unescape_mount_field(mount_point),
+				filesystem_type.to_string(),
+			))
+		})
+		.collect()
+}
+
+/// Undo the octal escapes the kernel writes in /proc/mounts (`\040` for a space).
+///
+/// Without this, "/media/alice/My Drive" was looked up as "/media/alice/My\040Drive",
+/// which statvfs cannot find.
+fn unescape_mount_field(field: &str) -> String {
+	let bytes = field.as_bytes();
+	let mut out = Vec::with_capacity(bytes.len());
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'\\' && i + 4 <= bytes.len() {
+			let octal = &bytes[i + 1..i + 4];
+			if octal.iter().all(|b| (b'0'..=b'7').contains(b)) {
+				let value = octal
+					.iter()
+					.fold(0u16, |acc, digit| acc * 8 + u16::from(digit - b'0'));
+				if let Ok(value) = u8::try_from(value) {
+					out.push(value);
+					i += 4;
+					continue;
+				}
+			}
+		}
+		out.push(bytes[i]);
+		i += 1;
+	}
+	String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Get filesystem space using statvfs
@@ -356,4 +423,287 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 	volume.auto_track_eligible = auto_track_eligible;
 
 	Ok(volume)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::volume::types::VolumeType;
+	use std::path::Path;
+
+	fn config(include_system: bool, include_virtual: bool) -> VolumeDetectionConfig {
+		VolumeDetectionConfig {
+			include_system,
+			include_virtual,
+			..Default::default()
+		}
+	}
+
+	fn df(line: &str, config: &VolumeDetectionConfig) -> Option<Volume> {
+		parse_df_line(line, Uuid::new_v4(), config).unwrap()
+	}
+
+	#[test]
+	fn df_lines_become_volumes() {
+		let config = config(false, false);
+		let gib = 1024u64.pow(3);
+
+		let root = df("/dev/sda2 ext4 916G 500G 370G 58% /", &config).unwrap();
+		assert_eq!(root.name, "Root");
+		assert_eq!(root.volume_type, VolumeType::Primary);
+		assert_eq!(root.mount_type, MountType::System);
+		assert_eq!(root.file_system, FileSystem::Ext4);
+		assert_eq!(root.total_capacity, 916 * gib);
+		assert_eq!(root.available_space, 370 * gib);
+		assert_eq!(root.hardware_id.as_deref(), Some("/dev/sda2"));
+		assert!(root.is_user_visible);
+		assert!(root.auto_track_eligible);
+
+		let home = df("/dev/sda3 btrfs 1.5T 1T 500G 67% /home", &config).unwrap();
+		assert_eq!(home.volume_type, VolumeType::UserData);
+		assert!(home.auto_track_eligible);
+
+		// Regression: the mount point was cut at its first space.
+		let drive = df(
+			"/dev/sdb1 exfat 1,8T 1,0T 800G 56% /media/wing-test-missing/My Drive",
+			&config,
+		)
+		.unwrap();
+		assert_eq!(
+			drive.mount_point,
+			PathBuf::from("/media/wing-test-missing/My Drive")
+		);
+		assert_eq!(drive.name, "My Drive");
+		assert_eq!(drive.volume_type, VolumeType::External);
+		assert_eq!(drive.mount_type, MountType::External);
+		assert_eq!(drive.total_capacity, (1.8 * 1024f64.powi(4)) as u64);
+		assert!(!drive.auto_track_eligible);
+
+		let share = df("//nas/share cifs 4T 1T 3T 25% /srv/share", &config).unwrap();
+		assert_eq!(share.volume_type, VolumeType::Network);
+		assert_eq!(share.mount_type, MountType::Network);
+		assert_eq!(
+			share.fingerprint,
+			VolumeFingerprint::from_network_volume("//nas/share", "/srv/share")
+		);
+
+		let layer = df(
+			"/dev/sdc1 ext4 10G 1G 9G 10% /var/lib/docker/overlay2/abc/merged",
+			&config,
+		)
+		.unwrap();
+		assert!(!layer.is_user_visible);
+		assert!(!layer.auto_track_eligible);
+	}
+
+	#[test]
+	fn df_skips_short_system_and_virtual_lines_unless_asked() {
+		let strict = config(false, false);
+		assert!(df("Filesystem Type Size Used", &strict).is_none());
+		assert!(df("/dev devtmpfs 4G 0 4G 0% /dev", &strict).is_none());
+		assert!(df("tmpfs tmpfs 16G 1G 15G 7% /run/user/1000", &strict).is_none());
+
+		let everything = config(true, true);
+		let tmp = df("tmpfs tmpfs 16G 1G 15G 7% /run/user/1000", &everything).unwrap();
+		assert!(!tmp.is_user_visible);
+		assert!(parse_df_line(
+			"/dev/x ext4 1.2.3G 1G 1G 1% /x",
+			Uuid::new_v4(),
+			&everything
+		)
+		.is_err());
+	}
+
+	#[test]
+	fn mount_type_follows_mount_point_and_device() {
+		let cases = [
+			("/", "/dev/sda1", MountType::System),
+			("/boot/efi", "/dev/sda1", MountType::System),
+			("/srv/share", "//nas/share", MountType::Network),
+			("/srv/nfs", "nas:/export/nfs", MountType::Network),
+			("/media/usb", "/dev/sdb1", MountType::External),
+			("/mnt/disk", "/dev/sdc1", MountType::External),
+			("/srv/data", "/dev/sdd1", MountType::System),
+		];
+		for (mount, device, expected) in cases {
+			assert_eq!(determine_mount_type(mount, device), expected, "{mount}");
+		}
+	}
+
+	#[test]
+	fn partitions_resolve_to_their_parent_disk() {
+		let cases = [
+			("sda1", "sda"),
+			("sda", "sda"),
+			("vdb12", "vdb"),
+			("nvme0n1p2", "nvme0n1"),
+			("mmcblk0p1", "mmcblk0"),
+			("loop9", "loop"),
+		];
+		for (partition, disk) in cases {
+			assert_eq!(parent_block_device(partition), disk, "{partition}");
+		}
+	}
+
+	#[test]
+	fn disk_type_reads_the_rotational_flag_of_the_parent_disk() {
+		let sys = tempfile::tempdir().unwrap();
+		for (disk, flag) in [("sda", "1"), ("nvme0n1", "0"), ("mmcblk0", "x")] {
+			let queue = sys.path().join(disk).join("queue");
+			std::fs::create_dir_all(&queue).unwrap();
+			std::fs::write(queue.join("rotational"), format!("{flag}\n")).unwrap();
+		}
+		let cases = [
+			("/dev/sda1", DiskType::HDD),
+			("/dev/sda", DiskType::HDD),
+			// Regression: NVMe partitions looked up "nvme0n1p" and found nothing.
+			("/dev/nvme0n1p2", DiskType::SSD),
+			("/dev/nvme0n1", DiskType::SSD),
+			("/dev/mmcblk0p1", DiskType::Unknown),
+			("/dev/sdz1", DiskType::Unknown),
+			("tmpfs", DiskType::Unknown),
+		];
+		for (device, expected) in cases {
+			assert_eq!(
+				detect_disk_type_in(sys.path(), device),
+				expected,
+				"{device}"
+			);
+		}
+		assert!(detect_disk_type_linux("/dev/wing-test-none1").is_ok());
+	}
+
+	#[test]
+	fn mounts_table_skips_virtual_entries_and_unescapes_paths() {
+		let table = "proc /proc proc rw,nosuid 0 0
+sysfs /sys sysfs rw 0 0
+/dev/nvme0n1p2 / ext4 rw,relatime 0 0
+/dev/sdb1 /media/alice/My\\040Drive exfat rw 0 0
+tmpfs /tmp tmpfs rw 0 0
+short line
+";
+		let mounts = parse_mounts_table(table);
+		assert_eq!(
+			mounts,
+			vec![
+				("/dev/nvme0n1p2".into(), "/".into(), "ext4".into()),
+				(
+					"/dev/sdb1".into(),
+					"/media/alice/My Drive".into(),
+					"exfat".into()
+				),
+			]
+		);
+	}
+
+	#[test]
+	fn mount_fields_decode_octal_escapes_only() {
+		let cases = [
+			("plain", "plain"),
+			("My\\040Drive", "My Drive"),
+			("tab\\011here", "tab\there"),
+			("back\\134slash", "back\\slash"),
+			("café\\040bar", "café bar"),
+			("bad\\9x", "bad\\9x"),
+			("short\\04", "short\\04"),
+			("big\\777", "big\\777"),
+		];
+		for (field, expected) in cases {
+			assert_eq!(unescape_mount_field(field), expected, "{field}");
+		}
+	}
+
+	#[test]
+	fn mount_info_becomes_a_volume() {
+		let device_id = Uuid::new_v4();
+		let home = create_volume_from_mount(
+			MountInfo {
+				device: "/dev/sda3".into(),
+				mount_point: "/home".into(),
+				filesystem_type: "ext4".into(),
+				total_bytes: 100,
+				available_bytes: 40,
+			},
+			device_id,
+		)
+		.unwrap();
+		assert_eq!(home.name, "home");
+		assert_eq!(home.volume_type, VolumeType::UserData);
+		assert_eq!(home.total_capacity, 100);
+		assert_eq!(home.available_space, 40);
+		assert!(home.auto_track_eligible);
+		assert_eq!(
+			home.fingerprint,
+			VolumeFingerprint::from_primary_volume(Path::new("/home"), device_id)
+		);
+
+		let root = create_volume_from_mount(
+			MountInfo {
+				device: "/dev/sda2".into(),
+				mount_point: "/".into(),
+				filesystem_type: "btrfs".into(),
+				total_bytes: 1,
+				available_bytes: 1,
+			},
+			device_id,
+		)
+		.unwrap();
+		assert_eq!(root.name, "Root");
+		assert_eq!(root.file_system, FileSystem::Btrfs);
+
+		let share = create_volume_from_mount(
+			MountInfo {
+				device: "//nas/share".into(),
+				mount_point: "/srv/share".into(),
+				filesystem_type: "cifs".into(),
+				total_bytes: 1,
+				available_bytes: 1,
+			},
+			device_id,
+		)
+		.unwrap();
+		assert_eq!(share.volume_type, VolumeType::Network);
+		assert_eq!(share.mount_type, MountType::Network);
+
+		let usb = create_volume_from_mount(
+			MountInfo {
+				device: "/dev/sdb1".into(),
+				mount_point: "/media/wing-test-missing/usb".into(),
+				filesystem_type: "vfat".into(),
+				total_bytes: 1,
+				available_bytes: 1,
+			},
+			device_id,
+		)
+		.unwrap();
+		assert_eq!(usb.volume_type, VolumeType::External);
+		assert_eq!(
+			usb.fingerprint,
+			VolumeFingerprint::from_primary_volume(
+				Path::new("/media/wing-test-missing/usb"),
+				device_id
+			),
+			"a read-only external drive falls back to its mount point"
+		);
+	}
+
+	#[tokio::test]
+	async fn host_mounts_and_df_are_read() {
+		// A container root is an overlay, which both readers skip, so only check they run.
+		let mounts = parse_proc_mounts().await.unwrap();
+		assert!(mounts
+			.iter()
+			.all(|m| !utils::is_virtual_filesystem(&m.filesystem_type)));
+		let (total, _) = get_filesystem_space("/").unwrap();
+		assert!(total > 0);
+		assert_eq!(get_filesystem_space("/wing-test-missing").unwrap(), (0, 0));
+		assert!(get_filesystem_space("bad\0path").is_err());
+
+		let volumes = detect_volumes(Uuid::new_v4(), &config(true, false))
+			.await
+			.unwrap();
+		assert!(volumes
+			.iter()
+			.all(|v| !utils::is_virtual_filesystem(&v.file_system.to_string())));
+	}
 }
