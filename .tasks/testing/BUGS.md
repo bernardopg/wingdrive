@@ -35,6 +35,41 @@
 - Cause: `from_input` kept the flag in `DeleteOptions`, but `execute` built the delete job without it.
 - Fix: validation refuses a non-recursive delete of a folder with contents and names it. Files and empty folders still delete.
 - Tests: `files_rpc_e2e_test::delete_over_rpc_honours_the_recursive_flag`.
+## A paused job never finishes after it is resumed
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`. `library_lifecycle_rpc_test::jobs_pause_resume_and_cancel_through_rpc` waited 60 seconds for a resumed indexing job of 3,000 files; before the step timeouts were added, the run hung for ten minutes.
+- Location: `core/src/infra/job/executor.rs`, `run_inner`; `core/src/infra/job/manager.rs`, `resume_job`.
+- Reproduction: start an indexing job, pause it with `jobs.pause` and resume it with `jobs.resume`. Both report success and `jobs.info` says `running`, but nothing runs and the job never completes. The job log ends with `Job ... failed: Job was interrupted` right after the pause.
+- Cause: `run_inner` computed `Paused` or `Canceled` for an interrupted job and then discarded it, returning the job's raw `Interrupted` error, so the task system finished the task as failed. `resume_job` also only set the status of a job still in memory back to `Running` and never asked the task system to run it again.
+- Fix: `run_inner` returns the status it computed and keeps the checkpoint of a paused job. `resume_job` resumes the task before it reports the job as running.
+- Tests: `jobs_pause_resume_and_cancel_through_rpc` pauses, checks the `paused` row and `jobs.list`, resumes until the job completes, and cancels a running rescan.
+
+## Folders on removable drives are flagged as system directories
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`.
+- Location: `core/src/ops/locations/validate/query.rs`.
+- Reproduction: `locations.validate_path` for `/run/media/<user>/USB/Photos` returned `risk_level: high` with "This is a system directory that contains OS files". udisks mounts every removable drive there, so adding a folder from a USB drive showed the system-folder warning. `/var/home/<user>` on Fedora Atomic desktops got the same warning.
+- Cause: `/run` and `/var` are in the Linux system list and matched by prefix.
+- Fix: paths under `/run/media` and `/var/home` are user storage. `/run/user/...` is still a system directory.
+- Tests: `library_lifecycle_rpc_test::location_path_validation_flags_system_folders_but_not_mounted_drives`.
+
+## `libraries.rename` renames the session's library instead of the one named
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`.
+- Location: `core/src/ops/libraries/rename/action.rs`.
+- Reproduction: send `libraries.rename` with the `library_id` of another library. The library the session has open was renamed, and the output reported the requested id.
+- Cause: the action reads `library_id` from the payload but renames the library the action manager resolved from the session.
+- Fix: validation refuses a `library_id` that differs from the session's library.
+- Tests: `library_lifecycle_rpc_test::library_settings_and_name_round_trip_through_rpc`.
+
+## Opening a library that is already open blames another process
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`.
+- Location: `core/src/library/manager.rs`, `open_library`.
+- Reproduction: call `libraries.open` with the path of a library this daemon has open. The error was "Library is already in use by another process", so the `already open` branch of the action never ran.
+- Cause: the lock file is taken before the check for open libraries, and this process holds that lock.
+- Fix: when the lock is held, check whether this process has the library open and report `Library <id> is already open`.
+- Tests: `library_settings_and_name_round_trip_through_rpc`.
 
 ## O filtro de nuvem omite volumes de provedores gravados como Network
 

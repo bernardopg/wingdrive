@@ -122,6 +122,7 @@ if [ "$(uname -s)" = Linux ]; then
 		proxy_pairing_protocol_test
 		analyze_events
 		files_rpc_e2e_test
+		library_lifecycle_rpc_test
 	)
 fi
 
@@ -205,7 +206,7 @@ run_full_tests() {
 				# Each case of file_queries_test and google_integration_test starts its own
 				# Core, which sets the process-wide current device ID; in parallel, one case
 				# could resolve "local" paths against another case's device and find nothing.
-				indexing_test | indexing_database_reconciliation_test | library_test | file_queries_test | google_integration_test | file_move_test | typescript_bridge_test)
+				indexing_test | indexing_database_reconciliation_test | library_test | file_queries_test | google_integration_test | file_move_test | typescript_bridge_test | library_lifecycle_rpc_test)
 					cargo_test --test "$test" -- --test-threads=1 ;;
 				*) cargo_test --test "$test" ;;
 			esac
