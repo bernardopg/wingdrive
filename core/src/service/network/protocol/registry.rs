@@ -84,11 +84,11 @@ impl ProtocolRegistry {
 	pub async fn broadcast_event(&self, event: ProtocolEvent) -> Result<()> {
 		for handler in self.handlers.values() {
 			if let Err(e) = handler.handle_event(event.clone()).await {
-				// Log error but continue with other handlers
-				eprintln!(
-					"Protocol {} error handling event: {}",
-					handler.protocol_name(),
-					e
+				// One failing handler must not keep the event from the others.
+				tracing::warn!(
+					protocol = handler.protocol_name(),
+					error = %e,
+					"Protocol handler failed to handle an event"
 				);
 			}
 		}
@@ -110,5 +110,122 @@ impl ProtocolRegistry {
 impl Default for ProtocolRegistry {
 	fn default() -> Self {
 		Self::new()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use async_trait::async_trait;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	/// Echoes requests, counts events and fails every other one.
+	struct Echo {
+		name: &'static str,
+		events: AtomicUsize,
+	}
+
+	#[async_trait]
+	impl ProtocolHandler for Echo {
+		fn protocol_name(&self) -> &str {
+			self.name
+		}
+
+		async fn handle_stream(
+			&self,
+			_send: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
+			_recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
+			_remote_node_id: EndpointId,
+		) {
+		}
+
+		fn as_any(&self) -> &dyn std::any::Any {
+			self
+		}
+
+		async fn handle_request(&self, _from: Uuid, request: Vec<u8>) -> Result<Vec<u8>> {
+			Ok(request.into_iter().rev().collect())
+		}
+
+		async fn handle_response(
+			&self,
+			_from: Uuid,
+			_node: EndpointId,
+			data: Vec<u8>,
+		) -> Result<()> {
+			if data.is_empty() {
+				Err(NetworkingError::Protocol("empty".to_string()))
+			} else {
+				Ok(())
+			}
+		}
+
+		async fn handle_event(&self, _event: ProtocolEvent) -> Result<()> {
+			if self.events.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+				Ok(())
+			} else {
+				Err(NetworkingError::Protocol("busy".to_string()))
+			}
+		}
+	}
+
+	fn echo(name: &'static str) -> Arc<Echo> {
+		Arc::new(Echo {
+			name,
+			events: AtomicUsize::new(0),
+		})
+	}
+
+	#[tokio::test]
+	async fn handlers_are_registered_once_and_routed_by_name() {
+		let mut registry = ProtocolRegistry::default();
+		let a = echo("a");
+		let b = echo("b");
+		registry.register_handler(a.clone()).unwrap();
+		registry.register_handler(b.clone()).unwrap();
+		assert!(registry.register_handler(echo("a")).is_err());
+		assert_eq!(registry.handler_count(), 2);
+		let mut names = registry.get_protocol_names();
+		names.sort();
+		assert_eq!(names, ["a", "b"]);
+
+		let device = Uuid::new_v4();
+		let node = iroh::SecretKey::generate().public();
+		assert_eq!(
+			registry
+				.handle_request("a", device, vec![1, 2, 3])
+				.await
+				.unwrap(),
+			vec![3, 2, 1]
+		);
+		assert!(registry.handle_request("c", device, vec![]).await.is_err());
+		registry
+			.handle_response("b", device, node, vec![1])
+			.await
+			.unwrap();
+		assert!(registry
+			.handle_response("b", device, node, vec![])
+			.await
+			.is_err());
+		assert!(registry
+			.handle_response("c", device, node, vec![1])
+			.await
+			.is_err());
+
+		// A handler error does not stop the broadcast or fail it.
+		for _ in 0..2 {
+			registry
+				.broadcast_event(ProtocolEvent::DeviceConnected { device_id: device })
+				.await
+				.unwrap();
+		}
+		assert_eq!(a.events.load(Ordering::SeqCst), 2);
+		assert_eq!(b.events.load(Ordering::SeqCst), 2);
+
+		registry.unregister_handler("a").unwrap();
+		assert!(registry.unregister_handler("a").is_err());
+		assert!(registry.get_handler("a").is_none());
+		assert!(registry.get_handler("b").is_some());
+		assert_eq!(registry.handler_count(), 1);
 	}
 }
