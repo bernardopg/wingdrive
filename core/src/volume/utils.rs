@@ -22,7 +22,7 @@ pub fn parse_size_string(size_str: &str) -> VolumeResult<u64> {
 		return Ok(0);
 	}
 
-	let size_str = size_str.replace(",", ""); // Remove commas
+	let size_str = normalize_decimal_comma(size_str);
 	let (number_part, unit) = if let Some(pos) = size_str.find(char::is_alphabetic) {
 		(&size_str[..pos], &size_str[pos..])
 	} else {
@@ -40,6 +40,7 @@ pub fn parse_size_string(size_str: &str) -> VolumeResult<u64> {
 		"G" | "GB" | "GI" => 1024 * 1024 * 1024,
 		"T" | "TB" | "TI" => 1024u64.pow(4),
 		"P" | "PB" | "PI" => 1024u64.pow(5),
+		"E" | "EB" | "EI" => 1024u64.pow(6),
 		_ => {
 			warn!("Unknown size unit: {}", unit);
 			1
@@ -47,6 +48,26 @@ pub fn parse_size_string(size_str: &str) -> VolumeResult<u64> {
 	};
 
 	Ok((number * multiplier as f64) as u64)
+}
+
+/// Read a decimal comma as a decimal point and drop thousands separators.
+///
+/// `df -h` follows the locale, so a pt_BR or de_DE host prints "1,5G". Removing every
+/// comma read that as 15G. A comma followed by one or two digits is a decimal comma;
+/// one followed by three digits groups thousands ("1,024K").
+fn normalize_decimal_comma(size_str: &str) -> String {
+	let mut out = String::with_capacity(size_str.len());
+	let mut rest = size_str;
+	while let Some(pos) = rest.find(',') {
+		out.push_str(&rest[..pos]);
+		rest = &rest[pos + 1..];
+		let digits = rest.chars().take_while(char::is_ascii_digit).count();
+		if digits != 3 && !out.contains('.') {
+			out.push('.');
+		}
+	}
+	out.push_str(rest);
+	out
 }
 
 /// Check if a filesystem should be considered a system filesystem
@@ -333,6 +354,130 @@ mod tests {
 			(1.5 * 1024.0 * 1024.0 * 1024.0) as u64
 		);
 		assert_eq!(parse_size_string("-").unwrap(), 0);
+	}
+
+	#[test]
+	fn sizes_accept_locale_commas_binary_suffixes_and_reject_garbage() {
+		let gib = 1024u64.pow(3);
+		// Regression: "1,5G" from a pt_BR df was read as 15G.
+		assert_eq!(parse_size_string("1,5G").unwrap(), gib + gib / 2);
+		assert_eq!(parse_size_string("0,25T").unwrap(), 1024u64.pow(4) / 4);
+		assert_eq!(parse_size_string("1,024K").unwrap(), 1024 * 1024);
+		assert_eq!(parse_size_string("1,048,576").unwrap(), 1_048_576);
+		assert_eq!(parse_size_string("931Gi").unwrap(), 931 * gib);
+		assert_eq!(parse_size_string("2TB").unwrap(), 2 * 1024u64.pow(4));
+		assert_eq!(parse_size_string("1P").unwrap(), 1024u64.pow(5));
+		assert_eq!(parse_size_string("1E").unwrap(), 1024u64.pow(6));
+		assert_eq!(parse_size_string("12B").unwrap(), 12);
+		assert_eq!(
+			parse_size_string("3Q").unwrap(),
+			3,
+			"unknown units count bytes"
+		);
+		assert_eq!(parse_size_string("").unwrap(), 0);
+		assert_eq!(parse_size_string("none").unwrap(), 0);
+		assert!(parse_size_string("1.2.3G").is_err());
+		assert!(parse_size_string("12%").is_err());
+	}
+
+	#[test]
+	fn virtual_and_system_filesystems_are_recognised() {
+		for fs in [
+			"devfs",
+			"sysfs",
+			"TMPFS",
+			"overlay",
+			"fuse",
+			"cgroup2",
+			"squashfs",
+			"efivarfs",
+			"autofs",
+			"nsfs",
+			"map auto_home",
+			"auto_master",
+		] {
+			assert!(is_virtual_filesystem(fs), "{fs}");
+		}
+		for fs in ["ext4", "btrfs", "zfs", "nfs4", "fuse.sshfs"] {
+			assert!(!is_virtual_filesystem(fs), "{fs}");
+		}
+		for fs in ["/dev", "/sys", "/tmp", "/var/tmp"] {
+			assert!(is_system_filesystem(fs), "{fs}");
+		}
+		assert!(!is_system_filesystem("/dev/sda1"));
+	}
+
+	#[test]
+	fn every_filesystem_name_maps_to_its_type() {
+		let cases = [
+			("APFS", FileSystem::APFS),
+			("zfs", FileSystem::ZFS),
+			("ReFS", FileSystem::ReFS),
+			("ntfs", FileSystem::NTFS),
+			("ext2", FileSystem::Ext4),
+			("ext3", FileSystem::Ext4),
+			("xfs", FileSystem::Other("XFS".into())),
+			("vfat", FileSystem::FAT32),
+			("fat32", FileSystem::FAT32),
+			("exfat", FileSystem::ExFAT),
+			("hfsplus", FileSystem::Other("HFS+".into())),
+			("hfs+", FileSystem::Other("HFS+".into())),
+			("nfs4", FileSystem::Other("nfs4".into())),
+		];
+		for (name, expected) in cases {
+			assert_eq!(parse_filesystem_type(name), expected, "{name}");
+		}
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn nested_app_mounts_are_hidden_and_user_folders_are_not() {
+		for path in [
+			"/var/lib/docker/overlay2/abc/merged",
+			"/run/containerd/io.containerd/x",
+			"/var/lib/kubelet/pods/1",
+			"/var/lib/snap/core",
+			"/home/.snapshots/12/snapshot",
+			"/tank/.zfs/snapshot/daily",
+			"/mnt/pool/ix-applications",
+		] {
+			assert!(is_nested_app_mount(Path::new(path)), "{path}");
+		}
+		for path in ["/home/alice/docker", "/mnt/pool/snapshots", "/media/usb"] {
+			assert!(!is_nested_app_mount(Path::new(path)), "{path}");
+		}
+		for path in [
+			"/run/user/1000",
+			"/var/cache/pacman",
+			"/var/lib/systemd/x",
+			"/lost+found",
+		] {
+			assert!(is_system_mount_point(Path::new(path)), "{path}");
+		}
+		assert!(!is_system_mount_point(Path::new("/media/usb")));
+	}
+
+	#[tokio::test]
+	async fn async_marker_reader_matches_the_sync_one() {
+		let volume = tempfile::tempdir().unwrap();
+		let library = Uuid::new_v4();
+		let id = read_or_create_dotfile(volume.path(), Uuid::new_v4(), Some(library))
+			.await
+			.unwrap();
+		assert_eq!(
+			read_or_create_dotfile_sync(volume.path(), Uuid::new_v4(), None),
+			Some(id)
+		);
+		let marker: WingDriveVolumeId = serde_json::from_reader(
+			std::fs::File::open(crate::branding::volume_id_file(volume.path())).unwrap(),
+		)
+		.unwrap();
+		assert_eq!(marker.library_id, library);
+		assert!(
+			read_or_create_dotfile(&volume.path().join("missing"), Uuid::new_v4(), None)
+				.await
+				.is_none()
+		);
 	}
 
 	#[test]

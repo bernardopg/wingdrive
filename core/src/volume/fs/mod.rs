@@ -129,3 +129,124 @@ pub(crate) fn volume_guid(path: &Path) -> Option<String> {
 			.into_owned(),
 	)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::volume::types::VolumeFingerprint;
+	use std::path::PathBuf;
+
+	fn volume(file_system: FileSystem, mount: &str) -> Volume {
+		let mut volume = Volume::new(
+			uuid::Uuid::new_v4(),
+			VolumeFingerprint::from_hex("abc"),
+			"test".into(),
+			PathBuf::from(mount),
+		);
+		volume.file_system = file_system;
+		volume
+	}
+
+	#[test]
+	fn every_filesystem_gets_a_handler_that_checks_mount_points() {
+		let filesystems = [
+			FileSystem::APFS,
+			FileSystem::Btrfs,
+			FileSystem::ZFS,
+			FileSystem::ReFS,
+			FileSystem::NTFS,
+			FileSystem::Ext4,
+			FileSystem::FAT32,
+			FileSystem::ExFAT,
+			FileSystem::Other("xfs".into()),
+		];
+		for file_system in filesystems {
+			let mut volume = volume(file_system.clone(), "/mnt/disk");
+			volume.mount_points = vec![PathBuf::from("/media/alias")];
+			assert!(
+				contains_path(&volume, Path::new("/mnt/disk/a/b")),
+				"{file_system:?}"
+			);
+			assert!(
+				contains_path(&volume, Path::new("/media/alias/c")),
+				"{file_system:?}"
+			);
+			assert!(
+				!contains_path(&volume, Path::new("/mnt/diskette")),
+				"{file_system:?}"
+			);
+			assert!(volume.contains_path(&PathBuf::from("/mnt/disk")));
+			let _strategy = get_copy_strategy(&file_system);
+		}
+	}
+
+	#[tokio::test]
+	async fn generic_handler_compares_device_ids() {
+		let dir = tempfile::tempdir().unwrap();
+		let a = dir.path().join("a");
+		let b = dir.path().join("b");
+		std::fs::write(&a, b"a").unwrap();
+		std::fs::write(&b, b"b").unwrap();
+		let other = FileSystem::Other("generic".into());
+
+		#[cfg(unix)]
+		assert!(same_physical_storage(&a, &b, &other).await);
+		assert!(!same_physical_storage(&a, &dir.path().join("missing"), &other).await);
+
+		let mut vol = volume(other, "/");
+		get_filesystem_handler(&FileSystem::Ext4)
+			.enhance_volume(&mut vol)
+			.await
+			.unwrap();
+		assert_eq!(vol.name, "test");
+	}
+
+	#[test]
+	fn volume_utilities_resolve_relative_paths_and_the_deepest_volume() {
+		use crate::volume::{util, VolumeExt};
+
+		let mut root = volume(FileSystem::Ext4, "/");
+		root.available_space = 100;
+		let mut data = volume(FileSystem::Ext4, "/mnt/data");
+		data.mount_points = vec![PathBuf::from("/srv/data")];
+
+		assert!(root.has_space(100));
+		assert!(!root.has_space(101));
+		assert!(VolumeExt::contains_path(&data, Path::new("/mnt/data/x")));
+		assert!(util::is_path_on_volume(Path::new("/srv/data/x"), &data));
+		assert_eq!(
+			util::relative_path_on_volume(Path::new("/mnt/data/a/b"), &data),
+			Some(PathBuf::from("a/b"))
+		);
+		assert_eq!(
+			util::relative_path_on_volume(Path::new("/srv/data/c"), &data),
+			Some(PathBuf::from("c"))
+		);
+		assert_eq!(
+			util::relative_path_on_volume(Path::new("/opt/x"), &data),
+			None
+		);
+
+		let volumes = [root.clone(), data.clone()];
+		let found =
+			util::find_volume_for_path(Path::new("/mnt/data/file"), volumes.iter()).unwrap();
+		assert_eq!(found.mount_point, PathBuf::from("/mnt/data"));
+		let found = util::find_volume_for_path(Path::new("/etc/hosts"), volumes.iter()).unwrap();
+		assert_eq!(found.mount_point, PathBuf::from("/"));
+		assert!(util::find_volume_for_path(Path::new("/x"), [data].iter()).is_none());
+	}
+
+	#[tokio::test]
+	async fn availability_needs_a_mounted_existing_mount_point() {
+		use crate::volume::VolumeExt;
+
+		let dir = tempfile::tempdir().unwrap();
+		let mut vol = volume(FileSystem::Ext4, dir.path().to_str().unwrap());
+		assert!(vol.is_available().await);
+		vol.is_mounted = false;
+		assert!(!vol.is_available().await);
+		vol.is_mounted = true;
+		vol.mount_point = dir.path().join("gone");
+		assert!(!vol.is_available().await);
+	}
+}

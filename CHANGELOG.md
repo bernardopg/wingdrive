@@ -42,6 +42,21 @@ version in the workspace manifests and the matching `v*` git tag.
   in other folders whose names start the same way (`docs-old` for `docs`).
 - Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
   while one is sending, and pressing Space on a task's actions button no longer opens the task.
+- OneDrive storage can be added again; every attempt failed before (#613).
+- Cloud storage that the library already has is refused instead of replacing its saved
+  credentials (#613).
+- After a restart, Dropbox and OneDrive storage added without a folder opens at the top of the
+  drive instead of a folder named "root", and Azure and Google Cloud Storage keep their custom
+  endpoint and folder (#613).
+- Deleting a cloud folder that holds files asks for a recursive delete, as local folders do.
+  Before, the whole folder was deleted (#613).
+- Drive sizes are right on systems in Portuguese and other languages that write "1,5G"; they
+  showed ten times too large (#613).
+- Drives mounted at a path with spaces are listed under their full path, and NVMe and SD card
+  drives show their disk type (#613).
+- Location exports include tags applied to a file's content, and tags applied through the
+  tagging API land on the file they name (#613).
+- Copying on a drive without copy-on-write (ext4) no longer reports an instant clone (#613).
 
 ### Security
 

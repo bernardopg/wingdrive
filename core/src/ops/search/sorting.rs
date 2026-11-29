@@ -139,3 +139,84 @@ impl RelevanceCalculator {
 		0.0
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use chrono::{Duration, Utc};
+
+	#[test]
+	fn sort_options_map_to_columns_and_directions() {
+		let cases = [
+			(SortField::Name, SortDirection::Asc, "name", Order::Asc),
+			(SortField::Size, SortDirection::Desc, "size", Order::Desc),
+			(
+				SortField::ModifiedAt,
+				SortDirection::Asc,
+				"modified_at",
+				Order::Asc,
+			),
+			(
+				SortField::CreatedAt,
+				SortDirection::Desc,
+				"created_at",
+				Order::Desc,
+			),
+			(
+				SortField::IndexedAt,
+				SortDirection::Asc,
+				"indexed_at",
+				Order::Asc,
+			),
+			// Relevance always puts the newest first.
+			(
+				SortField::Relevance,
+				SortDirection::Asc,
+				"modified_at",
+				Order::Desc,
+			),
+		];
+		for (field, direction, column, order) in cases {
+			let built = SortBuilder::default()
+				.apply_sort(&SortOptions { field, direction })
+				.secondary_by_name()
+				.build();
+			assert_eq!(built.len(), 2);
+			assert_eq!(built[0].0, column);
+			assert_eq!(built[0].1, order);
+			assert_eq!(built[1], ("name".to_string(), Order::Asc));
+		}
+	}
+
+	#[test]
+	fn filename_scores_rank_exact_prefix_substring_and_word_matches() {
+		let calc = RelevanceCalculator::new("Report".into());
+		assert_eq!(calc.calculate_filename_score("report"), 1.0);
+		assert_eq!(calc.calculate_filename_score("Report 2024.pdf"), 0.9);
+		assert_eq!(calc.calculate_filename_score("final-report.pdf"), 0.7);
+		assert_eq!(calc.calculate_filename_score("summary.pdf"), 0.0);
+
+		let words = RelevanceCalculator::new("tax inv".into());
+		// "tax" prefixes one word and "inv" sits inside another.
+		let score = words.calculate_filename_score("taxes 2024 reinvoice");
+		assert!((score - 0.4).abs() < 1e-6, "{score}");
+		assert_eq!(
+			RelevanceCalculator::new("   ".into()).calculate_filename_score("a b"),
+			0.0
+		);
+		assert_eq!(
+			RelevanceCalculator::new("".into()).calculate_user_preference_boost(1),
+			0.0
+		);
+	}
+
+	#[test]
+	fn recency_boost_shrinks_with_age() {
+		let calc = RelevanceCalculator::new("x".into());
+		let now = Utc::now();
+		assert_eq!(calc.calculate_recency_boost(now), 0.2);
+		assert_eq!(calc.calculate_recency_boost(now - Duration::days(3)), 0.1);
+		assert_eq!(calc.calculate_recency_boost(now - Duration::days(20)), 0.05);
+		assert_eq!(calc.calculate_recency_boost(now - Duration::days(60)), 0.0);
+	}
+}

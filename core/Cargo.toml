@@ -239,5 +239,7 @@ path = "src/bin/daemon.rs"
 
 [dev-dependencies]
 axum              = { workspace = true }
+# The in-memory service lets the cloud backend tests run without network access.
+opendal           = { version = "0.59.3", features = ["services-memory"] }
 pretty_assertions = "1.4"
 tempfile          = "3.14"

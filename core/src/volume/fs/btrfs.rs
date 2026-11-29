@@ -343,4 +343,69 @@ Label: 'MyVolume'  uuid: 12345678-1234-1234-1234-123456789abc
 		assert_eq!(info.subvolume_id, 256);
 		assert_eq!(info.generation, 123);
 	}
+
+	#[test]
+	fn filesystem_info_without_label_lists_every_device() {
+		let output = "Label: none  uuid: aaaabbbb-cccc-dddd-eeee-ffff00001111
+	Total devices 2 FS bytes used 1.00TiB
+	devid    1 size 2.00TiB used 1.10TiB path /dev/sda
+	devid    2 size 2.00TiB used 1.10TiB path /dev/sdb
+";
+		let info = parse_btrfs_filesystem_info(output).unwrap();
+		assert_eq!(info.uuid, "aaaabbbb-cccc-dddd-eeee-ffff00001111");
+		assert_eq!(info.label, None);
+		assert_eq!(info.devices, vec!["/dev/sda", "/dev/sdb"]);
+	}
+
+	#[test]
+	fn filesystem_info_without_uuid_is_an_error() {
+		assert!(parse_btrfs_filesystem_info("").is_err());
+		assert!(parse_btrfs_filesystem_info("Label: 'x'\n").is_err());
+	}
+
+	#[test]
+	fn top_level_subvolume_has_no_parent() {
+		let output = "/
+	Name: 			<FS_TREE>
+	UUID: 			-
+	Parent UUID: 		-
+	Subvolume ID: 		5
+	Generation: 		not-a-number
+";
+		let info = parse_subvolume_info(output).unwrap();
+		assert_eq!(info.name, "<FS_TREE>");
+		assert_eq!(info.parent_uuid, None);
+		assert_eq!(info.creation_time, None);
+		assert_eq!(info.subvolume_id, 5);
+		assert_eq!(info.generation, 0);
+	}
+
+	#[tokio::test]
+	async fn handler_matches_mount_points_and_rejects_paths_outside_btrfs() {
+		use super::super::FilesystemHandler;
+
+		let handler = BtrfsHandler::new();
+		let mut volume = Volume::new(
+			uuid::Uuid::new_v4(),
+			crate::volume::types::VolumeFingerprint::from_hex("abc"),
+			"btrfs".into(),
+			PathBuf::from("/mnt/pool"),
+		);
+		volume.mount_points = vec![PathBuf::from("/home")];
+		assert!(handler.contains_path(&volume, Path::new("/mnt/pool/a")));
+		assert!(handler.contains_path(&volume, Path::new("/home/user")));
+		assert!(!handler.contains_path(&volume, Path::new("/srv")));
+		let _strategy = handler.get_copy_strategy();
+
+		// `btrfs` fails, or is missing, for a path that does not exist.
+		let missing = Path::new("/nonexistent-wing-btrfs/a");
+		assert!(!FilesystemHandler::same_physical_storage(&handler, missing, missing).await);
+		assert!(!matches!(
+			handler.get_subvolume_info(missing).await,
+			Ok(Some(_))
+		));
+		let _ = handler.supports_reflinks(missing).await;
+		volume.mount_point = missing.to_path_buf();
+		assert!(enhance_volume_from_mount(&mut volume).await.is_ok());
+	}
 }
