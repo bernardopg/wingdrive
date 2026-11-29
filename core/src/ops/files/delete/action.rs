@@ -75,7 +75,7 @@ impl LibraryAction for FileDeleteAction {
 	async fn validate(
 		&self,
 		_library: &std::sync::Arc<crate::library::Library>,
-		_context: std::sync::Arc<crate::context::CoreContext>,
+		context: std::sync::Arc<crate::context::CoreContext>,
 	) -> Result<crate::infra::action::ValidationResult, ActionError> {
 		// Validate targets
 		if self.targets.paths.is_empty() {
@@ -104,6 +104,18 @@ impl LibraryAction for FileDeleteAction {
 					});
 				}
 			}
+			// Cloud backends delete a folder with everything in it too, and the check
+			// above only read local paths.
+			for path in self.targets.paths.iter().filter(|p| p.is_cloud()) {
+				if cloud_folder_has_contents(&context, path).await {
+					return Err(ActionError::Validation {
+						field: "recursive".to_string(),
+						message: format!(
+							"{path} is a folder with contents; deleting it needs recursive"
+						),
+					});
+				}
+			}
 		}
 
 		Ok(crate::infra::action::ValidationResult::Success { metadata: None })
@@ -125,5 +137,35 @@ async fn folder_has_contents(path: &std::path::Path) -> bool {
 		Ok(mut entries) => entries.next_entry().await.ok().flatten().is_some(),
 		// An unreadable folder may still hold files, so treat it as not empty.
 		Err(_) => true,
+	}
+}
+
+/// Whether a cloud path names a folder that holds anything.
+///
+/// A path whose volume or metadata cannot be read counts as empty, so the job reports
+/// the failure itself.
+async fn cloud_folder_has_contents(context: &CoreContext, path: &WingPath) -> bool {
+	let Some((service, identifier, cloud_path)) = path.as_cloud() else {
+		return false;
+	};
+	let Some(volume) = context
+		.volume_manager
+		.find_cloud_volume(service, identifier)
+		.await
+	else {
+		return false;
+	};
+	let Some(backend) = volume.backend.as_ref() else {
+		return false;
+	};
+	let cloud_path = std::path::Path::new(cloud_path);
+	match backend.metadata(cloud_path).await {
+		Ok(metadata) if metadata.kind == crate::ops::indexing::state::EntryKind::Directory => {
+			backend
+				.read_dir(cloud_path)
+				.await
+				.is_ok_and(|entries| !entries.is_empty())
+		}
+		_ => false,
 	}
 }

@@ -383,6 +383,11 @@ impl CopyStrategyRouter {
 						// Same-storage copy - describe based on filesystem
 						if let Some(vm) = volume_manager {
 							if let Some(volume) = vm.volume_for_path(source_path).await {
+								// `select_strategy` streams on filesystems without copy-on-write,
+								// so the description must not promise a fast copy there.
+								if !volume.supports_fast_copy() {
+									return "Streaming copy (same storage, no CoW)".to_string();
+								}
 								return match volume.file_system {
 									crate::volume::types::FileSystem::APFS => {
 										"Fast copy (APFS clone)".to_string()
@@ -490,12 +495,29 @@ impl CopyStrategyRouter {
 							is_atomic: true,
 						}
 					} else {
-						// Same-storage copy - use fast copy (APFS clone, etc.)
-						PerformanceEstimate {
-							speed_category: SpeedCategory::Instant, // APFS clones are instant
-							supports_resume: false,
-							requires_network: false,
-							is_atomic: true,
+						// `select_strategy` clones only on copy-on-write filesystems and streams
+						// elsewhere, which is neither instant nor atomic.
+						let clones = match volume_manager {
+							Some(vm) => vm
+								.volume_for_path(source_path)
+								.await
+								.is_none_or(|volume| volume.supports_fast_copy()),
+							None => true,
+						};
+						if clones {
+							PerformanceEstimate {
+								speed_category: SpeedCategory::Instant, // APFS clones are instant
+								supports_resume: false,
+								requires_network: false,
+								is_atomic: true,
+							}
+						} else {
+							PerformanceEstimate {
+								speed_category: SpeedCategory::LocalDisk,
+								supports_resume: true,
+								requires_network: false,
+								is_atomic: false,
+							}
 						}
 					}
 				} else {
@@ -532,4 +554,261 @@ pub enum SpeedCategory {
 	LocalDisk,
 	/// Network transfers
 	Network,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn here(path: &str) -> WingPath {
+		WingPath::local(path)
+	}
+
+	fn elsewhere(path: &str) -> WingPath {
+		WingPath::new("wing-test-other-device".to_string(), path)
+	}
+
+	#[tokio::test]
+	async fn cross_device_paths_use_the_network() {
+		let (src, dst) = (here("/a"), elsewhere("/b"));
+		let estimate =
+			CopyStrategyRouter::estimate_performance(&src, &dst, false, &CopyMethod::Auto, None)
+				.await;
+		assert_eq!(estimate.speed_category, SpeedCategory::Network);
+		assert!(estimate.requires_network);
+		assert!(estimate.supports_resume);
+		for (is_move, expected) in [
+			(false, "Cross-device transfer"),
+			(true, "Cross-device move"),
+		] {
+			assert_eq!(
+				CopyStrategyRouter::describe_strategy(&src, &dst, is_move, &CopyMethod::Auto, None)
+					.await,
+				expected
+			);
+		}
+		let _ =
+			CopyStrategyRouter::select_strategy(&src, &dst, false, &CopyMethod::Auto, None).await;
+	}
+
+	#[tokio::test]
+	async fn explicit_methods_are_respected_on_one_device() {
+		let (src, dst) = (here("/a"), here("/b"));
+		let cases = [
+			(
+				CopyMethod::Atomic,
+				true,
+				SpeedCategory::Instant,
+				true,
+				"User-requested atomic move",
+			),
+			(
+				CopyMethod::Atomic,
+				false,
+				SpeedCategory::FastLocal,
+				true,
+				"User-requested atomic fast copy",
+			),
+			(
+				CopyMethod::Streaming,
+				true,
+				SpeedCategory::LocalDisk,
+				false,
+				"User-requested streaming move",
+			),
+			(
+				CopyMethod::Streaming,
+				false,
+				SpeedCategory::LocalDisk,
+				false,
+				"User-requested streaming copy",
+			),
+		];
+		for (method, is_move, speed, atomic, description) in cases {
+			let estimate =
+				CopyStrategyRouter::estimate_performance(&src, &dst, is_move, &method, None).await;
+			assert_eq!(estimate.speed_category, speed, "{description}");
+			assert_eq!(estimate.is_atomic, atomic, "{description}");
+			assert!(!estimate.requires_network);
+			assert_eq!(
+				CopyStrategyRouter::describe_strategy(&src, &dst, is_move, &method, None).await,
+				description
+			);
+			let _ = CopyStrategyRouter::select_strategy(&src, &dst, is_move, &method, None).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn automatic_choice_without_volume_info_streams_across_storage() {
+		let (src, dst) = (here("/a"), here("/b"));
+		let estimate =
+			CopyStrategyRouter::estimate_performance(&src, &dst, true, &CopyMethod::Auto, None)
+				.await;
+		assert_eq!(estimate.speed_category, SpeedCategory::LocalDisk);
+		assert!(estimate.supports_resume);
+		assert_eq!(
+			CopyStrategyRouter::describe_strategy(&src, &dst, true, &CopyMethod::Auto, None).await,
+			"Streaming move (cross-storage)"
+		);
+		assert_eq!(
+			CopyStrategyRouter::describe_strategy(&src, &dst, false, &CopyMethod::Auto, None).await,
+			"Streaming copy (cross-storage)"
+		);
+
+		let cloud = WingPath::cloud(
+			crate::volume::backend::CloudServiceType::S3,
+			"bucket".into(),
+			"a.txt",
+		);
+		let estimate =
+			CopyStrategyRouter::estimate_performance(&cloud, &dst, false, &CopyMethod::Auto, None)
+				.await;
+		assert_eq!(estimate.speed_category, SpeedCategory::LocalDisk);
+		assert!(!estimate.supports_resume);
+		assert_eq!(
+			CopyStrategyRouter::describe_strategy(&cloud, &dst, false, &CopyMethod::Auto, None)
+				.await,
+			"Streaming copy"
+		);
+		for is_move in [false, true] {
+			let _ =
+				CopyStrategyRouter::select_strategy(&src, &dst, is_move, &CopyMethod::Auto, None)
+					.await;
+			let _ =
+				CopyStrategyRouter::select_strategy(&cloud, &dst, is_move, &CopyMethod::Auto, None)
+					.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn same_storage_descriptions_follow_the_chosen_strategy() {
+		use crate::{
+			infra::event::EventBus,
+			volume::types::{FileSystem, Volume, VolumeFingerprint},
+		};
+
+		let cases = [
+			(
+				FileSystem::Ext4,
+				false,
+				"Streaming copy (same storage, no CoW)",
+				SpeedCategory::LocalDisk,
+			),
+			// ReFS clones only with block cloning, which this volume lacks.
+			(
+				FileSystem::ReFS,
+				false,
+				"Streaming copy (same storage, no CoW)",
+				SpeedCategory::LocalDisk,
+			),
+			(
+				FileSystem::ReFS,
+				true,
+				"Fast copy (ReFS block clone)",
+				SpeedCategory::Instant,
+			),
+			(
+				FileSystem::Btrfs,
+				false,
+				"Fast copy (Btrfs reflink)",
+				SpeedCategory::Instant,
+			),
+			(
+				FileSystem::ZFS,
+				false,
+				"Fast copy (ZFS clone)",
+				SpeedCategory::Instant,
+			),
+		];
+		for (file_system, block_cloning, expected, speed) in cases {
+			let dir = tempfile::tempdir().unwrap();
+			let root = dir.path().canonicalize().unwrap();
+			std::fs::write(root.join("a.txt"), b"a").unwrap();
+			std::fs::write(root.join("b.txt"), b"b").unwrap();
+
+			let manager = VolumeManager::new(
+				uuid::Uuid::new_v4(),
+				Default::default(),
+				Arc::new(EventBus::default()),
+			);
+			let mut volume = Volume::new(
+				uuid::Uuid::new_v4(),
+				VolumeFingerprint::from_hex(format!("{file_system}-{block_cloning}")),
+				"Test".into(),
+				root.clone(),
+			);
+			volume.file_system = file_system.clone();
+			volume.supports_block_cloning = block_cloning;
+			manager.register_cloud_volume(volume).await;
+
+			let src = WingPath::local(root.join("a.txt"));
+			let dst = WingPath::local(root.join("b.txt"));
+			let method = CopyMethod::Auto;
+			// Regression: the description and estimate promised a fast, atomic copy on
+			// filesystems the strategy streams on.
+			let described =
+				CopyStrategyRouter::describe_strategy(&src, &dst, false, &method, Some(&manager))
+					.await;
+			let (_, metadata) = CopyStrategyRouter::select_strategy_with_metadata(
+				&src,
+				&dst,
+				false,
+				&method,
+				Some(&manager),
+			)
+			.await;
+			let estimate = CopyStrategyRouter::estimate_performance(
+				&src,
+				&dst,
+				false,
+				&method,
+				Some(&manager),
+			)
+			.await;
+			assert_eq!(described, expected, "{file_system:?}");
+			assert_eq!(metadata.strategy_description, expected, "{file_system:?}");
+			assert_eq!(estimate.speed_category, speed, "{file_system:?}");
+			assert_eq!(estimate.is_atomic, speed == SpeedCategory::Instant);
+			assert!(!metadata.is_cross_volume);
+
+			assert_eq!(
+				CopyStrategyRouter::describe_strategy(&src, &dst, true, &method, Some(&manager))
+					.await,
+				"Atomic move (same storage)"
+			);
+			let (_, moved) = CopyStrategyRouter::select_strategy_with_metadata(
+				&src,
+				&dst,
+				true,
+				&method,
+				Some(&manager),
+			)
+			.await;
+			assert_eq!(moved.strategy_name, "LocalMove");
+			for method in [CopyMethod::Atomic, CopyMethod::Streaming] {
+				for is_move in [false, true] {
+					let (_, metadata) = CopyStrategyRouter::select_strategy_with_metadata(
+						&src,
+						&dst,
+						is_move,
+						&method,
+						Some(&manager),
+					)
+					.await;
+					assert!(!metadata.is_cross_volume);
+					assert_eq!(metadata.copy_method, method);
+				}
+			}
+			for is_move in [false, true] {
+				let _ = CopyStrategyRouter::select_strategy(
+					&src,
+					&dst,
+					is_move,
+					&method,
+					Some(&manager),
+				)
+				.await;
+			}
+		}
+	}
 }
