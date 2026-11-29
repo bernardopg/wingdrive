@@ -510,4 +510,143 @@ mod tests {
 		let b = PairingCode::from_string(&hyphenated).unwrap();
 		assert_eq!(a.session_id(), b.session_id());
 	}
+	#[test]
+	fn generated_codes_round_trip_through_words_and_qr() {
+		let node = iroh::SecretKey::generate().public();
+		let code = PairingCode::generate().unwrap().with_node_id(node);
+		assert!(!code.is_expired());
+		assert_eq!(code.node_id(), Some(node));
+
+		let parsed = PairingCode::from_string(&code.to_string()).unwrap();
+		assert_eq!(parsed.secret(), code.secret());
+		assert_eq!(parsed.session_id(), code.session_id());
+		assert_eq!(parsed.node_id(), None);
+
+		let scanned = PairingCode::from_qr_json(&code.to_qr_json()).unwrap();
+		assert_eq!(scanned.session_id(), code.session_id());
+		assert_eq!(scanned.node_id(), Some(node));
+
+		// A QR code without a node ID is a local pairing code.
+		let local = PairingCode::generate().unwrap();
+		let scanned = PairingCode::from_qr_json(&local.to_qr_json()).unwrap();
+		assert_eq!(scanned.node_id(), None);
+		assert_eq!(scanned.as_display(), local.as_display());
+	}
+
+	#[test]
+	fn malformed_codes_are_refused() {
+		for code in ["", "   ", "one two three"] {
+			assert!(PairingCode::from_string(code).is_err(), "{code:?}");
+		}
+		// Twelve valid words with a wrong checksum.
+		assert!(PairingCode::from_string(
+			"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"
+		)
+		.is_err());
+		assert!(PairingCode::from_string(
+			"notaword abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+		)
+		.is_err());
+
+		let words = PairingCode::generate().unwrap().to_string();
+		for json in [
+			"not json".to_string(),
+			r#"{"version":2}"#.to_string(),
+			serde_json::json!({ "words": words, "node_id": "not-a-node" }).to_string(),
+		] {
+			assert!(PairingCode::from_qr_json(&json).is_err(), "{json}");
+		}
+	}
+
+	#[test]
+	fn a_code_expires_after_its_deadline() {
+		let mut code = PairingCode::generate().unwrap();
+		code.expires_at = Utc::now() - chrono::Duration::seconds(1);
+		assert!(code.is_expired());
+	}
+
+	#[test]
+	fn states_display_short_byte_lists_and_truncate_long_ones() {
+		let short = PairingState::ChallengeReceived {
+			challenge: vec![1, 2],
+		};
+		assert_eq!(short.to_string(), "ChallengeReceived { challenge: [1, 2] }");
+		let long = PairingState::ChallengeReceived {
+			challenge: vec![0; 32],
+		};
+		assert_eq!(
+			long.to_string(),
+			"ChallengeReceived { challenge: [32 items (truncated)] }"
+		);
+		let pending = PairingState::ResponsePending {
+			challenge: vec![9],
+			response_data: vec![0; 64],
+			remote_node_id: None,
+		};
+		assert_eq!(
+			pending.to_string(),
+			"ResponsePending { challenge: [9], response_data: [64 items (truncated)], .. }"
+		);
+		let pending = PairingState::ResponsePending {
+			challenge: vec![0; 9],
+			response_data: vec![3],
+			remote_node_id: None,
+		};
+		assert_eq!(
+			pending.to_string(),
+			"ResponsePending { challenge: [9 items (truncated)], response_data: [3], .. }"
+		);
+		assert_eq!(PairingState::Completed.to_string(), "Completed");
+
+		let id = Uuid::new_v4();
+		let session = PairingSession {
+			id,
+			state: PairingState::Scanning,
+			remote_device_id: None,
+			remote_device_info: None,
+			remote_public_key: None,
+			shared_secret: Some(vec![1; 32]),
+			created_at: Utc::now(),
+		};
+		let shown = session.to_string();
+		assert!(shown.contains(&id.to_string()));
+		assert!(shown.contains("shared_secret: [PRESENT]"));
+		assert!(!shown.contains("1, 1"));
+	}
+
+	#[test]
+	fn advertisements_parse_their_node_ids() {
+		let node = iroh::SecretKey::generate().public();
+		let advertisement = |node_id: String, addr_node_id: String| PairingAdvertisement {
+			node_id,
+			node_addr_info: EndpointAddrInfo {
+				node_id: addr_node_id,
+				direct_addresses: vec![],
+				relay_url: None,
+			},
+			device_info: DeviceInfo {
+				device_id: Uuid::new_v4(),
+				device_name: "Laptop".to_string(),
+				device_slug: "laptop".to_string(),
+				device_type: crate::service::network::device::DeviceType::Laptop,
+				os_version: "linux".to_string(),
+				app_version: "3.9.0".to_string(),
+				network_fingerprint: NetworkFingerprint {
+					node_id: node.to_string(),
+					public_key_hash: "hash".to_string(),
+				},
+				last_seen: Utc::now(),
+			},
+			expires_at: Utc::now(),
+			created_at: Utc::now(),
+		};
+
+		let good = advertisement(node.to_string(), node.to_string());
+		assert_eq!(good.node_id().unwrap(), node);
+		assert_eq!(good.node_addr().unwrap().id, node);
+
+		let bad = advertisement("bad".to_string(), "bad".to_string());
+		assert!(bad.node_id().is_err());
+		assert!(bad.node_addr().is_err());
+	}
 }

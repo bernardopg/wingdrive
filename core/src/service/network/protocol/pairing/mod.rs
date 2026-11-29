@@ -11,6 +11,8 @@ pub mod vouching_queue;
 
 #[cfg(test)]
 mod pairing_session_test;
+#[cfg(test)]
+mod proxy_pairing_test;
 
 /// Maximum message size for pairing protocol (1MB)
 /// Prevents DoS attacks via oversized message claims

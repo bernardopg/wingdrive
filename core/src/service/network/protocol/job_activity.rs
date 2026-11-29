@@ -30,6 +30,10 @@ use uuid::Uuid;
 
 pub use super::super::core::JOB_ACTIVITY_ALPN;
 
+/// Largest subscribe frame the handler reads. The length comes from the peer
+/// before its device is looked up, so it is checked before allocating.
+const MAX_SUBSCRIBE_SIZE: usize = 64 * 1024;
+
 /// Messages exchanged in the job activity protocol
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum JobActivityMessage {
@@ -105,6 +109,9 @@ pub enum RemoteJobEvent {
 
 /// Subscription information for a remote device
 struct Subscription {
+	/// The stream that owns this entry, so a replaced stream does not remove
+	/// its successor when it ends.
+	stream_id: Uuid,
 	node_id: EndpointId,
 	event_tx: tokio::sync::mpsc::UnboundedSender<JobActivityMessage>,
 	library_filter: Option<Uuid>,
@@ -413,6 +420,13 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 			return;
 		}
 		let msg_len = u32::from_be_bytes(len_buf) as usize;
+		if msg_len > MAX_SUBSCRIBE_SIZE {
+			warn!(
+				"Rejecting {} byte subscribe frame from node {}",
+				msg_len, remote_node_id
+			);
+			return;
+		}
 
 		let mut msg_buf = vec![0u8; msg_len];
 		if recv.read_exact(&mut msg_buf).await.is_err() {
@@ -455,8 +469,11 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 			}
 		};
 
-		// Store subscription
+		// A device that subscribes again replaces its old stream, which then
+		// sees its channel close and ends.
+		let stream_id = Uuid::new_v4();
 		let subscription = Subscription {
+			stream_id,
 			node_id: remote_node_id,
 			event_tx,
 			library_filter,
@@ -493,9 +510,14 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 			}
 		}
 
-		// Clean up subscription on disconnect
-		self.subscriptions.write().await.remove(&device_id);
-		info!("Device {} unsubscribed (stream closed)", device_id);
+		let mut subscriptions = self.subscriptions.write().await;
+		if subscriptions
+			.get(&device_id)
+			.is_some_and(|subscription| subscription.stream_id == stream_id)
+		{
+			subscriptions.remove(&device_id);
+			info!("Device {} unsubscribed (stream closed)", device_id);
+		}
 	}
 
 	async fn handle_request(&self, _: Uuid, _: Vec<u8>) -> Result<Vec<u8>> {
@@ -549,5 +571,334 @@ mod tests {
 				..
 			}
 		));
+	}
+	use crate::service::network::device::registry::tests::{pair_stale_phone, test_registry};
+	use tokio::io::DuplexStream;
+
+	struct Fixture {
+		handler: Arc<JobActivityProtocolHandler>,
+		bus: Arc<EventBus>,
+		device_id: Uuid,
+		node_id: EndpointId,
+		library_id: Uuid,
+		_dir: tempfile::TempDir,
+	}
+
+	async fn fixture() -> Fixture {
+		let (mut registry, dir) = test_registry();
+		let (device_id, node_id) = pair_stale_phone(&mut registry).await;
+		let bus = Arc::new(EventBus::default());
+		let library_id = Uuid::new_v4();
+		let handler = Arc::new(JobActivityProtocolHandler::new(
+			bus.clone(),
+			Arc::new(RwLock::new(registry)),
+			None,
+			Arc::default(),
+			Uuid::new_v4(),
+			Some(library_id),
+		));
+		Fixture {
+			handler,
+			bus,
+			device_id,
+			node_id,
+			library_id,
+			_dir: dir,
+		}
+	}
+
+	fn open(
+		handler: &Arc<JobActivityProtocolHandler>,
+		node_id: EndpointId,
+	) -> (DuplexStream, tokio::task::JoinHandle<()>) {
+		let (client, server) = tokio::io::duplex(64 * 1024);
+		let (read, write) = tokio::io::split(server);
+		let handler = handler.clone();
+		let task = tokio::spawn(async move {
+			handler
+				.handle_stream(Box::new(write), Box::new(read), node_id)
+				.await;
+		});
+		(client, task)
+	}
+
+	async fn write_frame(stream: &mut DuplexStream, payload: &[u8]) {
+		stream
+			.write_all(&(payload.len() as u32).to_be_bytes())
+			.await
+			.unwrap();
+		stream.write_all(payload).await.unwrap();
+		stream.flush().await.unwrap();
+	}
+
+	async fn subscribe(
+		f: &Fixture,
+		library_id: Option<Uuid>,
+	) -> (DuplexStream, tokio::task::JoinHandle<()>) {
+		let previous = f
+			.handler
+			.subscriptions
+			.read()
+			.await
+			.get(&f.device_id)
+			.map(|s| s.stream_id);
+		let (mut stream, task) = open(&f.handler, f.node_id);
+		let message = rmp_serde::to_vec(&JobActivityMessage::Subscribe { library_id }).unwrap();
+		write_frame(&mut stream, &message).await;
+		tokio::time::timeout(Duration::from_secs(5), async {
+			loop {
+				let current = f
+					.handler
+					.subscriptions
+					.read()
+					.await
+					.get(&f.device_id)
+					.map(|s| s.stream_id);
+				if current.is_some() && current != previous {
+					break;
+				}
+				tokio::time::sleep(Duration::from_millis(5)).await;
+			}
+		})
+		.await
+		.expect("the subscription is stored");
+		(stream, task)
+	}
+
+	async fn next_event(stream: &mut DuplexStream) -> Option<JobActivityMessage> {
+		let read = async {
+			let mut len = [0u8; 4];
+			stream.read_exact(&mut len).await.ok()?;
+			let mut payload = vec![0u8; u32::from_be_bytes(len) as usize];
+			stream.read_exact(&mut payload).await.ok()?;
+			rmp_serde::from_slice(&payload).ok()
+		};
+		tokio::time::timeout(Duration::from_millis(500), read)
+			.await
+			.ok()
+			.flatten()
+	}
+
+	fn queued(job_id: &str) -> Event {
+		Event::JobQueued {
+			job_id: job_id.to_string(),
+			job_type: "indexer".to_string(),
+			device_id: Uuid::new_v4(),
+		}
+	}
+
+	#[tokio::test]
+	async fn a_new_subscription_replaces_the_old_stream_and_keeps_receiving() {
+		let f = fixture().await;
+		let (_old, old_task) = subscribe(&f, None).await;
+		let (mut new, _new_task) = subscribe(&f, None).await;
+
+		// The replaced stream ends without removing its successor.
+		tokio::time::timeout(Duration::from_secs(5), old_task)
+			.await
+			.expect("the replaced stream ends")
+			.unwrap();
+		assert!(f
+			.handler
+			.subscriptions
+			.read()
+			.await
+			.contains_key(&f.device_id));
+
+		f.bus.emit(queued("job-1"));
+		match next_event(&mut new).await {
+			Some(JobActivityMessage::JobEvent {
+				library_id,
+				event: RemoteJobEvent::JobQueued { job_id, .. },
+				..
+			}) => {
+				assert_eq!(library_id, f.library_id);
+				assert_eq!(job_id, "job-1");
+			}
+			other => panic!("expected the queued job, got {other:?}"),
+		}
+	}
+
+	#[tokio::test]
+	async fn subscriptions_only_get_events_for_their_library() {
+		let f = fixture().await;
+		let (mut other, _task) = subscribe(&f, Some(Uuid::new_v4())).await;
+		f.bus.emit(queued("job-2"));
+		assert!(next_event(&mut other).await.is_none());
+
+		let (mut matching, _task) = subscribe(&f, Some(f.library_id)).await;
+		f.bus.emit(Event::JobPaused {
+			job_id: "job-2".to_string(),
+			device_id: Uuid::new_v4(),
+		});
+		assert!(matches!(
+			next_event(&mut matching).await,
+			Some(JobActivityMessage::JobEvent {
+				event: RemoteJobEvent::JobPaused { .. },
+				..
+			})
+		));
+
+		f.handler.handle_device_disconnect(f.device_id).await;
+		assert!(f.handler.subscriptions.read().await.is_empty());
+		// Disconnecting twice is harmless.
+		f.handler.handle_device_disconnect(f.device_id).await;
+	}
+
+	#[tokio::test]
+	async fn invalid_subscriptions_end_the_stream() {
+		let f = fixture().await;
+		let stranger = iroh::SecretKey::generate().public();
+		let subscribe =
+			rmp_serde::to_vec(&JobActivityMessage::Subscribe { library_id: None }).unwrap();
+		let unsubscribe = rmp_serde::to_vec(&JobActivityMessage::Unsubscribe).unwrap();
+
+		for (node, payload) in [
+			(stranger, subscribe.as_slice()),
+			(f.node_id, unsubscribe.as_slice()),
+			(f.node_id, b"\xc1".as_slice()),
+		] {
+			let (mut stream, task) = open(&f.handler, node);
+			write_frame(&mut stream, payload).await;
+			tokio::time::timeout(Duration::from_secs(5), task)
+				.await
+				.expect("the stream ends")
+				.unwrap();
+		}
+
+		// An oversized length is refused before the body is read.
+		let (mut stream, task) = open(&f.handler, f.node_id);
+		stream.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
+		tokio::time::timeout(Duration::from_secs(5), task)
+			.await
+			.expect("the oversized frame ends the stream")
+			.unwrap();
+
+		// So do streams that close before a full frame.
+		let (mut stream, task) = open(&f.handler, f.node_id);
+		stream.write_all(&[0, 0]).await.unwrap();
+		drop(stream);
+		task.await.unwrap();
+		let (mut stream, task) = open(&f.handler, f.node_id);
+		stream.write_all(&8u32.to_be_bytes()).await.unwrap();
+		drop(stream);
+		task.await.unwrap();
+
+		assert!(f.handler.subscriptions.read().await.is_empty());
+		assert_eq!(f.handler.protocol_name(), "job_activity");
+		assert!(f
+			.handler
+			.handle_request(f.device_id, vec![])
+			.await
+			.unwrap()
+			.is_empty());
+		f.handler
+			.handle_response(f.device_id, f.node_id, vec![])
+			.await
+			.unwrap();
+		f.handler
+			.handle_event(ProtocolEvent::DeviceDisconnected {
+				device_id: f.device_id,
+			})
+			.await
+			.unwrap();
+		assert!(f
+			.handler
+			.as_any()
+			.downcast_ref::<JobActivityProtocolHandler>()
+			.is_some());
+	}
+
+	#[test]
+	fn every_job_event_converts_and_progress_is_throttled() {
+		let device_id = Uuid::new_v4();
+		let id = || "job".to_string();
+		let kind = || "copy".to_string();
+		let mut throttle = ProgressThrottle::new(Duration::from_secs(60));
+		let progress = Event::JobProgress {
+			job_id: id(),
+			job_type: kind(),
+			device_id,
+			progress: 0.5,
+			message: Some("half".to_string()),
+			generic_progress: None,
+		};
+		let events = [
+			Event::JobQueued {
+				job_id: id(),
+				job_type: kind(),
+				device_id,
+			},
+			Event::JobStarted {
+				job_id: id(),
+				job_type: kind(),
+				device_id,
+			},
+			progress.clone(),
+			Event::JobCompleted {
+				job_id: id(),
+				job_type: kind(),
+				device_id,
+				output: JobOutput::FileCopy {
+					copied_count: 1,
+					failed_count: 0,
+					skipped_count: 0,
+					total_bytes: 1,
+					errors: vec![],
+				},
+			},
+			Event::JobFailed {
+				job_id: id(),
+				job_type: kind(),
+				device_id,
+				error: "disk full".to_string(),
+			},
+			Event::JobCancelled {
+				job_id: id(),
+				job_type: kind(),
+				device_id,
+			},
+			Event::JobPaused {
+				job_id: id(),
+				device_id,
+			},
+			Event::JobResumed {
+				job_id: id(),
+				device_id,
+			},
+		];
+		let converted: Vec<_> = events
+			.iter()
+			.map(|event| {
+				assert!(JobActivityProtocolHandler::is_job_event(event));
+				JobActivityProtocolHandler::convert_event(event, &mut throttle)
+					.expect("a remote event")
+			})
+			.collect();
+		assert!(matches!(converted[0], RemoteJobEvent::JobQueued { .. }));
+		assert!(matches!(converted[1], RemoteJobEvent::JobStarted { .. }));
+		assert!(matches!(
+			&converted[2],
+			RemoteJobEvent::JobProgress { progress, message: Some(m), .. } if *progress == 0.5 && m == "half"
+		));
+		assert!(matches!(converted[3], RemoteJobEvent::JobCompleted { .. }));
+		assert!(matches!(
+			&converted[4],
+			RemoteJobEvent::JobFailed { error, .. } if error == "disk full"
+		));
+		assert!(matches!(converted[5], RemoteJobEvent::JobCancelled { .. }));
+		assert!(matches!(converted[6], RemoteJobEvent::JobPaused { .. }));
+		assert!(matches!(converted[7], RemoteJobEvent::JobResumed { .. }));
+
+		// A second progress report inside the interval is dropped until cleanup.
+		assert!(JobActivityProtocolHandler::convert_event(&progress, &mut throttle).is_none());
+		throttle.cleanup("job");
+		assert!(JobActivityProtocolHandler::convert_event(&progress, &mut throttle).is_some());
+
+		let other = Event::IndexingStarted {
+			location_id: Uuid::new_v4(),
+		};
+		assert!(!JobActivityProtocolHandler::is_job_event(&other));
+		assert!(JobActivityProtocolHandler::convert_event(&other, &mut throttle).is_none());
 	}
 }

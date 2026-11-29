@@ -42,6 +42,9 @@ version in the workspace manifests and the matching `v*` git tag.
   in other folders whose names start the same way (`docs-old` for `docs`).
 - Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
   while one is sending, and pressing Space on a task's actions button no longer opens the task.
+- A device that reconnects keeps showing the jobs running on your other devices. Before, the
+  other device dropped its new subscription and remote job progress stopped (#612).
+
 - OneDrive storage can be added again; every attempt failed before (#613).
 - Cloud storage that the library already has is refused instead of replacing its saved
   credentials (#613).
@@ -63,6 +66,9 @@ version in the workspace manifests and the matching `v*` git tag.
 - `curve25519-dalek` moves to 5.1.0 for RUSTSEC-2026-0620, a wrong scalar multiplication in its
   AVX-512 backend. WingDrive builds never selected that backend, so released versions were not
   affected; the update keeps `cargo deny` green.
+- Devices refuse messaging and job activity messages larger than a fixed limit. Any device on
+  the network, paired or not, could make WingDrive reserve up to 4 GiB of memory with one
+  message (#612).
 
 ## 3.9.0 — 2026-11-29
 
