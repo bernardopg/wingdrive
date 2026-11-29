@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, ci]
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 ---
 
 ## Description
@@ -55,3 +55,9 @@ COV-01, COV-05, COV-07, COV-08, COV-10. Escopo, metas e ordem em [README.md](REA
 ## Realignment (2026-11-23)
 
 - PR #499 merged with progressive coverage ratchet (floors/ratchet script/workflow integration). Final AC floors/PR-scope no-duplicate-builds/full workflow E2E validation remain. Remains In Progress.
+
+## Measurement fix (2026-11-29)
+
+- The report counted `#[cfg(test)]` code as covered production code and left out TypeScript files no test imports. Both are fixed (BUGS.md, first entry); floors re-baselined on `a61df8b32` with the new rules: core 59.1%, desktop 89.6%, CLI 74.1%, server 60.9%, shared crates 68.9%, interface 13.2%, TypeScript client 54.0%, other packages 15.2%, mobile 2.6%.
+- The changed-line gate now reads `merged.lcov`, so a changed file that no test imports counts as uncovered instead of being skipped. This closes the second gap above for TypeScript; Rust files that no test binary compiles are still skipped.
+- `scripts/tests/` runs in the CI "Repository Metadata" job.
