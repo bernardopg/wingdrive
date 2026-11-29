@@ -12,6 +12,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- A job that you pause and then resume runs to the end. Before, it stayed paused or running forever
+  and never finished.
+- Adding a folder from a removable drive (`/run/media`) or from a home folder in `/var/home` on
+  Fedora Atomic desktops no longer warns that it is a system directory.
 - wingdrive.org on phones: pages no longer shift to the left with an empty band on the right.
   The decorative glows behind the page titles widened the page, and long commands on the download
   page widened their cards. The download page no longer recommends the macOS app on iPhone and

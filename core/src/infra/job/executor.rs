@@ -262,7 +262,9 @@ impl<J: JobHandler> JobExecutor<J> {
 		// Store the final result in the handle for the manager to retrieve
 		*self.state.output.lock().await = Some(result.clone());
 
-		match result {
+		// The task system acts on this status: a pause must come back as Paused so a
+		// resume runs the task again, not as the job's raw interruption error.
+		let status = match result {
 			Ok(ref output) => {
 				// Update metrics
 				self.state.metrics = metrics_ref.lock().await.clone();
@@ -414,36 +416,24 @@ impl<J: JobHandler> JobExecutor<J> {
 
 					// Publish the failure after the history row can report its cause.
 					let _ = self.state.status_tx.send(JobStatus::Failed);
-					Err(e)
+					Err(e.clone())
 				}
 			}
 		};
 
-		// Clean up checkpoint if job completed
-		match &result {
-			Ok(_) => {
-				let _ = self
-					.state
-					.checkpoint_handler
-					.delete_checkpoint(self.state.job_id)
-					.await;
-
-				// Consume persistence channel if it wasn't used (job completed normally)
-				if let Some(tx) = self.state.persistence_complete_tx.take() {
-					let _ = tx.send(());
-				}
-
-				Ok(ExecStatus::Done(().into()))
-			}
-			Err(e) => {
-				// Consume persistence channel if it wasn't used (job failed)
-				if let Some(tx) = self.state.persistence_complete_tx.take() {
-					let _ = tx.send(());
-				}
-
-				Err(e.clone())
-			}
+		// A paused job resumes from its checkpoint, so only a finished job drops it.
+		if matches!(status, Ok(ExecStatus::Done(_)) | Ok(ExecStatus::Canceled)) {
+			let _ = self
+				.state
+				.checkpoint_handler
+				.delete_checkpoint(self.state.job_id)
+				.await;
 		}
+		if let Some(tx) = self.state.persistence_complete_tx.take() {
+			let _ = tx.send(());
+		}
+
+		status
 	}
 }
 

@@ -8,12 +8,39 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 ---
 
 ## Description
 
 Retomada e sincronização precisam de evidência sobre recuperação de falhas e consistência, além do caminho feliz.
+
+## Controle de jobs pelo RPC 2026-11-29
+
+`core/tests/library_lifecycle_rpc_test.rs::jobs_pause_resume_and_cancel_through_rpc` (gate Linux de
+`scripts/ci-rust.sh`, com `--test-threads=1`) indexa 3.000 arquivos por `locations.add` e chama
+`jobs.active`, `jobs.pause`, `jobs.list`, `jobs.resume`, `jobs.info` e `jobs.cancel` pelo
+`RpcServer::execute_json_operation`. Confere a linha `paused` com `paused_at`, a recusa de pausar
+duas vezes e de retomar um job concluído, a conclusão depois de retomar, o cancelamento de um
+rescan em execução (linha removida) e as respostas para um id desconhecido. Antes da correção o job
+retomado nunca terminava: o executor devolvia o `Interrupted` cru em vez de `Paused` e `resume_job`
+não retomava a task. Ver [BUGS.md](BUGS.md).
+
+Medição: LCOV de `coverage.yml` em `main` unido ao `cargo llvm-cov` do teste novo, no espaço de
+linhas do CI, com as linhas de arquivos alterados mapeadas pelo diff.
+
+| Arquivo | Antes | Depois |
+|---|---:|---:|
+| `infra/job/manager.rs` | 825/1.708 (48,3%) | 920/1.715 (53,6%) |
+| `infra/job/executor.rs` | 186/288 (64,6%) | 186/296 (62,8%) |
+| `ops/jobs/control/{pause,resume,cancel}.rs` | 3/29 cada (10,3%) | 29/29 cada (100%) |
+| `ops/jobs/list/query.rs` | 0/37 (0%) | 34/37 (91,9%) |
+| `ops/jobs/info/query.rs` | 0/33 (0%) | 30/33 (90,9%) |
+| `ops/jobs/active/query.rs` | 0/42 (0%) | 38/42 (90,5%) |
+
+`executor.rs` perde 2 pontos porque a correção acrescenta 8 linhas que o caminho de pausa cobre só
+em parte. `core/tests/job_lifecycle_test.rs` continua fora do gate: `cancel_running_job_persists_cancelled_state`
+espera a linha `cancelled`, mas `cancel_job` remove a linha.
 
 ## Offline backfill evidence 2026-11-19
 

@@ -2389,7 +2389,14 @@ impl JobManager {
 				.unwrap_or_else(|_| uuid::Uuid::nil());
 			let mut running_jobs = self.running_jobs.write().await;
 			if let Some(running_job) = running_jobs.get_mut(&job_id) {
-				// Update status to Running
+				// Pausing parked the task in the task system; without this the
+				// status said running while nothing ran and the job never finished.
+				running_job
+					.task_handle
+					.resume()
+					.await
+					.map_err(|e| JobError::Other(format!("Failed to resume task: {}", e).into()))?;
+
 				running_job
 					.status_tx
 					.send(JobStatus::Running)
