@@ -43,6 +43,12 @@ version in the workspace manifests and the matching `v*` git tag.
 - Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
   while one is sending, and pressing Space on a task's actions button no longer opens the task.
 
+### Security
+
+- `curve25519-dalek` moves to 5.1.0 for RUSTSEC-2026-0620, a wrong scalar multiplication in its
+  AVX-512 backend. WingDrive builds never selected that backend, so released versions were not
+  affected; the update keeps `cargo deny` green.
+
 ## 3.9.0 — 2026-11-29
 
 This release lets the library search find the items of your sources (notes, GitHub issues and
