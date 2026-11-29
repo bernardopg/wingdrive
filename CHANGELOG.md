@@ -16,6 +16,8 @@ version in the workspace manifests and the matching `v*` git tag.
   The decorative glows behind the page titles widened the page, and long commands on the download
   page widened their cards. The download page no longer recommends the macOS app on iPhone and
   iPad.
+- wingdrive.org on phones: the language switch and the menu button sit at the right edge of the
+  top bar, opposite the logo; they were next to the logo.
 
 ## 3.9.0 — 2026-11-29
 

@@ -179,6 +179,11 @@ const active = (to: string) => !to.includes("#") && path.startsWith(to.replace(/
 		.burger {
 			display: inline-flex;
 		}
+		/* The hidden links still match `.links + .actions`; push the language switch and the
+		   menu button to the right edge, opposite the logo. */
+		.links + .actions {
+			margin-left: auto;
+		}
 	}
 	@media (min-width: 921px) {
 		.mnav {
