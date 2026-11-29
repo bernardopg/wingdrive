@@ -172,10 +172,10 @@ impl PairingProtocolHandler {
 				registry
 					.start_pairing(device_id, node_id, session_id, node_addr)
 					.map_err(|e| {
-						self.log_warn(&format!(
-							"Warning: Could not register initiator device in Pairing state: {}",
+						tracing::warn!(
+							"Could not register initiator device in Pairing state: {}",
 							e
-						));
+						);
 						e
 					})
 					.ok();

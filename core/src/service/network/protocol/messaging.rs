@@ -13,6 +13,11 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+/// Largest message frame either side reads. The length prefix comes from the
+/// peer, and unpaired nodes may open messaging streams, so it is checked
+/// before the buffer is allocated.
+const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+
 /// Basic messaging protocol handler
 pub struct MessagingProtocolHandler {
 	/// Optional context for accessing libraries
@@ -131,7 +136,7 @@ impl MessagingProtocolHandler {
 		let now = chrono::Utc::now();
 		let rtt = now.signed_duration_since(original_timestamp);
 
-		println!("Ping RTT: {}ms", rtt.num_milliseconds());
+		tracing::debug!(rtt_ms = rtt.num_milliseconds(), "Ping round trip");
 
 		// Return empty response for pong
 		Ok(Vec::new())
@@ -145,11 +150,11 @@ impl MessagingProtocolHandler {
 		payload: Vec<u8>,
 	) -> Result<Vec<u8>> {
 		// Process the data message
-		println!(
-			"Received data message from {}: {} ({} bytes)",
-			from_device,
-			content_type,
-			payload.len()
+		tracing::debug!(
+			%from_device,
+			%content_type,
+			bytes = payload.len(),
+			"Received data message"
 		);
 
 		// Send acknowledgment
@@ -170,9 +175,9 @@ impl MessagingProtocolHandler {
 		error: Option<String>,
 	) -> Result<Vec<u8>> {
 		if success {
-			println!("Message {} acknowledged successfully", message_id);
+			tracing::debug!(%message_id, "Message acknowledged");
 		} else {
-			println!("Message {} failed: {:?}", message_id, error);
+			tracing::debug!(%message_id, ?error, "Message failed");
 		}
 
 		// Return empty response for ack
@@ -869,6 +874,12 @@ impl MessagingProtocolHandler {
 				NetworkingError::Transport(format!("Failed to read response length: {}", e))
 			})?;
 			let resp_len = u32::from_be_bytes(len_buf) as usize;
+			if resp_len > MAX_MESSAGE_SIZE {
+				return Err(NetworkingError::Protocol(format!(
+					"Response of {} bytes exceeds the {} byte limit",
+					resp_len, MAX_MESSAGE_SIZE
+				)));
+			}
 
 			tracing::debug!("Receiving response of {} bytes", resp_len);
 
@@ -973,11 +984,18 @@ impl ProtocolHandler for MessagingProtocolHandler {
 				Err(_) => break, // Connection closed
 			}
 			let msg_len = u32::from_be_bytes(len_buf) as usize;
+			if msg_len > MAX_MESSAGE_SIZE {
+				tracing::warn!(
+					%remote_node_id,
+					msg_len,
+					"Closing messaging stream: frame exceeds the size limit"
+				);
+				break;
+			}
 
-			// Read message
 			let mut msg_buf = vec![0u8; msg_len];
 			if let Err(e) = recv.read_exact(&mut msg_buf).await {
-				eprintln!("Failed to read message: {}", e);
+				tracing::debug!(%remote_node_id, error = %e, "Failed to read message");
 				break;
 			}
 
@@ -1084,7 +1102,7 @@ impl ProtocolHandler for MessagingProtocolHandler {
 						}
 						Message::Goodbye { reason, .. } => {
 							// Received graceful disconnect from remote device
-							eprintln!("Remote device disconnecting gracefully: {}", reason);
+							tracing::debug!(%remote_node_id, %reason, "Remote device disconnecting gracefully");
 							// Close the stream by breaking the loop
 							break;
 						}
@@ -1104,7 +1122,7 @@ impl ProtocolHandler for MessagingProtocolHandler {
 					}
 				}
 				Err(e) => {
-					eprintln!("Failed to deserialize message: {}", e);
+					tracing::warn!(%remote_node_id, error = %e, "Failed to deserialize message");
 					break;
 				}
 			}
@@ -1150,10 +1168,7 @@ impl ProtocolHandler for MessagingProtocolHandler {
 				Ok(self.handle_device_message(from_device, device_msg).await)
 			}
 			Message::Goodbye { reason, .. } => {
-				println!(
-					"Device {} disconnecting gracefully: {}",
-					from_device, reason
-				);
+				tracing::debug!(%from_device, %reason, "Device disconnecting gracefully");
 				// Return empty response, connection will be closed by the sender
 				Ok(Vec::new())
 			}
@@ -1468,5 +1483,346 @@ mod tests {
 			stored_name(&*peer.registry.read().await, peer.device_id).as_deref(),
 			Some("WingDrive Mobile")
 		);
+	}
+	#[tokio::test]
+	async fn an_oversized_frame_closes_the_stream_before_any_read() {
+		let peer = handler_with_paired_device().await;
+		let (client, server) = tokio::io::duplex(1024);
+		let (server_read, server_write) = tokio::io::split(server);
+		let (_client_read, mut client_write) = tokio::io::split(client);
+		let serving = peer.handler.clone();
+		let node = peer.node_id;
+		let served = tokio::spawn(async move {
+			serving
+				.handle_stream(Box::new(server_write), Box::new(server_read), node)
+				.await;
+		});
+
+		// Announce a 4 GiB message and keep the stream open: the handler must
+		// refuse the length instead of allocating and waiting for the body.
+		client_write
+			.write_all(&u32::MAX.to_be_bytes())
+			.await
+			.unwrap();
+		client_write.flush().await.unwrap();
+		tokio::time::timeout(std::time::Duration::from_secs(5), served)
+			.await
+			.expect("the handler closes the stream")
+			.unwrap();
+	}
+
+	#[tokio::test]
+	async fn basic_messages_get_their_replies_over_a_stream() {
+		let peer = handler_with_paired_device().await;
+		let stranger = iroh::SecretKey::generate().public();
+		let sent_at = chrono::Utc::now();
+
+		let reply = exchange(
+			&peer.handler,
+			stranger,
+			&Message::Ping {
+				timestamp: sent_at,
+				payload: Some(vec![1, 2]),
+			},
+		)
+		.await;
+		assert!(matches!(
+			reply,
+			Some(Message::Pong { original_timestamp, .. }) if original_timestamp == sent_at
+		));
+
+		let message_id = Uuid::new_v4();
+		let reply = exchange(
+			&peer.handler,
+			stranger,
+			&Message::Data {
+				message_id,
+				content_type: "text/plain".to_string(),
+				payload: b"hello".to_vec(),
+			},
+		)
+		.await;
+		assert!(matches!(
+			reply,
+			Some(Message::Ack { message_id: id, success: true, error: None }) if id == message_id
+		));
+
+		for silent in [
+			Message::Pong {
+				timestamp: sent_at,
+				original_timestamp: sent_at,
+			},
+			Message::Ack {
+				message_id,
+				success: false,
+				error: Some("lost".to_string()),
+			},
+			Message::Goodbye {
+				reason: "shutting down".to_string(),
+				timestamp: sent_at,
+			},
+			// Only paired devices may ask about libraries.
+			Message::Library(LibraryMessage::DiscoveryRequest {
+				request_id: Uuid::new_v4(),
+			}),
+		] {
+			assert!(exchange(&peer.handler, stranger, &silent).await.is_none());
+		}
+
+		// A paired device asking without a core context gets no answer either.
+		assert!(exchange(
+			&peer.handler,
+			peer.node_id,
+			&Message::Library(LibraryMessage::DiscoveryRequest {
+				request_id: Uuid::new_v4(),
+			}),
+		)
+		.await
+		.is_none());
+	}
+
+	#[tokio::test]
+	async fn wingdrop_messages_are_rejected_without_a_known_sender_or_context() {
+		use crate::service::wingdrop::WingdropMessage;
+
+		let peer = handler_with_paired_device().await;
+		let drop_id = Uuid::new_v4();
+		let message = Message::Wingdrop(WingdropMessage::Cancelled {
+			drop_id,
+			reason: None,
+		});
+
+		let reply = exchange(
+			&peer.handler,
+			iroh::SecretKey::generate().public(),
+			&message,
+		)
+		.await;
+		assert!(matches!(
+			reply,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason }))
+				if id == drop_id && reason == "Unknown device"
+		));
+
+		let reply = exchange(&peer.handler, peer.node_id, &message).await;
+		assert!(matches!(
+			reply,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason }))
+				if id == drop_id && reason.contains("not ready")
+		));
+	}
+
+	#[tokio::test]
+	async fn a_malformed_frame_ends_the_stream_without_a_reply() {
+		let peer = handler_with_paired_device().await;
+		let (client, server) = tokio::io::duplex(1024);
+		let (server_read, server_write) = tokio::io::split(server);
+		let (mut client_read, mut client_write) = tokio::io::split(client);
+		let serving = peer.handler.clone();
+		let node = peer.node_id;
+		let served = tokio::spawn(async move {
+			serving
+				.handle_stream(Box::new(server_write), Box::new(server_read), node)
+				.await;
+		});
+		client_write.write_all(&5u32.to_be_bytes()).await.unwrap();
+		client_write.write_all(b"{oops").await.unwrap();
+		client_write.flush().await.unwrap();
+		served.await.unwrap();
+		let mut reply = Vec::new();
+		client_read.read_to_end(&mut reply).await.unwrap();
+		assert!(reply.is_empty());
+
+		// A body shorter than its length prefix also ends the stream.
+		let (client, server) = tokio::io::duplex(1024);
+		let (server_read, server_write) = tokio::io::split(server);
+		let (_client_read, mut client_write) = tokio::io::split(client);
+		let serving = peer.handler.clone();
+		let served = tokio::spawn(async move {
+			serving
+				.handle_stream(Box::new(server_write), Box::new(server_read), node)
+				.await;
+		});
+		client_write.write_all(&64u32.to_be_bytes()).await.unwrap();
+		client_write.write_all(b"{}").await.unwrap();
+		client_write.shutdown().await.unwrap();
+		drop(client_write);
+		served.await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn direct_requests_dispatch_every_message_kind() {
+		use crate::service::wingdrop::WingdropMessage;
+
+		let peer = handler_with_paired_device().await;
+		let handler = &peer.handler;
+		let from = peer.device_id;
+		let now = chrono::Utc::now();
+		let request = |message: &Message| serde_json::to_vec(message).unwrap();
+
+		let pong: Message = serde_json::from_slice(
+			&handler
+				.handle_request(
+					from,
+					request(&Message::Ping {
+						timestamp: now,
+						payload: None,
+					}),
+				)
+				.await
+				.unwrap(),
+		)
+		.unwrap();
+		assert!(
+			matches!(pong, Message::Pong { original_timestamp, .. } if original_timestamp == now)
+		);
+
+		let message_id = Uuid::new_v4();
+		let ack: Message = serde_json::from_slice(
+			&handler
+				.handle_request(
+					from,
+					request(&Message::Data {
+						message_id,
+						content_type: "application/octet-stream".to_string(),
+						payload: vec![0; 3],
+					}),
+				)
+				.await
+				.unwrap(),
+		)
+		.unwrap();
+		assert!(matches!(ack, Message::Ack { message_id: id, .. } if id == message_id));
+
+		for empty in [
+			Message::Pong {
+				timestamp: now,
+				original_timestamp: now,
+			},
+			Message::Ack {
+				message_id,
+				success: true,
+				error: None,
+			},
+			Message::Ack {
+				message_id,
+				success: false,
+				error: Some("nope".to_string()),
+			},
+			Message::Goodbye {
+				reason: "bye".to_string(),
+				timestamp: now,
+			},
+		] {
+			assert!(handler
+				.handle_request(from, request(&empty))
+				.await
+				.unwrap()
+				.is_empty());
+		}
+
+		// Library requests need the core context.
+		assert!(handler
+			.handle_request(
+				from,
+				request(&Message::Library(LibraryMessage::DiscoveryRequest {
+					request_id: Uuid::new_v4(),
+				})),
+			)
+			.await
+			.is_err());
+		// Responses that arrive as requests are ignored.
+		assert!(handler
+			.handle_request(
+				from,
+				request(&Message::Library(LibraryMessage::DiscoveryResponse {
+					request_id: Uuid::new_v4(),
+					libraries: vec![],
+				})),
+			)
+			.await
+			.unwrap()
+			.is_empty());
+
+		let drop_id = Uuid::new_v4();
+		let rejected: Message = serde_json::from_slice(
+			&handler
+				.handle_request(
+					from,
+					request(&Message::Wingdrop(WingdropMessage::Ack { drop_id })),
+				)
+				.await
+				.unwrap(),
+		)
+		.unwrap();
+		assert!(matches!(
+			rejected,
+			Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, .. }) if id == drop_id
+		));
+
+		let ack: Message = serde_json::from_slice(
+			&handler
+				.handle_request(
+					from,
+					request(&Message::Device(DeviceMessage::Info(current_info()))),
+				)
+				.await
+				.unwrap(),
+		)
+		.unwrap();
+		assert!(matches!(ack, Message::Device(DeviceMessage::InfoAck)));
+		assert!(handler
+			.handle_request(from, request(&Message::Device(DeviceMessage::InfoAck)))
+			.await
+			.unwrap()
+			.is_empty());
+
+		assert!(handler.handle_request(from, b"[]".to_vec()).await.is_err());
+		handler
+			.handle_response(from, peer.node_id, vec![])
+			.await
+			.unwrap();
+		handler
+			.handle_event(ProtocolEvent::DeviceConnected { device_id: from })
+			.await
+			.unwrap();
+		assert_eq!(handler.protocol_name(), "messaging");
+		assert!(handler
+			.as_any()
+			.downcast_ref::<MessagingProtocolHandler>()
+			.is_some());
+	}
+
+	#[tokio::test]
+	async fn sending_without_an_endpoint_fails_fast() {
+		use crate::service::wingdrop::WingdropMessage;
+
+		let peer = handler_with_paired_device().await;
+		let node = peer.node_id;
+		assert!(peer
+			.handler
+			.send_library_message(
+				node,
+				LibraryMessage::DiscoveryRequest {
+					request_id: Uuid::new_v4(),
+				},
+			)
+			.await
+			.is_err());
+		assert!(peer
+			.handler
+			.send_wingdrop_message(
+				node,
+				WingdropMessage::Ack {
+					drop_id: Uuid::new_v4(),
+				},
+			)
+			.await
+			.is_err());
+		assert!(peer
+			.handler
+			.send_device_message(node, DeviceMessage::Unpaired)
+			.await
+			.is_err());
 	}
 }

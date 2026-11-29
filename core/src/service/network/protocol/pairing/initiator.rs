@@ -238,10 +238,7 @@ impl PairingProtocolHandler {
 			registry
 				.start_pairing(actual_device_id, node_id, session_id, node_addr)
 				.map_err(|e| {
-					self.log_warn(&format!(
-						"Warning: Could not register device in Pairing state: {}",
-						e
-					));
+					tracing::warn!("Could not register device in Pairing state: {}", e);
 					e
 				})
 				.ok();
@@ -344,7 +341,7 @@ impl PairingProtocolHandler {
 		.await;
 
 		serde_json::to_vec(&success_response).map_err(|e| {
-			self.log_error(&format!("Failed to serialize Complete message: {}", e));
+			tracing::error!("Failed to serialize Complete message: {}", e);
 			NetworkingError::Serialization(e)
 		})
 	}
