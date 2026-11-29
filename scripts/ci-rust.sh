@@ -157,7 +157,8 @@ run_full_tests() {
 	done
 	local cli_test_flags=()
 	if [ "$(uname -s)" = Linux ]; then
-		cli_test_flags+=(--test daemon_service_test)
+		# cli_daemon starts the wing-daemon built above with the core tests.
+		cli_test_flags+=(--test daemon_service_test --test cli_process --test cli_daemon)
 	fi
 	cargo_test --no-run --lib --bin WingDrive --bin wing \
 		"${cli_test_flags[@]}" \
@@ -213,6 +214,8 @@ run_full_tests() {
 	cargo_test --bin wing
 	if [ "$(uname -s)" = Linux ]; then
 		cargo_test --test daemon_service_test
+		step "Test the CLI binary against an isolated daemon"
+		cargo_test --test cli_process --test cli_daemon
 	fi
 
 	step "Test desktop IPC and launch handling"

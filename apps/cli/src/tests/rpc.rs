@@ -1547,6 +1547,13 @@ async fn wings_list_handles_empty_response() {
 
 #[tokio::test]
 async fn wings_layout_forwards_id() {
+	let wing = wing_core::domain::Wing::new("fixture".into(), "star".into(), "#112233".into());
+	let layout = wing_core::domain::wing::WingLayout {
+		id: wing.id,
+		wing,
+		wing_items: Vec::new(),
+		groups: Vec::new(),
+	};
 	let (result, req) = run(
 		&["wing", "wings", "layout", TAG],
 		OutputFormat::Human,
@@ -1555,7 +1562,7 @@ async fn wings_layout_forwards_id() {
 			success(
 				"query:wings.get_layout",
 				Some(library()),
-				json!({"groups":[]}),
+				serde_json::to_value(&layout).unwrap(),
 			),
 		],
 	)

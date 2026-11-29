@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, cli]
-last_updated: 2026-11-23
+last_updated: 2026-11-28
 ---
 
 ## Description
@@ -30,7 +30,7 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 ## Acceptance Criteria
 
 - [x] CLI atinge pelo menos 25% na primeira etapa; parsing/configuração selecionados atingem 85%.
-- [ ] JSON é validado estruturalmente e erros preservam contexto útil. Os erros estão cobertos;
+- [x] JSON é validado estruturalmente e erros preservam contexto útil. Os erros estão cobertos;
   a saída JSON roda em dois testes, mas o stdout não é capturado nem validado.
 - [x] Fixtures temporárias e todos os testes de wing-cli executados pelo gate local e CI.
 
@@ -166,3 +166,15 @@ Branch: `test/cov-09-cli-contracts` (worktree `/home/bitter/.cache/opencode/wt/c
 ## Realignment (2026-11-23)
 
 - PR #504 merged with CLI parsing/JSON/error-context tests. Coverage not measured due compile SIGTERM; daemon install/uninstall runtime coverage limited. Remains In Progress.
+
+## Evidence 2026-11-28
+
+`read_commands_print_one_json_document` (`apps/cli/tests/cli_daemon.rs`) runs 14 read commands with
+`--format json` against an isolated daemon and parses stdout as exactly one JSON document, checking
+the library, location, job, volume and wing shapes. It found four commands that broke JSON:
+`job list` printed one document per library (and queried the current library each time, so human
+output repeated jobs too), `volume list` and `sync metrics` printed text, and `wings list` printed
+debug lines before its table. All four are fixed. `cli_process` and `cli_daemon` never ran in CI
+(`scripts/ci-rust.sh` only ran `--bin wing` and `daemon_service_test`); they run on Linux now.
+`cli_daemon` also used a fixed path in the author's home folder and could not find `wing-daemon`
+with Cargo's newer build-dir layout; both are fixed.

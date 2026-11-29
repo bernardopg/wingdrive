@@ -54,20 +54,23 @@ pub async fn run(ctx: &Context, cmd: JobCmd) -> Result<()> {
 				return Ok(());
 			}
 
+			// Jobs live in each library's job manager; list them all as one document.
+			let mut out = JobListOutput { jobs: Vec::new() };
 			for lib in libs {
-				let out: JobListOutput = execute_query!(ctx, args.to_input(lib.id));
-				print_output!(ctx, &out, |o: &JobListOutput| {
-					for j in &o.jobs {
-						println!(
-							"- {} {} {} {:?}",
-							j.id,
-							j.name,
-							(j.progress * 100.0) as u32,
-							j.status
-						);
-					}
-				});
+				let library_jobs: JobListOutput = execute_query_in!(ctx, args.to_input(), lib.id);
+				out.jobs.extend(library_jobs.jobs);
 			}
+			print_output!(ctx, &out, |o: &JobListOutput| {
+				for j in &o.jobs {
+					println!(
+						"- {} {} {} {:?}",
+						j.id,
+						j.name,
+						(j.progress * 100.0) as u32,
+						j.status
+					);
+				}
+			});
 		}
 		JobCmd::Info(args) => {
 			let libs: Vec<wing_core::ops::libraries::list::output::LibraryInfo> = execute_core_query!(
@@ -235,9 +238,9 @@ async fn run_simple_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<(
 				let input = JobListArgs {
 					status: args.status.clone(),
 				}
-				.to_input(lib.id);
+				.to_input();
 				let job_list: wing_core::ops::jobs::list::output::JobListOutput =
-					execute_query!(ctx, input);
+					execute_query_in!(ctx, input, lib.id);
 
 				for job in job_list.jobs {
 					// If monitoring a specific job, skip others
@@ -399,9 +402,9 @@ async fn run_polling_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<
 			let input = JobListArgs {
 				status: args.status.clone(),
 			}
-			.to_input(lib.id);
+			.to_input();
 
-			let job_list: JobListOutput = execute_query!(ctx, input);
+			let job_list: JobListOutput = execute_query_in!(ctx, input, lib.id);
 
 			for job in job_list.jobs {
 				if let Some(target_id) = args.job_id {

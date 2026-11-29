@@ -65,6 +65,26 @@ macro_rules! execute_query {
 	}};
 }
 
+/// Execute a library query against `library_id` instead of the current library.
+#[macro_export]
+macro_rules! execute_query_in {
+	($ctx:expr, $input:expr, $library_id:expr) => {{
+		let input = $input;
+		let json_response = $ctx
+			.core
+			.query(&input, Some($library_id))
+			.await
+			.map_err(|e| $crate::util::error::improve_core_error(e.to_string()))?;
+
+		serde_json::from_value(json_response).map_err(|e| {
+			$crate::util::error::CliError::SerializationError(format!(
+				"Failed to deserialize response: {}",
+				e
+			))
+		})?
+	}};
+}
+
 /// Execute a core query (no library ID required) and handle serialization/deserialization
 #[macro_export]
 macro_rules! execute_core_query {

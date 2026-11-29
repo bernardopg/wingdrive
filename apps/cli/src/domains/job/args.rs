@@ -21,7 +21,7 @@ pub struct JobListArgs {
 }
 
 impl JobListArgs {
-	pub fn to_input(&self, _library_id: Uuid) -> JobListInput {
+	pub fn to_input(&self) -> JobListInput {
 		JobListInput {
 			status: self
 				.status
@@ -105,10 +105,7 @@ mod tests {
 			let args = List::try_parse_from(["wing", "--status", status])
 				.unwrap()
 				.args;
-			assert_eq!(
-				args.to_input(Uuid::nil()).status,
-				Some(status.parse().unwrap())
-			);
+			assert_eq!(args.to_input().status, Some(status.parse().unwrap()));
 			assert_eq!(
 				Monitor::try_parse_from(["wing", "--status", status])
 					.unwrap()
@@ -121,7 +118,7 @@ mod tests {
 		assert!(List::try_parse_from(["wing"])
 			.unwrap()
 			.args
-			.to_input(Uuid::nil())
+			.to_input()
 			.status
 			.is_none());
 	}
