@@ -132,8 +132,8 @@ impl BackfillManager {
 		let session_id = Uuid::new_v4();
 		let start_time = Utc::now();
 
-		// Record metrics
-		self.metrics.record_backfill_session_start();
+		// Counts the session as active until this function returns, on success or not.
+		let session = self.metrics.begin_backfill_session();
 
 		// Log backfill session started
 		if let Some(event_logger) = self.metrics.event_logger().read().await.as_ref() {
@@ -293,8 +293,7 @@ impl BackfillManager {
 			.complete_initial_backfill()
 			.await?;
 
-		// Record metrics
-		self.metrics.record_backfill_session_complete();
+		session.complete();
 
 		// Log backfill session completed
 		if let Some(event_logger) = self.metrics.event_logger().read().await.as_ref() {
@@ -445,6 +444,8 @@ impl BackfillManager {
 		shared_watermark: Option<String>,
 		reconcile: bool,
 	) -> Result<()> {
+		let session = self.metrics.begin_backfill_session();
+
 		// Parse shared watermark HLC for incremental sync
 		let since_hlc = shared_watermark
 			.as_ref()
@@ -483,8 +484,7 @@ impl BackfillManager {
 		self.set_initial_watermarks_after_backfill(peer, final_state_checkpoint, max_shared_hlc)
 			.await?;
 
-		// Record metrics
-		self.metrics.record_backfill_session_complete();
+		session.complete();
 
 		info!("Incremental catch-up complete");
 		Ok(())

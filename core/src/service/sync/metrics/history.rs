@@ -137,3 +137,87 @@ impl Default for MetricsHistoryConfig {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::sync::metrics::types::SyncMetrics;
+
+	async fn snapshot_at(timestamp: DateTime<Utc>) -> SyncMetricsSnapshot {
+		let mut snapshot =
+			SyncMetricsSnapshot::from_metrics(&Arc::new(SyncMetrics::default())).await;
+		snapshot.timestamp = timestamp;
+		snapshot
+	}
+
+	#[tokio::test]
+	async fn history_keeps_the_newest_snapshots_up_to_capacity() {
+		let history = MetricsHistory::new(3);
+		assert_eq!(history.capacity(), 3);
+		assert!(history.is_empty().await);
+		assert!(history.get_latest_snapshot().await.is_none());
+		assert!(history.get_oldest_snapshot().await.is_none());
+
+		let base = Utc::now();
+		for minutes in 0..5 {
+			history
+				.add_snapshot(snapshot_at(base + chrono::Duration::minutes(minutes)).await)
+				.await;
+		}
+
+		assert_eq!(history.len().await, 3);
+		assert_eq!(
+			history.get_oldest_snapshot().await.unwrap().timestamp,
+			base + chrono::Duration::minutes(2)
+		);
+		assert_eq!(
+			history.get_latest_snapshot().await.unwrap().timestamp,
+			base + chrono::Duration::minutes(4)
+		);
+		assert_eq!(history.get_all_snapshots().await.len(), 3);
+
+		history.clear().await;
+		assert!(history.is_empty().await);
+	}
+
+	#[tokio::test]
+	async fn history_filters_by_time() {
+		let history = MetricsHistory::default();
+		assert_eq!(history.capacity(), 1000);
+
+		let base = Utc::now();
+		for minutes in [0, 10, 20, 30] {
+			history
+				.add_snapshot(snapshot_at(base + chrono::Duration::minutes(minutes)).await)
+				.await;
+		}
+
+		let since = history
+			.get_snapshots_since(base + chrono::Duration::minutes(10))
+			.await;
+		assert_eq!(since.len(), 3);
+
+		// Both range ends are inclusive.
+		let range = history
+			.get_snapshots_range(
+				base + chrono::Duration::minutes(10),
+				base + chrono::Duration::minutes(20),
+			)
+			.await;
+		assert_eq!(range.len(), 2);
+
+		let none = history
+			.get_snapshots_since(base + chrono::Duration::hours(1))
+			.await;
+		assert!(none.is_empty());
+	}
+
+	#[test]
+	fn history_config_defaults_to_one_snapshot_a_minute_in_memory() {
+		let config = MetricsHistoryConfig::default();
+		assert_eq!(config.max_snapshots, 1000);
+		assert_eq!(config.snapshot_interval_secs, 60);
+		assert!(!config.persist_to_db);
+		assert_eq!(config.persist_interval_secs, 300);
+	}
+}
