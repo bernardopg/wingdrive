@@ -123,6 +123,31 @@ if [ "$(uname -s)" = Linux ]; then
 		analyze_events
 		files_rpc_e2e_test
 		library_lifecycle_rpc_test
+		file_structure_test
+		resource_events_test
+		phase_snapshot_test
+		job_lifecycle_test
+		job_resumption_integration_test
+		sync_resilience_test
+		volume_detection_test
+		volume_fingerprint_stability_test
+		volume_tracking_test
+		volume_tracking_with_test_volumes
+		wasm_extension_test
+		wasm_job_execution_test
+		relay_pairing_test
+		# Each of these spawns its own test binary once per device (Alice, Bob, Carol)
+		# and pairs them over loopback with real networking.
+		device_pairing_test
+		device_persistence_test
+		proxy_pairing_test
+		relay_only_pairing_test
+		cross_device_copy_test
+		file_copy_pull_test
+		file_transfer_test
+		file_transfer_with_restart_test
+		sync_setup_test
+		transitive_sync_backfill_test
 	)
 fi
 
