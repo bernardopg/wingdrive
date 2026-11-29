@@ -33,6 +33,13 @@ version in the workspace manifests and the matching `v*` git tag.
 - Deleting a tag from the middle of a hierarchy no longer leaves its children under its parent, and
   related tags no longer appear as children after a device syncs.
 - Add Storage no longer offers drives the library already tracks.
+- `wing sync metrics` no longer shows a backfill in progress after a backfill failed or was
+  skipped, and a catch-up with a peer no longer turns the active backfill count into a huge number.
+  The time spent in each sync state is now counted; it always read zero.
+- Removing a library while keeping its files now closes it: its jobs and sync stop and its folder
+  can be opened again right away.
+- Cloud folder views update when a file directly inside them changes, and no longer react to files
+  in other folders whose names start the same way (`docs-old` for `docs`).
 - Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
   while one is sending, and pressing Space on a task's actions button no longer opens the task.
 

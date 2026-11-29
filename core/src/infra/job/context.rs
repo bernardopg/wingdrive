@@ -172,16 +172,6 @@ impl<'a> JobContext<'a> {
 			.await
 	}
 
-	/// Spawn a child job
-	pub async fn spawn_child<J>(&self, job: J) -> JobResult<JobHandle>
-	where
-		J: super::traits::Job + super::traits::JobHandler,
-	{
-		// This will be implemented by JobManager
-		// For now, return a placeholder
-		todo!("Child job spawning will be implemented with JobManager")
-	}
-
 	/// Wait for all child jobs to complete
 	pub async fn wait_for_children(&self) -> JobResult<()> {
 		let handles = self.child_handles.lock().await.clone();

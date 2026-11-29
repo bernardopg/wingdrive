@@ -64,3 +64,31 @@ pub async fn cleanup_old_metrics(
 
 	Ok(0)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::sync::metrics::types::SyncMetrics;
+	use sea_orm::Database;
+
+	#[tokio::test]
+	async fn persistence_stubs_accept_snapshots_and_return_nothing() {
+		let db = Arc::new(Database::connect("sqlite::memory:").await.unwrap());
+		let library_id = Uuid::new_v4();
+		let snapshot = SyncMetricsSnapshot::from_metrics(&Arc::new(SyncMetrics::default())).await;
+
+		store_metrics_snapshot(&db, library_id, snapshot)
+			.await
+			.unwrap();
+		let stored = get_metrics_snapshots(&db, library_id, Some(Utc::now()), Some(10))
+			.await
+			.unwrap();
+		assert!(stored.is_empty());
+		assert_eq!(
+			cleanup_old_metrics(&db, library_id, Utc::now())
+				.await
+				.unwrap(),
+			0
+		);
+	}
+}
