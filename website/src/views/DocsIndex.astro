@@ -43,7 +43,7 @@ const icons = ["sparkle", "download", "check", "views", "copy", "globe", "server
 					))
 				}
 			</ol>
-			<a class="new reveal" href={href(lang, lang === "pt" ? "/docs/installation/#atualizações" : "/docs/installation/#updates")}>
+			<a class="new reveal" href={href(lang, s.newHref)}>
 				<span class="tag">{s.newTitle.replace("{v}", v)}</span>
 				<span class="txt">{s.newText}</span>
 				<span class="go">{s.newLink} →</span>

@@ -51,8 +51,9 @@ tudo rápido de navegar, buscar e reconhecer entre os seus aparelhos. Sem conta,
 servidor central.
 
 > **Alpha.** O Linux é a plataforma suportada, inclusive como gerenciador de arquivos padrão.
-> Windows e Android saem em beta. O Explorer do Android copia, move e manda para a lixeira arquivos
-> locais. O macOS em Apple silicon sai como `.dmg` de prévia, assinado ad hoc e ainda sem
+> Windows e Android saem em beta. No Android, o Explorer copia, move, renomeia e manda para a lixeira
+> arquivos locais, e o app pode continuar sincronizando com os dispositivos pareados em segundo plano.
+> O macOS em Apple silicon sai como `.dmg` de prévia, assinado ad hoc e ainda sem
 > notarização. A milestone M3 trata das releases desktop para Windows e macOS.
 
 ## Instalação
