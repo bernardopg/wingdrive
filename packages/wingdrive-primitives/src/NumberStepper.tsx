@@ -77,8 +77,9 @@ const NumberStepper = forwardRef<HTMLDivElement, NumberStepperProps>(
 			setEditing(false);
 		};
 
+		// An empty range (max === min) would divide by zero; it is always full.
 		const progress =
-			max !== undefined ? ((value - min) / (max - min)) * 100 : undefined;
+			max === undefined ? undefined : max > min ? ((value - min) / (max - min)) * 100 : 100;
 
 		return (
 			<div ref={ref} className={clsx("flex flex-col gap-1", className)}>

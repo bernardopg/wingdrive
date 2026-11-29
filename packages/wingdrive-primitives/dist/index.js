@@ -1526,6 +1526,9 @@ var Item7 = ({
   to,
   className,
   icon: Icon2,
+  iconClassName,
+  selected,
+  active,
   children,
   ...props
 }) => {
@@ -1534,7 +1537,7 @@ var Item7 = ({
       Icon2,
       {
         weight: "bold",
-        className: clsx12(itemIconStyles(props), props.iconClassName)
+        className: clsx12(itemIconStyles(), iconClassName)
       }
     ),
     /* @__PURE__ */ jsx15("span", { className: "text-left", children })
@@ -1544,14 +1547,14 @@ var Item7 = ({
     {
       ...props,
       href: to,
-      className: clsx12(itemStyles(props), className),
+      className: clsx12(itemStyles({ selected, active }), className),
       children: content
     }
   ) : /* @__PURE__ */ jsx15(
     "button",
     {
       ...props,
-      className: clsx12(itemStyles(props), className),
+      className: clsx12(itemStyles({ selected, active }), className),
       children: content
     }
   ) });
@@ -2205,7 +2208,10 @@ import clsx16 from "clsx";
 import { memo } from "react";
 import { jsx as jsx20 } from "react/jsx-runtime";
 var ProgressBar = memo((props) => {
-  const percentage = props.pending ? 0 : "percent" in props ? props.percent : Math.round(props.value / props.total * 100);
+  const percentage = props.pending ? 0 : "percent" in props ? props.percent : (
+    // A job with nothing to do reports total 0; show an empty bar, not NaN.
+    props.total > 0 ? Math.round(props.value / props.total * 100) : 0
+  );
   if (props.pending) {
     return /* @__PURE__ */ jsx20("div", { className: "indeterminate-progress-bar h-1 bg-app-button", children: /* @__PURE__ */ jsx20("div", { className: "indeterminate-progress-bar__progress bg-accent" }) });
   }
@@ -2657,7 +2663,7 @@ TabBarItem.displayName = "TabBarItem";
 import { ArrowCircleDown } from "@phosphor-icons/react";
 import { cva as cva11 } from "class-variance-authority";
 import clsx23 from "clsx";
-import { useId } from "react";
+import { isValidElement as isValidElement3, useId } from "react";
 import { Fragment as Fragment6, jsx as jsx27, jsxs as jsxs19 } from "react/jsx-runtime";
 var shinyButtonVariants = cva11(
   [
@@ -2695,10 +2701,12 @@ function ShinyButton({
   ...props
 }) {
   const id = useId();
+  const isIconComponent = typeof IconComponent === "function" || typeof IconComponent === "object" && IconComponent !== null && "$$typeof" in IconComponent && !isValidElement3(IconComponent);
   const iconSize = size === "small" ? 18 : 22;
+  const IconAsComponent = IconComponent;
   const content = /* @__PURE__ */ jsxs19(Fragment6, { children: [
-    typeof IconComponent === "function" ? /* @__PURE__ */ jsx27(
-      IconComponent,
+    isIconComponent ? /* @__PURE__ */ jsx27(
+      IconAsComponent,
       {
         weight: "bold",
         size: iconSize,
@@ -3408,7 +3416,7 @@ var NumberStepper = forwardRef20(
       }
       setEditing(false);
     };
-    const progress = max !== void 0 ? (value - min) / (max - min) * 100 : void 0;
+    const progress = max === void 0 ? void 0 : max > min ? (value - min) / (max - min) * 100 : 100;
     return /* @__PURE__ */ jsxs25("div", { ref, className: clsx32("flex flex-col gap-1", className), children: [
       (label || description) && /* @__PURE__ */ jsxs25("div", { className: "flex flex-col gap-0.5", children: [
         label && /* @__PURE__ */ jsx37("span", { className: "text-sm font-medium text-ink", children: label }),
