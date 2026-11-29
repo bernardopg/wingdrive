@@ -10,6 +10,13 @@ version in the workspace manifests and the matching `v*` git tag.
 - `WINGDRIVE_ADAPTER_PYTHON` chooses the Python that `wing adapter validate` runs the registry
   checks with, instead of `uv` or the first Python 3.11 with `jsonschema` found.
 
+### Fixed
+
+- wingdrive.org on phones: pages no longer shift to the left with an empty band on the right.
+  The decorative glows behind the page titles widened the page, and long commands on the download
+  page widened their cards. The download page no longer recommends the macOS app on iPhone and
+  iPad.
+
 ## 3.9.0 — 2026-11-29
 
 This release lets the library search find the items of your sources (notes, GitHub issues and

@@ -33,8 +33,12 @@ const { code, label = "Copy" } = Astro.props;
 </script>
 
 <style>
+	/* min-width: 0 keeps a long command scrolling inside the block when the block sits in a
+	   grid or flex cell, instead of widening the cell past the screen. */
 	.cc {
 		position: relative;
+		min-width: 0;
+		max-width: 100%;
 	}
 	pre {
 		margin: 0;
