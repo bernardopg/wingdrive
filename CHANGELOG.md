@@ -5,6 +5,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Added
+
+- `WINGDRIVE_ADAPTER_PYTHON` chooses the Python that `wing adapter validate` runs the registry
+  checks with, instead of `uv` or the first Python 3.11 with `jsonschema` found.
+
 ## 3.9.0 — 2026-11-29
 
 This release lets the library search find the items of your sources (notes, GitHub issues and

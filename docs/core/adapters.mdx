@@ -319,7 +319,7 @@ result and the review the same. The command keeps a shallow clone of
 [`bernardopg/wingdrive-adapters`](https://github.com/bernardopg/wingdrive-adapters) in the cache
 folder and updates it on each run; `--registry <checkout>` or `WINGDRIVE_ADAPTER_REGISTRY` uses
 another copy. It needs `git` and either [uv](https://docs.astral.sh/uv/) or Python 3.11 or later
-with `jsonschema`.
+with `jsonschema`; `WINGDRIVE_ADAPTER_PYTHON` names the Python to use instead of looking for them.
 
 A folder outside the registry's `adapters/` is checked as a community submission, so it needs a
 `LICENSE` file. The checks that only apply to a pull request, such as a tag that points at the

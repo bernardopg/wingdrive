@@ -1,14 +1,14 @@
 ---
 id: COV-10
 title: "Testar CLI com daemon isolado e filesystem real"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, cli]
-last_updated: 2026-11-28
+last_updated: 2026-11-29
 ---
 
 ## Description
@@ -86,7 +86,7 @@ COV-09, COV-03. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [ ] CLI atinge pelo menos 75% de linhas na medição completa.
+- [x] CLI atinge pelo menos 75% de linhas na medição completa. (79,8% em 2026-11-29, abaixo)
 - [x] Cópia/move/rename/delete/mkdir têm cenários de sucesso e erro no CLI real.
 - [x] Sem tocar daemon, serviços, portas ou bibliotecas do autor; teardown funciona após falhas.
 
@@ -147,3 +147,14 @@ drop. No author daemon, servic
 The isolated-daemon suite (`cli_daemon`, 6 tests) and the process suite (`cli_process`, 10 tests)
 now run in `scripts/ci-rust.sh` on Linux, so the coverage job measures them too. The temporary
 folders live under `CARGO_TARGET_TMPDIR` instead of a path in the author's home folder.
+
+## Coverage 2026-11-29
+
+The full Rust coverage run on `main` 13bda2d (run 46212043018, the first with `cli_daemon` and
+`cli_process` in the suite) measured the CLI at 79.8% of lines (6220 of 7794), above the 75% goal.
+The run's changed-lines gate failed at 75.5% because `domains/adapter/mod.rs` (`wing adapter test`
+and `validate`) had no test. Seven tests now cover it: the fixture adapter's cases pass, a changed
+expectation fails, `validate` refuses a missing folder, a folder without `adapter.toml` and a
+registry without `tools/wingreg`, and a fake registry receives `check <dir> --run-code` and the
+harness binary (`WINGDRIVE_ADAPTER_PYTHON`, added for this, picks the interpreter). Largest gaps left:
+`domains/job/mod.rs` (190 lines, the monitor), `domains/library/mod.rs` (129) and `domains/sync/fetch.rs` (87).
