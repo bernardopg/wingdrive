@@ -218,6 +218,20 @@ impl VolumeManager {
 							.cloud_config
 							.as_ref()
 							.and_then(|s| serde_json::from_str(s).ok());
+						let config_value = |key: &str| {
+							cloud_config
+								.as_ref()
+								.and_then(|c| c.get(key))
+								.and_then(|v| v.as_str())
+								.map(String::from)
+						};
+						// `volumes.add_cloud` stores the root in the config and uses "root" as
+						// the identifier of a volume without one. Passing that identifier as the
+						// root reopened the volume inside a folder named "root" after a restart.
+						let saved_root = config_value("root").or_else(|| {
+							(cloud_config.is_none() && cloud_identifier != "root")
+								.then(|| cloud_identifier.clone())
+						});
 
 						let backend_result = match credential.service {
 							crate::volume::CloudServiceType::S3 => {
@@ -271,7 +285,7 @@ impl VolumeManager {
 										refresh_token,
 										client_id,
 										client_secret,
-										Some(cloud_identifier.clone()),
+										saved_root.clone(),
 									).await
 								} else {
 									warn!("Invalid credential type for OneDrive volume {}", fingerprint.0);
@@ -290,7 +304,7 @@ impl VolumeManager {
 										refresh_token,
 										client_id,
 										client_secret,
-										Some(cloud_identifier.clone()),
+										saved_root.clone(),
 									).await
 								} else {
 									warn!("Invalid credential type for Dropbox volume {}", fingerprint.0);
@@ -308,7 +322,7 @@ impl VolumeManager {
 										cloud_identifier,
 										access_key_id,
 										secret_access_key,
-										None,
+										config_value("endpoint"),
 									).await
 								} else {
 									warn!("Invalid credential type for Azure Blob volume {}", fingerprint.0);
@@ -320,8 +334,8 @@ impl VolumeManager {
 									crate::volume::CloudBackend::new_google_cloud_storage(
 										cloud_identifier,
 										service_account_json,
-										None,
-										None,
+										saved_root.clone(),
+										config_value("endpoint"),
 									).await
 								} else {
 									warn!("Invalid credential type for GCS volume {}", fingerprint.0);

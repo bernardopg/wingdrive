@@ -114,11 +114,11 @@ impl VolumeClassifier for LinuxClassifier {
 			// User data partition
 			"/home" => VolumeType::UserData,
 
-			// System/virtual filesystems
-			path if path.starts_with("/proc")
-				|| path.starts_with("/sys")
-				|| path.starts_with("/dev")
-				|| path.starts_with("/boot") =>
+			// System/virtual filesystems. Compare path components, so a drive mounted at
+			// /development or /system-backup is not taken for /dev or /sys.
+			_ if ["/proc", "/sys", "/dev", "/boot"]
+				.iter()
+				.any(|root| info.mount_point.starts_with(root)) =>
 			{
 				VolumeType::System
 			}
@@ -196,4 +196,159 @@ pub fn get_classifier() -> Box<dyn VolumeClassifier> {
 		target_os = "ios"
 	)))]
 	return Box::new(UnknownClassifier);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::path::PathBuf;
+
+	fn info(mount: &str, file_system: FileSystem) -> VolumeDetectionInfo {
+		VolumeDetectionInfo {
+			mount_point: PathBuf::from(mount),
+			file_system,
+			total_bytes_capacity: 500_000_000_000,
+			is_removable: None,
+			is_network_drive: None,
+			device_model: None,
+		}
+	}
+
+	fn removable(mut info: VolumeDetectionInfo) -> VolumeDetectionInfo {
+		info.is_removable = Some(true);
+		info
+	}
+
+	#[test]
+	fn linux_classifier_maps_mount_points_to_types() {
+		let ext4 = || FileSystem::Ext4;
+		let cases = [
+			(info("/", ext4()), VolumeType::Primary),
+			(info("/home", ext4()), VolumeType::UserData),
+			(info("/proc", ext4()), VolumeType::System),
+			(info("/sys/fs/cgroup", ext4()), VolumeType::System),
+			(info("/dev/shm", ext4()), VolumeType::System),
+			(info("/boot/efi", ext4()), VolumeType::System),
+			(info("/media/usb", ext4()), VolumeType::External),
+			(info("/mnt/backup", ext4()), VolumeType::External),
+			(removable(info("/srv/card", ext4())), VolumeType::External),
+			(
+				info("/srv/nas", FileSystem::Other("nfs".into())),
+				VolumeType::Network,
+			),
+			(
+				info("/srv/share", FileSystem::Other("cifs".into())),
+				VolumeType::Network,
+			),
+			(info("/srv/data", ext4()), VolumeType::Secondary),
+			// Regression: string prefixes classified these as system mounts.
+			(info("/development", ext4()), VolumeType::Secondary),
+			(info("/system-backup", ext4()), VolumeType::Secondary),
+			(info("/bootcamp", ext4()), VolumeType::Secondary),
+			(info("/processing", ext4()), VolumeType::Secondary),
+		];
+		for (info, expected) in cases {
+			assert_eq!(
+				LinuxClassifier.classify(&info),
+				expected,
+				"{}",
+				info.mount_point.display()
+			);
+		}
+	}
+
+	#[test]
+	fn macos_classifier_maps_mount_points_to_types() {
+		let apfs = || FileSystem::APFS;
+		let cases = [
+			(info("/", apfs()), VolumeType::Primary),
+			(info("/System/Volumes/Data", apfs()), VolumeType::Primary),
+			(info("/System/Volumes/Preboot", apfs()), VolumeType::System),
+			(info("/home", apfs()), VolumeType::System),
+			(info("/Users/auto_home", apfs()), VolumeType::System),
+			(
+				info("/net", FileSystem::Other("autofs".into())),
+				VolumeType::System,
+			),
+			(
+				removable(info("/Volumes/USB", apfs())),
+				VolumeType::External,
+			),
+			(info("/Volumes/Work", apfs()), VolumeType::Secondary),
+			(info("/Network/Servers/nas", apfs()), VolumeType::Network),
+			(info("/opt/other", apfs()), VolumeType::Unknown),
+		];
+		for (info, expected) in cases {
+			assert_eq!(
+				MacOSClassifier.classify(&info),
+				expected,
+				"{}",
+				info.mount_point.display()
+			);
+		}
+	}
+
+	#[test]
+	fn windows_classifier_maps_drive_letters_to_types() {
+		let ntfs = || FileSystem::NTFS;
+		let mut small_fat = info("E:\\", FileSystem::FAT32);
+		small_fat.total_bytes_capacity = 100_000_000;
+		let cases = [
+			(info("C:\\", ntfs()), VolumeType::Primary),
+			(info("D:\\Recovery", ntfs()), VolumeType::System),
+			(info("\\\\?\\EFI", ntfs()), VolumeType::System),
+			(small_fat, VolumeType::System),
+			(info("D:\\", ntfs()), VolumeType::Secondary),
+			(
+				removable(info("F:\\", FileSystem::ExFAT)),
+				VolumeType::External,
+			),
+			(info("\\\\nas\\share", ntfs()), VolumeType::Network),
+			(info("D:\\Mounts\\Disk", ntfs()), VolumeType::Unknown),
+		];
+		for (info, expected) in cases {
+			assert_eq!(
+				WindowsClassifier.classify(&info),
+				expected,
+				"{}",
+				info.mount_point.display()
+			);
+		}
+	}
+
+	#[test]
+	fn fallback_classifier_uses_removable_and_network_hints() {
+		let mut network = info("/x", FileSystem::Ext4);
+		network.is_network_drive = Some(true);
+		assert_eq!(
+			UnknownClassifier.classify(&removable(info("/x", FileSystem::Ext4))),
+			VolumeType::External
+		);
+		assert_eq!(UnknownClassifier.classify(&network), VolumeType::Network);
+		assert_eq!(
+			UnknownClassifier.classify(&info("/x", FileSystem::Ext4)),
+			VolumeType::Unknown
+		);
+	}
+
+	#[test]
+	fn platform_classifier_matches_the_host() {
+		let classifier = get_classifier();
+		#[cfg(target_os = "linux")]
+		assert_eq!(
+			classifier.classify(&info("/home", FileSystem::Ext4)),
+			VolumeType::UserData
+		);
+		#[cfg(target_os = "windows")]
+		assert_eq!(
+			classifier.classify(&info("C:\\", FileSystem::NTFS)),
+			VolumeType::Primary
+		);
+		#[cfg(target_os = "macos")]
+		assert_eq!(
+			classifier.classify(&info("/System/Volumes/Data", FileSystem::APFS)),
+			VolumeType::Primary
+		);
+		let _ = classifier;
+	}
 }

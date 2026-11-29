@@ -497,3 +497,107 @@ impl EnhancedFileSearchOutput {
 		})
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::ops::search::facets::facet_tests::result;
+
+	#[test]
+	fn pagination_reports_pages_and_neighbours() {
+		let first = PaginationInfo::new(0, 50, 120);
+		assert_eq!(first.current_page, 0);
+		assert_eq!(first.total_pages, 3);
+		assert!(first.has_next);
+		assert!(!first.has_previous);
+
+		let last = PaginationInfo::new(100, 50, 120);
+		assert_eq!(last.current_page, 2);
+		assert!(!last.has_next);
+		assert!(last.has_previous);
+
+		let empty = PaginationInfo::new(0, 50, 0);
+		assert_eq!(empty.total_pages, 0);
+		assert!(!empty.has_next);
+	}
+
+	#[test]
+	fn outputs_carry_results_facets_and_index_type() {
+		let results = vec![result("a.pdf", 10, 0), result("b.txt", 4096, 40)];
+		let id = Uuid::new_v4();
+
+		let output = FileSearchOutput::success(results.clone(), 2, id, 7);
+		assert_eq!(output.files.len(), 2);
+		assert_eq!(output.total_found, 2);
+		assert_eq!(output.search_id, id);
+		assert_eq!(output.execution_time_ms, 7);
+		assert_eq!(output.facets.file_types["pdf"], 1);
+		assert_eq!(output.pagination.limit, 50);
+		assert!(matches!(output.index_type, IndexType::Persistent));
+		assert!(output.available_filters.contains(&FilterKind::Tags));
+
+		let page = || SearchPage {
+			results: results.clone(),
+			total: 9,
+			facets: SearchFacets::from_results(&results),
+		};
+		let ephemeral = FileSearchOutput::new_ephemeral(page(), id, 1);
+		assert!(matches!(ephemeral.index_type, IndexType::Ephemeral));
+		assert_eq!(ephemeral.pagination.limit, 200);
+		assert_eq!(ephemeral.total_found, 9);
+		let persistent = FileSearchOutput::new_persistent(page(), id, 1);
+		assert_eq!(persistent.pagination.limit, 1000);
+		assert_eq!(persistent.facets.size_ranges["1 KB - 1 MB"], 1);
+
+		let empty = FileSearchOutput::empty("cat");
+		assert!(empty.results.is_empty());
+		assert!(empty.suggestions.contains(&"cat .pdf".to_string()));
+		assert_eq!(empty.suggestions.len(), 7);
+		assert_eq!(FileSearchOutput::empty("cat.jpg").suggestions.len(), 3);
+	}
+
+	#[test]
+	fn highlights_and_matched_content_attach_by_file_id() {
+		let results = vec![result("a.pdf", 10, 0), result("b.txt", 10, 0)];
+		let first = results[0].file.id;
+		let output = FileSearchOutput::success(results, 2, Uuid::new_v4(), 0)
+			.with_highlights(HashMap::from([(
+				first,
+				vec![TextHighlight {
+					field: "name".into(),
+					text: "a".into(),
+					start: 0,
+					end: 1,
+				}],
+			)]))
+			.with_matched_content(HashMap::from([(first, "match".to_string())]));
+		assert_eq!(output.results[0].highlights.len(), 1);
+		assert_eq!(output.results[0].matched_content.as_deref(), Some("match"));
+		assert!(output.results[1].highlights.is_empty());
+		assert_eq!(output.results[1].matched_content, None);
+	}
+
+	#[test]
+	fn legacy_outputs_convert_only_with_matching_files() {
+		let results = vec![result("a.pdf", 10, 0)];
+		let files: Vec<_> = results.iter().map(|r| r.file.clone()).collect();
+		let legacy = FileSearchOutput::success(results, 1, Uuid::new_v4(), 3);
+		let enhanced = EnhancedFileSearchOutput::from_legacy_output(legacy.clone(), files).unwrap();
+		assert_eq!(enhanced.results.len(), 1);
+		assert_eq!(enhanced.total_found, 1);
+		assert_eq!(enhanced.execution_time_ms, 3);
+		assert!(EnhancedFileSearchOutput::from_legacy_output(legacy, Vec::new()).is_err());
+
+		let direct = EnhancedFileSearchOutput::success(Vec::new(), 0, Uuid::new_v4(), 0);
+		assert_eq!(direct.pagination.current_page, 1);
+		assert!(direct.available_filters.contains(&FilterKind::Locations));
+	}
+
+	#[test]
+	fn score_breakdown_sums_its_parts() {
+		let breakdown = ScoreBreakdown::new(0.5, Some(0.25), 0.1, 0.1, 0.05);
+		assert!((breakdown.final_score - 1.0).abs() < 1e-6);
+		let no_semantic = ScoreBreakdown::new(0.5, None, 0.0, 0.0, 0.0);
+		assert!((no_semantic.final_score - 0.5).abs() < 1e-6);
+	}
+}

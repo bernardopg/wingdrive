@@ -279,26 +279,14 @@ impl MockTransport {
 					my_state_watermark: peer_state_watermark,
 					my_shared_watermark: peer_shared_watermark,
 				} => {
-					let (our_state_watermark, our_shared_watermark) =
-						sync_service.peer_sync().get_watermarks().await;
-
-					let needs_state_catchup = matches!((peer_state_watermark, our_state_watermark), (Some(p), Some(o)) if o > p)
-						|| matches!((peer_state_watermark, our_state_watermark), (None, Some(_)));
-					let needs_shared_catchup = matches!((peer_shared_watermark, our_shared_watermark), (Some(p), Some(o)) if o > p)
-						|| matches!(
-							(peer_shared_watermark, our_shared_watermark),
-							(None, Some(_))
-						);
-
-					let response = SyncMessage::WatermarkExchangeResponse {
+					let response = Self::watermark_exchange_response(
+						sync_service,
+						self.my_device_id,
 						library_id,
-						device_id: self.my_device_id,
-						state_watermark: our_state_watermark,
-						shared_watermark: our_shared_watermark,
-						needs_state_catchup,
-						needs_shared_catchup,
-					};
-
+						peer_state_watermark,
+						peer_shared_watermark,
+					)
+					.await;
 					self.send_sync_message(sender, response).await?;
 				}
 				SyncMessage::WatermarkExchangeResponse {
@@ -437,6 +425,35 @@ impl MockTransport {
 			.get(&device_id)
 			.map(|q| q.len())
 			.unwrap_or(0)
+	}
+
+	/// The answer `responder` gives to a peer's watermark exchange request.
+	async fn watermark_exchange_response(
+		responder: &wing_core::service::sync::SyncService,
+		responder_id: Uuid,
+		library_id: Uuid,
+		peer_state_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		peer_shared_watermark: Option<wing_core::infra::sync::HLC>,
+	) -> SyncMessage {
+		let (our_state_watermark, our_shared_watermark) =
+			responder.peer_sync().get_watermarks().await;
+
+		let needs_state_catchup = matches!((peer_state_watermark, our_state_watermark), (Some(p), Some(o)) if o > p)
+			|| matches!((peer_state_watermark, our_state_watermark), (None, Some(_)));
+		let needs_shared_catchup = matches!((peer_shared_watermark, our_shared_watermark), (Some(p), Some(o)) if o > p)
+			|| matches!(
+				(peer_shared_watermark, our_shared_watermark),
+				(None, Some(_))
+			);
+
+		SyncMessage::WatermarkExchangeResponse {
+			library_id,
+			device_id: responder_id,
+			state_watermark: our_state_watermark,
+			shared_watermark: our_shared_watermark,
+			needs_state_catchup,
+			needs_shared_catchup,
+		}
 	}
 
 	/// Deliver a single message to a sync service (simulates production handle_sync_message)
@@ -639,6 +656,37 @@ impl NetworkTransport for MockTransport {
 			to = %target_device,
 			"[MockTransport] Delivering message to target sync service"
 		);
+
+		// A watermark exchange is a request whose answer travels back as its own
+		// message: the target compares watermarks and the sender handles the response.
+		if let SyncMessage::WatermarkExchangeRequest {
+			library_id,
+			my_state_watermark,
+			my_shared_watermark,
+			..
+		} = message
+		{
+			let response = Self::watermark_exchange_response(
+				&sync_service,
+				target_device,
+				library_id,
+				my_state_watermark,
+				my_shared_watermark,
+			)
+			.await;
+			let sender_service = self
+				.sync_services
+				.lock()
+				.await
+				.get(&self.my_device_id)
+				.and_then(|weak| weak.upgrade())
+				.ok_or_else(|| anyhow::anyhow!("sender sync service not registered"))?;
+			self.history
+				.lock()
+				.await
+				.push((target_device, self.my_device_id, response.clone()));
+			return MockTransport::deliver_message(&sender_service, target_device, response).await;
+		}
 
 		MockTransport::deliver_message(&sync_service, self.my_device_id, message).await?;
 

@@ -477,11 +477,7 @@ impl Event {
 				) => {
 					scope_service == file_service
 						&& scope_id == file_id
-						&& if include_descendants {
-							file_path.starts_with(scope_path.as_str())
-						} else {
-							file_path == scope_path
-						}
+						&& cloud_path_in_scope(scope_path, file_path, include_descendants)
 				}
 				_ => false,
 			}
@@ -694,6 +690,32 @@ impl Event {
 
 		false
 	}
+}
+
+/// Whether a cloud object path falls in a subscribed cloud folder.
+///
+/// Cloud paths are plain strings, so a string prefix would put `docs-old/a.txt` in a
+/// `docs` scope. Matching works on whole path segments instead, with the same rules
+/// as physical paths: recursive mode takes every descendant, exact mode takes the
+/// folder itself and its direct children.
+fn cloud_path_in_scope(scope: &str, path: &str, include_descendants: bool) -> bool {
+	let scope = scope.trim_matches('/');
+	let path = path.trim_matches('/');
+	if scope == path {
+		return true;
+	}
+	let rest = if scope.is_empty() {
+		path
+	} else {
+		match path
+			.strip_prefix(scope)
+			.and_then(|rest| rest.strip_prefix('/'))
+		{
+			Some(rest) => rest,
+			None => return false,
+		}
+	};
+	include_descendants || !rest.contains('/')
 }
 
 /// Raw filesystem event kinds emitted by the watcher without DB resolution
@@ -1049,5 +1071,323 @@ mod path_scope_tests {
 		let elsewhere = file_event("other-machine", "/home/me/work/new.txt");
 		assert!(!elsewhere.affects_path(&scope, false));
 		assert!(!elsewhere.affects_path(&scope, true));
+	}
+}
+
+#[cfg(test)]
+mod bus_tests {
+	use super::*;
+	use crate::ops::sidecar::types::{SidecarFormat, SidecarKind, SidecarVariant};
+	use crate::volume::backend::CloudServiceType;
+
+	fn changed(resource: serde_json::Value, affected_paths: Vec<WingPath>) -> Event {
+		Event::ResourceChanged {
+			resource_type: "file".to_string(),
+			resource,
+			metadata: Some(ResourceMetadata {
+				no_merge_fields: Vec::new(),
+				alternate_ids: Vec::new(),
+				affected_paths,
+			}),
+		}
+	}
+
+	fn physical(slug: &str, path: &str) -> WingPath {
+		WingPath::Physical {
+			device_slug: slug.to_string(),
+			path: PathBuf::from(path),
+		}
+	}
+
+	fn cloud(identifier: &str, path: &str) -> WingPath {
+		WingPath::Cloud {
+			service: CloudServiceType::S3,
+			identifier: identifier.to_string(),
+			path: path.to_string(),
+		}
+	}
+
+	#[test]
+	fn events_without_path_metadata_reach_every_scope() {
+		let scope = physical("bus-device-a", "/data");
+		let no_metadata = Event::ResourceChanged {
+			resource_type: "location".into(),
+			resource: serde_json::json!({}),
+			metadata: None,
+		};
+		assert!(no_metadata.affects_path(&scope, false));
+		assert!(Event::CoreStarted.affects_path(&scope, true));
+		assert!(changed(serde_json::json!({}), vec![]).affects_path(&scope, false));
+	}
+
+	#[test]
+	fn physical_scope_matches_children_or_descendants() {
+		let scope = physical("bus-device-a", "/data/photos");
+		let child = changed(
+			serde_json::json!({}),
+			vec![physical("bus-device-a", "/data/photos/a.jpg")],
+		);
+		let grandchild = changed(
+			serde_json::json!({}),
+			vec![physical("bus-device-a", "/data/photos/2024/b.jpg")],
+		);
+		let sibling = changed(
+			serde_json::json!({}),
+			vec![physical("bus-device-a", "/data/photos-old/c.jpg")],
+		);
+		let other_device = changed(
+			serde_json::json!({}),
+			vec![physical("bus-device-b", "/data/photos/a.jpg")],
+		);
+
+		assert!(child.affects_path(&scope, false));
+		assert!(child.affects_path(&scope, true));
+		assert!(!grandchild.affects_path(&scope, false));
+		assert!(grandchild.affects_path(&scope, true));
+		assert!(!sibling.affects_path(&scope, true));
+		assert!(!other_device.affects_path(&scope, true));
+		assert!(!other_device.affects_path(&scope, false));
+	}
+
+	#[test]
+	fn content_and_sidecar_paths_match_by_content_id() {
+		let content_id = Uuid::new_v4();
+		let content_scope = WingPath::Content { content_id };
+		let sidecar = WingPath::Sidecar {
+			content_id,
+			kind: SidecarKind::Thumb,
+			variant: SidecarVariant::new("grid@2x"),
+			format: SidecarFormat::Webp,
+		};
+
+		assert!(changed(
+			serde_json::json!({}),
+			vec![WingPath::Content { content_id }]
+		)
+		.affects_path(&content_scope, false));
+		assert!(changed(serde_json::json!({}), vec![sidecar.clone()])
+			.affects_path(&content_scope, true));
+		assert!(changed(
+			serde_json::json!({}),
+			vec![WingPath::Content { content_id }]
+		)
+		.affects_path(&sidecar, true));
+		assert!(!changed(
+			serde_json::json!({}),
+			vec![WingPath::Content {
+				content_id: Uuid::new_v4()
+			}]
+		)
+		.affects_path(&content_scope, true));
+	}
+
+	#[test]
+	fn content_events_reach_physical_scopes_through_alternate_paths() {
+		let scope = physical("bus-device-a", "/library/docs");
+		let content = vec![WingPath::Content {
+			content_id: Uuid::new_v4(),
+		}];
+		let inside = changed(
+			serde_json::json!({
+				"alternate_paths": [
+					{ "Physical": { "device_slug": "bus-device-b", "path": "/library/docs/x.pdf" } },
+					{ "Physical": { "device_slug": "bus-device-a", "path": "/library/docs/x.pdf" } }
+				]
+			}),
+			content.clone(),
+		);
+		let deep = changed(
+			serde_json::json!({
+				"alternate_paths": [
+					{ "Physical": { "device_slug": "bus-device-a", "path": "/library/docs/2024/y.pdf" } }
+				]
+			}),
+			content.clone(),
+		);
+		let outside = changed(
+			serde_json::json!({
+				"alternate_paths": [
+					{ "Physical": { "device_slug": "bus-device-a", "path": "/elsewhere/z.pdf" } }
+				]
+			}),
+			content.clone(),
+		);
+		// A file seen before hashing has no alternate paths yet, only its wing_path.
+		let fresh = changed(
+			serde_json::json!({
+				"wing_path": { "Physical": { "device_slug": "bus-device-a", "path": "/library/docs/new.pdf" } }
+			}),
+			content.clone(),
+		);
+		let fresh_elsewhere = changed(
+			serde_json::json!({
+				"wing_path": { "Physical": { "device_slug": "bus-device-b", "path": "/library/docs/new.pdf" } }
+			}),
+			content.clone(),
+		);
+		let batch = Event::ResourceChangedBatch {
+			resource_type: "file".into(),
+			resources: serde_json::json!([
+				{ "alternate_paths": [] },
+				{ "alternate_paths": [
+					{ "Physical": { "device_slug": "bus-device-a", "path": "/library/docs/b.pdf" } }
+				] }
+			]),
+			metadata: Some(ResourceMetadata {
+				no_merge_fields: Vec::new(),
+				alternate_ids: Vec::new(),
+				affected_paths: content.clone(),
+			}),
+		};
+		let malformed_batch = Event::ResourceChangedBatch {
+			resource_type: "file".into(),
+			resources: serde_json::json!({ "not": "an array" }),
+			metadata: Some(ResourceMetadata {
+				no_merge_fields: Vec::new(),
+				alternate_ids: Vec::new(),
+				affected_paths: content,
+			}),
+		};
+
+		assert!(inside.affects_path(&scope, false));
+		assert!(inside.affects_path(&scope, true));
+		assert!(!deep.affects_path(&scope, false));
+		assert!(deep.affects_path(&scope, true));
+		assert!(!outside.affects_path(&scope, true));
+		assert!(fresh.affects_path(&scope, false));
+		assert!(fresh.affects_path(&scope, true));
+		assert!(!fresh_elsewhere.affects_path(&scope, true));
+		assert!(batch.affects_path(&scope, false));
+		assert!(!malformed_batch.affects_path(&scope, true));
+	}
+
+	#[test]
+	fn cloud_scope_matches_whole_path_segments() {
+		let scope = cloud("bucket", "docs");
+		let child = changed(serde_json::json!({}), vec![cloud("bucket", "docs/a.txt")]);
+		let nested = changed(
+			serde_json::json!({}),
+			vec![cloud("bucket", "docs/2024/b.txt")],
+		);
+		let lookalike = changed(
+			serde_json::json!({}),
+			vec![cloud("bucket", "docs-old/a.txt")],
+		);
+		let other_bucket = changed(serde_json::json!({}), vec![cloud("other", "docs/a.txt")]);
+		let folder = changed(serde_json::json!({}), vec![cloud("bucket", "docs/")]);
+
+		assert!(child.affects_path(&scope, true));
+		// Exact mode lists a folder, so its direct children belong to it.
+		assert!(child.affects_path(&scope, false));
+		assert!(nested.affects_path(&scope, true));
+		assert!(!nested.affects_path(&scope, false));
+		assert!(!lookalike.affects_path(&scope, true));
+		assert!(!lookalike.affects_path(&scope, false));
+		assert!(!other_bucket.affects_path(&scope, true));
+		assert!(folder.affects_path(&scope, false));
+
+		let root = cloud("bucket", "");
+		assert!(child.affects_path(&root, true));
+		assert!(!child.affects_path(&root, false));
+		assert!(
+			changed(serde_json::json!({}), vec![cloud("bucket", "top.txt")])
+				.affects_path(&root, false)
+		);
+	}
+
+	#[tokio::test]
+	async fn filtered_subscribers_get_only_matching_events() {
+		let bus = EventBus::new(16);
+		let mut all = bus.subscribe();
+		let mut files = bus.subscribe_filtered(vec![SubscriptionFilter::Global {
+			resource_type: "file".into(),
+		}]);
+		let mut photos = bus.subscribe_filtered(vec![SubscriptionFilter::PathScoped {
+			resource_type: "file".into(),
+			path_scope: physical("bus-device-a", "/photos"),
+		}]);
+		assert!(files.subscription_id().is_some());
+		assert!(all.subscription_id().is_none());
+		assert_eq!(bus.subscriber_count(), 3);
+
+		bus.emit(changed(
+			serde_json::json!({}),
+			vec![physical("bus-device-a", "/photos/a.jpg")],
+		));
+		bus.emit(changed(
+			serde_json::json!({}),
+			vec![physical("bus-device-a", "/music/b.mp3")],
+		));
+		bus.emit(Event::ResourceDeleted {
+			resource_type: "tag".into(),
+			resource_id: Uuid::new_v4(),
+		});
+		bus.emit(Event::CoreStarted);
+
+		// The unfiltered subscriber sees all four.
+		for _ in 0..4 {
+			all.try_recv().unwrap();
+		}
+		assert!(all.try_recv().is_err());
+
+		// Both file events reach the global file filter.
+		assert!(matches!(
+			files.recv().await.unwrap(),
+			Event::ResourceChanged { .. }
+		));
+		assert!(matches!(
+			files.recv().await.unwrap(),
+			Event::ResourceChanged { .. }
+		));
+		assert!(files.try_recv().is_err());
+
+		// Only the photo reaches the path-scoped filter.
+		let photo = photos
+			.recv_filtered(|event| event.resource_type() == Some("file"))
+			.await
+			.unwrap();
+		assert!(photo.affects_path(&physical("bus-device-a", "/photos"), false));
+		assert!(photos.try_recv().is_err());
+
+		// Dropping a filtered subscriber unsubscribes it.
+		drop(photos);
+		assert_eq!(bus.subscriber_count(), 2);
+		bus.cleanup_closed_subscribers();
+		assert_eq!(bus.subscriber_count(), 2);
+
+		let id = files.subscription_id().unwrap();
+		bus.unsubscribe(id);
+		assert_eq!(bus.subscriber_count(), 1);
+		bus.emit(changed(serde_json::json!({}), vec![]));
+		assert!(files.try_recv().is_err());
+		assert!(EventBus::default().subscriber_count() == 0);
+	}
+
+	#[test]
+	fn event_filters_classify_and_route_by_library() {
+		let library_id = Uuid::new_v4();
+		let other = Uuid::new_v4();
+
+		let opened = Event::LibraryOpened {
+			id: library_id,
+			name: "L".into(),
+			path: PathBuf::from("/l"),
+		};
+		assert!(opened.is_library_event());
+		assert!(opened.is_for_library(library_id));
+		assert!(!opened.is_for_library(other));
+		assert!(!opened.is_job_event());
+		assert!(!opened.is_volume_event());
+		assert!(!opened.is_sync_event());
+
+		let location = Event::LocationRemoved {
+			library_id,
+			location_id: Uuid::new_v4(),
+		};
+		assert!(location.is_for_library(library_id));
+		assert!(!location.is_library_event());
+
+		assert!(!Event::CoreStarted.is_for_library(library_id));
+		assert!(Event::CoreStarted.resource_type().is_none());
 	}
 }

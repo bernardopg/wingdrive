@@ -33,12 +33,39 @@ version in the workspace manifests and the matching `v*` git tag.
 - Deleting a tag from the middle of a hierarchy no longer leaves its children under its parent, and
   related tags no longer appear as children after a device syncs.
 - Add Storage no longer offers drives the library already tracks.
+- `wing sync metrics` no longer shows a backfill in progress after a backfill failed or was
+  skipped, and a catch-up with a peer no longer turns the active backfill count into a huge number.
+  The time spent in each sync state is now counted; it always read zero.
+- Removing a library while keeping its files now closes it: its jobs and sync stop and its folder
+  can be opened again right away.
+- Cloud folder views update when a file directly inside them changes, and no longer react to files
+  in other folders whose names start the same way (`docs-old` for `docs`).
 - Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
   while one is sending, and pressing Space on a task's actions button no longer opens the task.
 - A device that reconnects keeps showing the jobs running on your other devices. Before, the
   other device dropped its new subscription and remote job progress stopped.
 
+- OneDrive storage can be added again; every attempt failed before (#613).
+- Cloud storage that the library already has is refused instead of replacing its saved
+  credentials (#613).
+- After a restart, Dropbox and OneDrive storage added without a folder opens at the top of the
+  drive instead of a folder named "root", and Azure and Google Cloud Storage keep their custom
+  endpoint and folder (#613).
+- Deleting a cloud folder that holds files asks for a recursive delete, as local folders do.
+  Before, the whole folder was deleted (#613).
+- Drive sizes are right on systems in Portuguese and other languages that write "1,5G"; they
+  showed ten times too large (#613).
+- Drives mounted at a path with spaces are listed under their full path, and NVMe and SD card
+  drives show their disk type (#613).
+- Location exports include tags applied to a file's content, and tags applied through the
+  tagging API land on the file they name (#613).
+- Copying on a drive without copy-on-write (ext4) no longer reports an instant clone (#613).
+
 ### Security
+
+- `curve25519-dalek` moves to 5.1.0 for RUSTSEC-2026-0620, a wrong scalar multiplication in its
+  AVX-512 backend. WingDrive builds never selected that backend, so released versions were not
+  affected; the update keeps `cargo deny` green.
 
 - Devices refuse messaging and job activity messages larger than a fixed limit. Any device on
   the network, paired or not, could make WingDrive reserve up to 4 GiB of memory with one

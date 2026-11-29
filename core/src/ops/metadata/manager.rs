@@ -39,6 +39,18 @@ impl UserMetadataManager {
 		}
 	}
 
+	/// UUID of the entry with database id `entry_id`.
+	///
+	/// The methods that take an entry id used a fresh random UUID here, so they tagged a
+	/// metadata row no entry pointed to and never found the tags they had applied.
+	async fn entry_uuid(&self, entry_id: i32) -> Result<Uuid, TagError> {
+		Entry::find_by_id(entry_id)
+			.one(&*self.db)
+			.await?
+			.and_then(|entry| entry.uuid)
+			.ok_or_else(|| TagError::DatabaseError(format!("Entry {entry_id} has no UUID")))
+	}
+
 	/// Get or create entry-scoped metadata (legacy method)
 	pub async fn get_or_create_metadata(&self, entry_uuid: Uuid) -> Result<UserMetadata, TagError> {
 		self.get_or_create_entry_metadata(entry_uuid).await
@@ -353,8 +365,8 @@ impl UserMetadataManager {
 	) -> Result<(), TagError> {
 		let db = &*self.db;
 
-		// Get metadata for this entry
-		let metadata = self.get_metadata_by_entry_uuid(Uuid::new_v4()).await?; // TODO: Look up actual UUID
+		let entry_uuid = self.entry_uuid(entry_id).await?;
+		let metadata = self.get_metadata_by_entry_uuid(entry_uuid).await?;
 		if metadata.is_none() {
 			return Ok(()); // No metadata means no tags to remove
 		}
@@ -399,8 +411,8 @@ impl UserMetadataManager {
 	) -> Result<Vec<TagApplication>, TagError> {
 		let db = &*self.db;
 
-		// Get metadata for this entry
-		let metadata = self.get_metadata_by_entry_uuid(Uuid::new_v4()).await?; // TODO: Look up actual UUID
+		let entry_uuid = self.entry_uuid(entry_id).await?;
+		let metadata = self.get_metadata_by_entry_uuid(entry_uuid).await?;
 		if metadata.is_none() {
 			return Ok(Vec::new());
 		}
@@ -554,9 +566,10 @@ impl UserMetadataManager {
 			device_uuid,
 		};
 
-		self.apply_semantic_tags(Uuid::new_v4(), vec![tag_application], device_uuid)
+		let entry_uuid = self.entry_uuid(entry_id).await?;
+		self.apply_semantic_tags(entry_uuid, vec![tag_application], device_uuid)
 			.await
-			.map(|_| ()) // TODO: Look up actual UUID and sync models
+			.map(|_| ())
 	}
 
 	/// Apply multiple semantic tags to an entry (user-applied)
@@ -571,9 +584,10 @@ impl UserMetadataManager {
 			.map(|&tag_id| TagApplication::user_applied(tag_id, device_uuid))
 			.collect();
 
-		self.apply_semantic_tags(Uuid::new_v4(), tag_applications, device_uuid)
+		let entry_uuid = self.entry_uuid(entry_id).await?;
+		self.apply_semantic_tags(entry_uuid, tag_applications, device_uuid)
 			.await
-			.map(|_| ()) // TODO: Look up actual UUID and sync models
+			.map(|_| ())
 	}
 
 	/// Apply AI-suggested semantic tags with confidence scores
@@ -592,9 +606,10 @@ impl UserMetadataManager {
 			})
 			.collect();
 
-		self.apply_semantic_tags(Uuid::new_v4(), tag_applications, device_uuid)
+		let entry_uuid = self.entry_uuid(entry_id).await?;
+		self.apply_semantic_tags(entry_uuid, tag_applications, device_uuid)
 			.await
-			.map(|_| ()) // TODO: Look up actual UUID and sync models
+			.map(|_| ())
 	}
 
 	/// Find entries by semantic tags (supports hierarchy)
@@ -644,9 +659,37 @@ impl UserMetadataManager {
 			return Ok(Vec::new());
 		}
 
-		// Find entries that reference this metadata
+		// Metadata points at its entry by UUID, or at a content identity whose every
+		// instance carries the tag. Entries rarely set `metadata_id`, so matching on it
+		// alone found none of the entries tagged through this manager.
+		let metadata_rows = user_metadata::Entity::find()
+			.filter(user_metadata::Column::Id.is_in(metadata_ids.clone()))
+			.all(&*db)
+			.await?;
+		let entry_uuids: Vec<Uuid> = metadata_rows.iter().filter_map(|m| m.entry_uuid).collect();
+		let content_uuids: Vec<Uuid> = metadata_rows
+			.iter()
+			.filter_map(|m| m.content_identity_uuid)
+			.collect();
+		let content_ids: Vec<i32> = if content_uuids.is_empty() {
+			Vec::new()
+		} else {
+			content_identity::Entity::find()
+				.filter(content_identity::Column::Uuid.is_in(content_uuids))
+				.all(&*db)
+				.await?
+				.into_iter()
+				.map(|c| c.id)
+				.collect()
+		};
+
 		let entries = Entry::find()
-			.filter(entry::Column::MetadataId.is_in(metadata_ids))
+			.filter(
+				sea_orm::Condition::any()
+					.add(entry::Column::MetadataId.is_in(metadata_ids))
+					.add(entry::Column::Uuid.is_in(entry_uuids))
+					.add(entry::Column::ContentId.is_in(content_ids)),
+			)
 			.all(&*db)
 			.await
 			.map_err(|e| TagError::DatabaseError(e.to_string()))?;

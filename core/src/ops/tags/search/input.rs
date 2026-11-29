@@ -93,3 +93,44 @@ impl SearchTagsInput {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn constructors_set_their_defaults() {
+		let simple = SearchTagsInput::simple("work".into());
+		assert_eq!(simple.limit, Some(50));
+		assert_eq!(simple.namespace, None);
+		assert_eq!(simple.resolve_ambiguous, Some(false));
+
+		let scoped = SearchTagsInput::in_namespace("work".into(), "office".into());
+		assert_eq!(scoped.namespace.as_deref(), Some("office"));
+
+		let context = uuid::Uuid::new_v4();
+		let contextual = SearchTagsInput::with_context("work".into(), vec![context]);
+		assert_eq!(contextual.limit, Some(10));
+		assert_eq!(contextual.resolve_ambiguous, Some(true));
+		assert_eq!(contextual.context_tag_ids, Some(vec![context]));
+	}
+
+	#[test]
+	fn validation_rejects_bad_limits_long_queries_and_blank_namespaces() {
+		assert!(SearchTagsInput::simple(String::new()).validate().is_ok());
+
+		let mut input = SearchTagsInput::simple("a".repeat(1001));
+		assert!(input.validate().unwrap_err().contains("1000 characters"));
+
+		input = SearchTagsInput::simple("a".into());
+		input.limit = Some(0);
+		assert!(input.validate().unwrap_err().contains("greater than 0"));
+		input.limit = Some(1001);
+		assert!(input.validate().unwrap_err().contains("cannot exceed 1000"));
+		input.limit = None;
+		assert!(input.validate().is_ok());
+
+		let blank = SearchTagsInput::in_namespace("a".into(), "  ".into());
+		assert!(blank.validate().unwrap_err().contains("namespace"));
+	}
+}

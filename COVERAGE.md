@@ -65,7 +65,10 @@ The summary table lists, per component, how many files have no covered line at a
 `scripts/coverage-ratchet.py` gates the published numbers against `scripts/coverage-floors.json`
 and checks that at least 80% of the production lines changed since the previous report are
 covered. It reads the `merged.lcov` the report writes, so both use the same scope. The floors were
-re-baselined on 2026-11-29 for the rules above; raise them by hand as coverage grows.
+re-baselined on 2026-11-29 for the rules above, 0.5 points under the measured values because a
+few timing-dependent lines change between runs; raise them by hand as coverage grows. A run that
+falls below a floor still publishes its numbers, so the badges always show the latest
+measurement, and its "Coverage floors" job fails.
 
 The [COV-00 plan](.tasks/testing/README.md) defines progressive targets for the core, desktop,
 CLI and shared interface, with tasks, dependencies and evidence requirements.

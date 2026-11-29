@@ -380,17 +380,21 @@ fn parse_zfs_size(size_str: &str) -> Option<u64> {
 
 	let number: f64 = number_part.parse().ok()?;
 
-	let multiplier = match unit.to_uppercase().as_str() {
-		"" | "B" => 1,
-		"K" => 1024,
-		"M" => 1024 * 1024,
-		"G" => 1024 * 1024 * 1024,
-		"T" => 1024u64.pow(4),
-		"P" => 1024u64.pow(5),
-		_ => 1,
+	// An unknown suffix returns None instead of being read as bytes, which turned "2E"
+	// into 2 bytes. `as u64` saturates, so a zettabyte figure caps at u64::MAX.
+	let multiplier: f64 = match unit.to_uppercase().as_str() {
+		"" | "B" => 1.0,
+		"K" => 1024.0,
+		"M" => 1024f64.powi(2),
+		"G" => 1024f64.powi(3),
+		"T" => 1024f64.powi(4),
+		"P" => 1024f64.powi(5),
+		"E" => 1024f64.powi(6),
+		"Z" => 1024f64.powi(7),
+		_ => return None,
 	};
 
-	Some((number * multiplier as f64) as u64)
+	Some((number * multiplier) as u64)
 }
 
 /// Fetch `zfs list` output once for reuse across multiple volumes
@@ -556,5 +560,178 @@ mod tests {
 		assert_eq!(dataset.name, "tank/home");
 		assert_eq!(dataset.pool_name, "tank");
 		assert_eq!(dataset.mount_point, Some(PathBuf::from("/home")));
+	}
+
+	#[test]
+	fn zfs_sizes_cover_every_suffix_zfs_prints() {
+		assert_eq!(parse_zfs_size(""), Some(0));
+		assert_eq!(parse_zfs_size(" 2K "), Some(2048));
+		assert_eq!(parse_zfs_size("512B"), Some(512));
+		assert_eq!(parse_zfs_size("1T"), Some(1024u64.pow(4)));
+		assert_eq!(parse_zfs_size("1P"), Some(1024u64.pow(5)));
+		assert_eq!(parse_zfs_size("2E"), Some(2 * 1024u64.pow(6)));
+		assert_eq!(parse_zfs_size("1Z"), Some(u64::MAX));
+		assert_eq!(parse_zfs_size("1g"), Some(1024 * 1024 * 1024));
+		assert_eq!(parse_zfs_size("3Q"), None);
+		assert_eq!(parse_zfs_size("abc"), None);
+	}
+
+	const ZFS_LIST: &str = "tank\t/mnt/tank\t40T\t20T\tfilesystem\n\
+		tank/media\t/mnt/tank/media\t30T\t20T\tfilesystem\n\
+		tank/ix-applications/releases/plex\t/mnt/tank/ix-applications/releases/plex\t1G\t20T\tfilesystem\n\
+		tank/legacy\tlegacy\t1G\t20T\tfilesystem\n\
+		tank/unmounted\t-\t1G\t20T\tfilesystem\n\
+		boot-pool/ROOT/24.04\t/\t3G\t200G\tfilesystem\n\
+		short line";
+
+	#[test]
+	fn dataset_lookup_prefers_the_deepest_mount() {
+		let media = find_dataset_for_path(ZFS_LIST, Path::new("/mnt/tank/media/movies")).unwrap();
+		assert_eq!(media.name, "tank/media");
+		assert_eq!(media.used_bytes, 30 * 1024u64.pow(4));
+		assert_eq!(media.available_bytes, 20 * 1024u64.pow(4));
+		assert_eq!(media.dataset_type, "filesystem");
+		assert!(!media.readonly);
+
+		let root = find_dataset_for_path(ZFS_LIST, Path::new("/etc")).unwrap();
+		assert_eq!(root.pool_name, "boot-pool");
+
+		assert!(find_dataset_for_path("", Path::new("/")).is_err());
+		// Component matching: /mnt/tankx is not inside /mnt/tank.
+		let only_tank = "tank\t/mnt/tank\t1G\t1G\tfilesystem";
+		assert!(find_dataset_for_path(only_tank, Path::new("/mnt/tankx")).is_err());
+	}
+
+	#[test]
+	fn dataset_listing_keeps_unmounted_datasets_without_a_mount_point() {
+		let datasets = parse_zfs_datasets(ZFS_LIST).unwrap();
+		assert_eq!(datasets.len(), 6);
+		let legacy = datasets.iter().find(|d| d.name == "tank/legacy").unwrap();
+		assert_eq!(legacy.mount_point, None);
+		assert_eq!(legacy.pool_name, "tank");
+		let unmounted = datasets
+			.iter()
+			.find(|d| d.name == "tank/unmounted")
+			.unwrap();
+		assert_eq!(unmounted.mount_point, None);
+		assert_eq!(
+			datasets[0].mount_point.as_deref(),
+			Some(Path::new("/mnt/tank"))
+		);
+		assert!(parse_zfs_datasets("").unwrap().is_empty());
+	}
+
+	#[test]
+	fn zpool_status_reports_state_devices_and_errors() {
+		let status = "  pool: tank
+ state: DEGRADED
+status: One or more devices could not be used.
+config:
+
+	NAME                        STATE     READ WRITE CKSUM
+	tank                        DEGRADED     0     0     0
+	  raidz2-0                  DEGRADED     0     0     0
+	    /dev/disk/by-id/ata-A   ONLINE       0     0     0
+	    /dev/sdb                FAULTED      0     0     0
+	    sdc                     ONLINE       0     0     0
+
+errors: 3 data errors, use '-v' for a list
+";
+		let info = parse_zpool_status(status).unwrap();
+		assert_eq!(info.name, "tank");
+		assert_eq!(info.state, "DEGRADED");
+		assert_eq!(info.status, "One or more devices could not be used.");
+		assert_eq!(info.devices, vec!["/dev/disk/by-id/ata-A", "/dev/sdb"]);
+		assert_eq!(info.errors, 3);
+
+		let healthy = parse_zpool_status(
+			"pool: rpool\nstate: ONLINE\nconfig:\nerrors: No known data errors\n",
+		)
+		.unwrap();
+		assert_eq!(healthy.state, "ONLINE");
+		assert_eq!(healthy.errors, 0);
+		assert!(healthy.devices.is_empty());
+	}
+
+	fn zfs_volume(mount: &str) -> Volume {
+		let mut volume = Volume::new(
+			uuid::Uuid::new_v4(),
+			crate::volume::types::VolumeFingerprint::from_hex("abc"),
+			"zfs".into(),
+			PathBuf::from(mount),
+		);
+		volume.total_capacity = 15;
+		volume.available_space = 5;
+		volume.volume_type = crate::volume::types::VolumeType::Secondary;
+		volume
+	}
+
+	#[test]
+	fn cached_output_fixes_pool_root_capacity_and_hides_system_and_app_datasets() {
+		let mut root = zfs_volume("/mnt/tank");
+		enhance_volume_with_cached_output(&mut root, ZFS_LIST);
+		assert_eq!(root.total_capacity, 60 * 1024u64.pow(4));
+		assert_eq!(root.available_space, 20 * 1024u64.pow(4));
+		assert!(root.is_user_visible);
+
+		let mut leaf = zfs_volume("/mnt/tank/media");
+		enhance_volume_with_cached_output(&mut leaf, ZFS_LIST);
+		assert_eq!(leaf.total_capacity, 15, "leaf datasets keep the df figure");
+		assert!(leaf.is_user_visible);
+
+		let mut app = zfs_volume("/mnt/tank/ix-applications/releases/plex");
+		enhance_volume_with_cached_output(&mut app, ZFS_LIST);
+		assert!(!app.is_user_visible);
+		assert!(!app.auto_track_eligible);
+		assert_eq!(app.volume_type, crate::volume::types::VolumeType::Secondary);
+
+		let mut boot = zfs_volume("/");
+		enhance_volume_with_cached_output(&mut boot, ZFS_LIST);
+		assert!(!boot.is_user_visible);
+		assert_eq!(boot.volume_type, crate::volume::types::VolumeType::System);
+
+		let mut elsewhere = zfs_volume("/srv/other");
+		elsewhere.mount_point = PathBuf::from("/srv/other");
+		enhance_volume_with_cached_output(&mut elsewhere, "");
+		assert_eq!(elsewhere.total_capacity, 15);
+		assert!(elsewhere.is_user_visible);
+	}
+
+	#[test]
+	fn system_pools_and_app_datasets_are_recognised() {
+		for pool in ["boot-pool", "rpool", "zroot"] {
+			assert!(is_system_zfs_pool(pool), "{pool}");
+		}
+		assert!(!is_system_zfs_pool("tank"));
+		for dataset in [
+			"tank/ix-applications/releases/x",
+			"tank/.ix-apps/app",
+			"tank/docker/overlay",
+			"tank/containerd/snap",
+		] {
+			assert!(is_app_managed_dataset(dataset), "{dataset}");
+		}
+		assert!(!is_app_managed_dataset("tank/media/docker-notes"));
+	}
+
+	#[tokio::test]
+	async fn handler_matches_mount_points_and_falls_back_without_zfs() {
+		use super::super::FilesystemHandler;
+
+		let handler = ZfsHandler::new();
+		let mut volume = zfs_volume("/mnt/tank");
+		volume.mount_points = vec![PathBuf::from("/tank")];
+		assert!(handler.contains_path(&volume, Path::new("/mnt/tank/a")));
+		assert!(handler.contains_path(&volume, Path::new("/tank/a")));
+		assert!(!handler.contains_path(&volume, Path::new("/srv/a")));
+		let _strategy = handler.get_copy_strategy();
+
+		// A missing path is in no dataset, whether or not zfs is installed.
+		let missing = Path::new("/nonexistent-wing-zfs/a");
+		let same = FilesystemHandler::same_physical_storage(&handler, missing, missing).await;
+		if !zfs_bin().exists() {
+			assert!(!same);
+		}
+		assert!(enhance_volume_from_mount(&mut volume).await.is_ok());
 	}
 }

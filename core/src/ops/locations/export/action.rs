@@ -466,6 +466,30 @@ impl LibraryAction for LocationExportAction {
 					user_metadata.extend(batch);
 				}
 
+				// Tags applied to a file's content live on metadata keyed by the content
+				// identity, not the entry, and were left out of the export.
+				let content_id_vec: Vec<i32> = content_ids.iter().copied().collect();
+				let mut content_uuids = Vec::new();
+				for chunk in content_id_vec.chunks(500) {
+					let batch = entities::content_identity::Entity::find()
+						.filter(entities::content_identity::Column::Id.is_in(chunk.to_vec()))
+						.all(db)
+						.await
+						.map_err(ActionError::SeaOrm)?;
+					content_uuids.extend(batch.into_iter().filter_map(|ci| ci.uuid));
+				}
+				for chunk in content_uuids.chunks(500) {
+					let batch = entities::user_metadata::Entity::find()
+						.filter(
+							entities::user_metadata::Column::ContentIdentityUuid
+								.is_in(chunk.to_vec()),
+						)
+						.all(db)
+						.await
+						.map_err(ActionError::SeaOrm)?;
+					user_metadata.extend(batch);
+				}
+
 				let mut metadata_uuids: Vec<Uuid> = Vec::new();
 
 				for um in &user_metadata {

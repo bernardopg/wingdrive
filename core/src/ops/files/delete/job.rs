@@ -175,11 +175,12 @@ impl JobHandler for DeleteJob {
 			.into_iter()
 			.filter(|r| !r.success)
 			.map(|r| DeleteError {
+				// Cloud paths have no local form; their URI keeps the failure traceable.
 				path: r
 					.path
 					.as_local_path()
 					.map(|p| p.to_path_buf())
-					.unwrap_or_default(),
+					.unwrap_or_else(|| PathBuf::from(r.path.to_string())),
 				error: r.error.unwrap_or_default(),
 			})
 			.collect();

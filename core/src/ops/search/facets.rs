@@ -141,3 +141,91 @@ impl SuggestionGenerator {
 		suggestions
 	}
 }
+
+#[cfg(test)]
+pub(crate) mod facet_tests {
+	use super::*;
+	use crate::domain::{addressing::WingPath, file::File};
+	use crate::ops::indexing::{database_storage::EntryMetadata, state::EntryKind};
+	use chrono::{Duration, Utc};
+
+	pub(crate) fn result(name: &str, size: u64, age_days: i64) -> FileSearchResult {
+		let path = std::path::PathBuf::from(format!("/search/{name}"));
+		let metadata = EntryMetadata {
+			path: path.clone(),
+			kind: EntryKind::File,
+			size,
+			modified: None,
+			accessed: None,
+			created: None,
+			inode: None,
+			permissions: None,
+			is_hidden: false,
+		};
+		let mut file = File::from_ephemeral(Uuid::new_v4(), &metadata, WingPath::local(path));
+		file.size = size;
+		file.modified_at = Utc::now() - Duration::days(age_days) - Duration::minutes(1);
+		FileSearchResult {
+			file,
+			score: 1.0,
+			score_breakdown: ScoreBreakdown::new(0.5, None, 0.5, 0.0, 0.0),
+			highlights: Vec::new(),
+			matched_content: None,
+		}
+	}
+
+	#[test]
+	fn facets_count_extensions_dates_and_sizes() {
+		let mut builder = FacetBuilder::default();
+		for result in [
+			result("a.PDF", 10, 0),
+			result("b.pdf", 2048, 3),
+			result("c.jpg", 2 * 1024 * 1024, 10),
+			result("d.jpg", 2 * 1024 * 1024 * 1024, 100),
+			result("noext", 1, 400),
+		] {
+			builder.add_result(&result);
+		}
+		let facets = builder.build();
+		assert_eq!(facets.file_types["pdf"], 2);
+		assert_eq!(facets.file_types["jpg"], 2);
+		assert_eq!(facets.file_types.len(), 2);
+		for (range, count) in [
+			("Today", 1),
+			("This week", 1),
+			("This month", 1),
+			("This year", 1),
+			("Older", 1),
+		] {
+			assert_eq!(facets.date_ranges[range], count, "{range}");
+		}
+		for (range, count) in [
+			("< 1 KB", 2),
+			("1 KB - 1 MB", 1),
+			("1 MB - 1 GB", 1),
+			("> 1 GB", 1),
+		] {
+			assert_eq!(facets.size_ranges[range], count, "{range}");
+		}
+		assert!(facets.tags.is_empty());
+		assert!(facets.kinds.is_empty());
+	}
+
+	#[test]
+	fn suggestions_offer_common_extensions_unless_the_query_has_one() {
+		let results = vec![
+			result("a.rs", 1, 0),
+			result("b.rs", 1, 0),
+			result("c.md", 1, 0),
+		];
+		let suggestions = SuggestionGenerator::new("main".into(), results.clone()).generate();
+		assert_eq!(suggestions[0], "main .rs");
+		assert!(suggestions.contains(&"main .md".to_string()));
+		assert!(suggestions.contains(&"main this week".to_string()));
+		assert_eq!(suggestions.len(), 7);
+
+		let dotted = SuggestionGenerator::new("main.rs".into(), results).generate();
+		assert_eq!(dotted.len(), 5);
+		assert_eq!(dotted[0], "main.rs recent");
+	}
+}
