@@ -58,6 +58,12 @@ version in the workspace manifests and the matching `v*` git tag.
   tagging API land on the file they name (#613).
 - Copying on a drive without copy-on-write (ext4) no longer reports an instant clone (#613).
 
+### Security
+
+- `curve25519-dalek` moves to 5.1.0 for RUSTSEC-2026-0620, a wrong scalar multiplication in its
+  AVX-512 backend. WingDrive builds never selected that backend, so released versions were not
+  affected; the update keeps `cargo deny` green.
+
 ## 3.9.0 — 2026-11-29
 
 This release lets the library search find the items of your sources (notes, GitHub issues and
