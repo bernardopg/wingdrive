@@ -97,7 +97,12 @@ export function TaskRow({
 								type="button"
 								aria-label="Task Actions"
 								onClick={(e) => e.stopPropagation()}
+								// The row opens the task on Enter keydown and Space keyup, so
+								// both must stop here or opening the menu also opens the task.
 								onKeyDown={(e) => {
+									if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+								}}
+								onKeyUp={(e) => {
 									if (e.key === "Enter" || e.key === " ") e.stopPropagation();
 								}}
 								className="flex size-5 items-center justify-center rounded opacity-0 transition-opacity hover:bg-app-hover group-hover:opacity-100"

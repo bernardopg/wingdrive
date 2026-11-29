@@ -21,7 +21,10 @@ export const ProgressBar = memo((props: ProgressBarProps) => {
 		? 0
 		: "percent" in props
 			? props.percent
-			: Math.round((props.value / props.total) * 100);
+			: // A job with nothing to do reports total 0; show an empty bar, not NaN.
+				props.total > 0
+				? Math.round((props.value / props.total) * 100)
+				: 0;
 
 	if (props.pending) {
 		return (

@@ -60,6 +60,9 @@ export const Item = ({
 	to,
 	className,
 	icon: Icon,
+	iconClassName,
+	selected,
+	active,
 	children,
 	...props
 }: DropdownItemProps) => {
@@ -68,7 +71,7 @@ export const Item = ({
 			{Icon && (
 				<Icon
 					weight="bold"
-					className={clsx(itemIconStyles(props), props.iconClassName)}
+					className={clsx(itemIconStyles(), iconClassName)}
 				/>
 			)}
 			<span className="text-left">{children}</span>
@@ -80,14 +83,14 @@ export const Item = ({
 				<a
 					{...(props as any)}
 					href={to}
-					className={clsx(itemStyles(props), className)}
+					className={clsx(itemStyles({ selected, active }), className)}
 				>
 					{content}
 				</a>
 			) : (
 				<button
 					{...(props as any)}
-					className={clsx(itemStyles(props), className)}
+					className={clsx(itemStyles({ selected, active }), className)}
 				>
 					{content}
 				</button>

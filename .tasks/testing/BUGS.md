@@ -1,5 +1,13 @@
 # Bugs encontrados na ampliação de cobertura
 
+## The coverage report counts Rust test code and skips untested TypeScript files
+
+- Status: fixed on 2026-11-29, Linux, on `a61df8b32`. Re-running `scripts/coverage-report.py` on the artifacts of Coverage run 46242560782 with the new rules moved the core from 64.1% to 59.1%, the CLI from 81.0% to 74.1%, the interface from 75.3% to 13.2% and the mobile app from 100% to 2.6%.
+- Location: `scripts/coverage-report.py`, `scripts/coverage-ratchet.py`, `.github/workflows/coverage.yml`.
+- Cause: llvm-cov reports the lines of `#[cfg(test)]` modules, and the report counted them as covered production lines (about 18,000 Rust lines). Bun reports only the files a test imports, so 428 frontend files without tests were missing from the denominators. The changed-line gate read the raw reports, with the same two errors. Committed `dist/` bundles counted as package code.
+- Fix: the report drops `#[cfg(test)]` items and test module files, adds untested `.ts`/`.tsx` sources as uncovered with an estimate of their executable lines, and leaves out `dist/`, `__tests__/`, `__fixtures__/`, `__mocks__/`, `.spec.` and `.stories.` files. The ratchet reads the report's `merged.lcov`. Floors re-baselined for the new rules.
+- Tests: `scripts/tests/test_coverage_report.py`, now run in CI with `test_coverage_ratchet.py`.
+
 ## A deleted tag stays in the hierarchy of its parents and children
 
 - Status: fixed on 2026-11-29, Linux, on `88433fa62`. `tags_rpc_e2e_test::tag_hierarchy_queries_follow_parent_links` built Media > Photos > Travel and deleted Photos; `tags.ancestors` of Travel still returned Media.

@@ -66,9 +66,11 @@ python3 scripts/coverage-report.py coverage/site coverage/rust/rust.lcov $(find 
 O relatório completo é a referência das metas. Relatórios focados servem para diagnosticar
 arquivos; não comprovam os pisos de componente.
 
-Para o CLI, `scripts/coverage-cli-production.py` lê um LCOV e conta só as linhas de produção de
-`apps/cli/`, sem os módulos `#[cfg(test)]` e as matrizes `args/matrix.rs` que o relatório completo
-conta como código. É a medida usada nas metas da COV-09:
+Desde 2026-11-29 o relatório completo já deixa de fora os itens `#[cfg(test)]` (inclusive as
+matrizes `args/matrix.rs`) e conta como descobertos os arquivos TypeScript que nenhum teste importa
+(COVERAGE.md, "How it is measured"). Os pisos foram recalibrados para essas regras.
+`scripts/coverage-cli-production.py` aplica as mesmas regras só a `apps/cli/` de um LCOV focado,
+para diagnóstico rápido da COV-09:
 
 ```bash
 cargo llvm-cov --locked -p wing-cli --bin wing --lcov --output-path target/cov-cli/cli.lcov
