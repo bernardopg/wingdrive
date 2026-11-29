@@ -35,5 +35,8 @@
 	},
 	"dependencies": {
 		"react": "^19.3.1"
+	},
+	"devDependencies": {
+		"react-dom": "^19.3.1"
 	}
 }
