@@ -26,8 +26,8 @@ Pod::Spec.new do |s|
   #   :execution_position => :before_compile,
   #   :input_files => ["${PODS_TARGET_SRCROOT}/../core/Cargo.toml", "${PODS_TARGET_SRCROOT}/../core/src/lib.rs"],
   #   :output_files => [
-  #     "${PODS_TARGET_SRCROOT}/libs/device/libsd_mobile_core.a",
-  #     "${PODS_TARGET_SRCROOT}/libs/simulator/libsd_mobile_core.a"
+  #     "${PODS_TARGET_SRCROOT}/libs/device/libwing_mobile_core.a",
+  #     "${PODS_TARGET_SRCROOT}/libs/simulator/libwing_mobile_core.a"
   #   ]
   # }
 
@@ -44,6 +44,6 @@ Pod::Spec.new do |s|
   s.xcconfig = {
     "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" => "$(inherited) \"#{libs_dir}/device\"",
     "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" => "$(inherited) \"#{libs_dir}/simulator\"",
-    "OTHER_LDFLAGS" => "$(inherited) -lsd_mobile_core"
+    "OTHER_LDFLAGS" => "$(inherited) -lwing_mobile_core"
   }
 end

@@ -1,0 +1,113 @@
+name: WingDrive iOS
+
+# Builds an unsigned iOS app (.ipa) for physical devices: the embedded Rust core for
+# aarch64-apple-ios, the Expo / React Native app, and the JS bundle, all in Release.
+# Without an Apple Developer Program membership the .ipa cannot be signed here; sideload it with
+# SideStore or AltStore, which sign it with a free Apple ID on the device
+# (docs/core/mobile-development.mdx, section "iOS").
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/ios.yml"
+      - "apps/mobile/ios/**"
+      - "apps/mobile/modules/wing-mobile-core/**"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUN_VERSION: "1.4.4"
+  RUST_TARGET: aarch64-apple-ios
+  IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+
+jobs:
+  ipa:
+    name: Unsigned iOS app
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # React Native 0.88 needs a recent Xcode; take the newest one the image has.
+      - name: Select Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add "$RUST_TARGET"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+
+      # The module's podspec links libwing_mobile_core.a from ios/libs/device.
+      - name: Build the embedded core
+        env:
+          CFLAGS_aarch64_apple_ios: -fno-stack-check -fno-stack-protector
+        run: |
+          cargo build --locked --release -p wing-mobile-core --target "$RUST_TARGET"
+          libs=apps/mobile/modules/wing-mobile-core/ios/libs/device
+          mkdir -p "$libs"
+          cp "target/$RUST_TARGET/release/libwing_mobile_core.a" "$libs/"
+          ls -lh "$libs"
+
+      - name: Install CocoaPods dependencies
+        working-directory: apps/mobile/ios
+        run: pod install
+
+      - name: Build the app
+        working-directory: apps/mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace WingDrive.xcworkspace \
+            -scheme WingDrive \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee xcodebuild.log | grep -E "error:|warning: .*WingMobileCore|\*\* BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/WingDrive.app
+
+      - name: Package the .ipa
+        working-directory: apps/mobile/ios
+        run: |
+          version="$(node -p "require('../app.json').expo.version")"
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/WingDrive.app Payload/
+          zip -qry "WingDrive-${version}-unsigned.ipa" Payload
+          ls -lh ./*.ipa
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wingdrive-ios-unsigned
+          path: apps/mobile/ios/*.ipa
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: apps/mobile/ios/xcodebuild.log
+          retention-days: 7
