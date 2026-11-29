@@ -8,12 +8,25 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 ---
 
 ## Description
 
 Listagens e metadados devem permanecer consistentes quando o filesystem muda durante a indexação.
+
+## Retomada da indexação e eventos de arquivo 2026-11-29
+
+`job_resumption_integration_test` gera 4.800 arquivos, interrompe a indexação Content depois de dois
+eventos de progresso em Processing e em Content Identification, reinicia o core e retoma o job. Ao
+final confere a contagem de arquivos e que todos têm identidade de conteúdo. Antes da correção o
+índice terminava com 3.800 arquivos, e a retomada na identificação deixava 89 sem identidade: as duas
+fases tiravam o lote do estado antes de gravá-lo. Ver [BUGS.md](BUGS.md).
+
+`resource_events_test`, `file_structure_test` e `phase_snapshot_test` indexam pastas geradas e
+verificam que cada arquivo é anunciado uma vez com o UUID da entrada, que o último anúncio coincide
+com a linha da entrada, com a identidade de conteúdo e com a listagem da pasta, e que as fases
+relatadas seguem a ordem do indexador. Medição na [COV-05](COV-05-core-jobs-sync.md).
 
 ## Regressão de eventos em diretório temporário
 

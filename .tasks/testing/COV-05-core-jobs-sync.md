@@ -15,6 +15,48 @@ last_updated: 2026-11-29
 
 Retomada e sincronização precisam de evidência sobre recuperação de falhas e consistência, além do caminho feliz.
 
+## Testes de integração fora do gate 2026-11-29
+
+Vinte e três arquivos de `core/tests/` não estavam em nenhuma lista de `scripts/ci-rust.sh`, então
+nem o CI nem o job de cobertura os executavam. Todos entram agora no gate Linux de sistema de
+arquivos. Cada um passou três vezes seguidas com o paralelismo padrão, sem `--test-threads=1`
+(69 de 69 execuções, Linux, `ddb6b0501` mais este branch).
+
+| Arquivo | Resultado |
+|---|---|
+| `device_pairing_test`, `device_persistence_test`, `proxy_pairing_test`, `relay_only_pairing_test`, `relay_pairing_test` | Passam; entram no gate. |
+| `cross_device_copy_test`, `file_copy_pull_test`, `file_transfer_test`, `file_transfer_with_restart_test` | Passam; entram no gate. |
+| `sync_setup_test`, `transitive_sync_backfill_test` | Passam; entram no gate. |
+| `volume_detection_test`, `volume_fingerprint_stability_test`, `volume_tracking_with_test_volumes` | Passam; entram no gate. |
+| `job_lifecycle_test` | Teste corrigido: esperava a linha `cancelled`, mas `cancel_job` apaga a linha de propósito. |
+| `sync_resilience_test` | Teste corrigido: buscava `replay.txt` pelo nome completo (a entrada guarda nome e extensão separados) e reaplicava a entrada como mudança compartilhada, mas `entry` pertence ao dispositivo. Agora reaplica duas vezes o registro que Alice enviou, por `PeerSync::apply_state_change`. |
+| `volume_tracking_test` | Teste corrigido: esperava rastrear todo volume de sistema visível; o rastreamento automático vale só para volumes `auto_track_eligible`. |
+| `job_resumption_integration_test` | Bug no core: a retomada perdia o lote em processamento e o bloco em identificação de conteúdo. Ver [BUGS.md](BUGS.md). |
+| `wasm_extension_test`, `wasm_job_execution_test` | Bug: o `.wasm` versionado era antigo e o SDK ligava o wasm-bindgen. Ver [BUGS.md](BUGS.md). |
+| `file_structure_test`, `resource_events_test`, `phase_snapshot_test` | Reescritos: indexavam o Desktop real, dormiam até dois minutos e não verificavam nada. |
+
+Os dez arquivos de vários processos usavam `CargoTestRunner`, que rodava `cargo test --no-run`
+para achar o próprio binário. No CI isso resolve outro conjunto de features e recompila a árvore;
+na cobertura, compila sem instrumentação. O runner agora reutiliza o executável atual.
+
+Medição: LCOV de `coverage.yml` em `13bda2d99` unido ao `cargo llvm-cov` dos 23 arquivos, no espaço
+de linhas do CI, com as linhas de arquivos alterados mapeadas pelo diff. A soma não inclui o ganho
+da #607, que entrou depois da medição de referência.
+
+| Escopo | Antes | Depois |
+|---|---:|---:|
+| Core | 55.193/95.294 (57,9%) | 58.534/95.450 (61,3%) |
+| `infra/job/` | 1.544/3.001 (51,4%) | 1.770/3.003 (58,9%) |
+| `service/network/` | 3.581/7.807 (45,9%) | 4.363/7.807 (55,9%) |
+| `service/network/protocol/pairing/` | 1.037/2.734 (37,9%) | 1.396/2.734 (51,1%) |
+| `service/sync/peer.rs` | 1.041/1.938 (53,7%) | 1.062/1.938 (54,8%) |
+| `volume/manager.rs` | 586/1.306 (44,9%) | 670/1.306 (51,3%) |
+| `ops/files/copy/` | 1.942/3.339 (58,2%) | 2.401/3.339 (71,9%) |
+| `infra/extension/` | 78/663 (11,8%) | 288/663 (43,4%) |
+
+As linhas de produção alteradas ficam em 92,9% (`coverage-ratchet.py changed-lines`). Localmente os
+23 arquivos somam cerca de 9 minutos; `transitive_sync_backfill_test` responde por 3.
+
 ## Controle de jobs pelo RPC 2026-11-29
 
 `core/tests/library_lifecycle_rpc_test.rs::jobs_pause_resume_and_cancel_through_rpc` (gate Linux de
