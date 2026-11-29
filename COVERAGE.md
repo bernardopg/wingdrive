@@ -5,8 +5,9 @@
 [![Frontend](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fbernardopg%2Fwingdrive%2Fbadges%2Ffrontend-coverage.json)](https://bernardopg.github.io/wingdrive/)
 
 Line coverage of the tests WingDrive runs in CI. The [Coverage workflow](https://github.com/bernardopg/wingdrive/actions/workflows/coverage.yml)
-measures it on every push to `main` and every Monday, so the numbers on this page always show the
-latest run and nobody edits them by hand.
+measures `main` every night (05:41 UTC) when commits landed since the last report, and on manual
+dispatch. The numbers on this page always show the latest complete run, and nobody edits them by
+hand.
 
 **[Open the full report](https://bernardopg.github.io/wingdrive/)** for every file, filterable and sortable.
 
@@ -41,8 +42,30 @@ latest run and nobody edits them by hand.
   badges (branch [`badges`](https://github.com/bernardopg/wingdrive/tree/badges)), the HTML report
   (GitHub Pages) and the table on each workflow run page.
 
-The percentages count instrumented lines: Rust code that no test binary compiles and TypeScript
-files that no test imports do not appear in the totals. The report lists the files that do.
+The percentages count production lines only:
+
+- **Rust test code is left out.** Items behind `#[cfg(test)]` or `#[cfg(all(test, ...))]`
+  (inline `mod tests` blocks, test helpers) and the files of out-of-line test modules
+  (`#[cfg(test)] mod tests;`, `#[path = "..."]` matrices) do not count. Before 2026-11-29 they
+  counted as covered production lines, which raised the Rust numbers by about 5 points.
+- **Untested TypeScript files count as uncovered.** Bun reports only the files a test imports.
+  The report adds every tracked `.ts` and `.tsx` source under `packages/` and `apps/mobile/src/`
+  that no test imported, with its executable lines estimated from the source (blank lines,
+  comments, type-only imports, interfaces, type aliases and lines of closing brackets left out).
+  On the files Bun does report, the estimate is within 10% of Bun's count for most files and
+  within 1% in total. Before 2026-11-29 these files were missing, so the frontend numbers only
+  described the files that already had tests.
+- **Left out entirely:** tests (`.test.`, `.spec.`, `_test.rs`, `tests/`, `__tests__/`,
+  `__fixtures__/`, `__mocks__/`), stories, generated code, committed build output (`dist/`),
+  benchmarks, examples and dependencies. Rust code that no test binary compiles (other
+  platforms, features the coverage build leaves off) does not appear either.
+
+The summary table lists, per component, how many files have no covered line at all.
+
+`scripts/coverage-ratchet.py` gates the published numbers against `scripts/coverage-floors.json`
+and checks that at least 80% of the production lines changed since the previous report are
+covered. It reads the `merged.lcov` the report writes, so both use the same scope. The floors were
+re-baselined on 2026-11-29 for the rules above; raise them by hand as coverage grows.
 
 The [COV-00 plan](.tasks/testing/README.md) defines progressive targets for the core, desktop,
 CLI and shared interface, with tasks, dependencies and evidence requirements.

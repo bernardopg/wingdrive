@@ -348,7 +348,7 @@ type DropdownItemProps = PropsWithChildren<{
     iconClassName?: string;
     onClick?: () => void;
 }> & VariantProps<typeof itemStyles>;
-declare const Item: ({ to, className, icon: Icon, children, ...props }: DropdownItemProps) => react.JSX.Element;
+declare const Item: ({ to, className, icon: Icon, iconClassName, selected, active, children, ...props }: DropdownItemProps) => react.JSX.Element;
 declare const Button: react.ForwardRefExoticComponent<ButtonBaseProps & react.ButtonHTMLAttributes<HTMLButtonElement> & {
     href?: undefined;
     loading?: boolean;

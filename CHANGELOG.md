@@ -33,6 +33,8 @@ version in the workspace manifests and the matching `v*` git tag.
 - Deleting a tag from the middle of a hierarchy no longer leaves its children under its parent, and
   related tags no longer appear as children after a device syncs.
 - Add Storage no longer offers drives the library already tracks.
+- Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
+  while one is sending, and pressing Space on a task's actions button no longer opens the task.
 
 ## 3.9.0 — 2026-11-29
 

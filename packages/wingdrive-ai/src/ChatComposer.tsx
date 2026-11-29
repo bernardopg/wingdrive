@@ -83,7 +83,8 @@ export function ChatComposer({
 					onKeyDown={(event) => {
 						if (event.key === "Enter" && !event.shiftKey) {
 							event.preventDefault();
-							onSend();
+							// Enter must respect the same rule as the send button.
+							if (canSend) onSend();
 						}
 					}}
 					placeholder={placeholder}
@@ -142,6 +143,7 @@ export function ChatComposer({
 							<CircleButton
 								icon={Microphone}
 								onClick={onOpenVoice}
+								disabled={isSending}
 								aria-label="Open Voice Input"
 							/>
 						)}

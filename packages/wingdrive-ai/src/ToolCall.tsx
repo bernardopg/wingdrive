@@ -815,10 +815,8 @@ function formatToolName(name: string): string {
 	};
 	if (overrides[name]) return overrides[name];
 
-	const stripped = name
-		.replace(/^browser_/, "")
-		.replace(/^file_/, "")
-		.replace(/^tab_/, "Tab ");
+	// "tab_open" becomes "Tab Open" through the word split below.
+	const stripped = name.replace(/^browser_/, "").replace(/^file_/, "");
 
 	return stripped
 		.split("_")
