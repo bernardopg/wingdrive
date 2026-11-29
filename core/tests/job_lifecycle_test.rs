@@ -83,33 +83,39 @@ async fn create_core_with_indexing_job() -> Result<
 	Ok((temp_dir, core, library, job_id))
 }
 
+// `cancel_job` deletes the job row on purpose: a cancelled job cannot resume, so
+// nothing is kept to restart it. The handle still reports the terminal state.
 #[tokio::test]
-async fn cancel_running_job_persists_cancelled_state(
+async fn cancel_running_job_reports_cancelled_and_removes_its_row(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let (_temp_dir, core, library, job_id) = create_core_with_indexing_job().await?;
 	let manager = library.jobs();
+	let handle = manager
+		.get_job(job_id)
+		.await
+		.ok_or("running job has no handle")?;
+	let jobs_db = JobDb::new(init_database(&library.path().join("jobs.db")).await?);
+	assert!(
+		jobs_db.get_job(job_id).await?.is_some(),
+		"running job has no row"
+	);
+
 	manager.cancel_job(job_id).await?;
 
-	let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-	let jobs_db = JobDb::new(init_database(&library.path().join("jobs.db")).await?);
-	let row = loop {
-		let row = jobs_db.get_job(job_id).await?.ok_or("job missing")?;
-		if row.status == JobStatus::Cancelled.to_string() {
-			break row;
-		}
-		if row.status == JobStatus::Completed.to_string()
-			|| row.status == JobStatus::Failed.to_string()
-		{
-			return Err(format!("job reached {} before cancel persisted", row.status).into());
-		}
-		if tokio::time::Instant::now() > deadline {
-			return Err(format!("job not cancelled, status={}", row.status).into());
-		}
-		sleep(Duration::from_millis(50)).await;
-	};
+	assert_eq!(handle.status(), JobStatus::Cancelled);
+	assert!(
+		jobs_db.get_job(job_id).await?.is_none(),
+		"cancelled job row survived"
+	);
+	let running = manager.list_jobs(Some(JobStatus::Running)).await?;
+	assert!(running.iter().all(|job| job.id != job_id.0));
+	assert!(manager.get_job_info(job_id.0).await?.is_none());
 
-	assert_eq!(row.status, JobStatus::Cancelled.to_string());
-	assert!(row.completed_at.is_some() || row.error_message.is_some() || row.status == "cancelled");
+	let err = manager
+		.cancel_job(job_id)
+		.await
+		.expect_err("a second cancel has nothing to cancel");
+	assert!(err.to_string().contains("not found"), "{err}");
 
 	core.shutdown().await?;
 	Ok(())
@@ -194,7 +200,10 @@ async fn terminal_job_rejects_resume_and_reports_info(
 		.resume_job(id)
 		.await
 		.expect_err("terminal resume should fail");
-	assert!(err.to_string().to_lowercase().contains("completed") || !err.to_string().is_empty());
+	assert!(
+		err.to_string().to_lowercase().contains("completed"),
+		"{err}"
+	);
 
 	core.shutdown().await?;
 	Ok(())
