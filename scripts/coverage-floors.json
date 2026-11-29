@@ -1,30 +1,55 @@
 {
   "version": 1,
-  "description": "Versioned coverage floors per component. Floors never decrease automatically; raise them manually when coverage improves. min_lines guards against unexpectedly smaller denominators.",
+  "description": "Versioned coverage floors per component. Floors never decrease automatically; raise them manually when coverage improves. min_lines guards against unexpectedly smaller denominators. Re-baselined on 2026-11-29 when the report stopped counting Rust test code and started counting frontend files that no test imports (numbers measured on a61df8b32 with the new rules).",
   "source_summary": {
-    "commit": "bdf6f6b7a6240d9d2b2fe938f271fc16f7326d53",
-    "generated": "2026-11-22T06:58Z"
+    "commit": "a61df8b3269d3b324d7bdd64d9005090079aef25",
+    "generated": "2026-11-29T09:26Z"
   },
   "components": {
     "core": {
-      "min_percent": 56.7,
+      "min_percent": 59.1,
       "target_percent": 65.0,
-      "min_lines": 92102
+      "min_lines": 81031
     },
     "desktop": {
-      "min_percent": 91.8,
-      "target_percent": 100.0,
-      "min_lines": 8913
+      "min_percent": 89.6,
+      "target_percent": 95.0,
+      "min_lines": 6583
     },
     "cli": {
-      "min_percent": 75.0,
+      "min_percent": 74.1,
+      "target_percent": 80.0,
+      "min_lines": 5628
+    },
+    "server": {
+      "min_percent": 60.9,
       "target_percent": 75.0,
-      "min_lines": 7421
+      "min_lines": 396
+    },
+    "mobile": {
+      "min_percent": 2.6,
+      "target_percent": 20.0,
+      "min_lines": 6534
+    },
+    "crates": {
+      "min_percent": 68.9,
+      "target_percent": 75.0,
+      "min_lines": 6821
     },
     "interface": {
-      "min_percent": 60.0,
+      "min_percent": 13.2,
+      "target_percent": 40.0,
+      "min_lines": 41862
+    },
+    "ts-client": {
+      "min_percent": 54.0,
+      "target_percent": 75.0,
+      "min_lines": 1812
+    },
+    "packages": {
+      "min_percent": 15.2,
       "target_percent": 60.0,
-      "min_lines": 7360
+      "min_lines": 6689
     }
   },
   "changed_production_lines": {

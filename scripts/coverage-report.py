@@ -13,10 +13,19 @@ Writes to <out-dir>:
 A line counts as covered when any report hit it. Paths outside the repository
 (dependencies), tests, benchmarks and generated code are left out. COVERAGE.md
 reads the badges, so its numbers follow every run without edits.
+
+Two corrections make the numbers describe production code:
+- Rust items behind `#[cfg(test)]` (inline `mod tests` blocks, test helpers,
+  `mod tests;` files) are test code, so their lines are dropped.
+- Bun reports only the files a test imports. TypeScript source files of the
+  frontend components that no test imports are added as uncovered, with their
+  executable lines estimated from the source (`estimate_ts_lines`).
 """
 import datetime
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,7 +44,19 @@ COMPONENTS = [
 	("packages", "Other packages", ["packages/"]),
 ]
 RUST = {".rs"}
-SKIP = ("/node_modules/", "/target/", "/tests/", "/benches/", "/generated/", "core/benchmarks/", "xtask/")
+# Keep SKIP and TEST_MARKERS in sync with scripts/coverage-ratchet.py.
+SKIP = (
+	"/node_modules/", "/target/", "/tests/", "/benches/", "/generated/", "/dist/",
+	"/__tests__/", "/__fixtures__/", "/__mocks__/", "core/benchmarks/", "core/examples/", "xtask/",
+)
+TEST_MARKERS = (".test.", ".spec.", ".stories.", "_test.rs")
+# Frontend sources that count even when no test imports them.
+FRONTEND_ROOTS = ("packages/", "apps/mobile/src/")
+FRONTEND_EXT = (".ts", ".tsx")
+
+
+def is_excluded(rel):
+	return any(part in f"/{rel}" for part in SKIP) or any(m in rel for m in TEST_MARKERS)
 
 
 def relative(path):
@@ -46,9 +67,262 @@ def relative(path):
 		rel = p.resolve().relative_to(ROOT).as_posix()
 	except ValueError:
 		return None
-	if any(part in f"/{rel}" for part in SKIP) or ".test." in rel or "_test.rs" in rel:
+	if is_excluded(rel):
 		return None
 	return rel
+
+
+# ---- Rust: lines of items compiled only for tests ---------------------------------
+
+TEST_CFG = re.compile(r"#\[cfg\(\s*(test|all\(\s*test\b[^\]]*)\)\s*\]")
+
+
+def _rust_code_mask(text):
+	"""Return a copy of `text` with comments, strings and char literals blanked.
+
+	Newlines are kept, so offsets and line numbers stay valid, and braces inside
+	literals or comments no longer count when matching blocks.
+	"""
+	out = list(text)
+	i, n = 0, len(text)
+
+	def blank(a, b):
+		for k in range(a, min(b, n)):
+			if out[k] != "\n":
+				out[k] = " "
+
+	while i < n:
+		c = text[i]
+		if text.startswith("//", i):
+			j = text.find("\n", i)
+			j = n if j < 0 else j
+			blank(i, j)
+			i = j
+		elif text.startswith("/*", i):
+			depth, j = 1, i + 2
+			while j < n and depth:
+				if text.startswith("/*", j):
+					depth, j = depth + 1, j + 2
+				elif text.startswith("*/", j):
+					depth, j = depth - 1, j + 2
+				else:
+					j += 1
+			blank(i, j)
+			i = j
+		elif c in "rb" and re.match(r"(?:br|r)#*\"", text[i:i + 300]) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+			m = re.match(r"(?:br|r)(#*)\"", text[i:])
+			end = text.find('"' + m.group(1), i + m.end())
+			j = n if end < 0 else end + 1 + len(m.group(1))
+			blank(i, j)
+			i = j
+		elif c == '"':
+			j = i + 1
+			while j < n and text[j] != '"':
+				j += 2 if text[j] == "\\" else 1
+			blank(i, j + 1)
+			i = j + 1
+		elif c == "'":
+			if i + 1 < n and text[i + 1] == "\\":
+				j = text.find("'", i + 2)
+				j = n if j < 0 else j
+				blank(i, j + 1)
+				i = j + 1
+			elif i + 2 < n and text[i + 2] == "'":
+				blank(i, i + 3)
+				i += 3
+			else:
+				i += 1  # lifetime
+		else:
+			i += 1
+	return "".join(out)
+
+
+def _item_end(code, start):
+	"""Offset just past the item starting at `start`: its `;` or its matching `}`."""
+	i, n = start, len(code)
+	while i < n and code[i] not in "{;":
+		i += 1
+	if i >= n or code[i] == ";":
+		return min(i + 1, n)
+	depth = 0
+	while i < n:
+		if code[i] == "{":
+			depth += 1
+		elif code[i] == "}":
+			depth -= 1
+			if depth == 0:
+				return i + 1
+		i += 1
+	return n
+
+
+def rust_test_lines(text):
+	"""Line numbers of items behind `#[cfg(test)]`, and `mod name;` files they declare.
+
+	Returns (lines, modules): `lines` holds 1-based line numbers, `modules` one
+	entry per out-of-line test module (`#[cfg(test)] mod tests;`): its name, or
+	its `#[path = "..."]` when it has one.
+	"""
+	code = _rust_code_mask(text)
+	lines: set[int] = set()
+	modules: list[str] = []
+	for m in TEST_CFG.finditer(code):
+		# Skip further attributes and whitespace to reach the item.
+		i = m.end()
+		path_attr = None
+		while True:
+			while i < len(code) and code[i].isspace():
+				i += 1
+			if code.startswith("#[", i):
+				attr = re.match(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]', text[i:])
+				if attr:
+					path_attr = attr.group(1)
+				depth, i = 0, i + 1
+				while i < len(code):
+					if code[i] == "[":
+						depth += 1
+					elif code[i] == "]":
+						depth -= 1
+						if depth == 0:
+							i += 1
+							break
+					i += 1
+				continue
+			break
+		end = _item_end(code, i)
+		decl = re.match(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;", code[i:end])
+		if decl:
+			modules.append(path_attr or decl.group(1))
+		first = code.count("\n", 0, m.start()) + 1
+		last = code.count("\n", 0, end) + 1
+		lines.update(range(first, last + 1))
+	return lines, modules
+
+
+def rust_test_scope(rels):
+	"""Map each Rust file to its test-only lines; whole test files map to None."""
+	scope: dict[str, set[int] | None] = {}
+	test_files: set[str] = set()
+	for rel in rels:
+		path = ROOT / rel
+		try:
+			text = path.read_text(errors="replace")
+		except OSError:
+			continue
+		lines, modules = rust_test_lines(text)
+		scope[rel] = lines
+		parent = path.parent if path.name in ("mod.rs", "lib.rs", "main.rs") else path.with_suffix("")
+		for name in modules:
+			if name.endswith(".rs"):
+				# `#[path]` is relative to the directory holding the declaring file.
+				candidates = [(path.parent / name).resolve()]
+			else:
+				candidates = [parent / f"{name}.rs", parent / name / "mod.rs"]
+			for candidate in candidates:
+				try:
+					test_files.add(candidate.relative_to(ROOT).as_posix())
+				except ValueError:
+					continue
+	for rel in test_files:
+		scope[rel] = None
+	return scope
+
+
+def drop_rust_test_code(lines):
+	"""Remove test-only Rust lines (and whole test module files) from merged coverage."""
+	rust = [rel for rel in lines if rel.endswith(".rs")]
+	scope = rust_test_scope(rust)
+	for rel in rust:
+		excluded = scope.get(rel, set())
+		if excluded is None:
+			del lines[rel]
+		elif excluded:
+			lines[rel] = {n: h for n, h in lines[rel].items() if n not in excluded}
+	return lines
+
+
+# ---- TypeScript: files no test imports -----------------------------------------------
+
+_CLOSING = re.compile(r"^[\s})\];,]*$")
+_TYPE_DECL = re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+\w")
+
+
+def estimate_ts_lines(text):
+	"""Line numbers Bun would likely report as executable in a TypeScript file.
+
+	Leaves out blank lines, comments, type-only imports, interface and type
+	declarations, and lines holding only closing brackets. On the files Bun does
+	report, this estimate is within 10% of Bun's own count for most files.
+	"""
+	out = []
+	in_comment = False
+	in_alias = False  # a `type X =` alias continued on the next lines
+	type_depth = 0
+	for number, line in enumerate(text.splitlines(), 1):
+		s = line.strip()
+		if in_comment:
+			in_comment = "*/" not in s
+			continue
+		if type_depth:
+			type_depth = max(0, type_depth + line.count("{") + line.count("(") - line.count("}") - line.count(")"))
+			continue
+		if in_alias:
+			depth = line.count("{") + line.count("(") - line.count("}") - line.count(")")
+			if depth > 0:
+				type_depth = depth
+			in_alias = bool(s) and not s.endswith(";")
+			continue
+		if not s or s.startswith("//"):
+			continue
+		if s.startswith("/*"):
+			in_comment = "*/" not in s
+			continue
+		if s.startswith("import type ") or s.startswith("export type {"):
+			continue
+		if _TYPE_DECL.match(line):
+			depth = line.count("{") + line.count("(") - line.count("}") - line.count(")")
+			if depth > 0:
+				type_depth = depth
+			elif not s.endswith(";"):
+				in_alias = True
+			continue
+		if _CLOSING.match(s):
+			continue
+		out.append(number)
+	return out
+
+
+def frontend_sources():
+	"""Tracked TypeScript sources under FRONTEND_ROOTS, minus tests and generated code."""
+	try:
+		result = subprocess.run(
+			["git", "ls-files", "-z", "--", *FRONTEND_ROOTS], cwd=ROOT, capture_output=True, check=True
+		)
+		files = [f for f in result.stdout.decode().split("\0") if f]
+	except (OSError, subprocess.CalledProcessError):
+		files = [p.relative_to(ROOT).as_posix() for root in FRONTEND_ROOTS for p in (ROOT / root).rglob("*")]
+	return sorted(
+		f for f in files
+		if f.endswith(FRONTEND_EXT) and not f.endswith(".d.ts") and component_of(f) and not is_excluded(f)
+	)
+
+
+def add_untested_frontend(lines, has_frontend):
+	"""Add frontend files no test imported as uncovered. Returns the added paths."""
+	if not has_frontend:
+		return []
+	added = []
+	for rel in frontend_sources():
+		if rel in lines:
+			continue
+		try:
+			numbers = estimate_ts_lines((ROOT / rel).read_text(errors="replace"))
+		except OSError:
+			continue
+		if numbers:
+			lines[rel] = {n: 0 for n in numbers}
+			added.append(rel)
+	return added
 
 
 def merge(paths):
@@ -80,7 +354,11 @@ def component_of(rel):
 def stats(files):
 	found = sum(len(c) for c in files.values())
 	hit = sum(1 for c in files.values() for h in c.values() if h > 0)
-	return {"files": len(files), "lines": found, "covered": hit, "percent": round(100 * hit / found, 1) if found else None}
+	untested = sum(1 for c in files.values() if c and not any(h > 0 for h in c.values()))
+	return {
+		"files": len(files), "untested_files": untested, "lines": found, "covered": hit,
+		"percent": round(100 * hit / found, 1) if found else None,
+	}
 
 
 def color(percent):
@@ -184,7 +462,9 @@ def main():
 	out, *reports = args
 	out = Path(out)
 	(out / "badges").mkdir(parents=True, exist_ok=True)
-	lines = merge(reports)
+	lines = drop_rust_test_code(merge(reports))
+	has_frontend = any(Path(rel).suffix not in RUST for rel in lines)
+	add_untested_frontend(lines, has_frontend)
 	floors = load_floors(floors_path)
 
 	groups = {"total": lines, "rust": {}, "frontend": {}}
@@ -231,9 +511,11 @@ def main():
 		status = s.get("floor_status")
 		floor_cell = f"{floor:.1f}%" if isinstance(floor, (int, float)) else "-"
 		status_cell = status if status else "-"
-		return f"| {title} | {pct} | {floor_cell} | {status_cell} | {s['covered']:,} / {s['lines']:,} | {s['files']} |"
+		return (f"| {title} | {pct} | {floor_cell} | {status_cell} | {s['covered']:,} / {s['lines']:,}"
+			f" | {s['files']} | {s['untested_files']} |")
 
-	md = ["| Area | Lines covered | Floor | Status | Covered / instrumented | Files |", "|---|---|---|---|---|---|",
+	md = ["| Area | Lines covered | Floor | Status | Covered / measured | Files | Files without a covered line |",
+		"|---|---|---|---|---|---|---|",
 		row("**Total**", summary["total"]), row("Rust", summary["rust"]), row("Frontend", summary["frontend"])]
 	md += [row(c["title"], c) for c in summary["components"]]
 	(out / "summary.md").write_text("\n".join(md) + "\n")
