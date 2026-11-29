@@ -128,7 +128,11 @@ if [ "$(uname -s)" = Linux ]; then
 		phase_snapshot_test
 		job_lifecycle_test
 		job_resumption_integration_test
+		job_manager_test
+		library_manager_test
+		daemon_rpc_test
 		sync_resilience_test
+		sync_peer_test
 		volume_detection_test
 		volume_fingerprint_stability_test
 		volume_tracking_test
@@ -234,7 +238,7 @@ run_full_tests() {
 				# Each case of file_queries_test and google_integration_test starts its own
 				# Core, which sets the process-wide current device ID; in parallel, one case
 				# could resolve "local" paths against another case's device and find nothing.
-				indexing_test | indexing_database_reconciliation_test | library_test | file_queries_test | google_integration_test | file_move_test | typescript_bridge_test | library_lifecycle_rpc_test)
+				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | typescript_bridge_test | library_lifecycle_rpc_test)
 					cargo_test --test "$test" -- --test-threads=1 ;;
 				*) cargo_test --test "$test" ;;
 			esac

@@ -2,7 +2,6 @@
 
 pub mod bootstrap;
 pub mod client;
-pub mod dispatch;
 pub mod event_buffer;
 pub mod health;
 pub mod rpc;
