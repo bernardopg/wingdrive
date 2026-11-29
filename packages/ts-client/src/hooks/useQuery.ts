@@ -80,8 +80,9 @@ export function useLibraryQuery<T extends LibraryQuery["type"]>(
 			// as a sibling field (not inside payload)
 			return client.execute(wireMethod, query.input);
 		},
-		enabled: !!libraryId && (options?.enabled ?? true),
 		...options,
+		// After the spread, so `enabled: true` cannot run the query without a library.
+		enabled: !!libraryId && (options?.enabled ?? true),
 	}) as UseQueryResult<Extract<LibraryQuery, { type: T }>["output"]>;
 }
 
