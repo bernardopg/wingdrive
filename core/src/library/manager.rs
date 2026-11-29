@@ -838,7 +838,9 @@ impl LibraryManager {
 									// Determine error type for frontend categorization
 									let error_type = match &e {
 										LibraryError::DatabaseError(_) => "DatabaseError",
-										LibraryError::ConfigError(_) => "ConfigError",
+										// A library.json that does not parse is a config problem too.
+										LibraryError::ConfigError(_)
+										| LibraryError::JsonError(_) => "ConfigError",
 										LibraryError::NotALibrary(_) => "NotALibrary",
 										LibraryError::AlreadyInUse => "AlreadyInUse",
 										LibraryError::StaleLock => "StaleLock",
@@ -1750,14 +1752,17 @@ impl LibraryManager {
 			.await
 			.ok_or(LibraryError::NotFound(id.to_string()))?;
 
-		//remove from library manager
-		let mut libraries = self.libraries.write().await;
-		libraries.remove(&id);
+		// Release the map before shutting down: shutdown stops jobs and sync, which may
+		// look libraries up and would wait forever on a held write lock.
+		self.libraries.write().await.remove(&id);
 
+		// Keeping the data still closes the library, so its jobs, sync service, database
+		// pool and lock file do not outlive its removal from the manager.
 		let deleted_data_flag = if delete_data {
 			library.delete().await?;
 			true
 		} else {
+			library.shutdown().await?;
 			false
 		};
 

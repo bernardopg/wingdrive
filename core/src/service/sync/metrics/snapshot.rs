@@ -455,3 +455,110 @@ impl LatencySnapshot {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::sync::metrics::SyncMetricsCollector;
+
+	#[tokio::test]
+	async fn empty_metrics_snapshot_reports_zeroes() {
+		let snapshot = SyncMetricsSnapshot::from_metrics(&Arc::new(SyncMetrics::default())).await;
+		assert_eq!(snapshot.state.current_state, DeviceSyncState::Uninitialized);
+		assert!(snapshot.state.state_history.is_empty());
+		assert_eq!(snapshot.operations.broadcasts_sent, 0);
+		assert_eq!(snapshot.performance.broadcast_latency.min_ms, 0);
+		assert_eq!(snapshot.performance.broadcast_latency.count, 0);
+		assert_eq!(snapshot.errors.total_errors, 0);
+		let default = LatencySnapshot::default();
+		assert_eq!(default.count, 0);
+		assert_eq!(default.avg_ms, 0.0);
+	}
+
+	#[tokio::test]
+	async fn snapshot_filters_keep_only_the_requested_peer_model_and_time() {
+		let collector = SyncMetricsCollector::new();
+		let peer = Uuid::new_v4();
+		let other = Uuid::new_v4();
+
+		collector.record_device_entries(peer, "Phone", 1).await;
+		collector.record_device_entries(other, "Laptop", 2).await;
+		collector.record_last_sync_peer(peer).await;
+		collector.record_last_sync_peer(other).await;
+		collector.update_watermark_lag(peer, 10).await;
+		collector.update_watermark_lag(other, 20).await;
+		collector.record_entries_synced("entry", 3).await;
+		collector.record_entries_synced("tag", 4).await;
+		collector.record_last_sync_model("entry").await;
+		collector.record_last_sync_model("tag").await;
+		collector
+			.record_error(
+				ErrorEvent::new("apply".into(), "peer entry".into())
+					.with_device_id(peer)
+					.with_model_type("entry".into()),
+			)
+			.await;
+		collector
+			.record_error(
+				ErrorEvent::new("apply".into(), "other tag".into())
+					.with_device_id(other)
+					.with_model_type("tag".into()),
+			)
+			.await;
+		collector
+			.record_state_transition(DeviceSyncState::Uninitialized, DeviceSyncState::Ready, None)
+			.await
+			.unwrap();
+
+		let full = SyncMetricsSnapshot::from_metrics(collector.metrics()).await;
+		assert_eq!(full.state.current_state, DeviceSyncState::Ready);
+		assert_eq!(full.state.transition_count.len(), 1);
+		assert_eq!(full.state.total_time_in_state.len(), 1);
+
+		let mut by_peer = full.clone();
+		by_peer.filter_by_peer(peer);
+		assert_eq!(by_peer.data_volume.entries_by_device.len(), 1);
+		assert!(by_peer.data_volume.entries_by_device.contains_key(&peer));
+		assert_eq!(by_peer.data_volume.last_sync_per_peer.len(), 1);
+		assert_eq!(by_peer.performance.watermark_lag_ms.len(), 1);
+		assert_eq!(by_peer.errors.recent_errors.len(), 1);
+		assert_eq!(by_peer.errors.recent_errors[0].message, "peer entry");
+		// Counters are cumulative and stay untouched by the filter.
+		assert_eq!(by_peer.errors.total_errors, 2);
+
+		let mut by_model = full.clone();
+		by_model.filter_by_model("tag");
+		assert_eq!(by_model.data_volume.entries_synced.len(), 1);
+		assert_eq!(by_model.data_volume.entries_synced["tag"], 4);
+		assert_eq!(by_model.data_volume.last_sync_per_model.len(), 1);
+		assert_eq!(by_model.errors.recent_errors.len(), 1);
+		assert_eq!(by_model.errors.recent_errors[0].message, "other tag");
+
+		let mut recent = full.clone();
+		recent.filter_since(Utc::now() + chrono::Duration::seconds(60));
+		assert!(recent.state.state_history.is_empty());
+		assert!(recent.errors.recent_errors.is_empty());
+		assert_eq!(recent.errors.total_errors, 2);
+
+		let mut all = full;
+		all.filter_since(Utc::now() - chrono::Duration::hours(1));
+		assert_eq!(all.state.state_history.len(), 1);
+		assert_eq!(all.errors.recent_errors.len(), 2);
+	}
+
+	#[tokio::test]
+	async fn snapshot_round_trips_through_json() {
+		let collector = SyncMetricsCollector::new();
+		collector.record_broadcast(true, Some(2));
+		collector
+			.record_device_entries(Uuid::new_v4(), "Desktop", 5)
+			.await;
+		let snapshot = SyncMetricsSnapshot::from_metrics(collector.metrics()).await;
+
+		let json = serde_json::to_string(&snapshot).unwrap();
+		let back: SyncMetricsSnapshot = serde_json::from_str(&json).unwrap();
+		assert_eq!(back.operations.broadcasts_sent, 1);
+		assert_eq!(back.data_volume.entries_by_device.len(), 1);
+		assert_eq!(back.timestamp, snapshot.timestamp);
+	}
+}
