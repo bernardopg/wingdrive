@@ -1,29 +1,51 @@
+//! Folder sync between two indexed folders ("conduits").
+//!
+//! The service plans a sync from the index ([`resolver::SyncResolver`]) and
+//! hands the work to the file jobs: [`FileCopyJob`] for copies and
+//! [`DeleteJob`] for deletions. One sync runs per conduit at a time, in this
+//! order:
+//!
+//! 1. Copies, one job per destination folder, all running at once.
+//! 2. Deletions, only after every copy succeeded, so a failed copy never
+//!    leaves the target with less than it had.
+//! 3. Verification on disk: every copied item exists at its destination with
+//!    the source's size, and every deleted item is gone. The generation records
+//!    `verified` or `failed:<n> paths differ`.
+//!
+//! A failed job ends the sync: the conduit records the error, the generation
+//! records `failed:<reason>`, and nothing after the failed step runs.
+
 use crate::{
-	context::CoreContext,
 	domain::addressing::{WingPath, WingPathBatch},
 	infra::{
-		db::entities::{sync_conduit, sync_generation},
-		job::types::JobId,
+		db::entities::{entry, sync_conduit},
+		job::{handle::JobHandle, types::JobId},
 	},
 	library::Library,
-	ops::files::{
-		copy::{job::CopyOptions, job::FileCopyJob},
-		delete::{job::DeleteJob, job::DeleteMode},
+	ops::{
+		files::{
+			copy::{
+				action::FileConflictResolution,
+				job::{CopyOptions, FileCopyJob},
+			},
+			delete::job::{DeleteJob, DeleteMode},
+		},
+		indexing::path_resolver::PathResolver,
 	},
 };
 use anyhow::Result;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::{debug, error, info, warn};
-use uuid::Uuid;
+use tracing::{error, info, warn};
 
 pub mod conduit;
 pub mod conflict;
 pub mod resolver;
 
-use conduit::ConduitManager;
-use resolver::{DirectionalOps, SyncResolver};
+use conduit::{ConduitManager, GenerationStats};
+use resolver::{DirectionalOps, EntryWithPath, SyncResolver};
 
 /// File sync orchestration service
 pub struct FileSyncService {
@@ -31,37 +53,35 @@ pub struct FileSyncService {
 	conduit_manager: Arc<ConduitManager>,
 	resolver: Arc<SyncResolver>,
 
-	/// Active sync operations (conduit_id -> sync operation)
-	active_syncs: Arc<RwLock<HashMap<i32, SyncOperation>>>,
+	/// Conduits with a sync running, by conduit ID.
+	active_syncs: Arc<RwLock<HashMap<i32, i64>>>,
 }
 
-/// Tracks jobs for a single sync direction
-#[derive(Debug, Clone)]
+/// The jobs started for one sync direction.
+#[derive(Debug, Clone, Default)]
 pub struct JobBatch {
-	pub copy_job_id: Option<JobId>,
+	/// One copy job per destination folder.
+	pub copy_job_ids: Vec<JobId>,
+	/// Deletions start after the copies succeed, so a [`SyncHandle`] returned by
+	/// [`FileSyncService::sync_now`] never has one yet.
 	pub delete_job_id: Option<JobId>,
 }
 
-/// Active sync operation tracking
-#[derive(Debug)]
-struct SyncOperation {
-	conduit_id: i32,
-	generation: i64,
-	generation_id: i32,
-	started_at: chrono::DateTime<chrono::Utc>,
-
-	/// Jobs for source → target direction
-	source_to_target: JobBatch,
-
-	/// Jobs for target → source direction (only for bidirectional mode)
-	target_to_source: Option<JobBatch>,
+/// One direction of a running sync: what to copy where, and what to delete.
+struct DirectionPlan {
+	label: &'static str,
+	/// Folder the copies land in, matching each item's relative path.
+	destination_root: PathBuf,
+	copies: Vec<EntryWithPath>,
+	deletes: Vec<EntryWithPath>,
+	copy_handles: Vec<JobHandle>,
 }
 
 impl FileSyncService {
 	pub fn new(library: Arc<Library>) -> Self {
 		let db = Arc::new(library.db().conn().clone());
 		let conduit_manager = Arc::new(ConduitManager::new(db.clone()));
-		let resolver = Arc::new(SyncResolver::new(db.clone()));
+		let resolver = Arc::new(SyncResolver::new(db));
 
 		Self {
 			library,
@@ -80,246 +100,263 @@ impl FileSyncService {
 		self.resolver.calculate_operations(&conduit).await
 	}
 
-	/// Trigger sync for a conduit
+	/// Start a sync of `conduit_id` and return once its copy jobs are queued.
+	///
+	/// The rest (deletions, verification, bookkeeping) runs in the background;
+	/// [`Self::is_syncing`] turns false when it is over, and
+	/// [`Self::wait_for_sync`] waits for that.
 	pub async fn sync_now(&self, conduit_id: i32) -> Result<SyncHandle> {
-		// Load conduit
 		let conduit = self.conduit_manager.get_conduit(conduit_id).await?;
+		anyhow::ensure!(conduit.enabled, "Conduit is disabled");
 
-		if !conduit.enabled {
-			return Err(anyhow::anyhow!("Conduit is disabled"));
+		// Claim the conduit before any await that plans, so two calls cannot both start.
+		{
+			let mut active = self.active_syncs.write().await;
+			anyhow::ensure!(
+				!active.contains_key(&conduit_id),
+				"Sync already in progress for this conduit"
+			);
+			active.insert(conduit_id, conduit.sync_generation + 1);
 		}
 
-		// Check if already syncing
-		if self.active_syncs.read().await.contains_key(&conduit_id) {
-			return Err(anyhow::anyhow!("Sync already in progress for this conduit"));
+		match self.start_sync(&conduit).await {
+			Ok((handle, Some(plans))) => {
+				let service = self.clone();
+				let generation_id = handle.generation_id;
+				tokio::spawn(async move {
+					service.finish_sync(conduit_id, generation_id, plans).await;
+				});
+				Ok(handle.into_public())
+			}
+			Ok((handle, None)) => {
+				self.active_syncs.write().await.remove(&conduit_id);
+				Ok(handle.into_public())
+			}
+			Err(e) => {
+				self.active_syncs.write().await.remove(&conduit_id);
+				let _ = self
+					.conduit_manager
+					.record_sync_error(conduit_id, e.to_string())
+					.await;
+				Err(e)
+			}
 		}
+	}
 
-		// Calculate sync operations
-		info!("Calculating sync operations for conduit {}", conduit_id);
+	/// Plans the sync and queues its copies. Returns no plans when there is
+	/// nothing to do, in which case the generation is already counted.
+	async fn start_sync(
+		&self,
+		conduit: &sync_conduit::Model,
+	) -> Result<(StartedSync, Option<Vec<DirectionPlan>>)> {
+		info!(conduit = conduit.id, "Calculating sync operations");
 		self.resolver
-			.ensure_index_coverage(&self.library, &conduit)
+			.ensure_index_coverage(&self.library, conduit)
 			.await?;
-		let operations = self.resolver.calculate_operations(&conduit).await?;
+		let operations = self.resolver.calculate_operations(conduit).await?;
+		for conflict in &operations.conflicts {
+			warn!(
+				conduit = conduit.id,
+				path = %conflict.relative_path.display(),
+				kind = ?conflict.conflict_type,
+				"Sync conflict left as it is"
+			);
+		}
 
-		let mode = sync_conduit::SyncMode::from_str(&conduit.sync_mode)
-			.ok_or_else(|| anyhow::anyhow!("Invalid sync mode"))?;
+		let db = self.library.db().conn();
+		let source_root = PathResolver::get_full_path(db, conduit.source_entry_id).await?;
+		let target_root = PathResolver::get_full_path(db, conduit.target_entry_id).await?;
 
-		let copy_count = operations.source_to_target.to_copy.len()
-			+ operations
-				.target_to_source
-				.as_ref()
-				.map(|ops| ops.to_copy.len())
-				.unwrap_or(0);
-		let delete_count = operations.source_to_target.to_delete.len()
-			+ operations
-				.target_to_source
-				.as_ref()
-				.map(|ops| ops.to_delete.len())
-				.unwrap_or(0);
+		let mut plans = vec![direction_plan(
+			"source → target",
+			target_root,
+			operations.source_to_target,
+		)];
+		if let Some(ops) = operations.target_to_source {
+			plans.push(direction_plan("target → source", source_root, ops));
+		}
 
+		let copies: usize = plans.iter().map(|plan| plan.copies.len()).sum();
+		let deletes: usize = plans.iter().map(|plan| plan.deletes.len()).sum();
 		info!(
-			"Sync plan for {:?} mode: {} to copy, {} to delete",
-			mode, copy_count, delete_count
+			conduit = conduit.id,
+			mode = %conduit.sync_mode,
+			copies,
+			deletes,
+			conflicts = operations.conflicts.len(),
+			"Sync plan"
 		);
 
-		// If there's nothing to sync, mark as complete immediately
-		if copy_count == 0 && delete_count == 0 {
-			info!("No changes to sync for conduit {}", conduit_id);
-			self.conduit_manager.update_after_sync(conduit_id).await?;
-			return Ok(SyncHandle {
-				conduit_id,
-				generation: conduit.sync_generation + 1,
-				source_to_target: JobBatch {
-					copy_job_id: None,
-					delete_job_id: None,
+		if copies == 0 && deletes == 0 {
+			self.conduit_manager.update_after_sync(conduit.id).await?;
+			return Ok((
+				StartedSync {
+					conduit_id: conduit.id,
+					generation: conduit.sync_generation + 1,
+					generation_id: 0,
+					batches: plans.iter().map(|_| JobBatch::default()).collect(),
 				},
-				target_to_source: None,
-			});
+				None,
+			));
 		}
 
-		// Create new generation
 		let generation = self
 			.conduit_manager
-			.create_generation(conduit_id, conduit.sync_generation + 1)
+			.create_generation(conduit.id, conduit.sync_generation + 1)
 			.await?;
 
-		// Dispatch source → target jobs
-		let source_to_target = self
-			.dispatch_job_batch(&conduit, &operations.source_to_target, "source → target")
-			.await?;
-
-		// Dispatch target → source jobs (bidirectional only)
-		let target_to_source = if let Some(ref ops) = operations.target_to_source {
-			Some(
-				self.dispatch_job_batch(&conduit, ops, "target → source")
-					.await?,
-			)
-		} else {
-			None
-		};
-
-		// Track active sync
-		let sync_op = SyncOperation {
-			conduit_id,
-			generation: generation.generation,
-			generation_id: generation.id,
-			started_at: chrono::Utc::now(),
-			source_to_target: source_to_target.clone(),
-			target_to_source: target_to_source.clone(),
-		};
-
-		self.active_syncs.write().await.insert(conduit_id, sync_op);
-
-		// Start monitoring background task
-		let service = self.clone();
-		tokio::spawn(async move {
-			if let Err(e) = service.monitor_sync_internal(conduit_id).await {
-				error!("Error monitoring sync {}: {}", conduit_id, e);
-			}
-		});
-
-		Ok(SyncHandle {
-			conduit_id,
-			generation: generation.generation,
-			source_to_target,
-			target_to_source,
-		})
-	}
-
-	/// Dispatch copy and delete jobs for a single direction
-	async fn dispatch_job_batch(
-		&self,
-		_conduit: &sync_conduit::Model,
-		operations: &DirectionalOps,
-		direction: &str,
-	) -> Result<JobBatch> {
-		let jobs = self.library.jobs();
-
-		let copy_job_id = if !operations.to_copy.is_empty() {
-			info!(
-				"{}: Dispatching copy job for {} files",
-				direction,
-				operations.to_copy.len()
-			);
-
-			// Extract device slug from first entry (simplified)
-			// In production, this should be more robust
-			let device_slug = crate::device::get_current_device_slug();
-
-			// Create WingPaths from entries
-			let source_paths: Vec<WingPath> = operations
-				.to_copy
-				.iter()
-				.map(|e| e.to_wdpath(device_slug.clone()))
-				.collect();
-
-			// For MVP, use the first entry's parent as destination
-			// In production, this should use the target entry's path
-			let destination = if let Some(first) = source_paths.first() {
-				first.clone()
-			} else {
-				return Err(anyhow::anyhow!("No paths to copy"));
-			};
-
-			let mut job = FileCopyJob::new(WingPathBatch::new(source_paths), destination);
-			job = job.with_options(CopyOptions {
-				overwrite: true, // File sync should overwrite
-				..Default::default()
+		let mut batches = Vec::with_capacity(plans.len());
+		for plan in &mut plans {
+			plan.copy_handles = self.dispatch_copies(plan).await?;
+			batches.push(JobBatch {
+				copy_job_ids: plan.copy_handles.iter().map(JobHandle::id).collect(),
+				delete_job_id: None,
 			});
+		}
 
-			let handle = jobs.dispatch(job).await?;
-			Some(handle.id())
-		} else {
-			None
-		};
-
-		let delete_job_id = if !operations.to_delete.is_empty() {
-			info!(
-				"{}: Dispatching delete job for {} files",
-				direction,
-				operations.to_delete.len()
-			);
-
-			let device_slug = crate::device::get_current_device_slug();
-
-			let paths: Vec<WingPath> = operations
-				.to_delete
-				.iter()
-				.map(|e| e.to_wdpath(device_slug.clone()))
-				.collect();
-
-			let mut job = DeleteJob::new(WingPathBatch::new(paths), DeleteMode::Permanent);
-			job.confirm_permanent = true; // File sync requires confirmation
-
-			let handle = jobs.dispatch(job).await?;
-			Some(handle.id())
-		} else {
-			None
-		};
-
-		Ok(JobBatch {
-			copy_job_id,
-			delete_job_id,
-		})
+		Ok((
+			StartedSync {
+				conduit_id: conduit.id,
+				generation: generation.generation,
+				generation_id: generation.id,
+				batches,
+			},
+			Some(plans),
+		))
 	}
 
-	/// Monitor sync operation and update state when complete
-	async fn monitor_sync_internal(&self, conduit_id: i32) -> Result<()> {
-		// Get job batches
-		let (source_to_target, target_to_source, generation_id) = {
-			let syncs = self.active_syncs.read().await;
-			let sync = syncs
-				.get(&conduit_id)
-				.ok_or_else(|| anyhow::anyhow!("Sync not found"))?;
-			(
-				sync.source_to_target.clone(),
-				sync.target_to_source.clone(),
-				sync.generation_id,
-			)
-		};
+	/// Queue one copy job per destination folder of `plan`.
+	async fn dispatch_copies(&self, plan: &DirectionPlan) -> Result<Vec<JobHandle>> {
+		let mut by_folder: BTreeMap<PathBuf, Vec<WingPath>> = BTreeMap::new();
+		for item in &plan.copies {
+			let folder = match item.relative_path.parent() {
+				Some(parent) => plan.destination_root.join(parent),
+				None => plan.destination_root.clone(),
+			};
+			by_folder
+				.entry(folder)
+				.or_default()
+				.push(WingPath::local(item.full_path.clone()));
+		}
 
-		// Phase 1: Wait for all copy jobs to complete
-		info!(
-			"Waiting for copy jobs to complete for conduit {}",
-			conduit_id
-		);
+		let mut handles = Vec::with_capacity(by_folder.len());
+		for (folder, sources) in by_folder {
+			// The copy lands inside the folder only when it exists; otherwise a
+			// single source would be written under the folder's own name.
+			tokio::fs::create_dir_all(&folder).await?;
+			info!(
+				direction = plan.label,
+				folder = %folder.display(),
+				items = sources.len(),
+				"Dispatching sync copy"
+			);
+			let job = FileCopyJob::new(WingPathBatch::new(sources), WingPath::local(folder))
+				.with_options(CopyOptions {
+					overwrite: true,
+					conflict_resolution: Some(FileConflictResolution::Overwrite),
+					..Default::default()
+				});
+			handles.push(self.library.jobs().dispatch(job).await?);
+		}
+		Ok(handles)
+	}
 
-		// Note: In a real implementation, we'd use JobManager's wait_for_completion
-		// For now, we'll simulate completion
-		tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
-
-		// Phase 2: Wait for all delete jobs to complete (after copies)
-		info!(
-			"Waiting for delete jobs to complete for conduit {}",
-			conduit_id
-		);
-
-		tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
-
-		// Phase 3: Mark sync as complete
-		self.conduit_manager
-			.complete_generation(generation_id)
-			.await?;
-		self.conduit_manager.update_after_sync(conduit_id).await?;
-
-		info!(
-			"Sync operations completed for conduit {}, starting verification",
-			conduit_id
-		);
-
-		// Phase 4: Verification (simplified for MVP)
-		self.conduit_manager
-			.update_verification_status(generation_id, "verified")
-			.await?;
-
-		// Remove from active syncs
+	/// Waits for the copies, runs the deletions, verifies and records the
+	/// outcome. Always releases the conduit.
+	async fn finish_sync(&self, conduit_id: i32, generation_id: i32, plans: Vec<DirectionPlan>) {
+		let outcome = self.run_remaining_steps(&plans).await;
+		if let Err(e) = self
+			.record_outcome(conduit_id, generation_id, &plans, outcome)
+			.await
+		{
+			error!(
+				conduit = conduit_id,
+				"Could not record the sync outcome: {e}"
+			);
+		}
 		self.active_syncs.write().await.remove(&conduit_id);
+	}
 
-		info!(
-			"Sync fully completed and verified for conduit {}",
-			conduit_id
-		);
+	async fn run_remaining_steps(&self, plans: &[DirectionPlan]) -> Result<()> {
+		for plan in plans {
+			for handle in &plan.copy_handles {
+				handle
+					.wait()
+					.await
+					.map_err(|e| anyhow::anyhow!("{}: copy failed: {e}", plan.label))?;
+			}
+		}
 
+		for plan in plans.iter().filter(|plan| !plan.deletes.is_empty()) {
+			let targets = plan
+				.deletes
+				.iter()
+				.map(|item| WingPath::local(item.full_path.clone()))
+				.collect();
+			let mut job = DeleteJob::new(WingPathBatch::new(targets), DeleteMode::Permanent);
+			job.confirm_permanent = true;
+			info!(
+				direction = plan.label,
+				items = plan.deletes.len(),
+				"Dispatching sync delete"
+			);
+			self.library
+				.jobs()
+				.dispatch(job)
+				.await?
+				.wait()
+				.await
+				.map_err(|e| anyhow::anyhow!("{}: delete failed: {e}", plan.label))?;
+		}
+		Ok(())
+	}
+
+	async fn record_outcome(
+		&self,
+		conduit_id: i32,
+		generation_id: i32,
+		plans: &[DirectionPlan],
+		outcome: Result<()>,
+	) -> Result<()> {
+		let manager = &self.conduit_manager;
+		if let Err(e) = outcome {
+			warn!(conduit = conduit_id, "Sync failed: {e}");
+			manager
+				.complete_generation_with_stats(
+					generation_id,
+					GenerationStats {
+						errors_encountered: 1,
+						..Default::default()
+					},
+				)
+				.await?;
+			manager
+				.update_verification_status(generation_id, &format!("failed:{e}"))
+				.await?;
+			manager.record_sync_error(conduit_id, e.to_string()).await?;
+			return Ok(());
+		}
+
+		let stats = generation_stats(plans);
+		manager
+			.complete_generation_with_stats(generation_id, stats)
+			.await?;
+		manager.update_after_sync(conduit_id).await?;
+		manager.add_transfer_totals(conduit_id, stats).await?;
+
+		let mismatches = verify_on_disk(plans).await;
+		let status = if mismatches.is_empty() {
+			"verified".to_string()
+		} else {
+			for path in &mismatches {
+				warn!(conduit = conduit_id, path = %path.display(), "Sync result differs on disk");
+			}
+			format!("failed:{} paths differ", mismatches.len())
+		};
+		manager
+			.update_verification_status(generation_id, &status)
+			.await?;
+		info!(conduit = conduit_id, status, "Sync finished");
 		Ok(())
 	}
 
@@ -328,9 +365,94 @@ impl FileSyncService {
 		self.active_syncs.read().await.contains_key(&conduit_id)
 	}
 
+	/// Wait until no sync of `conduit_id` is running, or `timeout` passes.
+	/// Returns whether the sync finished.
+	pub async fn wait_for_sync(&self, conduit_id: i32, timeout: std::time::Duration) -> bool {
+		let deadline = tokio::time::Instant::now() + timeout;
+		while self.is_syncing(conduit_id).await {
+			if tokio::time::Instant::now() >= deadline {
+				return false;
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+		}
+		true
+	}
+
 	/// Get the conduit manager
 	pub fn conduit_manager(&self) -> &Arc<ConduitManager> {
 		&self.conduit_manager
+	}
+}
+
+fn direction_plan(
+	label: &'static str,
+	destination_root: PathBuf,
+	ops: DirectionalOps,
+) -> DirectionPlan {
+	DirectionPlan {
+		label,
+		destination_root,
+		copies: ops.to_copy,
+		deletes: ops.to_delete,
+		copy_handles: Vec::new(),
+	}
+}
+
+/// Files and bytes a finished sync moved. A copied folder counts the files the
+/// index knows below it.
+fn generation_stats(plans: &[DirectionPlan]) -> GenerationStats {
+	let mut stats = GenerationStats::default();
+	for plan in plans {
+		for item in &plan.copies {
+			let (files, bytes) = match item.entry.entry_kind() {
+				entry::EntryKind::Directory => (item.entry.file_count, item.entry.aggregate_size),
+				_ => (1, item.entry.size),
+			};
+			stats.files_copied += files;
+			stats.bytes_transferred += bytes;
+		}
+		for item in &plan.deletes {
+			stats.files_deleted += match item.entry.entry_kind() {
+				entry::EntryKind::Directory => item.entry.file_count,
+				_ => 1,
+			};
+		}
+	}
+	stats
+}
+
+/// Paths whose state on disk does not match the plan after the jobs ran.
+async fn verify_on_disk(plans: &[DirectionPlan]) -> Vec<PathBuf> {
+	let mut mismatches = Vec::new();
+	for plan in plans {
+		for item in &plan.copies {
+			let destination = plan.destination_root.join(&item.relative_path);
+			if !same_on_disk(&item.full_path, &destination).await {
+				mismatches.push(destination);
+			}
+		}
+		for item in &plan.deletes {
+			if tokio::fs::symlink_metadata(&item.full_path).await.is_ok() {
+				mismatches.push(item.full_path.clone());
+			}
+		}
+	}
+	mismatches
+}
+
+/// Whether `copy` exists with the same kind as `original`, and the same size
+/// for a file.
+async fn same_on_disk(original: &Path, copy: &Path) -> bool {
+	let (Ok(original), Ok(copy)) = (
+		tokio::fs::metadata(original).await,
+		tokio::fs::metadata(copy).await,
+	) else {
+		return false;
+	};
+	if original.is_dir() {
+		copy.is_dir()
+	} else {
+		copy.is_file() && original.len() == copy.len()
 	}
 }
 
@@ -341,6 +463,26 @@ impl Clone for FileSyncService {
 			conduit_manager: self.conduit_manager.clone(),
 			resolver: self.resolver.clone(),
 			active_syncs: self.active_syncs.clone(),
+		}
+	}
+}
+
+/// The start of a sync, before it is handed to the background task.
+struct StartedSync {
+	conduit_id: i32,
+	generation: i64,
+	generation_id: i32,
+	batches: Vec<JobBatch>,
+}
+
+impl StartedSync {
+	fn into_public(self) -> SyncHandle {
+		let mut batches = self.batches.into_iter();
+		SyncHandle {
+			conduit_id: self.conduit_id,
+			generation: self.generation,
+			source_to_target: batches.next().unwrap_or_default(),
+			target_to_source: batches.next(),
 		}
 	}
 }
