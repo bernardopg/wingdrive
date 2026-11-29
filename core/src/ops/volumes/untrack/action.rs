@@ -4,7 +4,7 @@ use super::{VolumeUntrackInput, VolumeUntrackOutput};
 use crate::{
 	context::CoreContext,
 	domain::{resource::Identifiable, volume::Volume},
-	infra::{action::error::ActionError, db::entities, event::Event},
+	infra::{action::error::ActionError, db::entities, event::Event, sync::ChangeType},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,13 @@ impl crate::infra::action::LibraryAction for VolumeUntrackAction {
 		// Delete the volume from database
 		entities::volume::Entity::delete_by_id(volume.id)
 			.exec(db)
+			.await
+			.map_err(|e| ActionError::Internal(e.to_string()))?;
+
+		// Records the tombstone and announces the deletion, so paired devices drop the
+		// volume too; deleting the row alone left it on every peer.
+		library
+			.sync_model(&volume, ChangeType::Delete)
 			.await
 			.map_err(|e| ActionError::Internal(e.to_string()))?;
 

@@ -6,6 +6,7 @@ use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, LibraryAction},
 	infra::db::entities::{entry, tag, user_metadata, user_metadata_tag},
+	infra::sync::ChangeType,
 	library::Library,
 	ops::tags::TagManager,
 };
@@ -36,15 +37,14 @@ impl LibraryAction for DeleteTagAction {
 		let conn = db.conn();
 
 		// Collect affected entry UUIDs BEFORE deleting (same pattern as unapply/action.rs)
+		let tag_model = tag::Entity::find()
+			.filter(tag::Column::Uuid.eq(self.input.tag_id))
+			.one(conn)
+			.await
+			.map_err(|e| ActionError::Internal(format!("DB error: {}", e)))?;
 		let affected_entry_uuids = {
-			let tag_model = tag::Entity::find()
-				.filter(tag::Column::Uuid.eq(self.input.tag_id))
-				.one(conn)
-				.await
-				.map_err(|e| ActionError::Internal(format!("DB error: {}", e)))?;
-
 			let mut uuids = Vec::new();
-			if let Some(tag_model) = tag_model {
+			if let Some(tag_model) = &tag_model {
 				let umt_records = user_metadata_tag::Entity::find()
 					.filter(user_metadata_tag::Column::TagId.eq(tag_model.id))
 					.all(conn)
@@ -100,11 +100,14 @@ impl LibraryAction for DeleteTagAction {
 			.await
 			.map_err(|e| ActionError::Internal(format!("Failed to delete tag: {}", e)))?;
 
-		// TODO(sync): Tag deletion is not synced to other devices.
-		// The sync infrastructure supports ChangeType::Delete but the tag deletion
-		// path does not yet call library.sync_model() with it. This means deleted
-		// tags will reappear on other devices after sync. Tracked for a dedicated
-		// sync-deletion PR.
+		// Peers delete the tag by UUID, and their foreign keys drop its applications,
+		// relationships and closure rows with it.
+		if let Some(tag_model) = &tag_model {
+			library
+				.sync_model(tag_model, ChangeType::Delete)
+				.await
+				.map_err(|e| ActionError::Internal(e.to_string()))?;
+		}
 
 		let resource_manager =
 			crate::domain::ResourceManager::new(Arc::new(conn.clone()), _context.events.clone());

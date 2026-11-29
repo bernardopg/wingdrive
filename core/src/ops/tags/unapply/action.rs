@@ -6,6 +6,7 @@ use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, LibraryAction},
 	infra::db::entities::{content_identity, entry, tag, user_metadata, user_metadata_tag},
+	infra::sync::ChangeType,
 	library::Library,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -97,12 +98,16 @@ impl LibraryAction for UnapplyTagsAction {
 			});
 		}
 
-		// Delete user_metadata_tag records
+		let um_ids: Vec<i32> = um_ids.into_iter().collect();
+		let removed = user_metadata_tag::Entity::find()
+			.filter(user_metadata_tag::Column::UserMetadataId.is_in(um_ids.clone()))
+			.filter(user_metadata_tag::Column::TagId.is_in(tag_db_ids.clone()))
+			.all(conn)
+			.await
+			.map_err(|e| ActionError::Internal(format!("DB error: {}", e)))?;
+
 		let result = user_metadata_tag::Entity::delete_many()
-			.filter(
-				user_metadata_tag::Column::UserMetadataId
-					.is_in(um_ids.into_iter().collect::<Vec<_>>()),
-			)
+			.filter(user_metadata_tag::Column::UserMetadataId.is_in(um_ids))
 			.filter(user_metadata_tag::Column::TagId.is_in(tag_db_ids))
 			.exec(conn)
 			.await
@@ -110,11 +115,13 @@ impl LibraryAction for UnapplyTagsAction {
 
 		let total_removed = result.rows_affected as usize;
 
-		// TODO(sync): Tag unapply is not synced to other devices.
-		// The sync infrastructure supports ChangeType::Delete but tag removal
-		// does not yet call library.sync_model(). This means removed tags will
-		// reappear on other devices after sync. Tracked for a dedicated
-		// sync-deletion PR. See also delete/action.rs.
+		// Peers delete the same associations by UUID; without this they keep the tag.
+		for association in &removed {
+			library
+				.sync_model(association, ChangeType::Delete)
+				.await
+				.map_err(|e| ActionError::Internal(e.to_string()))?;
+		}
 
 		// Only collect and notify if rows were actually deleted
 		if total_removed > 0 {
