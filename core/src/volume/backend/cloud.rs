@@ -80,11 +80,16 @@ impl CloudBackend {
 		client_secret: impl AsRef<str>,
 		root: Option<String>,
 	) -> Result<Self, VolumeError> {
+		// OpenDAL rejects a builder that sets both tokens, so every OneDrive volume failed
+		// to build. The refresh token lasts and lets OpenDAL fetch access tokens itself.
 		let mut builder = opendal::services::Onedrive::default()
-			.access_token(access_token.as_ref())
-			.refresh_token(refresh_token.as_ref())
 			.client_id(client_id.as_ref())
 			.client_secret(client_secret.as_ref());
+		builder = if refresh_token.as_ref().trim().is_empty() {
+			builder.access_token(access_token.as_ref())
+		} else {
+			builder.refresh_token(refresh_token.as_ref())
+		};
 
 		if let Some(r) = &root {
 			builder = builder.root(r);
@@ -501,5 +506,293 @@ mod tests {
 
 		// Test exists
 		assert!(backend.exists(Path::new("test.txt")).await.unwrap());
+	}
+
+	fn memory_backend() -> CloudBackend {
+		let operator = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+		CloudBackend::from_operator(operator, CloudServiceType::Other)
+	}
+
+	fn is_not_found(error: &VolumeError) -> bool {
+		matches!(error, VolumeError::Io(io) if io.kind() == std::io::ErrorKind::NotFound)
+	}
+
+	#[tokio::test]
+	async fn files_are_written_read_listed_and_deleted() {
+		let backend = memory_backend();
+		assert!(!backend.is_local());
+		assert_eq!(
+			backend.backend_type(),
+			BackendType::Cloud(CloudServiceType::Other)
+		);
+
+		backend
+			.write(Path::new("/docs/a.txt"), Bytes::from_static(b"hello cloud"))
+			.await
+			.unwrap();
+		backend
+			.write(Path::new("docs/b.txt"), Bytes::from_static(b"b"))
+			.await
+			.unwrap();
+		backend
+			.create_directory(Path::new("/docs/sub"), true)
+			.await
+			.unwrap();
+
+		assert_eq!(
+			backend.read(Path::new("/docs/a.txt")).await.unwrap(),
+			Bytes::from_static(b"hello cloud")
+		);
+		assert_eq!(
+			backend
+				.read_range(Path::new("/docs/a.txt"), 6..11)
+				.await
+				.unwrap(),
+			Bytes::from_static(b"cloud")
+		);
+
+		let meta = backend.metadata(Path::new("/docs/a.txt")).await.unwrap();
+		assert_eq!(meta.kind, EntryKind::File);
+		assert_eq!(meta.size, 11);
+		assert_eq!(meta.inode, None);
+		assert_eq!(meta.permissions, None);
+		let dir_meta = backend.metadata(Path::new("/docs/sub/")).await.unwrap();
+		assert_eq!(dir_meta.kind, EntryKind::Directory);
+
+		let mut entries = backend.read_dir(Path::new("/docs/")).await.unwrap();
+		entries.sort_by(|a, b| a.name.cmp(&b.name));
+		let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.kind)).collect();
+		assert!(names.contains(&("a.txt", EntryKind::File)), "{names:?}");
+		assert!(names.contains(&("b.txt", EntryKind::File)), "{names:?}");
+		assert!(names.contains(&("sub", EntryKind::Directory)), "{names:?}");
+		assert_eq!(
+			names.len(),
+			3,
+			"the listed folder is not its own child: {names:?}"
+		);
+		assert!(entries.iter().all(|e| e.inode.is_none()));
+
+		assert!(backend.exists(Path::new("/docs/a.txt")).await.unwrap());
+		assert!(!backend.exists(Path::new("/docs/none.txt")).await.unwrap());
+
+		backend.delete(Path::new("/docs/a.txt")).await.unwrap();
+		assert!(!backend.exists(Path::new("/docs/a.txt")).await.unwrap());
+
+		backend
+			.write(Path::new("/docs/sub/c.txt"), Bytes::from_static(b"c"))
+			.await
+			.unwrap();
+		backend.delete(Path::new("/docs/sub/")).await.unwrap();
+		assert!(!backend.exists(Path::new("/docs/sub/c.txt")).await.unwrap());
+	}
+
+	#[tokio::test]
+	async fn missing_paths_report_not_found() {
+		let backend = memory_backend();
+		let missing = Path::new("/nope.bin");
+		assert!(is_not_found(&backend.read(missing).await.unwrap_err()));
+		assert!(is_not_found(&backend.metadata(missing).await.unwrap_err()));
+		assert!(is_not_found(&backend.delete(missing).await.unwrap_err()));
+		assert!(is_not_found(
+			&backend.read_range(missing, 0..1).await.unwrap_err()
+		));
+	}
+
+	#[tokio::test]
+	async fn rename_and_copy_succeed_or_report_unsupported() {
+		let backend = memory_backend();
+		backend
+			.write(Path::new("/a.txt"), Bytes::from_static(b"a"))
+			.await
+			.unwrap();
+		for result in [
+			backend.copy(Path::new("/a.txt"), Path::new("/b.txt")).await,
+			backend
+				.rename(Path::new("/a.txt"), Path::new("/c.txt"))
+				.await,
+		] {
+			match result {
+				Ok(()) => {}
+				Err(VolumeError::Unsupported(_)) => {}
+				Err(other) => panic!("unexpected error: {other}"),
+			}
+		}
+		// The trait defaults: no trash, no browser editing, no web link, no quota.
+		assert!(matches!(
+			backend.trash(Path::new("/a.txt")).await,
+			Err(VolumeError::Unsupported(_))
+		));
+		assert!(!backend.edits_in_browser(Path::new("/a.txt")).await.unwrap());
+		assert_eq!(backend.web_link(Path::new("/a.txt")).await.unwrap(), None);
+		assert_eq!(backend.capacity().await.unwrap(), None);
+	}
+
+	#[tokio::test]
+	async fn files_move_between_disk_and_cloud_in_chunks() {
+		let backend = memory_backend();
+		let dir = tempfile::tempdir().unwrap();
+
+		// Larger than one transfer chunk, so the download reads two ranges.
+		let size = super::super::TRANSFER_CHUNK_SIZE as usize + 1024;
+		let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+		let source = dir.path().join("big.bin");
+		std::fs::write(&source, &data).unwrap();
+
+		let uploaded = backend
+			.write_from_file(Path::new("/big.bin"), &source)
+			.await
+			.unwrap();
+		assert_eq!(uploaded, size as u64);
+
+		let target = dir.path().join("down.bin");
+		let downloaded = backend
+			.read_to_file(Path::new("/big.bin"), &target)
+			.await
+			.unwrap();
+		assert_eq!(downloaded, size as u64);
+		assert_eq!(std::fs::read(&target).unwrap(), data);
+		assert!(!super::super::partial_download_path(&target).exists());
+
+		backend
+			.write(Path::new("/empty.bin"), Bytes::new())
+			.await
+			.unwrap();
+		let empty = dir.path().join("empty.bin");
+		assert_eq!(
+			backend
+				.read_to_file(Path::new("/empty.bin"), &empty)
+				.await
+				.unwrap(),
+			0
+		);
+		assert_eq!(std::fs::read(&empty).unwrap(), b"");
+
+		let error = backend
+			.read_to_file(Path::new("/missing.bin"), &dir.path().join("x"))
+			.await
+			.unwrap_err();
+		assert!(is_not_found(&error));
+		assert!(!dir.path().join("x").exists());
+		assert!(backend
+			.write_from_file(Path::new("/x"), &dir.path().join("absent"))
+			.await
+			.is_err());
+	}
+
+	#[test]
+	fn partial_downloads_sit_next_to_the_target() {
+		assert_eq!(
+			super::super::partial_download_path(Path::new("/tmp/report.pdf")),
+			PathBuf::from("/tmp/report.pdf.wingpart")
+		);
+	}
+
+	#[test]
+	fn service_schemes_round_trip() {
+		let services = [
+			CloudServiceType::S3,
+			CloudServiceType::GoogleDrive,
+			CloudServiceType::OneDrive,
+			CloudServiceType::Dropbox,
+			CloudServiceType::AzureBlob,
+			CloudServiceType::GoogleCloudStorage,
+			CloudServiceType::BackblazeB2,
+			CloudServiceType::Wasabi,
+			CloudServiceType::DigitalOceanSpaces,
+			CloudServiceType::Other,
+		];
+		for service in services {
+			assert_eq!(
+				CloudServiceType::from_scheme(service.scheme()),
+				Some(service)
+			);
+		}
+		assert_eq!(CloudServiceType::from_scheme("ftp"), None);
+	}
+
+	#[test]
+	fn opendal_errors_map_to_volume_errors() {
+		let cases = [
+			(opendal::ErrorKind::Unsupported, "unsupported"),
+			(opendal::ErrorKind::PermissionDenied, "permission"),
+			(opendal::ErrorKind::Unexpected, "service"),
+		];
+		for (kind, expected) in cases {
+			let mapped = map_opendal_error(opendal::Error::new(kind, "boom"));
+			let label = match mapped {
+				VolumeError::Unsupported(_) => "unsupported",
+				VolumeError::PermissionDenied(_) => "permission",
+				VolumeError::Service(_) => "service",
+				other => panic!("unexpected mapping: {other}"),
+			};
+			assert_eq!(label, expected);
+		}
+		assert!(is_not_found(&map_opendal_error(opendal::Error::new(
+			opendal::ErrorKind::NotFound,
+			"gone"
+		))));
+	}
+
+	#[tokio::test]
+	async fn service_constructors_build_without_network() {
+		let s3 = CloudBackend::new_s3("bucket", "us-east-1", "key", "secret", None)
+			.await
+			.unwrap();
+		assert_eq!(s3.backend_type(), BackendType::Cloud(CloudServiceType::S3));
+		let minio = CloudBackend::new_s3(
+			"bucket",
+			"auto",
+			"key",
+			"secret",
+			Some("http://127.0.0.1:9".to_string()),
+		)
+		.await
+		.unwrap();
+		assert_eq!(minio.to_cloud_path(Path::new("/a/b")), "a/b");
+
+		let azure = CloudBackend::new_azure_blob(
+			"container",
+			"account",
+			"a2V5",
+			Some("http://127.0.0.1:9".to_string()),
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			azure.backend_type(),
+			BackendType::Cloud(CloudServiceType::AzureBlob)
+		);
+
+		let gcs = CloudBackend::new_google_cloud_storage(
+			"bucket",
+			"e30=",
+			Some("/prefix".to_string()),
+			Some("http://127.0.0.1:9".to_string()),
+		)
+		.await
+		.unwrap();
+		assert_eq!(gcs.root, PathBuf::from("/prefix"));
+
+		let dropbox = CloudBackend::new_dropbox("refresh", "id", "secret", None)
+			.await
+			.unwrap();
+		assert_eq!(dropbox.root, PathBuf::from("/"));
+
+		// Regression: passing both tokens made OpenDAL refuse the builder.
+		let both = CloudBackend::new_onedrive("access", "refresh", "id", "secret", None)
+			.await
+			.unwrap();
+		assert_eq!(both.root, PathBuf::from("/"));
+		let access_only =
+			CloudBackend::new_onedrive("access", "", "id", "secret", Some("/Docs".into()))
+				.await
+				.unwrap();
+		assert_eq!(access_only.root, PathBuf::from("/Docs"));
+
+		let onedrive = CloudBackend::new_onedrive_with_access_token("token").unwrap();
+		assert_eq!(
+			onedrive.backend_type(),
+			BackendType::Cloud(CloudServiceType::OneDrive)
+		);
 	}
 }

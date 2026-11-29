@@ -10,6 +10,7 @@ use crate::{
 	infra::action::{error::ActionError, LibraryAction},
 	volume::{backend::CloudServiceType, CloudBackend, Volume, VolumeFingerprint},
 };
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{path::PathBuf, sync::Arc};
@@ -84,6 +85,31 @@ impl VolumeAddCloudAction {
 	}
 }
 
+impl CloudStorageConfig {
+	/// Whether `service` can label a volume built from this configuration.
+	///
+	/// S3-compatible providers (Backblaze B2, Wasabi, DigitalOcean Spaces) use the S3
+	/// configuration. Any other pairing stored the credentials of one service under the
+	/// fingerprint and name of another.
+	fn accepts(&self, service: CloudServiceType) -> bool {
+		match self {
+			Self::S3 { .. } => matches!(
+				service,
+				CloudServiceType::S3
+					| CloudServiceType::BackblazeB2
+					| CloudServiceType::Wasabi
+					| CloudServiceType::DigitalOceanSpaces
+					| CloudServiceType::Other
+			),
+			Self::GoogleDrive { .. } => service == CloudServiceType::GoogleDrive,
+			Self::OneDrive { .. } => service == CloudServiceType::OneDrive,
+			Self::Dropbox { .. } => service == CloudServiceType::Dropbox,
+			Self::AzureBlob { .. } => service == CloudServiceType::AzureBlob,
+			Self::GoogleCloudStorage { .. } => service == CloudServiceType::GoogleCloudStorage,
+		}
+	}
+}
+
 impl LibraryAction for VolumeAddCloudAction {
 	type Input = VolumeAddCloudInput;
 	type Output = VolumeAddCloudOutput;
@@ -102,6 +128,13 @@ impl LibraryAction for VolumeAddCloudAction {
 			.device_id()
 			.map_err(|e| ActionError::InvalidInput(format!("Failed to get device ID: {}", e)))?;
 		let library_id = library.id();
+
+		if !self.input.config.accepts(self.input.service) {
+			return Err(ActionError::InvalidInput(format!(
+				"A {:?} volume cannot use this storage configuration",
+				self.input.service
+			)));
+		}
 
 		let (backend, credential, cloud_identifier, mount_point, cloud_config) = match &self
 			.input
@@ -351,6 +384,22 @@ impl LibraryAction for VolumeAddCloudAction {
 		// Generate stable fingerprint for cloud volume using service type and cloud identifier
 		let backend_id = format!("{:?}", self.input.service);
 		let fingerprint = VolumeFingerprint::from_network_volume(&backend_id, &cloud_identifier);
+
+		// The fingerprint depends only on the service and the bucket or root, so adding the
+		// same storage again overwrote its stored credentials and moved its mount point.
+		let already_added = crate::infra::db::entities::volume::Entity::find()
+			.filter(
+				crate::infra::db::entities::volume::Column::Fingerprint.eq(fingerprint.0.clone()),
+			)
+			.one(library.db().conn())
+			.await?
+			.is_some();
+		if already_added {
+			return Err(ActionError::InvalidInput(format!(
+				"This {:?} storage is already added to the library",
+				self.input.service
+			)));
+		}
 
 		let backend_arc: Arc<dyn crate::volume::VolumeBackend> = Arc::new(backend);
 		let now = chrono::Utc::now();
