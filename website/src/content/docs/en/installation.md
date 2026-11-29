@@ -68,6 +68,25 @@ Get-FileHash .\WingDrive-*-x64-setup.exe -Algorithm SHA256
 
 Download the ARM64 APK from the [download page](/download/) and compare its SHA-256 digest with `SHA256SUMS`. Open the APK on your phone to install it. Android may ask you to allow installation from the app that opened the file.
 
+On first start, allow **All files access** so WingDrive can list, copy, move and index the folders you choose. To see your computer's locations on the phone, open **Network → Generate Code** on one device and scan the QR code (or type the words) on the other. To keep syncing and receiving files with the screen off, turn on **Settings → Background → Keep running in the background**: WingDrive shows a notification while it runs and asks for unrestricted battery use when the phone limits it.
+
+<div class="shots">
+<figure class="shot">
+<a href="/img/docs/android-overview-en.webp"><img src="/img/docs/android-overview-en.webp" width="540" height="960" loading="lazy" alt="Overview of the library on Android: total storage, indexed files, devices and library size"></a>
+<figcaption>The library at a glance.</figcaption>
+</figure>
+<figure class="shot">
+<a href="/img/docs/android-file-actions-en.webp"><img src="/img/docs/android-file-actions-en.webp" width="540" height="960" loading="lazy" alt="Actions for a file: favorites and tags, open with, share, copy, move, rename and move to trash"></a>
+<figcaption>Copy, move, rename or trash any file.</figcaption>
+</figure>
+<figure class="shot">
+<a href="/img/docs/android-pair-en.webp"><img src="/img/docs/android-pair-en.webp" width="540" height="960" loading="lazy" alt="Pairing screen with a QR code and the twelve words to type on the other device"></a>
+<figcaption>Pair with a QR code or twelve words.</figcaption>
+</figure>
+</div>
+
+A Google Play release is in preparation. Until then, the APK on GitHub is the way to install and update.
+
 ## Updates
 
 The AppImage and the Windows installers update themselves. In **Settings → General → Updates** you see the channel, check on demand and install with a restart; WingDrive can also check once after it starts and notify you. Every update is signed with the WingDrive updater key and checked before it installs.

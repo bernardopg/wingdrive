@@ -68,6 +68,25 @@ Get-FileHash .\WingDrive-*-x64-setup.exe -Algorithm SHA256
 
 Baixe o APK ARM64 na [página de download](/pt/download/) e compare o resumo SHA-256 com o arquivo `SHA256SUMS`. Abra o APK no celular para instalar. O Android pode pedir autorização para instalar pelo app que abriu o arquivo.
 
+Na primeira abertura, permita o **acesso a todos os arquivos** para o WingDrive listar, copiar, mover e indexar as pastas que você escolher. Para ver os locais do computador no celular, abra **Rede → Gerar código** em um dispositivo e leia o QR code (ou digite as palavras) no outro. Para continuar sincronizando e recebendo arquivos com a tela desligada, ative **Configurações → Segundo plano → Continuar em segundo plano**: o WingDrive mostra uma notificação enquanto roda e pede uso de bateria sem restrição quando o celular limita.
+
+<div class="shots">
+<figure class="shot">
+<a href="/img/docs/android-overview-pt.webp"><img src="/img/docs/android-overview-pt.webp" width="540" height="960" loading="lazy" alt="Visão geral da biblioteca no Android: armazenamento total, arquivos indexados, dispositivos e tamanho da biblioteca"></a>
+<figcaption>A biblioteca em um relance.</figcaption>
+</figure>
+<figure class="shot">
+<a href="/img/docs/android-file-actions-pt.webp"><img src="/img/docs/android-file-actions-pt.webp" width="540" height="960" loading="lazy" alt="Ações de um arquivo: favoritos e tags, abrir com, compartilhar, copiar, mover, renomear e mover para a lixeira"></a>
+<figcaption>Copie, mova, renomeie ou mande para a lixeira.</figcaption>
+</figure>
+<figure class="shot">
+<a href="/img/docs/android-pair-pt.webp"><img src="/img/docs/android-pair-pt.webp" width="540" height="960" loading="lazy" alt="Tela de pareamento com um QR code e as doze palavras para digitar no outro dispositivo"></a>
+<figcaption>Pareie com QR code ou doze palavras.</figcaption>
+</figure>
+</div>
+
+Uma versão no Google Play está em preparação. Até lá, o APK do GitHub é o jeito de instalar e atualizar.
+
 ## Atualizações
 
 O AppImage e os instaladores do Windows se atualizam sozinhos. Em **Configurações → Geral → Atualizações** você vê o canal, procura atualizações quando quiser e instala com uma reinicialização; o WingDrive também pode procurar uma vez depois de abrir e avisar. Toda atualização é assinada com a chave de atualização do WingDrive e conferida antes de instalar.

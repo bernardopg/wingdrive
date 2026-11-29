@@ -5,8 +5,22 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+## 3.9.0 — 2026-11-29
+
+This release lets the library search find the items of your sources (notes, GitHub issues and
+repositories, coding sessions) next to files, and keeps the Android app syncing in the background
+with the screen off. Adapter authors get `wing adapter test` and `wing adapter validate`. It also
+fixes several `wing` commands whose `--format json` output was not valid JSON, and prepares the
+Android app for Google Play.
+
 ### Added
 
+- The installation docs on wingdrive.org show the Android app with screenshots, how to pair it with a
+  QR code and how to keep it syncing in the background. The privacy policy has an Android section
+  that lists each permission and what it is used for.
+- The Android listing for app stores (English and Portuguese texts, icon, feature graphic and phone
+  screenshots) lives in `fastlane/metadata/android`, checked against the store limits in CI. Tagged
+  releases upload the app bundle to Google Play once the Play Console account exists.
 - `wing adapter test [folder]` runs an adapter against the test cases in its `fixtures/` folder the
   way the daemon runs it, twice with the cursor passed on, and lists what the stored records got
   wrong. It needs no daemon. The case format is in `docs/core/adapters.mdx`, under Testing.

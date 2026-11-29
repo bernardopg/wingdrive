@@ -50,7 +50,8 @@ drives and cloud volumes into one library. Files stay where they are; the index 
 browse, search and recognize across your own devices. No account, no telemetry, no central server.
 
 > **Alpha.** Linux is the supported platform, including use as the default file manager.
-> Windows and Android ship in beta. Android Explorer supports local copy, move, and trash.
+> Windows and Android ship in beta. On Android, the Explorer copies, moves, renames and trashes
+> local files, and the app can keep syncing with your paired devices in the background.
 > macOS on Apple silicon ships as a preview `.dmg`, signed ad hoc and not notarized yet.
 > Milestone M3 focuses on desktop releases for Windows and macOS.
 
