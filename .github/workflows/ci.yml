@@ -214,6 +214,58 @@ jobs:
           bun test packages/interface/src/hooks/useWaitForJob.test.tsx
           bun test packages/interface/src/hooks/useUndo.test.tsx
           bun test packages/interface/src/components/Sources/sourceSearch.test.ts
+          bun test apps/tauri/src/stubs/wingbot-api-client.test.js
+          bun test packages/interface/src/components/dropTarget.test.ts
+          bun test packages/interface/src/components/Inspector/variants/permissionMode.test.ts
+          bun test packages/interface/src/components/modals/batchRename.test.ts
+          bun test packages/interface/src/components/modals/compareFolders.test.ts
+          bun test packages/interface/src/components/WingsSidebar/hooks/wingItemUtils.test.ts
+          bun test packages/interface/src/hooks/useDaemonStatus.test.ts
+          bun test packages/interface/src/hooks/useModifierKeys.test.ts
+          bun test packages/interface/src/routes/explorer/components/pathInput.test.ts
+          bun test packages/interface/src/routes/explorer/hooks/archiveName.test.ts
+          bun test packages/interface/src/routes/explorer/hooks/externalDragPaths.test.ts
+          bun test packages/interface/src/routes/explorer/hooks/folderFilter.test.ts
+          bun test packages/interface/src/routes/explorer/hooks/useCreateEntry.test.ts
+          bun test packages/interface/src/routes/explorer/hooks/useGooglePhotosUpload.test.ts
+          bun test packages/interface/src/routes/explorer/hooks/useStickyError.test.tsx
+          bun test packages/interface/src/routes/explorer/views/ColumnView/columnPaths.test.ts
+          bun test packages/interface/src/routes/explorer/wingPathParam.test.ts
+          bun test packages/interface/src/routes/sources/Adapters.test.tsx
+          bun test packages/interface/src/Wingbot/legacyPath.test.ts
+          bun test packages/ts-client/src/describeDaemonError.test.ts
+          bun test packages/ts-client/src/deviceIcons.test.ts
+          bun test packages/ts-client/src/fileUtils.test.ts
+          bun test packages/ts-client/src/hooks/__tests__/useClient.test.tsx
+          bun test packages/ts-client/src/hooks/__tests__/useMutation.test.tsx
+          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.coalesce.test.ts
+          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.filtered.test.ts
+          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.helpers.test.ts
+          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.test.tsx
+          bun test packages/ts-client/src/hooks/__tests__/useQuery.test.tsx
+          bun test packages/ts-client/src/stores/sortPreferences.test.ts
+          bun test packages/ts-client/src/__tests__/client.test.ts
+          bun test packages/ts-client/src/__tests__/event-filter.test.ts
+          bun test packages/ts-client/src/__tests__/http-transport.test.ts
+          bun test packages/ts-client/src/__tests__/subscriptionManager.test.ts
+          bun test packages/ts-client/src/__tests__/syncPreferences.test.ts
+          bun test packages/ts-client/src/__tests__/tcp-transport.test.ts
+          bun test packages/ts-client/src/__tests__/viewPreferences.test.ts
+          bun test packages/ts-client/src/virtualFiles.test.ts
+          bun test packages/ts-client/src/volumeIcons.test.ts
+          bun test packages/assets/__tests__/assets.test.tsx
+          bun test packages/ts-client/src/hooks/__tests__/useLibraryQuery.enabled.test.tsx
+          bun test packages/ts-client/src/__tests__/client-factories.test.ts
+          bun test packages/ts-client/src/__tests__/unix-transport.test.ts
+          bun test packages/wingdrive-ai/src/__tests__/components.test.tsx
+          bun test packages/wingdrive-ai/src/__tests__/ToolCall.test.tsx
+          bun test packages/wingdrive-ai/src/__tests__/types.test.ts
+          bun test packages/wingdrive-primitives/src/__tests__/controls.test.tsx
+          bun test packages/wingdrive-primitives/src/__tests__/Dialog.test.tsx
+          bun test packages/wingdrive-primitives/src/__tests__/layout.test.tsx
+          bun test packages/wingdrive-primitives/src/__tests__/overlays.test.tsx
+          bun test packages/wingdrive-primitives/src/__tests__/Toast.test.tsx
+          # packages/ts-client/tests/integration needs a live daemon: typescript_bridge_test in the Rust job runs it.
 
   core:
     name: Rust Workspace
