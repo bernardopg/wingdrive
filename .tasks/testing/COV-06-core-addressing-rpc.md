@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 ---
 
 ## Description
@@ -182,6 +182,33 @@ Comandos executados:
 | `cargo fmt -p wing-core` | Aprovado, código 0. |
 
 Lacunas: execução de testes Cargo bloqueada por OOM/SIGTERM no ambiente ao compilar `wing-core`; não foi possível confirmar passagem dos novos testes nem medir cobertura LCOV. Critério de 85% de linhas continua sem comprovação. Registro/erros RPC e formatos públicos já tinham evidência anterior; esta tranche apenas reforça casos de addressing/URI/Unicode/batch sem alterar tipos públicos.
+
+## Evidence 2026-11-29
+
+`core/tests/library_lifecycle_rpc_test.rs` (8 casos, gate Linux) chama pelo
+`RpcServer::execute_json_operation` ações e queries que nenhum teste alcançava: `libraries.create`,
+`list`, `info`, `rename`, `open` e `delete`, `config.library.get` e `update`,
+`locations.validate_path`, `update`, `rescan`, `enable_indexing`, `triggerJob` e `remove`, e o
+controle de jobs. Confere mensagens de erro de validação, o config relido após fechar e reabrir a
+biblioteca, os dados apagados com `delete_data` e as linhas de locations e entradas. Quatro bugs
+corrigidos, em [BUGS.md](BUGS.md).
+
+| Arquivo | Antes | Depois |
+|---|---:|---:|
+| `ops/locations/validate/query.rs` | 0/134 (0%) | 89/145 (61,4%) |
+| `ops/locations/rescan/action.rs` | 0/60 (0%) | 52/60 (86,7%) |
+| `ops/locations/remove/action.rs` | 0/37 (0%) | 29/37 (78,4%) |
+| `ops/locations/update/action.rs` | 0/70 (0%) | 47/70 (67,1%) |
+| `ops/locations/trigger_job/action.rs` | 0/136 (0%) | 60/136 (44,1%) |
+| `ops/locations/enable_indexing/action.rs` | 0/133 (0%) | 29/133 (21,8%) |
+| `ops/libraries/{create,delete,rename}` | 0/119 (0%) | 121/129 (93,8%) |
+| `ops/libraries/open/action.rs` | 0/69 (0%) | 49/69 (71,0%) |
+| `ops/config/library/{get,update}.rs` | 0/168 (0%) | 118/168 (70,2%) |
+| `library/manager.rs` | 813/1.316 (61,8%) | 834/1.327 (62,8%) |
+
+Mesma medição da COV-05 (LCOV do CI unido ao `cargo llvm-cov` dos testes novos). Somando os dois
+testes RPC desta data (`files_rpc_e2e_test`, PR #606, e este), o core estimado vai de 58,0%
+(55.385/95.488) para 59,6% (57.036/95.758).
 
 ## Realignment (2026-11-23)
 

@@ -74,10 +74,21 @@ impl LibraryAction for LibraryRenameAction {
 
 	async fn validate(
 		&self,
-		_library: &std::sync::Arc<crate::library::Library>,
+		library: &std::sync::Arc<crate::library::Library>,
 		_context: std::sync::Arc<crate::context::CoreContext>,
 	) -> Result<crate::infra::action::ValidationResult, ActionError> {
-		// Library existence already validated by ActionManager - no boilerplate!
+		// The action renames the session's library, so a different id in the
+		// payload would rename a library the caller did not name.
+		if self.input.library_id != library.id() {
+			return Err(ActionError::Validation {
+				field: "library_id".to_string(),
+				message: format!(
+					"Request names library {} but runs in library {}",
+					self.input.library_id,
+					library.id()
+				),
+			});
+		}
 
 		// Validate new name
 		if self.input.new_name.trim().is_empty() {

@@ -490,7 +490,20 @@ impl LibraryManager {
 		}
 
 		// Acquire lock
-		let lock = LibraryLock::acquire(path)?;
+		let lock = match LibraryLock::acquire(path) {
+			Ok(lock) => lock,
+			// This process holds the lock of every library it has open, so a second
+			// open of one of them reports that instead of blaming another process.
+			Err(LibraryError::AlreadyInUse) => {
+				if let Ok(config) = LibraryConfig::load(&path.join("library.json")).await {
+					if self.libraries.read().await.contains_key(&config.id) {
+						return Err(LibraryError::AlreadyOpen(config.id));
+					}
+				}
+				return Err(LibraryError::AlreadyInUse);
+			}
+			Err(e) => return Err(e),
+		};
 
 		// Load config
 		let config_path = path.join("library.json");

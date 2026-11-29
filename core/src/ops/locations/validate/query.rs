@@ -82,21 +82,25 @@ impl LibraryQuery for ValidateLocationPathQuery {
 		let system_dirs = get_system_directories();
 		tracing::info!("Validating path: {} (depth: {})", path.display(), depth);
 		tracing::info!("System directories: {:?}", system_dirs);
-		let is_system_dir = system_dirs.iter().any(|d| {
-			// Root paths (Unix "/" or Windows "C:\") must match exactly.
-			// Using starts_with() on a root dir would flag every child path as a
-			// system directory — e.g. "C:\" would match "C:\Users\alice\OneDrive".
-			let d_is_root = d.parent().is_none();
-			let matches = if d_is_root {
-				path == d
-			} else {
-				path.starts_with(d)
-			};
-			if matches {
-				tracing::info!("Path {} matches system dir {}", path.display(), d.display());
-			}
-			matches
-		});
+		let in_user_storage = get_user_storage_roots()
+			.iter()
+			.any(|root| path.starts_with(root));
+		let is_system_dir = !in_user_storage
+			&& system_dirs.iter().any(|d| {
+				// Root paths (Unix "/" or Windows "C:\") must match exactly.
+				// Using starts_with() on a root dir would flag every child path as a
+				// system directory — e.g. "C:\" would match "C:\Users\alice\OneDrive".
+				let d_is_root = d.parent().is_none();
+				let matches = if d_is_root {
+					path == d
+				} else {
+					path.starts_with(d)
+				};
+				if matches {
+					tracing::info!("Path {} matches system dir {}", path.display(), d.display());
+				}
+				matches
+			});
 		tracing::info!(
 			"is_system_dir: {}, is_primary: {}",
 			is_system_dir,
@@ -186,6 +190,23 @@ impl LibraryQuery for ValidateLocationPathQuery {
 			path_depth: depth,
 			is_on_primary_volume: is_primary,
 		})
+	}
+}
+
+/// Folders inside system directories where the OS keeps user storage.
+///
+/// udisks mounts removable drives under `/run/media/<user>`, and Fedora Atomic
+/// desktops keep home folders in `/var/home`, so both hold user files even though
+/// `/run` and `/var` are system directories.
+fn get_user_storage_roots() -> Vec<PathBuf> {
+	#[cfg(target_os = "linux")]
+	{
+		vec![PathBuf::from("/run/media"), PathBuf::from("/var/home")]
+	}
+
+	#[cfg(not(target_os = "linux"))]
+	{
+		vec![]
 	}
 }
 
