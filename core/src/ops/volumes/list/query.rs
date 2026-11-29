@@ -246,8 +246,10 @@ impl LibraryQuery for VolumeListQuery {
 			}
 			VolumeFilter::UntrackedOnly => {
 				// Only return untracked volumes from volume manager
+				// Live volumes never carry the library's tracking state, so the library rows
+				// decide; otherwise tracked drives were offered for tracking again.
 				for vol in live_volumes_map.into_values() {
-					if !vol.is_tracked && vol.is_user_visible {
+					if !tracked_map.contains_key(&vol.fingerprint.0) && vol.is_user_visible {
 						volumes.push(vol);
 					}
 				}
