@@ -441,6 +441,12 @@ pub enum TagError {
 	DatabaseError(String),
 }
 
+impl From<sea_orm::DbErr> for TagError {
+	fn from(error: sea_orm::DbErr) -> Self {
+		Self::DatabaseError(error.to_string())
+	}
+}
+
 // Implement Identifiable for normalized cache support
 impl Identifiable for Tag {
 	fn id(&self) -> Uuid {

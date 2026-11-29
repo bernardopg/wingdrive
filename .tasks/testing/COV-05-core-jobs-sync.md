@@ -15,6 +15,18 @@ last_updated: 2026-11-29
 
 Retomada e sincronização precisam de evidência sobre recuperação de falhas e consistência, além do caminho feliz.
 
+## Exclusões sincronizadas pelo RPC 2026-11-29
+
+`sync_rpc_e2e_test` usa o harness de dois dispositivos e chama o RPC em Alice. Cria, aplica, remove,
+reaplica e exclui uma tag, e deixa de rastrear um volume; cada passo precisa aparecer no banco de
+Bob em até 30 segundos. Antes da correção a remoção e a exclusão de tags nunca chegavam a Bob, e
+`volumes.untrack` não gravava tombstone nem anunciava a exclusão. Ver [BUGS.md](BUGS.md). O
+`TwoDeviceHarness` guarda os cores em `Arc` para chamar o RPC.
+
+Com os 26 arquivos numa execução limpa, o core vai a 59.254/95.463 (62,1%), contra 61,3% só com os
+23 da seção abaixo. `service/sync/peer.rs` fica em 1.070/1.938 (55,2%). As linhas de produção
+alteradas pela tranche ficam em 84,6%.
+
 ## Testes de integração fora do gate 2026-11-29
 
 Vinte e três arquivos de `core/tests/` não estavam em nenhuma lista de `scripts/ci-rust.sh`, então

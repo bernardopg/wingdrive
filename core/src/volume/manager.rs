@@ -1674,6 +1674,16 @@ impl VolumeManager {
 			.await
 			.map_err(|e| VolumeError::Database(e.to_string()))?;
 
+		// The tombstone reaches peers on their next backfill; announcing the deletion
+		// removes the volume from connected peers now.
+		let announced = library.sync_model(&volume, ChangeType::Delete).await;
+		if let Err(e) = announced {
+			warn!(
+				"Untracked volume {} but could not announce it: {}",
+				volume.uuid, e
+			);
+		}
+
 		info!(
 			"Untracked volume '{}' from library '{}'",
 			fingerprint.to_string(),

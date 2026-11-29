@@ -31,6 +31,29 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 - [ ] Erros de protocolo e de domínio mantêm códigos e payloads esperados.
 - [ ] Tipos públicos continuam atuais após generate_typescript_types.
 
+## Tags e volumes pelo RPC 2026-11-29
+
+`tags_rpc_e2e_test` indexa três arquivos e chama `tags.create`, `tags.search`, `tags.by_id`,
+`tags.apply`, `tags.unapply`, `tags.delete`, `tags.children`, `tags.ancestors` e `files.by_tag` pelo
+`RpcServer::execute_json_operation`. Confere a validação de nome, cor e peso, o filtro de namespace,
+a mensagem para arquivos não indexados, a tag por conteúdo nas duas cópias, a hierarquia com
+`include_children` e o resultado depois de excluir a tag do meio. `volume_rpc_e2e_test` lista,
+atualiza, rastreia e deixa de rastrear volumes com os volumes reais do host e um disco externo
+gravado na biblioteca. Os testes acharam quatro bugs na tabela de fechamento das tags e o filtro
+`UntrackedOnly`, que listava discos já rastreados. Ver [BUGS.md](BUGS.md).
+
+Medição: LCOV de `coverage.yml` em `13bda2d99` unido a uma execução limpa de `cargo llvm-cov` dos 23
+arquivos da [COV-05](COV-05-core-jobs-sync.md) e dos três testes novos, no espaço de linhas do CI.
+
+| Arquivo | Antes (CI) | Depois |
+|---|---:|---:|
+| `ops/tags/` | 1.408/2.982 (47,2%) | 1.872/2.990 (62,6%) |
+| `ops/tags/manager.rs` | 639/1.163 (54,9%) | 711/1.156 (61,5%) |
+| `ops/tags/delete/action.rs` | 0/82 (0%) | 61/88 (69,3%) |
+| `ops/tags/unapply/action.rs` | 0/104 (0%) | 90/113 (79,6%) |
+| `ops/volumes/` | 58/864 (6,7%) | 252/868 (29,0%) |
+| `volume/manager.rs` | 586/1.306 (44,9%) | 678/1.311 (51,7%) |
+
 ## Evidence 2026-11-10
 
 Ambiente: Linux x86_64, `rustc 1.99.0 (b940084d7 2026-09-28)`, branch
