@@ -30,6 +30,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- `wing job list` lists each library's jobs once; it repeated the current library's jobs once per
+  library. With `--format json` it prints one document.
+- `wing volume list`, `wing wings list`, `wing wings layout` and `wing sync metrics` print JSON with
+  `--format json`; they printed text, and `wings` also printed debug lines.
 - Searching across sources lists the best matches first; it listed the weakest first. Quotes,
   dashes and other punctuation in a search no longer make it find nothing.
 - Adding or editing a source refuses a folder or file that does not exist, or a required field left

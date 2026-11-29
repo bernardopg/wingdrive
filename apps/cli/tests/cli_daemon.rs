@@ -10,10 +10,11 @@ use std::{
 	time::{Duration, Instant},
 };
 
-
+/// A folder under Cargo's per-target temporary directory: on disk, not a RAM
+/// `/tmp`, and the same on every machine.
 fn test_tempdir() -> tempfile::TempDir {
-	let base = PathBuf::from("/home/bitter/.cache/opencode/cov10-tmp");
-	fs::create_dir_all(&base).expect("create cov10 tmp base");
+	let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-daemon");
+	fs::create_dir_all(&base).expect("create cli-daemon tmp base");
 	tempfile::Builder::new()
 		.prefix("cov10-")
 		.tempdir_in(&base)
@@ -96,29 +97,40 @@ impl Drop for Daemon {
 	}
 }
 
+/// The `wing-daemon` built next to this test.
+///
+/// Cargo places test binaries in `target/<profile>/deps` or, with the newer
+/// build-dir layout, `target/<profile>/build/<pkg>/<hash>/out`; the daemon is in
+/// `target/<profile>`. `WING_DAEMON_BIN` overrides the search.
 fn daemon_bin() -> PathBuf {
 	if let Ok(path) = std::env::var("WING_DAEMON_BIN") {
 		return PathBuf::from(path);
 	}
-	let mut path = std::env::current_exe().expect("current exe");
-	path.pop();
-	if path.ends_with("deps") {
-		path.pop();
-	}
-	path.push("wing-daemon");
-	if path.exists() {
-		return path;
-	}
-	let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-	let fallback = manifest.join("../../target/debug/wing-daemon");
-	if fallback.exists() {
-		return fallback;
-	}
-	panic!(
-		"wing-daemon binary not found at {} or {}; build it or set WING_DAEMON_BIN",
-		path.display(),
-		fallback.display()
-	);
+	let name = format!("wing-daemon{}", std::env::consts::EXE_SUFFIX);
+	let exe = std::env::current_exe().expect("current exe");
+	let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+		.parent()
+		.map(Path::to_path_buf);
+	let candidates: Vec<PathBuf> = exe
+		.ancestors()
+		.skip(1)
+		.map(|dir| dir.join(&name))
+		.chain(
+			target
+				.iter()
+				.flat_map(|dir| ["debug", "release"].map(|profile| dir.join(profile).join(&name))),
+		)
+		.collect();
+	candidates
+		.iter()
+		.find(|path| path.is_file())
+		.cloned()
+		.unwrap_or_else(|| {
+			panic!(
+				"wing-daemon not found next to {}; build it (cargo build -p wing-core --bin wing-daemon) or set WING_DAEMON_BIN",
+				exe.display()
+			)
+		})
 }
 
 fn unique_instance() -> String {
@@ -276,12 +288,18 @@ fn daemon_isolated_library_location_file_flow() {
 	// file info
 	let info_out = daemon.run(&["file", "info", root.join("a.txt").to_str().unwrap()]);
 	let info_text = assert_success(&info_out);
-	assert!(info_text.contains("a.txt") || info_text.to_lowercase().contains("file"), "info: {info_text}");
+	assert!(
+		info_text.contains("a.txt") || info_text.to_lowercase().contains("file"),
+		"info: {info_text}"
+	);
 
 	// search (may return empty if indexing hasn't completed, but command must work)
 	let (search_out, search_json) = daemon.run_json(&["search", "files", "a.txt"]);
 	assert_success(&search_out);
-	assert!(search_json.get("results").is_some() || search_json.get("total_found").is_some(), "search: {search_json}");
+	assert!(
+		search_json.get("results").is_some() || search_json.get("total_found").is_some(),
+		"search: {search_json}"
+	);
 
 	// copy error: missing source
 	let bad_copy = daemon.run(&[
@@ -324,12 +342,7 @@ fn daemon_isolated_library_location_file_flow() {
 	}
 
 	// rename
-	let rename_out = daemon.run(&[
-		"file",
-		"rename",
-		dest.to_str().unwrap(),
-		"b.txt",
-	]);
+	let rename_out = daemon.run(&["file", "rename", dest.to_str().unwrap(), "b.txt"]);
 	let rename_text = assert_success(&rename_out);
 	if let Some(job_id) = extract_job_id(&rename_text) {
 		wait_for_job(&daemon, &job_id);
@@ -471,7 +484,10 @@ fn daemon_isolated_library_location_file_flow() {
 				}
 				thread::sleep(Duration::from_millis(100));
 			}
-			assert!(failed, "expected delete of missing file to fail, job {job_id}");
+			assert!(
+				failed,
+				"expected delete of missing file to fail, job {job_id}"
+			);
 		} else {
 			// No job id - command itself should have signaled error in output
 			assert!(
@@ -562,6 +578,89 @@ fn daemon_timeout_reports_error() {
 		.unwrap();
 	assert!(!out.status.success());
 	let stderr = String::from_utf8_lossy(&out.stderr);
-	assert!(!stderr.trim().is_empty(), "timeout should report error: {stderr}");
+	assert!(
+		!stderr.trim().is_empty(),
+		"timeout should report error: {stderr}"
+	);
 	let _ = handle.join();
+}
+
+/// Runs `wing --format json <args>` and parses stdout as exactly one JSON
+/// document, as a script piping it to `jq` would.
+fn strict_json(daemon: &Daemon, args: &[&str]) -> serde_json::Value {
+	let mut full = vec!["--format", "json"];
+	full.extend_from_slice(args);
+	let out = daemon.run(&full);
+	let stdout = assert_success(&out);
+	serde_json::from_str(&stdout).unwrap_or_else(|e| {
+		panic!(
+			"`wing {}` is not one JSON document: {e}\nstdout: {stdout}",
+			args.join(" ")
+		)
+	})
+}
+
+#[test]
+fn read_commands_print_one_json_document() {
+	let daemon = Daemon::start();
+	let lib_id = create_library(&daemon, "cov10-json");
+	let folder = daemon.data_dir().join("json-location");
+	fs::create_dir_all(&folder).unwrap();
+	fs::write(folder.join("notes.txt"), "hello").unwrap();
+	add_location(&daemon, &folder);
+
+	let libraries = strict_json(&daemon, &["library", "list"]);
+	assert!(
+		libraries
+			.as_array()
+			.expect("library list is an array")
+			.iter()
+			.any(|lib| lib["id"] == lib_id.as_str() && lib["name"] == "cov10-json"),
+		"{libraries}"
+	);
+
+	let locations = strict_json(&daemon, &["location", "list"]);
+	let folder_text = folder.to_string_lossy();
+	assert!(
+		locations["locations"]
+			.as_array()
+			.expect("locations array")
+			.iter()
+			.any(|location| location.to_string().contains(folder_text.as_ref())),
+		"{locations}"
+	);
+
+	// One document even with several libraries, and no job listed twice.
+	let jobs = strict_json(&daemon, &["job", "list"]);
+	let ids: Vec<&str> = jobs["jobs"]
+		.as_array()
+		.expect("jobs array")
+		.iter()
+		.map(|job| job["id"].as_str().expect("job id"))
+		.collect();
+	let mut unique = ids.clone();
+	unique.sort_unstable();
+	unique.dedup();
+	assert_eq!(ids.len(), unique.len(), "duplicate jobs: {jobs}");
+
+	let volumes = strict_json(&daemon, &["volume", "list"]);
+	assert!(volumes["volumes"].is_array(), "{volumes}");
+
+	let wings = strict_json(&daemon, &["wings", "list"]);
+	assert!(wings["wings"].is_array(), "{wings}");
+
+	assert!(strict_json(&daemon, &["sync", "metrics"]).is_object());
+
+	for args in [
+		&["status"][..],
+		&["devices", "list"],
+		&["library", "info"],
+		&["network", "status"],
+		&["network", "devices"],
+		&["redundancy", "summary"],
+		&["integrations", "list"],
+		&["search", "files", "notes"],
+	] {
+		strict_json(&daemon, args);
+	}
 }

@@ -98,7 +98,8 @@ async fn run_single_query(
 	let output: wing_core::ops::sync::get_metrics::GetSyncMetricsOutput =
 		serde_json::from_value(json_response)?;
 
-	if args.json {
+	// `--json` predates the global `--format json`; both print the snapshot.
+	if args.json || matches!(ctx.format, crate::context::OutputFormat::Json) {
 		println!("{}", serde_json::to_string_pretty(&output.metrics)?);
 	} else {
 		display_metrics(&output.metrics, args);

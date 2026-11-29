@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, cli]
-last_updated: 2026-11-23
+last_updated: 2026-11-28
 ---
 
 ## Description
@@ -141,3 +141,9 @@ drop. No author daemon, servic
 ## Realignment (2026-11-23)
 
 - PR #494 merged with isolated CLI+daemon integration tests. AC1 (CLI >=75% full measurement) and timeout-dedicated assertion remain open; local coverage measurement blocked by SIGTERM/resource pressure. Kept In Progress.
+
+## CI 2026-11-28
+
+The isolated-daemon suite (`cli_daemon`, 6 tests) and the process suite (`cli_process`, 10 tests)
+now run in `scripts/ci-rust.sh` on Linux, so the coverage job measures them too. The temporary
+folders live under `CARGO_TARGET_TMPDIR` instead of a path in the author's home folder.

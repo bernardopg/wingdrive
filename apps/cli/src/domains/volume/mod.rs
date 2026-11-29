@@ -73,31 +73,13 @@ pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
 			let output: wing_core::ops::volumes::list::output::VolumeListOutput =
 				execute_query!(ctx, input);
 
-			if output.volumes.is_empty() {
-				println!("No volumes tracked in the current library.");
-				println!("\nVolumes must be detected and tracked by the backend.");
-				return Ok(());
-			}
-
-			println!("Tracked {} volume(s):\n", output.volumes.len());
-
-			for volume in output.volumes {
-				println!("{}", volume.display_name.as_ref().unwrap_or(&volume.name));
-				println!("   ID: {}", volume.id);
-				println!("   Fingerprint: {}", volume.fingerprint);
-				println!("   Type: {:?}", volume.volume_type);
-				println!("   Mount: {}", volume.mount_point.display());
-				println!(
-					"   Capacity: {} total, {} available",
-					format_bytes(volume.total_capacity),
-					format_bytes(volume.available_space),
-				);
-				println!(
-					"   Visible: {}, Tracked: {}, Mounted: {}",
-					volume.is_user_visible, volume.is_tracked, volume.is_mounted,
-				);
-				println!();
-			}
+			print_output!(
+				ctx,
+				&output,
+				|output: &wing_core::ops::volumes::list::output::VolumeListOutput| {
+					print_volume_list(output)
+				}
+			);
 		}
 		VolumeCmd::Scan => {
 			println!("Volume scanning must be triggered by the backend.");
@@ -105,6 +87,34 @@ pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
 		}
 	}
 	Ok(())
+}
+
+fn print_volume_list(output: &wing_core::ops::volumes::list::output::VolumeListOutput) {
+	if output.volumes.is_empty() {
+		println!("No volumes tracked in the current library.");
+		println!("\nVolumes must be detected and tracked by the backend.");
+		return;
+	}
+
+	println!("Tracked {} volume(s):\n", output.volumes.len());
+
+	for volume in &output.volumes {
+		println!("{}", volume.display_name.as_ref().unwrap_or(&volume.name));
+		println!("   ID: {}", volume.id);
+		println!("   Fingerprint: {}", volume.fingerprint);
+		println!("   Type: {:?}", volume.volume_type);
+		println!("   Mount: {}", volume.mount_point.display());
+		println!(
+			"   Capacity: {} total, {} available",
+			format_bytes(volume.total_capacity),
+			format_bytes(volume.available_space),
+		);
+		println!(
+			"   Visible: {}, Tracked: {}, Mounted: {}",
+			volume.is_user_visible, volume.is_tracked, volume.is_mounted,
+		);
+		println!();
+	}
 }
 
 fn format_bytes(bytes: u64) -> String {
