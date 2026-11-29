@@ -3,7 +3,19 @@ title: File Sync
 sidebarTitle: File Sync
 ---
 
-<Note>This is provisional documentation describing the planned File Sync implementation.</Note>
+<Note>Most of this page describes the planned design. "What works today" lists what the core implements now; the rest is the target.</Note>
+
+## What works today
+
+The core implements **mirror** sync between two folders of the same device (`FileSyncService` in `core/src/service/file_sync/`). There is no RPC, CLI or UI for it yet (FSYNC-004).
+
+1. **Checks.** Each folder must sit in a location of this device whose last scan finished (`scan_state = completed`). A location of another device, one still scanning, or one whose scan failed refuses the sync with a reason, which the conduit also stores as its last error. A conduit with `use_index_rules = false` first scans both folders without the browsing rules.
+2. **Plan.** From the index: a file missing from the target, or with different content (content ID, else size and date), is copied; a folder missing from the target is copied whole; an item only in the target is deleted, topmost item only. A file on one side and a folder on the other is a `TypeMismatch` conflict and nothing at or below that path is touched. `.wing-undo-*` folders are skipped on both sides.
+3. **Copies.** One `FileCopyJob` per destination folder, overwriting. A replaced file goes to the folder's `.wing-undo-*` stash for seven days, like any copy.
+4. **Deletions.** One permanent `DeleteJob`, only after every copy succeeded. A failed job stops the sync: nothing is deleted, the generation records `failed:<reason>` and the conduit its error.
+5. **Verification.** Every copied item must exist at its destination with the source's size and every deleted item must be gone. The written folder is then indexed again and the plan computed again; it must be empty. The generation records `verified`, or `failed:` with what still differs.
+
+One sync runs per conduit at a time. Each finished sync records files and bytes copied, files deleted and errors on its generation, and adds them to the conduit's totals. The tests are `core/tests/file_sync_mirror_e2e_test.rs` (real files on two indexed locations) and `core/tests/file_sync_test.rs`.
 
 File Sync orchestrates content synchronization between locations by leveraging WingDrive's Virtual Distributed File System (VDFS) index. Unlike traditional sync tools that scan filesystems, File Sync operates entirely through index queries. This makes sync state resolution a simple database operation and ensures perfect consistency with your indexing rules.
 

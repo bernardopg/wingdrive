@@ -103,6 +103,7 @@ if [ "$(uname -s)" = Linux ]; then
 		wing_layout_test
 		file_sync_test
 		file_sync_simple_test
+		file_sync_mirror_e2e_test
 		sync_backfill_race_test
 		folder_rename_test
 		copy_progress_test

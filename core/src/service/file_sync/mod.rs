@@ -8,9 +8,14 @@
 //! 1. Copies, one job per destination folder, all running at once.
 //! 2. Deletions, only after every copy succeeded, so a failed copy never
 //!    leaves the target with less than it had.
-//! 3. Verification on disk: every copied item exists at its destination with
-//!    the source's size, and every deleted item is gone. The generation records
-//!    `verified` or `failed:<n> paths differ`.
+//! 3. Verification. Every copied item must exist at its destination with the
+//!    source's size and every deleted item must be gone. Then the folder that
+//!    was written is indexed again and, in mirror mode, the plan is computed
+//!    again: it must be empty. The generation records `verified` or
+//!    `failed:<what differs>`.
+//!
+//! Before planning, both folders must be on this device and their index up to
+//! date ([`endpoint::Endpoint::ensure_ready`]).
 //!
 //! A failed job ends the sync: the conduit records the error, the generation
 //! records `failed:<reason>`, and nothing after the failed step runs.
@@ -30,7 +35,7 @@ use crate::{
 			},
 			delete::job::{DeleteJob, DeleteMode},
 		},
-		indexing::path_resolver::PathResolver,
+		indexing::{IndexMode, IndexerJob, IndexerJobConfig},
 	},
 };
 use anyhow::Result;
@@ -42,9 +47,11 @@ use tracing::{error, info, warn};
 
 pub mod conduit;
 pub mod conflict;
+pub mod endpoint;
 pub mod resolver;
 
 use conduit::{ConduitManager, GenerationStats};
+use endpoint::Endpoint;
 use resolver::{DirectionalOps, EntryWithPath, SyncResolver};
 
 /// File sync orchestration service
@@ -70,6 +77,8 @@ pub struct JobBatch {
 /// One direction of a running sync: what to copy where, and what to delete.
 struct DirectionPlan {
 	label: &'static str,
+	/// The folder this direction writes to.
+	destination: Endpoint,
 	/// Folder the copies land in, matching each item's relative path.
 	destination_root: PathBuf,
 	copies: Vec<EntryWithPath>,
@@ -94,6 +103,7 @@ impl FileSyncService {
 	/// Preview what a sync would do without dispatching jobs.
 	pub async fn preview_sync(&self, conduit_id: i32) -> Result<resolver::SyncOperations> {
 		let conduit = self.conduit_manager.get_conduit(conduit_id).await?;
+		self.endpoints(&conduit).await?;
 		self.resolver
 			.ensure_index_coverage(&self.library, &conduit)
 			.await?;
@@ -124,7 +134,7 @@ impl FileSyncService {
 				let service = self.clone();
 				let generation_id = handle.generation_id;
 				tokio::spawn(async move {
-					service.finish_sync(conduit_id, generation_id, plans).await;
+					service.finish_sync(conduit, generation_id, plans).await;
 				});
 				Ok(handle.into_public())
 			}
@@ -150,6 +160,7 @@ impl FileSyncService {
 		conduit: &sync_conduit::Model,
 	) -> Result<(StartedSync, Option<Vec<DirectionPlan>>)> {
 		info!(conduit = conduit.id, "Calculating sync operations");
+		let (source, target) = self.endpoints(conduit).await?;
 		self.resolver
 			.ensure_index_coverage(&self.library, conduit)
 			.await?;
@@ -163,17 +174,13 @@ impl FileSyncService {
 			);
 		}
 
-		let db = self.library.db().conn();
-		let source_root = PathResolver::get_full_path(db, conduit.source_entry_id).await?;
-		let target_root = PathResolver::get_full_path(db, conduit.target_entry_id).await?;
-
 		let mut plans = vec![direction_plan(
 			"source → target",
-			target_root,
+			target,
 			operations.source_to_target,
 		)];
 		if let Some(ops) = operations.target_to_source {
-			plans.push(direction_plan("target → source", source_root, ops));
+			plans.push(direction_plan("target → source", source, ops));
 		}
 
 		let copies: usize = plans.iter().map(|plan| plan.copies.len()).sum();
@@ -261,12 +268,28 @@ impl FileSyncService {
 		Ok(handles)
 	}
 
+	/// Both folders of `conduit`, refused when their index cannot be trusted.
+	async fn endpoints(&self, conduit: &sync_conduit::Model) -> Result<(Endpoint, Endpoint)> {
+		let db = self.library.db().conn();
+		let source = Endpoint::resolve(db, conduit.source_entry_id).await?;
+		let target = Endpoint::resolve(db, conduit.target_entry_id).await?;
+		source.ensure_ready(db).await?;
+		target.ensure_ready(db).await?;
+		Ok((source, target))
+	}
+
 	/// Waits for the copies, runs the deletions, verifies and records the
 	/// outcome. Always releases the conduit.
-	async fn finish_sync(&self, conduit_id: i32, generation_id: i32, plans: Vec<DirectionPlan>) {
+	async fn finish_sync(
+		&self,
+		conduit: sync_conduit::Model,
+		generation_id: i32,
+		plans: Vec<DirectionPlan>,
+	) {
+		let conduit_id = conduit.id;
 		let outcome = self.run_remaining_steps(&plans).await;
 		if let Err(e) = self
-			.record_outcome(conduit_id, generation_id, &plans, outcome)
+			.record_outcome(&conduit, generation_id, &plans, outcome)
 			.await
 		{
 			error!(
@@ -313,11 +336,12 @@ impl FileSyncService {
 
 	async fn record_outcome(
 		&self,
-		conduit_id: i32,
+		conduit: &sync_conduit::Model,
 		generation_id: i32,
 		plans: &[DirectionPlan],
 		outcome: Result<()>,
 	) -> Result<()> {
+		let conduit_id = conduit.id;
 		let manager = &self.conduit_manager;
 		if let Err(e) = outcome {
 			warn!(conduit = conduit_id, "Sync failed: {e}");
@@ -345,19 +369,66 @@ impl FileSyncService {
 		manager.add_transfer_totals(conduit_id, stats).await?;
 
 		let mismatches = verify_on_disk(plans).await;
-		let status = if mismatches.is_empty() {
-			"verified".to_string()
-		} else {
-			for path in &mismatches {
-				warn!(conduit = conduit_id, path = %path.display(), "Sync result differs on disk");
+		for path in &mismatches {
+			warn!(conduit = conduit_id, path = %path.display(), "Sync result differs on disk");
+		}
+		let status = match self.verify_with_index(conduit, plans).await {
+			Ok(0) if mismatches.is_empty() => "verified".to_string(),
+			Ok(remaining) => {
+				let mut problems = Vec::new();
+				if !mismatches.is_empty() {
+					problems.push(format!("{} paths differ", mismatches.len()));
+				}
+				if remaining > 0 {
+					problems.push(format!("{remaining} operations remain"));
+				}
+				format!("failed:{}", problems.join(", "))
 			}
-			format!("failed:{} paths differ", mismatches.len())
+			Err(e) => format!("failed:index check: {e}"),
 		};
 		manager
 			.update_verification_status(generation_id, &status)
 			.await?;
 		info!(conduit = conduit_id, status, "Sync finished");
 		Ok(())
+	}
+
+	/// Index the folders the sync wrote to again, so the index matches the disk,
+	/// and count what a new plan would still do. Mirror and selective plans
+	/// must come back empty; a two-way plan reads changes from index times, so
+	/// it is not recomputed and counts as zero.
+	async fn verify_with_index(
+		&self,
+		conduit: &sync_conduit::Model,
+		plans: &[DirectionPlan],
+	) -> Result<usize> {
+		for plan in plans {
+			let Some(location) = &plan.destination.location else {
+				continue;
+			};
+			let config = IndexerJobConfig::new(
+				location.uuid,
+				WingPath::local(plan.destination.path.clone()),
+				index_mode(&location.index_mode),
+			);
+			self.library
+				.jobs()
+				.dispatch(IndexerJob::new(config))
+				.await?
+				.wait()
+				.await
+				.map_err(|e| {
+					anyhow::anyhow!("reindexing {} failed: {e}", plan.destination.path.display())
+				})?;
+		}
+
+		if sync_conduit::SyncMode::from_str(&conduit.sync_mode)
+			== Some(sync_conduit::SyncMode::Bidirectional)
+		{
+			return Ok(0);
+		}
+		let again = self.resolver.calculate_operations(conduit).await?;
+		Ok(again.source_to_target.to_copy.len() + again.source_to_target.to_delete.len())
 	}
 
 	/// Check if a conduit is currently syncing
@@ -386,15 +457,26 @@ impl FileSyncService {
 
 fn direction_plan(
 	label: &'static str,
-	destination_root: PathBuf,
+	destination: Endpoint,
 	ops: DirectionalOps,
 ) -> DirectionPlan {
 	DirectionPlan {
 		label,
-		destination_root,
+		destination_root: destination.path.clone(),
+		destination,
 		copies: ops.to_copy,
 		deletes: ops.to_delete,
 		copy_handles: Vec::new(),
+	}
+}
+
+/// A location's stored index mode; unknown values index content, like the
+/// location default.
+fn index_mode(stored: &str) -> IndexMode {
+	match stored {
+		"shallow" => IndexMode::Shallow,
+		"deep" => IndexMode::Deep,
+		_ => IndexMode::Content,
 	}
 }
 
