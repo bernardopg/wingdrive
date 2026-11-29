@@ -121,6 +121,7 @@ if [ "$(uname -s)" = Linux ]; then
 		indexing_database_reconciliation_test
 		proxy_pairing_protocol_test
 		analyze_events
+		files_rpc_e2e_test
 		library_lifecycle_rpc_test
 	)
 fi

@@ -12,7 +12,8 @@ use crate::{
 	context::CoreContext,
 	domain::{addressing::WingPath, File},
 	infra::db::entities::{
-		content_identity, directory_paths, entry, sidecar, tag, user_metadata, user_metadata_tag,
+		content_identity, directory_paths, entry, entry_closure, location, sidecar, tag,
+		user_metadata, user_metadata_tag,
 	},
 	infra::query::LibraryQuery,
 };
@@ -32,6 +33,9 @@ use crate::domain::addressing::join_entry_path;
 /// Most FTS matches one search reads. Total and facets cover this many at most.
 // shortcut: matches past the cap are unreachable; page in SQL if libraries outgrow it.
 const FTS_MATCH_CAP: u32 = 5000;
+
+/// Entry ids start at 1, so a scope bound to this id matches no entry.
+const NO_ENTRY: i32 = -1;
 
 /// File search query
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -150,9 +154,19 @@ impl FileSearchQuery {
 		entry_model: &entry::Model,
 		db: &DatabaseConnection,
 	) -> QueryResult<String> {
+		// Entries store the extension apart from the name; the path on disk has both.
+		let file_name = match entry_model.extension.as_deref() {
+			Some(ext)
+				if !ext.is_empty() && entry_model.entry_kind() != entry::EntryKind::Directory =>
+			{
+				format!("{}.{}", entry_model.name, ext)
+			}
+			_ => entry_model.name.clone(),
+		};
+
 		// If this is a root entry (no parent), return just the name
 		if entry_model.parent_id.is_none() {
-			return Ok(format!("/{}", entry_model.name));
+			return Ok(format!("/{}", file_name));
 		}
 
 		// Find the parent directory entry
@@ -169,10 +183,10 @@ impl FileSearchQuery {
 					))
 				})?;
 
-			Ok(join_entry_path(&directory_path.path, &entry_model.name))
+			Ok(join_entry_path(&directory_path.path, &file_name))
 		} else {
 			// Fallback for entries without parent
-			Ok(format!("/{}", entry_model.name))
+			Ok(format!("/{}", file_name))
 		}
 	}
 
@@ -646,6 +660,22 @@ impl FileSearchQuery {
 			.build()
 	}
 
+	/// Root entry of the location a `Location` scope names, `None` for other scopes.
+	///
+	/// A location that is gone, or was never indexed, resolves to an id no entry
+	/// has, so the scope matches nothing instead of the whole library.
+	async fn location_scope_root(&self, db: &DatabaseConnection) -> QueryResult<Option<i32>> {
+		let SearchScope::Location { location_id } = &self.input.scope else {
+			return Ok(None);
+		};
+		let root = location::Entity::find()
+			.filter(location::Column::Uuid.eq(*location_id))
+			.one(db)
+			.await?
+			.and_then(|location| location.entry_id);
+		Ok(Some(root.unwrap_or(NO_ENTRY)))
+	}
+
 	/// Apply scope filters to the query condition
 	fn apply_scope_filter(&self, mut condition: Condition) -> Condition {
 		match &self.input.scope {
@@ -942,6 +972,19 @@ impl FileSearchQuery {
 
 		query = query.filter(self.structured_filters());
 
+		if let Some(root) = self.location_scope_root(db).await? {
+			query = query.filter(
+				entry::Column::Id.in_subquery(
+					sea_orm::sea_query::Query::select()
+						.column(entry_closure::Column::DescendantId)
+						.from(entry_closure::Entity)
+						.and_where(entry_closure::Column::AncestorId.eq(root))
+						.and_where(entry_closure::Column::Depth.gt(0))
+						.to_owned(),
+				),
+			);
+		}
+
 		// Apply tag filter
 		if let Some(tag_filter) = &self.input.filters.tags {
 			let (include_ids, exclude_ids) = self.resolve_tag_filter(db, tag_filter).await?;
@@ -1142,7 +1185,19 @@ impl FileSearchQuery {
 		db: &DatabaseConnection,
 		query: &str,
 	) -> QueryResult<Vec<(i32, f64)>> {
+		let location_root = self.location_scope_root(db).await?;
 		let sql = match &self.input.scope {
+			SearchScope::Location { .. } => {
+				r#"
+					SELECT e.id, bm25(search_index) AS rank
+					FROM search_index
+					JOIN entries e ON e.id = search_index.rowid
+					JOIN entry_closure ec ON ec.descendant_id = e.id
+					WHERE search_index MATCH ? AND ec.ancestor_id = ? AND ec.depth > 0
+					ORDER BY rank
+					LIMIT ? OFFSET ?
+				"#
+			}
 			SearchScope::Path { path } => {
 				if let Some(path_str) = path.path() {
 					// FTS5 search with path filtering
@@ -1190,6 +1245,12 @@ impl FileSearchQuery {
 		let statement = Statement::from_string(db.get_database_backend(), sql.to_string());
 
 		let params = match &self.input.scope {
+			SearchScope::Location { .. } => vec![
+				query.into(),
+				location_root.unwrap_or(NO_ENTRY).into(),
+				FTS_MATCH_CAP.to_string().into(),
+				"0".into(),
+			],
 			SearchScope::Path { path } if path.path().is_some() => {
 				let path_str = path.path().unwrap().to_string_lossy();
 				let (exact, like_pattern) =
@@ -1264,6 +1325,22 @@ impl FileSearchQuery {
 			THEN '' ELSE '.' || e.extension END)";
 		let limit = (FTS_MATCH_CAP as usize - results.len()).to_string();
 		let (sql, params): (String, Vec<sea_orm::Value>) = match &self.input.scope {
+			SearchScope::Location { .. } => (
+				format!(
+					"SELECT e.id FROM entries e \
+					JOIN entry_closure ec ON ec.descendant_id = e.id \
+					WHERE {name} LIKE ? ESCAPE '\\' \
+					AND ec.ancestor_id = ? AND ec.depth > 0 LIMIT ?"
+				),
+				vec![
+					pattern.into(),
+					self.location_scope_root(db)
+						.await?
+						.unwrap_or(NO_ENTRY)
+						.into(),
+					limit.into(),
+				],
+			),
 			SearchScope::Path { path } if path.path().is_some() => {
 				let path_str = path.path().unwrap().to_string_lossy();
 				let (exact, like_pattern) =

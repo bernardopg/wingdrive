@@ -1,5 +1,40 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Recents and empty-query searches return paths without the file extension
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`. `files_rpc_e2e_test::search_scoped_to_a_location_never_returns_other_locations` saw `work/budget` and `work/report` for `budget.csv` and `report.txt`.
+- Location: `core/src/ops/search/query.rs`, `construct_full_path`, used by the search without a text query.
+- Reproduction: index a folder, then call `search.files` with an empty query, the request the Recents view sends. Every file's `wing_path` names the entry without its extension, so opening, copying or revealing it from Recents points at a path that does not exist. A search with text builds the path elsewhere and was correct.
+- Cause: entries store the extension apart from the name, and `construct_full_path` joined only the name.
+- Fix: build the file name from the name and the extension, except for folders.
+- Tests: the empty-query step of `search_scoped_to_a_location_never_returns_other_locations`.
+
+## A search scoped to a location returns files from every location
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`. The test found four `report` files for a location that holds two.
+- Location: `core/src/ops/search/query.rs`, `execute_fts5_search`, `append_substring_matches` and `no_fts_query`.
+- Reproduction: index two locations with files of the same name and run `wing search report --location <id>`, which sends `SearchScope::Location`. The text search, the substring search and the empty-query search ignored the scope, so the results and `total_found` covered the whole library. Fast, Normal and Full modes behaved the same.
+- Cause: the `Location` scope fell through to the library-wide SQL; `apply_scope_filter` still had a placeholder for it.
+- Fix: the three queries join `entry_closure` on the location's root entry. A location that does not exist matches nothing.
+- Tests: `files_rpc_e2e_test::search_scoped_to_a_location_never_returns_other_locations`.
+
+## `files.unique_to_location` never lists a file
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`. The test got an empty list for a location with two unique files.
+- Location: `core/src/ops/files/query/unique_to_location.rs`.
+- Reproduction: index two locations, where one holds a file with no copy in the other, and call `files.unique_to_location`. The result is always empty.
+- Cause: the "content elsewhere" set took every closure row whose ancestor is not the location root. A file's own row and its parent folders inside the location match that test, so every file looked backed up. The query also returned placeholder paths (`/unknown/path/<name>` on a random device), and `total_count` and `total_size` counted only the rows that `limit` kept.
+- Fix: compare against entries outside the location's closure subtree, build real paths from the parent folder, and compute the totals before `limit`.
+- Tests: `files_rpc_e2e_test::unique_to_location_lists_only_files_without_a_copy_elsewhere`.
+
+## `files.delete` with `recursive: false` deletes a folder and its contents
+
+- Status: fixed on 2026-11-29, Linux, on `a7b108e18`.
+- Location: `core/src/ops/files/delete/action.rs`.
+- Reproduction: send `files.delete` with `recursive: false` and a folder that holds files. The job deleted the folder and everything in it. The desktop app and `wing` always send `true`, so only other RPC clients reach this.
+- Cause: `from_input` kept the flag in `DeleteOptions`, but `execute` built the delete job without it.
+- Fix: validation refuses a non-recursive delete of a folder with contents and names it. Files and empty folders still delete.
+- Tests: `files_rpc_e2e_test::delete_over_rpc_honours_the_recursive_flag`.
 ## A paused job never finishes after it is resumed
 
 - Status: fixed on 2026-11-29, Linux, on `a7b108e18`. `library_lifecycle_rpc_test::jobs_pause_resume_and_cancel_through_rpc` waited 60 seconds for a resumed indexing job of 3,000 files; before the step timeouts were added, the run hung for ten minutes.
