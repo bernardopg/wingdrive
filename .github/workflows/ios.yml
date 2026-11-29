@@ -58,7 +58,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ios
-          # Only this workflow builds for iOS, so its cache never evicts the CI caches.
+          # Pull request runs save too, so the next run of the same pull request skips the core.
           save-if: true
 
       # The module's podspec links libwing_mobile_core.a from ios/libs/device.
