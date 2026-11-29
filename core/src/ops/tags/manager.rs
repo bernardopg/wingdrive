@@ -419,6 +419,9 @@ impl TagManager {
 					.await
 					.map_err(|e| TagError::DatabaseError(e.to_string()))?;
 
+				// Paths that ran through the tag (its parents to its children) are now broken.
+				tag_closure::rebuild(txn).await?;
+
 				Ok(())
 			})
 		})
@@ -532,6 +535,13 @@ impl TagManager {
 		if self.would_create_cycle(parent_id, child_id).await? {
 			return Err(TagError::CircularReference);
 		}
+		// A second link between the same tags would fail on the closure's primary key
+		// after its relationship row was already written.
+		if self.are_tags_related(parent_id, child_id).await? {
+			return Err(TagError::InvalidRelationship(
+				"the tags are already related".to_string(),
+			));
+		}
 
 		let strength = strength.unwrap_or(1.0);
 
@@ -580,6 +590,10 @@ impl TagManager {
 
 	/// Check if adding a relationship would create a cycle
 	async fn would_create_cycle(&self, parent_id: Uuid, child_id: Uuid) -> Result<bool, TagError> {
+		// The closure's own depth-0 rows are not ancestors, so a self link needs its own check.
+		if parent_id == child_id {
+			return Ok(true);
+		}
 		// If child_id is an ancestor of parent_id, adding this relationship would create a cycle
 		let ancestors = self.closure_service.get_all_ancestors(parent_id).await?;
 		Ok(ancestors.contains(&child_id))
@@ -1352,38 +1366,13 @@ impl TagClosureService {
 			.await
 			.map_err(|e| TagError::DatabaseError(e.to_string()))?;
 
-		// 3. Rebuild closure table for affected relationships
-		// This is a simplified approach - in a production system, you'd want to be more selective
-		self.rebuild_closure_table(&txn).await?;
+		// 3. Rebuild the closure inside this transaction. Opening another one on the pool
+		// while this one holds SQLite's write lock would wait on itself.
+		tag_closure::rebuild(&txn).await?;
 
 		txn.commit()
 			.await
 			.map_err(|e| TagError::DatabaseError(e.to_string()))?;
-
-		Ok(())
-	}
-
-	/// Rebuild the entire closure table from scratch
-	async fn rebuild_closure_table<C: ConnectionTrait>(&self, db: &C) -> Result<(), TagError> {
-		// Clear the closure table
-		tag_closure::Entity::delete_many()
-			.exec(db)
-			.await
-			.map_err(|e| TagError::DatabaseError(e.to_string()))?;
-
-		// Get all direct relationships
-		let relationships = tag_relationship::Entity::find()
-			.all(db)
-			.await
-			.map_err(|e| TagError::DatabaseError(e.to_string()))?;
-
-		// Rebuild closure table for each relationship
-		for relationship in relationships {
-			if relationship.relationship_type == "parent_child" {
-				self.add_relationship(relationship.parent_tag_id, relationship.child_tag_id)
-					.await?;
-			}
-		}
 
 		Ok(())
 	}
