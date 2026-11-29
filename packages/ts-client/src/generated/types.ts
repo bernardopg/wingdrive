@@ -4586,9 +4586,9 @@ export type UniqueToLocationInput = {
 export type UniqueToLocationOutput = {
 	/**  Files that exist only in the specified location */
 	unique_files: File[],
-	/**  Total count of unique files */
+	/**  Total count of unique files, before `limit` shortens the list */
 	total_count: number,
-	/**  Total size of unique files in bytes */
+	/**  Total size of every unique file in bytes, before `limit` */
 	total_size: number,
 };
 
