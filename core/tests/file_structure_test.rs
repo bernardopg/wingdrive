@@ -1,45 +1,48 @@
-//! Test to map exact File structure at each indexing phase
+//! The file resources that content indexing emits must match what a directory
+//! listing returns for the same files, or the explorer's normalized cache keeps two
+//! copies of a file.
+//!
+//! The test indexes three files in Content mode, keeps the last announcement of each
+//! one and compares it with the entry row and with the listing of the folder.
 
-use sea_orm::{ActiveModelTrait, ColumnTrait, QueryFilter};
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, time::Duration};
+
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
+use serde_json::Value;
 use tempfile::TempDir;
+use uuid::Uuid;
 use wing_core::{
-	infra::{db::entities, event::Event},
+	domain::WingPath,
+	infra::{api::SessionContext, db::entities, event::Event, query::LibraryQuery},
 	location::{create_location, IndexMode, LocationCreateArgs},
+	ops::files::query::directory_listing::{
+		DirectoryListingInput, DirectoryListingQuery, DirectorySortBy,
+	},
 	Core,
 };
 
-#[tokio::test]
-async fn map_file_structure_per_phase() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	tracing_subscriber::fmt().with_test_writer().init();
-	eprintln!("\nMAPPING FILE STRUCTURE AT EACH PHASE\n");
-	eprintln!("{}", "=".repeat(80));
-
-	// Setup
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn announced_files_match_entries_and_listing() -> anyhow::Result<()> {
 	let temp_dir = TempDir::new()?;
 	// Locations live next to the data dir, not in it: the walk skips the daemon's own data.
-	let core = Core::new(temp_dir.path().join("data")).await?;
-
+	let core = Core::new(temp_dir.path().join("data"))
+		.await
+		.map_err(|e| anyhow::anyhow!("{e}"))?;
 	let library = core
 		.libraries
 		.create_library("Phase Test", None, core.context.clone())
 		.await?;
 
-	// Create test files
 	let test_dir = temp_dir.path().join("test");
 	tokio::fs::create_dir_all(&test_dir).await?;
-
 	for i in 1..=3 {
 		tokio::fs::write(
-			test_dir.join(format!("file{}.txt", i)),
-			format!("Content {}", i),
+			test_dir.join(format!("file{i}.txt")),
+			format!("Content {i}"),
 		)
 		.await?;
 	}
 
-	eprintln!("Created test directory with 3 files\n");
-
-	// Register device
 	let db = library.db();
 	let device = core.device.to_device()?;
 	let device_record = match entities::device::Entity::find()
@@ -49,190 +52,112 @@ async fn map_file_structure_per_phase() -> Result<(), Box<dyn std::error::Error 
 	{
 		Some(existing) => existing,
 		None => {
-			let device_model: entities::device::ActiveModel = device.into();
-			device_model.insert(db.conn()).await?
+			let model: entities::device::ActiveModel = device.clone().into();
+			model.insert(db.conn()).await?
 		}
 	};
 
-	// Collect events
-	let events_collected = Arc::new(tokio::sync::Mutex::new(Vec::new()));
-	let events_clone = events_collected.clone();
 	let mut subscriber = core.events.subscribe();
-
-	tokio::spawn(async move {
-		while let Ok(event) = subscriber.recv().await {
-			events_clone.lock().await.push(event);
-		}
-	});
-
-	tokio::time::sleep(Duration::from_millis(100)).await;
-
-	eprintln!("Starting indexing...\n");
-
-	let location_args = LocationCreateArgs {
-		path: test_dir.clone(),
-		name: Some("Test".to_string()),
-		index_mode: IndexMode::Content,
-	};
-
 	create_location(
 		library.clone(),
 		&core.events,
-		location_args,
+		LocationCreateArgs {
+			path: test_dir.clone(),
+			name: Some("Test".to_string()),
+			index_mode: IndexMode::Content,
+		},
 		device_record.id,
 	)
 	.await?;
 
-	// Wait for completion
-	tokio::time::sleep(Duration::from_secs(5)).await;
-
-	// Analyze
-	let events = events_collected.lock().await;
-	let mut batch_num = 0;
-
-	eprintln!("RESOURCE EVENT FILE STRUCTURES:\n");
-
-	for event in events.iter() {
-		if let Event::ResourceChangedBatch {
-			resource_type,
-			resources,
-			metadata: _,
-		} = event
-		{
-			if resource_type == "file" {
-				batch_num += 1;
-
-				if let Some(files) = resources.as_array() {
-					eprintln!("\n{}", "=".repeat(80));
-					eprintln!("BATCH #{} ({} files)", batch_num, files.len());
-					eprintln!("{}", "=".repeat(80));
-
-					if let Some(file) = files.first() {
-						eprintln!("\nSample File JSON:");
-						eprintln!("{}\n", serde_json::to_string_pretty(&file).unwrap());
-
-						eprintln!("Key Fields:");
-						eprintln!(
-							"   id:                  {}",
-							file.get("id").unwrap_or(&serde_json::Value::Null)
-						);
-						eprintln!(
-							"   name:                {}",
-							file.get("name").unwrap_or(&serde_json::Value::Null)
-						);
-
-						if let Some(wing_path) = file.get("wing_path") {
-							eprintln!("\n   wing_path:");
-							if let Some(phys) = wing_path.get("Physical") {
-								eprintln!("     Type: Physical");
-								eprintln!(
-									"     device_slug: {}",
-									phys.get("device_slug").unwrap_or(&serde_json::Value::Null)
-								);
-								eprintln!(
-									"     path: {}",
-									phys.get("path").unwrap_or(&serde_json::Value::Null)
-								);
-							} else if let Some(content) = wing_path.get("Content") {
-								eprintln!("     Type: Content");
-								eprintln!(
-									"     content_id: {}",
-									content
-										.get("content_id")
-										.unwrap_or(&serde_json::Value::Null)
-								);
-							} else if let Some(cloud) = wing_path.get("Cloud") {
-								eprintln!("     Type: Cloud");
-								eprintln!(
-									"     service: {}",
-									cloud.get("service").unwrap_or(&serde_json::Value::Null)
-								);
-								eprintln!(
-									"     path: {}",
-									cloud.get("path").unwrap_or(&serde_json::Value::Null)
-								);
-							}
+	// Later batches carry more of the file (content identity after hashing), so keep the last.
+	let mut last_seen: HashMap<String, Value> = HashMap::new();
+	tokio::time::timeout(Duration::from_secs(60), async {
+		loop {
+			match subscriber.recv().await? {
+				Event::ResourceChangedBatch {
+					resource_type,
+					resources,
+					..
+				} if resource_type == "file" => {
+					for file in resources.as_array().into_iter().flatten() {
+						if let Some(name) = file["name"].as_str() {
+							last_seen.insert(name.to_string(), file.clone());
 						}
-
-						eprintln!(
-							"\n   content_identity:    {}",
-							if file
-								.get("content_identity")
-								.and_then(|v| v.as_object())
-								.is_some()
-							{
-								"PRESENT"
-							} else {
-								"NULL"
-							}
-						);
-
-						if let Some(ci) = file.get("content_identity") {
-							if let Some(ci_obj) = ci.as_object() {
-								eprintln!(
-									"     uuid: {}",
-									ci_obj.get("uuid").unwrap_or(&serde_json::Value::Null)
-								);
-								eprintln!(
-									"     content_hash: {}",
-									ci_obj
-										.get("content_hash")
-										.unwrap_or(&serde_json::Value::Null)
-								);
-							}
-						}
-
-						eprintln!(
-							"\n   sidecars:            {} items",
-							file.get("sidecars")
-								.and_then(|s| s.as_array())
-								.map(|a| a.len())
-								.unwrap_or(0)
-						);
 					}
 				}
+				Event::JobCompleted { job_type, .. } if job_type == "indexer" => {
+					return anyhow::Ok(());
+				}
+				Event::JobFailed { error, .. } => anyhow::bail!("indexing failed: {error}"),
+				_ => {}
 			}
 		}
+	})
+	.await
+	.map_err(|_| anyhow::anyhow!("indexing did not finish within 60s"))??;
+
+	let session =
+		SessionContext::device_session(device.id, device.name.clone()).with_library(library.id());
+	let listing = DirectoryListingQuery::from_input(DirectoryListingInput {
+		path: WingPath::Physical {
+			device_slug: device.slug.clone(),
+			path: test_dir.clone(),
+		},
+		folders_first: Some(false),
+		limit: None,
+		include_hidden: Some(false),
+		sort_by: DirectorySortBy::Name,
+		sort_direction: None,
+	})
+	.map_err(anyhow::Error::msg)?
+	.execute(core.context.clone(), session)
+	.await?;
+	let listed: Vec<&str> = listing.files.iter().map(|f| f.name.as_str()).collect();
+	assert_eq!(listed, ["file1", "file2", "file3"]);
+
+	for listed in &listing.files {
+		let announced = last_seen
+			.get(&listed.name)
+			.unwrap_or_else(|| panic!("{} was never announced", listed.name));
+		let id: Uuid = serde_json::from_value(announced["id"].clone())?;
+		assert_eq!(
+			id, listed.id,
+			"{}: event and listing ids differ",
+			listed.name
+		);
+
+		let entry = entities::entry::Entity::find()
+			.filter(entities::entry::Column::Uuid.eq(id))
+			.one(db.conn())
+			.await?
+			.unwrap_or_else(|| panic!("{} has no entry", listed.name));
+		let content_id = entry
+			.content_id
+			.unwrap_or_else(|| panic!("{} has no content identity after Content mode", entry.name));
+		let content = entities::content_identity::Entity::find_by_id(content_id)
+			.one(db.conn())
+			.await?
+			.expect("content identity row");
+
+		let identity = &announced["content_identity"];
+		assert!(
+			identity.is_object(),
+			"{}: last announcement has no content identity: {announced}",
+			listed.name
+		);
+		assert_eq!(
+			identity["content_hash"],
+			Value::from(content.content_hash.clone())
+		);
+		let listed_identity = listed
+			.content_identity
+			.as_ref()
+			.expect("listing carries the content identity");
+		assert_eq!(listed_identity.content_hash, content.content_hash);
+		assert_eq!(announced["size"], Value::from(listed.size));
 	}
 
-	eprintln!("\n{}", "=".repeat(80));
-	eprintln!("EVENT SUMMARY: {} file batches emitted", batch_num);
-	eprintln!("{}", "=".repeat(80));
-
-	//  Now manually check what entries look like in database
-	eprintln!("\n\nCHECKING DATABASE ENTRIES:\n");
-	eprintln!("{}", "=".repeat(80));
-
-	use sea_orm::EntityTrait;
-	use wing_core::infra::db::entities::entry;
-
-	let db_entries = entry::Entity::find().all(db.conn()).await?;
-
-	eprintln!("Database has {} entries\n", db_entries.len());
-
-	for entry in db_entries.iter().take(3) {
-		if entry.kind == 0 {
-			// File
-			eprintln!("Entry ID: {}", entry.id);
-			eprintln!("   UUID: {:?}", entry.uuid);
-			eprintln!("   Name: {}", entry.name);
-			eprintln!("   content_id (db FK): {:?}", entry.content_id);
-			eprintln!();
-		}
-	}
-
-	eprintln!("{}", "=".repeat(80));
-	eprintln!("KEY INSIGHT:");
-	eprintln!("{}", "=".repeat(80));
-	eprintln!("\nEvent files use:");
-	eprintln!("  - id = entry.uuid");
-	eprintln!("  - wing_path = Content {{content_id}}");
-	eprintln!("\nDirectory query SHOULD use:");
-	eprintln!("  - id = entry.uuid (SAME)");
-	eprintln!("  - wing_path = Physical {{path}} (DIFFERENT)");
-	eprintln!("\n️  If IDs match, normalized cache should work!");
-	eprintln!("️  If IDs don't match, we have a bigger problem.");
-	eprintln!();
-
+	core.shutdown().await.map_err(|e| anyhow::anyhow!("{e}"))?;
 	Ok(())
 }
