@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 ---
 
 ## Description
@@ -56,6 +56,29 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
   direcionada: `CARGO_BUILD_JOBS=2 cargo test -p wing-core --test file_ops_safety_test -- --nocapture`
   => 11 passed, 0 failed. Não houve medição LCOV antes/depois neste ambiente; critério de 80% por
   módulo alterado de `ops/files` permanece pendente e explícito.
+
+- 2026-11-29: `core/tests/files_rpc_e2e_test.rs` (5 casos, no gate Linux de
+  `scripts/ci-rust.sh`) chama `RpcServer::execute_json_operation`, o caminho do app, do `wing` e da
+  web, com pastas reais indexadas. Cobre `files.copy` com conflito (sem escolha recusa e não toca o
+  destino; `Skip`, `AutoModifyName` e `Overwrite` conferidos no disco), `files.delete` com e sem
+  `recursive`, `files.rename` com nomes inválidos, `files.undo_history` e `files.undo`,
+  `files.unique_to_location` e `search.files` com escopo de location nos três modos e na busca
+  vazia (Recents). Quatro bugs corrigidos, em [BUGS.md](BUGS.md): Recents sem extensão nos caminhos,
+  busca por location vazando para a biblioteca toda, `unique_to_location` sempre vazio e `recursive:
+  false` ignorado. Medição: LCOV de `coverage.yml` em `main` (core 58,0%, 55.385/95.488) unido ao
+  `cargo llvm-cov` dos testes novos, no espaço de linhas do CI, com as linhas de arquivos alterados
+  mapeadas pelo diff:
+
+  | Arquivo | Antes | Depois |
+  |---|---:|---:|
+  | `ops/files/delete/action.rs` | 0/46 (0%) | 65/75 (86,7%) |
+  | `ops/files/query/unique_to_location.rs` | 0/168 (0%) | 99/169 (58,6%) |
+  | `ops/files/copy/action.rs` | 159/369 (43,1%) | 190/369 (51,5%) |
+  | `ops/files/undo/mod.rs` | 230/331 (69,5%) | 261/331 (78,9%) |
+  | `ops/files/rename/action.rs` | 74/87 (85,1%) | 77/92 (83,7%) |
+  | `ops/search/query.rs` | 646/1.135 (56,9%) | 741/1.202 (61,6%) |
+
+  O critério de 80% segue aberto: `unique_to_location.rs` e `copy/action.rs` ficam abaixo.
 
 ## Measurement 2026-11-15
 

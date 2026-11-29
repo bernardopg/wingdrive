@@ -18,6 +18,8 @@ version in the workspace manifests and the matching `v*` git tag.
   iPad.
 - wingdrive.org on phones: the language switch and the menu button sit at the right edge of the
   top bar, opposite the logo; they were next to the logo.
+- Files in Recents open, copy and reveal again; their paths had lost the file extension.
+- `wing search --location` only returns files from that location; it searched the whole library.
 
 ## 3.9.0 — 2026-11-29
 

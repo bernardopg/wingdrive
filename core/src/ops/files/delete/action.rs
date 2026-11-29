@@ -85,9 +85,45 @@ impl LibraryAction for FileDeleteAction {
 			});
 		}
 
+		// The delete job always removes folders with everything in them, so a
+		// caller that asked for no recursion is refused before anything is lost.
+		if !self.options.recursive {
+			for path in self
+				.targets
+				.paths
+				.iter()
+				.filter_map(WingPath::as_local_path)
+			{
+				if folder_has_contents(path).await {
+					return Err(ActionError::Validation {
+						field: "recursive".to_string(),
+						message: format!(
+							"{} is a folder with contents; deleting it needs recursive",
+							path.display()
+						),
+					});
+				}
+			}
+		}
+
 		Ok(crate::infra::action::ValidationResult::Success { metadata: None })
 	}
 }
 
 // Register this action with the new registry
 crate::register_library_action!(FileDeleteAction, "files.delete");
+
+/// Whether `path` is a real folder, not a link to one, with at least one entry.
+async fn folder_has_contents(path: &std::path::Path) -> bool {
+	let is_folder = tokio::fs::symlink_metadata(path)
+		.await
+		.is_ok_and(|metadata| metadata.is_dir());
+	if !is_folder {
+		return false;
+	}
+	match tokio::fs::read_dir(path).await {
+		Ok(mut entries) => entries.next_entry().await.ok().flatten().is_some(),
+		// An unreadable folder may still hold files, so treat it as not empty.
+		Err(_) => true,
+	}
+}
