@@ -1,7 +1,7 @@
 ---
 id: FSYNC-003
 title: FileSyncService Core Implementation
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: FSYNC-000
 priority: High
@@ -211,11 +211,11 @@ pub enum ConflictStrategy {
 - [x] Job ordering enforced: copies complete before deletes (`a_failed_copy_stops_the_sync_before_any_deletion`)
 - [x] Active sync tracking prevents duplicate syncs (`active_syncs`, `is_syncing`)
 - [x] Monitor task waits for jobs and updates state (`finish_sync` waits each `JobHandle`, records stats, errors and the verification status)
-- [ ] Library sync verification prevents operation when index stale
-- [ ] Trust Watcher verification flow implemented
+- [x] Library sync verification prevents operation when index stale (`Endpoint::ensure_ready`: location on this device with a completed scan; `sync_waits_for_the_index_and_refuses_other_devices`)
+- [x] Trust Watcher verification flow implemented (after the jobs the written folder is indexed again and the plan recomputed; it must be empty for `verified`)
 - [x] Integration test: Mirror sync copies files source → target (`mirror_sync_makes_the_target_match_the_source`, `test_mirror_sync_with_files`)
 - [x] Integration test: Mirror sync deletes extraneous files from target (`mirror_sync_makes_the_target_match_the_source`, `test_sync_resolver_calculates_operations`)
-- [ ] Integration test: Cannot start sync when library sync incomplete
+- [x] Integration test: Cannot start sync when library sync incomplete (`sync_waits_for_the_index_and_refuses_other_devices`: scanning, failed scan, other device)
 
 ## Verification Flow (Trust Watcher)
 
@@ -303,3 +303,9 @@ WingDrive code before pulling it into a sprint.
   verifies on disk (`verified` or `failed:<n> paths differ`). Two `sync_now` calls at once start one
   sync. Left: refuse a sync while the library sync is behind, and replace the disk check with the
   watcher-driven verification described above.
+- 2026-11-28: the index checks and the index verification are in. Before planning, each folder must
+  be in a location of this device with a finished scan; otherwise the sync is refused with the reason
+  and the conduit stores it. After the jobs, the written folder is indexed again and, for mirror, the
+  plan computed again: an empty plan plus the disk check gives `verified`. The watcher is not needed
+  for this: the re-index is the same scan the watcher would trigger, run directly and awaited.
+  `file_sync_mirror_e2e_test` now runs in CI. RPC, CLI and UI for conduits stay in FSYNC-004.
