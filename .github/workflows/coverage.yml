@@ -161,6 +161,8 @@ jobs:
     if: ${{ !cancelled() && (needs.frontend.result == 'success' || needs.rust.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      ratchet: ${{ steps.ratchet.outcome }}
     permissions:
       contents: write
     steps:
@@ -196,7 +198,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Changed lines are those since the commit the last published report measured.
+      # A regression still publishes the measured numbers: the badge shows what main covers
+      # today. The "Coverage floors" job below turns the run red.
       - name: Check coverage floors
+        id: ratchet
+        continue-on-error: true
         if: ${{ needs.frontend.result == 'success' && needs.rust.result == 'success' }}
         env:
           BASE_SHA: ${{ needs.changes.outputs.base }}
@@ -249,3 +255,20 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  floors:
+    name: Coverage floors
+    needs: [report, pages]
+    if: ${{ !cancelled() && needs.report.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a component fell below its floor
+        env:
+          RATCHET: ${{ needs.report.outputs.ratchet }}
+        run: |
+          case "$RATCHET" in
+            success) echo "Every component is at or above its floor." ;;
+            skipped|"") echo "The floors were not checked: a test job is missing." ;;
+            *) echo "::error::Coverage fell below a floor. The Report job's \"Check coverage floors\" step lists which."; exit 1 ;;
+          esac
