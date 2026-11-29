@@ -30,7 +30,7 @@ env:
 jobs:
   ipa:
     name: Unsigned iOS app
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,7 +78,6 @@ jobs:
       - name: Build the app
         working-directory: apps/mobile/ios
         run: |
-          set -o pipefail
           xcodebuild \
             -workspace WingDrive.xcworkspace \
             -scheme WingDrive \
@@ -87,8 +86,10 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tee xcodebuild.log | grep -E "error:|warning: .*WingMobileCore|\*\* BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/WingDrive.app
+            build > xcodebuild.log 2>&1 || status=$?
+          grep -E "error:|\*\* BUILD" xcodebuild.log | head -50 || true
+          if [ "${status:-0}" -ne 0 ]; then exit "$status"; fi
+          test -x build/Build/Products/Release-iphoneos/WingDrive.app/WingDrive
 
       - name: Package the .ipa
         working-directory: apps/mobile/ios
