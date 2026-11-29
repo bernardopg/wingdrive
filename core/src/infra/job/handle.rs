@@ -163,28 +163,6 @@ impl JobHandle {
 			_ => unreachable!("Non-terminal status after wait"),
 		}
 	}
-
-	/// Pause the job
-	pub async fn pause(&self) -> JobResult<()> {
-		// For now, these operations need to be implemented through JobManager
-		// since the TaskHandle is stored there, not in JobHandle
-		todo!("Job control operations will be implemented through JobManager")
-	}
-
-	/// Resume the job
-	pub async fn resume(&self) -> JobResult<()> {
-		todo!("Job control operations will be implemented through JobManager")
-	}
-
-	/// Cancel the job
-	pub async fn cancel(&self) -> JobResult<()> {
-		todo!("Job control operations will be implemented through JobManager")
-	}
-
-	/// Force abort the job
-	pub async fn force_abort(&self) -> JobResult<()> {
-		todo!("Job control operations will be implemented through JobManager")
-	}
 }
 
 // Serialize JobHandle as its JobId for wire transport
@@ -245,9 +223,12 @@ impl JobUpdateStream {
 							None => Some(JobUpdate::Completed(JobOutput::Success)),
 						}
 					}
-					JobStatus::Failed => {
-						Some(JobUpdate::Failed(JobError::ExecutionFailed("Job failed".into())))
-					}
+					JobStatus::Failed => Some(JobUpdate::Failed(
+						self.handle
+							.failure()
+							.await
+							.unwrap_or_else(|| JobError::ExecutionFailed("Job failed".into())),
+					)),
 					_ => Some(JobUpdate::StatusChanged(status)),
 				}
 			}
