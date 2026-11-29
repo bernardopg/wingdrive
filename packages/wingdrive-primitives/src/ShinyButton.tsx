@@ -3,7 +3,7 @@
 import { ArrowCircleDown, type Icon } from "@phosphor-icons/react";
 import { cva, type VariantProps } from "class-variance-authority";
 import clsx from "clsx";
-import { type ComponentProps, type ReactNode, useId } from "react";
+import { type ComponentProps, isValidElement, type ReactNode, useId } from "react";
 
 const shinyButtonVariants = cva(
 	[
@@ -60,12 +60,21 @@ export function ShinyButton({
 	...props
 }: ShinyButtonProps) {
 	const id = useId();
+	// Phosphor icons are forwardRef objects, not functions, so an element check
+	// tells a component apart from a ready node.
+	const isIconComponent =
+		typeof IconComponent === "function" ||
+		(typeof IconComponent === "object" &&
+			IconComponent !== null &&
+			"$$typeof" in IconComponent &&
+			!isValidElement(IconComponent));
 	const iconSize = size === "small" ? 18 : 22;
+	const IconAsComponent = IconComponent as Icon;
 
 	const content = (
 		<>
-			{typeof IconComponent === "function" ? (
-				<IconComponent
+			{isIconComponent ? (
+				<IconAsComponent
 					weight="bold"
 					size={iconSize}
 					fill={`url(#${id}-cta-gradient)`}
@@ -86,7 +95,7 @@ export function ShinyButton({
 							offset="100%"
 						/>
 					</linearGradient>
-				</IconComponent>
+				</IconAsComponent>
 			) : (
 				IconComponent
 			)}

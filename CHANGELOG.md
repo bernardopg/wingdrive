@@ -40,6 +40,8 @@ version in the workspace manifests and the matching `v*` git tag.
   can be opened again right away.
 - Cloud folder views update when a file directly inside them changes, and no longer react to files
   in other folders whose names start the same way (`docs-old` for `docs`).
+- Pressing Enter in the Wingbot chat box no longer sends an empty message or a second message
+  while one is sending, and pressing Space on a task's actions button no longer opens the task.
 
 ## 3.9.0 — 2026-11-29
 

@@ -201,10 +201,10 @@ jobs:
         env:
           BASE_SHA: ${{ needs.changes.outputs.base }}
         run: |
-          args=(check --floors scripts/coverage-floors.json --summary site/summary.json --json-out site/ratchet.json)
-          while IFS= read -r report; do
-            args+=(--lcov "$report")
-          done < <(find coverage -name '*.lcov' -o -name lcov.info)
+          # merged.lcov has the same scope as the summary: no Rust test code, and
+          # frontend files that no test imports counted as uncovered.
+          args=(check --floors scripts/coverage-floors.json --summary site/summary.json --json-out site/ratchet.json
+            --lcov site/merged.lcov)
           if [ -n "${BASE_SHA:-}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             args+=(--diff-base "${BASE_SHA}")
           fi

@@ -698,7 +698,7 @@ function formatToolName(name) {
     wingbot_docs: "Docs"
   };
   if (overrides[name]) return overrides[name];
-  const stripped = name.replace(/^browser_/, "").replace(/^file_/, "").replace(/^tab_/, "Tab ");
+  const stripped = name.replace(/^browser_/, "").replace(/^file_/, "");
   return stripped.split("_").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 function toolCategory(name) {
@@ -1213,7 +1213,7 @@ function ChatComposer({
           onKeyDown: (event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              onSend();
+              if (canSend) onSend();
             }
           },
           placeholder,
@@ -1259,6 +1259,7 @@ function ChatComposer({
             {
               icon: Microphone,
               onClick: onOpenVoice,
+              disabled: isSending,
               "aria-label": "Open Voice Input"
             }
           ),
@@ -1403,6 +1404,9 @@ function TaskRow({
               "aria-label": "Task Actions",
               onClick: (e) => e.stopPropagation(),
               onKeyDown: (e) => {
+                if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+              },
+              onKeyUp: (e) => {
                 if (e.key === "Enter" || e.key === " ") e.stopPropagation();
               },
               className: "flex size-5 items-center justify-center rounded opacity-0 transition-opacity hover:bg-app-hover group-hover:opacity-100",

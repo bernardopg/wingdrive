@@ -2,7 +2,9 @@
 """Coverage ratchet gate for WingDrive.
 
 Checks component floors against a coverage summary, and optionally checks
-coverage of changed production lines against an LCOV report.
+coverage of changed production lines against an LCOV report. Pass the
+`merged.lcov` that scripts/coverage-report.py writes: it already leaves out
+Rust test code and lists frontend files no test imports as uncovered.
 
 Fails for missing/incomplete reports, unexpectedly smaller denominators,
 regressions below floors, or insufficient changed-line coverage.
@@ -32,8 +34,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Keep in sync with scripts/coverage-report.py.
-SKIP_PARTS = ("/node_modules/", "/target/", "/tests/", "/benches/", "/generated/", "core/benchmarks/", "xtask/")
+# Keep in sync with SKIP and TEST_MARKERS in scripts/coverage-report.py.
+SKIP_PARTS = (
+	"/node_modules/", "/target/", "/tests/", "/benches/", "/generated/", "/dist/",
+	"/__tests__/", "/__fixtures__/", "/__mocks__/", "core/benchmarks/", "core/examples/", "xtask/",
+)
+TEST_MARKERS = (".test.", ".spec.", ".stories.", "_test.rs")
 
 
 def relative_repo_path(path: str | Path) -> str | None:
@@ -49,7 +55,7 @@ def relative_repo_path(path: str | Path) -> str | None:
 		rel = p.relative_to(ROOT).as_posix()
 	except ValueError:
 		return None
-	if any(part in f"/{rel}" for part in SKIP_PARTS) or ".test." in rel or "_test.rs" in rel:
+	if any(part in f"/{rel}" for part in SKIP_PARTS) or any(m in rel for m in TEST_MARKERS):
 		return None
 	return rel
 

@@ -147,25 +147,28 @@ function newChannelId(): string {
 		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
+/** Where a line-delimited JSON socket connects: a TCP address or a Unix socket path. */
+type SocketTarget = { hostname: string; port: number } | { unix: string };
+
 /**
- * TCP socket transport for Bun/Node environments
- * Connects to daemon via TCP (e.g., "127.0.0.1:6969")
+ * Line-delimited JSON over a Bun socket, shared by the TCP and Unix socket
+ * transports. Each request is one JSON line and its response is the first
+ * line the daemon writes back.
  */
-export class TcpSocketTransport implements Transport {
-	constructor(private socketAddr: string) {}
+abstract class LineSocketTransport implements Transport {
+	protected abstract target(): SocketTarget;
+
+	protected abstract readonly logPrefix: string;
 
 	async sendRequest(request: any): Promise<any> {
-		// Parse socket address (e.g., "127.0.0.1:6969")
-		const [hostname, portStr] = this.socketAddr.split(":");
-		const port = parseInt(portStr, 10);
+		const target = this.target();
 
 		return new Promise((resolve, reject) => {
 			let buffer = "";
 
 			// @ts-ignore - Bun global
 			Bun.connect({
-				hostname,
-				port,
+				...target,
 				socket: {
 					data(socket: any, data: any) {
 						buffer += new TextDecoder().decode(data);
@@ -188,13 +191,18 @@ export class TcpSocketTransport implements Transport {
 					error(_socket: any, error: Error) {
 						reject(error);
 					},
+					connectError(_socket: any, error: Error) {
+						reject(error);
+					},
 					close(_socket: any) {
 						if (buffer && !buffer.includes("\n")) {
 							reject(new Error("Connection closed without complete response"));
 						}
 					},
 				},
-			});
+				// A refused connection rejects here, not in the socket handlers;
+				// without this the request would never settle.
+			}).catch(reject);
 		});
 	}
 
@@ -202,9 +210,8 @@ export class TcpSocketTransport implements Transport {
 		callback: (event: any) => void,
 		options?: SubscriptionOptions,
 	): Promise<() => void> {
-		// Parse socket address
-		const [hostname, portStr] = this.socketAddr.split(":");
-		const port = parseInt(portStr, 10);
+		const target = this.target();
+		const logPrefix = this.logPrefix;
 
 		let socketInstance: any = null;
 		let buffer = "";
@@ -219,8 +226,7 @@ export class TcpSocketTransport implements Transport {
 
 		// @ts-ignore - Bun global
 		socketInstance = await Bun.connect({
-			hostname,
-			port,
+			...target,
 			socket: {
 				data(_socket: any, data: any) {
 					buffer += new TextDecoder().decode(data);
@@ -245,12 +251,12 @@ export class TcpSocketTransport implements Transport {
 									callback(response.LogMessage);
 								} else {
 									console.warn(
-										"[TcpSocketTransport] Unexpected response:",
+										`[${logPrefix}] Unexpected response:`,
 										response,
 									);
 								}
 							} catch (e) {
-								console.error("[TcpSocketTransport] Parse error:", e);
+								console.error(`[${logPrefix}] Parse error:`, e);
 							}
 						}
 					}
@@ -260,10 +266,10 @@ export class TcpSocketTransport implements Transport {
 					socket.write(JSON.stringify(subscribeRequest) + "\n");
 				},
 				error(_socket: any, error: Error) {
-					console.error("[TcpSocketTransport] Socket error:", error);
+					console.error(`[${logPrefix}] Socket error:`, error);
 				},
 				close(_socket: any) {
-					console.log("[TcpSocketTransport] Connection closed");
+					console.log(`[${logPrefix}] Connection closed`);
 				},
 			},
 		});
@@ -274,6 +280,23 @@ export class TcpSocketTransport implements Transport {
 				socketInstance.end();
 			}
 		};
+	}
+}
+
+/**
+ * TCP socket transport for Bun/Node environments
+ * Connects to daemon via TCP (e.g., "127.0.0.1:6969")
+ */
+export class TcpSocketTransport extends LineSocketTransport {
+	protected readonly logPrefix = "TcpSocketTransport";
+
+	constructor(private socketAddr: string) {
+		super();
+	}
+
+	protected target(): SocketTarget {
+		const [hostname, portStr] = this.socketAddr.split(":");
+		return { hostname, port: parseInt(portStr, 10) };
 	}
 }
 
@@ -385,82 +408,14 @@ export class HttpTransport implements Transport {
  * Unix socket transport for Bun/Node environments
  * Note: This won't work in browser, use TauriTransport instead
  */
-export class UnixSocketTransport implements Transport {
-	constructor(private socketPath: string) {}
+export class UnixSocketTransport extends LineSocketTransport {
+	protected readonly logPrefix = "UnixSocketTransport";
 
-	async sendRequest(request: any): Promise<any> {
-		// This uses Bun.connect which only works in Bun runtime
-		// @ts-ignore - Bun global
-		const socket = await Bun.connect({
-			unix: this.socketPath,
-		});
-
-		const requestLine = JSON.stringify(request) + "\n";
-		await socket.write(requestLine);
-
-		// Read response
-		const reader = socket.reader;
-		let buffer = "";
-
-		for await (const chunk of reader) {
-			buffer += new TextDecoder().decode(chunk);
-
-			const newlineIndex = buffer.indexOf("\n");
-			if (newlineIndex !== -1) {
-				const line = buffer.slice(0, newlineIndex).trim();
-				socket.end();
-				return JSON.parse(line);
-			}
-		}
-
-		throw new Error("Connection closed without response");
+	constructor(private socketPath: string) {
+		super();
 	}
 
-	async subscribe(
-		callback: (event: any) => void,
-		options?: SubscriptionOptions,
-	): Promise<() => void> {
-		// @ts-ignore - Bun global
-		const socket = await Bun.connect({
-			unix: this.socketPath,
-		});
-
-		// Subscribe to relevant events (excludes spammy LogMessage/JobProgress)
-		const subscribeRequest = {
-			Subscribe: {
-				event_types: options?.event_types ?? DEFAULT_EVENT_SUBSCRIPTION,
-				filter: options?.filter ?? null,
-			},
-		};
-
-		await socket.write(JSON.stringify(subscribeRequest) + "\n");
-
-		// Listen for events
-		const reader = socket.reader;
-		let buffer = "";
-
-		(async () => {
-			for await (const chunk of reader) {
-				buffer += new TextDecoder().decode(chunk);
-
-				const lines = buffer.split("\n");
-				buffer = lines.pop() || "";
-
-				for (const line of lines) {
-					if (!line.trim()) continue;
-
-					try {
-						const response = JSON.parse(line);
-						if ("Event" in response) {
-							callback(response.Event);
-						}
-					} catch (error) {
-						console.error("Failed to parse event:", error);
-					}
-				}
-			}
-		})();
-
-		return () => socket.end();
+	protected target(): SocketTarget {
+		return { unix: this.socketPath };
 	}
 }

@@ -25,8 +25,8 @@ export const iconNames = Object.fromEntries(
 export type IconName = keyof typeof iconNames;
 
 export const getIconByName = (name: IconTypes, isDark?: boolean) => {
-	if (!isDark) name = (name + "_Light") as IconTypes;
-	return icons[name];
+	const light = (name + "_Light") as keyof typeof icons;
+	return !isDark && light in icons ? icons[light] : icons[name];
 };
 
 /**
