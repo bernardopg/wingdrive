@@ -39,11 +39,17 @@ Pod::Spec.new do |s|
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
 
+  # A static Rust library does not carry its native dependencies. rustc prints them
+  # (--print native-static-libs) and the build writes them next to the library.
+  native_libs_file = File.join(libs_dir, 'device', 'native-static-libs.txt')
+  native_libs = File.exist?(native_libs_file) ? File.read(native_libs_file).strip : ''
+  native_libs = '-framework SystemConfiguration -framework Security -framework CoreFoundation -lresolv -lc++' if native_libs.empty?
+
   # xcconfig propagates to consuming targets (the main app)
   # This ensures the library is found and linked when building the app
   s.xcconfig = {
     "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" => "$(inherited) \"#{libs_dir}/device\"",
     "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" => "$(inherited) \"#{libs_dir}/simulator\"",
-    "OTHER_LDFLAGS" => "$(inherited) -lwing_mobile_core"
+    "OTHER_LDFLAGS" => "$(inherited) -lwing_mobile_core #{native_libs}"
   }
 end

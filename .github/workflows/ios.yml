@@ -58,16 +58,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ios
-          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+          # Only this workflow builds for iOS, so its cache never evicts the CI caches.
+          save-if: true
 
       # The module's podspec links libwing_mobile_core.a from ios/libs/device.
       - name: Build the embedded core
         env:
           CFLAGS_aarch64_apple_ios: -fno-stack-check -fno-stack-protector
         run: |
-          cargo build --locked --release -p wing-mobile-core --target "$RUST_TARGET"
           libs=apps/mobile/modules/wing-mobile-core/ios/libs/device
           mkdir -p "$libs"
+          # A static library does not carry its native dependencies (SystemConfiguration,
+          # libresolv, ...); rustc prints them, and the podspec links what it lists.
+          cargo rustc --locked --release -p wing-mobile-core --target "$RUST_TARGET" \
+            --crate-type staticlib -- --print native-static-libs 2>&1 | tee rustc.log
+          sed -n 's/.*native-static-libs: //p' rustc.log | tail -1 > "$libs/native-static-libs.txt"
+          cat "$libs/native-static-libs.txt"
+          test -s "$libs/native-static-libs.txt"
           cp "target/$RUST_TARGET/release/libwing_mobile_core.a" "$libs/"
           ls -lh "$libs"
 
