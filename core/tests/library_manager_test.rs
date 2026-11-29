@@ -1,0 +1,349 @@
+//! Library manager paths outside the basic lifecycle: reloading from disk, legacy
+//! database names, shared libraries with a pre-registered device, deletion that keeps
+//! the data, and the statistics and thumbnail helpers on an open library.
+
+use std::{path::Path, sync::Arc, time::Duration};
+
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use tempfile::TempDir;
+use uuid::Uuid;
+use wing_core::{
+	infra::{db::entities, event::Event},
+	library::{Library, LibraryError},
+	Core,
+};
+
+type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+async fn new_core(dir: &Path) -> Result<Core, Box<dyn std::error::Error + Send + Sync>> {
+	tokio::fs::create_dir_all(dir).await?;
+	Core::new(dir.to_path_buf()).await
+}
+
+async fn create(
+	core: &Core,
+	name: &str,
+) -> Result<Arc<Library>, Box<dyn std::error::Error + Send + Sync>> {
+	Ok(core
+		.libraries
+		.create_library(name, None, core.context.clone())
+		.await?)
+}
+
+#[tokio::test]
+async fn load_all_reopens_libraries_and_reports_broken_ones() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	// The core may have made a default library of its own.
+	let existing = core.libraries.count_library_directories().await;
+	let first = create(&core, "Reload One").await?;
+	let second = create(&core, "Reload Two").await?;
+	let libraries_dir = first.path().parent().unwrap().to_path_buf();
+	let ids = [first.id(), second.id()];
+	drop((first, second));
+
+	// A library folder whose config cannot be parsed.
+	let broken = libraries_dir.join("Broken.winglibrary");
+	tokio::fs::create_dir_all(&broken).await?;
+	tokio::fs::write(broken.join("library.json"), "{ not json").await?;
+	// A folder that is not a library at all.
+	tokio::fs::create_dir_all(libraries_dir.join("Notes")).await?;
+
+	assert_eq!(
+		core.libraries.count_library_directories().await,
+		existing + 3
+	);
+	let discovered = core.libraries.scan_for_libraries().await?;
+	assert_eq!(
+		discovered.len(),
+		existing + 2,
+		"the broken library is skipped"
+	);
+	for id in ids {
+		let library = discovered
+			.iter()
+			.find(|library| library.config.id == id)
+			.expect("created library discovered");
+		// It is open, so its lock file is live.
+		assert!(library.is_locked);
+	}
+
+	// Loading while they are open changes nothing.
+	assert_eq!(core.libraries.load_all(core.context.clone()).await?, 0);
+
+	core.libraries.close_all().await?;
+	assert!(core.libraries.get_open_libraries().await.is_empty());
+
+	let mut events = core.events.subscribe();
+	assert_eq!(
+		core.libraries.load_all(core.context.clone()).await?,
+		existing + 2
+	);
+	let opened: Vec<Uuid> = core.libraries.list().await.iter().map(|l| l.id()).collect();
+	assert_eq!(opened.len(), existing + 2);
+	assert!(ids.iter().all(|id| opened.contains(id)));
+
+	let failure = tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			if let Ok(Event::LibraryLoadFailed {
+				path,
+				error_type,
+				id,
+				..
+			}) = events.recv().await
+			{
+				return (path, error_type, id);
+			}
+		}
+	})
+	.await?;
+	assert_eq!(failure.0, broken);
+	assert_eq!(failure.1, "ConfigError");
+	assert!(failure.2.is_none(), "a broken config has no readable ID");
+
+	core.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn legacy_database_name_is_migrated_on_open() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library = create(&core, "Legacy Db").await?;
+	let (id, path) = (library.id(), library.path().to_path_buf());
+	core.libraries.close_library(id).await?;
+	drop(library);
+
+	tokio::fs::rename(path.join("library.db"), path.join("database.db")).await?;
+	let reopened = core
+		.libraries
+		.open_library(&path, core.context.clone())
+		.await?;
+	assert_eq!(reopened.id(), id);
+	assert!(path.join("library.db").exists());
+	assert!(!path.join("database.db").exists());
+	core.libraries.close_library(id).await?;
+	drop(reopened);
+
+	// With both names present the manager cannot tell which one is current.
+	tokio::fs::copy(path.join("library.db"), path.join("database.db")).await?;
+	let Err(err) = core
+		.libraries
+		.open_library(&path, core.context.clone())
+		.await
+	else {
+		panic!("two databases are ambiguous, yet the library opened");
+	};
+	assert!(err.to_string().contains("database.db"), "error: {err}");
+
+	core.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn shared_library_keeps_its_id_and_initial_device() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library_id = Uuid::new_v4();
+	let peer = Uuid::new_v4();
+
+	assert!(matches!(
+		core.libraries
+			.create_library_with_id(Uuid::new_v4(), "", None, core.context.clone())
+			.await,
+		Err(LibraryError::InvalidName(_))
+	));
+
+	let library = core
+		.libraries
+		.create_library_with_id_and_initial_device(
+			library_id,
+			"Shared",
+			Some("from a peer".into()),
+			peer,
+			"Peer Laptop".into(),
+			"peer-laptop".into(),
+			"Linux".into(),
+			Some("6.1".into()),
+			Some("ThinkPad".into()),
+			Some("Ryzen".into()),
+			Some("x86_64".into()),
+			Some(8),
+			Some(16),
+			Some(3_600),
+			Some(32 * 1024 * 1024 * 1024),
+			Some("Laptop".into()),
+			Some("Lenovo".into()),
+			Some(vec!["Radeon".into()]),
+			Some("SSD".into()),
+			Some(512 * 1024 * 1024 * 1024),
+			Some(8 * 1024 * 1024 * 1024),
+			core.context.clone(),
+		)
+		.await?;
+	assert_eq!(library.id(), library_id);
+	assert_eq!(
+		library.config().await.description.as_deref(),
+		Some("from a peer")
+	);
+
+	let device = entities::device::Entity::find()
+		.filter(entities::device::Column::Uuid.eq(peer))
+		.one(library.db().conn())
+		.await?
+		.expect("the initial device is registered");
+	assert_eq!(device.slug, "peer-laptop");
+	assert_eq!(device.name, "Peer Laptop");
+
+	// The local device is registered too, under a slug that does not collide.
+	let local = core.device.device_id()?;
+	assert!(entities::device::Entity::find()
+		.filter(entities::device::Column::Uuid.eq(local))
+		.one(library.db().conn())
+		.await?
+		.is_some());
+
+	assert!(matches!(
+		core.libraries
+			.create_library_with_id_and_initial_device(
+				Uuid::new_v4(),
+				"",
+				None,
+				peer,
+				"Peer Laptop".into(),
+				"peer-laptop".into(),
+				"Linux".into(),
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				None,
+				core.context.clone(),
+			)
+			.await,
+		Err(LibraryError::InvalidName(_))
+	));
+
+	core.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn deleting_without_data_closes_the_library() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let kept = create(&core, "Kept Data").await?;
+	let removed = create(&core, "Removed Data").await?;
+	let (kept_id, kept_path) = (kept.id(), kept.path().to_path_buf());
+	let (removed_id, removed_path) = (removed.id(), removed.path().to_path_buf());
+	drop(removed);
+
+	let mut events = core.events.subscribe();
+	core.libraries.delete_library(kept_id, false).await?;
+	assert!(core.libraries.get_library(kept_id).await.is_none());
+	assert!(kept_path.join("library.json").exists());
+	// The library closed even though this test still holds a reference to it: its
+	// database pool is shut and its lock released, so the folder opens again.
+	assert!(kept.db().conn().ping().await.is_err());
+	assert!(!kept_path.join(".winglibrary.lock").exists());
+	drop(kept);
+	let reopened = core
+		.libraries
+		.open_library(&kept_path, core.context.clone())
+		.await?;
+	assert_eq!(reopened.id(), kept_id);
+
+	core.libraries.delete_library(removed_id, true).await?;
+	assert!(!removed_path.exists());
+	assert!(matches!(
+		core.libraries.delete_library(removed_id, true).await,
+		Err(LibraryError::NotFound(_))
+	));
+
+	let mut deleted = Vec::new();
+	while let Ok(event) = events.try_recv() {
+		if let Event::LibraryDeleted {
+			id, deleted_data, ..
+		} = event
+		{
+			deleted.push((id, deleted_data));
+		}
+	}
+	assert_eq!(deleted, vec![(kept_id, false), (removed_id, true)]);
+
+	core.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn statistics_and_thumbnails_of_an_open_library() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library = create(&core, "Stats").await?;
+
+	let stats = library.calculate_statistics_for_query().await?;
+	assert_eq!(stats.total_files, 0);
+	assert_eq!(stats.location_count, 0);
+	assert_eq!(stats.tag_count, 0);
+	assert_eq!(stats.thumbnail_count, 0);
+	assert!(stats.device_count >= 1, "this device is registered");
+	assert!(stats.database_size > 0);
+
+	// Thumbnails shard by the first four characters of the content ID.
+	let cas_id = "abcdef0123";
+	let path = library.thumbnail_path(cas_id, 256);
+	assert!(path.ends_with("thumbnails/ab/cd/abcdef0123_256.webp"));
+	assert_eq!(library.thumbnail_path_legacy(cas_id), path);
+	assert!(library
+		.thumbnail_path("ab", 128)
+		.ends_with("thumbnails/ab_128.webp"));
+
+	assert!(!library.has_thumbnail(cas_id, 256).await);
+	assert!(library
+		.get_best_thumbnail(cas_id, &[256, 512])
+		.await?
+		.is_none());
+	library.save_thumbnail(cas_id, 256, b"small").await?;
+	library.save_thumbnail(cas_id, 512, b"large").await?;
+	assert!(library.has_all_thumbnails(cas_id, &[256, 512]).await);
+	assert!(!library.has_all_thumbnails(cas_id, &[256, 1024]).await);
+	assert_eq!(library.get_thumbnail(cas_id, 256).await?, b"small");
+	assert_eq!(
+		library.get_best_thumbnail(cas_id, &[128, 256, 512]).await?,
+		Some((512, b"large".to_vec()))
+	);
+	assert!(library.get_thumbnail(cas_id, 1024).await.is_err());
+
+	let stats = library.calculate_statistics_for_query().await?;
+	assert_eq!(stats.thumbnail_count, 2);
+	assert_eq!(stats.sidecar_count, 2);
+	assert_eq!(stats.sidecar_size, 10);
+
+	// Statistics written through the config survive a reload from disk.
+	library
+		.update_statistics(|stats| stats.total_files = 42)
+		.await?;
+	library.reload_config().await?;
+	assert_eq!(library.config().await.statistics.total_files, 42);
+	assert_eq!(library.get_statistics().await.total_files, 42);
+
+	// Slugs get a numeric suffix until they are unique.
+	let existing = vec!["laptop".to_string(), "laptop-2".to_string()];
+	assert_eq!(Library::ensure_unique_slug("desktop", &existing), "desktop");
+	assert_eq!(Library::ensure_unique_slug("laptop", &existing), "laptop-3");
+
+	let peer = Uuid::new_v4();
+	library.cache_device("peer-phone".into(), peer)?;
+
+	core.shutdown().await?;
+	Ok(())
+}
