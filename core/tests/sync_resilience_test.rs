@@ -75,9 +75,13 @@ async fn disconnect_then_reconnect_converges_after_backlog() -> anyhow::Result<(
 	Ok(())
 }
 
+// Entries are device-owned, so peers exchange them as state changes. Replaying the
+// exact record Alice sent, twice, must leave Bob with one row and no new entries.
 #[tokio::test]
-async fn shared_change_replay_is_idempotent() -> anyhow::Result<()> {
-	use wing_core::infra::sync::{registry, ChangeType, SharedChangeEntry, SystemTimeSource, HLC};
+async fn state_change_replay_is_idempotent() -> anyhow::Result<()> {
+	use wing_core::service::{
+		network::protocol::sync::messages::SyncMessage, sync::state::StateChangeMessage,
+	};
 
 	let harness = TwoDeviceHarnessBuilder::new("sync_idempotent_replay")
 		.await?
@@ -91,30 +95,73 @@ async fn shared_change_replay_is_idempotent() -> anyhow::Result<()> {
 		.await?;
 	harness.wait_for_sync(Duration::from_secs(30)).await?;
 
+	// Entries store the stem and the extension apart.
 	let entry = entities::entry::Entity::find()
-		.filter(entities::entry::Column::Name.eq("replay.txt"))
+		.filter(entities::entry::Column::Name.eq("replay"))
+		.filter(entities::entry::Column::Extension.eq("txt"))
 		.one(harness.library_bob.db().conn())
 		.await?
 		.ok_or_else(|| anyhow::anyhow!("replay.txt missing on bob"))?;
+	let entry_uuid = entry.uuid.expect("indexed entries have a UUID");
+
+	let sent = harness
+		.transport_alice
+		.get_messages_between(harness.device_alice_id, harness.device_bob_id)
+		.await;
+	let mut replays: Vec<StateChangeMessage> = Vec::new();
+	for message in sent {
+		match message {
+			SyncMessage::StateChange {
+				model_type,
+				record_uuid,
+				device_id,
+				data,
+				timestamp,
+				..
+			} if model_type == "entry" && record_uuid == entry_uuid => {
+				replays.push(StateChangeMessage {
+					model_type,
+					record_uuid,
+					device_id,
+					data,
+					timestamp,
+				});
+			}
+			SyncMessage::StateBatch {
+				model_type,
+				device_id,
+				records,
+				..
+			} if model_type == "entry" => {
+				for record in records.into_iter().filter(|r| r.uuid == entry_uuid) {
+					replays.push(StateChangeMessage {
+						model_type: model_type.clone(),
+						record_uuid: record.uuid,
+						device_id,
+						data: record.data,
+						timestamp: record.timestamp,
+					});
+				}
+			}
+			_ => {}
+		}
+	}
+	let last = replays
+		.pop()
+		.ok_or_else(|| anyhow::anyhow!("alice never sent replay.txt to bob"))?;
 
 	let count_before = entities::entry::Entity::find()
 		.count(harness.library_bob.db().conn())
 		.await?;
 
-	let change = SharedChangeEntry {
-		hlc: HLC::now(harness.device_alice_id, &SystemTimeSource),
-		model_type: "entry".to_string(),
-		record_uuid: entry.uuid.expect("indexed entries have a UUID"),
-		change_type: ChangeType::Update,
-		data: serde_json::to_value(&entry)?,
-	};
-
+	let peer = harness
+		.library_bob
+		.sync_service()
+		.ok_or_else(|| anyhow::anyhow!("bob has no sync service"))?
+		.peer_sync()
+		.clone();
 	for _ in 0..2 {
-		registry::apply_shared_change(
-			change.clone(),
-			std::sync::Arc::new(harness.library_bob.db().conn().clone()),
-		)
-		.await?;
+		peer.apply_state_change(last.clone()).await?;
 	}
 
 	let count_after = entities::entry::Entity::find()
@@ -123,10 +170,12 @@ async fn shared_change_replay_is_idempotent() -> anyhow::Result<()> {
 	assert_eq!(count_before, count_after);
 
 	let replayed = entities::entry::Entity::find()
-		.filter(entities::entry::Column::Uuid.eq(entry.uuid))
+		.filter(entities::entry::Column::Uuid.eq(entry_uuid))
 		.all(harness.library_bob.db().conn())
 		.await?;
 	assert_eq!(replayed.len(), 1);
+	assert_eq!(replayed[0].content_id.is_some(), entry.content_id.is_some());
+	assert_eq!(replayed[0].parent_id, entry.parent_id);
 
 	Ok(())
 }

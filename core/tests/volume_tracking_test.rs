@@ -481,30 +481,38 @@ async fn test_automatic_system_volume_tracking() {
 		.await
 		.expect("Failed to get tracked volumes");
 
-	// Get system volumes that are user-visible (non-hidden system volumes)
-	let system_volumes: Vec<_> = core
-		.volumes
-		.get_system_volumes()
-		.await
-		.into_iter()
-		.filter(|v| v.is_user_visible)
+	// Only eligible volumes (user-visible Primary or UserData) are tracked on creation.
+	// Other user-visible system mounts, such as a btrfs subvolume at /swap, stay untracked
+	// until the user tracks them.
+	let all_volumes = core.volumes.get_all_volumes().await;
+	let eligible: Vec<_> = all_volumes
+		.iter()
+		.filter(|v| v.auto_track_eligible)
 		.collect();
-
 	info!(
-		"Found {} user-visible system volumes, {} tracked volumes",
-		system_volumes.len(),
+		"Found {} auto-track eligible volumes, {} tracked volumes",
+		eligible.len(),
 		tracked_volumes.len()
 	);
 
-	// Verify user-visible system volumes are auto-tracked
-	for sys_vol in &system_volumes {
-		let is_tracked = tracked_volumes
-			.iter()
-			.any(|tv| tv.fingerprint == sys_vol.fingerprint);
+	for volume in &eligible {
 		assert!(
-			is_tracked,
-			"User-visible system volume '{}' should be automatically tracked",
-			sys_vol.name
+			tracked_volumes
+				.iter()
+				.any(|tv| tv.fingerprint == volume.fingerprint),
+			"Eligible volume '{}' should be automatically tracked",
+			volume.name
+		);
+	}
+	for tracked in &tracked_volumes {
+		let volume = all_volumes
+			.iter()
+			.find(|v| v.fingerprint == tracked.fingerprint)
+			.unwrap_or_else(|| panic!("tracked volume {} is not detected", tracked.fingerprint));
+		assert!(
+			volume.auto_track_eligible,
+			"Volume '{}' is not eligible but was tracked automatically",
+			volume.name
 		);
 	}
 

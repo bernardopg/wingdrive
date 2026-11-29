@@ -1,5 +1,30 @@
 # Bugs encontrados na ampliação de cobertura
 
+## An interrupted indexing job loses a batch of files when it resumes
+
+- Status: fixed on 2026-11-29, Linux, on `96326729e`. `job_resumption_integration_test` interrupted Content-mode indexing of 4,800 generated files after two Processing progress events, restarted the core and resumed the job. The finished index held 3,800 files.
+- Location: `core/src/ops/indexing/phases/processing.rs`, the batch loop of `run_processing_phase`.
+- Reproduction: start indexing a folder of more than 1,000 files and quit the daemon, or pause the job, while it reports "Processing". After the resume, the job completes, but the files of the batch it was writing are not in the library until a later rescan finds them.
+- Cause: the loop took the batch out of the job state with `pop()` before it wrote it. The interruption rolled back the batch's transaction, and the checkpoint saved the state without the batch.
+- Fix: the loop reads the last batch and removes it from the state only after its transaction commits, so a resumed job writes it again. Change detection skips the batches that were already committed.
+- Tests: `job_resumption_integration_test` checks the file count and content identities after each resume.
+
+## An interrupted content identification leaves files without a content identity
+
+- Status: fixed on 2026-11-29, Linux, on `96326729e`. The same test, interrupted after two Content Identification events, ended with 89 of 4,800 files without a content identity.
+- Location: `core/src/ops/indexing/phases/content.rs`, `run_content_phase`.
+- Reproduction: interrupt Content-mode indexing during content identification and resume it. The job completes, but the files of the chunk it was hashing keep no content identity, so duplicate detection, content kinds and thumbnails skip them.
+- Cause: the loop drained the chunk of 100 files out of the job state before it hashed and linked them.
+- Fix: the chunk stays in the state until it is linked and synced. Linking an entry again reuses its identity, so the repeat is harmless.
+- Tests: `job_resumption_integration_test`.
+
+## WASM extensions built with the SDK do not load
+
+- Status: fixed on 2026-11-29, Linux, on `96326729e`. `wasm_extension_test` and `wasm_job_execution_test`, which CI never ran, failed with `unknown import` for `spacedrive.job_checkpoint` on the committed `test_extension.wasm`. Rebuilt from source, the extension failed with `unknown import` for `__wbindgen_placeholder__.__wbindgen_describe`.
+- Location: `crates/sdk/Cargo.toml` and `extensions/test-extension/test_extension.wasm`.
+- Cause: the committed binary predates the rename of the host module to `wingdrive`. The SDK also turned on uuid's `js` feature on wasm32, which links wasm-bindgen; the extension host provides no wasm-bindgen imports.
+- Fix: the SDK uses uuid only as a type, without `v4` and `js`, and the test extension is rebuilt from source. Both tests pass and run in CI.
+- Tests: `wasm_extension_test`, `wasm_job_execution_test`.
 ## Recents and empty-query searches return paths without the file extension
 
 - Status: fixed on 2026-11-29, Linux, on `a7b108e18`. `files_rpc_e2e_test::search_scoped_to_a_location_never_returns_other_locations` saw `work/budget` and `work/report` for `budget.csv` and `report.txt`.

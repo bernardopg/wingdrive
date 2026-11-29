@@ -1,220 +1,51 @@
-//! Test that verifies ResourceChanged events are emitted during indexing
+//! Content indexing announces every indexed file through `ResourceChangedBatch`
+//! events, which feed the explorer's normalized cache.
 //!
-//! This test indexes a directory and collects all ResourceChanged events
-//! to verify the normalized cache event system works end-to-end.
+//! The test indexes a generated folder tree, waits for the indexer to finish and
+//! checks that each file was announced, that each announcement carries the entry's
+//! UUID and that the job reported its start and completion once.
+
+use std::{
+	collections::{BTreeSet, HashMap},
+	time::Duration,
+};
 
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
-use std::{collections::HashMap, sync::Arc, time::Duration};
 use tempfile::TempDir;
-use tokio::time::timeout;
+use uuid::Uuid;
 use wing_core::{
-	infra::{
-		db::entities,
-		event::{Event, EventSubscriber},
-	},
+	infra::{db::entities, event::Event},
 	location::{create_location, IndexMode, LocationCreateArgs},
 	Core,
 };
 
-/// Test fixture that tracks all ResourceChanged events
-struct EventCollector {
-	events: Arc<tokio::sync::Mutex<Vec<Event>>>,
-	subscriber: EventSubscriber,
-}
-
-impl EventCollector {
-	fn new(event_bus: &Arc<wing_core::infra::event::EventBus>) -> Self {
-		Self {
-			events: Arc::new(tokio::sync::Mutex::new(Vec::new())),
-			subscriber: event_bus.subscribe(),
-		}
-	}
-
-	async fn collect_events(&mut self, duration: Duration) {
-		let events = self.events.clone();
-		let mut event_count = 0;
-		let mut batch_event_count = 0;
-
-		let timeout_result = timeout(duration, async {
-			loop {
-				match self.subscriber.recv().await {
-					Ok(event) => {
-						event_count += 1;
-
-						// Log the event
-						match &event {
-							Event::ResourceChanged { resource_type, .. } => {
-								eprintln!("Received ResourceChanged event: {}", resource_type);
-							}
-							Event::ResourceChangedBatch {
-								resource_type,
-								resources,
-								metadata: _,
-							} => {
-								batch_event_count += 1;
-								let count = if let Some(arr) = resources.as_array() {
-									arr.len()
-								} else {
-									0
-								};
-								eprintln!(
-									"Received ResourceChangedBatch event #{}: {} ({} items)",
-									batch_event_count, resource_type, count
-								);
-							}
-							Event::IndexingCompleted { .. } => {
-								eprintln!("Indexing completed");
-							}
-							Event::JobCompleted { job_type, .. } => {
-								eprintln!("Job completed: {}", job_type);
-							}
-							_ => {}
-						}
-
-						// Store all events
-						events.lock().await.push(event);
-					}
-					Err(e) => {
-						eprintln!("️  Event receive error: {:?}", e);
-						eprintln!("    This might indicate dropped events or channel overflow!");
-						break;
-					}
-				}
-			}
-		})
-		.await;
-
-		if timeout_result.is_err() {
-			eprintln!(
-				"️  Event collection timed out (collected {} events, {} batch events)",
-				event_count, batch_event_count
-			);
-		}
-	}
-
-	async fn get_events(&self) -> Vec<Event> {
-		self.events.lock().await.clone()
-	}
-
-	/// Analyze collected events and return statistics
-	async fn analyze(&self) -> EventStats {
-		let events = self.events.lock().await;
-		let mut stats = EventStats::default();
-
-		for event in events.iter() {
-			match event {
-				Event::ResourceChanged { resource_type, .. } => {
-					*stats
-						.resource_changed
-						.entry(resource_type.clone())
-						.or_insert(0) += 1;
-				}
-				Event::ResourceChangedBatch {
-					resource_type,
-					resources,
-					metadata: _,
-				} => {
-					let count = if let Some(arr) = resources.as_array() {
-						arr.len()
-					} else {
-						1
-					};
-					*stats
-						.resource_changed_batch
-						.entry(resource_type.clone())
-						.or_insert(0) += count;
-				}
-				Event::IndexingStarted { .. } => {
-					stats.indexing_started += 1;
-				}
-				Event::IndexingCompleted { .. } => {
-					stats.indexing_completed += 1;
-				}
-				Event::JobStarted { job_type, .. } => {
-					*stats.jobs_started.entry(job_type.clone()).or_insert(0) += 1;
-				}
-				Event::JobCompleted { job_type, .. } => {
-					*stats.jobs_completed.entry(job_type.clone()).or_insert(0) += 1;
-				}
-				_ => {}
-			}
-		}
-
-		stats
-	}
-}
-
-#[derive(Debug, Default)]
-struct EventStats {
-	resource_changed: HashMap<String, usize>,
-	resource_changed_batch: HashMap<String, usize>,
-	indexing_started: usize,
-	indexing_completed: usize,
-	jobs_started: HashMap<String, usize>,
-	jobs_completed: HashMap<String, usize>,
-}
-
-impl EventStats {
-	fn print(&self) {
-		eprintln!("\nEvent Statistics:");
-		eprintln!("==================");
-
-		eprintln!("\nResourceChanged events:");
-		if self.resource_changed.is_empty() {
-			eprintln!("  (none)");
-		}
-		for (resource_type, count) in &self.resource_changed {
-			eprintln!("  {} → {} events", resource_type, count);
-		}
-
-		eprintln!("\nResourceChangedBatch events:");
-		if self.resource_changed_batch.is_empty() {
-			eprintln!("  (none)");
-		}
-		for (resource_type, count) in &self.resource_changed_batch {
-			eprintln!("  {} → {} resources", resource_type, count);
-		}
-
-		eprintln!("\nIndexing events:");
-		eprintln!("  Started: {}", self.indexing_started);
-		eprintln!("  Completed: {}", self.indexing_completed);
-
-		eprintln!("\n️  Job events:");
-		eprintln!("  Started:");
-		for (job_type, count) in &self.jobs_started {
-			eprintln!("    {} → {}", job_type, count);
-		}
-		eprintln!("  Completed:");
-		for (job_type, count) in &self.jobs_completed {
-			eprintln!("    {} → {}", job_type, count);
-		}
-	}
-}
+const FOLDERS: usize = 3;
+const FILES_PER_FOLDER: usize = 8;
 
 #[tokio::test]
-async fn test_resource_events_during_indexing(
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	tracing_subscriber::fmt().with_test_writer().init();
-	eprintln!("\nStarting resource events test\n");
-
-	// Setup
+async fn content_indexing_announces_every_file() -> anyhow::Result<()> {
 	let temp_dir = TempDir::new()?;
-	let core = Core::new(temp_dir.path().to_path_buf()).await?;
-
-	// Create library
+	// Locations live next to the data dir, not in it: the walk skips the daemon's own data.
+	let core = Core::new(temp_dir.path().join("data"))
+		.await
+		.map_err(|e| anyhow::anyhow!("{e}"))?;
 	let library = core
 		.libraries
-		.create_library("Resource Events Test Library", None, core.context.clone())
+		.create_library("Resource Events", None, core.context.clone())
 		.await?;
 
-	eprintln!("Created test library");
+	let fixture = temp_dir.path().join("fixture");
+	let mut expected = BTreeSet::new();
+	for folder in 0..FOLDERS {
+		let dir = fixture.join(format!("folder-{folder}"));
+		tokio::fs::create_dir_all(&dir).await?;
+		for file in 0..FILES_PER_FOLDER {
+			let name = format!("note-{folder}-{file}");
+			tokio::fs::write(dir.join(format!("{name}.txt")), format!("{folder}/{file}")).await?;
+			expected.insert(name);
+		}
+	}
 
-	// Use Desktop directory for real-world testing
-	let desktop_path = dirs::desktop_dir().expect("Could not find Desktop directory");
-
-	eprintln!("Using Desktop directory: {:?}", desktop_path);
-
-	// Register device
 	let db = library.db();
 	let device = core.device.to_device()?;
 	let device_record = match entities::device::Entity::find()
@@ -224,68 +55,86 @@ async fn test_resource_events_during_indexing(
 	{
 		Some(existing) => existing,
 		None => {
-			let device_model: entities::device::ActiveModel = device.into();
-			device_model.insert(db.conn()).await?
+			let model: entities::device::ActiveModel = device.into();
+			model.insert(db.conn()).await?
 		}
 	};
 
-	// Start event collection
-	let event_bus = core.events.clone();
-	let collection_handle = {
-		let mut collector = EventCollector::new(&event_bus);
-		tokio::spawn(async move {
-			collector.collect_events(Duration::from_secs(60)).await;
-			collector
-		})
-	};
-
-	tokio::time::sleep(Duration::from_millis(100)).await;
-
-	// Create location and start indexing with Content mode
-	eprintln!("Starting Content mode indexing on Desktop...");
-
-	let location_args = LocationCreateArgs {
-		path: desktop_path.clone(),
-		name: Some("Desktop Test Location".to_string()),
-		index_mode: IndexMode::Content, // Content mode with hashing
-	};
-
-	let _location_db_id = create_location(
+	let mut subscriber = core.events.subscribe();
+	create_location(
 		library.clone(),
 		&core.events,
-		location_args,
+		LocationCreateArgs {
+			path: fixture.clone(),
+			name: Some("Fixture".to_string()),
+			index_mode: IndexMode::Content,
+		},
 		device_record.id,
 	)
 	.await?;
 
-	eprintln!("Waiting for indexing to complete (up to 2 minutes)...");
+	let mut announced: HashMap<String, Uuid> = HashMap::new();
+	let mut jobs_started = 0;
+	let mut jobs_completed = 0;
+	let mut completed_files = None;
+	tokio::time::timeout(Duration::from_secs(120), async {
+		loop {
+			match subscriber.recv().await? {
+				Event::ResourceChangedBatch {
+					resource_type,
+					resources,
+					..
+				} if resource_type == "file" => {
+					for file in resources.as_array().into_iter().flatten() {
+						let name = file["name"].as_str().unwrap_or_default().to_string();
+						let id: Uuid = serde_json::from_value(file["id"].clone())?;
+						if let Some(previous) = announced.insert(name.clone(), id) {
+							assert_eq!(previous, id, "{name} was announced with two ids");
+						}
+					}
+				}
+				Event::JobStarted { job_type, .. } if job_type == "indexer" => jobs_started += 1,
+				// The location task emits IndexingCompleted after the job's own JobCompleted.
+				Event::IndexingCompleted { total_files, .. } => {
+					completed_files = Some(total_files);
+					return anyhow::Ok(());
+				}
+				Event::JobCompleted { job_type, .. } if job_type == "indexer" => {
+					jobs_completed += 1
+				}
+				Event::JobFailed { error, .. } => anyhow::bail!("indexing failed: {error}"),
+				_ => {}
+			}
+		}
+	})
+	.await
+	.map_err(|_| anyhow::anyhow!("indexing did not finish within 120s"))??;
 
-	// Wait longer for Desktop indexing
-	tokio::time::sleep(Duration::from_secs(120)).await;
+	assert_eq!(jobs_started, 1);
+	assert_eq!(jobs_completed, 1);
+	assert_eq!(completed_files, Some((FOLDERS * FILES_PER_FOLDER) as u64));
 
-	eprintln!("\nAnalyzing collected events...\n");
+	let announced_files: BTreeSet<String> = announced
+		.keys()
+		.filter(|name| name.starts_with("note-"))
+		.cloned()
+		.collect();
+	assert_eq!(announced_files, expected, "every file is announced once");
 
-	let collector = collection_handle.await.unwrap();
-	let stats = collector.analyze().await;
-	stats.print();
-
-	// Assertions
-	let total_events = collector.get_events().await.len();
-	eprintln!("\nTotal events received: {}", total_events);
-
-	let file_events = stats.resource_changed_batch.get("file").unwrap_or(&0);
-	eprintln!("File ResourceChangedBatch events: {}", file_events);
-
-	if *file_events > 0 {
-		eprintln!("\nSUCCESS: Normalized cache for Files is working!");
-		eprintln!(
-			"   Received {} file resource events during indexing",
-			file_events
-		);
-	} else {
-		eprintln!("\nFAIL: No file resource events received");
-		eprintln!("   The normalized cache system is not emitting file events");
+	// The cache matches events to listings by id, so the id must be the entry's UUID.
+	for (name, id) in announced
+		.iter()
+		.filter(|(name, _)| name.starts_with("note-"))
+	{
+		let entry = entities::entry::Entity::find()
+			.filter(entities::entry::Column::Uuid.eq(*id))
+			.one(db.conn())
+			.await?
+			.unwrap_or_else(|| panic!("announced id of {name} is not an entry"));
+		assert_eq!(&entry.name, name);
+		assert_eq!(entry.extension.as_deref(), Some("txt"));
 	}
 
+	core.shutdown().await.map_err(|e| anyhow::anyhow!("{e}"))?;
 	Ok(())
 }

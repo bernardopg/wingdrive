@@ -1,8 +1,8 @@
 //! Integration test for job resumption at various interruption points
 //!
-//! This test uses the WingDrive source code as deterministic test data and tests
-//! job resumption by interrupting indexing jobs at different phases and progress
-//! points, then verifying they can resume and complete successfully.
+//! This test generates a deterministic tree of files and tests job resumption by
+//! interrupting indexing jobs at different phases and progress points, then verifying
+//! they resume, complete and index every file exactly once.
 
 use std::{
 	path::{Path, PathBuf},
@@ -32,7 +32,7 @@ use wing_core::{
 #[derive(Debug, Clone)]
 enum InterruptionPoint {
 	/// Interrupt during discovery phase after N progress events
-	// Unused with the core/src dataset; see `interruption_points`.
+	// Unused with the generated dataset; see `interruption_points`.
 	#[allow(dead_code)]
 	DiscoveryAfterEvents(u32),
 	/// Interrupt during processing phase after N progress events
@@ -56,7 +56,7 @@ struct TestResult {
 
 /// Main integration test for job resumption with realistic data
 ///
-/// This test uses the WingDrive core/src directory as deterministic test data to simulate
+/// This test uses a generated tree of files as deterministic test data to simulate
 /// real-world indexing scenarios where users may interrupt jobs at any point. Each phase
 /// should generate multiple progress events, allowing us to test interruption and resumption
 /// at various points within each phase.
@@ -70,15 +70,16 @@ struct TestResult {
 async fn test_job_resumption_at_various_points() {
 	info!("Starting job resumption integration test");
 
-	// Prepare test data (uses WingDrive source code)
 	info!("Preparing test data");
-	let indexing_data_path = generate_test_data()
+	let fixture = tempfile::tempdir().expect("Failed to create the fixture folder");
+	let indexing_data_path = fixture.path().join("data");
+	let expected_files = generate_test_data(&indexing_data_path)
 		.await
 		.expect("Failed to prepare test data");
 
 	// Define interruption points to test with realistic event counts
 	// Use lower event counts for faster test execution
-	// No discovery point: discovery of core/src finishes in under 100ms, and the job
+	// No discovery point: discovery of the fixture finishes in under 100ms, and the job
 	// manager throttles JobProgress to one event per 100ms, so no Discovery event is
 	// ever emitted to interrupt on. Re-add it with a dataset whose walk takes seconds.
 	let interruption_points = vec![
@@ -98,9 +99,13 @@ async fn test_job_resumption_at_various_points() {
 			total_tests
 		);
 
-		let result =
-			test_single_interruption_point(&indexing_data_path, interruption_point.clone(), i)
-				.await;
+		let result = test_single_interruption_point(
+			&indexing_data_path,
+			expected_files,
+			interruption_point.clone(),
+			i,
+		)
+		.await;
 
 		results.push(result);
 
@@ -125,32 +130,30 @@ async fn test_job_resumption_at_various_points() {
 	info!("Test logs and data available in: test_data/");
 }
 
-/// Generate test data using WingDrive source code for deterministic testing
-async fn generate_test_data() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
-	// Use WingDrive core/src directory for deterministic cross-platform testing
-	let indexing_data_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.parent()
-		.ok_or("Failed to get project root")?
-		.join("core/src");
+/// Number of folders and files per folder in the generated dataset.
+///
+/// The processing and content phases report progress at most every 100ms, so the tree
+/// must be large enough for each phase to emit several events before it ends.
+const FIXTURE_FOLDERS: usize = 40;
+const FIXTURE_FILES_PER_FOLDER: usize = 120;
 
-	if !indexing_data_path.exists() {
-		return Err(format!(
-			"WingDrive core/src folder does not exist at: {}",
-			indexing_data_path.display()
-		)
-		.into());
+/// Writes a deterministic tree of small files with distinct contents.
+async fn generate_test_data(root: &Path) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
+	for folder in 0..FIXTURE_FOLDERS {
+		let dir = root.join(format!("folder_{folder:02}"));
+		tokio::fs::create_dir_all(&dir).await?;
+		for file in 0..FIXTURE_FILES_PER_FOLDER {
+			let body = format!("folder {folder} file {file}\n").repeat(16);
+			tokio::fs::write(dir.join(format!("file_{file:03}.txt")), body).await?;
+		}
 	}
-
-	info!(
-		"Using WingDrive core/src folder at: {}",
-		indexing_data_path.display()
-	);
-	Ok(indexing_data_path)
+	Ok((FIXTURE_FOLDERS * FIXTURE_FILES_PER_FOLDER) as u64)
 }
 
 /// Test a single interruption point scenario
 async fn test_single_interruption_point(
 	indexing_data_path: &Path,
+	expected_files: u64,
 	interruption_point: InterruptionPoint,
 	test_index: usize,
 ) -> TestResult {
@@ -230,7 +233,7 @@ async fn test_single_interruption_point(
 
 	// Phase 2: Resume and complete the job
 	let resume_result =
-		resume_and_complete_job(&test_setup, indexing_data_path, job_id, library_id).await;
+		resume_and_complete_job(&test_setup, expected_files, job_id, library_id).await;
 
 	match resume_result {
 		Ok((job_log_path, test_log_path)) => TestResult {
@@ -291,7 +294,7 @@ async fn start_and_interrupt_job(
 		.as_ref()
 		.ok_or("Action manager not initialized")?;
 
-	// Subscribe before dispatching: discovery of core/src finishes in tens of
+	// Subscribe before dispatching: discovery of the fixture finishes in tens of
 	// milliseconds, so a subscription made after dispatch returns misses it.
 	let mut event_rx = core_context.events.subscribe();
 
@@ -491,7 +494,7 @@ async fn start_and_interrupt_job(
 /// Resume and complete the interrupted job
 async fn resume_and_complete_job(
 	test_setup: &IntegrationTestSetup,
-	_indexing_data_path: &Path,
+	expected_files: u64,
 	job_id: Uuid,
 	library_id: Uuid,
 ) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error + Send + Sync>> {
@@ -539,8 +542,9 @@ async fn resume_and_complete_job(
 					.env()
 					.log_file_path(&format!("{}.log", test_setup.env().test_name));
 
-				// Shutdown core
+				let verified = verify_index(library, expected_files).await;
 				core.shutdown().await?;
+				verified?;
 
 				return Ok((job_log_path, test_log_path));
 			}
@@ -694,8 +698,9 @@ async fn resume_and_complete_job(
 				.env()
 				.log_file_path(&format!("{}.log", test_setup.env().test_name));
 
-			// Shutdown core
+			let verified = verify_index(library, expected_files).await;
 			core.shutdown().await?;
+			verified?;
 
 			Ok((job_log_path, test_log_path))
 		}
@@ -715,6 +720,29 @@ async fn resume_and_complete_job(
 }
 
 /// Analyze and report test results
+/// Checks the files the resumed job left against the fixture: a resume that drops
+/// pending work leaves files unindexed or without a content identity.
+async fn verify_index(
+	library: &wing_core::library::Library,
+	expected_files: u64,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+	use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+	use wing_core::infra::db::entities::entry;
+	let files = entry::Entity::find().filter(entry::Column::Kind.eq(0));
+	let indexed = files.clone().count(library.db().conn()).await?;
+	if indexed != expected_files {
+		return Err(format!("indexed {indexed} files, expected {expected_files}").into());
+	}
+	let unidentified = files
+		.filter(entry::Column::ContentId.is_null())
+		.count(library.db().conn())
+		.await?;
+	if unidentified != 0 {
+		return Err(format!("{unidentified} files have no content identity").into());
+	}
+	Ok(())
+}
+
 fn analyze_test_results(results: &[TestResult]) {
 	info!("=== Job Resumption Test Results ===");
 

@@ -82,6 +82,14 @@ impl CargoTestRunner {
 			return Ok(path.clone());
 		}
 
+		// The coordinator usually runs inside the test binary it needs. Reusing it keeps the
+		// packages, features and coverage instrumentation the outer `cargo test` chose; a
+		// fresh `cargo test --no-run` resolves another feature set and rebuilds the tree.
+		if let Some(path) = self.current_test_binary() {
+			self.test_binary_path = Some(path.clone());
+			return Ok(path);
+		}
+
 		println!("Building test binary for {}...", self.test_file_name);
 
 		// Run cargo test --no-run to build the test binary
@@ -129,6 +137,16 @@ impl CargoTestRunner {
 			"Could not find test binary path in cargo output for {}",
 			self.test_file_name
 		))
+	}
+
+	/// Returns the running executable when it is the test binary for `test_file_name`.
+	///
+	/// Cargo names test binaries `<file>-<hash>`, so the stem identifies the file.
+	fn current_test_binary(&self) -> Option<PathBuf> {
+		let path = std::env::current_exe().ok()?;
+		let stem = path.file_stem()?.to_str()?;
+		let (name, hash) = stem.rsplit_once('-')?;
+		(name == self.test_file_name && hash.chars().all(|c| c.is_ascii_hexdigit())).then_some(path)
 	}
 
 	/// Run all subprocesses and wait until success condition is met
