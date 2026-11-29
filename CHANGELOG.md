@@ -24,6 +24,9 @@ version in the workspace manifests and the matching `v*` git tag.
   top bar, opposite the logo; they were next to the logo.
 - Files in Recents open, copy and reveal again; their paths had lost the file extension.
 - `wing search --location` only returns files from that location; it searched the whole library.
+- Indexing that is paused, or stopped by quitting the app, finishes with every file when it
+  resumes. A resume during the Processing phase skipped up to 1,000 files until the next rescan,
+  and a resume during content identification left up to 100 files without a content identity.
 
 ## 3.9.0 — 2026-11-29
 

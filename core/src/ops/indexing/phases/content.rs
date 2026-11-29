@@ -69,7 +69,9 @@ pub async fn run_content_phase(
 		ctx.check_interrupt().await?;
 
 		let chunk_size = CHUNK_SIZE.min(state.entries_for_content.len());
-		let chunk: Vec<_> = state.entries_for_content.drain(..chunk_size).collect();
+		// The chunk leaves the checkpoint only after it is linked and synced, so an
+		// interruption mid-chunk identifies it again on resume instead of skipping it.
+		let chunk: Vec<_> = state.entries_for_content[..chunk_size].to_vec();
 		let chunk_len = chunk.len();
 
 		let indexer_progress = IndexerProgress {
@@ -283,6 +285,7 @@ pub async fn run_content_phase(
 			}
 		}
 
+		state.entries_for_content.drain(..chunk_len);
 		processed += chunk_len;
 		state.items_since_last_update += chunk_len as u64;
 

@@ -262,7 +262,9 @@ pub async fn run_processing_phase(
 	let mut total_processed = 0;
 	let mut batch_number = 0;
 
-	while let Some(batch) = state.entry_batches.pop() {
+	// The batch stays in the checkpoint until its transaction commits, so an
+	// interruption mid-batch processes it again on resume instead of dropping it.
+	while let Some(batch) = state.entry_batches.last().cloned() {
 		ctx.check_interrupt().await?;
 
 		batch_number += 1;
@@ -482,6 +484,7 @@ pub async fn run_processing_phase(
 		txn.commit().await.map_err(|e| {
 			JobError::execution(format!("Failed to commit processing transaction: {}", e))
 		})?;
+		state.entry_batches.pop();
 
 		// All entries now have UUIDs assigned during creation
 		// Sync directories and empty files immediately (sync-ready)
