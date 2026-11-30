@@ -14,8 +14,14 @@ fn receipt() -> Value {
 	json!({"id":TAG,"job_name":"fixture"})
 }
 
+/// A local path as the CLI sends it: made absolute, which adds a drive on Windows.
 fn path(p: &str) -> Value {
-	serde_json::to_value(WingPath::local(p)).unwrap()
+	serde_json::to_value(WingPath::local(std::path::absolute(p).unwrap())).unwrap()
+}
+
+/// A plain path string as the CLI sends it: made absolute, which adds a drive on Windows.
+fn abs(p: &str) -> Value {
+	Value::String(std::path::absolute(p).unwrap().to_string_lossy().into_owned())
 }
 
 fn tag() -> Value {
@@ -365,7 +371,7 @@ async fn library_rename_export_open_and_config() {
 		)],
 	)
 	.await;
-	assert_eq!(req[1]["path"], "/libs/Work.winglibrary");
+	assert_eq!(req[1]["path"], abs("/libs/Work.winglibrary"));
 	let settings = json!({"generate_thumbnails":true,"thumbnail_quality":80,"enable_ai_tagging":false,"sync_enabled":true,"encryption_enabled":false,"auto_track_system_volumes":true,"auto_track_external_volumes":false,"indexer":{"no_system_files":true,"no_git":true,"no_dev_dirs":true,"no_hidden":false,"gitignore":true,"only_images":false}});
 	ok(
 		&["wing", "library", "config", "show"],
@@ -822,7 +828,7 @@ async fn file_comparison_commands() {
 		)],
 	)
 	.await;
-	assert_eq!(req[1], json!({"left":"/a","right":"/b"}));
+	assert_eq!(req[1], json!({"left":abs("/a"),"right":abs("/b")}));
 	let req = ok(
 		&[
 			"wing",
