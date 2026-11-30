@@ -17,6 +17,10 @@
     "ios": {
       "bundleIdentifier": "com.wingdrive.app",
       "supportsTablet": true,
+      "infoPlist": {
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true
+      },
       "deploymentTarget": "18.0"
     },
     "android": {

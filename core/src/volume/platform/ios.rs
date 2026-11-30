@@ -26,6 +26,9 @@ use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 
 /// Storage information retrieved from iOS FileManager
 struct IosVolumeInfo {
+	/// The app's Documents directory: the only place in the sandbox the app can
+	/// write to, and the folder the Files app shows under the app's name.
+	documents_dir: PathBuf,
 	total_capacity: u64,
 	available_capacity: u64,
 }
@@ -55,6 +58,10 @@ fn query_device_storage() -> Result<IosVolumeInfo, String> {
 		}
 
 		let url: Retained<NSURL> = msg_send_id![&urls, objectAtIndex: 0usize];
+		let documents_path: Option<Retained<NSString>> = msg_send_id![&url, path];
+		let documents_dir = documents_path
+			.map(|p| PathBuf::from(p.to_string()))
+			.ok_or("Documents directory has no path")?;
 
 		// Create resource keys for querying storage
 		// Using the string constants directly as Foundation doesn't expose them in objc2 yet
@@ -100,6 +107,7 @@ fn query_device_storage() -> Result<IosVolumeInfo, String> {
 			.ok_or("Failed to get available capacity")?;
 
 		Ok(IosVolumeInfo {
+			documents_dir,
 			total_capacity: total,
 			available_capacity: available,
 		})
@@ -151,6 +159,8 @@ pub async fn detect_volumes(
 	// Create stable fingerprint using device name + total capacity + filesystem
 	// This remains stable across app restarts and reinstalls (unless user renames device
 	// or storage capacity changes due to device upgrade/replacement)
+	// The fingerprint keeps "/" so the volume keeps its ID across versions: the app
+	// container path changes on every reinstall.
 	let fingerprint = VolumeFingerprint::from_primary_volume(&PathBuf::from("/"), device_id);
 
 	// Generate stable UUID from fingerprint for consistent volume identification
@@ -165,8 +175,10 @@ pub async fn detect_volumes(
 		name: device_name.clone(),
 		library_id: None,
 		is_tracked: false,
-		mount_point: PathBuf::from("/"),
-		mount_points: vec![PathBuf::from("/")],
+		// The sandbox denies writes outside the app container, and the system root
+		// holds nothing the user owns, so the volume opens on the app's Documents.
+		mount_point: storage_info.documents_dir.clone(),
+		mount_points: vec![storage_info.documents_dir.clone()],
 		volume_type: VolumeType::Primary,
 		mount_type: MountType::System,
 		disk_type: DiskType::SSD,      // All iOS devices use flash storage
