@@ -664,3 +664,96 @@ fn read_commands_print_one_json_document() {
 		strict_json(&daemon, args);
 	}
 }
+
+#[test]
+fn added_operations_work_against_isolated_daemon() {
+	let daemon = Daemon::start();
+	let lib_id = create_library(&daemon, "cov10-ops");
+
+	assert_success(&daemon.run(&["library", "rename", "cov10-renamed"]));
+	let libraries = strict_json(&daemon, &["library", "list"]);
+	assert!(
+		libraries
+			.as_array()
+			.unwrap()
+			.iter()
+			.any(|lib| lib["id"] == lib_id.as_str() && lib["name"] == "cov10-renamed"),
+		"{libraries}"
+	);
+
+	let renamed = strict_json(&daemon, &["devices", "rename", "cov10-device"]);
+	assert_eq!(renamed["name"], "cov10-device");
+
+	assert_success(&daemon.run(&["library", "config", "set", "--no-hidden", "true"]));
+	let config = strict_json(&daemon, &["library", "config", "show"]);
+	assert_eq!(config["indexer"]["no_hidden"], true, "{config}");
+
+	assert_success(&daemon.run(&["settings", "set", "--theme", "dark"]));
+	let settings = strict_json(&daemon, &["settings", "show"]);
+	assert_eq!(settings["preferences"]["theme"], "dark", "{settings}");
+
+	let tag = strict_json(&daemon, &["tag", "create", "cov10-tag"]);
+	let tag_id = tag["tag_id"].as_str().expect("tag id").to_string();
+	let shown = strict_json(&daemon, &["tag", "show", &tag_id]);
+	assert_eq!(shown["tag"]["canonical_name"], "cov10-tag", "{shown}");
+	for args in [
+		&["tag", "children", tag_id.as_str()][..],
+		&["tag", "ancestors", tag_id.as_str()],
+		&["tag", "files", tag_id.as_str()],
+	] {
+		strict_json(&daemon, args);
+	}
+	let deleted = strict_json(&daemon, &["tag", "delete", &tag_id, "-y"]);
+	assert_eq!(deleted["deleted"], true, "{deleted}");
+
+	let left = daemon.data_dir().join("cov10-left");
+	let right = daemon.data_dir().join("cov10-right");
+	fs::create_dir_all(&left).unwrap();
+	fs::create_dir_all(&right).unwrap();
+	fs::write(left.join("only-left.txt"), "a").unwrap();
+	let created = strict_json(
+		&daemon,
+		&["file", "touch", left.join("new.txt").to_str().unwrap()],
+	);
+	assert!(created["path"].to_string().contains("new.txt"), "{created}");
+	assert!(left.join("new.txt").exists());
+	let compared = strict_json(
+		&daemon,
+		&[
+			"file",
+			"compare",
+			left.to_str().unwrap(),
+			right.to_str().unwrap(),
+		],
+	);
+	assert!(
+		compared["entries"].to_string().contains("only-left.txt"),
+		"{compared}"
+	);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		let target = left.join("only-left.txt");
+		assert_success(&daemon.run(&["file", "chmod", "600", target.to_str().unwrap()]));
+		let mode = fs::metadata(&target).unwrap().permissions().mode();
+		assert_eq!(mode & 0o777, 0o600);
+		let perms = strict_json(&daemon, &["file", "perms", target.to_str().unwrap()]);
+		assert_eq!(perms["mode"].as_u64().unwrap() & 0o777, 0o600, "{perms}");
+	}
+
+	for args in [
+		&["trash", "list"][..],
+		&["location", "suggested"],
+		&["file", "kinds"],
+		&["file", "templates"],
+		&["job", "active"],
+		&["sync", "activity"],
+		&["events", "kinds"],
+		&["media", "models", "list"],
+		&["sources", "list"],
+		&["sources", "adapters"],
+		&["volume", "list", "--all"],
+	] {
+		strict_json(&daemon, args);
+	}
+}

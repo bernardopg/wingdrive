@@ -6,11 +6,19 @@ use clap::Subcommand;
 use crate::util::prelude::*;
 
 use crate::context::Context;
+use wing_core::ops::config::library::{
+	get::LibrarySettingsOutput, GetLibraryConfigQueryInput, UpdateLibraryConfigOutput,
+};
 use wing_core::ops::libraries::{
 	create::{input::LibraryCreateInput, output::LibraryCreateOutput},
 	delete::output::LibraryDeleteOutput,
 	info::{output::LibraryInfoOutput, query::LibraryInfoQuery},
 	list::query::ListLibrariesQuery,
+};
+use wing_core::ops::libraries::{
+	export::output::LibraryExportOutput,
+	open::{LibraryOpenInput, LibraryOpenOutput},
+	rename::{action::LibraryRenameInput, output::LibraryRenameOutput},
 };
 use wing_core::ops::network::sync_setup::{
 	discovery::{output::DiscoverRemoteLibrariesOutput, query::DiscoverRemoteLibrariesInput},
@@ -32,6 +40,15 @@ pub enum LibraryCmd {
 	Switch(LibrarySwitchArgs),
 	/// Delete a library
 	Delete(LibraryDeleteArgs),
+	/// Rename a library
+	Rename(LibraryRenameArgs),
+	/// Export a library's database and settings to a folder
+	Export(LibraryExportArgs),
+	/// Open a library folder from disk and add it to WingDrive
+	Open(LibraryOpenArgs),
+	/// Show or change the current library's settings
+	#[command(subcommand)]
+	Config(LibraryConfigCmd),
 	/// Library sync setup commands
 	#[command(subcommand)]
 	SyncSetup(SyncSetupCmd),
@@ -193,36 +210,78 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 				println!("Deleted library {}", o.library_id);
 			});
 		}
+		LibraryCmd::Rename(args) => {
+			let library_id = target_library(ctx, args.library_id)?;
+			let ctx = ctx.clone().with_library_id(library_id);
+			let out: LibraryRenameOutput = execute_action!(
+				ctx,
+				LibraryRenameInput {
+					library_id,
+					new_name: args.name,
+				}
+			);
+			print_output!(ctx, &out, |o: &LibraryRenameOutput| {
+				println!("Renamed library '{}' to '{}'", o.old_name, o.new_name);
+			});
+		}
+		LibraryCmd::Export(args) => {
+			let library_id = target_library(ctx, args.library_id)?;
+			let ctx = ctx.clone().with_library_id(library_id);
+			let out: LibraryExportOutput = execute_action!(ctx, args.to_input(library_id));
+			print_output!(ctx, &out, |o: &LibraryExportOutput| {
+				println!(
+					"Exported library '{}' to {}",
+					o.library_name,
+					o.export_path.display()
+				);
+				for file in &o.exported_files {
+					println!("  {file}");
+				}
+			});
+		}
+		LibraryCmd::Open(args) => {
+			let out: LibraryOpenOutput = execute_core_action!(ctx, LibraryOpenInput::from(args));
+			print_output!(ctx, &out, |o: &LibraryOpenOutput| {
+				println!(
+					"Opened library {} ({}) at {}",
+					o.name,
+					o.library_id,
+					o.path.display()
+				);
+			});
+		}
+		LibraryCmd::Config(LibraryConfigCmd::Show) => {
+			let out: LibrarySettingsOutput = execute_query!(ctx, GetLibraryConfigQueryInput);
+			print_output!(ctx, &out, |o: &LibrarySettingsOutput| {
+				println!("generate-thumbnails: {}", o.generate_thumbnails);
+				println!("thumbnail-quality: {}", o.thumbnail_quality);
+				println!("ai-tagging: {}", o.enable_ai_tagging);
+				println!("sync: {}", o.sync_enabled);
+				println!("encryption: {}", o.encryption_enabled);
+				println!("auto-track-system-volumes: {}", o.auto_track_system_volumes);
+				println!(
+					"auto-track-external-volumes: {}",
+					o.auto_track_external_volumes
+				);
+				println!("no-system-files: {}", o.indexer.no_system_files);
+				println!("no-git: {}", o.indexer.no_git);
+				println!("no-dev-dirs: {}", o.indexer.no_dev_dirs);
+				println!("no-hidden: {}", o.indexer.no_hidden);
+				println!("gitignore: {}", o.indexer.gitignore);
+				println!("only-images: {}", o.indexer.only_images);
+			});
+		}
+		LibraryCmd::Config(LibraryConfigCmd::Set(args)) => {
+			let out: UpdateLibraryConfigOutput = execute_action!(ctx, args.to_input()?);
+			print_output!(ctx, &out, |o: &UpdateLibraryConfigOutput| {
+				println!("{}", o.message);
+			});
+		}
 		LibraryCmd::SyncSetup(cmd) => match cmd {
 			SyncSetupCmd::Discover(args) => {
 				let input: DiscoverRemoteLibrariesInput = args.into();
 				let out: DiscoverRemoteLibrariesOutput = execute_core_query!(ctx, input);
-				print_output!(ctx, &out, |o: &DiscoverRemoteLibrariesOutput| {
-					println!("Device: {} ({})", o.device_name, o.device_id);
-					println!("Online: {}", o.is_online);
-					println!();
-					if o.libraries.is_empty() {
-						println!("No libraries found on remote device");
-					} else {
-						println!("Remote Libraries ({}):", o.libraries.len());
-						println!("─────────────────────────────────────────");
-						for lib in &o.libraries {
-							println!();
-							println!("  Name: {}", lib.name);
-							println!("  ID: {}", lib.id);
-							if let Some(desc) = &lib.description {
-								println!("  Description: {}", desc);
-							}
-							println!("  Created: {}", lib.created_at.format("%Y-%m-%d %H:%M:%S"));
-							println!("  Files: {}", lib.statistics.total_files);
-							println!("  Locations: {}", lib.statistics.location_count);
-							println!("  Thumbnails: {}", lib.statistics.thumbnail_count);
-							if lib.statistics.total_size > 0 {
-								println!("  Size: {} bytes", lib.statistics.total_size);
-							}
-						}
-					}
-				});
+				print_output!(ctx, &out, print_discovered_libraries);
 			}
 			SyncSetupCmd::Setup(args) => {
 				let input = if args.is_interactive() {
@@ -257,11 +316,46 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 	Ok(())
 }
 
+/// The library a command names with `--library-id`, or the current one.
+fn target_library(ctx: &Context, library_id: Option<uuid::Uuid>) -> Result<uuid::Uuid> {
+	library_id
+		.or(ctx.library_id)
+		.ok_or_else(|| anyhow::anyhow!("No library specified and no current library set"))
+}
+
+/// Prints what `network.sync_setup.discover` found on a paired device.
+pub(crate) fn print_discovered_libraries(o: &DiscoverRemoteLibrariesOutput) {
+	println!("Device: {} ({})", o.device_name, o.device_id);
+	println!("Online: {}", o.is_online);
+	println!();
+	if o.libraries.is_empty() {
+		println!("No libraries found on remote device");
+	} else {
+		println!("Remote Libraries ({}):", o.libraries.len());
+		println!("─────────────────────────────────────────");
+		for lib in &o.libraries {
+			println!();
+			println!("  Name: {}", lib.name);
+			println!("  ID: {}", lib.id);
+			if let Some(desc) = &lib.description {
+				println!("  Description: {}", desc);
+			}
+			println!("  Created: {}", lib.created_at.format("%Y-%m-%d %H:%M:%S"));
+			println!("  Files: {}", lib.statistics.total_files);
+			println!("  Locations: {}", lib.statistics.location_count);
+			println!("  Thumbnails: {}", lib.statistics.thumbnail_count);
+			if lib.statistics.total_size > 0 {
+				println!("  Size: {} bytes", lib.statistics.total_size);
+			}
+		}
+	}
+}
+
 /// Device ID of the daemon the CLI is connected to.
 ///
 /// The daemon is the only reliable source: with `--instance` it keeps
 /// `device.json` under `instances/<name>`, not in the CLI's data directory.
-async fn daemon_device_id(ctx: &Context) -> Result<uuid::Uuid> {
+pub(crate) async fn daemon_device_id(ctx: &Context) -> Result<uuid::Uuid> {
 	let status: wing_core::ops::core::status::output::CoreStatus = execute_core_query!(ctx, ());
 	Ok(status.device_info.id)
 }

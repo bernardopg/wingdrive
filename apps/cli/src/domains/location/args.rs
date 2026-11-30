@@ -9,7 +9,8 @@ use wing_core::{
 		locations::{
 			add::action::LocationAddInput, export::LocationExportInput,
 			import::LocationImportInput, remove::action::LocationRemoveInput,
-			rescan::action::LocationRescanInput,
+			rescan::action::LocationRescanInput, EnableIndexingInput, JobType,
+			LocationTriggerJobInput, LocationUpdateInput,
 		},
 	},
 };
@@ -50,6 +51,93 @@ impl LocationAddArgs {
 	/// Check if interactive mode should be triggered
 	pub fn is_interactive(&self) -> bool {
 		self.path.is_none()
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct LocationRenameArgs {
+	pub location_id: Uuid,
+	/// New display name
+	pub name: String,
+}
+
+impl From<LocationRenameArgs> for LocationUpdateInput {
+	fn from(args: LocationRenameArgs) -> Self {
+		Self {
+			id: args.location_id,
+			name: Some(args.name),
+			job_policies: None,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct LocationEnableIndexingArgs {
+	pub location_id: Uuid,
+	/// Indexing mode
+	#[arg(long, value_enum, default_value_t = IndexModeArg::Deep)]
+	pub mode: IndexModeArg,
+}
+
+impl From<LocationEnableIndexingArgs> for EnableIndexingInput {
+	fn from(args: LocationEnableIndexingArgs) -> Self {
+		Self {
+			id: args.location_id,
+			index_mode: match args.mode {
+				IndexModeArg::Shallow => "shallow",
+				IndexModeArg::Content => "content",
+				IndexModeArg::Deep => "deep",
+			}
+			.to_string(),
+		}
+	}
+}
+
+/// Job that `wing location run` starts.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocationJobArg {
+	/// Generate thumbnails
+	Thumbnail,
+	/// Generate video scrub strips
+	Thumbstrip,
+	/// Read text in images
+	Ocr,
+	/// Transcribe audio and video
+	SpeechToText,
+	/// Detect objects in images
+	ObjectDetection,
+}
+
+impl From<LocationJobArg> for JobType {
+	fn from(arg: LocationJobArg) -> Self {
+		match arg {
+			LocationJobArg::Thumbnail => Self::Thumbnail,
+			LocationJobArg::Thumbstrip => Self::Thumbstrip,
+			LocationJobArg::Ocr => Self::Ocr,
+			LocationJobArg::SpeechToText => Self::SpeechToText,
+			LocationJobArg::ObjectDetection => Self::ObjectDetection,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct LocationRunArgs {
+	pub location_id: Uuid,
+	/// Job to run
+	#[arg(value_enum)]
+	pub job: LocationJobArg,
+	/// Run it even when the location's policy turns it off
+	#[arg(long)]
+	pub force: bool,
+}
+
+impl From<LocationRunArgs> for LocationTriggerJobInput {
+	fn from(args: LocationRunArgs) -> Self {
+		Self {
+			location_id: args.location_id,
+			job_type: args.job.into(),
+			force: args.force,
+		}
 	}
 }
 

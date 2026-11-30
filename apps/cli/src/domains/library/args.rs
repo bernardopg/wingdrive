@@ -1,5 +1,10 @@
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
 use uuid::Uuid;
+
+use wing_core::ops::config::library::UpdateLibraryConfigInput;
+use wing_core::ops::libraries::{export::input::LibraryExportInput, open::LibraryOpenInput};
 
 use wing_core::ops::libraries::{
 	create::input::LibraryCreateInput, delete::input::LibraryDeleteInput,
@@ -68,6 +73,133 @@ pub struct LibrarySwitchArgs {
 	/// Library name to switch to
 	#[arg(long)]
 	pub name: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct LibraryRenameArgs {
+	/// New name
+	pub name: String,
+	/// Library to rename; the current library if left out
+	#[arg(long)]
+	pub library_id: Option<Uuid>,
+}
+
+#[derive(Args, Debug)]
+pub struct LibraryExportArgs {
+	/// Folder to write the export into
+	pub path: PathBuf,
+	/// Library to export; the current library if left out
+	#[arg(long)]
+	pub library_id: Option<Uuid>,
+	/// Include thumbnails
+	#[arg(long)]
+	pub thumbnails: bool,
+	/// Include previews
+	#[arg(long)]
+	pub previews: bool,
+}
+
+impl LibraryExportArgs {
+	pub fn to_input(&self, library_id: Uuid) -> LibraryExportInput {
+		LibraryExportInput {
+			library_id,
+			export_path: std::path::absolute(&self.path).unwrap_or_else(|_| self.path.clone()),
+			include_thumbnails: self.thumbnails,
+			include_previews: self.previews,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct LibraryOpenArgs {
+	/// Library folder (`.winglibrary`) to open
+	pub path: PathBuf,
+}
+
+impl From<LibraryOpenArgs> for LibraryOpenInput {
+	fn from(args: LibraryOpenArgs) -> Self {
+		Self {
+			path: std::path::absolute(&args.path).unwrap_or(args.path),
+		}
+	}
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LibraryConfigCmd {
+	/// Show the current library's settings
+	Show,
+	/// Change the current library's settings; only the flags you pass change
+	Set(LibraryConfigSetArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct LibraryConfigSetArgs {
+	/// Generate thumbnails for media files
+	#[arg(long)]
+	pub generate_thumbnails: Option<bool>,
+	/// Thumbnail quality, 1 to 100
+	#[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
+	pub thumbnail_quality: Option<u8>,
+	/// Tag files with AI
+	#[arg(long)]
+	pub ai_tagging: Option<bool>,
+	/// Sync the library with paired devices
+	#[arg(long)]
+	pub sync: Option<bool>,
+	/// Track system volumes on their own
+	#[arg(long)]
+	pub auto_track_system_volumes: Option<bool>,
+	/// Track external volumes when they are connected
+	#[arg(long)]
+	pub auto_track_external_volumes: Option<bool>,
+	/// Skip system files when indexing
+	#[arg(long)]
+	pub no_system_files: Option<bool>,
+	/// Skip .git folders when indexing
+	#[arg(long)]
+	pub no_git: Option<bool>,
+	/// Skip development folders such as node_modules
+	#[arg(long)]
+	pub no_dev_dirs: Option<bool>,
+	/// Skip hidden files
+	#[arg(long)]
+	pub no_hidden: Option<bool>,
+	/// Follow .gitignore files
+	#[arg(long)]
+	pub gitignore: Option<bool>,
+	/// Index images only
+	#[arg(long)]
+	pub only_images: Option<bool>,
+}
+
+impl LibraryConfigSetArgs {
+	pub fn to_input(&self) -> anyhow::Result<UpdateLibraryConfigInput> {
+		let input = UpdateLibraryConfigInput {
+			generate_thumbnails: self.generate_thumbnails,
+			thumbnail_quality: self.thumbnail_quality,
+			enable_ai_tagging: self.ai_tagging,
+			sync_enabled: self.sync,
+			encryption_enabled: None,
+			auto_track_system_volumes: self.auto_track_system_volumes,
+			auto_track_external_volumes: self.auto_track_external_volumes,
+			no_system_files: self.no_system_files,
+			no_git: self.no_git,
+			no_dev_dirs: self.no_dev_dirs,
+			no_hidden: self.no_hidden,
+			gitignore: self.gitignore,
+			only_images: self.only_images,
+		};
+		let json = serde_json::to_value(&input)?;
+		if json
+			.as_object()
+			.is_some_and(|o| o.values().all(|v| v.is_null()))
+		{
+			anyhow::bail!(
+				"Pass at least one setting to change. See `wing library config set --help`."
+			);
+		}
+		Ok(input)
+	}
 }
 
 #[derive(Subcommand, Debug)]

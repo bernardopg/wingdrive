@@ -4,7 +4,9 @@ use uuid::Uuid;
 use wing_core::ops::tags::{
 	apply::input::{ApplyTagsInput, TagTargets},
 	create::input::CreateTagInput,
+	files_by_tag::GetFilesByTagInput,
 	search::input::SearchTagsInput,
+	UnapplyTagsInput,
 };
 
 #[derive(Args, Debug)]
@@ -69,10 +71,97 @@ impl From<TagSearchArgs> for SearchTagsInput {
 	}
 }
 
+#[derive(Args, Debug)]
+pub struct TagUntagArgs {
+	/// File IDs (the `id` that `wing file info` shows)
+	#[arg(required = true)]
+	pub entries: Vec<Uuid>,
+	/// Tag IDs to remove
+	#[arg(long, required = true)]
+	pub tags: Vec<Uuid>,
+}
+
+impl From<TagUntagArgs> for UnapplyTagsInput {
+	fn from(args: TagUntagArgs) -> Self {
+		Self {
+			entry_ids: args.entries,
+			tag_ids: args.tags,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct TagFilesArgs {
+	pub tag_id: Uuid,
+	/// Include files tagged with a child of this tag
+	#[arg(long)]
+	pub include_children: bool,
+	/// Skip tags applied with less confidence than this, from 0 to 1
+	#[arg(long, default_value_t = 0.0)]
+	pub min_confidence: f32,
+}
+
+impl From<TagFilesArgs> for GetFilesByTagInput {
+	fn from(args: TagFilesArgs) -> Self {
+		Self {
+			tag_id: args.tag_id,
+			include_children: args.include_children,
+			min_confidence: args.min_confidence,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct TagDeleteArgs {
+	pub tag_id: Uuid,
+	/// Do not ask for confirmation
+	#[arg(long, short = 'y')]
+	pub yes: bool,
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use clap::Parser;
+
+	#[derive(Parser)]
+	struct UntagCli {
+		#[command(flatten)]
+		args: TagUntagArgs,
+	}
+	#[derive(Parser)]
+	struct FilesCli {
+		#[command(flatten)]
+		args: TagFilesArgs,
+	}
+
+	#[test]
+	fn untag_takes_file_uuids_and_tag_ids() {
+		let id = "550e8400-e29b-41d4-a716-446655440000";
+		let input: UnapplyTagsInput = UntagCli::try_parse_from(["wing", id, "--tags", id])
+			.unwrap()
+			.args
+			.into();
+		assert_eq!(input.entry_ids.len(), 1);
+		assert_eq!(input.tag_ids.len(), 1);
+		assert!(UntagCli::try_parse_from(["wing", "1", "--tags", id]).is_err());
+		assert!(UntagCli::try_parse_from(["wing", id]).is_err());
+	}
+
+	#[test]
+	fn files_by_tag_defaults_to_direct_tags_at_any_confidence() {
+		let id = "550e8400-e29b-41d4-a716-446655440000";
+		let input: GetFilesByTagInput = FilesCli::try_parse_from(["wing", id]).unwrap().args.into();
+		assert!(!input.include_children);
+		assert_eq!(input.min_confidence, 0.0);
+		let input: GetFilesByTagInput =
+			FilesCli::try_parse_from(["wing", id, "--include-children", "--min-confidence", "0.5"])
+				.unwrap()
+				.args
+				.into();
+		assert!(input.include_children);
+		assert_eq!(input.min_confidence, 0.5);
+	}
 
 	#[derive(Parser)]
 	struct CreateCli {

@@ -1,0 +1,237 @@
+//! `wing settings`: the daemon's app settings, the ones the desktop shows under Settings.
+//!
+//! `wing config` holds the CLI's own settings in `cli.json`; this command reads and writes
+//! the daemon's `wingdrive.json` through the daemon, so the running services pick up the
+//! change.
+
+use anyhow::{bail, Result};
+use clap::{Args, Subcommand};
+
+use crate::context::Context;
+use crate::util::prelude::*;
+
+use wing_core::ops::config::app::{
+	get::AppConfigOutput, GetAppConfigQueryInput, UpdateAppConfigInput, UpdateAppConfigOutput,
+};
+
+#[derive(Subcommand, Debug)]
+pub enum SettingsCmd {
+	/// Show the daemon's settings
+	Show,
+	/// Change settings; only the flags you pass change
+	Set(SettingsSetArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct SettingsSetArgs {
+	/// Theme: system, light or dark
+	#[arg(long, value_parser = ["system", "light", "dark"])]
+	pub theme: Option<String>,
+	/// Interface language as a two-letter code, such as en or pt
+	#[arg(long)]
+	pub language: Option<String>,
+	/// Log level, such as info or debug
+	#[arg(long)]
+	pub log_level: Option<String>,
+	/// Send anonymous usage data
+	#[arg(long)]
+	pub telemetry: Option<bool>,
+	/// Run networking (pairing, sync, Wingdrop)
+	#[arg(long)]
+	pub networking: Option<bool>,
+	/// Watch for volumes being connected and removed
+	#[arg(long)]
+	pub volume_monitoring: Option<bool>,
+	/// Watch locations for file changes
+	#[arg(long)]
+	pub fs_watcher: Option<bool>,
+	/// Keep library statistics up to date
+	#[arg(long)]
+	pub statistics_listener: Option<bool>,
+	/// Write a log file for each job
+	#[arg(long)]
+	pub job_logging: Option<bool>,
+	/// Include debug lines in job logs
+	#[arg(long)]
+	pub job_logging_debug: Option<bool>,
+	/// Accept devices your paired devices vouch for
+	#[arg(long)]
+	pub auto_accept_vouched: Option<bool>,
+	/// Vouch for new devices to all paired devices
+	#[arg(long)]
+	pub auto_vouch_to_all: Option<bool>,
+	/// Seconds a vouch signature stays valid
+	#[arg(long)]
+	pub vouch_signature_max_age: Option<u64>,
+	/// Seconds to wait for an answer to a vouch
+	#[arg(long)]
+	pub vouch_response_timeout: Option<u64>,
+	/// Retries for queued vouches
+	#[arg(long)]
+	pub vouch_queue_retry_limit: Option<u32>,
+	/// Let paired devices offer files with Wingdrop
+	#[arg(long)]
+	pub wingdrop: Option<bool>,
+	/// Accept Wingdrop offers without asking
+	#[arg(long)]
+	pub wingdrop_auto_accept: Option<bool>,
+	/// Folder that receives Wingdrop files
+	#[arg(long)]
+	pub wingdrop_destination: Option<String>,
+	/// Turn Wingbot on or off
+	#[arg(long)]
+	pub wingbot: Option<bool>,
+	/// Wingbot server URL
+	#[arg(long)]
+	pub wingbot_url: Option<String>,
+	/// Wingbot agent that answers by default
+	#[arg(long)]
+	pub wingbot_agent: Option<String>,
+	/// Sender name Wingbot shows for you
+	#[arg(long)]
+	pub wingbot_sender_name: Option<String>,
+}
+
+impl SettingsSetArgs {
+	pub fn to_input(&self) -> Result<UpdateAppConfigInput> {
+		let input = UpdateAppConfigInput {
+			telemetry_enabled: self.telemetry,
+			log_level: self.log_level.clone(),
+			theme: self.theme.clone(),
+			language: self.language.clone(),
+			networking_enabled: self.networking,
+			volume_monitoring_enabled: self.volume_monitoring,
+			fs_watcher_enabled: self.fs_watcher,
+			statistics_listener_enabled: self.statistics_listener,
+			job_logging_enabled: self.job_logging,
+			job_logging_include_debug: self.job_logging_debug,
+			proxy_pairing_auto_accept_vouched: self.auto_accept_vouched,
+			proxy_pairing_auto_vouch_to_all: self.auto_vouch_to_all,
+			proxy_pairing_vouch_signature_max_age: self.vouch_signature_max_age,
+			proxy_pairing_vouch_response_timeout: self.vouch_response_timeout,
+			proxy_pairing_vouch_queue_retry_limit: self.vouch_queue_retry_limit,
+			wingdrop_enabled: self.wingdrop,
+			wingdrop_auto_accept: self.wingdrop_auto_accept,
+			wingdrop_destination: self.wingdrop_destination.clone(),
+			wingbot_enabled: self.wingbot,
+			wingbot_base_url: self.wingbot_url.clone(),
+			// The token stays out of the command line, where shell history would keep it.
+			wingbot_auth_token: None,
+			wingbot_default_agent_id: self.wingbot_agent.clone(),
+			wingbot_default_sender_name: self.wingbot_sender_name.clone(),
+		};
+		let json = serde_json::to_value(&input)?;
+		if json
+			.as_object()
+			.is_some_and(|o| o.values().all(|v| v.is_null()))
+		{
+			bail!("Pass at least one setting to change. See `wing settings set --help`.");
+		}
+		Ok(input)
+	}
+}
+
+pub async fn run(ctx: &Context, cmd: SettingsCmd) -> Result<()> {
+	match cmd {
+		SettingsCmd::Show => {
+			let mut out: AppConfigOutput = execute_core_query!(ctx, GetAppConfigQueryInput);
+			if out.wingbot.auth_token.is_some() {
+				out.wingbot.auth_token = Some("(set)".into());
+			}
+			print_output!(ctx, &out, print_settings);
+		}
+		SettingsCmd::Set(args) => {
+			let out: UpdateAppConfigOutput = execute_core_action!(ctx, args.to_input()?);
+			print_output!(ctx, &out, |o: &UpdateAppConfigOutput| {
+				println!("{}", o.message);
+				if o.requires_restart {
+					println!("Restart the daemon to apply it: wing restart");
+				}
+			});
+		}
+	}
+	Ok(())
+}
+
+fn print_settings(o: &AppConfigOutput) {
+	println!("data dir: {}", o.data_dir.display());
+	println!("theme: {}", o.preferences.theme);
+	println!("language: {}", o.preferences.language);
+	println!("log-level: {}", o.log_level);
+	println!("telemetry: {}", o.telemetry_enabled);
+	println!("networking: {}", o.services.networking_enabled);
+	println!(
+		"volume-monitoring: {}",
+		o.services.volume_monitoring_enabled
+	);
+	println!("fs-watcher: {}", o.services.fs_watcher_enabled);
+	println!(
+		"statistics-listener: {}",
+		o.services.statistics_listener_enabled
+	);
+	println!("job-logging: {}", o.job_logging.enabled);
+	println!("job-logging-debug: {}", o.job_logging.include_debug);
+	println!(
+		"auto-accept-vouched: {}",
+		o.proxy_pairing.auto_accept_vouched
+	);
+	println!("auto-vouch-to-all: {}", o.proxy_pairing.auto_vouch_to_all);
+	println!(
+		"vouch-signature-max-age: {}",
+		o.proxy_pairing.vouch_signature_max_age
+	);
+	println!(
+		"vouch-response-timeout: {}",
+		o.proxy_pairing.vouch_response_timeout
+	);
+	println!(
+		"vouch-queue-retry-limit: {}",
+		o.proxy_pairing.vouch_queue_retry_limit
+	);
+	println!("wingdrop: {}", o.wingdrop.enabled);
+	println!("wingdrop-auto-accept: {}", o.wingdrop.auto_accept);
+	println!(
+		"wingdrop-destination: {}",
+		o.wingdrop.effective_destination.display()
+	);
+	println!("wingbot: {}", o.wingbot.enabled);
+	println!("wingbot-url: {}", o.wingbot.base_url);
+	println!("wingbot-agent: {}", o.wingbot.default_agent_id);
+	println!("wingbot-sender-name: {}", o.wingbot.default_sender_name);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use clap::Parser;
+
+	#[derive(Parser)]
+	struct Cli {
+		#[command(flatten)]
+		args: SettingsSetArgs,
+	}
+
+	fn parse(args: &[&str]) -> Result<SettingsSetArgs, clap::Error> {
+		let mut argv = vec!["set"];
+		argv.extend_from_slice(args);
+		Cli::try_parse_from(argv).map(|c| c.args)
+	}
+
+	#[test]
+	fn set_sends_only_the_flags_given() {
+		let input = parse(&["--theme", "dark", "--networking", "false"])
+			.unwrap()
+			.to_input()
+			.unwrap();
+		assert_eq!(input.theme.as_deref(), Some("dark"));
+		assert_eq!(input.networking_enabled, Some(false));
+		assert!(input.language.is_none() && input.wingbot_auth_token.is_none());
+	}
+
+	#[test]
+	fn set_rejects_nothing_and_unknown_values() {
+		assert!(parse(&[]).unwrap().to_input().is_err());
+		assert!(parse(&["--theme", "blue"]).is_err());
+		assert!(parse(&["--wingdrop", "maybe"]).is_err());
+	}
+}

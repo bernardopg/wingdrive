@@ -1,8 +1,12 @@
 use clap::Args;
+
+use crate::domains::index::args::IndexScopeArg;
 use wing_core::{
 	ops::volumes::{
 		add_cloud::{CloudStorageConfig, VolumeAddCloudInput},
 		remove_cloud::VolumeRemoveCloudInput,
+		track::VolumeTrackInput,
+		IndexVolumeInput,
 	},
 	volume::{backend::CloudServiceType, VolumeFingerprint},
 };
@@ -249,10 +253,83 @@ impl TryFrom<VolumeRemoveCloudArgs> for VolumeRemoveCloudInput {
 	}
 }
 
+#[derive(Args, Debug)]
+pub struct VolumeTrackArgs {
+	/// Volume fingerprint
+	pub fingerprint: String,
+	/// Name to show for the volume
+	#[arg(long)]
+	pub name: Option<String>,
+}
+
+impl From<VolumeTrackArgs> for VolumeTrackInput {
+	fn from(args: VolumeTrackArgs) -> Self {
+		Self {
+			fingerprint: args.fingerprint,
+			display_name: args.name,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct VolumeIndexArgs {
+	/// Volume fingerprint
+	pub fingerprint: String,
+	/// Index only the top folder, or everything below it
+	#[arg(long, value_enum, default_value_t = IndexScopeArg::Recursive)]
+	pub scope: IndexScopeArg,
+}
+
+impl From<VolumeIndexArgs> for IndexVolumeInput {
+	fn from(args: VolumeIndexArgs) -> Self {
+		Self {
+			fingerprint: args.fingerprint,
+			scope: args.scope.into(),
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use clap::Parser;
+
+	#[derive(Parser)]
+	struct TrackCli {
+		#[command(flatten)]
+		args: VolumeTrackArgs,
+	}
+	#[derive(Parser)]
+	struct IndexCli {
+		#[command(flatten)]
+		args: VolumeIndexArgs,
+	}
+
+	#[test]
+	fn track_keeps_fingerprint_and_optional_name() {
+		let input: VolumeTrackInput = TrackCli::try_parse_from(["wing", "abc", "--name", "USB"])
+			.unwrap()
+			.args
+			.into();
+		assert_eq!(input.fingerprint, "abc");
+		assert_eq!(input.display_name.as_deref(), Some("USB"));
+	}
+
+	#[test]
+	fn volume_index_is_recursive_unless_told_otherwise() {
+		use wing_core::ops::indexing::job::IndexScope;
+		let input: IndexVolumeInput = IndexCli::try_parse_from(["wing", "abc"])
+			.unwrap()
+			.args
+			.into();
+		assert_eq!(input.scope, IndexScope::Recursive);
+		let input: IndexVolumeInput =
+			IndexCli::try_parse_from(["wing", "abc", "--scope", "current"])
+				.unwrap()
+				.args
+				.into();
+		assert_eq!(input.scope, IndexScope::Current);
+	}
 
 	#[derive(Parser)]
 	struct AddCli {

@@ -15,7 +15,26 @@ use wing_core::infra::event::Event;
 pub async fn run(ctx: &Context, cmd: EventsCmd) -> Result<()> {
 	match cmd {
 		EventsCmd::Monitor(args) => run_events_monitor(ctx, args).await,
+		EventsCmd::Kinds => list_event_kinds(ctx).await,
 	}
+}
+
+/// Lists event types; noisy ones are those `monitor` hides unless asked for by name.
+async fn list_event_kinds(ctx: &Context) -> Result<()> {
+	use crate::util::prelude::*;
+	use wing_core::ops::core::events::{ListEventsInput, ListEventsOutput};
+	let out: ListEventsOutput = execute_core_query!(ctx, ListEventsInput {});
+	print_output!(ctx, &out, |o: &ListEventsOutput| {
+		for info in &o.event_info {
+			println!(
+				"{}{}: {}",
+				info.variant,
+				if info.is_noisy { " (noisy)" } else { "" },
+				info.description
+			);
+		}
+	});
+	Ok(())
 }
 
 /// Monitor events in real-time
@@ -469,8 +488,14 @@ fn summarize_event(event: &Event) -> String {
 		}
 
 		// Integration events
-		Event::IntegrationAccountChanged { library_id, account_id } => {
-			format!("Integration account changed: {} in library {}", account_id, library_id)
+		Event::IntegrationAccountChanged {
+			library_id,
+			account_id,
+		} => {
+			format!(
+				"Integration account changed: {} in library {}",
+				account_id, library_id
+			)
 		}
 
 		// Custom events

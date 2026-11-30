@@ -1,4 +1,5 @@
 pub(crate) mod args;
+pub(crate) mod more;
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -36,6 +37,8 @@ pub enum FileCmd {
 	Undo(FileUndoArgs),
 	/// List recent file operations and what undo can still reverse
 	History(FileHistoryArgs),
+	#[command(flatten)]
+	More(more::FileMoreCmd),
 }
 
 #[cfg(test)]
@@ -111,6 +114,7 @@ mod conflict_tests {
 
 pub async fn run(ctx: &Context, cmd: FileCmd) -> Result<()> {
 	match cmd {
+		FileCmd::More(cmd) => more::run(ctx, cmd).await?,
 		FileCmd::Copy(args) => {
 			let dry_run = args.dry_run;
 			let input: wing_core::ops::files::copy::input::FileCopyInput = args.into();

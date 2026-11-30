@@ -37,6 +37,9 @@ pub enum SyncCmd {
 
 	/// Show computed sync partners for this library
 	Partners,
+
+	/// Show this device's sync state and what each peer sent and received
+	Activity,
 }
 
 pub async fn run(ctx: &Context, cmd: SyncCmd) -> Result<()> {
@@ -47,6 +50,26 @@ pub async fn run(ctx: &Context, cmd: SyncCmd) -> Result<()> {
 			apply,
 		} => fetch::run(ctx, entry, directory, apply).await?,
 		SyncCmd::Partners => show_partners(ctx).await?,
+		SyncCmd::Activity => {
+			use wing_core::ops::sync::get_activity::{GetSyncActivityInput, GetSyncActivityOutput};
+			let out: GetSyncActivityOutput = execute_query!(ctx, GetSyncActivityInput {});
+			print_output!(ctx, &out, |o: &GetSyncActivityOutput| {
+				println!("State: {:?}", o.current_state);
+				println!("Errors: {}", o.error_count);
+				for peer in &o.peers {
+					println!(
+						"- {} ({}) {}: {} entries in, {} bytes in, {} bytes out, last seen {}",
+						peer.device_name,
+						peer.device_id,
+						if peer.is_online { "online" } else { "offline" },
+						peer.entries_received,
+						peer.bytes_received,
+						peer.bytes_sent,
+						peer.last_seen.format("%Y-%m-%d %H:%M:%S")
+					);
+				}
+			});
+		}
 		SyncCmd::Events(args) => export_events(ctx, args).await?,
 		SyncCmd::Metrics(args) => {
 			// Parse time filters

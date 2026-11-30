@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use wing_core::ops::network::{
 	pair::{
-		cancel::input::PairCancelInput, generate::input::PairGenerateInput,
-		join::input::PairJoinInput,
+		cancel::input::PairCancelInput, confirm_proxy::PairConfirmProxyInput,
+		generate::input::PairGenerateInput, join::input::PairJoinInput, vouch::PairVouchInput,
 	},
 	revoke::input::DeviceRevokeInput,
 	wingdrop::WingdropSendInput,
@@ -30,6 +30,23 @@ pub enum PairCmd {
 	Status,
 	/// Cancel a pairing session
 	Cancel { session_id: Uuid },
+	/// Vouch for a newly paired device so your other devices trust it too
+	Vouch {
+		/// Pairing session of the new device
+		session_id: Uuid,
+		/// Paired devices that should trust it
+		#[arg(required = true)]
+		devices: Vec<Uuid>,
+	},
+	/// Show who vouched for a device in a pairing session, and their answers
+	Vouching { session_id: Uuid },
+	/// Accept or reject a device another paired device vouched for
+	Confirm {
+		session_id: Uuid,
+		/// Reject the device instead of accepting it
+		#[arg(long)]
+		reject: bool,
+	},
 }
 
 impl PairCmd {
@@ -69,6 +86,29 @@ impl PairCmd {
 					node_id: node_id.clone(),
 				})
 			}
+			_ => None,
+		}
+	}
+
+	pub fn to_vouch_input(&self) -> Option<PairVouchInput> {
+		match self {
+			Self::Vouch {
+				session_id,
+				devices,
+			} => Some(PairVouchInput {
+				session_id: *session_id,
+				target_device_ids: devices.clone(),
+			}),
+			_ => None,
+		}
+	}
+
+	pub fn to_confirm_input(&self) -> Option<PairConfirmProxyInput> {
+		match self {
+			Self::Confirm { session_id, reject } => Some(PairConfirmProxyInput {
+				session_id: *session_id,
+				accepted: !reject,
+			}),
 			_ => None,
 		}
 	}
@@ -219,6 +259,37 @@ mod tests {
 		);
 		assert!(PairCmd::Status.to_cancel_input().is_none());
 	}
+	#[derive(Parser)]
+	struct PairCli {
+		#[command(subcommand)]
+		cmd: PairCmd,
+	}
+
+	#[test]
+	fn vouch_needs_a_session_and_at_least_one_device() {
+		let cmd = PairCli::try_parse_from(["wing", "vouch", DEVICE, DEVICE])
+			.unwrap()
+			.cmd;
+		let input = cmd.to_vouch_input().unwrap();
+		assert_eq!(input.session_id.to_string(), DEVICE);
+		assert_eq!(input.target_device_ids.len(), 1);
+		assert!(PairCmd::Status.to_vouch_input().is_none());
+		assert!(PairCli::try_parse_from(["wing", "vouch", DEVICE]).is_err());
+	}
+
+	#[test]
+	fn confirm_accepts_unless_told_to_reject() {
+		let accept = PairCli::try_parse_from(["wing", "confirm", DEVICE])
+			.unwrap()
+			.cmd;
+		assert!(accept.to_confirm_input().unwrap().accepted);
+		let reject = PairCli::try_parse_from(["wing", "confirm", DEVICE, "--reject"])
+			.unwrap()
+			.cmd;
+		assert!(!reject.to_confirm_input().unwrap().accepted);
+		assert!(PairCmd::Status.to_confirm_input().is_none());
+	}
+
 	#[test]
 	fn wingdrop_relative_path_is_resolved_before_sending() {
 		let args = SendCli::try_parse_from([
