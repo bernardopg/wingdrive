@@ -13,7 +13,7 @@ version in the workspace manifests and the matching `v*` git tag.
   a paired device by name, as the desktop's sync dialog does, and `wing devices rename` renames
   this device. New `wing trash`, `wing settings`, `wing media`, `wing archive` and `wing sources`
   commands, and more subcommands under `wing library`, `wing tag`, `wing file`, `wing location`,
-  `wing volume`, `wing job`, `wing sync`, `wing events` and `wing network pair`.
+  `wing volume`, `wing job`, `wing sync`, `wing events` and `wing network pair` (#618).
 
 ### Fixed
 
