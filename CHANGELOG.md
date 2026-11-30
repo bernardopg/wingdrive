@@ -7,6 +7,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Added
 
+- An unsigned iPhone build: the `WingDrive iOS` workflow builds a `.ipa` that SideStore or AltStore
+  sign with a free Apple ID (iOS 18 or later). The embedded core now links on iOS.
 - `WINGDRIVE_ADAPTER_PYTHON` chooses the Python that `wing adapter validate` runs the registry
   checks with, instead of `uv` or the first Python 3.11 with `jsonschema` found.
 - `wing` reaches the daemon operations it was missing. `wing network sync` shares a library with

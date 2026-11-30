@@ -50,6 +50,19 @@ Use the emulator for UI and logic work. It boots in seconds with KVM, and agents
 
 Xcode and the iOS Simulator run only on macOS. The app has its own native module, so Expo Go cannot load it. Build the dev client on a Mac with `just dev-mobile-ios`, then point it at a Metro server on any machine. EAS Build can produce a dev client in the cloud, but it must install `rustup` and the `aarch64-apple-ios` target in an `eas-build-pre-install` hook, and the core build is long.
 
+### Unsigned build for a device, without a Mac
+
+The `WingDrive iOS` workflow (`.github/workflows/ios.yml`) builds a Release `.ipa` for physical devices on a GitHub macOS runner: the embedded core for `aarch64-apple-ios`, then the app with Xcode, without code signing. It runs on manual dispatch, on `v*` tags and on pull requests that touch the iOS project, and uploads the `.ipa` as the `wingdrive-ios-unsigned` artifact.
+
+- The core is a static library, so it does not carry its native dependencies. The workflow saves the list that `rustc --print native-static-libs` prints next to the library, and `WingMobileCore.podspec` links it.
+- The app needs iOS 18 and the newest Xcode on the image; Expo SDK 58 does not compile with Xcode 26.3.
+
+Without an Apple Developer Program membership, a free Apple ID signs the `.ipa` for 7 days, with at most 3 sideloaded apps on the device. From Linux:
+
+1. Turn on Developer Mode: `idevicedevmodectl reveal` (libimobiledevice) shows the switch in Settings > Privacy & Security.
+2. Install SideStore with [iloader](https://github.com/nab138/iloader), which also writes the pairing file, and LocalDevVPN from the App Store.
+3. Install the `.ipa` with iloader's "Import IPA", or open it in SideStore. Refresh it within 7 days, from SideStore over Wi-Fi or from iloader over USB.
+
 ## Testing with several devices
 
 Pair a disposable desktop daemon with the phone and the emulator to test integration without touching your own library:
