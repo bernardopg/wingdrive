@@ -344,20 +344,32 @@ wing logs follow
 ### Networking & Device Management
 
 ```bash
-# Initialize networking (if daemon wasn't started with)
-wing network init
-
 # Start/stop networking
 wing network start
 wing network stop
 
-# List connected devices
+# List paired devices
 wing network devices
 
 # Device pairing
-wing network pair --initiate              # Generate pairing code
-wing network pair --join <code>           # Join using code
-wing network pair --status                # Check pairing status
+wing network pair generate                # Generate a pairing code and QR code
+wing network pair join "<12 words>"       # Join using the code
+wing network pair status                  # Check pairing sessions
+
+# Vouch for a new device so your other paired devices trust it too
+wing network pair vouch <session-id> <device-id>...
+wing network pair vouching <session-id>   # Who vouched, and their answers
+wing network pair confirm <session-id>    # Accept a vouched device (--reject to refuse)
+
+# Share a library with a paired device, by ID or name
+wing network sync libraries "iPhone"                    # Libraries the device has
+wing network sync setup "iPhone"                        # Share the current library
+wing network sync setup "iPhone" --library Photos --name "Family Photos"
+wing network sync setup "iPhone" --action join --remote-library "Phone Photos"
+
+# Rename this device, or change its slug in local://<slug>/ paths
+wing devices rename "Office desktop"
+wing devices rename --slug office
 
 # Wingdrop (file sharing); relative paths are resolved from the current folder
 wing network wingdrop send <device-id> ./report.pdf ~/Pictures/trip
@@ -366,6 +378,112 @@ wing network wingdrop accept <drop-id>
 
 # Remove paired device (the other device, if online, drops the pairing too)
 wing network revoke <device-id>
+```
+
+`wing network sync setup` sends what the desktop's sync dialog sends: this device's ID from the
+daemon, the local library's name for a shared library, and the remote library's name when you join
+one. `wing library sync-setup` stays for scripts that already pass IDs.
+
+### Libraries, Settings and Trash
+
+```bash
+wing library rename "Work"                  # The current library, or --library-id <id>
+wing library export ~/Backups/work --thumbnails
+wing library open ~/Libraries/Work.winglibrary
+wing library config show
+wing library config set --sync true --no-hidden false
+
+# The daemon's settings, the ones the desktop shows under Settings
+wing settings show
+wing settings set --theme dark --wingdrop-auto-accept false
+
+wing trash list
+wing trash restore <trash-id>
+wing trash restore --path /home/me/report.pdf
+wing trash purge <trash-id> -y
+wing trash purge --all
+```
+
+`wing settings show` hides the Wingbot token, and `wing settings set` does not take it, so it never
+lands in your shell history. Set it in the desktop app.
+
+### Tags
+
+```bash
+wing tag show <tag-id>
+wing tag children <tag-id>
+wing tag ancestors <tag-id>
+wing tag files <tag-id> --include-children
+wing tag untag <file-id>... --tags <tag-id>
+wing tag delete <tag-id>
+```
+
+### More File Commands
+
+```bash
+wing file favorite ./report.pdf             # A path to an indexed file, or its file ID
+wing file unfavorite <file-id>
+wing file touch ./notes.txt
+wing file symlink ~/Projects/app ./app
+wing file templates
+wing file from-template ~/Templates/letter.odt ./letter.odt
+wing file perms ./run.sh
+wing file chmod 755 ./run.sh
+wing file chmod -R 750 ./private
+wing file chgrp users ./shared
+wing file diff ~/Photos /media/usb/Photos --strategy hybrid
+wing file compare ~/a ~/b
+wing file duplicates ~/Pictures --algorithm content-hash
+wing file unique <location-id>
+wing file instances ./report.pdf
+wing file kinds
+wing file sizes ~/Projects
+wing file vcs ~/Projects/app
+wing file web-link gdrive://me@gmail.com/Report.pdf
+```
+
+### Locations, Volumes and Jobs
+
+```bash
+wing location rename <location-id> "Photos"
+wing location enable-indexing <location-id> --mode content
+wing location run <location-id> ocr         # thumbnail, thumbstrip, ocr, speech-to-text, object-detection
+wing location suggested
+
+wing volume list --all                      # Include volumes the library does not track
+wing volume track <fingerprint> --name "USB"
+wing volume untrack <volume-id>
+wing volume eject <fingerprint>
+wing volume refresh
+wing volume speed-test <fingerprint>
+wing volume index <fingerprint>
+
+wing job active
+wing job remote --device <device-id>
+wing sync activity
+wing events kinds
+```
+
+### Media, Archives and Sources
+
+```bash
+wing media thumbnail ./photo.jpg --force
+wing media thumbnails ./new/*.jpg --size 512
+wing media thumbstrip ./video.mp4
+wing media proxy ./video.mp4 --resolution quick
+wing media ocr ./scan.png --language por
+wing media transcribe ./talk.mp3 --model base
+wing media models list
+wing media models download base
+
+wing archive compress ./a ./b --name bundle --format tar-zst --to ~/Archives
+wing archive extract ./bundle.zip --to ./out
+
+wing sources adapters
+wing sources add mail --name Inbox --config '{"folder":"/home/me/Mail"}'
+wing sources sync <source-id>
+wing sources items <source-id> --limit 20
+wing sources search "invoice"
 ```
 
 ## Real-time Job Monitor

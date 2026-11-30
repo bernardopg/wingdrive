@@ -4,6 +4,8 @@ use clap::{Args, Subcommand, ValueEnum};
 pub enum EventsCmd {
 	/// Monitor events in real-time
 	Monitor(EventsMonitorArgs),
+	/// List the event types `monitor --event-type` accepts
+	Kinds,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

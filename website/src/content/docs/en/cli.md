@@ -70,8 +70,27 @@ wing network pair generate
 wing network pair join "<12 words>"
 wing network devices
 wing network wingdrop send <device-id> ./file
+wing network sync libraries "iPhone"      # libraries a paired device has
+wing network sync setup "iPhone"          # share the current library with it
+wing devices rename "Office desktop"
 wing volume list
 wing cloud                       # interactive cloud setup
+```
+
+## Settings, trash and more
+
+```bash
+wing settings show                       # the daemon's settings
+wing settings set --theme dark
+wing trash list
+wing trash restore <trash-id>
+wing tag files <tag>
+wing file favorite ./report.pdf
+wing file chmod 755 ./run.sh
+wing volume track <fingerprint>
+wing media thumbnail ./photo.jpg
+wing archive compress ./a ./b --name bundle
+wing sources list
 ```
 
 ## Multiple instances

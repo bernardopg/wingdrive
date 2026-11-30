@@ -4,6 +4,16 @@
 
 After pairing two devices, use these commands to set up library synchronization between them.
 
+`wing network sync` does the same with names instead of IDs, the way the desktop's sync dialog does:
+
+```bash
+wing network sync libraries "iPhone"
+wing network sync setup "iPhone" --library Photos
+wing network sync setup "iPhone" --action join --remote-library "Phone Photos"
+```
+
+The rest of this page covers `wing library sync-setup`, which takes IDs.
+
 ## Prerequisites
 
 1. **Devices must be paired** - Use `wing network pair generate` and `wing network pair join` first

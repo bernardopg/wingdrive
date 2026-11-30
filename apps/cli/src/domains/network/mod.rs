@@ -1,4 +1,5 @@
 mod args;
+pub mod sync;
 
 pub use args::PairCmd;
 
@@ -17,8 +18,15 @@ use wing_core::ops::network::{
 		join::output::PairJoinOutput,
 		status::{output::PairStatusOutput, query::PairStatusQuery},
 	},
+	pair::{
+		confirm_proxy::PairConfirmProxyOutput,
+		vouch::PairVouchOutput,
+		vouching_session::{VouchingSessionInput, VouchingSessionOutput},
+	},
 	revoke::output::DeviceRevokeOutput,
+	start::{NetworkStartInput, NetworkStartOutput},
 	status::NetworkStatusQuery,
+	stop::{NetworkStopInput, NetworkStopOutput},
 	wingdrop::{
 		WingdropCancelInput, WingdropCancelOutput, WingdropPendingInput, WingdropRespondInput,
 		WingdropRespondOutput, WingdropSendInput,
@@ -33,6 +41,10 @@ use self::args::*;
 pub enum NetworkCmd {
 	/// Show networking status
 	Status,
+	/// Start networking on the daemon
+	Start,
+	/// Stop networking on the daemon
+	Stop,
 	/// Pairing commands
 	#[command(subcommand)]
 	Pair(PairCmd),
@@ -44,6 +56,9 @@ pub enum NetworkCmd {
 	},
 	/// Revoke a paired device
 	Revoke(RevokeArgs),
+	/// Share a library with a paired device
+	#[command(subcommand)]
+	Sync(sync::NetworkSyncCmd),
 	/// Send files to a paired device, or answer offers from one
 	#[command(subcommand, alias = "spacedrop")]
 	Wingdrop(WingdropCmd),
@@ -80,6 +95,33 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 				}
 			);
 		}
+		NetworkCmd::Start => {
+			let out: NetworkStartOutput = execute_core_action!(ctx, NetworkStartInput {});
+			print_output!(ctx, &out, |o: &NetworkStartOutput| {
+				println!(
+					"Networking {}",
+					if o.started {
+						"started"
+					} else {
+						"did not start"
+					}
+				);
+			});
+		}
+		NetworkCmd::Stop => {
+			let out: NetworkStopOutput = execute_core_action!(ctx, NetworkStopInput {});
+			print_output!(ctx, &out, |o: &NetworkStopOutput| {
+				println!(
+					"Networking {}",
+					if o.stopped {
+						"stopped"
+					} else {
+						"was not running"
+					}
+				);
+			});
+		}
+		NetworkCmd::Sync(cmd) => sync::run(ctx, cmd).await?,
 		NetworkCmd::Pair(pc) => match pc {
 			PairCmd::Generate { .. } => {
 				let input = pc.to_generate_input().unwrap();
@@ -138,6 +180,56 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 					}
 					for s in o.sessions.clone() {
 						println!("- {} {:?} remote={:?}", s.id, s.state, s.remote_device_id);
+					}
+				});
+			}
+			PairCmd::Vouch { .. } => {
+				let out: PairVouchOutput = execute_core_action!(ctx, pc.to_vouch_input().unwrap());
+				print_output!(ctx, &out, |o: &PairVouchOutput| {
+					if o.success {
+						println!(
+							"Vouched; {} device(s) still have to answer",
+							o.pending_count
+						);
+					} else {
+						println!("Vouching failed");
+					}
+				});
+			}
+			PairCmd::Vouching { session_id } => {
+				let out: VouchingSessionOutput =
+					execute_core_query!(ctx, VouchingSessionInput { session_id });
+				print_output!(ctx, &out, |o: &VouchingSessionOutput| {
+					let Some(s) = &o.session else {
+						println!("No vouching session {session_id}");
+						return;
+					};
+					println!(
+						"{} ({}) {:?}",
+						s.vouchee_device_name, s.vouchee_device_id, s.state
+					);
+					for v in &s.vouches {
+						println!(
+							"- {} {:?}{}",
+							v.device_name,
+							v.status,
+							v.reason
+								.as_deref()
+								.map(|r| format!(": {r}"))
+								.unwrap_or_default()
+						);
+					}
+				});
+			}
+			PairCmd::Confirm { .. } => {
+				let input = pc.to_confirm_input().unwrap();
+				let accepted = input.accepted;
+				let out: PairConfirmProxyOutput = execute_core_action!(ctx, input);
+				print_output!(ctx, &out, |o: &PairConfirmProxyOutput| {
+					match (&o.error, accepted) {
+						(Some(error), _) => println!("Failed: {error}"),
+						(None, true) => println!("Device accepted"),
+						(None, false) => println!("Device rejected"),
 					}
 				});
 			}

@@ -52,6 +52,7 @@ use crate::context::{Context, OutputFormat};
 use crate::domains::{
 	adapter::{self, AdapterCmd},
 	adapters::{self, AdaptersCmd},
+	archive::{self, ArchiveCmd},
 	cloud, config as config_cmd,
 	daemon::{self, DaemonCmd},
 	devices::{self, DevicesCmd},
@@ -63,11 +64,15 @@ use crate::domains::{
 	library::{self, LibraryCmd},
 	location::{self, LocationCmd},
 	logs::{self, LogsCmd},
+	media::{self, MediaCmd},
 	network::{self, NetworkCmd},
 	redundancy::{self, RedundancyCmd},
 	search::{self, SearchCmd},
+	settings::{self, SettingsCmd},
+	sources::{self, SourcesCmd},
 	sync::{self, SyncCmd},
 	tag::{self, TagCmd},
+	trash::{self, TrashCmd},
 	update,
 	volume::{self, VolumeCmd},
 	wings::{self, WingsCmd},
@@ -232,15 +237,30 @@ enum Commands {
 	/// Tag operations
 	#[command(subcommand)]
 	Tag(TagCmd),
+	/// List, restore and empty the trash
+	#[command(subcommand)]
+	Trash(TrashCmd),
+	/// The daemon's settings (theme, networking, Wingdrop, Wingbot)
+	#[command(subcommand)]
+	Settings(SettingsCmd),
 	/// Adapter store: browse, install, update and remove data source adapters
 	#[command(subcommand)]
 	Adapters(AdaptersCmd),
 	/// Tools for writing an adapter: run it against its fixtures (no daemon needed)
 	#[command(subcommand)]
 	Adapter(AdapterCmd),
+	/// Data sources that adapters fill: add, sync, read and search them
+	#[command(subcommand)]
+	Sources(SourcesCmd),
 	/// Volume operations
 	#[command(subcommand)]
 	Volume(VolumeCmd),
+	/// Compress and extract archives
+	#[command(subcommand)]
+	Archive(ArchiveCmd),
+	/// Thumbnails, OCR, transcription and the other media processors
+	#[command(subcommand)]
+	Media(MediaCmd),
 	/// Interactive cloud storage setup
 	Cloud,
 	/// Check for a newer WingDrive release and print how to install it
@@ -796,8 +816,13 @@ async fn run_client_command(
 		Commands::Search(cmd) => search::run(&ctx, cmd).await?,
 		Commands::Wings(cmd) => wings::exec(cmd, &ctx).await?,
 		Commands::Tag(cmd) => tag::run(&ctx, cmd).await?,
+		Commands::Trash(cmd) => trash::run(&ctx, cmd).await?,
+		Commands::Settings(cmd) => settings::run(&ctx, cmd).await?,
 		Commands::Adapters(cmd) => adapters::run(&ctx, cmd).await?,
 		Commands::Volume(cmd) => volume::run(&ctx, cmd).await?,
+		Commands::Sources(cmd) => sources::run(&ctx, cmd).await?,
+		Commands::Archive(cmd) => archive::run(&ctx, cmd).await?,
+		Commands::Media(cmd) => media::run(&ctx, cmd).await?,
 		Commands::Cloud => cloud::run(&ctx).await?,
 		_ => {} // Start and Stop are handled in main
 	}

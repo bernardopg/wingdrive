@@ -16,6 +16,11 @@ use wing_core::ops::locations::{
 };
 
 use self::args::*;
+use wing_core::ops::locations::{
+	EnableIndexingInput, EnableIndexingOutput, LocationTriggerJobInput, LocationTriggerJobOutput,
+	LocationUpdateInput, LocationUpdateOutput, SuggestedLocationsOutput,
+	SuggestedLocationsQueryInput,
+};
 
 #[derive(Subcommand, Debug)]
 pub enum LocationCmd {
@@ -31,6 +36,14 @@ pub enum LocationCmd {
 	Export(LocationExportArgs),
 	/// Import a location from a SQL dump file
 	Import(LocationImportArgs),
+	/// Rename a location
+	Rename(LocationRenameArgs),
+	/// Turn indexing on for a location added without it
+	EnableIndexing(LocationEnableIndexingArgs),
+	/// Run a media job (thumbnails, OCR, transcription) on a location
+	Run(LocationRunArgs),
+	/// List common folders worth adding, such as Documents and Pictures
+	Suggested,
 }
 
 pub async fn run(ctx: &Context, cmd: LocationCmd) -> Result<()> {
@@ -125,6 +138,39 @@ pub async fn run(ctx: &Context, cmd: LocationCmd) -> Result<()> {
 				);
 				if o.stats.content_identities > 0 {
 					println!("  {} content identities", o.stats.content_identities);
+				}
+			});
+		}
+		LocationCmd::Rename(args) => {
+			let out: LocationUpdateOutput = execute_action!(ctx, LocationUpdateInput::from(args));
+			print_output!(ctx, &out, |o: &LocationUpdateOutput| {
+				println!("Renamed location {}", o.id);
+			});
+		}
+		LocationCmd::EnableIndexing(args) => {
+			let out: EnableIndexingOutput = execute_action!(ctx, EnableIndexingInput::from(args));
+			print_output!(ctx, &out, |o: &EnableIndexingOutput| {
+				println!("Indexing {} (job {})", o.location_id, o.job_id);
+			});
+		}
+		LocationCmd::Run(args) => {
+			let out: LocationTriggerJobOutput =
+				execute_action!(ctx, LocationTriggerJobInput::from(args));
+			print_output!(ctx, &out, |o: &LocationTriggerJobOutput| {
+				println!(
+					"Started {:?} on {} (job {})",
+					o.job_type, o.location_id, o.job_id
+				);
+			});
+		}
+		LocationCmd::Suggested => {
+			let out: SuggestedLocationsOutput = execute_query!(ctx, SuggestedLocationsQueryInput);
+			print_output!(ctx, &out, |o: &SuggestedLocationsOutput| {
+				if o.locations.is_empty() {
+					println!("No suggestions");
+				}
+				for loc in &o.locations {
+					println!("{}  {}", loc.name, loc.path.display());
 				}
 			});
 		}

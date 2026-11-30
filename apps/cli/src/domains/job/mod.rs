@@ -37,7 +37,13 @@ pub enum JobCmd {
 	/// Cancel a job
 	Cancel(JobControlArgs),
 	/// List jobs running on paired devices
-	Remote,
+	Remote {
+		/// Only this paired device
+		#[arg(long)]
+		device: Option<uuid::Uuid>,
+	},
+	/// List running and paused jobs in the current library
+	Active,
 }
 
 pub async fn run(ctx: &Context, cmd: JobCmd) -> Result<()> {
@@ -136,7 +142,40 @@ pub async fn run(ctx: &Context, cmd: JobCmd) -> Result<()> {
 				anyhow::bail!("Failed to cancel job {}", out.job_id);
 			}
 		}
-		JobCmd::Remote => {
+		JobCmd::Remote {
+			device: Some(device_id),
+		} => {
+			use wing_core::ops::jobs::remote_list::{
+				output::RemoteJobsForDeviceOutput, query::RemoteJobsForDeviceInput,
+			};
+			let out: RemoteJobsForDeviceOutput =
+				execute_core_query!(ctx, RemoteJobsForDeviceInput { device_id });
+			print_output!(ctx, &out, |o: &RemoteJobsForDeviceOutput| {
+				if o.jobs.is_empty() {
+					println!("No job activity reported by {device_id}");
+				}
+				for j in &o.jobs {
+					print_remote_job(j);
+				}
+			});
+		}
+		JobCmd::Active => {
+			use wing_core::ops::jobs::active::{ActiveJobsInput, ActiveJobsOutput};
+			let out: ActiveJobsOutput = execute_query!(ctx, ActiveJobsInput {});
+			print_output!(ctx, &out, |o: &ActiveJobsOutput| {
+				println!("{} running, {} paused", o.running_count, o.paused_count);
+				for j in &o.jobs {
+					println!(
+						"- {} {} {:?} {}%",
+						j.id,
+						j.name,
+						j.status,
+						(j.progress * 100.0) as u32
+					);
+				}
+			});
+		}
+		JobCmd::Remote { device: None } => {
 			use wing_core::ops::jobs::remote_list::{
 				output::RemoteJobsAllDevicesOutput, query::RemoteJobsAllDevicesInput,
 			};
@@ -153,21 +192,7 @@ pub async fn run(ctx: &Context, cmd: JobCmd) -> Result<()> {
 					};
 					println!("{device_name}:");
 					for j in jobs {
-						let progress = j
-							.progress
-							.map(|p| format!(" {}%", (p * 100.0) as u32))
-							.unwrap_or_default();
-						println!(
-							"- {} {} {:?}{}{}",
-							j.job_id,
-							j.job_type,
-							j.status,
-							progress,
-							j.message
-								.as_deref()
-								.map(|m| format!(" — {m}"))
-								.unwrap_or_default()
-						);
+						print_remote_job(j);
 					}
 				}
 			});
@@ -447,4 +472,22 @@ async fn run_tui_job_monitor(_ctx: &Context, _args: JobMonitorArgs) -> Result<()
 	println!("TUI implementation is being refined. Use --simple for now:");
 	println!("  wing job monitor --simple");
 	Ok(())
+}
+
+fn print_remote_job(j: &wing_core::service::network::remote_job_cache::RemoteJobState) {
+	let progress = j
+		.progress
+		.map(|p| format!(" {}%", (p * 100.0) as u32))
+		.unwrap_or_default();
+	println!(
+		"- {} {} {:?}{}{}",
+		j.job_id,
+		j.job_type,
+		j.status,
+		progress,
+		j.message
+			.as_deref()
+			.map(|m| format!(" — {m}"))
+			.unwrap_or_default()
+	);
 }

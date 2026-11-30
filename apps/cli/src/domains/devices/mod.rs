@@ -6,7 +6,10 @@ use clap::Subcommand;
 use crate::context::Context;
 use crate::util::prelude::*;
 
-use wing_core::ops::devices::list::{output::LibraryDeviceInfo, query::ListLibraryDevicesInput};
+use wing_core::ops::devices::{
+	list::{output::LibraryDeviceInfo, query::ListLibraryDevicesInput},
+	UpdateDeviceOutput,
+};
 
 use self::args::*;
 
@@ -14,6 +17,8 @@ use self::args::*;
 pub enum DevicesCmd {
 	/// List devices from library database
 	List(DevicesListArgs),
+	/// Rename this device or change its slug
+	Rename(DevicesRenameArgs),
 }
 
 pub async fn run(ctx: &Context, cmd: DevicesCmd) -> Result<()> {
@@ -59,6 +64,12 @@ pub async fn run(ctx: &Context, cmd: DevicesCmd) -> Result<()> {
 
 					println!("");
 				}
+			});
+		}
+		DevicesCmd::Rename(args) => {
+			let out: UpdateDeviceOutput = execute_core_action!(ctx, args.to_input()?);
+			print_output!(ctx, &out, |o: &UpdateDeviceOutput| {
+				println!("This device is now {} ({})", o.name, o.slug);
 			});
 		}
 	}

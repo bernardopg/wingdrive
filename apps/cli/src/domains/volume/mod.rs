@@ -6,8 +6,15 @@ use clap::Subcommand;
 use crate::util::prelude::*;
 
 use crate::context::Context;
+use wing_core::domain::volume::VolumeFingerprint;
 use wing_core::ops::volumes::{
 	add_cloud::VolumeAddCloudOutput, remove_cloud::VolumeRemoveCloudOutput,
+	speed_test::action::VolumeSpeedTestInput, IndexVolumeInput, IndexVolumeOutput,
+	VolumeEjectInput, VolumeEjectOutput, VolumeRefreshOutput, VolumeSpeedTestOutput,
+	VolumeTrackOutput, VolumeUntrackOutput,
+};
+use wing_core::ops::volumes::{
+	refresh::VolumeRefreshInput, track::VolumeTrackInput, untrack::VolumeUntrackInput,
 };
 
 use self::args::*;
@@ -18,10 +25,33 @@ pub enum VolumeCmd {
 	AddCloud(VolumeAddCloudArgs),
 	/// Remove a cloud storage volume from the library
 	RemoveCloud(VolumeRemoveCloudArgs),
-	/// List all detected volumes
-	List,
+	/// List volumes tracked in the library
+	List {
+		/// Include volumes the library does not track yet
+		#[arg(long)]
+		all: bool,
+	},
 	/// Scan for volumes and auto-track eligible ones
 	Scan,
+	/// Track a volume in the library (fingerprint from `wing volume list --all`)
+	Track(VolumeTrackArgs),
+	/// Stop tracking a volume
+	Untrack {
+		/// Volume ID from `wing volume list`
+		volume_id: uuid::Uuid,
+	},
+	/// Safely eject a removable volume
+	Eject { fingerprint: String },
+	/// Recount how much data only each volume holds
+	Refresh {
+		/// Recount even when the numbers are recent
+		#[arg(long)]
+		force: bool,
+	},
+	/// Measure a volume's read and write speed
+	SpeedTest { fingerprint: String },
+	/// Index a whole volume without adding it as a location
+	Index(VolumeIndexArgs),
 }
 
 pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
@@ -64,11 +94,15 @@ pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
 				println!("Removed cloud volume {}", o.fingerprint);
 			});
 		}
-		VolumeCmd::List => {
+		VolumeCmd::List { all } => {
 			ctx.require_current_library()?;
 
 			let input = wing_core::ops::volumes::list::query::VolumeListQueryInput {
-				filter: wing_core::ops::volumes::VolumeFilter::TrackedOnly,
+				filter: if all {
+					wing_core::ops::volumes::VolumeFilter::All
+				} else {
+					wing_core::ops::volumes::VolumeFilter::TrackedOnly
+				},
 			};
 			let output: wing_core::ops::volumes::list::output::VolumeListOutput =
 				execute_query!(ctx, input);
@@ -84,6 +118,62 @@ pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
 		VolumeCmd::Scan => {
 			println!("Volume scanning must be triggered by the backend.");
 			println!("Restart the application to trigger volume detection.");
+		}
+		VolumeCmd::Track(args) => {
+			let out: VolumeTrackOutput = execute_action!(ctx, VolumeTrackInput::from(args));
+			print_output!(ctx, &out, |o: &VolumeTrackOutput| {
+				println!("Tracking {} ({})", o.name, o.volume_id);
+			});
+		}
+		VolumeCmd::Untrack { volume_id } => {
+			let out: VolumeUntrackOutput = execute_action!(ctx, VolumeUntrackInput { volume_id });
+			print_output!(ctx, &out, |o: &VolumeUntrackOutput| {
+				if o.success {
+					println!("Stopped tracking {}", o.volume_id);
+				} else {
+					println!("Could not stop tracking {}", o.volume_id);
+				}
+			});
+		}
+		VolumeCmd::Eject { fingerprint } => {
+			let out: VolumeEjectOutput = execute_action!(ctx, VolumeEjectInput { fingerprint });
+			print_output!(ctx, &out, |o: &VolumeEjectOutput| {
+				let verdict = if o.success {
+					"Ejected"
+				} else {
+					"Could not eject"
+				};
+				match &o.message {
+					Some(message) => println!("{verdict} {}: {message}", o.fingerprint),
+					None => println!("{verdict} {}", o.fingerprint),
+				}
+			});
+		}
+		VolumeCmd::Refresh { force } => {
+			let out: VolumeRefreshOutput = execute_action!(ctx, VolumeRefreshInput { force });
+			print_output!(ctx, &out, |o: &VolumeRefreshOutput| {
+				println!(
+					"Refreshed {} volume(s), {} failed",
+					o.volumes_refreshed, o.volumes_failed
+				);
+			});
+		}
+		VolumeCmd::SpeedTest { fingerprint } => {
+			let input = VolumeSpeedTestInput {
+				fingerprint: VolumeFingerprint(fingerprint),
+			};
+			let out: VolumeSpeedTestOutput = execute_action!(ctx, input);
+			print_output!(ctx, &out, |o: &VolumeSpeedTestOutput| {
+				let speed = |s: Option<u32>| s.map(|s| format!("{s} MB/s")).unwrap_or("n/a".into());
+				println!("Read: {}", speed(o.read_speed_mbps));
+				println!("Write: {}", speed(o.write_speed_mbps));
+			});
+		}
+		VolumeCmd::Index(args) => {
+			let out: IndexVolumeOutput = execute_action!(ctx, IndexVolumeInput::from(args));
+			print_output!(ctx, &out, |o: &IndexVolumeOutput| {
+				println!("{} (job {})", o.message, o.job_id);
+			});
 		}
 	}
 	Ok(())
