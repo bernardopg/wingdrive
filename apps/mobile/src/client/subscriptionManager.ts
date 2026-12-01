@@ -26,13 +26,14 @@ interface EventFilter {
 interface SubscriptionEntry {
 	unsubscribe: () => void;
 	listeners: Set<(event: Event) => void>;
-	refCount: number;
-	filter: EventFilter;
 }
+
+type PendingSubscription = Promise<SubscriptionEntry | null>;
 
 export class SubscriptionManager {
 	private subscriptions = new Map<string, SubscriptionEntry>();
-	private pendingSubscriptions = new Map<string, Promise<SubscriptionEntry>>();
+	private pendingSubscriptions = new Map<string, PendingSubscription>();
+	private generation = 0;
 	private transport: ReactNativeTransport;
 
 	constructor(transport: ReactNativeTransport) {
@@ -80,69 +81,67 @@ export class SubscriptionManager {
 	): Promise<() => void> {
 		const key = this.getFilterKey(filter);
 
-		let entry = this.subscriptions.get(key);
+		const entry = this.subscriptions.get(key);
 		if (entry) {
-			entry.listeners.add(callback);
-			entry.refCount++;
-			return this.createCleanup(key, callback);
+			return this.addListener(key, entry, callback);
 		}
 
 		const pending = this.pendingSubscriptions.get(key);
 		if (pending) {
-			entry = await pending;
-			entry.listeners.add(callback);
-			entry.refCount++;
-			return this.createCleanup(key, callback);
+			return this.addListener(key, await pending, callback);
 		}
 
 		const subscriptionPromise = this.createSubscription(key, filter);
 		this.pendingSubscriptions.set(key, subscriptionPromise);
 
 		try {
-			entry = await subscriptionPromise;
-			entry.listeners.add(callback);
-			entry.refCount++;
-			return this.createCleanup(key, callback);
+			return this.addListener(key, await subscriptionPromise, callback);
 		} finally {
-			this.pendingSubscriptions.delete(key);
+			if (this.pendingSubscriptions.get(key) === subscriptionPromise) {
+				this.pendingSubscriptions.delete(key);
+			}
 		}
 	}
 
 	private async createSubscription(
 		key: string,
 		filter: EventFilter,
-	): Promise<SubscriptionEntry> {
+	): PendingSubscription {
+		const generation = this.generation;
 		const unsubscribe = await this.transport.subscribe((event) => {
 			const currentEntry = this.subscriptions.get(key);
 			if (currentEntry && this.matchesFilter(event, filter)) {
 				currentEntry.listeners.forEach((listener) => listener(event));
 			}
 		});
+		if (generation !== this.generation) {
+			unsubscribe();
+			return null;
+		}
 
 		const entry: SubscriptionEntry = {
 			unsubscribe,
 			listeners: new Set(),
-			refCount: 0,
-			filter,
 		};
 
 		this.subscriptions.set(key, entry);
 		return entry;
 	}
 
-	private createCleanup(
+	private addListener(
 		key: string,
+		entry: SubscriptionEntry | null,
 		callback: (event: Event) => void,
 	): () => void {
+		if (!entry || this.subscriptions.get(key) !== entry) return () => {};
+
+		const listener = (event: Event) => callback(event);
+		entry.listeners.add(listener);
+
 		return () => {
-			const currentEntry = this.subscriptions.get(key);
-			if (!currentEntry) return;
-
-			currentEntry.listeners.delete(callback);
-			currentEntry.refCount--;
-
-			if (currentEntry.refCount === 0) {
-				currentEntry.unsubscribe();
+			if (this.subscriptions.get(key) !== entry || !entry.listeners.delete(listener)) return;
+			if (entry.listeners.size === 0) {
+				entry.unsubscribe();
 				this.subscriptions.delete(key);
 			}
 		};
@@ -157,7 +156,7 @@ export class SubscriptionManager {
 			subscriptions: Array.from(this.subscriptions.entries()).map(
 				([key, entry]) => ({
 					key,
-					refCount: entry.refCount,
+					refCount: entry.listeners.size,
 					listenerCount: entry.listeners.size,
 				}),
 			),
@@ -168,6 +167,8 @@ export class SubscriptionManager {
 	 * Force cleanup all subscriptions (for testing/cleanup)
 	 */
 	destroy() {
+		this.generation++;
+		this.pendingSubscriptions.clear();
 		this.subscriptions.forEach((entry) => entry.unsubscribe());
 		this.subscriptions.clear();
 	}
