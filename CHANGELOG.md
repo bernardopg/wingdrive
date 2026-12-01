@@ -111,6 +111,10 @@ version in the workspace manifests and the matching `v*` git tag.
   the network, paired or not, could make WingDrive reserve up to 4 GiB of memory with one
   message (#612).
 
+### Internal
+
+- Expanded mobile tests for startup, pairing, background sync, file operations, and storage. Fixed library recovery, event cleanup, invalid QR handling, and folder self-paste checks.
+
 ## 3.9.0 — 2026-11-29
 
 This release lets the library search find the items of your sources (notes, GitHub issues and
