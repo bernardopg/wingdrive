@@ -10,7 +10,14 @@ on:
       - "apps/server/**"
       - ".dockerignore"
       - ".github/workflows/server.yml"
+  # Publishes the dispatched ref under a release tag, for a release whose image build failed.
+  # The image is built from the ref that is dispatched, not from the tag.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish the image as (v3.10.0). Empty publishes only the commit tag."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -122,7 +129,8 @@ jobs:
           tags: |
             type=ref,event=tag
             type=sha
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
+            type=raw,value=latest,enable=${{ (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (startsWith(inputs.tag, 'v') && !contains(inputs.tag, '-')) }}
 
       - name: Build and publish image
         id: build
@@ -176,7 +184,8 @@ jobs:
           tags: |
             type=ref,event=tag
             type=sha
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
+            type=raw,value=latest,enable=${{ (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) || (startsWith(inputs.tag, 'v') && !contains(inputs.tag, '-')) }}
       - name: Publish manifest after both native builds pass
         env:
           SERVER_IMAGE_METADATA: ${{ steps.meta.outputs.json }}

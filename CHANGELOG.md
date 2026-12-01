@@ -3,6 +3,14 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+### Internal
+
+- The server image links `wing-server` and `wing` one after the other. Linking both at once ran
+  the arm64 build out of memory, so 3.10.0 had no image at first. The image workflow can publish
+  a ref under a release tag.
+
 ## 3.10.0 — 2026-12-01
 
 This release makes several devices work better together: devices report their real connection
