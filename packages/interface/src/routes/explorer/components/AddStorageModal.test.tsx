@@ -136,6 +136,25 @@ describe('local folder', () => {
 		await waitForText('location already exists');
 		expect(document.body.textContent).toContain('Configure Location');
 	});
+
+	test('after a refusal the same folder can be tried again without editing anything', async () => {
+		let busy = true;
+		const daemon = await open({
+			'action:locations.add.input': () => {
+				if (busy) throw new Error('indexer is busy');
+				return {path: laptopPath('/home/user/Pictures')};
+			}
+		});
+		await configure('/home/user/Pictures');
+		await click(button('Add Location'));
+		await waitForText('indexer is busy');
+
+		busy = false;
+		expect((button('Add Location') as HTMLButtonElement).disabled).toBe(false);
+		await click(button('Add Location'));
+		await waitFor(() => added(daemon).length === 2, 'the second attempt');
+		expect(document.body.textContent).not.toContain('indexer is busy');
+	});
 });
 
 describe('risky paths', () => {
@@ -289,5 +308,56 @@ describe('cloud storage', () => {
 		await click(allByRole('button', 'Add Storage').pop()!);
 		await waitForText('access denied for bucket photos');
 		expect(added(daemon)).toEqual([]);
+	});
+
+	test('a retry after the location failed does not create the volume again', async () => {
+		let locationFails = true;
+		const daemon = await open({
+			'action:volumes.add_cloud.input': {},
+			'action:locations.add.input': () => {
+				if (locationFails) throw new Error('indexer is busy');
+				return {path: {Cloud: {service: 's3', identifier: 'photos', path: ''}}};
+			}
+		});
+		await choose('Cloud Storage');
+		await click(button(/^Amazon S3|^S3/));
+		await waitForText('Bucket');
+		await type(field('display_name'), 'Photo archive');
+		await type(field('bucket'), 'photos');
+		await type(field('region'), 'us-east-1');
+		await type(field('access_key_id'), 'AKIAEXAMPLE');
+		await type(field('secret_access_key'), 'secret');
+		await click(allByRole('button', 'Add Storage').pop()!);
+		await waitForText('indexer is busy');
+		expect(daemon.callsTo('action:volumes.add_cloud.input')).toHaveLength(1);
+
+		locationFails = false;
+		await click(allByRole('button', 'Add Storage').pop()!);
+		await waitFor(() => added(daemon).length === 2, 'the second location request');
+		expect(daemon.callsTo('action:volumes.add_cloud.input')).toHaveLength(1);
+
+	});
+
+	test('changing the connection after a failure creates the new volume', async () => {
+		const daemon = await open({
+			'action:volumes.add_cloud.input': {},
+			'action:locations.add.input': () => {
+				throw new Error('indexer is busy');
+			}
+		});
+		await choose('Cloud Storage');
+		await click(button(/^Amazon S3|^S3/));
+		await waitForText('Bucket');
+		await type(field('display_name'), 'Photo archive');
+		await type(field('bucket'), 'photos');
+		await type(field('region'), 'us-east-1');
+		await type(field('access_key_id'), 'AKIAEXAMPLE');
+		await type(field('secret_access_key'), 'secret');
+		await click(allByRole('button', 'Add Storage').pop()!);
+		await waitForText('indexer is busy');
+		await type(field('bucket'), 'videos');
+		await click(allByRole('button', 'Add Storage').pop()!);
+		await waitFor(() => daemon.callsTo('action:volumes.add_cloud.input').length === 2, 'the second volume');
+		expect((daemon.callsTo('action:volumes.add_cloud.input')[1] as {config: {bucket: string}}).config.bucket).toBe('videos');
 	});
 });

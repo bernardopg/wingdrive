@@ -78,7 +78,11 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 					setGroups(found);
 					setRemovals(defaultRemovals(found));
 				} else {
-					setError(result.status === "failed" ? result.error : `Scan ${result.status}`);
+					setError(
+						result.status === "failed"
+							? result.error
+							: t(result.status === "timeout" ? "duplicates.scanTimedOut" : "duplicates.scanCancelled"),
+					);
 				}
 			})
 			.catch((err) => !cancelled && setError(String(err)));
@@ -121,11 +125,18 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 			const { receipt, result } = await waitForJob(() =>
 				remove.mutateAsync({ targets: { paths: targets }, permanent: false, recursive: false }),
 			);
-			if (result.status !== "completed") throw new Error(`delete ${result.status}`);
+			if (result.status !== "completed") {
+				// Keep the daemon's reason; a status alone says nothing useful.
+				throw new Error(
+					result.status === "failed"
+						? result.error
+						: t(result.status === "timeout" ? "duplicates.removeTimedOut" : "duplicates.removeCancelled"),
+				);
+			}
 			undo.recordJournaled("remove duplicates", receipt.id);
 			toast.success(t("duplicates.movedToTrash", { count: trashed.length }));
 		} catch (err) {
-			toast.error(t("duplicates.removeFailed", { error: err }));
+			toast.error(t("duplicates.removeFailed", { error: err instanceof Error ? err.message : String(err) }));
 		}
 		refetchListings();
 		dialogManager.setState(props.id, { open: false });

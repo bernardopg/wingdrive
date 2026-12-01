@@ -9,6 +9,8 @@ prismaLazy.catch((e) => console.error('Failed to load prism-lazy', e));
 
 export interface TextViewerProps {
 	src: string;
+	/** Content the caller already read from `src`; given, nothing is fetched. */
+	text?: string;
 	className?: string;
 	onLoad?: (event: HTMLElementEventMap['load']) => void;
 	onError?: (event: HTMLElementEventMap['error']) => void;
@@ -17,7 +19,7 @@ export interface TextViewerProps {
 }
 
 export const TextViewer = memo(
-	({ src, className, onLoad, onError, codeExtension, isSidebarPreview }: TextViewerProps) => {
+	({ src, text, className, onLoad, onError, codeExtension, isSidebarPreview }: TextViewerProps) => {
 		const [lines, setLines] = useState<string[]>([]);
 		const parentRef = useRef<HTMLPreElement>(null);
 		const rowVirtualizer = useVirtualizer({
@@ -27,6 +29,11 @@ export const TextViewer = memo(
 		});
 
 		useEffect(() => {
+			if (text !== undefined) {
+				setLines(text.split('\n'));
+				onLoad?.(new UIEvent('load', {}));
+				return;
+			}
 			if (!src || src === '#') return;
 
 			const controller = new AbortController();
@@ -63,7 +70,7 @@ export const TextViewer = memo(
 				});
 
 			return () => controller.abort();
-		}, [src, onError, onLoad, codeExtension, isSidebarPreview]);
+		}, [src, text, onError, onLoad, codeExtension, isSidebarPreview]);
 
 		return (
 			<pre ref={parentRef} tabIndex={0} className={className}>
