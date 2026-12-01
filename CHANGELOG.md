@@ -3,7 +3,19 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.10.0 — 2026-12-01
+
+This release makes several devices work better together: devices report their real connection
+state, a folder added on a phone reaches the other devices, and the mobile app says when
+something fails. It also brings an unsigned iPhone build and many new `wing` commands.
+
+### Highlights
+
+- An unsigned iPhone build that SideStore or AltStore sign with a free Apple ID.
+- A connected device no longer shows as "Offline", and a folder added on one device appears on
+  the others without a restart.
+- The mobile app opens files from search, keeps the job list current, and reports failed
+  requests instead of loading forever.
 
 ### Added
 
