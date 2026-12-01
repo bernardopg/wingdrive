@@ -80,7 +80,11 @@ mock.module("react-native", () => ({
 const insets = { top: 24, bottom: 16, left: 0, right: 0 };
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => insets }));
 
+// Module mocks leak into the test files that run later, so keep the real exports:
+// src/i18n imports initReactI18next from this module.
+const actualI18next = await import("react-i18next");
 mock.module("react-i18next", () => ({
+	...actualI18next,
 	useTranslation: () => ({
 		t: (key: string, values?: Record<string, string>) =>
 			key.replace(/\{\{(\w+)\}\}/g, (match, name) => values?.[name] ?? match),
