@@ -14,10 +14,13 @@ export interface BatchRenameSource {
 	extension: string | null;
 }
 
+/** Why a planned name cannot be applied. */
+export type BatchRenameError = 'empty' | 'slash' | 'duplicate';
+
 export interface BatchRenamePlan {
 	newName: string;
 	/** Why this name cannot be applied, if it cannot */
-	error: string | null;
+	error: BatchRenameError | null;
 }
 
 /**
@@ -52,11 +55,11 @@ export function planBatchRename(
 		const stemEmpty = sources[index].extension
 			? newName === `.${sources[index].extension}`
 			: newName === '';
-		let error: string | null = null;
-		if (stemEmpty) error = 'Name is empty';
-		else if (/[\\/]/.test(newName)) error = 'Name contains a slash';
+		let error: BatchRenameError | null = null;
+		if (stemEmpty) error = 'empty';
+		else if (/[\\/]/.test(newName)) error = 'slash';
 		else if ((seen.get(newName.toLowerCase()) ?? 0) > 1)
-			error = 'Duplicates another new name';
+			error = 'duplicate';
 		return {newName, error};
 	});
 }

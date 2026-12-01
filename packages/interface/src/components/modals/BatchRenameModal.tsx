@@ -15,8 +15,15 @@ import { useLibraryMutation } from "../../contexts/WingDriveContext";
 import { useRefetchFileListings } from "../../hooks/useRefetchFileListings";
 import { useUndo } from "../../hooks/useUndo";
 import { useWaitForJob } from "../../hooks/useWaitForJob";
-import { planBatchRename, type BatchRenameRule } from "./batchRename";
+import { planBatchRename, type BatchRenameError, type BatchRenameRule } from "./batchRename";
 import { useTranslation } from "../../i18n";
+
+// The codes of `planBatchRename`, so a new one cannot be left without a message.
+const ERROR_LABEL: Record<BatchRenameError, string> = {
+	empty: "batchRename.validation.nameEmpty",
+	slash: "batchRename.validation.nameContainsSlash",
+	duplicate: "batchRename.validation.duplicateName",
+};
 
 interface BatchRenameDialogProps {
 	id: number;
@@ -138,13 +145,7 @@ function BatchRenameDialog(props: BatchRenameDialogProps) {
 											? "text-status-error min-w-0 flex-1 truncate"
 											: "text-ink min-w-0 flex-1 truncate"
 									}
-									title={entry.error === "Name empty"
-									? t("batchRename.validation.nameEmpty")
-									: entry.error === "Name contains slash"
-										? t("batchRename.validation.nameContainsSlash")
-										: entry.error === "Duplicates another new name"
-											? t("batchRename.validation.duplicateName")
-											: undefined}
+									title={entry.error ? t(ERROR_LABEL[entry.error]) : undefined}
 								>
 									{entry.newName}
 								</span>
