@@ -177,6 +177,8 @@ Enables WingDrive's deduplication capabilities through Content Addressable Stora
 - **Globally Deterministic UUIDs**: Uses v5 UUIDs (namespace hash of `content_hash` only) so any device can independently identify identical files and arrive at the exact same Content UUID without communicating. This enables offline duplicate detection across all devices and libraries
 - **Sync Order**: Content identities must be synced before entries to avoid foreign key violations on receiving devices. The job system enforces this ordering
 - **File Type Identification**: Runs via `FileTypeRegistry` to populate `kind_id` and `mime_type_id` fields for new content
+  - The registry loads the TOML files in `core/src/filetype/definitions/`. It first matches the extension. One match is the answer; several are settled by magic bytes, then by a content check for text and code, and last by the `priority` of the definitions. Each definition has its own `id`: a test fails when two share one, because the second replaced the first and the file came out as unknown.
+  - A file whose extension matches nothing is identified by magic bytes alone. Without a match it is plain text when its first 4 KiB are valid UTF-8 without NUL bytes, and unknown otherwise.
 
 ### Phase 5: Finalizing
 **Used by: Persistent Only**

@@ -103,10 +103,11 @@ impl FileTypeRegistry {
 
 		// Update extension map
 		for ext in &file_type.extensions {
-			self.extension_map
-				.entry(ext.to_lowercase())
-				.or_insert_with(Vec::new)
-				.push(id.clone());
+			let ids = self.extension_map.entry(ext.to_lowercase()).or_default();
+			// A definition that replaces one with the same id must not become its own rival.
+			if !ids.contains(&id) {
+				ids.push(id.clone());
+			}
 		}
 
 		// Update MIME map
@@ -195,8 +196,19 @@ impl FileTypeRegistry {
 		match candidates.len() {
 			0 => {
 				// No extension match, try magic bytes on all types
-				self.identify_by_magic_bytes(path, &self.types.values().collect::<Vec<_>>())
-					.await
+				let all: Vec<_> = self
+					.types
+					.values()
+					.filter(|file_type| !file_type.magic_bytes.is_empty())
+					.collect();
+				match self.identify_by_magic_bytes(path, &all).await {
+					Ok(result) if matches!(result.method, IdentificationMethod::MagicBytes) => {
+						Ok(result)
+					}
+					// Nothing names the format. Readable text is plain text; anything else
+					// stays unknown instead of becoming the first code type in the list.
+					_ => self.identify_plain_text(path).await,
+				}
 			}
 			1 => {
 				// Single match, verify with magic bytes if available
@@ -225,7 +237,21 @@ impl FileTypeRegistry {
 			}
 			_ => {
 				// Multiple candidates, use magic bytes to resolve
-				self.identify_by_magic_bytes(path, &candidates).await
+				match self.identify_by_magic_bytes(path, &candidates).await {
+					// Neither magic bytes nor content told the candidates apart. The
+					// extension still names the file, so take the preferred definition
+					// instead of calling a .vcf or .ics file unknown.
+					Err(FileTypeError::UnknownType) => candidates
+						.iter()
+						.max_by_key(|file_type| file_type.priority)
+						.map(|file_type| IdentificationResult {
+							file_type: (*file_type).clone(),
+							confidence: 60,
+							method: IdentificationMethod::Extension,
+						})
+						.ok_or(FileTypeError::UnknownType),
+					result => result,
+				}
 			}
 		}
 	}
@@ -274,6 +300,31 @@ impl FileTypeRegistry {
 				Err(FileTypeError::UnknownType)
 			}
 		}
+	}
+
+	/// Plain text for a file that reads as text, `UnknownType` otherwise.
+	async fn identify_plain_text(&self, path: &Path) -> Result<IdentificationResult> {
+		let mut file = File::open(path).await?;
+		let mut buffer = vec![0u8; MAX_CONTENT_BYTES];
+		let bytes_read = file.read(&mut buffer).await?;
+		buffer.truncate(bytes_read);
+
+		// A read that stops inside a multi-byte character is still text.
+		let readable = match std::str::from_utf8(&buffer) {
+			Ok(_) => true,
+			Err(error) => error.error_len().is_none() && error.valid_up_to() > 0,
+		};
+		if buffer.is_empty() || !readable || buffer.contains(&0) {
+			return Err(FileTypeError::UnknownType);
+		}
+		self.types
+			.get("text/plain")
+			.map(|file_type| IdentificationResult {
+				file_type: file_type.clone(),
+				confidence: 50,
+				method: IdentificationMethod::ContentAnalysis,
+			})
+			.ok_or(FileTypeError::UnknownType)
 	}
 
 	/// Check if a specific file type's magic bytes match
@@ -433,5 +484,122 @@ mod tests {
 		// Test extension conflict
 		let ts_types = registry.get_by_extension("ts");
 		assert_eq!(ts_types.len(), 2); // TypeScript and MPEG-TS
+	}
+
+	async fn kind_of(name: &str, content: &[u8]) -> ContentKind {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join(name);
+		std::fs::write(&path, content).unwrap();
+		FileTypeRegistry::new()
+			.identify(&path)
+			.await
+			.map(|result| result.file_type.category)
+			.unwrap_or(ContentKind::Unknown)
+	}
+
+	/// Every definition has its own id. Two definitions with one id replaced each other
+	/// and listed the id twice for the extension, so the file matched "several" types,
+	/// none by magic bytes, and came out unknown.
+	#[test]
+	fn definitions_do_not_share_an_id() {
+		let mut seen = std::collections::HashSet::new();
+		for source in crate::filetype::builtin::BUILTIN_DEFINITIONS.iter() {
+			let definitions: FileTypeDefinitions = toml::from_str(source).unwrap();
+			for definition in definitions.file_types {
+				assert!(
+					seen.insert(definition.id.clone()),
+					"file type {} is defined twice",
+					definition.id
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn an_extension_lists_each_type_once() {
+		let registry = FileTypeRegistry::new();
+		for extension in ["html", "ics", "vcf", "xlsx", "pptx", "ods", "xls"] {
+			let ids: Vec<_> = registry
+				.get_by_extension(extension)
+				.iter()
+				.map(|file_type| file_type.id.clone())
+				.collect();
+			let unique: std::collections::HashSet<_> = ids.iter().collect();
+			assert_eq!(ids.len(), unique.len(), "{extension}: {ids:?}");
+		}
+	}
+
+	#[tokio::test]
+	async fn html_without_an_upper_case_doctype_is_web() {
+		assert_eq!(
+			kind_of("page.html", b"<!doctype html><html><body>x</body></html>").await,
+			ContentKind::Web
+		);
+		assert_eq!(
+			kind_of("page.htm", b"<html></html>").await,
+			ContentKind::Web
+		);
+	}
+
+	#[tokio::test]
+	async fn contacts_and_calendars_keep_their_kind() {
+		let card = b"BEGIN:VCARD\nVERSION:3.0\nFN:Wing Drive\nEND:VCARD\n";
+		assert_eq!(kind_of("contact.vcf", card).await, ContentKind::Contact);
+		let event = b"BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n";
+		assert_eq!(kind_of("event.ics", event).await, ContentKind::Calendar);
+	}
+
+	#[tokio::test]
+	async fn office_files_are_spreadsheets_and_presentations() {
+		// A real .xlsx is a zip; the header alone is what the registry reads.
+		let zip = b"PK\x03\x04\x14\x00\x00\x00\x08\x00";
+		assert_eq!(kind_of("sheet.xlsx", zip).await, ContentKind::Spreadsheet);
+		assert_eq!(kind_of("deck.pptx", zip).await, ContentKind::Presentation);
+		assert_eq!(kind_of("sheet.ods", zip).await, ContentKind::Spreadsheet);
+	}
+
+	/// Without a known extension or signature, binary data used to become the first code
+	/// type in the registry.
+	#[tokio::test]
+	async fn an_unknown_extension_stays_unknown() {
+		assert_eq!(
+			kind_of("data.xyz", b"\x00\x01\x02corpus").await,
+			ContentKind::Unknown
+		);
+		assert_eq!(kind_of("empty.xyz", b"").await, ContentKind::Unknown);
+		assert_eq!(
+			kind_of("blob", &[0xff, 0xfe, 0x00, 0x9c]).await,
+			ContentKind::Unknown
+		);
+	}
+
+	#[tokio::test]
+	async fn readable_text_without_a_known_extension_is_text() {
+		assert_eq!(
+			kind_of("no-extension", b"just words\n").await,
+			ContentKind::Text
+		);
+		assert_eq!(
+			kind_of("notes.xyz", "ação, 東京\n".as_bytes()).await,
+			ContentKind::Text
+		);
+	}
+
+	#[tokio::test]
+	async fn a_signature_names_a_file_without_an_extension() {
+		let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+		assert_eq!(kind_of("picture", png).await, ContentKind::Image);
+	}
+
+	#[tokio::test]
+	async fn typescript_and_transport_streams_are_told_apart() {
+		assert_eq!(
+			kind_of("app.ts", b"export const answer: number = 42;\n").await,
+			ContentKind::Code
+		);
+		let mut stream = vec![0u8; 188 * 2];
+		stream[0] = 0x47;
+		stream[188] = 0x47;
+		assert_eq!(kind_of("clip.ts", &stream).await, ContentKind::Video);
 	}
 }
