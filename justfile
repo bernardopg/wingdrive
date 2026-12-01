@@ -40,6 +40,15 @@ mobile-emulator avd="wingdrive-api36":
 mobile-install-android abi="x86_64":
 	cd apps/mobile/android && ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" WING_ANDROID_ABIS={{abi}} WING_ANDROID_PROFILE=mobile-dev ./gradlew installDebug -PreactNativeArchitectures={{abi}}
 
+# Build the standard test corpus (docs/core/test-corpus.mdx). profile: small, standard or large.
+test-corpus profile="standard":
+	python3 scripts/test-corpus/corpus.py build test-corpus/WingDriveCorpus --profile {{profile}}
+
+# Build the corpus if it is missing and copy it to /sdcard/WingDriveCorpus on the connected device.
+test-corpus-android profile="standard":
+	test -f test-corpus/WingDriveCorpus/MANIFEST.json || just test-corpus {{profile}}
+	python3 scripts/test-corpus/corpus.py push-android test-corpus/WingDriveCorpus
+
 # Same features as dev-daemon and Tauri dev, so all three reuse one wing-core build.
 dev-server *ARGS:
 	cargo run --features ffmpeg,heif --bin wing-server {{ARGS}}

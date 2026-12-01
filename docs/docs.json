@@ -95,6 +95,7 @@
               "core/linux-desktop-integration",
               "core/database",
               "core/testing",
+              "core/test-corpus",
               "core/mobile-development",
               "core/releases",
               "core/sync-event-log",
