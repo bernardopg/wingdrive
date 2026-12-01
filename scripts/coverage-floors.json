@@ -38,8 +38,8 @@
       "min_lines": 6821
     },
     "interface": {
-      "min_percent": 14.7,
-      "target_percent": 40.0,
+      "min_percent": 46.5,
+      "target_percent": 55.0,
       "min_lines": 41815
     },
     "ts-client": {

@@ -8,11 +8,13 @@
  * Vite's `import.meta.glob`.
  */
 import {GlobalRegistrator} from '@happy-dom/global-registrator';
-import {mock} from 'bun:test';
 
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({url: 'http://localhost/'});
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
+// The type checker covers this file but has no types for `bun:test` (see tsconfig.json).
+const bunTest: string = 'bun:test';
+const {mock} = (await import(bunTest)) as {mock: {module(specifier: string, factory: () => unknown): void}};
 mock.module('@wingdrive/assets/svgs/ext/Extras/urls', () => ({beardedIconUrls: {}}));
 
 import type {File, WingDriveClient} from '@wingdrive/ts-client';

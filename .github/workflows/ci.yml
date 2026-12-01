@@ -234,6 +234,14 @@ jobs:
           bun test packages/interface/src/routes/explorer/wingPathParam.test.ts
           bun test packages/interface/src/routes/sources/Adapters.test.tsx
           bun test packages/interface/src/Wingbot/legacyPath.test.ts
+          bun test packages/interface/src/components/Inspector/variants/FileInspector.test.tsx
+          bun test packages/interface/src/routes/explorer/hooks/useFileContextMenu.test.tsx
+          bun test packages/interface/src/routes/trash/trash.test.tsx
+          bun test packages/interface/src/routes/overview/overview.test.tsx
+          bun test packages/interface/src/components/modals/modals.test.tsx
+          bun test packages/interface/src/components/modals/FileOperationModal.test.tsx
+          bun test packages/interface/src/routes/explorer/explorerViews.test.tsx
+          bun test packages/interface/src/app.test.tsx
           bun test packages/ts-client/src/describeDaemonError.test.ts
           bun test packages/ts-client/src/deviceIcons.test.ts
           bun test packages/ts-client/src/fileUtils.test.ts
