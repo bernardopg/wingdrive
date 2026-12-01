@@ -48,7 +48,7 @@ export default defineConfig({
 					import.meta.dirname,
 					"../../packages/wingdrive-primitives/src/index.ts",
 				),
-			},,
+			},
 			// Wingbot lives in a separate private repo. Without it, reuse the
 			// desktop app's stub; an external specifier left a bare import that
 			// the browser cannot resolve, so the web UI rendered a blank page.
