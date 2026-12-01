@@ -1303,6 +1303,9 @@ impl TryFrom<entities::device::Model> for Device {
 		let gpu_models: Option<Vec<String>> = model
 			.gpu_models
 			.and_then(|v| serde_json::from_value(v).ok());
+		// The stored row has no network state. Without this, an event for a row that sync
+		// applied reported a connected device as offline.
+		let is_connected = crate::device::is_device_connected(model.uuid);
 
 		Ok(Device {
 			id: model.uuid,
@@ -1325,17 +1328,17 @@ impl TryFrom<entities::device::Model> for Device {
 			swap_total_bytes: model.swap_total_bytes,
 			network_addresses,
 			capabilities: model.capabilities,
-			is_online: model.is_online,
+			is_online: model.is_online || is_connected,
 			last_seen_at: model.last_seen_at,
 			sync_enabled: model.sync_enabled,
 			created_at: model.created_at,
 			updated_at: model.updated_at,
 			// Ephemeral fields. Whether this is the local device is known here; a resource
 			// event built from the stored row would otherwise tell the interface that
-			// this device is somebody else's. The connection state is set by the caller.
+			// this device is somebody else's. A caller that knows more overrides these.
 			is_current: model.uuid == crate::device::get_current_device_id(),
-			is_paired: false,
-			is_connected: false,
+			is_paired: is_connected,
+			is_connected,
 			connection_method: None, // Populated by caller when connection info available
 		})
 	}

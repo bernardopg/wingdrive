@@ -3,7 +3,7 @@ import React, {useState} from 'react';
 import { View, FlatList, Pressable } from "react-native";
 import {useJobs, type ExtendedJobListItem} from '../hooks/useJobs';
 
-import { filterJobs, getJobDisplayName, getJobSubtext } from "./jobLogic";
+import { filterJobs, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs } from "./jobLogic";
 
 interface JobCardProps {
 	job: ExtendedJobListItem;
@@ -16,6 +16,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 	const isRunning = job.status === 'running';
 	const isPaused = job.status === 'paused';
 	const canControl = isRunning || isPaused;
+	const target = getJobTarget(job);
 
 	return (
 		<View className="bg-app-box border border-app-line rounded-lg p-3 mb-2">
@@ -24,6 +25,11 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 					<Text className="text-ink text-sm font-semibold" numberOfLines={1}>
 						{getJobDisplayName(job)}
 					</Text>
+					{target && (
+						<Text className="text-ink text-xs mt-0.5" numberOfLines={1}>
+							{target}
+						</Text>
+					)}
 					<Text className="text-ink-dull text-xs mt-0.5" numberOfLines={1}>
 						{getJobSubtext(job, "items")}
 					</Text>
@@ -75,7 +81,7 @@ export function JobManagerPanel() {
 		useJobs();
 	const [showAll, setShowAll] = useState(false);
 
-	const displayedJobs = showAll ? jobs : filterJobs(jobs, "active");
+	const displayedJobs = sortJobs(showAll ? jobs : filterJobs(jobs, "active"));
 
 	if (isLoading) {
 		return (

@@ -192,11 +192,6 @@ export function SettingsScreen() {
 						onValueChange={(value) => setLibraryConfig({ generate_thumbnails: value })}
 					/>
 					<SettingsToggle
-						label="Sync with paired devices"
-						value={library?.sync_enabled ?? false}
-						onValueChange={(value) => setLibraryConfig({ sync_enabled: value })}
-					/>
-					<SettingsToggle
 						label="Track external volumes"
 						description="Add USB drives and SD cards automatically"
 						value={library?.auto_track_external_volumes ?? false}

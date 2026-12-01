@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtendedJobListItem, GenericProgress, JobStatus } from "@wingdrive/ts-client";
 import { createInstance } from "i18next";
-import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext } from "./jobLogic";
+import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs } from "./jobLogic";
 
 const progress: GenericProgress = {
 	percentage: 0.5,
@@ -87,4 +87,33 @@ test("active and completed tabs keep jobs in their original order", () => {
 	expect(filterJobs(jobs, "active").map(({ id }) => id)).toEqual([0, 4]);
 	expect(filterJobs(jobs, "completed").map(({ id }) => id)).toEqual([2, 5]);
 	expect(filterJobs(jobs, "all")).toEqual(jobs);
+});
+
+describe("job target and order", () => {
+	const context = { initiated_at: "2026-12-01T12:00:00Z", initiated_by: null, context: null };
+
+	test("names the folder, file or volume a job works on", () => {
+		const target = (action_type: string, action_input: unknown, extra: unknown = null) => getJobTarget({
+			action_context: { ...context, action_type, action_input, context: extra } as ExtendedJobListItem["action_context"],
+		});
+		expect(target("locations.add", { path: { Physical: { device_slug: "phone", path: "/storage/emulated/0/Photos/" } } }))
+			.toBe("Photos");
+		expect(target("locations.add", { path: { Local: { path: "C:\\Users\\me\\Docs" } } })).toBe("Docs");
+		expect(target("files.copy", { source: "/home/me/report.pdf" })).toBe("report.pdf");
+		expect(target("volumes.index", null, { volume_name: "Backup" })).toBe("Backup");
+		expect(target("locations.add", null)).toBeNull();
+		expect(getJobTarget({ action_context: null })).toBeNull();
+	});
+
+	test("lists active jobs first and then the most recent", () => {
+		const job = (id: string, status: string, completed_at: string | null, started_at = "2026-12-01T10:00:00Z") =>
+			({ id, status, created_at: "2026-12-01T09:00:00Z", started_at, completed_at }) as
+				Pick<ExtendedJobListItem, "id" | "status" | "created_at" | "started_at" | "completed_at">;
+		const sorted = sortJobs([
+			job("old", "completed", "2026-12-01T10:05:00Z"),
+			job("new", "completed", "2026-12-01T11:00:00Z"),
+			job("running", "running", null, "2026-12-01T09:30:00Z"),
+		]);
+		expect(sorted.map((item) => item.id)).toEqual(["running", "new", "old"]);
+	});
 });

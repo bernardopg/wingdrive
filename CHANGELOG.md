@@ -30,6 +30,14 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- A connected device no longer turns "Offline" in the device lists when sync delivers its row.
+  The change event built from the stored row had no network state, on desktop and mobile.
+- Mobile jobs name the folder, file or volume they work on, and list running jobs first and then
+  the most recent. Two indexing jobs were the same card, oldest on top.
+- Mobile settings: removed "Sync with paired devices". The switch stored a value that nothing
+  reads; a shared library syncs whatever it showed.
+- The Android build names a missing Rust target before it compiles, with the command to install
+  it, instead of failing on `can't find crate for core`.
 - Mobile Browse: a device that is connected no longer stays "Offline" until the app restarts. The
   list is read again every 5 seconds; a device that connected before its row arrived by sync sent
   no later change.
