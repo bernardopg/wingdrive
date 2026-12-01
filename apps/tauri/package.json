@@ -25,7 +25,7 @@
 		"@wingdrive/interface": "workspace:*",
 		"@wingdrive/ts-client": "workspace:*",
 		"@wingdrive/primitives": "^0.2.4",
-		"@tauri-apps/api": "^2.12.5",
+		"@tauri-apps/api": "^2.13.0",
 		"@tauri-apps/plugin-dialog": "^2.8.4",
 		"@tauri-apps/plugin-fs": "^2.7.1",
 		"@tauri-apps/plugin-shell": "^2.6.0",
@@ -49,7 +49,7 @@
 		"tailwindcss-animate": "^1.0.7",
 		"tailwindcss-radix": "^4.0.2",
 		"typescript": "^7.0.2",
-		"vite": "^8.3.8",
+		"vite": "^8.4.0",
 		"vite-plugin-commonjs": "^0.10.4"
 	}
 }
