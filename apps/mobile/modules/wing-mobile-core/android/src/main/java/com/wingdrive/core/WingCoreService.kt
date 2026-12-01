@@ -46,10 +46,12 @@ class WingCoreService : Service() {
             // Android 12+ refuses a foreground service started from the background; the app
             // starts it again the next time it opens.
             Log.w(TAG, "Could not enter the foreground: ${e.message}")
+            lastStartError = e.message ?: e.javaClass.simpleName
             stopSelf()
             return
         }
         running = true
+        lastStartError = null
         acquireLocks()
         ensureCoreRunning()
         Log.i(TAG, "Background service started")
@@ -129,13 +131,23 @@ class WingCoreService : Service() {
         var running = false
             private set
 
+        /**
+         * Why the service last failed to start or to enter the foreground, for the settings
+         * screen. Null once it runs, and while no start was refused.
+         */
+        @Volatile
+        var lastStartError: String? = null
+            private set
+
         /** Starts the service; only works while the app is in the foreground. */
         fun start(context: Context): Boolean {
             return try {
                 ContextCompat.startForegroundService(context, Intent(context, WingCoreService::class.java))
+                lastStartError = null
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "Could not start the background service: ${e.message}")
+                lastStartError = e.message ?: e.javaClass.simpleName
                 false
             }
         }

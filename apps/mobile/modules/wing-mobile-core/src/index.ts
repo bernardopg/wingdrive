@@ -36,6 +36,8 @@ export interface BackgroundSyncState {
   unrestrictedBattery: boolean;
   /** Whether the service's notification can be shown */
   notificationsAllowed: boolean;
+  /** Why Android last refused to start the service; absent or null when it did not */
+  lastError?: string | null;
 }
 
 export const UNSUPPORTED_BACKGROUND_SYNC: BackgroundSyncState = {

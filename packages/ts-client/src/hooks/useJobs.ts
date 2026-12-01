@@ -42,6 +42,12 @@ function downsampleSpeedHistory(samples: SpeedSample[]): SpeedSample[] {
 	return downsampled;
 }
 
+/** First wait before asking for the job events again after a refusal; doubles up to the maximum. */
+export const JOB_RESUBSCRIBE_BASE_MS = 1000;
+export const JOB_RESUBSCRIBE_MAX_MS = 30_000;
+/** How often the job list is read while there is no event subscription. */
+export const JOB_POLL_FALLBACK_MS = 2000;
+
 type JobControl = "pause" | "resume" | "cancel";
 
 export interface UseJobsOptions {
@@ -261,16 +267,45 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 			]
 		};
 
-		client.subscribeFiltered(filter, handleEvent).then((unsub: () => void) => {
-			if (isCancelled) {
-				unsub();
-			} else {
-				unsubscribe = unsub;
-			}
-		});
+		// A subscription that the daemon or the bridge refuses would leave the list
+		// frozen at its first load. Until one is accepted the list is polled, and the
+		// subscription is tried again with a growing delay.
+		let attempt = 0;
+		let retryTimer: ReturnType<typeof setTimeout> | undefined;
+		let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+		const subscribe = () => {
+			client
+				.subscribeFiltered(filter, handleEvent)
+				.then((unsub: () => void) => {
+					if (isCancelled) {
+						unsub();
+						return;
+					}
+					unsubscribe = unsub;
+					if (pollTimer !== undefined) {
+						clearInterval(pollTimer);
+						pollTimer = undefined;
+						// Events sent while there was no subscription are gone; read the list once.
+						refetchRef.current();
+					}
+					attempt = 0;
+				})
+				.catch((error: unknown) => {
+					if (isCancelled) return;
+					console.error('Failed to subscribe to job events; polling the job list instead:', error);
+					pollTimer ??= setInterval(() => refetchRef.current(), JOB_POLL_FALLBACK_MS);
+					const delay = Math.min(JOB_RESUBSCRIBE_MAX_MS, JOB_RESUBSCRIBE_BASE_MS * 2 ** attempt);
+					attempt += 1;
+					retryTimer = setTimeout(subscribe, delay);
+				});
+		};
+		subscribe();
 
 		return () => {
 			isCancelled = true;
+			clearTimeout(retryTimer);
+			clearInterval(pollTimer);
 			unsubscribe?.();
 		};
 	}, [client]);

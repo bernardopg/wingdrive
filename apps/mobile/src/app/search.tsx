@@ -10,7 +10,9 @@ import { GridView } from "../screens/explorer/views/GridView";
 import { QueryError } from "../components/QueryError";
 import { GlassButton } from "../components/GlassButton";
 import { useSearchStore } from "../screens/explorer/context/SearchContext";
-import { useSearchFiles } from "@wingdrive/ts-client";
+import { fileDisplayName, useSearchFiles } from "@wingdrive/ts-client";
+import { explorerPathHref } from "../screens/explorer/explorerRoute";
+import { useFileActions } from "../screens/explorer/hooks/useFileActions";
 import type { File } from "@wingdrive/ts-client";
 import type { TextInputInstance } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -27,6 +29,7 @@ export default function SearchScreen() {
 
 	const { query, isSearchMode, enterSearchMode, exitSearchMode, setSearchQuery } =
 		useSearchStore();
+	const fileActions = useFileActions();
 
 	// Fetch search results
 	const { files, isLoading, error } = useSearchFiles({
@@ -71,20 +74,21 @@ export default function SearchScreen() {
 
 
 	const handleFilePress = (file: File) => {
-		// Exit search mode when navigating to a file
-		exitSearchMode();
-
-		// If it's a directory, navigate into it
 		if (file.kind === "Directory") {
-			router.push({
-				pathname: "/explorer",
-				params: {
-					type: "path",
-					path: JSON.stringify(file.wing_path),
-				},
-			});
+			// Leaving for the folder ends the search.
+			exitSearchMode();
+			router.push(explorerPathHref(file.wing_path, fileDisplayName(file)));
+			return;
 		}
-		// TODO: Handle file preview
+		// The results stay: the file opens in another app, as in the Explorer, or offers
+		// its actions when it is not on this phone.
+		if (!fileActions.openIfLocal(file) && fileActions.hasActions(file)) {
+			fileActions.showActions(file);
+		}
+	};
+
+	const handleFileLongPress = (file: File) => {
+		if (fileActions.hasActions(file)) fileActions.showActions(file);
 	};
 
 	return (
@@ -138,12 +142,23 @@ export default function SearchScreen() {
 			) : (
 				<>
 					{viewMode === "list" ? (
-						<ListView files={files} onFilePress={handleFilePress} />
+						<ListView
+							files={files}
+							onFilePress={handleFilePress}
+							onFileLongPress={handleFileLongPress}
+							localPathOf={fileActions.localPathOf}
+						/>
 					) : (
-						<GridView files={files} onFilePress={handleFilePress} />
+						<GridView
+							files={files}
+							onFilePress={handleFilePress}
+							onFileLongPress={handleFileLongPress}
+							localPathOf={fileActions.localPathOf}
+						/>
 					)}
 				</>
 			)}
+			{fileActions.element}
 		</View>
 	);
 }

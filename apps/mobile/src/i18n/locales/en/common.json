@@ -323,6 +323,8 @@
 	"Background": "Background",
 	"WingDrive shows a notification while it runs in the background and uses more battery.": "WingDrive shows a notification while it runs in the background and uses more battery.",
 	"Keep running in the background": "Keep running in the background",
+	"Background sync is not running": "Background sync is not running",
+	"Android did not start the background service": "Android did not start the background service",
 	"Sync and receive files from your devices while the app is closed": "Sync and receive files from your devices while the app is closed",
 	"Allow unrestricted battery use": "Allow unrestricted battery use",
 	"Some phones stop background apps to save battery": "Some phones stop background apps to save battery",

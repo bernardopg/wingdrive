@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BackgroundSyncState } from "wing-mobile-core";
-import { backgroundSyncHints, needsNotificationPrompt, updateBackgroundSync } from "./backgroundSync";
+import { BackgroundSyncRefused, backgroundSyncHints, needsNotificationPrompt, updateBackgroundSync } from "./backgroundSync";
 
 const on: BackgroundSyncState = {
 	supported: true,
@@ -25,6 +25,41 @@ describe("backgroundSyncHints", () => {
 		const restricted = { ...on, unrestrictedBattery: false, notificationsAllowed: false };
 		expect(backgroundSyncHints({ ...restricted, enabled: false })).toEqual([]);
 		expect(backgroundSyncHints({ ...restricted, supported: false })).toEqual([]);
+	});
+});
+
+describe("a service Android refused", () => {
+	test("is reported first, and only once Android gave a reason", () => {
+		// Right after the switch the service has not reported yet: not a failure.
+		expect(backgroundSyncHints({ ...on, running: false })).toEqual([]);
+		expect(backgroundSyncHints({ ...on, running: false, lastError: null })).toEqual([]);
+		expect(
+			backgroundSyncHints({ ...on, running: false, lastError: "not allowed", unrestrictedBattery: false }),
+		).toEqual(["stopped", "battery"]);
+		// A stale reason does not matter once the service runs.
+		expect(backgroundSyncHints({ ...on, running: true, lastError: "not allowed" })).toEqual([]);
+	});
+
+	test("turning it on fails with the reason and reports the switch as off", async () => {
+		let state: BackgroundSyncState = { ...on, enabled: false, running: false };
+		const core = {
+			getBackgroundSync: () => state,
+			setBackgroundSync: () => {
+				// Android refused: the native side keeps the choice off.
+				state = { ...state, enabled: false, lastError: "startForegroundService not allowed" };
+				return false;
+			},
+		};
+		const refusal = await updateBackgroundSync(true, "android", 30, core, async () => "granted").catch((error) => error);
+		expect(refusal).toBeInstanceOf(BackgroundSyncRefused);
+		expect(refusal.message).toBe("startForegroundService not allowed");
+		expect(refusal.state.enabled).toBe(false);
+	});
+
+	test("turning it off never counts as a refusal", async () => {
+		const state: BackgroundSyncState = { ...on, enabled: false, running: false };
+		const core = { getBackgroundSync: () => state, setBackgroundSync: () => false };
+		expect(await updateBackgroundSync(false, "android", 35, core, async () => "granted")).toEqual(state);
 	});
 });
 
