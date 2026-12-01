@@ -134,7 +134,7 @@ class CorpusTest(unittest.TestCase):
                 self.assertIn(source["profile"], corpus.PROFILES)
                 self.assertTrue(source["url"].startswith("https://"))
 
-    def library(self, skip: set[str] = frozenset(), resize: dict[str, int] | None = None, split: str | None = None):
+    def library(self, skip=frozenset(), resize=None, split=None, include=None):
         """A library database that indexed the corpus as the location `corpus`."""
         import sqlite3
 
@@ -177,6 +177,8 @@ class CorpusTest(unittest.TestCase):
         for item in self.manifest["files"]:
             if item.get("link") or item["path"] in skip:
                 continue
+            if item.get("indexed") is False and item["path"] not in (include or ()):
+                continue
             add(item["path"], False, (resize or {}).get(item["path"], item["bytes"]), item["sha256"])
         for folder in self.manifest["empty_dirs"]:
             add(folder, True, 0, None)
@@ -207,6 +209,13 @@ class CorpusTest(unittest.TestCase):
             ],
         )
 
+    def test_compare_index_knows_what_the_indexer_leaves_out(self):
+        problems, _ = corpus.compare_index(self.root, self.library(), "corpus")
+        self.assertEqual(problems, [])
+        self.assertFalse(self.entry("code/.gitignore")["indexed"])
+        problems, _ = corpus.compare_index(self.root, self.library(include={"code/.gitignore"}), "corpus")
+        self.assertEqual(problems, ["indexed, but the default rules leave it out: code/.gitignore"])
+
     def test_compare_index_needs_the_location(self):
         with self.assertRaises(SystemExit):
             corpus.compare_index(self.root, self.library(), "other")
@@ -216,6 +225,11 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(corpus.index_key("a/no-extension"), "a/no-extension")
         self.assertEqual(corpus.index_key("a.b/README"), "a.b/README")
         self.assertEqual(corpus.index_key("code/.gitignore"), "code/.gitignore")
+
+    def test_a_rebuild_replaces_the_read_only_file(self):
+        again = build_portable(self.root)
+        self.assertEqual(corpus.verify(self.root), [])
+        self.assertTrue(next(item for item in again["files"] if item["path"].endswith("read-only.txt"))["read_only"])
 
     def test_profiles_grow(self):
         self.assertTrue(corpus.Corpus(self.root, "large", True).has("standard"))

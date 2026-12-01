@@ -79,6 +79,9 @@ class Corpus:
     def path(self, rel: str) -> pathlib.Path:
         target = self.root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
+        # A rebuild over an existing corpus replaces its files, the read-only one included.
+        if target.is_file() and not target.is_symlink() and not os.access(target, os.W_OK):
+            target.chmod(0o644)
         return target
 
     def record(self, rel: str, kind: str, tests: str, origin: str = "generated", **extra) -> None:
@@ -345,7 +348,10 @@ def text_and_code(corpus: Corpus) -> None:
         ".gitignore": "target/\nnode_modules/\n",
     }
     for name, body in code.items():
-        corpus.write(f"code/{name}", body, "code", "source code preview and icon")
+        # The default indexer rules leave Git's own files out of a library.
+        indexed = name != ".gitignore"
+        tests = "source code preview and icon" if indexed else "left out by the default indexer rules"
+        corpus.write(f"code/{name}", body, "code", tests, indexed=indexed)
 
 
 def documents(corpus: Corpus) -> None:
@@ -748,6 +754,7 @@ def compare_index(root: pathlib.Path, database: pathlib.Path, location: str) -> 
     indexed_files = {path for path, item in index.items() if not item["directory"]}
     problems = []
     expected = set()
+    left_out = set()
     groups: dict[str, set] = {}
     for entry in manifest["files"]:
         if entry.get("link"):
@@ -755,6 +762,12 @@ def compare_index(root: pathlib.Path, database: pathlib.Path, location: str) -> 
         key = index_key(entry["path"])
         expected.add(key)
         found = index.get(key)
+        if entry.get("indexed") is False:
+            expected.discard(key)
+            left_out.add(key)
+            if found is not None:
+                problems.append(f"indexed, but the default rules leave it out: {entry['path']}")
+            continue
         if found is None:
             problems.append(f"not indexed: {entry['path']}")
             continue
@@ -768,13 +781,13 @@ def compare_index(root: pathlib.Path, database: pathlib.Path, location: str) -> 
     for folder in manifest["empty_dirs"]:
         if folder not in index:
             problems.append(f"folder not indexed: {folder}")
-    for path in sorted(indexed_files - expected - {MANIFEST}):
+    for path in sorted(indexed_files - expected - left_out - {MANIFEST}):
         problems.append(f"indexed but not in the manifest: {path}")
     kinds: dict[str, int] = {}
     for path in indexed_files:
         kind = index[path]["kind"] or "not identified"
         kinds[kind] = kinds.get(kind, 0) + 1
-    summary = {"expected": len(expected), "indexed": len(indexed_files), "kinds": dict(sorted(kinds.items()))}
+    summary = {"expected": len(expected), "indexed": len(indexed_files - {MANIFEST}), "kinds": dict(sorted(kinds.items()))}
     return problems, summary
 
 

@@ -65,7 +65,7 @@ Modification times are fixed and one day apart, starting on 2026-01-01, so sorti
 }
 ```
 
-Files with the same bytes share a `duplicate_group`. Two builds on the same machine give the same hashes; media that ImageMagick or FFmpeg encode can differ between versions of those tools, which is why the manifest is written by the build and not kept in the repository.
+Files with the same bytes share a `duplicate_group`. A file with `"indexed": false` is one the default indexer rules leave out (`code/.gitignore`); `compare-index` reports it if a library has it. Two builds on the same machine give the same hashes; media that ImageMagick or FFmpeg encode can differ between versions of those tools, which is why the manifest is written by the build and not kept in the repository.
 
 ## Check a copy and an index
 
