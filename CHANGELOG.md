@@ -30,6 +30,19 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Quick Preview no longer opens a local file for a file that is on another device. Text, video,
+  audio and the full-size image were read from the same path on this machine, so the preview
+  could show a different file. Such a file now shows its details, and an image its thumbnail.
+- Quick Preview and file thumbnails pick the right thumbnail size. The size was read from the
+  scale in the name, so a 512 pixel thumbnail was preferred to a 1024 pixel one.
+- The preview window shows why a file could not be loaded instead of "Loading" forever.
+- Add Storage: a risk warning no longer carries over to another folder, which was then added
+  without its own warning. A drive that cannot be tracked now says why, and a Windows path gives
+  the folder name instead of the whole path.
+- The daemon screen reports a failed start, install or removal of the login service, and its
+  badge follows the removal.
+- Batch rename explains a name that is empty or contains a slash.
+- The confirmation of a permanent delete no longer says the file is moved to trash.
 - The inspector's Instances tab no longer breaks when a copy of the file is on a cloud service or
   on a device the library no longer lists.
 - The map of a photo's location expands again. Expanding it threw an error, and a machine without
@@ -119,6 +132,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Internal
 
+- Interface test coverage went from 47.8% to 54.4% of lines (floor 53%): Add Storage, Quick
+  Preview, the daemon screen and the delete, batch rename and duplicates dialogs.
 - Interface test coverage went from 15.2% to 47.8% of lines (floor 46.5%). A component harness
   (`packages/interface/src/__tests__/`) mounts components, the explorer and the whole shell behind
   the real providers with a fake daemon client, described in `docs/core/testing.mdx`.

@@ -1,5 +1,41 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Quick Preview reads a local file for a file on another device
+
+- Fixed on 2026-12-01 in `packages/interface/src/components/QuickPreview/ContentRenderer.tsx`. A file with a physical path on another device went to the text, video, audio and image renderers, which resolved the path on this machine. When the same path existed here, the preview showed that different file. Such a file now gets the details view, and an image shows only its synced thumbnail.
+- The regressions in `quickPreview.test.tsx` preview a remote text file whose path exists locally and check that no local bytes are fetched or shown, and that a remote image loads no `asset:` original.
+
+## Thumbnails are ranked by the scale in the variant name
+
+- Fixed on 2026-12-01. `ContentRenderer.tsx` and `routes/explorer/File/Thumb.tsx` parsed `grid@2x` as size 2 and `detail@1x` as size 1. Quick Preview preferred the 512 pixel thumbnail to the 1024 pixel one, and the file thumbnail tied every `@1x` variant and took the first sidecar, so an icon could download a detail image. `thumbnailVariant.ts` now maps each family to its pixels.
+- Regressions in `thumbnailVariant.test.ts`, and in `quickPreview.test.tsx` for the image preview.
+
+## The preview window shows Loading forever when the file cannot be loaded
+
+- Fixed on 2026-12-01 in `QuickPreview.tsx`. The loading branch also matched a failed query, so the error branch was unreachable.
+- The regression in `quickPreview.test.tsx` makes `files.by_id` fail and checks for the reason.
+
+## Add Storage keeps a risk warning for another folder
+
+- Fixed on 2026-12-01 in `AddStorageModal.tsx`. The warning state survived going back and choosing another folder. The second folder showed the first one's warning, and "Proceed Anyway" added it without showing its own.
+- Also fixed there: a drive that could not be tracked failed without a message; the folder picker button had no name; a Windows path gave the whole path as the location name; four `console.log` calls, one on every render.
+- Regressions in `AddStorageModal.test.tsx`.
+
+## The daemon screen hides failures and keeps a stale service badge
+
+- Fixed on 2026-12-01 in `hooks/useDaemonStatus.ts` and `DaemonDisconnectedOverlay.tsx`. A failed start, install or removal was only logged. After removing the login service the badge still said Persistent, because the hook had no removal and never cleared `isInstalled`. The 100 ms startup poll also never stopped when the daemon did not come up.
+- Regressions in `daemonOverlay.test.tsx`. The end of the fast poll has no test: it needs 45 seconds of fake time.
+
+## Batch rename never explains an empty name or a slash
+
+- Fixed on 2026-12-01. `BatchRenameModal.tsx` compared the planner's error with "Name empty" and "Name contains slash", but `planBatchRename` returned "Name is empty" and "Name contains a slash". The planner now returns typed codes and the dialog maps every code.
+- Regression in `fileDialogs.test.tsx`.
+
+## A permanent delete says the file is moved to trash
+
+- Fixed on 2026-12-01 in `DeleteConfirmationModal.tsx`. The trash line was shown for every delete, next to the warning that a permanent delete cannot be undone.
+- Regression in `fileDialogs.test.tsx`.
+
 ## Mobile pairing stops scanning after rejecting a QR code
 
 - Fixed on 2026-12-01 in `PairingPanel.tsx`. The camera handler disabled scanning before the pairing parser accepted the payload, so users had to reopen the scanner after scanning an unrelated JSON QR code. The handler now ignores duplicate events after a valid code and keeps the camera active after a rejected scan.

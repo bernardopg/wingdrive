@@ -242,6 +242,12 @@ jobs:
           bun test packages/interface/src/components/modals/FileOperationModal.test.tsx
           bun test packages/interface/src/routes/explorer/explorerViews.test.tsx
           bun test packages/interface/src/app.test.tsx
+          bun test packages/interface/src/routes/explorer/components/AddStorageModal.test.tsx
+          bun test packages/interface/src/routes/explorer/File/thumbnailVariant.test.ts
+          bun test packages/interface/src/components/QuickPreview/quickPreview.test.tsx
+          bun test packages/interface/src/components/overlays/daemonOverlay.test.tsx
+          bun test packages/interface/src/components/modals/fileDialogs.test.tsx
+          bun test packages/interface/src/components/modals/DuplicatesModal.test.tsx
           bun test packages/ts-client/src/describeDaemonError.test.ts
           bun test packages/ts-client/src/deviceIcons.test.ts
           bun test packages/ts-client/src/fileUtils.test.ts
