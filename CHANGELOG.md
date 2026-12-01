@@ -30,6 +30,17 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Mobile search: a file in the results opens, as in the Explorer, and offers its actions on a long
+  press. Pressing it did nothing before. The results stay on screen.
+- The job list keeps updating when the event subscription is refused: it reads the list on a timer
+  and asks for the events again. It froze at its first load before.
+- Android: the background sync switch turns off again when Android refuses the service, with the
+  reason. Settings also show when a service that was accepted did not start.
+- Add Storage can retry after an error without editing a field; the button stayed disabled. A
+  retry of a cloud connection whose location failed no longer creates the volume a second time.
+- The duplicates dialog gives the daemon's reason when a delete fails, and names a cancelled or
+  timed-out scan in words.
+- Quick Preview downloads a file of unknown kind once instead of twice.
 - Quick Preview no longer opens a local file for a file that is on another device. Text, video,
   audio and the full-size image were read from the same path on this machine, so the preview
   could show a different file. Such a file now shows its details, and an image its thumbnail.

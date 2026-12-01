@@ -149,6 +149,8 @@ describe('what each kind shows', () => {
 		const text = await preview(blob);
 		await waitForText('MODE=fast');
 		expect(text.text()).toContain('KEY=value');
+		// Read once to decide, and shown from those bytes.
+		expect(fetched.filter(url => url.endsWith('/blob.bin'))).toHaveLength(1);
 		cleanup();
 
 		bodies['/blob.bin'] = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01, 0x02, 0x00]);

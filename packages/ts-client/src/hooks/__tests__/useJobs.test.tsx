@@ -145,4 +145,49 @@ describe("useJobs", () => {
 		await waitFor(() => expect(onJobCompleted).toHaveBeenCalledWith("job-1", "copy", { ok: true }));
 		expect(result.current.getSpeedHistory("job-1")).toEqual([]);
 	});
+
+	it("asks for the job events again after a refusal and catches up on what it missed", async () => {
+		const fake = createFakeClient([{ id: "job-1", status: "running", progress: 0 }]);
+		fake.client.subscribeFiltered.mockImplementationOnce(async () => {
+			throw new Error("event bridge not ready");
+		});
+
+		const onJobCompleted = mock(() => {});
+		const { result } = renderHook(() => useJobs({ onJobCompleted }), { wrapper: wrapper(fake.client) });
+		await waitFor(() => expect(result.current.jobs).toHaveLength(1));
+		expect(fake.client.subscribeFiltered).toHaveBeenCalledTimes(1);
+
+		// The job finishes while there is no subscription: its event is never delivered.
+		fake.setJobs([{ id: "job-1", status: "completed", progress: 1 }]);
+
+		await waitFor(() => expect(fake.client.subscribeFiltered).toHaveBeenCalledTimes(2), { timeout: 3000 });
+		await waitFor(() => expect(result.current.jobs[0].status).toBe("completed"), { timeout: 3000 });
+
+		// Live again: the next event reaches the caller.
+		act(() => {
+			fake.emit({ JobCompleted: { job_id: "job-1", job_type: "copy", output: { ok: true } } });
+		});
+		await waitFor(() => expect(onJobCompleted).toHaveBeenCalledWith("job-1", "copy", { ok: true }));
+	});
+
+	it("reads the job list on a timer while the events stay refused, and stops on unmount", async () => {
+		const fake = createFakeClient([{ id: "job-1", status: "running", progress: 0 }]);
+		fake.client.subscribeFiltered.mockImplementation(async () => {
+			throw new Error("event bridge not ready");
+		});
+
+		const { result, unmount } = renderHook(() => useJobs(), { wrapper: wrapper(fake.client) });
+		await waitFor(() => expect(result.current.jobs).toHaveLength(1));
+
+		fake.setJobs([{ id: "job-1", status: "paused", progress: 0.4 }]);
+		await waitFor(() => expect(result.current.jobs[0].status).toBe("paused"), { timeout: 4000 });
+		expect(fake.client.subscribeFiltered.mock.calls.length).toBeGreaterThan(1);
+
+		unmount();
+		const subscriptions = fake.client.subscribeFiltered.mock.calls.length;
+		const requests = fake.execute.mock.calls.length;
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(fake.client.subscribeFiltered.mock.calls.length).toBe(subscriptions);
+		expect(fake.execute.mock.calls.length).toBe(requests);
+	}, 10_000);
 });

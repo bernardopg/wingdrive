@@ -3,6 +3,7 @@ import type { ExtendedJobListItem, TrashEntry } from "@wingdrive/ts-client";
 import { alert, router, screen, screenQueryClient } from "../__fixtures__/screenTest";
 import { registerScreenTest, jobControls, jobsData, jobsHook, mutate, queries, refetch, searchData, searchHook, settleAction } from "../__fixtures__/screenClient";
 import { file, physical } from "../__fixtures__/files";
+import { nativeModule } from "../__fixtures__/nativeModule";
 import { useSearchStore } from "../screens/explorer/context/SearchContext";
 
 registerScreenTest();
@@ -34,12 +35,37 @@ describe("Mobile search route", () => {
 		await screen.press("Albums");
 		expect(router.push).toHaveBeenLastCalledWith({
 			pathname: "/explorer",
-			params: { type: "path", path: JSON.stringify(directory.wing_path) },
+			params: { type: "path", path: JSON.stringify(directory.wing_path), title: "Albums" },
 		});
 		expect(useSearchStore.getState().query).toBe("");
 		await screen.enter("Search library", "next");
 		await screen.unmount();
 		expect(useSearchStore.getState().query).toBe("");
+	});
+
+	test("a file result opens like in the Explorer and the results stay on screen", async () => {
+		queries.set("devices.list", { data: [{ id: "phone", slug: "phone", is_current: true }] });
+		const report = file({ id: "report", name: "report", extension: "pdf", wing_path: physical("/Documents/report.pdf") });
+		const remote = file({
+			id: "remote", name: "plan", extension: "txt", is_local: false,
+			wing_path: { Physical: { device_slug: "laptop", path: "/home/user/plan.txt" } },
+		});
+		await screen.render(<Search />);
+		await screen.enter("Search library", "re");
+		searchData.files = [report, remote];
+		await screen.render(<Search />);
+
+		await screen.press("report.pdf");
+		expect(nativeModule.openFile).toHaveBeenCalledWith("/Documents/report.pdf");
+		expect(router.push).not.toHaveBeenCalled();
+		// Opening a file does not end the search.
+		expect(useSearchStore.getState().query).toBe("re");
+		expect(screen.text()).toContain("plan.txt");
+
+		// A file on another device has no local path to open.
+		nativeModule.openFile.mockClear();
+		await screen.press("plan.txt");
+		expect(nativeModule.openFile).not.toHaveBeenCalled();
 	});
 
 	test("offers only library search when the route has no folder or location context", async () => {

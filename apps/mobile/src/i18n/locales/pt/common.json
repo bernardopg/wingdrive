@@ -323,6 +323,8 @@
 	"Background": "Segundo plano",
 	"WingDrive shows a notification while it runs in the background and uses more battery.": "O WingDrive mostra uma notificação enquanto roda em segundo plano e gasta mais bateria.",
 	"Keep running in the background": "Continuar em segundo plano",
+	"Background sync is not running": "A sincronização em segundo plano não está rodando",
+	"Android did not start the background service": "O Android não iniciou o serviço em segundo plano",
 	"Sync and receive files from your devices while the app is closed": "Sincroniza e recebe arquivos dos seus dispositivos com o app fechado",
 	"Allow unrestricted battery use": "Permitir uso de bateria sem restrições",
 	"Some phones stop background apps to save battery": "Alguns celulares encerram apps em segundo plano para economizar bateria",

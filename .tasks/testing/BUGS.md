@@ -1,5 +1,35 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Mobile search results do nothing for a file
+
+- Fixed on 2026-12-01 in `apps/mobile/src/app/search.tsx`. The press handler navigated into folders and had a TODO for files. It also left search mode first, which emptied the list. Files now open through the Explorer's file actions, a long press shows the actions, and the results stay.
+- Regression in `apps/mobile/src/__tests__/mobileRoutes.test.tsx`.
+
+## The job list freezes when the event subscription is refused
+
+- Fixed on 2026-12-01 in `packages/ts-client/src/hooks/useJobs.ts`. The promise of `subscribeFiltered` had no rejection handler: the list stayed at its first load and the rejection was unhandled. The hook now polls the list every 2 s, asks for the events again after 1 s, 2 s, 4 s up to 30 s, and reads the list once when the subscription is accepted.
+- Regressions in `packages/ts-client/src/hooks/__tests__/useJobs.test.tsx`.
+
+## The background sync switch stays on when Android refuses the service
+
+- Fixed on 2026-12-01 in `WingMobileCoreModule.kt`, `WingCoreService.kt` and `apps/mobile/src/hooks/`. `setBackgroundSync(true)` saved the choice before starting the service and ignored a failed start, and the JavaScript side ignored the returned value. The choice is now cleared when the start is refused and the switch shows it with the reason. A service that was accepted but could not enter the foreground keeps the choice, records the reason, and settings show "Background sync is not running".
+- Regressions in `apps/mobile/src/hooks/backgroundSync.test.ts`.
+
+## Add Storage cannot retry after an error and can duplicate a cloud volume
+
+- Fixed on 2026-12-01 in `AddStorageModal.tsx`. The error was stored as a form error, which made the form invalid and disabled the submit button until a field changed. For cloud storage a retry then created the volume again, because only the location had failed. The error is now plain state, and the volume already created by the dialog is not created twice.
+- Regressions in `AddStorageModal.test.tsx`.
+
+## The duplicates dialog drops the reason of a failed delete
+
+- Fixed on 2026-12-01 in `DuplicatesModal.tsx`. A failed delete was reported as "Error: delete failed" and a cancelled or timed-out scan as `Scan <status>` in English.
+- Regressions in `DuplicatesModal.test.tsx`.
+
+## Quick Preview downloads a file of unknown kind twice
+
+- Fixed on 2026-12-01. `ContentRenderer.tsx` fetched the file to see whether it was text and `TextViewer.tsx` fetched it again to show it. The viewer now takes the text already read.
+- Regression in `quickPreview.test.tsx`.
+
 ## Quick Preview reads a local file for a file on another device
 
 - Fixed on 2026-12-01 in `packages/interface/src/components/QuickPreview/ContentRenderer.tsx`. A file with a physical path on another device went to the text, video, audio and image renderers, which resolved the path on this machine. When the same path existed here, the preview showed that different file. Such a file now gets the details view, and an image shows only its synced thumbnail.

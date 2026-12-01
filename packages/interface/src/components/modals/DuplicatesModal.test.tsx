@@ -112,9 +112,21 @@ test('nothing to do when no file repeats, and a failed scan gives its reason', a
 	expect(submit().disabled).toBe(true);
 });
 
-test('a delete that fails says so', async () => {
+test('a delete that fails says why', async () => {
 	await scan(found([{size: 1, paths: [original, copy]}]), job_id => ({JobFailed: {job_id, error: 'trash is full'}}));
 	await waitForText('2 copies');
 	await click(submit());
-	await waitForText('Could not remove duplicates');
+	await waitForText('Could not remove duplicates: trash is full');
+});
+
+test('a cancelled scan and a cancelled delete are named in words', async () => {
+	await scan(job_id => ({JobCancelled: {job_id}}));
+	await waitForText('The scan was cancelled.');
+	expect(text()).not.toContain('Scan cancelled');
+	cleanup();
+
+	await scan(found([{size: 1, paths: [original, copy]}]), job_id => ({JobCancelled: {job_id}}));
+	await waitForText('2 copies');
+	await click(submit());
+	await waitForText('Could not remove duplicates: the job was cancelled');
 });

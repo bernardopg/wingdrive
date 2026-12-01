@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import {
 	Folder,
@@ -371,6 +371,13 @@ function AddStorageDialog(props: {
 	const client = useWingDriveClient();
 	const addLocation = useLibraryMutation("locations.add");
 	const addCloudVolume = useLibraryMutation("volumes.add_cloud");
+	// The connection of the volume already created by this dialog, so that only the
+	// location is retried when adding it fails.
+	const createdCloudVolume = useRef<string | null>(null);
+	// Why the last attempt failed. Kept out of the form state: a form error disables
+	// the submit button until a field changes, which made a retry impossible.
+	const [localError, setLocalError] = useState<string | null>(null);
+	const [cloudError, setCloudError] = useState<string | null>(null);
 	const trackVolume = useLibraryMutation("volumes.track");
 	const indexVolume = useLibraryMutation("volumes.index");
 	const { data: suggestedLocations } = useLibraryQuery({
@@ -535,6 +542,7 @@ function AddStorageDialog(props: {
 	};
 
 	const onSubmitLocal = localForm.handleSubmit(async (data) => {
+		setLocalError(null);
 		// Validate path first
 		const validateInput: ValidateLocationPathInput = {
 			path: {
@@ -594,18 +602,17 @@ function AddStorageDialog(props: {
 			}
 		} catch (error) {
 			console.error("Failed to add location:", error);
-			localForm.setError("root", {
-				type: "manual",
-				message:
+			setLocalError(
 					error instanceof Error
 						? error.message
 						: t("errors.failedToAddLocation"),
-			});
+			);
 		}
 	});
 
 	const onSubmitCloud = cloudForm.handleSubmit(async (data) => {
 		if (!selectedProvider) return;
+		setCloudError(null);
 
 		let config: CloudStorageConfig;
 		const provider = selectedProvider;
@@ -671,8 +678,13 @@ function AddStorageDialog(props: {
 		};
 
 		try {
-			// Step 1: Add the cloud volume and get fingerprint
-			await addCloudVolume.mutateAsync(volumeInput);
+			// Step 1: Add the cloud volume. A retry after the location failed must not
+			// create the same volume a second time.
+			const volumeKey = JSON.stringify(volumeInput);
+			if (createdCloudVolume.current !== volumeKey) {
+				await addCloudVolume.mutateAsync(volumeInput);
+				createdCloudVolume.current = volumeKey;
+			}
 
 			// Determine the cloud identifier based on provider type
 			let cloudIdentifier: string;
@@ -719,18 +731,17 @@ function AddStorageDialog(props: {
 			}
 		} catch (error) {
 			console.error("Failed to add cloud storage:", error);
-			cloudForm.setError("root", {
-				type: "manual",
-				message:
+			setCloudError(
 					error instanceof Error
 						? error.message
 						: t("errors.failedToAddCloudStorage"),
-			});
+			);
 		}
 	});
 
 	const handleUseVolumeIndexing = async () => {
 		if (!validationResult?.suggestion) return;
+		setLocalError(null);
 
 		try {
 			await indexVolume.mutateAsync({
@@ -744,13 +755,11 @@ function AddStorageDialog(props: {
 
 		} catch (error) {
 			console.error("Failed to index volume:", error);
-			localForm.setError("root", {
-				type: "manual",
-				message:
+			setLocalError(
 					error instanceof Error
 						? error.message
 						: t("errors.failedToIndexVolume"),
-			});
+			);
 		}
 	};
 
@@ -1144,9 +1153,9 @@ function AddStorageDialog(props: {
 						</TabsContent>
 					</TabsRoot>
 
-					{localForm.formState.errors.root && (
+					{localError && (
 						<p className="text-xs text-red-500">
-							{localForm.formState.errors.root.message}
+							{localError}
 						</p>
 					)}
 				</div>
@@ -1417,9 +1426,9 @@ function AddStorageDialog(props: {
 						</>
 					)}
 
-					{cloudForm.formState.errors.root && (
+					{cloudError && (
 						<p className="text-xs text-red-500">
-							{cloudForm.formState.errors.root.message}
+							{cloudError}
 						</p>
 					)}
 				</div>

@@ -455,9 +455,9 @@ function useFileFetchSrc(file: File): string | null {
  * Small files are fetched and rejected when they contain NUL bytes or are not
  * valid UTF-8, which covers dotfiles, `LICENSE`, and extensionless configs.
  */
-function useIsPlainText(src: string | null, size: number | null): boolean | null {
+function useSniffedText(src: string | null, size: number | null): string | false | null {
 	const sniffable = !!src && size !== null && size <= TEXT_SNIFF_MAX_BYTES;
-	const [result, setResult] = useState<{ src: string; isText: boolean } | null>(
+	const [result, setResult] = useState<{ src: string; text: string | false } | null>(
 		null,
 	);
 
@@ -472,25 +472,25 @@ function useIsPlainText(src: string | null, size: number | null): boolean | null
 			})
 			.then((buffer) => {
 				const bytes = new Uint8Array(buffer);
-				let isText = !bytes.subarray(0, 8192).includes(0);
-				if (isText) {
+				let text: string | false = false;
+				if (!bytes.subarray(0, 8192).includes(0)) {
 					try {
-						new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+						text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 					} catch {
-						isText = false;
+						text = false;
 					}
 				}
-				setResult({ src, isText });
+				setResult({ src, text });
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) setResult({ src, isText: false });
+				if (!controller.signal.aborted) setResult({ src, text: false });
 			});
 
 		return () => controller.abort();
 	}, [sniffable, src]);
 
 	if (!sniffable) return false;
-	return result?.src === src ? result.isText : null;
+	return result?.src === src ? result.text : null;
 }
 
 function VideoRenderer({
@@ -660,7 +660,7 @@ function DocumentRenderer({ file }: ContentRendererProps) {
 	);
 }
 
-function TextRenderer({ file }: ContentRendererProps) {
+function TextRenderer({ file, text }: ContentRendererProps & { text?: string }) {
 	const { t } = useTranslation("inspector");
 	const textUrl = useFileFetchSrc(file);
 	const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -703,6 +703,7 @@ function TextRenderer({ file }: ContentRendererProps) {
 			<WithPrismTheme />
 			<TextViewer
 				src={textUrl}
+				text={text}
 				codeExtension={extension}
 				onError={handleError}
 				className="w-full h-full overflow-auto bg-app p-4 text-ink"
@@ -762,12 +763,13 @@ function useOnDiskFile(file: File): File | null {
 
 function UnknownRenderer({ file }: ContentRendererProps) {
 	const src = useFileFetchSrc(file);
-	const isText = useIsPlainText(
+	const text = useSniffedText(
 		file.kind === "File" ? src : null,
 		fileDisplaySize(file),
 	);
 
-	if (isText) return <TextRenderer file={file} />;
+	// The bytes read to decide are the content: showing them needs no second download.
+	if (typeof text === "string") return <TextRenderer file={file} text={text} />;
 	return <DefaultRenderer file={file} />;
 }
 

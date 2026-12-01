@@ -218,6 +218,16 @@ export function SettingsScreen() {
 							value={background.state.enabled}
 							onValueChange={(value) => void background.setEnabled(value).catch(showError)}
 						/>,
+						...(backgroundHints.includes("stopped")
+							? [
+									<SettingsLink
+										key="stopped"
+										label="Background sync is not running"
+										description={background.state.lastError ?? undefined}
+										onPress={() => void background.setEnabled(true).catch(showError)}
+									/>,
+								]
+							: []),
 						...(backgroundHints.includes("battery")
 							? [
 									<SettingsLink
