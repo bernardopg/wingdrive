@@ -46,13 +46,24 @@ async fn rpc(harness: &IndexingHarness, method: &str, payload: Value) -> Result<
 /// Waits for the job a `JobReceipt` names and returns its final status.
 async fn wait_for_receipt(harness: &IndexingHarness, receipt: &Value) -> Result<()> {
 	let id: Uuid = serde_json::from_value(receipt["id"].clone())?;
-	let handle = harness
+	if let Some(handle) = harness.library.jobs().get_job(JobId(id)).await {
+		handle.wait().await?;
+		return Ok(());
+	}
+	// A short job can finish and leave the running set before this lookup; its record
+	// then says how it ended. Failing here made the test fail about once in a few runs.
+	let info = harness
 		.library
 		.jobs()
-		.get_job(JobId(id))
-		.await
-		.ok_or_else(|| anyhow::anyhow!("job {id} is not tracked"))?;
-	handle.wait().await?;
+		.get_job_info(id)
+		.await?
+		.ok_or_else(|| anyhow::anyhow!("job {id} is neither running nor recorded"))?;
+	anyhow::ensure!(
+		info.status == wing_core::infra::job::types::JobStatus::Completed,
+		"job {id} ended as {:?}: {:?}",
+		info.status,
+		info.error_message
+	);
 	Ok(())
 }
 
@@ -349,7 +360,9 @@ async fn delete_over_rpc_honours_the_recursive_flag() -> Result<()> {
 		)
 	};
 
-	let error = delete(std::slice::from_ref(&folder), false).await.unwrap_err();
+	let error = delete(std::slice::from_ref(&folder), false)
+		.await
+		.unwrap_err();
 	assert!(error.to_string().contains("recursive"), "{error}");
 	assert!(folder.join("keep/me.txt").exists(), "folder deleted anyway");
 

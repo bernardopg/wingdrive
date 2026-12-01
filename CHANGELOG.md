@@ -46,6 +46,13 @@ version in the workspace manifests and the matching `v*` git tag.
   output, debug lines included, so a server log filled with "Incoming connection rejected during
   the handshake" from relay probes.
 
+- Web pages, contacts and calendar files (`.html`, `.vcf`, `.ics`) get their own kind. They were
+  indexed as unknown: two definitions shared one type id, or shared an extension without a
+  signature to tell them apart.
+- A file with an unknown extension is no longer shown as source code. Without a known extension
+  or signature it is plain text when it reads as text, and unknown otherwise.
+- The device list on phones says "This device" for the phone itself. It said the phone was
+  offline, and file actions that depend on knowing the local device could not find it.
 - A job that you pause and then resume runs to the end. Before, it stayed paused or running forever
   and never finished.
 - Adding a folder from a removable drive (`/run/media`) or from a home folder in `/var/home` on

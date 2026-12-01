@@ -185,20 +185,6 @@ text_file = true
 react = true
 
 [[file_types]]
-id = "text/html"
-name = "HTML"
-extensions = ["html", "htm"]
-mime_types = ["text/html"]
-uti = "public.html"
-category = "code"
-priority = 80
-
-[file_types.metadata]
-language = "html"
-text_file = true
-markup = true
-
-[[file_types]]
 id = "text/css"
 name = "CSS"
 extensions = ["css"]
