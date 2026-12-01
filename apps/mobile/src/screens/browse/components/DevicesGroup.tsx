@@ -6,6 +6,12 @@ import { getDeviceIcon } from "@wingdrive/ts-client";
 import { SettingsGroup, SettingsLink } from "../../../components/primitive";
 import { imageSource } from "../../../utils/imageSource";
 
+/**
+ * How often the device list is read again. A device that connected before its row reached this
+ * library by sync has no later change event, so its row stayed "Offline" until the app restarted.
+ */
+export const DEVICE_STATUS_REFRESH_MS = 5000;
+
 export function DevicesGroup() {
 	const router = useRouter();
 	const { data: devices, isLoading } = useNormalizedQuery({
@@ -16,6 +22,7 @@ export function DevicesGroup() {
 			show_paired: true,
 		},
 		resourceType: "device",
+		refetchInterval: DEVICE_STATUS_REFRESH_MS,
 	});
 
 	if (isLoading || !devices || devices.length === 0) {

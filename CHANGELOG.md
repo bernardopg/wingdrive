@@ -30,6 +30,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Mobile Browse: a device that is connected no longer stays "Offline" until the app restarts. The
+  list is read again every 5 seconds; a device that connected before its row arrived by sync sent
+  no later change.
 - Mobile search: a file in the results opens, as in the Explorer, and offers its actions on a long
   press. Pressing it did nothing before. The results stay on screen.
 - The job list keeps updating when the event subscription is refused: it reads the list on a timer
