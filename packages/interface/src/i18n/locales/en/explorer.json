@@ -380,6 +380,7 @@
 		"warning": "Warning",
 		"noUntrackedDrives": "No untracked external drives found. Connect a drive and refresh to see it here.",
 		"alternativeSuggestion": "Alternative Suggestion",
+		"indexVolume": "Index Volume: {{name}}",
 		"endpoint": "Endpoint",
 		"endpointExampleR2": " (e.g., https://account.r2.cloudflarestorage.com)",
 		"endpointExampleMinio": " (e.g., http://localhost:9000)",

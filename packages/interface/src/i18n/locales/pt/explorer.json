@@ -380,6 +380,7 @@
 		"warning": "Aviso",
 		"noUntrackedDrives": "Nenhuma unidade externa sem rastreamento foi encontrada. Conecte uma unidade e atualize para vê-la aqui.",
 		"alternativeSuggestion": "Sugestão alternativa",
+		"indexVolume": "Indexar volume: {{name}}",
 		"endpoint": "Endpoint",
 		"endpointExampleR2": " (por exemplo, https://account.r2.cloudflarestorage.com)",
 		"endpointExampleMinio": " (por exemplo, http://localhost:9000)",
