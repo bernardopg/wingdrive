@@ -1330,8 +1330,10 @@ impl TryFrom<entities::device::Model> for Device {
 			sync_enabled: model.sync_enabled,
 			created_at: model.created_at,
 			updated_at: model.updated_at,
-			// Ephemeral fields - set by caller based on context
-			is_current: false,
+			// Ephemeral fields. Whether this is the local device is known here; a resource
+			// event built from the stored row would otherwise tell the interface that
+			// this device is somebody else's. The connection state is set by the caller.
+			is_current: model.uuid == crate::device::get_current_device_id(),
 			is_paired: false,
 			is_connected: false,
 			connection_method: None, // Populated by caller when connection info available
