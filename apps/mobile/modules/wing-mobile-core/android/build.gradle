@@ -38,4 +38,5 @@ tasks.named('preBuild').configure {
 
 dependencies {
   implementation project(':expo-modules-core')
+  testImplementation 'junit:junit:4.13.2'
 }

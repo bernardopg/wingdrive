@@ -756,3 +756,6 @@ mod android {
 		);
 	}
 }
+
+#[cfg(test)]
+mod tests;

@@ -28,8 +28,8 @@
       "min_lines": 396
     },
     "mobile": {
-      "min_percent": 14.3,
-      "target_percent": 20.0,
+      "min_percent": 43.2,
+      "target_percent": 45.0,
       "min_lines": 6534
     },
     "crates": {
