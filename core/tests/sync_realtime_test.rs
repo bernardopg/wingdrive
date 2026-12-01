@@ -836,3 +836,58 @@ async fn test_watcher_content_links_reach_the_peer() -> anyhow::Result<()> {
 	);
 	Ok(())
 }
+
+/// A volume that is tracked while a location is indexed must reach the peer.
+///
+/// A location names its volume by UUID. On a device whose volume was not tracked before its
+/// first location (the usual case on Android), the volume was inserted without being synced,
+/// and the peer kept the location and every entry under it waiting for a record that never
+/// came. Desktop devices hid the bug: they track their system volumes when a library opens.
+#[tokio::test]
+async fn test_volume_tracked_while_indexing_reaches_the_peer() -> anyhow::Result<()> {
+	let harness = TwoDeviceHarnessBuilder::new("volume_tracked_while_indexing")
+		.await?
+		.build()
+		.await?;
+
+	// A volume Bob has never seen: the one under the fixture, with its own identity.
+	let fixture = tempfile::tempdir()?;
+	let mut volume = harness
+		.core_alice
+		.volumes
+		.volume_for_path(fixture.path())
+		.await
+		.ok_or_else(|| anyhow::anyhow!("no volume detected for the fixture"))?;
+	volume.id = uuid::Uuid::new_v4();
+	volume.fingerprint.0 = format!("untracked-{}", volume.id);
+	volume.device_id = harness.device_alice_id;
+
+	let known_to_bob = entities::volume::Entity::find()
+		.filter(entities::volume::Column::Uuid.eq(volume.id))
+		.count(harness.library_bob.db().conn())
+		.await?;
+	assert_eq!(known_to_bob, 0, "the volume must be new to Bob");
+
+	harness
+		.core_alice
+		.volumes
+		.ensure_volume_in_db(&volume, &harness.library_alice)
+		.await?;
+
+	let mut synced = None;
+	for _ in 0..50 {
+		synced = entities::volume::Entity::find()
+			.filter(entities::volume::Column::Uuid.eq(volume.id))
+			.one(harness.library_bob.db().conn())
+			.await?;
+		if synced.is_some() {
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(200)).await;
+	}
+	let synced = synced.expect("the volume tracked on Alice never reached Bob");
+	assert_eq!(synced.fingerprint, volume.fingerprint.0);
+	assert_eq!(synced.device_id, harness.device_alice_id);
+
+	Ok(())
+}
