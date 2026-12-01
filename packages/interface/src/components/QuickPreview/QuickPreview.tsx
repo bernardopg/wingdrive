@@ -120,14 +120,7 @@ export function QuickPreview() {
 		return () => window.removeEventListener("keydown", handleKeyDown);
 	}, []);
 
-	if (isLoading || !file) {
-		return (
-			<div className="h-screen flex items-center justify-center bg-app text-ink">
-				<div className="animate-pulse">{t("inspector.loading")}</div>
-			</div>
-		);
-	}
-
+	// A failed query leaves no file either, so check the error before the loading state.
 	if (error) {
 		return (
 			<div className="h-screen flex items-center justify-center bg-app text-red-400">
@@ -137,6 +130,14 @@ export function QuickPreview() {
 					</div>
 					<div className="text-sm">{error.message}</div>
 				</div>
+			</div>
+		);
+	}
+
+	if (isLoading || !file) {
+		return (
+			<div className="h-screen flex items-center justify-center bg-app text-ink">
+				<div className="animate-pulse">{t("inspector.loading")}</div>
 			</div>
 		);
 	}

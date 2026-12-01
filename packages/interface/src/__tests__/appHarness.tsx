@@ -133,3 +133,10 @@ export async function mountApp(options: AppOptions = {}): Promise<MountedApp> {
 		}
 	};
 }
+
+const {targetToUrl} = await import('../routes/explorer/context');
+
+/** The URL of a folder in the explorer, for `mountApp({url})`. */
+export function explorerUrl(path: import('@wingdrive/ts-client').WingPath): string {
+	return targetToUrl({type: 'path', path});
+}
