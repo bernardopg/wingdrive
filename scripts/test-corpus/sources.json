@@ -1,0 +1,625 @@
+{
+ "comment": "Files the standard test corpus downloads. Each URL names a fixed revision or a file that does not change; sha256 pins the content. `corpus.py checksums` prints the values.",
+ "sources": [
+  {
+   "path": "images/exif/orientation/landscape_1.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_1.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 1: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "87ea27ba9f24cb133251850a7ebd11427ba5e4be0a3a8534a58b00041b2db06d",
+   "bytes": 139435
+  },
+  {
+   "path": "images/exif/orientation/portrait_1.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_1.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 1: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "31b06a687d094aabaab611bbdb83b37bee044d7411087e24120169a8a7d5a511",
+   "bytes": 129059
+  },
+  {
+   "path": "images/exif/orientation/landscape_2.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_2.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 2: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "47aa72c02bd24b17db58cd8e25a57dd97f54abc9461fc1fb8bf2d8889d8494a5",
+   "bytes": 137359
+  },
+  {
+   "path": "images/exif/orientation/portrait_2.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_2.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 2: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "f0b06c75694f6d97e17121dae0697832dea0daf0cd81e4d0e8107cbe8a7e299f",
+   "bytes": 136072
+  },
+  {
+   "path": "images/exif/orientation/landscape_3.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_3.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 3: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "533f2e6d35a62e9bc144dbb3921a9b2105cf2498eaafb10812f197e6108bd758",
+   "bytes": 140965
+  },
+  {
+   "path": "images/exif/orientation/portrait_3.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_3.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 3: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "ca9fb9a159320e6209d53a579b04be323095797b8bfc8ab5110ec8c38ecf9818",
+   "bytes": 135813
+  },
+  {
+   "path": "images/exif/orientation/landscape_4.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_4.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 4: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "552568f6965f76c94fced5cd3286775fcc7746fbc796f7a7ab8e7c8d533b666c",
+   "bytes": 140588
+  },
+  {
+   "path": "images/exif/orientation/portrait_4.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_4.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 4: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "50fc16ad1174fc6eddd002ecd8baa310132c56fd8f732096889e105d718fac1a",
+   "bytes": 131520
+  },
+  {
+   "path": "images/exif/orientation/landscape_5.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_5.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 5: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "592f903706fe4b215a08adbd0ed8b62d28aad4e6532ee13777f4aa12787f54a7",
+   "bytes": 137611
+  },
+  {
+   "path": "images/exif/orientation/portrait_5.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_5.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 5: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "dfbdfaf8a72e4fde8686c08df6cfe332864635affd0a9fb6e06cb106094b302e",
+   "bytes": 133715
+  },
+  {
+   "path": "images/exif/orientation/landscape_6.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_6.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 6: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "a05082c57819232106a0612f57268efab011f7a2a477483b878a2b4509cd8e59",
+   "bytes": 137628
+  },
+  {
+   "path": "images/exif/orientation/portrait_6.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_6.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 6: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "323ce0d7140be76cbe6511e268766241dfe74eddf34b73f27f4637e552c8d824",
+   "bytes": 136257
+  },
+  {
+   "path": "images/exif/orientation/landscape_7.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_7.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 7: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "e5273d4ea5fddcaf27fefc7ea4162c2b3c77ad056e2d8d65a5d61787b5b15db4",
+   "bytes": 140645
+  },
+  {
+   "path": "images/exif/orientation/portrait_7.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_7.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 7: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "792794408dc57227adb341a75a5766e36904a7ec0e640d6cca2d8b14fe25c141",
+   "bytes": 135366
+  },
+  {
+   "path": "images/exif/orientation/landscape_8.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/landscape_8.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 8: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "5b5c9979cbf6077e97894488be20c849b5eb008fe685c0cb75060c4ab6812ce0",
+   "bytes": 141286
+  },
+  {
+   "path": "images/exif/orientation/portrait_8.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/orientation/portrait_8.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF orientation 8: thumbnail must be upright",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "2691666c64b68d563f50226c2df921c9edee827abf402e922be4be2e992fb061",
+   "bytes": 132543
+  },
+  {
+   "path": "images/exif/gps/DSCN0029.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/gps/DSCN0029.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF GPS position and capture date",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "941b9c7bfe35e0a3775f013e613748f55d1152736a74bd51e34f1b66bd646697",
+   "bytes": 150085
+  },
+  {
+   "path": "images/exif/gps/DSCN0025.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/gps/DSCN0025.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF GPS position and capture date",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "9437619d5ab1afe7740d546effe76ffe52548af68b9be72cef259d0cd1f9c90b",
+   "bytes": 150301
+  },
+  {
+   "path": "images/exif/gps/DSCN0040.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/gps/DSCN0040.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF GPS position and capture date",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "14f6453d145c69c96e77c7e901cdbf58f7984c09fe4ab65ca8914c5d0d37e956",
+   "bytes": 152893
+  },
+  {
+   "path": "images/exif/gps/DSCN0042.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/gps/DSCN0042.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "EXIF GPS position and capture date",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "03837b2881d4cc7e5e03191b301f082088f999e4aa59e4489193874c93c31579",
+   "bytes": 156695
+  },
+  {
+   "path": "images/exif/cameras/Nikon_D70.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Nikon_D70.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "8e2a627b96ca71c20129161f46bda3d338407da99bd11b1055adb27af27d7ef5",
+   "bytes": 14034
+  },
+  {
+   "path": "images/exif/cameras/Canon_40D.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Canon_40D.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "6bfdabd4fc33d112283c147acccc574e770bbe6fbdbc3d4da968ba7b606ecc2f",
+   "bytes": 7958
+  },
+  {
+   "path": "images/exif/cameras/Fujifilm_FinePix_E500.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Fujifilm_FinePix_E500.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "ffbee7b07bf267dc0fb52817f8866df647758f7d48ac93e7a73d1914fb4c74da",
+   "bytes": 2241
+  },
+  {
+   "path": "images/exif/cameras/Olympus_C8080WZ.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Olympus_C8080WZ.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "3495de26279d8d1e442177ba43cef855438e3b321481b9ee2ff513decb13ed9c",
+   "bytes": 3224
+  },
+  {
+   "path": "images/exif/cameras/Panasonic_DMC-FZ30.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Panasonic_DMC-FZ30.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "c092a4ade7ae7b63ac13d50c3dc9da51ce2fb465caf7d1b6193d4c53f59e8ad8",
+   "bytes": 10769
+  },
+  {
+   "path": "images/exif/cameras/Sony_HDR-HC3.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Sony_HDR-HC3.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "4f707d9b40d423a5246748bc1e05b66c4b87e30863f7a51ce18904a7ec43a39e",
+   "bytes": 3565
+  },
+  {
+   "path": "images/exif/cameras/Samsung_Digimax_i50_MP3.jpg",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/jpg/Samsung_Digimax_i50_MP3.jpg",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "camera make and model in the inspector",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "e61da5ee8d7ba1726bd0a887216ed5ae7ca38c97fcf7aac11b808e1c269e1722",
+   "bytes": 45286
+  },
+  {
+   "path": "images/exif/tiff/DudleyLeavittUtah.tiff",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/tiff/DudleyLeavittUtah.tiff",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "TIFF with EXIF",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "eabf6e832781b0c0130b8e0cb2533877ed11118bb08b7cdfe8939afe9997acc6",
+   "bytes": 91504
+  },
+  {
+   "path": "images/exif/heif/samplefilehub.heif",
+   "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/heic/samplefilehub.heif",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "HEIF with EXIF",
+   "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+   "sha256": "f86ec0d3a6c82e31657bb1886e1ec95579329fa98d8be511ac1e8497c778e07f",
+   "bytes": 29208
+  },
+  {
+   "path": "images/photos/kodim01.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim01.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "a56e27cbf5f843c048b6af1d6e090760e9c92fadba88b7dee0205918a37523bd",
+   "bytes": 736501
+  },
+  {
+   "path": "images/photos/kodim02.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim02.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "4f4b74a79237e311d72cad958237b5f7088d8bce1c82305ebefe1a70e3022dfd",
+   "bytes": 617995
+  },
+  {
+   "path": "images/photos/kodim03.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim03.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "e25ca1ff2f0c0cb5fdfd5f9b0a0bb21ac4c3de3c84a67f35b09a85d3306249db",
+   "bytes": 502888
+  },
+  {
+   "path": "images/photos/kodim04.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim04.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "e3b946107c5d3441c022f678d0c3caf1e224d81b1604ba840a4f88e562de61aa",
+   "bytes": 637432
+  },
+  {
+   "path": "images/photos/kodim05.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim05.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "10349e963c5c813d327852f82c1795fa4148d69fedffc4c589bee458e3ac3d53",
+   "bytes": 785610
+  },
+  {
+   "path": "images/photos/kodim06.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim06.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "363510303b715d4cbc384e1ce227e466b613a09e1b71ae985882bf8e7fbd9b18",
+   "bytes": 618959
+  },
+  {
+   "path": "images/photos/kodim07.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim07.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "b77d3f006f42414bb242222e0482e750c0fb9e5ee8d4bed2f6f11c5605fe54a4",
+   "bytes": 566322
+  },
+  {
+   "path": "images/photos/kodim08.png",
+   "url": "https://r0k.us/graphics/kodak/kodak/kodim08.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real photograph, 768x512 lossless",
+   "license": "Kodak Lossless True Color Image Suite, released for unrestricted use",
+   "sha256": "ba23983c76b4832ee0e8af0592664756841a16779acd69f792e268fb6d13d6e7",
+   "bytes": 788470
+  },
+  {
+   "path": "images/photos/png-transparency.png",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "real PNG with alpha",
+   "license": "CC BY-SA 3.0, Wikimedia Commons, POV-Ray source by Ed g2s",
+   "sha256": "c4e870d358d64ce677e958c156d0e3fba466993d8e915fc81c5dc64937a9b696",
+   "bytes": 224566
+  },
+  {
+   "path": "images/animated/rotating-earth.gif",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/2/2c/Rotating_earth_%28large%29.gif",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "1 MB animated GIF",
+   "license": "CC BY-SA 3.0, Wikimedia Commons, Marvel",
+   "sha256": "b0acdc9a01f91f6123dbff38d4bee59d0d6e4b26071b5c83937b242b6b202378",
+   "bytes": 1001718
+  },
+  {
+   "path": "images/heif-conformance/C053.heic",
+   "url": "https://raw.githubusercontent.com/nokiatech/heif_conformance/6ff1e33481d325296d8a787432453ef3fa91f591/conformance_files/C053.heic",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "HEIF conformance file",
+   "license": "Nokia HEIF conformance files; fetched for local tests, not redistributed",
+   "sha256": "c641d26a9189371f9320827ba035eb05bc241975fdc9e6e60540f52de3feae97",
+   "bytes": 14550
+  },
+  {
+   "path": "images/heif-conformance/MIAF002.heic",
+   "url": "https://raw.githubusercontent.com/nokiatech/heif_conformance/6ff1e33481d325296d8a787432453ef3fa91f591/conformance_files/MIAF002.heic",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "HEIF conformance file",
+   "license": "Nokia HEIF conformance files; fetched for local tests, not redistributed",
+   "sha256": "006baff837e3a8736154206f901a6595b0951eb62e282463e7dfc4a33c3da775",
+   "bytes": 8837
+  },
+  {
+   "path": "images/heif-conformance/MIAF003.heic",
+   "url": "https://raw.githubusercontent.com/nokiatech/heif_conformance/6ff1e33481d325296d8a787432453ef3fa91f591/conformance_files/MIAF003.heic",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "HEIF conformance file",
+   "license": "Nokia HEIF conformance files; fetched for local tests, not redistributed",
+   "sha256": "499c8ef32ff744f42b06cc89d6404dcc3754043d2251f4b6f8fedf2f6f04a513",
+   "bytes": 13826
+  },
+  {
+   "path": "images/heif-conformance/multilayer001.heic",
+   "url": "https://raw.githubusercontent.com/nokiatech/heif_conformance/6ff1e33481d325296d8a787432453ef3fa91f591/conformance_files/multilayer001.heic",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "HEIF conformance file",
+   "license": "Nokia HEIF conformance files; fetched for local tests, not redistributed",
+   "sha256": "7b50db4483d31d78306cd1bf6e5b7d43d497d1cba6ac5b6895cadc546883164c",
+   "bytes": 18582
+  },
+  {
+   "path": "images/avif-samples/red-at-12-oclock-with-color-profile-lossy.avif",
+   "url": "https://raw.githubusercontent.com/link-u/avif-sample-images/c666a368b73006246694919b5dbcc078317af6cc/red-at-12-oclock-with-color-profile-lossy.avif",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "AVIF profile and alpha variants",
+   "license": "CC BY-SA 4.0, link-u/avif-sample-images",
+   "sha256": "79483242f2dca12c4ec18bd33ff8099216b3094fb55a26a909f046b2f9b4ce58",
+   "bytes": 2840
+  },
+  {
+   "path": "images/avif-samples/plum-blossom-large.profile1.8bpc.yuv444.alpha-full.avif",
+   "url": "https://raw.githubusercontent.com/link-u/avif-sample-images/c666a368b73006246694919b5dbcc078317af6cc/plum-blossom-large.profile1.8bpc.yuv444.alpha-full.avif",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "AVIF profile and alpha variants",
+   "license": "CC BY-SA 4.0, link-u/avif-sample-images",
+   "sha256": "8626cf0b2c60fee51cf1df7fe4d8a18081b72e3604f7d3ff14cc5a35581927d9",
+   "bytes": 38385
+  },
+  {
+   "path": "images/avif-samples/plum-blossom-large.profile2.8bpc.yuv422.alpha-limited.avif",
+   "url": "https://raw.githubusercontent.com/link-u/avif-sample-images/c666a368b73006246694919b5dbcc078317af6cc/plum-blossom-large.profile2.8bpc.yuv422.alpha-limited.avif",
+   "profile": "standard",
+   "kind": "image",
+   "tests": "AVIF profile and alpha variants",
+   "license": "CC BY-SA 4.0, link-u/avif-sample-images",
+   "sha256": "f2eabd3fc2db07b361d55b5af63023d28b5bdd0047a665e9d0685651ce9db94b",
+   "bytes": 36916
+  },
+  {
+   "path": "documents/pdf/pdfjs-tracemonkey.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/tracemonkey.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: 14 page paper with figures",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "3662ff519e485810520552bf301d8c3b2b917fd2f83303f4965d7abed367e113",
+   "bytes": 1016315
+  },
+  {
+   "path": "documents/pdf/pdfjs-TAMReview.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/TAMReview.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: text-heavy review",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "a6db6d2f5e4f97e1e28a5919a875a40b89e38d0229b33cc023ca4d353f3ab3ec",
+   "bytes": 674629
+  },
+  {
+   "path": "documents/pdf/pdfjs-rotation.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/rotation.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: rotated pages",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "5087c2afe763d145537d652bb3bc6c321ace3a267b2679ae2c178add3ba7f1d9",
+   "bytes": 6605
+  },
+  {
+   "path": "documents/pdf/pdfjs-sizes.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/sizes.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: pages of different sizes",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "5fa399fa5e639c7d5ca03ab1f50047c4f7f1c218043ffda3eb76e99cc36437f1",
+   "bytes": 13739
+  },
+  {
+   "path": "documents/pdf/pdfjs-alphatrans.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/alphatrans.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: transparency",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "234c0ab8e9458f4d17133b08d2b66170eeb92be2a80e1508aa5117a2bf568f63",
+   "bytes": 16910
+  },
+  {
+   "path": "documents/pdf/pdfjs-ArabicCIDTrueType.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/ArabicCIDTrueType.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: right-to-left text",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "1cad1de912ba29f89a6d8b08bc5b0f84382874ffedab2c8f9e05ef608c265bb1",
+   "bytes": 39370
+  },
+  {
+   "path": "documents/pdf/pdfjs-annotation-text-widget.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/annotation-text-widget.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: form fields",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "9f091ceb368ad0406094efaa6c50d5033735ee52f383e0973dc53a7467089d7c",
+   "bytes": 93171
+  },
+  {
+   "path": "documents/pdf/pdfjs-basicapi.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/basicapi.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: 3 pages, non-Latin text",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "925853d98d67d5dae7473c635f932958e1695ce1029d23b2ecd2531cb65f1f14",
+   "bytes": 105779
+  },
+  {
+   "path": "documents/pdf/pdfjs-issue1055r.pdf",
+   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/857d643f4683005a317eb6143c00ffde734ab872/test/pdfs/issue1055r.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "PDF: minimal 1 KB PDF",
+   "license": "test file of mozilla/pdf.js (Apache-2.0 repository); fetched for local tests, not redistributed",
+   "sha256": "72b7e38e23c71d59baaee17be567ee6b9b06eebdc280301b547e15b543c8906e",
+   "bytes": 1016
+  },
+  {
+   "path": "documents/pdf/w3c-dummy.pdf",
+   "url": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+   "profile": "standard",
+   "kind": "document",
+   "tests": "one page PDF",
+   "license": "W3C test file",
+   "sha256": "3df79d34abbca99308e79cb94461c1893582604d68329a41fd4bec1885e6adb4",
+   "bytes": 13264
+  },
+  {
+   "path": "audio/example.ogg",
+   "url": "https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg",
+   "profile": "standard",
+   "kind": "audio",
+   "tests": "real speech in Ogg Vorbis",
+   "license": "CC BY-SA 3.0, Wikimedia Commons",
+   "sha256": "f57b56d8aae4c847cf01224fb45293610d801cfdac43d932b5eeab1cd318182a",
+   "bytes": 104793
+  },
+  {
+   "path": "video/films/sintel-trailer-480p.mp4",
+   "url": "https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4",
+   "profile": "standard",
+   "kind": "video",
+   "tests": "real film trailer, H.264 480p",
+   "license": "CC BY 3.0, (c) Blender Foundation, durian.blender.org",
+   "sha256": "b670602fa00934ca27c4351bb0efe7ea7a07fae57284e44226025eeed7c51254",
+   "bytes": 4372373
+  },
+  {
+   "path": "video/films/sintel-trailer-1080p.mp4",
+   "url": "https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4",
+   "profile": "standard",
+   "kind": "video",
+   "tests": "real film trailer, H.264 1080p",
+   "license": "CC BY 3.0, (c) Blender Foundation, durian.blender.org",
+   "sha256": "34bbd52a4b89fdf63c8ace50b268da26653a59508288100cd3c23de276db7931",
+   "bytes": 14621544
+  },
+  {
+   "path": "video/films/big-buck-bunny-trailer-480p.mov",
+   "url": "https://download.blender.org/peach/trailer/trailer_480p.mov",
+   "profile": "standard",
+   "kind": "video",
+   "tests": "real film trailer in QuickTime",
+   "license": "CC BY 3.0, (c) Blender Foundation, peach.blender.org",
+   "sha256": "36801b74638c12be9aa587e93cd18edfc9bc51a1c089ab2a19ee42beed9f497d",
+   "bytes": 11061011
+  },
+  {
+   "path": "video/films/big-buck-bunny-trailer-1080p.ogg",
+   "url": "https://download.blender.org/peach/trailer/trailer_1080p.ogg",
+   "profile": "standard",
+   "kind": "video",
+   "tests": "Theora video in Ogg",
+   "license": "CC BY 3.0, (c) Blender Foundation, peach.blender.org",
+   "sha256": "6614fbdec56804eea700f1eb8cae14a2729f01ca25d848e800f7b55d775ab646",
+   "bytes": 27873937
+  },
+  {
+   "path": "video/films/tears-of-steel-720p.mov",
+   "url": "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov",
+   "profile": "large",
+   "kind": "video",
+   "tests": "12 minute film, 372 MB: long transfer, seeking, thumbnails",
+   "license": "CC BY 3.0, (c) Blender Foundation, mango.blender.org",
+   "sha256": "efa9062d9cdb7a338e40ad530dfdf234806743f29ae6a1a136b97ece4e588e8f",
+   "bytes": 372178639
+  }
+ ]
+}

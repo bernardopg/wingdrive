@@ -935,6 +935,8 @@ RUST_LOG=debug cargo test test_name --nocapture
 
 ### Test Data
 
+For manual and end-to-end checks on real files (media, documents, archives, odd names, large files), build the [standard test corpus](/core/test-corpus) with `just test-corpus`. It is the same tree on every platform and comes with a manifest to compare a copy or a library index against.
+
 1. **All test data in temp directory**: Use `TestDataDir` or `TempDir` (see Test Data & Snapshot Conventions)
 2. **Prefer project source code**: Use `env!("CARGO_MANIFEST_DIR")` to locate the WingDrive repo for test indexing
 3. **Avoid user directories**: Don't hardcode paths like `$HOME/Desktop` or `$HOME/Downloads`

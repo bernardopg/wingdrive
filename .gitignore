@@ -474,6 +474,7 @@ vite.config.js
 vite.config.d.ts
 
 /test-data
+/test-corpus
 /config.json
 
 benchdata

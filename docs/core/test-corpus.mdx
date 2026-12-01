@@ -1,0 +1,124 @@
+---
+title: Standard Test Corpus
+sidebarTitle: Test Corpus
+---
+
+The standard test corpus is one folder of real files that every platform and every end-to-end check uses: the desktop app, the server, Android and iPhone. A check made with it on one device can be compared with the same check on another, and a bug report can name the file that shows it.
+
+`scripts/test-corpus/corpus.py` builds it. The files are not in the repository: the script generates most of them and downloads the rest from pinned sources.
+
+## Build it
+
+```bash
+just test-corpus                 # standard profile, in ./test-corpus/WingDriveCorpus
+just test-corpus small           # no network, about 65 MiB
+python3 scripts/test-corpus/corpus.py build <dir> --profile large
+```
+
+| Profile | Content | Size | Use |
+|---|---|---|---|
+| `small` | Generated files only | about 65 MiB | CI, quick local runs |
+| `standard` | `small`, a 100 MiB file and the downloads in `sources.json` | about 230 MiB | Manual and end-to-end tests |
+| `large` | `standard`, a 372 MB film, a 4K clip, a sparse 2 GiB file and 5,000 small files | about 700 MiB on disk | Long transfers, large libraries |
+
+Generated media needs ImageMagick (`magick`) and FFmpeg (`ffmpeg`). `heif-enc`, `avifenc`, `cjxl` and `7z` are optional: without one, its files are skipped and `MANIFEST.json` says so under `skipped`. `--offline` skips the downloads.
+
+## What is in it
+
+| Folder | Files | What it tests |
+|---|---|---|
+| `images/raster` | JPEG from 16 px to 24 megapixels; PNG, WebP, GIF, BMP, TIFF, ICO, JPEG 2000, TGA, PPM, HEIC, AVIF, JPEG XL | Decoding and thumbnails of each format and size |
+| `images/exif` | Photos with all 8 EXIF orientations, GPS positions, 7 camera makers, TIFF and HEIF with EXIF | Upright thumbnails, the inspector, capture date and place |
+| `images/photos`, `images/heif-conformance`, `images/avif-samples` | Kodak photographs, HEIF conformance files, AVIF profile and alpha variants | Real pictures and the corners of each format |
+| `images/extremes`, `images/transparency`, `images/animated`, `images/vector`, `images/broken` | Very wide and very tall images, alpha, animated GIF, SVG, a truncated JPEG, a zero-byte PNG | Layout in grid and list, and a thumbnailer that does not crash |
+| `video` | H.264 in MP4 and MOV, VP9 in WebM, HEVC in MKV, MPEG-4 in AVI, a vertical clip, a silent clip, a 5 minute clip | Thumbnails, duration, playback |
+| `video/films` | Trailers of Sintel and Big Buck Bunny, and Tears of Steel in the `large` profile | Real films: seeking, long transfers |
+| `audio` | MP3, WAV, FLAC, Ogg Vorbis, Opus, AAC, a 10 minute track, real speech | Tags, duration, playback |
+| `documents/pdf` | One page, 50 pages, and 10 PDFs from the pdf.js test suite (rotated pages, mixed page sizes, right-to-left text, forms) | Preview and thumbnails |
+| `documents/office`, `documents/ebooks` | DOCX, XLSX, ODT, RTF, EPUB | Kind detection and icons |
+| `documents/text`, `code` | UTF-8, UTF-16 and Latin-1 text, CRLF, Markdown, CSV with 2,000 rows, JSON, YAML, TOML, XML, HTML, subtitles, vCard, iCalendar; source files in 13 languages | Text preview, encodings, kind detection |
+| `archives` | ZIP, nested ZIP, non-ASCII names, tar, tar.gz, tar.bz2, tar.xz, 7z, a truncated ZIP | Listing and extraction, and a clean error |
+| `edge-cases/names` | Spaces, emoji, accents, CJK, right-to-left, NFC and NFD forms of the same letter, shell characters, a 200 character name, hidden files and folders | Paths on every platform and in sync |
+| `edge-cases/duplicates` | Three files with the same bytes and one that differs by a byte | Content identity |
+| `edge-cases/sizes` | 0 bytes, 1 byte, 4096 bytes, 1, 16 and 100 MiB, a sparse 2 GiB file (`large`) | Hashing, transfers, sizes above 32 bits |
+| `edge-cases/deep`, `edge-cases/many-files`, `edge-cases/empty` | 30 nested folders, 300 files in one tree (5,000 in `large`), empty folders | Indexing and listing |
+| `edge-cases/mismatched`, `edge-cases/links`, `edge-cases/permissions` | Wrong extensions, an unknown extension, a symbolic link, a broken link, a read-only file | Kind detection by content, links, error reporting |
+
+Modification times are fixed and one day apart, starting on 2026-01-01, so sorting by date and Recents give the same order everywhere.
+
+## The manifest
+
+`build` writes `MANIFEST.json` at the root of the corpus. Each file has its path, size, SHA-256, modification time, the kind it is expected to be (`image`, `video`, `audio`, `document`, `archive`, `text`, `code`, `unknown`), where it came from and what it is there to test:
+
+```json
+{
+ "path": "images/exif/orientation/portrait_6.jpg",
+ "kind": "image",
+ "tests": "EXIF orientation 6: thumbnail must be upright",
+ "origin": "download",
+ "url": "https://raw.githubusercontent.com/ianare/exif-samples/5332a9c.../jpg/orientation/portrait_6.jpg",
+ "license": "not stated by ianare/exif-samples; fetched for local tests, not redistributed",
+ "bytes": 136257,
+ "sha256": "...",
+ "modified": 1767225600,
+ "read_only": false
+}
+```
+
+Files with the same bytes share a `duplicate_group`. A file with `"indexed": false` is one the default indexer rules leave out (`code/.gitignore`); `compare-index` reports it if a library has it. Two builds on the same machine give the same hashes; media that ImageMagick or FFmpeg encode can differ between versions of those tools, which is why the manifest is written by the build and not kept in the repository.
+
+## Check a copy and an index
+
+```bash
+python3 scripts/test-corpus/corpus.py verify <dir>
+```
+
+`verify` compares a corpus with its manifest: a missing file, a different size or different content is one line of output, and the exit code is 1. Run it after copying the corpus to another machine, or after a transfer test.
+
+```bash
+python3 scripts/test-corpus/corpus.py compare-index <dir> <library.db>
+```
+
+`compare-index` reads a library database and compares what WingDrive indexed for the corpus location with the manifest: every file is there with its size, files of a `duplicate_group` have one content identity, empty folders exist, and nothing else was indexed. The location is found by the name of the corpus folder, or by `--location`. It also prints how many files the library put in each content kind.
+
+Run it against the database of each device of a library. When all of them report no difference, they hold the same index:
+
+```bash
+corpus=test-corpus/WingDriveCorpus
+python3 scripts/test-corpus/corpus.py compare-index $corpus ~/.wingdrive/libraries/Casa.winglibrary/library.db
+# A server: copy library.db, library.db-wal and library.db-shm, or run the script there.
+# Android, debug build: adb exec-out run-as com.wingdrive.app.review cat files/libraries/<name>.winglibrary/library.db
+```
+
+## On a phone
+
+```bash
+just test-corpus-android                    # builds if needed, pushes to /sdcard/WingDriveCorpus
+python3 scripts/test-corpus/corpus.py push-android --serial <id> <dir>
+```
+
+Android shared storage has no symbolic links, so `edge-cases/links` stays out. Add `/sdcard/WingDriveCorpus` as a location in the app (Browse > this device > Internal storage > WingDriveCorpus > ⋯ > Add as location).
+
+On an iPhone, copy the folder into the app's Documents folder with the Files app or over USB; the app shares that folder (`UIFileSharingEnabled`).
+
+## Sources and licenses
+
+`scripts/test-corpus/sources.json` lists every download with its URL, SHA-256 and license. URLs name a fixed commit or a file that does not change, and a file whose checksum differs is discarded. `corpus.py list` prints them and `corpus.py checksums` downloads each one and prints the hash to pin.
+
+| Source | Files | License |
+|---|---|---|
+| Blender Foundation (Sintel, Big Buck Bunny, Tears of Steel) | Films | CC BY 3.0 |
+| Kodak Lossless True Color Image Suite | 8 photographs | Released for unrestricted use |
+| Wikimedia Commons | A PNG, an animated GIF, an Ogg recording | CC BY-SA 3.0 |
+| link-u/avif-sample-images | AVIF variants | CC BY-SA 4.0 |
+| mozilla/pdf.js test suite | PDFs | Test files of an Apache-2.0 repository |
+| nokiatech/heif_conformance | HEIF conformance files | Nokia conformance files |
+| ianare/exif-samples | Photos with EXIF | Not stated |
+
+The corpus is for local tests. Do not commit it or publish it: the files without a stated license are fetched to test with, not to redistribute.
+
+## Add a file
+
+- A file the script can write: add it to the matching section of `corpus.py` with `corpus.write` or `corpus.run`, and say what it tests.
+- A download: add an entry to `sources.json` with the profile, the kind, what it tests and the license, run `corpus.py checksums` and paste the hash.
+- `python3 -m unittest scripts/tests/test_corpus.py` checks that the corpus builds twice with the same content, that `verify` and `compare-index` find what differs, and that every source is pinned and licensed.
