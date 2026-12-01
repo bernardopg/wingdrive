@@ -1,5 +1,27 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Mobile client requests and subscriptions survive shutdown incorrectly
+
+- Fixed on 2026-12-01. The mobile transport removed queued and in-flight requests without settling their promises. It now rejects both on shutdown.
+- A repeated unsubscribe could remove a different subscriber from the same event stream, and an unsubscribe from before a restart could remove the new stream. Each cleanup now belongs to one registration and one stream. Shutdown also discards registrations still opening.
+- Clearing the selected library skipped the event that refreshes the library query context. The client now emits the change with a null library ID.
+- The Linux unit regressions in `apps/mobile/src/client/nativeClient.test.ts` exercise the JavaScript client with a simulated native bridge.
+
+## Invalid mobile startup data prevents library selection
+
+- Fixed on 2026-12-01. An unparsable persisted sidebar entry aborted startup before the client could select a library. The mobile startup flow now treats invalid sidebar JSON as a missing selection and chooses an available library.
+- The Linux startup regression exercises selection and persistence in `apps/mobile/src/client/nativeClient.test.ts`.
+
+## A mobile QR scan can submit an invalid pairing code
+
+- Fixed on 2026-12-01. A JSON null payload caused property access to throw, so the scanner submitted it as a local word code. Truthy values of the wrong type could also be submitted. The pairing parser now requires a nonempty string in a recognized JSON field and leaves the scanner open for invalid inputs.
+- The Linux unit regressions in `apps/mobile/src/components/pairingLogic.test.ts` cover invalid scans, local word codes, and the full relay payload.
+
+## Explorer misses a location root when its stored path ends in a slash
+
+- Fixed on 2026-12-01. A stored `/DCIM/` root failed to match `/DCIM`, allowing an Add Location action for the same root and a paste into the source folder itself. The path comparison now normalizes trailing separators before checking for the root and its descendants.
+- The Linux regressions in `apps/mobile/src/screens/explorer/fileLogic.test.ts` and `apps/mobile/src/screens/explorer/hooks/fileActionInputs.test.ts` cover equivalent roots, self-paste, location eligibility, and prefix siblings.
+
 ## The coverage report counts Rust test code and skips untested TypeScript files
 
 - Status: fixed on 2026-11-29, Linux, on `a61df8b32`. Re-running `scripts/coverage-report.py` on the artifacts of Coverage run 46242560782 with the new rules moved the core from 64.1% to 59.1%, the CLI from 81.0% to 74.1%, the interface from 75.3% to 13.2% and the mobile app from 100% to 2.6%.

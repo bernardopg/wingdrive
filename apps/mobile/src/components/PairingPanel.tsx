@@ -7,6 +7,7 @@ import QRCode from "react-native-qrcode-svg";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { useCoreAction, useCoreQuery } from "../client";
 import { useTranslation } from "react-i18next";
+import { joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
 
 interface PairingPanelProps {
   isOpen: boolean;
@@ -54,11 +55,8 @@ export function PairingPanel({
   };
 
   const handleJoin = () => {
-    if (!joinCode.trim()) return;
-    joinPairing.mutate({
-      code: joinCode,
-      node_id: joinNodeId.trim() || null,
-    });
+    const input = manualPairingInput(joinCode, joinNodeId);
+    if (input) joinPairing.mutate(input);
   };
 
   const handleCancel = () => {
@@ -95,36 +93,11 @@ export function PairingPanel({
   };
 
   const handleQRScan = (data: string) => {
-    try {
-      const parsed = JSON.parse(data);
-      // QR code contains: { version, words, node_id, relay_url, session_id }
-      if (parsed.words || parsed.code) {
-        console.log(
-          "[PairingPanel] QR scanned, auto-joining with full QR data",
-        );
-        const words = parsed.words || parsed.code;
-        setJoinCode(words);
-        setShowScanner(false);
-        // Pass the ENTIRE QR JSON as the code for internet pairing
-        joinPairing.mutate({
-          code: data, // Full QR JSON string
-          node_id: parsed.node_id || null,
-        });
-      }
-    } catch {
-      // If not JSON, treat as plain word code (local pairing)
-      console.log(
-        "[PairingPanel] QR scanned, auto-joining with plain code:",
-        data,
-      );
-      setJoinCode(data);
-      setShowScanner(false);
-      // Just the words for local pairing
-      joinPairing.mutate({
-        code: data,
-        node_id: null,
-      });
-    }
+    const scanned = scannedPairingInput(data);
+    if (!scanned) return;
+    setJoinCode(scanned.words);
+    setShowScanner(false);
+    joinPairing.mutate(scanned.input);
   };
 
   const openScanner = async () => {
@@ -413,13 +386,7 @@ function JoinMode({
 }: any) {
   const { t } = useTranslation("common");
   const isLoading = joinPairing.isPending;
-  const sessionState = currentSession?.state;
-  // A failed session is over: show why and let the person try again instead of locking the form.
-  const failure =
-    sessionState && typeof sessionState === "object" && "Failed" in sessionState
-      ? sessionState.Failed.reason
-      : null;
-  const state = failure ? undefined : sessionState;
+  const { failure, state } = joinSessionState(currentSession?.state);
 
   return (
     <View className="gap-6">

@@ -9,9 +9,10 @@ export function localPath(path: WingPath, currentDeviceSlug: string | undefined)
 
 /** Whether `path` is a location root or inside one; such a folder cannot become a location. */
 export function isInLocation(path: string, locationRoots: string[]): boolean {
-	return locationRoots.some(
-		(root) => path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`),
-	);
+	return locationRoots.some((root) => {
+		const prefix = root.replace(/\/+$/, "");
+		return path === (prefix || "/") || path.startsWith(`${prefix}/`);
+	});
 }
 
 /** Library-wide lists opened from a wing item, the same queries as the desktop's views (MOB-017). */

@@ -196,3 +196,9 @@ describe("virtual rows (MOB-017)", () => {
 		expect(rowDisplayName("Internal storage", undefined, translate)).toBe("Internal storage");
 	});
 });
+
+test("recognizes the same location root and rejects a self-paste across trailing separators", () => {
+	expect(isInLocation("/DCIM", ["/DCIM/"])).toBe(true);
+	expect(pasteBlocker("copy", [{ localPath: "/DCIM/", isDirectory: true }], "/DCIM"))
+		.toBe("A folder cannot go inside itself");
+});

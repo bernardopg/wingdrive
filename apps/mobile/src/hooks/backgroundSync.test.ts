@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BackgroundSyncState } from "wing-mobile-core";
-import { backgroundSyncHints, needsNotificationPrompt } from "./backgroundSync";
+import { backgroundSyncHints, needsNotificationPrompt, updateBackgroundSync } from "./backgroundSync";
 
 const on: BackgroundSyncState = {
 	supported: true,
@@ -34,5 +34,43 @@ describe("needsNotificationPrompt", () => {
 		expect(needsNotificationPrompt("android", 36)).toBe(true);
 		expect(needsNotificationPrompt("android", 32)).toBe(false);
 		expect(needsNotificationPrompt("ios", 36)).toBe(false);
+	});
+});
+
+describe("updateBackgroundSync", () => {
+	test("waits for the Android permission decision and runs when notifications are denied", async () => {
+		const permission = Promise.withResolvers<string>();
+		let state = { ...on, enabled: false, running: false, notificationsAllowed: false };
+		const core = {
+			getBackgroundSync: () => state,
+			setBackgroundSync: (enabled: boolean) => {
+				state = { ...state, enabled, running: enabled };
+				return state.running;
+			},
+		};
+
+		const update = updateBackgroundSync(true, "android", 33, core, () => permission.promise);
+		expect(state.running).toBe(false);
+		permission.resolve("denied");
+
+		expect(await update).toMatchObject({ enabled: true, running: true, notificationsAllowed: false });
+		expect(backgroundSyncHints(state)).toEqual(["notifications"]);
+	});
+
+	test("turns the service off without asking for permission or relying on a cached state", async () => {
+		let state = on;
+		const core = {
+			getBackgroundSync: () => state,
+			setBackgroundSync: (enabled: boolean) => {
+				state = { ...state, enabled, running: false };
+				return state.running;
+			},
+		};
+		const result = await updateBackgroundSync(false, "android", "36", core, async () => {
+			throw new Error("Disabling should not request permission");
+		});
+
+		expect(result).toMatchObject({ enabled: false, running: false });
+		expect(backgroundSyncHints(result)).toEqual([]);
 	});
 });

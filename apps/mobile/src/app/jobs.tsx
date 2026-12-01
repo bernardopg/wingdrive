@@ -6,66 +6,8 @@ import { useRouter } from "expo-router";
 import { GlassButton } from "../components/GlassButton";
 import { useJobs, type ExtendedJobListItem } from "../hooks/useJobs";
 import { X } from "phosphor-react-native";
-import type { TFunction } from "i18next";
+import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, type JobFilter } from "../components/jobLogic";
 import { useTranslation } from "react-i18next";
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) return "0 B";
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
-
-function getJobDisplayName(job: ExtendedJobListItem): string {
-	if (job.name === "indexer") return "Indexing";
-	if (job.name === "thumbnail_generation") return "Generating Thumbnails";
-
-	if (job.action_context?.action_type) {
-		const actionType = job.action_context.action_type;
-		if (actionType === "files.copy") return "Copying Files";
-		if (actionType === "files.move") return "Moving Files";
-		if (actionType === "files.delete") return "Deleting Files";
-	}
-
-	return job.name
-		.split("_")
-		.map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-		.join(" ");
-}
-
-function getJobSubtext(job: ExtendedJobListItem, t: (key: string) => string): string {
-	if (job.status_message) return job.status_message;
-	if (job.current_phase) return job.current_phase;
-
-	if (job.generic_progress?.completion) {
-		const { completed, total, bytes_completed, total_bytes } =
-			job.generic_progress.completion;
-		if (bytes_completed && total_bytes) {
-			return `${formatBytes(bytes_completed)} / ${formatBytes(total_bytes)}`;
-		}
-		if (completed && total) {
-			return `${completed} / ${total} ${t("items")}`;
-		}
-	}
-
-	return job.status;
-}
-
-function formatTimeAgo(date: Date, t: TFunction<"common">): string {
-	const now = new Date();
-	const diffMs = now.getTime() - date.getTime();
-	const diffMins = Math.floor(diffMs / 60000);
-	
-	if (diffMins < 1) return "Just now";
-	if (diffMins < 60) return `${diffMins}m ago`;
-	
-	const diffHours = Math.floor(diffMins / 60);
-	if (diffHours < 24) return t("{{count}}h ago", { count: diffHours });
-	
-	const diffDays = Math.floor(diffHours / 24);
-	return t("{{count}}d ago", { count: diffDays });
-}
 
 interface JobCardProps {
 	job: ExtendedJobListItem;
@@ -100,7 +42,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 						{getJobDisplayName(job)}
 					</Text>
 					<Text className="text-ink-dull text-sm mt-1" numberOfLines={2}>
-						{getJobSubtext(job, t)}
+						{getJobSubtext(job, t("items"))}
 					</Text>
 				</View>
 
@@ -165,26 +107,16 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 	);
 }
 
-type FilterType = "all" | "active" | "completed";
-
 export default function JobsScreen() {
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
 	const { jobs, activeJobCount, isLoading, pause, resume, cancel } = useJobs();
-	const [filter, setFilter] = useState<FilterType>("active");
+	const [filter, setFilter] = useState<JobFilter>("active");
 
-	const filteredJobs = jobs.filter((job) => {
-		if (filter === "active") {
-			return job.status === "running" || job.status === "paused";
-		}
-		if (filter === "completed") {
-			return job.status === "completed" || job.status === "failed";
-		}
-		return true;
-	});
+	const filteredJobs = filterJobs(jobs, filter);
 
-	const FilterButton = ({ type, label }: { type: FilterType; label: string }) => (
+	const FilterButton = ({ type, label }: { type: JobFilter; label: string }) => (
 		<Pressable
 			onPress={() => setFilter(type)}
 			className={`px-4 py-2 rounded-full ${

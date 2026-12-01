@@ -28,7 +28,7 @@
       "min_lines": 396
     },
     "mobile": {
-      "min_percent": 2.1,
+      "min_percent": 14.3,
       "target_percent": 20.0,
       "min_lines": 6534
     },

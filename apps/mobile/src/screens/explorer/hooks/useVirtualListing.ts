@@ -1,14 +1,8 @@
 import { useMemo } from "react";
 import { useNormalizedQuery } from "../../../client";
-import {
-	getVolumeIcon,
-	getDeviceIcon,
-	mapLocationToFile,
-	mapVolumeToFile,
-	mapDeviceToFile,
-	type File,
-} from "@wingdrive/ts-client";
-import FolderIcon from "@wingdrive/assets/icons/Folder.webp";
+import type { File } from "@wingdrive/ts-client";
+import type { ExplorerParams } from "../explorerRoute";
+import { virtualListing } from "./virtualListing";
 
 export type VirtualViewType = "device" | "devices" | null;
 
@@ -28,14 +22,10 @@ export interface VirtualListingResult {
  * - { type: "view", view: "devices" }                   → All devices in library
  */
 export function useVirtualListing(
-	params:
-		| { type: "path"; path: string }
-		| { type: "view"; view: string; id?: string }
-		| undefined,
+	params: ExplorerParams | undefined,
 ): VirtualListingResult {
 	const isVirtualView = params?.type === "view";
 	const view = isVirtualView ? params.view : null;
-	const id = isVirtualView ? params.id : null;
 
 	// Fetch devices
 	const { data: devices, isLoading: devicesLoading } = useNormalizedQuery({
@@ -66,49 +56,12 @@ export function useVirtualListing(
 		enabled: isVirtualView && view === "device",
 	});
 
-	const files = useMemo(() => {
-		if (!isVirtualView) return null;
-
-		// View: Single device (locations + volumes for that device)
-		if (view === "device" && id) {
-			const device = devices?.find((d) => d.id === id);
-			if (!device) return [];
-
-			const locations = locationsData?.locations || [];
-			const volumes = volumesData?.volumes || [];
-
-			// Filter locations by device_slug
-			const deviceLocations = locations.filter(
-				(loc: any) => loc.wing_path?.Physical?.device_slug === device.slug,
-			);
-
-			// Filter volumes by device_id
-			const deviceVolumes = volumes.filter((vol) => vol.device_id === id);
-
-			const locationFiles = deviceLocations.map((loc: any) =>
-				mapLocationToFile(loc, FolderIcon),
-			);
-
-			const volumeFiles = deviceVolumes.map((vol) => {
-				const volumeIconSrc = getVolumeIcon(vol);
-				return mapVolumeToFile(vol, device.slug, volumeIconSrc);
-			});
-
-			return [...locationFiles, ...volumeFiles];
-		}
-
-		// View: All devices
-		if (view === "devices") {
-			if (!devices) return [];
-
-			return devices.map((device) => {
-				const deviceIconSrc = getDeviceIcon(device);
-				return mapDeviceToFile(device, deviceIconSrc);
-			});
-		}
-
-		return [];
-	}, [isVirtualView, view, id, devices, locationsData, volumesData]);
+	const locations = locationsData?.locations;
+	const volumes = volumesData?.volumes;
+	const files = useMemo(
+		() => virtualListing(params, devices, locations, volumes),
+		[params, devices, locations, volumes],
+	);
 
 	return {
 		files,

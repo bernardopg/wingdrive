@@ -156,6 +156,9 @@ export class ReactNativeTransport {
 	 * Clean up resources.
 	 */
 	destroy() {
+		for (const pending of this.pendingRequests.values()) {
+			pending.reject(new Error("Transport destroyed"));
+		}
 		this.pendingRequests.clear();
 		this.batch = [];
 	}

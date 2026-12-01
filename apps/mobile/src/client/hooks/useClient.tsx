@@ -6,14 +6,10 @@ import {
   queryClient,
 } from "@wingdrive/ts-client/src/hooks/useClient";
 import type { WingDriveClient as SharedClient } from "@wingdrive/ts-client";
-import type { AppConfigOutput, Event } from "@wingdrive/ts-client/src/generated/types";
 import { WingDriveClient } from "../WingDriveClient";
 import { View, ActivityIndicator, StyleSheet, Platform } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { usePreferencesStore } from "../../stores/preferences";
-import { useSidebarStore } from "../../stores/sidebar";
 import { useReactQueryDevTools } from "@dev-plugins/react-query";
-import { applyStartupLanguage } from "../../i18n";
+import { initializeMobileClient } from "../startup";
 
 /**
  * Returns the mobile client.
@@ -66,123 +62,7 @@ export function WingDriveProvider({
 
     async function init() {
       try {
-        await client.initialize(deviceName ?? defaultDeviceName());
-        try {
-          const config = await client.coreQuery<AppConfigOutput>(
-            "config.app.get",
-            null,
-          );
-          await applyStartupLanguage(config?.preferences?.language);
-        } catch {
-          await applyStartupLanguage(null);
-        }
-
-        // // Subscribe to core logs AFTER core is initialized
-        // console.log("[WingDriveProvider] Subscribing to core logs...");
-        // unsubscribeLogs = WingMobileCore.addLogListener((log) => {
-        // 	console.log("[WingDriveProvider] RAW LOG RECEIVED:", log);
-        // 	try {
-        // 		const logData = JSON.parse(log.body);
-        // 		console.log(`[CORE ${logData.level}] ${logData.target}: ${logData.message}`);
-        // 	} catch (e) {
-        // 		console.error("[WingDriveProvider] Failed to parse log:", log.body);
-        // 	}
-        // });
-        // console.log("[WingDriveProvider] Log listener subscribed");
-
-        // Load persisted library ID from storage and validate it exists
-        const storedData = await AsyncStorage.getItem("wingdrive-sidebar");
-        let storedLibraryId: string | null = null;
-
-        if (storedData) {
-          const parsed = JSON.parse(storedData);
-          storedLibraryId = parsed.state?.currentLibraryId || null;
-        }
-
-        // Fetch available libraries to validate the stored library ID
-        try {
-          const libraries = await client.coreQuery("libraries.list", {
-            include_stats: false,
-          });
-
-          if (libraries && Array.isArray(libraries) && libraries.length > 0) {
-            // Check if stored library ID exists in the list
-            const storedLibraryExists =
-              storedLibraryId &&
-              libraries.some((lib) => lib.id === storedLibraryId);
-
-            if (storedLibraryExists) {
-              console.log(
-                "[WingDriveProvider] Restoring library ID:",
-                storedLibraryId,
-              );
-              client.setCurrentLibrary(storedLibraryId);
-            } else {
-              // Stored library doesn't exist, auto-select first library
-              const firstLibrary = libraries[0];
-              console.log(
-                storedLibraryId
-                  ? "[WingDriveProvider] Stored library no longer exists, auto-selecting first library:"
-                  : "[WingDriveProvider] Auto-selecting first library:",
-                firstLibrary.name,
-                firstLibrary.id,
-              );
-              client.setCurrentLibrary(firstLibrary.id);
-
-              // Save to AsyncStorage for next time
-              await AsyncStorage.setItem(
-                "wingdrive-sidebar",
-                JSON.stringify({
-                  state: {
-                    currentLibraryId: firstLibrary.id,
-                    collapsedGroups: [],
-                  },
-                }),
-              );
-            }
-          } else {
-            console.warn(
-              "[WingDriveProvider] No libraries available to auto-select",
-            );
-          }
-        } catch (error) {
-          console.error(
-            "[WingDriveProvider] Failed to fetch/validate libraries:",
-            error,
-          );
-        }
-
-        // Subscribe to core events for auto-switching on synced library creation
-        const unsubscribeEvents = await client.subscribe((event: Event) => {
-          // Check if this is a LibraryCreated event from sync
-          if (
-            typeof event === "object" &&
-            "LibraryCreated" in event &&
-            (event as any).LibraryCreated.source === "Sync"
-          ) {
-            const { id, name } = (event as any).LibraryCreated;
-
-            // Check user preference for auto-switching
-            const autoSwitchEnabled =
-              usePreferencesStore.getState().autoSwitchOnSync;
-
-            if (autoSwitchEnabled) {
-              console.log(
-                `[Auto-Switch] Received synced library "${name}", switching...`,
-              );
-
-              // Update client state
-              client.setCurrentLibrary(id);
-
-              // Update sidebar store (persisted to AsyncStorage)
-              useSidebarStore.getState().setCurrentLibrary(id);
-            } else {
-              console.log(
-                `[Auto-Switch] Received synced library "${name}", but auto-switch is disabled`,
-              );
-            }
-          }
-        });
+        const unsubscribeEvents = await initializeMobileClient(client, deviceName ?? defaultDeviceName());
 
         if (mounted) {
           setInitialized(true);

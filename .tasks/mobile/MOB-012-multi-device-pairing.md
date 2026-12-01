@@ -34,6 +34,8 @@ hyphen-separated words, but `PairingCode::from_string` only split on whitespace.
 
 ## Evidence
 
+- 2026-12-01: Mobile unit tests cover local word and relay QR inputs, reject invalid scans, and check library restoration, selection events, and client subscription cleanup using a simulated native bridge.
+
 - 2026-10-17: isolated desktop daemon (`wing --instance mobilepair`). Moto G7 generated words,
   `wing network pair join "<words>"` paired over the LAN; the phone's Network tab listed
   `archlinux · Desktop · linux · Connected`, 1/1.

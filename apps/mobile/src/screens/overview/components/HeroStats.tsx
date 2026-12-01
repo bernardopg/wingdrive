@@ -10,6 +10,7 @@ import TagsIcon from "@wingdrive/assets/icons/Tags.webp";
 import DatabaseIcon from "@wingdrive/assets/icons/Database.webp";
 import StorageIcon from "@wingdrive/assets/icons/Storage.webp";
 import { PageIndicator } from "../../../components/PageIndicator";
+import { byteValue } from "../../../utils/formatBytes";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 
@@ -24,17 +25,6 @@ interface HeroStatsProps {
 	databaseSize: number; // bytes
 	sidecarCount: number;
 	sidecarSize: number; // bytes
-}
-
-function formatBytes(bytes: number): { value: string; unit: string } {
-	if (bytes === 0) return { value: "0", unit: "B" };
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return {
-		value: (bytes / Math.pow(k, i)).toFixed(1),
-		unit: sizes[i],
-	};
 }
 
 export function HeroStats({
@@ -56,10 +46,10 @@ export function HeroStats({
 	const usagePercent =
 		totalStorage > 0 ? (usedStorage / totalStorage) * 100 : 0;
 
-	const storageFormatted = formatBytes(totalStorage);
-	const usedFormatted = formatBytes(usedStorage);
-	const databaseFormatted = formatBytes(databaseSize);
-	const sidecarFormatted = formatBytes(sidecarSize);
+	const storageFormatted = byteValue(totalStorage);
+	const usedFormatted = byteValue(usedStorage);
+	const databaseFormatted = byteValue(databaseSize);
+	const sidecarFormatted = byteValue(sidecarSize);
 
 	const handleScroll = useCallback(
 		(event: NativeSyntheticEvent<NativeScrollEvent>) => {

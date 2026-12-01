@@ -54,3 +54,4 @@ Validated on the Moto G7 running Android 15 with the review debug APK:
   that restore refuses an occupied destination.
 - Trash actions cover local Android storage with write access. The records belong to this app
   installation and survive app restarts and updates.
+- 2026-12-01: Mobile unit tests cover copy, move, Trash and metadata inputs. They verify that a folder cannot be pasted into itself when the source and destination use different trailing separators.

@@ -85,7 +85,7 @@ export class WingDriveClient extends SimpleEventEmitter {
   setCurrentLibrary(libraryId: string | null, emitEvent: boolean = true) {
     this.currentLibraryId = libraryId;
 
-    if (emitEvent && libraryId) {
+    if (emitEvent) {
       this.emit("library-changed", libraryId);
     }
   }

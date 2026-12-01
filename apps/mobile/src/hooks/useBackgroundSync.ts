@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Linking, PermissionsAndroid, Platform } from "react-native";
 import { WingMobileCore } from "wing-mobile-core";
-import { needsNotificationPrompt } from "./backgroundSync";
+import { updateBackgroundSync } from "./backgroundSync";
 
 /**
  * Background sync on Android (MOB-021): a foreground service keeps the core syncing with
@@ -21,14 +21,16 @@ export function useBackgroundSync() {
 
 	const setEnabled = useCallback(
 		async (enabled: boolean) => {
-			if (enabled && needsNotificationPrompt(Platform.OS, Platform.Version)) {
-				// The service runs without it; Android only hides the notification.
-				await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-			}
-			WingMobileCore.setBackgroundSync(enabled);
-			refresh();
+			const next = await updateBackgroundSync(
+				enabled,
+				Platform.OS,
+				Platform.Version,
+				WingMobileCore,
+				() => PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS),
+			);
+			setState(next);
 		},
-		[refresh],
+		[],
 	);
 
 	const allowUnrestrictedBattery = useCallback(() => {
