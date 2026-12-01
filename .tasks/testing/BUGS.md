@@ -35,6 +35,40 @@
 
 - Fixed on 2026-12-01 in `DeleteConfirmationModal.tsx`. The trash line was shown for every delete, next to the warning that a permanent delete cannot be undone.
 - Regression in `fileDialogs.test.tsx`.
+## Mobile lists display failed requests as empty or unavailable data
+
+- Fixed on 2026-12-01. Explorer, Browse, Network, the library switcher, Search and Jobs now show query errors. Explorer, Browse, paired devices and the library switcher offer retry on the affected query.
+- The Linux regressions in `ExplorerScreen.test.tsx`, `BrowseScreen.test.tsx`, `NetworkScreen.test.tsx`, `LibrarySwitcherPanel.test.tsx` and `mobileRoutes.test.tsx` distinguish failed requests from empty results and exercise the retry controls.
+
+## Mobile file sharing and device unpairing can fail silently
+
+- Fixed on 2026-12-01. Explorer shows an alert when Android does not open a share sheet. Network displays a failed unpair request and refreshes the peer list.
+- The Linux regressions in `ExplorerScreen.test.tsx` simulate a false result from the native share call. `NetworkScreen.test.tsx` confirms the selected peer, rejects the request and checks the alert and refresh.
+
+## Mobile library creation can run twice or replace a newer selection
+
+- Fixed on 2026-12-01 in `LibrarySwitcherPanel.tsx`. A synchronous guard keeps repeated taps from submitting another create. The response selects the new library only while the selection still matches the one at submission.
+- The Linux regressions in `LibrarySwitcherPanel.test.tsx` issue two taps in one update and resolve a create after selecting a different library.
+
+## A Settings rename draft can cross library selections
+
+- Fixed on 2026-12-01 in `SettingsScreen.tsx`. The pending dialog belongs to the library selected when naming began and closes when that selection changes.
+- The Linux regression in `SettingsScreen.test.tsx` enters a draft, switches the active library and checks that the dialog closes without sending a rename.
+
+## Mobile Settings can hide storage and permission failures
+
+- Fixed on 2026-12-01 in `SettingsScreen.tsx`. Failed cache clearing and a rejected notification permission prompt now show an alert. When the core reset succeeds and clearing local preferences fails, the app shows the error and still restarts.
+- The Linux regressions in `SettingsScreen.test.tsx` force each failure through the confirmation or toggle and check the message, restart or native request.
+
+## Mobile Jobs silently ignores failed controls and leaves recent times in English
+
+- Fixed on 2026-12-01. The shared job hook reports unsuccessful or rejected pause, resume and cancel requests to the mobile alert handler. Recent time labels use the locale catalog.
+- `useJobs.test.tsx` checks a rejected control and an unsuccessful RPC response. `mobileRoutes.test.tsx` checks the mobile alert, and `jobLogic.test.ts` checks the Portuguese time labels.
+
+## Mobile Search offers folder and location scopes without either context
+
+- Fixed on 2026-12-01 in `search.tsx`. Standalone Search requests the library scope and hides the unsupported scope selectors.
+- The Linux regression in `mobileRoutes.test.tsx` enters a query, checks its scope and verifies the folder and location controls are absent.
 
 ## Mobile pairing stops scanning after rejecting a QR code
 

@@ -43,6 +43,15 @@ version in the workspace manifests and the matching `v*` git tag.
   badge follows the removal.
 - Batch rename explains a name that is empty or contains a slash.
 - The confirmation of a permanent delete no longer says the file is moved to trash.
+- Mobile Explorer, Browse, Network, the library switcher, Search and Jobs show failed requests.
+  Explorer, Browse, paired devices and the library list can retry from the error message.
+- Mobile shows failures when sharing a file, unpairing a device, controlling a job, clearing the
+  cache or requesting notification permission. A completed data reset restarts the app if clearing
+  local preferences fails.
+- Mobile guards against repeat library creation and keeps a library selected while a create request
+  runs. Settings closes a rename prompt when the library changes.
+- Mobile library search offers its supported scope. Recent job timestamps follow the selected language.
+
 - The inspector's Instances tab no longer breaks when a copy of the file is on a cloud service or
   on a device the library no longer lists.
 - The map of a photo's location expands again. Expanding it threw an error, and a machine without
@@ -134,6 +143,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 - Interface test coverage went from 47.8% to 54.4% of lines (floor 53%): Add Storage, Quick
   Preview, the daemon screen and the delete, batch rename and duplicates dialogs.
+- Expanded mobile screen and operation tests and added embedded-core and Android JVM regressions.
+  Mobile TypeScript line coverage rose from 44.2% to 80.4%.
+
 - Interface test coverage went from 15.2% to 47.8% of lines (floor 46.5%). A component harness
   (`packages/interface/src/__tests__/`) mounts components, the explorer and the whole shell behind
   the real providers with a fake daemon client, described in `docs/core/testing.mdx`.
