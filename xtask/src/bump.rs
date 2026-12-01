@@ -5,6 +5,7 @@ use std::process::Command;
 enum FileType {
 	CargoToml,
 	Json,
+	InfoPlist,
 }
 
 /// All files that contain the WingDrive product version
@@ -29,6 +30,16 @@ fn version_files(root: &Path) -> Vec<(PathBuf, FileType)> {
 		// The Android app's versionName comes from app.json (apps/mobile/android/app/build.gradle).
 		(root.join("apps/mobile/app.json"), FileType::Json),
 		(root.join("apps/mobile/package.json"), FileType::Json),
+		// The embedded core reports this version to paired devices on Android and iOS.
+		(
+			root.join("apps/mobile/modules/wing-mobile-core/core/Cargo.toml"),
+			FileType::CargoToml,
+		),
+		// The iOS project is checked in, so Expo does not rewrite it from app.json.
+		(
+			root.join("apps/mobile/ios/WingDrive/Info.plist"),
+			FileType::InfoPlist,
+		),
 	]
 }
 
@@ -147,6 +158,41 @@ fn update_json(content: &str, new_version: &str) -> Result<(String, String)> {
 	Ok((result, old_version))
 }
 
+/// Sets `CFBundleShortVersionString`. Apple accepts three integers only, so a pre-release
+/// such as `3.10.0-rc.1` is written as `3.10.0`.
+fn update_info_plist(content: &str, new_version: &str) -> Result<(String, String)> {
+	let short_version = new_version.split('-').next().unwrap_or(new_version);
+	let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+	let mut old_version = None;
+
+	for index in 0..lines.len().saturating_sub(1) {
+		if lines[index].trim() != "<key>CFBundleShortVersionString</key>" {
+			continue;
+		}
+		let value = lines[index + 1].trim();
+		if let Some(found) = value
+			.strip_prefix("<string>")
+			.and_then(|rest| rest.strip_suffix("</string>"))
+		{
+			let found = found.to_string();
+			lines[index + 1] = lines[index + 1].replace(
+				&format!("<string>{found}</string>"),
+				&format!("<string>{short_version}</string>"),
+			);
+			old_version = Some(found);
+		}
+		break;
+	}
+
+	let old_version = old_version.context("Could not find CFBundleShortVersionString")?;
+	let mut result = lines.join("\n");
+	if content.ends_with('\n') {
+		result.push('\n');
+	}
+
+	Ok((result, old_version))
+}
+
 pub fn bump(root: &Path, new_version: &str) -> Result<()> {
 	validate_version(new_version)?;
 
@@ -167,6 +213,7 @@ pub fn bump(root: &Path, new_version: &str) -> Result<()> {
 		let (new_content, old_version) = match file_type {
 			FileType::CargoToml => update_cargo_toml(&content, new_version)?,
 			FileType::Json => update_json(&content, new_version)?,
+			FileType::InfoPlist => update_info_plist(&content, new_version)?,
 		};
 
 		if content != new_content {
@@ -213,4 +260,32 @@ pub fn bump(root: &Path, new_version: &str) -> Result<()> {
 	println!("     git tag -a {tag} -m \"WingDrive {new_version}\" && git push origin {tag}");
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const PLIST: &str = "<dict>\n    <key>CFBundleShortVersionString</key>\n    <string>3.9.0</string>\n    <key>CFBundleVersion</key>\n    <string>1</string>\n</dict>\n";
+
+	#[test]
+	fn info_plist_takes_the_new_version() {
+		let (updated, old) = update_info_plist(PLIST, "3.10.0").unwrap();
+		assert_eq!(old, "3.9.0");
+		assert!(updated.contains("<string>3.10.0</string>"));
+		// The build number is not the product version.
+		assert!(updated.contains("<key>CFBundleVersion</key>\n    <string>1</string>"));
+	}
+
+	#[test]
+	fn info_plist_drops_the_pre_release_part() {
+		let (updated, _) = update_info_plist(PLIST, "3.10.0-rc.1").unwrap();
+		assert!(updated.contains("<string>3.10.0</string>"));
+		assert!(!updated.contains("rc"));
+	}
+
+	#[test]
+	fn info_plist_without_a_version_is_an_error() {
+		assert!(update_info_plist("<dict>\n</dict>\n", "3.10.0").is_err());
+	}
 }

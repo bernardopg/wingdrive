@@ -50,6 +50,7 @@ DESKTOP = [
     ("WingDrive-{v}-aarch64.dmg", "macOS Apple silicon", "Disk image", "Not notarized; see the note below"),
     ("WingDrive-{v}-android-arm64-v8a.apk", "Android arm64", "APK", "Sideload"),
     ("WingDrive-{v}-android.aab", "Android", "App bundle", "For app stores"),
+    ("WingDrive-{v}-ios-unsigned.ipa", "iPhone (iOS 18+)", "Unsigned IPA", "Sideload with SideStore or AltStore"),
 ]
 SERVER = [
     ("wing-server-{v}-linux-x86_64.tar.gz", "Linux x86_64", "Server and CLI", "tar.gz"),
@@ -62,6 +63,7 @@ PACKAGING = [
     ("SRCINFO", "Arch Linux", "`.SRCINFO` of `wingdrive-bin` (GitHub drops the leading dot)"),
     ("SHA256SUMS", "All", "SHA-256 of every file on this page"),
     ("latest.json", "Desktop", "Updater manifest read by installed apps"),
+    ("sidestore-source.json", "iPhone", "SideStore and AltStore source, for updates"),
     ("LICENSE", "All", "Apache License 2.0"),
 ]
 SIGNATURES = ("WingDrive-{v}-x86_64.AppImage.sig", "WingDrive-{v}-x64-setup.exe.sig")
@@ -93,6 +95,8 @@ def required_assets(version: str) -> list[str]:
         "WingDrive-{v}-x86_64.flatpak",
         "WingDrive-{v}-x64-setup.exe",
         "WingDrive-{v}-aarch64.dmg",
+        "WingDrive-{v}-ios-unsigned.ipa",
+        "sidestore-source.json",
         "wing-server-{v}-linux-x86_64.tar.gz",
         "wing-server-{v}-linux-x86_64.tar.xz",
         "wing-server-{v}-linux-x86_64.zip",

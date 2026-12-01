@@ -21,7 +21,7 @@ on:
         description: 'Verify only one component. Publishing needs both, so pick all to publish.'
         default: all
         type: choice
-        options: [all, desktop, server, windows, macos]
+        options: [all, desktop, server, windows, macos, ios]
 
 permissions:
   contents: read
@@ -345,6 +345,15 @@ jobs:
       release-tag: ${{ github.event.inputs.tag || github.ref_name }}
     secrets: inherit
 
+  # Unsigned .ipa for SideStore or AltStore: there is no Apple Developer Program membership,
+  # so a free Apple ID signs it on the device (docs/core/mobile-development.mdx, "iOS").
+  ios:
+    name: iOS
+    if: ${{ !inputs.aur_only && (inputs.component == 'all' || inputs.component == 'ios' || github.event_name == 'push') }}
+    uses: ./.github/workflows/ios.yml
+    with:
+      release-tag: ${{ github.event.inputs.tag || github.ref_name }}
+
   # Signed APK and AAB. Without the upload key secrets it builds them but uploads nothing,
   # so a desktop release does not wait on Google Play credentials (REL-001).
   android:
@@ -416,7 +425,7 @@ jobs:
   publish:
     name: Publish verified GitHub Release
     # Needing every job means a run that skipped one component never publishes.
-    needs: [desktop, server, flatpak, macos, windows, android, ci]
+    needs: [desktop, server, flatpak, macos, windows, android, ios, ci]
     if: (github.event_name == 'push' || inputs.publish) && !inputs.aur_only
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -458,6 +467,8 @@ jobs:
       - name: Write the updater manifest and checksums
         run: |
           python3 release-tooling/scripts/release/updater_manifest.py "$RELEASE_TAG" dist "$GITHUB_REPOSITORY"
+          # SideStore and AltStore read releases/latest/download/sidestore-source.json to offer updates.
+          python3 release-tooling/scripts/release/sidestore_source.py "$RELEASE_TAG" dist "$GITHUB_REPOSITORY"
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS

@@ -116,6 +116,7 @@ jobs:
         run: |
           python3 scripts/release/check_store_metadata.py
           python3 scripts/release/play_notes.py --self-test
+          python3 scripts/release/sidestore_source.py --self-test
 
   frontend:
     name: TypeScript

@@ -42,7 +42,8 @@ function defaultDeviceName(): string {
     const { Brand, Model } = Platform.constants;
     return Model.toLowerCase().startsWith(Brand.toLowerCase()) ? Model : `${Brand} ${Model}`;
   }
-  return "WingDrive Mobile";
+  // iOS hides the user's device name from apps without a special entitlement.
+  return Platform.OS === "ios" && Platform.isPad ? "iPad" : "iPhone";
 }
 
 /**

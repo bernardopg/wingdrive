@@ -668,16 +668,16 @@ fn build_mobile() -> Result<()> {
 	fs::create_dir_all(libs_dir.join("simulator"))?;
 
 	// Copy device library
-	let device_lib = target_dir.join("aarch64-apple-ios/release/libsd_mobile_core.a");
+	let device_lib = target_dir.join("aarch64-apple-ios/release/libwing_mobile_core.a");
 	if device_lib.exists() {
-		fs::copy(&device_lib, libs_dir.join("device/libsd_mobile_core.a"))?;
+		fs::copy(&device_lib, libs_dir.join("device/libwing_mobile_core.a"))?;
 		println!("  ✓ Copied device library");
 	}
 
 	// Copy simulator library
-	let sim_lib = target_dir.join("aarch64-apple-ios-sim/release/libsd_mobile_core.a");
+	let sim_lib = target_dir.join("aarch64-apple-ios-sim/release/libwing_mobile_core.a");
 	if sim_lib.exists() {
-		fs::copy(&sim_lib, libs_dir.join("simulator/libsd_mobile_core.a"))?;
+		fs::copy(&sim_lib, libs_dir.join("simulator/libwing_mobile_core.a"))?;
 		println!("  ✓ Copied simulator library");
 	}
 
