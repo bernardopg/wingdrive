@@ -78,11 +78,30 @@ describe("useJobs", () => {
 			await result.current.pause("job-1");
 			await result.current.resume("job-1");
 			await result.current.cancel("job-1");
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
 		});
 
 		expect(execute).toHaveBeenCalledWith("action:jobs.pause.input", { job_id: "job-1" });
 		expect(execute).toHaveBeenCalledWith("action:jobs.resume.input", { job_id: "job-1" });
 		expect(execute).toHaveBeenCalledWith("action:jobs.cancel.input", { job_id: "job-1" });
+	});
+
+	it("reports rejected controls and unsuccessful responses to the caller", async () => {
+		const { client, execute } = createFakeClient();
+		const onJobControlError = mock<(operation: string, error?: unknown) => void>();
+		const { result } = renderHook(() => useJobs({ onJobControlError }), { wrapper: wrapper(client) });
+		await waitFor(() => expect(result.current.isLoading).toBe(false));
+		const error = new Error("Job is no longer running");
+		execute.mockRejectedValueOnce(error).mockResolvedValueOnce({ success: false, job_id: "job-1" });
+
+		await act(async () => {
+			await result.current.pause("job-1");
+			await result.current.resume("job-1");
+			await result.current.cancel("job-1");
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+		});
+
+		expect(onJobControlError.mock.calls).toEqual([["pause", error], ["resume"]]);
 	});
 
 	it("updates jobs from progress and completion events", async () => {

@@ -64,12 +64,17 @@ describe("job labels", () => {
 		const t = await createInstance().init({
 			lng: "pt",
 			defaultNS: "common",
-			resources: { pt: { common: { "{{count}}h ago": "Há {{count}}h", "{{count}}d ago": "Há {{count}}d" } } },
+			resources: { pt: { common: {
+				"Just now": "Agora mesmo",
+				"{{count}}m ago": "Há {{count}}min",
+				"{{count}}h ago": "Há {{count}}h",
+				"{{count}}d ago": "Há {{count}}d",
+			} } },
 		});
 		const now = new Date("2026-12-01T12:00:00Z");
 		const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
-		expect(formatTimeAgo(ago(0), t, now)).toBe("Just now");
-		expect(formatTimeAgo(ago(59), t, now)).toBe("59m ago");
+		expect(formatTimeAgo(ago(0), t, now)).toBe("Agora mesmo");
+		expect(formatTimeAgo(ago(59), t, now)).toBe("Há 59min");
 		expect(formatTimeAgo(ago(60), t, now)).toBe("Há 1h");
 		expect(formatTimeAgo(ago(1440), t, now)).toBe("Há 1d");
 	});

@@ -7,6 +7,7 @@ import { GlassSearchBar } from "../components/GlassSearchBar";
 import { SearchToolbar } from "../components/SearchToolbar";
 import { ListView } from "../screens/explorer/views/ListView";
 import { GridView } from "../screens/explorer/views/GridView";
+import { QueryError } from "../components/QueryError";
 import { GlassButton } from "../components/GlassButton";
 import { useSearchStore } from "../screens/explorer/context/SearchContext";
 import { useSearchFiles } from "@wingdrive/ts-client";
@@ -24,18 +25,13 @@ export default function SearchScreen() {
 	const searchInputRef = useRef<TextInputInstance>(null);
 	const [viewMode, setViewMode] = useState<SearchViewMode>("list");
 
-	const { query, scope, isSearchMode, enterSearchMode, exitSearchMode, setSearchQuery } =
+	const { query, isSearchMode, enterSearchMode, exitSearchMode, setSearchQuery } =
 		useSearchStore();
 
-	// Get current path from route params if needed (for folder scope)
-	// For now, we'll use library scope by default
-	const currentPath = undefined;
-
 	// Fetch search results
-	const { files, isLoading } = useSearchFiles({
+	const { files, isLoading, error } = useSearchFiles({
 		query,
-		scope,
-		currentPath,
+		scope: "library",
 		enabled: isSearchMode && query.length >= 2,
 	});
 
@@ -69,9 +65,9 @@ export default function SearchScreen() {
 		} else {
 			// Enter search mode when user starts typing
 			// The actual search query execution is handled by useSearchFiles which checks query.length >= 2
-			enterSearchMode(value, scope);
+			enterSearchMode(value);
 		}
-	}, [setSearchQuery, exitSearchMode, enterSearchMode, scope]);
+	}, [setSearchQuery, exitSearchMode, enterSearchMode]);
 
 
 	const handleFilePress = (file: File) => {
@@ -116,7 +112,7 @@ export default function SearchScreen() {
 
 				{/* Search Toolbar */}
 				{isSearchMode && query.length >= 2 && (
-					<SearchToolbar viewMode={viewMode} setViewMode={setViewMode} />
+					<SearchToolbar viewMode={viewMode} setViewMode={setViewMode} showScopes={false} />
 				)}
 			</View>
 
@@ -131,6 +127,8 @@ export default function SearchScreen() {
 				<View className="flex-1 items-center justify-center">
 					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
 				</View>
+			) : error ? (
+				<QueryError error={error} />
 			) : files.length === 0 && query.length >= 2 ? (
 				<View className="flex-1 items-center justify-center p-8">
 					<Text className="text-ink-dull text-sm text-center">

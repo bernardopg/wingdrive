@@ -33,11 +33,12 @@ function ScopeButton({ active, onPress, children }: ScopeButtonProps) {
 }
 
 interface SearchToolbarProps {
+	showScopes?: boolean;
 	viewMode?: "list" | "grid";
 	setViewMode?: (mode: "list" | "grid") => void;
 }
 
-export function SearchToolbar({ viewMode, setViewMode }: SearchToolbarProps = {}) {
+export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: SearchToolbarProps = {}) {
 	const { scope, setSearchScope } = useSearchStore();
 
 	const handleScopeChange = (newScope: SearchScope) => {
@@ -46,31 +47,35 @@ export function SearchToolbar({ viewMode, setViewMode }: SearchToolbarProps = {}
 
 	return (
 		<View className="flex-row items-center gap-3 px-4 py-2 border-b border-app-line bg-app-box/50">
-			<View className="flex-row items-center gap-2">
-				<Text className="text-xs font-medium text-ink-dull">Search in:</Text>
-				<View className="flex-row items-center gap-1">
-					<ScopeButton
-						active={scope === "folder"}
-						onPress={() => handleScopeChange("folder")}
-					>
-						This Folder
-					</ScopeButton>
-					<ScopeButton
-						active={scope === "location"}
-						onPress={() => handleScopeChange("location")}
-					>
-						Location
-					</ScopeButton>
-					<ScopeButton
-						active={scope === "library"}
-						onPress={() => handleScopeChange("library")}
-					>
-						Library
-					</ScopeButton>
-				</View>
-			</View>
+			{showScopes && (
+				<>
+					<View className="flex-row items-center gap-2">
+						<Text className="text-xs font-medium text-ink-dull">Search in:</Text>
+						<View className="flex-row items-center gap-1">
+							<ScopeButton
+								active={scope === "folder"}
+								onPress={() => handleScopeChange("folder")}
+							>
+								This Folder
+							</ScopeButton>
+							<ScopeButton
+								active={scope === "location"}
+								onPress={() => handleScopeChange("location")}
+							>
+								Location
+							</ScopeButton>
+							<ScopeButton
+								active={scope === "library"}
+								onPress={() => handleScopeChange("library")}
+							>
+								Library
+							</ScopeButton>
+						</View>
+					</View>
 
-			<View className="h-4 w-px bg-app-line" />
+					<View className="h-4 w-px bg-app-line" />
+				</>
+			)}
 			<View className="flex-1" />
 
 			{viewMode && setViewMode && (
