@@ -252,6 +252,9 @@ impl DeviceRegistry {
 
 	/// Emit a ResourceChanged event for a device with complete database data
 	fn emit_device_changed(&self, device_id: Uuid, info: &DeviceInfo, is_connected: bool) {
+		// Every connection change passes here. Events built later from the stored row read this.
+		crate::device::set_device_connected(device_id, is_connected);
+
 		let Some(event_bus) = &self.event_bus else {
 			return;
 		};

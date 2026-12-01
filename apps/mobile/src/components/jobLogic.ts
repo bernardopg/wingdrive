@@ -19,6 +19,53 @@ export function getJobDisplayName(job: Pick<ExtendedJobListItem, "name" | "actio
 		.join(" ");
 }
 
+/** Last segment of a path, without trailing separators. */
+function lastSegment(path: string): string | null {
+	const parts = path.split(/[\\/]/).filter(Boolean);
+	return parts.length > 0 ? parts[parts.length - 1] : null;
+}
+
+/**
+ * What a job works on, when its origin action says: the folder of a location, the file of a
+ * copy, or the volume of a scan. Two indexing jobs are otherwise the same card.
+ */
+export function getJobTarget(job: Pick<ExtendedJobListItem, "action_context">): string | null {
+	const context = job.action_context;
+	if (!context) return null;
+
+	const extra = context.context;
+	if (extra && typeof extra === "object" && !Array.isArray(extra)) {
+		const volumeName = (extra as Record<string, unknown>).volume_name;
+		if (typeof volumeName === "string" && volumeName) return volumeName;
+	}
+
+	const input = context.action_input;
+	if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+	const fields = input as Record<string, unknown>;
+	for (const key of ["path", "source", "target"]) {
+		const value = fields[key];
+		if (typeof value === "string" && value) return lastSegment(value);
+		if (value && typeof value === "object" && !Array.isArray(value)) {
+			for (const variant of Object.values(value as Record<string, unknown>)) {
+				if (variant && typeof variant === "object" && !Array.isArray(variant)) {
+					const path = (variant as Record<string, unknown>).path;
+					if (typeof path === "string" && path) return lastSegment(path);
+				}
+			}
+		}
+	}
+	return null;
+}
+
+/** Running and paused jobs first, then the most recent. The core lists the oldest first. */
+export function sortJobs<T extends Pick<ExtendedJobListItem, "status" | "created_at" | "started_at" | "completed_at">>(
+	jobs: readonly T[],
+): T[] {
+	const active = (job: T) => (job.status === "running" || job.status === "paused" ? 1 : 0);
+	const time = (job: T) => Date.parse(job.completed_at ?? job.started_at ?? job.created_at) || 0;
+	return [...jobs].sort((a, b) => active(b) - active(a) || time(b) - time(a));
+}
+
 export function getJobSubtext(
 	job: Pick<ExtendedJobListItem, "status" | "status_message" | "current_phase" | "generic_progress">,
 	itemsLabel: string,

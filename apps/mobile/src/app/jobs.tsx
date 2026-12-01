@@ -7,7 +7,7 @@ import { QueryError } from "../components/QueryError";
 import { GlassButton } from "../components/GlassButton";
 import { useJobs, type ExtendedJobListItem } from "../hooks/useJobs";
 import { X } from "phosphor-react-native";
-import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, type JobFilter } from "../components/jobLogic";
+import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs, type JobFilter } from "../components/jobLogic";
 import { useTranslation } from "react-i18next";
 
 interface JobCardProps {
@@ -24,6 +24,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 	const isCompleted = job.status === "completed";
 	const isFailed = job.status === "failed";
 	const canControl = isRunning || isPaused;
+	const target = getJobTarget(job);
 
 	const statusColor = isRunning
 		? "text-accent"
@@ -42,6 +43,11 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 					<Text className="text-ink text-base font-semibold" numberOfLines={1}>
 						{getJobDisplayName(job)}
 					</Text>
+					{target && (
+						<Text className="text-ink text-sm mt-0.5" numberOfLines={1}>
+							{target}
+						</Text>
+					)}
 					<Text className="text-ink-dull text-sm mt-1" numberOfLines={2}>
 						{getJobSubtext(job, t("items"))}
 					</Text>
@@ -115,7 +121,7 @@ export default function JobsScreen() {
 	const { jobs, activeJobCount, isLoading, error, pause, resume, cancel } = useJobs();
 	const [filter, setFilter] = useState<JobFilter>("active");
 
-	const filteredJobs = filterJobs(jobs, filter);
+	const filteredJobs = sortJobs(filterJobs(jobs, filter));
 
 	const FilterButton = ({ type, label }: { type: JobFilter; label: string }) => (
 		<Pressable

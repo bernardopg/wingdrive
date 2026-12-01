@@ -83,9 +83,47 @@ pub fn get_current_device_slug() -> String {
 	}
 }
 
+/// Devices the network layer currently holds a connection to.
+///
+/// A device resource event built from a database row has no network state. Sync applies device
+/// rows and emits such events, so without this set every synced device row told the interface
+/// that a connected device was offline, until the next connection change.
+static CONNECTED_DEVICE_IDS: Lazy<RwLock<std::collections::HashSet<Uuid>>> =
+	Lazy::new(|| RwLock::new(std::collections::HashSet::new()));
+
+/// Record whether the network layer is connected to a device.
+pub fn set_device_connected(device_id: Uuid, connected: bool) {
+	if let Ok(mut ids) = CONNECTED_DEVICE_IDS.write() {
+		if connected {
+			ids.insert(device_id);
+		} else {
+			ids.remove(&device_id);
+		}
+	}
+}
+
+/// Whether the network layer is connected to a device. The local device is never "connected".
+pub fn is_device_connected(device_id: Uuid) -> bool {
+	device_id != get_current_device_id()
+		&& CONNECTED_DEVICE_IDS
+			.read()
+			.map(|ids| ids.contains(&device_id))
+			.unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn connection_state_follows_the_network_layer() {
+		let peer = Uuid::new_v4();
+		assert!(!is_device_connected(peer));
+		set_device_connected(peer, true);
+		assert!(is_device_connected(peer));
+		set_device_connected(peer, false);
+		assert!(!is_device_connected(peer));
+	}
 
 	#[test]
 	fn test_device_id_management() {

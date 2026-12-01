@@ -37,6 +37,24 @@ fi
 # release for shipped builds; mobile-dev (no LTO, 16 codegen units) cuts 15-20 min per ABI for local work.
 PROFILE="${WING_ANDROID_PROFILE:-release}"
 
+# A missing Rust target fails 500 crates later with "can't find crate for `core`". Name it first.
+if command -v rustup >/dev/null 2>&1; then
+	installed="$(rustup target list --installed 2>/dev/null || true)"
+	for abi in $ABIS; do
+		case "$abi" in
+			arm64-v8a) triple=aarch64-linux-android ;;
+			armeabi-v7a) triple=armv7-linux-androideabi ;;
+			x86_64) triple=x86_64-linux-android ;;
+			x86) triple=i686-linux-android ;;
+			*) continue ;;
+		esac
+		if ! printf '%s\n' "$installed" | grep -qx "$triple"; then
+			echo "error: Rust target $triple ($abi) is not installed. Run: rustup target add $triple" >&2
+			exit 1
+		fi
+	done
+fi
+
 echo "Building for: $ABIS ($PROFILE)"
 cargo ndk --platform 24 "${TARGET_ARGS[@]}" -o "$OUTPUT_DIR" build --profile "$PROFILE"
 
