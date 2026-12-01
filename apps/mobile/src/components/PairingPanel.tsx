@@ -94,10 +94,11 @@ export function PairingPanel({
 
   const handleQRScan = (data: string) => {
     const scanned = scannedPairingInput(data);
-    if (!scanned) return;
+    if (!scanned) return false;
     setJoinCode(scanned.words);
     setShowScanner(false);
     joinPairing.mutate(scanned.input);
+    return true;
   };
 
   const openScanner = async () => {
@@ -553,16 +554,13 @@ function ScannerMode({
   onScan,
   onClose,
 }: {
-  onScan: (data: string) => void;
+  onScan: (data: string) => boolean;
   onClose: () => void;
 }) {
-  const [scanned, setScanned] = React.useState(false);
+  const accepted = React.useRef(false);
 
   const handleBarCodeScanned = ({ data }: { data: string }) => {
-    if (scanned) return;
-    console.log("[Scanner] QR code scanned:", data.substring(0, 50));
-    setScanned(true);
-    onScan(data);
+    if (!accepted.current) accepted.current = onScan(data);
   };
 
   return (
@@ -573,12 +571,12 @@ function ScannerMode({
         barcodeScannerSettings={{
           barcodeTypes: ["qr"],
         }}
-        onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
+        onBarcodeScanned={handleBarCodeScanned}
       >
         <View className="flex-1 items-center justify-center">
           <View className="w-64 h-64 border-2 border-accent rounded-lg" />
           <Text className="text-white text-center mt-4 px-6">
-            {scanned ? "Scanned! Processing..." : "Point camera at QR code"}
+            Point camera at QR code
           </Text>
         </View>
       </CameraView>

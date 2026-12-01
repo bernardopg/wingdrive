@@ -34,6 +34,8 @@ version in the workspace manifests and the matching `v*` git tag.
   on a device the library no longer lists.
 - The map of a photo's location expands again. Expanding it threw an error, and a machine without
   WebGL2 now keeps the coordinates and the link to an external map.
+- The mobile pairing scanner stays active after rejecting a QR code, and Overview shows library errors instead of loading indefinitely.
+
 - A folder added on one device now appears on the others when its drive was not tracked yet, as
   on Android. The drive was recorded without being sent, so the other devices kept the folder
   and its files waiting until they restarted.

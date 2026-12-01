@@ -1,5 +1,15 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Mobile pairing stops scanning after rejecting a QR code
+
+- Fixed on 2026-12-01 in `PairingPanel.tsx`. The camera handler disabled scanning before the pairing parser accepted the payload, so users had to reopen the scanner after scanning an unrelated JSON QR code. The handler now ignores duplicate events after a valid code and keeps the camera active after a rejected scan.
+- The Linux regression in `PairingPanel.test.tsx` sends an unrecognized JSON payload, then sends the valid code twice in one callback cycle and checks for one join request.
+
+## Overview shows loading after the initial library query fails
+
+- Fixed on 2026-12-01 in `OverviewScreen.tsx`. A failed library query without cached data entered the loading branch before reaching the error branch.
+- The Linux regression in `OverviewScreen.test.tsx` changes the library query from loading to failed and checks that the screen displays the error.
+
 ## Mobile client requests and subscriptions survive shutdown incorrectly
 
 - Fixed on 2026-12-01. The mobile transport removed queued and in-flight requests without settling their promises. It now rejects both on shutdown.

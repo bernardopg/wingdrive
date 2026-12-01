@@ -272,6 +272,23 @@ export function OverviewScreen() {
 		return { opacity };
 	});
 
+	if (error) {
+		return (
+			<ScrollView
+				className="flex-1 bg-app"
+				contentContainerStyle={{
+					paddingBottom: insets.bottom + 100,
+					paddingHorizontal: 16,
+				}}
+			>
+				<View className="items-center justify-center py-12">
+					<Text className="text-red-500 font-semibold">Error</Text>
+					<Text className="text-ink-dull mt-2">{String(error)}</Text>
+				</View>
+			</ScrollView>
+		);
+	}
+
 	if (isLoading || !libraryInfo) {
 		return (
 			<ScrollView
@@ -285,23 +302,6 @@ export function OverviewScreen() {
 					<Text className="text-ink-dull">
 						Loading library statistics...
 					</Text>
-				</View>
-			</ScrollView>
-		);
-	}
-
-	if (error) {
-		return (
-			<ScrollView
-				className="flex-1 bg-app"
-				contentContainerStyle={{
-					paddingBottom: insets.bottom + 100,
-					paddingHorizontal: 16,
-				}}
-			>
-				<View className="items-center justify-center py-12">
-					<Text className="text-red-500 font-semibold">Error</Text>
-					<Text className="text-ink-dull mt-2">{String(error)}</Text>
 				</View>
 			</ScrollView>
 		);

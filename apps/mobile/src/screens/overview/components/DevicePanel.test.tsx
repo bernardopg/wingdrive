@@ -1,0 +1,186 @@
+import { act } from "react";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import type { Device, Event, Location, Volume } from "@wingdrive/ts-client";
+import { screen } from "../../../__fixtures__/screenTest";
+import {
+	mutateAsync, queries, queryNormalized, subscribeFiltered, unsubscribe,
+} from "../../../__fixtures__/screenClient";
+import { useVolumeIndexingStore } from "../../../stores/volumeIndexingStore";
+
+const { DevicePanel } = await import("./DevicePanel");
+
+const phone = {
+	id: "phone",
+	slug: "test-phone",
+	name: "Test phone",
+	is_online: false,
+	os: "Android",
+	cpu_model: "Test CPU",
+	cpu_cores_physical: 4,
+	cpu_cores_logical: 8,
+	memory_total_bytes: 2 ** 31,
+	connection_method: "Tailscale",
+} satisfies Partial<Device>;
+
+const volume = {
+	id: "card",
+	device_id: phone.id,
+	name: "Camera media",
+	fingerprint: "card-fingerprint",
+	mount_type: "External",
+	volume_type: "External",
+	file_system: "ExFAT",
+	disk_type: "SSD",
+	is_mounted: true,
+	is_user_visible: true,
+	is_tracked: false,
+	total_capacity: 2 ** 30,
+	available_space: 2 ** 29,
+	total_files: 3,
+} satisfies Partial<Volume>;
+
+const camera = {
+	id: "camera",
+	name: "Camera roll",
+	wing_path: { Physical: { device_slug: phone.slug, path: "/DCIM" } },
+} satisfies Partial<Location>;
+
+function storage(tracked = false) {
+	queries.set("volumes.list", {
+		data: { volumes: [
+			{ ...volume, is_tracked: tracked },
+			{ ...volume, id: "hidden", name: "System partition", is_user_visible: false },
+		] },
+	});
+	queries.set("devices.list", { data: [phone] });
+	queries.set("locations.list", { data: { locations: [camera] } });
+}
+
+describe("device storage panel", () => {
+	test("shows loading and empty states and requests offline devices", async () => {
+		queries.set("volumes.list", { isLoading: true });
+		await screen.render(<DevicePanel />);
+		expect(screen.text()).toContain("Loading volumes...");
+		expect(queryNormalized).toHaveBeenCalledWith({
+			query: "devices.list",
+			input: { include_offline: true, include_details: false },
+			resourceType: "device",
+		});
+
+		queries.clear();
+		await screen.render(<DevicePanel />);
+		expect(screen.text()).toContain("No devices detected");
+		expect(screen.text()).not.toContain("Loading volumes...");
+
+		queries.set("devices.list", { data: [phone] });
+		await screen.render(<DevicePanel />);
+		expect(screen.text()).toContain("No volumes");
+	});
+
+	test("groups visible storage by device and toggles physical location selection", async () => {
+		storage();
+		const select = mock<(location: Partial<Location> | null) => void>();
+		await screen.render(<DevicePanel onLocationSelect={select} />);
+		for (const text of ["Test phone", "Tailscale", "1 volume • Offline", "Test CPU", "8C",
+			"2.0 GB", "Camera media", "3 files", "512.0 MB free"]) {
+			expect(screen.text()).toContain(text);
+		}
+		expect(screen.text()).not.toContain("System partition");
+
+		await screen.press("Camera roll");
+		expect(select).toHaveBeenLastCalledWith(camera);
+		await screen.press("Camera roll");
+		expect(select).toHaveBeenLastCalledWith(null);
+	});
+
+	test("issues track and untrack mutations and closes the menu after each success", async () => {
+		storage();
+		await screen.render(<DevicePanel />);
+		await screen.press("⋮");
+		expect(screen.text()).toContain("Track Volume");
+		await screen.press("Track Volume");
+		expect(mutateAsync).toHaveBeenLastCalledWith("volumes.track", {
+			fingerprint: volume.fingerprint, display_name: null,
+		});
+		expect(screen.text()).not.toContain("Track Volume");
+
+		storage(true);
+		await screen.render(<DevicePanel />);
+		await screen.press("⋮");
+		await screen.press("Untrack Volume");
+		expect(mutateAsync).toHaveBeenLastCalledWith("volumes.untrack", { volume_id: volume.id });
+		expect(screen.text()).not.toContain("Untrack Volume");
+	});
+
+	test("leaves a failed volume action open and submits indexing and ejection requests", async () => {
+		storage();
+		const error = new Error("Volume is busy");
+		const reportError = spyOn(console, "error").mockImplementation(() => {});
+		const log = spyOn(console, "log").mockImplementation(() => {});
+		try {
+			await screen.render(<DevicePanel />);
+			await screen.press("⋮");
+			mutateAsync.mockRejectedValueOnce(error);
+			await screen.press("Eject");
+			expect(mutateAsync).toHaveBeenLastCalledWith("volumes.eject", { fingerprint: volume.fingerprint });
+			expect(reportError).toHaveBeenCalledWith("Failed to eject volume:", error);
+			expect(screen.text()).toContain("Eject");
+
+			mutateAsync.mockResolvedValueOnce({ message: "Index queued" });
+			await screen.press("Index Volume");
+			expect(mutateAsync).toHaveBeenLastCalledWith("volumes.index", { fingerprint: volume.fingerprint, scope: "Recursive" });
+			expect(screen.text()).not.toContain("Index Volume");
+
+			await screen.press("⋮");
+			mutateAsync.mockResolvedValueOnce({ read_speed_mbps: 5, write_speed_mbps: 4 });
+			await screen.press("Speed Test");
+			expect(mutateAsync).toHaveBeenLastCalledWith("volumes.speed_test", { fingerprint: volume.fingerprint });
+			expect(screen.text()).not.toContain("Speed Test");
+
+			await screen.press("⋮");
+			mutateAsync.mockResolvedValueOnce({ success: true });
+			await screen.press("Eject");
+			expect(screen.text()).not.toContain("Eject");
+		} finally {
+			reportError.mockRestore();
+			log.mockRestore();
+		}
+	});
+
+	test("updates only the matching index job, clears the progress on completion, and unsubscribes", async () => {
+		storage();
+		const job = { job_id: "index-card", job_type: "indexer", device_id: phone.id };
+		const store = useVolumeIndexingStore.getState();
+		store.setVolumeJob(volume.fingerprint, job.job_id);
+		try {
+			await screen.render(<DevicePanel />);
+			expect(subscribeFiltered).toHaveBeenCalledWith(expect.objectContaining({
+				event_types: ["JobProgress", "JobCompleted", "JobFailed", "JobCancelled"],
+			}), expect.any(Function));
+			const listener = subscribeFiltered.mock.calls[0]?.[1];
+			if (!listener) throw new Error("Volume did not subscribe to job events");
+
+			const progress = {
+				...job, progress: 40, message: null,
+				generic_progress: {
+					percentage: 0.4, phase: "Indexing", current_path: null, message: "",
+					completion: { completed: 8, total: 20, bytes_completed: 2 ** 20, total_bytes: volume.total_capacity },
+					performance: { rate: 2, estimated_remaining: null, elapsed: null, error_count: 0, warning_count: 0 },
+				},
+			} satisfies Extract<Event, { JobProgress: unknown }>["JobProgress"];
+			await act(async () => listener({ JobProgress: { ...progress, job_id: "other-index" } }));
+			expect(screen.text()).not.toContain("Indexing:");
+			await act(async () => listener({ JobProgress: progress }));
+			expect(screen.text()).toContain("Indexing: 40.0%");
+			expect(screen.text()).toContain("8 files (2/s)");
+			await act(async () => listener({ JobCompleted: { ...job, output: { type: "Success" } } }));
+			expect(screen.text()).not.toContain("Indexing:");
+			expect(screen.text()).toContain("3 files");
+
+			await screen.render(null);
+			expect(unsubscribe).toHaveBeenCalledTimes(1);
+		} finally {
+			store.clearVolumeJob(volume.fingerprint);
+		}
+	});
+});
