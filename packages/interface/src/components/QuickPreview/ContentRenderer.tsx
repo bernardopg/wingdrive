@@ -6,6 +6,7 @@ import {
 } from "@wingdrive/ts-client";
 import { File as FileComponent } from "../../routes/explorer/File";
 import { formatBytes } from "../../routes/explorer/utils";
+import { largestThumbnail } from "../../routes/explorer/File/thumbnailVariant";
 import { usePlatform } from "../../contexts/PlatformContext";
 import { useLibraryMutation } from "../../contexts/WingDriveContext";
 import { useServer } from "../../contexts/ServerContext";
@@ -132,45 +133,25 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 			return;
 		}
 
-		const wdPath = file.wing_path as any;
-		const physicalPath = wdPath?.Physical?.path;
+		// Another device's path would name a different file on this machine, or none.
+		const physicalPath =
+			file.is_local && file.wing_path && "Physical" in file.wing_path
+				? file.wing_path.Physical.path
+				: null;
 
 		if (!physicalPath) {
-			console.log(
-				"[ImageRenderer] No physical path available, wing_path:",
-				file.wing_path,
-			);
 			return;
 		}
 
 		const url = platform.convertFileSrc(physicalPath);
-		console.log(
-			"[ImageRenderer] Loading original from:",
-			physicalPath,
-			"-> URL:",
-			url,
-		);
 		setOriginalUrl(url);
-	}, [shouldLoadOriginal, imageFileId, file.wing_path, platform]);
+	}, [shouldLoadOriginal, imageFileId, file.wing_path, file.is_local, platform]);
 
 	// Get highest resolution thumbnail first
 	const getHighestResThumbnail = () => {
-		const thumbnails =
-			file.sidecars?.filter((s) => s.kind === "thumb") || [];
-		if (thumbnails.length === 0) return null;
-
-		const highest = thumbnails.sort((a, b) => {
-			const aSize = parseInt(
-				a.variant.split("x")[0]?.replace(/\D/g, "") || "0",
-			);
-			const bSize = parseInt(
-				b.variant.split("x")[0]?.replace(/\D/g, "") || "0",
-			);
-			return bSize - aSize;
-		})[0];
-
+		const highest = largestThumbnail(file.sidecars);
 		const contentUuid = file.content_identity?.uuid;
-		if (!contentUuid) return null;
+		if (!highest || !contentUuid) return null;
 
 		return buildSidecarUrl(
 			contentUuid,
@@ -184,9 +165,6 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 
 	// Stable callback to prevent re-renders that would reinitialize MeshViewer
 	const handleSplatLoaded = useCallback(() => {
-		console.log(
-			"[ImageRenderer] Splat is fully visible, hiding image overlay",
-		);
 		setSplatLoaded(true);
 		sounds.splat();
 	}, []);
@@ -831,6 +809,13 @@ export function ContentRenderer({
 	}
 
 	const kind = getContentKind(file);
+
+	// A file on another device has no bytes here: its path would open whatever this
+	// machine has at the same place. An image still shows its synced thumbnail.
+	const onAnotherDevice = !file.is_local && "Physical" in file.wing_path;
+	if (onAnotherDevice && kind !== "image") {
+		return <DefaultRenderer file={file} />;
+	}
 
 	switch (kind) {
 		case "image":

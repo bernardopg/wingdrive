@@ -1,3 +1,4 @@
+import { thumbnailFor } from "./thumbnailVariant";
 import { useState, memo, useEffect } from "react";
 import clsx from "clsx";
 import { getIcon, getBeardedIcon } from "@wingdrive/assets/util";
@@ -70,43 +71,10 @@ export const Thumb = memo(function Thumb({
       return null;
     }
 
-    // Find thumbnail sidecar closest to requested size
-    const thumbnails = file.sidecars.filter((s) => s.kind === "thumb");
-
-    if (thumbnails.length === 0) {
+    const thumbnail = thumbnailFor(file.sidecars, targetSize);
+    if (!thumbnail) {
       return null;
     }
-
-    // Prefer 1x (lower resolution) variants for better performance
-    // Only use higher resolution for very large sizes (>400px)
-    const preferredSize = targetSize <= 400 ? targetSize * 0.6 : targetSize;
-
-    const thumbnail = thumbnails.sort((a, b) => {
-      // Parse variant (e.g., "grid@1x", "detail@1x") to get size and scale
-      const aSize = parseInt(
-        a.variant.split("x")[0]?.replace(/\D/g, "") || "0",
-      );
-      const bSize = parseInt(
-        b.variant.split("x")[0]?.replace(/\D/g, "") || "0",
-      );
-
-      // Extract scale factor (1x, 2x, 3x) from variants like "grid@1x" or "detail@2x"
-      const aScaleMatch = a.variant.match(/@(\d+)x/);
-      const bScaleMatch = b.variant.match(/@(\d+)x/);
-      const aScale = aScaleMatch ? parseInt(aScaleMatch[1]) : 1;
-      const bScale = bScaleMatch ? parseInt(bScaleMatch[1]) : 1;
-
-      // Strongly prefer 1x variants (add penalty for higher scales)
-      const aPenalty = (aScale - 1) * 100;
-      const bPenalty = (bScale - 1) * 100;
-
-      // Find closest match to preferred size, with scale penalty
-      return (
-        Math.abs(aSize - preferredSize) +
-        aPenalty -
-        (Math.abs(bSize - preferredSize) + bPenalty)
-      );
-    })[0];
 
     return buildSidecarUrl(
       file.content_identity.uuid,

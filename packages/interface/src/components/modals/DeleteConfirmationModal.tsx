@@ -107,13 +107,16 @@ function DeleteConfirmationDialog(props: DeleteConfirmationDialogProps) {
 						<div className="text-sm font-medium text-ink">
 							{message}
 						</div>
-						<div className="mt-0.5 text-xs text-ink-dull">
-							{isSingle
-								? props.files[0].kind === "Directory"
-									? t("deleteConfirmation.folderMovedToTrash")
-									: t("deleteConfirmation.fileMovedToTrash")
-								: t("deleteConfirmation.itemsMovedToTrash")}
-						</div>
+						{/* A permanent delete goes nowhere: the trash line would contradict it. */}
+						{!props.permanent && (
+							<div className="mt-0.5 text-xs text-ink-dull">
+								{isSingle
+									? props.files[0].kind === "Directory"
+										? t("deleteConfirmation.folderMovedToTrash")
+										: t("deleteConfirmation.fileMovedToTrash")
+									: t("deleteConfirmation.itemsMovedToTrash")}
+							</div>
+						)}
 						{props.permanent && (
 							<div className="mt-0.5 text-xs text-red-400">
 								{t("deleteConfirmation.permanentWarning")}

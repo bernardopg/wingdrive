@@ -16,11 +16,11 @@ test("applies find/replace and numbering while keeping extensions", () => {
 test("flags empty, slashed and colliding names", () => {
 	// Case-only differences collide on macOS and Windows file systems.
 	const plan = planBatchRename(files, {find: "", replace: "", template: "same", start: 1, pad: 0});
-	expect(plan.map((p) => p.error)).toEqual(["Duplicates another new name", "Duplicates another new name", null]);
+	expect(plan.map((p) => p.error)).toEqual(["duplicate", "duplicate", null]);
 	expect(planBatchRename(files.slice(0, 2), {find: "", replace: "", template: "x", start: 1, pad: 0})[0].error)
-		.toBe("Duplicates another new name");
+		.toBe("duplicate");
 	expect(planBatchRename([files[2]], {find: "", replace: "", template: "a/b", start: 1, pad: 0})[0].error)
-		.toBe("Name contains a slash");
+		.toBe("slash");
 	expect(planBatchRename([files[0]], {find: "", replace: "", template: " ", start: 1, pad: 0})[0].error)
-		.toBe("Name is empty");
+		.toBe("empty");
 });

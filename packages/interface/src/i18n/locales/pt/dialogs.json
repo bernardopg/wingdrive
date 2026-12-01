@@ -382,7 +382,8 @@
 		"startForeground": "Iniciar o daemon em primeiro plano (ver logs)",
 		"stopGracefully": "Parar o daemon normalmente",
 		"installOnLogin": "Instalar o daemon para iniciar automaticamente ao entrar na sessão (macOS/Linux)",
-		"startingWingDrive": "Iniciando o WingDrive"
+		"startingWingDrive": "Iniciando o WingDrive",
+		"actionFailed": "Não funcionou: {{error}}"
 	},
 	"demo": {
 		"windowUnavailable": "O gerenciamento de janelas não está disponível nesta plataforma",

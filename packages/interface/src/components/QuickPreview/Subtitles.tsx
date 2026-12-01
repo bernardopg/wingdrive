@@ -147,12 +147,6 @@ export function Subtitles({
 	// Sync with video playback
 	useEffect(() => {
 		if (!videoElement || cues.length === 0) {
-			console.log(
-				"[Subtitles] Not setting up sync - videoElement:",
-				!!videoElement,
-				"cues:",
-				cues.length,
-			);
 			return;
 		}
 

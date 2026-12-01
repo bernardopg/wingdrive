@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Copy } from "@phosphor-icons/react";
 import { STARTUP_TIMEOUT_MS, useDaemonStatus } from "../../hooks/useDaemonStatus";
-import { usePlatform } from "../../contexts/PlatformContext";
 import { Button } from "@wingdrive/primitives";
 import folderIcon from "@wingdrive/assets/icons/FolderNoSpace.webp";
 import { useTranslation } from "../../i18n";
@@ -49,27 +48,16 @@ export function DaemonDisconnectedOverlay({
 		isInstalled,
 		startDaemon,
 		installAndStartDaemon,
+		uninstallDaemon,
 		startupTimedOut,
+		lastError,
 	} = daemonStatus;
 	const [installAsService, setInstallAsService] = useState(isInstalled);
-	const platform = usePlatform();
 
 	// Update checkbox when installation state changes
 	useEffect(() => {
-		console.log(
-			"[DaemonDisconnectedOverlay] isInstalled changed to:",
-			isInstalled,
-		);
 		setInstallAsService(isInstalled);
 	}, [isInstalled]);
-
-	// Log checkbox state changes
-	useEffect(() => {
-		console.log(
-			"[DaemonDisconnectedOverlay] installAsService checkbox state:",
-			installAsService,
-		);
-	}, [installAsService]);
 
 	const shouldShow = forceShow || !isConnected;
 
@@ -138,6 +126,14 @@ export function DaemonDisconnectedOverlay({
 						{t("daemon.startupTimeout", { seconds: Math.round(STARTUP_TIMEOUT_MS / 1000) })}
 									</p>
 								)}
+								{lastError && (
+									<p
+										role="alert"
+										className="max-w-xs text-sm leading-relaxed text-status-error"
+									>
+										{t("daemon.actionFailed", { error: lastError })}
+									</p>
+								)}
 								<p className="max-w-xs text-sm leading-relaxed text-ink-dull">
 					{t("daemon.requiredDescription")}
 								</p>
@@ -159,16 +155,8 @@ export function DaemonDisconnectedOverlay({
 												if (!success) {
 													setInstallAsService(false);
 												}
-											} else {
-												try {
-													await platform.uninstallDaemonService?.();
-												} catch (error) {
-													console.error(
-														"Failed to uninstall daemon service:",
-														error,
-													);
-													setInstallAsService(true);
-												}
+											} else if (!(await uninstallDaemon())) {
+												setInstallAsService(true);
 											}
 										}}
 										className="size-4 cursor-pointer rounded border-app-line bg-app accent-accent"

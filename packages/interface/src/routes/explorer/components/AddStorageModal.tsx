@@ -18,6 +18,7 @@ import {
 	TabsList,
 	TabsTrigger,
 	TabsContent,
+	toast,
 } from "@wingdrive/primitives";
 import type {
 	IndexMode,
@@ -322,6 +323,11 @@ const jobOptions: JobOption[] = [
 	},
 ];
 
+/** Last segment of a path, for either separator and with or without a trailing one. */
+function folderNameOf(path: string): string {
+	return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+}
+
 export function useAddStorageDialog(
 	onStorageAdded?: (wdPath: any) => void,
 	initialPath?: string,
@@ -345,8 +351,7 @@ function AddStorageDialog(props: {
 	const platform = usePlatform();
 
 	// Derive initial folder name from path
-	const initialFolderName =
-		props.initialPath?.split("/").filter(Boolean).pop() || "";
+	const initialFolderName = props.initialPath ? folderNameOf(props.initialPath) : "";
 
 	const [step, setStep] = useState<ModalStep>(
 		props.initialPath ? "local-config" : "category",
@@ -362,7 +367,6 @@ function AddStorageDialog(props: {
 		suggestion: VolumeIndexingSuggestion | null;
 	} | null>(null);
 
-	console.log("AddStorageDialog render:", { validationResult, step });
 
 	const client = useWingDriveClient();
 	const addLocation = useLibraryMutation("locations.add");
@@ -449,6 +453,8 @@ function AddStorageDialog(props: {
 			setStep("provider");
 			localForm.setValue("path", "");
 			localForm.setValue("name", "");
+			// A warning belongs to the path it was raised for.
+			setValidationResult(null);
 		} else {
 			setStep("category");
 			setSelectedCategory(null);
@@ -469,8 +475,8 @@ function AddStorageDialog(props: {
 
 		if (selected && typeof selected === "string") {
 			localForm.setValue("path", selected);
-			const folderName = selected.split("/").pop() || "";
-			localForm.setValue("name", folderName);
+			localForm.setValue("name", folderNameOf(selected));
+			setValidationResult(null);
 			setStep("local-config");
 		}
 	};
@@ -478,6 +484,7 @@ function AddStorageDialog(props: {
 	const handleSelectSuggested = (path: string, name: string) => {
 		localForm.setValue("path", path);
 		localForm.setValue("name", name);
+		setValidationResult(null);
 		setStep("local-config");
 	};
 
@@ -485,9 +492,9 @@ function AddStorageDialog(props: {
 		const path = (data.path || "").trim();
 		if (!path) return;
 		if (!data.name) {
-			const folderName = path.split("/").filter(Boolean).pop() || path;
-			localForm.setValue("name", folderName);
+			localForm.setValue("name", folderNameOf(path) || path);
 		}
+		setValidationResult(null);
 		setStep("local-config");
 	});
 
@@ -520,6 +527,10 @@ function AddStorageDialog(props: {
 			}
 		} catch (error) {
 			console.error("Failed to track volume and add location:", error);
+			toast.error({
+				title: t("errors.failedToAddLocation"),
+				body: error instanceof Error ? error.message : String(error),
+			});
 		}
 	};
 
@@ -537,7 +548,6 @@ function AddStorageDialog(props: {
 		let validation: { risk_level: RiskLevel; warnings: PathValidationWarning[]; suggested_alternative: VolumeIndexingSuggestion | null } | undefined;
 		try {
 			validation = await client.execute("query:locations.validate_path", validateInput) as any;
-			console.log("Validation result:", validation);
 		} catch (error) {
 			console.error("Failed to validate path:", error);
 			// Continue anyway if validation fails
@@ -545,7 +555,6 @@ function AddStorageDialog(props: {
 
 		// Show warning if path is risky (but don't block submission if user already saw it)
 		if (validation && (validation.risk_level === "medium" || validation.risk_level === "high") && !validationResult) {
-			console.log("Validation warning for risk level:", validation.risk_level);
 			setValidationResult({
 				riskLevel: validation.risk_level,
 				warnings: validation.warnings,
@@ -724,7 +733,7 @@ function AddStorageDialog(props: {
 		if (!validationResult?.suggestion) return;
 
 		try {
-			const result = await indexVolume.mutateAsync({
+			await indexVolume.mutateAsync({
 				fingerprint: validationResult.suggestion.volume_fingerprint,
 				scope: "Recursive",
 			});
@@ -733,7 +742,6 @@ function AddStorageDialog(props: {
 			setValidationResult(null);
 			dialog.state.open = false;
 
-			console.log("Volume indexed:", result.message);
 		} catch (error) {
 			console.error("Failed to index volume:", error);
 			localForm.setError("root", {
@@ -927,6 +935,7 @@ function AddStorageDialog(props: {
 							<CircleButton
 								icon={FolderOpen}
 								onClick={handleBrowse}
+								title={t("addLocation.chooseFolder")}
 								className="absolute right-2 top-1/2 -translate-y-1/2"
 							/>
 						</div>
@@ -1031,7 +1040,7 @@ function AddStorageDialog(props: {
 												size="sm"
 												className="w-full"
 											>
-												Index Volume: {validationResult.suggestion.volume_name}
+												{t("addStorage.indexVolume", { name: validationResult.suggestion.volume_name })}
 											</Button>
 										</div>
 									)}
