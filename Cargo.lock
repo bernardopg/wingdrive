@@ -13712,7 +13712,7 @@ dependencies = [
 
 [[package]]
 name = "wing-mobile-core"
-version = "0.1.0"
+version = "3.9.0"
 dependencies = [
  "anyhow",
  "jni 0.22.4",
