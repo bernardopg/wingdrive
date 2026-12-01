@@ -78,10 +78,11 @@ class WingMobileCoreModule : Module() {
                 -1
             }
             appContext.reactContext?.let { context ->
-                BackgroundSyncPrefs.rememberCoreArguments(context, dir, deviceName)
+                val prefs = BackgroundSyncPrefs.from(context)
+                prefs.rememberCoreArguments(dir, deviceName)
                 // The app is in the foreground here, the only time Android lets it start the
                 // background service.
-                if (result == 0 && BackgroundSyncPrefs.isEnabled(context) && !WingCoreService.running) {
+                if (result == 0 && prefs.isEnabled() && !WingCoreService.running) {
                     WingCoreService.start(context)
                 }
             }
@@ -91,7 +92,7 @@ class WingMobileCoreModule : Module() {
         // Keeps sync and transfers running while the app is closed, with a notification (MOB-021).
         Function("setBackgroundSync") { enabled: Boolean ->
             val context = appContext.reactContext ?: return@Function false
-            BackgroundSyncPrefs.setEnabled(context, enabled)
+            BackgroundSyncPrefs.from(context).setEnabled(enabled)
             if (enabled) {
                 WingCoreService.start(context)
             } else {
@@ -106,7 +107,7 @@ class WingMobileCoreModule : Module() {
                 as? android.os.PowerManager
             mapOf(
                 "supported" to (context != null),
-                "enabled" to (context?.let { BackgroundSyncPrefs.isEnabled(it) } ?: false),
+                "enabled" to (context?.let { BackgroundSyncPrefs.from(it).isEnabled() } ?: false),
                 "running" to WingCoreService.running,
                 "unrestrictedBattery" to (
                     context != null && power?.isIgnoringBatteryOptimizations(context.packageName) == true

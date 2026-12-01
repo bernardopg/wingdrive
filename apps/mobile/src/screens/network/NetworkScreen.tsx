@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import type { PairedDeviceInfo } from "@wingdrive/ts-client/src/generated/types";
 import { Card, Button } from "../../components/primitive";
+import { QueryError } from "../../components/QueryError";
 import { PairingPanel } from "../../components/PairingPanel";
 import { useCoreAction, useCoreQuery } from "../../client";
 
@@ -44,7 +45,10 @@ export function NetworkScreen() {
 				onPress: () =>
 					revoke.mutate(
 						{ device_id: device.id, remove_from_library: false },
-						{ onSettled: () => devices.refetch() },
+						{
+							onError: (error) => Alert.alert(t("Error"), error.message),
+							onSettled: () => devices.refetch(),
+						},
 					),
 			},
 		]);
@@ -78,7 +82,9 @@ export function NetworkScreen() {
 						<View className={`w-3 h-3 rounded-full mr-3 ${running ? "bg-green-500" : "bg-red-500"}`} />
 						<View className="flex-1">
 							<Text className="text-ink font-medium">Network Status</Text>
-							<Text className="text-ink-dull text-sm">{running ? "P2P enabled" : "P2P disabled"}</Text>
+							{status.error
+								? <QueryError error={status.error} />
+								: <Text className="text-ink-dull text-sm">{running ? "P2P enabled" : "P2P disabled"}</Text>}
 						</View>
 						{devices.data && (
 							<Text className="text-ink-dull text-sm">
@@ -95,7 +101,9 @@ export function NetworkScreen() {
 
 				<Text className="text-lg font-semibold text-ink mb-3">Paired Devices</Text>
 				<Card className="mb-4">
-					{paired.length === 0 ? (
+					{devices.error ? (
+						<QueryError error={devices.error} onRetry={() => void devices.refetch()} />
+					) : paired.length === 0 ? (
 						<Text className="text-ink-dull">No paired devices yet</Text>
 					) : (
 						paired.map((device) => (

@@ -10,6 +10,7 @@ import { PasteBar } from "./components/PasteBar";
 import { ListView } from "./views/ListView";
 import { GridView } from "./views/GridView";
 import { useNormalizedQuery } from "../../client";
+import { QueryError } from "../../components/QueryError";
 import { GlassButton } from "../../components/GlassButton";
 import { GlassContextMenu } from "../../components/GlassContextMenu";
 import { SearchToolbar } from "../../components/SearchToolbar";
@@ -39,7 +40,7 @@ export function ExplorerScreen() {
 	const params = useMemo(() => explorerParams(searchParams), [searchParams]);
 
 	// Fetch files
-	const { files, isLoading } = useExplorerFiles(params);
+	const { files, isLoading, error, refetch } = useExplorerFiles(params);
 	const fileActions = useFileActions();
 	const currentFolder = useMemo(() => explorerPath(params), [params]);
 	const handleFileLongPress = (file: File) => {
@@ -205,7 +206,9 @@ export function ExplorerScreen() {
 			</View>
 
 			{/* Content */}
-			{isLoading ? (
+			{error ? (
+				<QueryError error={error} onRetry={() => void refetch()} />
+			) : isLoading ? (
 				<View className="flex-1 items-center justify-center">
 					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
 				</View>

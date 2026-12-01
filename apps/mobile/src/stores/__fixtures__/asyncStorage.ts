@@ -10,6 +10,10 @@ function requireStorage() {
 }
 
 export const asyncStorage = {
+	clear: async () => {
+		requireStorage();
+		storage.clear();
+	},
 	getItem: async (key: string) => {
 		requireStorage();
 		return storage.get(key) ?? null;

@@ -1,37 +1,21 @@
-import {useJobs as useJobsCore, type UseJobsReturn} from '@wingdrive/ts-client';
-// TODO: Add native notifications when jobs complete
-// import * as Notifications from 'expo-notifications';
+import { Alert } from "react-native";
+import { useTranslation } from "react-i18next";
+import { useJobs as useJobsCore, type UseJobsReturn } from "@wingdrive/ts-client";
 
-/**
- * Mobile-specific wrapper around useJobs that adds:
- * - Native notification system (TODO)
- * - Mobile-specific job handling
- */
+const controlErrors = {
+	pause: "Could not pause job",
+	resume: "Could not resume job",
+	cancel: "Could not cancel job",
+};
+
+/** Reports refused job controls to the person who requested them. */
 export function useJobs(): UseJobsReturn {
-	const jobs = useJobsCore({
-		onJobCompleted: (_jobId, _jobType) => {
-			// TODO: Show native notification
-			// Notifications.scheduleNotificationAsync({
-			//   content: {
-			//     title: 'Job Completed',
-			//     body: `${jobType} finished successfully`,
-			//   },
-			//   trigger: null,
-			// });
+	const { t } = useTranslation("common");
+	return useJobsCore({
+		onJobControlError: (operation, error) => {
+			Alert.alert(t("Error"), error instanceof Error ? error.message : t(controlErrors[operation]));
 		},
-		onJobFailed: (_jobId) => {
-			// TODO: Show error notification
-			// Notifications.scheduleNotificationAsync({
-			//   content: {
-			//     title: 'Job Failed',
-			//     body: 'A background task encountered an error',
-			//   },
-			//   trigger: null,
-			// });
-		}
 	});
-
-	return jobs;
 }
 
 // Re-export types for convenience

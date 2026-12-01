@@ -11,6 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useLibraryAction, useNormalizedQuery } from "../../client";
 import { useTranslation } from "react-i18next";
+import { QueryError } from "../../components/QueryError";
 import { RenameDialog } from "../../components/RenameDialog";
 import { PageIndicator } from "../../components/PageIndicator";
 import { GlassSearchBar } from "../../components/GlassSearchBar";
@@ -50,7 +51,7 @@ function WingContent({
 	};
 
 	// Fetch wing layout
-	const { data: layout } = useNormalizedQuery({
+	const { data: layout, error: layoutError, refetch: refetchLayout } = useNormalizedQuery({
 		query: "wings.get_layout",
 		input: { wing_id: wing.id },
 		resourceType: "wing_layout",
@@ -114,6 +115,8 @@ function WingContent({
 
 			<StorageAccessCard />
 
+			{layoutError && <QueryError error={layoutError} onRetry={() => void refetchLayout()} />}
+
 			{/* Wing Items (pinned shortcuts) */}
 			{wingItems.length > 0 && (
 				<View className="mb-6">
@@ -137,7 +140,7 @@ function WingContent({
 			))}
 
 			{/* A new wing has nothing in it, and items are added on the desktop for now (MOB-017). */}
-			{layout && wingItems.length === 0 && groups.length === 0 && (
+			{layout && !layoutError && wingItems.length === 0 && groups.length === 0 && (
 				<View className="items-center px-6 py-10">
 					<Text className="text-ink font-semibold text-base mb-2 text-center">This Wing is empty</Text>
 					<Text className="text-ink-dull text-sm text-center">
@@ -196,7 +199,7 @@ function CreateWingScreen({ wingCount }: { wingCount: number }) {
 
 export function BrowseScreen() {
 	const insets = useSafeAreaInsets();
-	const { data: wingsData } = useNormalizedQuery({
+	const { data: wingsData, error, refetch } = useNormalizedQuery({
 		query: "wings.list",
 		input: null,
 		resourceType: "wing",
@@ -224,6 +227,7 @@ export function BrowseScreen() {
 
 	return (
 		<View className="flex-1 bg-app">
+			{error && <QueryError error={error} onRetry={() => void refetch()} />}
 			<ScrollView
 				ref={scrollViewRef}
 				horizontal

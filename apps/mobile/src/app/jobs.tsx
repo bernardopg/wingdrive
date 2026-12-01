@@ -3,6 +3,7 @@ import { useState } from "react";
 import { View, Platform, FlatList, Pressable, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { QueryError } from "../components/QueryError";
 import { GlassButton } from "../components/GlassButton";
 import { useJobs, type ExtendedJobListItem } from "../hooks/useJobs";
 import { X } from "phosphor-react-native";
@@ -111,7 +112,7 @@ export default function JobsScreen() {
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
-	const { jobs, activeJobCount, isLoading, pause, resume, cancel } = useJobs();
+	const { jobs, activeJobCount, isLoading, error, pause, resume, cancel } = useJobs();
 	const [filter, setFilter] = useState<JobFilter>("active");
 
 	const filteredJobs = filterJobs(jobs, filter);
@@ -168,6 +169,8 @@ export default function JobsScreen() {
 				<View className="flex-1 items-center justify-center">
 					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
 				</View>
+			) : error ? (
+				<QueryError error={error instanceof Error ? error : new Error(t("Could not load jobs"))} />
 			) : filteredJobs.length === 0 ? (
 				<View className="flex-1 items-center justify-center p-8">
 					<Text className="text-ink-dull text-sm text-center">

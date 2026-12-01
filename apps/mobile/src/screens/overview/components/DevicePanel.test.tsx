@@ -2,10 +2,12 @@ import { act } from "react";
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import type { Device, Event, Location, Volume } from "@wingdrive/ts-client";
 import { screen } from "../../../__fixtures__/screenTest";
-import {
+import { registerScreenTest,
 	mutateAsync, queries, queryNormalized, subscribeFiltered, unsubscribe,
 } from "../../../__fixtures__/screenClient";
 import { useVolumeIndexingStore } from "../../../stores/volumeIndexingStore";
+
+registerScreenTest();
 
 const { DevicePanel } = await import("./DevicePanel");
 

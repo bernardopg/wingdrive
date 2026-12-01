@@ -42,7 +42,11 @@ function downsampleSpeedHistory(samples: SpeedSample[]): SpeedSample[] {
 	return downsampled;
 }
 
+type JobControl = "pause" | "resume" | "cancel";
+
 export interface UseJobsOptions {
+	/** Report rejected controls and operations the core declined. */
+	onJobControlError?: (operation: JobControl, error?: unknown) => void;
 	/**
 	 * Callback when a job completes successfully
 	 */
@@ -74,7 +78,7 @@ export interface UseJobsReturn {
  * Handles job list queries, event subscriptions, and speed history tracking.
  */
 export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
-	const {onJobCompleted, onJobFailed, onJobCancelled} = options;
+	const {onJobCompleted, onJobFailed, onJobCancelled, onJobControlError} = options;
 	const [jobs, setJobs] = useState<ExtendedJobListItem[]>([]);
 	const client = useWingDriveClient();
 
@@ -271,36 +275,23 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 		};
 	}, [client]);
 
-	const pause = async (jobId: string) => {
-		try {
-			const result = await pauseMutation.mutateAsync({job_id: jobId});
-			if (!result.success) {
-				console.error('Failed to pause job:', jobId);
-			}
-		} catch (error) {
-			console.error('Failed to pause job:', error);
-		}
+	const controls = {
+		pause: pauseMutation.mutateAsync,
+		resume: resumeMutation.mutateAsync,
+		cancel: cancelMutation.mutateAsync,
 	};
-
-	const resume = async (jobId: string) => {
+	const controlJob = async (operation: JobControl, jobId: string) => {
+		let result;
 		try {
-			const result = await resumeMutation.mutateAsync({job_id: jobId});
-			if (!result.success) {
-				console.error('Failed to resume job:', jobId);
-			}
+			result = await controls[operation]({ job_id: jobId });
 		} catch (error) {
-			console.error('Failed to resume job:', error);
+			console.error(`Failed to ${operation} job:`, error);
+			onJobControlError?.(operation, error);
+			return;
 		}
-	};
-
-	const cancel = async (jobId: string) => {
-		try {
-			const result = await cancelMutation.mutateAsync({job_id: jobId});
-			if (!result.success) {
-				console.error('Failed to cancel job:', jobId);
-			}
-		} catch (error) {
-			console.error('Failed to cancel job:', error);
+		if (!result.success) {
+			console.error(`Failed to ${operation} job:`, jobId);
+			onJobControlError?.(operation);
 		}
 	};
 
@@ -316,9 +307,9 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 		jobs,
 		activeJobCount: runningCount + pausedCount,
 		hasRunningJobs: runningCount > 0,
-		pause,
-		resume,
-		cancel,
+		pause: (jobId) => controlJob("pause", jobId),
+		resume: (jobId) => controlJob("resume", jobId),
+		cancel: (jobId) => controlJob("cancel", jobId),
 		isLoading,
 		error,
 		getSpeedHistory

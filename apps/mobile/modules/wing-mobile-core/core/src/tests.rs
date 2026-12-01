@@ -125,3 +125,73 @@ fn daemon_errors_and_unsupported_responses_omit_result() {
 		);
 	}
 }
+
+#[test]
+fn batched_queries_keep_their_individual_payloads_and_ids() {
+	let batch: Vec<JsonRpcRequest> = serde_json::from_value(json!([
+		{
+			"jsonrpc": "2.0", "id": "status", "method": "query:core.status",
+			"params": { "input": null }
+		},
+		{
+			"jsonrpc": "2.0", "id": "volumes", "method": "query:volumes.list",
+			"params": { "input": { "filter": "All" }, "library_id": null }
+		}
+	]))
+	.expect("valid mobile batch");
+
+	let mut requests = batch.iter().map(|request| {
+		let (request, id) = convert_jsonrpc_to_daemon_request(request).expect("valid query");
+		match request {
+			DaemonRequest::Query {
+				method,
+				library_id: None,
+				payload,
+			} => (id, method, payload),
+			request => panic!("expected an unscoped query, got {request:?}"),
+		}
+	});
+
+	assert_eq!(
+		requests.next(),
+		Some(("status".into(), "query:core.status".into(), Value::Null))
+	);
+	assert_eq!(
+		requests.next(),
+		Some((
+			"volumes".into(),
+			"query:volumes.list".into(),
+			json!({ "filter": "All" })
+		))
+	);
+	assert_eq!(requests.next(), None);
+}
+
+#[test]
+fn library_action_preserves_nested_paths_and_unicode_names() {
+	let library = "de305d54-75b4-431b-adb2-eb6b9e546014";
+	let input = json!({
+		"target": { "Physical": { "device_slug": "phone", "path": "/DCIM/ação.jpg" } },
+		"new_name": "記録.jpg",
+	});
+
+	let (request, _) = convert_jsonrpc_to_daemon_request(&request(
+		"action:files.rename.input",
+		json!({ "input": input, "library_id": library }),
+	))
+	.expect("valid rename");
+	let DaemonRequest::Action {
+		method,
+		library_id,
+		payload,
+	} = request
+	else {
+		panic!("expected an action");
+	};
+	assert_eq!(method, "action:files.rename.input");
+	assert_eq!(
+		library_id.map(|id| id.to_string()).as_deref(),
+		Some(library)
+	);
+	assert_eq!(payload, input);
+}

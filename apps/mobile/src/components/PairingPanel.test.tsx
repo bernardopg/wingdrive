@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { alert, copyText, requestCamera, scanQR, screen } from "../__fixtures__/screenTest";
-import { mutate, mutations, queries, reset } from "../__fixtures__/screenClient";
+import { registerScreenTest, mutate, mutations, queries, reset } from "../__fixtures__/screenClient";
+
+registerScreenTest();
 
 const { PairingPanel } = await import("./PairingPanel");
 const code = "brave-lion-sunset-river-eagle-mountain";

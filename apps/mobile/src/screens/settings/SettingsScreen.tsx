@@ -28,7 +28,10 @@ export function SettingsScreen() {
 	const insets = useSafeAreaInsets();
 	const { resetApp } = useAppReset();
 	const libraryId = useCurrentLibraryId();
-	const [renaming, setRenaming] = useState<"device" | "library" | null>(null);
+	const [renaming, setRenaming] = useState<"device" | { libraryId: string } | null>(null);
+	if (renaming && renaming !== "device" && renaming.libraryId !== libraryId) {
+		setRenaming(null);
+	}
 	const [languageChoice, setLanguageChoice] = useState<LanguageChoice | null>(null);
 
 	useEffect(() => {
@@ -66,6 +69,9 @@ export function SettingsScreen() {
 	const languageLabel =
 		shownChoice === "pt" ? "Português" : shownChoice === "en" ? "English" : t("System default");
 
+	const showError = (error: unknown) =>
+		Alert.alert(t("Error"), error instanceof Error ? error.message : String(error));
+
 	const setAppConfig = (input: UpdateAppConfigInput) =>
 		updateApp.mutate(input, {
 			onError: (error) => Alert.alert(t("Error"), error.message),
@@ -96,7 +102,10 @@ export function SettingsScreen() {
 				onPress: () =>
 					clearCache.mutate(
 						{ confirm: true },
-						{ onSuccess: (result) => Alert.alert(t("Cache cleared"), result.message) },
+						{
+							onSuccess: (result) => Alert.alert(t("Cache cleared"), result.message),
+							onError: (error) => Alert.alert(t("Error"), error.message),
+						},
 					),
 			},
 		]);
@@ -116,8 +125,13 @@ export function SettingsScreen() {
 							{ confirm: true },
 							{
 								onSuccess: async () => {
-									await AsyncStorage.clear();
-									resetApp();
+									try {
+										await AsyncStorage.clear();
+									} catch (error) {
+										showError(error);
+									} finally {
+										resetApp();
+									}
 								},
 								onError: (error) =>
 									Alert.alert(t("Error"), error.message || t("Failed to reset data")),
@@ -170,7 +184,7 @@ export function SettingsScreen() {
 					<SettingsLink
 						label="Library name"
 						description={libraryInfo.data?.name ?? "…"}
-						onPress={() => libraryInfo.data && setRenaming("library")}
+						onPress={() => libraryInfo.data && setRenaming({ libraryId })}
 					/>
 					<SettingsToggle
 						label="Generate thumbnails"
@@ -202,7 +216,7 @@ export function SettingsScreen() {
 							label="Keep running in the background"
 							description="Sync and receive files from your devices while the app is closed"
 							value={background.state.enabled}
-							onValueChange={(value) => void background.setEnabled(value)}
+							onValueChange={(value) => void background.setEnabled(value).catch(showError)}
 						/>,
 						...(backgroundHints.includes("battery")
 							? [
@@ -280,7 +294,7 @@ export function SettingsScreen() {
 					}}
 				/>
 			)}
-			{renaming === "library" && libraryId && libraryInfo.data && (
+			{renaming && renaming !== "device" && renaming.libraryId === libraryId && libraryInfo.data && (
 				<RenameDialog
 					title={t("Library name")}
 					initialValue={libraryInfo.data.name}

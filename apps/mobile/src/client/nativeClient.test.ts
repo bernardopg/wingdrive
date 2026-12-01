@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Event, LibraryInfo } from "@wingdrive/ts-client/generated/types";
-import type { CoreEvent, CoreModule } from "wing-mobile-core";
+import type { CoreEvent } from "wing-mobile-core";
 import { asyncStorage, setStorageAvailable, storage } from "../stores/__fixtures__/asyncStorage";
+import { nativeModule, registerNativeModule } from "../__fixtures__/nativeModule";
 import type { JsonRpcRequest, JsonRpcResponse } from "./transport";
 
 const listeners = new Set<(event: CoreEvent) => void>();
@@ -13,22 +14,7 @@ function reply(request: JsonRpcRequest, result: unknown): JsonRpcResponse {
 	return { jsonrpc: "2.0", id: request.id, result };
 }
 
-const nativeCore = {
-	initialize: async () => initializeResult,
-	sendMessage: async (message) => {
-		const request: JsonRpcRequest | JsonRpcRequest[] = JSON.parse(message);
-		messages.push(request);
-		return respond(request);
-	},
-	addListener: (listener) => {
-		listeners.add(listener);
-		return () => listeners.delete(listener);
-	},
-	shutdown: () => listeners.clear(),
-} satisfies Pick<CoreModule, "initialize" | "sendMessage" | "addListener" | "shutdown">;
-
 mock.module("@react-native-async-storage/async-storage", () => ({ default: asyncStorage }));
-mock.module("wing-mobile-core", () => ({ WingMobileCore: nativeCore }));
 
 const { ReactNativeTransport } = await import("./transport");
 const { WingDriveClient } = await import("./WingDriveClient");
@@ -39,7 +25,20 @@ function emit(event: Event) {
 	for (const listener of listeners) listener({ body: JSON.stringify(event) });
 }
 
+registerNativeModule();
+
 beforeEach(() => {
+	nativeModule.initialize.mockImplementation(async () => initializeResult);
+	nativeModule.sendMessage.mockImplementation(async (message) => {
+		const request: JsonRpcRequest | JsonRpcRequest[] = JSON.parse(message);
+		messages.push(request);
+		return respond(request);
+	});
+	nativeModule.addListener.mockImplementation((listener) => {
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	});
+	nativeModule.shutdown.mockImplementation(() => listeners.clear());
 	messages.length = 0;
 	initializeResult = 0;
 	respond = async (request) => JSON.stringify(

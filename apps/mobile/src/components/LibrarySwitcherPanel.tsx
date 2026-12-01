@@ -1,10 +1,11 @@
 import { LocalizedText as Text } from "../i18n/LocalizedText";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { View, Modal, Pressable, ScrollView, TextInput, Alert, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCoreQuery, useCoreAction, useWingDriveClient } from "../client";
 import { useTranslation } from "react-i18next";
 import { useSidebarStore } from "../stores";
+import { QueryError } from "./QueryError";
 import { displayName } from "../utils/defaultNames";
 
 interface LibrarySwitcherPanelProps {
@@ -24,7 +25,9 @@ export function LibrarySwitcherPanel({
 	const [showCreateForm, setShowCreateForm] = useState(false);
 	const [newLibraryName, setNewLibraryName] = useState("");
 
-	const { data: libraries, refetch } = useCoreQuery("libraries.list", {
+	const creating = useRef(false);
+
+	const { data: libraries, error, refetch } = useCoreQuery("libraries.list", {
 		include_stats: false,
 	});
 
@@ -32,14 +35,15 @@ export function LibrarySwitcherPanel({
 	const deleteLibrary = useCoreAction("libraries.delete");
 
 	const handleSelectLibrary = (libraryId: string) => {
-		console.log("[LibrarySwitcher] Selecting library:", libraryId);
 		setStoreLibrary(libraryId);
 		client.setCurrentLibrary(libraryId);
 		onClose();
 	};
 
 	const handleCreateLibrary = async () => {
-		if (!newLibraryName.trim()) return;
+		if (!newLibraryName.trim() || creating.current) return;
+		creating.current = true;
+		const selectionAtStart = client.getCurrentLibraryId();
 
 		try {
 			const result = await createLibrary.mutateAsync({
@@ -51,12 +55,14 @@ export function LibrarySwitcherPanel({
 			setShowCreateForm(false);
 			refetch();
 
-			// Auto-select the new library
-			if (result?.library_id) {
+			// Keep a library chosen while this request was running.
+			if (result?.library_id && client.getCurrentLibraryId() === selectionAtStart) {
 				handleSelectLibrary(result.library_id);
 			}
 		} catch {
 			Alert.alert(t("Error"), t("Failed to create library"));
+		} finally {
+			creating.current = false;
 		}
 	};
 
@@ -77,7 +83,7 @@ export function LibrarySwitcherPanel({
 							// If deleted library was selected, switch to first available
 							if (libraryId === currentLibraryId) {
 								const remaining = (libraries || []).filter(
-									(lib: any) => lib.id !== libraryId
+									(lib) => lib.id !== libraryId
 								);
 								if (remaining.length > 0) {
 									handleSelectLibrary(remaining[0].id);
@@ -137,11 +143,12 @@ export function LibrarySwitcherPanel({
 							paddingBottom: insets.bottom + 16,
 						}}
 					>
+						{error && <QueryError error={error} onRetry={() => void refetch()} />}
 						{/* Libraries List */}
 						<View className="gap-2 mb-4">
 							{libraries &&
 								Array.isArray(libraries) &&
-								libraries.map((lib: any) => (
+								libraries.map((lib) => (
 									<View
 										key={lib.id}
 										className={`p-4 rounded-lg border ${
@@ -172,11 +179,6 @@ export function LibrarySwitcherPanel({
 													<Text className="text-xs text-ink-faint mt-0.5">
 														{lib.id.slice(0, 8)}
 													</Text>
-													{lib.description && (
-														<Text className="text-xs text-ink-dull mt-0.5">
-															{lib.description}
-														</Text>
-													)}
 													{currentLibraryId ===
 														lib.id && (
 														<Text className="text-xs text-accent mt-1">

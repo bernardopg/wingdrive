@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { File } from "@wingdrive/ts-client";
 import { explorerPath, type ExplorerParams } from "../explorerRoute";
 import { isLibraryView, libraryViewInput } from "../fileLogic";
-import { useNormalizedQuery } from "@wingdrive/ts-client";
+import { useNormalizedQuery } from "../../../client";
 import { useVirtualListing } from "./useVirtualListing";
 
 export type FileSource = "virtual" | "directory" | "search";
@@ -10,6 +10,8 @@ export type FileSource = "virtual" | "directory" | "search";
 export interface ExplorerFilesResult {
 	files: File[];
 	isLoading: boolean;
+	error: Error | null;
+	refetch: () => void;
 	source: FileSource;
 }
 
@@ -25,34 +27,33 @@ export function useExplorerFiles(
 ): ExplorerFilesResult {
 	// Check for virtual listing first
 	const libraryView = params?.type === "view" && isLibraryView(params.view) ? params.view : null;
-	const { files: virtualFiles, isVirtualView, isLoading: virtualLoading } =
-		useVirtualListing(libraryView ? undefined : params);
+	const virtual = useVirtualListing(libraryView ? undefined : params);
+	const { isVirtualView } = virtual;
 
 	const currentPath = useMemo(() => explorerPath(params), [params]);
 
 	// Directory query
 	const directoryQuery = useNormalizedQuery({
 		query: "files.directory_listing",
-		input: currentPath
-			? {
-					path: currentPath,
-					limit: null,
-					include_hidden: false,
-					sort_by: "name",
-					folders_first: true,
-				}
-			: (null as any),
+		...(currentPath && !isVirtualView ? {
+			input: {
+				path: currentPath,
+				limit: null,
+				include_hidden: false,
+				sort_by: "name",
+				folders_first: true,
+			},
+			enabled: true,
+		} : { input: null, enabled: false }),
 		resourceType: "file",
-		enabled: !!currentPath && !isVirtualView,
 		pathScope: currentPath ?? undefined,
 	});
 
 	const searchQuery = useNormalizedQuery({
 		query: "search.files",
-		input: libraryView ? libraryViewInput(libraryView) : (null as any),
+		...(libraryView ? { input: libraryViewInput(libraryView), enabled: true } : { input: null, enabled: false }),
 		resourceType: "file",
 		refetchOnResourceChange: libraryView === "favorites",
-		enabled: !!libraryView,
 	});
 
 	// Determine source and files with priority: virtual > library view > directory
@@ -60,23 +61,20 @@ export function useExplorerFiles(
 
 	const files = useMemo(() => {
 		if (isVirtualView) {
-			return virtualFiles || [];
+			return virtual.files ?? [];
 		}
 		if (libraryView) {
 			return searchQuery.data?.files || [];
 		}
-		return (directoryQuery.data as { files?: File[] })?.files || [];
-	}, [isVirtualView, virtualFiles, libraryView, searchQuery.data, directoryQuery.data]);
+		return directoryQuery.data?.files ?? [];
+	}, [isVirtualView, virtual.files, libraryView, searchQuery.data, directoryQuery.data]);
 
-	const isLoading = isVirtualView
-		? virtualLoading
-		: libraryView
-			? searchQuery.isLoading
-			: directoryQuery.isLoading;
-
+	const listing = isVirtualView ? virtual : libraryView ? searchQuery : directoryQuery;
 	return {
 		files,
-		isLoading,
+		isLoading: listing.isLoading,
+		error: listing.error ?? null,
+		refetch: listing.refetch,
 		source,
 	};
 }

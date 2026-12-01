@@ -19,9 +19,9 @@ export function useNormalizedQuery<
 	T extends AnyQuery["type"],
 	TSelected = QueryOutput<T>,
 >(
-	options: Omit<UseNormalizedQueryOptions<QueryInput<T>, QueryOutput<T>, TSelected>, "query"> & {
-		query: T;
-	},
+	options: Omit<UseNormalizedQueryOptions<QueryInput<T>, QueryOutput<T>, TSelected>, "query" | "input" | "enabled"> &
+		{ query: T } &
+		({ input: QueryInput<T>; enabled?: boolean } | { input: null; enabled: false }),
 ) {
-	return useSharedNormalizedQuery<QueryInput<T>, QueryOutput<T>, TSelected>(options);
+	return useSharedNormalizedQuery<QueryInput<T> | null, QueryOutput<T>, TSelected>(options);
 }
