@@ -14,7 +14,7 @@ sprint: S10
 
 ## Description
 
-Current state: Settings, Inspector, Quick Preview, Job Manager, Spacebot, Spacedrop, context-menu, drag-overlay, floating-controls, and voice-overlay window routes exist and share library state. Independent Explorer windows, persistent geometry, and cross-window file drag/drop remain.
+Current state: Settings, Inspector, Quick Preview, Job Manager, Wingbot, Wingdrop, context-menu, drag-overlay, floating-controls, and voice-overlay window routes exist and share library state. Independent Explorer windows, persistent geometry, and cross-window file drag/drop remain.
 
 Implement support for multiple windows, each with independent navigation state. Users can open multiple Explorer windows, media viewers, or settings panels.
 

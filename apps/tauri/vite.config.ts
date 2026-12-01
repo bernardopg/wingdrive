@@ -5,8 +5,6 @@ import react from '@vitejs/plugin-react';
 import {defineConfig} from 'vite';
 import commonjs from 'vite-plugin-commonjs';
 
-const spaceui = path.resolve(import.meta.dirname, '../../../spaceui/packages');
-const hasSpaceui = fs.existsSync(spaceui);
 const wingbot = path.resolve(
 	import.meta.dirname,
 	'../../../wingbot/packages'
@@ -68,51 +66,21 @@ export default defineConfig(() => ({
 					'../../packages/interface/node_modules/openapi-fetch/dist/index.mjs'
 				)
 			},
-			// SpaceUI — resolve to source for HMR when available locally
-			...(hasSpaceui
-				? [
-						{
-							find: /^@wingdrive\/tokens\/css\/themes\/(.+)$/,
-							replacement: `${spaceui}/tokens/src/css/themes/$1.css`
-						},
-						{
-							find: /^@wingdrive\/tokens\/theme$/,
-							replacement: `${spaceui}/tokens/src/css/theme.css`
-						},
-						{
-							find: /^@wingdrive\/tokens\/css$/,
-							replacement: `${spaceui}/tokens/src/css/base.css`
-						},
-						{
-							find: /^@wingdrive\/tokens$/,
-							replacement: `${spaceui}/tokens`
-						},
-						{
-							find: /^@wingdrive\/ai$/,
-							replacement: `${spaceui}/ai/src/index.ts`
-						},
-						{
-							find: /^@wingdrive\/primitives$/,
-							replacement: `${spaceui}/primitives/src/index.ts`
-						}
-					]
-				: [
-					// Resolve in-tree sources so a stale committed dist never ships.
-					{
-						find: /^@wingdrive\/ai$/,
-						replacement: path.resolve(
-							import.meta.dirname,
-							'../../packages/wingdrive-ai/src/index.ts'
-						)
-					},
-					{
-						find: /^@wingdrive\/primitives$/,
-						replacement: path.resolve(
-							import.meta.dirname,
-							'../../packages/wingdrive-primitives/src/index.ts'
-						)
-					}
-				]),
+			// Resolve in-tree sources so a stale committed dist never ships.
+			{
+				find: /^@wingdrive\/ai$/,
+				replacement: path.resolve(
+					import.meta.dirname,
+					'../../packages/wingdrive-ai/src/index.ts'
+				)
+			},
+			{
+				find: /^@wingdrive\/primitives$/,
+				replacement: path.resolve(
+					import.meta.dirname,
+					'../../packages/wingdrive-primitives/src/index.ts'
+				)
+			},
 			// Wingbot lives in a separate private repo. Fall back to a tracked
 			// in-tree stub so the desktop app still builds without it; leaving the
 			// specifier external produced a bare import the webview cannot resolve.
@@ -142,26 +110,13 @@ export default defineConfig(() => ({
 		]
 	},
 
-	optimizeDeps: {
-		// Only skip pre-bundling when SpaceUI is checked out locally and aliased to
-		// source for HMR. Excluding the published npm builds leaks their whole
-		// transitive tree into the browser unbundled, and the CommonJS members of
-		// that tree (style-to-js, debug via react-markdown) fail with "does not
-		// provide an export named 'default'", which blanks the entire app.
-		exclude: hasSpaceui
-			? ['@wingdrive/ai', '@wingdrive/primitives', '@wingdrive/tokens']
-			: []
-	},
 
 	clearScreen: false,
 	server: {
 		port: 1420,
 		strictPort: true,
 		fs: {
-			allow: [
-				path.resolve(import.meta.dirname, '../../..'),
-				...(hasSpaceui ? [spaceui] : [])
-			]
+			allow: [path.resolve(import.meta.dirname, '../../..')]
 		},
 		watch: {
 			ignored: ['**/src-tauri/**']

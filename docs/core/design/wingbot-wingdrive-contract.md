@@ -313,7 +313,7 @@ The pairing flow connects a Wingbot instance to a WingDrive library:
 
 3. **WingDrive sets `wingbot_host: true` on the local device record.** This propagates to all devices in the library via sync.
 
-4. **WingDrive writes the pairing info to Wingbot's config.** Sets `[spacedrive] enabled = true`, `library_id`, and `device_id` in Wingbot's `config.toml`. If managed local, WingDrive owns this config file. If external, the user configures it manually or WingDrive writes it via Wingbot's settings API.
+4. **WingDrive writes the pairing info to Wingbot's config.** Sets `[wingdrive] enabled = true`, `library_id`, and `device_id` in Wingbot's `config.toml`. If managed local, WingDrive owns this config file. If external, the user configures it manually or WingDrive writes it via Wingbot's settings API.
 
 5. **Wingbot reads its config and connects to the WingDrive API.** It queries the device graph and becomes aware of all devices in the library.
 
@@ -397,7 +397,7 @@ When WingDrive queries the Wingbot API (directly or through the proxy):
 |---|---|---|
 | `WingDriveIntegrationConfig` struct | `src/config/types.rs` | New config section with `enabled`, `api_url`, `library_id`, `device_id` |
 | TOML parsing for `[wingdrive]` | `src/config/load.rs` | Parse the new section, all fields optional when disabled |
-| `SpacedriveClient` | new module | HTTP client for WingDrive API (device graph, FSI, remote exec) |
+| `WingDriveClient` | new module | HTTP client for WingDrive API (device graph, FSI, remote exec) |
 | Device graph query | agent init | Fetch and cache library device list on startup |
 | `execution_target` on workers | `src/agent/worker.rs` | Optional device slug/UUID that routes tools to a remote device |
 | Remote tool variants | `src/tools.rs` | `RemoteShellTool`, `RemoteFileReadTool`, etc. that proxy through WingDrive |
@@ -501,7 +501,7 @@ Agents receive context and policy when navigating paths.
 
 ## Open Questions
 
-1. **Config ownership in managed local mode.** Should WingDrive generate Wingbot's `config.toml` entirely, or should it only inject the `[spacedrive]` section and leave the rest to the user?
+1. **Config ownership in managed local mode.** Should WingDrive generate Wingbot's `config.toml` entirely, or should it only inject the `[wingdrive]` section and leave the rest to the user?
 
 2. **Multiple libraries.** Can one Wingbot instance pair with multiple libraries, or is it strictly one-to-one? The current design assumes one library per Wingbot instance. Multiple libraries would require a library selector in the Wingbot config.
 

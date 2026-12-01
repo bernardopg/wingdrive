@@ -433,8 +433,6 @@ examples/*/*.lock
 
 playwright-report
 
-/sdserver_data
-/sdserver_data2
 .wingdrive
 dev.db-journal
 .build/

@@ -109,6 +109,8 @@ volume_manager.track_volume(
 
 Tracked volumes persist across sessions and can have custom names, colors, and icons.
 
+A volume is also tracked without being asked: the first time a location on it is added or indexed, `ensure_volume_in_db` inserts it, because the location and its entries point at the volume. Both paths send the new volume to the other devices of the library with `library.sync_model`; a location whose volume never arrives stays out of sight on the peer (see [Dependency Tracking](/core/library-sync#dependency-tracking)).
+
 ### Add Cloud Volumes
 
 Add cloud storage as a tracked volume:

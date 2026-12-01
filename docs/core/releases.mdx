@@ -257,6 +257,8 @@ Triggered by the same `v*` tag or manual dispatch. Builds a multi-arch Docker im
 
 The Docker build uses `buildah` with QEMU emulation for cross-platform images. The Dockerfile is at `apps/server/Dockerfile`.
 
+The image holds `wing-server` and the `wing` CLI, as the server archives do. The pull request check starts the image, waits for its health check and runs `wing-server --version`, `wing --version` and `wing --data-dir /data status` inside it.
+
 **Tagging behavior:**
 
 | Tag pushed | Docker tags applied | `latest` updated? |

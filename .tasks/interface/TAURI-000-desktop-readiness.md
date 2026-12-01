@@ -21,7 +21,7 @@ Make the Tauri desktop app honest and release-ready. Every visible action must e
 - Native Linux window starts and connects to the daemon.
 - Overview, File Kinds, Sources, Redundancy, Settings, tabs, sidebar, inspector, and auxiliary windows render against real runtime state.
 - Favorites use persisted state and are covered by TAURI-002.
-- Spacebot is hidden or explicitly unavailable when its private runtime is absent; its real-runtime contract test remains open.
+- Wingbot is hidden or explicitly unavailable when its private runtime is absent; its real-runtime contract test remains open.
 - Windows (TAURI-016, Done 2026-11-05): build, tests and installers in CI; `v3.0.0` published the `.exe` and `.msi`.
 
 ## Remaining children
@@ -41,7 +41,7 @@ Order decided on 2026-11-15, all in S06 unless noted:
 - [x] Remove confirmed no-op controls from the default desktop UI
 - [x] Wire the file context-menu Quick Look action to Quick Preview
 - [x] Wire Sources search to the loaded source list
-- [x] Complete TAURI-002 through TAURI-007, except TAURI-004 (Spacebot), which moved to M5
+- [x] Complete TAURI-002 through TAURI-007, except TAURI-004 (Wingbot), which moved to M5
 - [x] Run the desktop regression matrix on Linux (TAURI-006)
 - [ ] Run it on macOS and Windows (TAURI-012, M3)
 - [ ] Explorer smoke runs on every pull request (TAURI-018)

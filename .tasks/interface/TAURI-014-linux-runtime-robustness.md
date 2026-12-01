@@ -38,11 +38,11 @@ Related: 10ab25d (auxiliary windows that never reached app_ready stayed hidden) 
 ### What changed (2026-10-05)
 
 - Event subscriptions: every subscription now has its own event channel delivered only to the window that opened it. Before, all subscriptions in all windows listened on one `core-event` name, so each callback received every other subscription's events. `cleanup_all_connections` cancelled every window's streams when one window reloaded or closed; it now cancels only the caller's, and a destroyed window releases its own. A stream that ends because the daemon restarted reopens with backoff (0.5 s to 15 s) until the caller unsubscribes.
-- Auxiliary windows: Settings, Jobs, Inspector, Quick Preview and Spacebot share `AuxiliaryWindow`, which adds toasts, dialogs, the jobs context, theme, live file events, an error boundary and the same daemon connect/reconnect screen as the main window. The Jobs window threw outside `JobsProvider` before.
+- Auxiliary windows: Settings, Jobs, Inspector, Quick Preview and Wingbot share `AuxiliaryWindow`, which adds toasts, dialogs, the jobs context, theme, live file events, an error boundary and the same daemon connect/reconnect screen as the main window. The Jobs window threw outside `JobsProvider` before.
 - Startup: the startup screen gives up after 45 s and shows the disconnected screen with start and install controls and an explanation, instead of spinning forever.
 - Search: Location scope searches under the browsed location root (the core ignores `SearchScope::Location`), typing keeps the chosen scope and debounces with one pending timer, Filters toggles content-kind filters, results honor the sort direction and hidden-file setting, and results page in sets of 200 with Previous/Next.
 - Sources: load and sync failures offer Retry.
-- Spacebot: streamed reply text stays until the final message replaces it; a reply that arrives without a loaded timeline triggers a refetch.
+- Wingbot: streamed reply text stays until the final message replaces it; a reply that arrives without a loaded timeline triggers a refetch.
 - Drag: path bar folders accept drops, which gives every view a move-to-parent target.
 - Found and fixed WATCH-005 (inode reuse taken for a rename; renames kept stale extensions).
 
