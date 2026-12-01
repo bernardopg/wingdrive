@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import type { File, WingPath } from "@wingdrive/ts-client";
+import type { File } from "@wingdrive/ts-client";
+import { explorerPath, type ExplorerParams } from "../explorerRoute";
 import { isLibraryView, libraryViewInput } from "../fileLogic";
 import { useNormalizedQuery } from "@wingdrive/ts-client";
 import { useVirtualListing } from "./useVirtualListing";
@@ -20,28 +21,14 @@ export interface ExplorerFilesResult {
  * 2. Directory listings (normal file browsing)
  */
 export function useExplorerFiles(
-	params:
-		| { type: "path"; path: string }
-		| { type: "view"; view: string; id?: string }
-		| undefined,
+	params: ExplorerParams | undefined,
 ): ExplorerFilesResult {
 	// Check for virtual listing first
 	const libraryView = params?.type === "view" && isLibraryView(params.view) ? params.view : null;
 	const { files: virtualFiles, isVirtualView, isLoading: virtualLoading } =
 		useVirtualListing(libraryView ? undefined : params);
 
-	// Parse path for directory listing
-	const currentPath: WingPath | null = useMemo(() => {
-		if (params?.type === "path") {
-			try {
-				return JSON.parse(params.path) as WingPath;
-			} catch (e) {
-				console.error("[useExplorerFiles] Failed to parse path:", e);
-				return null;
-			}
-		}
-		return null;
-	}, [params]);
+	const currentPath = useMemo(() => explorerPath(params), [params]);
 
 	// Directory query
 	const directoryQuery = useNormalizedQuery({

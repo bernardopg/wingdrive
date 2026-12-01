@@ -20,7 +20,8 @@ import { RenameDialog } from "../../../components/RenameDialog";
 import { useFileClipboard, type ClipboardMode } from "../../../stores/fileClipboard";
 import { FileActionsSheet, type FileAction } from "../components/FileActionsSheet";
 import { FileMetadataSheet } from "../components/FileMetadataSheet";
-import { isInLocation, localPath, pasteBlocker } from "../fileLogic";
+import { localPath, pasteBlocker } from "../fileLogic";
+import { canAddLocalLocation, fileDeleteInput, filePasteInput, isIndexedPath, locationInput } from "./fileActionInputs";
 
 const HAS_TRASH = Platform.OS === "android";
 const ICON = "hsl(235, 10%, 55%)";
@@ -120,12 +121,7 @@ export function useFileActions() {
 				{
 					text: t(HAS_TRASH ? "Move to Trash" : "Delete"),
 					style: "destructive",
-					onPress: () =>
-						remove.mutate({
-							targets: { paths: [file.wing_path] },
-							permanent: !HAS_TRASH,
-							recursive: file.kind === "Directory",
-						}),
+					onPress: () => remove.mutate(fileDeleteInput(file, HAS_TRASH)),
 				},
 			]);
 		},
@@ -137,10 +133,7 @@ export function useFileActions() {
 			const path = localPath(file.wing_path, currentDeviceSlug);
 			if (!path) return [];
 			const actions: FileAction[] = [];
-			const indexed = locationsData?.locations.some((location) => {
-				const root = localPath(location.wing_path, currentDeviceSlug);
-				return location.index_mode !== "None" && root != null && isInLocation(path, [root]);
-			});
+			const indexed = isIndexedPath(path, currentDeviceSlug, locationsData?.locations);
 			if (indexed && !file.archive) {
 				actions.push({
 					label: "Favorites and tags",
@@ -231,21 +224,15 @@ export function useFileActions() {
 
 	/** Whether a folder of this phone can become a location: neither one already nor inside one. */
 	const canAddLocation = useCallback(
-		(folder: WingPath | null) => {
-			const path = folder ? localPath(folder, currentDeviceSlug) : null;
-			if (!path) return false;
-			const roots = (locationsData?.locations ?? [])
-				.map((location) => localPath(location.wing_path, currentDeviceSlug))
-				.filter((root): root is string => !!root);
-			return !isInLocation(path, roots);
-		},
+		(folder: WingPath | null) =>
+			canAddLocalLocation(folder, currentDeviceSlug, locationsData?.locations),
 		[currentDeviceSlug, locationsData],
 	);
 
 	/** Indexes a folder of this phone as a location, as the desktop's "Add Location" does (MOB-008). */
 	const addAsLocation = useCallback(
 		(folder: WingPath, name: string) =>
-			addLocation.mutate({ path: folder, name, mode: "Deep", job_policies: null }),
+			addLocation.mutate(locationInput(folder, name)),
 		[addLocation],
 	);
 
@@ -304,16 +291,7 @@ export function useFileActions() {
 			if (!destination) return;
 			const source = useFileClipboard.getState().beginPaste(destination);
 			if (!source) return;
-			copy.mutate({
-				sources: { paths: source.paths },
-				destination: folder,
-				overwrite: false,
-				verify_checksum: false,
-				preserve_timestamps: true,
-				move_files: source.mode === "move",
-				copy_method: "Auto",
-				on_conflict: "AutoModifyName",
-			});
+			copy.mutate(filePasteInput(source, folder));
 		},
 		[copy, currentDeviceSlug],
 	);

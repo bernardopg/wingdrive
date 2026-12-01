@@ -16,7 +16,9 @@ import { SearchToolbar } from "../../components/SearchToolbar";
 import { StorageAccessCard } from "../../components/StorageAccessCard";
 import { useSearchStore } from "./context/SearchContext";
 import { List, ArrowLeft, FolderPlus, MapPin } from "phosphor-react-native";
-import { fileDisplayName, type File, type WingPath } from "@wingdrive/ts-client";
+import { fileDisplayName, type File } from "@wingdrive/ts-client";
+
+import { explorerParams, explorerPath, explorerPathHref, explorerTitle } from "./explorerRoute";
 
 type ViewMode = "list" | "grid";
 
@@ -34,32 +36,12 @@ export function ExplorerScreen() {
 	const [viewMode, setViewMode] = useState<ViewMode>("list");
 	const { isSearchMode, query } = useSearchStore();
 
-	// Parse params into the format expected by hooks
-	const params = useMemo(() => {
-		if (searchParams.type === "path" && searchParams.path) {
-			return { type: "path" as const, path: searchParams.path };
-		}
-		if (searchParams.type === "view" && searchParams.view) {
-			return {
-				type: "view" as const,
-				view: searchParams.view,
-				id: searchParams.id,
-			};
-		}
-		return undefined;
-	}, [searchParams]);
+	const params = useMemo(() => explorerParams(searchParams), [searchParams]);
 
 	// Fetch files
 	const { files, isLoading } = useExplorerFiles(params);
 	const fileActions = useFileActions();
-	const currentFolder = useMemo((): WingPath | null => {
-		if (params?.type !== "path") return null;
-		try {
-			return JSON.parse(params.path) as WingPath;
-		} catch {
-			return null;
-		}
-	}, [params]);
+	const currentFolder = useMemo(() => explorerPath(params), [params]);
 	const handleFileLongPress = (file: File) => {
 		if (fileActions.hasActions(file)) fileActions.showActions(file);
 	};
@@ -112,53 +94,12 @@ export function ExplorerScreen() {
 		enabled: params?.type === "path",
 	});
 
-	// Get title for header
-	const title = (() => {
-		if (params?.type === "view") {
-			if (params.view === "devices") return "Devices";
-			if (params.view === "recents") return "Recents";
-			if (params.view === "favorites") return "Favorites";
-			if (params.view === "device" && params.id) {
-				const device = devices?.find((d) => d.id === params.id);
-				return device?.name || "Device";
-			}
-		}
-
-		if (params?.type === "path") {
-			// Set by the screen that opened this folder: a volume's name rather than the last
-			// segment of its mount point, which is "0" for /storage/emulated/0 (MOB-017).
-			if (searchParams.title) return searchParams.title;
-			try {
-				const wdPath = JSON.parse(params.path);
-				if (wdPath.Physical) {
-					const device = devices?.find(
-						(d) => d.slug === wdPath.Physical.device_slug,
-					);
-					const pathParts = wdPath.Physical.path.split("/").filter(Boolean);
-					if (pathParts.length === 0) {
-						return device?.name || "Root";
-					}
-					return pathParts[pathParts.length - 1];
-				}
-			} catch (e) {
-				console.error("[ExplorerScreen] Failed to parse path:", e);
-			}
-		}
-
-		return "Explorer";
-	})();
+	const title = explorerTitle(params, searchParams.title, devices);
 
 	const handleFilePress = (file: File) => {
 		// If it's a directory, navigate into it
 		if (file.kind === "Directory") {
-			router.push({
-				pathname: "/explorer",
-				params: {
-					type: "path",
-					path: JSON.stringify(file.wing_path),
-					title: fileDisplayName(file),
-				},
-			});
+			router.push(explorerPathHref(file.wing_path, fileDisplayName(file)));
 			return;
 		}
 		// Files of this phone open in the app the user picks; there is no built-in preview yet.

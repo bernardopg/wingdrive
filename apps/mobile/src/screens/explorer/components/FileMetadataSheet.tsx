@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { fileDisplayName, type File, type TagTargets } from "@wingdrive/ts-client";
 import { useLibraryAction, useLibraryQuery } from "../../../client";
+import { fileTagCreateInput, fileTagOptions, fileTagSearchInput } from "./fileTags";
 
 export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () => void }) {
 	const { t } = useTranslation("common");
@@ -12,15 +13,7 @@ export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () =
 	const client = useQueryClient();
 	const [search, setSearch] = useState("");
 	const current = useLibraryQuery("files.by_id", { file_id: file.id });
-	const matches = useLibraryQuery("tags.search", {
-		query: search.trim(),
-		namespace: null,
-		tag_type: null,
-		include_archived: false,
-		limit: 50,
-		resolve_ambiguous: false,
-		context_tag_ids: null,
-	});
+	const matches = useLibraryQuery("tags.search", fileTagSearchInput(search));
 	const refresh = async () => {
 		await Promise.all([
 			current.refetch(),
@@ -46,15 +39,13 @@ export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () =
 	const pending = favorite.isPending || apply.isPending || unapply.isPending || create.isPending;
 	const currentFile = current.data;
 	const assigned = currentFile?.tags ?? [];
-	const tags = [...new Map([
-		...assigned,
-		...(matches.data?.tags.map(({ tag }) => tag) ?? []),
-	].map((tag) => [tag.id, tag])).values()];
-	const targets: TagTargets = { type: "EntryUuid", ids: [file.id] };
-	const newName = search.trim();
-	const canCreate = newName && matches.isSuccess && !tags.some(
-		(tag) => tag.canonical_name.toLowerCase() === newName.toLowerCase(),
+	const { tags, newName, canCreate } = fileTagOptions(
+		assigned,
+		matches.data?.tags.map(({ tag }) => tag) ?? [],
+		search,
+		matches.isSuccess,
 	);
+	const targets: TagTargets = { type: "EntryUuid", ids: [file.id] };
 
 	return (
 		<Modal visible animationType="slide" onRequestClose={onClose}>
@@ -94,23 +85,7 @@ export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () =
 								accessibilityRole="button"
 								disabled={pending}
 								className="min-h-12 justify-center px-3"
-								onPress={() => create.mutate({
-									canonical_name: newName,
-									display_name: null,
-									formal_name: null,
-									abbreviation: null,
-									aliases: [],
-									namespace: null,
-									tag_type: null,
-									color: null,
-									icon: null,
-									description: null,
-									is_organizational_anchor: null,
-									privacy_level: null,
-									search_weight: null,
-									attributes: null,
-									apply_to: targets,
-								})}
+								onPress={() => create.mutate(fileTagCreateInput(newName, targets))}
 							>
 								<Text className="text-accent">{t("Create tag {{name}}", { name: newName })}</Text>
 							</Pressable>
