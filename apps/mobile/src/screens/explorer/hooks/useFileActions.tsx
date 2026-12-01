@@ -153,7 +153,9 @@ export function useFileActions() {
 						icon: <ShareNetwork size={22} color={ICON} weight="bold" />,
 						onPress: () => {
 							try {
-								WingMobileCore.shareFile(path);
+								if (!WingMobileCore.shareFile(path)) {
+									Alert.alert(t("Could not share this file"), fileDisplayName(file));
+								}
 							} catch (error) {
 								showError(error as Error);
 							}
@@ -196,7 +198,7 @@ export function useFileActions() {
 			);
 			return actions;
 		},
-		[clipboard, confirmDelete, currentDeviceSlug, locationsData, openFile, showError],
+		[clipboard, confirmDelete, currentDeviceSlug, locationsData, openFile, showError, t],
 	);
 
 	/** Whether a long press on this file has anything to offer. */

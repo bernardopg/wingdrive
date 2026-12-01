@@ -11,6 +11,8 @@ export interface VirtualListingResult {
 	isVirtualView: boolean;
 	viewType: VirtualViewType;
 	isLoading: boolean;
+	error: Error | null;
+	refetch: () => void;
 }
 
 /**
@@ -28,7 +30,7 @@ export function useVirtualListing(
 	const view = isVirtualView ? params.view : null;
 
 	// Fetch devices
-	const { data: devices, isLoading: devicesLoading } = useNormalizedQuery({
+	const devicesQuery = useNormalizedQuery({
 		query: "devices.list",
 		input: {
 			include_offline: true,
@@ -40,7 +42,7 @@ export function useVirtualListing(
 	});
 
 	// Fetch locations
-	const { data: locationsData, isLoading: locationsLoading } =
+	const locationsQuery =
 		useNormalizedQuery({
 			query: "locations.list",
 			input: null,
@@ -49,15 +51,17 @@ export function useVirtualListing(
 		});
 
 	// Fetch volumes
-	const { data: volumesData, isLoading: volumesLoading } = useNormalizedQuery({
+	const volumesQuery = useNormalizedQuery({
 		query: "volumes.list",
 		input: { filter: "All" },
 		resourceType: "volume",
 		enabled: isVirtualView && view === "device",
 	});
 
-	const locations = locationsData?.locations;
-	const volumes = volumesData?.volumes;
+	const devices = devicesQuery.data;
+	const locations = locationsQuery.data?.locations;
+	const volumes = volumesQuery.data?.volumes;
+	const activeQueries = view === "device" ? [devicesQuery, locationsQuery, volumesQuery] : [devicesQuery];
 	const files = useMemo(
 		() => virtualListing(params, devices, locations, volumes),
 		[params, devices, locations, volumes],
@@ -67,6 +71,10 @@ export function useVirtualListing(
 		files,
 		isVirtualView,
 		viewType: view as VirtualViewType,
-		isLoading: devicesLoading || locationsLoading || volumesLoading,
+		isLoading: activeQueries.some((query) => query.isLoading),
+		error: activeQueries.find((query) => query.error)?.error ?? null,
+		refetch: () => {
+			for (const query of activeQueries) void query.refetch();
+		},
 	};
 }
