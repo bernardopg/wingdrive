@@ -3,50 +3,7 @@ import React, {useState} from 'react';
 import { View, FlatList, Pressable } from "react-native";
 import {useJobs, type ExtendedJobListItem} from '../hooks/useJobs';
 
-function formatBytes(bytes: number): string {
-	if (bytes === 0) return '0 B';
-	const k = 1024;
-	const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
-
-function getJobDisplayName(job: ExtendedJobListItem): string {
-	if (job.name === 'indexer') return 'Indexing';
-	if (job.name === 'thumbnail_generation') return 'Generating Thumbnails';
-
-	// Parse action type if available
-	if (job.action_context?.action_type) {
-		const actionType = job.action_context.action_type;
-		if (actionType === 'files.copy') return 'Copying Files';
-		if (actionType === 'files.move') return 'Moving Files';
-		if (actionType === 'files.delete') return 'Deleting Files';
-	}
-
-	return job.name
-		.split('_')
-		.map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-		.join(' ');
-}
-
-function getJobSubtext(job: ExtendedJobListItem): string {
-	if (job.status_message) return job.status_message;
-	if (job.current_phase) return job.current_phase;
-
-	// Show progress info if available
-	if (job.generic_progress?.completion) {
-		const {completed, total, bytes_completed, total_bytes} =
-			job.generic_progress.completion;
-		if (bytes_completed && total_bytes) {
-			return `${formatBytes(bytes_completed)} / ${formatBytes(total_bytes)}`;
-		}
-		if (completed && total) {
-			return `${completed} / ${total} items`;
-		}
-	}
-
-	return job.status;
-}
+import { filterJobs, getJobDisplayName, getJobSubtext } from "./jobLogic";
 
 interface JobCardProps {
 	job: ExtendedJobListItem;
@@ -68,7 +25,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 						{getJobDisplayName(job)}
 					</Text>
 					<Text className="text-ink-dull text-xs mt-0.5" numberOfLines={1}>
-						{getJobSubtext(job)}
+						{getJobSubtext(job, "items")}
 					</Text>
 				</View>
 
@@ -118,10 +75,7 @@ export function JobManagerPanel() {
 		useJobs();
 	const [showAll, setShowAll] = useState(false);
 
-	const activeJobs = jobs.filter(
-		(j) => j.status === 'running' || j.status === 'paused'
-	);
-	const displayedJobs = showAll ? jobs : activeJobs;
+	const displayedJobs = showAll ? jobs : filterJobs(jobs, "active");
 
 	if (isLoading) {
 		return (

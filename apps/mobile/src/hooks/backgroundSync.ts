@@ -1,4 +1,4 @@
-import type { BackgroundSyncState } from "wing-mobile-core";
+import type { BackgroundSyncState, CoreModule } from "wing-mobile-core";
 
 export type BackgroundSyncHint = "battery" | "notifications";
 
@@ -18,4 +18,19 @@ export function backgroundSyncHints(state: BackgroundSyncState): BackgroundSyncH
 /** Android 13 (API 33) made the notification permission a runtime prompt. */
 export function needsNotificationPrompt(platform: string, apiLevel: number | string): boolean {
 	return platform === "android" && Number(apiLevel) >= 33;
+}
+
+export async function updateBackgroundSync(
+	enabled: boolean,
+	platform: string,
+	apiLevel: number | string,
+	core: Pick<CoreModule, "setBackgroundSync" | "getBackgroundSync">,
+	requestNotifications: () => Promise<unknown>,
+): Promise<BackgroundSyncState> {
+	if (enabled && needsNotificationPrompt(platform, apiLevel)) {
+		// Android runs the service even when it hides the notification.
+		await requestNotifications();
+	}
+	core.setBackgroundSync(enabled);
+	return core.getBackgroundSync();
 }

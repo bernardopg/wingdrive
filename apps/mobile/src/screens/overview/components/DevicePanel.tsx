@@ -22,15 +22,10 @@ import { useNormalizedQuery, useLibraryAction, useWingDriveClient } from "../../
 import { useVolumeIndexingStore } from "../../../stores";
 import { imageSource } from "../../../utils/imageSource";
 import { fileSystemLabel, volumeTypeLabel } from "./volumeLabels";
+import type { Event } from "@wingdrive/ts-client/generated/types";
+import { groupDeviceStorage, volumeIndexingUpdate, volumeUsage, type IndexingProgress } from "./deviceStorage";
+import { formatBytes } from "../../../utils/formatBytes";
 
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) return "0 B";
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
 
 function getVolumeIcon(volumeType: any, name?: string): any {
 	const volumeTypeStr =
@@ -105,53 +100,15 @@ export function DevicePanel({ onLocationSelect }: DevicePanelProps = {}) {
 	const devices = devicesData || [];
 	const locations = locationsData?.locations || [];
 
-	// Filter to only show user-visible volumes
-	const userVisibleVolumes = volumes.filter(
-		(volume: any) => volume.is_user_visible !== false
-	);
-
-	// Group volumes by device_id
-	const volumesByDevice = userVisibleVolumes.reduce((acc: any, volume: any) => {
-		const deviceId = volume.device_id;
-		if (!acc[deviceId]) {
-			acc[deviceId] = [];
-		}
-		acc[deviceId].push(volume);
-		return acc;
-	}, {} as Record<string, Volume[]>);
-
-	// Group locations by device slug
-	const locationsByDeviceSlug = locations.reduce((acc: any, location: Location) => {
-		if (
-			typeof location.wing_path === "object" &&
-			"Physical" in location.wing_path
-		) {
-			const deviceSlug = (location.wing_path as any).Physical.device_slug;
-			if (!acc[deviceSlug]) {
-				acc[deviceSlug] = [];
-			}
-			acc[deviceSlug].push(location);
-		}
-		return acc;
-	}, {} as Record<string, Location[]>);
-
-	// Group jobs by device_id
-	const jobsByDevice = allJobs.reduce((acc: any, job: JobListItem) => {
-		const deviceId = job.device_id;
-		if (!acc[deviceId]) {
-			acc[deviceId] = [];
-		}
-		acc[deviceId].push(job);
-		return acc;
-	}, {} as Record<string, JobListItem[]>);
+	const { volumesByDevice, locationsByDeviceSlug, jobsByDevice } = groupDeviceStorage(volumes, locations, allJobs);
 
 	return (
 		<View className="mb-6">
 
 			{devices.map((device: Device) => {
-				const deviceVolumes = volumesByDevice[device.id] || [];
-				const deviceJobs = jobsByDevice[device.id] || [];
-				const deviceLocations = locationsByDeviceSlug[device.slug] || [];
+				const deviceVolumes = volumesByDevice.get(device.id) || [];
+				const deviceJobs = jobsByDevice.get(device.id) || [];
+				const deviceLocations = locationsByDeviceSlug.get(device.slug) || [];
 
 				return (
 					<DeviceCard
@@ -606,13 +563,6 @@ interface VolumeBarProps {
 	index: number;
 }
 
-interface IndexingProgress {
-	filesIndexed: number;
-	bytesIndexed: number;
-	percentage: number;
-	rate: number;
-}
-
 function VolumeBar({ volume }: VolumeBarProps) {
 	const { t } = useTranslation("common");
 	const [indexingProgress, setIndexingProgress] = useState<IndexingProgress | null>(null);
@@ -627,60 +577,10 @@ function VolumeBar({ volume }: VolumeBarProps) {
 		let unsubscribe: (() => void) | undefined;
 		let isCancelled = false;
 
-		const handleEvent = (event: any) => {
-			const eventType = Object.keys(event)[0];
-
-			// Client-side filter: only handle job events
-			if (
-				![
-					'JobProgress',
-					'JobCompleted',
-					'JobFailed',
-					'JobCancelled'
-				].includes(eventType)
-			) {
-				return;
-			}
-
-			if ('JobProgress' in event) {
-				const progressData = event.JobProgress;
-				if (!progressData) return;
-
-				// Read the current job ID from store (avoids stale closure)
-				const currentJobId = useVolumeIndexingStore
-					.getState()
-					.getJobId(volume.fingerprint);
-
-				// Only handle progress for this volume's job
-				if (progressData.job_id !== currentJobId) return;
-
-				const generic = progressData.generic_progress;
-				if (!generic) return;
-
-				setIndexingProgress({
-					filesIndexed: generic.completion?.completed || 0,
-					bytesIndexed: generic.completion?.bytes_completed || 0,
-					percentage: generic.percentage || 0,
-					rate: generic.performance?.rate || 0
-				});
-			} else if (
-				'JobCompleted' in event ||
-				'JobFailed' in event ||
-				'JobCancelled' in event
-			) {
-				const eventJobId =
-					event.JobCompleted?.job_id ||
-					event.JobFailed?.job_id ||
-					event.JobCancelled?.job_id;
-
-				const currentJobId = useVolumeIndexingStore
-					.getState()
-					.getJobId(volume.fingerprint);
-
-				if (eventJobId === currentJobId) {
-					setIndexingProgress(null);
-				}
-			}
+		const handleEvent = (event: Event) => {
+			const currentJobId = useVolumeIndexingStore.getState().getJobId(volume.fingerprint);
+			const update = volumeIndexingUpdate(event, currentJobId);
+			if (update !== undefined) setIndexingProgress(update);
 		};
 
 		const filter = {
@@ -709,19 +609,9 @@ function VolumeBar({ volume }: VolumeBarProps) {
 		};
 	}, [client, volume.fingerprint]);
 
-	if (!volume.total_capacity) {
-		return null;
-	}
-
-	const totalCapacity = volume.total_capacity;
-	const availableBytes = volume.available_space || 0;
-	const usedBytes = totalCapacity - availableBytes;
-
-	const uniqueBytes = Math.floor(usedBytes * 0.7);
-	const duplicateBytes = usedBytes - uniqueBytes;
-
-	const uniquePercent = (uniqueBytes / totalCapacity) * 100;
-	const duplicatePercent = (duplicateBytes / totalCapacity) * 100;
+	const usage = volumeUsage(volume);
+	if (!usage) return null;
+	const { totalCapacity, availableBytes, uniquePercent, duplicatePercent } = usage;
 
 	// Helper to filter out unknown values
 	const filterUnknown = (value: string | null): string | null => {
