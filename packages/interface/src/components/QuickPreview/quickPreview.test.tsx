@@ -111,7 +111,7 @@ async function preview(file: File, files: File[] = [beach, notes, blob, clip, so
 }
 
 describe('opening and closing', () => {
-	test('Space opens the selected file and Escape closes it', async () => {
+	test('the space bar opens the selected file and Escape closes it', async () => {
 		await preview(notes);
 		await press(document.body, 'Escape', {code: 'Escape'});
 		await waitFor(() => !overlayOpen(), 'the preview to close');
