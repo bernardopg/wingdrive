@@ -33,3 +33,10 @@ test('getDeviceIconBySlug returns default for missing device', () => {
 	expect(typeof getDeviceIconBySlug('missing', devices)).toBe('string');
 	expect(typeof getDeviceIconBySlug('a', devices)).toBe('string');
 });
+
+test('getDeviceIcon gives the default icon for a device the library does not list', () => {
+	const fallback = getDeviceIcon(base({os: 'UnknownOS'}));
+	expect(getDeviceIcon(undefined)).toBe(fallback);
+	expect(getDeviceIcon(null)).toBe(fallback);
+	expect(getDeviceIcon(base({os: undefined}))).toBe(fallback);
+});

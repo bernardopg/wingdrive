@@ -1,0 +1,197 @@
+import {afterEach, describe, expect, test} from 'bun:test';
+import type {Location} from '@wingdrive/ts-client';
+import {
+	allByRole,
+	button,
+	byText,
+	captureMenus,
+	cleanup,
+	click,
+	fakeDaemon,
+	waitFor,
+	waitForText,
+	type Answer
+} from '../../__tests__/harness';
+import {mountExplorer} from '../../__tests__/explorerHarness';
+import {deviceFixture, libraryFixture, locationFixture, volumeFixture} from '../../__tests__/fixtures';
+
+const {Overview} = await import('./index');
+
+afterEach(cleanup);
+
+const homelab = deviceFixture({
+	id: 'device-homelab',
+	slug: 'homelab',
+	name: 'Homelab',
+	is_current: false,
+	is_paired: true,
+	is_connected: true
+});
+const photos = locationFixture({
+	id: 'location-photos',
+	name: 'Photos',
+	wing_path: {Physical: {device_slug: 'homelab', path: '/data/photos'}}
+});
+const dataVolume = volumeFixture({
+	id: 'volume-data',
+	name: 'Data',
+	device_id: 'device-homelab',
+	mount_point: '/data',
+	total_capacity: 4000 * 1024 ** 3,
+	available_space: 1000 * 1024 ** 3
+});
+
+function overview(answers: Record<string, Answer> = {}) {
+	const daemon = fakeDaemon({
+		'query:jobs.list': {jobs: []},
+		'query:libraries.info': libraryFixture(),
+		'query:locations.list': {locations: [locationFixture(), photos]},
+		'query:devices.list': [deviceFixture(), homelab],
+		'query:volumes.list': {volumes: [volumeFixture(), dataVolume]},
+		'query:jobs.remote.all_devices': {jobs_by_device: {}},
+		...answers
+	});
+	return mountExplorer(<Overview />, {daemon, path: null}).then(view => ({view, daemon}));
+}
+
+describe('statistics', () => {
+	test('shows a loading state until the library statistics arrive', async () => {
+		let release: (value: unknown) => void = () => {};
+		const {view} = await overview({'query:libraries.info': () => new Promise(resolve => (release = resolve))});
+		expect(view.text()).toContain('Loading');
+		expect(view.text()).not.toContain('Total Storage');
+		release(libraryFixture());
+		await waitForText('Total Storage');
+	});
+
+	test('derives used storage from capacity and free space, and counts devices from the device list', async () => {
+		const {view} = await overview();
+		await waitForText('Total Storage');
+		const text = view.text();
+		expect(text).toContain('1000.0 GBTotal Storage750.0 GB used');
+		expect(text).toContain('120,000Files Indexed100,000 unique files');
+		// The statistics say 1 device; the list has the paired peer too.
+		expect(text).toContain('2Devices');
+		expect(text).toContain('2Locations');
+		expect(text).toContain('7Tags');
+		expect(text).toContain('512.0 MBSidecar Storage5,000 files generated');
+	});
+
+	test('a library with nothing indexed shows zeros instead of NaN', async () => {
+		const {view} = await overview({
+			'query:libraries.info': libraryFixture({
+				total_files: 0,
+				unique_content_count: undefined,
+				total_capacity: undefined,
+				available_capacity: undefined,
+				sidecar_count: undefined,
+				sidecar_size: undefined,
+				location_count: 0,
+				tag_count: 0
+			}),
+			'query:locations.list': {locations: []},
+			'query:volumes.list': {volumes: []}
+		});
+		await waitForText('Total Storage');
+		expect(view.text()).not.toContain('NaN');
+		expect(view.text()).toContain('0Locations');
+	});
+});
+
+describe('devices and volumes', () => {
+	test('each device lists its own volumes and locations', async () => {
+		const {view} = await overview();
+		await waitForText('Homelab');
+		const text = view.text();
+		expect(text).toContain('Work laptopThis device1 volume');
+		expect(text.indexOf('Documents')).toBeGreaterThan(text.indexOf('Work laptop'));
+		expect(text.indexOf('Documents')).toBeLessThan(text.indexOf('Homelab'));
+		expect(text.indexOf('Photos')).toBeGreaterThan(text.indexOf('Homelab'));
+		expect(text).toContain('3.9 TB1000.0 GB free');
+	});
+
+	test('refresh asks the daemon to re-read volume statistics without forcing', async () => {
+		const {daemon} = await overview({'action:volumes.refresh.input': {volumes_refreshed: 2, volumes_failed: 0}});
+		await waitForText('Homelab');
+		await click(button('Refresh'));
+		expect(daemon.callsTo('action:volumes.refresh.input')).toEqual([{force: false}]);
+	});
+});
+
+describe('location inspector', () => {
+	async function openDocuments(answers: Record<string, Answer> = {}, location: Partial<Location> = {}) {
+		const result = await overview({
+			'query:locations.list': {locations: [locationFixture(location), photos]},
+			...answers
+		});
+		await waitForText('Homelab');
+		await click(byText('Documents'));
+		await waitForText('Scan State');
+		return result;
+	}
+
+	test('selecting a location opens its details beside the dashboard', async () => {
+		const {view} = await openDocuments();
+		const text = view.text();
+		expect(text).toContain('Path/home/user/Documents');
+		expect(text).toContain('Total Files4,200');
+		expect(text).toContain('Total Size12 GB');
+		expect(text).toContain('Scan StateIdle');
+		expect(text).toContain('ModeDeep');
+	});
+
+	test('reindex offers a quick and a full scan of this location', async () => {
+		const menus = captureMenus();
+		const {daemon} = await openDocuments({'action:locations.rescan.input': {}});
+		await click(button('Reindex location'));
+		expect(menus.labels()).toHaveLength(2);
+		const [quick, full] = menus.labels();
+		await menus.choose(quick!);
+		await menus.choose(full!);
+		expect(daemon.callsTo('action:locations.rescan.input')).toEqual([
+			{location_id: 'location-documents', full_rescan: false},
+			{location_id: 'location-documents', full_rescan: true}
+		]);
+	});
+
+	test('a job can be run now, and switched off while keeping its other settings', async () => {
+		const {daemon} = await openDocuments(
+			{'action:locations.triggerJob.input': {}, 'action:locations.update.input': {}},
+			{job_policies: {thumbnail: {enabled: true, sizes: [256], quality: 90, regenerate: false}} as Location['job_policies']}
+		);
+		await click(button(/^Jobs/));
+		await waitForText('Generate Thumbnails');
+
+		const row = byText('Generate Thumbnails').closest('.rounded-lg')!;
+		const [toggle, runNow] = [...row.querySelectorAll('button')];
+		await click(runNow!);
+		expect(daemon.callsTo('action:locations.triggerJob.input')).toEqual([
+			{location_id: 'location-documents', job_type: 'thumbnail', force: false}
+		]);
+
+		await click(toggle!);
+		expect(daemon.callsTo('action:locations.update.input')).toEqual([
+			{
+				id: 'location-documents',
+				name: null,
+				job_policies: {thumbnail: {enabled: false, sizes: [256], quality: 90, regenerate: false}}
+			}
+		]);
+	});
+
+	test('removing a location asks first and then names the location', async () => {
+		const {daemon} = await openDocuments({'action:locations.remove.input': {}});
+		await click(button(/^More/));
+		await waitForText('Danger Zone');
+		await click(button('Remove Location'));
+		// The dialog repeats the label on its confirm button.
+		const confirm = await waitFor(() => {
+			const all = allByRole('button', 'Remove Location');
+			return all.length > 1 ? all[all.length - 1] : null;
+		}, 'the confirm button');
+		expect(daemon.callsTo('action:locations.remove.input')).toEqual([]);
+		await click(confirm);
+		await waitFor(() => daemon.callsTo('action:locations.remove.input').length === 1, 'the removal request');
+		expect(daemon.callsTo('action:locations.remove.input')).toEqual([{location_id: 'location-documents'}]);
+	});
+});

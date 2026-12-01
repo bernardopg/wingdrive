@@ -271,15 +271,19 @@ export function LocationMap({ latitude, longitude, className }: LocationMapProps
 	const markerRef = useRef<maplibregl.Marker | null>(null);
 	const [isExpanded, setIsExpanded] = useState(false);
 
+	// The collapsed and the expanded view mount different containers, so the map is
+	// rebuilt when the view changes. Zoom controls belong to the expanded view only.
 	useEffect(() => {
-		if (!mapContainerRef.current) return;
+		const container = mapContainerRef.current;
+		if (!container) return;
 
-		let map: maplibregl.Map;
-		let marker: maplibregl.Marker;
+		let cancelled = false;
 
 		(async () => {
 			const maplibregl = await import('maplibre-gl');
 			await import('maplibre-gl/dist/maplibre-gl.css');
+			// Unmounted or switched view while the library loaded.
+			if (cancelled) return;
 
 			// Create custom marker element
 			const markerEl = document.createElement('div');
@@ -307,43 +311,41 @@ export function LocationMap({ latitude, longitude, className }: LocationMapProps
 			`;
 			markerEl.appendChild(innerDot);
 
-			map = new maplibregl.Map({
-				container: mapContainerRef.current!,
+			const map = new maplibregl.Map({
+				container,
 				style: getMapStyle() as any,
 				center: [longitude, latitude],
 				zoom: 13,
 				attributionControl: false
 			});
 
-			marker = new maplibregl.Marker({ element: markerEl, anchor: 'bottom' })
+			const marker = new maplibregl.Marker({ element: markerEl, anchor: 'bottom' })
 				.setLngLat([longitude, latitude])
 				.addTo(map);
 
+			if (isExpanded) {
+				map.addControl(
+					new maplibregl.NavigationControl({ visualizePitch: false }),
+					'top-right'
+				);
+			}
+
 			mapRef.current = map;
 			markerRef.current = marker;
-		})();
+		})().catch((error) => {
+			// No WebGL2 (some VMs and remote sessions): the coordinates and the
+			// external map link below still work.
+			console.warn('Could not create the location map:', error);
+		});
 
 		return () => {
-			if (markerRef.current) {
-				markerRef.current.remove();
-			}
-			if (mapRef.current) {
-				mapRef.current.remove();
-			}
+			cancelled = true;
+			markerRef.current?.remove();
+			mapRef.current?.remove();
+			markerRef.current = null;
+			mapRef.current = null;
 		};
-	}, [latitude, longitude]);
-
-	// Update zoom controls when expanded state changes
-	useEffect(() => {
-		if (mapRef.current && isExpanded) {
-			mapRef.current.addControl(
-				new (window as any).maplibregl.NavigationControl({
-					visualizePitch: false
-				}),
-				'top-right'
-			);
-		}
-	}, [isExpanded]);
+	}, [latitude, longitude, isExpanded]);
 
 	if (isExpanded) {
 		return (
