@@ -19,7 +19,32 @@ version in the workspace manifests and the matching `v*` git tag.
   commands, and more subcommands under `wing library`, `wing tag`, `wing file`, `wing location`,
   `wing volume`, `wing job`, `wing sync`, `wing events` and `wing network pair` (#618).
 
+### Changed
+
+- `wing --version`, `wing-daemon --version` and `wing-server --version` print the version.
+- The server image includes the `wing` CLI, as the server archives do:
+  `docker exec <container> wing --data-dir /data status`.
+- The periodic sync catch-up, which runs every minute with each connected device, logs at debug
+  level.
+- `wing network spacedrop`, the name from before the rename, is gone; use `wing network wingdrop`.
+
 ### Fixed
+
+- A folder added on one device now appears on the others when its drive was not tracked yet, as
+  on Android. The drive was recorded without being sent, so the other devices kept the folder
+  and its files waiting until they restarted.
+- A device that waits on a record it never received asks for it again within a minute, instead of
+  waiting for a restart.
+- `wing sync metrics` reports the real sync state; it said "Uninitialized" for a library that had
+  been syncing for days.
+- `wing library info` says how many other devices share the library. It printed
+  "Sync enabled: false" from a setting that nothing reads.
+- `wing network devices` and the device list show when a device was last seen: now for a connected
+  device, and the moment it dropped for a disconnected one. Both showed the time of the last
+  connect.
+- Networking messages follow `RUST_LOG` and carry a timestamp. They were printed straight to the
+  output, debug lines included, so a server log filled with "Incoming connection rejected during
+  the handshake" from relay probes.
 
 - A job that you pause and then resume runs to the end. Before, it stayed paused or running forever
   and never finished.

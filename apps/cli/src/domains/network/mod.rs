@@ -60,7 +60,7 @@ pub enum NetworkCmd {
 	#[command(subcommand)]
 	Sync(sync::NetworkSyncCmd),
 	/// Send files to a paired device, or answer offers from one
-	#[command(subcommand, alias = "spacedrop")]
+	#[command(subcommand)]
 	Wingdrop(WingdropCmd),
 }
 

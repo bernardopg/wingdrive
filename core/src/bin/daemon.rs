@@ -25,7 +25,7 @@ fn validate_instance_name(instance: &str) -> Result<(), String> {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "wing-daemon", about = "WingDrive daemon")]
+#[command(name = "wing-daemon", version, about = "WingDrive daemon")]
 struct Args {
 	/// Path to wingdrive data directory
 	#[arg(long)]

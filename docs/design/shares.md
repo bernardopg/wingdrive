@@ -137,9 +137,9 @@ sequenceDiagram
 Base URL: `https://wingdrive.app/api`. All endpoints accept and return JSON. All requests other than the public resolver are authenticated by a detached Ed25519 signature over the canonicalized request body using the device key. The signature, device pubkey, and a request nonce live in headers:
 
 ```
-X-Sd-Device:    base64(device_pubkey)
-X-Sd-Nonce:     base64(16 random bytes)
-X-Sd-Signature: base64(ed25519_sign(device_key, "{method} {path}\n{nonce}\n{body_sha256}"))
+X-Wing-Device:    base64(device_pubkey)
+X-Wing-Nonce:     base64(16 random bytes)
+X-Wing-Signature: base64(ed25519_sign(device_key, "{method} {path}\n{nonce}\n{body_sha256}"))
 ```
 
 Rate limited per device key. Replays rejected via nonce cache (5 minute window).

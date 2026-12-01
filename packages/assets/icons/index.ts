@@ -167,9 +167,9 @@ import SearchAlt from './SearchAlt.webp';
 import Server_Light from './Server_Light.webp';
 import Server from './Server.webp';
 import SilverBox from './SilverBox.webp';
-import Spacedrop_Light from './Spacedrop_Light.webp';
-import Spacedrop1 from './Spacedrop-1.webp';
-import Spacedrop from './Spacedrop.webp';
+import Wingdrop_Light from './Wingdrop_Light.webp';
+import Wingdrop1 from './Wingdrop-1.webp';
+import Wingdrop from './Wingdrop.webp';
 import Storage from './Storage.webp';
 import Sync_Light from './Sync_Light.webp';
 import Sync from './Sync.webp';
@@ -365,9 +365,9 @@ export {
 	Server,
 	Server_Light,
 	SilverBox,
-	Spacedrop1,
-	Spacedrop,
-	Spacedrop_Light,
+	Wingdrop1,
+	Wingdrop,
+	Wingdrop_Light,
 	Storage,
 	Sync,
 	Sync_Light,

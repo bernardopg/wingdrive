@@ -197,6 +197,9 @@ impl PeerSync {
 		} else {
 			DeviceSyncState::Uninitialized
 		};
+		// A library that already finished its backfill starts Ready; the metrics would
+		// otherwise report Uninitialized until the next full backfill.
+		*metrics.metrics().state.current_state.write().await = initial_state;
 		Ok(Self {
 			library_id,
 			device_id,
@@ -464,7 +467,7 @@ impl PeerSync {
 		// authoritative source of sync progress. This fixes the 3-device sync bug
 		// where a global last_sync_at timestamp couldn't detect NEW peers.
 
-		info!(
+		debug!(
 			peer = %peer,
 			"Backfill complete, per-resource watermarks tracked in sync.db"
 		);
@@ -2712,12 +2715,29 @@ impl PeerSync {
 		}
 	}
 
+	/// Reports a state change to the metrics that `sync.metrics` reads. The periodic
+	/// catch-up leaves Ready for a few milliseconds and is not reported.
+	pub(super) async fn record_state_change(
+		&self,
+		from: DeviceSyncState,
+		to: DeviceSyncState,
+		reason: &str,
+	) {
+		if let Err(e) = self
+			.metrics
+			.record_state_transition(from, to, Some(reason.to_string()))
+			.await
+		{
+			warn!(error = %e, "Failed to record sync state transition in metrics");
+		}
+	}
+
 	pub async fn finish_catch_up(&self, peer: Uuid, reason: &str) {
 		let previous = {
 			let mut state = self.state.write().await;
 			std::mem::replace(&mut *state, DeviceSyncState::Ready)
 		};
-		tracing::info!(from_state = ?previous, to_state = ?DeviceSyncState::Ready, %peer, reason, "Sync state transition");
+		tracing::debug!(from_state = ?previous, to_state = ?DeviceSyncState::Ready, %peer, reason, "Sync state transition");
 		self.apply_buffered_updates().await;
 	}
 

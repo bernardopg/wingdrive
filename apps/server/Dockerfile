@@ -74,8 +74,8 @@ COPY --from=web /src/apps/web/dist ./apps/web/dist
 RUN --mount=type=cache,target=/root/.cargo/registry \
 	--mount=type=cache,target=/root/.cargo/git \
 	--mount=type=cache,id=wingdrive-server-target-${TARGETARCH},target=/build/target \
-	WING_SKIP_WEB_BUILD=1 cargo build --locked --release -p wing-server --features wing-core/heif,wing-core/ffmpeg && \
-	cp target/release/wing-server /usr/local/bin/wing-server
+	WING_SKIP_WEB_BUILD=1 cargo build --locked --release -p wing-server -p wing-cli --features wing-core/heif,wing-core/ffmpeg && \
+	cp target/release/wing-server target/release/wing /usr/local/bin/
 
 #--
 # Runtime image
@@ -104,8 +104,10 @@ RUN usermod -l wingdrive -d /home/wingdrive -m ubuntu && \
 	groupmod -n wingdrive ubuntu && \
 	install -d -o wingdrive -g wingdrive /data
 
-# Copy binary
+# Copy the server and the CLI, as the release archives ship them:
+# `docker exec <container> wing --data-dir /data status`
 COPY --from=builder /usr/local/bin/wing-server /usr/bin/wing-server
+COPY --from=builder /usr/local/bin/wing /usr/bin/wing
 
 # Environment
 ENV DATA_DIR=/data \

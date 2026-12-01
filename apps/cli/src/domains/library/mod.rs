@@ -123,7 +123,13 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 				println!("Generate thumbnails: {}", info.settings.generate_thumbnails);
 				println!("Thumbnail quality: {}", info.settings.thumbnail_quality);
 				println!("AI tagging enabled: {}", info.settings.enable_ai_tagging);
-				println!("Sync enabled: {}", info.settings.sync_enabled);
+				// Sync follows the devices that share the library, not a library setting.
+				let other_devices = info.statistics.device_count.saturating_sub(1);
+				if other_devices == 0 {
+					println!("Sync: not shared with other devices");
+				} else {
+					println!("Sync: shared with {} other device(s)", other_devices);
+				}
 				println!("Encryption enabled: {}", info.settings.encryption_enabled);
 				println!(
 					"Auto track system volumes: {}",

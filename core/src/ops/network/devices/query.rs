@@ -4,7 +4,9 @@ use super::output::{ListPairedDevicesOutput, PairedDeviceInfo};
 use crate::{
 	context::CoreContext,
 	infra::query::{CoreQuery, QueryError, QueryResult},
+	service::network::device::DeviceState,
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
@@ -54,8 +56,6 @@ impl CoreQuery for ListPairedDevicesQuery {
 		let mut connected_count = 0;
 
 		for (device_id, state) in all_devices {
-			use crate::service::network::device::DeviceState;
-
 			// Extract device info from state
 			let device_info = match &state {
 				DeviceState::Paired { info, .. } => Some(info.clone()),
@@ -92,7 +92,7 @@ impl CoreQuery for ListPairedDevicesQuery {
 					os_version: info.os_version.clone(),
 					app_version: info.app_version.clone(),
 					is_connected: is_actually_connected,
-					last_seen: info.last_seen,
+					last_seen: last_seen_at(&state, is_actually_connected, Utc::now()),
 				});
 			}
 		}
@@ -107,4 +107,73 @@ impl CoreQuery for ListPairedDevicesQuery {
 	}
 }
 
+/// When the device was last seen. A connected device is seen now, and a disconnected
+/// one when it dropped; the stored timestamp only records the last pairing or connect.
+fn last_seen_at(state: &DeviceState, is_connected: bool, now: DateTime<Utc>) -> DateTime<Utc> {
+	if is_connected {
+		return now;
+	}
+	match state {
+		DeviceState::Disconnected { last_seen, .. } => *last_seen,
+		DeviceState::Paired { info, .. } | DeviceState::Connected { info, .. } => info.last_seen,
+		_ => now,
+	}
+}
+
 crate::register_core_query!(ListPairedDevicesQuery, "network.devices.list");
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::network::{
+		device::{DeviceInfo, DeviceType, DisconnectionReason, SessionKeys},
+		utils::identity::NetworkFingerprint,
+	};
+	use chrono::Duration;
+	use uuid::Uuid;
+
+	fn info(last_seen: DateTime<Utc>) -> DeviceInfo {
+		DeviceInfo {
+			device_id: Uuid::new_v4(),
+			device_name: "phone".to_string(),
+			device_slug: "phone".to_string(),
+			device_type: DeviceType::Mobile,
+			os_version: "android".to_string(),
+			app_version: "3.9.0".to_string(),
+			network_fingerprint: NetworkFingerprint {
+				node_id: "node".to_string(),
+				public_key_hash: "hash".to_string(),
+			},
+			last_seen,
+		}
+	}
+
+	#[test]
+	fn a_connected_device_is_seen_now() {
+		let now = Utc::now();
+		let paired = now - Duration::days(2);
+		let state = DeviceState::Paired {
+			info: info(paired),
+			session_keys: SessionKeys::from_shared_secret(vec![7; 32]),
+			paired_at: paired,
+		};
+
+		assert_eq!(last_seen_at(&state, true, now), now);
+		assert_eq!(last_seen_at(&state, false, now), paired);
+	}
+
+	#[test]
+	fn a_disconnected_device_was_seen_when_it_dropped() {
+		let now = Utc::now();
+		let connected = now - Duration::days(2);
+		let dropped = now - Duration::minutes(5);
+		let state = DeviceState::Disconnected {
+			info: info(connected),
+			session_keys: SessionKeys::from_shared_secret(vec![7; 32]),
+			last_seen: dropped,
+			reason: DisconnectionReason::ConnectionLost,
+		};
+
+		assert_eq!(last_seen_at(&state, false, now), dropped);
+	}
+}

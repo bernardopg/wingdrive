@@ -40,8 +40,9 @@ pub struct DeviceInfo {
 pub enum TransferId {
 	/// Job system ID for cross-device copies with library ID
 	JobId { job_id: Uuid, library_id: Uuid },
-	/// Spacedrop session ID for ephemeral shares
-	SpacedropId(Uuid),
+	/// Wingdrop session ID for ephemeral shares
+	#[serde(alias = "SpacedropId")]
+	WingdropId(Uuid),
 }
 
 /// Options for file sharing operations
@@ -125,8 +126,8 @@ impl FileSharingService {
 				self.copy_to_paired_device(files, device_id, options).await
 			}
 			SharingTarget::NearbyDevices => {
-				// Use Spacedrop for discovery-based sharing
-				self.initiate_spacedrop(files, options).await
+				// Use Wingdrop for discovery-based sharing
+				self.initiate_wingdrop(files, options).await
 			}
 			SharingTarget::SpecificDevice(device_info) => {
 				// Check if device is paired, choose protocol accordingly
@@ -134,7 +135,7 @@ impl FileSharingService {
 					self.copy_to_paired_device(files, device_info.device_id, options)
 						.await
 				} else {
-					self.share_via_spacedrop(files, vec![device_info], options)
+					self.share_via_wingdrop(files, vec![device_info], options)
 						.await
 				}
 			}
@@ -241,8 +242,8 @@ impl FileSharingService {
 		}])
 	}
 
-	/// Share files via Spacedrop (ephemeral, requires consent)
-	async fn initiate_spacedrop(
+	/// Share files via Wingdrop (ephemeral, requires consent)
+	async fn initiate_wingdrop(
 		&self,
 		files: Vec<PathBuf>,
 		options: SharingOptions,
@@ -258,25 +259,25 @@ impl FileSharingService {
 		for file_path in files {
 			let _file_metadata = self.create_file_metadata(&file_path).await?;
 
-			// TODO: Implement Spacedrop protocol
+			// TODO: Implement Wingdrop protocol
 			// For now, simulate the process
 			let transfer_id = Uuid::new_v4();
 
-			transfer_ids.push(TransferId::SpacedropId(transfer_id));
+			transfer_ids.push(TransferId::WingdropId(transfer_id));
 		}
 
 		Ok(transfer_ids)
 	}
 
-	/// Share files via Spacedrop with specific devices
-	async fn share_via_spacedrop(
+	/// Share files via Wingdrop with specific devices
+	async fn share_via_wingdrop(
 		&self,
 		files: Vec<PathBuf>,
 		_target_devices: Vec<DeviceInfo>,
 		options: SharingOptions,
 	) -> Result<Vec<TransferId>, SharingError> {
-		// For now, use the same implementation as general Spacedrop
-		self.initiate_spacedrop(files, options).await
+		// For now, use the same implementation as general Wingdrop
+		self.initiate_wingdrop(files, options).await
 	}
 
 	/// Create file metadata for sharing
@@ -372,8 +373,8 @@ impl FileSharingService {
 					Err(SharingError::TransferFailed("Job not found".to_string()))
 				}
 			}
-			TransferId::SpacedropId(_session_id) => {
-				// TODO: Query Spacedrop protocol for status
+			TransferId::WingdropId(_session_id) => {
+				// TODO: Query Wingdrop protocol for status
 				Ok(TransferStatus {
 					id: transfer_id.clone(),
 					state: TransferState::Pending,
@@ -413,8 +414,8 @@ impl FileSharingService {
 					Err(SharingError::TransferFailed("Job not found".to_string()))
 				}
 			}
-			TransferId::SpacedropId(_session_id) => {
-				// TODO: Cancel Spacedrop session
+			TransferId::WingdropId(_session_id) => {
+				// TODO: Cancel Wingdrop session
 				Ok(())
 			}
 		}

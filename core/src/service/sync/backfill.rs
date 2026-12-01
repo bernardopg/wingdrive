@@ -239,6 +239,16 @@ impl BackfillManager {
 				peer = %selected_peer,
 				"Sync state transition"
 			);
+			self.peer_sync
+				.record_state_change(
+					old_state,
+					DeviceSyncState::Backfilling {
+						peer: selected_peer,
+						progress: 0,
+					},
+					"backfill_started",
+				)
+				.await;
 		}
 
 		// Phases 2 + 3 run inside the in_backfill scope so per-record hooks
@@ -451,7 +461,7 @@ impl BackfillManager {
 			.as_ref()
 			.and_then(|s| s.parse::<crate::infra::sync::HLC>().ok());
 
-		info!(
+		debug!(
 			peer = %peer,
 			state_since = ?effective_state_watermark,
 			shared_since = ?since_hlc,
@@ -486,7 +496,7 @@ impl BackfillManager {
 
 		session.complete();
 
-		info!("Incremental catch-up complete");
+		debug!("Incremental catch-up complete");
 		Ok(())
 	}
 
@@ -1089,7 +1099,7 @@ impl BackfillManager {
 		since_hlc: Option<crate::infra::sync::HLC>,
 	) -> Result<Option<crate::infra::sync::HLC>> {
 		if let Some(hlc) = since_hlc {
-			info!("Backfilling shared resources incrementally since {:?}", hlc);
+			debug!("Backfilling shared resources incrementally since {:?}", hlc);
 		} else {
 			// NOTE: we keep hitting this almost always, I don't think I've ever seen the above log. This concerns me greatly.
 			info!("Backfilling all shared resources");

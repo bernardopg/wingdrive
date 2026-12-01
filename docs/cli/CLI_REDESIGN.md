@@ -206,7 +206,7 @@ wing logs follow                    # Follow logs in real-time
 - `wing index verify` → `wing location rescan --verify`
 - `wing network pair` → `wing pair`
 - `wing network devices` → `wing devices`
-- `wing network spacedrop` → `wing share`
+- `wing network wingdrop` → `wing share`
 
 ## Implementation Plan
 
@@ -345,7 +345,7 @@ Breaking changes:
 
 - `wing index` removed → use `wing location add` or `wing browse`
 - `wing network pair` → `wing pair`
-- `wing network spacedrop` → `wing share`
+- `wing network wingdrop` → `wing share`
 - `wing status` → `wing library`
 
 Non-breaking:

@@ -1578,6 +1578,15 @@ impl VolumeManager {
 			library.name().await
 		);
 
+		// A location names its volume by UUID. A peer that never gets the volume keeps the
+		// location, and every entry under it, waiting for a record that does not arrive.
+		if let Err(e) = library.sync_model(&model, ChangeType::Insert).await {
+			warn!(
+				"Failed to sync auto-tracked volume '{}' to other devices: {}",
+				volume.name, e
+			);
+		}
+
 		Ok(model.id)
 	}
 

@@ -28,6 +28,13 @@ docker run -d --name wingdrive --network host --restart unless-stopped \
   ghcr.io/bernardopg/wingdrive/server:latest
 ```
 
+A imagem inclui a linha de comando `wing`, que fala com o daemon do próprio servidor:
+
+```bash
+docker exec wingdrive wing --data-dir /data status
+docker exec wingdrive wing --data-dir /data network devices
+```
+
 ## Arquivo da versão
 
 Sem um runtime de contêineres, use o arquivo `wing-server-<versão>-linux-x86_64` da [página de download](/pt/download/) (`.tar.gz`, `.tar.xz` ou `.zip`). Ele traz `bin/wing-server`, a CLI `bin/wing` e as bibliotecas FFmpeg e libheif que eles carregam em `lib/wingdrive/`, e exige glibc 2.39 ou mais recente.

@@ -411,7 +411,7 @@ async fn daemon_rpc(
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "wingdrive-server", about = "WingDrive HTTP server")]
+#[command(name = "wing-server", version, about = "WingDrive HTTP server")]
 struct Args {
 	/// Path to the WingDrive data directory
 	#[arg(long, env = "DATA_DIR")]

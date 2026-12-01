@@ -21,7 +21,7 @@ Database entity and sync support for `PublicShare`. Shares are owner-scoped with
 1. New entity `core/src/infra/db/entities/public_share.rs`:
    - `id` UUID, `token` (unique, indexed)
    - `target_kind` enum: `Space` | `Entry` | `Path`
-   - `target_ref` (UUID or sdpath, depending on kind)
+   - `target_ref` (UUID or WingPath, depending on kind)
    - `password_hash` nullable, `password_kdf_params` nullable
    - `expires_at` nullable, `revoked_at` nullable
    - `permissions` bitfield (read, download, list)

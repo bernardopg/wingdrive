@@ -30,7 +30,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M1 — Linux desktop file manager 1.0 | Done | 22 | 0 | 0 | 100% |
 | M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
 | M3 — Cross-platform desktop and release | Now | 13 | 18 | 3 | 38% |
-| M4 — Device integration | Later | 5 | 3 | 16 | 21% |
+| M4 — Device integration | Later | 5 | 3 | 17 | 20% |
 | M5 — Optional | Later | 33 | 29 | 82 | 23% |
 
 | Sprint | Dates | Done | In Progress | Progress |
@@ -41,7 +41,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/32 | 2 | 84% |
 | **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 12/38 | 22 | 32% |
-| [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 7/20 | 6 | 35% |
+| [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 7/21 | 6 | 33% |
 | [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 1/22 | 3 | 5% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 0/25 | 12 | 0% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 0/15 | 6 | 0% |
@@ -192,7 +192,7 @@ to raise the average. The epic closes with every child Done and evidence on main
 
 ## Later — M4: Device integration
 
-Reliable pairing, Spacedrop, library sync and file sync between desktops.
+Reliable pairing, Wingdrop, library sync and file sync between desktops.
 
 - `FSYNC-000` File Sync
 - `SHARE-001` sharing architecture
@@ -200,7 +200,7 @@ Reliable pairing, Spacedrop, library sync and file sync between desktops.
 
 ## Later — M5: Optional
 
-Cloud (`CLOUD-000`, `CLOUD-003`), extensions (`PLUG-000`), Spacebot (`TAURI-004`), AI (`AI-000`),
+Cloud (`CLOUD-000`, `CLOUD-003`), extensions (`PLUG-000`), Wingbot (`TAURI-004`), AI (`AI-000`),
 mobile (`RES-000`, `SEC-009`). They come in only after M4, unless explicitly decided.
 
 Exception decided on 2026-11-12: third-party cloud integrations (epic `INTG-000`). The Google
@@ -234,7 +234,7 @@ Tasks created upstream that were still open; since 2026-11-13 all have `bernardo
 the 2026-10-16 audit they got the `upstream-backlog` tag and a "WingDrive triage" note in the file,
 with nothing deleted:
 
-- M4 (20 tasks): file sync (`FSYNC-*`), public sharing (`SHARE-*`), Spacedrop and Tailscale
+- M4 (20 tasks): file sync (`FSYNC-*`), public sharing (`SHARE-*`), Wingdrop and Tailscale
   (`NET-003`, `NET-004`), sidecar sync between devices (`VSS-004`) and `FILE-006`.
 - M5 (45 tasks): AI, cloud, extensions, semantic search (`SEARCH-*`), encryption and RBAC (`SEC-*`),
   mobile and virtual volumes, sidecars, collections and ingestion, inherited interface epics

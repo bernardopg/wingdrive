@@ -591,6 +591,11 @@ This provides **O(n) targeted retry** instead of O(n²) "retry entire buffer" ap
 
 The tracker maintains a map of `missing_uuid → Vec<waiting_updates>`. When a record is successfully applied, its UUID is checked against the tracker to resolve any waiting dependents.
 
+A waiting record writes no watermark, and nothing is logged above debug level, so a dependency that never arrives is invisible: the location, and every entry under it, simply do not appear. Two rules keep that from lasting:
+
+- Whoever inserts a record that another model names by UUID must sync it. `VolumeManager::ensure_volume_in_db`, which tracks a volume the first time a location on it is indexed, calls `library.sync_model` for the new volume. Until 3.9.0 it did not, so a location added on a device whose volume was not tracked yet (the usual case on Android) reached the other devices without its volume and waited there until they restarted.
+- While the tracker holds waiting records, the sync loop catches up again with a peer even when that peer has no watermarks yet (see [Watermark-Based Incremental Sync](#watermark-based-incremental-sync)). The catch-up asks for the peer's full state, which brings the missing record. It repeats once a minute until nothing waits.
+
 ## Sync Flows
 
 <Info>
@@ -712,6 +717,10 @@ This is made possible by two core architectural principles:
 </Steps>
 
 This architecture provides significant redundancy and resilience, as the library can stay in sync as long as there is any path of connectivity between peers.
+
+<Warning>
+  Transitive sync covers shared resources only. Device-owned data (volumes, locations, entries) is requested from its owner alone: `request_state_batch` sends `device_id: Some(peer)`. A device that joins a library while another member is offline sees that member in the device list and does not get its locations or files until both are online at the same time. `CORE-028` tracks relaying that data through a third device, and removing a device that left for good.
+</Warning>
 
 ### Peer Selection
 
@@ -1163,7 +1172,15 @@ wing sync status
 RUST_LOG=wing_core::sync=debug cargo run
 ```
 
+`wing sync metrics` shows the state of the sync service for the current library (`Ready`, `Backfilling`, `CatchingUp`, `Paused`, `Uninitialized`) with the counts of what was sent and applied, and `wing sync partners` lists the devices it syncs with. `wing library info` says how many other devices share the library.
+
+The loop also catches up with each connected peer once a minute to repair gaps that real-time messages left. Those runs log at debug level (`RUST_LOG=wing_core::service::sync=debug`).
+
 ### Common Issues
+
+**A location or its files do not appear on another device**: a record waits on one that never arrived, usually the location's volume. Check that both devices run a version after 3.9.0; the waiting device asks again within a minute. On 3.9.0 and earlier, restart the daemon of the device that is missing the data: the first catch-up after a restart requests the peer's full state.
+
+**A device is listed but its files are not**: the device was never online at the same time as this one. See the warning under [Transitive Sync](#transitive-sync).
 
 **Large sync.db**: Peers not acknowledging. Check network connectivity.
 

@@ -5,10 +5,10 @@ const path = require("path");
 
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, "../..");
-const spaceUiTokensRoot = path.dirname(
+const wingTokensRoot = path.dirname(
 	require.resolve("@wingdrive/tokens/raw-colors", { paths: [projectRoot, workspaceRoot] })
 );
-const spaceUiTokensNodeModules = path.resolve(spaceUiTokensRoot, "node_modules");
+const wingTokensNodeModules = path.resolve(wingTokensRoot, "node_modules");
 
 const existingPaths = (paths) => [...new Set(paths.filter((filePath) => fs.existsSync(filePath)))];
 
@@ -20,8 +20,8 @@ config.watchFolders = existingPaths([
 	path.resolve(projectRoot, "src"),
 	path.resolve(workspaceRoot, "packages"),
 	path.resolve(workspaceRoot, "node_modules"),
-	spaceUiTokensRoot,
-	spaceUiTokensNodeModules,
+	wingTokensRoot,
+	wingTokensNodeModules,
 ]);
 
 // Configure resolver for monorepo and SVG support
@@ -37,7 +37,7 @@ config.resolver = {
 	nodeModulesPaths: existingPaths([
 		path.resolve(projectRoot, "node_modules"),
 		path.resolve(workspaceRoot, "node_modules"),
-		spaceUiTokensNodeModules,
+		wingTokensNodeModules,
 	]),
 
 	// Exclude build outputs
@@ -48,7 +48,7 @@ config.resolver = {
 
 	// Dynamically resolve React/React Native from wherever the package manager installed them
 	extraNodeModules: {
-		"@wingdrive/tokens": spaceUiTokensRoot,
+		"@wingdrive/tokens": wingTokensRoot,
 		react: path.dirname(require.resolve("react/package.json", { paths: [projectRoot, workspaceRoot] })),
 		"react-native": path.dirname(
 			require.resolve("react-native/package.json", { paths: [projectRoot, workspaceRoot] })

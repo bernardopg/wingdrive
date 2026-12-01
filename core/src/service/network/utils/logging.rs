@@ -22,24 +22,25 @@ impl NetworkLogger for SilentLogger {
 	async fn debug(&self, _message: &str) {}
 }
 
-/// Console logger that prints to stdout/stderr
+/// Logger that writes through `tracing`, so `RUST_LOG` filters networking messages like
+/// every other log line and they carry a timestamp.
 pub struct ConsoleLogger;
 
 #[async_trait]
 impl NetworkLogger for ConsoleLogger {
 	async fn info(&self, message: &str) {
-		println!("[NETWORKING INFO] {}", message);
+		tracing::info!(target: "wing_core::service::network", "{}", message);
 	}
 
 	async fn warn(&self, message: &str) {
-		eprintln!("[NETWORKING WARN] {}", message);
+		tracing::warn!(target: "wing_core::service::network", "{}", message);
 	}
 
 	async fn error(&self, message: &str) {
-		eprintln!("[NETWORKING ERROR] {}", message);
+		tracing::error!(target: "wing_core::service::network", "{}", message);
 	}
 
 	async fn debug(&self, message: &str) {
-		println!("[NETWORKING DEBUG] {}", message);
+		tracing::debug!(target: "wing_core::service::network", "{}", message);
 	}
 }

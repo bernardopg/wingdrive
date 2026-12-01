@@ -410,6 +410,7 @@ impl SyncService {
 														reason = "backfill_failed_repeatedly",
 														"Sync state transition"
 													);
+													peer_sync.record_state_change(old_state, DeviceSyncState::Paused, "backfill_failed_repeatedly").await;
 												} else {
 													warn!(
 														attempt = backfill_failures,
@@ -424,6 +425,7 @@ impl SyncService {
 														reason = "backfill_failed",
 														"Sync state transition"
 													);
+													peer_sync.record_state_change(old_state, DeviceSyncState::Uninitialized, "backfill_failed").await;
 												}
 												// Reset flag to retry on next loop
 												backfill_attempted = false;
@@ -469,15 +471,26 @@ impl SyncService {
 											false
 										} else if peer_watermarks.is_empty() {
 											if last_catch_up.contains_key(&partner_id) {
-												// A peer with no device-owned data never produces
-												// state watermarks. Catching up again would loop
-												// forever over an empty delta, so trust the last
-												// successful catch-up until real-time updates land.
-												debug!(
-													peer = %partner_id,
-													"Caught up with peer that has no device-owned watermarks, skipping"
-												);
-												false
+												if peer_sync.dependency_tracker().is_empty().await {
+													// A peer with no device-owned data never produces
+													// state watermarks. Catching up again would loop
+													// forever over an empty delta, so trust the last
+													// successful catch-up until real-time updates land.
+													debug!(
+														peer = %partner_id,
+														"Caught up with peer that has no device-owned watermarks, skipping"
+													);
+													false
+												} else {
+													// Real-time updates landed but wait on a record that
+													// never came, so they wrote no watermark either. A
+													// full catch-up fetches the missing record.
+													info!(
+														peer = %partner_id,
+														"Updates wait on a missing record, catching up with peer again"
+													);
+													true
+												}
 											} else {
 												// NEW PEER - never synced with them before
 												info!(peer = %partner_id, "Detected new peer, no watermarks exist - initiating sync");
@@ -541,6 +554,7 @@ impl SyncService {
 												reason = "too_many_catchup_failures",
 												"Sync state transition"
 											);
+											peer_sync.record_state_change(old_state, DeviceSyncState::Uninitialized, "too_many_catchup_failures").await;
 											backfill_attempted = false; // Allow backfill to run again
 											break; // Exit partner loop, will restart as Uninitialized
 										}
@@ -553,7 +567,7 @@ impl SyncService {
 										// Get shared watermark from sync.db
 										let (_, shared_watermark) = peer_sync.get_watermarks().await;
 
-										info!(
+										debug!(
 											peer = %partner_id,
 											state_watermark = ?state_watermark,
 											shared_watermark = ?shared_watermark,
@@ -565,7 +579,7 @@ impl SyncService {
 											let old_state = peer_sync.state().await;
 											let mut state = peer_sync.state.write().await;
 											*state = DeviceSyncState::CatchingUp { buffered_count: 0 };
-											info!(
+											debug!(
 												from_state = ?old_state,
 												to_state = ?DeviceSyncState::CatchingUp { buffered_count: 0 },
 												peer = %partner_id,
@@ -583,7 +597,7 @@ impl SyncService {
 											shared_watermark_str,
 										).await {
 											Ok(()) => {
-												info!(peer = %partner_id, "Incremental catch-up completed");
+												debug!(peer = %partner_id, "Incremental catch-up completed");
 												retry_state.record_success();
 												last_catch_up.insert(partner_id, std::time::Instant::now());
 												// Transition back to Ready
@@ -627,6 +641,7 @@ impl SyncService {
 									reason = "backfill_pause_expired",
 									"Sync state transition"
 								);
+								peer_sync.record_state_change(DeviceSyncState::Paused, DeviceSyncState::Uninitialized, "backfill_pause_expired").await;
 								backfill_attempted = false;
 							}
 						}
