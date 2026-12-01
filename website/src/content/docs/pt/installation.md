@@ -105,6 +105,16 @@ xattr -dr com.apple.quarantine /Applications/WingDrive.app
 
 O app do macOS ainda não se atualiza sozinho: baixe cada novo `.dmg` na [página de download](/pt/download/). Versões notarizadas estão planejadas para o marco M3. Macs com Intel precisam compilar a partir do código-fonte (abaixo).
 
+## iPhone (prévia)
+
+Ainda não há versão na App Store. Cada release traz um `WingDrive-*-ios-unsigned.ipa` sem assinatura, para iOS 18 ou mais recente, que o [SideStore](https://sidestore.io) ou o AltStore assinam no aparelho com um Apple ID gratuito. A assinatura gratuita vale 7 dias, então renove o app no SideStore antes que ela expire.
+
+Para receber atualizações, adicione esta fonte em SideStore > Sources:
+
+```text
+https://github.com/bernardopg/wingdrive/releases/latest/download/sidestore-source.json
+```
+
 ## Servidor sem interface gráfica
 
 Execute o daemon com sua interface web em um NAS, servidor doméstico ou VPS:

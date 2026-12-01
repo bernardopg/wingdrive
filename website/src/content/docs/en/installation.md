@@ -105,6 +105,16 @@ xattr -dr com.apple.quarantine /Applications/WingDrive.app
 
 The macOS app does not update itself yet: download each new `.dmg` from the [download page](/download/). Notarized builds are planned for milestone M3. Intel Macs need a build from source (below).
 
+## iPhone (preview)
+
+There is no App Store build yet. Each release has an unsigned `WingDrive-*-ios-unsigned.ipa` for iOS 18 or later, which [SideStore](https://sidestore.io) or AltStore sign on the phone with a free Apple ID. A free signature lasts 7 days, so refresh the app in SideStore before it expires.
+
+To get updates, add this source in SideStore > Sources:
+
+```text
+https://github.com/bernardopg/wingdrive/releases/latest/download/sidestore-source.json
+```
+
 ## Headless server
 
 Run the daemon with its web interface on a NAS, home server or VPS:

@@ -52,7 +52,7 @@ Xcode and the iOS Simulator run only on macOS. The app has its own native module
 
 ### Unsigned build for a device, without a Mac
 
-The `WingDrive iOS` workflow (`.github/workflows/ios.yml`) builds a Release `.ipa` for physical devices on a GitHub macOS runner: the embedded core for `aarch64-apple-ios`, then the app with Xcode, without code signing. It runs on manual dispatch, on `v*` tags and on pull requests that touch the iOS project, and uploads the `.ipa` as the `wingdrive-ios-unsigned` artifact.
+The `WingDrive iOS` workflow (`.github/workflows/ios.yml`) builds a Release `.ipa` for physical devices on a GitHub macOS runner: the embedded core for `aarch64-apple-ios`, then the app with Xcode, without code signing. It runs on manual dispatch and on pull requests that touch the iOS project, and uploads the `.ipa` as the `wingdrive-ios-unsigned` artifact. The Release workflow calls it for every tag and publishes `WingDrive-<v>-ios-unsigned.ipa` on the release page.
 
 - The core is a static library, so it does not carry its native dependencies. The workflow saves the list that `rustc --print native-static-libs` prints next to the library, and `WingMobileCore.podspec` links it.
 - The app needs iOS 18 and the newest Xcode on the image; Expo SDK 58 does not compile with Xcode 26.3.
@@ -62,6 +62,9 @@ Without an Apple Developer Program membership, a free Apple ID signs the `.ipa` 
 1. Turn on Developer Mode: `idevicedevmodectl reveal` (libimobiledevice) shows the switch in Settings > Privacy & Security.
 2. Install SideStore with [iloader](https://github.com/nab138/iloader), which also writes the pairing file, and LocalDevVPN from the App Store.
 3. Install the `.ipa` with iloader's "Import IPA", or open it in SideStore. Refresh it within 7 days, from SideStore over Wi-Fi or from iloader over USB.
+4. For updates, add `https://github.com/bernardopg/wingdrive/releases/latest/download/sidestore-source.json` in SideStore > Sources. The publish job writes that file (`scripts/release/sidestore_source.py`) with the `.ipa` of the newest stable release, so SideStore offers each one as an update.
+
+`cargo xtask bump` writes the version to `apps/mobile/ios/WingDrive/Info.plist` (`CFBundleShortVersionString`, without the pre-release part) and to the embedded core's `Cargo.toml`. A release build sets `CFBundleVersion` to the same number as the Android `versionCode`.
 
 ## Testing with several devices
 

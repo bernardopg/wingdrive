@@ -21,6 +21,8 @@ apart. `<v>` is the version without the `v`.
 | `WingDrive-<v>-x64.msi` | Windows x64 | `windows-bundle.yml` | stable only |
 | `WingDrive-<v>-aarch64.dmg` | macOS Apple silicon | `macos-bundle.yml` | yes |
 | `WingDrive-<v>-android-arm64-v8a.apk`, `WingDrive-<v>-android.aab` | Android | `mobile.yml` | when the keystore secrets exist |
+| `WingDrive-<v>-ios-unsigned.ipa` | iPhone, iOS 18 or later | `ios.yml` | yes |
+| `sidestore-source.json` | SideStore and AltStore source | `release.yml` › publish | yes |
 | `wing-server-<v>-linux-x86_64.tar.gz`, `.tar.xz`, `.zip` | Linux x86_64 server and CLI | `release.yml` › server | yes |
 | `wing-<v>-windows-x64.zip` | Windows CLI and daemon | `windows-bundle.yml` | yes |
 | `SHA256SUMS` | All files above | `release.yml` › publish | yes |
@@ -57,7 +59,7 @@ WingDrive follows semver with pre-release suffixes for alpha/beta releases.
 
 Only `alpha`, `beta` and `rc` are accepted as pre-release labels (`scripts/release/version.py`).
 
-The version string lives in 7 files across the repo:
+The version string lives in these files:
 
 - `core/Cargo.toml`
 - `apps/server/Cargo.toml`
@@ -66,6 +68,9 @@ The version string lives in 7 files across the repo:
 - `apps/tauri/wing-tauri-core/Cargo.toml`
 - `apps/tauri/src-tauri/tauri.conf.json`
 - `apps/tauri/package.json`
+- `apps/mobile/app.json` and `apps/mobile/package.json`
+- `apps/mobile/modules/wing-mobile-core/core/Cargo.toml`, the core embedded in the mobile apps
+- `apps/mobile/ios/WingDrive/Info.plist` (`CFBundleShortVersionString`, without the pre-release part)
 
 These must stay in sync, together with `Cargo.lock`. The bump command handles this.
 
