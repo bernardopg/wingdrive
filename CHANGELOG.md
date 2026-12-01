@@ -30,6 +30,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- The inspector's Instances tab no longer breaks when a copy of the file is on a cloud service or
+  on a device the library no longer lists.
+- The map of a photo's location expands again. Expanding it threw an error, and a machine without
+  WebGL2 now keeps the coordinates and the link to an external map.
 - A folder added on one device now appears on the others when its drive was not tracked yet, as
   on Android. The drive was recorded without being sent, so the other devices kept the folder
   and its files waiting until they restarted.
@@ -113,6 +117,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Internal
 
+- Interface test coverage went from 15.2% to 47.8% of lines (floor 46.5%). A component harness
+  (`packages/interface/src/__tests__/`) mounts components, the explorer and the whole shell behind
+  the real providers with a fake daemon client, described in `docs/core/testing.mdx`.
 - Expanded mobile tests for startup, pairing, background sync, file operations, and storage. Fixed library recovery, event cleanup, invalid QR handling, and folder self-paste checks.
 
 ## 3.9.0 — 2026-11-29

@@ -19,7 +19,10 @@ export type DeviceIcon = string;
  * 2. Operating system
  * 3. Default to Laptop
  */
-export function getDeviceIcon(device: LibraryDeviceInfo): DeviceIcon {
+export function getDeviceIcon(device: LibraryDeviceInfo | null | undefined): DeviceIcon {
+	// A copy can sit on a cloud service or on a device this library no longer lists.
+	if (!device) return Laptop;
+
 	// Check hardware model first for specific Mac devices
 	if (device.hardware_model) {
 		const model = device.hardware_model.toLowerCase();
@@ -75,7 +78,7 @@ export function getDeviceIcon(device: LibraryDeviceInfo): DeviceIcon {
 	}
 
 	// Fall back to OS-based detection
-	const os = device.os.toLowerCase();
+	const os = (device.os ?? "").toLowerCase();
 
 	switch (os) {
 		case "ios":

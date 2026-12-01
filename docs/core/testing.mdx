@@ -1322,6 +1322,74 @@ cat /tmp/test_data/typescript_bridge_test/bridge_config.json
 - **Connection refused**: Verify daemon started with `.enable_daemon()`
 - **Wrong library**: Check that `client.setCurrentLibrary()` uses correct ID from config
 
+## Interface Component Testing
+
+Tests of `packages/interface` mount real components and replace one thing only: the daemon client.
+The helpers are in `packages/interface/src/__tests__/` and are type-checked with the package.
+
+| File | What it mounts |
+| --- | --- |
+| `harness.tsx` | One component inside the client, platform and server providers |
+| `explorerHarness.tsx` | A component inside an explorer tab: router, top bar, selection, explorer context, menus, jobs, drag and drop |
+| `appHarness.tsx` | The whole shell with the production routes, as after the daemon connects |
+| `fixtures.ts` | Typed `Device`, `Volume`, `Library` and `Location` values |
+
+### The fake daemon
+
+`fakeDaemon` answers by wire method and records every request. The hooks from
+`@wingdrive/ts-client` run unmodified, so a test states what the daemon returns and reads back
+what the component sent:
+
+```tsx
+import {afterEach, expect, test} from 'bun:test';
+import {button, cleanup, click, fakeDaemon, fileFixture, mount} from '../../__tests__/harness';
+
+afterEach(cleanup);
+
+test('favorite sends the new state', async () => {
+	const file = fileFixture({name: 'beach', extension: 'jpg'});
+	const daemon = fakeDaemon({
+		'query:files.by_id': file,
+		'action:metadata.set_favorite.input': {}
+	});
+	await mount(<FileInspector file={file} />, {daemon});
+	await click(button('Add to favorites'));
+	expect(daemon.callsTo('action:metadata.set_favorite.input')).toEqual([
+		{entry_uuid: file.id, is_favorite: true}
+	]);
+});
+```
+
+- An answer is a value or a function of the input. A function can throw to make the request fail.
+- A wire method without an answer rejects. The component shows its error state, and the message
+  names the method, which tells you which answer the test still needs.
+- `daemon.emit(event)` delivers an event to every subscriber, for example `JobCompleted`.
+
+### Helpers
+
+- `mount`, `mountExplorer`, `mountApp`: render and wait for the first results. Call `cleanup` in
+  `afterEach`: it unmounts, closes dialogs and toasts, and clears cached queries.
+- `button`, `byRole`, `byText`, `allByRole`: find elements by what the user reads.
+- `click`, `doubleClick`, `contextMenu`, `type`, `press`: interact through DOM events.
+- `waitFor`, `waitForText`: wait for a result. A timeout prints the page text.
+- `fakePlatform({...})`: a host where only the named capabilities exist, as on the web.
+- `captureMenus()`: receives context menus the way the desktop host does. Read the labels with
+  `labels()` and run an item with `choose(label)`.
+- `openDialog(() => useSomeDialog())`: opens a dialog from the dialog manager.
+- `fakeLayout()`: gives every element a size. happy-dom does no layout, so a virtualised list
+  renders no rows without it. `mountApp` calls it for you.
+
+### Rules
+
+- Assert what the user sees and what was sent to the daemon. Do not assert markup or class names.
+- Do not replace hooks or contexts with `mock.module`: module mocks leak into other test files.
+  The harness replaces one module only, the file-type icon map, which needs Vite.
+- CI runs each test file in its own process and takes the list from the `bun test` lines in
+  `.github/workflows/ci.yml`. A new test file runs in CI, and counts toward coverage, only after
+  you add its line there.
+- Run one file with `bun test packages/interface/src/<path>.test.tsx`. Measure the package with
+  `scripts/coverage-frontend.sh` followed by `scripts/coverage-report.py`.
+
 ## Examples
 
 For complete examples, refer to:

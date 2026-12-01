@@ -678,8 +678,14 @@ async fn interrupted_jobs_are_settled_on_restart_and_resume_by_request() -> Test
 	let handle: JobHandle = jobs.get_job(resumable).await.expect("resumed job is live");
 	// The job picked up the saved count instead of starting over.
 	assert_eq!(counted(&handle.wait().await?), (80, Some(saved.done)));
-	let info = jobs.get_job_info(resumable.0).await?.expect("job row");
-	assert_eq!(info.status, JobStatus::Completed);
+	// The handle resolves before the manager records the final status, so wait for it.
+	wait_until("completed job info", Duration::from_secs(10), || async {
+		matches!(
+			jobs.get_job_info(resumable.0).await,
+			Ok(Some(info)) if info.status == JobStatus::Completed
+		)
+	})
+	.await;
 	wait_until("completed row", Duration::from_secs(10), || async {
 		job_status(&library, resumable).await == Some(JobStatus::Completed)
 	})
