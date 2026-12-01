@@ -32,6 +32,7 @@ const {WingDriveProvider, queryClient} = await import('@wingdrive/ts-client/hook
 const {PlatformProvider} = await import('../contexts/PlatformContext');
 const {ServerContext} = await import('../contexts/ServerContext');
 const {i18n} = await import('../i18n');
+const {dialogManager, toast} = await import('@wingdrive/primitives');
 
 queryClient.setDefaultOptions({queries: {retry: false, gcTime: 0}, mutations: {retry: false}});
 
@@ -198,6 +199,13 @@ export async function mount(element: ReactElement, options: MountOptions = {}): 
 /** Unmount everything and drop cached queries. Call from `afterEach`. */
 export function cleanup() {
 	while (mounted.length) mounted.pop()!.unmount();
+	// Dialogs and toasts live in module state, outside any React tree.
+	for (const [id] of dialogManager.getComponents()) {
+		// The manager only removes a dialog that is closed.
+		dialogManager.setState(id, {open: false});
+		dialogManager.remove(id);
+	}
+	(toast as {dismiss?: () => void}).dismiss?.();
 	queryClient.clear();
 	document.body.innerHTML = '';
 }
@@ -406,4 +414,93 @@ export async function contextMenu(element: Element) {
 		element.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 10, clientY: 20}));
 	});
 	await settle(2);
+}
+
+/** Run a function that opens a dialog (or changes state outside React) and wait for the result. */
+export async function run(change: () => unknown) {
+	await act(async () => {
+		await change();
+	});
+	await settle(3);
+}
+
+/**
+ * Open a dialog through its `use...Dialog()` function. The dialog manager returns a
+ * promise that settles when the dialog closes, so it is not awaited here.
+ */
+export async function openDialog(open: () => unknown) {
+	await act(async () => {
+		void open();
+	});
+	await settle(3);
+}
+
+/** Buttons, inputs and text of the page, for an error message or while writing a test. */
+export function describePage() {
+	const label = (element: Element) =>
+		element.textContent?.trim() || element.getAttribute('aria-label') || element.getAttribute('title') || '';
+	return {
+		text: document.body.textContent ?? '',
+		buttons: allByRole('button').map(label),
+		inputs: [...document.body.querySelectorAll<HTMLInputElement>('input,textarea,select')].map(
+			input => `${input.tagName.toLowerCase()}[${input.getAttribute('type') ?? ''}] ${input.name || input.placeholder || input.getAttribute('aria-label') || ''}=${input.value}`
+		)
+	};
+}
+
+/**
+ * Give every element a size. happy-dom does no layout, so virtualised lists see a
+ * viewport of zero and render no rows. With this, each element measures
+ * `width` x `height` and a `ResizeObserver` reports that size once on observe.
+ * Returns a function that restores the defaults.
+ */
+export function fakeLayout(width = 1200, height = 800) {
+	const prototype = HTMLElement.prototype;
+	const names = ['offsetWidth', 'offsetHeight', 'clientWidth', 'clientHeight', 'scrollWidth', 'scrollHeight'] as const;
+	const previous = names.map(name => Object.getOwnPropertyDescriptor(prototype, name));
+	for (const name of names) {
+		Object.defineProperty(prototype, name, {
+			configurable: true,
+			get: () => (name.endsWith('Width') ? width : height)
+		});
+	}
+	const previousRect = prototype.getBoundingClientRect;
+	prototype.getBoundingClientRect = () =>
+		({x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, width, height, toJSON() {}}) as DOMRect;
+
+	const previousObserver = globalThis.ResizeObserver;
+	class ImmediateResizeObserver {
+		constructor(private callback: ResizeObserverCallback) {}
+		observe(target: Element) {
+			const size = {inlineSize: width, blockSize: height};
+			const entry = {
+				target,
+				contentRect: target.getBoundingClientRect(),
+				borderBoxSize: [size],
+				contentBoxSize: [size],
+				devicePixelContentBoxSize: [size]
+			} as unknown as ResizeObserverEntry;
+			queueMicrotask(() => this.callback([entry], this as unknown as ResizeObserver));
+		}
+		unobserve() {}
+		disconnect() {}
+	}
+	globalThis.ResizeObserver = ImmediateResizeObserver as unknown as typeof ResizeObserver;
+
+	return () => {
+		names.forEach((name, index) => {
+			const descriptor = previous[index];
+			if (descriptor) Object.defineProperty(prototype, name, descriptor);
+			else delete (prototype as unknown as Record<string, unknown>)[name];
+		});
+		prototype.getBoundingClientRect = previousRect;
+		globalThis.ResizeObserver = previousObserver;
+	};
+}
+
+export async function doubleClick(element: Element) {
+	await act(async () => {
+		element.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true, button: 0, detail: 2}));
+	});
+	await settle(3);
 }

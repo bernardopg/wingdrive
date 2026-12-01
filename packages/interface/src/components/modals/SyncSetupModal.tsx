@@ -45,17 +45,9 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
     useState<RemoteLibraryInfo | null>(null);
 
   // Get current device info and library
-  const { data: coreStatus, isLoading, error, isFetching } = useCoreQuery({
+  const { data: coreStatus } = useCoreQuery({
     type: "core.status",
     input: null as any, // Unit type () in Rust = null in JSON
-  });
-
-  console.log({
-    coreStatus,
-    isLoading,
-    error: error?.message || error,
-    isFetching,
-    hasData: !!coreStatus
   });
 
   const currentLibraryId = client.getCurrentLibraryId();
@@ -105,12 +97,6 @@ function SyncSetupDialog(props: SyncSetupDialogProps) {
   };
 
   const handleConfirm = async () => {
-    console.log("Confirming sync setup", {
-      selectedDevice,
-      selectedAction,
-      currentLibraryId,
-      currentDeviceId,
-    });
     if (
       !selectedDevice ||
       !selectedAction ||
