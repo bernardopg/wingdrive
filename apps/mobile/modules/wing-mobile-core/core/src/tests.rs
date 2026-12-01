@@ -1,0 +1,127 @@
+use serde_json::{json, Value};
+
+use super::{
+	convert_daemon_response_to_jsonrpc, convert_jsonrpc_to_daemon_request, DaemonError,
+	DaemonRequest, DaemonResponse, JsonRpcRequest,
+};
+
+fn request(method: &str, params: Value) -> JsonRpcRequest {
+	serde_json::from_value(json!({
+		"jsonrpc": "2.0",
+		"method": method,
+		"params": params,
+		"id": "mobile-42"
+	}))
+	.expect("valid request envelope")
+}
+
+#[test]
+fn core_query_normalizes_empty_object_without_a_library() {
+	let (request, id) =
+		convert_jsonrpc_to_daemon_request(&request("query:core.status", json!({ "input": {} })))
+			.expect("valid query");
+	let DaemonRequest::Query {
+		method,
+		library_id,
+		payload,
+	} = request
+	else {
+		panic!("expected a query");
+	};
+	assert_eq!(id, "mobile-42");
+	assert_eq!(method, "query:core.status");
+	assert_eq!(library_id, None);
+	assert_eq!(payload, Value::Null);
+}
+
+#[test]
+fn library_query_preserves_wire_path_and_scope() {
+	let library = "de305d54-75b4-431b-adb2-eb6b9e546014";
+	let input = json!({ "path": { "Physical": { "device_slug": "test-phone", "path": "/DCIM/Photo album" } } });
+	let (request, id) = convert_jsonrpc_to_daemon_request(&request(
+		"query:files.directory_listing",
+		json!({ "input": input, "library_id": library }),
+	))
+	.expect("valid library query");
+	let DaemonRequest::Query {
+		method,
+		library_id,
+		payload,
+	} = request
+	else {
+		panic!("expected a query");
+	};
+	assert_eq!(id, "mobile-42");
+	assert_eq!(method, "query:files.directory_listing");
+	assert_eq!(
+		library_id.map(|id| id.to_string()).as_deref(),
+		Some(library)
+	);
+	assert_eq!(payload, input);
+}
+
+#[test]
+fn action_preserves_the_empty_object_input() {
+	let (request, _) = convert_jsonrpc_to_daemon_request(&request(
+		"action:network.pair.generate.input",
+		json!({ "input": {}, "library_id": null }),
+	))
+	.expect("valid action");
+	let DaemonRequest::Action {
+		method,
+		library_id,
+		payload,
+	} = request
+	else {
+		panic!("expected an action");
+	};
+	assert_eq!(method, "action:network.pair.generate.input");
+	assert_eq!(library_id, None);
+	assert_eq!(payload, json!({}));
+}
+
+#[test]
+fn rejects_unregistered_prefix_and_malformed_library_scope() {
+	let unsupported = request("event:subscribe", json!({ "input": null }));
+	assert_eq!(
+		convert_jsonrpc_to_daemon_request(&unsupported).unwrap_err(),
+		"Invalid method prefix: event:subscribe"
+	);
+	let malformed_scope = request(
+		"query:files.directory_listing",
+		json!({ "input": null, "library_id": "missing-uuid" }),
+	);
+	assert!(convert_jsonrpc_to_daemon_request(&malformed_scope)
+		.unwrap_err()
+		.starts_with("Invalid library ID:"));
+}
+
+#[test]
+fn successful_response_preserves_id_and_explicit_null_result() {
+	let response =
+		convert_daemon_response_to_jsonrpc(DaemonResponse::JsonOk(Value::Null), "42".into());
+	assert_eq!(
+		serde_json::to_value(response).unwrap(),
+		json!({ "jsonrpc": "2.0", "id": "42", "result": null })
+	);
+}
+
+#[test]
+fn daemon_errors_and_unsupported_responses_omit_result() {
+	for (response, message) in [
+		(
+			DaemonResponse::Error(DaemonError::OperationFailed("volume missing".into())),
+			"Operation failed: volume missing",
+		),
+		(DaemonResponse::Pong, "Unsupported response type"),
+	] {
+		let response = convert_daemon_response_to_jsonrpc(response, "42".into());
+		assert_eq!(
+			serde_json::to_value(response).unwrap(),
+			json!({
+				"jsonrpc": "2.0", "id": "42",
+				"error": { "code": -32603, "message": message }
+			})
+		);
+	}
+}
