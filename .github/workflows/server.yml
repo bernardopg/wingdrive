@@ -4,12 +4,11 @@ on:
   push:
     tags: ["v*"]
   # Pull requests that touch the image only build it, so a broken Dockerfile or
-  # compose file fails the pull request instead of the next release.
+  # compose file fails the pull request instead of the next release. There is no `paths`
+  # filter here: the image checks are required checks, and a workflow that does not start
+  # leaves a required check waiting forever. The `recipe` job decides instead, and a job it
+  # skips counts as passed.
   pull_request:
-    paths:
-      - "apps/server/**"
-      - ".dockerignore"
-      - ".github/workflows/server.yml"
   # Publishes the dispatched ref under a release tag, for a release whose image build failed.
   # The image is built from the ref that is dispatched, not from the tag.
   workflow_dispatch:
@@ -30,7 +29,8 @@ concurrency:
 jobs:
   check:
     name: Check server image
-    if: github.event_name == 'pull_request'
+    needs: recipe
+    if: github.event_name == 'pull_request' && needs.recipe.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -83,8 +83,9 @@ jobs:
           docker exec wingdrive-check wing --version
           docker exec wingdrive-check wing --data-dir /data status
 
-  # Whether the pull request changes how the image is built. Source changes under apps/server
-  # compile the same on both architectures, so only the build recipe needs the arm64 run.
+  # What the pull request changes: the image at all (`image`), and how it is built (`changed`).
+  # Source changes under apps/server compile the same on both architectures, so only the build
+  # recipe needs the arm64 run.
   recipe:
     name: Detect image build changes
     if: github.event_name == 'pull_request'
@@ -93,6 +94,7 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
+      image: ${{ steps.files.outputs.image }}
       changed: ${{ steps.files.outputs.changed }}
     steps:
       - name: List changed files
@@ -102,6 +104,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
+          # Anything in the image: the amd64 check builds and starts it.
+          if grep -qE '^(apps/server/|\.dockerignore$|\.github/workflows/server\.yml$)' <<< "$files"; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The build recipe only: the arm64 check.
           if grep -qxE 'apps/server/Dockerfile|\.dockerignore|\.github/workflows/server\.yml' <<< "$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
