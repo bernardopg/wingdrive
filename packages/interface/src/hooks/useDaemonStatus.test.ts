@@ -6,7 +6,8 @@ const connected: DaemonStatus = {
 	isChecking: false,
 	isInstalled: false,
 	isStarting: false,
-	startupTimedOut: false
+	startupTimedOut: false,
+	lastError: null
 };
 
 test('a poll that changes nothing keeps the same status object', () => {

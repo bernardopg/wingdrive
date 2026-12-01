@@ -9,6 +9,8 @@ export interface DaemonStatus {
 	isStarting: boolean;
 	/** Startup waited longer than STARTUP_TIMEOUT_MS without a connection. */
 	startupTimedOut: boolean;
+	/** Why the last start, install or uninstall failed; null after one that worked. */
+	lastError: string | null;
 }
 
 /**
@@ -39,6 +41,7 @@ export function useDaemonStatus() {
 		isInstalled: false,
 		isStarting: isTauri, // Only Tauri starts in "starting" state
 		startupTimedOut: false,
+		lastError: null,
 	});
 
 	useEffect(() => {
@@ -99,7 +102,6 @@ export function useDaemonStatus() {
 
 		const setupListeners = async () => {
 			const unlistenConnected = await platform.onDaemonConnected?.(() => {
-				console.log('[useDaemonStatus] daemon-connected event received');
 				if (mounted) {
 					hasEverConnected.current = true;
 				setStatus(prev => patchStatus(prev, {
@@ -112,7 +114,6 @@ export function useDaemonStatus() {
 			});
 
 			const unlistenDisconnected = await platform.onDaemonDisconnected?.(() => {
-				console.log('[useDaemonStatus] daemon-disconnected event received');
 				if (mounted) {
 				setStatus(prev => patchStatus(prev, {
 					isConnected: false,
@@ -127,7 +128,6 @@ export function useDaemonStatus() {
 			});
 
 			const unlistenStarting = await platform.onDaemonStarting?.(() => {
-				console.log('[useDaemonStatus] daemon-starting event received');
 				if (mounted) {
 					setStatus(prev => patchStatus(prev, {
 						isChecking: true,
@@ -149,7 +149,6 @@ export function useDaemonStatus() {
 		const checkInstallation = async () => {
 			try {
 				const installed = await platform.checkDaemonInstalled?.();
-				console.log('[useDaemonStatus] checkInstallation result:', installed);
 				if (mounted) {
 					setStatus(prev => patchStatus(prev, {
 						isInstalled: installed ?? false,
@@ -180,42 +179,67 @@ export function useDaemonStatus() {
 		const fallbackInterval = setInterval(checkDaemonStatus, 3000);
 		// The connected event can fire before the listener above is registered,
 		// so poll quickly until the first connection instead of waiting up to 3 s.
-		if (!hasEverConnected.current) startupInterval = setInterval(checkDaemonStatus, 100);
+		// The fast poll ends with the startup wait; the 3 s poll goes on.
+		let startupTimer: ReturnType<typeof setTimeout> | undefined;
+		if (!hasEverConnected.current) {
+			startupInterval = setInterval(checkDaemonStatus, 100);
+			startupTimer = setTimeout(() => clearInterval(startupInterval), STARTUP_TIMEOUT_MS);
+		}
 
 		return () => {
 			mounted = false;
 			clearInterval(fallbackInterval);
 			clearInterval(startupInterval);
+			clearTimeout(startupTimer);
 			listenerCleanup?.();
 		};
 	}, [platform]);
 
+	const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 	const startDaemon = async () => {
 		try {
 			await platform.startDaemonProcess?.();
+			setStatus(prev => patchStatus(prev, {lastError: null}));
 		} catch (error) {
 			console.error('Failed to start daemon:', error);
 			setStatus(prev => patchStatus(prev, {
 				isChecking: false,
+				lastError: describe(error),
 			}));
 		}
 	};
 
 	const installAndStartDaemon = async (): Promise<boolean> => {
-		console.log('[useDaemonStatus] installAndStartDaemon called');
 		try {
-			console.log('[useDaemonStatus] Calling platform.installDaemonService()');
 			await platform.installDaemonService?.();
-			console.log('[useDaemonStatus] installDaemonService completed, updating isInstalled state');
 			setStatus(prev => patchStatus(prev, {
 				isInstalled: true,
+				lastError: null,
 			}));
 			return true;
 		} catch (error) {
 			console.error('[useDaemonStatus] Failed to install daemon service:', error);
 			setStatus(prev => patchStatus(prev, {
 				isChecking: false,
+				lastError: describe(error),
 			}));
+			return false;
+		}
+	};
+
+	/** Removes the login service. The running daemon is left alone. */
+	const uninstallDaemon = async (): Promise<boolean> => {
+		try {
+			await platform.uninstallDaemonService?.();
+			setStatus(prev => patchStatus(prev, {
+				isInstalled: false,
+				lastError: null,
+			}));
+			return true;
+		} catch (error) {
+			console.error('[useDaemonStatus] Failed to uninstall daemon service:', error);
+			setStatus(prev => patchStatus(prev, {lastError: describe(error)}));
 			return false;
 		}
 	};
@@ -224,5 +248,6 @@ export function useDaemonStatus() {
 		...status,
 		startDaemon,
 		installAndStartDaemon,
+		uninstallDaemon,
 	};
 }

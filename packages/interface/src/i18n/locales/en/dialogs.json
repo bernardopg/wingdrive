@@ -382,7 +382,8 @@
 		"startForeground": "Start the daemon in foreground mode (see logs)",
 		"stopGracefully": "Stop the daemon gracefully",
 		"installOnLogin": "Install daemon to start automatically on login (macOS/Linux)",
-		"startingWingDrive": "Starting WingDrive"
+		"startingWingDrive": "Starting WingDrive",
+		"actionFailed": "That did not work: {{error}}"
 	},
 	"demo": {
 		"windowUnavailable": "Window management not available on this platform",
