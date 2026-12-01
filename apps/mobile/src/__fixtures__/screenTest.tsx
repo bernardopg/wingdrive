@@ -1,9 +1,11 @@
 /// <reference types="bun" />
 
-import { afterEach, mock } from "bun:test";
+import { afterEach, beforeEach, mock } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, type MouseEvent, type ReactNode } from "react";
+import { act, useEffect, useRef, type MouseEvent, type ReactNode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { AlertButton, AppStateStatus } from "react-native";
 import { asyncStorage } from "../stores/__fixtures__/asyncStorage";
 
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
@@ -23,23 +25,36 @@ export function Text({ children, className }: NativeProps) {
 	return <span className={className}>{children}</span>;
 }
 
-function Pressable({ children, className, disabled, onPress }: NativeProps & {
+function Pressable({ children, className, disabled, onPress, onLongPress, accessibilityLabel }: Omit<NativeProps, "children"> & {
+	children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
 	disabled?: boolean;
 	onPress?: (event: MouseEvent) => void;
+	onLongPress?: () => void;
+	accessibilityLabel?: string;
 }) {
 	return (
 		<div
 			role="button"
 			className={className}
+			aria-label={accessibilityLabel}
 			aria-disabled={disabled}
-			onClick={disabled ? undefined : onPress}
+			onContextMenu={disabled ? undefined : (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				onLongPress?.();
+			}}
+			onClick={(event) => {
+				event.stopPropagation();
+				if (!disabled) onPress?.(event);
+			}}
 		>
-			{children}
+			{typeof children === "function" ? children({ pressed: false }) : children}
 		</div>
 	);
 }
 
-function TextInput({ value, placeholder, editable, onChangeText }: {
+function TextInput({ ref, value, placeholder, editable, onChangeText }: {
+	ref?: Ref<HTMLInputElement>;
 	value?: string;
 	placeholder?: string;
 	editable?: boolean;
@@ -47,6 +62,7 @@ function TextInput({ value, placeholder, editable, onChangeText }: {
 }) {
 	return (
 		<input
+			ref={ref}
 			value={value ?? ""}
 			placeholder={placeholder}
 			disabled={editable === false}
@@ -55,7 +71,39 @@ function TextInput({ value, placeholder, editable, onChangeText }: {
 	);
 }
 
-export const alert = mock();
+export const alert = mock<(title: string, message?: string, buttons?: AlertButton[]) => void>();
+export const openURL = mock(async (_url: string) => {});
+export const openSettings = mock(async () => {});
+export const permission = mock(async (_permission: string) => "granted");
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+export const removeAppStateListener = mock((listener: (state: AppStateStatus) => void) =>
+	appStateListeners.delete(listener),
+);
+
+export function changeAppState(state: AppStateStatus) {
+	return act(async () => {
+		for (const listener of appStateListeners) listener(state);
+	});
+}
+
+function FlatList<T>({ data, keyExtractor, renderItem, ListEmptyComponent, onRefresh }: {
+	data?: readonly T[];
+	keyExtractor: (item: T, index: number) => string;
+	renderItem: (row: { item: T; index: number }) => ReactNode;
+	ListEmptyComponent?: ReactNode;
+	onRefresh?: () => void;
+}) {
+	return <div>
+		{onRefresh && <button onClick={onRefresh}>Refresh</button>}
+		{data?.length
+			? data.map((item, index) => <div key={keyExtractor(item, index)}>{renderItem({ item, index })}</div>)
+			: ListEmptyComponent}
+	</div>;
+}
+
+function ScrollView({ children, refreshControl }: NativeProps & { refreshControl?: ReactNode }) {
+	return <div>{refreshControl}{children}</div>;
+}
 const platform = { OS: "android", Version: 35, select: (options: { android?: unknown; default?: unknown }) => options.android ?? options.default };
 
 mock.module("react-native", () => ({
@@ -64,12 +112,22 @@ mock.module("react-native", () => ({
 	Pressable,
 	TouchableOpacity: Pressable,
 	TextInput,
-	ScrollView: View,
-	FlatList: () => null,
+	ScrollView,
+	FlatList,
+	RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => <button onClick={onRefresh}>Refresh</button>,
 	Image: () => null,
 	ActivityIndicator: () => <span role="progressbar" />,
-	Switch: () => null,
-	Modal: ({ visible, children }: NativeProps & { visible: boolean }) =>
+	Switch: ({ value, onValueChange }: { value: boolean; onValueChange: (value: boolean) => void }) =>
+		<input type="checkbox" role="switch" checked={value} onChange={(event) => onValueChange(event.target.checked)} />,
+	AppState: {
+		addEventListener: (_event: string, listener: (state: AppStateStatus) => void) => {
+			appStateListeners.add(listener);
+			return { remove: () => removeAppStateListener(listener) };
+		},
+	},
+	Linking: { openURL, openSettings },
+	PermissionsAndroid: { request: permission, PERMISSIONS: { POST_NOTIFICATIONS: "android.permission.POST_NOTIFICATIONS" } },
+	Modal: ({ visible = true, children }: NativeProps & { visible?: boolean }) =>
 		visible ? <div role="dialog">{children}</div> : null,
 	Alert: { alert },
 	Platform: platform,
@@ -77,6 +135,7 @@ mock.module("react-native", () => ({
 	Dimensions: { get: () => ({ width: 400, height: 800 }) },
 }));
 
+export const screenQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const insets = { top: 24, bottom: 16, left: 0, right: 0 };
 mock.module("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => insets }));
 
@@ -113,6 +172,48 @@ mock.module("expo-camera", () => ({
 	},
 }));
 
+export const router = { push: mock(), navigate: mock(), replace: mock(), back: mock(), canGoBack: mock(() => true) };
+export let routeParams: Record<string, string> = {};
+export function setRouteParams(params: Record<string, string>) {
+	routeParams = params;
+}
+
+// These modules need React Native, Expo, or Metro to load.
+mock.module("expo-router", () => ({
+	useRouter: () => router,
+	useLocalSearchParams: () => routeParams,
+	useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
+	useIsFocused: () => true,
+}));
+mock.module("expo-blur", () => ({ BlurView: View }));
+mock.module("expo-image", () => ({
+	Image: ({ source }: { source?: { uri: string } }) => <img src={source?.uri} />,
+}));
+mock.module("@callstack/liquid-glass", () => ({ isLiquidGlassSupported: false, LiquidGlassView: View }));
+mock.module("@react-native-community/slider", () => ({ default: () => null }));
+mock.module("@dev-plugins/react-query", () => ({ useReactQueryDevTools: () => {} }));
+const iconNames = [
+	"ArrowLeft", "ArrowSquareOut", "ArrowsLeftRight", "CaretDown", "CaretRight", "Clock", "Copy", "FolderPlus",
+	"Folders", "FunnelSimple", "HardDrive", "Heart", "List", "MagnifyingGlass", "MapPin", "PencilSimple",
+	"ShareNetwork", "Tag", "Trash", "X",
+];
+mock.module("phosphor-react-native", () => ({
+	...Object.fromEntries(iconNames.map((name) => [name, () => null])),
+	CircleNotch: () => <span>Running jobs</span>,
+	ListBullets: () => <span>Jobs history</span>,
+}));
+mock.module("react-native-reanimated", () => ({
+	default: { View, Text, ScrollView },
+	useSharedValue: (value: number) => useRef({ value }).current,
+	useAnimatedScrollHandler: () => undefined,
+	useAnimatedStyle: () => undefined,
+	withTiming: (value: number) => value,
+	withRepeat: (value: number) => value,
+	Easing: { out: () => undefined, bezier: () => undefined },
+	interpolate: () => 0,
+	Extrapolation: { CLAMP: "clamp" },
+}));
+
 export function scanQR(...codes: string[]) {
 	const listener = scanCode;
 	if (!listener) throw new Error("Camera scanner is closed");
@@ -131,18 +232,24 @@ export const screen = {
 			document.body.append(container);
 			root = createRoot(container);
 		}
-		await act(async () => root?.render(element));
+		await act(async () => root?.render(<QueryClientProvider client={screenQueryClient}>{element}</QueryClientProvider>));
+	},
+	async unmount() {
+		await act(async () => root?.unmount());
+		container?.remove();
+		root = undefined;
+		container = undefined;
 	},
 	text() {
 		return container?.textContent ?? "";
 	},
 	button(label: string) {
-		const buttons = container?.querySelectorAll<HTMLElement>('[role="button"]');
+		const buttons = container?.querySelectorAll<HTMLElement>('button, [role="button"]');
 		const button = [...(buttons ?? [])].find((node) => {
-			if (node.querySelector('[role="button"]')) return false;
+			if (node.getAttribute("aria-label") === label) return true;
 			return node.textContent?.trim() === label
-				|| [...node.querySelectorAll("span")].some((child) => child.textContent === label)
-				|| [...node.querySelectorAll("input")].some((child) => child.placeholder === label);
+				|| [...node.querySelectorAll("span")].some((child) => child.textContent === label && child.closest('[role="button"]') === node)
+				|| [...node.querySelectorAll("input")].some((child) => child.placeholder === label && child.closest('[role="button"]') === node);
 		});
 		if (!button) throw new Error(`Button not found: ${label}`);
 		return button;
@@ -151,9 +258,25 @@ export const screen = {
 		const button = screen.button(label);
 		await act(async () => button.click());
 	},
+	async longPress(label: string) {
+		const button = screen.button(label);
+		await act(async () => button.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+	},
+	async toggle(label: string) {
+		const labels = [...(container?.querySelectorAll("span") ?? [])];
+		const control = labels.find((node) => node.textContent === label)
+			?.closest("div.flex-row")?.querySelector<HTMLInputElement>('[role="switch"]');
+		if (!control) throw new Error(`Switch not found: ${label}`);
+		await act(async () => control.click());
+	},
+	async confirmAlert(label: string) {
+		const action = alert.mock.lastCall?.[2]?.find((button) => button.text === label)?.onPress;
+		if (!action) throw new Error(`Alert action not found: ${label}`);
+		await act(async () => action());
+	},
 	async enter(placeholder: string, text: string) {
 		const input = [...(container?.querySelectorAll("input") ?? [])]
-			.find((node) => node.placeholder === placeholder);
+			.find((node) => node.type === "text" && node.placeholder === placeholder);
 		if (!input) throw new Error(`Input not found: ${placeholder}`);
 		await act(async () => {
 			input.value = text;
@@ -162,13 +285,24 @@ export const screen = {
 	},
 };
 
-afterEach(async () => {
-	await act(async () => root?.unmount());
-	container?.remove();
-	root = undefined;
-	container = undefined;
-	alert.mockClear();
-	copyText.mockClear();
-	requestCamera.mockReset().mockResolvedValue({ granted: true });
-	scanCode = undefined;
-});
+export function registerScreen() {
+	beforeEach(() => {
+		for (const method of Object.values(router)) method.mockClear();
+		router.canGoBack.mockReturnValue(true);
+		setRouteParams({});
+		openURL.mockReset().mockResolvedValue();
+		openSettings.mockReset().mockResolvedValue();
+		removeAppStateListener.mockClear();
+		permission.mockReset().mockResolvedValue("granted");
+	});
+
+	afterEach(async () => {
+		await screen.unmount();
+		appStateListeners.clear();
+		screenQueryClient.clear();
+		alert.mockClear();
+		copyText.mockClear();
+		requestCamera.mockReset().mockResolvedValue({ granted: true });
+		scanCode = undefined;
+	});
+}

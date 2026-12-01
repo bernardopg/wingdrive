@@ -1,34 +1,9 @@
-import { useRef } from "react";
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { LibraryStatistics, Volume } from "@wingdrive/ts-client";
-import { screen, Text, View } from "../../__fixtures__/screenTest";
-import { queries, queryNormalized } from "../../__fixtures__/screenClient";
+import { router, screen } from "../../__fixtures__/screenTest";
+import { registerScreenTest, queries, queryNormalized } from "../../__fixtures__/screenClient";
 
-const router = { push: mock(), navigate: mock() };
-mock.module("expo-router", () => ({ useRouter: () => router }));
-mock.module("expo-blur", () => ({ BlurView: View }));
-mock.module("@callstack/liquid-glass", () => ({ isLiquidGlassSupported: false, LiquidGlassView: View }));
-mock.module("@react-native-community/slider", () => ({ default: () => null }));
-mock.module("phosphor-react-native", () => ({
-	CircleNotch: () => <span>Running jobs</span>,
-	ListBullets: () => <span>Jobs history</span>,
-	MagnifyingGlass: () => null,
-	X: () => null,
-}));
-mock.module("react-native-reanimated", () => ({
-	default: { View, Text, ScrollView: View },
-	useSharedValue: (value: number) => useRef({ value }).current,
-	useAnimatedScrollHandler: () => undefined,
-	useAnimatedStyle: () => undefined,
-	withTiming: (value: number) => value,
-	withRepeat: (value: number) => value,
-	Easing: { out: () => undefined },
-	interpolate: () => 0,
-	Extrapolation: { CLAMP: "clamp" },
-}));
-mock.module("../../hooks/useJobs", () => ({
-	useJobs: () => ({ jobs: [], activeJobCount: 0, hasRunningJobs: false }),
-}));
+registerScreenTest();
 
 const { default: OverviewRoute } = await import("../../app/(drawer)/(tabs)/overview");
 
@@ -55,11 +30,6 @@ const detected = {
 	total_capacity: 2 ** 31,
 	available_space: 2 ** 30,
 } satisfies Partial<Volume>;
-
-beforeEach(() => {
-	router.push.mockClear();
-	router.navigate.mockClear();
-});
 
 describe("Overview screen", () => {
 	test("distinguishes a loading query from a failed query with no cached library", async () => {

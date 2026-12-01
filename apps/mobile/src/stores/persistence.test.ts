@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { LANGUAGE_CHOICE_KEY } from "../i18n/language";
 
 import { asyncStorage, setStorageAvailable, storage } from "./__fixtures__/asyncStorage";
@@ -23,6 +23,8 @@ beforeEach(async () => {
 	storage.clear();
 	await i18n.changeLanguage("en");
 });
+
+afterEach(() => setStorageAvailable(true));
 
 describe("persisted explorer preferences", () => {
 	test("merges partial options for the same folder and leaves other folders at their defaults", () => {
