@@ -77,7 +77,7 @@ pub fn print_logo_colored() {
 
 /// Display a compact version of the logo
 pub fn print_compact_logo() {
-	println!("WingDrive CLI v2");
+	println!("WingDrive CLI {}", env!("CARGO_PKG_VERSION"));
 }
 
 #[cfg(test)]

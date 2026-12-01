@@ -230,7 +230,7 @@ fn saving_config_reports_an_unwritable_directory_without_touching_existing_data(
 }
 
 #[test]
-fn reset_removes_only_known_v2_data_and_preserves_other_files() {
+fn reset_removes_only_known_data_and_preserves_other_files() {
 	let root = tempfile::tempdir().unwrap();
 	for name in ["libraries", "logs", "job_logs", "backup"] {
 		std::fs::create_dir(root.path().join(name)).unwrap();
@@ -239,7 +239,7 @@ fn reset_removes_only_known_v2_data_and_preserves_other_files() {
 	for name in ["wingdrive.json", "device.json", "cli.json", "personal.txt"] {
 		std::fs::write(root.path().join(name), b"data").unwrap();
 	}
-	reset_wingdrive_v2_data(root.path()).unwrap();
+	reset_wingdrive_data(root.path()).unwrap();
 	for name in [
 		"libraries",
 		"logs",
@@ -256,7 +256,7 @@ fn reset_removes_only_known_v2_data_and_preserves_other_files() {
 			"{name}"
 		);
 	}
-	reset_wingdrive_v2_data(root.path()).unwrap();
+	reset_wingdrive_data(root.path()).unwrap();
 	assert_eq!(
 		std::fs::read(root.path().join("personal.txt")).unwrap(),
 		b"data"
@@ -342,8 +342,9 @@ fn top_level_aliases_and_command_shapes_parse() {
 	let cli = Cli::try_parse_from(["wing", "wings", "list"]).unwrap();
 	assert!(matches!(cli.command, Commands::Wings(WingsCmd::List)));
 
-	// Legacy network subcommand alias kept for compatibility.
-	let cli = Cli::try_parse_from(["wing", "network", "spacedrop", "pending"]).unwrap();
+	// The pre-rename name is gone; `wingdrop` is the only spelling.
+	assert!(Cli::try_parse_from(["wing", "network", "spacedrop", "pending"]).is_err());
+	let cli = Cli::try_parse_from(["wing", "network", "wingdrop", "pending"]).unwrap();
 	assert!(matches!(
 		cli.command,
 		Commands::Network(NetworkCmd::Wingdrop(_))

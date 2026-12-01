@@ -63,12 +63,18 @@ jobs:
           for _ in $(seq 1 60); do
             status="$(docker inspect --format '{{.State.Health.Status}}' wingdrive-check)"
             echo "health: $status"
-            [ "$status" = healthy ] && exit 0
+            [ "$status" = healthy ] && break
             [ "$status" = unhealthy ] && break
             sleep 5
           done
-          docker logs wingdrive-check
-          exit 1
+          if [ "$status" != healthy ]; then
+            docker logs wingdrive-check
+            exit 1
+          fi
+          # The image ships the CLI next to the server, and it reaches the daemon inside.
+          docker exec wingdrive-check wing-server --version
+          docker exec wingdrive-check wing --version
+          docker exec wingdrive-check wing --data-dir /data status
 
   image:
     name: Build native ${{ matrix.arch }} server

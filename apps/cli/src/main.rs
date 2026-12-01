@@ -82,22 +82,21 @@ use config_cmd::ConfigCmd;
 
 // OutputFormat is defined in context.rs and shared across domains
 
-/// Safely reset only WingDrive v2 specific files and directories
-/// This preserves any user data that might be in the data directory (like v1 backups)
-fn reset_wingdrive_v2_data(data_dir: &Path) -> Result<()> {
+/// Removes only the files and directories WingDrive itself writes.
+/// Anything else in the data directory (a backup, for example) stays.
+fn reset_wingdrive_data(data_dir: &Path) -> Result<()> {
 	let mut removed_items = Vec::new();
 	let mut errors = Vec::new();
 
-	// List of specific WingDrive v2 files and directories to remove
-	let v2_items = [
+	let owned_items = [
 		"wingdrive.json", // Main app config
 		"device.json",    // Device config
-		"libraries",      // All v2 libraries
+		"libraries",      // All libraries
 		"logs",           // Application logs
 		"job_logs",       // Job logs
 	];
 
-	for item in &v2_items {
+	for item in &owned_items {
 		let path = data_dir.join(item);
 		if path.exists() {
 			let result = if path.is_dir() {
@@ -128,7 +127,7 @@ fn reset_wingdrive_v2_data(data_dir: &Path) -> Result<()> {
 			removed_items.join(", ")
 		);
 	} else {
-		println!(" No WingDrive v2 data found to reset.");
+		println!(" No WingDrive data found to reset.");
 	}
 
 	if !errors.is_empty() {
@@ -143,7 +142,7 @@ fn reset_wingdrive_v2_data(data_dir: &Path) -> Result<()> {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "wing", about = "WingDrive v2 CLI (daemon client)")]
+#[command(name = "wing", version, about = "WingDrive CLI (daemon client)")]
 struct Cli {
 	/// Path to wingdrive data directory
 	#[arg(long)]
@@ -394,7 +393,7 @@ async fn main() -> Result<()> {
 			if reset {
 				use crate::util::confirm::confirm_or_abort;
 				confirm_or_abort(
-					" This will permanently delete WingDrive v2 data (libraries, settings, logs). Other files in the data directory will be preserved. Are you sure?",
+					" This will permanently delete WingDrive data (libraries, settings, logs). Other files in the data directory will be preserved. Are you sure?",
 					false
 				)?;
 			}
@@ -421,15 +420,15 @@ async fn main() -> Result<()> {
 			}
 
 			if reset {
-				println!("Resetting WingDrive v2 data...");
-				reset_wingdrive_v2_data(&data_dir)?;
+				println!("Resetting WingDrive data...");
+				reset_wingdrive_data(&data_dir)?;
 			}
 		}
 		Commands::Restart { foreground, reset } => {
 			if reset {
 				use crate::util::confirm::confirm_or_abort;
 				confirm_or_abort(
-					" This will permanently delete WingDrive v2 data (libraries, settings, logs) before restart. Other files in the data directory will be preserved. Are you sure?",
+					" This will permanently delete WingDrive data (libraries, settings, logs) before restart. Other files in the data directory will be preserved. Are you sure?",
 					false
 				)?;
 			}
@@ -453,8 +452,8 @@ async fn main() -> Result<()> {
 
 			// Reset data if requested
 			if reset {
-				println!("Resetting WingDrive v2 data...");
-				reset_wingdrive_v2_data(&data_dir)?;
+				println!("Resetting WingDrive data...");
+				reset_wingdrive_data(&data_dir)?;
 			}
 
 			// Wait a moment for cleanup
