@@ -56,7 +56,7 @@ class WingCoreService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!BackgroundSyncPrefs.isEnabled(this)) {
+        if (!BackgroundSyncPrefs.from(this).isEnabled()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -71,11 +71,12 @@ class WingCoreService : Service() {
     }
 
     private fun ensureCoreRunning() {
-        val dataDir = BackgroundSyncPrefs.dataDir(this) ?: return
+        val prefs = BackgroundSyncPrefs.from(this)
+        val dataDir = prefs.dataDir() ?: return
         try {
             // The core ignores a second initialization, so this is safe when the app already
             // started it.
-            val result = WingMobileCoreModule.initializeCore(dataDir, BackgroundSyncPrefs.deviceName(this))
+            val result = WingMobileCoreModule.initializeCore(dataDir, prefs.deviceName())
             if (result != 0) Log.w(TAG, "Core did not start from the service: $result")
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to start the core from the service: ${e.message}")
@@ -185,33 +186,5 @@ class WingCoreService : Service() {
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .build()
         }
-    }
-}
-
-/** The background choice and what the service needs to start the core without the app. */
-object BackgroundSyncPrefs {
-    private const val FILE = "wingdrive_background"
-    private const val KEY_ENABLED = "enabled"
-    private const val KEY_DATA_DIR = "data_dir"
-    private const val KEY_DEVICE_NAME = "device_name"
-
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-
-    fun isEnabled(context: Context) = prefs(context).getBoolean(KEY_ENABLED, false)
-
-    fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
-    }
-
-    fun dataDir(context: Context): String? = prefs(context).getString(KEY_DATA_DIR, null)
-
-    fun deviceName(context: Context): String? = prefs(context).getString(KEY_DEVICE_NAME, null)
-
-    fun rememberCoreArguments(context: Context, dataDir: String, deviceName: String?) {
-        prefs(context).edit()
-            .putString(KEY_DATA_DIR, dataDir)
-            .putString(KEY_DEVICE_NAME, deviceName)
-            .apply()
     }
 }
