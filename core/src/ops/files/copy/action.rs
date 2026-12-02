@@ -10,10 +10,11 @@ use crate::{
 	infra::{
 		action::{
 			builder::{ActionBuildError, ActionBuilder},
+			context::{sanitize_action_input, ActionContext, ActionContextProvider},
 			error::ActionError,
 			ConfirmationRequest, LibraryAction, ValidationResult,
 		},
-		job::handle::JobHandle,
+		job::{handle::JobHandle, types::JobPriority},
 	},
 };
 use serde::{Deserialize, Serialize};
@@ -443,11 +444,14 @@ impl LibraryAction for FileCopyAction {
 			}
 		}
 
+		// The job list and the job panel name the job after its first source; without this
+		// context they only knew a "file_copy" job and showed "Copying 'items'".
+		let action_context = self.create_action_context();
 		let job = FileCopyJob::new(self.sources, self.destination).with_options(options);
 
 		let job_handle = library
 			.jobs()
-			.dispatch(job)
+			.dispatch_with_priority(job, JobPriority::NORMAL, Some(action_context))
 			.await
 			.map_err(ActionError::Job)?;
 
@@ -455,6 +459,32 @@ impl LibraryAction for FileCopyAction {
 	}
 
 	fn action_kind(&self) -> &'static str {
+		"files.copy"
+	}
+}
+
+impl ActionContextProvider for FileCopyAction {
+	/// A move reports as `files.move`, so the job panel says "Moving" rather than "Copying".
+	fn create_action_context(&self) -> ActionContext {
+		let action_type = if self.options.delete_after_copy {
+			"files.move"
+		} else {
+			Self::action_type_name()
+		};
+		ActionContext::new(
+			action_type,
+			sanitize_action_input(self),
+			serde_json::json!({
+				"sources": self.sources.paths.len(),
+				"destination": self.destination.to_string(),
+			}),
+		)
+	}
+
+	fn action_type_name() -> &'static str
+	where
+		Self: Sized,
+	{
 		"files.copy"
 	}
 }
@@ -631,3 +661,38 @@ impl FileCopyAction {
 
 // Register with the action-centric registry
 crate::register_library_action!(FileCopyAction, "files.copy");
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn action(delete_after_copy: bool) -> FileCopyAction {
+		FileCopyAction {
+			sources: WingPathBatch {
+				paths: vec![WingPath::local(PathBuf::from("/data/notes.txt"))],
+			},
+			destination: WingPath::local(PathBuf::from("/backup")),
+			options: CopyOptions {
+				delete_after_copy,
+				..CopyOptions::default()
+			},
+			on_conflict: None,
+		}
+	}
+
+	/// The job panel reads the first source from this context to title the job.
+	#[test]
+	fn the_job_context_names_the_first_source() {
+		let context = action(false).create_action_context();
+		assert_eq!(context.action_type, "files.copy");
+		assert_eq!(
+			context.action_input["sources"]["paths"][0]["Physical"]["path"],
+			"/data/notes.txt"
+		);
+
+		assert_eq!(
+			action(true).create_action_context().action_type,
+			"files.move"
+		);
+	}
+}

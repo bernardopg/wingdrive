@@ -32,4 +32,22 @@ describe('resolveTypedPath', () => {
 		expect(resolveTypedPath('/tmp/~', '/home/me', cwd)).toBe('/tmp/~');
 		expect(resolveTypedPath('   ', '/home/me', cwd)).toBeNull();
 	});
+
+	test('keeps Windows drive and network paths absolute', () => {
+		const win = 'C:\\Users';
+		expect(resolveTypedPath('C:\\Users\\wing\\W2Deep', null, win)).toBe('C:\\Users\\wing\\W2Deep');
+		expect(resolveTypedPath('d:/Media/./Films', null, win)).toBe('D:\\Media\\Films');
+		expect(resolveTypedPath('C:', null, win)).toBe('C:\\');
+		expect(resolveTypedPath('\\\\nas\\share\\docs\\..', null, win)).toBe('\\\\nas\\share');
+		expect(resolveTypedPath('\\\\nas\\share\\..\\..', null, win)).toBe('\\\\nas\\share');
+	});
+
+	test('joins names typed in a Windows folder with a backslash', () => {
+		const win = 'C:\\Users\\wing';
+		expect(resolveTypedPath('Documents\\Notes', null, win)).toBe('C:\\Users\\wing\\Documents\\Notes');
+		expect(resolveTypedPath('..\\Public', null, win)).toBe('C:\\Users\\Public');
+		expect(resolveTypedPath('..\\..\\..\\..', null, win)).toBe('C:\\');
+		expect(resolveTypedPath('\\Windows', null, win)).toBe('C:\\Windows');
+		expect(resolveTypedPath('~\\Desktop', 'C:\\Users\\wing', win)).toBe('C:\\Users\\wing\\Desktop');
+	});
 });

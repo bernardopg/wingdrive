@@ -25,10 +25,12 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 /// A script written moments ago cannot be executed while another test thread
 /// is between `fork` and `exec`, because the child briefly holds the write
 /// handle. The error clears once that child has exec'd.
-async fn retry_busy<T>(mut attempt: impl AsyncFnMut() -> Result<T, String>) -> Result<T, String> {
+async fn retry_busy<T, E: std::fmt::Display>(
+	mut attempt: impl AsyncFnMut() -> Result<T, E>,
+) -> Result<T, E> {
 	for _ in 0..50 {
 		match attempt().await {
-			Err(error) if error.contains("Text file busy") => {
+			Err(error) if error.to_string().contains("Text file busy") => {
 				tokio::time::sleep(Duration::from_millis(20)).await
 			}
 			result => return result,
@@ -141,9 +143,13 @@ async fn a_daemon_that_exits_or_never_answers_is_reported() {
 	.await
 	.unwrap_err();
 	assert!(
-		error.starts_with("Packaged daemon exited during startup"),
+		error
+			.message
+			.starts_with("Packaged daemon exited during startup"),
 		"{error}"
 	);
+	// The "Daemon Did Not Start" screen shows this code after the process is gone.
+	assert_eq!(error.exit_code, Some(3));
 
 	let silent = script(dir.path(), "silent", "exec sleep 30");
 	let error = retry_busy(async || {
@@ -159,9 +165,12 @@ async fn a_daemon_that_exits_or_never_answers_is_reported() {
 	.await
 	.unwrap_err();
 	assert!(
-		error.starts_with("Daemon failed to start (connection not available"),
+		error
+			.message
+			.starts_with("Daemon failed to start (connection not available"),
 		"{error}"
 	);
+	assert_eq!(error.exit_code, None);
 
 	let error = retry_busy(async || {
 		spawn_daemon(
@@ -175,7 +184,10 @@ async fn a_daemon_that_exits_or_never_answers_is_reported() {
 	})
 	.await
 	.unwrap_err();
-	assert!(error.starts_with("Failed to start daemon"), "{error}");
+	assert!(
+		error.message.starts_with("Failed to start daemon"),
+		"{error}"
+	);
 }
 
 #[tokio::test]
@@ -383,7 +395,7 @@ async fn startup_waits_for_a_login_service_that_is_still_starting() {
 	assert!(
 		acquire_daemon(&closed_address().await, &base, None, &service)
 			.await
-			.is_none()
+			.is_err()
 	);
 
 	// A named instance never waits for the default instance's service.
@@ -429,7 +441,7 @@ async fn startup_spawns_its_own_daemon_or_waits_for_one_started_elsewhere() {
 	assert!(
 		acquire_daemon(&closed_address().await, &base, None, &failing)
 			.await
-			.is_none()
+			.is_err()
 	);
 }
 
