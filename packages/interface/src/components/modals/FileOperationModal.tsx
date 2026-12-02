@@ -54,6 +54,28 @@ function baseName(path: WingPath): string | null {
 	return p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
 }
 
+/** The folder a device path sits in, without a trailing separator. */
+function parentFolder(path: string): string {
+	const p = path.replace(/[\\/]+$/, '');
+	return p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
+}
+
+/**
+ * Whether every source already sits in the destination folder, as when a file is copied and
+ * pasted in the same folder. Paths read from the system clipboard carry the `local` device.
+ */
+function pastesIntoOwnFolder(sources: WingPath[], destination: WingPath): boolean {
+	if (!('Physical' in destination) || sources.length === 0) return false;
+	const folder = destination.Physical.path.replace(/[\\/]+$/, '');
+	return sources.every(
+		(source) =>
+			'Physical' in source &&
+			(source.Physical.device_slug === destination.Physical.device_slug ||
+				source.Physical.device_slug === 'local') &&
+			parentFolder(source.Physical.path) === folder
+	);
+}
+
 type ConflictResolution = 'Overwrite' | 'AutoModifyName' | 'Skip' | 'Abort';
 
 type DialogPhase =
@@ -86,8 +108,12 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 	const [operation, setOperation] = useState<'copy' | 'move'>(
 		props.operation
 	);
+	// A copy pasted next to its source would only be skipped; keep both, as file managers do.
+	const ownFolder = pastesIntoOwnFolder(props.sources, props.destination);
 	const [conflictResolution, setConflictResolution] =
-		useState<ConflictResolution>('Skip');
+		useState<ConflictResolution>(
+		ownFolder && props.operation === 'copy' ? 'AutoModifyName' : 'Skip'
+	);
 
 	const copyFiles = useLibraryMutation('files.copy');
 	const waitForJob = useWaitForJob();
@@ -189,11 +215,12 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 			return;
 		const existing = new Set(destListing.files.map((f) => baseName(f.wing_path)));
 		const clash = props.sources.some((source) => existing.has(baseName(source)));
-		if (!clash) {
+		// A copy into the sources' own folder needs no decision either: it keeps both.
+		if (!clash || (ownFolder && operation === 'copy')) {
 			autoStarted.current = true;
 			void submitRef.current?.();
 		}
-	}, [destListing, isFetchedAfterMount, props.confirmOnlyOnConflict, props.sources]);
+	}, [destListing, isFetchedAfterMount, props.confirmOnlyOnConflict, props.sources, ownFolder, operation]);
 
 	// Auto-close if invalid operation (must be in useEffect to avoid render loop)
 	useEffect(() => {
