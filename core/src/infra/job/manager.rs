@@ -28,6 +28,18 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 use wing_task_system::{TaskDispatcher, TaskHandle, TaskSystem};
 
+/// The progress a listing shows for a job.
+///
+/// A job's last progress report comes before its final step, so a finished
+/// indexer read 99% and a finished thumbnail job 0%. A completed job is done.
+fn shown_progress(status: JobStatus, progress: f32) -> f32 {
+	if status == JobStatus::Completed {
+		1.0
+	} else {
+		progress
+	}
+}
+
 async fn failure_reason(handle: &JobHandle) -> String {
 	handle
 		.failure()
@@ -1164,7 +1176,7 @@ impl JobManager {
 					name: format!("Job {}", job_id), // Use job ID as name for now
 					device_id,
 					status,
-					progress: progress_percentage,
+					progress: shown_progress(status, progress_percentage),
 					created_at: chrono::Utc::now(), // Running jobs use current time as fallback
 					started_at: Some(chrono::Utc::now()), // Running jobs have started
 					completed_at: None,
@@ -1282,7 +1294,7 @@ impl JobManager {
 				name: job_name,
 				device_id,
 				status: current_status,
-				progress: progress_percentage,
+				progress: shown_progress(current_status, progress_percentage),
 				created_at: chrono::Utc::now(), // Running jobs use current time as fallback
 				started_at: Some(chrono::Utc::now()), // Running jobs have started
 				completed_at: None,
@@ -1362,7 +1374,7 @@ impl JobManager {
 				name: j.name,
 				device_id,
 				status,
-				progress,
+				progress: shown_progress(status, progress),
 				created_at: j.created_at,
 				started_at: j.started_at,
 				completed_at: j.completed_at,
@@ -1416,7 +1428,7 @@ impl JobManager {
 				name: job_name,
 				device_id,
 				status,
-				progress,
+				progress: shown_progress(status, progress),
 				created_at: chrono::Utc::now(), // Running jobs use current time as fallback
 				started_at: Some(chrono::Utc::now()), // Running jobs have started
 				completed_at: None,             // Running jobs aren't completed yet
@@ -1458,7 +1470,7 @@ impl JobManager {
 				name: j.name,
 				device_id,
 				status,
-				progress,
+				progress: shown_progress(status, progress),
 				created_at: j.created_at,
 				started_at: j.started_at,
 				completed_at: j.completed_at,
@@ -2631,5 +2643,18 @@ impl CheckpointHandler for DbCheckpointHandler {
 			.await?;
 
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod shown_progress_tests {
+	use super::*;
+
+	#[test]
+	fn a_completed_job_shows_all_of_its_progress() {
+		assert_eq!(shown_progress(JobStatus::Completed, 0.0), 1.0);
+		assert_eq!(shown_progress(JobStatus::Completed, 0.99), 1.0);
+		assert_eq!(shown_progress(JobStatus::Running, 0.4), 0.4);
+		assert_eq!(shown_progress(JobStatus::Failed, 0.4), 0.4);
 	}
 }

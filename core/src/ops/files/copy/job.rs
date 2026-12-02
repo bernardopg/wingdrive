@@ -1547,31 +1547,10 @@ async fn selection_metadata(path: &std::path::Path) -> Result<std::fs::Metadata,
 /// Best effort: the copy is complete either way, so a failure is only logged.
 /// Links are left alone.
 async fn copy_modification_times(source: &std::path::Path, destination: &std::path::Path) {
-	fn apply(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
-		let metadata = std::fs::symlink_metadata(source)?;
-		if metadata.file_type().is_symlink() {
-			return Ok(());
-		}
-		if metadata.is_dir() {
-			// Children first: writing into a folder changes its own time.
-			for entry in std::fs::read_dir(source)? {
-				let entry = entry?;
-				let _ = apply(&entry.path(), &destination.join(entry.file_name()));
-			}
-		}
-		let modified = metadata.modified()?;
-		// Windows needs write access to set times; a read-only file on Unix
-		// only opens for reading, which is enough for its owner there.
-		let file = std::fs::OpenOptions::new()
-			.write(true)
-			.open(destination)
-			.or_else(|_| std::fs::File::open(destination))?;
-		file.set_modified(modified)
-	}
-
 	let (source, destination) = (source.to_path_buf(), destination.to_path_buf());
 	let shown = destination.clone();
-	match tokio::task::spawn_blocking(move || apply(&source, &destination)).await {
+	match tokio::task::spawn_blocking(move || keep_modification_times(&source, &destination)).await
+	{
 		Ok(Ok(())) => {}
 		Ok(Err(error)) => {
 			tracing::warn!(path = %shown.display(), %error, "Could not keep the modification time of a copy")
@@ -1580,6 +1559,46 @@ async fn copy_modification_times(source: &std::path::Path, destination: &std::pa
 			tracing::warn!(path = %shown.display(), %error, "Could not keep the modification time of a copy")
 		}
 	}
+}
+
+/// Puts the modification times of `source` on `destination`.
+///
+/// A move that renamed the source leaves nothing behind, and the rename kept
+/// the time on its own, so a source that is gone is not an error.
+fn keep_modification_times(
+	source: &std::path::Path,
+	destination: &std::path::Path,
+) -> std::io::Result<()> {
+	match std::fs::symlink_metadata(source) {
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+		Err(error) => Err(error),
+		Ok(_) => apply_modification_times(source, destination),
+	}
+}
+
+fn apply_modification_times(
+	source: &std::path::Path,
+	destination: &std::path::Path,
+) -> std::io::Result<()> {
+	let metadata = std::fs::symlink_metadata(source)?;
+	if metadata.file_type().is_symlink() {
+		return Ok(());
+	}
+	if metadata.is_dir() {
+		// Children first: writing into a folder changes its own time.
+		for entry in std::fs::read_dir(source)? {
+			let entry = entry?;
+			let _ = apply_modification_times(&entry.path(), &destination.join(entry.file_name()));
+		}
+	}
+	let modified = metadata.modified()?;
+	// Windows needs write access to set times; a read-only file on Unix
+	// only opens for reading, which is enough for its owner there.
+	let file = std::fs::OpenOptions::new()
+		.write(true)
+		.open(destination)
+		.or_else(|_| std::fs::File::open(destination))?;
+	file.set_modified(modified)
 }
 
 /// Count the items under `path` and add up their sizes, as the copy will see them.
@@ -1879,6 +1898,43 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_renamed_source_leaves_the_destination_time_alone() {
+		let dir = tempfile::tempdir().unwrap();
+		let destination = dir.path().join("moved.txt");
+		std::fs::write(&destination, b"data").unwrap();
+		let before = std::fs::metadata(&destination).unwrap().modified().unwrap();
+
+		keep_modification_times(&dir.path().join("gone.txt"), &destination).unwrap();
+
+		assert_eq!(
+			std::fs::metadata(&destination).unwrap().modified().unwrap(),
+			before
+		);
+	}
+
+	#[test]
+	fn a_copy_takes_the_time_of_its_source() {
+		let dir = tempfile::tempdir().unwrap();
+		let (source, destination) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+		std::fs::write(&source, b"data").unwrap();
+		std::fs::write(&destination, b"data").unwrap();
+		let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+		std::fs::File::options()
+			.write(true)
+			.open(&source)
+			.unwrap()
+			.set_modified(old)
+			.unwrap();
+
+		keep_modification_times(&source, &destination).unwrap();
+
+		assert_eq!(
+			std::fs::metadata(&destination).unwrap().modified().unwrap(),
+			old
+		);
+	}
 	use std::thread;
 
 	#[cfg(unix)]
