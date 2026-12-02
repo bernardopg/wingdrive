@@ -394,6 +394,8 @@ title={t("fileOperation.failed")}
 					<Warning size={20} weight="fill" className="text-red-500" />
 				}
 ctaLabel={t("common.close")}
+				// The call to action already closes; a cancel button showed a second "Close".
+				onCancelled={false}
 				onSubmit={form.handleSubmit(handleCancel)}
 			>
 				<div className="flex flex-col gap-4 py-4">

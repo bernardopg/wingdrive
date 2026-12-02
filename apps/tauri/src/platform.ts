@@ -421,7 +421,13 @@ export const platform: Platform = {
 			server_url: string | null;
 			server_token?: string | null;
 			started_by_us: boolean;
+			exit_code?: number | null;
+			logs_folder?: string;
 		}>('get_daemon_status');
+	},
+
+	async openDaemonLogsFolder() {
+		await invoke('open_daemon_logs_folder');
 	},
 
 	async startDaemonProcess() {

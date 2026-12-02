@@ -501,6 +501,12 @@ struct DaemonStatusResponse {
 	/// Token for the local file and thumbnail endpoints
 	server_token: Option<String>,
 	started_by_us: bool,
+	/// Exit code of a daemon this app started that has already stopped. On Windows,
+	/// `0xC0000135` (-1073741515) means a DLL it needs is missing and it stopped before
+	/// writing a log line.
+	exit_code: Option<i32>,
+	/// Folder holding the daemon's log files.
+	logs_folder: PathBuf,
 }
 
 /// Menu item state from frontend
@@ -520,8 +526,14 @@ struct MenuState<R: Runtime = tauri::Wry> {
 fn app_ready<R: Runtime>(
 	window: tauri::Window<R>,
 	start_hidden: tauri::State<'_, launch::StartHidden>,
+	desktop_settings: tauri::State<'_, background::DesktopSettingsState>,
 ) {
-	if window.label() == "main" && start_hidden.consume() {
+	// A login entry written before "Keep running in the background" was turned off may still
+	// pass --hidden; without the tray the window must show.
+	if window.label() == "main"
+		&& start_hidden.consume()
+		&& desktop_settings.get().keep_in_background
+	{
 		return;
 	}
 	window.show().ok();
@@ -1177,6 +1189,14 @@ async fn get_daemon_status(
 ) -> Result<DaemonStatusResponse, String> {
 	let daemon_state = state.read().await;
 	let is_running = is_daemon_running(&daemon_state.socket_addr).await;
+	let exit_code = if is_running {
+		None
+	} else {
+		match &daemon_state.daemon_process {
+			Some(process) => exited_code(process.lock().await.as_mut()),
+			None => None,
+		}
+	};
 
 	Ok(DaemonStatusResponse {
 		is_running,
@@ -1184,7 +1204,36 @@ async fn get_daemon_status(
 		server_url: daemon_state.server_url.clone(),
 		server_token: daemon_state.server_token.clone(),
 		started_by_us: daemon_state.started_by_us,
+		exit_code,
+		logs_folder: background::logs_folder_in(&daemon_state.data_dir),
 	})
+}
+
+/// The exit code of a daemon child that has stopped, without waiting for one still running.
+fn exited_code(child: Option<&mut std::process::Child>) -> Option<i32> {
+	child?
+		.try_wait()
+		.ok()
+		.flatten()
+		.and_then(|status| status.code())
+}
+
+/// Opens the daemon's log folder in the system file manager.
+#[tauri::command]
+async fn open_daemon_logs_folder(
+	state: tauri::State<'_, Arc<RwLock<DaemonState>>>,
+) -> Result<(), String> {
+	let folder = background::logs_folder_in(&state.read().await.data_dir);
+	tauri::async_runtime::spawn_blocking(move || {
+		// The daemon creates it on its first start; an empty folder still opens.
+		std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+		match crate::file_opening::open_default(&folder) {
+			Ok(::file_opening::OpenResult::Success) => Ok(()),
+			result => Err(format!("Could not open {}: {result:?}", folder.display())),
+		}
+	})
+	.await
+	.map_err(|error| error.to_string())?
 }
 
 /// Start daemon as a background process
@@ -2039,6 +2088,34 @@ fn daemon_service_active(instance: Option<&str>) -> bool {
 }
 
 #[cfg(test)]
+mod daemon_exit_tests {
+	use super::*;
+
+	#[test]
+	fn a_stopped_daemon_reports_its_exit_code() {
+		#[cfg(windows)]
+		let mut child = std::process::Command::new("cmd")
+			.args(["/C", "exit 3"])
+			.spawn()
+			.unwrap();
+		#[cfg(not(windows))]
+		let mut child = std::process::Command::new("sh")
+			.args(["-c", "exit 3"])
+			.spawn()
+			.unwrap();
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		let mut code = None;
+		while code.is_none() && std::time::Instant::now() < deadline {
+			code = exited_code(Some(&mut child));
+			std::thread::sleep(std::time::Duration::from_millis(20));
+		}
+		assert_eq!(code, Some(3));
+		assert_eq!(exited_code(None), None);
+		child.wait().unwrap();
+	}
+}
+
+#[cfg(test)]
 mod start_daemon_integration_tests {
 	//! Spawns the real `wing-daemon` binary built by this workspace and proves
 	//! the arguments `daemon_runtime_config_for` derives actually produce an
@@ -2560,6 +2637,7 @@ fn main() {
 			get_active_subscriptions,
 			update_menu_items,
 			get_daemon_status,
+			open_daemon_logs_folder,
 			start_daemon_process,
 			stop_daemon_process,
 			check_daemon_installed,
@@ -2748,6 +2826,10 @@ fn main() {
 				DaemonLaunch::for_this_app(),
 			));
 
+			if let Some(window) = app.get_webview_window("main") {
+				windows::fit_to_work_area(&window);
+			}
+
 			// In dev mode, show window immediately
 			#[cfg(debug_assertions)]
 			if !app.state::<launch::StartHidden>().is_set() {
@@ -2832,6 +2914,7 @@ fn manage_app_state<R: Runtime>(
 	};
 
 	let desktop_settings = background::DesktopSettingsState::load(&data_dir);
+	background::restore_autostart(&desktop_settings.get());
 	updates::spawn_startup_check(app.clone(), desktop_settings.get().check_for_updates);
 	app.manage(desktop_settings);
 	#[cfg(target_os = "linux")]

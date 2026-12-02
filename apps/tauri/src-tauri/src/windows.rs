@@ -529,6 +529,53 @@ fn hash_string(s: &str) -> String {
 	format!("{:x}", hasher.finish())
 }
 
+/// Shrinks `window` to the work area of its monitor and centers it there when it is larger.
+///
+/// The main window opens at 1400 x 750 logical pixels. On a 1280 x 800 screen with the
+/// Windows taskbar, its frame went past the work area and the status bar sat behind the
+/// taskbar.
+pub fn fit_to_work_area<R: Runtime>(window: &WebviewWindow<R>) {
+	let Ok(Some(monitor)) = window.current_monitor() else {
+		return;
+	};
+	let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) else {
+		return;
+	};
+	let area = monitor.work_area();
+	let Some((width, height)) = fitted_inner_size(
+		(outer.width, outer.height),
+		(inner.width, inner.height),
+		(area.size.width, area.size.height),
+	) else {
+		return;
+	};
+	if window
+		.set_size(tauri::PhysicalSize::new(width, height))
+		.is_err()
+	{
+		return;
+	}
+	let (frame_width, frame_height) = (outer.width - inner.width, outer.height - inner.height);
+	let x = area.position.x + (area.size.width.saturating_sub(width + frame_width) / 2) as i32;
+	let y = area.position.y + (area.size.height.saturating_sub(height + frame_height) / 2) as i32;
+	let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+/// The inner size that keeps a window with this frame inside `area`, or `None` when it fits.
+fn fitted_inner_size(outer: (u32, u32), inner: (u32, u32), area: (u32, u32)) -> Option<(u32, u32)> {
+	if outer.0 <= area.0 && outer.1 <= area.1 {
+		return None;
+	}
+	let frame = (
+		outer.0.saturating_sub(inner.0),
+		outer.1.saturating_sub(inner.1),
+	);
+	Some((
+		inner.0.min(area.0.saturating_sub(frame.0)),
+		inner.1.min(area.1.saturating_sub(frame.1)),
+	))
+}
+
 /// A monitor's origin and size in physical pixels.
 type MonitorArea = ((i32, i32), (u32, u32));
 
@@ -817,6 +864,19 @@ fn apply_dark_titlebar<R: Runtime>(window: &WebviewWindow<R>) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_window_taller_than_the_work_area_shrinks_to_it() {
+		// 1400 x 750 inside an 8 x 39 pixel frame, on 1280 x 800 with a 48 pixel taskbar.
+		assert_eq!(
+			fitted_inner_size((1408, 789), (1400, 750), (1280, 752)),
+			Some((1272, 713))
+		);
+		assert_eq!(
+			fitted_inner_size((1408, 789), (1400, 750), (1920, 1032)),
+			None
+		);
+	}
 
 	#[test]
 	fn explorer_url_matches_the_shell_deep_link() {

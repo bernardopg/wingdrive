@@ -218,7 +218,14 @@ export type Platform = {
 		server_url: string | null;
 		server_token?: string | null;
 		started_by_us: boolean;
+		/** Exit code of a daemon the app started that has already stopped */
+		exit_code?: number | null;
+		/** Folder holding the daemon's log files */
+		logs_folder?: string;
 	}>;
+
+	/** Open the daemon's log folder in the system file manager (Tauri only) */
+	openDaemonLogsFolder?(): Promise<void>;
 
 	/** Start daemon process (Tauri only) */
 	startDaemonProcess?(): Promise<void>;

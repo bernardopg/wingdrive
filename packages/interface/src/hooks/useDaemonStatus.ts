@@ -11,6 +11,23 @@ export interface DaemonStatus {
 	startupTimedOut: boolean;
 	/** Why the last start, install or uninstall failed; null after one that worked. */
 	lastError: string | null;
+	/** Exit code of a daemon the app started that stopped; null while none did. */
+	exitCode: number | null;
+	/** Folder holding the daemon's log files, once the app reported it. */
+	logsFolder: string | null;
+}
+
+/** Windows status for a program that could not load a DLL it needs. */
+const STATUS_DLL_NOT_FOUND = 0xc0000135;
+
+/** An exit code as Windows and most tools print it: `0xC0000135`, or the plain number. */
+export function formatExitCode(code: number): string {
+	return code < 0 || code > 0xffff ? `0x${(code >>> 0).toString(16).toUpperCase()}` : String(code);
+}
+
+/** Whether the daemon stopped because Windows could not find a DLL it loads. */
+export function isMissingDll(code: number): boolean {
+	return code >>> 0 === STATUS_DLL_NOT_FOUND;
 }
 
 /**
@@ -42,6 +59,8 @@ export function useDaemonStatus() {
 		isStarting: isTauri, // Only Tauri starts in "starting" state
 		startupTimedOut: false,
 		lastError: null,
+		exitCode: null,
+		logsFolder: null,
 	});
 
 	useEffect(() => {
@@ -88,6 +107,8 @@ export function useDaemonStatus() {
 					// Clear isStarting once we're connected
 					isStarting: isRunning ? false : prev.isStarting,
 					startupTimedOut: isRunning ? false : prev.startupTimedOut,
+					exitCode: isRunning ? null : (daemonStatus?.exit_code ?? null),
+					logsFolder: daemonStatus?.logs_folder ?? prev.logsFolder,
 				}));
 				}
 			} catch (error) {
@@ -244,8 +265,18 @@ export function useDaemonStatus() {
 		}
 	};
 
+	const openLogsFolder = async () => {
+		try {
+			await platform.openDaemonLogsFolder?.();
+		} catch (error) {
+			setStatus(prev => patchStatus(prev, {lastError: describe(error)}));
+		}
+	};
+
 	return {
 		...status,
+		canOpenLogsFolder: Boolean(platform.openDaemonLogsFolder),
+		openLogsFolder,
 		startDaemon,
 		installAndStartDaemon,
 		uninstallDaemon,

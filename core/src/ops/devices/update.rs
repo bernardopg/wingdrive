@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 
 /// Input for updating device configuration
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -89,7 +89,25 @@ impl CoreAction for UpdateDeviceAction {
 			.map_err(|e| ActionError::Internal(format!("Failed to update device config: {}", e)))?;
 
 		info!("Device configuration updated successfully");
-		context.libraries().await.refresh_device_records().await;
+		let libraries = context.libraries().await;
+		libraries.refresh_device_records().await;
+
+		// Settings runs in its own window. Without an event, the sidebar of the main window kept
+		// the old name until the app restarted.
+		if let Ok(device_id) = context.device_manager.device_id() {
+			for library in libraries.get_open_libraries().await {
+				let resources = crate::domain::ResourceManager::new(
+					Arc::new(library.db().conn().clone()),
+					library.event_bus().clone(),
+				);
+				if let Err(error) = resources
+					.emit_resource_events("device", vec![device_id])
+					.await
+				{
+					warn!(library = %library.id(), %error, "Could not announce the renamed device");
+				}
+			}
+		}
 
 		Ok(UpdateDeviceOutput {
 			name: device_config.name,

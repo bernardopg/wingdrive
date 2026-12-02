@@ -251,8 +251,12 @@ export function GeneralSettings() {
           <SwitchRow
             label={t("general.background.startMinimized")}
             hint={t("general.background.startMinimizedHint")}
-            checked={desktopSettings.start_minimized}
-            disabled={desktopBusy || !desktopSettings.start_at_login}
+            // Without the tray a hidden start leaves nothing on screen, so the backend shows the
+            // window and the switch reads off.
+            checked={desktopSettings.start_minimized && desktopSettings.keep_in_background}
+            disabled={
+              desktopBusy || !desktopSettings.start_at_login || !desktopSettings.keep_in_background
+            }
             onChange={(value) => updateDesktopSetting("start_minimized", value)}
           />
           <SettingsRow

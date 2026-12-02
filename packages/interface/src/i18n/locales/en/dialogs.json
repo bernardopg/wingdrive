@@ -385,9 +385,13 @@
 		"startBackground": "Start the daemon in background mode",
 		"startForeground": "Start the daemon in foreground mode (see logs)",
 		"stopGracefully": "Stop the daemon gracefully",
-		"installOnLogin": "Install daemon to start automatically on login (macOS/Linux)",
+		"installOnLogin": "Install daemon to start automatically on login",
 		"startingWingDrive": "Starting WingDrive",
-		"actionFailed": "That did not work: {{error}}"
+		"actionFailed": "That did not work: {{error}}",
+		"exitedWithCode": "The daemon stopped with exit code {{code}}.",
+		"exitedMissingDll": "The daemon stopped with code {{code}}: Windows could not find a DLL it needs. Reinstall WingDrive.",
+		"logsFolder": "Logs: {{path}}",
+		"openLogsFolder": "Open Logs Folder"
 	},
 	"demo": {
 		"windowUnavailable": "Window management not available on this platform",

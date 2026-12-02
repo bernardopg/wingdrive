@@ -80,6 +80,7 @@ fn commands_answer_the_webview_with_its_argument_names() {
 	app.manage(state);
 	app.manage(app_state());
 	app.manage(launch::StartHidden(false.into()));
+	app.manage(crate::background::DesktopSettingsState::load(data.path()));
 	let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
 		.build()
 		.unwrap();

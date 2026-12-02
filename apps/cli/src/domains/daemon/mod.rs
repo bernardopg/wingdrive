@@ -539,30 +539,101 @@ async fn check_launchd_status(instance: Option<String>) -> Result<()> {
 	Ok(())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Name of the scheduled task the WingDrive app registers to start the daemon at login.
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_DAEMON_TASK: &str = "WingDriveDaemon";
+
+/// What `wing daemon install` says on Windows, where the app owns the login task.
+#[cfg(any(target_os = "windows", test))]
+fn windows_install_message() -> String {
+	format!(
+		"On Windows the WingDrive app starts the daemon at login: turn on Settings > General > \
+		 \"Start at login\". The app can also register the {WINDOWS_DAEMON_TASK} scheduled task \
+		 from its daemon screen; `wing daemon status` shows that task and `wing daemon uninstall` \
+		 removes it."
+	)
+}
+
+#[cfg(target_os = "windows")]
+async fn install_launchd_service(_data_dir: PathBuf, _instance: Option<String>) -> Result<()> {
+	Err(anyhow::anyhow!(windows_install_message()))
+}
+
+#[cfg(target_os = "windows")]
+fn run_schtasks(args: &[&str]) -> Result<std::process::Output> {
+	std::process::Command::new("schtasks")
+		.args(args)
+		.output()
+		.map_err(|error| anyhow::anyhow!("Could not run schtasks: {error}"))
+}
+
+#[cfg(target_os = "windows")]
+async fn uninstall_launchd_service(_instance: Option<String>) -> Result<()> {
+	if !run_schtasks(&["/Query", "/TN", WINDOWS_DAEMON_TASK])?
+		.status
+		.success()
+	{
+		println!("The {WINDOWS_DAEMON_TASK} scheduled task is not registered.");
+		return Ok(());
+	}
+	let output = run_schtasks(&["/Delete", "/TN", WINDOWS_DAEMON_TASK, "/F"])?;
+	if !output.status.success() {
+		return Err(anyhow::anyhow!(
+			"Could not remove the {WINDOWS_DAEMON_TASK} scheduled task: {}",
+			String::from_utf8_lossy(&output.stderr).trim()
+		));
+	}
+	println!(
+		"Removed the {WINDOWS_DAEMON_TASK} scheduled task. The running daemon was left alone."
+	);
+	Ok(())
+}
+
+#[cfg(target_os = "windows")]
+async fn check_launchd_status(_instance: Option<String>) -> Result<()> {
+	let output = run_schtasks(&["/Query", "/TN", WINDOWS_DAEMON_TASK, "/FO", "LIST"])?;
+	if output.status.success() {
+		println!("{}", String::from_utf8_lossy(&output.stdout).trim());
+	} else {
+		println!(
+			"The {WINDOWS_DAEMON_TASK} scheduled task is not registered: the daemon does not start at login."
+		);
+	}
+	Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 async fn install_launchd_service(_data_dir: PathBuf, _instance: Option<String>) -> Result<()> {
 	Err(anyhow::anyhow!(
-		"Daemon auto-start is currently only supported on macOS and Linux."
+		"Daemon auto-start is currently only supported on macOS, Linux and Windows."
 	))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 async fn uninstall_launchd_service(_instance: Option<String>) -> Result<()> {
 	Err(anyhow::anyhow!(
-		"Daemon auto-start is currently only supported on macOS and Linux."
+		"Daemon auto-start is currently only supported on macOS, Linux and Windows."
 	))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 async fn check_launchd_status(_instance: Option<String>) -> Result<()> {
 	Err(anyhow::anyhow!(
-		"Daemon auto-start is currently only supported on macOS and Linux."
+		"Daemon auto-start is currently only supported on macOS, Linux and Windows."
 	))
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn windows_install_points_at_the_app_and_its_task() {
+		let message = windows_install_message();
+		assert!(message.contains("WingDriveDaemon"));
+		assert!(message.contains("Start at login"));
+		assert!(!message.contains("only supported"));
+	}
 
 	#[cfg(target_os = "linux")]
 	mod service_matcher;

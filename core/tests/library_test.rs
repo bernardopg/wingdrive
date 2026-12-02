@@ -254,6 +254,59 @@ async fn device_slug_change_reaches_open_library_records() {
 	assert_eq!(row.slug, "renamed-machine");
 }
 
+/// Settings renames the device from its own window, so the rename has to reach
+/// the main window's sidebar as an event, not only the library row.
+#[tokio::test]
+async fn renaming_the_device_announces_it_to_open_libraries() {
+	use wing_core::infra::action::CoreAction;
+	use wing_core::infra::event::Event;
+	use wing_core::ops::devices::{UpdateDeviceAction, UpdateDeviceInput};
+
+	let temp_dir = TempDir::new().unwrap();
+	let core = Core::new(temp_dir.path().to_path_buf()).await.unwrap();
+	core.libraries
+		.create_library("Rename Library", None, core.context.clone())
+		.await
+		.unwrap();
+	let device_id = core.context.device_manager.device_id().unwrap();
+	let mut events = core.events.subscribe();
+
+	UpdateDeviceAction::from_input(UpdateDeviceInput {
+		name: Some("Office PC".to_string()),
+		slug: None,
+	})
+	.unwrap()
+	.execute(core.context.clone())
+	.await
+	.unwrap();
+
+	let announced = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+		loop {
+			match events.recv().await {
+				Ok(Event::ResourceChangedBatch {
+					resource_type,
+					resources,
+					..
+				}) if resource_type == "device" => {
+					let found = resources.as_array().and_then(|list| {
+						list.iter()
+							.find(|resource| resource["id"] == serde_json::json!(device_id))
+							.cloned()
+					});
+					if let Some(resource) = found {
+						return resource;
+					}
+				}
+				Ok(_) => continue,
+				Err(error) => panic!("event stream ended: {error}"),
+			}
+		}
+	})
+	.await
+	.expect("no device event after the rename");
+	assert_eq!(announced["name"], "Office PC");
+}
+
 /// Jobs left running by a previous process must not stay "running" forever.
 /// Auto-resume is off, so resumable jobs wait as paused and others fail.
 #[tokio::test]

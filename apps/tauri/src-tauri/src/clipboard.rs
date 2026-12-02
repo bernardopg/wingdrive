@@ -158,6 +158,7 @@ pub async fn read_file_clipboard<R: tauri::Runtime>(
 			.await
 			.map_err(|_| "File clipboard timed out".to_string())?
 			.map_err(|e| e.to_string())?
+			.map(keep_existing)
 	}
 	#[cfg(windows)]
 	{
@@ -165,11 +166,47 @@ pub async fn read_file_clipboard<R: tauri::Runtime>(
 		tauri::async_runtime::spawn_blocking(file_clipboard_windows::read)
 			.await
 			.map_err(|e| e.to_string())?
+			.map(keep_existing)
 	}
 	#[cfg(not(any(target_os = "linux", windows)))]
 	{
 		let _ = app;
 		Err("System file clipboard is supported on Linux and Windows".to_string())
+	}
+}
+
+/// Drops clipboard paths that no longer exist.
+///
+/// Explorer leaves a cut on the clipboard after it pastes it (it does not clear plain `CF_HDROP`
+/// data), so the next paste in WingDrive tried to move files that had already moved and failed
+/// with "Source file does not exist". A cut with nothing left is no cut.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn keep_existing((paths, cut): (Vec<String>, bool)) -> (Vec<String>, bool) {
+	let paths: Vec<String> = paths
+		.into_iter()
+		.filter(|path| std::fs::symlink_metadata(path).is_ok())
+		.collect();
+	let cut = cut && !paths.is_empty();
+	(paths, cut)
+}
+
+#[cfg(test)]
+mod keep_existing_tests {
+	use super::keep_existing;
+
+	#[test]
+	fn paths_that_moved_away_are_dropped() {
+		let dir = tempfile::tempdir().unwrap();
+		let here = dir.path().join("here.txt");
+		std::fs::write(&here, b"x").unwrap();
+		let here = here.to_string_lossy().into_owned();
+		let gone = dir.path().join("gone.txt").to_string_lossy().into_owned();
+
+		assert_eq!(
+			keep_existing((vec![here.clone(), gone.clone()], true)),
+			(vec![here], true)
+		);
+		assert_eq!(keep_existing((vec![gone], true)), (vec![], false));
 	}
 }
 
