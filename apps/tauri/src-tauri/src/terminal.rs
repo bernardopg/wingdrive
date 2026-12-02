@@ -405,7 +405,23 @@ fn process_cwd(pid: u32) -> Option<PathBuf> {
 		false,
 		ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always),
 	);
-	system.process(pid)?.cwd().map(Path::to_path_buf)
+	let cwd = system.process(pid)?.cwd()?;
+	Some(match cwd.to_str() {
+		Some(text) => PathBuf::from(without_trailing_separator(text)),
+		None => cwd.to_path_buf(),
+	})
+}
+
+/// `C:\folder\` as `C:\folder`. Windows keeps a separator at the end of a
+/// process's folder, which no other path in WingDrive has. A drive root keeps it.
+#[cfg(any(not(target_os = "linux"), test))]
+fn without_trailing_separator(path: &str) -> &str {
+	let trimmed = path.trim_end_matches(['\\', '/']);
+	if trimmed.is_empty() || trimmed.ends_with(':') {
+		path
+	} else {
+		trimmed
+	}
 }
 
 /// Whether any running process has `pid` as its parent.
@@ -555,6 +571,15 @@ pub fn terminal_close(sessions: tauri::State<'_, TerminalSessions>, id: u32) {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn process_folders_lose_their_trailing_separator() {
+		assert_eq!(without_trailing_separator(r"C:\Users\me\"), r"C:\Users\me");
+		assert_eq!(without_trailing_separator(r"C:\Users\me"), r"C:\Users\me");
+		assert_eq!(without_trailing_separator(r"C:\"), r"C:\");
+		assert_eq!(without_trailing_separator("/"), "/");
+		assert_eq!(without_trailing_separator("/Users/me/"), "/Users/me");
+	}
+
 	#[test]
 	fn verbatim_drive_paths_lose_their_prefix() {
 		assert_eq!(
