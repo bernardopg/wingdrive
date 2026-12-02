@@ -17,6 +17,8 @@ version in the workspace manifests and the matching `v*` git tag.
 - Windows: `wing start` returns when its output is captured. The background daemon kept the
   caller's pipe open, so `wing start | ...` in PowerShell or a script reading its output waited
   until the daemon stopped.
+- Windows: the terminal panel opens in the folder you are browsing and follows it. It started
+  in `C:\Windows` with "UNC paths are not supported", and moved the file view there with it.
 
 ### Internal
 

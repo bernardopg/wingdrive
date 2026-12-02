@@ -12,6 +12,12 @@ describe('localFolder', () => {
 		expect(localFolder(physical('desk', '/home/me'), 'desk')).toBe('/home/me');
 	});
 
+	test('a folder on a Windows drive', () => {
+		expect(localFolder(physical('desk', 'C:\\Users\\me'), 'desk')).toBe('C:\\Users\\me');
+		expect(localFolder(physical('local', 'd:/work'), undefined)).toBe('d:/work');
+		expect(localFolder(physical('desk', 'C:relative'), 'desk')).toBeNull();
+	});
+
 	test('nothing for another device, a view without a folder, or a relative path', () => {
 		expect(localFolder(physical('phone', '/sdcard'), 'desk')).toBeNull();
 		expect(localFolder(null, 'desk')).toBeNull();
