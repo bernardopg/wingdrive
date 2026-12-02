@@ -53,7 +53,7 @@ function extractFirstFileName(job: JobRendererProps["job"]): string {
 				const physical = firstPath.Physical;
 				if (typeof physical === "object" && physical !== null && "path" in physical) {
 					const path = String(physical.path);
-					return path.split("/").pop() || path;
+					return path.split(/[\\/]/).pop() || path;
 				}
 			}
 		}

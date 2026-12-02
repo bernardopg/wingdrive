@@ -108,7 +108,7 @@ export function ViewModeMenuPanel({
 						)}
 					>
 						<option.icon
-							className="size-6 text-white"
+							className="text-menu-ink size-6"
 							weight={viewMode === option.id ? 'fill' : 'bold'}
 						/>
 						<div className="text-menu-ink text-xs font-medium">
