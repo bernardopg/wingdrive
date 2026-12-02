@@ -7,6 +7,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Windows: "Install as persistent service" registers the `WingDriveDaemon` task without
+  administrator rights. The task fired at any user's login, which only an administrator may
+  register, so the app failed with "Access is denied". It now fires at the current user's
+  login, and the uninstaller, which runs without elevation, can remove it.
 - Windows: the installer stops a running daemon before it replaces it, and starts it again
   through the `WingDriveDaemon` task. With "Keep running in the background" on, or after a start
   at login, a manual install reported success and kept the old `wing-daemon.exe`.

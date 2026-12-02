@@ -1563,7 +1563,9 @@ async fn install_daemon_service(
 			.output();
 
 		// The definition declares UTF-16, so it is written in UTF-16 (scheduled_task.rs).
-		let task_xml = scheduled_task::task_xml(&daemon_path, &data_dir);
+		let user = scheduled_task::current_user()
+			.ok_or("Could not tell which user to start the daemon for (USERNAME is not set)")?;
+		let task_xml = scheduled_task::task_xml(&daemon_path, &data_dir, &user);
 		let xml_path =
 			std::env::temp_dir().join(format!("wingdrive-task-{}.xml", std::process::id()));
 		std::fs::write(&xml_path, scheduled_task::task_file_bytes(&task_xml))
