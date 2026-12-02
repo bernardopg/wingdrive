@@ -7,6 +7,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Windows: the installer stops a running daemon before it replaces it, and starts it again
+  through the `WingDriveDaemon` task. With "Keep running in the background" on, or after a start
+  at login, a manual install reported success and kept the old `wing-daemon.exe`.
 - Windows: uninstalling WingDrive removes the `WingDriveDaemon` scheduled task. The task lives in
   Task Scheduler, outside the install folder, so both the NSIS and the MSI uninstaller left it
   behind, and it tried to start a daemon that was gone at every login. An update keeps the task.
@@ -55,6 +58,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Internal
 
+- The Windows smoke installs the NSIS bundle a second time over a running daemon and fails when
+  the daemon is left in place.
 - `windows-bundle.yml` registers the `WingDriveDaemon` task after each install and fails when the
   uninstaller leaves it behind.
 - `windows-bundle.yml` checks the import tables of the installed files and of the command line
