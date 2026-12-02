@@ -69,12 +69,16 @@ COPY patches ./patches
 COPY --from=web /src/apps/web/dist ./apps/web/dist
 
 # Build server with media processing features.
+# The two binaries are linked one after the other. Each link runs LTO over the whole core, and
+# both at once ran the arm64 runner out of memory: the job died with no error (v3.10.0).
+# Both commands select the same packages and features, so the second only links `wing`.
 # WING_SKIP_WEB_BUILD tells build.rs to use the apps/web/dist built by the web
 # stage instead of trying to run `bun run build` (bun isn't installed here).
 RUN --mount=type=cache,target=/root/.cargo/registry \
 	--mount=type=cache,target=/root/.cargo/git \
 	--mount=type=cache,id=wingdrive-server-target-${TARGETARCH},target=/build/target \
-	WING_SKIP_WEB_BUILD=1 cargo build --locked --release -p wing-server -p wing-cli --features wing-core/heif,wing-core/ffmpeg && \
+	WING_SKIP_WEB_BUILD=1 cargo build --locked --release -p wing-server -p wing-cli --features wing-core/heif,wing-core/ffmpeg --bin wing-server && \
+	WING_SKIP_WEB_BUILD=1 cargo build --locked --release -p wing-server -p wing-cli --features wing-core/heif,wing-core/ffmpeg --bin wing && \
 	cp target/release/wing-server target/release/wing /usr/local/bin/
 
 #--
