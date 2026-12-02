@@ -29,7 +29,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Base inherited from upstream | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager 1.0 | Done | 22 | 0 | 0 | 100% |
 | M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
-| M3 — Cross-platform desktop and release | Now | 13 | 18 | 3 | 38% |
+| M3 — Cross-platform desktop and release | Now | 15 | 17 | 3 | 43% |
 | M4 — Device integration | Later | 5 | 3 | 17 | 20% |
 | M5 — Optional | Later | 33 | 29 | 82 | 23% |
 
@@ -40,9 +40,9 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S03](sprints/S03.md) | 2026-10-07 to 2026-10-28 | 32/32 | 0 | 100% |
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/32 | 2 | 84% |
-| **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 12/38 | 22 | 32% |
+| **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 14/40 | 21 | 35% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 7/21 | 6 | 33% |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 1/22 | 3 | 5% |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 1/21 | 3 | 5% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 0/25 | 12 | 0% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 0/15 | 6 | 0% |
 | [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 0/14 | 0 | 0% |
@@ -161,8 +161,8 @@ the CLI and the web UI, and copies that lose no data when canceled or failed.
 | 1 | REL-001 | Authenticode credentials and validation, Apple signing and notarization, Google Play key | S06 |
 | 2 | TAURI-018 | Explorer smoke (`scripts/release/explorer.cjs`) on every pull request and 10 scheduled runs; job in `ci.yml` since 2026-11-15 | S05 |
 | 3 | CORE-022 | Daemon and app logs free of noise from normal conditions (`/tmp` without permission, temporary files, teardown) | S06 |
-| 4 | TAURI-019 | Daemon on Windows without a console window, with a tray icon (needs a Windows machine) | S07 |
-| 5 | TAURI-012 | Regression matrix by hand: Windows round with the checks left from TAURI-016; macOS once there is a Mac | S06 |
+| 4 | TAURI-019 | Done on 2026-12-02: daemon without a console and tray icon checked on Windows 11 (TAURI-020) | — |
+| 5 | TAURI-012 | Regression matrix by hand: Windows round ran on 3.11.0 (2026-12-02, follow-ups in TAURI-021); background toast, SmartScreen and macOS left | S06 |
 | 6 | CORE-014 | "Open with" and opening files on Windows and macOS, checked in the TAURI-012 round | S06 |
 | 7 | TAURI-017 | Retry as administrator on Windows through UAC; waits for the REL-001 certificate | — |
 | 8 | CLI-002 | `wing update` finds no binaries in WingDrive releases (Done on 2026-11-05) | — |
@@ -248,6 +248,7 @@ List: `cargo run --bin task-validator -- list --milestone M5 --status "To Do"`.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | Windows round of TAURI-012 on 3.11.0 in a Windows 11 virtual machine: eight fixes (#640 to #647), TAURI-019 and TAURI-020 Done, follow-ups in TAURI-021 |
 | 2026-11-28 | Planning text in English: board tables, the roadmap and the open sprints S06 to S14 translated; closed sprints S03 to S05 keep their logs as written. |
 | 2026-11-20 | `v3.6.0` preparation: local operations, favorites, tags and trash in the Android Explorer (MOB-007, #431), fixes in the desktop, CLI and core. COV-07 stays open. |
 | 2026-11-17 | Release `v3.5.0`: Google Picker for `drive.file` accounts and one fewer Photos scope (INTG-011, INTG-003, #428), reply to Google's OAuth verification; Windows (#420, #421) and Android (#416 to #419) fixes, logs from the tray (#423), conditional Authenticode (#422). |
