@@ -11,6 +11,9 @@ version in the workspace manifests and the matching `v*` git tag.
   installers and `wing-<version>-windows-x64.zip` now carry `vcruntime140.dll` and `msvcp140.dll`
   with their numbered siblings; before, `wing-daemon.exe` stopped with "VCRUNTIME140.dll was not
   found" and the app stayed disconnected.
+- Windows: `wing start` returns when its output is captured. The background daemon kept the
+  caller's pipe open, so `wing start | ...` in PowerShell or a script reading its output waited
+  until the daemon stopped.
 
 ### Internal
 
