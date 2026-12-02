@@ -11,7 +11,7 @@
 export const COLLAPSED_MAX_WIDTH = 280;
 /** Widest the expanded pill (breadcrumbs, URI or edit field) gets, in pixels. */
 export const EXPANDED_MAX_WIDTH = 600;
-/** Space for the device icon and the padding. */
+/** Room for the device icon and the padding. */
 const BASE_WIDTH = 70;
 
 /** Width of the collapsed pill showing `name`. */
