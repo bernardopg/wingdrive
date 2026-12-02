@@ -32,6 +32,7 @@ fn daemon_state(
 		server_token: server_token.map(str::to_string),
 		server_shutdown: None,
 		daemon_process: None,
+		startup_exit_code: None,
 	}))
 }
 

@@ -10,6 +10,20 @@ version in the workspace manifests and the matching `v*` git tag.
 - Windows: the installer stops a running daemon before it replaces it, and starts it again
   through the `WingDriveDaemon` task. With "Keep running in the background" on, or after a start
   at login, a manual install reported success and kept the old `wing-daemon.exe`.
+- Windows: a path typed in the path bar opens. `C:\Users\wing\Docs` typed while browsing
+  `C:\Users` became `/C:\Users/C:\Users\wing\Docs`, which Windows rejects with "The filename,
+  directory name, or volume label syntax is incorrect". Drive and network paths are absolute,
+  names typed in a Windows folder join it with a backslash, and `..` stops at the drive.
+- Pasting a copied file in its own folder makes a second copy ("report (1).pdf"), as other file
+  managers do. The paste asked what to do with the name clash and skipped the file by default,
+  so nothing seemed to happen.
+- The desktop app no longer holds its daemon settings while a request waits for its reply, so a
+  slow request cannot stop the requests behind it when the daemon restarts.
+- The job panel names copy and move jobs after their file ("Copying 'notes.txt'"). The copy
+  action queued its job without the action details the panel reads, so every copy showed as
+  "Copying 'items'" and a move as a copy.
+- The "Daemon Did Not Start" screen shows the exit code of a daemon that stopped during startup.
+  The app dropped that process before the screen asked, so a missing DLL showed no cause.
 - Windows: uninstalling WingDrive removes the `WingDriveDaemon` scheduled task. The task lives in
   Task Scheduler, outside the install folder, so both the NSIS and the MSI uninstaller left it
   behind, and it tried to start a daemon that was gone at every login. An update keeps the task.
