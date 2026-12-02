@@ -1,7 +1,12 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Copy } from "@phosphor-icons/react";
-import { STARTUP_TIMEOUT_MS, useDaemonStatus } from "../../hooks/useDaemonStatus";
+import {
+	STARTUP_TIMEOUT_MS,
+	formatExitCode,
+	isMissingDll,
+	useDaemonStatus,
+} from "../../hooks/useDaemonStatus";
 import { Button } from "@wingdrive/primitives";
 import folderIcon from "@wingdrive/assets/icons/FolderNoSpace.webp";
 import { useTranslation } from "../../i18n";
@@ -51,6 +56,10 @@ export function DaemonDisconnectedOverlay({
 		uninstallDaemon,
 		startupTimedOut,
 		lastError,
+		exitCode,
+		logsFolder,
+		canOpenLogsFolder,
+		openLogsFolder,
 	} = daemonStatus;
 	const [installAsService, setInstallAsService] = useState(isInstalled);
 
@@ -126,6 +135,21 @@ export function DaemonDisconnectedOverlay({
 						{t("daemon.startupTimeout", { seconds: Math.round(STARTUP_TIMEOUT_MS / 1000) })}
 									</p>
 								)}
+								{exitCode !== null && (
+									<p
+										role="alert"
+										className="max-w-xs text-sm leading-relaxed text-status-error"
+									>
+										{isMissingDll(exitCode)
+											? t("daemon.exitedMissingDll", { code: formatExitCode(exitCode) })
+											: t("daemon.exitedWithCode", { code: formatExitCode(exitCode) })}
+									</p>
+								)}
+								{startupTimedOut && logsFolder && (
+									<p className="max-w-xs break-all text-xs leading-relaxed text-ink-dull">
+										{t("daemon.logsFolder", { path: logsFolder })}
+									</p>
+								)}
 								{lastError && (
 									<p
 										role="alert"
@@ -165,7 +189,13 @@ export function DaemonDisconnectedOverlay({
 								</label>
 
 								<div className="flex items-center gap-2">
-					<Button variant="gray">{t("common.help")}</Button>
+					{canOpenLogsFolder ? (
+						<Button variant="gray" onClick={openLogsFolder}>
+							{t("daemon.openLogsFolder")}
+						</Button>
+					) : (
+						<Button variant="gray">{t("common.help")}</Button>
+					)}
 									<Button
 										onClick={startDaemon}
 										disabled={isChecking}

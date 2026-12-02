@@ -1,5 +1,5 @@
 import { thumbnailFor } from "./thumbnailVariant";
-import { useState, memo, useEffect } from "react";
+import { useState, memo } from "react";
 import clsx from "clsx";
 import { getIcon, getBeardedIcon } from "@wingdrive/assets/util";
 // @ts-expect-error - Vite glob import, resolved at build time
@@ -20,7 +20,7 @@ interface ThumbProps {
   squareMode?: boolean; // Whether thumbnail is cropped to square (media view) or maintains aspect ratio
 }
 
-// Global cache for thumbnail loaded states (survives component unmount/remount)
+// Global caches of thumbnail URLs that loaded or failed (survive component unmount/remount)
 const thumbLoadedCache = new Map<string, boolean>();
 const thumbErrorCache = new Map<string, boolean>();
 
@@ -33,24 +33,15 @@ export const Thumb = memo(function Thumb({
   squareMode = false,
 }: ThumbProps) {
   const isDark = useIsDarkTheme();
-  const cacheKey = `${file.id}-${size}`;
   const { buildSidecarUrl, buildThumbUrl } = useServer();
 
-  const [thumbLoaded, setThumbLoaded] = useState(
-    () => thumbLoadedCache.get(cacheKey) || false,
-  );
-  const [thumbError, setThumbError] = useState(
-    () => thumbErrorCache.get(cacheKey) || false,
-  );
-
-  // Update cache when state changes
-  useEffect(() => {
-    if (thumbLoaded) thumbLoadedCache.set(cacheKey, true);
-  }, [thumbLoaded, cacheKey]);
-
-  useEffect(() => {
-    if (thumbError) thumbErrorCache.set(cacheKey, true);
-  }, [thumbError, cacheKey]);
+  // The source that loaded or failed last. Kept per URL, not per file: a file
+  // first tries the desktop host's on-demand render and switches to its
+  // sidecar once the thumbnail job writes one. A failure cached per file hid
+  // that sidecar until the app restarted, which left video and PDF thumbnails
+  // as icons after a new location was added.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const iconSize = size * iconScale;
 
@@ -100,6 +91,12 @@ export const Thumb = memo(function Thumb({
     physicalPath
       ? buildThumbUrl(physicalPath, size)
       : null);
+  const thumbLoaded =
+    thumbnailSrc !== null &&
+    (loadedSrc === thumbnailSrc || thumbLoadedCache.has(thumbnailSrc));
+  const thumbError =
+    thumbnailSrc !== null &&
+    (failedSrc === thumbnailSrc || thumbErrorCache.has(thumbnailSrc));
   const kindCapitalized = getFileKindForIcon(file);
 
   // Use icon override from virtual files (devices, volumes), otherwise use default icon logic
@@ -186,8 +183,14 @@ export const Thumb = memo(function Thumb({
             !thumbLoaded && "opacity-0",
           )}
           style={frameClassName ? undefined : { borderRadius: `${borderRadius}px` }}
-          onLoad={() => setThumbLoaded(true)}
-          onError={() => setThumbError(true)}
+          onLoad={() => {
+            thumbLoadedCache.set(thumbnailSrc, true);
+            setLoadedSrc(thumbnailSrc);
+          }}
+          onError={() => {
+            thumbErrorCache.set(thumbnailSrc, true);
+            setFailedSrc(thumbnailSrc);
+          }}
         />
       )}
 

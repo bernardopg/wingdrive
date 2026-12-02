@@ -124,7 +124,17 @@ export function useClipboard() {
 			)
 				return internal;
 			const [paths, cut] = await platform.readFileClipboard();
-			if (!paths.length) return internal;
+			if (!paths.length) {
+				// What WingDrive put on the system clipboard is gone or was replaced by
+				// something that is not files: a cut pasted in Explorer leaves no file
+				// behind. Keeping the old cut made the next paste move files that had
+				// already moved.
+				if (internal.exportedToSystem) {
+					useClipboardStore.getState().clearClipboard();
+					return {operation: null, files: [], sourcePath: null};
+				}
+				return internal;
+			}
 			return {
 				operation: cut ? 'cut' : 'copy',
 				files: paths.map((path): WingPath => ({

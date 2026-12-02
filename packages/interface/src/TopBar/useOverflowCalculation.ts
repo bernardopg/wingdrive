@@ -9,10 +9,14 @@ function sortByPriority(a: TopBarItem, b: TopBarItem): number {
 	return priorityOrder[a.priority] - priorityOrder[b.priority];
 }
 
-function calculateFitting(
+/**
+ * Splits `items` into the ones that fit in `containerWidth` and the ones that go to the overflow
+ * menu. High-priority items always stay. `usedWidth` includes the overflow button when one shows.
+ */
+export function calculateFitting(
 	items: TopBarItem[],
 	containerWidth: number
-): { visible: TopBarItem[]; overflow: TopBarItem[] } {
+): { visible: TopBarItem[]; overflow: TopBarItem[]; usedWidth: number } {
 	const visible: TopBarItem[] = [];
 	const overflow: TopBarItem[] = [];
 
@@ -44,7 +48,31 @@ function calculateFitting(
 		}
 	}
 
-	return { visible, overflow };
+	if (overflow.length > 0) usedWidth += OVERFLOW_BUTTON_WIDTH;
+	return { visible, overflow, usedWidth };
+}
+
+/**
+ * Fits both sides of the bar into `totalAvailable`.
+ *
+ * The left side gets up to 45%. The right side gets what the left side and the center leave, not
+ * a fixed 45% of its own: the left side keeps its high-priority items whatever their width, and
+ * with a file selected and the Inspector open it went past its share, so the last right button
+ * was cut at the edge of the bar.
+ */
+export function fitSides(
+	leftItems: TopBarItem[],
+	rightItems: TopBarItem[],
+	centerItems: TopBarItem[],
+	totalAvailable: number
+) {
+	const centerWidth = centerItems.reduce((sum, item) => sum + item.width + GAP, 0);
+	const left = calculateFitting(leftItems, totalAvailable * 0.45);
+	const right = calculateFitting(
+		rightItems,
+		Math.max(0, totalAvailable - left.usedWidth - centerWidth)
+	);
+	return { left, right };
 }
 
 export function useOverflowCalculation() {
@@ -80,12 +108,12 @@ export function useOverflowCalculation() {
 		const centerItems = Array.from(items.values())
 			.filter(item => item.position === "center");
 
-		// Each side gets up to 45% of total space, but we need to account for the overflow button
-		// when items start overflowing
-		const maxSideWidth = totalAvailable * 0.45;
-
-		const leftResult = calculateFitting(leftItems, maxSideWidth);
-		const rightResult = calculateFitting(rightItems, maxSideWidth);
+		const { left: leftResult, right: rightResult } = fitSides(
+			leftItems,
+			rightItems,
+			centerItems,
+			totalAvailable,
+		);
 
 		const newVisibleItems = new Set([
 			...leftResult.visible.map(item => item.id),

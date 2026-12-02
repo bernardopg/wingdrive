@@ -147,6 +147,25 @@ describe('useClipboard', () => {
 		await act(async () => root.unmount());
 	});
 
+	it('drops a cut that was pasted elsewhere and left nothing behind', async () => {
+		platform = fullPlatform;
+		const root = await mount();
+		await act(async () => clipboard.cutFiles([local('/a')]));
+		await settle();
+		expect(cutA).toBe(true);
+
+		// Explorer pasted the cut; the platform reports no file left on the clipboard.
+		systemClipboard = [[], false];
+		let contents: Awaited<ReturnType<typeof clipboard.readFiles>> | undefined;
+		await act(async () => {
+			contents = await clipboard.readFiles();
+		});
+		expect(contents).toEqual({operation: null, files: [], sourcePath: null});
+		expect(clipboard.hasClipboard()).toBe(false);
+		expect(cutA).toBe(false);
+		await act(async () => root.unmount());
+	});
+
 	it('reports a failed export', async () => {
 		platform = fullPlatform;
 		writeFails = true;

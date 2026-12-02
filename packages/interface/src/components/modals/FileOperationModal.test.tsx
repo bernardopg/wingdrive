@@ -157,6 +157,8 @@ describe('how it ends', () => {
 		await open(daemon);
 		await click(button('Copy'));
 		await waitForText('destination is read-only');
+		// One way out: the dialog used to show two "Close" buttons.
+		expect(Array.from(document.querySelectorAll('button')).filter(b => b.textContent === 'Close')).toHaveLength(1);
 	});
 });
 

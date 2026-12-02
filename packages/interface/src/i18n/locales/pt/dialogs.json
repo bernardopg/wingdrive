@@ -385,9 +385,13 @@
 		"startBackground": "Iniciar o daemon em segundo plano",
 		"startForeground": "Iniciar o daemon em primeiro plano (ver logs)",
 		"stopGracefully": "Parar o daemon normalmente",
-		"installOnLogin": "Instalar o daemon para iniciar automaticamente ao entrar na sessão (macOS/Linux)",
+		"installOnLogin": "Instalar o daemon para iniciar automaticamente ao entrar na sessão",
 		"startingWingDrive": "Iniciando o WingDrive",
-		"actionFailed": "Não funcionou: {{error}}"
+		"actionFailed": "Não funcionou: {{error}}",
+		"exitedWithCode": "O daemon parou com o código de saída {{code}}.",
+		"exitedMissingDll": "O daemon parou com o código {{code}}: o Windows não encontrou uma DLL de que ele precisa. Reinstale o WingDrive.",
+		"logsFolder": "Logs: {{path}}",
+		"openLogsFolder": "Abrir pasta de logs"
 	},
 	"demo": {
 		"windowUnavailable": "O gerenciamento de janelas não está disponível nesta plataforma",

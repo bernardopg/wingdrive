@@ -24,6 +24,7 @@ import {useSelection} from '../SelectionContext';
 import {wdPathToUri} from '../utils';
 import {useAddStorageDialog} from './AddStorageModal';
 import {resolveTypedPath} from './pathInput';
+import {physicalFolderName, physicalPathSegments} from './physicalPath';
 import {i18n, useTranslation} from '../../../i18n';
 import { ThemedIcon } from '../../../components/ThemedIcon';
 import {usePaneFocusedRef} from '../../../components/TabManager/PaneContext';
@@ -85,8 +86,7 @@ function PathSegmentButton({
 
 function getCurrentDirectoryName(wdPath: WingPath): string {
 	if ('Physical' in wdPath) {
-		const parts = wdPath.Physical.path.split('/').filter(Boolean);
-		return parts[parts.length - 1] || '/';
+		return physicalFolderName(wdPath.Physical.path);
 	}
 
 	if ('Cloud' in wdPath) {
@@ -104,28 +104,16 @@ function getCurrentDirectoryName(wdPath: WingPath): string {
 function parsePathSegments(wdPath: WingPath): PathSegment[] {
 	if ('Physical' in wdPath) {
 		const {device_slug, path} = wdPath.Physical;
-		const parts = path.split('/').filter(Boolean);
 
-		return [
-			{
-				name: `/`,
-				path: {
-					Physical: {
-						device_slug,
-						path: '/'
-					}
+		return physicalPathSegments(path).map((segment) => ({
+			name: segment.name,
+			path: {
+				Physical: {
+					device_slug,
+					path: segment.path
 				}
-			},
-			...parts.map((part, index) => ({
-				name: part,
-				path: {
-					Physical: {
-						device_slug,
-						path: '/' + parts.slice(0, index + 1).join('/')
-					}
-				}
-			}))
-		];
+			}
+		}));
 	}
 
 	if ('Cloud' in wdPath) {
