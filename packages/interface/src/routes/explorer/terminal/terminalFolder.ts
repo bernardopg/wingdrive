@@ -9,8 +9,11 @@ export function localFolder(path: WingPath | null, localSlug: string | undefined
 	if (!path || !('Physical' in path)) return null;
 	const {device_slug, path: folder} = path.Physical;
 	if (device_slug !== 'local' && device_slug !== localSlug) return null;
-	return folder.startsWith('/') ? folder : null;
+	return folder.startsWith('/') || WINDOWS_DRIVE_FOLDER.test(folder) ? folder : null;
 }
+
+/** `C:\\Users\\me` or `C:/Users/me`: an absolute folder on a Windows drive. */
+const WINDOWS_DRIVE_FOLDER = /^[A-Za-z]:[\\/]/;
 
 /**
  * Folder from an OSC 7 report (`file://host/path`), which shells such as fish,

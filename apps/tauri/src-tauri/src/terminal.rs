@@ -154,7 +154,7 @@ impl Session {
 		on_exit: impl FnOnce(Option<u32>) + Send + 'static,
 	) -> Result<Self, String> {
 		// The shell reports its folder with symbolic links resolved; compare like with like.
-		let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+		let cwd = resolved(cwd);
 		command.cwd(&cwd);
 		let pair = native_pty_system()
 			.openpty(size)
@@ -274,7 +274,7 @@ impl Session {
 			return false;
 		};
 		// The shell moves there either way, so its next report is not news.
-		*self.shell.cwd.lock() = Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+		*self.shell.cwd.lock() = Some(resolved(path));
 		if self.shell.at_prompt() {
 			*self.shell.pending.lock() = None;
 			self.write(command).is_ok()
@@ -333,6 +333,29 @@ enum Syntax {
 	Posix,
 	/// Windows `cmd`, the shell `CommandBuilder::new_default_prog` starts there.
 	Cmd,
+}
+
+/// `path` with symbolic links resolved, in the form a shell reports and accepts.
+fn resolved(path: &Path) -> PathBuf {
+	let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+	#[cfg(windows)]
+	if let Some(plain) = resolved.to_str().and_then(without_verbatim_prefix) {
+		return PathBuf::from(plain);
+	}
+	resolved
+}
+
+/// `\\?\C:\folder` as `C:\folder`, or `None` for any other path.
+///
+/// `canonicalize` returns the first form on Windows. `cmd` refuses it as a working
+/// folder and starts in the Windows directory instead, and no process reports its
+/// folder that way.
+#[cfg(any(windows, test))]
+fn without_verbatim_prefix(path: &str) -> Option<&str> {
+	let plain = path.strip_prefix(r"\\?\")?;
+	let drive = plain.as_bytes();
+	(drive.len() >= 3 && drive[0].is_ascii_alphabetic() && drive[1] == b':' && drive[2] == b'\\')
+		.then_some(plain)
 }
 
 impl Syntax {
@@ -532,6 +555,19 @@ pub fn terminal_close(sessions: tauri::State<'_, TerminalSessions>, id: u32) {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn verbatim_drive_paths_lose_their_prefix() {
+		assert_eq!(
+			without_verbatim_prefix(r"\\?\C:\Users\me"),
+			Some(r"C:\Users\me")
+		);
+		assert_eq!(without_verbatim_prefix(r"\\?\d:\"), Some(r"d:\"));
+		// A share has no drive form, and plain paths stay as they are.
+		assert_eq!(without_verbatim_prefix(r"\\?\UNC\server\share"), None);
+		assert_eq!(without_verbatim_prefix(r"C:\Users\me"), None);
+		assert_eq!(without_verbatim_prefix("/home/me"), None);
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn terminal_navigation_refuses_non_utf8_paths() {
