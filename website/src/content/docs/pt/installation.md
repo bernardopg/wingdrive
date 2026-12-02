@@ -56,7 +56,7 @@ cd wingdrive-bin
 makepkg -si
 ```
 
-## Windows 10 e 11 (beta)
+## Windows 10 e 11
 
 Baixe o instalador NSIS (`.exe`) ou o `.msi` para x64. O SmartScreen pode exibir um alerta em instaladores sem assinatura Authenticode. Confira o arquivo com `SHA256SUMS`:
 
@@ -64,7 +64,7 @@ Baixe o instalador NSIS (`.exe`) ou o `.msi` para x64. O SmartScreen pode exibir
 Get-FileHash .\WingDrive-*-x64-setup.exe -Algorithm SHA256
 ```
 
-## Android (beta)
+## Android
 
 Baixe o APK ARM64 na [página de download](/pt/download/) e compare o resumo SHA-256 com o arquivo `SHA256SUMS`. Abra o APK no celular para instalar. O Android pode pedir autorização para instalar pelo app que abriu o arquivo.
 

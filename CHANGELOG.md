@@ -5,6 +5,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Changed
+
+- Windows and Android leave beta. The README, the documentation and wingdrive.org list both as
+  supported. The README also has an iOS badge and an install line for the preview `.ipa`.
+
 ### Fixed
 
 - Windows: uninstalling WingDrive removes the `WingDriveDaemon` scheduled task. The task lives in

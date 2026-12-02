@@ -155,10 +155,10 @@ const en = {
 		title: "Where WingDrive runs today",
 		items: [
 			{ os: "Linux", s: "Supported", tone: "ok", d: "AppImage, .deb, Flatpak and AUR (wingdrive-bin, wingdrive-nightly)." },
-			{ os: "Windows 10 / 11", s: "Beta", tone: "warn", d: ".exe and .msi installers with signed updates. SmartScreen may warn on builds without Authenticode." },
+			{ os: "Windows 10 / 11", s: "Supported", tone: "ok", d: ".exe and .msi installers with signed updates. SmartScreen may warn on builds without Authenticode." },
 			{ os: "macOS", s: "Preview", tone: "warn", d: ".dmg for Apple silicon, signed ad hoc. Notarization and auto-updates are planned for milestone M3." },
 			{ os: "Server", s: "Supported", tone: "ok", d: "Docker image for x86_64 and ARM64, or the wing-server archive for Linux x86_64." },
-			{ os: "Android", s: "Beta", tone: "warn", d: "Download the ARM64 APK to test WingDrive on Android." },
+			{ os: "Android", s: "Supported", tone: "ok", d: "ARM64 APK: browse, copy, move and sync your files on Android." },
 		],
 	},
 	roadmap: {
@@ -169,7 +169,7 @@ const en = {
 			{ m: "M2", s: "Done", t: "The default file manager on Linux: dual-pane Explorer and a full day of use without falling back." },
 			{ m: "M3", s: "Now", t: "Desktop releases for Windows and macOS. Signed updates already ship for Linux and Windows, and macOS has a preview .dmg." },
 			{ m: "M4", s: "Later", t: "File sync between devices, public sharing links, Wingdrop to nearby devices, Tailscale." },
-			{ m: "M5", s: "Later", t: "Semantic search, WASM extensions, encryption at rest, Android beta improvements and iOS releases." },
+			{ m: "M5", s: "Later", t: "Semantic search, WASM extensions, encryption at rest, Android improvements and iOS releases." },
 		],
 	},
 	cta: {
@@ -223,7 +223,7 @@ const en = {
 		},
 		windows: {
 			t: "Windows 10 and 11",
-			s: "Beta",
+			s: "Supported",
 			d: "x64. The installers are not signed yet, so SmartScreen warns on first run: choose “More info”, then “Run anyway”.",
 		},
 		mac: {
@@ -235,7 +235,7 @@ const en = {
 		},
 		android: {
 			t: "Android",
-			s: "Beta",
+			s: "Supported",
 			d: "Install the ARM64 APK to browse and manage files on Android.",
 		},
 		server: {
@@ -530,10 +530,10 @@ const pt: Strings = {
 		title: "Onde o WingDrive roda hoje",
 		items: [
 			{ os: "Linux", s: "Suportado", tone: "ok", d: "AppImage, .deb, Flatpak e AUR (wingdrive-bin, wingdrive-nightly)." },
-			{ os: "Windows 10 / 11", s: "Beta", tone: "warn", d: "Instaladores .exe e .msi com atualização assinada. O SmartScreen pode avisar em versões sem Authenticode." },
+			{ os: "Windows 10 / 11", s: "Suportado", tone: "ok", d: "Instaladores .exe e .msi com atualização assinada. O SmartScreen pode avisar em versões sem Authenticode." },
 			{ os: "macOS", s: "Prévia", tone: "warn", d: ".dmg para Apple silicon, com assinatura ad hoc. Notarização e atualização automática estão planejadas para o marco M3." },
 			{ os: "Servidor", s: "Suportado", tone: "ok", d: "Imagem Docker para x86_64 e ARM64, ou o arquivo wing-server para Linux x86_64." },
-			{ os: "Android", s: "Beta", tone: "warn", d: "Baixe o APK ARM64 para testar o WingDrive no Android." },
+			{ os: "Android", s: "Suportado", tone: "ok", d: "APK ARM64: navegue, copie, mova e sincronize seus arquivos no Android." },
 		],
 	},
 	roadmap: {
@@ -544,7 +544,7 @@ const pt: Strings = {
 			{ m: "M2", s: "Feito", t: "O gerenciador de arquivos padrão no Linux: Explorer em dois painéis e um dia inteiro de uso sem voltar ao antigo." },
 			{ m: "M3", s: "Agora", t: "Releases desktop para Windows e macOS. Linux e Windows já têm atualização assinada, e o macOS tem um .dmg de prévia." },
 			{ m: "M4", s: "Depois", t: "Sincronização de arquivos entre dispositivos, links públicos, Wingdrop para dispositivos próximos, Tailscale." },
-			{ m: "M5", s: "Depois", t: "Busca semântica, extensões WASM, criptografia em repouso, melhorias no beta para Android e lançamento para iOS." },
+			{ m: "M5", s: "Depois", t: "Busca semântica, extensões WASM, criptografia em repouso, melhorias no Android e lançamento para iOS." },
 		],
 	},
 	cta: {
@@ -598,7 +598,7 @@ const pt: Strings = {
 		},
 		windows: {
 			t: "Windows 10 e 11",
-			s: "Beta",
+			s: "Suportado",
 			d: "x64. Os instaladores ainda não são assinados, então o SmartScreen avisa na primeira execução: escolha “Mais informações” e depois “Executar assim mesmo”.",
 		},
 		mac: {
@@ -610,7 +610,7 @@ const pt: Strings = {
 		},
 		android: {
 			t: "Android",
-			s: "Beta",
+			s: "Suportado",
 			d: "Instale o APK ARM64 para navegar e gerenciar arquivos no Android.",
 		},
 		server: {

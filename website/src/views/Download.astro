@@ -62,7 +62,7 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 
 		<article class="card plat" data-os="windows">
 			<span class="rec">{s.recommended}</span>
-			<header><Icon name="windows" size={28} /><div><h2>{s.windows.t}</h2><span class="pill"><span class="dot warn"></span>{s.windows.s}</span></div></header>
+			<header><Icon name="windows" size={28} /><div><h2>{s.windows.t}</h2><span class="pill"><span class="dot"></span>{s.windows.s}</span></div></header>
 			<p>{s.windows.d}</p>
 			<div class="btns">
 				{exe && <a class="btn btn-primary" href={exe.url}><Icon name="download" size={17} />Installer .exe <small>{fmtSize(exe.size)}</small></a>}
@@ -92,7 +92,7 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 
 		<article class="card plat" data-os="android">
 			<span class="rec">{s.recommended}</span>
-			<header><Icon name="android" size={28} /><div><h2>{s.android.t}</h2><span class="pill"><span class="dot warn"></span>{s.android.s}</span></div></header>
+			<header><Icon name="android" size={28} /><div><h2>{s.android.t}</h2><span class="pill"><span class="dot"></span>{s.android.s}</span></div></header>
 			<p>{s.android.d}</p>
 			<div class="btns">
 				{apk && <a class="btn" href={apk.url}><Icon name="download" size={17} />APK <small>{fmtSize(apk.size)}</small></a>}
