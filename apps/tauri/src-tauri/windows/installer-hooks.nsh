@@ -33,18 +33,15 @@ Var WingDriveDaemonStopped
   ${If} ${FileExists} "$INSTDIR\wing-daemon.exe"
     ; Close the app first: it would start the daemon again once it lost it.
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-    ${If} ${FileExists} "$INSTDIR\wing.exe"
-      ; Asks the default instance to shut down cleanly.
-      nsExec::Exec '"$INSTDIR\wing.exe" stop'
-      Pop $0
-    ${EndIf}
-    ; Waits for every daemon of this folder, named instances included, and ends the ones still
-    ; running after 15 seconds. Sets the exit code to 1 when one was running.
+    ; Finds every daemon of this folder, named instances included, asks the default one to shut
+    ; down cleanly, and ends the ones still running after 15 seconds. Exits with 1 when one was
+    ; running, so the daemon starts again after the install. It looks before `wing stop`: a
+    ; daemon that `wing stop` had already ended was not found, and did not start again.
     ;
     ; The installer is a 32-bit program, so $SYSDIR starts the 32-bit PowerShell, where
     ; Get-Process leaves Path empty for a 64-bit process and matched no daemon. Win32_Process
     ; reports ExecutablePath to either.
-    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$found = 0; Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq 'wing-daemon.exe' -and $$_.ExecutablePath -eq '$INSTDIR\wing-daemon.exe' } | ForEach-Object { $$found = 1; $$p = Get-Process -Id $$_.ProcessId -ErrorAction SilentlyContinue; if ($$p -and -not $$p.WaitForExit(15000)) { $$p.Kill(); $$p.WaitForExit(5000) | Out-Null } }; exit $$found"`
+    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$found = 0; $$daemons = @(Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq 'wing-daemon.exe' -and $$_.ExecutablePath -eq '$INSTDIR\wing-daemon.exe' }); if ($$daemons.Count -gt 0) { $$found = 1; if (Test-Path '$INSTDIR\wing.exe') { & '$INSTDIR\wing.exe' stop | Out-Null }; foreach ($$daemon in $$daemons) { $$p = Get-Process -Id $$daemon.ProcessId -ErrorAction SilentlyContinue; if ($$p -and -not $$p.WaitForExit(15000)) { $$p.Kill(); $$p.WaitForExit(5000) | Out-Null } } }; exit $$found"`
     Pop $0
     ${If} $0 == 1
       StrCpy $WingDriveDaemonStopped 1
