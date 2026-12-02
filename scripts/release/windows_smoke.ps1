@@ -147,6 +147,21 @@ try {
     }
     Write-Host "PASS: installed app showed its main window ($title)"
 
+    if ($Kind -eq 'nsis') {
+        # With "Keep running in the background" on, the daemon outlives the window, and Windows
+        # does not let an installer replace a running program. The installer has to stop the
+        # daemon of its folder; before it did, a manual install over a running daemon reported
+        # success and kept the old wing-daemon.exe.
+        $daemon = Start-Process -FilePath (Join-Path $installDir 'wing-daemon.exe') -PassThru -WindowStyle Hidden `
+            -ArgumentList @('--data-dir', "`"$dataDir-reinstall`"", '--instance', 'release-smoke-reinstall')
+        Start-Sleep -Seconds 5
+        if ($daemon.HasExited) { throw "The daemon for the reinstall check exited with code $($daemon.ExitCode)" }
+        $process = Start-Process -FilePath $installerPath -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+        Assert-ExitCode $process.ExitCode 'NSIS install over a running daemon'
+        if (-not $daemon.WaitForExit(1000)) { throw 'The NSIS installer left the running daemon in place' }
+        Write-Host 'PASS: the NSIS installer stops a running daemon before it replaces it'
+    }
+
     # The app registers this task when the daemon should start at login. The task lives in Task
     # Scheduler, outside the install folder, so the uninstaller has to remove it.
     $daemonPath = Join-Path $installDir 'wing-daemon.exe'

@@ -24,6 +24,11 @@ import {useSelection} from '../SelectionContext';
 import {wdPathToUri} from '../utils';
 import {useAddStorageDialog} from './AddStorageModal';
 import {resolveTypedPath} from './pathInput';
+import {
+	breadcrumbsPathBarWidth,
+	collapsedPathBarWidth,
+	textPathBarWidth
+} from './pathBarWidth';
 import {physicalFolderName, physicalPathSegments} from './physicalPath';
 import {i18n, useTranslation} from '../../../i18n';
 import { ThemedIcon } from '../../../components/ThemedIcon';
@@ -427,15 +432,10 @@ export function PathBar({path, devices, onNavigate}: PathBarProps) {
 	const showUri = isExpanded && isShiftHeld;
 
 	// Calculate widths for different states
-	const collapsedWidth = currentDir.length * 8.5 + 70;
-	const breadcrumbsWidth = Math.min(
-		segments.reduce((sum, seg) => sum + seg.name.length * 6.5, 0) +
-			(segments.length - 1) * 16 + // separators
-			70, // base padding + icon
-		600
-	);
-	const uriWidth = Math.min(uri.length * 7 + 70, 600);
-	const editWidth = Math.max(200, Math.min(editValue.length * 7 + 70, 600));
+	const collapsedWidth = collapsedPathBarWidth(currentDir);
+	const breadcrumbsWidth = breadcrumbsPathBarWidth(segments.map((seg) => seg.name));
+	const uriWidth = textPathBarWidth(uri);
+	const editWidth = textPathBarWidth(editValue, 200);
 
 	const currentWidth = isEditing
 		? editWidth
@@ -566,9 +566,10 @@ export function PathBar({path, devices, onNavigate}: PathBarProps) {
 					<input
 						type="text"
 						value={currentDir}
+						title={currentDir}
 						readOnly
 						className={clsx(
-							'min-w-0 flex-1 border-0 bg-transparent outline-none ring-0',
+							'min-w-0 flex-1 text-ellipsis border-0 bg-transparent outline-none ring-0',
 							'text-sidebar-ink text-xs font-medium',
 							'placeholder:text-sidebar-ink-faint',
 							'cursor-text select-all',

@@ -178,6 +178,30 @@ describe('paste that only asks on a name clash', () => {
 		expect(sent(daemon)[0]).toMatchObject({on_conflict: 'Skip', overwrite: false});
 	});
 
+	test('a copy pasted into its own folder keeps both without asking', async () => {
+		const done = mock(() => {});
+		const daemon = copier(completed, {'query:files.directory_listing': listing([source])});
+		await open(daemon, {confirmOnlyOnConflict: true, destination: laptopPath('/home/user/Documents/'), onComplete: done});
+		await waitFor(() => done.mock.calls.length === 1, 'the paste to finish by itself');
+		expect(sent(daemon)[0]).toMatchObject({on_conflict: 'AutoModifyName', overwrite: false, move_files: false});
+	});
+
+	test('a Windows copy from the system clipboard into its own folder keeps both', async () => {
+		const folder = laptopPath('C:\\Users\\wing\\Docs');
+		const file: WingPath = {Physical: {device_slug: 'local', path: 'C:\\Users\\wing\\Docs\\d2.pdf'}};
+		const daemon = copier(completed, {'query:files.directory_listing': listing([laptopPath('C:\\Users\\wing\\Docs\\d2.pdf')])});
+		await open(daemon, {confirmOnlyOnConflict: true, sources: [file], destination: folder});
+		await waitFor(() => sent(daemon).length === 1, 'the paste to start by itself');
+		expect(sent(daemon)[0]).toMatchObject({on_conflict: 'AutoModifyName'});
+	});
+
+	test('a move into its own folder still asks', async () => {
+		const daemon = copier(completed, {'query:files.directory_listing': listing([source])});
+		await open(daemon, {confirmOnlyOnConflict: true, operation: 'move', destination: laptopPath('/home/user/Documents')});
+		await waitFor(formOpen, 'the form');
+		expect(sent(daemon)).toEqual([]);
+	});
+
 	test('waits for a decision when the name already exists there', async () => {
 		const daemon = copier(completed, {'query:files.directory_listing': listing([laptopPath('/home/user/Backup/report.pdf')])});
 		await open(daemon, {confirmOnlyOnConflict: true});

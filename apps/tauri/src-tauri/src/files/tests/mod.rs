@@ -280,6 +280,7 @@ async fn sidecar_command_resolves_against_the_daemon_data_directory() {
 			server_token: None,
 			server_shutdown: None,
 			daemon_process: None,
+			startup_exit_code: None,
 		},
 	)));
 

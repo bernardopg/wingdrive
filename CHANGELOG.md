@@ -12,6 +12,23 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Windows: the installer stops a running daemon before it replaces it, and starts it again
+  through the `WingDriveDaemon` task. With "Keep running in the background" on, or after a start
+  at login, a manual install reported success and kept the old `wing-daemon.exe`.
+- Windows: a path typed in the path bar opens. `C:\Users\wing\Docs` typed while browsing
+  `C:\Users` became `/C:\Users/C:\Users\wing\Docs`, which Windows rejects with "The filename,
+  directory name, or volume label syntax is incorrect". Drive and network paths are absolute,
+  names typed in a Windows folder join it with a backslash, and `..` stops at the drive.
+- Pasting a copied file in its own folder makes a second copy ("report (1).pdf"), as other file
+  managers do. The paste asked what to do with the name clash and skipped the file by default,
+  so nothing seemed to happen.
+- The desktop app no longer holds its daemon settings while a request waits for its reply, so a
+  slow request cannot stop the requests behind it when the daemon restarts.
+- The job panel names copy and move jobs after their file ("Copying 'notes.txt'"). The copy
+  action queued its job without the action details the panel reads, so every copy showed as
+  "Copying 'items'" and a move as a copy.
+- The "Daemon Did Not Start" screen shows the exit code of a daemon that stopped during startup.
+  The app dropped that process before the screen asked, so a missing DLL showed no cause.
 - Windows: uninstalling WingDrive removes the `WingDriveDaemon` scheduled task. The task lives in
   Task Scheduler, outside the install folder, so both the NSIS and the MSI uninstaller left it
   behind, and it tried to start a daemon that was gone at every login. An update keeps the task.
@@ -51,6 +68,8 @@ version in the workspace manifests and the matching `v*` git tag.
   share. With a file selected and the Inspector open, the last button was cut at the edge.
 - Windows: the path bar shows the name of the open folder and its breadcrumbs lead to each
   parent. It showed the whole path, such as `C:\Users\wing\WingTest`, as the folder name.
+- A folder with a long name no longer pushes the top bar past the edge of a narrow window. The
+  path bar stops at 280 px and ends the name with an ellipsis; hovering shows the full path.
 - "Start minimized in the tray" is off and cannot be changed while "Keep running in the
   background" is off. Without the tray icon, a hidden start left no way to open the window.
 - Windows: `wing daemon status` and `wing daemon uninstall` work with the `WingDriveDaemon`
@@ -58,6 +77,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Internal
 
+- The Windows smoke installs the NSIS bundle a second time over a running daemon and fails when
+  the daemon is left in place.
 - `windows-bundle.yml` registers the `WingDriveDaemon` task after each install and fails when the
   uninstaller leaves it behind.
 - `windows-bundle.yml` checks the import tables of the installed files and of the command line
