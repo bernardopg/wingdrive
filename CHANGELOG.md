@@ -22,6 +22,9 @@ version in the workspace manifests and the matching `v*` git tag.
   until the daemon stopped.
 - Windows: the terminal panel opens in the folder you are browsing and follows it. It started
   in `C:\Windows` with "UNC paths are not supported", and moved the file view there with it.
+- Windows: a library opens again after the daemon was killed. Windows gave the PID in the
+  leftover library lock to another program, so the lock looked held and the library stayed
+  unloaded for up to an hour. A lock whose process started after the lock was taken is now stale.
 
 ### Internal
 
