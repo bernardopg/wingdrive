@@ -9,6 +9,7 @@ import {
   Copy,
   CaretDown,
 } from "@phosphor-icons/react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import clsx from "clsx";
 import QRCode from "qrcode";
@@ -98,9 +99,11 @@ const { t } = useTranslation("dialogs");
 
   if (!isOpen) return null;
 
-  return (
+  // On the body: inside the top bar the dialog shares its stacking context and the
+  // bar's own controls paint over it.
+  return createPortal(
     <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
@@ -116,7 +119,7 @@ const { t } = useTranslation("dialogs");
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.95 }}
           transition={{ duration: 0.2 }}
-          className="relative w-full max-w-xl bg-app-box border border-app-line rounded-xl shadow-2xl overflow-hidden"
+          className="relative w-full max-w-xl max-h-full bg-app-box border border-app-line rounded-xl shadow-2xl overflow-y-auto"
         >
           {/* Header */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-app-line">
@@ -203,7 +206,8 @@ const { t } = useTranslation("dialogs");
           </div>
         </motion.div>
       </div>
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 

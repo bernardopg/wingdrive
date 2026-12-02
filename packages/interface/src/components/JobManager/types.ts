@@ -51,7 +51,7 @@ export function getJobDisplayName(job: JobListItem): string {
       case "files.copy": {
         const source = extractSourcePath(action_input);
         if (source) {
-          const fileName = source.split("/").pop() || source;
+          const fileName = source.split(/[\\/]/).pop() || source;
           return i18n.t("dialogs:jobs.copyingFile", { name: fileName });
         }
         break;
@@ -59,7 +59,7 @@ export function getJobDisplayName(job: JobListItem): string {
       case "files.move": {
         const source = extractSourcePath(action_input);
         if (source) {
-          const fileName = source.split("/").pop() || source;
+          const fileName = source.split(/[\\/]/).pop() || source;
           return i18n.t("dialogs:jobs.movingFile", { name: fileName });
         }
         break;
@@ -67,7 +67,7 @@ export function getJobDisplayName(job: JobListItem): string {
       case "files.delete": {
         const target = extractTargetPath(action_input);
         if (target) {
-          const fileName = target.split("/").pop() || target;
+          const fileName = target.split(/[\\/]/).pop() || target;
           return i18n.t("dialogs:jobs.deletingFile", { name: fileName });
         }
         break;
