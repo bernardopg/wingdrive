@@ -114,6 +114,11 @@ try {
     }
     Write-Host 'PASS: installed files are present'
 
+    # This machine has the Visual C++ runtime in System32 and a fresh Windows does not, so
+    # the programs starting here does not prove the bundle carries it.
+    & python (Join-Path $PSScriptRoot 'windows_dlls.py') check $installDir
+    if ($LASTEXITCODE -ne 0) { throw "The $Kind install lacks a Visual C++ runtime DLL" }
+
     & python $DaemonSmoke (Join-Path $installDir 'wing-daemon.exe')
     if ($LASTEXITCODE -ne 0) { throw 'The installed daemon failed its smoke test' }
 

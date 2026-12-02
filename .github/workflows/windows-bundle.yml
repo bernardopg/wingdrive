@@ -12,6 +12,7 @@ on:
       - apps/tauri/src-tauri/tauri.conf.json
       - apps/tauri/src-tauri/tauri.windows.conf.json
       - scripts/release/windows_smoke.ps1
+      - scripts/release/windows_dlls.py
       - scripts/release/daemon_smoke.py
   workflow_dispatch:
   workflow_call:
@@ -63,7 +64,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           changed=$(scripts/ci-changed-files.sh "$BASE_SHA...$HEAD_SHA")
-          if grep -qE '^(\.github/workflows/windows-bundle\.yml|apps/tauri/src-tauri/tauri(\.windows)?\.conf\.json|scripts/release/(windows_smoke\.ps1|daemon_smoke\.py))$' <<< "$changed"; then
+          if grep -qE '^(\.github/workflows/windows-bundle\.yml|apps/tauri/src-tauri/tauri(\.windows)?\.conf\.json|scripts/release/(windows_smoke\.ps1|windows_dlls\.py|daemon_smoke\.py))$' <<< "$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -111,6 +112,10 @@ jobs:
           persist-credentials: false
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+      # A fresh Windows has no Visual C++ runtime, and the daemon, the command line and ONNX
+      # Runtime load it. The installers and the archive take every DLL of apps/.deps/bin.
+      - name: Add the Visual C++ runtime to the bundled DLLs
+        run: python release-tooling/scripts/release/windows_dlls.py add-vc-runtime apps/.deps/bin
       # Authenticode (REL-001): a tagged release signs the programs and installers through Azure
       # Artifact Signing when its secrets exist. Without them the installers ship unsigned with a
       # warning on the run, and pull requests never sign.
@@ -230,11 +235,14 @@ jobs:
         shell: pwsh
         run: |
           # Extracted somewhere new, with only Windows on PATH, both programs must start:
-          # a DLL missing from the archive stops them before --help prints anything.
+          # a DLL missing from the archive stops them before --help prints anything. The runner
+          # has the Visual C++ runtime in System32, so the import tables are checked as well.
           $zip = Get-ChildItem dist/wing-*-windows-x64.zip
           $out = Join-Path $env:RUNNER_TEMP 'wing-cli'
           Expand-Archive -Path $zip.FullName -DestinationPath $out -Force
           $dir = Get-ChildItem $out -Directory | Select-Object -First 1
+          python release-tooling/scripts/release/windows_dlls.py check $dir.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'The archive lacks a Visual C++ runtime DLL' }
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           foreach ($program in 'wing.exe', 'wing-daemon.exe') {
             $output = & (Join-Path $dir.FullName $program) --help 2>&1

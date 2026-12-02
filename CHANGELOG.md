@@ -3,6 +3,20 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+### Fixed
+
+- Windows: the daemon starts on a Windows that never had the Visual C++ runtime installed. The
+  installers and `wing-<version>-windows-x64.zip` now carry `vcruntime140.dll` and `msvcp140.dll`
+  with their numbered siblings; before, `wing-daemon.exe` stopped with "VCRUNTIME140.dll was not
+  found" and the app stayed disconnected.
+
+### Internal
+
+- `windows-bundle.yml` checks the import tables of the installed files and of the command line
+  archive, and fails when a Visual C++ runtime DLL they load is not shipped beside them.
+
 ## 3.11.0 — 2026-12-01
 
 This release brings back the server image, which 3.10.0 did not get: its arm64 build failed
