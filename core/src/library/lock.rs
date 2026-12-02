@@ -121,6 +121,16 @@ impl LibraryLock {
 				if !is_process_running(lock_info.process_id) {
 					return Ok(true);
 				}
+
+				// Windows hands the PID of a killed daemon to the next program that
+				// starts, often within seconds. A process created after the lock was
+				// taken cannot be its owner.
+				#[cfg(windows)]
+				if process_start_time(lock_info.process_id)
+					.is_some_and(|started| started > lock_info.acquired_at + START_TIME_TOLERANCE)
+				{
+					return Ok(true);
+				}
 			}
 		}
 
@@ -214,6 +224,51 @@ fn is_process_running(pid: u32) -> bool {
 	}
 }
 
+/// Slack for the comparison between a process start time and the lock timestamp,
+/// which come from two different clock reads.
+#[cfg(windows)]
+const START_TIME_TOLERANCE: chrono::Duration = chrono::Duration::seconds(2);
+
+/// When the process with this PID was created, or `None` when it cannot be queried.
+#[cfg(windows)]
+fn process_start_time(pid: u32) -> Option<DateTime<Utc>> {
+	use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+	use windows_sys::Win32::System::Threading::{
+		GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+	};
+
+	// 100 ns intervals between 1601-01-01 (the FILETIME epoch) and 1970-01-01.
+	const UNIX_EPOCH_IN_FILETIME: i64 = 116_444_736_000_000_000;
+	let empty = FILETIME {
+		dwLowDateTime: 0,
+		dwHighDateTime: 0,
+	};
+	let (mut created, mut exited, mut kernel, mut user) = (empty, empty, empty, empty);
+
+	// SAFETY: the handle is checked before use and closed before returning, and every
+	// out-pointer refers to a FILETIME that lives until the call returns.
+	let queried = unsafe {
+		let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+		if handle == 0 {
+			return None;
+		}
+		let queried =
+			GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+		CloseHandle(handle);
+		queried
+	};
+	if !queried {
+		return None;
+	}
+
+	let ticks = (i64::from(created.dwHighDateTime) << 32) | i64::from(created.dwLowDateTime);
+	let since_unix_epoch = ticks - UNIX_EPOCH_IN_FILETIME;
+	DateTime::from_timestamp(
+		since_unix_epoch.div_euclid(10_000_000),
+		(since_unix_epoch.rem_euclid(10_000_000) * 100) as u32,
+	)
+}
+
 impl Drop for LibraryLock {
 	fn drop(&mut self) {
 		// Clean up the lock file when the lock is dropped
@@ -290,6 +345,42 @@ mod tests {
 		std::fs::write(&lock_path, serde_json::to_string(&lock_info).unwrap()).unwrap();
 
 		assert!(LibraryLock::is_lock_stale(&lock_path).unwrap());
+	}
+
+	/// Windows reuses the PID of a killed daemon for the next program that starts.
+	/// A live process created after the lock was taken is not the owner of the lock.
+	#[cfg(windows)]
+	#[test]
+	fn lock_whose_pid_now_belongs_to_a_newer_process_is_stale() {
+		let mut child = std::process::Command::new("ping")
+			.args(["-n", "30", "127.0.0.1"])
+			.stdout(std::process::Stdio::null())
+			.spawn()
+			.unwrap();
+
+		let temp_dir = TempDir::new().unwrap();
+		let lock_path = temp_dir.path().join(".winglibrary.lock");
+		let write_lock = |acquired_at| {
+			let lock_info = LockInfo {
+				device_id: Uuid::new_v4(),
+				process_id: child.id(),
+				acquired_at,
+				description: None,
+				instance_id: None,
+			};
+			std::fs::write(&lock_path, serde_json::to_string(&lock_info).unwrap()).unwrap();
+		};
+
+		write_lock(Utc::now() - chrono::Duration::minutes(5));
+		let taken_before_the_process_started = LibraryLock::is_lock_stale(&lock_path).unwrap();
+		write_lock(Utc::now());
+		let taken_by_the_running_process = LibraryLock::is_lock_stale(&lock_path).unwrap();
+
+		child.kill().unwrap();
+		child.wait().unwrap();
+
+		assert!(taken_before_the_process_started);
+		assert!(!taken_by_the_running_process);
 	}
 
 	/// A restarted container runs its server as PID 1 again: a lock an earlier
