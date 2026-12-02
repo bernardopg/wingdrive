@@ -356,7 +356,11 @@ async fn main() -> Result<()> {
 					}
 				}
 			} else {
-				// Background mode: redirect stdout/stderr to null, and no console window on Windows
+				// Background mode: redirect the standard streams to null, and no console window on
+				// Windows. The daemon must not hold the caller's pipes either, or a script that
+				// reads the output of `wing start` waits until the daemon exits.
+				wing_core::common::process::keep_standard_handles_from_children();
+				command.stdin(std::process::Stdio::null());
 				command.stdout(std::process::Stdio::null());
 				command.stderr(std::process::Stdio::null());
 				wing_core::common::process::hide_console_window(&mut command);

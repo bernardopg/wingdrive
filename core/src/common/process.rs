@@ -33,3 +33,34 @@ pub fn hide_console_window_async(
 	command.creation_flags(CREATE_NO_WINDOW);
 	command
 }
+
+/// Stops programs started from now on from inheriting this program's standard handles.
+///
+/// Windows hands every inheritable handle of the parent to a child, not only the three
+/// the child gets as its standard streams. A background daemon started by `wing start`
+/// would keep the pipe a script reads `wing start` through, and the script would wait
+/// for the daemon to exit. Elsewhere this does nothing: Unix closes what the child does
+/// not use.
+pub fn keep_standard_handles_from_children() {
+	#[cfg(windows)]
+	{
+		use std::os::windows::io::AsRawHandle;
+		use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+
+		let handles = [
+			std::io::stdin().as_raw_handle(),
+			std::io::stdout().as_raw_handle(),
+			std::io::stderr().as_raw_handle(),
+		];
+		for handle in handles {
+			if handle.is_null() {
+				continue;
+			}
+			// SAFETY: the handle belongs to this process and stays open; clearing a
+			// flag on an invalid handle fails without side effects.
+			unsafe {
+				SetHandleInformation(handle as _, HANDLE_FLAG_INHERIT, 0);
+			}
+		}
+	}
+}
