@@ -7,7 +7,19 @@ import {useRefetchFileListings} from './useRefetchFileListings';
 
 /** Whether an error message says the user lacks the rights for the change. */
 export function isPermissionError(message: string): boolean {
-	return /permission denied|operation not permitted|os error (1|13)\b|EACCES|EPERM/i.test(message);
+	return (
+		/permission denied|operation not permitted|os error (1|13)\b|EACCES|EPERM/i.test(message) ||
+		isWindowsAccessDenied(message)
+	);
+}
+
+/**
+ * `ERROR_ACCESS_DENIED` (5) and `ERROR_PRIVILEGE_NOT_HELD` (1314) as Rust reports
+ * them on Windows: "Access is denied. (os error 5)", with the text in the language
+ * of Windows. Elsewhere `os error 5` is an input/output error, not a permission one.
+ */
+function isWindowsAccessDenied(message: string): boolean {
+	return /os error (5|1314)\b/i.test(message) && !/input\/output error/i.test(message);
 }
 
 /**

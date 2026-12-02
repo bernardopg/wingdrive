@@ -7,6 +7,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Windows: "Retry as administrator" shows up when a copy, move, rename or delete fails with
+  "Access is denied". The check only knew the Linux and macOS messages, so on Windows the action
+  was never offered.
 - Windows: the daemon starts on a Windows that never had the Visual C++ runtime installed. The
   installers and `wing-<version>-windows-x64.zip` now carry `vcruntime140.dll` and `msvcp140.dll`
   with their numbered siblings; before, `wing-daemon.exe` stopped with "VCRUNTIME140.dll was not
