@@ -311,19 +311,23 @@ fn the_first_ready_main_window_stays_hidden_after_a_hidden_launch() {
 
 	use crate::{app_ready, launch::StartHidden};
 
+	let data_dir = tempfile::tempdir().unwrap();
 	let app = tauri::test::mock_app();
 	app.manage(StartHidden(AtomicBool::new(true)));
+	app.manage(crate::background::DesktopSettingsState::load(
+		data_dir.path(),
+	));
 	let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
 		.build()
 		.unwrap();
 	let other = WebviewWindowBuilder::new(&app, "settings-general", WebviewUrl::default())
 		.build()
 		.unwrap();
-	app_ready(other.as_ref().window(), app.state());
+	app_ready(other.as_ref().window(), app.state(), app.state());
 	assert!(app.state::<StartHidden>().is_set());
-	app_ready(main.as_ref().window(), app.state());
+	app_ready(main.as_ref().window(), app.state(), app.state());
 	assert!(!app.state::<StartHidden>().is_set());
-	app_ready(main.as_ref().window(), app.state());
+	app_ready(main.as_ref().window(), app.state(), app.state());
 }
 
 /// Drops every connection for its first 1.2 s, then answers like

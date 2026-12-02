@@ -63,6 +63,16 @@ pub struct DesktopSettingsState {
 	path: PathBuf,
 }
 
+impl DesktopSettings {
+	/// Whether a login start keeps the window hidden.
+	///
+	/// Only with "Keep running in the background": without it there is no tray icon to open the
+	/// window from, and a hidden start would leave WingDrive running with nothing on screen.
+	pub fn starts_hidden(&self) -> bool {
+		self.start_minimized && self.keep_in_background
+	}
+}
+
 impl DesktopSettingsState {
 	/// Reads settings from `data_dir`; a missing or unreadable file means defaults.
 	pub fn load(data_dir: &Path) -> Self {
@@ -293,9 +303,23 @@ pub fn set_desktop_settings(
 	state: tauri::State<'_, DesktopSettingsState>,
 	settings: DesktopSettings,
 ) -> Result<DesktopSettings, String> {
-	apply_autostart(settings.start_at_login, settings.start_minimized)?;
+	apply_autostart(settings.start_at_login, settings.starts_hidden())?;
 	state.save(settings.clone())?;
 	Ok(settings)
+}
+
+/// Writes the login entry again when "Start at login" is on.
+///
+/// An uninstall removes the Windows Run value while the settings file stays, so after a new
+/// install the switch read on and nothing started at login. Writing it at each start also
+/// follows an install that moved.
+pub fn restore_autostart(settings: &DesktopSettings) {
+	if !settings.start_at_login {
+		return;
+	}
+	if let Err(error) = apply_autostart(true, settings.starts_hidden()) {
+		tracing::warn!(%error, "Could not restore the login entry");
+	}
 }
 
 #[cfg(target_os = "linux")]
@@ -485,6 +509,21 @@ fn autostart_entry(launcher: &Path, hidden: bool) -> String {
 mod tests {
 	use super::*;
 
+	#[test]
+	fn a_login_start_stays_hidden_only_with_the_tray() {
+		let tray = DesktopSettings::default();
+		assert!(tray.starts_hidden());
+		let no_tray = DesktopSettings {
+			keep_in_background: false,
+			..DesktopSettings::default()
+		};
+		assert!(!no_tray.starts_hidden());
+		let shown = DesktopSettings {
+			start_minimized: false,
+			..DesktopSettings::default()
+		};
+		assert!(!shown.starts_hidden());
+	}
 	#[test]
 	fn tray_labels_saved_before_the_logs_item_still_load() {
 		let labels: TrayLabels =
