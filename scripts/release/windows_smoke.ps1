@@ -171,3 +171,6 @@ if ($LASTEXITCODE -eq 0) {
     throw "The $daemonTask scheduled task is still registered after the $Kind uninstall"
 }
 Write-Host "PASS: $Kind bundle uninstalls cleanly"
+# The schtasks query above fails when the task is gone, as it should; do not let its exit code
+# become the script's.
+exit 0
