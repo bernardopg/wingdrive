@@ -11,6 +11,7 @@ on:
       - .github/workflows/windows-bundle.yml
       - apps/tauri/src-tauri/tauri.conf.json
       - apps/tauri/src-tauri/tauri.windows.conf.json
+      - apps/tauri/src-tauri/windows/**
       - scripts/release/windows_smoke.ps1
       - scripts/release/windows_dlls.py
       - scripts/release/daemon_smoke.py
@@ -64,7 +65,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           changed=$(scripts/ci-changed-files.sh "$BASE_SHA...$HEAD_SHA")
-          if grep -qE '^(\.github/workflows/windows-bundle\.yml|apps/tauri/src-tauri/tauri(\.windows)?\.conf\.json|scripts/release/(windows_smoke\.ps1|windows_dlls\.py|daemon_smoke\.py))$' <<< "$changed"; then
+          if grep -qE '^(\.github/workflows/windows-bundle\.yml|apps/tauri/src-tauri/(tauri(\.windows)?\.conf\.json|windows/.+)|scripts/release/(windows_smoke\.ps1|windows_dlls\.py|daemon_smoke\.py))$' <<< "$changed"; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fragment for the MSI that Tauri builds (bundle.windows.wix.fragmentPaths).
+
+  The desktop app registers the WingDriveDaemon scheduled task, which starts the daemon when the
+  user logs in. The task lives in Task Scheduler, outside the install folder, so a full uninstall
+  removes it. A major upgrade (UPGRADINGPRODUCTCODE set) keeps it: the new version installs to the
+  same folder and the task still points at the right daemon.
+
+  WixQuietExec runs schtasks without a console window. The action impersonates the user, who owns
+  the task, and ignores the exit code: the task is absent when the user never turned it on.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Fragment>
+    <ComponentGroup Id="WingDriveUninstallDaemonTask" />
+
+    <SetProperty
+      Id="WingDriveEndDaemonTask"
+      Value="&quot;[SystemFolder]schtasks.exe&quot; /End /TN WingDriveDaemon"
+      Before="WingDriveEndDaemonTask"
+      Sequence="execute" />
+    <CustomAction
+      Id="WingDriveEndDaemonTask"
+      BinaryKey="WixCA"
+      DllEntry="WixQuietExec64"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+
+    <SetProperty
+      Id="WingDriveDeleteDaemonTask"
+      Value="&quot;[SystemFolder]schtasks.exe&quot; /Delete /TN WingDriveDaemon /F"
+      Before="WingDriveDeleteDaemonTask"
+      Sequence="execute" />
+    <CustomAction
+      Id="WingDriveDeleteDaemonTask"
+      BinaryKey="WixCA"
+      DllEntry="WixQuietExec64"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="WingDriveEndDaemonTask" Before="RemoveFiles">
+        <![CDATA[(REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE]]>
+      </Custom>
+      <Custom Action="WingDriveDeleteDaemonTask" After="WingDriveEndDaemonTask">
+        <![CDATA[(REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE]]>
+      </Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

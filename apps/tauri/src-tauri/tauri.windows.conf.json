@@ -1,9 +1,25 @@
 {
   "bundle": {
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "resources": {
       "../../.deps/bin/*.dll": "./",
       "icons/128x128.png": "icons/128x128.png"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": [
+          "windows/uninstall-daemon-task.wxs"
+        ],
+        "componentGroupRefs": [
+          "WingDriveUninstallDaemonTask"
+        ]
+      }
     }
   }
 }

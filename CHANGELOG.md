@@ -7,6 +7,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Windows: uninstalling WingDrive removes the `WingDriveDaemon` scheduled task. The task lives in
+  Task Scheduler, outside the install folder, so both the NSIS and the MSI uninstaller left it
+  behind, and it tried to start a daemon that was gone at every login. An update keeps the task.
 - Windows: "Retry as administrator" shows up when a copy, move, rename or delete fails with
   "Access is denied". The check only knew the Linux and macOS messages, so on Windows the action
   was never offered.
@@ -20,6 +23,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Internal
 
+- `windows-bundle.yml` registers the `WingDriveDaemon` task after each install and fails when the
+  uninstaller leaves it behind.
 - `windows-bundle.yml` checks the import tables of the installed files and of the command line
   archive, and fails when a Visual C++ runtime DLL they load is not shipped beside them.
 

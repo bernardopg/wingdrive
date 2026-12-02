@@ -18,6 +18,7 @@ $workRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
 $installDir = Join-Path $workRoot "wingdrive-smoke-$Kind"
 $dataDir = Join-Path $workRoot "wingdrive-smoke-$Kind-data"
 $msiLog = Join-Path $workRoot "wingdrive-smoke-$Kind.log"
+$daemonTask = 'WingDriveDaemon'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 
 Add-Type -TypeDefinition @'
@@ -145,6 +146,12 @@ try {
         throw 'The WingDrive main window closed within 10 seconds of opening'
     }
     Write-Host "PASS: installed app showed its main window ($title)"
+
+    # The app registers this task when the daemon should start at login. The task lives in Task
+    # Scheduler, outside the install folder, so the uninstaller has to remove it.
+    $daemonPath = Join-Path $installDir 'wing-daemon.exe'
+    & schtasks.exe /Create /TN $daemonTask /TR "`"$daemonPath`"" /SC ONCE /ST 23:59 /F | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not register the $daemonTask scheduled task" }
 } finally {
     Stop-InstalledProcesses
     Uninstall-Bundle
@@ -157,5 +164,10 @@ while ((Test-Path -LiteralPath (Join-Path $installDir 'WingDrive.exe')) -and (Ge
 }
 if (Test-Path -LiteralPath (Join-Path $installDir 'WingDrive.exe')) {
     throw "WingDrive.exe is still present after the $Kind uninstall"
+}
+& schtasks.exe /Query /TN $daemonTask 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+    & schtasks.exe /Delete /TN $daemonTask /F | Out-Null
+    throw "The $daemonTask scheduled task is still registered after the $Kind uninstall"
 }
 Write-Host "PASS: $Kind bundle uninstalls cleanly"
