@@ -13453,7 +13453,7 @@ dependencies = [
 
 [[package]]
 name = "wing-cli"
-version = "3.10.0"
+version = "3.11.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -13490,7 +13490,7 @@ dependencies = [
 
 [[package]]
 name = "wing-core"
-version = "3.10.0"
+version = "3.11.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -13711,7 +13711,7 @@ dependencies = [
 
 [[package]]
 name = "wing-mobile-core"
-version = "3.10.0"
+version = "3.11.0"
 dependencies = [
  "anyhow",
  "jni 0.22.4",
@@ -13729,7 +13729,7 @@ dependencies = [
 
 [[package]]
 name = "wing-server"
-version = "3.10.0"
+version = "3.11.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -13780,7 +13780,7 @@ dependencies = [
 
 [[package]]
 name = "wing-tauri-core"
-version = "3.10.0"
+version = "3.11.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -13798,7 +13798,7 @@ dependencies = [
 
 [[package]]
 name = "wingdrive"
-version = "3.10.0"
+version = "3.11.0"
 dependencies = [
  "axum",
  "blake3",

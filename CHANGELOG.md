@@ -3,7 +3,15 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.11.0 — 2026-12-01
+
+This release brings back the server image, which 3.10.0 did not get: its arm64 build failed
+after the tag. Desktop, mobile and command line are the same as 3.10.0.
+
+### Fixed
+
+- The server image `ghcr.io/bernardopg/wingdrive/server` is published again, for amd64 and
+  arm64, with the `wing` command line inside. `latest` stayed on 3.9.0 during 3.10.0 (#638).
 
 ### Internal
 
