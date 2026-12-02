@@ -1,7 +1,7 @@
 ---
 id: TAURI-019
 title: Windows daemon runs without a console window, with a tray icon
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: TAURI-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [tauri, windows, daemon, tray]
 related_tasks: [TAURI-012, TAURI-016, TAURI-017, DESK-003]
-last_updated: 2026-11-17
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -32,7 +32,7 @@ and the background settings, and quits.
       that logs to its log file, or start it with `CREATE_NO_WINDOW`; the scheduled task keeps
       working without a window either way.
 - [x] `wing daemon start` and `wing restart` on Windows start it the same way.
-- [ ] The notification-area icon belongs to the WingDrive app in background mode (DESK-003), which on
+- [x] The notification-area icon belongs to the WingDrive app in background mode (DESK-003), which on
       Windows keeps running hidden when "Keep running in the background" is on. Check that the icon,
       its menu and "Start at login" work there, and that the daemon keeps running when the window
       closes.
@@ -40,9 +40,9 @@ and the background settings, and quits.
 
 ## Acceptance Criteria
 
-- [ ] On a real Windows machine, logging in starts the daemon and WingDrive with no console window.
-- [ ] Closing every WingDrive window leaves the daemon running and the tray icon in place.
-- [ ] Quitting from the tray stops the app; the daemon follows the "Keep running" setting.
+- [x] On a real Windows machine, logging in starts the daemon and WingDrive with no console window.
+- [x] Closing every WingDrive window leaves the daemon running and the tray icon in place.
+- [x] Quitting from the tray stops the app; the daemon follows the "Keep running" setting.
 
 ## Progress (2026-11-16, without a Windows machine)
 
@@ -72,3 +72,18 @@ and the background settings, and quits.
 ## Progress (2026-11-22, code-only)
 
 - Marked "Logs reach a file..." as done in code: tray menu has "Open Logs Folder" (`background.rs`). Remaining acceptance criteria require real Windows runtime verification; recorded as S08 gap `TAURI-020`.
+
+## Verification (2026-12-02, Windows 11 virtual machine)
+
+Checked on the installed 3.11.0 (TAURI-020 has the details):
+
+- After a restart with automatic login, `WingDrive.exe --hidden` and `wing-daemon.exe --data-dir
+  C:\Users\wing\.wingdrive` start in the user's session with no window and no console.
+- With "Keep running in the background" on, closing every window leaves `WingDrive.exe` and the
+  daemon running and the icon in the notification area. A left click opens the window again; the
+  menu has Open WingDrive, New Tab, Open Logs Folder and Quit WingDrive.
+- Quit WingDrive closes the app and leaves the daemon. With the setting off, closing the last
+  window ends the app and the daemon with a clean shutdown and releases the library lock.
+- `wing daemon install` answers that it only works on macOS and Linux; on Windows the app's "Start
+  at login" and the scheduled task do that job (TAURI-021).
+

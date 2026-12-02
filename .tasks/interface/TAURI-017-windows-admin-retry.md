@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [tauri, windows, permissions, file-operations]
 related_tasks: [DESK-033, TAURI-016]
-last_updated: 2026-11-23
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -82,3 +82,13 @@ elevated helper shows an "unknown publisher" UAC prompt, which users should not 
 ## Realignment (2026-11-23)
 
 - PR #489 merged with Windows UAC helper scaffolding and frontend wiring. Windows runtime verification, Authenticode signing (REL-001), and ACs requiring a real Windows machine remain open. Kept In Progress.
+
+## Progress (2026-12-02, Windows 11 virtual machine)
+
+With UAC on (`EnableLUA=1`), `wing-elevate.exe` raises one prompt, which names an unknown publisher
+until REL-001 signs it. Run through the backend, declining ends as cancelled with the files
+untouched, and accepting completes a copy and a delete in a protected folder. The installed 3.11.0
+never offered the action: a copy into `C:\Program Files` failed with "Access is denied. (os error
+5)", which `isPermissionError` did not know. #646 fixes that. The two acceptance criteria above
+stay open until the button is checked in an installer built from `main`.
+
