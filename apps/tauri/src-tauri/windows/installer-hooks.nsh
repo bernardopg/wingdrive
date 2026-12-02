@@ -40,7 +40,11 @@ Var WingDriveDaemonStopped
     ${EndIf}
     ; Waits for every daemon of this folder, named instances included, and ends the ones still
     ; running after 15 seconds. Sets the exit code to 1 when one was running.
-    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$found = 0; Get-Process wing-daemon -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq '$INSTDIR\wing-daemon.exe' } | ForEach-Object { $$found = 1; if (-not $$_.WaitForExit(15000)) { $$_.Kill(); $$_.WaitForExit(5000) | Out-Null } }; exit $$found"`
+    ;
+    ; The installer is a 32-bit program, so $SYSDIR starts the 32-bit PowerShell, where
+    ; Get-Process leaves Path empty for a 64-bit process and matched no daemon. Win32_Process
+    ; reports ExecutablePath to either.
+    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$found = 0; Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq 'wing-daemon.exe' -and $$_.ExecutablePath -eq '$INSTDIR\wing-daemon.exe' } | ForEach-Object { $$found = 1; $$p = Get-Process -Id $$_.ProcessId -ErrorAction SilentlyContinue; if ($$p -and -not $$p.WaitForExit(15000)) { $$p.Kill(); $$p.WaitForExit(5000) | Out-Null } }; exit $$found"`
     Pop $0
     ${If} $0 == 1
       StrCpy $WingDriveDaemonStopped 1
