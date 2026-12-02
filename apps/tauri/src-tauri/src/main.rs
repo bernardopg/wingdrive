@@ -3026,11 +3026,16 @@ impl DaemonLaunch {
 ///
 /// Returns whether this app started it, with its process. When no daemon became available it
 /// returns the exit code of the daemon it started, if that one stopped during startup.
+///
+/// That exit code goes into `state` as soon as the daemon stops, before the wait for a daemon
+/// started elsewhere: the wait lasts up to `launch.startup_timeout`, and the "Daemon Did Not
+/// Start" screen shows long before it ends.
 async fn acquire_daemon(
 	socket_addr: &str,
 	base_data_dir: &PathBuf,
 	instance: Option<&str>,
 	launch: &DaemonLaunch,
+	state: &RwLock<DaemonState>,
 ) -> Result<(bool, Option<std::process::Child>), Option<i32>> {
 	if is_daemon_running(socket_addr).await {
 		tracing::info!("Daemon already running, connecting to existing instance");
@@ -3066,6 +3071,7 @@ async fn acquire_daemon(
 		// the library lock. Connect to that one once it is ready.
 		Err(e) => {
 			tracing::warn!("Failed to start daemon: {}; waiting for a running one", e);
+			state.write().await.startup_exit_code = e.exit_code;
 			if !wait_for_daemon_within(socket_addr, launch.startup_timeout).await {
 				tracing::error!("No daemon became available");
 				return Err(e.exit_code);
@@ -3110,14 +3116,21 @@ async fn connect_daemon<R: Runtime>(
 		}
 	}
 
-	let (started_by_us, child_process) =
-		match acquire_daemon(&socket_addr, &base_data_dir, instance.as_deref(), &launch).await {
-			Ok(acquired) => acquired,
-			Err(exit_code) => {
-				daemon_state.write().await.startup_exit_code = exit_code;
-				return;
-			}
-		};
+	let (started_by_us, child_process) = match acquire_daemon(
+		&socket_addr,
+		&base_data_dir,
+		instance.as_deref(),
+		&launch,
+		&daemon_state,
+	)
+	.await
+	{
+		Ok(acquired) => acquired,
+		Err(exit_code) => {
+			daemon_state.write().await.startup_exit_code = exit_code;
+			return;
+		}
+	};
 	{
 		let mut state = daemon_state.write().await;
 		state.startup_exit_code = None;

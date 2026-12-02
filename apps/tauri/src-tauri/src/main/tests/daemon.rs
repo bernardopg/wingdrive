@@ -10,6 +10,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
 use super::closed_address;
+
+/// Daemon state for the startup tests.
+fn state() -> Arc<tokio::sync::RwLock<crate::DaemonState>> {
+	super::daemon_state("127.0.0.1:9", None, None)
+}
 use crate::{find_daemon_binary_in, spawn_daemon, terminate_daemon, wait_for_daemon_within};
 
 /// Writes an executable `sh` script named `name` into `dir`.
@@ -386,14 +391,14 @@ async fn startup_waits_for_a_login_service_that_is_still_starting() {
 	let base = PathBuf::from("/nonexistent");
 	let missing = || Err::<PathBuf, String>("not used".into());
 	let service = launch(|_| true, missing(), Duration::from_secs(10));
-	let (ours, child) = acquire_daemon(&late_daemon().await, &base, None, &service)
+	let (ours, child) = acquire_daemon(&late_daemon().await, &base, None, &service, &state())
 		.await
 		.unwrap();
 	assert!(!ours && child.is_none());
 
 	let service = launch(|_| true, missing(), Duration::from_millis(300));
 	assert!(
-		acquire_daemon(&closed_address().await, &base, None, &service)
+		acquire_daemon(&closed_address().await, &base, None, &service, &state())
 			.await
 			.is_err()
 	);
@@ -418,7 +423,7 @@ async fn startup_spawns_its_own_daemon_or_waits_for_one_started_elsewhere() {
 	let base = dir.path().to_path_buf();
 
 	let own = launch(|_| false, Ok(daemon.clone()), Duration::from_secs(10));
-	let (ours, child) = acquire_daemon(&late_daemon().await, &base, Some("dev"), &own)
+	let (ours, child) = acquire_daemon(&late_daemon().await, &base, Some("dev"), &own, &state())
 		.await
 		.unwrap();
 	let mut child = child.expect("the spawned daemon");
@@ -428,7 +433,7 @@ async fn startup_spawns_its_own_daemon_or_waits_for_one_started_elsewhere() {
 
 	// Another launch holds the library: its daemon answers once ready.
 	let failing = launch(|_| false, Err("not found".into()), Duration::from_secs(10));
-	let (ours, child) = acquire_daemon(&late_daemon().await, &base, None, &failing)
+	let (ours, child) = acquire_daemon(&late_daemon().await, &base, None, &failing, &state())
 		.await
 		.unwrap();
 	assert!(!ours && child.is_none());
@@ -439,10 +444,43 @@ async fn startup_spawns_its_own_daemon_or_waits_for_one_started_elsewhere() {
 		Duration::from_millis(300),
 	);
 	assert!(
-		acquire_daemon(&closed_address().await, &base, None, &failing)
+		acquire_daemon(&closed_address().await, &base, None, &failing, &state())
 			.await
 			.is_err()
 	);
+}
+
+#[tokio::test]
+async fn a_daemon_that_stops_at_startup_reports_its_exit_code_before_the_wait_ends() {
+	use crate::acquire_daemon;
+
+	let dir = tempfile::tempdir().unwrap();
+	let daemon = script(
+		dir.path(),
+		"wing-daemon",
+		"[ \"$1\" = probe ] && exit 0\nexit 3",
+	);
+	spawn_probe(&daemon);
+	let base = dir.path().to_path_buf();
+	// Waits a minute for a daemon started elsewhere; the screen asks long before that.
+	let crashing = launch(|_| false, Ok(daemon), Duration::from_secs(60));
+	let state = state();
+	let address = closed_address().await;
+	let waiting = {
+		let state = state.clone();
+		tokio::spawn(async move { acquire_daemon(&address, &base, None, &crashing, &state).await })
+	};
+
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while state.read().await.startup_exit_code.is_none() && Instant::now() < deadline {
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+	assert_eq!(state.read().await.startup_exit_code, Some(3));
+	assert!(
+		!waiting.is_finished(),
+		"the exit code is known while the wait goes on"
+	);
+	waiting.abort();
 }
 
 /// Runs `path probe` until the kernel stops reporting the file busy.
