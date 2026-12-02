@@ -46,6 +46,8 @@ version in the workspace manifests and the matching `v*` git tag.
   share. With a file selected and the Inspector open, the last button was cut at the edge.
 - Windows: the path bar shows the name of the open folder and its breadcrumbs lead to each
   parent. It showed the whole path, such as `C:\Users\wing\WingTest`, as the folder name.
+- A folder with a long name no longer pushes the top bar past the edge of a narrow window. The
+  path bar stops at 280 px and ends the name with an ellipsis; hovering shows the full path.
 - "Start minimized in the tray" is off and cannot be changed while "Keep running in the
   background" is off. Without the tray icon, a hidden start left no way to open the window.
 - Windows: `wing daemon status` and `wing daemon uninstall` work with the `WingDriveDaemon`
