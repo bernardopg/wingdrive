@@ -108,16 +108,25 @@ impl EventHandler for WindowsHandler {
 				Ok(vec![])
 			}
 			RawEventKind::Rename => {
-				// Windows sometimes provides proper rename events
 				if event.paths.len() >= 2 {
 					let from = event.paths[0].clone();
 					let to = event.paths[1].clone();
-					Ok(vec![FsEvent::rename(from, to)])
-				} else {
-					// Incomplete rename, buffer it
+					return Ok(vec![FsEvent::rename(from, to)]);
+				}
+				// ReadDirectoryChangesW reports a rename as two events with one path
+				// each: the old name, then the new one. The old name is gone by the
+				// time its event arrives and the new name exists.
+				if std::fs::symlink_metadata(&path).is_err() {
+					// Old name. Wait for the new name; without one, `tick` reports a removal.
 					let mut pending = self.pending_rename_from.write().await;
 					*pending = Some((path, Instant::now()));
-					Ok(vec![])
+					return Ok(vec![]);
+				}
+				// New name. Without a buffered old name, the item arrived from
+				// outside the watched tree.
+				match self.pending_rename_from.write().await.take() {
+					Some((from_path, _)) => Ok(vec![FsEvent::rename(from_path, path)]),
+					None => Ok(vec![FsEvent::create(path)]),
 				}
 			}
 			RawEventKind::Other(ref kind) => {
@@ -190,5 +199,69 @@ mod tests {
 		let events = handler.process(create_event).await.unwrap();
 		assert_eq!(events.len(), 1);
 		assert!(events[0].kind.is_rename());
+	}
+
+	fn rename_event(path: &std::path::Path) -> RawNotifyEvent {
+		RawNotifyEvent {
+			kind: RawEventKind::Rename,
+			paths: vec![path.to_path_buf()],
+			timestamp: std::time::SystemTime::now(),
+		}
+	}
+
+	/// A rename arrives as the old name and then the new name, one path each.
+	#[tokio::test]
+	async fn rename_reported_as_old_then_new_name_is_one_rename() {
+		let dir = tempfile::tempdir().unwrap();
+		let old = dir.path().join(".wing-part-1");
+		let new = dir.path().join("copy.txt");
+		std::fs::write(&new, b"data").unwrap();
+		let handler = WindowsHandler::new();
+
+		assert!(handler
+			.process(rename_event(&old))
+			.await
+			.unwrap()
+			.is_empty());
+		let events = handler.process(rename_event(&new)).await.unwrap();
+
+		assert_eq!(events.len(), 1);
+		assert!(events[0].kind.is_rename());
+		assert_eq!(events[0].path, new);
+		// Nothing is left to become a removal of either name.
+		tokio::time::sleep(Duration::from_millis(STABILIZATION_TIMEOUT_MS + 50)).await;
+		assert!(handler.tick().await.unwrap().is_empty());
+	}
+
+	#[tokio::test]
+	async fn new_name_without_an_old_name_is_a_create() {
+		let dir = tempfile::tempdir().unwrap();
+		let new = dir.path().join("moved-in.txt");
+		std::fs::write(&new, b"data").unwrap();
+		let handler = WindowsHandler::new();
+
+		let events = handler.process(rename_event(&new)).await.unwrap();
+
+		assert_eq!(events.len(), 1);
+		assert!(events[0].kind.is_create());
+	}
+
+	#[tokio::test]
+	async fn old_name_without_a_new_name_is_a_remove() {
+		let dir = tempfile::tempdir().unwrap();
+		let old = dir.path().join("gone.txt");
+		let handler = WindowsHandler::new();
+
+		assert!(handler
+			.process(rename_event(&old))
+			.await
+			.unwrap()
+			.is_empty());
+		tokio::time::sleep(Duration::from_millis(STABILIZATION_TIMEOUT_MS + 50)).await;
+		let events = handler.tick().await.unwrap();
+
+		assert_eq!(events.len(), 1);
+		assert!(events[0].kind.is_remove());
+		assert_eq!(events[0].path, old);
 	}
 }
