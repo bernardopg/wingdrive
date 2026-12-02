@@ -25,6 +25,31 @@ version in the workspace manifests and the matching `v*` git tag.
 - Windows: a library opens again after the daemon was killed. Windows gave the PID in the
   leftover library lock to another program, so the lock looked held and the library stayed
   unloaded for up to an hour. A lock whose process started after the lock was taken is now stale.
+- Video and PDF thumbnails show up once they are generated. A thumbnail that failed to load
+  before its file existed stayed hidden for that file until the app restarted.
+- `wing job list` and the job panel show finished jobs at 100%. The indexer stopped at 99% and
+  thumbnail generation at 0%.
+- The "Daemon Did Not Start" screen shows the daemon's exit code, names a missing DLL when that
+  is the cause, and opens the logs folder. `wing daemon install` no longer says "(macOS/Linux)".
+- Cut and paste: after a cut in WingDrive was pasted in another file manager, the next paste in
+  WingDrive tried to move files that were gone. A cut whose files no longer exist is dropped. The
+  error dialog of a file operation had two "Close" buttons; it has one.
+- Windows: the main window fits the work area on small screens. On a 1280×800 screen it opened
+  taller than the area above the taskbar, and its bottom bar was hidden.
+- Moving or renaming a file no longer logs "Could not keep the modification time of a copy".
+  The source of a move is gone by then, so there is nothing to copy the time from.
+- Windows: "Start at login" works again after a reinstall. The uninstaller removes the login
+  entry while the setting stays on; the app now writes the entry back when it starts.
+- Renaming the device in Settings updates the sidebar of the main window at once. It kept the old
+  name until the app was opened again.
+- The top bar moves its last buttons to the overflow menu when the left side takes more than its
+  share. With a file selected and the Inspector open, the last button was cut at the edge.
+- Windows: the path bar shows the name of the open folder and its breadcrumbs lead to each
+  parent. It showed the whole path, such as `C:\Users\wing\WingTest`, as the folder name.
+- "Start minimized in the tray" is off and cannot be changed while "Keep running in the
+  background" is off. Without the tray icon, a hidden start left no way to open the window.
+- Windows: `wing daemon status` and `wing daemon uninstall` work with the `WingDriveDaemon`
+  scheduled task. `wing daemon install` says to use "Start at login" in the app.
 
 ### Internal
 
