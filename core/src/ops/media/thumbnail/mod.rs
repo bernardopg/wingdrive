@@ -49,6 +49,29 @@ pub async fn generate_thumbnails_for_file(
 	source_path: &Path,
 	mime_type: &str,
 ) -> ThumbnailResult<usize> {
+	generate_thumbnail_variants(
+		library,
+		content_uuid,
+		source_path,
+		mime_type,
+		&ThumbnailVariants::defaults(),
+		false,
+	)
+	.await
+}
+
+/// Generate the given thumbnail variants for a single file.
+///
+/// Existing thumbnails are kept unless `regenerate` is set, in which case
+/// every requested variant is written again.
+pub(crate) async fn generate_thumbnail_variants(
+	library: &Arc<Library>,
+	content_uuid: &Uuid,
+	source_path: &Path,
+	mime_type: &str,
+	variants: &[ThumbnailVariantConfig],
+	regenerate: bool,
+) -> ThumbnailResult<usize> {
 	use tracing::{debug, warn};
 
 	// Check if thumbnail generation is supported for this file type
@@ -70,22 +93,21 @@ pub async fn generate_thumbnails_for_file(
 	// Create thumbnail generator for this MIME type
 	let generator = ThumbnailGenerator::for_mime_type(mime_type)?;
 
-	// Generate default variants (grid@1x, grid@2x, detail@1x)
-	let variants = ThumbnailVariants::defaults();
 	let mut generated_count = 0;
 
 	for variant_config in variants {
-		// Check if thumbnail already exists
-		if sidecar_manager
-			.exists(
-				&library.id(),
-				content_uuid,
-				&SidecarKind::Thumb,
-				&variant_config.variant,
-				&variant_config.format(),
-			)
-			.await
-			.unwrap_or(false)
+		// Keep an existing thumbnail unless a regeneration was requested
+		if !regenerate
+			&& sidecar_manager
+				.exists(
+					&library.id(),
+					content_uuid,
+					&SidecarKind::Thumb,
+					&variant_config.variant,
+					&variant_config.format(),
+				)
+				.await
+				.unwrap_or(false)
 		{
 			debug!(
 				"Thumbnail already exists for {}: {}",

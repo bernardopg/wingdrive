@@ -133,3 +133,56 @@ pub enum DaemonResponse {
 	/// Log unsubscription acknowledgment
 	LogsUnsubscribed,
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn daemon_errors_name_their_kind() {
+		for (error, text) in [
+			(
+				DaemonError::ConnectionFailed("x".into()),
+				"Connection failed: x",
+			),
+			(DaemonError::ReadError("x".into()), "Read error: x"),
+			(DaemonError::WriteError("x".into()), "Write error: x"),
+			(
+				DaemonError::RequestTooLarge("x".into()),
+				"Request too large: x",
+			),
+			(
+				DaemonError::InvalidRequest("x".into()),
+				"Invalid request: x",
+			),
+			(
+				DaemonError::SerializationError("x".into()),
+				"Serialization error: x",
+			),
+			(
+				DaemonError::DeserializationError("x".into()),
+				"Deserialization error: x",
+			),
+			(
+				DaemonError::HandlerNotFound("x".into()),
+				"Handler not found: x",
+			),
+			(
+				DaemonError::OperationFailed("x".into()),
+				"Operation failed: x",
+			),
+			(
+				DaemonError::CoreUnavailable("x".into()),
+				"Core unavailable: x",
+			),
+			(
+				DaemonError::ValidationError("x".into()),
+				"Validation error: x",
+			),
+			(DaemonError::SecurityError("x".into()), "Security error: x"),
+			(DaemonError::InternalError("x".into()), "Internal error: x"),
+		] {
+			assert_eq!(error.to_string(), text);
+		}
+	}
+}

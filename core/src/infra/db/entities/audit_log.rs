@@ -158,56 +158,16 @@ impl crate::infra::sync::Syncable for Model {
 				let active = ActiveModel {
 					id: NotSet,
 					uuid: Set(uuid),
-					action_type: Set(serde_json::from_value(
-						data.get("action_type")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					actor_device_id: Set(serde_json::from_value(
-						data.get("actor_device_id")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					targets: Set(serde_json::from_value(
-						data.get("targets")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					status: Set(serde_json::from_value(
-						data.get("status")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					action_type: Set(super::sync_field(data, "action_type")?),
+					actor_device_id: Set(super::sync_field(data, "actor_device_id")?),
+					targets: Set(super::sync_field(data, "targets")?),
+					status: Set(super::sync_field(data, "status")?),
 					job_id: Set(None), // Excluded from sync (local-only)
 					created_at: Set(chrono::Utc::now().into()),
-					completed_at: Set(serde_json::from_value(
-						data.get("completed_at")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					error_message: Set(serde_json::from_value(
-						data.get("error_message")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					result_payload: Set(serde_json::from_value(
-						data.get("result_payload")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					version: Set(serde_json::from_value(
-						data.get("version")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					completed_at: Set(super::sync_field(data, "completed_at")?),
+					error_message: Set(super::sync_field(data, "error_message")?),
+					result_payload: Set(super::sync_field(data, "result_payload")?),
+					version: Set(super::sync_field(data, "version")?),
 				};
 
 				// Idempotent upsert by UUID

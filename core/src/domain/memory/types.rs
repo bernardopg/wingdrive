@@ -174,3 +174,38 @@ pub struct AuditEntry {
 	pub details: Option<serde_json::Value>,
 	pub timestamp: DateTime<Utc>,
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn document_and_fact_types_display_their_names() {
+		for (kind, name) in [
+			(DocumentType::Code, "Code"),
+			(DocumentType::Documentation, "Documentation"),
+			(DocumentType::Reference, "Reference"),
+			(DocumentType::Note, "Note"),
+			(DocumentType::Design, "Design"),
+			(DocumentType::Test, "Test"),
+			(DocumentType::Config, "Config"),
+			(DocumentType::Other, "Other"),
+		] {
+			assert_eq!(kind.to_string(), name);
+		}
+		for (kind, name) in [
+			(FactType::Principle, "Principle"),
+			(FactType::Decision, "Decision"),
+			(FactType::Pattern, "Pattern"),
+			(FactType::Issue, "Issue"),
+			(FactType::Detail, "Detail"),
+			(FactType::General, "General"),
+		] {
+			assert_eq!(kind.to_string(), name);
+			assert_eq!(
+				serde_json::to_value(&kind).unwrap(),
+				serde_json::json!(name.to_lowercase())
+			);
+		}
+	}
+}

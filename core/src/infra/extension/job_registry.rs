@@ -165,3 +165,63 @@ impl Default for ExtensionJobRegistry {
 		Self::new()
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn jobs_register_once_per_extension_and_unregister_together() {
+		let registry = ExtensionJobRegistry::default();
+		registry
+			.register("finance".into(), "scan".into(), "execute_scan".into(), true)
+			.unwrap();
+		registry
+			.register(
+				"finance".into(),
+				"report".into(),
+				"execute_report".into(),
+				false,
+			)
+			.unwrap();
+		registry
+			.register(
+				"photos".into(),
+				"scan".into(),
+				"execute_photos".into(),
+				true,
+			)
+			.unwrap();
+
+		let duplicate = registry
+			.register("finance".into(), "scan".into(), "other".into(), false)
+			.unwrap_err();
+		assert!(duplicate.contains("already registered"), "{duplicate}");
+
+		assert!(registry.has_job("finance:scan"));
+		assert!(!registry.has_job("finance:missing"));
+		let scan = registry.get_job("finance:scan").unwrap();
+		assert_eq!(scan.export_fn, "execute_scan");
+		assert!(scan.resumable);
+		assert_eq!(scan.job_name, "scan");
+		assert_eq!(registry.list_jobs_for_extension("finance").len(), 2);
+		assert_eq!(registry.list_all_jobs().len(), 3);
+
+		let job = registry
+			.create_wasm_job("photos:scan", "{\"count\":1}".into())
+			.unwrap();
+		assert_eq!(job.extension_id, "photos");
+		assert_eq!(job.export_fn, "execute_photos");
+		assert_eq!(job.state_json, "{\"count\":1}");
+		assert!(!job.is_resuming);
+		assert!(registry
+			.create_wasm_job("photos:missing", String::new())
+			.unwrap_err()
+			.contains("not found"));
+
+		assert_eq!(registry.unregister_extension_jobs("finance"), 2);
+		assert_eq!(registry.unregister_extension_jobs("finance"), 0);
+		assert!(!registry.has_job("finance:scan"));
+		assert!(registry.has_job("photos:scan"));
+	}
+}

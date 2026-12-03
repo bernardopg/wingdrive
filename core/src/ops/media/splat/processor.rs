@@ -117,9 +117,14 @@ impl GaussianSplatProcessor {
 
 		// Generate splat using SHARP
 		let model_path_ref = self.model_path.as_ref().map(|s| std::path::Path::new(s));
-		let ply_path = super::generate_splat_from_image(&entry.path, &temp_dir, model_path_ref)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to generate Gaussian splat: {}", e))?;
+		let ply_path =
+			match super::generate_splat_from_image(&entry.path, &temp_dir, model_path_ref).await {
+				Ok(path) => path,
+				Err(e) => {
+					let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+					return Err(anyhow::anyhow!("Failed to generate Gaussian splat: {}", e));
+				}
+			};
 
 		// Read generated PLY file
 		let ply_data = tokio::fs::read(&ply_path).await?;

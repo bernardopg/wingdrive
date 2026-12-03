@@ -263,6 +263,7 @@ impl ProxyGenerator {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::ops::media::proxy::ProxyResolution;
 
 	#[test]
 	fn test_speed_parsing() {
@@ -288,5 +289,170 @@ mod tests {
 		);
 
 		assert_eq!(gen.calculate_target_bitrate(), 1000); // 480p
+	}
+
+	fn args_of(gen: &ProxyGenerator) -> Vec<String> {
+		gen.build_ffmpeg_args(Path::new("/in/clip.mov"), Path::new("/out/proxy.mp4"))
+			.unwrap()
+			.into_iter()
+			.map(|arg| arg.to_string_lossy().into_owned())
+			.collect()
+	}
+
+	#[test]
+	fn software_encoding_uses_crf_and_reduces_the_scrubbing_framerate() {
+		let gen = ProxyGenerator::new(
+			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
+			"ultrafast".to_string(),
+			false,
+		);
+		assert_eq!(
+			args_of(&gen),
+			[
+				"-y",
+				"-i",
+				"/in/clip.mov",
+				"-vf",
+				"scale=-2:180,fps=15",
+				"-c:v",
+				"libx264",
+				"-preset",
+				"ultrafast",
+				"-crf",
+				"33",
+				"-c:a",
+				"aac",
+				"-b:a",
+				"32k",
+				"-ar",
+				"22050",
+				"-movflags",
+				"+faststart",
+				"/out/proxy.mp4",
+			]
+		);
+		assert_eq!(gen.calculate_target_bitrate(), 300);
+		assert_eq!(gen.parse_speed_from_line("frame=1 fps=0.0 q=0.0"), None);
+		assert_eq!(gen.parse_speed_from_line("speed=N/A"), None);
+	}
+
+	#[test]
+	fn hardware_encoding_uses_the_encoder_preset_and_a_bitrate() {
+		for (hardware, resolution, expected) in [
+			(
+				HardwareAccel::NVENC,
+				ProxyResolution::Editing,
+				vec![
+					"-c:v",
+					"h264_nvenc",
+					"-preset",
+					"fast",
+					"-rc",
+					"vbr",
+					"-b:v",
+					"2000k",
+				],
+			),
+			(
+				HardwareAccel::QuickSync,
+				ProxyResolution::UltraLow,
+				vec![
+					"-c:v",
+					"h264_qsv",
+					"-preset",
+					"fast",
+					"-look_ahead",
+					"0",
+					"-b:v",
+					"500k",
+				],
+			),
+			(
+				HardwareAccel::VAAPI,
+				ProxyResolution::Quick,
+				vec!["-c:v", "h264_vaapi", "-b:v", "1000k"],
+			),
+			(
+				HardwareAccel::VideoToolbox,
+				ProxyResolution::Scrubbing,
+				vec!["-c:v", "h264_videotoolbox", "-b:v", "300k"],
+			),
+			(
+				HardwareAccel::AMF,
+				ProxyResolution::Editing,
+				vec!["-c:v", "h264_amf", "-preset", "fast", "-b:v", "2000k"],
+			),
+		] {
+			let mut gen =
+				ProxyGenerator::new(ProxyVariantConfig::new(resolution), "medium".into(), false);
+			gen.hardware_accel = Some(hardware);
+			let args = args_of(&gen);
+			let start = args.iter().position(|arg| arg == "-c:v").unwrap();
+			assert_eq!(
+				args[start..start + expected.len()],
+				expected[..],
+				"{hardware:?}"
+			);
+			assert!(!args.contains(&"-crf".to_string()));
+		}
+	}
+
+	#[tokio::test]
+	async fn a_missing_input_fails_without_writing_a_proxy() {
+		let dir = tempfile::tempdir().unwrap();
+		let output = dir.path().join("nested/proxy.mp4");
+		let gen = ProxyGenerator::new(
+			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
+			"ultrafast".into(),
+			false,
+		);
+		let error = gen
+			.generate(dir.path().join("missing.mov"), &output)
+			.await
+			.unwrap_err();
+		assert!(
+			matches!(
+				error,
+				ProxyError::FFmpegProcessFailed(_) | ProxyError::FFmpegNotFound
+			),
+			"{error}"
+		);
+		// The output folder is prepared before the encoder runs.
+		assert!(output.parent().unwrap().is_dir());
+		assert!(!output.exists());
+	}
+
+	#[tokio::test]
+	async fn a_short_clip_becomes_a_scrubbing_proxy_when_ffmpeg_is_installed() {
+		let dir = tempfile::tempdir().unwrap();
+		let input = dir.path().join("clip.mp4");
+		let made = tokio::process::Command::new("ffmpeg")
+			.args([
+				"-hide_banner",
+				"-loglevel",
+				"error",
+				"-y",
+				"-f",
+				"lavfi",
+				"-i",
+			])
+			.arg("testsrc=size=96x64:rate=10:duration=1")
+			.args(["-pix_fmt", "yuv420p"])
+			.arg(&input)
+			.status()
+			.await;
+		if !matches!(made, Ok(status) if status.success()) {
+			// No ffmpeg on this machine: the failure path is covered above.
+			return;
+		}
+		let output = dir.path().join("proxy.mp4");
+		let gen = ProxyGenerator::new(
+			ProxyVariantConfig::new(ProxyResolution::Scrubbing),
+			"ultrafast".into(),
+			false,
+		);
+		let info = gen.generate(&input, &output).await.unwrap();
+		assert_eq!(info.size_bytes, std::fs::metadata(&output).unwrap().len());
+		assert!(info.size_bytes > 0);
 	}
 }

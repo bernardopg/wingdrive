@@ -647,7 +647,7 @@ impl File {
 	pub fn ready_sidecars(&self) -> Vec<&Sidecar> {
 		self.sidecars
 			.iter()
-			.filter(|sidecar| sidecar.status == "Ready")
+			.filter(|sidecar| sidecar.is_ready())
 			.collect()
 	}
 
@@ -1046,30 +1046,246 @@ impl Sidecar {
 
 	/// Check if this sidecar is ready for use
 	pub fn is_ready(&self) -> bool {
-		self.status == "Ready"
+		self.status == SidecarStatus::Ready.as_str()
 	}
 
 	/// Check if this sidecar failed to generate
 	pub fn is_failed(&self) -> bool {
-		self.status == "Failed"
+		self.status == SidecarStatus::Failed.as_str()
 	}
 
 	/// Check if this sidecar is still being generated
 	pub fn is_pending(&self) -> bool {
-		self.status == "Pending"
+		self.status == SidecarStatus::Pending.as_str()
 	}
 
 	/// Get the file extension for this sidecar
 	pub fn file_extension(&self) -> &str {
-		// TODO: Implement proper extension mapping
-		match self.format.as_str() {
-			"Webp" => "webp",
-			"Jpeg" => "jpg",
-			"Png" => "png",
-			_ => "bin",
-		}
+		SidecarFormat::try_from(self.format.as_str())
+			.map(|format| format.extension())
+			.unwrap_or("bin")
 	}
 }
 
 // Register File as a virtual resource (has dependencies on entry, content_identity, etc.)
 crate::register_resource!(File, virtual);
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::domain::resource::Identifiable;
+	use crate::infra::db::entities::entry;
+
+	fn at(seconds: i64) -> DateTime<Utc> {
+		DateTime::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
+	}
+
+	fn entry_row(id: i32, kind: i32, uuid: Option<Uuid>) -> entry::Model {
+		entry::Model {
+			id,
+			uuid,
+			name: "report".into(),
+			kind,
+			extension: Some("pdf".into()),
+			metadata_id: None,
+			content_id: None,
+			size: 4096,
+			aggregate_size: 0,
+			child_count: 0,
+			file_count: 0,
+			created_at: at(0),
+			modified_at: at(10),
+			accessed_at: Some(at(20)),
+			indexed_at: None,
+			permissions: None,
+			inode: None,
+			parent_id: None,
+			volume_id: None,
+		}
+	}
+
+	fn physical(path: &str) -> WingPath {
+		WingPath::Physical {
+			device_slug: "studio".into(),
+			path: path.into(),
+		}
+	}
+
+	fn sidecar(kind: SidecarKind, format: SidecarFormat, status: SidecarStatus) -> Sidecar {
+		Sidecar::from_entity(
+			1,
+			Uuid::from_u128(5),
+			kind,
+			SidecarVariant::from("grid@1x"),
+			format,
+			status,
+			512,
+			at(0),
+			at(1),
+		)
+	}
+
+	#[test]
+	fn sidecar_status_helpers_read_the_stored_status() {
+		// The status column holds `SidecarStatus::as_str()` values.
+		let ready = sidecar(
+			SidecarKind::Thumb,
+			SidecarFormat::Webp,
+			SidecarStatus::Ready,
+		);
+		assert_eq!(ready.status, "ready");
+		assert!(ready.is_ready());
+		assert!(!ready.is_failed() && !ready.is_pending());
+
+		let failed = sidecar(SidecarKind::Ocr, SidecarFormat::Json, SidecarStatus::Failed);
+		assert!(failed.is_failed());
+		assert!(!failed.is_ready());
+
+		let pending = sidecar(
+			SidecarKind::Proxy,
+			SidecarFormat::Mp4,
+			SidecarStatus::Pending,
+		);
+		assert!(pending.is_pending());
+		assert!(!pending.is_ready());
+	}
+
+	#[test]
+	fn sidecar_extensions_follow_the_stored_format() {
+		for (format, extension) in [
+			(SidecarFormat::Webp, "webp"),
+			(SidecarFormat::Mp4, "mp4"),
+			(SidecarFormat::Json, "json"),
+			(SidecarFormat::MessagePack, "msgpack"),
+			(SidecarFormat::Text, "txt"),
+			(SidecarFormat::Ply, "ply"),
+		] {
+			let sidecar = sidecar(SidecarKind::Thumb, format, SidecarStatus::Ready);
+			assert_eq!(sidecar.file_extension(), extension);
+		}
+		let mut unknown = sidecar(
+			SidecarKind::Thumb,
+			SidecarFormat::Webp,
+			SidecarStatus::Ready,
+		);
+		unknown.format = "tiff".into();
+		assert_eq!(unknown.file_extension(), "bin");
+	}
+
+	#[test]
+	fn entity_rows_become_files_of_the_right_kind() {
+		let file = File::from_entity_model(
+			entry_row(7, 0, Some(Uuid::from_u128(70))),
+			physical("/docs/report.pdf"),
+		);
+		assert_eq!(file.id, Uuid::from_u128(70));
+		assert_eq!(file.kind, EntryKind::File);
+		assert_eq!(file.size, 4096);
+		assert_eq!(file.directory_size, None);
+		assert_eq!(file.extension.as_deref(), Some("pdf"));
+		assert_eq!(file.accessed_at, Some(at(20)));
+		assert_eq!(file.display_path(), "local://studio//docs/report.pdf");
+
+		let mut folder_row = entry_row(8, 1, Some(Uuid::from_u128(80)));
+		folder_row.aggregate_size = 10_000;
+		let folder = File::from_entity_model(folder_row, physical("/docs"));
+		assert_eq!(folder.kind, EntryKind::Directory);
+		assert_eq!(folder.size, 10_000);
+		assert_eq!(folder.directory_size, Some(10_000));
+
+		// A folder whose size was never aggregated reports no size.
+		let unmeasured =
+			File::from_entity_model(entry_row(9, 1, Some(Uuid::from_u128(90))), physical("/new"));
+		assert_eq!(unmeasured.directory_size, None);
+
+		let link =
+			File::from_entity_model(entry_row(10, 2, Some(Uuid::from_u128(100))), physical("/l"));
+		assert_eq!(link.kind, EntryKind::Symlink);
+		let odd =
+			File::from_entity_model(entry_row(11, 9, Some(Uuid::from_u128(110))), physical("/o"));
+		assert_eq!(odd.kind, EntryKind::File);
+
+		// Rows without a UUID get one derived from their id, the same every time.
+		let legacy_a = File::from_entity_model(entry_row(0x2a, 0, None), physical("/a"));
+		let legacy_b = File::from_entity_model(entry_row(0x2a, 0, None), physical("/a"));
+		assert_eq!(legacy_a.id, legacy_b.id);
+		assert_eq!(
+			legacy_a.id,
+			Uuid::parse_str("0000002a-0000-0000-0000-00000000002a").unwrap()
+		);
+	}
+
+	#[test]
+	fn file_helpers_describe_content_sidecars_and_copies() {
+		let mut file = File::from_entity_model(
+			entry_row(1, 0, Some(Uuid::from_u128(1))),
+			physical("/a.jpg"),
+		);
+		assert!(!file.has_content_identity());
+		assert!(!file.has_sidecars());
+		assert!(!file.has_tags());
+		assert!(!file.has_duplicates());
+		assert_eq!(file.total_copies(), 1);
+		assert!(file.alternate_ids().is_empty());
+		assert_eq!(File::resource_type(), "file");
+		assert_eq!(Identifiable::id(&file), Uuid::from_u128(1));
+		assert!(File::sync_dependencies().contains(&"user_metadata_tag"));
+		assert_eq!(File::no_merge_fields(), &["wing_path"]);
+
+		file.content_identity = Some(ContentIdentity {
+			uuid: Uuid::from_u128(9),
+			kind: ContentKind::Image,
+			content_hash: "hash".into(),
+			integrity_hash: None,
+			mime_type_id: None,
+			text_content: None,
+			total_size: 4096,
+			entry_count: 2,
+			first_seen_at: at(0),
+			last_verified_at: at(0),
+		});
+		assert!(file.has_content_identity());
+		assert_eq!(file.alternate_ids(), vec![Uuid::from_u128(9)]);
+
+		file.sidecars = vec![
+			sidecar(
+				SidecarKind::Thumb,
+				SidecarFormat::Webp,
+				SidecarStatus::Ready,
+			),
+			sidecar(
+				SidecarKind::Thumb,
+				SidecarFormat::Webp,
+				SidecarStatus::Pending,
+			),
+			sidecar(SidecarKind::Ocr, SidecarFormat::Json, SidecarStatus::Ready),
+		];
+		assert!(file.has_sidecars());
+		assert_eq!(file.sidecars_by_kind("thumb").len(), 2);
+		assert_eq!(file.sidecars_by_kind("ocr").len(), 1);
+		assert!(file.sidecars_by_kind("proxy").is_empty());
+		assert_eq!(file.ready_sidecars().len(), 2);
+
+		file.alternate_paths = vec![physical("/b.jpg")];
+		assert!(file.has_duplicates());
+		assert_eq!(file.total_copies(), 2);
+
+		for (kind, media, document, archive) in [
+			(ContentKind::Image, true, false, false),
+			(ContentKind::Video, true, false, false),
+			(ContentKind::Audio, true, false, false),
+			(ContentKind::Document, false, true, false),
+			(ContentKind::Text, false, true, false),
+			(ContentKind::Book, false, true, false),
+			(ContentKind::Archive, false, false, true),
+			(ContentKind::Code, false, false, false),
+		] {
+			file.content_kind = kind;
+			assert_eq!(
+				(file.is_media(), file.is_document(), file.is_archive()),
+				(media, document, archive),
+				"{kind}"
+			);
+		}
+	}
+}

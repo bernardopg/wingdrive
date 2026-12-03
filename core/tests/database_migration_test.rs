@@ -18,10 +18,14 @@ use wing_core::infra::{
 	sync::{ChangeType, SharedChangeEntry, Syncable, HLC},
 };
 
+#[path = "database_migration/hierarchy.rs"]
+mod hierarchy;
 #[path = "database_migration/media_sync.rs"]
 mod media_sync;
 #[path = "database_migration/relationships.rs"]
 mod relationships;
+#[path = "database_migration/shared_models.rs"]
+mod shared_models;
 
 async fn create_library(dir: &TempDir) -> Database {
 	let db = Database::create(&dir.path().join("library.db"))
