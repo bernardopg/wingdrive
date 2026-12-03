@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Tag pattern discovery suggests each tag pair twice
+
+- Reproduced on 2026-12-03 in `core/src/ops/tags/manager.rs`, `TagManager::discover_organizational_patterns`. Co-occurrence is recorded in both directions (A with B and B with A), and discovery turned each direction into its own `FrequentCoOccurrence` suggestion, so two tags used together ten times produced two identical suggestions. Each pair should be suggested once.
+- Discovery now skips a pair it has already seen in the other order. The regression `ambiguous_names_rank_by_namespace_usage_and_hierarchy` (`tag_manager_contract_test`) failed before the fix with two patterns for one pair.
+
 ## Search ignores the locations filter
 
 - Reproduced on 2026-12-03 in `core/src/ops/search/query.rs`, `structured_filters` (`query:search.files`). `filters.locations` is part of the public search input, but `FilterBuilder::locations` was an empty TODO and `structured_filters` did not call it, so a search limited to one location returned files from every location, and a filter naming a location that does not exist returned everything. Only the files inside the listed locations should match.
