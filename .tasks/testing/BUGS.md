@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Creating a tag for files that do not exist leaves the tag behind
+
+- Reproduced on 2026-12-03 in `core/src/ops/tags/create/action.rs` (`action:tags.create.input` with `apply_to`). With an entry UUID that names no file, or an entry ID that does not exist, the action returned an error, but only after it had created and synced the tag, so a retry with a corrected list failed or produced a second tag. A request whose targets do not exist should change nothing.
+- Entry targets (IDs and UUIDs) are now resolved and checked before the tag is created, and a missing one is an invalid-input error. The regression `tags_created_with_targets_are_applied_or_not_created_at_all` (`tags_rpc_e2e_test`) failed before the fix because the tags "Ghost" and "Lost" were in the database after the errors.
+
 ## Online-only device list returns offline devices
 
 - Reproduced on 2026-12-03 in `core/src/ops/devices/list/query.rs` (`query:devices.list` with `include_offline: false`). The query filtered on the stored `is_online` column and only then set each remote device's online state from the network, so a paired device whose row still said online was listed, marked offline, in a list that should hold online devices only; a connected device whose row said offline was dropped. Only devices that are online after the network check should be listed.
