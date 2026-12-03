@@ -529,3 +529,84 @@ fn print_remote_job(j: &wing_core::service::network::remote_job_cache::RemoteJob
 			.unwrap_or_default()
 	);
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::tests::rpc::scripted::Script;
+	use serde_json::json;
+
+	const LIBRARY: &str = "550e8400-e29b-41d4-a716-446655440000";
+	const TARGET: &str = "550e8400-e29b-41d4-a716-446655440010";
+	const OTHER: &str = "550e8400-e29b-41d4-a716-446655440011";
+
+	fn job(id: &str, name: &str, status: &str) -> serde_json::Value {
+		json!({"id":id,"name":name,"device_id":LIBRARY,"status":status,"progress":0.5,
+			"action_type":null,"action_context":null,"created_at":"2026-01-01T00:00:00Z",
+			"started_at":null,"completed_at":null})
+	}
+
+	fn monitor_args(job_id: Option<&str>) -> JobMonitorArgs {
+		JobMonitorArgs {
+			job_id: job_id.map(|id| id.parse().unwrap()),
+			status: Some("running".into()),
+			refresh: 0,
+			simple: true,
+		}
+	}
+
+	/// The polling monitor reads each library's jobs until no library is left; the daemon
+	/// lists one library once, then none.
+	#[tokio::test]
+	async fn polling_monitor_reads_jobs_of_each_library_until_none_is_left() {
+		for job_id in [None, Some(TARGET)] {
+			let daemon = Script::default()
+				.ok(
+					"query:libraries.list",
+					json!([{ "id": LIBRARY, "name": "isolated", "path": "fixture", "stats": null }]),
+				)
+				.ok("query:libraries.list", json!([]))
+				.ok(
+					"query:jobs.list",
+					json!({"jobs":[job(TARGET, "indexer", "completed"), job(OTHER, "thumbnails", "running")]}),
+				)
+				.start()
+				.await;
+			let dir = tempfile::tempdir().unwrap();
+			let ctx = Context::new(
+				wing_core::client::CoreClient::new(daemon.addr.clone()),
+				crate::context::OutputFormat::Human,
+				dir.path().to_path_buf(),
+				daemon.addr.clone(),
+			)
+			.unwrap();
+			tokio::time::timeout(
+				std::time::Duration::from_secs(10),
+				run_polling_job_monitor(&ctx, monitor_args(job_id)),
+			)
+			.await
+			.expect("the monitor stops once no library is left")
+			.unwrap();
+			let listings = daemon.payloads("query:jobs.list");
+			assert_eq!(listings.len(), 1);
+			assert_eq!(listings[0]["status"], "running");
+			assert_eq!(daemon.payloads("query:libraries.list").len(), 2);
+		}
+	}
+
+	#[tokio::test]
+	async fn polling_monitor_reports_a_daemon_error() {
+		let daemon = Script::default().start().await;
+		let dir = tempfile::tempdir().unwrap();
+		let ctx = Context::new(
+			wing_core::client::CoreClient::new(daemon.addr.clone()),
+			crate::context::OutputFormat::Human,
+			dir.path().to_path_buf(),
+			daemon.addr.clone(),
+		)
+		.unwrap();
+		assert!(run_polling_job_monitor(&ctx, monitor_args(None))
+			.await
+			.is_err());
+	}
+}
