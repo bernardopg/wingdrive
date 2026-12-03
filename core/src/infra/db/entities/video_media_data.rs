@@ -156,126 +156,26 @@ impl Syncable for Model {
 							.unwrap_or(serde_json::Value::Null),
 					)
 					.unwrap_or(0)),
-					blurhash: Set(serde_json::from_value(
-						data.get("blurhash")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					duration_seconds: Set(serde_json::from_value(
-						data.get("duration_seconds")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					bit_rate: Set(serde_json::from_value(
-						data.get("bit_rate")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					codec: Set(serde_json::from_value(
-						data.get("codec")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					pixel_format: Set(serde_json::from_value(
-						data.get("pixel_format")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color_space: Set(serde_json::from_value(
-						data.get("color_space")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color_range: Set(serde_json::from_value(
-						data.get("color_range")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color_primaries: Set(serde_json::from_value(
-						data.get("color_primaries")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color_transfer: Set(serde_json::from_value(
-						data.get("color_transfer")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					fps_num: Set(serde_json::from_value(
-						data.get("fps_num")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					fps_den: Set(serde_json::from_value(
-						data.get("fps_den")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					audio_codec: Set(serde_json::from_value(
-						data.get("audio_codec")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					audio_channels: Set(serde_json::from_value(
-						data.get("audio_channels")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					audio_sample_rate: Set(serde_json::from_value(
-						data.get("audio_sample_rate")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					audio_bit_rate: Set(serde_json::from_value(
-						data.get("audio_bit_rate")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					title: Set(serde_json::from_value(
-						data.get("title")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					artist: Set(serde_json::from_value(
-						data.get("artist")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					album: Set(serde_json::from_value(
-						data.get("album")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					creation_time: Set(serde_json::from_value(
-						data.get("creation_time")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					date_captured: Set(serde_json::from_value(
-						data.get("date_captured")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					blurhash: Set(super::sync_field(data, "blurhash")?),
+					duration_seconds: Set(super::sync_field(data, "duration_seconds")?),
+					bit_rate: Set(super::sync_field(data, "bit_rate")?),
+					codec: Set(super::sync_field(data, "codec")?),
+					pixel_format: Set(super::sync_field(data, "pixel_format")?),
+					color_space: Set(super::sync_field(data, "color_space")?),
+					color_range: Set(super::sync_field(data, "color_range")?),
+					color_primaries: Set(super::sync_field(data, "color_primaries")?),
+					color_transfer: Set(super::sync_field(data, "color_transfer")?),
+					fps_num: Set(super::sync_field(data, "fps_num")?),
+					fps_den: Set(super::sync_field(data, "fps_den")?),
+					audio_codec: Set(super::sync_field(data, "audio_codec")?),
+					audio_channels: Set(super::sync_field(data, "audio_channels")?),
+					audio_sample_rate: Set(super::sync_field(data, "audio_sample_rate")?),
+					audio_bit_rate: Set(super::sync_field(data, "audio_bit_rate")?),
+					title: Set(super::sync_field(data, "title")?),
+					artist: Set(super::sync_field(data, "artist")?),
+					album: Set(super::sync_field(data, "album")?),
+					creation_time: Set(super::sync_field(data, "creation_time")?),
+					date_captured: Set(super::sync_field(data, "date_captured")?),
 					created_at: Set(chrono::Utc::now().into()),
 					updated_at: Set(chrono::Utc::now().into()),
 				};

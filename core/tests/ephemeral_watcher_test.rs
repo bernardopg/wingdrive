@@ -1260,3 +1260,32 @@ async fn test_ephemeral_watcher() -> Result<(), Box<dyn std::error::Error + Send
 
 	Ok(())
 }
+
+#[tokio::test]
+async fn unwatch_ephemeral_removes_the_os_and_index_registrations(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+	let dir = TempDir::new()?;
+	let path = dir.path().join("watched");
+	tokio::fs::create_dir(&path).await?;
+	let core = Core::new(dir.path().join("daemon")).await?;
+	let watcher = Arc::new(FsWatcherService::new(
+		core.context.clone(),
+		FsWatcherServiceConfig::default(),
+	));
+	watcher.init_handlers().await;
+	watcher.start().await?;
+
+	core.context
+		.ephemeral_cache()
+		.mark_indexing_complete(&path, IndexScope::Current);
+	watcher.watch_ephemeral(path.clone()).await?;
+	assert!(watcher.watched_paths().await.contains(&path));
+	assert!(core.context.ephemeral_cache().is_watched(&path));
+
+	watcher.unwatch_ephemeral(&path).await?;
+	assert!(!watcher.watched_paths().await.contains(&path));
+	assert!(!core.context.ephemeral_cache().is_watched(&path));
+	watcher.stop().await?;
+	core.shutdown().await?;
+	Ok(())
+}

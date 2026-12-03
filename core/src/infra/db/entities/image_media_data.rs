@@ -157,112 +157,24 @@ impl Syncable for Model {
 							.unwrap_or(serde_json::Value::Null),
 					)
 					.unwrap_or(0)),
-					blurhash: Set(serde_json::from_value(
-						data.get("blurhash")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					date_taken: Set(serde_json::from_value(
-						data.get("date_taken")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					latitude: Set(serde_json::from_value(
-						data.get("latitude")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					longitude: Set(serde_json::from_value(
-						data.get("longitude")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					camera_make: Set(serde_json::from_value(
-						data.get("camera_make")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					camera_model: Set(serde_json::from_value(
-						data.get("camera_model")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					lens_model: Set(serde_json::from_value(
-						data.get("lens_model")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					focal_length: Set(serde_json::from_value(
-						data.get("focal_length")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					aperture: Set(serde_json::from_value(
-						data.get("aperture")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					shutter_speed: Set(serde_json::from_value(
-						data.get("shutter_speed")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					iso: Set(serde_json::from_value(
-						data.get("iso").cloned().unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					orientation: Set(serde_json::from_value(
-						data.get("orientation")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color_space: Set(serde_json::from_value(
-						data.get("color_space")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color_profile: Set(serde_json::from_value(
-						data.get("color_profile")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					bit_depth: Set(serde_json::from_value(
-						data.get("bit_depth")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					artist: Set(serde_json::from_value(
-						data.get("artist")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					copyright: Set(serde_json::from_value(
-						data.get("copyright")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					description: Set(serde_json::from_value(
-						data.get("description")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					blurhash: Set(super::sync_field(data, "blurhash")?),
+					date_taken: Set(super::sync_field(data, "date_taken")?),
+					latitude: Set(super::sync_field(data, "latitude")?),
+					longitude: Set(super::sync_field(data, "longitude")?),
+					camera_make: Set(super::sync_field(data, "camera_make")?),
+					camera_model: Set(super::sync_field(data, "camera_model")?),
+					lens_model: Set(super::sync_field(data, "lens_model")?),
+					focal_length: Set(super::sync_field(data, "focal_length")?),
+					aperture: Set(super::sync_field(data, "aperture")?),
+					shutter_speed: Set(super::sync_field(data, "shutter_speed")?),
+					iso: Set(super::sync_field(data, "iso")?),
+					orientation: Set(super::sync_field(data, "orientation")?),
+					color_space: Set(super::sync_field(data, "color_space")?),
+					color_profile: Set(super::sync_field(data, "color_profile")?),
+					bit_depth: Set(super::sync_field(data, "bit_depth")?),
+					artist: Set(super::sync_field(data, "artist")?),
+					copyright: Set(super::sync_field(data, "copyright")?),
+					description: Set(super::sync_field(data, "description")?),
 					created_at: Set(chrono::Utc::now().into()),
 					updated_at: Set(chrono::Utc::now().into()),
 				};

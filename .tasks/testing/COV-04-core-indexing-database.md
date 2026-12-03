@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -215,3 +215,32 @@ continua dependendo das suítes existentes (`fs_watcher_test`, `ephemeral_watche
 Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): `core/src/ops/indexing` 75.9% (6,905 /
 9,096), `core/src/service/watcher` 70.7% (130 / 184), `core/src/infra/db` 60.6% (3,293 / 5,436).
 Persistence is still below 70%.
+
+## Database coverage work on 2026-12-03
+
+The 60.6% figure above counts every Rust line, inline tests included. With the Rust test exclusions
+of `scripts/coverage-report.py`, run 46778484523 (`a8cf40e`) covers 2,667 of 4,810 production lines
+in `core/src/infra/db/` (55.45%). The largest gaps were the sync code of the video (216 uncovered
+lines), image (200) and audio (172) metadata entities.
+
+New cases, on disposable SQLite libraries through the real migrator:
+
+- `database_migration_test`: the fresh schema and its seed data, media data and links surviving an
+  upgrade, and repair of a partially indexed directory tree.
+- `database_migration/media_sync.rs`: backfill and apply round trips for image, video and audio
+  metadata, and rejection of a field with the wrong type.
+- `database_migration/relationships.rs`: collections, collection entries, tag relationships and the
+  tag closure through backfill, insert, update and delete, with foreign keys mapped to UUIDs.
+- `ephemeral_watcher_test`: unwatching an ephemeral path removes both the OS watch and the index
+  registration.
+
+Two defects were fixed (BUGS.md, 2026-12-03): a synced media row with a field of the wrong type
+panicked the daemon, and five entities sent rows whose foreign key could not be converted.
+
+Measurement: the new suites ran under `cargo llvm-cov` on this branch (12 + 2 tests pass), and their
+LCOV was merged with the run 46778484523 report mapped onto the current sources, then filtered by
+`scripts/coverage-report.py`. Result for `core/src/infra/db/`: **70.9% (3,226 / 4,551)**. The
+denominator is 259 lines smaller because the media entities now share one field parser instead of
+54 copies; the round-trip tests also cover the removed copies. `core/src/ops/indexing` and the
+watcher were not remeasured. A Coverage run on `main` confirms the number before the criterion is
+checked.

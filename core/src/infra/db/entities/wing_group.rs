@@ -155,7 +155,7 @@ impl Syncable for Model {
 		let results = query.all(db).await?;
 
 		let mut sync_results = Vec::new();
-		for group in results {
+		'rows: for group in results {
 			let mut json = match group.to_sync_json() {
 				Ok(j) => j,
 				Err(e) => {
@@ -174,7 +174,7 @@ impl Syncable for Model {
 						uuid = %group.uuid,
 						"Failed to convert FK to UUID for wing_group"
 					);
-					continue;
+					continue 'rows;
 				}
 			}
 

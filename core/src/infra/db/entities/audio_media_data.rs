@@ -138,100 +138,22 @@ impl Syncable for Model {
 				let active = ActiveModel {
 					id: NotSet,
 					uuid: Set(uuid),
-					duration_seconds: Set(serde_json::from_value(
-						data.get("duration_seconds")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					bit_rate: Set(serde_json::from_value(
-						data.get("bit_rate")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					sample_rate: Set(serde_json::from_value(
-						data.get("sample_rate")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					channels: Set(serde_json::from_value(
-						data.get("channels")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					codec: Set(serde_json::from_value(
-						data.get("codec")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					title: Set(serde_json::from_value(
-						data.get("title")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					artist: Set(serde_json::from_value(
-						data.get("artist")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					album: Set(serde_json::from_value(
-						data.get("album")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					album_artist: Set(serde_json::from_value(
-						data.get("album_artist")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					genre: Set(serde_json::from_value(
-						data.get("genre")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					year: Set(serde_json::from_value(
-						data.get("year").cloned().unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					track_number: Set(serde_json::from_value(
-						data.get("track_number")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					disc_number: Set(serde_json::from_value(
-						data.get("disc_number")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					composer: Set(serde_json::from_value(
-						data.get("composer")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					publisher: Set(serde_json::from_value(
-						data.get("publisher")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					copyright: Set(serde_json::from_value(
-						data.get("copyright")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					duration_seconds: Set(super::sync_field(data, "duration_seconds")?),
+					bit_rate: Set(super::sync_field(data, "bit_rate")?),
+					sample_rate: Set(super::sync_field(data, "sample_rate")?),
+					channels: Set(super::sync_field(data, "channels")?),
+					codec: Set(super::sync_field(data, "codec")?),
+					title: Set(super::sync_field(data, "title")?),
+					artist: Set(super::sync_field(data, "artist")?),
+					album: Set(super::sync_field(data, "album")?),
+					album_artist: Set(super::sync_field(data, "album_artist")?),
+					genre: Set(super::sync_field(data, "genre")?),
+					year: Set(super::sync_field(data, "year")?),
+					track_number: Set(super::sync_field(data, "track_number")?),
+					disc_number: Set(super::sync_field(data, "disc_number")?),
+					composer: Set(super::sync_field(data, "composer")?),
+					publisher: Set(super::sync_field(data, "publisher")?),
+					copyright: Set(super::sync_field(data, "copyright")?),
 					created_at: Set(chrono::Utc::now().into()),
 					updated_at: Set(chrono::Utc::now().into()),
 				};

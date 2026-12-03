@@ -1,63 +1,247 @@
-//! Test database migration functionality
+//! SQLite schema and repository contracts on disposable library databases.
 
+use sea_orm::{
+	ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, ModelTrait, Statement,
+	TransactionTrait,
+};
+use sea_orm_migration::{MigratorTrait, SchemaManager};
+use serde_json::Value;
 use tempfile::TempDir;
-use wing_core::infra::db::Database;
+use uuid::Uuid;
+
+use wing_core::infra::{
+	db::{
+		entities::{content_identity, entry, entry_closure, image_media_data, video_media_data},
+		migration::Migrator,
+		Database,
+	},
+	sync::{ChangeType, SharedChangeEntry, Syncable, HLC},
+};
+
+#[path = "database_migration/media_sync.rs"]
+mod media_sync;
+#[path = "database_migration/relationships.rs"]
+mod relationships;
+
+async fn create_library(dir: &TempDir) -> Database {
+	let db = Database::create(&dir.path().join("library.db"))
+		.await
+		.unwrap();
+	db.migrate().await.unwrap();
+	db
+}
+
+async fn migrate_until(db: &Database, next_migration: &str) {
+	let steps = Migrator::migrations()
+		.iter()
+		.position(|migration| migration.name() == next_migration)
+		.unwrap_or_else(|| panic!("Migration {next_migration} must exist"));
+	let tx = db.conn().begin().await.unwrap();
+	Migrator::up(&tx, Some(u32::try_from(steps).unwrap()))
+		.await
+		.unwrap();
+	tx.commit().await.unwrap();
+}
 
 #[tokio::test]
-async fn test_database_creation_and_migration() {
-	// Create a temporary directory for the test database
-	let temp_dir = TempDir::new().unwrap();
-	let db_path = temp_dir.path().join("test.db");
+async fn fresh_database_has_current_schema_and_seed_data() {
+	let dir = TempDir::new().unwrap();
+	let db = create_library(&dir).await;
+	assert!(dir.path().join("library.db").is_file());
 
-	println!("Creating database at: {:?}", db_path);
-
-	// Create the database
-	let db = Database::create(&db_path)
+	let schema = SchemaManager::new(db.conn());
+	assert!(schema
+		.has_column("cloud_sync_pairs", "paused_by_reconnect")
 		.await
-		.expect("Failed to create database");
+		.unwrap());
+	assert!(schema.has_column("wing_items", "wing_id").await.unwrap());
 
-	println!("Database created successfully, running migrations...");
-
-	// Run migrations with debug info
-	println!("Running migrations...");
-	let result = db.migrate().await;
-
-	match result {
-		Ok(()) => {
-			println!("Migrations completed successfully!");
-		}
-		Err(e) => {
-			println!("Migration failed: {}", e);
-			panic!("Migration failed: {}", e);
-		}
-	}
-
-	// Verify the database exists and has tables
-	assert!(db_path.exists(), "Database file should exist");
-
-	// Try to connect to verify it's a valid database
-	let conn = db.conn();
-
-	// Try a simple query to verify the database is working
-	use sea_orm::{ConnectionTrait, Statement};
-
-	let result = conn
-		.execute_raw(Statement::from_string(
-			sea_orm::DatabaseBackend::Sqlite,
-			"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;".to_string(),
+	let image_kind = db
+		.conn()
+		.query_one_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"SELECT name FROM content_kinds WHERE id = 1",
 		))
-		.await;
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(image_kind.try_get_by_index::<String>(0).unwrap(), "image");
+	assert!(Migrator::get_pending_migrations(db.conn())
+		.await
+		.unwrap()
+		.is_empty());
+	assert_foreign_keys_clean(db.conn()).await;
+}
 
-	match result {
-		Ok(result) => {
-			println!(
-				"Database query successful, {} rows affected",
-				result.rows_affected()
-			);
-		}
-		Err(e) => {
-			println!("Database query failed: {}", e);
-			panic!("Database query failed: {}", e);
-		}
+async fn assert_foreign_keys_clean(db: &DatabaseConnection) {
+	let violations = db
+		.query_all_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"PRAGMA foreign_key_check",
+		))
+		.await
+		.unwrap();
+	assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test]
+async fn upgrades_existing_media_rows_and_keeps_content_links() {
+	let dir = TempDir::new().unwrap();
+	let path = dir.path().join("legacy.db");
+	let db = Database::create(&path).await.unwrap();
+	migrate_until(&db, "m20251117_000001_add_blurhash_to_media_data").await;
+
+	let schema = SchemaManager::new(db.conn());
+	assert!(!schema
+		.has_column("image_media_data", "blurhash")
+		.await
+		.unwrap());
+	assert!(!schema
+		.has_column("video_media_data", "blurhash")
+		.await
+		.unwrap());
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO image_media_data (id, uuid, width, height, camera_make)
+		 VALUES (7, x'00000000000000000000000000000007', 1200, 900, 'Camera');
+		 INSERT INTO video_media_data (id, uuid, width, height, duration_seconds)
+		 VALUES (8, x'00000000000000000000000000000008', 1920, 1080, 6.5);
+		 INSERT INTO content_identities
+		 (uuid, content_hash, kind_id, total_size, first_seen_at, last_verified_at,
+		  image_media_data_id, video_media_data_id)
+		 VALUES (x'0000000000000000000000000000000a', 'image-fixture', 1, 71,
+		  '2025-11-16T00:00:00Z', '2025-11-16T00:00:00Z', 7, NULL),
+		  (x'0000000000000000000000000000000b', 'video-fixture', 2, 82,
+		  '2025-11-16T00:00:00Z', '2025-11-16T00:00:00Z', NULL, 8);",
+		)
+		.await
+		.unwrap();
+	drop(db);
+
+	let db = Database::open(&path).await.unwrap();
+	db.migrate().await.unwrap();
+
+	let image = image_media_data::Entity::find_by_id(7)
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(image.uuid, Uuid::from_u128(7));
+	assert_eq!((image.width, image.height), (1200, 900));
+	assert_eq!(image.camera_make.as_deref(), Some("Camera"));
+	assert_eq!(image.blurhash, None);
+	let image_contents = image
+		.find_related(content_identity::Entity)
+		.all(db.conn())
+		.await
+		.unwrap();
+	assert_eq!(image_contents.len(), 1);
+	assert_eq!(image_contents[0].content_hash, "image-fixture");
+
+	let video = video_media_data::Entity::find_by_id(8)
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(video.uuid, Uuid::from_u128(8));
+	assert_eq!((video.width, video.height), (1920, 1080));
+	assert_eq!(video.duration_seconds, Some(6.5));
+	assert_eq!(video.blurhash, None);
+	let video_contents = video
+		.find_related(content_identity::Entity)
+		.all(db.conn())
+		.await
+		.unwrap();
+	assert_eq!(video_contents.len(), 1);
+	assert_eq!(video_contents[0].content_hash, "video-fixture");
+	assert_foreign_keys_clean(db.conn()).await;
+}
+
+#[tokio::test]
+async fn upgrades_an_incomplete_index_closure_without_changing_entry_identity() {
+	let dir = TempDir::new().unwrap();
+	let path = dir.path().join("legacy-index.db");
+	let db = Database::create(&path).await.unwrap();
+	migrate_until(&db, "m20261015_000001_repair_entry_closure").await;
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO entries (id, uuid, name, kind, size, aggregate_size,
+			  child_count, file_count, created_at, modified_at, parent_id)
+			 VALUES
+			  (1, x'00000000000000000000000000000001', 'root', 1, 0, 10, 1, 1,
+			   '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', NULL),
+			  (2, x'00000000000000000000000000000002', 'child', 1, 0, 10, 1, 1,
+			   '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', 1),
+			  (3, x'00000000000000000000000000000003', 'file.txt', 0, 10, 0, 0, 0,
+			   '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', 2);
+			 INSERT INTO entry_closure (ancestor_id, descendant_id, depth)
+			 VALUES (1, 1, 0), (2, 2, 0), (3, 3, 0), (1, 2, 1), (1, 3, 2);",
+		)
+		.await
+		.unwrap();
+	assert!(entry_closure::Entity::find_by_id((2, 3))
+		.one(db.conn())
+		.await
+		.unwrap()
+		.is_none());
+	drop(db);
+
+	let db = Database::open(&path).await.unwrap();
+	db.migrate().await.unwrap();
+	let entry = entry::Entity::find_by_id(3)
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(entry.uuid, Some(Uuid::from_u128(3)));
+	assert_eq!(entry.parent_id, Some(2));
+	assert_eq!(entry.name, "file.txt");
+	let rows = entry_closure::Entity::find().all(db.conn()).await.unwrap();
+	assert_eq!(rows.iter().filter(|row| row.is_self_reference()).count(), 3);
+	let direct = rows
+		.iter()
+		.find(|row| row.descendant_id == entry.id && row.is_direct_relationship())
+		.unwrap();
+	let ancestor = direct
+		.find_related(entry::Entity)
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ancestor.name, "child");
+	let mut closure: Vec<_> = rows
+		.into_iter()
+		.map(|row| (row.ancestor_id, row.descendant_id, row.depth))
+		.collect();
+	closure.sort_unstable();
+	assert_eq!(
+		closure,
+		[
+			(1, 1, 0),
+			(1, 2, 1),
+			(1, 3, 2),
+			(2, 2, 0),
+			(2, 3, 1),
+			(3, 3, 0)
+		]
+	);
+	assert_foreign_keys_clean(db.conn()).await;
+}
+
+fn shared_change<M: Syncable>(
+	uuid: Uuid,
+	change_type: ChangeType,
+	data: Value,
+) -> SharedChangeEntry {
+	SharedChangeEntry {
+		hlc: HLC {
+			timestamp: 1_750_000_000_000,
+			counter: 0,
+			device_id: Uuid::from_u128(1000),
+		},
+		model_type: M::SYNC_MODEL.to_owned(),
+		record_uuid: uuid,
+		change_type,
+		data,
 	}
 }
