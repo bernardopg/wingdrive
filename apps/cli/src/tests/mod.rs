@@ -358,7 +358,7 @@ fn top_level_aliases_and_command_shapes_parse() {
 	}
 }
 
-mod rpc;
+pub(crate) mod rpc;
 
 mod coverage;
 
