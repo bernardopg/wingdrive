@@ -268,3 +268,11 @@ Per file (files with at least 100 instrumented lines):
 The 70% criterion is met for each module. The criterion on duplicate operations after a resume or a
 replayed event stays open: `sync_resilience_test` covers a replayed shared change, but no test yet
 covers a resumed job.
+
+Round 3 (#670). Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03): `core/src/service/sync` 80.4% (3,956 / 4,918), `core/src/infra/sync` 89.2%
+(2,641 / 2,962), `core/src/service/network` 75.2% (6,514 / 8,661), `core/src/ops/network` 73.2%
+(873 / 1,193), `core/src/service/file_sync` 87.4% (795 / 910). Two defects fixed: the remote delete
+handler panicked on every request, and a network fingerprint did not verify against its own identity.
+The criterion on duplicate operations after a resume stays open. `proxy_pairing_test` and
+`transitive_sync_backfill_test` failed intermittently in CI during this round (also on `main`) and
+passed locally in the CI order; they need their own follow-up.

@@ -195,9 +195,9 @@ for the core, 75% for the desktop, 60% for the CLI and 60% for the React interfa
 changed production lines. They are future targets, checked by the full report, with no code excluded
 to raise the average. The epic closes with every child Done and evidence on main.
 
-Measured on `main` at `a8cf40e` (2026-12-02): core 66.1%, desktop 89.2%, CLI 78.2%, interface
-54.9%, changed production lines 91.7%. The final floors of COV-11 (core 65%, desktop 100%, CLI 75%,
-interface 60%) are met for core and CLI only. The core denominator fell from 95,463 to 83,276
+Measured on `main` at `188efa157` (2026-12-03, Coverage run 47199506839): core 78.8%, desktop
+91.7%, CLI 95.5%, server 91.7%, interface 65.1%. The final floors of COV-11 (core 65%, desktop 100%,
+CLI 75%, interface 60%) are met for every component except desktop. The core denominator fell from 95,463 to 83,276
 lines on 2026-11-29, when the report stopped counting Rust test code. COV-14 to COV-18 (2026-12-03)
 add goals for the server (75%), mobile (85%), shared crates (75%), TypeScript client (90%) and the
 other packages (100%).

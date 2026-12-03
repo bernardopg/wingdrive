@@ -75,3 +75,7 @@ After Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03), every compon
 measured value: core 68.4, desktop 91.2, CLI 77.8, server 76.6, mobile 85.0, shared crates 82.3,
 interface 64.6, TypeScript client 92.8, other packages 99.5. The changed-lines check of that run
 read 90.2% (1,022 / 1,133). The final floors criterion stays open only for desktop (100%).
+
+After Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03), the floors moved again to 0.5 points under each measurement: core 78.3, CLI 95.0, server
+91.2, shared crates 82.8; the others are unchanged (desktop 91.2, mobile 85.0, interface 64.6,
+TypeScript client 92.8, other packages 99.5). The final floors criterion stays open only for desktop.
