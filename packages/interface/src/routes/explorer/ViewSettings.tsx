@@ -1,16 +1,16 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { Sliders } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import clsx from "clsx";
-import { useExplorer } from "./context";
+import { useExplorer, type ViewMode, type ViewSettings as ExplorerViewSettings } from "./context";
 import { CircleButton } from "@wingdrive/primitives";
 import { useTranslation } from "../../i18n";
 
 interface ViewSettingsPanelProps {
-	viewSettings: any;
-	setViewSettings: (settings: any) => void;
-	viewMode: string;
+	viewSettings: ExplorerViewSettings;
+	setViewSettings: (settings: Partial<ExplorerViewSettings>) => void;
+	viewMode: ViewMode;
 	totalFileCount?: number;
 }
 
@@ -21,6 +21,7 @@ export function ViewSettingsPanel({
 	totalFileCount,
 }: ViewSettingsPanelProps) {
   const { t } = useTranslation("explorer");
+	const id = useId();
 	return (
 		<div className="w-64 bg-app-box border border-app-line rounded-lg shadow-lg p-3 space-y-4">
 			<div className="text-xs font-semibold text-sidebar-ink uppercase tracking-wider">
@@ -31,7 +32,7 @@ export function ViewSettingsPanel({
 			{viewMode === "column" && (
 				<div className="space-y-2">
 					<div className="flex items-center justify-between">
-						<label className="text-xs text-sidebar-ink-dull">
+						<label htmlFor={`${id}-column`} className="text-xs text-sidebar-ink-dull">
 							{t("viewSettings.columnWidth")}
 						</label>
 						<span className="text-xs text-sidebar-ink font-medium">
@@ -39,6 +40,7 @@ export function ViewSettingsPanel({
 						</span>
 					</div>
 					<input
+						id={`${id}-column`}
 						type="range"
 						min="200"
 						max="400"
@@ -58,7 +60,7 @@ export function ViewSettingsPanel({
 			{(viewMode === "grid" || viewMode === "media") && (
 				<div className="space-y-2">
 					<div className="flex items-center justify-between">
-						<label className="text-xs text-sidebar-ink-dull">
+						<label htmlFor={`${id}-grid`} className="text-xs text-sidebar-ink-dull">
 							{viewMode === "media" ? t("viewSettings.thumbnailSize") : t("viewSettings.gridSize")}
 						</label>
 						<span className="text-xs text-sidebar-ink font-medium">
@@ -66,6 +68,7 @@ export function ViewSettingsPanel({
 						</span>
 					</div>
 					<input
+						id={`${id}-grid`}
 						type="range"
 						min="80"
 						max="400"
@@ -85,12 +88,13 @@ export function ViewSettingsPanel({
 			{viewMode === "grid" && (
 				<div className="space-y-2">
 					<div className="flex items-center justify-between">
-						<label className="text-xs text-sidebar-ink-dull">{t("viewSettings.gapSize")}</label>
+						<label htmlFor={`${id}-gap`} className="text-xs text-sidebar-ink-dull">{t("viewSettings.gapSize")}</label>
 						<span className="text-xs text-sidebar-ink font-medium">
 							{viewSettings.gapSize}px
 						</span>
 					</div>
 					<input
+						id={`${id}-gap`}
 						type="range"
 						min="1"
 						max="32"
@@ -110,12 +114,13 @@ export function ViewSettingsPanel({
 			{viewMode === "size" && (
 				<div className="space-y-2">
 					<div className="flex items-center justify-between">
-						<label className="text-xs text-sidebar-ink-dull">{t("viewSettings.itemsShown")}</label>
+						<label htmlFor={`${id}-limit`} className="text-xs text-sidebar-ink-dull">{t("viewSettings.itemsShown")}</label>
 						<span className="text-xs text-sidebar-ink font-medium">
 							{Math.min(viewSettings.sizeViewItemLimit || 500, totalFileCount || 500)} / {totalFileCount || 0}
 						</span>
 					</div>
 					<input
+						id={`${id}-limit`}
 						type="range"
 						min="50"
 						max={Math.max(50, totalFileCount || 500)}
@@ -133,8 +138,12 @@ export function ViewSettingsPanel({
 
 			{/* Show File Size Toggle */}
 			<div className="flex items-center justify-between pt-1">
-				<label className="text-xs text-sidebar-ink-dull">{t("viewSettings.showFileSize")}</label>
+				<label htmlFor={`${id}-file-size`} className="text-xs text-sidebar-ink-dull">{t("viewSettings.showFileSize")}</label>
 				<button
+					id={`${id}-file-size`}
+					type="button"
+					role="switch"
+					aria-checked={viewSettings.showFileSize}
 					onClick={() =>
 						setViewSettings({ showFileSize: !viewSettings.showFileSize })
 					}
@@ -154,10 +163,14 @@ export function ViewSettingsPanel({
 			</div>
 
 				<div className="flex items-center justify-between pt-1">
-					<label className="text-xs text-sidebar-ink-dull">
+					<label htmlFor={`${id}-folder-size`} className="text-xs text-sidebar-ink-dull">
 						{t("viewSettings.calculateFolderSizes")}
 					</label>
 					<button
+						id={`${id}-folder-size`}
+						type="button"
+						role="switch"
+						aria-checked={viewSettings.calculateFolderSizes}
 						onClick={() =>
 							setViewSettings({
 								calculateFolderSizes: !viewSettings.calculateFolderSizes
@@ -180,8 +193,12 @@ export function ViewSettingsPanel({
 
 			{/* Folders First Toggle */}
 			<div className="flex items-center justify-between pt-1">
-				<label className="text-xs text-sidebar-ink-dull">{t("viewSettings.foldersFirst")}</label>
+				<label htmlFor={`${id}-folders-first`} className="text-xs text-sidebar-ink-dull">{t("viewSettings.foldersFirst")}</label>
 				<button
+					id={`${id}-folders-first`}
+					type="button"
+					role="switch"
+					aria-checked={viewSettings.foldersFirst}
 					onClick={() =>
 						setViewSettings({ foldersFirst: !viewSettings.foldersFirst })
 					}
@@ -202,8 +219,12 @@ export function ViewSettingsPanel({
 
 			{/* Group Items Toggle */}
 			<div className="flex items-center justify-between pt-1">
-				<label className="text-xs text-sidebar-ink-dull">{t("viewSettings.groupItems")}</label>
+				<label htmlFor={`${id}-groups`} className="text-xs text-sidebar-ink-dull">{t("viewSettings.groupItems")}</label>
 				<button
+					id={`${id}-groups`}
+					type="button"
+					role="switch"
+					aria-checked={viewSettings.groupItems}
 					onClick={() =>
 						setViewSettings({ groupItems: !viewSettings.groupItems })
 					}
@@ -224,8 +245,12 @@ export function ViewSettingsPanel({
 
 			{/* Show Hidden Files Toggle */}
 			<div className="flex items-center justify-between pt-1">
-				<label className="text-xs text-sidebar-ink-dull">{t("viewSettings.showHiddenFiles")}</label>
+				<label htmlFor={`${id}-hidden`} className="text-xs text-sidebar-ink-dull">{t("viewSettings.showHiddenFiles")}</label>
 				<button
+					id={`${id}-hidden`}
+					type="button"
+					role="switch"
+					aria-checked={viewSettings.showHiddenFiles}
 					onClick={() =>
 						setViewSettings({
 							showHiddenFiles: !viewSettings.showHiddenFiles,

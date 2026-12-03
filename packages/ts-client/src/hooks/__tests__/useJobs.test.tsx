@@ -3,6 +3,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import type { Event, JobListItem } from "../../generated/types";
 import { WingDriveClientContext } from "../useClient";
 import { useJobs } from "../useJobs";
 
@@ -144,6 +145,50 @@ describe("useJobs", () => {
 
 		await waitFor(() => expect(onJobCompleted).toHaveBeenCalledWith("job-1", "copy", { ok: true }));
 		expect(result.current.getSpeedHistory("job-1")).toEqual([]);
+	});
+
+	it("keeps a bounded speed history and clears it on failure and cancellation", async () => {
+		const job: JobListItem = {
+			id: "job-1", name: "Copy photos", device_id: "local", status: "running", progress: 0,
+			action_type: null, action_context: null, created_at: "2026-12-03T00:00:00Z",
+			started_at: null, completed_at: null,
+		};
+		const fake = createFakeClient([job, { ...job, id: "job-2" }]);
+		const onJobFailed = mock(() => {});
+		const onJobCancelled = mock(() => {});
+		const { result, unmount } = renderHook(() => useJobs({onJobFailed, onJobCancelled}), {wrapper: wrapper(fake.client)});
+		await waitFor(() => expect(result.current.jobs).toHaveLength(2));
+		const progress = (jobId: string, rate: number): Event => ({
+			JobProgress: {
+				job_id: jobId, job_type: "copy", device_id: "local", progress: 0.5, message: null,
+				generic_progress: {
+					percentage: 0.5, phase: "copying", current_path: null, message: "Copying photos",
+					completion: {completed: 1, total: 2, bytes_completed: null, total_bytes: null},
+					performance: {rate, elapsed: null, estimated_remaining: null, error_count: 0, warning_count: 0},
+				},
+			},
+		});
+		act(() => {
+			for (let sample = 1; sample <= 101; sample++) fake.emit(progress(job.id, sample));
+			fake.emit(progress("job-2", 200));
+		});
+		const history = result.current.getSpeedHistory(job.id);
+		expect(history).toHaveLength(51);
+		expect(history.map(sample => sample.bytesPerSecond)).toEqual([
+			...Array.from({length: 50}, (_, index) => 1.5 + index * 2), 101,
+		]);
+		expect(result.current.getSpeedHistory("job-2").map(sample => sample.bytesPerSecond)).toEqual([200]);
+
+		const terminal: Event[] = [
+			{JobFailed: {job_id: job.id, job_type: "copy", device_id: "local", error: "disk full"}},
+			{JobCancelled: {job_id: "job-2", job_type: "copy", device_id: "local"}},
+		];
+		await act(async () => terminal.forEach(event => fake.emit(event)));
+		expect(onJobFailed).toHaveBeenCalledWith(job.id);
+		expect(onJobCancelled).toHaveBeenCalledWith("job-2");
+		expect(result.current.getSpeedHistory(job.id)).toEqual([]);
+		expect(result.current.getSpeedHistory("job-2")).toEqual([]);
+		unmount();
 	});
 
 	it("asks for the job events again after a refusal and catches up on what it missed", async () => {

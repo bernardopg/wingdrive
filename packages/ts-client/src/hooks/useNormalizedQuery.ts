@@ -204,9 +204,9 @@ export function useNormalizedQuery<I, O = any, TSelected = O>(
 
 		// Capture current pathScope in closure to prevent stale events from updating wrong query
 		const capturedPathScope = options.pathScope;
-		const capturedQueryKey = queryKey;
 
 		const handleEvent = (event: Event) => {
+			if (isCancelled) return;
 			const isDebug = optionsRef.current.debug;
 			if (isDebug) {
 				console.log(
@@ -232,7 +232,7 @@ export function useNormalizedQuery<I, O = any, TSelected = O>(
 			handleResourceEvent(
 				event,
 				optionsRef.current,
-				capturedQueryKey, // Use captured queryKey, not ref
+				queryKeyRef.current,
 				queryClient,
 				optionsRef.current.debug, // Pass debug flag
 			);

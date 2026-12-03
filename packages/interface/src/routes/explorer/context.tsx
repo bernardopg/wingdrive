@@ -825,6 +825,7 @@ export function ExplorerProvider({
 			if (
 				settings.showFileSize !== undefined ||
 				settings.calculateFolderSizes !== undefined ||
+				settings.columnWidth !== undefined ||
 				settings.sizeViewItemLimit !== undefined
 			) {
 				uiDispatch({

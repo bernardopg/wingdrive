@@ -113,9 +113,10 @@ describe('useNormalizedQuery', () => {
 		expect(transport.listeners.size).toBe(1);
 		const [subscribed] = transport.listeners;
 		rerender({direction: 'Desc'});
-		await waitFor(() => expect(transport.requests).toHaveLength(3));
+		await waitFor(() => expect(transport.requests).toHaveLength(2));
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect([...transport.listeners]).toEqual([subscribed!]);
+		expect(result.current.data?.files).toEqual([]);
 
 		await act(async () => transport.emit({
 			ResourceChanged: {

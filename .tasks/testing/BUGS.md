@@ -24,6 +24,21 @@
 - Apply the library guard after spreading caller options and retain callers' ability to disable a query.
 - The `useQuery.test.tsx` case `does not fetch an enabled library query before a library is selected` failed without the fix because the request was sent once. A second case checks the explicit disable and a change of selected library.
 
+## The Explorer column width slider does not resize columns
+
+- Reproduced on 2026-12-03 in `packages/interface/src/routes/explorer/context.tsx`, `setViewSettings`. Moving the column width slider to 304 px left the running Explorer at 256 px. The preferences update accepted the value, but the UI state dispatch did not include column width among its triggers.
+- The dispatch now handles column width changes. The regression in `packages/interface/src/routes/explorer/ViewSettings.test.tsx` failed before the fix with the previous width and now verifies the change through the slider.
+
+## Explorer view settings controls have no accessible names
+
+- Reproduced on 2026-12-03 in `packages/interface/src/routes/explorer/ViewSettings.tsx`, `ViewSettingsPanel`. The visible labels were detached from the sliders and preference buttons. Assistive technology could not identify the controls or announce which preferences were on.
+- The panel associates the translated labels with their controls and exposes the preference buttons as switches with their current state. The English slider and Brazilian Portuguese switch regressions in `packages/interface/src/routes/explorer/ViewSettings.test.tsx` both failed before the fix because each label returned no control.
+
+## Directory events update the old listing after the sort order changes
+
+- Reproduced on 2026-12-03 in `packages/ts-client/src/hooks/useNormalizedQuery.ts`, `useNormalizedQuery`. Switching the same folder from ascending to descending kept its subscription, but the callback still wrote to the ascending cache. A newly indexed file did not appear in the active listing.
+- The active subscription now applies events to the current query key and ignores callbacks after cleanup. The regression in `packages/ts-client/src/hooks/__tests__/useLibraryQuery.enabled.test.tsx` failed before the fix with an empty visible listing after the event.
+
 ## Mesh preview uses a URL the desktop WebView cannot fetch
 
 - Reproduced on 2026-12-03 in `packages/interface/src/components/QuickPreview/MeshViewer.tsx`, `MeshViewer`. The preview used the asset URL for both format detection and rendering even when the platform provided a readable media URL. Under the desktop connection policy, format detection and the loader could not read those bytes.
