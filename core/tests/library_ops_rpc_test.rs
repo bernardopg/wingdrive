@@ -1162,17 +1162,50 @@ async fn reset_requires_confirmation_and_empties_the_data_directory() -> Result<
 }
 
 /// Runs the job a receipt names and returns the path its output reports.
-async fn job_output_path(harness: &IndexingHarness, receipt: &Value) -> Result<std::path::PathBuf> {
+/// A job started through RPC. The event subscription is opened before the call, so a
+/// job that finishes before the test looks at it still reports its outcome.
+struct StartedJob {
+	id: String,
+	events: wing_core::infra::event::EventSubscriber,
+}
+
+async fn start_job(harness: &IndexingHarness, method: &str, payload: Value) -> Result<StartedJob> {
+	let events = harness.core.events.subscribe();
+	let receipt = rpc(harness, method, payload).await?;
 	let id: Uuid = serde_json::from_value(receipt["id"].clone())?;
-	let handle = harness
-		.library
-		.jobs()
-		.get_job(JobId(id))
-		.await
-		.ok_or_else(|| anyhow::anyhow!("job {id} is not running"))?;
-	let output = tokio::time::timeout(Duration::from_secs(60), handle.wait())
-		.await
-		.map_err(|_| anyhow::anyhow!("job {id} did not finish within 60s"))??;
+	Ok(StartedJob {
+		id: id.to_string(),
+		events,
+	})
+}
+
+/// Waits for a started job and returns the path its output names.
+async fn job_output_path(mut job: StartedJob) -> Result<std::path::PathBuf> {
+	use tokio::sync::broadcast::error::RecvError;
+	use wing_core::infra::event::Event;
+
+	let id = job.id.clone();
+	let output = tokio::time::timeout(Duration::from_secs(60), async {
+		loop {
+			match job.events.recv().await {
+				Ok(Event::JobCompleted { job_id, output, .. }) if job_id == id => {
+					return Ok(output)
+				}
+				Ok(Event::JobFailed { job_id, error, .. }) if job_id == id => {
+					anyhow::bail!("job {id} failed: {error}")
+				}
+				Ok(Event::JobCancelled { job_id, .. }) if job_id == id => {
+					anyhow::bail!("job {id} was cancelled")
+				}
+				Ok(_) | Err(RecvError::Lagged(_)) => {}
+				Err(RecvError::Closed) => {
+					anyhow::bail!("the event bus closed before job {id} ended")
+				}
+			}
+		}
+	})
+	.await
+	.map_err(|_| anyhow::anyhow!("job {id} did not finish within 60s"))??;
 	match output {
 		wing_core::infra::job::output::JobOutput::Custom(value) => {
 			Ok(serde_json::from_value(value["path"].clone())?)
@@ -1244,33 +1277,30 @@ async fn archives_are_compressed_extracted_and_opened_through_rpc() -> Result<()
 
 	// A zip of a file and a folder; compressing again picks a free name.
 	let sources = vec![local_path(&root.join("a.txt")), local_path(&sub)];
-	let receipt = rpc(
+	let receipt = start_job(
 		&harness,
 		"action:archive.compress.input",
 		compress(sources.clone(), "bundle", "zip"),
 	)
 	.await?;
-	let bundle = job_output_path(&harness, &receipt).await?;
+	let bundle = job_output_path(receipt).await?;
 	assert_eq!(bundle, root.join("bundle.zip"));
-	let receipt = rpc(
+	let receipt = start_job(
 		&harness,
 		"action:archive.compress.input",
 		compress(sources, "bundle", "zip"),
 	)
 	.await?;
-	assert_eq!(
-		job_output_path(&harness, &receipt).await?,
-		root.join("bundle 2.zip")
-	);
+	assert_eq!(job_output_path(receipt).await?, root.join("bundle 2.zip"));
 
 	// Several top-level entries land in a folder named after the archive.
-	let receipt = rpc(
+	let receipt = start_job(
 		&harness,
 		"action:archive.extract.input",
 		json!({ "archive": local_path(&bundle), "destination": local_path(&out) }),
 	)
 	.await?;
-	let extracted = job_output_path(&harness, &receipt).await?;
+	let extracted = job_output_path(receipt).await?;
 	assert_eq!(extracted, out.join("bundle"));
 	assert_eq!(
 		tokio::fs::read_to_string(extracted.join("a.txt")).await?,
@@ -1282,7 +1312,7 @@ async fn archives_are_compressed_extracted_and_opened_through_rpc() -> Result<()
 	);
 
 	// A path inside the archive extracts just that member.
-	let receipt = rpc(
+	let receipt = start_job(
 		&harness,
 		"action:archive.extract.input",
 		json!({
@@ -1291,30 +1321,27 @@ async fn archives_are_compressed_extracted_and_opened_through_rpc() -> Result<()
 		}),
 	)
 	.await?;
-	let member = job_output_path(&harness, &receipt).await?;
+	let member = job_output_path(receipt).await?;
 	assert_eq!(member, out.join("b.txt"));
 	assert_eq!(tokio::fs::read_to_string(&member).await?, "beta");
 
 	// A single entry is placed as itself, next to an existing copy.
-	let receipt = rpc(
+	let receipt = start_job(
 		&harness,
 		"action:archive.compress.input",
 		compress(vec![local_path(&root.join("a.txt"))], "single", "tar_gz"),
 	)
 	.await?;
-	let single = job_output_path(&harness, &receipt).await?;
+	let single = job_output_path(receipt).await?;
 	assert_eq!(single, root.join("single.tar.gz"));
 	for expected in ["a.txt", "a 2.txt"] {
-		let receipt = rpc(
+		let receipt = start_job(
 			&harness,
 			"action:archive.extract.input",
 			json!({ "archive": local_path(&single), "destination": local_path(&out) }),
 		)
 		.await?;
-		assert_eq!(
-			job_output_path(&harness, &receipt).await?,
-			out.join(expected)
-		);
+		assert_eq!(job_output_path(receipt).await?, out.join(expected));
 	}
 
 	// Opening a member extracts a copy into the cache; a plain file opens in place.
@@ -1355,13 +1382,13 @@ async fn archives_are_compressed_extracted_and_opened_through_rpc() -> Result<()
 	assert!(error.contains("Not a supported archive"), "{error}");
 	let broken = root.join("broken.zip");
 	tokio::fs::write(&broken, "this is not a zip file").await?;
-	let receipt = rpc(
+	let receipt = start_job(
 		&harness,
 		"action:archive.extract.input",
 		json!({ "archive": local_path(&broken), "destination": local_path(&out) }),
 	)
 	.await?;
-	assert!(job_output_path(&harness, &receipt).await.is_err());
+	assert!(job_output_path(receipt).await.is_err());
 	let mut leftovers = tokio::fs::read_dir(&out).await?;
 	while let Some(entry) = leftovers.next_entry().await? {
 		let name = entry.file_name().to_string_lossy().into_owned();
