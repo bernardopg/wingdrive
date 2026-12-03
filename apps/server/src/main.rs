@@ -472,41 +472,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		std::process::exit(if healthy { 0 } else { 1 });
 	}
 
-	// Resolve data directory
-	let base_data_dir = args.data_dir.unwrap_or_else(|| {
-		#[cfg(not(debug_assertions))]
-		{
-			std::env::var("DATA_DIR")
-				.expect("DATA_DIR must be set in production")
-				.into()
-		}
-		#[cfg(debug_assertions)]
-		{
-			// Use the WingDrive resolver in dev so existing installations are adopted,
-			// so `just dev-server` and `just dev-desktop` share libraries and
-			// data persists between runs. Falls back to a tempdir only if the
-			// home directory can't be resolved.
-			std::env::var("DATA_DIR")
-				.map(PathBuf::from)
-				.or_else(|_| wing_core::config::default_data_dir().map_err(|_| ()))
-				.unwrap_or_else(|_| {
-					warn!("Could not resolve home directory; falling back to tempdir");
-					let temp = tempfile::tempdir().expect("Failed to create temp dir");
-					temp.path().to_path_buf()
-				})
-		}
-	});
+	let server = build_server(args).await?;
+
+	// Setup graceful shutdown
+	let shutdown_signal = shutdown_signal(server.daemon_handle);
+
+	// Start server
+	let listener = tokio::net::TcpListener::bind(server.addr).await?;
+	serve(listener, server.app, shutdown_signal).await?;
+
+	Ok(())
+}
+
+/// The embedded daemon task, when this process started one.
+type DaemonHandle = Arc<RwLock<tokio::task::JoinHandle<()>>>;
+
+/// What `main` needs to serve: the routes, the bind address and the daemon
+/// task this process started, if any.
+struct Server {
+	app: Router,
+	addr: SocketAddr,
+	daemon_handle: Option<DaemonHandle>,
+}
+
+/// Resolve the data directory and credentials from `args`, make sure a
+/// daemon answers on the RPC socket (starting one if needed) and build the
+/// routes.
+async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> {
+	let base_data_dir = resolve_base_data_dir(args.data_dir);
 
 	// Calculate instance-specific paths
-	let (data_dir, socket_addr) = if let Some(instance) = &args.instance {
-		let instance_data_dir = base_data_dir.join("instances").join(instance);
-		let port = 6970 + (instance.bytes().map(|b| b as u16).sum::<u16>() % 1000);
-		let socket_addr = format!("127.0.0.1:{}", port);
-		(instance_data_dir, socket_addr)
-	} else {
-		let socket_addr = format!("127.0.0.1:{}", args.daemon_port);
-		(base_data_dir.clone(), socket_addr)
-	};
+	let (data_dir, socket_addr) =
+		instance_paths(base_data_dir, args.instance.as_deref(), args.daemon_port);
 
 	info!("Data directory: {:?}", data_dir);
 	info!("Socket address: {}", socket_addr);
@@ -530,28 +527,77 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// Build HTTP router
 	let state = AppState {
 		auth,
-		socket_addr: socket_addr.clone(),
-		data_dir: data_dir.clone(),
+		socket_addr,
+		data_dir,
 	};
 
-	let app = app_router(state);
+	Ok(Server {
+		app: app_router(state),
+		addr: SocketAddr::new(args.host, args.port),
+		daemon_handle,
+	})
+}
 
-	// Bind server
-	let addr = SocketAddr::new(args.host, args.port);
+/// The data directory given on the command line, or the default one.
+fn resolve_base_data_dir(data_dir: Option<PathBuf>) -> PathBuf {
+	data_dir.unwrap_or_else(|| {
+		#[cfg(not(debug_assertions))]
+		{
+			std::env::var("DATA_DIR")
+				.expect("DATA_DIR must be set in production")
+				.into()
+		}
+		#[cfg(debug_assertions)]
+		{
+			// Use the WingDrive resolver in dev so existing installations are adopted,
+			// so `just dev-server` and `just dev-desktop` share libraries and
+			// data persists between runs. Falls back to a tempdir only if the
+			// home directory can't be resolved.
+			std::env::var("DATA_DIR")
+				.map(PathBuf::from)
+				.or_else(|_| wing_core::config::default_data_dir().map_err(|_| ()))
+				.unwrap_or_else(|_| {
+					warn!("Could not resolve home directory; falling back to tempdir");
+					let temp = tempfile::tempdir().expect("Failed to create temp dir");
+					temp.path().to_path_buf()
+				})
+		}
+	})
+}
 
-	// Setup graceful shutdown
-	let shutdown_signal = shutdown_signal(daemon_handle);
+/// The data directory and daemon socket address of `instance`, or of the
+/// default daemon on `daemon_port` when no instance is named.
+fn instance_paths(
+	base_data_dir: PathBuf,
+	instance: Option<&str>,
+	daemon_port: u16,
+) -> (PathBuf, String) {
+	if let Some(instance) = instance {
+		let instance_data_dir = base_data_dir.join("instances").join(instance);
+		let port = 6970 + (instance.bytes().map(|b| b as u16).sum::<u16>() % 1000);
+		let socket_addr = format!("127.0.0.1:{}", port);
+		(instance_data_dir, socket_addr)
+	} else {
+		let socket_addr = format!("127.0.0.1:{}", daemon_port);
+		(base_data_dir, socket_addr)
+	}
+}
 
-	// Start server
-	let listener = tokio::net::TcpListener::bind(addr).await?;
-	info!("WingDrive Server listening on http://{}", addr);
+/// Serve `app` on `listener` until `shutdown` completes.
+async fn serve(
+	listener: tokio::net::TcpListener,
+	app: Router,
+	shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+	info!(
+		"WingDrive Server listening on http://{}",
+		listener.local_addr()?
+	);
 	info!("Web UI available at /");
 	info!("RPC endpoint available at /rpc");
 	axum::serve(listener, app)
-		.with_graceful_shutdown(shutdown_signal)
-		.await?;
-
-	Ok(())
+		.with_graceful_shutdown(shutdown)
+		.await
 }
 
 /// Parse authentication credentials from env var
@@ -594,7 +640,7 @@ async fn start_daemon_if_needed(
 	socket_addr: String,
 	data_dir: PathBuf,
 	enable_p2p: bool,
-) -> Result<Option<Arc<RwLock<tokio::task::JoinHandle<()>>>>, Box<dyn std::error::Error>> {
+) -> Result<Option<DaemonHandle>, Box<dyn std::error::Error>> {
 	// Check if daemon is already running by sending a ping
 	if is_daemon_running(&socket_addr).await {
 		info!("✓ Daemon already running");
@@ -680,7 +726,7 @@ async fn is_daemon_running(socket_addr: &str) -> bool {
 /// timeout. This returns immediately so axum can begin its graceful shutdown,
 /// but long-held connections (e.g. the `/events` SSE stream held open by a
 /// browser) can't block the process indefinitely.
-async fn shutdown_signal(daemon_handle: Option<Arc<RwLock<tokio::task::JoinHandle<()>>>>) {
+async fn shutdown_signal(daemon_handle: Option<DaemonHandle>) {
 	let ctrl_c = async {
 		signal::ctrl_c()
 			.await
@@ -1375,5 +1421,425 @@ mod tests {
 		assert_eq!(received.len(), 2);
 		assert!(received[0].contains("\"Event\""));
 		assert!(received[1].contains("\"LogMessage\""));
+	}
+
+	/// A mock daemon that answers every connection: a `Ping` gets `Pong`, any
+	/// other request is echoed back inside `JsonOk`.
+	async fn spawn_echo_daemon() -> SocketAddr {
+		let listener = TcpListener::bind("127.0.0.1:0")
+			.await
+			.expect("bind mock daemon");
+		let addr = listener.local_addr().expect("local addr");
+		tokio::spawn(async move {
+			while let Ok((stream, _)) = listener.accept().await {
+				tokio::spawn(async move {
+					let (reader, mut writer) = stream.into_split();
+					let mut reader = BufReader::new(reader);
+					let mut line = String::new();
+					if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+						return;
+					}
+					let request: serde_json::Value =
+						serde_json::from_str(line.trim()).unwrap_or_default();
+					let reply = if request.get("Ping").is_some() {
+						json!("Pong")
+					} else {
+						json!({ "JsonOk": request })
+					};
+					let _ = writer.write_all(format!("{reply}\n").as_bytes()).await;
+				});
+			}
+		});
+		addr
+	}
+
+	fn server_args(data_dir: &Path, daemon_port: u16, extra: &[&str]) -> Args {
+		let port = daemon_port.to_string();
+		let mut argv = vec![
+			"wing-server",
+			"--data-dir",
+			data_dir.to_str().expect("utf-8 temp path"),
+			"--host",
+			"127.0.0.1",
+			"--port",
+			"0",
+			"--daemon-port",
+			&port,
+		];
+		argv.extend_from_slice(extra);
+		Args::try_parse_from(argv).expect("arguments should parse")
+	}
+
+	#[test]
+	fn args_parse_flags_and_reject_bad_values() {
+		let args = Args::try_parse_from([
+			"wing-server",
+			"--data-dir",
+			"/data",
+			"--host",
+			"127.0.0.1",
+			"--port",
+			"9000",
+			"--auth",
+			"alice:secret",
+			"--instance",
+			"dev",
+			"--daemon-port",
+			"7000",
+			"--health-check",
+		])
+		.expect("arguments should parse");
+		assert_eq!(args.data_dir, Some(PathBuf::from("/data")));
+		assert_eq!(args.host.to_string(), "127.0.0.1");
+		assert_eq!(args.port, 9000);
+		assert_eq!(args.auth.as_deref(), Some("alice:secret"));
+		assert_eq!(args.instance.as_deref(), Some("dev"));
+		assert_eq!(args.daemon_port, 7000);
+		assert!(args.health_check);
+
+		assert!(Args::try_parse_from(["wing-server", "--host", "not-an-ip"]).is_err());
+		assert!(Args::try_parse_from(["wing-server", "--port", "70000"]).is_err());
+	}
+
+	#[test]
+	fn instance_paths_pick_the_instance_folder_and_port() {
+		let base = PathBuf::from("/data");
+
+		let (data_dir, socket_addr) = instance_paths(base.clone(), None, 7123);
+		assert_eq!(data_dir, base);
+		assert_eq!(socket_addr, "127.0.0.1:7123");
+
+		// "dev" sums to 100 + 101 + 118 = 319, so the daemon port is 6970 + 319.
+		let (data_dir, socket_addr) = instance_paths(base.clone(), Some("dev"), 7123);
+		assert_eq!(data_dir, base.join("instances").join("dev"));
+		assert_eq!(socket_addr, "127.0.0.1:7289");
+	}
+
+	#[test]
+	fn resolve_base_data_dir_keeps_an_explicit_folder() {
+		let dir = PathBuf::from("/srv/wingdrive");
+		assert_eq!(resolve_base_data_dir(Some(dir.clone())), dir);
+	}
+
+	#[tokio::test]
+	async fn build_server_reuses_a_running_daemon_and_serves_its_routes() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let daemon = spawn_echo_daemon().await;
+		let args = server_args(tmp.path(), daemon.port(), &["--auth", "alice:secret"]);
+
+		let server = build_server(args).await.expect("server should build");
+		assert!(
+			server.daemon_handle.is_none(),
+			"a daemon already answers, so none is started"
+		);
+		assert_eq!(server.addr.to_string(), "127.0.0.1:0");
+
+		let health = server
+			.app
+			.clone()
+			.oneshot(
+				Request::builder()
+					.uri("/health")
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(health.status(), StatusCode::OK);
+
+		let unauthorized = server
+			.app
+			.clone()
+			.oneshot(
+				Request::builder()
+					.method("POST")
+					.uri("/rpc")
+					.header(header::CONTENT_TYPE, "application/json")
+					.body(Body::from("{\"Query\":{}}"))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+		let rpc = server
+			.app
+			.oneshot(
+				Request::builder()
+					.method("POST")
+					.uri("/rpc")
+					.header(header::CONTENT_TYPE, "application/json")
+					.header(header::AUTHORIZATION, "Basic YWxpY2U6c2VjcmV0") // alice:secret
+					.body(Body::from("{\"Query\":{\"method\":\"query:x\"}}"))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(rpc.status(), StatusCode::OK);
+		let body: serde_json::Value =
+			serde_json::from_str(&response_body_string(rpc).await).unwrap();
+		assert_eq!(body["JsonOk"]["Query"]["method"], "query:x");
+	}
+
+	#[tokio::test]
+	async fn serve_answers_until_shutdown_completes() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let state = test_state(
+			HashMap::new(),
+			tmp.path().to_path_buf(),
+			"127.0.0.1:1".into(),
+		);
+		let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+		let port = listener.local_addr().unwrap().port();
+		let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+		let server = tokio::spawn(serve(listener, app_router(state), async move {
+			let _ = stop_rx.await;
+		}));
+
+		let loopback = "127.0.0.1".parse().unwrap();
+		let healthy = tokio::task::spawn_blocking(move || health_check(loopback, port))
+			.await
+			.unwrap();
+		assert!(healthy);
+
+		stop_tx.send(()).unwrap();
+		tokio::time::timeout(Duration::from_secs(10), server)
+			.await
+			.expect("server should stop after the shutdown signal")
+			.unwrap()
+			.expect("server should exit cleanly");
+	}
+
+	#[tokio::test]
+	async fn health_check_on_a_wildcard_address_probes_the_loopback() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let state = test_state(
+			HashMap::new(),
+			tmp.path().to_path_buf(),
+			"127.0.0.1:1".into(),
+		);
+		let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+		let port = listener.local_addr().unwrap().port();
+		let server = tokio::spawn(async move {
+			axum::serve(listener, app_router(state)).await.unwrap();
+		});
+
+		let wildcard = "0.0.0.0".parse().unwrap();
+		let healthy = tokio::task::spawn_blocking(move || health_check(wildcard, port))
+			.await
+			.unwrap();
+		server.abort();
+		assert!(healthy);
+	}
+
+	#[tokio::test]
+	async fn events_route_streams_daemon_events_as_sse() {
+		let addr = spawn_mock_daemon(|stream| async move {
+			let (reader, mut writer) = stream.into_split();
+			let mut reader = BufReader::new(reader);
+			let mut subscribe_line = String::new();
+			if reader.read_line(&mut subscribe_line).await.is_ok() {
+				let _ = writer
+					.write_all(b"{\"Subscribed\":true}\n\n{\"Event\":{\"kind\":\"test\"}}\n")
+					.await;
+			}
+		})
+		.await;
+
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let state = test_state(HashMap::new(), tmp.path().to_path_buf(), addr.to_string());
+		let response = app_router(state)
+			.oneshot(
+				Request::builder()
+					.uri("/events")
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(
+			response.headers().get(header::CONTENT_TYPE).unwrap(),
+			"text/event-stream"
+		);
+
+		// The daemon closes after one event, which ends the stream.
+		let body = tokio::time::timeout(Duration::from_secs(10), response_body_string(response))
+			.await
+			.expect("stream should end when the daemon closes");
+		assert_eq!(body, "data: {\"Event\":{\"kind\":\"test\"}}\n\n");
+	}
+
+	#[tokio::test]
+	async fn events_route_ends_when_the_daemon_is_unreachable() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let state = test_state(
+			HashMap::new(),
+			tmp.path().to_path_buf(),
+			"127.0.0.1:1".into(),
+		);
+		let response = app_router(state)
+			.oneshot(
+				Request::builder()
+					.uri("/events")
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		let body = tokio::time::timeout(Duration::from_secs(10), response_body_string(response))
+			.await
+			.expect("stream should end when the bridge fails");
+		assert_eq!(body, "");
+	}
+
+	#[tokio::test]
+	async fn bridge_daemon_events_stops_when_the_client_is_gone() {
+		let addr = spawn_mock_daemon(|stream| async move {
+			let (reader, mut writer) = stream.into_split();
+			let mut reader = BufReader::new(reader);
+			let mut subscribe_line = String::new();
+			if reader.read_line(&mut subscribe_line).await.is_ok() {
+				let _ = writer.write_all(b"{\"Event\":{\"kind\":\"test\"}}\n").await;
+				// Keep the connection open: the bridge must stop on its own.
+				tokio::time::sleep(Duration::from_secs(30)).await;
+			}
+		})
+		.await;
+
+		let (tx, rx) = mpsc::channel::<String>(8);
+		drop(rx);
+		tokio::time::timeout(
+			Duration::from_secs(10),
+			bridge_daemon_events(addr.to_string(), tx),
+		)
+		.await
+		.expect("bridge should stop once the receiver is dropped")
+		.expect("a closed client is not an error");
+	}
+
+	#[tokio::test]
+	async fn daemon_rpc_reports_a_reply_that_is_not_utf8() {
+		let addr = spawn_mock_daemon(|stream| async move {
+			let (reader, mut writer) = stream.into_split();
+			let mut reader = BufReader::new(reader);
+			let mut line = String::new();
+			if reader.read_line(&mut line).await.is_ok() {
+				let _ = writer.write_all(b"\xff\xfe\n").await;
+			}
+		})
+		.await;
+
+		let state = test_state(HashMap::new(), PathBuf::from("/tmp"), addr.to_string());
+		let err = daemon_rpc(State(state), Json(json!({"ping":true})))
+			.await
+			.expect_err("should fail");
+		assert_eq!(err.0, StatusCode::INTERNAL_SERVER_ERROR);
+		assert!(err.1.contains("Read failed"), "{}", err.1);
+	}
+
+	#[tokio::test]
+	async fn is_daemon_running_false_when_the_daemon_closes_without_reply() {
+		let addr = spawn_mock_daemon(|stream| async move {
+			drop(stream);
+		})
+		.await;
+		assert!(!is_daemon_running(&addr.to_string()).await);
+	}
+
+	#[tokio::test]
+	async fn find_library_folder_skips_a_library_without_library_json() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		tokio::fs::create_dir_all(tmp.path().join("libraries").join("Empty.winglibrary"))
+			.await
+			.unwrap();
+		write_library(tmp.path(), "Real.winglibrary", "lib-real").await;
+
+		let found = find_library_folder(tmp.path(), "lib-real").await;
+		assert_eq!(
+			found,
+			Some(tmp.path().join("libraries").join("Real.winglibrary"))
+		);
+	}
+
+	#[tokio::test]
+	async fn serve_sidecar_sets_the_content_type_of_each_format() {
+		use wing_core::ops::sidecar::{
+			SidecarFormat, SidecarKind, SidecarPathBuilder, SidecarVariant,
+		};
+
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let library_folder = tmp.path().join("libraries").join("Lib.winglibrary");
+		write_library(tmp.path(), "Lib.winglibrary", "lib-1").await;
+		let content_uuid = uuid::Uuid::parse_str("00000000-0000-0000-0000-000000000002").unwrap();
+
+		let app = Router::new()
+			.route(
+				"/sidecar/{library_id}/{content_uuid}/{kind}/{*variant}",
+				get(serve_sidecar),
+			)
+			.with_state(test_state(
+				HashMap::new(),
+				tmp.path().to_path_buf(),
+				"127.0.0.1:1".into(),
+			));
+
+		let cases = [
+			(
+				SidecarKind::Proxy,
+				"proxy",
+				SidecarFormat::Mp4,
+				"mp4",
+				"video/mp4",
+			),
+			(
+				SidecarKind::Transcript,
+				"transcript",
+				SidecarFormat::Json,
+				"json",
+				"application/json",
+			),
+			(
+				SidecarKind::Ocr,
+				"ocr",
+				SidecarFormat::Text,
+				"txt",
+				"text/plain; charset=utf-8",
+			),
+		];
+		for (kind, kind_str, format, ext, mime) in cases {
+			let path = SidecarPathBuilder::new(&library_folder)
+				.build(
+					&content_uuid,
+					&kind,
+					&SidecarVariant::from("default"),
+					&format,
+				)
+				.absolute_path;
+			tokio::fs::create_dir_all(path.parent().unwrap())
+				.await
+				.unwrap();
+			tokio::fs::write(&path, b"payload").await.unwrap();
+
+			let response = app
+				.clone()
+				.oneshot(
+					Request::builder()
+						.uri(format!(
+							"/sidecar/lib-1/{content_uuid}/{kind_str}/default.{ext}"
+						))
+						.body(Body::empty())
+						.unwrap(),
+				)
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK, "{kind_str}.{ext}");
+			assert_eq!(
+				response.headers().get(header::CONTENT_TYPE).unwrap(),
+				mime,
+				"{kind_str}.{ext}"
+			);
+			assert_eq!(response_body_string(response).await, "payload");
+		}
 	}
 }
