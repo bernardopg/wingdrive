@@ -352,3 +352,142 @@ impl VouchingQueue {
 		Ok(result.rows_affected())
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::network::{device::DeviceType, utils::identity::NetworkFingerprint};
+
+	fn entry(target: Uuid, expires_in: chrono::Duration) -> VouchingQueueEntry {
+		let vouchee = Uuid::new_v4();
+		VouchingQueueEntry {
+			session_id: Uuid::new_v4(),
+			target_device_id: target,
+			voucher_device_id: Uuid::new_v4(),
+			vouchee_device_id: vouchee,
+			vouchee_device_info: DeviceInfo {
+				device_id: vouchee,
+				device_name: "Tablet".to_string(),
+				device_slug: "tablet".to_string(),
+				device_type: DeviceType::Other("Tablet".to_string()),
+				os_version: "17".to_string(),
+				app_version: "3.12.0".to_string(),
+				network_fingerprint: NetworkFingerprint {
+					node_id: "node".to_string(),
+					public_key_hash: "hash".to_string(),
+				},
+				last_seen: Utc::now(),
+			},
+			vouchee_public_key: vec![1, 2, 3],
+			voucher_signature: vec![9, 8, 7, 6],
+			proxied_session_keys: SessionKeys::from_shared_secret(vec![5; 32]),
+			created_at: Utc::now(),
+			expires_at: Utc::now() + expires_in,
+			status: VouchQueueStatus::Queued,
+			retry_count: 0,
+			last_attempt_at: None,
+		}
+	}
+
+	#[tokio::test]
+	async fn queued_vouches_survive_a_reopen_and_track_their_retries() {
+		let dir = tempfile::tempdir().unwrap();
+		let target = Uuid::new_v4();
+		let queued = entry(target, chrono::Duration::hours(1));
+		{
+			let queue = VouchingQueue::open(dir.path()).await.unwrap();
+			queue.upsert_entry(&queued).await.unwrap();
+			// Upserting the same session and target replaces the row.
+			queue.upsert_entry(&queued).await.unwrap();
+		}
+
+		let queue = VouchingQueue::open(dir.path()).await.unwrap();
+		let entries = queue.list_entries().await.unwrap();
+		assert_eq!(entries.len(), 1);
+		let stored = &entries[0];
+		assert_eq!(stored.session_id, queued.session_id);
+		assert_eq!(stored.target_device_id, target);
+		assert_eq!(stored.voucher_device_id, queued.voucher_device_id);
+		assert_eq!(stored.vouchee_device_id, queued.vouchee_device_id);
+		assert_eq!(stored.vouchee_device_info.device_name, "Tablet");
+		assert_eq!(
+			stored.vouchee_device_info.device_type,
+			DeviceType::Other("Tablet".to_string())
+		);
+		assert_eq!(stored.vouchee_public_key, vec![1, 2, 3]);
+		assert_eq!(stored.voucher_signature, vec![9, 8, 7, 6]);
+		assert_eq!(
+			stored.proxied_session_keys.send_key,
+			queued.proxied_session_keys.send_key
+		);
+		assert_eq!(stored.expires_at.timestamp(), queued.expires_at.timestamp());
+		assert!(matches!(stored.status, VouchQueueStatus::Queued));
+		assert_eq!(stored.retry_count, 0);
+		assert!(stored.last_attempt_at.is_none());
+
+		let attempt = Utc::now();
+		queue
+			.update_status(
+				queued.session_id,
+				target,
+				VouchQueueStatus::Waiting,
+				3,
+				Some(attempt),
+			)
+			.await
+			.unwrap();
+		let updated = queue.list_entries().await.unwrap().remove(0);
+		assert!(matches!(updated.status, VouchQueueStatus::Waiting));
+		assert_eq!(updated.retry_count, 3);
+		assert_eq!(
+			updated.last_attempt_at.map(|t| t.timestamp()),
+			Some(attempt.timestamp())
+		);
+
+		queue.remove_entry(queued.session_id, target).await.unwrap();
+		assert!(queue.list_entries().await.unwrap().is_empty());
+	}
+
+	#[tokio::test]
+	async fn expired_vouches_are_removed_and_live_ones_kept() {
+		let dir = tempfile::tempdir().unwrap();
+		let queue = VouchingQueue::open(dir.path()).await.unwrap();
+		let live = entry(Uuid::new_v4(), chrono::Duration::hours(1));
+		let expired = entry(Uuid::new_v4(), -chrono::Duration::minutes(1));
+		queue.upsert_entry(&live).await.unwrap();
+		queue.upsert_entry(&expired).await.unwrap();
+
+		assert_eq!(queue.remove_expired(Utc::now()).await.unwrap(), 1);
+		let left = queue.list_entries().await.unwrap();
+		assert_eq!(left.len(), 1);
+		assert_eq!(left[0].session_id, live.session_id);
+		assert_eq!(queue.remove_expired(Utc::now()).await.unwrap(), 0);
+	}
+
+	#[tokio::test]
+	async fn a_data_folder_that_is_a_file_cannot_hold_the_queue() {
+		let dir = tempfile::tempdir().unwrap();
+		std::fs::write(dir.path().join("networking"), b"not a folder").unwrap();
+		let error = match VouchingQueue::open(dir.path()).await {
+			Ok(_) => panic!("opened a queue inside a file"),
+			Err(error) => error,
+		};
+		assert!(
+			error.to_string().contains("networking directory"),
+			"{error}"
+		);
+	}
+
+	#[test]
+	fn unknown_statuses_read_as_queued() {
+		assert!(matches!(
+			VouchQueueStatus::from_str("waiting"),
+			VouchQueueStatus::Waiting
+		));
+		assert!(matches!(
+			VouchQueueStatus::from_str("something else"),
+			VouchQueueStatus::Queued
+		));
+		assert_eq!(VouchQueueStatus::Waiting.as_str(), "waiting");
+	}
+}

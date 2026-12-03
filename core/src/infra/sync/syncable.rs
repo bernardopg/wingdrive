@@ -498,4 +498,98 @@ mod tests {
 
 		assert!(!validate_unique_sync_ids(&models_with_dup));
 	}
+
+	/// A model that keeps every default of the trait.
+	#[derive(Clone, Debug, Serialize, Deserialize)]
+	struct PlainModel {
+		id: i32,
+		uuid: Uuid,
+	}
+
+	impl Syncable for PlainModel {
+		const SYNC_MODEL: &'static str = "plain_model";
+
+		fn sync_id(&self) -> Uuid {
+			self.uuid
+		}
+
+		fn version(&self) -> i64 {
+			1
+		}
+	}
+
+	async fn library_db() -> (crate::infra::db::Database, tempfile::TempDir) {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		db.migrate().await.unwrap();
+		(db, dir)
+	}
+
+	#[test]
+	fn defaults_keep_every_field_and_declare_no_relations() {
+		let model = PlainModel {
+			id: 7,
+			uuid: Uuid::new_v4(),
+		};
+		let json = model.to_sync_json().unwrap();
+		assert_eq!(json["id"], 7);
+		assert_eq!(json["uuid"], serde_json::json!(model.uuid));
+		assert!(PlainModel::exclude_fields().is_none());
+		assert!(PlainModel::sync_depends_on().is_empty());
+		assert!(PlainModel::foreign_key_mappings().is_empty());
+		assert_eq!(model.version(), 1);
+	}
+
+	#[tokio::test]
+	async fn default_sync_hooks_change_nothing_and_find_nothing() {
+		let (db, _dir) = library_db().await;
+		let conn = db.conn();
+		let uuid = Uuid::new_v4();
+
+		let rows = PlainModel::query_for_sync(
+			Some(uuid),
+			Some(chrono::Utc::now()),
+			Some((chrono::Utc::now(), uuid)),
+			10,
+			conn,
+		)
+		.await
+		.unwrap();
+		assert!(rows.is_empty());
+
+		PlainModel::apply_state_change(serde_json::json!({"uuid": uuid}), conn)
+			.await
+			.unwrap();
+		let entry = crate::infra::sync::SharedChangeEntry {
+			hlc: crate::infra::sync::HLC::now(uuid, &crate::infra::sync::SystemTimeSource),
+			model_type: PlainModel::SYNC_MODEL.to_string(),
+			record_uuid: uuid,
+			change_type: crate::infra::sync::ChangeType::Insert,
+			data: serde_json::json!({}),
+		};
+		PlainModel::apply_shared_change(entry, conn).await.unwrap();
+		PlainModel::apply_deletion(uuid, conn).await.unwrap();
+		PlainModel::post_backfill_rebuild(conn).await.unwrap();
+
+		assert_eq!(
+			PlainModel::lookup_id_by_uuid(uuid, conn).await.unwrap(),
+			None
+		);
+		assert_eq!(PlainModel::lookup_uuid_by_id(1, conn).await.unwrap(), None);
+		assert!(
+			PlainModel::batch_lookup_ids_by_uuids(HashSet::from([uuid]), conn)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		assert!(
+			PlainModel::batch_lookup_uuids_by_ids(HashSet::from([1, 2]), conn)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		assert!(!PlainModel::is_tombstoned(uuid, conn).await.unwrap());
+	}
 }

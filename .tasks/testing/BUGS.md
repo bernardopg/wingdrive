@@ -1,5 +1,15 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Remote delete handler panics on every request
+
+- Reproduced on 2026-12-03 in `core/src/service/network/protocol/file_delete.rs`, `FileDeleteProtocolHandler::get_all_allowed_paths`. A handler built with the core context answered a `FileDeleteMessage::Request` for a file inside a library location by panicking with "Cannot block the current thread from within a runtime": it read the library manager with `blocking_read()` and listed libraries and locations with `Handle::current().block_on` while it ran on the Tokio runtime. The request should delete files inside library locations or the configured paths and refuse the rest.
+- The path check and the allowed-path list are now async and await the library manager, the library list and the location list. The regression `file_delete_requests_remove_only_files_in_allowed_places` in `core/tests/network_rpc_test.rs` failed before the fix with that panic; the four unit tests of the path check now run as async tests.
+
+## A network fingerprint does not verify against its own identity
+
+- Reproduced on 2026-12-03 in `core/src/service/network/utils/identity.rs`. `NetworkIdentity::network_fingerprint()`, the value devices exchange while pairing, hashes the public key to 32 hex characters (the first 16 bytes), while `NetworkFingerprint::from_identity()` used all 64 hex characters of the hash. `identity.network_fingerprint().verify(&identity)` returned false, so `verify` rejected every fingerprint a device produced for itself. It should accept the fingerprint of the same identity and reject another identity's.
+- `from_identity` now returns `identity.network_fingerprint()`, so both build the same value. The regression `a_fingerprint_verifies_against_the_identity_that_made_it` failed before the fix (the two hashes differed in length).
+
 ## Persistent indexing from `indexing.index` panics the job
 
 - Reproduced on 2026-12-03 in `core/src/ops/indexing/action.rs`, `IndexingAction::execute`, reached by `wing index start --persistent`. For `IndexPersistence::Persistent` the action built an ephemeral browse config and only switched its persistence, so the job had no location and panicked in `IndexerJob` with "Location ID required for persistent jobs". A persistent request should index into the location that holds the path and refuse a path outside every location.

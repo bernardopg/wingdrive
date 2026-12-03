@@ -1350,4 +1350,104 @@ pub(crate) mod tests {
 		// A second removal finds nothing, and says so.
 		assert!(!registry.forget_paired_device(device_id).await.unwrap());
 	}
+
+	#[tokio::test]
+	async fn device_states_follow_discovery_pairing_and_connections() {
+		use crate::service::network::device::DisconnectionReason;
+		let (mut registry, _dir) = test_registry();
+		let connection = || ConnectionInfo {
+			latency_ms: Some(3),
+			rx_bytes: 0,
+			tx_bytes: 0,
+		};
+
+		// A discovered node is known by node but cannot connect or disconnect yet.
+		let seen = Uuid::new_v4();
+		let seen_node = iroh::SecretKey::generate().public();
+		registry.add_discovered_node(seen, seen_node, EndpointAddr::new(seen_node));
+		assert_eq!(registry.get_device_by_node(seen_node), Some(seen));
+		assert_eq!(registry.get_node_by_device(seen), Some(seen_node));
+		assert!(registry.get_session_keys(seen).is_none());
+		assert!(registry.mark_connected(seen, connection()).await.is_err());
+		assert!(registry
+			.mark_disconnected(seen, DisconnectionReason::UserInitiated)
+			.await
+			.is_err());
+
+		// A pairing in progress is found by its session and expires after ten minutes.
+		let pairing = Uuid::new_v4();
+		let pairing_node = iroh::SecretKey::generate().public();
+		let session = Uuid::new_v4();
+		registry
+			.start_pairing(
+				pairing,
+				pairing_node,
+				session,
+				EndpointAddr::new(pairing_node),
+			)
+			.unwrap();
+		assert_eq!(registry.get_device_by_session(session), Some(pairing));
+		assert!(registry
+			.mark_connected(pairing, connection())
+			.await
+			.is_err());
+		assert!(registry
+			.mark_connected(Uuid::new_v4(), connection())
+			.await
+			.is_err());
+		assert!(registry
+			.mark_disconnected(Uuid::new_v4(), DisconnectionReason::UserInitiated)
+			.await
+			.is_err());
+
+		// A paired device connects once, disconnects and keeps its keys.
+		let (phone, phone_node) = pair_stale_phone(&mut registry).await;
+		assert!(registry.get_session_keys(phone).is_some());
+		assert_eq!(registry.get_paired_devices().len(), 1);
+		assert!(registry.get_connected_devices().is_empty());
+		registry.mark_connected(phone, connection()).await.unwrap();
+		assert!(registry.get_session_keys(phone).is_some());
+		assert_eq!(registry.get_connected_devices().len(), 1);
+		assert!(registry.mark_connected(phone, connection()).await.is_err());
+		registry
+			.mark_disconnected(phone, DisconnectionReason::NetworkError("gone".into()))
+			.await
+			.unwrap();
+		assert!(matches!(
+			registry.get_device_state(phone),
+			Some(DeviceState::Disconnected { .. })
+		));
+		assert!(registry.get_session_keys(phone).is_some());
+		assert_eq!(registry.get_paired_devices().len(), 1);
+		assert!(registry.get_connected_nodes().contains(&phone_node));
+		registry.mark_connected(phone, connection()).await.unwrap();
+		registry
+			.mark_disconnected(phone, DisconnectionReason::UserInitiated)
+			.await
+			.unwrap();
+		assert_eq!(registry.get_all_devices().len(), 3);
+
+		// Cleanup drops stale pairings and week-old disconnections, keeping the rest.
+		if let Some(DeviceState::Pairing { started_at, .. }) = registry.devices.get_mut(&pairing) {
+			*started_at = Utc::now() - chrono::Duration::minutes(11);
+		}
+		registry.cleanup_expired();
+		assert!(registry.get_device_state(pairing).is_none());
+		assert_eq!(registry.get_device_by_session(session), None);
+		assert!(registry.get_device_state(phone).is_some());
+		if let Some(DeviceState::Disconnected { last_seen, .. }) = registry.devices.get_mut(&phone)
+		{
+			*last_seen = Utc::now() - chrono::Duration::days(8);
+		}
+		registry.cleanup_expired();
+		assert!(registry.get_device_state(phone).is_none());
+		assert_eq!(registry.get_device_by_node(phone_node), None);
+		registry.remove_device(seen).unwrap();
+		assert_eq!(registry.get_device_by_node(seen_node), None);
+		assert!(registry.get_all_devices().is_empty());
+
+		let local = registry.get_local_device_info().unwrap();
+		assert_eq!(local.device_name, registry.get_device_name().unwrap());
+		assert_eq!(local.app_version, env!("CARGO_PKG_VERSION"));
+	}
 }

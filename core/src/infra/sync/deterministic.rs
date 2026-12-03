@@ -204,6 +204,30 @@ mod tests {
 	}
 
 	#[test]
+	fn every_system_tag_has_its_own_stable_uuid() {
+		let all = system_tags::get_all();
+		assert_eq!(all.len(), 10);
+		for (name, uuid) in &all {
+			assert_eq!(*uuid, deterministic_system_tag_uuid(name), "{name}");
+		}
+		let unique: std::collections::HashSet<_> = all.iter().map(|(_, uuid)| *uuid).collect();
+		assert_eq!(unique.len(), all.len());
+		assert_eq!(
+			system_tags::hidden(),
+			deterministic_system_tag_uuid(".hidden")
+		);
+		assert_eq!(
+			system_tags::favorite(),
+			deterministic_system_tag_uuid("Favorite")
+		);
+		// Tags and albums live in separate namespaces.
+		assert_ne!(
+			deterministic_system_tag_uuid("Favorite"),
+			deterministic_system_album_uuid("Favorite")
+		);
+	}
+
+	#[test]
 	fn test_deterministic_system_album_uuid() {
 		let uuid1 = deterministic_system_album_uuid("Recent Imports");
 		let uuid2 = deterministic_system_album_uuid("Recent Imports");
