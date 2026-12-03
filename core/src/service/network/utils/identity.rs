@@ -150,19 +150,80 @@ impl std::fmt::Display for NetworkFingerprint {
 
 impl NetworkFingerprint {
 	/// Create fingerprint from network identity
+	///
+	/// Same value as [`NetworkIdentity::network_fingerprint`], which devices
+	/// exchange while pairing, so a received fingerprint verifies.
 	pub fn from_identity(identity: &NetworkIdentity) -> Self {
-		let public_key_bytes = identity.public_key_bytes();
-		let public_key_hash = blake3::hash(&public_key_bytes).to_hex().to_string();
-
-		Self {
-			node_id: identity.node_id().to_string(),
-			public_key_hash,
-		}
+		identity.network_fingerprint()
 	}
 
 	/// Verify that this fingerprint matches the given identity
 	pub fn verify(&self, identity: &NetworkIdentity) -> bool {
 		let expected = Self::from_identity(identity);
 		*self == expected
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn a_device_key_always_yields_the_same_identity() {
+		let key = [3u8; 32];
+		let first = NetworkIdentity::from_device_key(&key).await.unwrap();
+		let second = NetworkIdentity::from_device_key(&key).await.unwrap();
+		let other = NetworkIdentity::from_device_key(&[4u8; 32]).await.unwrap();
+
+		assert_eq!(first.node_id(), second.node_id());
+		assert_eq!(first.device_id(), second.device_id());
+		assert_eq!(first.keypair_bytes(), second.keypair_bytes());
+		assert_ne!(first.node_id(), other.node_id());
+		assert_ne!(first.device_id(), other.device_id());
+		assert_eq!(
+			first.to_iroh_secret_key().unwrap().public(),
+			first.node_id()
+		);
+		assert_eq!(
+			first.public_key_bytes(),
+			first.node_id().as_bytes().to_vec()
+		);
+		assert!(format!("{first:?}").contains("node_id"));
+	}
+
+	#[tokio::test]
+	async fn signatures_verify_only_for_the_signed_data_and_key() {
+		let identity = NetworkIdentity::new().await.unwrap();
+		let other = NetworkIdentity::new().await.unwrap();
+		assert_ne!(identity.node_id(), other.node_id());
+
+		let signature = identity.sign(b"pair with me").unwrap();
+		assert_eq!(signature.len(), 64);
+		assert!(identity.verify(b"pair with me", &signature));
+		assert!(!identity.verify(b"pair with you", &signature));
+		assert!(!other.verify(b"pair with me", &signature));
+		assert!(!identity.verify(b"pair with me", &signature[..10]));
+	}
+
+	#[tokio::test]
+	async fn a_fingerprint_verifies_against_the_identity_that_made_it() {
+		let identity = NetworkIdentity::new().await.unwrap();
+		let other = NetworkIdentity::new().await.unwrap();
+
+		let fingerprint = identity.network_fingerprint();
+		assert_eq!(fingerprint.node_id, identity.node_id().to_string());
+		assert_eq!(fingerprint, NetworkFingerprint::from_identity(&identity));
+		assert!(fingerprint.verify(&identity));
+		assert!(!fingerprint.verify(&other));
+
+		let shown = fingerprint.to_string();
+		assert_eq!(
+			shown,
+			format!(
+				"{}:{}",
+				&fingerprint.node_id[..8],
+				&fingerprint.public_key_hash[..8]
+			)
+		);
 	}
 }
