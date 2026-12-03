@@ -2,6 +2,7 @@ use anyhow::{anyhow, Result};
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+use wing_core::infra::daemon::types::DaemonError;
 
 pub struct TcpTransport {
 	socket_addr: String,
@@ -70,10 +71,7 @@ impl TcpTransport {
 		}
 
 		if let Some(error) = response.get("Error").or_else(|| response.get("error")) {
-			return Err(anyhow!(
-				"Daemon error: {}",
-				error.as_str().unwrap_or("unknown error")
-			));
+			return Err(anyhow!("Daemon error: {}", error_message(error)));
 		}
 
 		eprintln!(
@@ -84,4 +82,15 @@ impl TcpTransport {
 		// If it's a raw value (like Pong), try to deserialize directly
 		serde_json::from_value(response).map_err(|e| anyhow!("Failed to parse response: {}", e))
 	}
+}
+
+/// The text of a daemon error: a plain string, or a serialized `DaemonError`
+/// such as `{"OperationFailed": "..."}`.
+fn error_message(error: &serde_json::Value) -> String {
+	if let Some(text) = error.as_str() {
+		return text.to_string();
+	}
+	serde_json::from_value::<DaemonError>(error.clone())
+		.map(|error| error.to_string())
+		.unwrap_or_else(|_| error.to_string())
 }
