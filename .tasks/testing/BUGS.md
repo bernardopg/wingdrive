@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Location export drops most of the media metadata
+
+- Reproduced on 2026-12-03 in `core/src/ops/locations/export/action.rs` (`action:locations.export.input` with `include_media_data`). The SQL for an image row carried only size, orientation, colour and blurhash: the capture date, GPS position, camera, lens, exposure, artist, copyright and description were left out. Video rows lost the pixel format, colour details, frame rate, audio track, title, artist, album and dates, and audio rows lost the bit rate, album artist, disc number, composer, publisher and copyright. A location imported from that file came back without them. The export should carry every column of the three media tables.
+- The three `INSERT` statements now list every column of `image_media_data`, `video_media_data` and `audio_media_data`. The regression `locations_are_suggested_indexed_on_demand_and_exported_with_media` (`library_ops_rpc_test`) replays each exported line in an empty copy of the table; before the fix the image copy had no camera make, GPS position or capture date.
+
 ## Tag pattern discovery suggests each tag pair twice
 
 - Reproduced on 2026-12-03 in `core/src/ops/tags/manager.rs`, `TagManager::discover_organizational_patterns`. Co-occurrence is recorded in both directions (A with B and B with A), and discovery turned each direction into its own `FrequentCoOccurrence` suggestion, so two tags used together ten times produced two identical suggestions. Each pair should be suggested once.
