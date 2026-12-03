@@ -76,3 +76,33 @@ impl ActionBuildError {
 		Self::RequiredField(field.into())
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn build_errors_name_their_cause() {
+		assert_eq!(
+			ActionBuildError::validation("name is empty").to_string(),
+			"Validation errors: [\"name is empty\"]"
+		);
+		assert!(matches!(
+			ActionBuildError::validations(vec!["a".into(), "b".into()]),
+			ActionBuildError::Validation(v) if v.len() == 2
+		));
+		assert_eq!(ActionBuildError::parse("x").to_string(), "Parse error: x");
+		assert_eq!(
+			ActionBuildError::permission("root").to_string(),
+			"Permission denied: root"
+		);
+		assert_eq!(
+			ActionBuildError::invalid_argument("--fast").to_string(),
+			"Invalid argument: --fast"
+		);
+		assert_eq!(
+			ActionBuildError::required_field("path").to_string(),
+			"Required field missing: path"
+		);
+	}
+}

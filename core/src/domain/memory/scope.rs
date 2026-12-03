@@ -37,3 +37,42 @@ impl MemoryScope {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn scopes_name_their_kind_and_identifier() {
+		for (scope, kind, identifier) in [
+			(
+				MemoryScope::Directory {
+					path: "/work/app".into(),
+				},
+				"directory",
+				"/work/app",
+			),
+			(
+				MemoryScope::Project {
+					root_path: "/work".into(),
+				},
+				"project",
+				"/work",
+			),
+			(
+				MemoryScope::Topic {
+					topic: "sync".into(),
+				},
+				"topic",
+				"sync",
+			),
+			(MemoryScope::Standalone, "standalone", "standalone"),
+		] {
+			assert_eq!(scope.as_str(), kind);
+			assert_eq!(scope.identifier(), identifier);
+			let json = serde_json::to_value(&scope).unwrap();
+			assert_eq!(json["type"], kind);
+			assert_eq!(serde_json::from_value::<MemoryScope>(json).unwrap(), scope);
+		}
+	}
+}

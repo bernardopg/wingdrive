@@ -1145,4 +1145,270 @@ mod tests {
 		volume.supports_block_cloning = true;
 		assert!(volume.supports_cow());
 	}
+
+	fn sample_volume() -> Volume {
+		Volume::new(
+			Uuid::new_v4(),
+			VolumeFingerprint::from_hex("0123456789abcdef0123"),
+			"Media".to_string(),
+			PathBuf::from("/mnt/media"),
+		)
+	}
+
+	#[test]
+	fn fingerprints_are_stable_and_match_their_short_forms() {
+		let network = VolumeFingerprint::from_network_volume("smb", "//nas/share");
+		assert_eq!(
+			network,
+			VolumeFingerprint::from_network_volume("smb", "//nas/share")
+		);
+		assert_ne!(
+			network,
+			VolumeFingerprint::from_network_volume("smb", "//nas/other")
+		);
+		let id = Uuid::from_u128(42);
+		assert_eq!(
+			VolumeFingerprint::from_wingdrive_id(id),
+			VolumeFingerprint::from_wingdrive_id(id)
+		);
+		assert_ne!(
+			VolumeFingerprint::from_wingdrive_id(id).to_string(),
+			network.to_string()
+		);
+
+		let fingerprint = VolumeFingerprint::from_string("0123456789abcdef0123").unwrap();
+		assert_eq!(fingerprint.short_id(), "01234567");
+		assert_eq!(fingerprint.medium_id(), "0123456789ab");
+		assert_eq!(fingerprint.to_string(), "0123456789abcdef0123");
+		assert!(VolumeFingerprint::is_short_id("01234567"));
+		assert!(!VolumeFingerprint::is_short_id("0123456g"));
+		assert!(VolumeFingerprint::is_medium_id("0123456789ab"));
+		assert!(!VolumeFingerprint::is_medium_id("01234567"));
+		assert!(fingerprint.matches_short_id("01234567"));
+		assert!(fingerprint.matches_short_id("0123456789ab"));
+		assert!(!fingerprint.matches_short_id("76543210"));
+		assert!(!fingerprint.matches_short_id("0123"));
+	}
+
+	#[test]
+	fn enum_names_round_trip_through_their_parsers() {
+		for role in [
+			ApfsVolumeRole::System,
+			ApfsVolumeRole::Data,
+			ApfsVolumeRole::Preboot,
+			ApfsVolumeRole::Recovery,
+			ApfsVolumeRole::VM,
+		] {
+			assert!(!role.to_string().is_empty());
+		}
+		assert_eq!(ApfsVolumeRole::Other("Update".into()).to_string(), "Update");
+
+		for mount in [
+			MountType::System,
+			MountType::External,
+			MountType::Network,
+			MountType::User,
+		] {
+			assert_eq!(MountType::from_string(&mount.to_string()), mount);
+			assert_eq!(
+				MountType::from_string(&mount.to_string().to_lowercase()),
+				mount
+			);
+		}
+		assert_eq!(MountType::from_string("tmpfs"), MountType::System);
+
+		for disk in [
+			DiskType::SSD,
+			DiskType::HDD,
+			DiskType::Network,
+			DiskType::Virtual,
+			DiskType::Unknown,
+		] {
+			assert_eq!(DiskType::from_string(&disk.to_string()), disk);
+		}
+		assert_eq!(DiskType::from_string("nvme"), DiskType::Unknown);
+		assert_eq!(DiskType::default(), DiskType::Unknown);
+
+		for fs in [
+			FileSystem::APFS,
+			FileSystem::NTFS,
+			FileSystem::Ext4,
+			FileSystem::Btrfs,
+			FileSystem::ZFS,
+			FileSystem::ReFS,
+			FileSystem::FAT32,
+			FileSystem::ExFAT,
+			FileSystem::HFSPlus,
+			FileSystem::NFS,
+			FileSystem::SMB,
+		] {
+			assert_eq!(FileSystem::from_string(fs.as_str()), fs);
+			assert_eq!(FileSystem::from_string(&fs.to_string()), fs);
+		}
+		assert_eq!(
+			FileSystem::from_string("xfs"),
+			FileSystem::Other("xfs".into())
+		);
+		assert_eq!(FileSystem::Other("xfs".into()).as_str(), "xfs");
+		assert_eq!(FileSystem::default(), FileSystem::Other("Unknown".into()));
+	}
+
+	#[test]
+	fn volume_types_choose_tracking_display_and_offline_names() {
+		let all = [
+			VolumeType::Primary,
+			VolumeType::UserData,
+			VolumeType::External,
+			VolumeType::Secondary,
+			VolumeType::System,
+			VolumeType::Network,
+			VolumeType::Cloud,
+			VolumeType::Virtual,
+			VolumeType::Unknown,
+		];
+		let mut icons = std::collections::HashSet::new();
+		for kind in all {
+			assert!(icons.insert(kind.icon()));
+			assert!(!kind.display_name().is_empty());
+			assert_eq!(kind.auto_track_by_default(), kind == VolumeType::Primary);
+			assert_eq!(
+				kind.show_by_default(),
+				!matches!(kind, VolumeType::System | VolumeType::Unknown)
+			);
+
+			// A tracked volume keeps its type while the disk is disconnected.
+			let tracked = TrackedVolume {
+				id: 1,
+				uuid: Uuid::from_u128(7),
+				device_id: Uuid::from_u128(8),
+				fingerprint: VolumeFingerprint::from_hex("abc"),
+				display_name: None,
+				tracked_at: Utc::now(),
+				last_seen_at: Utc::now(),
+				is_online: false,
+				total_capacity: Some(1000),
+				available_capacity: None,
+				read_speed_mbps: Some(120),
+				write_speed_mbps: None,
+				last_speed_test_at: None,
+				file_system: Some("btrfs".into()),
+				mount_point: None,
+				is_removable: Some(true),
+				is_network_drive: None,
+				device_model: Some("Portable SSD".into()),
+				volume_type: kind.to_string(),
+				is_user_visible: None,
+				auto_track_eligible: Some(true),
+				total_files: None,
+				total_directories: None,
+				last_stats_update: None,
+			};
+			let offline = tracked.to_offline_volume();
+			assert_eq!(offline.volume_type, kind);
+			assert_eq!(offline.name, "Unknown");
+			assert_eq!(offline.mount_point, PathBuf::from("Not connected"));
+			assert_eq!(offline.file_system, FileSystem::Btrfs);
+			assert_eq!(offline.total_capacity, 1000);
+			assert_eq!(offline.available_space, 0);
+			assert_eq!(offline.read_speed_mbps, Some(120));
+			assert!(offline.is_tracked && !offline.is_mounted);
+			assert!(offline.is_user_visible && offline.auto_track_eligible);
+			assert_eq!(offline.hardware_id.as_deref(), Some("Portable SSD"));
+		}
+	}
+
+	#[test]
+	fn volume_state_changes_update_preferences_errors_and_statistics() {
+		let mut volume = sample_volume();
+		volume.set_display_preferences(
+			Some("Photos".into()),
+			Some("#ff0000".into()),
+			Some("Camera".into()),
+		);
+		assert_eq!(volume.display_name(), "Photos");
+		assert_eq!(volume.color.as_deref(), Some("#ff0000"));
+		volume.set_favorite(true);
+		assert!(volume.is_favorite);
+		volume.update_statistics(10, 2);
+		assert_eq!(
+			(volume.total_files, volume.total_directories),
+			(Some(10), Some(2))
+		);
+		assert!(volume.last_stats_update.is_some());
+
+		volume.is_mounted = true;
+		volume.set_error("I/O error".into());
+		assert!(!volume.is_mounted);
+		assert_eq!(volume.error_status().map(String::as_str), Some("I/O error"));
+		volume.clear_error();
+		assert_eq!(volume.error_status(), None);
+
+		volume.total_capacity = 0;
+		assert_eq!(volume.utilization_percentage(), 0.0);
+		volume.total_capacity = 200;
+		volume.available_space = 50;
+		assert_eq!(volume.total_bytes_capacity(), 200);
+		assert_eq!(volume.total_bytes_available(), 50);
+		assert_eq!(volume.uuid(), volume.id);
+		assert!(!volume.read_only());
+		assert!(volume.last_updated() <= Utc::now());
+
+		volume.update_info(VolumeInfo {
+			is_mounted: true,
+			total_bytes_available: 150,
+			read_speed_mbps: Some(500),
+			write_speed_mbps: Some(300),
+			error_status: Some("slow".into()),
+		});
+		let info = VolumeInfo::from(&volume);
+		assert!(info.is_mounted);
+		assert_eq!(info.total_bytes_available, 150);
+		assert_eq!(info.error_status.as_deref(), Some("slow"));
+
+		let mut target = sample_volume();
+		assert_eq!(volume.estimate_copy_speed(&target), None);
+		target.write_speed_mbps = Some(200);
+		assert_eq!(volume.estimate_copy_speed(&target), Some(200));
+		target.write_speed_mbps = Some(800);
+		assert_eq!(volume.estimate_copy_speed(&target), Some(500));
+
+		volume.disk_type = DiskType::SSD;
+		assert_eq!(volume.optimal_chunk_size(), 1024 * 1024);
+		volume.disk_type = DiskType::HDD;
+		assert_eq!(volume.optimal_chunk_size(), 256 * 1024);
+		volume.disk_type = DiskType::Network;
+		assert_eq!(volume.optimal_chunk_size(), 64 * 1024);
+		volume.file_system = FileSystem::ZFS;
+		assert!(volume.supports_fast_copy());
+		volume.file_system = FileSystem::Ext4;
+		assert!(!volume.supports_fast_copy());
+	}
+
+	#[test]
+	fn cloud_identity_comes_from_the_identifier_or_the_mount_uri() {
+		use crate::volume::backend::CloudServiceType;
+
+		let mut volume = sample_volume();
+		assert!(!volume.is_cloud());
+		assert_eq!(volume.parse_cloud_identity(), None);
+
+		volume.mount_point = PathBuf::from("s3://bucket/photos");
+		assert_eq!(
+			volume.parse_cloud_identity(),
+			Some((CloudServiceType::S3, "bucket/photos".to_string()))
+		);
+		assert!(volume.is_cloud());
+
+		// A stored identifier wins over the path in the mount URI.
+		volume.cloud_identifier = Some("account-42".into());
+		assert_eq!(
+			volume.parse_cloud_identity(),
+			Some((CloudServiceType::S3, "account-42".to_string()))
+		);
+
+		volume.mount_point = PathBuf::from("ftp://host/share");
+		assert_eq!(volume.parse_cloud_identity(), None);
+		volume.volume_type = VolumeType::Cloud;
+		assert!(volume.is_cloud());
+	}
 }

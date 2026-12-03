@@ -133,3 +133,60 @@ pub struct ChangeConfig<'a> {
 	pub location_root: &'a std::path::Path,
 	pub volume_backend: Option<&'a std::sync::Arc<dyn crate::volume::VolumeBackend>>,
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use wing_fs_watcher::FsEvent;
+
+	#[test]
+	fn watcher_events_become_changes_with_placeholder_ids() {
+		let created = Change::from_fs_event(FsEvent::create(PathBuf::from("/data/new.txt")));
+		assert!(matches!(&created, Change::New(path) if path == &PathBuf::from("/data/new.txt")));
+		assert_eq!(created.change_type(), ChangeType::Created);
+
+		let modified = Change::from_fs_event(FsEvent::modify(PathBuf::from("/data/a.txt")));
+		assert!(matches!(
+			modified,
+			Change::Modified {
+				entry_id: 0,
+				old_modified: None,
+				new_modified: None,
+				..
+			}
+		));
+		assert_eq!(modified.path(), &PathBuf::from("/data/a.txt"));
+		assert_eq!(modified.change_type(), ChangeType::Modified);
+
+		let removed = Change::from_fs_event(FsEvent::remove(PathBuf::from("/data/gone.txt")));
+		assert!(matches!(removed, Change::Deleted { entry_id: 0, .. }));
+		assert_eq!(removed.path(), &PathBuf::from("/data/gone.txt"));
+		assert_eq!(removed.change_type(), ChangeType::Deleted);
+
+		// A rename reports its destination as the affected path.
+		let moved = Change::from_fs_event(FsEvent::rename(
+			PathBuf::from("/data/old.txt"),
+			PathBuf::from("/data/renamed.txt"),
+		));
+		assert!(matches!(
+			&moved,
+			Change::Moved { old_path, entry_id: 0, inode: 0, .. }
+				if old_path == &PathBuf::from("/data/old.txt")
+		));
+		assert_eq!(moved.path(), &PathBuf::from("/data/renamed.txt"));
+		assert_eq!(moved.change_type(), ChangeType::Moved);
+	}
+
+	#[test]
+	fn entry_refs_know_whether_they_are_directories() {
+		let mut entry = EntryRef {
+			id: 3,
+			uuid: None,
+			path: PathBuf::from("/data/docs"),
+			kind: EntryKind::Directory,
+		};
+		assert!(entry.is_directory());
+		entry.kind = EntryKind::File;
+		assert!(!entry.is_directory());
+	}
+}

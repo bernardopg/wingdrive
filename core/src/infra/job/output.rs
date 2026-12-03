@@ -391,4 +391,77 @@ mod tests {
 			}
 		));
 	}
+
+	#[test]
+	fn every_output_has_a_summary_and_a_final_progress() {
+		let cases = [
+			(r#"{"type":"Success"}"#, "Success"),
+			(
+				r#"{"type":"FileCopy","data":{"copied_count":2,"failed_count":1,"skipped_count":3,"total_bytes":10}}"#,
+				"Copied 2 files (1 failed, 3 skipped, 10 bytes)",
+			),
+			(
+				r#"{"type":"ThumbnailsGenerated","data":{"generated_count":4,"failed_count":1}}"#,
+				"Generated 4 thumbnails (1 failed)",
+			),
+			(
+				r#"{"type":"ThumbnailGeneration","data":{"generated_count":5,"skipped_count":1,"error_count":0,"total_size_bytes":900}}"#,
+				"Generated 5 thumbnails (1 skipped, 0 errors, 900 bytes)",
+			),
+			(
+				r#"{"type":"FileMove","data":{"moved_count":1,"failed_count":0,"total_bytes":7}}"#,
+				"Moved 1 files (0 failed, 0 skipped, 7 bytes)",
+			),
+			(
+				r#"{"type":"FileDelete","data":{"deleted_count":3,"failed_count":1,"total_bytes":30}}"#,
+				"Deleted 3 files (1 failed, 30 bytes)",
+			),
+			(
+				r#"{"type":"FileUndo","data":{"undone_count":2,"skipped_count":1}}"#,
+				"Undid 2 items (1 skipped)",
+			),
+			(
+				r#"{"type":"DuplicateDetection","data":{"duplicate_groups":2,"total_duplicates":5,"potential_savings":100}}"#,
+				"Found 2 duplicate groups (5 duplicates, 100 bytes savings)",
+			),
+			(
+				r#"{"type":"FileValidation","data":{"validated_count":9,"issues_found":1,"total_bytes_validated":99}}"#,
+				"Validated 9 files (1 issues, 99 bytes)",
+			),
+			(
+				r#"{"type":"OcrExtraction","data":{"total_processed":3,"success_count":2,"error_count":1}}"#,
+				"OCR: 3 processed (2 success, 1 errors)",
+			),
+			(
+				r#"{"type":"SpeechToText","data":{"total_processed":1,"success_count":1,"error_count":0}}"#,
+				"Speech-to-text: 1 processed (1 success, 0 errors)",
+			),
+			(
+				r#"{"type":"GaussianSplat","data":{"total_processed":2,"success_count":0,"error_count":2}}"#,
+				"Gaussian splat: 2 processed (0 success, 2 errors)",
+			),
+		];
+		for (json, summary) in cases {
+			let output: JobOutput = serde_json::from_str(json).unwrap();
+			assert_eq!(output.to_string(), summary);
+			assert!(output.as_indexed().is_none());
+			let progress = output.as_progress().unwrap();
+			assert_eq!(progress.as_percentage(), Some(1.0), "{summary}");
+		}
+
+		let copy: JobOutput = serde_json::from_str(cases[1].0).unwrap();
+		assert_eq!(
+			copy.as_progress().unwrap().to_string(),
+			"Copied 2 files - 100.0%"
+		);
+		let thumbs: JobOutput = serde_json::from_str(cases[3].0).unwrap();
+		assert_eq!(
+			thumbs.as_progress().unwrap().to_string(),
+			"Generated 5 thumbnails - 100.0%"
+		);
+
+		let custom = JobOutput::custom(serde_json::json!({"rows": 3}));
+		assert_eq!(custom.to_string(), "Custom output");
+		assert!(matches!(JobOutput::default(), JobOutput::Success));
+	}
 }

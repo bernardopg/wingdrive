@@ -275,4 +275,39 @@ mod tests {
 			Some("500.00 MB/1000.00 MB".to_string())
 		);
 	}
+
+	#[test]
+	fn formats_rates_durations_and_missing_totals() {
+		let idle = GenericProgress::new(0.0, "Scan", "Starting");
+		assert_eq!(idle.format_completion(), "Processing...");
+		assert_eq!(idle.format_bytes(), None);
+		assert_eq!(idle.format_rate(), "Calculating...");
+		assert_eq!(idle.format_eta(), "Unknown");
+
+		let busy = GenericProgress::new(0.5, "Scan", "Scanning")
+			.with_bytes(512, 2048)
+			.with_performance(12.34, Some(Duration::from_secs(3_725)), None)
+			.with_errors(2, 1);
+		assert_eq!(busy.format_rate(), "12.3 items/sec");
+		assert_eq!(busy.format_eta(), "1h 2m 5s");
+		assert_eq!(busy.format_bytes(), Some("512 B/2.00 KB".to_string()));
+		assert_eq!(busy.performance.error_count, 2);
+		assert_eq!(busy.performance.warning_count, 1);
+		assert_eq!(
+			GenericProgress::new(0.1, "S", "M")
+				.with_performance(1.0, Some(Duration::from_secs(125)), None)
+				.format_eta(),
+			"2m 5s"
+		);
+		assert_eq!(
+			GenericProgress::new(0.1, "S", "M")
+				.with_performance(1.0, Some(Duration::from_secs(9)), None)
+				.format_eta(),
+			"9s"
+		);
+		assert_eq!(
+			format_bytes(5 * 1024 * 1024 * 1024 * 1024 * 1024),
+			"5120.00 TB"
+		);
+	}
 }

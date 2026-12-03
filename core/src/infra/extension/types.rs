@@ -103,3 +103,36 @@ pub struct LoadedPlugin {
 
 /// Alias for consistency with other code
 pub type PluginManifest = ExtensionManifest;
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn manifests_fill_in_permission_defaults() {
+		let manifest: ExtensionManifest = serde_json::from_value(serde_json::json!({
+			"id": "finance",
+			"name": "Finance",
+			"version": "0.1.0",
+			"description": "Receipts",
+			"author": "WingDrive",
+			"homepage": null,
+			"wasm_file": "finance.wasm",
+			"permissions": {"methods": ["vdfs."]}
+		}))
+		.unwrap();
+		assert_eq!(manifest.permissions.libraries, vec!["*"]);
+		assert_eq!(manifest.permissions.rate_limits.requests_per_minute, 1000);
+		assert_eq!(manifest.permissions.rate_limits.concurrent_jobs, 10);
+		assert!(manifest.permissions.network_access.is_empty());
+		assert!(manifest.config_schema.is_none());
+
+		let limits: RateLimits = serde_json::from_value(serde_json::json!({})).unwrap();
+		assert_eq!(limits.requests_per_minute, 1000);
+		assert_eq!(limits.concurrent_jobs, 10);
+		let defaults = ManifestPermissions::default();
+		assert_eq!(defaults.max_memory_mb, 512);
+		assert_eq!(defaults.libraries, vec!["*"]);
+		assert!(defaults.methods.is_empty());
+	}
+}

@@ -77,3 +77,54 @@ async fn marks_only_this_devices_row_offline() -> anyhow::Result<()> {
 	core.shutdown().await.unwrap();
 	Ok(())
 }
+
+#[tokio::test]
+async fn the_volume_monitor_marks_a_vanished_drive_offline_and_stops() -> anyhow::Result<()> {
+	use std::{sync::Arc, time::Duration};
+	use wing_core::service::{
+		volume_monitor::{VolumeMonitorConfig, VolumeMonitorService},
+		Service,
+	};
+
+	let defaults = VolumeMonitorConfig::default();
+	assert_eq!(defaults.refresh_interval_secs, 30);
+	assert!(defaults.update_tracked_volumes);
+
+	let temp_dir = TempDir::new()?;
+	let core = Core::new(temp_dir.path().to_path_buf()).await.unwrap();
+	let library = core.libraries.list().await[0].clone();
+	let db = library.db().conn();
+	let this_device = core.device.device_id()?;
+	insert_volume(db, this_device, "unplugged-drive").await?;
+
+	let monitor = VolumeMonitorService::new(
+		core.volumes.clone(),
+		Arc::downgrade(&core.libraries),
+		VolumeMonitorConfig {
+			refresh_interval_secs: 3600,
+			update_tracked_volumes: true,
+		},
+	);
+	assert_eq!(monitor.name(), "volume_monitor");
+	// The state is readable from async code.
+	assert!(!monitor.is_running());
+	monitor.start().await?;
+	assert!(monitor.is_running());
+	// A second start keeps the loop that is already running.
+	monitor.start().await?;
+
+	// The first pass runs at once and finds the drive gone.
+	tokio::time::timeout(Duration::from_secs(30), async {
+		while is_online(db, this_device, "unplugged-drive").await? {
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+		anyhow::Ok(())
+	})
+	.await??;
+
+	monitor.stop().await?;
+	assert!(!monitor.is_running());
+
+	core.shutdown().await.unwrap();
+	Ok(())
+}

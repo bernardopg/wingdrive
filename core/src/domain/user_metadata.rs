@@ -95,4 +95,27 @@ mod tests {
 		assert!(!metadata.favorite);
 		assert!(!metadata.hidden);
 	}
+
+	#[test]
+	fn any_user_change_makes_metadata_non_empty() {
+		let mut metadata = UserMetadata::default();
+		metadata.set_notes(Some("keep".into()));
+		assert!(!metadata.is_empty());
+		metadata.set_notes(None);
+		assert!(metadata.is_empty());
+
+		metadata.toggle_favorite();
+		assert!(metadata.favorite);
+		assert!(!metadata.is_empty());
+		metadata.toggle_favorite();
+		assert!(!metadata.favorite);
+
+		metadata.set_hidden(true);
+		assert!(!metadata.is_empty());
+		metadata.set_hidden(false);
+		assert!(metadata.is_empty());
+
+		metadata.custom_fields = serde_json::json!({ "rating": 5 });
+		assert!(!metadata.is_empty());
+	}
 }

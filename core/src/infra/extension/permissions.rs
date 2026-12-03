@@ -200,4 +200,53 @@ mod tests {
 		assert!(perms_specific.can_access_library(lib_id));
 		assert!(!perms_specific.can_access_library(Uuid::new_v4()));
 	}
+
+	fn permissions(
+		methods: &[&str],
+		libraries: &[&str],
+		per_minute: usize,
+	) -> ExtensionPermissions {
+		let manifest = ManifestPermissions {
+			methods: methods.iter().map(|m| m.to_string()).collect(),
+			libraries: libraries.iter().map(|l| l.to_string()).collect(),
+			rate_limits: crate::infra::extension::types::RateLimits {
+				requests_per_minute: per_minute,
+				concurrent_jobs: 3,
+			},
+			network_access: vec![],
+			max_memory_mb: 64,
+		};
+		ExtensionPermissions::from_manifest("finance".into(), &manifest)
+	}
+
+	#[tokio::test]
+	async fn authorize_checks_method_library_and_rate() {
+		let allowed = Uuid::from_u128(1);
+		let perms = permissions(&["vdfs."], &[&allowed.to_string(), "not-a-uuid"], 2);
+		assert_eq!(perms.max_memory_mb, 64);
+		assert_eq!(perms.max_concurrent_jobs, 3);
+
+		let denied = perms.authorize("credentials.read", None).await.unwrap_err();
+		assert!(matches!(denied, PermissionError::MethodNotAllowed(_)));
+		assert!(denied.to_string().contains("credentials.read"));
+
+		let denied = perms
+			.authorize("vdfs.list", Some(Uuid::from_u128(2)))
+			.await
+			.unwrap_err();
+		assert!(matches!(denied, PermissionError::LibraryAccessDenied(_)));
+
+		perms.authorize("vdfs.list", Some(allowed)).await.unwrap();
+		perms.authorize("vdfs.read", None).await.unwrap();
+		// The third request inside a minute goes over the limit of two.
+		let limited = perms.authorize("vdfs.read", None).await.unwrap_err();
+		assert!(matches!(limited, PermissionError::RateLimitExceeded(_)));
+		assert!(limited.to_string().contains("2 requests/minute"));
+		// Clones share the limiter.
+		assert!(perms.clone().check_rate_limit().await.is_err());
+		assert_eq!(
+			PermissionError::Unauthorized("x".into()).to_string(),
+			"Extension not authorized: x"
+		);
+	}
 }
