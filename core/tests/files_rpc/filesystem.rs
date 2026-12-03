@@ -239,6 +239,17 @@ async fn checksums_hash_local_files_and_reject_other_address_types() -> Result<(
 		assert!(actual.contains(error), "{actual}");
 	}
 
+	// A device the library knows is asked over the network; without a connection
+	// to it the query fails instead of hashing the local file at the same path.
+	let peer = uuid::Uuid::new_v4();
+	super::helpers::register_device(&harness.library, peer, "Checksum-Peer").await?;
+	harness.library.reload_device_cache().await?;
+	let error = checksum(WingPath::physical("checksum-peer".into(), &path))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(error.contains("unavailable"), "{error}");
+
 	harness.shutdown().await
 }
 

@@ -396,6 +396,36 @@ async fn directory_and_alternate_instances_resolve_the_correct_tags_per_entry() 
 			.any(|item| item["variant"] == "fixture"));
 	}
 
+	// Media can only be listed below an indexed folder of this device or a cloud volume.
+	for (path, error) in [
+		(
+			WingPath::local(harness.temp_path().join("never-indexed")),
+			"has not been indexed yet",
+		),
+		(
+			WingPath::from_uri("s3://fixture/never-indexed")?,
+			"Cloud directory",
+		),
+		(
+			WingPath::content(Uuid::nil()),
+			"Content-addressed paths not supported for media listing",
+		),
+		(
+			WingPath::from_uri("sidecar://00000000-0000-0000-0000-000000000000/ocr/default.json")?,
+			"Sidecar paths not supported for media listing",
+		),
+	] {
+		let actual = rpc(
+			&harness,
+			"query:files.media_listing",
+			json!({ "path": path, "sort_by": "name" }),
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(actual.contains(error), "{actual}");
+	}
+
 	let by_id = rpc(
 		&harness,
 		"query:files.by_id",

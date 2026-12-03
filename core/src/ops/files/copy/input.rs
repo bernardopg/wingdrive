@@ -235,6 +235,32 @@ mod tests {
 	}
 
 	#[test]
+	fn default_input_uses_the_automatic_method() {
+		let input = FileCopyInput::default();
+		assert_eq!(input.copy_method, CopyMethod::Auto);
+		assert_eq!(CopyMethod::default(), CopyMethod::Auto);
+		let input = input.with_copy_method(CopyMethod::Streaming);
+		assert_eq!(input.to_copy_options().copy_method, CopyMethod::Streaming);
+	}
+
+	#[test]
+	fn summary_names_the_operation_and_source_count() {
+		let copy = FileCopyInput::single_file("/source.txt", "/dest");
+		assert_eq!(
+			copy.summary(),
+			format!("Copy 1 source to {:?}", copy.destination)
+		);
+		let moved = FileCopyInput::new(vec!["/a".into(), "/b".into()], "/dest").with_move(true);
+		assert_eq!(
+			moved.summary(),
+			format!("Move 2 sources to {:?}", moved.destination)
+		);
+		let options = moved.to_copy_options();
+		assert!(options.delete_after_copy);
+		assert!(options.conflict_resolution.is_none());
+	}
+
+	#[test]
 	fn test_validation_success() {
 		let input = FileCopyInput::new(vec!["/file.txt".into()], "/dest/");
 		assert!(input.validate().is_ok());

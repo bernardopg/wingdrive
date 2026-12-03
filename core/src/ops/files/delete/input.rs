@@ -55,3 +55,31 @@ impl FileDeleteInput {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::domain::addressing::WingPath;
+
+	#[test]
+	fn new_input_trashes_recursively_until_changed() {
+		let targets = WingPathBatch::new(vec![WingPath::local("/tmp/a.txt")]);
+		let input = FileDeleteInput::new(targets.clone());
+		assert!(!input.permanent);
+		assert!(input.recursive);
+		assert!(input.validate().is_ok());
+
+		let input = input.with_permanent(true).with_recursive(false);
+		assert!(input.permanent);
+		assert!(!input.recursive);
+		assert_eq!(input.targets, targets);
+	}
+
+	#[test]
+	fn an_empty_selection_is_rejected() {
+		let errors = FileDeleteInput::new(WingPathBatch::new(Vec::new()))
+			.validate()
+			.unwrap_err();
+		assert_eq!(errors, ["At least one target file must be specified"]);
+	}
+}

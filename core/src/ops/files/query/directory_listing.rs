@@ -1392,6 +1392,27 @@ mod tests {
 		File::from_ephemeral(Uuid::new_v4(), &metadata, WingPath::local(path))
 	}
 
+	#[test]
+	fn with_options_keeps_the_caller_limits_and_sort_order() {
+		let path = WingPath::local("/tmp");
+		let query = DirectoryListingQuery::with_options(
+			path.clone(),
+			Some(25),
+			Some(true),
+			DirectorySortBy::Size,
+		);
+		assert_eq!(query.input.path, path);
+		assert_eq!(query.input.limit, Some(25));
+		assert_eq!(query.input.include_hidden, Some(true));
+		assert_eq!(query.input.folders_first, Some(false));
+		assert!(query.input.sort_direction.is_none());
+		// Without an explicit direction, size lists the largest first.
+		assert!(matches!(query.input.sort_direction(), SortDirection::Desc));
+		let query = DirectoryListingQuery::with_options(path, None, None, DirectorySortBy::Name);
+		assert_eq!(query.input.limit, None);
+		assert!(matches!(query.input.sort_direction(), SortDirection::Asc));
+	}
+
 	fn sorted_names(sort_by: DirectorySortBy, direction: Option<SortDirection>) -> Vec<String> {
 		let mut query = DirectoryListingQuery::new(WingPath::local("/tmp"));
 		query.input.sort_by = sort_by;

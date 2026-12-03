@@ -695,4 +695,164 @@ mod tests {
 			"files.move"
 		);
 	}
+
+	fn validation_errors(error: ActionBuildError) -> Vec<String> {
+		match error {
+			ActionBuildError::Validation(messages) => messages,
+			other => panic!("expected validation errors, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn builder_collects_sources_and_options() {
+		let dir = tempfile::tempdir().unwrap();
+		let first = dir.path().join("a.txt");
+		let second = dir.path().join("b.txt");
+		std::fs::write(&first, "a").unwrap();
+		std::fs::write(&second, "b").unwrap();
+		let out = dir.path().join("out");
+		std::fs::create_dir(&out).unwrap();
+
+		let action = FileCopyAction::copy_files([&first, &second], &out)
+			.overwrite(true)
+			.verify_checksum(true)
+			.preserve_timestamps(false)
+			.move_files(true)
+			.build()
+			.unwrap();
+		assert_eq!(
+			action.sources.paths,
+			vec![WingPath::local(&first), WingPath::local(&second)]
+		);
+		assert_eq!(action.destination, WingPath::local(&out));
+		assert!(action.options.overwrite);
+		assert!(action.options.verify_checksum);
+		assert!(!action.options.preserve_timestamps);
+		assert!(action.options.delete_after_copy);
+		assert_eq!(action.on_conflict, None);
+
+		let single = FileCopyAction::copy_file(&first, out.join("copy.txt"))
+			.build()
+			.unwrap();
+		assert_eq!(single.sources.paths.len(), 1);
+		assert!(!single.options.overwrite && !single.options.delete_after_copy);
+		let mixed = FileCopyAction::builder()
+			.source(&first)
+			.sources([&second])
+			.destination(&out)
+			.build()
+			.unwrap();
+		assert_eq!(mixed.sources.paths.len(), 2);
+	}
+
+	#[test]
+	fn builder_reports_missing_paths_and_copies_into_the_source() {
+		let dir = tempfile::tempdir().unwrap();
+		let errors = validation_errors(
+			FileCopyAction::builder()
+				.destination(dir.path())
+				.build()
+				.unwrap_err(),
+		);
+		assert_eq!(errors, ["At least one source file must be specified"]);
+
+		let missing = dir.path().join("missing.txt");
+		let errors = validation_errors(
+			FileCopyAction::copy_file(&missing, dir.path().join("nowhere/out.txt"))
+				.build()
+				.unwrap_err(),
+		);
+		assert!(
+			errors
+				.iter()
+				.any(|e| e.starts_with("Source file does not exist")),
+			"{errors:?}"
+		);
+		assert!(
+			errors
+				.iter()
+				.any(|e| e.starts_with("Destination directory does not exist")),
+			"{errors:?}"
+		);
+
+		let folder = dir.path().join("folder");
+		std::fs::create_dir(&folder).unwrap();
+		let errors = validation_errors(
+			FileCopyAction::copy_file(&folder, folder.join("inside"))
+				.build()
+				.unwrap_err(),
+		);
+		assert!(!errors.is_empty());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn builder_accepts_dangling_links_and_rejects_unreadable_folders() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let dir = tempfile::tempdir().unwrap();
+		let link = dir.path().join("dangling");
+		std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
+		FileCopyAction::copy_file(&link, dir.path().join("copy"))
+			.build()
+			.unwrap();
+
+		let locked = dir.path().join("locked");
+		std::fs::create_dir(&locked).unwrap();
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+		// Root reads any folder, so the check only means something for other users.
+		if std::fs::read_dir(&locked).is_err() {
+			let errors = validation_errors(
+				FileCopyAction::copy_file(&locked, dir.path().join("out"))
+					.build()
+					.unwrap_err(),
+			);
+			assert_eq!(
+				errors,
+				[format!("Cannot read directory: {}", locked.display())]
+			);
+		}
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+	}
+
+	#[test]
+	fn builder_gives_paths_without_a_device_the_current_device() {
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("a.txt");
+		std::fs::write(&file, "a").unwrap();
+		let input = FileCopyInput {
+			sources: WingPathBatch::new(vec![WingPath::physical(String::new(), &file)]),
+			destination: WingPath::physical(String::new(), dir.path().join("b.txt")),
+			on_conflict: Some(FileConflictResolution::Skip),
+			..FileCopyInput::default()
+		};
+		let action = FileCopyAction::from_input(input).unwrap();
+		let slug = crate::device::get_current_device_slug();
+		assert_eq!(action.sources.paths[0].device_slug(), Some(slug.as_str()));
+		assert_eq!(action.destination.device_slug(), Some(slug.as_str()));
+		assert_eq!(action.on_conflict, Some(FileConflictResolution::Skip));
+	}
+
+	#[test]
+	fn confirmation_choices_set_the_resolution_or_cancel() {
+		let mut copy = action(false);
+		copy.resolve_confirmation(0).unwrap();
+		assert_eq!(copy.on_conflict, Some(FileConflictResolution::Overwrite));
+		copy.resolve_confirmation(1).unwrap();
+		assert_eq!(
+			copy.on_conflict,
+			Some(FileConflictResolution::AutoModifyName)
+		);
+		copy.resolve_confirmation(2).unwrap();
+		assert_eq!(copy.on_conflict, Some(FileConflictResolution::Skip));
+		assert!(matches!(
+			copy.resolve_confirmation(3),
+			Err(ActionError::Cancelled)
+		));
+		assert!(matches!(
+			copy.resolve_confirmation(4),
+			Err(ActionError::Validation { field, .. }) if field == "choice"
+		));
+		assert_eq!(copy.on_conflict, Some(FileConflictResolution::Skip));
+	}
 }
