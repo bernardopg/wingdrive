@@ -68,6 +68,8 @@ pub async fn run(ctx: &Context, cmd: IndexCmd) -> Result<()> {
 				anyhow::bail!(errors.join("; "));
 			}
 
+			// The daemon routes a library action by the request's library, not the input's.
+			let ctx = ctx.clone().with_library_id(library_id);
 			let receipt: JobReceipt = execute_action!(ctx, input);
 			print_output!(ctx, &receipt, |receipt: &JobReceipt| {
 				println!("Indexing request submitted: {}", receipt.id);
