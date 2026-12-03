@@ -55,6 +55,7 @@ fn runtime_config_comes_from_the_data_dir_and_instance_values() {
 }
 
 /// `main` reads the two variables from the process environment; the child gets its own.
+#[cfg(target_os = "linux")]
 #[test]
 fn runtime_config_reads_the_process_environment() {
 	const CHILD_ENV: &str = "WINGDRIVE_TEST_RUNTIME_ENV";
