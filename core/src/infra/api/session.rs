@@ -187,3 +187,26 @@ impl SessionContext {
 }
 
 // PermissionSet impl methods are in permissions.rs
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn device_sessions_meet_device_level_but_not_user_or_admin_levels() {
+		let device_id = Uuid::from_u128(9);
+		let session = SessionContext::device_session(device_id, "laptop".into());
+		assert_eq!(session.current_library_id, None);
+		assert_eq!(session.device_context.device_name, "laptop");
+		assert_eq!(session.device_context.os, std::env::consts::OS);
+		assert!(session.has_auth_level(AuthLevel::None));
+		assert!(session.has_auth_level(AuthLevel::Device));
+		assert!(!session.has_auth_level(AuthLevel::User(Uuid::nil())));
+		assert!(!session.has_auth_level(AuthLevel::Admin(Uuid::nil())));
+
+		let library = Uuid::from_u128(3);
+		let scoped = session.with_library(library);
+		assert_eq!(scoped.current_library_id, Some(library));
+		assert_eq!(scoped.auth.device_id, device_id);
+	}
+}

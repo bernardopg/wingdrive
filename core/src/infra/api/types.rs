@@ -153,3 +153,76 @@ impl ApiFeatures {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn operation(identifier: &str, operation_type: OperationType) -> ApiOperation {
+		ApiOperation {
+			identifier: identifier.to_string(),
+			wire_method: format!("query:{identifier}"),
+			operation_type,
+			input_type_name: "Input".to_string(),
+			output_type_name: "Output".to_string(),
+			requires_auth: true,
+			requires_library: false,
+		}
+	}
+
+	#[test]
+	fn surface_filters_operations_by_type_and_finds_them_by_identifier() {
+		let surface = ApiSurface::from_operations(vec![
+			operation("files.copy", OperationType::LibraryAction),
+			operation("files.delete", OperationType::LibraryAction),
+			operation("libraries.create", OperationType::CoreAction),
+			operation("core.status", OperationType::CoreQuery),
+		]);
+		let actions: Vec<_> = surface
+			.operations_by_type(OperationType::LibraryAction)
+			.into_iter()
+			.map(|op| op.identifier.as_str())
+			.collect();
+		assert_eq!(actions, ["files.copy", "files.delete"]);
+		assert_eq!(
+			surface.operations_by_type(OperationType::CoreAction).len(),
+			1
+		);
+		assert!(surface
+			.operations_by_type(OperationType::LibraryQuery)
+			.is_empty());
+		let status = surface.find_operation("core.status").unwrap();
+		assert_eq!(status.wire_method, "query:core.status");
+		assert_eq!(status.operation_type, OperationType::CoreQuery);
+		assert!(surface.find_operation("files.missing").is_none());
+	}
+
+	#[test]
+	fn surface_reports_the_current_version_and_features() {
+		let surface = ApiSurface::from_operations(Vec::new());
+		assert!(surface.operations.is_empty());
+		assert_eq!(surface.version.to_semver(), "1.0.0-alpha");
+		let release = ApiVersion {
+			major: 2,
+			minor: 3,
+			patch: 4,
+			pre_release: None,
+		};
+		assert_eq!(release.to_semver(), "2.3.4");
+
+		let features = surface.features;
+		assert!(!features.user_auth);
+		assert!(!features.library_permissions);
+		assert!(features.networking && features.jobs && features.search);
+	}
+
+	#[test]
+	fn operation_types_serialize_as_variant_names() {
+		let value =
+			serde_json::to_value(operation("tags.search", OperationType::LibraryQuery)).unwrap();
+		assert_eq!(value["operation_type"], "LibraryQuery");
+		assert_eq!(value["requires_auth"], true);
+		let decoded: ApiOperation = serde_json::from_value(value).unwrap();
+		assert_eq!(decoded.operation_type, OperationType::LibraryQuery);
+	}
+}

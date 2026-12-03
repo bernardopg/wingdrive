@@ -231,6 +231,140 @@ async fn dispatcher_preserves_action_validation_and_missing_library_details() ->
 	harness.shutdown().await
 }
 
+/// Collects formatted log lines so a test can check what the dispatcher reports.
+#[derive(Clone, Default)]
+struct LogCapture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		self.0.lock().unwrap().extend_from_slice(buf);
+		Ok(buf.len())
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
+	}
+}
+
+impl LogCapture {
+	fn install(&self) -> tracing::subscriber::DefaultGuard {
+		let writer = self.clone();
+		tracing::subscriber::set_default(
+			tracing_subscriber::fmt()
+				.with_max_level(tracing::Level::TRACE)
+				.with_ansi(false)
+				.with_writer(move || writer.clone())
+				.finish(),
+		)
+	}
+
+	fn text(&self) -> String {
+		String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+	}
+}
+
+#[tokio::test]
+async fn dispatcher_runs_each_operation_kind_and_logs_the_request() -> anyhow::Result<()> {
+	use wing_core::{
+		infra::api::AuthLevel,
+		ops::{
+			core::ephemeral_status::{EphemeralCacheResetAction, EphemeralCacheResetInput},
+			libraries::info::{query::LibraryInfoQueryInput, LibraryInfoQuery},
+		},
+	};
+
+	let harness = IndexingHarnessBuilder::new("rpc_dispatch_kinds")
+		.disable_watcher()
+		.build()
+		.await?;
+	let capture = LogCapture::default();
+	let _guard = capture.install();
+	let dispatcher = ApiDispatcher::new(harness.core.context.clone());
+	assert!(std::sync::Arc::ptr_eq(
+		dispatcher.core_context(),
+		&harness.core.context
+	));
+	let session = dispatcher
+		.create_base_session()
+		.map_err(anyhow::Error::msg)?
+		.with_library(harness.library.id());
+	let request_id = session.request_metadata.request_id.to_string();
+
+	// Core actions: the input is validated by the action, the result is returned as is.
+	let error = dispatcher
+		.execute_core_action::<EphemeralCacheResetAction>(
+			EphemeralCacheResetInput { confirm: false },
+			session.clone(),
+		)
+		.await
+		.unwrap_err();
+	assert_eq!(
+		serde_json::to_value(&error)?,
+		json!({"InvalidInput": {"details": "Reset must be confirmed"}})
+	);
+	let reset = dispatcher
+		.execute_core_action::<EphemeralCacheResetAction>(
+			EphemeralCacheResetInput { confirm: true },
+			session.clone(),
+		)
+		.await?;
+	assert!(
+		reset.message.starts_with("Ephemeral cache reset."),
+		"{}",
+		reset.message
+	);
+
+	// A session without authentication cannot run a core action.
+	let mut anonymous = session.clone();
+	anonymous.auth.authentication_level = AuthLevel::None;
+	let error = dispatcher
+		.execute_core_action::<EphemeralCacheResetAction>(
+			EphemeralCacheResetInput { confirm: true },
+			anonymous,
+		)
+		.await
+		.unwrap_err();
+	assert_eq!(error.status_code(), 401);
+
+	let output = dispatcher
+		.execute_library_action::<CreateFolderAction>(
+			CreateFolderInput::new(
+				WingPath::physical("local".into(), harness.temp_path()),
+				"dispatched",
+			),
+			session.clone(),
+		)
+		.await?;
+	assert!(harness.temp_path().join("dispatched").is_dir());
+	let created = output.folder_path.as_local_path().unwrap();
+	assert!(created.ends_with("dispatched") && created.is_dir());
+
+	let info = dispatcher
+		.execute_library_query::<LibraryInfoQuery>(LibraryInfoQueryInput, session.clone())
+		.await?;
+	assert_eq!(info.id, harness.library.id());
+	let status = dispatcher
+		.execute_core_query::<CoreStatusQuery>((), session.clone())
+		.await?;
+	assert_eq!(status.device_info.id, session.auth.device_id);
+
+	let logs = capture.text();
+	for message in [
+		"Executing core action",
+		"Core action completed successfully",
+		"Executing library action",
+		"Library action completed successfully",
+		"Executing library query",
+		"Executing core query",
+	] {
+		assert!(logs.contains(message), "missing {message:?} in {logs}");
+	}
+	assert!(logs.contains(&request_id), "{logs}");
+	drop(_guard);
+	harness.shutdown().await?;
+	Ok(())
+}
+
 #[tokio::test]
 async fn folder_validation_rejects_invalid_names_and_address_kinds() -> anyhow::Result<()> {
 	let harness = IndexingHarnessBuilder::new("folder_validation")
