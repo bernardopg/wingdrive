@@ -119,18 +119,13 @@ fn list_with(
 pub fn select(message: &str, choices: &[String]) -> Result<usize> {
 	use inquire::Select;
 
+	// The index comes from the prompt itself: two choices can carry the same label.
 	let selection = Select::new(message, choices.to_vec())
 		.with_page_size(10)
 		.with_help_message("Use ↑↓ to navigate, Enter to select, or type a number")
-		.prompt()?;
+		.raw_prompt()?;
 
-	// Find the index of the selected item
-	let idx = choices
-		.iter()
-		.position(|c| c == &selection)
-		.ok_or_else(|| anyhow::anyhow!("Selection not found"))?;
-
-	Ok(idx)
+	Ok(selection.index)
 }
 
 /// Modern text input with inquire.

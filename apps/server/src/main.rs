@@ -1806,6 +1806,20 @@ mod tests {
 				"txt",
 				"text/plain; charset=utf-8",
 			),
+			(
+				SidecarKind::Embeddings,
+				"embeddings",
+				SidecarFormat::MessagePack,
+				"msgpack",
+				"application/octet-stream",
+			),
+			(
+				SidecarKind::GaussianSplat,
+				"gaussian_splat",
+				SidecarFormat::Ply,
+				"ply",
+				"application/octet-stream",
+			),
 		];
 		for (kind, kind_str, format, ext, mime) in cases {
 			let path = SidecarPathBuilder::new(&library_folder)

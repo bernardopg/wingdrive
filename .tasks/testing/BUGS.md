@@ -38,6 +38,26 @@
 
 - Found on 2026-12-03 in `core/src/service/volume_monitor.rs`, `VolumeMonitorService`. `start` gave the refresh loop a copy of the running flag, so `stop` never ended the loop, and `is_running` called `blocking_read()`, which panics on the Tokio runtime. The service now shares one `AtomicBool` with the loop. The regression `the_volume_monitor_marks_a_vanished_drive_offline_and_stops` in `core/tests/volume_offline_test.rs` covers it.
 
+## `wing index start --library` indexes into the current library
+
+- Reproduced on 2026-12-03 in `apps/cli/src/domains/index/mod.rs`, `run` (`IndexCmd::Start`). With two libraries and the first one current, `wing index start folder --library <second>` put the second library in the input but sent the request with the current library, and the daemon routes a library action by the request's library, so the path was indexed into the first library. The request should go to the library named by `--library`.
+- `IndexCmd::Start` now sends the action through a context set to the chosen library. The regression `index_start_runs_in_the_library_named_by_library` in `apps/cli/src/tests/rpc/reports.rs` failed before the fix because the request carried the first library.
+
+## Interactive sync setup picks the first of two devices with the same label
+
+- Reproduced on 2026-12-03 in `apps/cli/src/util/confirm.rs`, `select`, used by `wing library sync-setup setup` without arguments. With two paired phones of the same name, system and state, choosing the second one set up sync with the first: `select` looked the chosen label up again in the list and returned the first match. The prompt should return the position the user chose.
+- `select` now takes the index from inquire's `raw_prompt`. The regression `interactive_sync_setup_joins_the_remote_library_of_the_chosen_device` in `apps/cli/src/tests/rpc/prompts.rs` failed before the fix because the discovery and the setup went to the first phone.
+
+## `wing job monitor --simple` panics on short job ids
+
+- Reproduced on 2026-12-03 in `apps/cli/src/domains/job/mod.rs`, `run_simple_job_monitor`. A job event whose id is shorter than eight bytes, or has a multibyte character across the eighth byte, crashed the monitor with "end byte index 8 is out of bounds". The monitor should print the id, shortened to eight characters when it is longer.
+- The monitor now shortens ids with the character-based `short_job_id` that `wing events monitor` already used. The regression `simple_job_monitor_prints_jobs_whose_id_is_shorter_than_eight_bytes` in `apps/cli/src/tests/rpc/monitors.rs` failed before the fix with that panic.
+
+## Creating a library through the CLI context needs a library already selected
+
+- Reproduced on 2026-12-03 in `apps/cli/src/context.rs`, `Context::create_and_switch_to_library`. With no library selected, the helper failed with "No active library selected" before sending anything, because it sent `libraries.create` as a library action. Creating a library is a core action and should work when no library exists yet.
+- The helper now sends `libraries.create` as a core action, without a library. The regression `creating_a_library_switches_to_it_only_when_asked` in `apps/cli/src/tests/rpc/context.rs` failed before the fix with that error.
+
 ## Closing a library can wait forever for a database connection
 
 - Reproduced on 2026-12-03 in `core/src/infra/job/manager.rs`, `JobManager::shutdown`. The Rust Workspace job of PR #666 was cancelled after 60 minutes in `rpc_validation_contract_test::dispatcher_runs_each_operation_kind_and_logs_the_request`, and the test hung locally in 2 of 40 runs. Each hung run stopped after "Closing job database connection": the job database had been opened about 25 ms earlier, and the pool's `close()` waits until every pooled connection is returned, with no limit. A stack dump showed every SQLite worker idle and the runtime parked, so nothing was ever going to return the connection. Shutdown should finish even when a connection is not returned.
@@ -535,7 +555,6 @@
 - Impacto: conteúdo legível pelo processo pode ser copiado para o destino da extração. A reprodução foi identificada por análise do código e o teste de regressão cobre o caso.
 - Correção: rejeitar origens que não sejam arquivos regulares, abrir antes de criar o destino e usar `O_NOFOLLOW` em Unix. A verificação dos diretórios ancestrais ainda depende de verificações por caminho e não garante proteção contra alterações concorrentes do diretório de extração; isso não foi testado.
 
-
 ## Arquivos antigos no cache de arquivos compactados não são removidos
 
 - Estado: corrigido; testes de regressão passaram em 2026-11-12.
@@ -543,7 +562,6 @@
 - Reprodução: coloque um arquivo comum antigo na raiz do cache e execute `prune`. A função tentava removê-lo como diretório e deixava a entrada no disco.
 - Impacto: entradas comuns antigas permaneciam no cache e geravam avisos repetidos. Não foi identificado um fluxo normal que crie essas entradas.
 - Correção: escolher a operação de remoção pelo tipo da entrada, sem seguir links simbólicos ao decidir como removê-la.
-
 
 ## Avisos do Clippy nos testes de menus de serviço
 
@@ -1188,8 +1206,6 @@ Encontrados ao rodar as correções num daemon isolado e no app Tauri de verdade
 - Causa: a consulta e a criação do MIME são instruções separadas. Dois indexadores podem observar a linha ausente e tentar inseri-la. A segunda operação falha antes de vincular a identidade.
 - Correção: inserir com tratamento de conflito na coluna MIME e ler a linha compartilhada. Só quem cria a linha a marca como nova.
 - Verificação: dois inserts concorrentes em SQLite retornaram a mesma linha, com um único criador. A suíte persistente instrumentada passou sem colisão de MIME.
-
-
 
 ## Core: verificação de índice acusava a própria pasta e seus ancestrais
 

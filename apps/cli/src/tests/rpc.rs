@@ -1,5 +1,11 @@
 mod commands;
+mod context;
 mod integrations;
+mod monitors;
+#[cfg(unix)]
+mod prompts;
+mod reports;
+pub(crate) mod scripted;
 
 use super::*;
 use serde_json::{json, Value};
