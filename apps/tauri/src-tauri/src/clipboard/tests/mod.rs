@@ -166,7 +166,16 @@ fn clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists() {
 		gtk::init().unwrap();
 		let app = tauri::test::mock_app();
 		let handle = app.handle().clone();
-		let paths = vec!["/tmp/a b.txt".to_string(), "/tmp/café".to_string()];
+		// Reading drops paths that do not exist, so the files must be real.
+		let dir = tempfile::tempdir().unwrap();
+		let paths: Vec<String> = ["a b.txt", "café"]
+			.iter()
+			.map(|name| {
+				let path = dir.path().join(name);
+				std::fs::write(&path, b"x").unwrap();
+				path.to_string_lossy().into_owned()
+			})
+			.collect();
 
 		// Nothing owns the selection yet.
 		assert_eq!(
