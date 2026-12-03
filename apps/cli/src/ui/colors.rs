@@ -58,3 +58,31 @@ pub const SPINNER_CHARS: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '
 pub fn spinner_char(frame: usize) -> char {
 	SPINNER_CHARS[frame % SPINNER_CHARS.len()]
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn each_job_status_has_its_color_and_label() {
+		for (status, color) in [
+			(JobStatus::Queued, Colors::MUTED),
+			(JobStatus::Running, Colors::WARNING),
+			(JobStatus::Paused, Colors::INFO),
+			(JobStatus::Completed, Colors::SUCCESS),
+			(JobStatus::Failed, Colors::ERROR),
+			(JobStatus::Cancelled, Colors::MUTED),
+		] {
+			assert_eq!(job_status_color(status), color, "{status}");
+			let label = format_job_status(status);
+			assert!(label.starts_with(job_status_icon(status)), "{label}");
+			assert!(label.contains(&status.to_string()), "{label}");
+		}
+	}
+
+	#[test]
+	fn spinner_frames_wrap_around() {
+		assert_eq!(spinner_char(0), '⠋');
+		assert_eq!(spinner_char(SPINNER_CHARS.len() + 1), '⠙');
+	}
+}

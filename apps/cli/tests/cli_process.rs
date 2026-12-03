@@ -387,3 +387,266 @@ fn adapters_list_renders_states_and_permissions() {
 		assert!(text.contains(expected), "missing {expected:?} in {text}");
 	}
 }
+
+/// `wing adapter validate` in a child process whose cache folder, `PATH` and registry are
+/// temporary, so the lookup of the registry copy and of Python can be steered.
+#[cfg(unix)]
+mod adapter_validate {
+	use std::os::unix::fs::PermissionsExt;
+	use std::path::{Path, PathBuf};
+	use std::process::{Command, Output};
+
+	const REGISTRY_URL: &str = "https://github.com/bernardopg/wingdrive-adapters";
+
+	fn fixture_adapter() -> PathBuf {
+		Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("../../crates/archive/tests/fixtures/harness/notes")
+	}
+
+	/// An executable shell script at `dir/name`.
+	fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+		std::fs::create_dir_all(dir).unwrap();
+		let path = dir.join(name);
+		std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+		path
+	}
+
+	/// A registry tree with the checks package; the checks themselves are never run here.
+	fn registry_tree(dir: &Path) {
+		let package = dir.join("tools/wingreg");
+		std::fs::create_dir_all(&package).unwrap();
+		std::fs::write(package.join("__main__.py"), "").unwrap();
+	}
+
+	fn git(dir: &Path, args: &[&str]) {
+		let status = Command::new("git")
+			.args(args)
+			.current_dir(dir)
+			.env("GIT_CONFIG_GLOBAL", "/dev/null")
+			.env("GIT_CONFIG_NOSYSTEM", "1")
+			.status()
+			.unwrap();
+		assert!(status.success(), "git {args:?}");
+	}
+
+	/// A local repository with the registry tree committed on `main`.
+	fn registry_repo(dir: &Path) -> PathBuf {
+		let repo = dir.join("registry.git");
+		std::fs::create_dir_all(&repo).unwrap();
+		registry_tree(&repo);
+		git(&repo, &["init", "--quiet", "--initial-branch", "main"]);
+		git(&repo, &["add", "."]);
+		git(
+			&repo,
+			&[
+				"-c",
+				"user.name=fixture",
+				"-c",
+				"user.email=fixture@example.invalid",
+				"commit",
+				"--quiet",
+				"-m",
+				"registry",
+			],
+		);
+		repo
+	}
+
+	struct Sandbox {
+		root: tempfile::TempDir,
+	}
+
+	impl Sandbox {
+		fn new() -> Self {
+			Self {
+				root: tempfile::tempdir().unwrap(),
+			}
+		}
+
+		fn path(&self) -> &Path {
+			self.root.path()
+		}
+
+		fn cache_copy(&self) -> PathBuf {
+			self.path().join("cache/wingdrive/adapter-registry")
+		}
+
+		/// Runs `wing adapter validate --static <fixture>` with `PATH` set to `path` and the
+		/// extra environment `env`.
+		fn validate(&self, path: &str, env: &[(&str, &str)]) -> Output {
+			let mut command = Command::new(env!("CARGO_BIN_EXE_wing"));
+			command
+				.args(["--data-dir", self.path().join("data").to_str().unwrap()])
+				.args(["adapter", "validate", "--static"])
+				.arg(fixture_adapter())
+				.env("PATH", path)
+				.env("HOME", self.path())
+				.env("XDG_CACHE_HOME", self.path().join("cache"))
+				.env("GIT_CONFIG_GLOBAL", "/dev/null")
+				.env("GIT_CONFIG_NOSYSTEM", "1")
+				.env("GIT_TERMINAL_PROMPT", "0")
+				// Never the network: git may only use local repositories, and the registry URL
+				// points at `registry.git` in the sandbox, which a test may create.
+				.env("GIT_ALLOW_PROTOCOL", "file")
+				.env("GIT_CONFIG_COUNT", "1")
+				.env(
+					"GIT_CONFIG_KEY_0",
+					format!(
+						"url.{}.insteadOf",
+						self.path().join("registry.git").display()
+					),
+				)
+				.env("GIT_CONFIG_VALUE_0", REGISTRY_URL)
+				.env_remove("WINGDRIVE_ADAPTER_PYTHON")
+				.env_remove("WINGDRIVE_ADAPTER_REGISTRY");
+			for (key, value) in env {
+				command.env(key, value);
+			}
+			command.output().unwrap()
+		}
+	}
+
+	fn stderr(output: &Output) -> String {
+		String::from_utf8_lossy(&output.stderr).into_owned()
+	}
+
+	/// `PATH` with only the system folders that hold `git` and `sh`.
+	fn system_path(extra: &Path) -> String {
+		format!("{}:/usr/bin:/bin", extra.display())
+	}
+
+	#[test]
+	fn the_registry_from_the_environment_runs_through_uv_or_a_python_with_jsonschema() {
+		let sandbox = Sandbox::new();
+		let registry = sandbox.path().join("registry");
+		registry_tree(&registry);
+		let registry = registry.to_str().unwrap().to_string();
+
+		// `uv` is found first; its run hands the remaining arguments to Python.
+		let uv_bin = sandbox.path().join("uv-bin");
+		let log = sandbox.path().join("uv.log");
+		script(
+			&uv_bin,
+			"uv",
+			&format!(
+				"[ \"$1\" = --version ] && exit 0\necho \"$@\" > {}\nexit 0",
+				log.display()
+			),
+		);
+		let output = sandbox.validate(
+			&uv_bin.display().to_string(),
+			&[("WINGDRIVE_ADAPTER_REGISTRY", &registry)],
+		);
+		assert!(output.status.success(), "{}", stderr(&output));
+		let call = std::fs::read_to_string(&log).unwrap();
+		assert!(
+			call.starts_with(
+				"run --quiet --python 3.12 --with jsonschema python -m wingreg check "
+			),
+			"{call}"
+		);
+		assert!(!call.contains("--run-code"), "{call}");
+
+		// Without `uv`, a `python3` that passes the probe runs the checks; failing checks fail.
+		let python_bin = sandbox.path().join("python-bin");
+		script(&python_bin, "python3", "[ \"$1\" = -c ] && exit 0\nexit 3");
+		let output = sandbox.validate(
+			&python_bin.display().to_string(),
+			&[("WINGDRIVE_ADAPTER_REGISTRY", &registry)],
+		);
+		assert!(!output.status.success());
+		assert!(
+			stderr(&output).contains("the adapter does not pass the registry checks"),
+			"{}",
+			stderr(&output)
+		);
+
+		// Neither: the error says what to install.
+		let empty_bin = sandbox.path().join("empty-bin");
+		std::fs::create_dir_all(&empty_bin).unwrap();
+		let output = sandbox.validate(
+			&empty_bin.display().to_string(),
+			&[("WINGDRIVE_ADAPTER_REGISTRY", &registry)],
+		);
+		assert!(!output.status.success());
+		assert!(
+			stderr(&output).contains("the registry checks need uv"),
+			"{}",
+			stderr(&output)
+		);
+	}
+
+	#[test]
+	fn the_cached_registry_is_cloned_then_updated_or_used_offline() {
+		let sandbox = Sandbox::new();
+		let repo = registry_repo(sandbox.path());
+		let python = script(&sandbox.path().join("bin"), "python", "exit 0");
+		let python = python.to_str().unwrap();
+		let path = system_path(&sandbox.path().join("bin"));
+
+		// No copy yet: the registry URL is cloned (redirected to the sandbox repository).
+		let output = sandbox.validate(&path, &[("WINGDRIVE_ADAPTER_PYTHON", python)]);
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert!(sandbox
+			.cache_copy()
+			.join("tools/wingreg/__main__.py")
+			.is_file());
+
+		// A copy that can reach its origin is brought up to date with `main`.
+		std::fs::write(sandbox.cache_copy().join("stray.txt"), "x").unwrap();
+		std::fs::write(
+			sandbox.cache_copy().join("tools/wingreg/__main__.py"),
+			"# edited",
+		)
+		.unwrap();
+		let output = sandbox.validate(&path, &[("WINGDRIVE_ADAPTER_PYTHON", python)]);
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert_eq!(
+			std::fs::read_to_string(sandbox.cache_copy().join("tools/wingreg/__main__.py"))
+				.unwrap(),
+			""
+		);
+
+		// Offline, the copy is used as it is, with a warning.
+		std::fs::remove_dir_all(&repo).unwrap();
+		let output = sandbox.validate(&path, &[("WINGDRIVE_ADAPTER_PYTHON", python)]);
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert!(
+			stderr(&output).contains("Could not update the registry checks (git fetch failed)"),
+			"{}",
+			stderr(&output)
+		);
+	}
+
+	#[test]
+	fn a_registry_that_cannot_be_cloned_asks_for_a_local_checkout() {
+		let sandbox = Sandbox::new();
+		let python = script(&sandbox.path().join("bin"), "python", "exit 0");
+		let output = sandbox.validate(
+			&system_path(&sandbox.path().join("bin")),
+			&[("WINGDRIVE_ADAPTER_PYTHON", python.to_str().unwrap())],
+		);
+		assert!(!output.status.success());
+		assert!(
+			stderr(&output)
+				.contains("could not clone the registry; pass --registry with a local checkout"),
+			"{}",
+			stderr(&output)
+		);
+
+		// Without git on `PATH` the same command says git is missing.
+		let empty_bin = sandbox.path().join("empty-bin");
+		std::fs::create_dir_all(&empty_bin).unwrap();
+		let output = sandbox.validate(
+			&empty_bin.display().to_string(),
+			&[("WINGDRIVE_ADAPTER_PYTHON", python.to_str().unwrap())],
+		);
+		assert!(!output.status.success());
+		assert!(
+			stderr(&output).contains("git is not installed"),
+			"{}",
+			stderr(&output)
+		);
+	}
+}
