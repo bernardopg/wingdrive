@@ -11,6 +11,7 @@ import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import * as GaussianSplats3D from "@mkkellogg/gaussian-splats-3d";
 import * as THREE from "three";
 import { CircleButton } from "@wingdrive/primitives";
+import { resolveMediaSrc } from "./mediaSrc";
 import {
 	Play,
 	Pause,
@@ -993,33 +994,31 @@ export function MeshViewer({
 			return;
 		}
 
-		if (!shouldLoad || !platform.convertFileSrc) {
-			return;
-		}
+		if (!shouldLoad) return;
 
-		const wdPath = file.wing_path as any;
-		const physicalPath = wdPath?.Physical?.path;
-
+		const physicalPath = "Physical" in file.wing_path ? file.wing_path.Physical.path : null;
 		if (!physicalPath) {
 			console.log("[MeshViewer] No physical path available");
 			setLoading(false);
 			return;
 		}
 
-		const url = platform.convertFileSrc(physicalPath);
-		setMeshUrl(url);
-
-		// Only run detection if not using splatUrl (splatUrl is already known to be a Gaussian splat)
-		if (splatUrl) {
-			return;
-		}
-
-		// Create an AbortController to cancel the detection fetch if component unmounts
 		const abortController = new AbortController();
-
-		fetch(url, { signal: abortController.signal })
-			.then((res) => res.arrayBuffer())
+		const {signal} = abortController;
+		resolveMediaSrc(platform, physicalPath)
+			.then(async (url) => {
+				if (signal.aborted) return null;
+				setMeshUrl(url);
+				if (!url) {
+					setLoading(false);
+					return null;
+				}
+				const response = await fetch(url, {signal});
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				return response.arrayBuffer();
+			})
 			.then((buffer) => {
+				if (signal.aborted || !buffer) return;
 				const header = new TextDecoder().decode(buffer.slice(0, 3000));
 
 				// Gaussian Splat detection
@@ -1044,13 +1043,9 @@ export function MeshViewer({
 				setLoading(false);
 			})
 			.catch((error) => {
-				// Ignore abort errors (expected when component unmounts)
-				if (error.name !== "AbortError") {
-					console.error(
-						"[MeshViewer] Error detecting format:",
-						error,
-					);
-				}
+				if (signal.aborted) return;
+				console.error("[MeshViewer] Error detecting format:", error);
+				setIsGaussianSplat(false);
 				setLoading(false);
 			});
 

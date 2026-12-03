@@ -206,6 +206,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
 				ref={ref}
 				onKeyDown={(e) => {
 					e.stopPropagation();
+					props.onKeyDown?.(e);
 				}}
 				right={
 					<Button

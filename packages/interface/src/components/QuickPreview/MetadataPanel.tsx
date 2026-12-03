@@ -353,8 +353,9 @@ function Row({
 }
 
 function formatDuration(totalSeconds: number): string {
-	const minutes = Math.floor(totalSeconds / 60);
-	const seconds = Math.round(totalSeconds % 60);
+	const roundedSeconds = Math.round(totalSeconds);
+	const minutes = Math.floor(roundedSeconds / 60);
+	const seconds = roundedSeconds % 60;
 	return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 

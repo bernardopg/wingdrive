@@ -261,6 +261,7 @@ var PasswordInput = forwardRef2(
         ref,
         onKeyDown: (e) => {
           e.stopPropagation();
+          props.onKeyDown?.(e);
         },
         right: /* @__PURE__ */ jsx2(
           Button,
@@ -2047,33 +2048,37 @@ var PromiseToast = ({
 }) => {
   const [type, setType] = useState4();
   const [message, setMessage] = useState4(props.loading);
+  const { id, promise, success, error, onAutoClose, onClose, duration } = props;
   useEffect2(() => {
+    let cancelled = false;
+    let timeout;
     const resolve = async () => {
       try {
-        const res = await (props.promise instanceof Promise ? props.promise : props.promise());
-        const message2 = typeof props.success === "function" ? props.success(res) : props.success;
+        const res = await (typeof promise === "function" ? promise() : promise);
+        if (cancelled) return;
+        const message2 = typeof success === "function" ? success(res) : success;
         setMessage(message2);
         setType("success");
       } catch (err) {
-        const message2 = typeof props.error === "function" ? props.error(err) : props.error;
+        if (cancelled) return;
+        const message2 = typeof error === "function" ? error(err) : error;
         setMessage(message2);
         setType("error");
       }
-      setTimeout(() => {
-        props.onAutoClose?.(props.id);
-        props.onClose?.({ id: props.id, event: "on-auto-close" });
-        toast.dismiss(props.id);
-      }, props.duration || TOAST_TIMEOUT);
+      timeout = setTimeout(() => {
+        onAutoClose?.(id);
+        onClose?.({ id, event: "on-auto-close" });
+        toast.dismiss(id);
+      }, duration || TOAST_TIMEOUT);
     };
-    resolve();
-  }, [
-    props.id,
-    props.promise,
-    props.success,
-    props.error,
-    props.duration,
-    props
-  ]);
+    queueMicrotask(() => {
+      if (!cancelled) void resolve();
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [id, promise, success, error, onAutoClose, onClose, duration]);
   return /* @__PURE__ */ jsx18(
     ToastComponent,
     {
@@ -2083,9 +2088,9 @@ var PromiseToast = ({
       icon: !type && showLoader && (props.loader ?? /* @__PURE__ */ jsx18(Loader, { className: "!h-4 !w-4" })),
       closable: !!type,
       onDismiss: props.onDismiss,
-      onClose: ({ id, event }) => {
+      onClose: ({ id: id2, event }) => {
         if (event === "on-action" || event === "on-cancel") return;
-        props.onClose?.({ id, event });
+        props.onClose?.({ id: id2, event });
       }
     }
   );

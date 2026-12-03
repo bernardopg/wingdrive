@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, desktop]
-last_updated: 2026-11-23
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -121,6 +121,22 @@ No PR #468, o alerta do caminho ausente apareceu, mas o botão de voltar à vis�
 geral saiu do DOM durante o clique. O smoke reutilizava a sessão do benchmark de
 15 abas. Execute a recuperação em um contexto de navegador novo para testar o
 link direto e o botão sem depender dos dados persistidos pelo benchmark.
+
+## Measurement 2026-12-03
+
+Local run of `scripts/coverage-frontend.sh` and `scripts/coverage-report.py` on the branch
+`test/cov-08-17-18-frontend` (base `b15d2df2d`, Bun 1.4.5), same collector as the Coverage workflow:
+
+| Component | Coverage run 46778484523 (`a8cf40e`) | This branch |
+|---|---|---|
+| Interface (React) | 54.9% (23,515 / 42,848) | 61.8% (26,539 / 42,964) |
+| TypeScript client | 86.1% (1,595 / 1,853) | 91.3% (1,690 / 1,852) |
+| Other packages | 99.4% (6,754 / 6,796) | 100% (6,798 / 6,798) |
+
+The interface passes 60% again with the 2026-11-29 denominator (files no test imports count). New
+suites: `GeneralSettings`, `DndProvider`, `FilePickerBar`, `PdfViewer`, `VoiceOverlay`, plus more cases
+in the Explorer views, Quick Preview and app tests. Six defects were fixed with regression tests
+(BUGS.md, 2026-12-03 entries). The 65% target in `scripts/coverage-floors.json` stays open.
 
 ## Realignment (2026-11-23)
 

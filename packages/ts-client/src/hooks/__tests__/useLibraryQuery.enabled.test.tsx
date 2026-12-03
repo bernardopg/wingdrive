@@ -1,25 +1,38 @@
 import './setup';
 import {describe, expect, it} from 'bun:test';
-import {renderHook, waitFor} from '@testing-library/react';
+import {act, renderHook, waitFor} from '@testing-library/react';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 
 import {WingDriveClient} from '../../client';
-import type {Event} from '../../generated/types';
+import type {DirectoryListingInput, DirectoryListingOutput, Event, SortDirection} from '../../generated/types';
 import type {Transport} from '../../transport';
 import {WingDriveProvider} from '../useClient';
 import {useLibraryQueries, useLibraryQuery} from '../useQuery';
+import {useNormalizedQuery} from '../useNormalizedQuery';
 
 class RecordingTransport implements Transport {
 	requests: unknown[] = [];
+	listeners = new Set<(event: Event) => void>();
 
 	async sendRequest(request: unknown): Promise<unknown> {
 		this.requests.push(request);
+		if (typeof request === 'object' && request && 'Query' in request) {
+			const query = request.Query as {method: string};
+			if (query.method === 'query:files.directory_listing') {
+				return {json: {files: [], total_count: 0, has_more: false} satisfies DirectoryListingOutput};
+			}
+		}
 		return {json: {entries: []}};
 	}
 
-	async subscribe(_callback: (event: Event) => void): Promise<() => void> {
-		return () => {};
+	async subscribe(callback: (event: Event) => void): Promise<() => void> {
+		this.listeners.add(callback);
+		return () => {this.listeners.delete(callback);};
+	}
+
+	emit(event: Event) {
+		for (const listener of this.listeners) listener(event);
 	}
 }
 
@@ -33,7 +46,7 @@ function setup(libraryId: string | null) {
 			<WingDriveProvider client={client}>{children}</WingDriveProvider>
 		</QueryClientProvider>
 	);
-	return {transport, wrapper};
+	return {client, transport, wrapper};
 }
 
 describe('useLibraryQuery enabled', () => {
@@ -78,5 +91,40 @@ describe('useLibraryQueries', () => {
 		await new Promise((r) => setTimeout(r, 20));
 		expect(result.current[0]!.fetchStatus).toBe('idle');
 		expect(transport.requests).toEqual([]);
+	});
+});
+
+describe('useNormalizedQuery', () => {
+	const path = {Physical: {device_slug: 'workstation', path: '/photos'}} satisfies DirectoryListingInput['path'];
+	const useListing = (sort_direction: SortDirection, inputPath = path) => useNormalizedQuery<DirectoryListingInput, DirectoryListingOutput>({
+		query: 'files.directory_listing',
+		input: {path: inputPath, include_hidden: false, limit: null, folders_first: true, sort_by: 'name', sort_direction},
+		resourceType: 'file',
+		pathScope: inputPath
+	});
+
+	it('updates the current listing when sort changes without replacing its subscription', async () => {
+		const {transport, wrapper} = setup('lib');
+		const {result, rerender, unmount} = renderHook(({direction}) => useListing(direction), {
+			wrapper,
+			initialProps: {direction: 'Asc' as SortDirection}
+		});
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(transport.listeners.size).toBe(1);
+		const [subscribed] = transport.listeners;
+		rerender({direction: 'Desc'});
+		await waitFor(() => expect(transport.requests).toHaveLength(3));
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect([...transport.listeners]).toEqual([subscribed!]);
+
+		await act(async () => transport.emit({
+			ResourceChanged: {
+				resource_type: 'file',
+				resource: {id: 'new-photo', wing_path: {Physical: {...path.Physical, path: '/photos/new.jpg'}}}
+			}
+		}));
+		await waitFor(() => expect(result.current.data?.files.map(file => file.id)).toEqual(['new-photo']));
+		unmount();
+		expect(transport.listeners.size).toBe(0);
 	});
 });

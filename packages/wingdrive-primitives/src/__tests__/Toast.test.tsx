@@ -18,12 +18,14 @@ describe('toast', () => {
 			toast.success({title: 'Copied', body: '3 files'});
 			toast.error((id) => `Failed ${typeof id}`);
 			toast.warning('Careful', {className: 'warn'});
+			toast('Plain notice');
 		});
 		expect(await screen.findByText('Info title')).toBeTruthy();
 		expect(screen.getByText('Copied')).toBeTruthy();
 		expect(screen.getByText('3 files')).toBeTruthy();
 		expect(screen.getByText(/^Failed (string|number)$/)).toBeTruthy();
 		expect(screen.getByText('Careful')).toBeTruthy();
+		expect(screen.getByText('Plain notice')).toBeTruthy();
 	});
 
 	it('runs the action and reports how the toast closed', async () => {
@@ -72,6 +74,33 @@ describe('toast', () => {
 			toast.custom(() => <div>custom body</div>, {className: 'x'});
 		});
 		expect(await screen.findByText('custom body')).toBeTruthy();
+	});
+
+	it('notifies both close callbacks when a plain toast times out', async () => {
+		render(<Toaster />);
+		const onAutoClose = mock(() => {});
+		const onClose = mock(() => {});
+		let id: ReturnType<typeof toast>;
+		act(() => {
+			id = toast('Temporary', {duration: 100, onAutoClose, onClose});
+		});
+		expect(await screen.findByText('Temporary')).toBeTruthy();
+		await waitFor(() => expect(onAutoClose).toHaveBeenCalledWith(id));
+		expect(onClose).toHaveBeenCalledWith({id: id!, event: 'on-auto-close'});
+	});
+
+	it('runs a promise factory once and dismisses the success message once', async () => {
+		render(<Toaster />);
+		const run = mock(() => Promise.resolve());
+		const onClose = mock(() => {});
+		act(() => {
+			toast.promise(run, {loading: 'Saving', success: 'Saved', error: 'Failed', onClose});
+		});
+		const title = await screen.findByText('Saved');
+		expect(run).toHaveBeenCalledTimes(1);
+		fireEvent.click(title.closest('div')!.parentElement!.querySelector('button')!);
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onClose.mock.calls[0]).toEqual([expect.objectContaining({event: 'on-dismiss'})]);
 	});
 
 	it('moves a promise toast from loading to success', async () => {

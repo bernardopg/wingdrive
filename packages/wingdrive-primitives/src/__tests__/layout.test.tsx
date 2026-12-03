@@ -87,6 +87,49 @@ describe('Resizable', () => {
 describe('VirtualList and JumpToEndButton', () => {
 	const items = Array.from({length: 50}, (_, i) => `row ${i}`);
 
+	it('renders visible rows, and reports each return to the start once', () => {
+		const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+		const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!;
+		Object.defineProperty(HTMLElement.prototype, 'clientHeight', {configurable: true, get: () => 100});
+		Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+			configurable: true,
+			get(this: HTMLElement) {
+				return this.hasAttribute('data-index') ? 20 : 100;
+			},
+		});
+		try {
+			const onReachStart = mock(() => {});
+			const {container} = render(
+				<VirtualList
+					items={items}
+					getItemKey={(i) => items[i]!}
+					estimateSize={() => 20}
+					renderItem={(item) => <span>{item}</span>}
+					onReachStart={onReachStart}
+					anchorTo="start"
+					overscan={0}
+				/>,
+			);
+			expect(screen.getByText('row 0').parentElement?.dataset.index).toBe('0');
+			expect(screen.queryByText('row 20')).toBeNull();
+			expect(onReachStart).toHaveBeenCalledTimes(1);
+
+			const viewport = container.firstElementChild as HTMLElement;
+			viewport.scrollTop = 400;
+			fireEvent.scroll(viewport);
+			expect(screen.getByText('row 20').parentElement?.style.transform).toBe('translateY(400px)');
+			expect(screen.queryByText('row 0')).toBeNull();
+			expect(onReachStart).toHaveBeenCalledTimes(1);
+
+			viewport.scrollTop = 0;
+			fireEvent.scroll(viewport);
+			expect(onReachStart).toHaveBeenCalledTimes(2);
+		} finally {
+			Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
+			Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight);
+		}
+	});
+
 	it('renders items and exposes scroll helpers through the handle', () => {
 		const handle = createRef<VirtualListHandle>();
 		const onReachStart = mock(() => {});
@@ -180,6 +223,28 @@ describe('Form', () => {
 	it('disables the fieldset', () => {
 		render(<NameForm onSubmit={() => {}} disabled />);
 		expect((screen.getByPlaceholderText('name').closest('fieldset') as HTMLFieldSetElement).disabled).toBe(true);
+	});
+
+	it('leaves the field usable when an error has no message', async () => {
+		function FormWithoutMessage() {
+			const form = useForm<Fields>();
+			useEffect(() => {
+				form.setError('name', {type: 'required'});
+			}, [form]);
+			return (
+				<Form form={form}>
+					<input {...form.register('name')} aria-label="Name" />
+					<ErrorMessage name="name" />
+					<output>{form.formState.errors.name?.type}</output>
+				</Form>
+			);
+		}
+		const {container} = render(<FormWithoutMessage />);
+		expect(await screen.findByText('required')).toBeTruthy();
+		expect(container.querySelector('p')).toBeNull();
+		const input = screen.getByRole('textbox', {name: 'Name'});
+		fireEvent.change(input, {target: {value: 'Photos'}});
+		expect(input).toHaveProperty('value', 'Photos');
 	});
 
 	it('exposes the error styles and zod', () => {

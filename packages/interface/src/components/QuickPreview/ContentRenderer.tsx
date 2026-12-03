@@ -37,6 +37,7 @@ import { WithPrismTheme } from "./prism";
 import { sounds } from "@wingdrive/assets/sounds";
 import { CircleButton } from "@wingdrive/primitives";
 import { DirectoryPreview } from "./DirectoryPreview";
+import { resolveMediaSrc } from "./mediaSrc";
 
 const MeshViewer = lazy(() =>
 	import("./MeshViewer").then((m) => ({ default: m.MeshViewer })),
@@ -391,30 +392,6 @@ title={t("inspector.preview.resetZoom")}
 			</div>
 		</div>
 	);
-}
-
-/**
- * Resolves a playable URL for a media file.
- *
- * The asset protocol works for images because the webview fetches them, but
- * video and audio are decoded by the platform media stack (GStreamer on Linux),
- * which fetches the URL on its own and cannot see the webview's custom scheme.
- * Platforms that expose a streaming endpoint use it; the rest fall back to the
- * asset protocol.
- */
-async function resolveMediaSrc(
-	platform: { getMediaSrc?: (p: string) => Promise<string>; convertFileSrc?: (p: string) => string },
-	physicalPath: string,
-): Promise<string | null> {
-	if (platform.getMediaSrc) {
-		try {
-			return await platform.getMediaSrc(physicalPath);
-		} catch (err) {
-			console.error("[media] streaming URL unavailable, falling back", err);
-		}
-	}
-
-	return platform.convertFileSrc?.(physicalPath) ?? null;
 }
 
 /**
