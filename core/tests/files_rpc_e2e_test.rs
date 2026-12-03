@@ -389,6 +389,64 @@ async fn delete_over_rpc_honours_the_recursive_flag() -> Result<()> {
 }
 
 #[tokio::test]
+async fn delete_of_a_mixed_selection_removes_local_files_and_reports_unknown_devices() -> Result<()>
+{
+	use wing_core::infra::{event::Event, job::output::JobOutput};
+
+	let harness = IndexingHarnessBuilder::new("rpc_delete_mixed")
+		.disable_watcher()
+		.build()
+		.await?;
+	let local = harness.temp_path().join("local.txt");
+	write(&local, "on this device").await?;
+	let elsewhere = WingPath::physical("unpaired-peer".into(), "/home/peer/report.txt");
+	let input = FileDeleteInput {
+		targets: WingPathBatch::new(vec![WingPath::local(local.clone()), elsewhere]),
+		permanent: true,
+		recursive: true,
+	};
+
+	let mut events = harness.core.events.subscribe();
+	let receipt = rpc(
+		&harness,
+		"action:files.delete.input",
+		serde_json::to_value(input)?,
+	)
+	.await?;
+	let id = receipt["id"].as_str().unwrap().to_owned();
+	let output = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+		loop {
+			match events.recv().await? {
+				Event::JobCompleted { job_id, output, .. } if job_id == id => {
+					return anyhow::Ok(output);
+				}
+				Event::JobFailed { job_id, error, .. } if job_id == id => {
+					anyhow::bail!("delete failed: {error}");
+				}
+				_ => {}
+			}
+		}
+	})
+	.await??;
+
+	// The path on this device is deleted even though the selection also names
+	// another device, and the unknown device is reported instead of skipped.
+	assert!(!local.exists(), "local file kept");
+	assert!(
+		matches!(
+			output,
+			JobOutput::FileDelete {
+				deleted_count: 1,
+				failed_count: 1,
+				..
+			}
+		),
+		"{output:?}"
+	);
+	harness.shutdown().await
+}
+
+#[tokio::test]
 async fn rename_and_undo_over_rpc_round_trip_a_file() -> Result<()> {
 	let harness = IndexingHarnessBuilder::new("rpc_rename_undo")
 		.disable_watcher()

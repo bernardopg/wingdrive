@@ -417,15 +417,35 @@ impl DeleteStrategy for RemoteDeleteStrategy {
 		paths: &[WingPath],
 		mode: DeleteMode,
 	) -> Result<Vec<DeleteResult>> {
-		// Group paths by target device
+		// A selection can mix paths on this device with paths on others; the router
+		// sends all of it here, so the paths on this device are deleted directly.
+		let (here, remote): (Vec<WingPath>, Vec<WingPath>) = paths
+			.iter()
+			.cloned()
+			.partition(|path| path.is_local() || path.is_cloud());
+		let mut all_results = if here.is_empty() {
+			Vec::new()
+		} else {
+			LocalDeleteStrategy
+				.execute(ctx, &here, mode.clone())
+				.await?
+		};
+
+		// Group the other paths by the device their slug names. A slug the library
+		// does not know is reported as a failure instead of being dropped.
 		let mut by_device: HashMap<Uuid, Vec<WingPath>> = HashMap::new();
-		for path in paths {
-			if let Some(device_id) = path.device_id() {
-				by_device.entry(device_id).or_default().push(path.clone());
+		for path in remote {
+			let slug = path.device_slug().unwrap_or("unknown").to_owned();
+			match ctx.library().resolve_device_slug(&slug) {
+				Some(device_id) => by_device.entry(device_id).or_default().push(path),
+				None => all_results.push(DeleteResult {
+					path,
+					success: false,
+					bytes_freed: 0,
+					error: Some(format!("Device {slug} is not part of this library")),
+				}),
 			}
 		}
-
-		let mut all_results = Vec::new();
 
 		// Send delete request to each device
 		for (device_id, device_paths) in by_device {
