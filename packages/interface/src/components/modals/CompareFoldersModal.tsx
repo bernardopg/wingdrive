@@ -10,6 +10,7 @@ import type { CompareEntry, WingPath } from "@wingdrive/ts-client";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useCoreQuery, useLibraryMutation } from "../../contexts/WingDriveContext";
+import { summarizeFileOperation } from "../../hooks/fileOperationOutcome";
 import { useRefetchFileListings } from "../../hooks/useRefetchFileListings";
 import { useWaitForJob } from "../../hooks/useWaitForJob";
 import { formatBytes } from "../../routes/explorer/utils";
@@ -56,6 +57,27 @@ function parentOf(relative: string): string {
 function join(root: string, relative: string): string {
 	return relative ? `${root.replace(/\/$/, "")}/${relative}` : root;
 }
+
+/** How many items a merge left behind, and the first reasons the jobs gave. */
+function MergeProblems(props: { failed: number; skipped: number; details: string[] }) {
+	const { t } = useTranslation("dialogs");
+	return (
+		<div className="flex flex-col gap-1">
+			{props.failed > 0 && <p>{t("compareFolders.failedItems", { count: props.failed })}</p>}
+			{props.skipped > 0 && <p>{t("compareFolders.skippedItems", { count: props.skipped })}</p>}
+			{props.details.length > 0 && (
+				<ul className="list-disc pl-4">
+					{props.details.slice(0, MAX_DETAILS).map((detail, index) => (
+						<li key={index}>{detail}</li>
+					))}
+				</ul>
+			)}
+		</div>
+	);
+}
+
+/** Failure reasons listed in the merge toast; the job keeps at most a few. */
+const MAX_DETAILS = 5;
 
 function CompareFoldersDialog(props: CompareFoldersDialogProps) {
 	const { t } = useTranslation("dialogs");
@@ -105,7 +127,17 @@ function CompareFoldersDialog(props: CompareFoldersDialogProps) {
 						recursive: false,
 					}),
 				);
-				if (result.status !== "completed") throw new Error(`trashing older copies ${result.status}`);
+				// A completed job can still have left some older copies in
+				// place; copying over them would then be skipped or clobber
+				// the only copy, so the merge stops here.
+				const trashed = summarizeFileOperation("delete", result);
+				if (trashed.status !== "success") {
+					throw new Error(
+						trashed.failed > 0
+							? t("compareFolders.trashFailed", { count: trashed.failed })
+							: trashed.message,
+					);
+				}
 			}
 
 			// One copy job per destination folder.
@@ -120,6 +152,8 @@ function CompareFoldersDialog(props: CompareFoldersDialogProps) {
 				batches.set(destination, [...(batches.get(destination) ?? []), source]);
 			}
 			let failed = 0;
+			let skipped = 0;
+			const details: string[] = [];
 			for (const [destination, sources] of batches) {
 				const { result } = await waitForJob(
 					() =>
@@ -135,13 +169,40 @@ function CompareFoldersDialog(props: CompareFoldersDialogProps) {
 						}),
 					10 * 60 * 1000,
 				);
-				if (result.status !== "completed") failed += sources.length;
+				// A completed copy job still reports the items it failed or
+				// skipped, so the counts decide whether the batch arrived.
+				const outcome = summarizeFileOperation("copy", result);
+				if (outcome.status === "success") continue;
+				if (result.status === "completed") {
+					failed += outcome.failed;
+					skipped += outcome.skipped;
+					details.push(...outcome.details);
+				} else {
+					failed += sources.length;
+					details.push(outcome.message);
+				}
 			}
-			if (failed > 0) toast.error(t("compareFolders.mergeFailed", { count: failed }));
-			else toast.success(t("compareFolders.merged", { count: planned.length }));
+			if (failed + skipped > 0) {
+				toast.error({
+					title: t("compareFolders.mergeFailed", { count: failed + skipped }),
+					body: (
+						<MergeProblems
+							failed={failed}
+							skipped={skipped}
+							details={details}
+						/>
+					),
+				});
+			} else {
+				toast.success(t("compareFolders.merged", { count: planned.length }));
+			}
 			dialogManager.setState(props.id, { open: false });
 		} catch (err) {
-			toast.error(t("compareFolders.mergeStopped", { error: err }));
+			toast.error(
+				t("compareFolders.mergeStopped", {
+					error: err instanceof Error ? err.message : String(err),
+				}),
+			);
 		} finally {
 			setBusy(false);
 			refetchListings();

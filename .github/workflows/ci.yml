@@ -226,6 +226,7 @@ jobs:
           bun test packages/interface/src/components/Inspector/variants/permissionMode.test.ts
           bun test packages/interface/src/components/modals/batchRename.test.ts
           bun test packages/interface/src/components/modals/compareFolders.test.ts
+          bun test packages/interface/src/components/modals/CompareFoldersModal.test.tsx
           bun test packages/interface/src/components/WingsSidebar/hooks/wingItemUtils.test.ts
           bun test packages/interface/src/hooks/useDaemonStatus.test.ts
           bun test packages/interface/src/hooks/useModifierKeys.test.ts

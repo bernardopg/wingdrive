@@ -194,7 +194,13 @@
 		"mergeFailed_one": "{{count}} item não pôde ser mesclado",
 		"mergeFailed_other": "{{count}} itens não puderam ser mesclados",
 		"merged_one": "{{count}} item mesclado",
-		"merged_other": "{{count}} itens mesclados"
+		"merged_other": "{{count}} itens mesclados",
+		"trashFailed_one": "{{count}} cópia mais antiga não pôde ser movida para a lixeira",
+		"trashFailed_other": "{{count}} cópias mais antigas não puderam ser movidas para a lixeira",
+		"failedItems_one": "{{count}} item não pôde ser copiado.",
+		"failedItems_other": "{{count}} itens não puderam ser copiados.",
+		"skippedItems_one": "{{count}} item foi ignorado porque o destino já tem um item com esse nome.",
+		"skippedItems_other": "{{count}} itens foram ignorados porque o destino já tem itens com esses nomes."
 	},
 	"createLibrary": {
 		"chooseLocation": "Escolher local da biblioteca",
