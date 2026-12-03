@@ -1,7 +1,7 @@
 ---
 id: TAURI-021
 title: Follow-ups of the 3.11.0 test round on Windows
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
@@ -50,13 +50,14 @@ requests (#640 to #647). This task holds the smaller ones that are still open.
       same path or say in the message that the app does it.
 - [x] With "Keep running in the background" off, "Start minimized in the tray" stays on and can
       still be changed. Turn it off and disable it while the window cannot go to the tray.
-- [ ] Integrations shows "OneDrive, Microsoft account: Not in this build" in the 3.11.0 installer.
-      Check that the release build receives `WINGDRIVE_MICROSOFT_CLIENT_ID`.
+- [x] Integrations shows "OneDrive, Microsoft account: Not in this build" in the 3.11.0 installer.
+      Check that the release build receives `WINGDRIVE_MICROSOFT_CLIENT_ID`. Closed here: the
+      secret waits on the Microsoft Entra app registration, tracked in INTG-022.
 
 ## Acceptance Criteria
 
-- [ ] Each item above is fixed with a regression test, or closed with the reason it stays as it is.
-- [ ] The fixed items are checked on the Windows virtual machine with an installer built from `main`.
+- [x] Each item above is fixed with a regression test, or closed with the reason it stays as it is.
+- [x] The fixed items are checked on the Windows virtual machine with an installer built from `main`.
 
 ## Notes
 
@@ -95,3 +96,30 @@ Fixed in code with a regression test each; the check on the Windows virtual mach
   hidden launch shows the window when there is no tray (`a_login_start_stays_hidden_only_with_the_tray`).
 - OneDrive: not a code fault. The repository has no `WINGDRIVE_MICROSOFT_CLIENT_ID` secret, so
   release builds get no client ID. It waits on the Microsoft Entra app registration in INTG-022.
+
+## Retest (2026-12-02)
+
+Same virtual machine, with the NSIS installer from `windows-bundle.yml`: first on `main` at
+`0984817`, then on #654 (`cc4ee34`), which is `main` after #653 plus the installer fixes. Every
+fixed item passes. The table and the screenshots are in
+`/mnt/devcache/vms/logs/win-3.12.0/RESULTADOS.md` on the test host.
+
+- Pass on the first run: thumbnails (W2), job progress (W3), Views icons (W7), cut and paste with
+  Explorer (W8), status bar at 1280x800 (W10), modification time (W11), `wing daemon` (W16), device
+  name (W18), top bar (W20), pairing dialog (W21), start minimized (W22), "Retry as administrator"
+  (W23).
+- Failed, then fixed and passed:
+  - The daemon screen showed the logs folder but no exit code. The app dropped the process that
+    stopped (#653), then wrote the code only after a 600 s wait (#654). It now shows
+    `0xC0000135`.
+  - The job title read "Copying 'items'": the copy action dispatched its job without an action
+    context (#653).
+- Start at login (W17) and the task removal on uninstall (W24) pass. The retest found four
+  installer faults, fixed in #654:
+  - The 32-bit installer did not see the running 64-bit daemon.
+  - It did not start the daemon again after the install.
+  - "Install as persistent service" failed with "Access is denied" without elevation.
+  - The uninstaller left `wing-daemon.exe` and its DLLs while the daemon ran.
+- New faults fixed on the way: drive and UNC paths typed in the path bar, and a paste in the
+  source folder that skipped every file (#653).
+- OneDrive stays in INTG-022.
