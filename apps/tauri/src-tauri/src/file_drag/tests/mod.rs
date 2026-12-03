@@ -112,3 +112,68 @@ async fn relative_paths_and_gtk_failures_return_errors() {
 	assert_eq!(outcome.unwrap_err(), "GTK refused to start the drag");
 	assert_eq!(calls.lock().unwrap().len(), 1);
 }
+
+/// Runs the main loop until `done` holds, for at most five seconds.
+fn settle(done: impl Fn() -> bool) {
+	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+	while !done() && std::time::Instant::now() < deadline {
+		while gtk::events_pending() {
+			gtk::main_iteration();
+		}
+		std::thread::sleep(std::time::Duration::from_millis(10));
+	}
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn a_real_gtk_drag_offers_uris_and_drops_its_handlers_when_it_ends() {
+	use gtk::{
+		glib::{signal::signal_has_handler_pending, subclass::SignalId, StaticType},
+		prelude::*,
+	};
+
+	const CHILD_ENV: &str = "WINGDRIVE_TEST_GTK_DRAG_CHILD";
+	if std::env::var_os(CHILD_ENV).is_none() {
+		crate::test_support::run_on_private_display(
+			"file_drag::tests::a_real_gtk_drag_offers_uris_and_drops_its_handlers_when_it_ends",
+			CHILD_ENV,
+		);
+		return;
+	}
+
+	gtk::init().unwrap();
+	let window = gtk::Window::new(gtk::WindowType::Toplevel);
+	window.show_all();
+	settle(|| window.is_visible() && window.is_realized());
+	let widget: &gtk::Widget = window.upcast_ref();
+	let pending = |name: &str| {
+		let signal = SignalId::lookup(name, gtk::Widget::static_type()).unwrap();
+		signal_has_handler_pending(widget, signal, None, true)
+	};
+	assert!(!pending("drag-data-get") && !pending("drag-end"));
+
+	let context = super::drag_from(
+		widget,
+		vec!["file:///tmp/a%20b.txt".to_string()],
+		"text-x-generic",
+	)
+	.expect("GTK starts the drag on a mapped window");
+	let targets: Vec<String> = context
+		.list_targets()
+		.iter()
+		.map(|target| target.name().to_string())
+		.collect();
+	assert_eq!(targets, ["text/uri-list"]);
+	assert_eq!(context.drag_get_source_widget().as_ref(), Some(widget));
+	assert!(
+		pending("drag-data-get") && pending("drag-end"),
+		"the drag serves the URIs while it runs"
+	);
+
+	context.drag_cancel();
+	settle(|| !pending("drag-end"));
+	assert!(
+		!pending("drag-data-get") && !pending("drag-end"),
+		"a cancelled drag leaves no handler on the window"
+	);
+}

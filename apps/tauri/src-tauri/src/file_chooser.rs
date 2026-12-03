@@ -328,11 +328,10 @@ pub fn attach<R: Runtime>(app: &AppHandle<R>, broker: Option<Arc<Broker>>) {
 
 async fn serve(broker: Arc<Broker>) {
 	match portal::connect(zbus::connection::Builder::session(), broker).await {
-		Ok(connection) => {
+		Ok(_connection) => {
 			tracing::info!("Serving {}", portal::BUS_NAME);
 			// The connection serves requests while alive; hold it until the app exits.
 			std::future::pending::<()>().await;
-			drop(connection);
 		}
 		Err(error) => tracing::warn!(%error, "{} unavailable", portal::BUS_NAME),
 	}

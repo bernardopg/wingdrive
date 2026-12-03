@@ -733,3 +733,23 @@ async fn serve_thumb_rejects_bad_token_path_and_unsupported_media() {
 		StatusCode::NOT_FOUND
 	);
 }
+
+/// The app sends the shutdown signal when it exits; the server then stops and
+/// frees its port instead of serving files for a gone session.
+#[tokio::test]
+async fn shutdown_stops_the_server_and_frees_the_port() {
+	let dir = tempfile::tempdir().unwrap();
+	let (address, _, shutdown) = start_server(dir.path().to_path_buf()).await.unwrap();
+	let response = request(&address, "/file?path=/x&token=wrong", None).await;
+	assert!(response.starts_with(b"HTTP/1.1 403"));
+
+	shutdown.send(()).await.unwrap();
+	let host = address.trim_start_matches("http://").to_string();
+	tokio::time::timeout(std::time::Duration::from_secs(5), async {
+		while tokio::net::TcpStream::connect(&host).await.is_ok() {
+			tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+		}
+	})
+	.await
+	.expect("the server keeps listening after shutdown");
+}

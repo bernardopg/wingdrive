@@ -8,7 +8,7 @@ priority: High
 milestone: M2
 sprint: S06
 tags: [coverage, testing, desktop]
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -395,3 +395,155 @@ conhecidas em áreas dependentes de runtime gráfico/native (ex.: `main.rs`,
 ## Sprint (2026-12-02)
 
 Carried over from S05, which ended on 2026-11-25, to S06.
+
+## Coverage pass 2026-12-03
+
+Branch `test/cov-07-desktop`, from `origin/main` at `cbbe38a18`.
+
+### GTK clipboard test
+
+`clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists` now creates the files it
+copies in a temporary folder instead of pointing at paths that may not exist. It runs under
+Xvfb, as the collector runs it. The Xvfb harness moved to
+`test_support::run_on_private_display`, which the new GTK drag test also uses.
+
+### Tests added or extended
+
+- `main/tests/ipc.rs`: `every_registered_command_answers_the_webview` builds the app through
+  `with_commands`, invokes every registered command over the mock IPC (except
+  `read_file_clipboard`, which waits for the GTK main loop) and checks that none is missing, plus
+  the answers of the commands that need no daemon (`check_daemon_installed`,
+  `uninstall_daemon_service` with a recording `systemctl`, `install_update`, `updater_info`,
+  `list_windows`, `list_network_mounts`, and others).
+- `main/tests/startup.rs`: `runtime_config_reads_the_process_environment` (child process with
+  `WINGDRIVE_DATA_DIR` and `WINGDRIVE_INSTANCE`).
+- `updates/tests/http.rs`: `the_startup_check_announces_each_release_once` serves
+  `org.freedesktop.Notifications` on a private bus and checks one announcement per release, and
+  no announcement for the same version, a 204, a broken manifest, a refused notification or a
+  missing notifier.
+- `filemanager1/tests/private_bus.rs`: `serve_claims_the_name_only_while_wingdrive_is_the_file_manager`
+  (another default file manager, no session bus, and a served `ShowFolders` call).
+- `file_chooser/tests/bus.rs`: `the_backend_starts_from_the_session_environment` (override off,
+  no bus, name claimed, `attach`, MIME filter globs from the child's XDG data dirs, cancel).
+  `picker_commands_restrict_windows_and_return_the_selected_file` also covers
+  `file_chooser_cancel`.
+- `background.rs`: `the_logs_folder_opens_from_the_tray_and_the_settings` (tray item and command,
+  opener failure, data dir that is a file); `autostart_file_is_written_and_removed` also covers
+  `restore_autostart`.
+- `file_drag/tests/mod.rs`: `a_real_gtk_drag_offers_uris_and_drops_its_handlers_when_it_ends`
+  starts a real GTK drag on Xvfb, checks the `text/uri-list` target and the source widget,
+  cancels it and checks that both signal handlers are gone. It is `#[ignore = "needs a display"]`
+  and `scripts/coverage-rust.sh` now runs it next to the clipboard test.
+- `windows.rs`: `a_shrunk_window_is_centered_on_the_work_area_with_its_frame` and
+  `fitting_needs_a_monitor_and_resizes_only_a_window_too_large`.
+- `server/tests/mod.rs`: `shutdown_stops_the_server_and_frees_the_port`.
+- `terminal.rs`: the terminal test also checks `terminal_follow` on an open session.
+- `gvfs/tests/mod.rs`: `mount_labels_name_each_backend`.
+- `file-opening-linux/src/desktop_entry.rs`: `values_unescape_the_spec_sequences_and_keep_unknown_ones`,
+  `quoted_exec_arguments_take_escapes_and_empty_quotes`,
+  `single_uri_codes_and_the_entry_path_expand_per_file`.
+
+### Refactors that make the code testable
+
+- `main.rs`: command registration moved from `main()` to `with_commands<R: Runtime>`, so tests
+  build the same handler; `install_daemon_service` is generic over the runtime.
+- `updates.rs`: `spawn_startup_check` calls `spawn_startup_check_after(app, enabled, delay)`, and
+  the body is `announce_update`.
+- `windows.rs`: `fit_to_work_area` reads the monitor and calls `fit_into`, which uses the pure
+  `fitted_bounds`. The frame size now uses `saturating_sub`: the old `outer - inner` would
+  overflow if a window system reported an inner size larger than the outer one. This is
+  hardening; it was not reproduced on a real platform, so it has no BUGS.md entry.
+- `filemanager1.rs` and `file_chooser.rs`: `serve` and `try_serve` are generic over the runtime.
+  The unreachable code after `std::future::pending().await` (a `drop` of the connection) was
+  removed; the connection is held by a binding until the app exits.
+- `file_drag.rs`: the GTK half of `begin_gtk_drag` is `drag_from(widget, uris, icon)`.
+
+No defect was confirmed in this pass, so BUGS.md is unchanged.
+
+### Measurement
+
+Focused llvm-cov runs through `cargo-serial`, the same runners as the collector:
+
+```bash
+cargo llvm-cov clean --profraw-only
+cargo llvm-cov --no-report --locked -p wingdrive --bin WingDrive
+cargo llvm-cov --no-report --locked -p wingdrive --bin WingDrive -- --ignored --exact \
+	clipboard::tests::clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists \
+	file_drag::tests::a_real_gtk_drag_offers_uris_and_drops_its_handlers_when_it_ends
+cargo llvm-cov --no-report --locked -p file-opening-linux -p file-opening \
+	-p file-clipboard-windows -p wing-tauri-core
+cargo llvm-cov report --lcov --output-path coverage/cov07-1203/after.lcov
+python3 scripts/coverage-report.py coverage/cov07-1203/after-norm coverage/cov07-1203/after.lcov.norm
+```
+
+The before run used a clean worktree at `49fd1fcdb` (the clipboard fix) and the same commands
+(the drag test did not exist). The shared build dir attributes unchanged dependency crates to
+whichever worktree compiled them first, so both LCOV files had their `SF:` paths rewritten to the
+measured worktree before `coverage-report.py` ran (`*.lcov.norm`).
+
+| Desktop component (`coverage-report.py`) | Covered / lines | Line coverage |
+| --- | --- | --- |
+| Before (`49fd1fcdb`) | 6,175 / 6,929 | 89.1% |
+| After | 6,501 / 7,055 | 92.1% |
+
+Uncovered lines went from 754 to 554. The line total grew because the refactors add
+instrumented lines (`with_commands`, `fit_into`, `drag_from`, the split updater check). Both
+runs under-count against the full collector: they skip the CLI, core and server test binaries,
+and `start_daemon_integration_tests::named_instance_spawns_isolated_reachable_daemon` fails in
+both because `target/debug/wing-daemon` was not built in these worktrees, so the daemon spawn
+lines it covers in CI (`main.rs` around `start_daemon_process` and `spawn_daemon`) count as
+uncovered here. CI reported 8,035 / 8,910 (90.2%) on a different scope.
+
+| File | Uncovered before | Uncovered after |
+| --- | --- | --- |
+| `src-tauri/src/main.rs` | 274 | 244 |
+| `src-tauri/src/windows.rs` | 47 | 36 |
+| `src-tauri/src/file_chooser.rs` | 40 | 16 |
+| `src-tauri/src/background.rs` | 39 | 19 |
+| `src-tauri/src/file_drag.rs` | 34 | 20 |
+| `src-tauri/src/updates.rs` | 34 | 7 |
+| `src-tauri/src/server.rs` | 32 | 28 |
+| `src-tauri/src/terminal.rs` | 25 | 24 |
+| `src-tauri/src/filemanager1.rs` | 25 | 3 |
+| `src-tauri/src/notifications.rs` | 20 | 18 |
+| `src-tauri/src/gvfs.rs` | 19 | 12 |
+| `src-tauri/src/file_chooser/portal.rs` | 16 | 4 |
+| `crates/file-opening-linux/src/lib.rs` | 16 | 9 |
+| `crates/file-opening-linux/src/desktop_entry.rs` | 12 | 4 |
+| `src-tauri/src/files.rs` | 14 | 11 |
+| `src-tauri/src/network_discovery.rs` | 10 | 6 |
+
+### What is still uncovered, and why
+
+- `main()` (about 150 lines) and `handle_menu_event`: they build the real Wry app, the tray and
+  the native menu. They need a display, a tray host and the Wry runtime; only the native smoke
+  run exercises them.
+- 33 `#[tauri::command]` lines: the attribute line counts as covered only when the command's
+  arguments and managed state resolve. The registration test calls each command without
+  arguments; the command bodies are covered by their direct tests.
+- `file_drag.rs`: the `drag-data-get` handler runs only when another window accepts the drop,
+  which needs a synthesized pointer release; `begin_gtk_drag` needs `gtk_window()`, which the
+  mock runtime does not implement; the "GTK refused to start the drag" branch did not occur on
+  Xvfb.
+- `windows.rs`: the monitor branch of `fit_to_work_area` and `monitor_area` (the mock runtime has
+  no monitor), window event handlers (the mock emits no window events), and `map_err` lines of
+  window creation.
+- `notifications.rs`: the portal path needs a Flatpak sandbox (`/.flatpak-info`).
+- `updates.rs`: `app.restart()` after a real install, and the Windows and macOS channel branches.
+- `main.rs` daemon lines: `install_daemon_service` success needs the daemon binary next to the
+  test executable; the event subscription and `daemon_request` error lines need a daemon that
+  fails mid-stream.
+- `server.rs` and `terminal.rs`: defensive `map_err` and logging lines for I/O failures that
+  the tests cannot force without fault injection.
+- Small remainders in `file-opening-linux`, `gvfs.rs`, `files.rs`, `keybinds.rs`, `launch.rs`
+  and `scheduled_task.rs`: platform error paths of external tools.
+
+The 100% criterion stays open.
+
+### Checks
+
+- `cargo clippy --locked -p wingdrive -p file-opening-linux --all-targets -- -D warnings`
+- `cargo fmt --all -- --check`: only the known drift in `apps/cli/src/tests/*`, `admin.rs`,
+  `admin/tests/mod.rs` and `crates/wing-elevate`.
+- The instrumented runs above: `WingDrive` 354 passed, 1 failed (the `wing-daemon`
+  precondition), 3 ignored; the two GTK tests on Xvfb passed; the crate tests passed.

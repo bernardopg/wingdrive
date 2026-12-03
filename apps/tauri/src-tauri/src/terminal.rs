@@ -730,6 +730,9 @@ mod tests {
 			.expect("the shell did not exit");
 		let second = open(dir.path().to_str().unwrap()).unwrap();
 		assert_eq!(second.id, opened.id + 1);
+		// The explorer's folder follows into an open terminal; a relative path is refused.
+		assert!(terminal_follow(app.state(), second.id, dir.path().display().to_string()).unwrap());
+		assert!(!terminal_follow(app.state(), second.id, "relative".into()).unwrap());
 		assert_eq!(sessions.close_window("main"), 2);
 		assert_eq!(sessions.close_window("main"), 0);
 	}

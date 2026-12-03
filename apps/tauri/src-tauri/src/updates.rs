@@ -173,51 +173,67 @@ fn remember_notified(path: &std::path::Path, version: &str) {
 	let _ = std::fs::write(path, version);
 }
 
+/// How long the startup check leaves to the window and the daemon.
+const STARTUP_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Checks for a new release once after startup and tells the user about it with a desktop
 /// notification, once per version: a restart does not repeat it.
 pub fn spawn_startup_check<R: Runtime>(app: AppHandle<R>, enabled: bool) {
+	spawn_startup_check_after(app, enabled, STARTUP_DELAY);
+}
+
+/// The startup check after `delay`; `None` when it is off or already ran.
+fn spawn_startup_check_after<R: Runtime>(
+	app: AppHandle<R>,
+	enabled: bool,
+	delay: std::time::Duration,
+) -> Option<tauri::async_runtime::JoinHandle<()>> {
 	if !enabled || STARTUP_CHECK_DONE.swap(true, Ordering::SeqCst) {
-		return;
+		return None;
 	}
-	tauri::async_runtime::spawn(async move {
-		// Leave the first seconds to the window and the daemon.
-		tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-		match find_update(&app).await {
-			Ok(Some(update)) => {
-				tracing::info!(version = %update.version, "Update available");
-				let notified = app
-					.path()
-					.app_data_dir()
-					.ok()
-					.map(|dir| dir.join(NOTIFIED_FILE));
-				if notified
-					.as_deref()
-					.is_some_and(|path| already_notified(path, &update.version))
-				{
-					return;
-				}
-				let request = NotificationRequest {
-					title: format!("WingDrive {} is available", update.version),
-					body: notification_body(channel()).to_string(),
-					kind: NotificationKind::Info,
-					open_label: None,
-				};
-				if let Some(notifier) = app.try_state::<Notifier>() {
-					match notifier.send(&app, &request).await {
-						Ok(_) => {
-							if let Some(path) = &notified {
-								remember_notified(path, &update.version);
-							}
+	Some(tauri::async_runtime::spawn(async move {
+		tokio::time::sleep(delay).await;
+		announce_update(&app).await;
+	}))
+}
+
+/// Tells the user about a newer release unless they already heard of that version.
+async fn announce_update<R: Runtime>(app: &AppHandle<R>) {
+	match find_update(app).await {
+		Ok(Some(update)) => {
+			tracing::info!(version = %update.version, "Update available");
+			let notified = app
+				.path()
+				.app_data_dir()
+				.ok()
+				.map(|dir| dir.join(NOTIFIED_FILE));
+			if notified
+				.as_deref()
+				.is_some_and(|path| already_notified(path, &update.version))
+			{
+				return;
+			}
+			let request = NotificationRequest {
+				title: format!("WingDrive {} is available", update.version),
+				body: notification_body(channel()).to_string(),
+				kind: NotificationKind::Info,
+				open_label: None,
+			};
+			if let Some(notifier) = app.try_state::<Notifier>() {
+				match notifier.send(app, &request).await {
+					Ok(_) => {
+						if let Some(path) = &notified {
+							remember_notified(path, &update.version);
 						}
-						Err(error) => tracing::debug!(%error, "Update notification not shown"),
 					}
+					Err(error) => tracing::debug!(%error, "Update notification not shown"),
 				}
 			}
-			Ok(None) => tracing::debug!("WingDrive is up to date"),
-			// Offline or the release server is unreachable: try again next start.
-			Err(error) => tracing::debug!(%error, "Update check failed"),
 		}
-	});
+		Ok(None) => tracing::debug!("WingDrive is up to date"),
+		// Offline or the release server is unreachable: try again next start.
+		Err(error) => tracing::debug!(%error, "Update check failed"),
+	}
 }
 
 #[cfg(test)]

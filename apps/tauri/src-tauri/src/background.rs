@@ -826,6 +826,18 @@ mod tests {
 			assert_eq!(DesktopSettingsState::load(Path::new(&config)).get(), on);
 			set_desktop_settings(app.state(), DesktopSettings::default()).unwrap();
 			assert!(!file.exists());
+
+			// Each start writes the entry again while the switch is on, and only then.
+			restore_autostart(&DesktopSettings::default());
+			assert!(!file.exists());
+			restore_autostart(&on);
+			assert!(file.exists());
+			// A login entry that cannot be written does not stop the start.
+			std::fs::remove_file(&file).unwrap();
+			std::fs::remove_dir(file.parent().unwrap()).unwrap();
+			std::fs::write(file.parent().unwrap(), "not a folder").unwrap();
+			restore_autostart(&on);
+			assert!(!file.exists());
 			return;
 		}
 		let config = tempfile::tempdir().unwrap();
@@ -973,6 +985,98 @@ mod tests {
 		assert!(
 			entry.contains("Exec=\"/opt/Wing Drive/WingDrive\"\n"),
 			"{entry}"
+		);
+	}
+
+	/// The tray item and the settings button open the daemon's logs folder with
+	/// the desktop's opener. The child's PATH holds only a recording `xdg-open`.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn the_logs_folder_opens_from_the_tray_and_the_settings() {
+		use std::os::unix::fs::PermissionsExt;
+
+		const CHILD_ENV: &str = "WINGDRIVE_TEST_LOGS_FOLDER";
+		if let Some(root) = std::env::var_os(CHILD_ENV).map(PathBuf::from) {
+			let opened = root.join("opened");
+			let opened_lines = || std::fs::read_to_string(&opened).unwrap_or_default();
+			let data = root.join("data");
+
+			// Without settings there is no data folder to look in.
+			on_tray_menu(tauri::test::mock_app().handle(), "tray-logs");
+
+			let app = app_with_settings(&data);
+			on_tray_menu(app.handle(), "tray-logs");
+			let logs = logs_folder_in(&data);
+			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+			while opened_lines().is_empty() {
+				assert!(
+					std::time::Instant::now() < deadline,
+					"the tray never opened the folder"
+				);
+				std::thread::sleep(std::time::Duration::from_millis(20));
+			}
+			assert_eq!(opened_lines(), format!("{}\n", logs.display()));
+			assert!(logs.is_dir());
+
+			let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::DaemonState {
+				started_by_us: false,
+				socket_addr: "127.0.0.1:9".into(),
+				data_dir: data.clone(),
+				base_data_dir: data.clone(),
+				instance: None,
+				server_url: None,
+				server_token: None,
+				server_shutdown: None,
+				daemon_process: None,
+				startup_exit_code: None,
+			}));
+			app.manage(state.clone());
+			tauri::async_runtime::block_on(crate::open_daemon_logs_folder(app.state())).unwrap();
+			assert_eq!(opened_lines(), format!("{0}\n{0}\n", logs.display()));
+
+			// An opener that fails is reported to the settings page.
+			std::fs::write(root.join("fail"), "").unwrap();
+			let error = tauri::async_runtime::block_on(crate::open_daemon_logs_folder(app.state()))
+				.unwrap_err();
+			assert!(
+				error.starts_with(&format!("Could not open {}", logs.display())),
+				"{error}"
+			);
+			// A data folder that is a file cannot hold the logs.
+			let file = root.join("file");
+			std::fs::write(&file, "").unwrap();
+			tauri::async_runtime::block_on(state.write()).data_dir = file.clone();
+			assert!(
+				tauri::async_runtime::block_on(crate::open_daemon_logs_folder(app.state()))
+					.is_err()
+			);
+			let blocked = app_with_settings(&file);
+			on_tray_menu(blocked.handle(), "tray-logs");
+			std::thread::sleep(std::time::Duration::from_millis(200));
+			assert!(!logs_folder_in(&file).exists());
+			return;
+		}
+
+		let root = tempfile::tempdir().unwrap();
+		let bin = root.path().join("bin");
+		std::fs::create_dir_all(&bin).unwrap();
+		let opener = bin.join("xdg-open");
+		std::fs::write(
+			&opener,
+			"#!/bin/sh\n[ -e \"$WINGDRIVE_TEST_LOGS_FOLDER/fail\" ] && exit 1\nprintf '%s\\n' \"$1\" >> \"$WINGDRIVE_TEST_LOGS_FOLDER/opened\"\n",
+		)
+		.unwrap();
+		std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
+		crate::test_support::run_child_test(
+			"background::tests::the_logs_folder_opens_from_the_tray_and_the_settings",
+			|command| {
+				command
+					.env(CHILD_ENV, root.path())
+					.env("HOME", root.path())
+					.env("PATH", &bin)
+					.env_remove("APPDIR")
+					.env_remove("APPIMAGE");
+			},
 		);
 	}
 }

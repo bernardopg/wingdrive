@@ -542,23 +542,50 @@ pub fn fit_to_work_area<R: Runtime>(window: &WebviewWindow<R>) {
 		return;
 	};
 	let area = monitor.work_area();
-	let Some((width, height)) = fitted_inner_size(
+	fit_into(
+		window,
 		(outer.width, outer.height),
 		(inner.width, inner.height),
-		(area.size.width, area.size.height),
-	) else {
+		(
+			(area.position.x, area.position.y),
+			(area.size.width, area.size.height),
+		),
+	);
+}
+
+/// Resizes `window` and centers it on `area` when its frame does not fit there.
+fn fit_into<R: Runtime>(
+	window: &WebviewWindow<R>,
+	outer: (u32, u32),
+	inner: (u32, u32),
+	area: MonitorArea,
+) {
+	let Some(((width, height), (x, y))) = fitted_bounds(outer, inner, area) else {
 		return;
 	};
 	if window
 		.set_size(tauri::PhysicalSize::new(width, height))
-		.is_err()
+		.is_ok()
 	{
-		return;
+		let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 	}
-	let (frame_width, frame_height) = (outer.width - inner.width, outer.height - inner.height);
-	let x = area.position.x + (area.size.width.saturating_sub(width + frame_width) / 2) as i32;
-	let y = area.position.y + (area.size.height.saturating_sub(height + frame_height) / 2) as i32;
-	let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+/// The inner size and outer position that center a window with this frame on
+/// `area`, or `None` when it already fits.
+fn fitted_bounds(
+	outer: (u32, u32),
+	inner: (u32, u32),
+	area: MonitorArea,
+) -> Option<((u32, u32), (i32, i32))> {
+	let (width, height) = fitted_inner_size(outer, inner, area.1)?;
+	let frame = (
+		outer.0.saturating_sub(inner.0),
+		outer.1.saturating_sub(inner.1),
+	);
+	let x = area.0 .0 + (area.1 .0.saturating_sub(width + frame.0) / 2) as i32;
+	let y = area.0 .1 + (area.1 .1.saturating_sub(height + frame.1) / 2) as i32;
+	Some(((width, height), (x, y)))
 }
 
 /// The inner size that keeps a window with this frame inside `area`, or `None` when it fits.
@@ -876,6 +903,40 @@ mod tests {
 			fitted_inner_size((1408, 789), (1400, 750), (1920, 1032)),
 			None
 		);
+	}
+
+	#[test]
+	fn a_shrunk_window_is_centered_on_the_work_area_with_its_frame() {
+		// A second monitor at x 1920 whose work area starts below a 32 pixel top panel.
+		let area = ((1920, 32), (1280, 768));
+		assert_eq!(
+			fitted_bounds((1408, 789), (1400, 750), area),
+			Some(((1272, 729), (1920, 32)))
+		);
+		// Only the height is too large: the width keeps its size and the window is centered.
+		assert_eq!(
+			fitted_bounds((1008, 789), (1000, 750), area),
+			Some(((1000, 729), (2056, 32)))
+		);
+		assert_eq!(fitted_bounds((1008, 700), (1000, 661), area), None);
+		// A window system that reports no frame, or an inner size above the outer one,
+		// still gets a position inside the area.
+		assert_eq!(
+			fitted_bounds((1400, 900), (1500, 950), area),
+			Some(((1280, 768), (1920, 32)))
+		);
+	}
+
+	#[test]
+	fn fitting_needs_a_monitor_and_resizes_only_a_window_too_large() {
+		let app = tauri::test::mock_app();
+		let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+			.build()
+			.unwrap();
+		// The mock runtime reports no monitor, as a headless session does.
+		fit_to_work_area(&window);
+		fit_into(&window, (1408, 789), (1400, 750), ((0, 0), (1280, 752)));
+		fit_into(&window, (800, 600), (792, 561), ((0, 0), (1280, 752)));
 	}
 
 	#[test]

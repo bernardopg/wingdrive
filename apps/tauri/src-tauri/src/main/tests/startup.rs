@@ -54,6 +54,29 @@ fn runtime_config_comes_from_the_data_dir_and_instance_values() {
 	}
 }
 
+/// `main` reads the two variables from the process environment; the child gets its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn runtime_config_reads_the_process_environment() {
+	const CHILD_ENV: &str = "WINGDRIVE_TEST_RUNTIME_ENV";
+	if std::env::var_os(CHILD_ENV).is_some() {
+		let config = crate::daemon_runtime_config().unwrap();
+		assert_eq!(config.base_data_dir, PathBuf::from("/srv/wing"));
+		assert_eq!(config.data_dir, PathBuf::from("/srv/wing/instances/dev"));
+		assert_eq!(config.instance.as_deref(), Some("dev"));
+		return;
+	}
+	crate::test_support::run_child_test(
+		"command_tests::startup::runtime_config_reads_the_process_environment",
+		|command| {
+			command
+				.env(CHILD_ENV, "1")
+				.env("WINGDRIVE_DATA_DIR", "/srv/wing")
+				.env("WINGDRIVE_INSTANCE", "dev");
+		},
+	);
+}
+
 #[test]
 fn instance_names_are_limited_in_length() {
 	let longest = "a".repeat(64);
