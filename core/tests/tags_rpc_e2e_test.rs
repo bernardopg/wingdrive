@@ -444,3 +444,134 @@ async fn a_tag_cannot_be_its_own_parent() -> Result<()> {
 	harness.shutdown().await?;
 	Ok(())
 }
+
+async fn tag_named(harness: &IndexingHarness, name: &str) -> Result<Option<Uuid>> {
+	Ok(entities::tag::Entity::find()
+		.filter(entities::tag::Column::CanonicalName.eq(name))
+		.one(harness.library.db().conn())
+		.await?
+		.map(|tag| tag.uuid))
+}
+
+#[tokio::test]
+async fn tags_created_with_targets_are_applied_or_not_created_at_all() -> Result<()> {
+	let harness = indexed_notes().await?;
+	let (alpha, alpha_content) = entry_of(&harness, "alpha").await?;
+	let (beta, _) = entry_of(&harness, "beta").await?;
+	let beta_id = entities::entry::Entity::find()
+		.filter(entities::entry::Column::Uuid.eq(beta))
+		.one(harness.library.db().conn())
+		.await?
+		.expect("beta is indexed")
+		.id;
+
+	// Content targets tag every copy of the content.
+	let shared = rpc(
+		&harness,
+		"action:tags.create.input",
+		json!({
+			"canonical_name": "Shared",
+			"namespace": "work",
+			"aliases": [],
+			"apply_to": { "type": "Content", "ids": [alpha_content] },
+		}),
+	)
+	.await?;
+	assert_eq!(shared["namespace"], "work");
+	assert_eq!(
+		shared["message"],
+		"Created tag 'Shared' in namespace 'work'"
+	);
+	let shared: Uuid = serde_json::from_value(shared["tag_id"].clone())?;
+	assert_eq!(
+		files_by_tag(&harness, shared, false).await?,
+		names(&["alpha", "alpha-copy"])
+	);
+
+	// Entry targets, by database ID and by UUID, tag only that file.
+	let by_id = rpc(
+		&harness,
+		"action:tags.create.input",
+		json!({
+			"canonical_name": "ById",
+			"aliases": [],
+			"apply_to": { "type": "Entry", "ids": [beta_id] },
+		}),
+	)
+	.await?;
+	assert_eq!(by_id["message"], "Created tag 'ById'");
+	let by_id: Uuid = serde_json::from_value(by_id["tag_id"].clone())?;
+	assert_eq!(
+		files_by_tag(&harness, by_id, false).await?,
+		names(&["beta"])
+	);
+	let by_uuid = rpc(
+		&harness,
+		"action:tags.create.input",
+		json!({
+			"canonical_name": "ByUuid",
+			"aliases": [],
+			"apply_to": { "type": "EntryUuid", "ids": [alpha] },
+		}),
+	)
+	.await?;
+	let by_uuid: Uuid = serde_json::from_value(by_uuid["tag_id"].clone())?;
+	assert_eq!(
+		files_by_tag(&harness, by_uuid, false).await?,
+		names(&["alpha"])
+	);
+	assert_eq!(applications_of(&harness, by_uuid).await?, 1);
+
+	// Targets that do not exist refuse the whole request: no tag is left behind.
+	let missing = Uuid::new_v4();
+	let error = rpc(
+		&harness,
+		"action:tags.create.input",
+		json!({
+			"canonical_name": "Ghost",
+			"aliases": [],
+			"apply_to": { "type": "EntryUuid", "ids": [alpha, missing] },
+		}),
+	)
+	.await
+	.unwrap_err()
+	.to_string();
+	assert!(error.contains(&missing.to_string()), "{error}");
+	assert_eq!(tag_named(&harness, "Ghost").await?, None);
+	let error = rpc(
+		&harness,
+		"action:tags.create.input",
+		json!({
+			"canonical_name": "Lost",
+			"aliases": [],
+			"apply_to": { "type": "Entry", "ids": [i32::MAX] },
+		}),
+	)
+	.await
+	.unwrap_err()
+	.to_string();
+	assert!(error.contains("not found"), "{error}");
+	assert_eq!(tag_named(&harness, "Lost").await?, None);
+	assert_eq!(applications_of(&harness, by_uuid).await?, 1);
+
+	// Empty target lists are refused before anything runs.
+	for kind in ["Content", "Entry", "EntryUuid"] {
+		let error = rpc(
+			&harness,
+			"action:tags.create.input",
+			json!({
+				"canonical_name": "Empty",
+				"aliases": [],
+				"apply_to": { "type": kind, "ids": [] },
+			}),
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(error.contains("cannot be empty"), "{kind}: {error}");
+	}
+	assert_eq!(tag_named(&harness, "Empty").await?, None);
+
+	harness.shutdown().await?;
+	Ok(())
+}

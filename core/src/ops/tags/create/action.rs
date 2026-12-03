@@ -50,6 +50,27 @@ impl LibraryAction for CreateTagAction {
 			.device_id()
 			.map_err(|error| ActionError::Internal(format!("Failed to get device ID: {error}")))?;
 
+		// Resolve entry targets before anything is written, so a request naming an
+		// entry that does not exist leaves no tag behind.
+		let entry_targets = match &self.input.apply_to {
+			Some(ApplyToTargets::Entry(entry_ids)) => {
+				let mut uuids = Vec::with_capacity(entry_ids.len());
+				for &entry_id in entry_ids {
+					uuids.push(
+						lookup_entry_uuid(library.db().conn(), entry_id)
+							.await
+							.map_err(ActionError::InvalidInput)?,
+					);
+				}
+				Some(uuids)
+			}
+			Some(ApplyToTargets::EntryUuid(entry_uuids)) => {
+				ensure_entries_exist(library.db().conn(), entry_uuids).await?;
+				Some(entry_uuids.clone())
+			}
+			Some(ApplyToTargets::Content(_)) | None => None,
+		};
+
 		// Create the semantic tag with all optional fields
 		let tag_entity = semantic_tag_manager
 			.create_tag_entity_full(
@@ -149,17 +170,8 @@ impl LibraryAction for CreateTagAction {
 						}
 					}
 				}
-				ApplyToTargets::Entry(entry_ids) => {
-					// Apply to specific entries
-					for &entry_id in entry_ids {
-						// Look up entry UUID from database ID
-						let entry_uuid = lookup_entry_uuid(&library.db().conn(), entry_id)
-							.await
-							.map_err(|e| {
-								ActionError::Internal(format!("Failed to lookup entry UUID: {}", e))
-							})?;
-
-						// Apply the tag
+				ApplyToTargets::Entry(_) | ApplyToTargets::EntryUuid(_) => {
+					for &entry_uuid in entry_targets.iter().flatten() {
 						let models = metadata_manager
 							.apply_semantic_tags_to_entry(
 								entry_uuid,
@@ -178,52 +190,6 @@ impl LibraryAction for CreateTagAction {
 						crate::ops::tags::apply::action::sync_tag_associations(&library, &models)
 							.await?;
 
-						affected_entry_uuids.push(entry_uuid);
-					}
-				}
-				ApplyToTargets::EntryUuid(entry_uuids) => {
-					// Batch-validate all entry UUIDs exist before applying
-					use crate::infra::db::entities::entry;
-					use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-					let existing_entries: std::collections::HashSet<Uuid> = entry::Entity::find()
-						.filter(entry::Column::Uuid.is_in(entry_uuids.clone()))
-						.all(library.db().conn())
-						.await
-						.map_err(|e| {
-							ActionError::Internal(format!("Failed to validate entry UUIDs: {}", e))
-						})?
-						.into_iter()
-						.filter_map(|e| e.uuid)
-						.collect();
-
-					let missing: Vec<&Uuid> = entry_uuids
-						.iter()
-						.filter(|uuid| !existing_entries.contains(uuid))
-						.collect();
-					if !missing.is_empty() {
-						return Err(ActionError::InvalidInput(format!(
-							"Entries not found: {:?}",
-							missing
-						)));
-					}
-
-					for &entry_uuid in entry_uuids {
-						let models = metadata_manager
-							.apply_semantic_tags_to_entry(
-								entry_uuid,
-								vec![tag_application.clone()],
-								device_id,
-							)
-							.await
-							.map_err(|e| {
-								ActionError::Internal(format!(
-									"Failed to apply tag to entry: {}",
-									e
-								))
-							})?;
-						crate::ops::tags::apply::action::sync_tag_associations(&library, &models)
-							.await?;
 						affected_entry_uuids.push(entry_uuid);
 					}
 				}
@@ -257,6 +223,36 @@ impl LibraryAction for CreateTagAction {
 
 // Register library action
 crate::register_library_action!(CreateTagAction, "tags.create");
+
+/// Fails with the UUIDs that name no entry.
+async fn ensure_entries_exist(
+	db: &sea_orm::DatabaseConnection,
+	entry_uuids: &[Uuid],
+) -> Result<(), ActionError> {
+	use crate::infra::db::entities::entry;
+	use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+	let existing: std::collections::HashSet<Uuid> = entry::Entity::find()
+		.filter(entry::Column::Uuid.is_in(entry_uuids.to_vec()))
+		.all(db)
+		.await
+		.map_err(|e| ActionError::Internal(format!("Failed to validate entry UUIDs: {}", e)))?
+		.into_iter()
+		.filter_map(|e| e.uuid)
+		.collect();
+	let missing: Vec<&Uuid> = entry_uuids
+		.iter()
+		.filter(|uuid| !existing.contains(uuid))
+		.collect();
+	if missing.is_empty() {
+		Ok(())
+	} else {
+		Err(ActionError::InvalidInput(format!(
+			"Entries not found: {:?}",
+			missing
+		)))
+	}
+}
 
 /// Look up entry UUID from entry database ID
 async fn lookup_entry_uuid(

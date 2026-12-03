@@ -74,18 +74,23 @@ impl FilterBuilder {
 		self
 	}
 
-	/// Apply location filter
+	/// Filter to files inside any of the given locations.
 	pub fn locations(mut self, locations: &Option<Vec<uuid::Uuid>>) -> Self {
 		if let Some(locs) = locations {
 			if !locs.is_empty() {
-				// TODO: Add location filtering when location_id is available in entry table
-				// let mut location_condition = Condition::any();
-				// for location_id in locs {
-				//     location_condition = location_condition.add(
-				//         crate::infra::db::entities::entry::Column::LocationId.eq(*location_id)
-				//     );
-				// }
-				// self.condition = self.condition.add(location_condition);
+				let uuid_list = locs
+					.iter()
+					.map(uuid_to_sqlite_blob_literal)
+					.collect::<Vec<_>>()
+					.join(",");
+				self.condition = self.condition.add(Expr::cust(format!(
+					"entries.id IN (\
+					    SELECT ec.descendant_id FROM entry_closure ec \
+					    INNER JOIN locations l ON ec.ancestor_id = l.entry_id \
+					    WHERE ec.depth > 0 AND l.uuid IN ({})\
+					)",
+					uuid_list
+				)));
 			}
 		}
 		self
