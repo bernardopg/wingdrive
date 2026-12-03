@@ -47,6 +47,22 @@ async fn create_test_directory(path: &Path) -> Result<(), std::io::Error> {
 	Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn secure_directory_delete_leaves_symlink_targets_untouched() -> anyhow::Result<()> {
+	let root = tempfile::tempdir_in("/dev/shm")?;
+	let selected = root.path().join("selected");
+	let original = root.path().join("keep.txt");
+	create_test_directory(&selected).await?;
+	create_test_file(&original, "keep these bytes").await?;
+	fs::symlink(&original, selected.join("subdir/keep-link")).await?;
+
+	LocalDeleteStrategy.secure_delete(&selected).await?;
+	assert!(!selected.exists());
+	assert_eq!(fs::read(&original).await?, b"keep these bytes");
+	Ok(())
+}
+
 #[tokio::test]
 async fn test_local_delete_strategy_permanent() {
 	// Setup test environment

@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -128,3 +128,25 @@ passed in two serial instrumented runs. Logs are in
 
 Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): `core/src/ops/files` 73.7% (7,142 /
 9,689) at module level. The 80% criterion stays open; it also needs the per-file list.
+
+## Evidence 2026-12-03
+
+Run 46778484523 (`a8cf40e`) covers 7,142 / 9,689 lines of `core/src/ops/files/` counting inline
+tests, and 5,311 / 7,851 production lines (67.6%) with the Rust test exclusions of
+`scripts/coverage-report.py`.
+
+New cases: browsing (`core/tests/files_rpc/browsing.rs`), filesystem actions
+(`core/tests/files_rpc/filesystem.rs`), cloud listing and copies (`files_cloud_delete_test`),
+duplicate detection, delete strategies and undo. `file_undo_test` and `files_rpc_e2e_test` join the
+serial group of `scripts/ci-rust.sh`. They found five defects, fixed with regression tests (BUGS.md,
+2026-12-03): a copy from a content ID failed for files below a location root, a cloud folder listing
+returned the folder and its siblings, indexed listings never reported more results, folders first put
+links before folders, and changing the permissions of a link failed with an empty error.
+
+Measurement: the seven focused suites (`addressing_contract_test`, `rpc_validation_contract_test`,
+`files_rpc_e2e_test`, `files_cloud_delete_test`, `duplicate_detection_test`, `delete_strategy_test`,
+`file_undo_test`, 91 tests) ran under `cargo llvm-cov`; their LCOV was merged with the run
+46778484523 report mapped onto the current sources (`coverage/cov-03-06/compare.py --production`).
+`core/src/ops/files/` reaches **76.8% (6,074 / 7,905)**, below the 80% goal. Remaining gaps:
+`copy/strategy.rs` (273 uncovered lines), `copy/database.rs` (182, two private estimate functions
+that nothing calls), `copy/action.rs` (180), `query/directory_listing.rs` (173), `copy/job.rs` (135).

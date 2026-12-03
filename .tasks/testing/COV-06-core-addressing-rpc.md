@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -27,7 +27,7 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [ ] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação.
+- [ ] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação. (Addressing 92.5% and wire 95.8% on 2026-12-03; `infra/api` 67.0%.)
 - [ ] Erros de protocolo e de domínio mantêm códigos e payloads esperados.
 - [ ] Tipos públicos continuam atuais após generate_typescript_types.
 
@@ -242,3 +242,17 @@ testes RPC desta data (`files_rpc_e2e_test`, PR #606, e este), o core estimado v
 Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): `core/src/domain/addressing` 84.2%
 (585 / 695), `core/src/infra/wire` 96.4% (636 / 660), `core/src/infra/api` 75.8% (601 / 793).
 Addressing is one point below 85%.
+
+## Evidence 2026-12-03
+
+With the Rust test exclusions of `scripts/coverage-report.py`, run 46778484523 (`a8cf40e`) covers
+397 / 498 production lines of `domain/addressing.rs` (79.7%), 406 / 424 of `infra/wire/` and 372 / 564
+of `infra/api/`. The new cases exercise volume identity, content resolution in jobs and the
+dispatcher through public entry points; content resolution in jobs now finds files below a location
+root (BUGS.md, 2026-12-03).
+
+Measurement, same method as COV-03 (focused suites under `cargo llvm-cov` merged with the run
+46778484523 report mapped onto the current sources): `domain/addressing.rs` **92.5% (467 / 505)**,
+`infra/wire/` 95.8% (406 / 424), `infra/api/` 67.0% (378 / 564). Addressing and wire pass 85%;
+the API layer (middleware, types and context have no test) stays below it, so the criterion stays
+open.

@@ -1,12 +1,12 @@
 //! Verifies duplicate detection against ordinary files and overlapping selections.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
+use serde_json::json;
 use tempfile::TempDir;
 use wing_core::{
-	domain::addressing::{WingPath, WingPathBatch},
-	infra::job::output::JobOutput,
-	ops::files::duplicate_detection::{DetectionMode, DuplicateDetectionJob},
+	domain::addressing::WingPath,
+	infra::{daemon::rpc::RpcServer, event::Event, job::output::JobOutput},
 	Core,
 };
 
@@ -14,7 +14,7 @@ use wing_core::{
 async fn overlapping_roots_do_not_list_the_same_file_as_two_copies(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let root = TempDir::new()?;
-	let core = Core::new(root.path().join("daemon")).await?;
+	let core = Arc::new(Core::new(root.path().join("daemon")).await?);
 	let library = core.libraries.list().await.remove(0);
 	let scanned = root.path().join("scan");
 	let nested = scanned.join("nested");
@@ -28,38 +28,51 @@ async fn overlapping_roots_do_not_list_the_same_file_as_two_copies(
 	tokio::fs::write(&different, vec![b'b'; contents.len()]).await?;
 	#[cfg(unix)]
 	tokio::fs::symlink(&first, scanned.join("shortcut.txt")).await?;
-	let batch = WingPathBatch {
-		paths: [scanned, nested.clone(), first.clone(), nested.join("..")]
-			.into_iter()
-			.map(WingPath::local)
-			.collect(),
+	let paths = [scanned, nested.clone(), first.clone(), nested.join("..")];
+	let scan = |input| {
+		RpcServer::execute_json_operation(
+			"action:files.duplicate_detection.input",
+			Some(library.id()),
+			input,
+			&core,
+		)
 	};
+	let error = scan(json!({ "paths": [], "algorithm": "content_hash", "threshold": 1.0 }))
+		.await
+		.unwrap_err();
+	assert!(error.contains("At least one path"), "{error}");
 
 	for (mode, expected) in [
+		("content_hash", vec![first.clone(), second.clone()]),
+		("deep_scan", vec![first.clone(), second.clone()]),
+		("name_and_size", vec![first.clone(), second.clone()]),
 		(
-			DetectionMode::ContentHash,
-			vec![first.clone(), second.clone()],
-		),
-		(DetectionMode::DeepScan, vec![first.clone(), second.clone()]),
-		(
-			DetectionMode::NameAndSize,
-			vec![first.clone(), second.clone()],
-		),
-		(
-			DetectionMode::SizeOnly,
+			"size_only",
 			vec![first.clone(), second.clone(), different.clone()],
 		),
 	] {
-		let job = library
-			.jobs()
-			.dispatch(DuplicateDetectionJob::new(batch.clone(), mode))
-			.await?;
+		let mut events = core.events.subscribe();
+		let receipt = scan(json!({ "paths": paths, "algorithm": mode, "threshold": 1.0 })).await?;
+		let id = receipt["id"].as_str().unwrap();
+		let completed = async {
+			loop {
+				match events.recv().await? {
+					Event::JobCompleted { job_id, output, .. } if job_id == id => {
+						return Ok(output)
+					}
+					Event::JobFailed { job_id, error, .. } if job_id == id => {
+						anyhow::bail!("duplicate scan failed: {error}");
+					}
+					_ => {}
+				}
+			}
+		};
 		let JobOutput::DuplicateDetection {
 			groups,
 			total_duplicates,
 			potential_savings,
 			..
-		} = tokio::time::timeout(std::time::Duration::from_secs(20), job.wait()).await??
+		} = tokio::time::timeout(Duration::from_secs(20), completed).await??
 		else {
 			panic!("unexpected job output");
 		};

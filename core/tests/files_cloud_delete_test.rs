@@ -15,11 +15,14 @@ use std::{path::Path, sync::Arc, time::Duration};
 use anyhow::Result;
 use bytes::Bytes;
 use helpers::{IndexingHarness, IndexingHarnessBuilder};
-use serde_json::Value;
+use serde_json::{json, Value};
 use wing_core::{
 	domain::addressing::{WingPath, WingPathBatch},
 	infra::{daemon::rpc::RpcServer, event::Event, job::output::JobOutput},
-	ops::files::delete::input::FileDeleteInput,
+	ops::files::{
+		copy::{action::FileConflictResolution, CopyOptions, FileCopyJob},
+		delete::{input::FileDeleteInput, job::DeleteJob},
+	},
 	volume::{
 		backend::{CloudBackend, CloudServiceType, VolumeBackend},
 		types::{MountType, VolumeType},
@@ -64,6 +67,192 @@ async fn cloud_volume(harness: &IndexingHarness) -> Result<Arc<CloudBackend>> {
 
 fn cloud(path: &str) -> WingPath {
 	WingPath::cloud(CloudServiceType::S3, BUCKET.into(), path)
+}
+
+#[tokio::test]
+async fn cloud_folder_reports_sorted_children_and_truncation() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("cloud_listing")
+		.disable_watcher()
+		.build()
+		.await?;
+	let backend = cloud_volume(&harness).await?;
+	backend
+		.write(Path::new("docs/.hidden"), Bytes::from_static(b"hidden"))
+		.await?;
+	backend
+		.write(
+			Path::new("docs/subfolder/nested.txt"),
+			Bytes::from_static(b"child"),
+		)
+		.await?;
+	backend
+		.write(
+			Path::new("docs-backup/unrelated.txt"),
+			Bytes::from_static(b"sibling directory"),
+		)
+		.await?;
+	let list = |path, hidden, limit| {
+		let harness = &harness;
+		async move {
+			RpcServer::execute_json_operation(
+				"query:files.directory_listing",
+				Some(harness.library.id()),
+				json!({
+					"path": path,
+					"sort_by": "name",
+					"include_hidden": hidden,
+					"limit": limit
+				}),
+				&harness.core,
+			)
+			.await
+			.map_err(anyhow::Error::msg)
+		}
+	};
+	let short = list(cloud("docs"), false, Some(1_u32)).await?;
+	assert_eq!(short["files"].as_array().unwrap().len(), 1);
+	assert_eq!(short["total_count"], 3);
+	assert_eq!(short["has_more"], true);
+	assert_eq!(short["files"][0]["wing_path"], json!(cloud("docs/a.txt")));
+
+	let all = list(cloud("docs"), true, None).await?;
+	let paths: Vec<WingPath> = all["files"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|file| serde_json::from_value(file["wing_path"].clone()).unwrap())
+		.collect();
+	assert_eq!(
+		paths,
+		["docs/.hidden", "docs/a.txt", "docs/b.txt", "docs/subfolder"].map(cloud)
+	);
+	assert_eq!(all["files"][1]["id"], short["files"][0]["id"]);
+	assert_eq!(all["has_more"], false);
+	let nested = list(cloud("docs/subfolder"), true, None).await?;
+	assert_eq!(nested["total_count"], 1);
+	assert_eq!(
+		nested["files"][0]["wing_path"],
+		json!(cloud("docs/subfolder/nested.txt"))
+	);
+	let error = list(WingPath::from_uri("s3://missing/docs")?, false, None)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("missing"), "{error}");
+
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn cloud_copy_reports_renamed_and_missing_sources_in_one_job() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("cloud_copy_conflicts")
+		.disable_watcher()
+		.build()
+		.await?;
+	let backend = cloud_volume(&harness).await?;
+	let folder = harness.create_test_location("download").await?;
+	let existing = folder.write_file("a.txt", "previous a").await?;
+	folder.write_file("a (2).txt", "previous renamed a").await?;
+	let job = harness
+		.library
+		.jobs()
+		.dispatch(
+			FileCopyJob::from_paths(
+				vec![cloud("docs/a.txt"), cloud("docs/missing.txt")],
+				WingPath::local(folder.path()),
+			)
+			.with_options(CopyOptions {
+				conflict_resolution: Some(FileConflictResolution::AutoModifyName),
+				..Default::default()
+			}),
+		)
+		.await?;
+	let JobOutput::FileCopy {
+		copied_count,
+		failed_count,
+		skipped_count,
+		total_bytes,
+		errors,
+	} = tokio::time::timeout(Duration::from_secs(30), job.wait()).await??
+	else {
+		anyhow::bail!("unexpected copy job output");
+	};
+	assert_eq!(
+		(copied_count, failed_count, skipped_count, total_bytes),
+		(1, 1, 0, 5)
+	);
+	assert_eq!(errors.len(), 1);
+	assert!(errors[0].contains("missing.txt"), "{errors:?}");
+	assert_eq!(tokio::fs::read(existing).await?, b"previous a");
+	assert_eq!(
+		tokio::fs::read(folder.path().join("a (2).txt")).await?,
+		b"previous renamed a"
+	);
+	assert_eq!(
+		tokio::fs::read(folder.path().join("a (3).txt")).await?,
+		b"alpha"
+	);
+	assert!(!folder.path().join("missing.txt").exists());
+	assert_eq!(
+		backend.read(Path::new("docs/a.txt")).await?.as_ref(),
+		b"alpha"
+	);
+
+	let job = harness
+		.library
+		.jobs()
+		.dispatch(FileCopyJob::from_paths(
+			vec![cloud("docs/missing.txt")],
+			WingPath::local(folder.path().join("no-file")),
+		))
+		.await?;
+	let error = tokio::time::timeout(Duration::from_secs(30), job.wait())
+		.await?
+		.unwrap_err()
+		.to_string();
+	assert!(error.contains("missing.txt"), "{error}");
+	assert!(!folder.path().join("no-file").exists());
+
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn a_secure_delete_job_refuses_cloud_storage() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("cloud_secure_delete")
+		.disable_watcher()
+		.build()
+		.await?;
+	let backend = cloud_volume(&harness).await?;
+	let targets = WingPathBatch::new(vec![cloud("docs/a.txt")]);
+	let unconfirmed = harness
+		.library
+		.jobs()
+		.dispatch(DeleteJob::secure(targets.clone(), false))
+		.await?;
+	let error = tokio::time::timeout(Duration::from_secs(30), unconfirmed.wait())
+		.await?
+		.unwrap_err()
+		.to_string();
+	assert!(error.contains("requires explicit confirmation"), "{error}");
+	let confirmed = harness
+		.library
+		.jobs()
+		.dispatch(DeleteJob::secure(targets, true))
+		.await?;
+	let output = tokio::time::timeout(Duration::from_secs(30), confirmed.wait()).await??;
+	assert!(matches!(
+		output,
+		JobOutput::FileDelete {
+			deleted_count: 0,
+			failed_count: 1,
+			total_bytes: 0
+		}
+	));
+	assert_eq!(
+		backend.read(Path::new("docs/a.txt")).await?.as_ref(),
+		b"alpha"
+	);
+
+	harness.shutdown().await
 }
 
 async fn delete(

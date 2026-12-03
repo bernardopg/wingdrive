@@ -10,6 +10,11 @@
 
 mod helpers;
 
+#[path = "files_rpc/browsing.rs"]
+mod browsing;
+#[path = "files_rpc/filesystem.rs"]
+mod filesystem;
+
 use std::{
 	collections::BTreeSet,
 	path::{Path, PathBuf},
