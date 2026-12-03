@@ -29,7 +29,6 @@
 
 - Reproduced on 2026-12-03 in `core/src/ops/devices/list/query.rs` (`query:devices.list` with `include_offline: false`). The query filtered on the stored `is_online` column and only then set each remote device's online state from the network, so a paired device whose row still said online was listed, marked offline, in a list that should hold online devices only; a connected device whose row said offline was dropped. Only devices that are online after the network check should be listed.
 - The query now reads every device and drops the offline ones after the network state is merged. The regression `devices_list_reports_the_current_device_and_filters_offline_ones` (`library_ops_rpc_test`) failed before the fix: the online-only list returned the remote device with `is_online: false`.
-||||||| 5c803462e
 
 ## `wing index start --library` indexes into the current library
 
@@ -548,7 +547,6 @@
 - Impacto: conteúdo legível pelo processo pode ser copiado para o destino da extração. A reprodução foi identificada por análise do código e o teste de regressão cobre o caso.
 - Correção: rejeitar origens que não sejam arquivos regulares, abrir antes de criar o destino e usar `O_NOFOLLOW` em Unix. A verificação dos diretórios ancestrais ainda depende de verificações por caminho e não garante proteção contra alterações concorrentes do diretório de extração; isso não foi testado.
 
-
 ## Arquivos antigos no cache de arquivos compactados não são removidos
 
 - Estado: corrigido; testes de regressão passaram em 2026-11-12.
@@ -556,7 +554,6 @@
 - Reprodução: coloque um arquivo comum antigo na raiz do cache e execute `prune`. A função tentava removê-lo como diretório e deixava a entrada no disco.
 - Impacto: entradas comuns antigas permaneciam no cache e geravam avisos repetidos. Não foi identificado um fluxo normal que crie essas entradas.
 - Correção: escolher a operação de remoção pelo tipo da entrada, sem seguir links simbólicos ao decidir como removê-la.
-
 
 ## Avisos do Clippy nos testes de menus de serviço
 
@@ -1201,8 +1198,6 @@ Encontrados ao rodar as correções num daemon isolado e no app Tauri de verdade
 - Causa: a consulta e a criação do MIME são instruções separadas. Dois indexadores podem observar a linha ausente e tentar inseri-la. A segunda operação falha antes de vincular a identidade.
 - Correção: inserir com tratamento de conflito na coluna MIME e ler a linha compartilhada. Só quem cria a linha a marca como nova.
 - Verificação: dois inserts concorrentes em SQLite retornaram a mesma linha, com um único criador. A suíte persistente instrumentada passou sem colisão de MIME.
-
-
 
 ## Core: verificação de índice acusava a própria pasta e seus ancestrais
 
