@@ -1,7 +1,7 @@
 ---
 id: COV-16
 title: "Cover the shared Rust crates"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium
@@ -29,13 +29,13 @@ Scope: `crates/`. The desktop crates under `apps/tauri/` belong to COV-07.
       collector already use.
 - [x] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
       reproduces it.
-- [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
+- [x] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
 ## Acceptance Criteria
 
-- [ ] The component reaches 75% of instrumented lines in a full Coverage run on `main`.
-- [ ] The measured denominator does not shrink, except for files that stop being production code.
-- [ ] Each defect found has a regression test that fails without its fix.
+- [x] The component reaches 75% of instrumented lines in a full Coverage run on `main`.
+- [x] The measured denominator does not shrink, except for files that stop being production code.
+- [x] Each defect found has a regression test that fails without its fix.
 
 ## 2026-12-03
 
@@ -95,3 +95,9 @@ the target format's handler.
 
 Open: `wing-archive` and `wing-task-system` gaps, the floor in `scripts/coverage-floors.json`
 (the coordinator raises it) and the full-run criterion.
+
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): Shared crates goes from 68.9% (4,842 / 7,032) to 82.8% (5,857 / 7,075). The denominator grew, so no line left the
+measurement. The nine defects found are in BUGS.md, each with a regression test that failed without its fix (PR #664). The floor in `scripts/coverage-floors.json` is now 0.5 points under the
+measured value.

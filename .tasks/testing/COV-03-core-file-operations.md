@@ -1,7 +1,7 @@
 ---
 id: COV-03
 title: "Cobrir operações de arquivos e prevenção de perda de dados"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: High
@@ -27,9 +27,9 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [x] Ao menos 80% de linhas nos módulos alterados de core/src/ops/files, com lista explícita de arquivos. (Focused measurement 2026-12-03, round 2: 81.4%; a full Coverage run on `main` still has to confirm it.)
+- [x] Ao menos 80% de linhas nos módulos alterados de core/src/ops/files, com lista explícita de arquivos. (Confirmed by Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): 81.4%, 6,285/7,720.)
 - [x] Casos de erro e cancelamento confirmam bytes e caminhos preservados.
-- [ ] LCOV antes/depois com o mesmo conjunto de arquivos e testes no gate normal.
+- [x] LCOV antes/depois com o mesmo conjunto de arquivos e testes no gate normal.
 
 ## Evidence
 
@@ -198,3 +198,9 @@ The 80% criterion is checked on this focused measurement. The criterion "LCOV an
 mesmo conjunto de arquivos e testes no gate normal" stays open until a full Coverage run on `main`
 includes these tests.
 
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03) measures `core/src/ops/files` at 81.4% (6,285 / 7,720 lines). The run before this work,
+46778484523 on `a8cf40e`, measured 67.6% with the same collector and gate. The denominator fell by
+about 100 lines only because unused helpers in `copy/database.rs` were removed (PR #663). The goal
+is met; the files still under 80% are listed in the round 2 section above.

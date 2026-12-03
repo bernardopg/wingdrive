@@ -27,7 +27,7 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [x] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação. (Focused measurement 2026-12-03: addressing 92.5%, wire 95.8%, `infra/api` 95.4%; a full Coverage run on `main` still has to confirm it.)
+- [x] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação. (Confirmed by Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): addressing 92.7%, wire 95.8%, `infra/api` 95.4%.)
 - [ ] Erros de protocolo e de domínio mantêm códigos e payloads esperados.
 - [ ] Tipos públicos continuam atuais após generate_typescript_types.
 
@@ -302,3 +302,8 @@ of `create_base_session`. With addressing at 92.5% and wire at 95.8% (round 1, s
 selected module is above 85% in the focused measurement, so the criterion is checked on that basis;
 a full Coverage run on `main` still has to confirm it.
 
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): `core/src/domain/addressing` 92.7% (467 / 504), `core/src/infra/wire` 95.8% (406 / 424),
+`core/src/infra/api` 95.4% (538 / 564). The line goal is met. The criteria on error codes and
+payloads and on generated TypeScript types stay open.

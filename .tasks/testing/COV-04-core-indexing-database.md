@@ -1,7 +1,7 @@
 ---
 id: COV-04
 title: "Cobrir banco, indexação e reconciliação do watcher"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: High
@@ -63,7 +63,7 @@ COV-03. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [ ] Ao menos 70% de linhas nos módulos de indexação e persistência selecionados no inventário.
+- [x] Ao menos 70% de linhas nos módulos de indexação e persistência selecionados no inventário.
 - [x] Sem fixtures dependentes do checkout, da biblioteca do autor ou de sleeps fixos.
 - [x] Segunda execução de indexação não duplica registros nem perde tags.
 
@@ -244,3 +244,16 @@ denominator is 259 lines smaller because the media entities now share one field 
 54 copies; the round-trip tests also cover the removed copies. `core/src/ops/indexing` and the
 watcher were not remeasured. A Coverage run on `main` confirms the number before the criterion is
 checked.
+
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03):
+
+| Module | Lines covered |
+|---|---:|
+| `core/src/ops/indexing` | 73.1% (5,705 / 7,800) |
+| `core/src/infra/db` | 71.0% (3,227 / 4,545) |
+| `core/src/infra/db/migration` | 80.1% (354 / 442) |
+| `core/src/infra/db/entities` | 69.7% (2,803 / 4,023) |
+
+Indexing and persistence are both above 70%, so every acceptance criterion is met.

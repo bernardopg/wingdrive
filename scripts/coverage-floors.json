@@ -2,53 +2,53 @@
   "version": 1,
   "description": "Versioned coverage floors per component. Floors never decrease automatically; raise them manually when coverage improves. Each floor sits 0.5 points under the measured value it was set from, because a few timing-dependent lines change between runs. min_lines guards against unexpectedly smaller denominators. Re-baselined on 2026-11-29 when the report stopped counting Rust test code and started counting frontend files that no test imports.",
   "source_summary": {
-    "commit": "ef92b021d59886f66aec5806bb331bbd91cb0ba0",
-    "generated": "2026-11-29T18:20Z",
-    "run": "https://github.com/bernardopg/wingdrive/actions/runs/46285604189"
+    "commit": "2dcd3aab965a60596e9b126e0279754ce98faa80",
+    "generated": "2026-12-03T11:57Z",
+    "run": "https://github.com/bernardopg/wingdrive/actions/runs/47088594187"
   },
   "components": {
     "core": {
-      "min_percent": 58.6,
+      "min_percent": 68.4,
       "target_percent": 65.0,
       "min_lines": 81031
     },
     "desktop": {
-      "min_percent": 88.7,
+      "min_percent": 91.2,
       "target_percent": 95.0,
       "min_lines": 6649
     },
     "cli": {
-      "min_percent": 73.6,
+      "min_percent": 77.8,
       "target_percent": 80.0,
       "min_lines": 5628
     },
     "server": {
-      "min_percent": 60.4,
+      "min_percent": 76.6,
       "target_percent": 75.0,
       "min_lines": 396
     },
     "mobile": {
-      "min_percent": 79.4,
+      "min_percent": 85.0,
       "target_percent": 85.0,
       "min_lines": 6534
     },
     "crates": {
-      "min_percent": 68.3,
+      "min_percent": 82.3,
       "target_percent": 75.0,
       "min_lines": 6821
     },
     "interface": {
-      "min_percent": 53.0,
+      "min_percent": 64.6,
       "target_percent": 65.0,
       "min_lines": 41815
     },
     "ts-client": {
-      "min_percent": 84.9,
+      "min_percent": 92.8,
       "target_percent": 90.0,
       "min_lines": 1777
     },
     "packages": {
-      "min_percent": 98.9,
+      "min_percent": 99.5,
       "target_percent": 100.0,
       "min_lines": 6592
     }

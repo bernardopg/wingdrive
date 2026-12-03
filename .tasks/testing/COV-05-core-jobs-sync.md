@@ -165,7 +165,7 @@ Environment note: concurrent rustc/cc1 processes from other worktrees were prese
 
 ## Acceptance Criteria
 
-- [ ] Ao menos 70% nos módulos selecionados de job/sync com contagens por arquivo.
+- [x] Ao menos 70% nos módulos selecionados de job/sync com contagens por arquivo.
 - [ ] Sem operações duplicadas após retomar ou reenviar eventos.
 - [x] Core atinge pelo menos 65% de linhas no relatório completo, sem reduzir denominador para cumprir a meta.
       (Coverage run 46778484523, `main` at `a8cf40e`, 2026-12-02: 66.1%, 55,077 / 83,276. The
@@ -220,3 +220,51 @@ The core denominator was 95,463 lines before 2026-11-29 and is 83,276 now: on 20
 stopped counting Rust test code (`scripts/coverage-floors.json`), so the 65% criterion is met. The job and sync modules: `infra/job` 75.4% (2,173 / 2,882), `service/sync` 74.1%
 (4,142 / 5,593), `infra/sync` 81.8% (3,164 / 3,867), all above 70% at module level; the criterion
 asks for counts per file, which this run does not record.
+
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03):
+
+| Module | Lines covered |
+|---|---:|
+| `core/src/infra/job` | 74.7% (2,091 / 2,800) |
+| `core/src/service/sync` | 71.3% (3,506 / 4,918) |
+| `core/src/infra/sync` | 77.1% (2,284 / 2,962) |
+
+Per file (files with at least 100 instrumented lines):
+
+| File | Lines covered |
+|---|---:|
+| `core/src/infra/job/manager.rs` | 1,360/1,718 (79.2%) |
+| `core/src/infra/job/executor.rs` | 187/285 (65.6%) |
+| `core/src/infra/job/handle.rs` | 77/125 (61.6%) |
+| `core/src/infra/job/database.rs` | 104/122 (85.2%) |
+| `core/src/infra/job/context.rs` | 64/110 (58.2%) |
+| `core/src/infra/job/generic_progress.rs` | 86/110 (78.2%) |
+| `core/src/service/sync/peer.rs` | 1,224/1,952 (62.7%) |
+| `core/src/service/sync/backfill.rs` | 742/1,073 (69.2%) |
+| `core/src/service/sync/mod.rs` | 308/463 (66.5%) |
+| `core/src/service/sync/metrics/collector.rs` | 320/327 (97.9%) |
+| `core/src/service/sync/metrics/snapshot.rs` | 267/269 (99.3%) |
+| `core/src/service/sync/activity.rs` | 104/215 (48.4%) |
+| `core/src/service/sync/metrics/types.rs` | 148/150 (98.7%) |
+| `core/src/service/sync/state.rs` | 93/134 (69.4%) |
+| `core/src/service/sync/protocol_handler.rs` | 103/117 (88.0%) |
+| `core/src/infra/sync/registry.rs` | 345/461 (74.8%) |
+| `core/src/infra/sync/peer_log.rs` | 302/383 (78.9%) |
+| `core/src/infra/sync/watermarks.rs` | 245/277 (88.4%) |
+| `core/src/infra/sync/fk_mapper.rs` | 197/265 (74.3%) |
+| `core/src/infra/sync/checkpoints.rs` | 205/240 (85.4%) |
+| `core/src/infra/sync/event_log/logger.rs` | 130/151 (86.1%) |
+| `core/src/infra/sync/peer_watermarks.rs` | 129/148 (87.2%) |
+| `core/src/infra/sync/config.rs` | 134/137 (97.8%) |
+| `core/src/infra/sync/syncable.rs` | 23/134 (17.2%) |
+| `core/src/infra/sync/event_log/types.rs` | 101/129 (78.3%) |
+| `core/src/infra/sync/transaction.rs` | 60/119 (50.4%) |
+| `core/src/infra/sync/event_log/query.rs` | 91/114 (79.8%) |
+| `core/src/infra/sync/event_log/aggregator.rs` | 97/106 (91.5%) |
+| `core/src/infra/sync/hlc.rs` | 85/100 (85.0%) |
+
+The 70% criterion is met for each module. The criterion on duplicate operations after a resume or a
+replayed event stays open: `sync_resilience_test` covers a replayed shared change, but no test yet
+covers a resumed job.
