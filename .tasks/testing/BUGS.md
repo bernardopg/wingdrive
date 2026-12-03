@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Closing a library can wait forever for a database connection
+
+- Reproduced on 2026-12-03 in `core/src/infra/job/manager.rs`, `JobManager::shutdown`. The Rust Workspace job of PR #666 was cancelled after 60 minutes in `rpc_validation_contract_test::dispatcher_runs_each_operation_kind_and_logs_the_request`, and the test hung locally in 2 of 40 runs. Each hung run stopped after "Closing job database connection": the job database had been opened about 25 ms earlier, and the pool's `close()` waits until every pooled connection is returned, with no limit. A stack dump showed every SQLite worker idle and the runtime parked, so nothing was ever going to return the connection. Shutdown should finish even when a connection is not returned.
+- `infra::db::close_with_timeout` now closes a pool with a 5-second limit and reports a timeout as an error; the job manager and the library use it, and on timeout the dropped pool closes the connections it still holds. The regression `closing_gives_up_when_a_pooled_connection_is_never_returned` holds a pooled connection while closing; with the plain `close()` it failed because closing never finished.
+
 ## Compare Folders reports a stopped merge as merged
 
 - Reproduced on 2026-12-03 in `packages/interface/src/components/modals/CompareFoldersModal.tsx`, `apply`. When the trash job for the older copy of a changed file completed with `failed_count: 1`, the merge went on to copy and showed "Merged 1 items". Only a job that did not complete stopped the merge, so the newer copy was then skipped or written next to the old file that was still there. The merge should stop before copying and say why.

@@ -35,6 +35,29 @@ pub async fn begin_write(db: &DatabaseConnection) -> Result<DatabaseTransaction,
 	}
 }
 
+/// How long shutdown waits for a pool to take back its connections.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Closes a connection pool, giving up after [`CLOSE_TIMEOUT`].
+///
+/// `close()` waits until every pooled connection is returned. A connection
+/// that is never returned made shutdown wait forever; a job database closed
+/// right after it was opened hung a CI run this way. On timeout the pool is
+/// dropped, which closes the connections it still holds.
+pub(crate) async fn close_with_timeout(conn: DatabaseConnection) -> Result<(), DbErr> {
+	close_within(conn, CLOSE_TIMEOUT).await
+}
+
+async fn close_within(conn: DatabaseConnection, limit: Duration) -> Result<(), DbErr> {
+	match tokio::time::timeout(limit, conn.close()).await {
+		Ok(result) => result,
+		Err(_) => Err(DbErr::Custom(format!(
+			"Timed out after {}s waiting for pooled connections to return",
+			limit.as_secs()
+		))),
+	}
+}
+
 /// Database wrapper for WingDrive
 pub struct Database {
 	/// SeaORM database connection
@@ -380,6 +403,34 @@ mod tests {
 		);
 		assert_eq!(scalar(&db, "SELECT value FROM counter").await, 2);
 		db.close().await.unwrap();
+	}
+
+	/// A connection that is never returned to the pool must not block
+	/// shutdown: closing gives up after the limit instead of waiting forever.
+	#[tokio::test]
+	async fn closing_gives_up_when_a_pooled_connection_is_never_returned() {
+		let db = connect_sqlite("sqlite::memory:", 2).await.unwrap();
+		let idle = connect_sqlite("sqlite::memory:", 2).await.unwrap();
+		let held = db.get_sqlite_connection_pool().acquire().await.unwrap();
+		tokio::time::pause();
+		let result = tokio::time::timeout(
+			Duration::from_secs(60),
+			close_within(db.clone(), Duration::from_secs(5)),
+		)
+		.await
+		.expect("closing waited for the held connection");
+		assert!(
+			result
+				.unwrap_err()
+				.to_string()
+				.contains("Timed out after 5s"),
+			"closing must report the timeout"
+		);
+		drop(held);
+		tokio::time::resume();
+
+		// A pool whose connections are all idle closes normally.
+		close_with_timeout(idle).await.unwrap();
 	}
 
 	#[tokio::test]
