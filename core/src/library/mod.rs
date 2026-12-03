@@ -536,7 +536,8 @@ impl Library {
 			debug!("WAL file checkpointed successfully");
 		}
 
-		if let Err(e) = self.db.as_ref().conn().clone().close().await {
+		if let Err(e) = crate::infra::db::close_with_timeout(self.db.as_ref().conn().clone()).await
+		{
 			warn!("Failed to close library database connection: {}", e);
 		} else {
 			debug!("Library database connection closed successfully");

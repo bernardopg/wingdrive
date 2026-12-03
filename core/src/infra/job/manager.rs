@@ -2590,7 +2590,7 @@ impl JobManager {
 			info!("Job database WAL file checkpointed successfully");
 		}
 
-		if let Err(e) = self.db.conn().clone().close().await {
+		if let Err(e) = crate::infra::db::close_with_timeout(self.db.conn().clone()).await {
 			warn!("Failed to close job database connection: {}", e);
 		} else {
 			info!("Job database connection closed successfully");
