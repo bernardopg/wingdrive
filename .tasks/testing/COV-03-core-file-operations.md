@@ -27,7 +27,7 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [ ] Ao menos 80% de linhas nos módulos alterados de core/src/ops/files, com lista explícita de arquivos.
+- [x] Ao menos 80% de linhas nos módulos alterados de core/src/ops/files, com lista explícita de arquivos. (Focused measurement 2026-12-03, round 2: 81.4%; a full Coverage run on `main` still has to confirm it.)
 - [x] Casos de erro e cancelamento confirmam bytes e caminhos preservados.
 - [ ] LCOV antes/depois com o mesmo conjunto de arquivos e testes no gate normal.
 
@@ -150,3 +150,51 @@ Measurement: the seven focused suites (`addressing_contract_test`, `rpc_validati
 `core/src/ops/files/` reaches **76.8% (6,074 / 7,905)**, below the 80% goal. Remaining gaps:
 `copy/strategy.rs` (273 uncovered lines), `copy/database.rs` (182, two private estimate functions
 that nothing calls), `copy/action.rs` (180), `query/directory_listing.rs` (173), `copy/job.rs` (135).
+
+## Evidence 2026-12-03 (round 2)
+
+Branch `test/cov-03-06-round2`, from `main` at `cbbe38a18`.
+
+**Dead code removed.** `core/src/ops/files/copy/database.rs` held two private async methods,
+`CopyDatabaseQuery::get_path_estimates` and `get_path_estimates_by_device`, and the
+`SinglePathEstimate` type that only they returned. A literal search of the repository (tokensave and
+`git grep`, all file types) found no caller, no `cfg`-gated use and no macro use; `lib.rs` has
+`#![allow(warnings)]`, so the compiler never reported them. The commit
+`refactor(core): remove unused copy database helpers` deletes 360 source lines, 180 of them
+instrumented and uncovered (the file goes from 30 / 212 to 30 / 32 instrumented lines).
+`get_estimates_for_paths`, which the copy job calls, stays.
+
+**New tests.** Unit tests for the copy action builder (sources, options, missing paths, copy into
+the source, dangling links, unreadable folders, nil device slugs, confirmation choices), copy and
+delete inputs and outputs, create-folder input, diff input defaults, duplicate detection input
+conversion, `DirectoryListingQuery::with_options` and the delete router's device count. RPC cases
+for media listing on unindexed, cloud, content and sidecar addresses, and a checksum of a file on a
+known but unconnected device. One defect fixed with a regression test (BUGS.md, 2026-12-03):
+deleting a selection that names another device deleted nothing and reported success.
+
+**Measurement.** `cargo llvm-cov --no-report -p wing-core --lib` with `addressing_contract_test`,
+`rpc_validation_contract_test`, `files_rpc_e2e_test`, `files_cloud_delete_test`,
+`duplicate_detection_test`, `delete_strategy_test` and `file_undo_test` (1,108 tests, all passed),
+then `llvm-cov report --lcov`. The LCOV of run 46778484523 (`a8cf40e`) was mapped onto the current
+sources with a line diff and merged with the focused LCOV; lines inside `#[cfg(test)]` items are
+dropped as `scripts/coverage-report.py` does. A focused run under-counts lines that other suites
+cover, and the denominator is the set of lines the focused run instruments.
+
+| Measurement | `core/src/ops/files/` |
+|---|---:|
+| Baseline run 46778484523 on the sources before this round | 5,289 / 7,823 (67.6%) |
+| PR #661 suites, after the dead-code removal | 6,104 / 7,717 (79.1%) |
+| This round | **6,282 / 7,714 (81.4%)** |
+
+Files below 80% after this round: `copy/strategy.rs` 68.1% (273 uncovered lines, mostly the
+device-to-device push and pull paths, which need two paired devices), `copy/job.rs` 78.4%,
+`copy/action.rs` 75.5%, `delete/strategy.rs` 65.6% (secure delete and remote requests),
+`delete/cow.rs` 54.7%, `create_folder/action.rs` 76.5% (cloud folder creation),
+`file_checksum.rs` 67.0% (the remote digest exchange), `file_by_path.rs` 77.0%,
+`vcs_status.rs` 76.1%, `templates.rs` 61.9%. The per-file table is in `coverage/final-files.txt`
+of the worktree (ignored by git).
+
+The 80% criterion is checked on this focused measurement. The criterion "LCOV antes/depois com o
+mesmo conjunto de arquivos e testes no gate normal" stays open until a full Coverage run on `main`
+includes these tests.
+

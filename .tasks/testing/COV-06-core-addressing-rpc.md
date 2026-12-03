@@ -27,7 +27,7 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 ## Acceptance Criteria
 
-- [ ] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação. (Addressing 92.5% and wire 95.8% on 2026-12-03; `infra/api` 67.0%.)
+- [x] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação. (Focused measurement 2026-12-03: addressing 92.5%, wire 95.8%, `infra/api` 95.4%; a full Coverage run on `main` still has to confirm it.)
 - [ ] Erros de protocolo e de domínio mantêm códigos e payloads esperados.
 - [ ] Tipos públicos continuam atuais após generate_typescript_types.
 
@@ -256,3 +256,49 @@ Measurement, same method as COV-03 (focused suites under `cargo llvm-cov` merged
 `infra/wire/` 95.8% (406 / 424), `infra/api/` 67.0% (378 / 564). Addressing and wire pass 85%;
 the API layer (middleware, types and context have no test) stays below it, so the criterion stays
 open.
+
+## Evidence 2026-12-03 (round 2)
+
+Branch `test/cov-03-06-round2`, from `main` at `cbbe38a18`. Target: `core/src/infra/api` at 80% or
+more.
+
+New tests:
+
+- `context.rs`: each `RequestMetadata` constructor (CLI, Swift, internal), metadata added and
+  replaced, and a JSON round trip.
+- `types.rs`: `ApiSurface` filtering by operation type, lookup by identifier, the current version
+  string with and without a pre-release, the feature flags, and the serialized operation type.
+- `middleware.rs`: the default `process`, the logging middleware (start, success and failure lines
+  with the request ID, captured through a `tracing` subscriber), the metrics middleware (success and
+  failure), the rate limiter (passes every request through, as documented in
+  `docs/core/api.mdx`) and the pipeline builders and `execute`.
+- `error.rs`: the HTTP status of every variant and the conversions from `JobError`, `anyhow::Error`,
+  `String` and `&str`.
+- `session.rs`: authentication levels of a device session and `with_library`.
+- `rpc_validation_contract_test`, `dispatcher_runs_each_operation_kind_and_logs_the_request`: a core
+  action through `ApiDispatcher` (unconfirmed reset rejected with `InvalidInput`, confirmed reset
+  succeeds, a session without authentication gets 401), a library action that creates a folder, a
+  library query and a core query, and the dispatcher's log lines with the request ID.
+
+No defect was found in the API layer.
+
+Measurement, same focused run and method as COV-03 (round 2):
+
+| File | Baseline (run 46778484523) | After |
+|---|---:|---:|
+| `infra/api/context.rs` | 0 / 34 | 34 / 34 |
+| `infra/api/dispatcher.rs` | 112 / 147 | 121 / 147 |
+| `infra/api/error.rs` | 48 / 83 | 83 / 83 |
+| `infra/api/middleware.rs` | 0 / 46 | 46 / 46 |
+| `infra/api/permissions.rs` | 176 / 176 | 176 / 176 |
+| `infra/api/session.rs` | 36 / 39 | 39 / 39 |
+| `infra/api/types.rs` | 0 / 39 | 39 / 39 |
+| **`infra/api/`** | **372 / 564 (66.0%)** | **538 / 564 (95.4%)** |
+
+The 26 uncovered dispatcher lines are the fields of the `tracing` macros in the four generic
+`execute_*` methods (the test reads those log lines, so the code runs; the regions stay at zero in
+other instantiations), the `permission_layer` accessor, which nothing calls, and the error branch
+of `create_base_session`. With addressing at 92.5% and wire at 95.8% (round 1, same method), every
+selected module is above 85% in the focused measurement, so the criterion is checked on that basis;
+a full Coverage run on `main` still has to confirm it.
+
