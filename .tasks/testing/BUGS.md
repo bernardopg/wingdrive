@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Online-only device list returns offline devices
+
+- Reproduced on 2026-12-03 in `core/src/ops/devices/list/query.rs` (`query:devices.list` with `include_offline: false`). The query filtered on the stored `is_online` column and only then set each remote device's online state from the network, so a paired device whose row still said online was listed, marked offline, in a list that should hold online devices only; a connected device whose row said offline was dropped. Only devices that are online after the network check should be listed.
+- The query now reads every device and drops the offline ones after the network state is merged. The regression `devices_list_reports_the_current_device_and_filters_offline_ones` (`library_ops_rpc_test`) failed before the fix: the online-only list returned the remote device with `is_online: false`.
+
 ## Closing a library can wait forever for a database connection
 
 - Reproduced on 2026-12-03 in `core/src/infra/job/manager.rs`, `JobManager::shutdown`. The Rust Workspace job of PR #666 was cancelled after 60 minutes in `rpc_validation_contract_test::dispatcher_runs_each_operation_kind_and_logs_the_request`, and the test hung locally in 2 of 40 runs. Each hung run stopped after "Closing job database connection": the job database had been opened about 25 ms earlier, and the pool's `close()` waits until every pooled connection is returned, with no limit. A stack dump showed every SQLite worker idle and the runtime parked, so nothing was ever going to return the connection. Shutdown should finish even when a connection is not returned.
