@@ -10,6 +10,31 @@
 - Reproduced on 2026-12-03 in `core/src/infra/db/entities/collection_entry.rs`, `Syncable::query_for_sync`. A collection membership whose entry has no UUID cannot be expressed to a peer, and the code logged "Failed to convert FK to UUID" and meant to skip the row. The `continue` only left the loop over foreign keys, so the row was still sent with the local integer `entry_id`, which means nothing on the peer.
 - The same loop had the same defect in `wing_group.rs`, `wing_item.rs` and `user_metadata_tag.rs` (`continue`) and in `location.rs` (`break`, with a log line that says "skipping location"); `tag_relationship.rs` was already correct. All five now continue the outer row loop. The regression `collection_backfill_skips_membership_without_a_portable_entry_id` in `core/tests/database_migration/relationships.rs` failed before the fix with two rows, one carrying `entry_id: 1`. The other four entities share the fix but have no dedicated test yet.
 
+## A copy from a content ID fails for every file below a location root
+
+- Reproduced on 2026-12-03 in `core/src/domain/addressing.rs`, `WingPath::resolve_in_job`. A copy job whose source is `content://<id>` of a file at `nested/asset.txt` inside an indexed location should copy that file. Resolution only accepted a location whose root entry was the file itself, so every file below a root failed with "No online instances found for content".
+- Resolution now looks for a location on this device whose root is the entry or one of its ancestors, through `entry_closure`. The regression `a_copy_job_resolves_an_indexed_content_id_to_the_local_file` in `core/tests/files_rpc/filesystem.rs` failed before the fix with that error.
+
+## Listing a cloud folder returns the folder itself and its siblings
+
+- Reproduced on 2026-12-03 in `core/src/volume/backend/cloud.rs`, `CloudBackend::read_dir`. Listing `docs` in a bucket that also holds `docs-backup/` should return the children of `docs`. The path had no trailing slash, so the listing was a key prefix: it returned `docs` and `docs-backup` and no children.
+- `read_dir` now lists `docs/` and skips the folder's own entry. The regression `cloud_folder_reports_sorted_children_and_truncation` in `core/tests/files_cloud_delete_test.rs` failed before the fix with 2 entries instead of 3.
+
+## Indexed folder listings never report more results
+
+- Reproduced on 2026-12-03 in `core/src/ops/files/query/directory_listing.rs`, `query_indexed_directory_impl`. With `limit: 1` on a folder of two files, `has_more` should be true and `total_count` 2. The count came from the rows after the SQL `LIMIT`, so `total_count` never exceeded the limit and `has_more` was always false; with `limit: 0` the empty page returned a total of 0.
+- A `COUNT(*)` with the same filter now gives the total when a limit applies. The regression `indexed_directory_reports_more_results_when_truncated` in `core/tests/files_rpc/browsing.rs` failed before the fix with `has_more: false`.
+
+## Folders first puts symbolic links before folders
+
+- Reproduced on 2026-12-03 in `core/src/ops/files/query/directory_listing.rs`, `query_indexed_directory_impl`. With `folders_first` or `sort_by: type`, folders should come first. The order was `e.kind DESC`, and links (kind 2) sort above folders (kind 1), so a link came before every folder.
+- The order is now `(e.kind = 1) DESC`. The regression `indexed_folders_first_keeps_symlinks_with_regular_files` in `core/tests/files_rpc/browsing.rs` failed before the fix with `first-link` ahead of `last-folder`.
+
+## Changing the permissions of a symbolic link fails with an empty error
+
+- Reproduced on 2026-12-03 in `core/src/ops/files/permissions/mod.rs`, `SetPermissionsAction` (`action:files.setPermissions.input`). Calling it on a link, without `recursive`, should explain why nothing changed. `unix::set_mode` skips links on purpose (chmod would change the target), so the report had no change and no failure, and the action returned `ActionError::Internal("")`.
+- `validate` now rejects a path that is a symbolic link with a validation error that names it and points to its target. The regression in `core/tests/files_rpc/filesystem.rs`, `permissions_changes_use_mode_bits_and_skip_symlinks`, failed before the fix with an empty error message and checks that the target's mode stays the same.
+
 ## Failed storage queries disappear from mobile Browse
 
 - Location `apps/mobile/src/screens/browse/components/LocationsGroup.tsx` and `VolumesGroup.tsx`, in `LocationsGroup` and `VolumesGroup`.

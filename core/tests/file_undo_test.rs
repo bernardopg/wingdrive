@@ -249,6 +249,51 @@ async fn undoing_a_move_puts_everything_back() {
 	}
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn undoing_a_move_across_mounts_preserves_directory_contents_and_symlinks() {
+	let harness = harness("undo_move_across_mounts").await;
+	let other_mount = tempfile::tempdir_in("/dev/shm").unwrap();
+	let location = harness.create_test_location("cross-mount").await.unwrap();
+	let source = location.path().join("album");
+	let destination = other_mount.path();
+	write(&source.join("nested/one.txt"), "original bytes").await;
+	fs::symlink("absent.txt", source.join("dangling"))
+		.await
+		.unwrap();
+	assert_eq!(
+		fs::rename(&source, destination.join("probe"))
+			.await
+			.unwrap_err()
+			.kind(),
+		std::io::ErrorKind::CrossesDevices,
+		"fixture needs two mount points"
+	);
+
+	let (job, _) = run(
+		&harness,
+		copy_job(
+			std::slice::from_ref(&source),
+			destination,
+			moving(CopyMethod::Streaming),
+		),
+	)
+	.await;
+	assert!(!source.exists());
+	assert_eq!(
+		read(&destination.join("album/nested/one.txt")).await,
+		"original bytes"
+	);
+	assert_eq!(undo(&harness, job).await, (1, vec![]));
+	assert_eq!(read(&source.join("nested/one.txt")).await, "original bytes");
+	assert_eq!(
+		fs::read_link(source.join("dangling")).await.unwrap(),
+		Path::new("absent.txt")
+	);
+	assert!(names(destination).await.is_empty());
+	harness.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn undoing_a_move_never_overwrites_a_new_file_at_the_old_place() {
 	let harness = harness("undo_move_taken").await;

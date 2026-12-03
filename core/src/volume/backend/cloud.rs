@@ -278,7 +278,12 @@ impl VolumeBackend for CloudBackend {
 	}
 
 	async fn read_dir(&self, path: &Path) -> Result<Vec<RawDirEntry>, VolumeError> {
-		let cloud_path = self.to_cloud_path(path);
+		// Without the trailing slash the listing is a key prefix: it returns the folder
+		// itself and siblings such as `docs-backup/` instead of the folder's children.
+		let mut cloud_path = self.to_cloud_path(path);
+		if !cloud_path.is_empty() && !cloud_path.ends_with('/') {
+			cloud_path.push('/');
+		}
 		debug!("CloudBackend::read_dir: {}", cloud_path);
 
 		let mut entries = Vec::new();
@@ -293,6 +298,10 @@ impl VolumeBackend for CloudBackend {
 		let mut lister = lister;
 		while let Some(entry_result) = lister.try_next().await.transpose() {
 			let entry = entry_result.map_err(map_opendal_error)?;
+			// Some services list the folder itself as its first entry.
+			if entry.path() == cloud_path {
+				continue;
+			}
 
 			let metadata = entry.metadata();
 			let name = entry

@@ -292,7 +292,17 @@ impl LibraryAction for SetPermissionsAction {
 		_library: &Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<ValidationResult, ActionError> {
-		local_path(&self.input.path).ok_or_else(not_local)?;
+		let path = local_path(&self.input.path).ok_or_else(not_local)?;
+		// A link has no mode of its own, and `set_mode` skips links so the target never changes.
+		if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+			return Err(ActionError::Validation {
+				field: "path".to_string(),
+				message: format!(
+					"{} is a symbolic link; change the permissions of its target instead",
+					path.display()
+				),
+			});
+		}
 		if self.input.mode > 0o7777 {
 			return Err(ActionError::Validation {
 				field: "mode".to_string(),

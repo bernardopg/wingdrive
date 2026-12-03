@@ -262,17 +262,20 @@ impl DirectoryListingQuery {
 		.to_string();
 
 		// Apply hidden file filter
-		if !self.input.include_hidden.unwrap_or(false) {
-			sql_query.push_str(" AND e.name NOT LIKE '.%'");
-		}
+		let hidden_filter = if self.input.include_hidden.unwrap_or(false) {
+			""
+		} else {
+			" AND e.name NOT LIKE '.%'"
+		};
+		sql_query.push_str(hidden_filter);
 
 		// Apply sorting
 		let folders_first = self.input.folders_first.unwrap_or(false);
 		sql_query.push_str(" ORDER BY ");
 
 		if folders_first {
-			// Always show directories before files
-			sql_query.push_str("e.kind DESC, ");
+			// Directories before files and links; `kind DESC` alone would put links first.
+			sql_query.push_str("(e.kind = 1) DESC, ");
 		}
 
 		let dir = match self.input.sort_direction() {
@@ -289,7 +292,7 @@ impl DirectoryListingQuery {
 			DirectorySortBy::Type => {
 				if !folders_first {
 					// Only add kind sorting if folders_first isn't already set
-					sql_query.push_str("e.kind DESC, ");
+					sql_query.push_str("(e.kind = 1) DESC, ");
 				}
 				sql_query.push_str(&format!("e.name COLLATE NOCASE {dir}"));
 			}
@@ -311,17 +314,34 @@ impl DirectoryListingQuery {
 
 		tracing::debug!(" Query executed, found {} entries", rows.len());
 
+		// With a limit the fetched rows are only a page, so count the whole directory.
+		let total_count = match self.input.limit {
+			Some(_) => {
+				let count_sql = format!(
+					"SELECT COUNT(*) AS total FROM entries e WHERE e.parent_id = ?1{hidden_filter}"
+				);
+				let row = db
+					.query_one_raw(sea_orm::Statement::from_sql_and_values(
+						sea_orm::DatabaseBackend::Sqlite,
+						&count_sql,
+						[parent_id.into()],
+					))
+					.await?;
+				row.map(|row| row.try_get::<i64>("", "total"))
+					.transpose()?
+					.unwrap_or(0) as u32
+			}
+			None => rows.len() as u32,
+		};
+
 		if rows.is_empty() {
 			tracing::debug!(" Directory is empty");
 			return Ok(DirectoryListingOutput {
 				files: Vec::new(),
-				total_count: 0,
-				has_more: false,
+				total_count,
+				has_more: self.input.limit.is_some_and(|limit| total_count > limit),
 			});
 		}
-
-		// Get total count for pagination - use the count from the already fetched entries
-		let total_count = rows.len() as u32;
 
 		// Collect all content UUIDs for batch sidecar query
 		let content_uuids: Vec<Uuid> = rows

@@ -3,6 +3,63 @@ mod helpers;
 use helpers::IndexingHarnessBuilder;
 use wing_core::domain::addressing::{WingPath, WingPathBatch, WingPathParseError};
 
+#[tokio::test]
+async fn volume_resolution_distinguishes_local_remote_and_cloud_addresses() {
+	use std::sync::Arc;
+
+	use wing_core::{
+		infra::event::EventBus,
+		volume::{types::VolumeType, Volume, VolumeFingerprint, VolumeManager},
+	};
+
+	let device = uuid::Uuid::new_v4();
+	let manager = VolumeManager::new(device, Default::default(), Arc::new(EventBus::default()));
+	let dir = tempfile::tempdir().unwrap();
+	let local = WingPath::physical("local".into(), dir.path());
+	let remote = WingPath::physical("offline-peer".into(), dir.path());
+	let cloud = WingPath::from_stored_location("peer", "s3://photos/trips/");
+	let same_bucket = WingPath::from_uri("s3://photos/backup").unwrap();
+	let other_bucket = WingPath::from_uri("s3://archive/trips").unwrap();
+	let content = WingPath::content(uuid::Uuid::nil());
+	let sidecar =
+		WingPath::from_uri("sidecar://00000000-0000-0000-0000-000000000000/thumbs/grid.webp")
+			.unwrap();
+
+	assert_eq!(cloud.to_uri(), "s3://photos/trips");
+	assert!(cloud.same_volume(&same_bucket, &manager).await);
+	assert!(!cloud.same_volume(&other_bucket, &manager).await);
+	assert!(!cloud.same_volume(&local, &manager).await);
+	assert!(!local.same_volume(&remote, &manager).await);
+	assert!(!local.same_volume(&local, &manager).await);
+	for path in [local, remote, cloud.clone(), content, sidecar] {
+		assert!(path.get_volume(&manager).await.is_none(), "{path}");
+	}
+	let fingerprint = VolumeFingerprint::from_network_volume("S3", "photos");
+	let mut volume = Volume::new(
+		device,
+		fingerprint.clone(),
+		"Photos".into(),
+		"s3://photos".into(),
+	);
+	volume.volume_type = VolumeType::Cloud;
+	volume.cloud_identifier = Some("photos".into());
+	manager.register_cloud_volume(volume).await;
+	assert_eq!(
+		cloud.get_volume(&manager).await.unwrap().fingerprint,
+		fingerprint
+	);
+	assert!(other_bucket.get_volume(&manager).await.is_none());
+	manager.unregister_cloud_volume(&fingerprint).await;
+	assert!(cloud.get_volume(&manager).await.is_none());
+}
+
+#[test]
+fn stored_location_with_unknown_scheme_preserves_physical_path() {
+	let stored = "folder://archive/subdirectory";
+	let path = WingPath::from_stored_location("peer", stored);
+	assert_eq!(path, WingPath::physical("peer".into(), stored));
+}
+
 #[test]
 fn cloud_paths_preserve_identity_across_join_and_parent() {
 	let base = WingPath::from_uri("s3://photos/2026").unwrap();

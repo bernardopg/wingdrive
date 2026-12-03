@@ -18,12 +18,15 @@ use wing_core::{
 	domain::addressing::WingPath,
 	infra::{
 		action::{error::ActionError, LibraryAction},
-		api::{dispatcher::ApiDispatcher, error::ApiError, SessionContext},
+		api::{dispatcher::ApiDispatcher, error::ApiError, PermissionSet, SessionContext},
 		wire::registry::{CORE_ACTIONS, CORE_QUERIES, LIBRARY_ACTIONS, LIBRARY_QUERIES},
 	},
-	ops::files::{
-		create_folder::{action::CreateFolderAction, input::CreateFolderInput},
-		query::file_by_id::FileByIdQuery,
+	ops::{
+		core::status::query::CoreStatusQuery,
+		files::{
+			create_folder::{action::CreateFolderAction, input::CreateFolderInput},
+			query::file_by_id::FileByIdQuery,
+		},
 	},
 };
 
@@ -141,6 +144,91 @@ async fn dispatcher_distinguishes_missing_library_from_invalid_payload() -> anyh
 	assert_eq!(value, serde_json::Value::Null);
 	harness.shutdown().await?;
 	Ok(())
+}
+
+#[tokio::test]
+async fn dispatcher_preserves_action_validation_and_missing_library_details() -> anyhow::Result<()>
+{
+	let harness = IndexingHarnessBuilder::new("rpc_action_errors")
+		.disable_watcher()
+		.build()
+		.await?;
+	let dispatcher = ApiDispatcher::new(harness.core.context.clone());
+	let session = dispatcher
+		.create_base_session()
+		.map_err(anyhow::Error::msg)?;
+	assert_eq!(session.auth.device_id, harness.core.device.device_id()?);
+	assert_eq!(session.current_library_id, None);
+	let parent = WingPath::physical("local".into(), harness.temp_path());
+	let error = ApiDispatcher::permissive(harness.core.context.clone())
+		.execute_library_action::<CreateFolderAction>(
+			CreateFolderInput::new(parent.clone(), "valid"),
+			session.clone(),
+		)
+		.await
+		.unwrap_err();
+	assert_eq!(serde_json::to_value(&error)?, json!("NoLibrarySelected"));
+	assert_eq!(error.status_code(), 404);
+
+	let missing = Uuid::new_v4();
+	let error = dispatcher
+		.execute_library_action::<CreateFolderAction>(
+			CreateFolderInput::new(parent.clone(), "valid"),
+			session.clone().with_library(missing),
+		)
+		.await
+		.unwrap_err();
+	assert_eq!(
+		serde_json::to_value(&error)?,
+		json!({"LibraryNotFound": {"library_id": missing.to_string()}})
+	);
+	assert_eq!(error.status_code(), 404);
+	assert!(!harness.temp_path().join("valid").exists());
+
+	let error = dispatcher
+		.execute_library_action::<CreateFolderAction>(
+			CreateFolderInput::new(parent, ""),
+			session.with_library(harness.library.id()),
+		)
+		.await
+		.unwrap_err();
+	let value = serde_json::to_value(&error)?;
+	assert!(value["InvalidInput"]["details"]
+		.as_str()
+		.unwrap()
+		.starts_with("name:"));
+	assert_eq!(error.status_code(), 400);
+
+	let mut read_only = dispatcher
+		.create_base_session()
+		.map_err(anyhow::Error::msg)?
+		.with_library(harness.library.id());
+	read_only.permissions = PermissionSet::read_only();
+	let status = dispatcher
+		.execute_core_query::<CoreStatusQuery>((), read_only.clone())
+		.await?;
+	assert_eq!(status.device_info.id, read_only.auth.device_id);
+	assert!(status
+		.libraries
+		.iter()
+		.any(|library| library.id == harness.library.id()));
+	let error = dispatcher
+		.execute_library_action::<CreateFolderAction>(
+			CreateFolderInput::new(
+				WingPath::physical("local".into(), harness.temp_path()),
+				"denied",
+			),
+			read_only,
+		)
+		.await
+		.unwrap_err();
+	assert_eq!(error.status_code(), 403);
+	assert_eq!(
+		serde_json::to_value(error)?,
+		json!({"InsufficientPermissions": {"reason": "Operation not allowed"}})
+	);
+	assert!(!harness.temp_path().join("denied").exists());
+	harness.shutdown().await
 }
 
 #[tokio::test]
