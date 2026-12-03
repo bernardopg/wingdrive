@@ -1,7 +1,7 @@
 ---
 id: CLOUD-003
 title: Cloud Storage Provider as a Volume
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: CLOUD-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M5
 sprint: S09
 tags: [cloud, storage, volume, s3, upstream-backlog]
 whitepaper: Section 5.2
-last_updated: 2026-11-12
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -86,3 +86,10 @@ Implement support for a cloud storage provider (e.g., S3-compatible service) as 
 Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
 is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
 before pulling it into a sprint.
+
+## Closed (2026-12-02)
+
+Every acceptance criterion was checked on 2026-11-12. The next steps it listed landed elsewhere:
+copy to and from cloud volumes in FILE-003 and CLOUD-004 (3.2.0), Google Drive in CLOUD-004, and
+OneDrive and Dropbox sign-in in the integrations epic (INTG-022, INTG-021). An end-to-end run
+against MinIO or real S3 was not recorded; INTG-030 covers object storage from the UI.

@@ -7,7 +7,7 @@ parent: UI-000
 priority: Medium
 tags: [epic, settings, interface, upstream-backlog]
 whitepaper: N/A
-last_updated: 2026-10-16
+last_updated: 2026-12-02
 milestone: M5
 sprint: S10
 ---
@@ -40,12 +40,16 @@ Build comprehensive settings pages for configuring libraries, appearance, sync, 
 
 - [x] Settings modal/page opens from menu (`packages/interface/src/routes/settings/index.tsx`)
 - [x] Sidebar navigation between categories (`packages/interface/src/Settings/pages/`)
-- [ ] General settings (language, updates)
+- [x] General settings (language, updates)
+      (Settings > General has the updates section (`UpdatesSection.tsx`); the language is in
+      Settings > Appearance (`AppearanceSettings.tsx`))
 - [ ] Library management (create, delete, encrypt)
 - [x] Appearance settings (theme, colors): 12 themes in `AppearanceSettings.tsx` (#201)
 - [ ] Sync configuration UI
 - [ ] Privacy controls
-- [ ] Advanced/debug options
+- [x] Advanced/debug options
+      (Settings > Advanced: the debug job log switch (`AdvancedSettings.tsx`); the daemon log level
+      comes from `RUST_LOG`)
 - [ ] All settings persist correctly
 - [ ] Settings sync across devices
 
@@ -54,3 +58,10 @@ Build comprehensive settings pages for configuring libraries, appearance, sync, 
 Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
 is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
 before pulling it into a sprint.
+
+## State (2026-12-02)
+
+Settings has General, Appearance, Library, Indexer, Services, Integrations, Privacy, Advanced and
+About. Privacy states that WingDrive ships no telemetry instead of offering switches, so "Privacy
+controls" stays open as written. Library encryption, a sync configuration page and settings sync
+across devices do not exist.

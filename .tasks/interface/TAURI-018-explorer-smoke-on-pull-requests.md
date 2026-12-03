@@ -6,10 +6,10 @@ assignee: bernardopg
 parent: TAURI-000
 priority: High
 milestone: M3
-sprint: S05
+sprint: S06
 tags: [tauri, explorer, testing, ci, playwright]
 related_tasks: [CORE-021, TAURI-006, COV-08, COV-11]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -64,3 +64,7 @@ listing. The Explorer smoke failed (`locator.waitFor: Timeout 90000ms exceeded`,
 of 1 runs passed", run 46141480224), and the TypeScript unit tests failed too. #565 was closed
 without merging. Left: 10 green scheduled runs, the required check, and the decision on JSON-RPC
 errors in a 200 answer (see above).
+
+## Sprint (2026-12-02)
+
+Carried over from S05, which ended on 2026-11-25, to S06.

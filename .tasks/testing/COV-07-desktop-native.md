@@ -6,9 +6,9 @@ assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M2
-sprint: S05
+sprint: S06
 tags: [coverage, testing, desktop]
-last_updated: 2026-11-23
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -391,3 +391,7 @@ conhecidas em áreas dependentes de runtime gráfico/native (ex.: `main.rs`,
 ## Realignment (2026-11-23)
 
 - PR #503 merged with server/updater desktop tests. No real GUI/polkit/LCOV full run; 100% desktop lines target unmet. Remains In Progress.
+
+## Sprint (2026-12-02)
+
+Carried over from S05, which ended on 2026-11-25, to S06.

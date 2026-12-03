@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-29
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -209,3 +209,9 @@ continua dependendo das suítes existentes (`fs_watcher_test`, `ephemeral_watche
 ## Realignment (2026-11-23)
 
 - PR #507 merged with indexing/database reconciliation tests (6 passed). 70% LCOV criterion and uuid_reconciliation env run still open; remains In Progress.
+
+## Measurement (2026-12-02)
+
+Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): `core/src/ops/indexing` 75.9% (6,905 /
+9,096), `core/src/service/watcher` 70.7% (130 / 184), `core/src/infra/db` 60.6% (3,293 / 5,436).
+Persistence is still below 70%.

@@ -1,7 +1,7 @@
 ---
 id: REL-001
 title: Signed releases with WingDrive-owned credentials
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: TAURI-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [release, signing, updater, ci]
 related_tasks: [MOB-009, TAURI-012]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -28,13 +28,19 @@ removed on 2026-11-02; the history is in git).
 - [x] A tag run publishes signed updater artifacts and `latest.json` ([v3.5.0 release](https://github.com/bernardopg/wingdrive/releases/tag/v3.5.0))
 - [x] Apple signing and notarization plan written (Developer ID, secrets, workflow step)
 - [x] Windows Authenticode signing plan written for the `.exe` and `.msi` from TAURI-016
-- [ ] Google Play upload key and the four `WINGDRIVE_ANDROID_KEYSTORE_*` secrets in place (with MOB-009)
+- [x] Google Play upload key and the four `WINGDRIVE_ANDROID_KEYSTORE_*` secrets in place (with MOB-009)
       (2026-11-28: the four secrets are in place and verified by a CI run that opens the keystore
       and the key. The release keystore's password had been lost, so it was rekeyed from the CI
       copy with a new password; the key and its certificate (SHA-256 F2:04:4D:7E…A8:55, same as
       every published APK) did not change. The password and the keystore are in the author's
       Bitwarden. Left: the Google Play upload key, created with the Play app (DIST-001).)
-- [ ] One tag run signs every artifact that has credentials and skips the others with a warning
+      (2026-12-02: the Play upload key is in the `WINGDRIVE_PLAY_UPLOAD_KEYSTORE_BASE64`,
+      `_PASSWORD` and `_KEY_ALIAS` secrets; the v3.12.0 run finds it (no "No Play upload key"
+      warning) and only the upload to Play fails, until the Play app exists (DIST-001))
+- [x] One tag run signs every artifact that has credentials and skips the others with a warning
+      (v3.12.0, `release.yml` run 47013570058: signed updater artifacts and `latest.json`, signed
+      APK and AAB; the Windows job warns "v3.12.0 ships without Authenticode; missing
+      AZURE_TENANT_ID ..." and the macOS image stays ad hoc. The credentials themselves are REL-002)
 - [x] Alpha, beta and rc tags do not publish `wingdrive-bin` on AUR. They go to
       `wingdrive-nightly`, which stable tags update too (`aur.py`, the `aur` job matrix; 2026-11-05)
 

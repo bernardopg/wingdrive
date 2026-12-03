@@ -1,7 +1,7 @@
 ---
 id: MOB-020
 title: "Android: store metadata and screenshots in the Fastlane layout"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: DIST-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M5
 sprint: S08
 tags: [mobile, android, metadata, i18n, google-play, f-droid]
 related_tasks: [DIST-002, DIST-006, DIST-007]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -28,7 +28,9 @@ keeps the three listings equal.
 ## Acceptance Criteria
 
 - [x] Both locales have every text file within the limits and at least 4 phone screenshots
-- [ ] The tag run writes the changelog file for its versionCode
+- [x] The tag run writes the changelog file for its versionCode
+      (v3.12.0, `release.yml` run 47013570058: "fastlane/metadata/android/en-
+      US/changelogs/3120099.txt: 461 characters", passed to the Play upload as its release notes)
 
 ## Progress
 

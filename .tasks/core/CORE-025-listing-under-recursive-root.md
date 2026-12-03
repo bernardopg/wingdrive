@@ -1,7 +1,7 @@
 ---
 id: CORE-025
 title: Folders below a recursively indexed root list as empty when they are new or missing
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: CORE-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [core, indexing, explorer, bug, flaky]
 related_tasks: [CORE-021, TAURI-018]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -62,4 +62,6 @@ scanned folder from a covered one.
 
 - [x] A folder created under a walked root lists its entries on the first open.
 - [x] A missing folder under a walked root shows the error, not an empty folder.
-- [ ] The scheduled smoke runs of TAURI-018 stay green.
+- [x] The scheduled smoke runs of TAURI-018 stay green.
+      (the scheduled Explorer smoke on `main` passed on 2026-11-28, 11-29, 11-30 and 12-01, every
+      run since the fix; the runs of 11-26 and 11-27 failed on this fault)

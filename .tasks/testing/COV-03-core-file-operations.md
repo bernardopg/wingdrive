@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-29
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -123,3 +123,8 @@ passed in two serial instrumented runs. Logs are in
 ## Realignment (2026-11-23)
 
 - PR #506 merged with targeted file-op safety tests (11 passed). AC >=80% altered core/src/ops/files lines not measured; remains In Progress.
+
+## Measurement (2026-12-02)
+
+Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): `core/src/ops/files` 73.7% (7,142 /
+9,689) at module level. The 80% criterion stays open; it also needs the per-file list.

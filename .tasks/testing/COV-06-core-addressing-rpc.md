@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-29
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -236,3 +236,9 @@ testes RPC desta data (`files_rpc_e2e_test`, PR #606, e este), o core estimado v
 ## Realignment (2026-11-23)
 
 - PR #501 merged with addressing/RPC contract tests; DbErr display assertion fixed post-CI. >=85% addressing/validation coverage still unproven. Remains In Progress.
+
+## Measurement (2026-12-02)
+
+Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): `core/src/domain/addressing` 84.2%
+(585 / 695), `core/src/infra/wire` 96.4% (636 / 660), `core/src/infra/api` 75.8% (601 / 793).
+Addressing is one point below 85%.

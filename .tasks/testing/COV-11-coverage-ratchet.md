@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, ci]
-last_updated: 2026-11-29
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -61,3 +61,10 @@ COV-01, COV-05, COV-07, COV-08, COV-10. Escopo, metas e ordem em [README.md](REA
 - The report counted `#[cfg(test)]` code as covered production code and left out TypeScript files no test imports. Both are fixed (BUGS.md, first entry); floors re-baselined on `a61df8b32` with the new rules: core 59.1%, desktop 89.6%, CLI 74.1%, server 60.9%, shared crates 68.9%, interface 13.2%, TypeScript client 54.0%, other packages 15.2%, mobile 2.6%.
 - The changed-line gate now reads `merged.lcov`, so a changed file that no test imports counts as uncovered instead of being skipped. This closes the second gap above for TypeScript; Rust files that no test binary compiles are still skipped.
 - `scripts/tests/` runs in the CI "Repository Metadata" job.
+
+## Measurement (2026-12-02)
+
+Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): every component is at or above its
+floor. Against the final floors: core 66.1% (65%), CLI 78.2% (75%) and changed production lines
+91.7% (80%) pass; desktop 89.2% (100%) and interface 54.9% (60%) do not. The core denominator fell
+from 95,463 to 83,276 lines since 2026-11-29 without a recorded reason (see COV-05).
