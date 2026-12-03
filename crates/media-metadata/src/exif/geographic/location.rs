@@ -97,13 +97,25 @@ impl MediaLocation {
 				Self::new(
 					Self::format_coordinate(res[0], LAT_MAX_POS),
 					Self::format_coordinate(res[1], LONG_MAX_POS),
-					reader.get_tag(Tag::GPSAltitude).map(Self::format_altitude),
+					Self::altitude_from_reader(reader),
 					reader
-						.get_tag(Tag::GPSImgDirection)
-						.map(Self::format_direction),
+						.get_tag::<f64>(Tag::GPSImgDirection)
+						.map(|direction| Self::format_direction(round_to_i32(direction))),
 				)
 			})
 			.ok_or(Error::MediaLocationParse)
+	}
+
+	/// The GPS altitude in whole meters. It is a decimal number, and `GPSAltitudeRef` 1
+	/// means it is below sea level.
+	fn altitude_from_reader(reader: &ExifReader) -> Option<i32> {
+		let altitude = round_to_i32(reader.get_tag::<f64>(Tag::GPSAltitude)?);
+		let below_sea_level = reader.get_tag_int(Tag::GPSAltitudeRef) == Some(1);
+		Some(Self::format_altitude(if below_sea_level {
+			altitude.saturating_neg()
+		} else {
+			altitude
+		}))
 	}
 
 	/// This returns the contained coordinates as `(latitude, longitude)`
@@ -218,6 +230,12 @@ impl MediaLocation {
 	fn format_direction(v: i32) -> i32 {
 		v.clamp(0, DIRECTION_MAX)
 	}
+}
+
+/// Rounds to the nearest `i32`, saturating at its bounds (`NaN` becomes 0).
+#[allow(clippy::cast_possible_truncation, clippy::as_conversions)]
+const fn round_to_i32(v: f64) -> i32 {
+	v.round() as i32
 }
 
 impl TryFrom<String> for MediaLocation {

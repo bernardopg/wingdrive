@@ -110,7 +110,9 @@ impl TryFrom<String> for PlusCode {
 
 		// A full code is 8 digits, '+', then up to 2 more; shorter Google codes drop
 		// leading digits but never push '+' past position 8.
-		if code.len() < 2 || code.len() > 11 || plus_position > 8 {
+		// A code has exactly one separator.
+		if code.len() < 2 || code.len() > 11 || plus_position > 8 || code.matches('+').count() != 1
+		{
 			return Err(Error::Conversion);
 		}
 
