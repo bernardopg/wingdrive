@@ -37,7 +37,15 @@ export const setCurrentLibrary = mock((id: string | null) => {
 });
 const libraryListeners = new Set<() => void>();
 export const removeLibraryListener = mock((listener: () => void) => libraryListeners.delete(listener));
+export const coreQuery = mock<(method: string, input: unknown) => Promise<unknown>>();
+export const libraryQuery = mock<(method: string, input: unknown) => Promise<unknown>>();
+export const coreAction = mock<(method: string, input: unknown) => Promise<unknown>>();
+export const libraryAction = mock<(method: string, input: unknown) => Promise<unknown>>();
 const client = {
+	coreQuery,
+	libraryQuery,
+	coreAction,
+	libraryAction,
 	subscribeFiltered,
 	setCurrentLibrary,
 	getCurrentLibraryId: () => currentLibraryId,
@@ -98,6 +106,8 @@ const action = (method: string, callbacks?: MutationCallbacks) => {
 };
 
 const actualClient = await import("../client");
+// Capture the real hooks before Bun replaces the barrel's re-exports.
+export const mobileQueryHooks = { ...await import("../client/hooks/useQuery") };
 mock.module("../client", () => ({
 	...actualClient,
 	useCoreAction: action,
@@ -117,6 +127,10 @@ export function registerScreenTest() {
 		currentLibraryId = null;
 		setCurrentLibrary.mockClear();
 		removeLibraryListener.mockClear();
+		coreQuery.mockReset();
+		libraryQuery.mockReset();
+		coreAction.mockReset();
+		libraryAction.mockReset();
 		for (const method of Object.values(jobControls)) method.mockReset().mockResolvedValue();
 		for (const key of Object.keys(jobsData)) Reflect.deleteProperty(jobsData, key);
 		for (const key of Object.keys(searchData)) Reflect.deleteProperty(searchData, key);

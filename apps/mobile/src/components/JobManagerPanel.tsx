@@ -2,6 +2,7 @@ import { LocalizedText as Text } from "../i18n/LocalizedText";
 import React, {useState} from 'react';
 import { View, FlatList, Pressable } from "react-native";
 import {useJobs, type ExtendedJobListItem} from '../hooks/useJobs';
+import { QueryError } from "./QueryError";
 
 import { filterJobs, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs } from "./jobLogic";
 
@@ -77,7 +78,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 }
 
 export function JobManagerPanel() {
-	const {jobs, activeJobCount, pause, resume, cancel, isLoading} =
+	const {jobs, activeJobCount, pause, resume, cancel, isLoading, error} =
 		useJobs();
 	const [showAll, setShowAll] = useState(false);
 
@@ -94,8 +95,7 @@ export function JobManagerPanel() {
 		);
 	}
 
-	// Don't show panel if no jobs
-	if (jobs.length === 0) {
+	if (jobs.length === 0 && !error) {
 		return null;
 	}
 
@@ -125,11 +125,13 @@ export function JobManagerPanel() {
 
 			{/* Job List */}
 			<View className="px-3 py-3">
-				{displayedJobs.length === 0 ? (
+				{error && <QueryError error={error} />}
+				{displayedJobs.length === 0 && !error && (
 					<Text className="text-ink-faint text-center text-sm py-6">
 						No active jobs
 					</Text>
-				) : (
+				)}
+				{displayedJobs.length > 0 && (
 					<FlatList
 						data={displayedJobs}
 						keyExtractor={(item) => item.id}

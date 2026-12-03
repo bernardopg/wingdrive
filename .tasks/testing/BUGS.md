@@ -1,5 +1,30 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Failed storage queries disappear from mobile Browse
+
+- Location `apps/mobile/src/screens/browse/components/LocationsGroup.tsx` and `VolumesGroup.tsx`, in `LocationsGroup` and `VolumesGroup`.
+- On Linux with Bun, the Browse component tests reject each storage query with no cached rows. The corresponding group disappears as if the query returned an empty list. Users cannot tell that storage lookup failed or retry it from the group.
+- Both components default missing query data to an empty array and return before looking at the query error.
+- Keep each group visible on failure, show the query error, and let the user retry the failed request. Keep cached rows visible during a failed refresh.
+- Both `BrowseScreen.test.tsx` cases named `shows a retry when the … group cannot load` failed without the fix because the error text was absent.
+
+## Failed jobs queries disappear from mobile Overview
+
+- Location `apps/mobile/src/components/JobManagerPanel.tsx`, in `JobManagerPanel`.
+- On Linux with Bun, an Overview component test rejects the jobs query with no cached jobs. Overview hides the panel as if there were no jobs, so users cannot distinguish a failed request from an empty queue.
+- The panel reads loading and job data from `useJobs` and ignores its error.
+- Display the query error in the jobs panel and keep available jobs visible when the list refresh fails.
+- The `OverviewScreen.test.tsx` case `reports a failed jobs query when Overview has no cached jobs` failed without the fix because the error text was absent.
+
+## Explicitly enabled mobile library queries run without a selected library
+
+- Location `apps/mobile/src/client/hooks/useQuery.ts`, in `useLibraryQuery`.
+- On Linux with Bun, mounting an enabled library query while the selection is null calls the client once. The hook should wait until a library is selected. The premature request can surface a missing-library error during startup or after clearing the selection.
+- The caller options were spread after the computed `enabled` value, letting `enabled: true` override the library guard.
+- Apply the library guard after spreading caller options and retain callers' ability to disable a query.
+- The `useQuery.test.tsx` case `does not fetch an enabled library query before a library is selected` failed without the fix because the request was sent once. A second case checks the explicit disable and a change of selected library.
+
+
 ## Mobile search results do nothing for a file
 
 - Fixed on 2026-12-01 in `apps/mobile/src/app/search.tsx`. The press handler navigated into folders and had a TODO for files. It also left search mode first, which emptied the list. Files now open through the Explorer's file actions, a long press shows the actions, and the results stay.

@@ -63,8 +63,8 @@ export function useLibraryQuery<T extends LibraryQuery["type"]>(
 	return useQuery<Output<LibraryQuery, T>, Error>({
 		queryKey: ["library", libraryId, method, input],
 		queryFn: () => client.libraryQuery<Output<LibraryQuery, T>>(method, input),
-		enabled: !!libraryId && (options?.enabled ?? true),
 		...options,
+		enabled: !!libraryId && (options?.enabled ?? true),
 	});
 }
 
