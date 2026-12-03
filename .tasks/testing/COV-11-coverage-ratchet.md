@@ -67,4 +67,4 @@ COV-01, COV-05, COV-07, COV-08, COV-10. Escopo, metas e ordem em [README.md](REA
 Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): every component is at or above its
 floor. Against the final floors: core 66.1% (65%), CLI 78.2% (75%) and changed production lines
 91.7% (80%) pass; desktop 89.2% (100%) and interface 54.9% (60%) do not. The core denominator fell
-from 95,463 to 83,276 lines since 2026-11-29 without a recorded reason (see COV-05).
+from 95,463 to 83,276 lines on 2026-11-29, when the report stopped counting Rust test code.

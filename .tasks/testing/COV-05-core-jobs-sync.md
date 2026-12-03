@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -167,7 +167,10 @@ Environment note: concurrent rustc/cc1 processes from other worktrees were prese
 
 - [ ] Ao menos 70% nos módulos selecionados de job/sync com contagens por arquivo.
 - [ ] Sem operações duplicadas após retomar ou reenviar eventos.
-- [ ] Core atinge pelo menos 65% de linhas no relatório completo, sem reduzir denominador para cumprir a meta.
+- [x] Core atinge pelo menos 65% de linhas no relatório completo, sem reduzir denominador para cumprir a meta.
+      (Coverage run 46778484523, `main` at `a8cf40e`, 2026-12-02: 66.1%, 55,077 / 83,276. The
+      denominator fell on 2026-11-29 because the report stopped counting Rust test code; no production
+      code was excluded, per `scripts/coverage-floors.json`.)
 
 ## Job failure diagnostics 2026-11-19
 
@@ -213,8 +216,7 @@ Veja [registro de bugs](BUGS.md#core-remover-uma-localização-retornava-antes-d
 ## Measurement (2026-12-02)
 
 Coverage run 46778484523 on `main` at `a8cf40e`: the core component reads 66.1% (55,077 / 83,276).
-The core denominator was 95,463 lines on 2026-11-29 and is 83,276 now; nothing here records why, so
-the 65% criterion stays open until the drop is explained (a split of the components or excluded
-code). The job and sync modules: `infra/job` 75.4% (2,173 / 2,882), `service/sync` 74.1%
+The core denominator was 95,463 lines before 2026-11-29 and is 83,276 now: on 2026-11-29 the report
+stopped counting Rust test code (`scripts/coverage-floors.json`), so the 65% criterion is met. The job and sync modules: `infra/job` 75.4% (2,173 / 2,882), `service/sync` 74.1%
 (4,142 / 5,593), `infra/sync` 81.8% (3,164 / 3,867), all above 70% at module level; the criterion
 asks for counts per file, which this run does not record.

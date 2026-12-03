@@ -29,7 +29,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Base inherited from upstream | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager 1.0 | Done | 22 | 0 | 0 | 100% |
 | M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
-| M3 — Cross-platform desktop and release | Now | 18 | 15 | 2 | 51% |
+| M3 — Cross-platform desktop and release | Now | 18 | 15 | 7 | 45% |
 | M4 — Device integration | Later | 5 | 3 | 17 | 20% |
 | M5 — Optional | Later | 35 | 27 | 82 | 24% |
 
@@ -40,7 +40,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S03](sprints/S03.md) | 2026-10-07 to 2026-10-28 | 32/32 | 0 | 100% |
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
-| **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 17/45 | 21 | 38% |
+| **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 17/50 | 21 | 34% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 7/21 | 6 | 33% |
 | [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/21 | 2 | 10% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/25 | 11 | 4% |
@@ -197,8 +197,10 @@ to raise the average. The epic closes with every child Done and evidence on main
 
 Measured on `main` at `a8cf40e` (2026-12-02): core 66.1%, desktop 89.2%, CLI 78.2%, interface
 54.9%, changed production lines 91.7%. The final floors of COV-11 (core 65%, desktop 100%, CLI 75%,
-interface 60%) are met for core and CLI only, and the core denominator fell from 95,463 to 83,276
-lines since 2026-11-29 without a recorded reason.
+interface 60%) are met for core and CLI only. The core denominator fell from 95,463 to 83,276
+lines on 2026-11-29, when the report stopped counting Rust test code. COV-14 to COV-18 (2026-12-03)
+add goals for the server (75%), mobile (85%), shared crates (75%), TypeScript client (90%) and the
+other packages (100%).
 
 ## Later — M4: Device integration
 

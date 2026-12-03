@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [epic, coverage, testing, core, desktop, cli]
-last_updated: 2026-11-18
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -32,6 +32,12 @@ gates finais fecham no M3. A divisão e os critérios de medição estão em [RE
 - [ ] [COV-10](COV-10-cli-daemon-integration.md): Testar CLI com daemon isolado e filesystem real
 - [ ] [COV-11](COV-11-coverage-ratchet.md): Aplicar metas progressivas e impedir regressão de cobertura
 - [ ] [COV-12](COV-12-coverage-final-validation.md): Auditar metas, estabilidade e evidências do épico
+- [ ] [COV-13](COV-13-merged-main-coverage-closure.md): S08 carryover: coverage closure on merged-main same-SHA evidence
+- [ ] [COV-14](COV-14-server.md): Cover the server (`wing-server`), goal 75%
+- [ ] [COV-15](COV-15-mobile.md): Cover the mobile app, goal 85%
+- [ ] [COV-16](COV-16-shared-crates.md): Cover the shared Rust crates, goal 75%
+- [ ] [COV-17](COV-17-ts-client.md): Cover the TypeScript client, goal 90%
+- [ ] [COV-18](COV-18-other-packages.md): Cover the other frontend packages, goal 100%
 
 ## Acceptance Criteria
 

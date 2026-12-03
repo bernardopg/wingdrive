@@ -12,6 +12,17 @@ A DEV-006 já entrega runners, LCOV, badges e publicação; este plano amplia os
 | Desktop (`apps/tauri/`) | 88,7% (7.892/8.896) | 100% |
 | CLI (`apps/cli/`) | 65,6% (4.715/7.192) | 75% |
 | Interface (`packages/interface/`) | Medida separadamente | 60% |
+| Server (`apps/server/`), [COV-14](COV-14-server.md) | 61,1% (250/409) | 75% |
+| Mobile (`apps/mobile/`), [COV-15](COV-15-mobile.md) | 80,8% (5.370/6.649) | 85% |
+| Shared crates (`crates/`), [COV-16](COV-16-shared-crates.md) | 68,9% (4.842/7.032) | 75% |
+| TypeScript client (`packages/ts-client/`), [COV-17](COV-17-ts-client.md) | 86,1% (1.595/1.853) | 90% |
+| Other packages (`packages/*`), [COV-18](COV-18-other-packages.md) | 99,4% (6.754/6.796) | 100% |
+
+The last five rows were added on 2026-12-03 from Coverage run 46778484523 (`main` at `a8cf40e`).
+On 2026-11-29 the report stopped counting Rust test code and started counting frontend files that no
+test imports (`scripts/coverage-floors.json`), so the core denominator fell from about 95,000 to
+83,276 lines and the interface denominator rose to 42,848 lines. Measurements before that date are
+not comparable with later ones.
 
 A [referência publicada](https://github.com/bernardopg/wingdrive/actions/runs/44300266610)
 mede o SHA `92f507c3270f9006faf91c64de5ea21bfc39564f` em 2026-11-18. As metas usam o
