@@ -1,13 +1,14 @@
 # Bugs encontrados na ampliação de cobertura
 
 ## Remote delete handler panics on every request
+
 - Reproduced on 2026-12-03 in `core/src/service/network/protocol/file_delete.rs`, `FileDeleteProtocolHandler::get_all_allowed_paths`. A handler built with the core context answered a `FileDeleteMessage::Request` for a file inside a library location by panicking with "Cannot block the current thread from within a runtime": it read the library manager with `blocking_read()` and listed libraries and locations with `Handle::current().block_on` while it ran on the Tokio runtime. The request should delete files inside library locations or the configured paths and refuse the rest.
 - The path check and the allowed-path list are now async and await the library manager, the library list and the location list. The regression `file_delete_requests_remove_only_files_in_allowed_places` in `core/tests/network_rpc_test.rs` failed before the fix with that panic; the four unit tests of the path check now run as async tests.
 
 ## A network fingerprint does not verify against its own identity
+
 - Reproduced on 2026-12-03 in `core/src/service/network/utils/identity.rs`. `NetworkIdentity::network_fingerprint()`, the value devices exchange while pairing, hashes the public key to 32 hex characters (the first 16 bytes), while `NetworkFingerprint::from_identity()` used all 64 hex characters of the hash. `identity.network_fingerprint().verify(&identity)` returned false, so `verify` rejected every fingerprint a device produced for itself. It should accept the fingerprint of the same identity and reject another identity's.
 - `from_identity` now returns `identity.network_fingerprint()`, so both build the same value. The regression `a_fingerprint_verifies_against_the_identity_that_made_it` failed before the fix (the two hashes differed in length).
-||||||| 5c803462e
 
 ## `wing index start --library` indexes into the current library
 
@@ -526,7 +527,6 @@
 - Impacto: conteúdo legível pelo processo pode ser copiado para o destino da extração. A reprodução foi identificada por análise do código e o teste de regressão cobre o caso.
 - Correção: rejeitar origens que não sejam arquivos regulares, abrir antes de criar o destino e usar `O_NOFOLLOW` em Unix. A verificação dos diretórios ancestrais ainda depende de verificações por caminho e não garante proteção contra alterações concorrentes do diretório de extração; isso não foi testado.
 
-
 ## Arquivos antigos no cache de arquivos compactados não são removidos
 
 - Estado: corrigido; testes de regressão passaram em 2026-11-12.
@@ -534,7 +534,6 @@
 - Reprodução: coloque um arquivo comum antigo na raiz do cache e execute `prune`. A função tentava removê-lo como diretório e deixava a entrada no disco.
 - Impacto: entradas comuns antigas permaneciam no cache e geravam avisos repetidos. Não foi identificado um fluxo normal que crie essas entradas.
 - Correção: escolher a operação de remoção pelo tipo da entrada, sem seguir links simbólicos ao decidir como removê-la.
-
 
 ## Avisos do Clippy nos testes de menus de serviço
 
@@ -1179,8 +1178,6 @@ Encontrados ao rodar as correções num daemon isolado e no app Tauri de verdade
 - Causa: a consulta e a criação do MIME são instruções separadas. Dois indexadores podem observar a linha ausente e tentar inseri-la. A segunda operação falha antes de vincular a identidade.
 - Correção: inserir com tratamento de conflito na coluna MIME e ler a linha compartilhada. Só quem cria a linha a marca como nova.
 - Verificação: dois inserts concorrentes em SQLite retornaram a mesma linha, com um único criador. A suíte persistente instrumentada passou sem colisão de MIME.
-
-
 
 ## Core: verificação de índice acusava a própria pasta e seus ancestrais
 
