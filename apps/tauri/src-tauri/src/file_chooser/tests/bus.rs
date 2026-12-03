@@ -363,3 +363,109 @@ async fn the_name_is_served_before_the_host_attaches() {
 	let (code, _) = pending.await.unwrap();
 	assert_eq!(code, 1);
 }
+
+/// `start`, `serve` and `attach` as `main` runs them, in a child process whose
+/// session bus, data folders and override the parent sets. The mime table comes
+/// from the child's `XDG_DATA_HOME` and `XDG_DATA_DIRS`, not the system's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_backend_starts_from_the_session_environment() {
+	use tauri::Manager;
+
+	const FIXTURE: &str = "WINGDRIVE_TEST_FILE_CHOOSER_START";
+	let Ok(mode) = std::env::var(FIXTURE) else {
+		let Some(bus) = PrivateBus::start() else {
+			eprintln!("dbus-daemon unavailable; skipping");
+			return;
+		};
+		let root = tempfile::tempdir().unwrap();
+		for (dir, table) in [
+			("data/mime", "50:application/x-wingdrive-test:*.wdtest\n"),
+			("data-dirs/mime", "50:application/x-wingdrive-test:*.wdt\n"),
+		] {
+			std::fs::create_dir_all(root.path().join(dir)).unwrap();
+			std::fs::write(root.path().join(dir).join("globs2"), table).unwrap();
+		}
+		let missing_bus = format!("unix:path={}", root.path().join("no-bus").display());
+		for (mode, override_value, address) in [
+			("off", Some("off"), bus.address()),
+			("no-bus", None, missing_bus.as_str()),
+			("serves", Some("1"), bus.address()),
+		] {
+			crate::test_support::run_child_test(
+				"file_chooser::tests::bus::the_backend_starts_from_the_session_environment",
+				|command| {
+					command
+						.env(FIXTURE, mode)
+						.env("DBUS_SESSION_BUS_ADDRESS", address)
+						.env("HOME", root.path())
+						.env("XDG_DATA_HOME", root.path().join("data"))
+						.env("XDG_DATA_DIRS", root.path().join("data-dirs"))
+						.env_remove(OVERRIDE_ENV);
+					if let Some(value) = override_value {
+						command.env(OVERRIDE_ENV, value);
+					}
+				},
+			);
+		}
+		return;
+	};
+
+	match mode.as_str() {
+		"off" => assert!(start().is_none()),
+		"no-bus" => {
+			// Without a session bus the app goes on without the backend.
+			tokio::time::timeout(Duration::from_secs(5), serve(Broker::detached(HOST_WAIT)))
+				.await
+				.expect("serve gives up when the bus is unreachable");
+		}
+		_ => {
+			let broker = start().expect("the backend starts unless turned off");
+			let client = zbus::Connection::session().await.unwrap();
+			let dbus = zbus::fdo::DBusProxy::new(&client).await.unwrap();
+			tokio::time::timeout(Duration::from_secs(5), async {
+				while !dbus
+					.name_has_owner(BUS_NAME.try_into().unwrap())
+					.await
+					.unwrap()
+				{
+					tokio::time::sleep(Duration::from_millis(20)).await;
+				}
+			})
+			.await
+			.expect("the backend claims its name");
+
+			let without = tauri::test::mock_app();
+			attach(without.handle(), None);
+			assert!(without.try_state::<Arc<Broker>>().is_none());
+			let app = tauri::test::mock_app();
+			attach(app.handle(), Some(broker.clone()));
+			assert!(Arc::ptr_eq(&app.state::<Arc<Broker>>(), &broker));
+
+			let pending = call(
+				&client,
+				"OpenFile",
+				"/org/freedesktop/portal/desktop/request/1_1/started",
+				HashMap::from([(
+					"filters",
+					Value::from(vec![(
+						"Tests".to_string(),
+						vec![(1u32, "application/x-wingdrive-test".to_string())],
+					)]),
+				)]),
+			);
+			let label = format!("{WINDOW_PREFIX}1");
+			tokio::time::timeout(Duration::from_secs(5), async {
+				while app.get_webview_window(&label).is_none() {
+					tokio::time::sleep(Duration::from_millis(5)).await;
+				}
+			})
+			.await
+			.expect("the attached host opens the picker window");
+			let request = broker.request("1").unwrap();
+			// User data comes first, then each data folder.
+			assert_eq!(request.options.filters[0].globs, ["*.wdtest", "*.wdt"]);
+			broker.cancel("1");
+			assert_eq!(pending.await.unwrap().0, 1);
+		}
+	}
+}

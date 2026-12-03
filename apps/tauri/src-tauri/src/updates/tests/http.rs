@@ -231,3 +231,132 @@ async fn updater_commands_respect_the_appimage_boundary() {
 		}
 	}
 }
+
+/// Records `Notify` calls on a private session bus; `fail` refuses them.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct FakeNotifications {
+	summaries: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+	fail: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(target_os = "linux")]
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl FakeNotifications {
+	fn get_capabilities(&self) -> Vec<String> {
+		vec!["body".to_string()]
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn notify(
+		&self,
+		_app_name: String,
+		_replaces_id: u32,
+		_app_icon: String,
+		summary: String,
+		body: String,
+		_actions: Vec<String>,
+		_hints: std::collections::HashMap<String, zbus::OwnedVariant>,
+		_expire_timeout: i32,
+	) -> zbus::fdo::Result<u32> {
+		if self.fail.load(Ordering::SeqCst) {
+			return Err(zbus::fdo::Error::Failed("notifications are off".into()));
+		}
+		let mut summaries = self.summaries.lock().unwrap();
+		summaries.push((summary, body));
+		Ok(summaries.len() as u32)
+	}
+}
+
+/// The startup check in a child process whose session bus, data folder and channel the
+/// parent sets: it announces each version once and stays quiet when nothing is new.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_startup_check_announces_each_release_once() {
+	use std::time::Duration;
+
+	use tauri::Manager;
+
+	const FIXTURE: &str = "WINGDRIVE_TEST_UPDATER_ANNOUNCE";
+	const RELEASE: &str = r#"{"version":"99.0.0","platforms":{"fixture":{"signature":"fixture","url":"https://example.invalid/download"}}}"#;
+	if std::env::var_os(FIXTURE).is_none() {
+		let Some(bus) = crate::test_support::PrivateBus::start() else {
+			eprintln!("dbus-daemon unavailable; skipping");
+			return;
+		};
+		let home = tempfile::tempdir().unwrap();
+		crate::test_support::run_child_test(
+			"updates::tests::http::the_startup_check_announces_each_release_once",
+			|command| {
+				command
+					.env(FIXTURE, "1")
+					.env("DBUS_SESSION_BUS_ADDRESS", bus.address())
+					.env("HOME", home.path())
+					.env("XDG_DATA_HOME", home.path().join("data"))
+					.env("XDG_DATA_DIRS", home.path().join("data-dirs"))
+					.env("NO_PROXY", "127.0.0.1")
+					.env_remove("APPIMAGE");
+			},
+		);
+		return;
+	}
+
+	let fake = FakeNotifications::default();
+	let _server = zbus::connection::Builder::session()
+		.serve_at("/org/freedesktop/Notifications", fake.clone())
+		.name("org.freedesktop.Notifications")
+		.build()
+		.await
+		.unwrap();
+	let announced = || fake.summaries.lock().unwrap().clone();
+
+	let (url, served) = endpoint("200 OK", RELEASE).await;
+	let app = app_for(url);
+	app.manage(Notifier::default());
+	let notified = app.path().app_data_dir().unwrap().join(NOTIFIED_FILE);
+	let check = spawn_startup_check_after(app.handle().clone(), true, Duration::ZERO)
+		.expect("the first check runs");
+	tokio::time::timeout(Duration::from_secs(10), check)
+		.await
+		.unwrap()
+		.unwrap();
+	served.await.unwrap();
+	let summaries = announced();
+	assert_eq!(summaries.len(), 1);
+	assert_eq!(summaries[0].0, "WingDrive 99.0.0 is available");
+	assert_eq!(
+		summaries[0].1,
+		notification_body(UpdateChannel::PackageManager)
+	);
+	assert_eq!(std::fs::read_to_string(&notified).unwrap(), "99.0.0");
+	// One check per run.
+	assert!(spawn_startup_check_after(app.handle().clone(), true, Duration::ZERO).is_none());
+
+	// The same version again, no release, a broken manifest: nothing new is shown.
+	for (status, body) in [("200 OK", RELEASE), ("204 No Content", ""), ("200 OK", "{")] {
+		let (url, served) = endpoint(status, body).await;
+		let app = app_for(url);
+		app.manage(Notifier::default());
+		announce_update(app.handle()).await;
+		served.await.unwrap();
+	}
+	assert_eq!(announced().len(), 1);
+
+	// A refused notification is offered again on the next start.
+	fake.fail.store(true, Ordering::SeqCst);
+	let newer = RELEASE.replace("99.0.0", "99.1.0");
+	let (url, served) = endpoint("200 OK", &newer).await;
+	let app = app_for(url);
+	app.manage(Notifier::default());
+	announce_update(app.handle()).await;
+	served.await.unwrap();
+	assert_eq!(std::fs::read_to_string(&notified).unwrap(), "99.0.0");
+
+	// Without a notifier the check still runs and records nothing.
+	fake.fail.store(false, Ordering::SeqCst);
+	let (url, served) = endpoint("200 OK", &newer).await;
+	announce_update(app_for(url).handle()).await;
+	served.await.unwrap();
+	assert_eq!(announced().len(), 1);
+	assert_eq!(std::fs::read_to_string(&notified).unwrap(), "99.0.0");
+}

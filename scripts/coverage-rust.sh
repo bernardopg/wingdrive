@@ -24,10 +24,11 @@ cargo llvm-cov clean --workspace
 scripts/ci-rust.sh tests
 
 if [ "$(uname -s)" = Linux ]; then
-	printf '\n==> Test GTK clipboard on a private X display\n'
+	printf '\n==> Test GTK clipboard and drag on private X displays\n'
 	cargo test --locked -p wing-core -p wing-cli -p wing-bench -p wingdrive --bin WingDrive \
+		-- --ignored --exact \
 		clipboard::tests::clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists \
-		-- --ignored --exact
+		file_drag::tests::a_real_gtk_drag_offers_uris_and_drops_its_handlers_when_it_ends
 fi
 
 printf '\n==> Test server and shared crates\n'

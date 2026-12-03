@@ -686,6 +686,30 @@ async fn picker_commands_restrict_windows_and_return_the_selected_file() {
 	assert!(file_chooser_request(app.handle().clone(), picker_window)
 		.unwrap()
 		.is_none());
+
+	// The picker's Cancel button answers the app that asked with a cancellation.
+	let broker = app.state::<Arc<Broker>>().inner().clone();
+	let second = self::request(&broker, PickerMode::Open, PickerOptions::default());
+	let picker = WebviewWindowBuilder::new(
+		&app,
+		format!("{WINDOW_PREFIX}{}", second.id),
+		WebviewUrl::default(),
+	)
+	.build()
+	.unwrap();
+	let task = tokio::spawn({
+		let broker = broker.clone();
+		async move { broker.run(second).await }
+	});
+	tokio::time::timeout(std::time::Duration::from_secs(5), async {
+		while host.shown.lock().unwrap().len() < 2 {
+			tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.unwrap();
+	file_chooser_cancel(app.handle().clone(), picker.as_ref().window().clone()).unwrap();
+	assert_eq!(task.await.unwrap().into_reply().0, response::CANCELLED);
 }
 
 #[tokio::test]

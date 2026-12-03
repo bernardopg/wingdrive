@@ -42,6 +42,33 @@ fn fuse_listing_sorts_labels_without_changing_mount_paths() {
 	}
 }
 
+/// Each gvfs backend shows under the name users know it by; an unknown one keeps
+/// its scheme, and a mount without a host shows only the label.
+#[test]
+fn mount_labels_name_each_backend() {
+	for (folder, name) in [
+		("ftp:host=files", "files (FTP)"),
+		("ftps:host=files", "files (FTP)"),
+		("dav:host=cloud", "cloud (WebDAV)"),
+		("davs:host=cloud,user=me", "me on cloud (WebDAV)"),
+		("mtp:host=Pixel", "Pixel (Phone)"),
+		("gphoto2:host=Canon", "Canon (Camera)"),
+		("afc:host=00008030", "00008030 (iPhone)"),
+		("nfs:host=nas", "nas (NFS)"),
+		(
+			"archive:host=file%3A%2F%2F%2Ftmp%2Fa.zip",
+			"file:///tmp/a.zip (archive)",
+		),
+		("mtp", "Phone"),
+		("google-drive", "google-drive"),
+	] {
+		let mount = describe(folder);
+		assert_eq!(mount.name, name, "{folder}");
+		assert_eq!(mount.kind, folder.split(':').next().unwrap());
+		assert!(mount.path.is_empty());
+	}
+}
+
 #[test]
 fn mount_labels_decode_complete_utf8_and_keep_invalid_escapes() {
 	assert_eq!(

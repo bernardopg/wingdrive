@@ -906,6 +906,40 @@ mod tests {
 	}
 
 	#[test]
+	fn a_shrunk_window_is_centered_on_the_work_area_with_its_frame() {
+		// A second monitor at x 1920 whose work area starts below a 32 pixel top panel.
+		let area = ((1920, 32), (1280, 768));
+		assert_eq!(
+			fitted_bounds((1408, 789), (1400, 750), area),
+			Some(((1272, 729), (1920, 32)))
+		);
+		// Only the height is too large: the width keeps its size and the window is centered.
+		assert_eq!(
+			fitted_bounds((1008, 789), (1000, 750), area),
+			Some(((1000, 729), (2056, 32)))
+		);
+		assert_eq!(fitted_bounds((1008, 700), (1000, 661), area), None);
+		// A window system that reports no frame, or an inner size above the outer one,
+		// still gets a position inside the area.
+		assert_eq!(
+			fitted_bounds((1400, 900), (1500, 950), area),
+			Some(((1280, 768), (1920, 32)))
+		);
+	}
+
+	#[test]
+	fn fitting_needs_a_monitor_and_resizes_only_a_window_too_large() {
+		let app = tauri::test::mock_app();
+		let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+			.build()
+			.unwrap();
+		// The mock runtime reports no monitor, as a headless session does.
+		fit_to_work_area(&window);
+		fit_into(&window, (1408, 789), (1400, 750), ((0, 0), (1280, 752)));
+		fit_into(&window, (800, 600), (792, 561), ((0, 0), (1280, 752)));
+	}
+
+	#[test]
 	fn explorer_url_matches_the_shell_deep_link() {
 		assert_eq!(
 			explorer_url("/home/me/Música e Fotos"),

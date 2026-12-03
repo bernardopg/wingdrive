@@ -338,6 +338,50 @@ mod tests {
 		}
 	}
 
+	#[test]
+	fn values_unescape_the_spec_sequences_and_keep_unknown_ones() {
+		assert_eq!(
+			unescape_value(r"My\sApp\tTab\rCR\nLF\\slash\x\"),
+			"My App\tTab\rCR\nLF\\slash\\x\\"
+		);
+		// Only the main group counts, comments are skipped and the first key wins.
+		let fields = main_group(
+			"# comment\n[Desktop Entry]\nName=First\n# Name=Comment\nName=Second\nExec=a\\sb\n[Desktop Action x]\nExec=other\n",
+		);
+		assert_eq!(fields["Name"], "First");
+		assert_eq!(fields["Exec"], "a b");
+	}
+
+	#[test]
+	fn quoted_exec_arguments_take_escapes_and_empty_quotes() {
+		assert_eq!(
+			tokenize(r#"run "a \"quoted\" arg" "" 	tab"#).unwrap(),
+			["run", "a \"quoted\" arg", "", "tab"]
+		);
+		// A backslash cannot end a quoted argument.
+		assert!(tokenize(r#"run "a\"#).is_none());
+	}
+
+	#[test]
+	fn single_uri_codes_and_the_entry_path_expand_per_file() {
+		let files = vec![PathBuf::from("/a b.txt"), PathBuf::from("/c.txt")];
+		assert_eq!(
+			command_lines(&entry("viewer --uri=%u --from=%k"), &files).unwrap(),
+			[
+				vec![
+					"viewer",
+					"--uri=file:///a%20b.txt",
+					"--from=/usr/share/applications/viewer.desktop"
+				],
+				vec![
+					"viewer",
+					"--uri=file:///c.txt",
+					"--from=/usr/share/applications/viewer.desktop"
+				]
+			]
+		);
+	}
+
 	fn entry(exec: &str) -> DesktopEntry {
 		DesktopEntry {
 			id: "viewer.desktop".into(),

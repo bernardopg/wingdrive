@@ -223,50 +223,8 @@ fn clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists() {
 		return;
 	}
 
-	let mut xvfb = std::process::Command::new("Xvfb")
-		.args([
-			"-displayfd",
-			"1",
-			"-nolisten",
-			"tcp",
-			"-screen",
-			"0",
-			"640x480x24",
-		])
-		.stdout(std::process::Stdio::piped())
-		.stderr(std::process::Stdio::null())
-		.spawn()
-		.expect("Xvfb is installed");
-	let mut display = String::new();
-	std::io::BufRead::read_line(
-		&mut std::io::BufReader::new(xvfb.stdout.take().unwrap()),
-		&mut display,
-	)
-	.unwrap();
-	let home = tempfile::tempdir().unwrap();
-	let output = std::process::Command::new(std::env::current_exe().unwrap())
-		.args([
-			"--ignored",
-			"--exact",
-			"clipboard::tests::clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists",
-			"--nocapture",
-			"--test-threads=1",
-		])
-		.env(CHILD_ENV, "1")
-		.env("DISPLAY", format!(":{}", display.trim()))
-		.env("GDK_BACKEND", "x11")
-		.env("HOME", home.path())
-		.env("XDG_RUNTIME_DIR", home.path())
-		.env_remove("WAYLAND_DISPLAY")
-		.env_remove("DBUS_SESSION_BUS_ADDRESS")
-		.output()
-		.unwrap();
-	let _ = xvfb.kill();
-	let _ = xvfb.wait();
-	let stdout = String::from_utf8_lossy(&output.stdout);
-	assert!(
-		output.status.success() && stdout.contains("1 passed"),
-		"child failed: {stdout}{}",
-		String::from_utf8_lossy(&output.stderr)
+	crate::test_support::run_on_private_display(
+		"clipboard::tests::clipboard_round_trips_and_falls_back_to_kde_and_plain_uri_lists",
+		CHILD_ENV,
 	);
 }
