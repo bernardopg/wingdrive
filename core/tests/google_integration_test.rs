@@ -726,3 +726,659 @@ async fn google_invalid_grant_marks_account_for_reconnect() -> TestResult {
 	core.shutdown().await?;
 	Ok(())
 }
+
+async fn rpc(
+	core: &Arc<Core>,
+	library: &wing_core::library::Library,
+	method: &str,
+	payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+	wing_core::infra::daemon::rpc::RpcServer::execute_json_operation(
+		method,
+		Some(library.id()),
+		payload,
+		core,
+	)
+	.await
+}
+
+/// Waits for the job a receipt names.
+async fn wait_receipt(
+	library: &wing_core::library::Library,
+	receipt: &serde_json::Value,
+) -> TestResult {
+	let id: uuid::Uuid = serde_json::from_value(receipt["id"].clone())?;
+	let handle = library
+		.jobs()
+		.get_job(wing_core::infra::job::types::JobId(id))
+		.await
+		.ok_or("the job is not known")?;
+	tokio::time::timeout(Duration::from_secs(60), handle.wait())
+		.await
+		.map_err(|_| "the job did not finish in 60s")??;
+	Ok(())
+}
+
+/// Domain of Google OAuth client IDs, split so secret scanners do not read the
+/// fake test clients below as credentials.
+const CLIENT_DOMAIN: &str = concat!(".apps.", "googleusercontent", ".com");
+
+/// The operations the desktop app calls for Google accounts, Photos, cloud editing
+/// and cloud sync, each through the daemon's RPC entry point against the fake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn google_operations_through_rpc() -> TestResult {
+	use serde_json::json;
+
+	let fake = FakeGoogle::start(users()).await;
+	std::env::set_var("WINGDRIVE_GOOGLE_ENDPOINTS_BASE", &fake.base_url);
+	std::env::set_var(
+		"WINGDRIVE_GOOGLE_CLIENT_ID",
+		"test.apps.googleusercontent.com",
+	);
+	std::env::set_var("WINGDRIVE_GOOGLE_CLIENT_SECRET", "test-secret");
+
+	let temp = TempDir::new()?;
+	let core = Arc::new(Core::new(temp.path().join("data")).await?);
+	let library = core
+		.libraries
+		.create_library("Google RPC", None, core.context.clone())
+		.await?;
+
+	// OAuth clients: the build's own, then a custom one saved and cleared.
+	let clients = rpc(
+		&core,
+		&library,
+		"query:integrations.google.client",
+		json!({}),
+	)
+	.await?;
+	assert!(clients["app"].is_object(), "{clients}");
+	assert!(clients["custom_client_id"].is_null());
+	for (payload, message) in [
+		(
+			json!({ "client_id": format!("abc{CLIENT_DOMAIN}"), "client_secret": " " }),
+			"Enter both",
+		),
+		(
+			json!({ "client_id": format!("abc{}", ".example.com"), "client_secret": "secret" }),
+			CLIENT_DOMAIN,
+		),
+	] {
+		let error = rpc(
+			&core,
+			&library,
+			"action:integrations.google.set_client.input",
+			payload,
+		)
+		.await
+		.unwrap_err();
+		assert!(error.contains(message), "{error}");
+	}
+	let saved = rpc(
+		&core,
+		&library,
+		"action:integrations.google.set_client.input",
+		json!({ "client_id": format!(" own{CLIENT_DOMAIN} "), "client_secret": " s3cret " }),
+	)
+	.await?;
+	assert_eq!(saved["custom_client_id"], format!("own{CLIENT_DOMAIN}"));
+	let cleared = rpc(
+		&core,
+		&library,
+		"action:integrations.google.set_client.input",
+		json!({ "client_id": null, "client_secret": null }),
+	)
+	.await?;
+	assert!(cleared["custom_client_id"].is_null());
+
+	// A sign-in that the user abandons, then one that finishes.
+	let abandoned = rpc(
+		&core,
+		&library,
+		"action:integrations.google.connect.input",
+		json!({ "mode": "app", "services": ["drive"], "login_hint": "ana@example.com" }),
+	)
+	.await?;
+	let cancelled = rpc(
+		&core,
+		&library,
+		"action:integrations.google.connect_cancel.input",
+		json!({ "session_id": abandoned["session_id"] }),
+	)
+	.await?;
+	assert_eq!(cancelled["cancelled"], true);
+	let status = rpc(
+		&core,
+		&library,
+		"query:integrations.google.connect_status",
+		json!({ "session_id": abandoned["session_id"] }),
+	)
+	.await?;
+	assert_ne!(status["status"], "pending", "{status}");
+	let unknown = rpc(
+		&core,
+		&library,
+		"query:integrations.google.connect_status",
+		json!({ "session_id": uuid::Uuid::new_v4() }),
+	)
+	.await?;
+	assert_eq!(unknown["status"], "failed");
+	assert!(unknown["message"].as_str().unwrap().contains("expired"));
+	let again = rpc(
+		&core,
+		&library,
+		"action:integrations.google.connect_cancel.input",
+		json!({ "session_id": uuid::Uuid::new_v4() }),
+	)
+	.await?;
+	assert_eq!(again["cancelled"], false);
+
+	let started = rpc(
+		&core,
+		&library,
+		"action:integrations.google.connect.input",
+		json!({ "mode": "app", "services": ["drive", "photos"], "login_hint": null }),
+	)
+	.await?;
+	let url = url::Url::parse(started["auth_url"].as_str().unwrap())?;
+	let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+	reqwest::get(format!(
+		"{}?code=code-ana&state={}",
+		query["redirect_uri"], query["state"]
+	))
+	.await?;
+	let mut account = serde_json::Value::Null;
+	for _ in 0..100 {
+		let status = rpc(
+			&core,
+			&library,
+			"query:integrations.google.connect_status",
+			json!({ "session_id": started["session_id"] }),
+		)
+		.await?;
+		if status["status"] != "pending" {
+			assert_eq!(status["status"], "completed", "{status}");
+			account = status["account"].clone();
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	}
+	let account_id = account["id"]
+		.as_str()
+		.ok_or("sign-in did not finish")?
+		.to_string();
+	let accounts = rpc(
+		&core,
+		&library,
+		"query:integrations.accounts.list",
+		json!({}),
+	)
+	.await?;
+	assert_eq!(accounts.as_array().unwrap().len(), 1);
+	assert_eq!(accounts[0]["email"], "ana@example.com");
+
+	// Drive: unmount, then mount again; an unknown account is refused.
+	let unmounted = rpc(
+		&core,
+		&library,
+		"action:integrations.google.drive.mount.input",
+		json!({ "account_id": account_id, "mounted": false }),
+	)
+	.await?;
+	assert!(unmounted["drive"].is_null());
+	assert!(core
+		.context
+		.volume_manager
+		.find_cloud_volume(CloudServiceType::GoogleDrive, "ana@example.com")
+		.await
+		.is_none());
+	let mounted = rpc(
+		&core,
+		&library,
+		"action:integrations.google.drive.mount.input",
+		json!({ "account_id": account_id, "mounted": true }),
+	)
+	.await?;
+	assert_eq!(mounted["drive"]["mounted"], true);
+	let error = rpc(
+		&core,
+		&library,
+		"action:integrations.google.drive.mount.input",
+		json!({ "account_id": "nobody", "mounted": true }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("nobody"), "{error}");
+	// This build has no Picker API key, so the Drive picker cannot start.
+	std::env::remove_var("WINGDRIVE_GOOGLE_API_KEY");
+	assert!(rpc(
+		&core,
+		&library,
+		"action:integrations.google.drive.picker.start.input",
+		json!({ "account_id": account_id }),
+	)
+	.await
+	.is_err());
+	let picker = rpc(
+		&core,
+		&library,
+		"query:integrations.google.drive.picker.status",
+		json!({ "session_id": uuid::Uuid::new_v4() }),
+	)
+	.await?;
+	assert_eq!(picker["state"], "expired");
+
+	// Photos: albums, an upload into a new album, and a picker import.
+	let local = TempDir::new()?;
+	std::fs::write(local.path().join("beach.jpg"), b"jpeg bytes")?;
+	for (payload, message) in [
+		(
+			json!({ "account_id": account_id, "paths": [] }),
+			"at least one",
+		),
+		(
+			json!({ "account_id": account_id, "paths": [gdrive("ana@example.com", "x.jpg")] }),
+			"Only files on this device",
+		),
+	] {
+		let error = rpc(
+			&core,
+			&library,
+			"action:integrations.google.photos.upload.input",
+			payload,
+		)
+		.await
+		.unwrap_err();
+		assert!(error.contains(message), "{error}");
+	}
+	let receipt = rpc(
+		&core,
+		&library,
+		"action:integrations.google.photos.upload.input",
+		json!({
+			"account_id": account_id,
+			"paths": [WingPath::local(local.path().join("beach.jpg"))],
+			"album_id": null,
+			"new_album_title": " Holidays ",
+		}),
+	)
+	.await?;
+	wait_receipt(&library, &receipt).await?;
+	let albums = rpc(
+		&core,
+		&library,
+		"query:integrations.google.photos.albums",
+		json!({ "account_id": account_id }),
+	)
+	.await?;
+	assert!(albums.to_string().contains("Holidays"), "{albums}");
+	{
+		let s = fake.state.lock().unwrap();
+		assert_eq!(s.media_items.len(), 1);
+		assert_eq!(s.media_items[0].1, "beach.jpg");
+	}
+	let picker = rpc(
+		&core,
+		&library,
+		"action:integrations.google.photos.picker.start.input",
+		json!({ "account_id": account_id }),
+	)
+	.await?;
+	let session_id = picker["session_id"].as_str().unwrap().to_string();
+	assert!(picker["poll_interval_seconds"].as_u64().unwrap() >= 1);
+	let status = rpc(
+		&core,
+		&library,
+		"query:integrations.google.photos.picker.status",
+		json!({ "account_id": account_id, "session_id": session_id }),
+	)
+	.await?;
+	assert_eq!(status["ready"], false);
+	{
+		let mut s = fake.state.lock().unwrap();
+		s.picker_ready = true;
+		s.picked = vec![(
+			"p1".into(),
+			"IMG_1.jpg".into(),
+			"image/jpeg".into(),
+			b"photo".to_vec(),
+		)];
+	}
+	let status = rpc(
+		&core,
+		&library,
+		"query:integrations.google.photos.picker.status",
+		json!({ "account_id": account_id, "session_id": session_id }),
+	)
+	.await?;
+	assert_eq!(status["ready"], true);
+	let error = rpc(
+		&core,
+		&library,
+		"action:integrations.google.photos.picker.import.input",
+		json!({
+			"account_id": account_id,
+			"session_id": session_id,
+			"destination": gdrive("ana@example.com", "imports"),
+		}),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("folder on this device"), "{error}");
+	let imports = local.path().join("imports");
+	let receipt = rpc(
+		&core,
+		&library,
+		"action:integrations.google.photos.picker.import.input",
+		json!({
+			"account_id": account_id,
+			"session_id": session_id,
+			"destination": WingPath::local(imports.clone()),
+		}),
+	)
+	.await?;
+	wait_receipt(&library, &receipt).await?;
+	assert_eq!(std::fs::read(imports.join("IMG_1.jpg"))?, b"photo");
+
+	// Cloud editing: open a Drive file, list the session, edit and close it.
+	core.context
+		.volume_manager
+		.find_cloud_volume(CloudServiceType::GoogleDrive, "ana@example.com")
+		.await
+		.and_then(|v| v.backend.clone())
+		.ok_or("Ana's Drive is mounted")?
+		.write(Path::new("notes.txt"), bytes::Bytes::from_static(b"draft"))
+		.await?;
+	let error = rpc(
+		&core,
+		&library,
+		"action:files.cloud_edit.open.input",
+		json!({ "path": WingPath::local(local.path().join("beach.jpg")) }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("cloud"), "{error}");
+	let opened = rpc(
+		&core,
+		&library,
+		"action:files.cloud_edit.open.input",
+		json!({ "path": gdrive("ana@example.com", "notes.txt") }),
+	)
+	.await?;
+	assert_eq!(opened["kind"], "local", "{opened}");
+	let edits = rpc(&core, &library, "query:files.cloud_edit.list", json!({})).await?;
+	assert_eq!(edits.as_array().unwrap().len(), 1, "{edits}");
+	assert_eq!(edits[0]["id"], opened["session"]["id"]);
+	let edit_id = edits[0]["id"].clone();
+	let local_copy = PathBuf::from(opened["session"]["local_path"].as_str().unwrap());
+	assert_eq!(std::fs::read(&local_copy)?, b"draft");
+	std::fs::write(&local_copy, b"final")?;
+	rpc(
+		&core,
+		&library,
+		"action:files.cloud_edit.close.input",
+		json!({ "id": edit_id }),
+	)
+	.await?;
+	assert_eq!(
+		rpc(&core, &library, "query:files.cloud_edit.list", json!({})).await?,
+		json!([])
+	);
+	let drive = core
+		.context
+		.volume_manager
+		.find_cloud_volume(CloudServiceType::GoogleDrive, "ana@example.com")
+		.await
+		.and_then(|v| v.backend.clone())
+		.ok_or("Ana's Drive is mounted")?;
+	assert_eq!(drive.read(Path::new("notes.txt")).await?.as_ref(), b"final");
+
+	// Cloud sync pairs: refused inputs, then create, run, update and delete one.
+	let sync_dir = local.path().join("sync");
+	std::fs::create_dir_all(&sync_dir)?;
+	std::fs::write(sync_dir.join("cv.pdf"), b"pdf")?;
+	let pair = |name: &str, local_path: &Path, remote: WingPath, interval: Option<u32>| {
+		json!({
+			"name": name,
+			"local_path": local_path,
+			"remote": remote,
+			"mode": "two_way",
+			"propagate_deletes": true,
+			"interval_minutes": interval,
+			"run_now": false,
+		})
+	};
+	for (payload, message) in [
+		(
+			pair(" ", &sync_dir, gdrive("ana@example.com", "Backup"), None),
+			"needs a name",
+		),
+		(
+			pair(
+				"Docs",
+				Path::new("relative"),
+				gdrive("ana@example.com", "Backup"),
+				None,
+			),
+			"absolute path",
+		),
+		(
+			pair("Docs", &sync_dir, WingPath::local(sync_dir.clone()), None),
+			"cloud volume",
+		),
+		(
+			pair(
+				"Docs",
+				&sync_dir,
+				gdrive("ana@example.com", "Backup"),
+				Some(1),
+			),
+			"at least 5 minutes",
+		),
+		(
+			pair(
+				"Docs",
+				&sync_dir,
+				gdrive("nobody@example.com", "Backup"),
+				None,
+			),
+			"not connected",
+		),
+		(
+			pair(
+				"Docs",
+				&sync_dir.join("cv.pdf"),
+				gdrive("ana@example.com", "Backup"),
+				None,
+			),
+			"is a file",
+		),
+		(
+			pair(
+				"Docs",
+				&temp.path().join("data/inside"),
+				gdrive("ana@example.com", "Backup"),
+				None,
+			),
+			"data folder",
+		),
+	] {
+		let error = rpc(&core, &library, "action:cloud_sync.create.input", payload)
+			.await
+			.unwrap_err();
+		assert!(error.contains(message), "{message}: {error}");
+	}
+	let created = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.create.input",
+		pair(
+			" Docs ",
+			&sync_dir,
+			gdrive("ana@example.com", "/Backup/"),
+			Some(30),
+		),
+	)
+	.await?;
+	assert_eq!(created["name"], "Docs");
+	assert_eq!(created["interval_minutes"], 30);
+	assert_eq!(created["enabled"], true);
+	let pair_id = created["id"].clone();
+	let error = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.create.input",
+		pair(
+			"Nested",
+			&sync_dir.join("inner"),
+			gdrive("ana@example.com", "Other"),
+			None,
+		),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("overlaps the sync pair 'Docs'"), "{error}");
+
+	let receipt = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.run.input",
+		json!({ "id": pair_id }),
+	)
+	.await?;
+	wait_receipt(&library, &receipt).await?;
+	let listed = rpc(&core, &library, "query:cloud_sync.list", json!({})).await?;
+	assert_eq!(listed[0]["last_status"], "success", "{listed}");
+	assert_eq!(listed[0]["last_report"]["uploaded"], 1);
+	assert_eq!(listed[0]["running"], false);
+
+	let updated = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.update.input",
+		json!({
+			"id": pair_id,
+			"name": "Documents",
+			"mode": "upload",
+			"propagate_deletes": false,
+			"interval_minutes": 0,
+			"enabled": false,
+		}),
+	)
+	.await?;
+	assert_eq!(updated["name"], "Documents");
+	assert_eq!(updated["mode"], "upload");
+	assert_eq!(updated["propagate_deletes"], false);
+	assert!(
+		updated["interval_minutes"].is_null(),
+		"zero clears the schedule"
+	);
+	assert_eq!(updated["enabled"], false);
+	let kept = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.update.input",
+		json!({ "id": pair_id, "name": "  " }),
+	)
+	.await?;
+	assert_eq!(kept["name"], "Documents", "a blank name keeps the old one");
+	let error = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.update.input",
+		json!({ "id": pair_id, "interval_minutes": 2 }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("at least 5 minutes"), "{error}");
+	for method in [
+		"action:cloud_sync.update.input",
+		"action:cloud_sync.run.input",
+		"action:cloud_sync.delete.input",
+	] {
+		let error = rpc(
+			&core,
+			&library,
+			method,
+			json!({ "id": uuid::Uuid::new_v4() }),
+		)
+		.await
+		.unwrap_err();
+		assert!(error.contains("not found"), "{method}: {error}");
+	}
+	let deleted = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.delete.input",
+		json!({ "id": pair_id }),
+	)
+	.await?;
+	assert_eq!(deleted["id"], pair_id);
+	assert_eq!(
+		rpc(&core, &library, "query:cloud_sync.list", json!({})).await?,
+		json!([])
+	);
+
+	// A pair whose cloud volume went away fails its run and records why.
+	let created = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.create.input",
+		json!({
+			"name": "Later",
+			"local_path": sync_dir,
+			"remote": gdrive("ana@example.com", "Later"),
+			"mode": "download",
+			"propagate_deletes": false,
+			"interval_minutes": null,
+			"run_now": false,
+		}),
+	)
+	.await?;
+
+	// Removing the account unmounts its Drive.
+	let error = rpc(
+		&core,
+		&library,
+		"action:integrations.accounts.remove.input",
+		json!({ "account_id": " ", "revoke": false }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("account_id is required"), "{error}");
+	let removed = rpc(
+		&core,
+		&library,
+		"action:integrations.accounts.remove.input",
+		json!({ "account_id": account_id, "revoke": true }),
+	)
+	.await?;
+	assert_eq!(removed["account_id"], account_id.as_str());
+	assert_eq!(
+		rpc(
+			&core,
+			&library,
+			"query:integrations.accounts.list",
+			json!({})
+		)
+		.await?,
+		json!([])
+	);
+	let receipt = rpc(
+		&core,
+		&library,
+		"action:cloud_sync.run.input",
+		json!({ "id": created["id"] }),
+	)
+	.await?;
+	assert!(wait_receipt(&library, &receipt).await.is_err());
+	let listed = rpc(&core, &library, "query:cloud_sync.list", json!({})).await?;
+	assert_eq!(listed[0]["last_status"], "failed");
+	assert!(listed[0]["last_error"]
+		.as_str()
+		.unwrap()
+		.contains("not connected"));
+
+	core.shutdown().await?;
+	Ok(())
+}

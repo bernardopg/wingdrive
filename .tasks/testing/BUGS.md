@@ -38,6 +38,36 @@
 
 - Found on 2026-12-03 in `core/src/service/volume_monitor.rs`, `VolumeMonitorService`. `start` gave the refresh loop a copy of the running flag, so `stop` never ended the loop, and `is_running` called `blocking_read()`, which panics on the Tokio runtime. The service now shares one `AtomicBool` with the loop. The regression `the_volume_monitor_marks_a_vanished_drive_offline_and_stops` in `core/tests/volume_offline_test.rs` covers it.
 
+## Location export drops most of the media metadata
+
+- Reproduced on 2026-12-03 in `core/src/ops/locations/export/action.rs` (`action:locations.export.input` with `include_media_data`). The SQL for an image row carried only size, orientation, colour and blurhash: the capture date, GPS position, camera, lens, exposure, artist, copyright and description were left out. Video rows lost the pixel format, colour details, frame rate, audio track, title, artist, album and dates, and audio rows lost the bit rate, album artist, disc number, composer, publisher and copyright. A location imported from that file came back without them. The export should carry every column of the three media tables.
+- The three `INSERT` statements now list every column of `image_media_data`, `video_media_data` and `audio_media_data`. The regression `locations_are_suggested_indexed_on_demand_and_exported_with_media` (`library_ops_rpc_test`) replays each exported line in an empty copy of the table; before the fix the image copy had no camera make, GPS position or capture date.
+
+## Tag pattern discovery suggests each tag pair twice
+
+- Reproduced on 2026-12-03 in `core/src/ops/tags/manager.rs`, `TagManager::discover_organizational_patterns`. Co-occurrence is recorded in both directions (A with B and B with A), and discovery turned each direction into its own `FrequentCoOccurrence` suggestion, so two tags used together ten times produced two identical suggestions. Each pair should be suggested once.
+- Discovery now skips a pair it has already seen in the other order. The regression `ambiguous_names_rank_by_namespace_usage_and_hierarchy` (`tag_manager_contract_test`) failed before the fix with two patterns for one pair.
+
+## Search ignores the locations filter
+
+- Reproduced on 2026-12-03 in `core/src/ops/search/query.rs`, `structured_filters` (`query:search.files`). `filters.locations` is part of the public search input, but `FilterBuilder::locations` was an empty TODO and `structured_filters` did not call it, so a search limited to one location returned files from every location, and a filter naming a location that does not exist returned everything. Only the files inside the listed locations should match.
+- `FilterBuilder::locations` now keeps entries below the root of any listed location (through `entry_closure`), and both the full-text and the empty-query paths apply it. The regression `test_redundancy_and_date_filters_narrow_persistent_results` (`search_test`) failed before the fix: a filter on one of two locations returned the files of both.
+
+## Searching a folder picks the wrong location when folder names share a prefix
+
+- Reproduced on 2026-12-03 in `core/src/ops/search/query.rs`, `check_location_index_mode` (`query:search.files` with a `Path` scope). The location that contains the searched folder was found by string prefix and the first match won, so with a not-indexed location at `.../docs` and an indexed one at `.../docs-archive`, a search in `docs-archive` was sent to the ephemeral index and failed with "Ephemeral index not found" instead of returning the indexed files. A nested location could also lose to its parent. The innermost location whose folder contains the path should decide.
+- The check now compares whole path components and keeps the deepest matching location. The regression `test_search_routing_does_not_match_sibling_folder_prefixes` (`search_test`) failed before the fix with "Ephemeral index not found".
+
+## Creating a tag for files that do not exist leaves the tag behind
+
+- Reproduced on 2026-12-03 in `core/src/ops/tags/create/action.rs` (`action:tags.create.input` with `apply_to`). With an entry UUID that names no file, or an entry ID that does not exist, the action returned an error, but only after it had created and synced the tag, so a retry with a corrected list failed or produced a second tag. A request whose targets do not exist should change nothing.
+- Entry targets (IDs and UUIDs) are now resolved and checked before the tag is created, and a missing one is an invalid-input error. The regression `tags_created_with_targets_are_applied_or_not_created_at_all` (`tags_rpc_e2e_test`) failed before the fix because the tags "Ghost" and "Lost" were in the database after the errors.
+
+## Online-only device list returns offline devices
+
+- Reproduced on 2026-12-03 in `core/src/ops/devices/list/query.rs` (`query:devices.list` with `include_offline: false`). The query filtered on the stored `is_online` column and only then set each remote device's online state from the network, so a paired device whose row still said online was listed, marked offline, in a list that should hold online devices only; a connected device whose row said offline was dropped. Only devices that are online after the network check should be listed.
+- The query now reads every device and drops the offline ones after the network state is merged. The regression `devices_list_reports_the_current_device_and_filters_offline_ones` (`library_ops_rpc_test`) failed before the fix: the online-only list returned the remote device with `is_online: false`.
+
 ## `wing index start --library` indexes into the current library
 
 - Reproduced on 2026-12-03 in `apps/cli/src/domains/index/mod.rs`, `run` (`IndexCmd::Start`). With two libraries and the first one current, `wing index start folder --library <second>` put the second library in the input but sent the request with the current library, and the daemon routes a library action by the request's library, so the path was indexed into the first library. The request should go to the library named by `--library`.
