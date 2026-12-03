@@ -125,18 +125,24 @@ link direto e o botão sem depender dos dados persistidos pelo benchmark.
 ## Measurement 2026-12-03
 
 Local run of `scripts/coverage-frontend.sh` and `scripts/coverage-report.py` on the branch
-`test/cov-08-17-18-frontend` (base `b15d2df2d`, Bun 1.4.5), same collector as the Coverage workflow:
+`test/cov-08-17-18-frontend` rebased on `main` at `b30216ec1` (Bun 1.4.5), the same collector as the
+Coverage workflow:
 
 | Component | Coverage run 46778484523 (`a8cf40e`) | This branch |
 |---|---|---|
-| Interface (React) | 54.9% (23,515 / 42,848) | 61.8% (26,539 / 42,964) |
-| TypeScript client | 86.1% (1,595 / 1,853) | 91.3% (1,690 / 1,852) |
+| Interface (React) | 54.9% (23,515 / 42,848) | 64.4% (27,698 / 43,031) |
+| TypeScript client | 86.1% (1,595 / 1,853) | 93.3% (1,727 / 1,852) |
 | Other packages | 99.4% (6,754 / 6,796) | 100% (6,798 / 6,798) |
 
-The interface passes 60% again with the 2026-11-29 denominator (files no test imports count). New
-suites: `GeneralSettings`, `DndProvider`, `FilePickerBar`, `PdfViewer`, `VoiceOverlay`, plus more cases
-in the Explorer views, Quick Preview and app tests. Six defects were fixed with regression tests
-(BUGS.md, 2026-12-03 entries). The 65% target in `scripts/coverage-floors.json` stays open.
+The interface passes the 60% goal of this task again with the 2026-11-29 denominator (files that no
+test imports count); the 65% target in `scripts/coverage-floors.json` is 0.6 points away. New suites:
+`GeneralSettings`, `DndProvider`, `FilePickerBar`, `PdfViewer`, `MeshViewer`, `TerminalPanel`,
+`VoiceOverlay`, `ViewSettings` and `WingbotContext`, plus more cases in the Explorer views, Quick
+Preview and app tests. Ten defects were fixed with regression tests that failed before their fixes
+(BUGS.md, 2026-12-03 entries). Two Compare Folders cases that still fail (a merge that cannot trash an
+older copy reports "Merged 1 items"; items a copy job failed or skipped) wait on branch
+`wip/cov-08-compare-folders`. The floors stay as they are until a Coverage run on `main` confirms these
+numbers.
 
 ## Realignment (2026-11-23)
 
