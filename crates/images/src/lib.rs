@@ -74,13 +74,13 @@ pub trait ImageHandler {
 
 	fn handle_image(&self, path: &Path) -> Result<DynamicImage>;
 
+	/// Decodes `path` so it can be converted to a format `target` handles.
+	///
+	/// The file is still in this handler's format, so this handler reads it.
 	#[inline]
-	fn convert_image(
-		&self,
-		opposing_handler: Box<dyn ImageHandler>,
-		path: &Path,
-	) -> Result<DynamicImage> {
-		opposing_handler.handle_image(path)
+	fn convert_image(&self, target: Box<dyn ImageHandler>, path: &Path) -> Result<DynamicImage> {
+		let _ = target;
+		self.handle_image(path)
 	}
 }
 

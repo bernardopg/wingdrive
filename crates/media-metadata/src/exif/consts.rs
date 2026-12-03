@@ -20,14 +20,17 @@ pub const DMS_DIVISION: [f64; 3] = [1.0, 60.0, 3600.0];
 /// This is calculated with `10^n`, where `n` is the desired amount of SFs.
 pub const DECIMAL_SF: f64 = 100_000_000.0;
 
-/// All possible time tags, to be zipped with [`OFFSET_TAGS`]
-pub const TIME_TAGS: [Tag; 3] = [Tag::DateTime, Tag::DateTimeOriginal, Tag::DateTimeDigitized];
+/// All possible time tags, to be zipped with [`OFFSET_TAGS`].
+///
+/// They are in order of preference: when the picture was taken, when it was digitized,
+/// and last `DateTime`, which is when the file was last changed.
+pub const TIME_TAGS: [Tag; 3] = [Tag::DateTimeOriginal, Tag::DateTimeDigitized, Tag::DateTime];
 
 /// All possible time offset tags, to be zipped with [`TIME_TAGS`]
 pub const OFFSET_TAGS: [Tag; 3] = [
-	Tag::OffsetTime,
 	Tag::OffsetTimeOriginal,
 	Tag::OffsetTimeDigitized,
+	Tag::OffsetTime,
 ];
 
 /// The Earth's maximum latitude (can also be negative, depending on if you're North or South of the Equator).

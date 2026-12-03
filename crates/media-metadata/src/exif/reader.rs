@@ -52,4 +52,9 @@ impl ExifReader {
 			.get_field(tag, In::PRIMARY)
 			.map_or_default(|x| x.value.get_uint(0))
 	}
+
+	/// The first numeric value of `tag`, for tags whose display text is not a number.
+	pub(crate) fn get_tag_i32(&self, tag: Tag) -> Option<i32> {
+		self.get_tag_int(tag).and_then(|x| i32::try_from(x).ok())
+	}
 }

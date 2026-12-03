@@ -41,6 +41,41 @@ impl FlashValue {
 	pub fn new(value: u32) -> Self {
 		value.into()
 	}
+
+	/// The raw EXIF `Flash` value of this variant, or `None` for [`FlashValue::Unknown`].
+	#[must_use]
+	pub const fn code(self) -> Option<u32> {
+		Some(match self {
+			Self::Unknown => return None,
+			Self::NoFire => 0x00,
+			Self::Fired => 0x01,
+			Self::FiredNoReturn => 0x05,
+			Self::FiredReturn => 0x07,
+			Self::OnNoFire => 0x08,
+			Self::OnFired => 0x09,
+			Self::OnNoReturn => 0x0d,
+			Self::OnReturn => 0x0f,
+			Self::OffNoFire => 0x10,
+			Self::OffNoFireNoReturn => 0x14,
+			Self::AutoNoFire => 0x18,
+			Self::AutoFired => 0x19,
+			Self::AutoFiredNoReturn => 0x1d,
+			Self::AutoFiredReturn => 0x1f,
+			Self::NoFlashFunction => 0x20,
+			Self::OffNoFlashFunction => 0x30,
+			Self::FiredRedEyeReduction => 0x41,
+			Self::FiredRedEyeReductionNoReturn => 0x45,
+			Self::FiredRedEyeReductionReturn => 0x47,
+			Self::OnRedEyeReduction => 0x49,
+			Self::OnRedEyeReductionNoReturn => 0x4d,
+			Self::OnRedEyeReductionReturn => 0x4f,
+			Self::OffRedEyeReduction => 0x50,
+			Self::AutoNoFireRedEyeReduction => 0x58,
+			Self::AutoFiredRedEyeReduction => 0x59,
+			Self::AutoFiredRedEyeReductionNoReturn => 0x5d,
+			Self::AutoFiredRedEyeReductionReturn => 0x5f,
+		})
+	}
 }
 
 impl From<u32> for FlashValue {

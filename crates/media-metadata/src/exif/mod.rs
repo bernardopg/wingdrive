@@ -93,16 +93,14 @@ impl ExifMetadata {
 				orientation: Orientation::from_reader(reader).unwrap_or_default(),
 				lens_make: reader.get_tag(Tag::LensMake),
 				lens_model: reader.get_tag(Tag::LensModel),
-				bit_depth: reader.get_tag::<String>(Tag::BitsPerSample).map_or_else(
-					|| {
-						reader
-							.get_tag::<String>(Tag::CompressedBitsPerPixel)
-							.unwrap_or_default()
-							.parse()
-							.ok()
-					},
-					|x| x.parse::<i32>().ok(),
-				),
+				// These tags display as text ("8, 8, 8", "normal"), so read their numbers.
+				bit_depth: reader.get_tag_i32(Tag::BitsPerSample).or_else(|| {
+					reader
+						.get_tag::<String>(Tag::CompressedBitsPerPixel)
+						.unwrap_or_default()
+						.parse()
+						.ok()
+				}),
 				zoom: reader
 					.get_tag(Tag::DigitalZoomRatio)
 					.map_or_default(|x: String| x.replace("unused", "1").parse().ok()),
@@ -110,9 +108,9 @@ impl ExifMetadata {
 				software: reader.get_tag(Tag::Software),
 				serial_number: reader.get_tag(Tag::BodySerialNumber),
 				lens_serial_number: reader.get_tag(Tag::LensSerialNumber),
-				contrast: reader.get_tag(Tag::Contrast),
-				saturation: reader.get_tag(Tag::Saturation),
-				sharpness: reader.get_tag(Tag::Sharpness),
+				contrast: reader.get_tag_i32(Tag::Contrast),
+				saturation: reader.get_tag_i32(Tag::Saturation),
+				sharpness: reader.get_tag_i32(Tag::Sharpness),
 				composite: Composite::from_reader(reader),
 			},
 			artist: reader.get_tag(Tag::Artist),

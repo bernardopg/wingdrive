@@ -25,8 +25,38 @@ pub struct Flash {
 impl Flash {
 	#[must_use]
 	pub fn from_reader(reader: &ExifReader) -> Option<Self> {
-		let value = reader.get_tag_int(Tag::Flash)?;
-		FlashValue::from(value).into()
+		Self::from_code(reader.get_tag_int(Tag::Flash)?)
+	}
+
+	/// Decodes the raw EXIF `Flash` value, a bit field: bit 0 says whether the flash fired,
+	/// bits 1-2 the return state, bits 3-4 the mode and bit 6 red eye reduction.
+	fn from_code(code: u32) -> Option<Self> {
+		// Bit 0 indicates if flash fired
+		let fired = (code & 0x01) != 0;
+
+		// Bits 1-2 indicate return state: 10 is "not detected", 11 is "detected",
+		// 00 means the camera cannot detect it and 01 is reserved.
+		let returned = match code & 0x06 {
+			0x06 => Some(true),  // Returned
+			0x04 => Some(false), // No return
+			_ => None,           // No data
+		};
+
+		// Bit 6 indicates red-eye reduction
+		let red_eye_reduction = if (code & 0x40) != 0 { Some(true) } else { None };
+
+		let flash = Self {
+			mode: FlashMode::from(code),
+			fired: Some(fired),
+			returned,
+			red_eye_reduction,
+		};
+
+		if flash == Self::default() {
+			None
+		} else {
+			Some(flash)
+		}
 	}
 }
 
@@ -58,38 +88,6 @@ impl From<u32> for FlashMode {
 
 impl From<FlashValue> for Option<Flash> {
 	fn from(value: FlashValue) -> Self {
-		let numeric_value = value as u32;
-
-		// Bit 0 indicates if flash fired
-		let fired = (numeric_value & 0x01) != 0;
-
-		// Bits 1-2 indicate return state
-		let returned = match numeric_value & 0x06 {
-			0x06 => Some(true),  // Returned
-			0x02 => Some(false), // No return
-			_ => None,           // No data
-		};
-
-		// Bit 6 indicates red-eye reduction
-		let red_eye_reduction = if (numeric_value & 0x40) != 0 {
-			Some(true)
-		} else {
-			None
-		};
-
-		let mode = FlashMode::from(numeric_value);
-
-		let flash = Flash {
-			mode,
-			fired: Some(fired),
-			returned,
-			red_eye_reduction,
-		};
-
-		if flash == Flash::default() {
-			None
-		} else {
-			Some(flash)
-		}
+		value.code().and_then(Flash::from_code)
 	}
 }

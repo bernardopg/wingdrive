@@ -15,6 +15,51 @@
 - Reproduced on 2026-12-03 in `core/src/ops/files/delete/strategy.rs`, `RemoteDeleteStrategy::execute` (`action:files.delete.input`). A permanent delete of a file on this device together with a path on another device should delete the local file and report the other path. The router sends any selection with a remote path to the remote strategy, which grouped paths by `WingPath::device_id()`; that deprecated method always returns `None`, so every path was dropped, the local file stayed on disk and the job completed with 0 deleted and 0 failed. `describe_strategy` used the same method and always counted 0 remote devices.
 - The remote strategy now deletes the paths on this device (and cloud paths) through the local strategy, groups the others by `Library::resolve_device_slug`, and reports a path whose device the library does not know as a failure. `describe_strategy` counts devices by slug. The regression `delete_of_a_mixed_selection_removes_local_files_and_reports_unknown_devices` in `core/tests/files_rpc_e2e_test.rs` failed before the fix with the local file still present; `remote_paths_are_counted_per_device` in `core/src/ops/files/delete/routing.rs` covers the description.
 
+## Converting an image decodes it with the target format's handler
+
+- Reproduced on 2026-12-03 in `crates/images/src/lib.rs`, `ImageHandler::convert_image`. `convert_image("logo.svg", "png")` should render the SVG and return the image. The default method passed the file to the handler of the target extension, so the generic `image` decoder read the SVG text and failed with an unsupported format error; every conversion between handler families failed the same way.
+- The source handler now decodes the file; the target handler is only checked to exist. The regression `converting_an_svg_reads_it_as_svg` in `crates/images/tests/images.rs` failed before the fix with `Error::Image`.
+
+## A daemon error object reaches `wing-client` callers as "unknown error"
+
+- Reproduced on 2026-12-03 in `crates/wing-client/src/transport.rs`, `TcpTransport::send_request`. The daemon sends errors as `{"Error":{"OperationFailed":"disk full"}}`, a serialized `DaemonError`. The client only read a string there, so the caller got "Daemon error: unknown error" and lost the reason.
+- The client now formats a `DaemonError` with its `Display` text, and any other value as JSON. The regression `structured_daemon_errors_keep_their_message` in `crates/wing-client/tests/client.rs` failed before the fix with "Daemon error: unknown error".
+
+## Stopping an actor that ignores the stop request panics
+
+- Reproduced on 2026-12-03 in `crates/actors/src/lib.rs`, `ActorsCollection::stop`. An actor that does not stop within a minute is aborted. The aborted task never marks the actor stopped, so the `assert!` after the wait panicked in the caller and the actor stayed "running" for good. It should abort the task, mark the actor stopped and return.
+- `wait_stop_or_abort` now reports an abort, and `stop` then marks the actor stopped and sends the invalidate signal. The regression `an_actor_that_ignores_stop_is_aborted_and_marked_stopped` in `crates/actors/tests/actors.rs` (paused Tokio clock) panicked before the fix with "actor handle finished without setting actor to stopped".
+
+## A restarted actor stops at once because of an old stop request
+
+- Reproduced on 2026-12-03 in `crates/actors/src/lib.rs`, `ActorsCollection::start`. When a run ended without reading the stop request that `stop` sent, the request stayed in the channel, and the next run saw it at its first `check_stop` and stopped right away. A new run should start with no stop pending.
+- `start` now drains the stop channel before it spawns the run. The regression `a_restarted_actor_does_not_see_an_old_stop_request` in `crates/actors/tests/actors.rs` failed before the fix with `[false, true]`.
+
+## A plus code with more than one separator is accepted
+
+- Reproduced on 2026-12-03 in `crates/media-metadata/src/exif/geographic/pluscodes.rs`, `PlusCode::try_from`. "++" and "8FVC+222+22" parsed as valid plus codes. An Open Location Code has exactly one `+`.
+- The parser now rejects a code without exactly one separator. The regression `plus_codes_with_more_than_one_separator_are_rejected` in `crates/media-metadata/tests/exif.rs` failed before the fix.
+
+## GPS altitude and direction are lost when they are not whole numbers
+
+- Reproduced on 2026-12-03 in `crates/media-metadata/src/exif/geographic/location.rs`, `MediaLocation::from_exif_reader`. EXIF stores `GPSAltitude` and `GPSImgDirection` as rationals, so a camera writes 425.5 m and 270.5 degrees. They were parsed as integers, which failed, so both came back empty; `GPSAltitudeRef` 1 (below sea level) was ignored, so an altitude below sea level would have been positive.
+- Both values are now parsed as decimals and rounded to whole numbers, and `GPSAltitudeRef` 1 makes the altitude negative. The regressions `location_reads_coordinates_altitude_and_direction` and `location_below_sea_level_has_a_negative_altitude` in `crates/media-metadata/tests/exif.rs` failed before the fix with a null altitude.
+
+## The date taken of a photo is its last change date
+
+- Reproduced on 2026-12-03 in `crates/media-metadata/src/exif/datetime.rs`, `MediaDate::from_reader`. A photo with `DateTimeOriginal` 2024-05-06 and `DateTime` 2025-01-01 (the date an editor last saved it) got 2025-01-01 as its date taken, because `DateTime` was tried first. The date taken should be `DateTimeOriginal`, then `DateTimeDigitized`, and `DateTime` only when neither is present.
+- `TIME_TAGS` and `OFFSET_TAGS` in `exif/consts.rs` now list the tags in that order. The regression `date_taken_prefers_the_original_date_with_its_offset` in `crates/media-metadata/tests/exif.rs` failed before the fix with the 2025 date.
+
+## Bit depth, contrast, saturation and sharpness are always empty
+
+- Reproduced on 2026-12-03 in `crates/media-metadata/src/exif/mod.rs`, `ExifMetadata::from_reader`. These fields were parsed from the EXIF display text, which is "8, 8, 8" for `BitsPerSample` and "soft", "hard" or "normal" for the other three, so the number parse always failed and the fields were `None` for every photo.
+- They are now read from the first numeric value of the tag (`ExifReader::get_tag_i32`). The regression `numeric_camera_fields_are_read_from_their_values` in `crates/media-metadata/tests/exif.rs` failed before the fix with `None`.
+
+## The flash of a photo is decoded from the wrong number
+
+- Reproduced on 2026-12-03 in `crates/media-metadata/src/exif/flash/data.rs`, `Flash::from_reader`. The raw EXIF `Flash` value is a bit field, but it was first mapped to a `FlashValue` variant and the variant's position in the enum was decoded as the bit field. A photo whose flash fired (0x01, `FlashValue::Fired`, position 2) came back as not fired with "no return"; auto mode (0x19) came back as mode `Unknown`. The return state also read bits 1-2 value `01`, which EXIF reserves, as "not detected"; "not detected" is `10` (0x04), so a flash with no return (0x0d) had no return state.
+- `Flash::from_reader` now decodes the raw value with 0x04 as "not detected", and `Option<Flash>::from(FlashValue)` decodes the variant's EXIF code from the new `FlashValue::code`. The regressions `flash_fields_decode_the_raw_exif_bits` and `reads_camera_and_image_fields` in `crates/media-metadata/tests/exif.rs` failed before the fix.
+
 ## A synced media row with a field of the wrong type panics the daemon
 
 - Reproduced on 2026-12-03 in `core/src/infra/db/entities/{image,video,audio}_media_data.rs`, `Syncable::apply_shared_change`. A shared change from a peer with an array where an integer belongs (`iso`, `fps_num`, `audio_sample_rate`, and every other optional field) hit `serde_json::from_value(...).unwrap()` and panicked the task applying sync changes. It should reject that change with an error and write nothing.

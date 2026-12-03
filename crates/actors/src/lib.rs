@@ -196,6 +196,9 @@ impl<Id: ActorId> ActorsCollection<Id> {
 				}
 			}
 
+			// A stop request the previous run never received must not stop this one.
+			while actor.stop_rx.try_recv().is_ok() {}
+
 			actor.maybe_handle = Some(spawn({
 				let stop_actor = Stopper(actor.stop_rx.clone());
 				let actor = Arc::clone(&actor.actor);
@@ -235,16 +238,26 @@ impl<Id: ActorId> ActorsCollection<Id> {
 				return;
 			}
 
-			if actor.stop_tx.send(()).await.is_ok() {
-				wait_stop_or_abort(actor.maybe_handle.take()).await;
+			let aborted = if actor.stop_tx.send(()).await.is_ok() {
+				let aborted = wait_stop_or_abort(actor.maybe_handle.take()).await;
 
 				assert!(
-					!actor.is_running.load(Ordering::Acquire),
+					aborted || !actor.is_running.load(Ordering::Acquire),
 					"actor handle finished without setting actor to stopped"
 				);
+				aborted
 			} else {
 				error!("Failed to send stop signal to actor, will check if it's already stopped or abort otherwise");
-				wait_stop_or_abort(actor.maybe_handle.take()).await;
+				wait_stop_or_abort(actor.maybe_handle.take()).await
+			};
+
+			// An aborted run never reaches the code that marks the actor stopped.
+			if aborted {
+				actor.is_running.store(false, Ordering::Release);
+
+				if self.invalidate_tx.send(()).is_err() {
+					warn!("Failed to send invalidate signal");
+				}
 			}
 		}
 	}
@@ -329,7 +342,9 @@ impl<'recv> IntoFuture for &'recv Stopper {
 	}
 }
 
-async fn wait_stop_or_abort(maybe_handle: Option<JoinHandle<()>>) {
+/// Waits for the actor's task to finish, aborting it after [`ONE_MINUTE`].
+/// Returns whether the task had to be aborted.
+async fn wait_stop_or_abort(maybe_handle: Option<JoinHandle<()>>) -> bool {
 	if let Some(handle) = maybe_handle {
 		let abort_handle = handle.abort_handle();
 
@@ -347,7 +362,10 @@ async fn wait_stop_or_abort(maybe_handle: Option<JoinHandle<()>>) {
 			Err(_) => {
 				error!("Actor failed to gracefully stop in the allotted time, will force abortion");
 				abort_handle.abort();
+				return true;
 			}
 		}
 	}
+
+	false
 }
