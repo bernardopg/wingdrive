@@ -296,9 +296,17 @@ async fn run_simple_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<(
 					Event::JobStarted {
 						job_id, job_type, ..
 					} => {
-						println!("Job started: {} [{}]", job_type, &job_id[..8]);
+						println!(
+							"Job started: {} [{}]",
+							job_type,
+							crate::domains::events::short_job_id(&job_id)
+						);
 						let pb = crate::ui::create_simple_progress(&job_type, 100);
-						pb.set_message(format!("{} [{}] - Starting...", job_type, &job_id[..8]));
+						pb.set_message(format!(
+							"{} [{}] - Starting...",
+							job_type,
+							crate::domains::events::short_job_id(&job_id)
+						));
 						progress_bars.insert(job_id, pb);
 					}
 
@@ -315,13 +323,18 @@ async fn run_simple_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<(
 							pb.set_message(format!(
 								"{} [{}] - Starting...",
 								job_type,
-								&job_id[..8]
+								crate::domains::events::short_job_id(&job_id)
 							));
 							pb
 						});
 
 						let msg = message.unwrap_or_else(|| "Processing...".to_string());
-						pb.set_message(format!("{} [{}] - {}", job_type, &job_id[..8], msg));
+						pb.set_message(format!(
+							"{} [{}] - {}",
+							job_type,
+							crate::domains::events::short_job_id(&job_id),
+							msg
+						));
 						pb.set_position((progress * 100.0) as u64);
 					}
 
@@ -332,11 +345,15 @@ async fn run_simple_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<(
 							pb.finish_with_message(format!(
 								"{} [{}] - Completed",
 								job_type,
-								&job_id[..8]
+								crate::domains::events::short_job_id(&job_id)
 							));
 							progress_bars.remove(&job_id);
 						}
-						println!("Job completed: {} [{}]", job_type, &job_id[..8]);
+						println!(
+							"Job completed: {} [{}]",
+							job_type,
+							crate::domains::events::short_job_id(&job_id)
+						);
 					}
 
 					Event::JobFailed {
@@ -349,11 +366,16 @@ async fn run_simple_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<(
 							pb.finish_with_message(format!(
 								"{} [{}] - Failed",
 								job_type,
-								&job_id[..8]
+								crate::domains::events::short_job_id(&job_id)
 							));
 							progress_bars.remove(&job_id);
 						}
-						println!("Job failed: {} [{}] - {}", job_type, &job_id[..8], error);
+						println!(
+							"Job failed: {} [{}] - {}",
+							job_type,
+							crate::domains::events::short_job_id(&job_id),
+							error
+						);
 					}
 
 					Event::JobCancelled {
@@ -363,25 +385,41 @@ async fn run_simple_job_monitor(ctx: &Context, args: JobMonitorArgs) -> Result<(
 							pb.finish_with_message(format!(
 								"{} [{}] - Cancelled",
 								job_type,
-								&job_id[..8]
+								crate::domains::events::short_job_id(&job_id)
 							));
 							progress_bars.remove(&job_id);
 						}
-						println!("Job cancelled: {} [{}]", job_type, &job_id[..8]);
+						println!(
+							"Job cancelled: {} [{}]",
+							job_type,
+							crate::domains::events::short_job_id(&job_id)
+						);
 					}
 
 					Event::JobPaused { job_id, .. } => {
 						if let Some(pb) = progress_bars.get(&job_id) {
-							pb.set_message(format!("Job paused [{}]", &job_id[..8]));
+							pb.set_message(format!(
+								"Job paused [{}]",
+								crate::domains::events::short_job_id(&job_id)
+							));
 						}
-						println!("Job paused: [{}]", &job_id[..8]);
+						println!(
+							"Job paused: [{}]",
+							crate::domains::events::short_job_id(&job_id)
+						);
 					}
 
 					Event::JobResumed { job_id, .. } => {
 						if let Some(pb) = progress_bars.get(&job_id) {
-							pb.set_message(format!("️ Job resumed [{}]", &job_id[..8]));
+							pb.set_message(format!(
+								"️ Job resumed [{}]",
+								crate::domains::events::short_job_id(&job_id)
+							));
 						}
-						println!("️ Job resumed: [{}]", &job_id[..8]);
+						println!(
+							"️ Job resumed: [{}]",
+							crate::domains::events::short_job_id(&job_id)
+						);
 					}
 
 					_ => {} // Ignore other events
