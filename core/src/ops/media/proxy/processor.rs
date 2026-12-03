@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
-use super::{ProxyVariantConfig, ProxyVariants};
+use super::{ProxyResolution, ProxyVariantConfig, ProxyVariants};
 
 pub struct ProxyProcessor {
 	library: Arc<Library>,
@@ -17,6 +17,7 @@ pub struct ProxyProcessor {
 	max_file_size_gb: u64,
 	use_hardware_accel: bool,
 	preset: String,
+	regenerate: bool,
 }
 
 impl ProxyProcessor {
@@ -28,6 +29,7 @@ impl ProxyProcessor {
 			max_file_size_gb: 5,
 			use_hardware_accel: true,
 			preset: "ultrafast".to_string(),
+			regenerate: false,
 		}
 	}
 
@@ -57,6 +59,16 @@ impl ProxyProcessor {
 
 		if let Some(use_hw) = settings.get("use_hardware_accel").and_then(|v| v.as_bool()) {
 			self.use_hardware_accel = use_hw;
+		}
+
+		if let Some(resolution) = settings.get("resolution") {
+			let resolution: ProxyResolution = serde_json::from_value(resolution.clone())
+				.map_err(|e| anyhow::anyhow!("Unknown proxy resolution {resolution}: {e}"))?;
+			self.variant = ProxyVariantConfig::new(resolution);
+		}
+
+		if let Some(regenerate) = settings.get("regenerate").and_then(|v| v.as_bool()) {
+			self.regenerate = regenerate;
 		}
 
 		Ok(self)
@@ -134,7 +146,7 @@ impl ProxyProcessor {
 			&[self.variant.clone()],
 			self.use_hardware_accel,
 			&self.preset,
-			false, // Don't regenerate in processor
+			self.regenerate,
 		)
 		.await
 		.map_err(|e| anyhow::anyhow!("Proxy generation failed: {}", e))?;

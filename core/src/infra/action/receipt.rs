@@ -57,3 +57,28 @@ impl ActionReceipt {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn receipts_say_whether_the_action_finished_immediately() {
+		let id = Uuid::from_u128(1);
+		let receipt = ActionReceipt::immediate(id, Some(serde_json::json!({"ok": true})));
+		assert!(receipt.is_immediate);
+		assert!(receipt.job_handle.is_none());
+		assert_eq!(receipt.action_id, id);
+
+		let hybrid = ActionReceipt::hybrid(id, None, None);
+		assert!(hybrid.is_immediate);
+		assert!(hybrid.result_payload.is_none());
+
+		// The job handle is never serialized.
+		let json = serde_json::to_value(&receipt).unwrap();
+		assert!(json.get("job_handle").is_none());
+		let back: ActionReceipt = serde_json::from_value(json).unwrap();
+		assert_eq!(back.result_payload, Some(serde_json::json!({"ok": true})));
+		assert!(back.job_handle.is_none());
+	}
+}

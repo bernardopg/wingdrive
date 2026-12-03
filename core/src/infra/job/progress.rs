@@ -119,3 +119,45 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 		format!("{:.2} {}", size, UNITS[unit_idx])
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn progress_kinds_report_percentages_and_display_text() {
+		assert_eq!(Progress::count(1, 4).as_percentage(), Some(0.25));
+		assert_eq!(Progress::count(1, 0).as_percentage(), None);
+		assert_eq!(Progress::count(3, 9).to_string(), "3/9");
+		assert_eq!(Progress::percentage(2.0).as_percentage(), Some(1.0));
+		assert_eq!(Progress::percentage(-1.0).as_percentage(), Some(0.0));
+		assert_eq!(Progress::percentage(0.255).to_string(), "25.5%");
+		assert_eq!(Progress::bytes(512, 1024).as_percentage(), Some(0.5));
+		assert_eq!(Progress::bytes(1, 0).as_percentage(), None);
+		assert_eq!(
+			Progress::bytes(1536, 3 * 1024 * 1024).to_string(),
+			"1.50 KB/3.00 MB"
+		);
+		let waiting = Progress::indeterminate("Waiting for device");
+		assert!(!waiting.is_determinate());
+		assert_eq!(waiting.as_percentage(), None);
+		assert_eq!(waiting.to_string(), "Waiting for device");
+		let structured = Progress::structured(serde_json::json!({"phase": 2}));
+		assert!(structured.is_determinate());
+		assert_eq!(structured.as_percentage(), None);
+		assert_eq!(structured.to_string(), "[structured progress]");
+		let generic = Progress::generic(GenericProgress::new(0.4, "Copy", "Copying"));
+		assert_eq!(generic.as_percentage(), Some(0.4));
+		assert_eq!(generic.to_string(), "Copying - 40.0%");
+
+		#[derive(Serialize)]
+		struct Phase {
+			step: u8,
+		}
+		impl JobProgress for Phase {}
+		match (Phase { step: 3 }).to_progress() {
+			Progress::Structured(value) => assert_eq!(value, serde_json::json!({"step": 3})),
+			other => panic!("unexpected progress {other:?}"),
+		}
+	}
+}

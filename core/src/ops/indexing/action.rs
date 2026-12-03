@@ -85,6 +85,18 @@ impl LibraryAction for IndexingAction {
 	) -> Result<Self::Output, ActionError> {
 		let mut last_handle: Option<JobHandle> = None;
 
+		// A persistent job stores its entries under a location, so each path must be
+		// inside one. Without it the job has nowhere to write and cannot run.
+		let locations = match self.input.persistence {
+			IndexPersistence::Persistent => {
+				crate::location::LocationManager::new((*context.events).clone())
+					.list_locations(&library)
+					.await
+					.map_err(|e| ActionError::Internal(format!("Failed to list locations: {e}")))?
+			}
+			IndexPersistence::Ephemeral => Vec::new(),
+		};
+
 		for path in &self.input.paths {
 			let wing_path = crate::domain::addressing::WingPath::local(path.clone());
 
@@ -94,10 +106,22 @@ impl LibraryAction for IndexingAction {
 					IndexerJobConfig::ephemeral_browse(wing_path, self.input.scope, false)
 				}
 				IndexPersistence::Persistent => {
-					// Persistent mode stores entries in the database but doesn't require a location binding yet.
-					let mut c =
-						IndexerJobConfig::ephemeral_browse(wing_path, self.input.scope, false);
-					c.persistence = IndexPersistence::Persistent;
+					let location = locations
+						.iter()
+						.filter(|location| path.starts_with(&location.path))
+						.max_by_key(|location| location.path.components().count())
+						.ok_or_else(|| ActionError::Validation {
+							field: "paths".to_string(),
+							message: format!(
+								"{} is not inside a location; add it as a location to index it persistently",
+								path.display()
+							),
+						})?;
+					let mut c = IndexerJobConfig::new(location.id, wing_path, self.input.mode);
+					c.scope = self.input.scope;
+					if self.input.scope == IndexScope::Current {
+						c.max_depth = Some(1);
+					}
 					c
 				}
 			};

@@ -685,3 +685,95 @@ async fn test_closure_matches_parent_chain_for_nested_entries() -> Result<()> {
 	harness.shutdown().await?;
 	Ok(())
 }
+
+#[tokio::test]
+async fn indexing_action_queues_one_job_per_path_and_rejects_an_empty_request() -> Result<()> {
+	use wing_core::{
+		infra::action::{
+			builder::ActionBuilder, context::ActionContextProvider, LibraryAction, ValidationResult,
+		},
+		ops::indexing::{
+			action::IndexingActionBuilder, job::IndexPersistence, IndexInput, IndexScope,
+			IndexingAction,
+		},
+	};
+
+	let harness = IndexingHarnessBuilder::new("indexing_action")
+		.build()
+		.await?;
+	let first = harness.create_test_location("first").await?;
+	first.write_file("a.txt", "a").await?;
+	let second = harness.create_test_location("second").await?;
+	second.write_file("b.txt", "b").await?;
+	let library_id = harness.library.id();
+
+	let empty = IndexInput::new(library_id, Vec::new());
+	let error = IndexingActionBuilder::from_input(empty.clone())
+		.build()
+		.expect_err("an empty request is invalid");
+	assert!(error.to_string().contains("At least one path"), "{error}");
+	let action = IndexingAction::new(empty);
+	assert!(action
+		.validate(&harness.library, harness.core.context.clone())
+		.await
+		.is_err());
+	let error = action
+		.execute(harness.library.clone(), harness.core.context.clone())
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("No paths provided"), "{error}");
+
+	// Persistent jobs write under a location, so both folders become locations first.
+	first.index("First", IndexMode::Shallow).await?;
+	second.index("Second", IndexMode::Shallow).await?;
+	for persistence in [IndexPersistence::Ephemeral, IndexPersistence::Persistent] {
+		let input = IndexInput::new(
+			library_id,
+			[first.path().to_path_buf(), second.path().to_path_buf()],
+		)
+		.with_scope(IndexScope::Current)
+		.with_mode(wing_core::domain::IndexMode::Shallow)
+		.with_include_hidden(true)
+		.with_persistence(persistence);
+		let action = IndexingActionBuilder::from_input(input).build()?;
+		assert_eq!(action.action_kind(), "indexing.index");
+		assert!(matches!(
+			action
+				.validate(&harness.library, harness.core.context.clone())
+				.await,
+			Ok(ValidationResult::Success { .. })
+		));
+		let context = action.create_action_context();
+		assert_eq!(context.action_type, "indexing.scan");
+		assert_eq!(context.context["paths_count"], 2);
+		assert_eq!(context.context["operation"], "manual_scan");
+
+		let receipt = action
+			.execute(harness.library.clone(), harness.core.context.clone())
+			.await
+			.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+		if let Some(job) = harness.library.jobs().get_job(receipt.id).await {
+			tokio::time::timeout(std::time::Duration::from_secs(30), job.wait()).await??;
+		}
+	}
+
+	// A persistent request for a folder outside every location is refused instead of
+	// starting a job that has no location to write to.
+	let outside = harness.temp_path().join("outside");
+	tokio::fs::create_dir_all(&outside).await?;
+	let action = IndexingActionBuilder::from_input(
+		IndexInput::new(library_id, [outside]).with_persistence(IndexPersistence::Persistent),
+	)
+	.build()?;
+	let error = action
+		.execute(harness.library.clone(), harness.core.context.clone())
+		.await
+		.unwrap_err();
+	assert!(
+		error.to_string().contains("is not inside a location"),
+		"{error}"
+	);
+
+	harness.shutdown().await?;
+	Ok(())
+}

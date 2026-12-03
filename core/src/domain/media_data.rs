@@ -175,3 +175,126 @@ impl VideoMediaData {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn at(seconds: i64) -> DateTime<Utc> {
+		DateTime::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
+	}
+
+	#[test]
+	fn image_rows_keep_their_exif_fields() {
+		let model = image_media_data::Model {
+			id: 1,
+			uuid: Uuid::from_u128(1),
+			width: 4032,
+			height: 3024,
+			blurhash: Some("LEHV6nWB2yk8".into()),
+			date_taken: Some(at(0)),
+			latitude: Some(-19.9),
+			longitude: Some(-43.9),
+			camera_make: Some("Canon".into()),
+			camera_model: Some("EOS R6".into()),
+			lens_model: Some("RF 35mm".into()),
+			focal_length: Some("35 mm".into()),
+			aperture: Some("f/1.8".into()),
+			shutter_speed: Some("1/250".into()),
+			iso: Some(400),
+			orientation: Some(6),
+			color_space: Some("sRGB".into()),
+			color_profile: Some("Display P3".into()),
+			bit_depth: Some("8".into()),
+			artist: Some("Ana".into()),
+			copyright: Some("CC-BY".into()),
+			description: Some("Market".into()),
+			created_at: at(1),
+			updated_at: at(2),
+		};
+		let image = ImageMediaData::from(model);
+		assert_eq!((image.width, image.height), (4032, 3024));
+		assert_eq!(image.iso, Some(400));
+		assert_eq!(image.orientation, Some(6));
+		assert_eq!(image.date_taken, Some(at(0)));
+		assert_eq!(image.latitude, Some(-19.9));
+		assert_eq!(image.camera_model.as_deref(), Some("EOS R6"));
+		assert_eq!(image.description.as_deref(), Some("Market"));
+	}
+
+	fn video(fps_num: Option<i32>, fps_den: Option<i32>) -> VideoMediaData {
+		VideoMediaData::from(video_media_data::Model {
+			id: 2,
+			uuid: Uuid::from_u128(2),
+			width: 1920,
+			height: 1080,
+			blurhash: None,
+			duration_seconds: Some(12.5),
+			bit_rate: Some(8_000_000),
+			codec: Some("h264".into()),
+			pixel_format: Some("yuv420p".into()),
+			color_space: Some("bt709".into()),
+			color_range: Some("tv".into()),
+			color_primaries: Some("bt709".into()),
+			color_transfer: Some("bt709".into()),
+			fps_num,
+			fps_den,
+			audio_codec: Some("aac".into()),
+			audio_channels: Some("stereo".into()),
+			audio_sample_rate: Some(48_000),
+			audio_bit_rate: Some(128_000),
+			title: Some("Clip".into()),
+			artist: None,
+			album: None,
+			creation_time: Some(at(3)),
+			date_captured: Some(at(4)),
+			created_at: at(5),
+			updated_at: at(6),
+		})
+	}
+
+	#[test]
+	fn video_rows_convert_and_report_their_frame_rate() {
+		let clip = video(Some(30_000), Some(1001));
+		assert_eq!((clip.width, clip.height), (1920, 1080));
+		assert_eq!(clip.codec.as_deref(), Some("h264"));
+		assert_eq!(clip.audio_sample_rate, Some(48_000));
+		assert_eq!(clip.date_captured, Some(at(4)));
+		let fps = clip.framerate().unwrap();
+		assert!((fps - 29.97).abs() < 0.01, "{fps}");
+		assert_eq!(video(Some(25), Some(0)).framerate(), None);
+		assert_eq!(video(None, Some(1)).framerate(), None);
+		assert_eq!(video(Some(24), None).framerate(), None);
+	}
+
+	#[test]
+	fn audio_rows_keep_track_and_disc_numbers() {
+		let audio = AudioMediaData::from(audio_media_data::Model {
+			id: 3,
+			uuid: Uuid::from_u128(3),
+			duration_seconds: Some(215.0),
+			bit_rate: Some(320_000),
+			sample_rate: Some(44_100),
+			channels: Some("2".into()),
+			codec: Some("mp3".into()),
+			title: Some("Song".into()),
+			artist: Some("Band".into()),
+			album: Some("Album".into()),
+			album_artist: Some("Band".into()),
+			genre: Some("Rock".into()),
+			year: Some(1999),
+			track_number: Some(4),
+			disc_number: Some(2),
+			composer: Some("Writer".into()),
+			publisher: Some("Label".into()),
+			copyright: Some("(c) Label".into()),
+			created_at: at(0),
+			updated_at: at(1),
+		});
+		assert_eq!(audio.year, Some(1999));
+		assert_eq!((audio.track_number, audio.disc_number), (Some(4), Some(2)));
+		assert_eq!(audio.genre.as_deref(), Some("Rock"));
+		assert_eq!(audio.sample_rate, Some(44_100));
+		assert_eq!(audio.publisher.as_deref(), Some("Label"));
+	}
+}

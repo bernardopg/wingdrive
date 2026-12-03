@@ -163,3 +163,102 @@ async fn integrity_hash_reads_past_its_streaming_buffer() {
 		blake3::hash(&bytes).to_hex().to_string()
 	);
 }
+
+const ALL_KINDS: [ContentKind; 27] = [
+	ContentKind::Unknown,
+	ContentKind::Image,
+	ContentKind::Video,
+	ContentKind::Audio,
+	ContentKind::Document,
+	ContentKind::Archive,
+	ContentKind::Code,
+	ContentKind::Text,
+	ContentKind::Database,
+	ContentKind::Book,
+	ContentKind::Font,
+	ContentKind::Mesh,
+	ContentKind::Config,
+	ContentKind::Encrypted,
+	ContentKind::Key,
+	ContentKind::Executable,
+	ContentKind::Binary,
+	ContentKind::Spreadsheet,
+	ContentKind::Presentation,
+	ContentKind::Email,
+	ContentKind::Calendar,
+	ContentKind::Contact,
+	ContentKind::Web,
+	ContentKind::Shortcut,
+	ContentKind::Package,
+	ContentKind::ModelEntry,
+	ContentKind::Memory,
+];
+
+#[test]
+fn content_kind_ids_and_names_match_the_database_lookup_table() {
+	for kind in ALL_KINDS {
+		let id = kind as i32;
+		assert_eq!(ContentKind::from_id(id), kind);
+		assert_eq!(ContentKind::try_from(id).unwrap(), kind);
+		let name = kind.to_string();
+		// Names are the `content_kinds.name` values and the serde names.
+		assert_eq!(
+			serde_json::to_value(kind).unwrap(),
+			serde_json::Value::String(name.clone())
+		);
+		if kind != ContentKind::Memory {
+			assert_eq!(ContentKind::from(name.as_str()), kind, "{name}");
+			assert_eq!(ContentKind::from(name), kind);
+		}
+	}
+	assert_eq!(ContentKind::from_id(-1), ContentKind::Unknown);
+	assert_eq!(ContentKind::from_id(999), ContentKind::Unknown);
+	assert_eq!(ContentKind::from("hologram"), ContentKind::Unknown);
+}
+
+#[test]
+fn database_rows_become_domain_content_identities() {
+	let at = chrono::DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let row = content_identity::Model {
+		id: 4,
+		uuid: Some(Uuid::from_u128(9)),
+		integrity_hash: Some("full".into()),
+		content_hash: "sampled".into(),
+		mime_type_id: Some(3),
+		kind_id: 2,
+		text_content: Some("caption".into()),
+		total_size: 2048,
+		entry_count: 2,
+		image_media_data_id: None,
+		video_media_data_id: Some(1),
+		audio_media_data_id: None,
+		first_seen_at: at,
+		last_verified_at: at,
+	};
+	let identity = ContentIdentity::from(row.clone());
+	assert_eq!(identity.uuid, Uuid::from_u128(9));
+	assert_eq!(identity.kind, ContentKind::Video);
+	assert_eq!(identity.content_hash, "sampled");
+	assert_eq!(identity.integrity_hash.as_deref(), Some("full"));
+	assert_eq!((identity.total_size, identity.entry_count), (2048, 2));
+	assert_eq!(identity.text_content.as_deref(), Some("caption"));
+
+	// A row from before UUIDs were assigned still converts, with an unknown kind
+	// when its id is not one this build knows.
+	let legacy = ContentIdentity::from(content_identity::Model {
+		uuid: None,
+		kind_id: 77,
+		..row
+	});
+	assert_eq!(legacy.kind, ContentKind::Unknown);
+	assert_ne!(legacy.uuid, Uuid::from_u128(9));
+}
+
+#[test]
+fn in_memory_hashes_depend_on_length_and_bytes() {
+	let a = ContentHashGenerator::generate_from_content(b"hello");
+	assert_eq!(a.len(), 16);
+	assert_eq!(a, ContentHashGenerator::generate_from_content(b"hello"));
+	assert_ne!(a, ContentHashGenerator::generate_from_content(b"hellp"));
+	assert_ne!(a, ContentHashGenerator::generate_from_content(b"hello "));
+}

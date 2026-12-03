@@ -284,3 +284,97 @@ pub async fn map_dependency_to_virtual_ids(
 
 	Ok(results)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::infra::event::{Event, EventBus};
+
+	/// A plain resource that keeps every default of the trait.
+	#[derive(Debug, Serialize, Deserialize, Type)]
+	struct Note {
+		id: Uuid,
+		text: String,
+	}
+
+	impl Identifiable for Note {
+		fn id(&self) -> Uuid {
+			self.id
+		}
+
+		fn resource_type() -> &'static str {
+			"test_note"
+		}
+	}
+
+	#[tokio::test]
+	async fn resources_emit_change_and_delete_events_with_their_defaults() {
+		let bus = EventBus::default();
+		let mut events = bus.subscribe();
+		let note = Note {
+			id: Uuid::from_u128(5),
+			text: "hello".into(),
+		};
+		assert!(Note::sync_dependencies().is_empty());
+		assert!(Note::no_merge_fields().is_empty());
+		assert!(note.alternate_ids().is_empty());
+
+		note.emit_changed(&bus).unwrap();
+		match events.recv().await.unwrap() {
+			Event::ResourceChanged {
+				resource_type,
+				resource,
+				metadata,
+			} => {
+				assert_eq!(resource_type, "test_note");
+				assert_eq!(resource["text"], "hello");
+				let metadata = metadata.unwrap();
+				assert!(metadata.no_merge_fields.is_empty());
+				assert!(metadata.alternate_ids.is_empty());
+			}
+			other => panic!("unexpected event {other:?}"),
+		}
+
+		Note::emit_deleted(note.id, &bus);
+		match events.recv().await.unwrap() {
+			Event::ResourceDeleted {
+				resource_type,
+				resource_id,
+			} => assert_eq!(
+				(resource_type.as_str(), resource_id),
+				("test_note", note.id)
+			),
+			other => panic!("unexpected event {other:?}"),
+		}
+	}
+
+	#[tokio::test]
+	async fn batches_need_ids_and_a_way_to_load_them() {
+		let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+		let bus = EventBus::default();
+		let mut events = bus.subscribe();
+
+		// Nothing to send, nothing emitted.
+		Note::emit_changed_batch(&db, &bus, &[]).await.unwrap();
+		assert!(Note::route_from_dependency(&db, "entry", Uuid::nil())
+			.await
+			.unwrap()
+			.is_empty());
+		// The default loader is not implemented, so a batch fails without emitting.
+		let error = Note::emit_changed_batch(&db, &bus, &[Uuid::from_u128(1)])
+			.await
+			.unwrap_err();
+		assert!(error
+			.to_string()
+			.contains("from_ids not implemented for test_note"));
+		assert!(events.try_recv().is_err());
+
+		// No virtual resource depends on an unknown type.
+		assert!(
+			map_dependency_to_virtual_ids(&db, "no_such_resource", Uuid::nil())
+				.await
+				.unwrap()
+				.is_empty()
+		);
+	}
+}

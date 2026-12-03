@@ -10,6 +10,44 @@
 - Reproduced on 2026-12-03 in `core/src/service/network/utils/identity.rs`. `NetworkIdentity::network_fingerprint()`, the value devices exchange while pairing, hashes the public key to 32 hex characters (the first 16 bytes), while `NetworkFingerprint::from_identity()` used all 64 hex characters of the hash. `identity.network_fingerprint().verify(&identity)` returned false, so `verify` rejected every fingerprint a device produced for itself. It should accept the fingerprint of the same identity and reject another identity's.
 - `from_identity` now returns `identity.network_fingerprint()`, so both build the same value. The regression `a_fingerprint_verifies_against_the_identity_that_made_it` failed before the fix (the two hashes differed in length).
 
+## Persistent indexing from `indexing.index` panics the job
+
+- Reproduced on 2026-12-03 in `core/src/ops/indexing/action.rs`, `IndexingAction::execute`, reached by `wing index start --persistent`. For `IndexPersistence::Persistent` the action built an ephemeral browse config and only switched its persistence, so the job had no location and panicked in `IndexerJob` with "Location ID required for persistent jobs". A persistent request should index into the location that holds the path and refuse a path outside every location.
+- The action now finds the deepest location containing each path and builds the job for it, keeping the requested scope and mode; a path outside every location fails validation with "is not inside a location". The regression `indexing_action_queues_one_job_per_path_and_rejects_an_empty_request` in `core/tests/indexing_test.rs` panicked with that message before the fix.
+
+## A synced row with a field of the wrong type crashes the apply
+
+- Found on 2026-12-03 in `core/src/infra/db/entities/{tag,audit_log,user_metadata,user_metadata_tag,entry}.rs`, `Syncable::apply_*`. Each field of an incoming shared change was read with `serde_json::from_value(...).unwrap()`, so a peer that sent, for example, a number where a tag name belongs panicked the sync apply instead of rejecting that change. A malformed change should fail with an error that names the field and write nothing.
+- The fields are now read with `sync_field` and the new `sync_field_or` (for fields with a default), which return "Invalid <field>: ..." as a `DbErr`. The regressions `tags_sync_their_variants_and_reject_fields_of_the_wrong_type` and `user_metadata_and_its_tags_sync_and_reject_fields_of_the_wrong_type` in `core/tests/database_migration/shared_models.rs` cover it.
+
+## Breadcrumb ancestors come back in ID order
+
+- Found on 2026-12-03 in `core/src/ops/indexing/hierarchy.rs`, `HierarchyQuery::get_ancestors`. The ancestor IDs were read from the closure table in depth order, but the entries were then loaded with an `IN` query that returns them in ID order, so a parent created after its child (a moved folder, a re-indexed tree) appeared in the wrong place in the path. The ancestors should follow the tree from the root to the immediate parent.
+- The loaded entries are now put back in the closure-depth order. The regression `ancestors_follow_the_tree_even_when_a_parent_is_newer_than_its_child` in `core/tests/database_migration/hierarchy.rs` covers it.
+
+## File sidecars never count as ready
+
+- Found on 2026-12-03 in `core/src/domain/file.rs`, `File` and `Sidecar`. The sidecar manager stores statuses and formats in lower case (`ready`, `webp`), while the domain compared them with `"Ready"`, `"Failed"`, `"Pending"` and `"Webp"`. A file's ready sidecars were filtered out, `is_ready()` was always false and every sidecar extension came back as `bin`.
+- The checks now use `SidecarStatus::as_str()` and `SidecarFormat::extension()`. The regressions `sidecar_status_helpers_read_the_stored_status` and `sidecar_extensions_follow_the_stored_format` cover it.
+
+## Chassis type 30 is reported as a laptop
+
+- Found on 2026-12-03 in `core/src/domain/device.rs`, `detect_form_factor`. The Linux chassis match listed `"30"` among the laptop codes before the tablet arm, so a tablet was a laptop and the tablet arm was unreachable; code 32 (detachable) fell through to `Other`. SMBIOS 3.x defines 30 as a tablet and 31 and 32 as laptops.
+- The mapping moved to `form_factor_from_chassis_type`, with 30 as a tablet and 31 and 32 as laptops. The regression `chassis_codes_map_to_form_factors` covers it.
+
+## Thumbnail and proxy jobs ignore the variants, resolution and regenerate flag they were given
+
+- Found on 2026-12-03 in `core/src/ops/media/thumbnail/processor.rs`, `core/src/ops/media/proxy/processor.rs` and `core/src/ops/media/proxy/action.rs`. The thumbnail processor always made the default variants and skipped existing ones, whatever variants and `regenerate` it was configured with. The proxy processor did not read `resolution` or `regenerate` from its settings, so a proxy request for another resolution, or with `force`, made the default proxy or nothing.
+- Thumbnails go through the new `generate_thumbnail_variants` with the configured variants and flag; the proxy processor reads `resolution` (an unknown value is an error) and `regenerate`, and the action passes `force` and the hardware acceleration choice through the settings. The regressions `regenerating_a_thumbnail_makes_only_the_requested_variants`, `the_thumbnail_processor_filters_entries_and_reads_its_settings` and `proxy_requests_use_the_requested_resolution_and_skip_other_files` in `core/tests/thumbnail_generation_test.rs` cover it.
+
+## A failed Gaussian splat leaves its temporary folder behind
+
+- Found on 2026-12-03 in `core/src/ops/media/splat/processor.rs`. When the splat command failed, the processor returned the error without removing its `wing_splat_<uuid>` temporary folder. The folder is now removed on failure too; `gaussian_splats_are_made_once_by_the_sharp_command` checks that it is gone.
+
+## The volume monitor never stops and panics when asked if it runs
+
+- Found on 2026-12-03 in `core/src/service/volume_monitor.rs`, `VolumeMonitorService`. `start` gave the refresh loop a copy of the running flag, so `stop` never ended the loop, and `is_running` called `blocking_read()`, which panics on the Tokio runtime. The service now shares one `AtomicBool` with the loop. The regression `the_volume_monitor_marks_a_vanished_drive_offline_and_stops` in `core/tests/volume_offline_test.rs` covers it.
+
 ## Location export drops most of the media metadata
 
 - Reproduced on 2026-12-03 in `core/src/ops/locations/export/action.rs` (`action:locations.export.input` with `include_media_data`). The SQL for an image row carried only size, orientation, colour and blurhash: the capture date, GPS position, camera, lens, exposure, artist, copyright and description were left out. Video rows lost the pixel format, colour details, frame rate, audio track, title, artist, album and dates, and audio rows lost the bit rate, album artist, disc number, composer, publisher and copyright. A location imported from that file came back without them. The export should carry every column of the three media tables.

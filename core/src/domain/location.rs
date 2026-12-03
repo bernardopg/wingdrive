@@ -614,4 +614,123 @@ mod tests {
 		assert!(location.should_ignore("/path/to/node_modules/file.js"));
 		assert!(!location.should_ignore("normal_file.txt"));
 	}
+
+	#[test]
+	fn scans_move_through_their_states_and_follow_the_interval() {
+		let mut location = Location::new(
+			Uuid::new_v4(),
+			"Photos".to_string(),
+			WingPath::local("/photos"),
+			IndexMode::Content,
+		);
+		// Manual-only locations are never due.
+		assert!(!location.needs_scan());
+		location.scan_interval = Some(std::time::Duration::from_secs(3600));
+		assert!(location.needs_scan());
+
+		location.set_scan_progress(250);
+		assert!(location.is_scanning());
+		assert_eq!(location.scan_state, ScanState::Scanning { progress: 100 });
+
+		location.complete_scan(12, 3, 4096);
+		assert_eq!(location.scan_state, ScanState::Completed);
+		assert_eq!(
+			(
+				location.file_count,
+				location.directory_count,
+				location.total_size
+			),
+			(12, 3, 4096)
+		);
+		assert!(!location.needs_scan(), "scanned a moment ago");
+		location.last_scan_at = Some(Utc::now() - chrono::Duration::hours(2));
+		assert!(location.needs_scan());
+		location.is_available = false;
+		assert!(
+			!location.needs_scan(),
+			"an unavailable location is never due"
+		);
+
+		location.fail_scan();
+		assert_eq!(location.scan_state, ScanState::Failed);
+		assert!(!location.is_scanning());
+		assert_eq!(IndexMode::default(), IndexMode::Deep);
+		assert_eq!(<Location as Identifiable>::resource_type(), "location");
+		assert_eq!(Identifiable::id(&location), location.id);
+	}
+
+	#[test]
+	fn ignore_patterns_cover_dot_folders_and_suffixes() {
+		let mut location = Location::new(
+			Uuid::new_v4(),
+			"Code".to_string(),
+			WingPath::local("/code"),
+			IndexMode::Shallow,
+		);
+		location.ignore_patterns = vec![".git".into(), "*.log".into(), "target".into()];
+		assert!(location.should_ignore("/code/.git/HEAD"));
+		assert!(!location.should_ignore("/code/.github/workflows"));
+		assert!(location.should_ignore("/code/build.log"));
+		assert!(location.should_ignore("/code/target/debug"));
+		assert!(!location.should_ignore("/code/src/main.rs"));
+	}
+
+	#[test]
+	fn database_rows_map_their_mode_state_and_policies() {
+		let at = chrono::DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+		let mut row = crate::infra::db::entities::location::Model {
+			id: 1,
+			uuid: Uuid::from_u128(9),
+			device_id: 1,
+			volume_id: None,
+			entry_id: Some(2),
+			name: None,
+			index_mode: "shallow".into(),
+			scan_state: "scanning".into(),
+			last_scan_at: Some(at),
+			error_message: None,
+			total_file_count: 40,
+			total_byte_size: 8192,
+			job_policies: Some("not json".into()),
+			created_at: at,
+			updated_at: at,
+		};
+		let library = Uuid::from_u128(1);
+		let location = Location::from_db_model(&row, library, WingPath::local("/data"));
+		assert_eq!(location.id, Uuid::from_u128(9));
+		assert_eq!(location.library_id, library);
+		assert_eq!(location.name, "Unknown");
+		assert_eq!(location.index_mode, IndexMode::Shallow);
+		assert_eq!(location.scan_state, ScanState::Scanning { progress: 0 });
+		assert_eq!((location.file_count, location.total_size), (40, 8192));
+		assert_eq!(location.last_scan_at, Some(at));
+		assert!(location.ignore_patterns.contains(&".git".to_string()));
+
+		for (mode, expected) in [
+			("none", IndexMode::None),
+			("content", IndexMode::Content),
+			("deep", IndexMode::Deep),
+			("unknown", IndexMode::Deep),
+		] {
+			row.index_mode = mode.into();
+			assert_eq!(
+				Location::from_db_model(&row, library, WingPath::local("/data")).index_mode,
+				expected
+			);
+		}
+		for (state, expected) in [
+			("pending", ScanState::Idle),
+			("idle", ScanState::Idle),
+			("completed", ScanState::Completed),
+			("error", ScanState::Failed),
+			("failed", ScanState::Failed),
+			("other", ScanState::Idle),
+		] {
+			row.scan_state = state.into();
+			assert_eq!(
+				Location::from_db_model(&row, library, WingPath::local("/data")).scan_state,
+				expected
+			);
+		}
+	}
 }

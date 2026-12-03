@@ -67,8 +67,8 @@ impl HierarchyQuery {
 
 	/// Returns all ancestors from root to immediate parent, enabling breadcrumb construction.
 	///
-	/// Excludes the entry itself (depth > 0). Results are ordered deepest-first, so reverse
-	/// iteration builds paths from root downward.
+	/// Excludes the entry itself (depth > 0). Results are ordered root-first, ending with the
+	/// immediate parent, whatever order the entries were created in.
 	pub async fn get_ancestors(
 		db: &DbConn,
 		descendant_id: i32,
@@ -87,18 +87,21 @@ impl HierarchyQuery {
 			return Ok(vec![]);
 		}
 
-		{
-			let mut results: Vec<entry::Model> = Vec::new();
-			let chunk_size: usize = 900;
-			for chunk in ancestor_ids.chunks(chunk_size) {
-				let mut batch = entry::Entity::find()
-					.filter(entry::Column::Id.is_in(chunk.to_vec()))
-					.all(db)
-					.await?;
-				results.append(&mut batch);
+		let mut by_id = std::collections::HashMap::with_capacity(ancestor_ids.len());
+		for chunk in ancestor_ids.chunks(900) {
+			for ancestor in entry::Entity::find()
+				.filter(entry::Column::Id.is_in(chunk.to_vec()))
+				.all(db)
+				.await?
+			{
+				by_id.insert(ancestor.id, ancestor);
 			}
-			Ok(results)
 		}
+		// The ID query returns rows in ID order; restore the closure-depth order.
+		Ok(ancestor_ids
+			.iter()
+			.filter_map(|id| by_id.remove(id))
+			.collect())
 	}
 
 	/// Returns entries at exactly the specified depth (e.g., all grandchildren = depth 2).

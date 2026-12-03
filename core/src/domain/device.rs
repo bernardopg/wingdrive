@@ -906,15 +906,7 @@ fn detect_form_factor() -> Option<DeviceFormFactor> {
 
 		// Check chassis type from DMI
 		if let Ok(chassis) = fs::read_to_string("/sys/devices/virtual/dmi/id/chassis_type") {
-			let chassis = chassis.trim();
-			// Chassis type codes: https://www.dmtf.org/standards/smbios
-			return match chassis {
-				"3" | "4" | "5" | "6" | "7" | "15" | "16" => Some(DeviceFormFactor::Desktop),
-				"8" | "9" | "10" | "11" | "14" | "30" | "31" => Some(DeviceFormFactor::Laptop),
-				"17" | "23" => Some(DeviceFormFactor::Server),
-				"30" => Some(DeviceFormFactor::Tablet),
-				_ => Some(DeviceFormFactor::Other),
-			};
+			return Some(form_factor_from_chassis_type(&chassis));
 		}
 	}
 
@@ -929,6 +921,20 @@ fn detect_form_factor() -> Option<DeviceFormFactor> {
 	}
 
 	None
+}
+
+/// Maps an SMBIOS chassis type code, as Linux exposes it in
+/// `/sys/devices/virtual/dmi/id/chassis_type`, to a form factor.
+/// Codes: https://www.dmtf.org/standards/smbios
+#[cfg(any(target_os = "linux", test))]
+fn form_factor_from_chassis_type(chassis: &str) -> DeviceFormFactor {
+	match chassis.trim() {
+		"3" | "4" | "5" | "6" | "7" | "15" | "16" => DeviceFormFactor::Desktop,
+		"8" | "9" | "10" | "11" | "14" | "31" | "32" => DeviceFormFactor::Laptop,
+		"17" | "23" => DeviceFormFactor::Server,
+		"30" => DeviceFormFactor::Tablet,
+		_ => DeviceFormFactor::Other,
+	}
 }
 
 /// Detect device manufacturer
@@ -1420,5 +1426,134 @@ mod windows_ver_tests {
 	fn returns_none_without_brackets() {
 		assert_eq!(parse_windows_ver_output("Microsoft Windows"), None);
 		assert_eq!(parse_windows_ver_output("[]"), None);
+	}
+}
+
+#[cfg(test)]
+mod model_tests {
+	use super::*;
+	use sea_orm::TryIntoModel;
+
+	#[test]
+	fn chassis_codes_map_to_form_factors() {
+		for (code, expected) in [
+			("3", DeviceFormFactor::Desktop),
+			("7\n", DeviceFormFactor::Desktop),
+			("9", DeviceFormFactor::Laptop),
+			("10", DeviceFormFactor::Laptop),
+			("31", DeviceFormFactor::Laptop),
+			("17", DeviceFormFactor::Server),
+			("23", DeviceFormFactor::Server),
+			// SMBIOS 3.x: 30 is a tablet, 32 a detachable laptop.
+			("30", DeviceFormFactor::Tablet),
+			("32", DeviceFormFactor::Laptop),
+			("1", DeviceFormFactor::Other),
+			("", DeviceFormFactor::Other),
+		] {
+			assert_eq!(
+				form_factor_from_chassis_type(code),
+				expected,
+				"chassis type {code:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn connection_addresses_are_classified_by_range() {
+		let addr = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+		assert!(is_tailscale_address(&addr("100.64.0.1:41641")));
+		assert!(is_tailscale_address(&addr("100.127.255.254:1")));
+		assert!(!is_tailscale_address(&addr("100.128.0.1:1")));
+		assert!(!is_tailscale_address(&addr("100.63.0.1:1")));
+		assert!(is_tailscale_address(&addr("[fd7a:115c:a1e0::1]:1")));
+		assert!(!is_tailscale_address(&addr("[fd7a:115c:a1e1::1]:1")));
+
+		for local in [
+			"10.1.2.3:1",
+			"172.16.0.1:1",
+			"192.168.15.11:1",
+			"127.0.0.1:1",
+			"169.254.1.1:1",
+			"[::1]:1",
+			"[fe80::1]:1",
+			"[fd00::1]:1",
+			"[fc00::1]:1",
+		] {
+			assert!(is_local_address(&addr(local)), "{local}");
+		}
+		for public in ["8.8.8.8:53", "[2001:4860::8888]:53"] {
+			assert!(!is_local_address(&addr(public)), "{public}");
+		}
+	}
+
+	#[test]
+	fn names_round_trip_through_their_parsers() {
+		for os in [
+			OperatingSystem::MacOS,
+			OperatingSystem::Windows,
+			OperatingSystem::Linux,
+			OperatingSystem::IOs,
+			OperatingSystem::Android,
+			OperatingSystem::Other,
+		] {
+			assert_eq!(parse_operating_system(&os.to_string()), os);
+		}
+		assert_eq!(parse_operating_system("Plan 9"), OperatingSystem::Other);
+		for form in [
+			DeviceFormFactor::Desktop,
+			DeviceFormFactor::Laptop,
+			DeviceFormFactor::Mobile,
+			DeviceFormFactor::Tablet,
+			DeviceFormFactor::Server,
+			DeviceFormFactor::Other,
+		] {
+			assert_eq!(
+				parse_device_form_factor_from_string(&form.to_string()),
+				form
+			);
+		}
+		assert_eq!(
+			parse_device_form_factor_from_string("Watch"),
+			DeviceFormFactor::Other
+		);
+	}
+
+	#[test]
+	fn devices_survive_a_round_trip_through_the_database_row() {
+		let mut device = Device::new("Studio Laptop".into());
+		device.os = OperatingSystem::Linux;
+		device.form_factor = Some(DeviceFormFactor::Laptop);
+		device.gpu_models = Some(vec!["Radeon 780M".into()]);
+		device.update_network_addresses(vec!["192.168.15.11".into()]);
+		device.mark_offline();
+		assert!(!device.is_online);
+		let before = device.last_seen_at;
+		device.mark_online();
+		assert!(device.is_online);
+		assert!(device.last_seen_at >= before);
+		assert!(device.is_current_device(device.id));
+		assert!(!device.is_current_device(Uuid::nil()));
+
+		let mut active: entities::device::ActiveModel = device.clone().into();
+		active.id = ActiveValue::Set(1);
+		let row = active.try_into_model().unwrap();
+		assert_eq!(row.os, "Linux");
+		assert_eq!(row.form_factor.as_deref(), Some("Laptop"));
+		assert_eq!(row.network_addresses, serde_json::json!(["192.168.15.11"]));
+
+		let back = Device::try_from(row.clone()).unwrap();
+		assert_eq!(back.id, device.id);
+		assert_eq!(back.slug, device.slug);
+		assert_eq!(back.os, OperatingSystem::Linux);
+		assert_eq!(back.form_factor, Some(DeviceFormFactor::Laptop));
+		assert_eq!(back.gpu_models, Some(vec!["Radeon 780M".to_string()]));
+		assert_eq!(back.network_addresses, vec!["192.168.15.11"]);
+		assert!(back.is_online);
+		assert_eq!(back.connection_method, None);
+
+		// A row whose address list is not a list of strings is rejected.
+		let mut broken = row;
+		broken.network_addresses = serde_json::json!({"ip": 1});
+		assert!(Device::try_from(broken).is_err());
 	}
 }

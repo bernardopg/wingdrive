@@ -189,4 +189,92 @@ mod tests {
 		assert_eq!(defaults.len(), 1);
 		assert_eq!(defaults[0].resolution, ProxyResolution::Scrubbing);
 	}
+
+	#[test]
+	fn every_resolution_has_its_encoding_settings_and_variant_name() {
+		for (resolution, height, crf, audio, rate, variant, name) in [
+			(
+				ProxyResolution::Scrubbing,
+				180,
+				33,
+				32,
+				22050,
+				"proxy_scrub",
+				"scrubbing",
+			),
+			(
+				ProxyResolution::UltraLow,
+				240,
+				30,
+				48,
+				22050,
+				"proxy_ultra",
+				"ultra_low",
+			),
+			(
+				ProxyResolution::Quick,
+				480,
+				26,
+				96,
+				44100,
+				"proxy_quick",
+				"quick",
+			),
+			(
+				ProxyResolution::Editing,
+				720,
+				23,
+				128,
+				44100,
+				"proxy_edit",
+				"editing",
+			),
+		] {
+			assert_eq!(resolution.height(), height);
+			assert_eq!(resolution.crf(), crf);
+			assert_eq!(resolution.audio_bitrate(), audio);
+			assert_eq!(resolution.audio_sample_rate(), rate);
+			assert_eq!(resolution.variant_name(), variant);
+			assert_eq!(resolution.as_str(), name);
+			// The wire name is the same as the display name.
+			assert_eq!(serde_json::to_value(resolution).unwrap(), name);
+			let config = ProxyVariantConfig::new(resolution);
+			assert_eq!(config.variant.as_str(), variant);
+			assert_eq!(config.format(), SidecarFormat::Mp4);
+		}
+		assert_eq!(ProxyResolution::Editing.framerate(), None);
+		assert_eq!(ProxyResolution::UltraLow.framerate(), None);
+	}
+
+	#[test]
+	fn standard_variants_and_job_defaults() {
+		let all: Vec<_> = ProxyVariants::all()
+			.into_iter()
+			.map(|v| v.resolution)
+			.collect();
+		assert_eq!(
+			all,
+			[
+				ProxyResolution::Scrubbing,
+				ProxyResolution::UltraLow,
+				ProxyResolution::Quick,
+				ProxyResolution::Editing,
+			]
+		);
+		assert_eq!(ProxyVariants::quick().resolution, ProxyResolution::Quick);
+		assert_eq!(
+			ProxyVariants::editing().resolution,
+			ProxyResolution::Editing
+		);
+		assert_eq!(
+			ProxyVariants::ultra_low().resolution,
+			ProxyResolution::UltraLow
+		);
+
+		let config = ProxyJobConfig::default();
+		assert_eq!(config.variants.len(), 1);
+		assert!(!config.regenerate);
+		assert!(config.use_hardware_accel);
+		assert_eq!(config.preset, "veryfast");
+	}
 }

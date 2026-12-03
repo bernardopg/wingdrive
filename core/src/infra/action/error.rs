@@ -129,3 +129,43 @@ impl ActionError {
 		Self::DeviceManager(error.to_string())
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn conversions_keep_the_cause_in_the_message() {
+		let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+		let error = ActionError::from(io);
+		assert_eq!(error.to_string(), "IO error at 'unknown': denied");
+		let error = ActionError::io_error(
+			"/tmp/a",
+			std::io::Error::new(std::io::ErrorKind::NotFound, "gone"),
+		);
+		assert_eq!(error.to_string(), "IO error at '/tmp/a': gone");
+		assert!(std::error::Error::source(&error).is_some());
+
+		let error = ActionError::from(LibraryError::NotFound("lib".into()));
+		assert!(matches!(&error, ActionError::Internal(m) if m.contains("lib")));
+		let error = ActionError::from(LibraryError::AlreadyInUse);
+		assert_eq!(
+			error.to_string(),
+			"Internal error: Library is already in use by another process"
+		);
+		let error = ActionError::from(CoreError::NotFound("thing".into()));
+		assert!(matches!(&error, ActionError::Internal(m) if m.contains("thing")));
+		assert_eq!(
+			ActionError::device_manager_error("offline").to_string(),
+			"Device manager error: offline"
+		);
+		assert_eq!(
+			ActionError::PermissionDenied {
+				action: "files.delete".into(),
+				reason: "read-only".into()
+			}
+			.to_string(),
+			"Permission denied for action 'files.delete': read-only"
+		);
+	}
+}

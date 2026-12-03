@@ -522,6 +522,9 @@ impl Model {
 				.cloned()
 				.ok_or_else(|| sea_orm::DbErr::Custom(format!("Missing field: {}", name)))
 		};
+		let invalid_field = |name: &str, e: serde_json::Error| {
+			sea_orm::DbErr::Custom(format!("Invalid {name}: {e}"))
+		};
 
 		// Extract UUID (all entries should have UUIDs from indexing)
 		let entry_uuid: Option<Uuid> = serde_json::from_value(get_field("uuid")?)
@@ -548,24 +551,38 @@ impl Model {
 			.await?;
 
 		// Extract all fields needed for upsert
-		let name: String = serde_json::from_value(get_field("name")?).unwrap();
-		let kind: i32 = serde_json::from_value(get_field("kind")?).unwrap();
-		let extension: Option<String> = serde_json::from_value(get_field("extension")?).unwrap();
-		let metadata_id: Option<i32> = serde_json::from_value(get_field("metadata_id")?).unwrap();
-		let content_id: Option<i32> = serde_json::from_value(get_field("content_id")?).unwrap();
-		let size: i64 = serde_json::from_value(get_field("size")?).unwrap();
-		let aggregate_size: i64 = serde_json::from_value(get_field("aggregate_size")?).unwrap();
-		let child_count: i32 = serde_json::from_value(get_field("child_count")?).unwrap();
-		let file_count: i32 = serde_json::from_value(get_field("file_count")?).unwrap();
-		let created_at: DateTimeUtc = serde_json::from_value(get_field("created_at")?).unwrap();
-		let modified_at: DateTimeUtc = serde_json::from_value(get_field("modified_at")?).unwrap();
-		let accessed_at: Option<DateTimeUtc> =
-			serde_json::from_value(get_field("accessed_at")?).unwrap();
-		let permissions: Option<String> =
-			serde_json::from_value(get_field("permissions")?).unwrap();
-		let inode: Option<i64> = serde_json::from_value(get_field("inode")?).unwrap();
-		let parent_id: Option<i32> = serde_json::from_value(get_field("parent_id")?).unwrap();
-		let volume_id: Option<i32> = serde_json::from_value(get_field("volume_id")?).unwrap();
+		let name: String =
+			serde_json::from_value(get_field("name")?).map_err(|e| invalid_field("name", e))?;
+		let kind: i32 =
+			serde_json::from_value(get_field("kind")?).map_err(|e| invalid_field("kind", e))?;
+		let extension: Option<String> = serde_json::from_value(get_field("extension")?)
+			.map_err(|e| invalid_field("extension", e))?;
+		let metadata_id: Option<i32> = serde_json::from_value(get_field("metadata_id")?)
+			.map_err(|e| invalid_field("metadata_id", e))?;
+		let content_id: Option<i32> = serde_json::from_value(get_field("content_id")?)
+			.map_err(|e| invalid_field("content_id", e))?;
+		let size: i64 =
+			serde_json::from_value(get_field("size")?).map_err(|e| invalid_field("size", e))?;
+		let aggregate_size: i64 = serde_json::from_value(get_field("aggregate_size")?)
+			.map_err(|e| invalid_field("aggregate_size", e))?;
+		let child_count: i32 = serde_json::from_value(get_field("child_count")?)
+			.map_err(|e| invalid_field("child_count", e))?;
+		let file_count: i32 = serde_json::from_value(get_field("file_count")?)
+			.map_err(|e| invalid_field("file_count", e))?;
+		let created_at: DateTimeUtc = serde_json::from_value(get_field("created_at")?)
+			.map_err(|e| invalid_field("created_at", e))?;
+		let modified_at: DateTimeUtc = serde_json::from_value(get_field("modified_at")?)
+			.map_err(|e| invalid_field("modified_at", e))?;
+		let accessed_at: Option<DateTimeUtc> = serde_json::from_value(get_field("accessed_at")?)
+			.map_err(|e| invalid_field("accessed_at", e))?;
+		let permissions: Option<String> = serde_json::from_value(get_field("permissions")?)
+			.map_err(|e| invalid_field("permissions", e))?;
+		let inode: Option<i64> =
+			serde_json::from_value(get_field("inode")?).map_err(|e| invalid_field("inode", e))?;
+		let parent_id: Option<i32> = serde_json::from_value(get_field("parent_id")?)
+			.map_err(|e| invalid_field("parent_id", e))?;
+		let volume_id: Option<i32> = serde_json::from_value(get_field("volume_id")?)
+			.map_err(|e| invalid_field("volume_id", e))?;
 
 		// Check if parent is tombstoned (prevents orphaned children)
 		if let Some(parent) = parent_id {
