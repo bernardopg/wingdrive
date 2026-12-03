@@ -135,7 +135,8 @@ fn display_event(event: &Event, args: &EventsMonitorArgs) {
 	}
 }
 
-fn short_job_id(id: &str) -> String {
+/// The first eight characters of a job id, for display; ids may be shorter or non-ASCII.
+pub(crate) fn short_job_id(id: &str) -> String {
 	id.chars().take(8).collect()
 }
 
