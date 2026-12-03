@@ -1,5 +1,15 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Compare Folders reports a stopped merge as merged
+
+- Reproduced on 2026-12-03 in `packages/interface/src/components/modals/CompareFoldersModal.tsx`, `apply`. When the trash job for the older copy of a changed file completed with `failed_count: 1`, the merge went on to copy and showed "Merged 1 items". Only a job that did not complete stopped the merge, so the newer copy was then skipped or written next to the old file that was still there. The merge should stop before copying and say why.
+- The trash result now goes through `summarizeFileOperation`; any failed item stops the merge with "Merge stopped: 1 older copy could not be moved to the trash" (English and Brazilian Portuguese), and the error text no longer carries an `Error: ` prefix. The regression `stops before copying when the daemon cannot trash an older copy` in `CompareFoldersModal.test.tsx` failed before the fix because the page showed "Merged 1 items".
+
+## Compare Folders hides items that a merge failed or skipped
+
+- Reproduced on 2026-12-03 in `packages/interface/src/components/modals/CompareFoldersModal.tsx`, `apply`. A copy job that completed with `copied_count: 1, failed_count: 1, skipped_count: 1` was counted as a full success and the toast said "Merged 3 items"; a copy job that failed outright reported only a count, without the daemon's error. The user should learn how many items did not arrive, why they failed, and which were skipped.
+- Each copy batch is now read with `summarizeFileOperation`: failed and skipped items add to "N items could not be merged", and the toast body lists the failed count, the skipped count (the destination already had that name) and up to five error messages from the job. The singular English strings for this dialog were fixed too ("1 item"). The regressions `reports items that the completed copy job failed or skipped` and `counts every item of a copy job that failed outright and shows its error` failed before the fix ("Merged 3 items"; "1 items could not be merged" with no error text).
+
 ## A synced media row with a field of the wrong type panics the daemon
 
 - Reproduced on 2026-12-03 in `core/src/infra/db/entities/{image,video,audio}_media_data.rs`, `Syncable::apply_shared_change`. A shared change from a peer with an array where an integer belongs (`iso`, `fps_num`, `audio_sample_rate`, and every other optional field) hit `serde_json::from_value(...).unwrap()` and panicked the task applying sync changes. It should reject that change with an error and write nothing.
