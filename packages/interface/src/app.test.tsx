@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, mock, test} from 'bun:test';
+import type {SearchSourcesOutput, SourceInfo, SourceItem, SourceSearchHit} from '@wingdrive/ts-client';
 import {allByRole, button, byText, cleanup, click, fileFixture, waitFor, waitForText} from './__tests__/harness';
 import {mountApp} from './__tests__/appHarness';
 import {deviceFixture, locationFixture} from './__tests__/fixtures';
@@ -225,4 +226,75 @@ describe('collections', () => {
 		await click(button('Go to Overview'));
 		await waitFor(() => app.url() === '/', 'the overview');
 	});
+});
+
+describe('source details', () => {
+	const source: SourceInfo = {
+		id: 'source-1', name: 'Project Notes', data_type: 'note', adapter_id: 'obsidian',
+		item_count: 2, last_synced: null, status: 'ready'
+	};
+	const item: SourceItem = {
+		id: 'item-1', external_id: 'meeting.md', title: 'Meeting notes',
+		preview: 'Decisions about the archive', subtitle: 'Work', date: '2026-12-01T10:00:00Z'
+	};
+	const hit: SourceSearchHit = {
+		...item, snippet: 'About the \u0002archive\u0003', source_id: source.id, source_name: source.name,
+		adapter_id: source.adapter_id, data_type: source.data_type, flagged: false
+	};
+	const answers = {
+		'query:sources.get': source,
+		'query:sources.list_items': [item],
+		'query:sources.get_item': item,
+		'query:adapters.store.list': {adapters: []}
+	};
+
+	test('opens a linked search hit and closes only its item panel', async () => {
+		const search = {hits: [hit]} satisfies SearchSourcesOutput;
+		const app = await mountApp({
+			url: '/sources/source-1?q=archive&item=item-1',
+			answers: {...answers, 'query:sources.search': search}
+		});
+		try {
+			await waitForText('Decisions about the archive');
+			expect(app.daemon.callsTo('query:sources.search')).toContainEqual({query: 'archive', source_id: source.id, limit: 200});
+			expect(app.daemon.callsTo('query:sources.get_item')).toContainEqual({source_id: source.id, item_id: item.id});
+			await click(button('Close item'));
+			await waitFor(() => app.url() === '/sources/source-1?q=archive', 'the source search without an open item');
+			expect(app.text()).toContain('Meeting notes');
+		} finally {
+			app.unmount();
+		}
+	}, 15_000);
+
+	test('keeps loaded matches available when source-wide search fails', async () => {
+		const app = await mountApp({
+			url: '/sources/source-1?q=archive',
+			answers: {...answers, 'query:sources.search': () => {throw new Error('source index unavailable');}}
+		});
+		try {
+			await waitForText('Meeting notes');
+			await click(button(/^Meeting notes/));
+			await waitFor(() => app.url().includes('item=item-1'), 'the selected item in the tab URL');
+		} finally {
+			app.unmount();
+		}
+	}, 15_000);
+
+	test('surfaces a failed sync and retries the same source', async () => {
+		const sync = mock(async () => {
+			if (sync.mock.calls.length === 1) throw new Error('source temporarily unavailable');
+			return {};
+		});
+		const app = await mountApp({url: '/sources/source-1', answers: {...answers, 'action:sources.sync.input': sync}});
+		try {
+			await waitForText('Meeting notes');
+			await click(button('Sync'));
+			await waitForText('source temporarily unavailable');
+			await click(button('Retry sync'));
+			await waitFor(() => !app.text().includes('source temporarily unavailable'), 'the cleared sync error');
+			expect(app.daemon.callsTo('action:sources.sync.input')).toEqual([{source_id: source.id}, {source_id: source.id}]);
+		} finally {
+			app.unmount();
+		}
+	}, 15_000);
 });

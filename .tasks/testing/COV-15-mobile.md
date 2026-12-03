@@ -31,6 +31,12 @@ Scope: `apps/mobile/` TypeScript (screens, hooks, stores, the embedded core brid
       reproduces it.
 - [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
+## Measurement 2026-12-03
+
+Mobile 85.5% (5,696 / 6,660), up from 80.8% (5,371 / 6,649), after PR #658. PR #658 fixed three defects (BUGS.md: failed storage queries in Browse, failed jobs queries in Overview, library queries without a selected library). Measured locally with `scripts/coverage-frontend.sh` and `scripts/coverage-report.py`
+on `test/cov-08-17-18-frontend` (base `main` at `b30216ec1`). The criteria below wait for a Coverage
+run on `main`.
+
 ## Acceptance Criteria
 
 - [ ] The component reaches 85% of instrumented lines in a full Coverage run on `main`.

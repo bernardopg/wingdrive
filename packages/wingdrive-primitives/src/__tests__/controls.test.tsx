@@ -135,6 +135,19 @@ describe('Input family', () => {
 		fireEvent.click(screen.getByLabelText('Hide Password'));
 		expect(input.type).toBe('password');
 	});
+
+	it('delivers password keystrokes to the input handler but keeps them out of app shortcuts', () => {
+		const onKeyDown = mock(() => {});
+		const onShortcut = mock(() => {});
+		render(
+			<div onKeyDown={onShortcut}>
+				<PasswordInput placeholder="secret" onKeyDown={onKeyDown} />
+			</div>,
+		);
+		fireEvent.keyDown(screen.getByPlaceholderText('secret'), {key: 'Enter'});
+		expect(onKeyDown).toHaveBeenCalledTimes(1);
+		expect(onShortcut).not.toHaveBeenCalled();
+	});
 });
 
 describe('NumberStepper', () => {

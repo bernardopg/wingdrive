@@ -24,6 +24,55 @@
 - Apply the library guard after spreading caller options and retain callers' ability to disable a query.
 - The `useQuery.test.tsx` case `does not fetch an enabled library query before a library is selected` failed without the fix because the request was sent once. A second case checks the explicit disable and a change of selected library.
 
+## The Explorer column width slider does not resize columns
+
+- Reproduced on 2026-12-03 in `packages/interface/src/routes/explorer/context.tsx`, `setViewSettings`. Moving the column width slider to 304 px left the running Explorer at 256 px. The preferences update accepted the value, but the UI state dispatch did not include column width among its triggers.
+- The dispatch now handles column width changes. The regression in `packages/interface/src/routes/explorer/ViewSettings.test.tsx` failed before the fix with the previous width and now verifies the change through the slider.
+
+## Explorer view settings controls have no accessible names
+
+- Reproduced on 2026-12-03 in `packages/interface/src/routes/explorer/ViewSettings.tsx`, `ViewSettingsPanel`. The visible labels were detached from the sliders and preference buttons. Assistive technology could not identify the controls or announce which preferences were on.
+- The panel associates the translated labels with their controls and exposes the preference buttons as switches with their current state. The English slider and Brazilian Portuguese switch regressions in `packages/interface/src/routes/explorer/ViewSettings.test.tsx` both failed before the fix because each label returned no control.
+
+## Directory events update the old listing after the sort order changes
+
+- Reproduced on 2026-12-03 in `packages/ts-client/src/hooks/useNormalizedQuery.ts`, `useNormalizedQuery`. Switching the same folder from ascending to descending kept its subscription, but the callback still wrote to the ascending cache. A newly indexed file did not appear in the active listing.
+- The active subscription now applies events to the current query key and ignores callbacks after cleanup. The regression in `packages/ts-client/src/hooks/__tests__/useLibraryQuery.enabled.test.tsx` failed before the fix with an empty visible listing after the event.
+
+## Mesh preview uses a URL the desktop WebView cannot fetch
+
+- Reproduced on 2026-12-03 in `packages/interface/src/components/QuickPreview/MeshViewer.tsx`, `MeshViewer`. The preview used the asset URL for both format detection and rendering even when the platform provided a readable media URL. Under the desktop connection policy, format detection and the loader could not read those bytes.
+- The viewer resolves the same media URL used by the other preview renderers and cancels work when the file changes. The regression in `packages/interface/src/components/QuickPreview/MeshViewer.test.tsx` failed before the fix because the platform's media resolver was never called.
+
+## A failed PDF stays broken when reopened after another document
+
+- Reproduced on 2026-12-03 in `packages/interface/src/components/QuickPreview/PdfViewer.tsx`, `PdfViewer`. A PDF request returned 404, another PDF loaded, and reopening the first URL returned valid bytes. The viewer still showed the previous failure because it kept the failed URL through the next load.
+- The viewer clears the previous failure when a load begins and keeps the observed scroll container mounted during failures. The regression in `packages/interface/src/components/QuickPreview/PdfViewer.test.tsx` failed before the fix with the failure message still visible after the successful retry.
+
+## Preview metadata renders rounded seconds as 0:60
+
+- Reproduced on 2026-12-03 in `packages/interface/src/components/QuickPreview/MetadataPanel.tsx`, `formatDuration`. A 59.6-second audio file showed `0:60` because the formatter rounded seconds after calculating minutes.
+- The formatter now rounds the duration before splitting it into minutes and seconds. The regression in `packages/interface/src/components/QuickPreview/quickPreview.test.tsx` failed before the fix and showed the invalid duration in the rendered metadata.
+
+## PasswordInput swallows the input's own keyboard handler
+
+- Reproduced on 2026-12-03 in `packages/wingdrive-primitives/src/Input.tsx`, `PasswordInput`. Pressing Enter should call the handler passed to the input while keeping the event out of app shortcuts. The wrapper stopped propagation but replaced the caller's handler, so input-specific keyboard actions did not run.
+- The wrapper now calls the input handler after stopping propagation. The regression in `packages/wingdrive-primitives/src/__tests__/controls.test.tsx` failed before the fix with zero calls to the input handler.
+
+## A promise toast runs its operation twice
+
+- Reproduced on 2026-12-03 in `packages/wingdrive-primitives/src/Toast.tsx`, `PromiseToast`. A factory passed to one toast should run once, but rendering its success state ran the factory again and could repeat the operation or schedule another dismissal. The effect depended on a rest-props object recreated every render.
+- The effect uses the individual inputs as dependencies and clears its timeout on cleanup. The regression in `packages/wingdrive-primitives/src/__tests__/Toast.test.tsx` failed before the fix with two factory calls.
+
+## A mixed file-change batch leaves moved files in the old folder
+
+- Reproduced on 2026-12-03 in `packages/ts-client/src/hooks/useNormalizedQuery.ts`, `updateBatchResources`. When a batch moved one file out and another into the same listing, the cached listing contained both. Eviction only ran when every resource was filtered out.
+- The updater now evicts cached batch resource IDs absent from the matched resources and then applies the matching updates. The regression in `packages/ts-client/src/hooks/__tests__/useNormalizedQuery.filtered.test.ts` failed before the fix with the stale file still present.
+
+## Normalized queries ignore the daemon's Refresh event
+
+- Reproduced on 2026-12-03 in `packages/ts-client/src/hooks/useNormalizedQuery.ts`, `handleResourceEvent`. The daemon serializes the unit event as the string `"Refresh"`. The handler discarded string events before checking for an object property named `Refresh`, so a daemon refresh left cached data in place.
+- The handler now recognizes the string before ignoring other unit events. The typed regression in `packages/ts-client/src/hooks/__tests__/useNormalizedQuery.filtered.test.ts` failed before the fix because the query remained valid.
 
 ## Mobile search results do nothing for a file
 

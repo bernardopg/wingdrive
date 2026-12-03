@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, desktop]
-last_updated: 2026-11-23
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -121,6 +121,28 @@ No PR #468, o alerta do caminho ausente apareceu, mas o botão de voltar à vis�
 geral saiu do DOM durante o clique. O smoke reutilizava a sessão do benchmark de
 15 abas. Execute a recuperação em um contexto de navegador novo para testar o
 link direto e o botão sem depender dos dados persistidos pelo benchmark.
+
+## Measurement 2026-12-03
+
+Local run of `scripts/coverage-frontend.sh` and `scripts/coverage-report.py` on the branch
+`test/cov-08-17-18-frontend` rebased on `main` at `b30216ec1` (Bun 1.4.5), the same collector as the
+Coverage workflow:
+
+| Component | Coverage run 46778484523 (`a8cf40e`) | This branch |
+|---|---|---|
+| Interface (React) | 54.9% (23,515 / 42,848) | 64.4% (27,698 / 43,031) |
+| TypeScript client | 86.1% (1,595 / 1,853) | 93.3% (1,727 / 1,852) |
+| Other packages | 99.4% (6,754 / 6,796) | 100% (6,798 / 6,798) |
+
+The interface passes the 60% goal of this task again with the 2026-11-29 denominator (files that no
+test imports count); the 65% target in `scripts/coverage-floors.json` is 0.6 points away. New suites:
+`GeneralSettings`, `DndProvider`, `FilePickerBar`, `PdfViewer`, `MeshViewer`, `TerminalPanel`,
+`VoiceOverlay`, `ViewSettings` and `WingbotContext`, plus more cases in the Explorer views, Quick
+Preview and app tests. Ten defects were fixed with regression tests that failed before their fixes
+(BUGS.md, 2026-12-03 entries). Two Compare Folders cases that still fail (a merge that cannot trash an
+older copy reports "Merged 1 items"; items a copy job failed or skipped) wait on branch
+`wip/cov-08-compare-folders`. The floors stay as they are until a Coverage run on `main` confirms these
+numbers.
 
 ## Realignment (2026-11-23)
 

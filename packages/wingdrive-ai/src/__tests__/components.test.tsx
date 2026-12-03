@@ -445,6 +445,47 @@ describe('ChatMessageList', () => {
 		await waitFor(() => expect(onLoadOlder.mock.calls.length).toBeLessThanOrEqual(1));
 	});
 
+	it('renders messages in the viewport and requests older messages once at the start', () => {
+		const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+		const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!;
+		Object.defineProperty(HTMLElement.prototype, 'clientHeight', {configurable: true, get: () => 100});
+		Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+			configurable: true,
+			get(this: HTMLElement) {
+				return this.hasAttribute('data-index') ? 40 : 100;
+			},
+		});
+		try {
+			const onLoadOlder = mock(() => {});
+			const {container} = render(
+				<ChatMessageList
+					messages={messages}
+					getMessageKey={(i) => messages[i]!}
+					renderMessage={(message) => <p>{message}</p>}
+					estimateMessageSize={() => 40}
+					onLoadOlder={onLoadOlder}
+					hasMoreHistory
+					overscan={0}
+				/>,
+			);
+			const viewport = container.firstElementChild!.firstElementChild as HTMLElement;
+			viewport.scrollTop = 400;
+			fireEvent.scroll(viewport);
+			expect(screen.getByText('message 10').parentElement?.style.transform).toBe('translateY(400px)');
+			expect(screen.queryByText('message 0')).toBeNull();
+
+			const callsBeforeScroll = onLoadOlder.mock.calls.length;
+			viewport.scrollTop = 0;
+			fireEvent.scroll(viewport);
+			fireEvent.scroll(viewport);
+			expect(screen.getByText('message 0')).toBeTruthy();
+			expect(onLoadOlder).toHaveBeenCalledTimes(callsBeforeScroll + 1);
+		} finally {
+			Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
+			Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight);
+		}
+	});
+
 	it('hides the jump button when asked', () => {
 		const {container} = render(
 			<ChatMessageList

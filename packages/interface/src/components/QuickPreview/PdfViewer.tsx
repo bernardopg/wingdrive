@@ -56,6 +56,7 @@ export function PdfViewer({ src }: PdfViewerProps) {
 	useEffect(() => {
 		const controller = new AbortController();
 		let task: ReturnType<typeof pdfjs.getDocument> | null = null;
+		setFailedSrc(null);
 
 		fetch(src, { signal: controller.signal })
 			.then((response) => {
@@ -92,24 +93,20 @@ export function PdfViewer({ src }: PdfViewerProps) {
 		};
 	}, [src]);
 
-	const current = loaded?.src === src ? loaded : null;
+	const current = loaded?.src === src && failedSrc !== src ? loaded : null;
 	const pageWidth =
 		Math.max(Math.min(containerWidth - PAGE_GUTTER, MAX_FIT_WIDTH), 0) * zoom;
-
-	if (failedSrc === src) {
-		return (
-			<div className="flex h-full w-full items-center justify-center p-8">
-				<div className="text-sm font-medium text-ink-dull">
-					{t("inspector.preview.documentLoadFailed")}
-				</div>
-			</div>
-		);
-	}
 
 	return (
 		<div className="relative h-full w-full">
 			<div ref={containerRef} className="h-full w-full overflow-auto">
-				{current && pageWidth > 0 ? (
+				{failedSrc === src ? (
+					<div className="flex h-full w-full items-center justify-center p-8">
+						<div className="text-sm font-medium text-ink-dull">
+							{t("inspector.preview.documentLoadFailed")}
+						</div>
+					</div>
+				) : current && pageWidth > 0 ? (
 					<div className="flex w-max min-w-full flex-col items-center gap-4 px-6 py-6">
 						{Array.from({ length: current.doc.numPages }, (_, index) => (
 							<PdfPage

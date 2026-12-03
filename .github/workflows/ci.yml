@@ -160,6 +160,7 @@ jobs:
           bun test packages/interface/src/routes/explorer/views/effectiveViewMode.test.ts
           bun test packages/interface/src/hooks/fileOperationOutcome.test.ts
           bun test packages/interface/src/Settings/pages/settingsPages.test.tsx
+          bun test packages/interface/src/Settings/pages/GeneralSettings.test.tsx
           bun test packages/interface/src/Settings/pages/integrationsSettings.test.tsx
           bun test packages/interface/src/routes/explorer/hooks/searchQuery.test.ts
           bun test packages/ts-client/src/__tests__/tauri-transport.test.ts
@@ -184,6 +185,7 @@ jobs:
           bun test packages/interface/src/routes/explorer/hooks/selectionPattern.test.ts
           bun test packages/interface/src/components/Inspector/variants/checksum.test.ts
           bun test packages/interface/src/components/FilePicker/filePicker.test.ts
+          bun test packages/interface/src/components/FilePicker/FilePickerBar.test.tsx
           bun test packages/interface/src/routes/explorer/components/statusBar.test.ts
           bun test packages/interface/src/routes/explorer/views/ListView/useTable.test.tsx
           bun test packages/interface/src/routes/explorer/components/vcsStatus.test.ts
@@ -199,9 +201,12 @@ jobs:
           bun test packages/interface/src/hooks/adminRetry.test.ts
           bun test packages/interface/src/hooks/adminRetry.coverage.test.tsx
           bun test packages/interface/src/components/QuickPreview/pdfBinaryData.test.ts
+          bun test packages/interface/src/components/QuickPreview/PdfViewer.test.tsx
+          bun test packages/interface/src/components/QuickPreview/MeshViewer.test.tsx
           bun test packages/interface/src/routes/explorer/OpenFileProvider.test.tsx
           bun test packages/interface/src/routes/explorer/terminal/terminalFolder.test.ts
           bun test packages/interface/src/routes/explorer/terminal/dockedTerminals.test.ts
+          bun test packages/interface/src/routes/explorer/terminal/TerminalPanel.test.tsx
           bun test packages/interface/src/hooks/normalizedQuerySubscription.test.tsx
           bun test packages/interface/src/components/JobManager/jobNotification.test.ts
           bun test packages/interface/src/routes/explorer/SelectionContext.test.tsx
@@ -217,6 +222,7 @@ jobs:
           bun test packages/interface/src/components/Sources/sourceSearch.test.ts
           bun test apps/tauri/src/stubs/wingbot-api-client.test.js
           bun test packages/interface/src/components/dropTarget.test.ts
+          bun test packages/interface/src/components/DndProvider.test.tsx
           bun test packages/interface/src/components/Inspector/variants/permissionMode.test.ts
           bun test packages/interface/src/components/modals/batchRename.test.ts
           bun test packages/interface/src/components/modals/compareFolders.test.ts
@@ -234,6 +240,7 @@ jobs:
           bun test packages/interface/src/routes/explorer/wingPathParam.test.ts
           bun test packages/interface/src/routes/sources/Adapters.test.tsx
           bun test packages/interface/src/Wingbot/legacyPath.test.ts
+          bun test packages/interface/src/Wingbot/WingbotContext.test.tsx
           bun test packages/interface/src/components/Inspector/variants/FileInspector.test.tsx
           bun test packages/interface/src/routes/explorer/hooks/useFileContextMenu.test.tsx
           bun test packages/interface/src/routes/trash/trash.test.tsx
@@ -241,10 +248,12 @@ jobs:
           bun test packages/interface/src/components/modals/modals.test.tsx
           bun test packages/interface/src/components/modals/FileOperationModal.test.tsx
           bun test packages/interface/src/routes/explorer/explorerViews.test.tsx
+          bun test packages/interface/src/routes/explorer/ViewSettings.test.tsx
           bun test packages/interface/src/app.test.tsx
           bun test packages/interface/src/routes/explorer/components/AddStorageModal.test.tsx
           bun test packages/interface/src/routes/explorer/File/thumbnailVariant.test.ts
           bun test packages/interface/src/components/QuickPreview/quickPreview.test.tsx
+          bun test packages/interface/src/windows/VoiceOverlay.test.tsx
           bun test packages/interface/src/components/overlays/daemonOverlay.test.tsx
           bun test packages/interface/src/components/modals/fileDialogs.test.tsx
           bun test packages/interface/src/components/modals/DuplicatesModal.test.tsx

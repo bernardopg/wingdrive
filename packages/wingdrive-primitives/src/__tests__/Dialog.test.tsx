@@ -1,7 +1,7 @@
 
 import {afterEach, describe, expect, it, mock} from 'bun:test';
 import {act, cleanup, fireEvent, render, screen, waitFor} from './setup';
-import {useForm} from 'react-hook-form';
+import {useForm, useFormContext} from 'react-hook-form';
 
 import {
 	Dialog,
@@ -189,10 +189,34 @@ describe('Dialog', () => {
 		await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
 	});
 
-	it('honours the error message exception when computing the disabled state', async () => {
-		open({ctaLabel: 'Go', errorMessageException: 'Location', ignoreClickOutside: true, transformOrigin: 'top'});
-		const go = await screen.findByText('Go');
-		expect(go.closest('button')).toBeTruthy();
+	it('allows a submit retry only for a server error with the configured prefix', async () => {
+		function ServerErrors() {
+			const {setError} = useFormContext<Fields>();
+			return (
+				<>
+					<button type="button" onClick={() => setError('root.serverError', {message: 'Permission denied'})}>Reject</button>
+					<button type="button" onClick={() => setError('root.serverError', {message: 'Location busy'})}>Allow retry</button>
+				</>
+			);
+		}
+		const submit = mock(async () => {});
+		open({
+			ctaLabel: 'Go', errorMessageException: 'Location', ignoreClickOutside: true, transformOrigin: 'top',
+			trigger: <button type="button">Open rename</button>, onSubmit: submit, children: <ServerErrors />,
+		});
+		const go = (await screen.findByText('Go')).closest('button')!;
+		expect(screen.getByText('Open rename').getAttribute('aria-expanded')).toBe('true');
+		fireEvent.click(screen.getByText('Reject'));
+		expect(go.disabled).toBe(true);
+		fireEvent.click(screen.getByText('Allow retry'));
+		await clickWhenEnabled('Go');
+		expect(submit).toHaveBeenCalledTimes(1);
+
+		// Radix registers its outside-pointer listener on the next tick.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+		fireEvent.pointerDown(document.body, {button: 0});
+		fireEvent.click(document.body);
+		await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
 	});
 });
 

@@ -1,10 +1,12 @@
 import {afterEach, beforeEach, describe, expect, mock, test} from 'bun:test';
-import type {File, WingPath} from '@wingdrive/ts-client';
+import type {DirectoryListingInput, File, FileSearchInput} from '@wingdrive/ts-client';
 import {
+	act,
 	button,
 	captureMenus,
 	cleanup,
 	click,
+	byRole,
 	contextMenu,
 	doubleClick,
 	fakeDaemon,
@@ -19,8 +21,10 @@ import {
 import {laptopPath, mountExplorer} from '../../__tests__/explorerHarness';
 import {deviceFixture, locationFixture} from '../../__tests__/fixtures';
 import type {Platform} from '../../contexts/PlatformContext';
+import type {ViewMode} from './context';
 
 const {ExplorerView} = await import('./ExplorerView');
+const {SizeView, SIZE_VIEW_LAYER_ID} = await import('./views/SizeView/SizeView');
 
 let restoreLayout = () => {};
 beforeEach(() => {
@@ -39,14 +43,6 @@ const beach = at('/home/user/Documents/beach.jpg', {name: 'beach', extension: 'j
 const notes = at('/home/user/Documents/notes.txt', {name: 'notes', extension: 'txt', content_kind: 'text', size: 10});
 const sunset = at('/home/user/Documents/Photos/sunset.png', {name: 'sunset', extension: 'png', content_kind: 'image'});
 
-interface ListingInput {
-	path: WingPath;
-	include_hidden: boolean;
-	sort_by: string;
-	sort_direction: string;
-	folders_first: boolean;
-}
-
 /** A daemon with two folders: Documents (a folder and two files) and Documents/Photos. */
 function library(extra: Record<string, Answer> = {}) {
 	const tree: Record<string, File[]> = {
@@ -62,7 +58,7 @@ function library(extra: Record<string, Answer> = {}) {
 		'query:files.templates': {templates: []},
 		'query:files.vcs_status': {entries: []},
 		'query:files.directory_listing': (input: unknown) => {
-			const {path} = input as ListingInput;
+			const {path} = input as DirectoryListingInput;
 			const files = ('Physical' in path ? tree[path.Physical.path] : undefined) ?? [];
 			return {files, total_count: files.length, has_more: false};
 		},
@@ -70,10 +66,11 @@ function library(extra: Record<string, Answer> = {}) {
 	});
 }
 
-async function explore(options: {daemon?: ReturnType<typeof library>; platform?: Partial<Platform>; mode?: string} = {}) {
+async function explore(options: {daemon?: ReturnType<typeof library>; platform?: Partial<Platform>; mode?: ViewMode} = {}) {
 	const daemon = options.daemon ?? library();
 	const view = await mountExplorer(<ExplorerView />, {daemon, platform: fakePlatform(options.platform)});
-	if (options.mode) await view.run(({explorer}) => explorer.setViewMode(options.mode as never));
+	const {mode} = options;
+	if (mode) await view.run(({explorer}) => explorer.setViewMode(mode));
 	await waitFor(() => daemon.callsTo('query:files.directory_listing').length > 0, 'the folder listing');
 	await settle(4);
 	return {view, daemon};
@@ -83,7 +80,92 @@ const item = (file: File) => document.body.querySelector<HTMLElement>(`[data-fil
 /** The grid puts its mouse handlers on the card inside the draggable wrapper. */
 const card = (file: File) => item(file).lastElementChild as HTMLElement;
 const listings = (daemon: ReturnType<typeof library>) =>
-	daemon.callsTo('query:files.directory_listing') as ListingInput[];
+	daemon.callsTo('query:files.directory_listing') as DirectoryListingInput[];
+
+describe('size view', () => {
+	test('draws nonempty files and folders, and updates the selected bubbles', async () => {
+		const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		const prototype = Object.getPrototypeOf(svg);
+		const saved = ['clientWidth', 'clientHeight'].map(name => Object.getOwnPropertyDescriptor(prototype, name));
+		const layer = document.createElement('div');
+		layer.id = SIZE_VIEW_LAYER_ID;
+		document.body.append(layer);
+		Object.defineProperties(prototype, {
+			clientWidth: {configurable: true, get: () => 1200},
+			clientHeight: {configurable: true, get: () => 800}
+		});
+		try {
+			const empty = at('/home/user/Documents/empty.txt', {name: 'empty', extension: 'txt', size: 0});
+			const view = await mountExplorer(<SizeView />, {
+				daemon: library({
+					'query:files.directory_listing': {files: [photos, beach, notes, empty], total_count: 4, has_more: false}
+				})
+			});
+			const circle = (file: File) => document.querySelector<SVGCircleElement>(
+				`#size-view-layer circle[data-file-id="${file.id}"]`
+			);
+			const photoCircle = await waitFor(() => circle(photos), 'the Photos bubble');
+			const beachCircle = circle(beach)!;
+			const notesCircle = circle(notes)!;
+			expect(Number(beachCircle.getAttribute('r'))).toBeGreaterThan(Number(notesCircle.getAttribute('r')));
+			expect(Number(photoCircle.getAttribute('r'))).toBeGreaterThan(0);
+			expect(circle(empty)).toBeNull();
+			await act(async () => {
+				beachCircle.dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}));
+				notesCircle.dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}));
+			});
+			expect(view.handles().selection.selectedFiles.map(file => file.id)).toEqual([beach.id, notes.id]);
+			expect(beachCircle.getAttribute('stroke-width')).not.toBe('0');
+			expect(button('Zoom In')).toBeTruthy();
+			expect(button('Zoom Out')).toBeTruthy();
+		} finally {
+			layer.remove();
+			for (const [index, name] of ['clientWidth', 'clientHeight'].entries()) {
+				const descriptor = saved[index];
+				if (descriptor) Object.defineProperty(prototype, name, descriptor);
+				else Reflect.deleteProperty(prototype, name);
+			}
+		}
+	}, 15_000);
+});
+
+describe('search toolbar', () => {
+	test('updates the search scope and filter arguments through accessible controls', async () => {
+		const daemon = library({
+			'query:search.files': {
+				files: [beach], total_found: 1,
+				facets: {file_types: {jpg: 4, txt: 1}, kinds: {image: 4}, size_ranges: {'< 1 KB': 1}, date_ranges: {Today: 1}}
+			}
+		});
+		const {view} = await explore({daemon});
+		const searchCalls = () => daemon.callsTo('query:search.files') as FileSearchInput[];
+		await view.run(({explorer}) => explorer.enterSearchMode('beach', 'folder'));
+		await waitForText('1 result');
+		expect(button('This Folder').getAttribute('aria-pressed')).toBe('true');
+		await click(button('Library'));
+		expect(button('Library').getAttribute('aria-pressed')).toBe('true');
+		await waitFor(() => searchCalls().at(-1)?.scope === 'Library', 'the library-wide query');
+
+		await click(button('Filters'));
+		expect(button('Filters').getAttribute('aria-expanded')).toBe('true');
+		expect(byRole('group', 'Extension').textContent).toContain('.jpg');
+		await click(button(/^Images/));
+		await click(button(/^\.jpg/));
+		await click(button(/^Under 1 KB/));
+		await click(button(/^Past day/i));
+		await click(button('Include hidden files'));
+		expect(button('Filters (5)').getAttribute('aria-expanded')).toBe('true');
+		await waitFor(() => searchCalls().at(-1)?.filters?.include_hidden === true, 'the filtered request');
+		expect(searchCalls().at(-1)?.filters).toMatchObject({
+			content_types: ['image'], file_types: ['jpg'],
+			size_range: {min: null, max: 1023}, date_range: {field: 'ModifiedAt', start: expect.any(String)}, include_hidden: true
+		});
+		await click(button('Clear filters'));
+		expect(button('Filters').getAttribute('aria-expanded')).toBe('true');
+		await click(button('Clear Search'));
+		expect(view.handles().explorer.mode.type).toBe('browse');
+	}, 15_000);
+});
 
 describe('grid view', () => {
 	test('lists the folder and counts its items', async () => {

@@ -1,4 +1,4 @@
-import {plugin} from 'bun';
+import {Glob, plugin} from 'bun';
 import {afterEach, describe, expect, it, mock} from 'bun:test';
 import {basename} from 'node:path';
 
@@ -18,6 +18,29 @@ plugin({
 	},
 });
 
+// Mirror Vite's eager URL imports with the real directory contents. Keeping the
+// replacement on the original lines lets Bun measure the map construction.
+plugin({
+	name: 'vite-eager-svg-urls',
+	setup(build) {
+		build.onLoad({filter: /[/\\]Extras[/\\]urls\.ts$/}, async ({path}) => {
+			const source = await Bun.file(path).text();
+			const match = source.match(/import\.meta\.glob<string>\(('\.\/\*\.svg'), \{\s*eager: true,\s*query: '\?url',\s*import: 'default'\s*\}\)/);
+			if (!match) throw new Error('Expected the Bearded icons to use eager SVG URL imports');
+			const files = await Array.fromAsync(new Glob('*.svg').scan({cwd: import.meta.dir + '/../svgs/ext/Extras'}));
+			const entries = files.map(name => ["./" + name, "/assets/" + name]);
+			const replacement = [
+				'Object.fromEntries(',
+				JSON.stringify(entries),
+				'.map(([key, url]) => [key,',
+				'url])',
+				')',
+			].join('\n');
+			return {loader: 'ts', contents: source.replace(match[0], replacement)};
+		});
+	},
+});
+
 const {createElement, Suspense} = await import('react');
 const {renderToReadableStream} = await import('react-dom/server');
 const icons = await import('../icons');
@@ -28,6 +51,7 @@ await import('../videos');
 const util = await import('../util');
 const mobile = await import('../util/mobile');
 const {sounds} = await import('../sounds');
+const {beardedIconUrls} = await import('../svgs/ext/Extras/urls');
 
 /** Renders lazy components to HTML once every one of them has loaded. */
 async function renderAll(components: Array<Parameters<typeof createElement>[0]>) {
@@ -60,6 +84,14 @@ describe('static assets', () => {
 	it('exports icon and image URLs', () => {
 		expect(String(icons.Folder)).toContain('Folder');
 		expect(String(images.WingDriveLogo)).toContain('WingDriveLogo');
+	});
+
+	it('uses extensionless keys for the desktop SVG URLs', async () => {
+		const files = await Array.fromAsync(new Glob('*.svg').scan({cwd: import.meta.dir + '/../svgs/ext/Extras'}));
+		expect(files.length).toBeGreaterThan(0);
+		expect(Object.keys(beardedIconUrls).sort()).toEqual(files.map(name => basename(name, '.svg')).sort());
+		expect(beardedIconUrls.zip).toBe('/assets/zip.svg');
+		expect(beardedIconUrls['zip.svg']).toBeUndefined();
 	});
 });
 

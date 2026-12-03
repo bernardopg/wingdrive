@@ -31,6 +31,12 @@ Scope: `packages/` except `packages/interface/` (COV-08) and `packages/ts-client
       reproduces it.
 - [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
+## Measurement 2026-12-03
+
+Other packages 100% (6,798 / 6,798), up from 99.4% (6,754 / 6,796). Two defects were fixed in `@wingdrive/primitives` with regression tests (BUGS.md: `PasswordInput` keyboard handler, promise toast running twice). Measured locally with `scripts/coverage-frontend.sh` and `scripts/coverage-report.py`
+on `test/cov-08-17-18-frontend` (base `main` at `b30216ec1`). The criteria below wait for a Coverage
+run on `main`.
+
 ## Acceptance Criteria
 
 - [ ] The component reaches 100% of instrumented lines in a full Coverage run on `main`.

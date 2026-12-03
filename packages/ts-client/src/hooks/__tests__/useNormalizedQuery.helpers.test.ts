@@ -243,7 +243,7 @@ describe('handleResourceEvent', () => {
 		const key = ['k'];
 		qc.setQueryData(key, {files: [{id: '1'}]});
 		handleResourceEvent(
-			{Refresh: null} as any,
+			'Refresh',
 			{query: 'files.list', input: {}, resourceType: 'file'},
 			key,
 			qc,

@@ -252,42 +252,42 @@ const PromiseToast = <T extends ToastPromiseData>({
 }: PromiseToastProps<T>) => {
 	const [type, setType] = useState<ToastType>();
 	const [message, setMessage] = useState<ToastMessage>(props.loading);
+	const {id, promise, success, error, onAutoClose, onClose, duration} = props;
 
 	useEffect(() => {
+		let cancelled = false;
+		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const resolve = async () => {
 			try {
-				const res = await (props.promise instanceof Promise
-					? props.promise
-					: props.promise());
+				const res = await (typeof promise === "function" ? promise() : promise);
+				if (cancelled) return;
 				const message =
-					typeof props.success === "function"
-						? props.success(res)
-						: props.success;
+					typeof success === "function" ? success(res) : success;
 				setMessage(message);
 				setType("success");
 			} catch (err) {
+				if (cancelled) return;
 				const message =
-					typeof props.error === "function" ? props.error(err) : props.error;
+					typeof error === "function" ? error(err) : error;
 				setMessage(message);
 				setType("error");
 			}
 
-			setTimeout(() => {
-				props.onAutoClose?.(props.id);
-				props.onClose?.({id: props.id, event: "on-auto-close"});
-				toast.dismiss(props.id);
-			}, props.duration || TOAST_TIMEOUT);
+			timeout = setTimeout(() => {
+				onAutoClose?.(id);
+				onClose?.({id, event: "on-auto-close"});
+				toast.dismiss(id);
+			}, duration || TOAST_TIMEOUT);
 		};
 
-		resolve();
-	}, [
-		props.id,
-		props.promise,
-		props.success,
-		props.error,
-		props.duration,
-		props,
-	]);
+		queueMicrotask(() => {
+			if (!cancelled) void resolve();
+		});
+		return () => {
+			cancelled = true;
+			clearTimeout(timeout);
+		};
+	}, [id, promise, success, error, onAutoClose, onClose, duration]);
 
 	return (
 		<ToastComponent

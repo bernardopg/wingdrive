@@ -204,9 +204,9 @@ export function useNormalizedQuery<I, O = any, TSelected = O>(
 
 		// Capture current pathScope in closure to prevent stale events from updating wrong query
 		const capturedPathScope = options.pathScope;
-		const capturedQueryKey = queryKey;
 
 		const handleEvent = (event: Event) => {
+			if (isCancelled) return;
 			const isDebug = optionsRef.current.debug;
 			if (isDebug) {
 				console.log(
@@ -232,7 +232,7 @@ export function useNormalizedQuery<I, O = any, TSelected = O>(
 			handleResourceEvent(
 				event,
 				optionsRef.current,
-				capturedQueryKey, // Use captured queryKey, not ref
+				queryKeyRef.current,
 				queryClient,
 				optionsRef.current.debug, // Pass debug flag
 			);
@@ -370,6 +370,13 @@ export function handleResourceEvent(
 	debug?: boolean,
 ) {
 	const wireMethod = toWireMethod(options.query);
+	if (event === "Refresh") {
+		if (debug) {
+			console.log(`[useNormalizedQuery] ${wireMethod} processing Refresh`);
+		}
+		void queryClient.invalidateQueries();
+		return;
+	}
 	// Skip string events (like "CoreStarted", "CoreShutdown")
 	if (typeof event === "string") {
 		return;
@@ -387,18 +394,6 @@ export function handleResourceEvent(
 				event.ResourceDeleted.resource_type === options.resourceType))
 	) {
 		scheduleCoalescedRefetch(queryClient, queryKey);
-		return;
-	}
-
-	// Refresh event - invalidate all queries
-	if ("Refresh" in event) {
-		if (debug) {
-			console.log(
-				`[useNormalizedQuery] ${wireMethod} processing Refresh`,
-				event,
-			);
-		}
-		queryClient.invalidateQueries();
 		return;
 	}
 
@@ -682,14 +677,16 @@ export function updateBatchResources<O>(
 		}
 	}
 
-	// If all resources were filtered out, they may have moved OUT of scope
-	// Remove them from cache if they exist (handles file moves out of current view)
-	if (filteredResources.length === 0) {
+	// A batch can contain moves both out of and into this listing.
+	if (filteredResources.length < resources.length) {
+		const matchedIds = new Set(filteredResources.map((resource) => resource.id));
 		for (const resource of resources) {
-			if (resource.id) {
+			if (resource.id && !matchedIds.has(resource.id)) {
 				deleteResource(resource.id, queryKey, queryClient);
 			}
 		}
+	}
+	if (filteredResources.length === 0) {
 		return;
 	}
 

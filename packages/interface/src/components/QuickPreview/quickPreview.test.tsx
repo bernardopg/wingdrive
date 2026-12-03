@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, test} from 'bun:test';
 import type {File, WingPath} from '@wingdrive/ts-client';
 import {
 	cleanup,
+	button,
 	click,
 	fakeDaemon,
 	fakePlatform,
@@ -17,6 +18,8 @@ import {explorerUrl, mountApp} from '../../__tests__/appHarness';
 import type {Platform} from '../../contexts/PlatformContext';
 
 const {QuickPreview} = await import('./QuickPreview');
+const {MetadataPanel} = await import('./MetadataPanel');
+const {Toaster} = await import('@wingdrive/primitives');
 
 const at = (path: string, device = 'laptop'): WingPath => ({Physical: {device_slug: device, path}});
 const folder = at('/home/user/Documents');
@@ -62,6 +65,59 @@ const remoteNotes = fileFixture({
 	content_kind: 'text',
 	is_local: false,
 	wing_path: at('/home/user/Documents/notes.txt', 'homelab')
+});
+
+describe('preview metadata', () => {
+	test('shows camera exposure, file size and the full local path', async () => {
+		const picture = {
+			...beach,
+			image_media_data: {
+				uuid: 'image-data', width: 3000, height: 2000, blurhash: null, date_taken: null,
+				latitude: null, longitude: null, camera_make: 'Fujifilm', camera_model: 'X-T5',
+				lens_model: null, focal_length: '35', aperture: '2.8', shutter_speed: '1/125',
+				iso: 400, orientation: null, color_space: null, color_profile: null, bit_depth: null,
+				artist: null, copyright: null, description: null
+			}
+		} satisfies File;
+		const view = await mount(<MetadataPanel file={picture} onClose={() => {}} offsetRight={240} />);
+		for (const text of ['3000 × 2000', 'Fujifilm', '35mm', 'ƒ/2.8', '1/125s', 'ISO 400', '2 KB', '/home/user/Documents/beach.jpg']) {
+			expect(view.text()).toContain(text);
+		}
+		expect(view.host.querySelector('aside')?.style.right).toBe('240px');
+	}, 15_000);
+
+	test('rounds duration across a minute boundary and shows the audio codec', async () => {
+		const audio = {
+			...song,
+			audio_media_data: {
+				uuid: 'audio-data', duration_seconds: 59.6, bit_rate: null, sample_rate: null,
+				channels: null, codec: 'MP3', title: null, artist: null, album: null,
+				album_artist: null, genre: null, year: null, track_number: null, disc_number: null,
+				composer: null, publisher: null, copyright: null
+			}
+		} satisfies File;
+		const view = await mount(<MetadataPanel file={audio} onClose={() => {}} />);
+		expect(view.text()).toContain('MP3');
+		expect(view.text()).toContain('1:00');
+		expect(view.text()).not.toContain('0:60');
+	}, 15_000);
+
+	test('rolls back the favorite button if the daemon rejects the change', async () => {
+		const daemon = fakeDaemon({
+			'action:metadata.set_favorite.input': () => {throw new Error('read-only library');}
+		});
+		await mount(
+			<>
+				<MetadataPanel file={{...notes, favorite: false}} onClose={() => {}} />
+				<Toaster />
+			</>,
+			{daemon}
+		);
+		await click(button('Add to favorites'));
+		await waitForText('Failed to update favorite');
+		expect(button('Add to favorites')).toBeTruthy();
+		expect(daemon.callsTo('action:metadata.set_favorite.input')).toEqual([{entry_uuid: notes.id, is_favorite: true}]);
+	}, 15_000);
 });
 
 const platform = {
