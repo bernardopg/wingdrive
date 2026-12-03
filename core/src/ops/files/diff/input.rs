@@ -28,3 +28,29 @@ pub struct PathDiffInput {
 fn default_use_index_rules() -> bool {
 	true
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn omitted_fields_use_heuristics_and_index_rules() {
+		let input: PathDiffInput = serde_json::from_value(serde_json::json!({
+			"source": WingPath::local("/a"),
+			"target": WingPath::local("/b"),
+		}))
+		.unwrap();
+		assert_eq!(input.strategy, DiffStrategy::Heuristic);
+		assert!(input.use_index_rules);
+
+		let input: PathDiffInput = serde_json::from_value(serde_json::json!({
+			"source": WingPath::local("/a"),
+			"target": WingPath::local("/b"),
+			"strategy": "hybrid",
+			"use_index_rules": false,
+		}))
+		.unwrap();
+		assert_eq!(input.strategy, DiffStrategy::Hybrid);
+		assert!(!input.use_index_rules);
+	}
+}

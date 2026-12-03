@@ -308,4 +308,70 @@ mod tests {
 			assert_contract(source.into(), status, payload);
 		}
 	}
+
+	#[test]
+	fn every_variant_maps_to_its_http_status() {
+		let text = || "x".to_string();
+		for (error, status) in [
+			(ApiError::Unauthenticated, 401),
+			(ApiError::insufficient_permissions("read only"), 403),
+			(ApiError::NoLibrarySelected, 404),
+			(ApiError::LibraryNotFound { library_id: text() }, 404),
+			(ApiError::InvalidSession { reason: text() }, 500),
+			(ApiError::invalid_input("bad"), 400),
+			(ApiError::MissingRequiredField { field: text() }, 400),
+			(ApiError::ActionExecutionFailed { reason: text() }, 500),
+			(ApiError::QueryExecutionFailed { reason: text() }, 500),
+			(ApiError::JobDispatchFailed { reason: text() }, 500),
+			(ApiError::resource_not_found("tag", "7"), 404),
+			(ApiError::ResourceConflict { reason: text() }, 409),
+			(ApiError::DatabaseError { details: text() }, 500),
+			(ApiError::NetworkError { details: text() }, 500),
+			(ApiError::FileSystemError { details: text() }, 500),
+			(
+				ApiError::RateLimitExceeded {
+					retry_after_seconds: 5,
+				},
+				429,
+			),
+			(ApiError::QuotaExceeded { quota_type: text() }, 429),
+			(ApiError::Internal { details: text() }, 500),
+			(ApiError::Timeout, 408),
+		] {
+			assert_eq!(error.status_code(), status, "{error:?}");
+			assert_eq!(error.is_client_error(), status < 500, "{error:?}");
+		}
+	}
+
+	#[test]
+	fn helpers_and_plain_errors_keep_their_messages() {
+		assert_eq!(
+			ApiError::insufficient_permissions("read only").to_string(),
+			"Insufficient permissions: read only"
+		);
+		assert_eq!(
+			ApiError::resource_not_found("tag", String::from("7")).to_string(),
+			"Resource not found: tag 7"
+		);
+		assert_eq!(
+			ApiError::RateLimitExceeded {
+				retry_after_seconds: 60
+			}
+			.to_string(),
+			"Rate limit exceeded: 60s"
+		);
+
+		let job: ApiError = crate::infra::job::error::JobError::NotFound("abc".into()).into();
+		assert!(
+			matches!(&job, ApiError::JobDispatchFailed { reason } if reason == "Job not found: abc")
+		);
+		assert_eq!(job.status_code(), 500);
+
+		let any: ApiError = anyhow::anyhow!("disk full").into();
+		assert!(matches!(&any, ApiError::Internal { details } if details == "disk full"));
+		let owned: ApiError = String::from("handler failed").into();
+		assert!(matches!(&owned, ApiError::Internal { details } if details == "handler failed"));
+		let borrowed: ApiError = "bad request".into();
+		assert_eq!(borrowed.to_string(), "Internal error: bad request");
+	}
 }

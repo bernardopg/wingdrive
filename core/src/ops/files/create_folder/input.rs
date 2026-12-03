@@ -35,3 +35,24 @@ impl CreateFolderInput {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn items_are_kept_and_default_to_empty_when_absent() {
+		let parent = WingPath::local("/home/me");
+		let items = vec![WingPath::local("/home/me/a.txt")];
+		let input = CreateFolderInput::with_items(parent.clone(), "Projects", items.clone());
+		assert_eq!(input.name, "Projects");
+		assert_eq!(input.parent, parent);
+		assert_eq!(input.items, items);
+
+		let decoded: CreateFolderInput =
+			serde_json::from_value(serde_json::json!({ "parent": parent, "name": "Empty" }))
+				.unwrap();
+		assert!(decoded.items.is_empty());
+		assert!(CreateFolderInput::new(parent, "Empty").items.is_empty());
+	}
+}

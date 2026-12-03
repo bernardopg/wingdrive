@@ -106,3 +106,31 @@ impl LibraryAction for DuplicateDetectionAction {
 
 // Register with the registry
 crate::register_library_action!(DuplicateDetectionAction, "files.duplicate_detection");
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::ops::files::duplicate_detection::input::DuplicateDetectionInput;
+
+	#[test]
+	fn local_input_paths_become_a_batch_with_the_same_settings() {
+		let action = DuplicateDetectionAction::from_input(DuplicateDetectionInput {
+			paths: vec!["/photos".into(), "/backup".into()],
+			algorithm: "size_only".into(),
+			threshold: 0.5,
+		})
+		.unwrap();
+		assert_eq!(
+			action.paths.paths,
+			vec![WingPath::local("/photos"), WingPath::local("/backup")]
+		);
+		assert_eq!(action.algorithm, "size_only");
+		assert_eq!(action.threshold, 0.5);
+		assert_eq!(action.action_kind(), "file.detect_duplicates");
+
+		let built = DuplicateDetectionAction::new(action.paths.clone(), "deep_scan".into(), 1.0);
+		assert_eq!(built.paths, action.paths);
+		assert_eq!(built.algorithm, "deep_scan");
+		let _ = DuplicateDetectionHandler::new();
+	}
+}

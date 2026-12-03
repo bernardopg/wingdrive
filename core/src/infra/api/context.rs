@@ -74,3 +74,47 @@ impl RequestMetadata {
 		self
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn each_constructor_names_its_source_and_starts_without_metadata() {
+		let cli = RequestMetadata::cli_request();
+		let swift = RequestMetadata::swift_request();
+		let internal = RequestMetadata::internal_request();
+		assert!(matches!(cli.source, RequestSource::Cli));
+		assert_eq!(cli.user_agent.as_deref(), Some("WingDrive CLI"));
+		assert!(matches!(swift.source, RequestSource::Swift));
+		assert_eq!(swift.user_agent.as_deref(), Some("WingDrive macOS"));
+		assert!(matches!(internal.source, RequestSource::Internal));
+		assert_eq!(internal.user_agent, None);
+		for request in [&cli, &swift, &internal] {
+			assert_eq!(request.client_ip, None);
+			assert!(request.metadata.is_empty());
+			assert!(request.timestamp <= chrono::Utc::now());
+		}
+		assert_ne!(cli.request_id, swift.request_id);
+		assert_ne!(swift.request_id, internal.request_id);
+	}
+
+	#[test]
+	fn metadata_is_added_replaced_and_kept_through_serialization() {
+		let request = RequestMetadata::cli_request()
+			.with_metadata("trace", "a")
+			.with_metadata(String::from("client"), String::from("wing"))
+			.with_metadata("trace", "b");
+		assert_eq!(request.metadata.len(), 2);
+		assert_eq!(request.metadata["trace"], "b");
+		assert_eq!(request.metadata["client"], "wing");
+
+		let value = serde_json::to_value(&request).unwrap();
+		assert_eq!(value["source"], "Cli");
+		assert_eq!(value["metadata"]["trace"], "b");
+		let decoded: RequestMetadata = serde_json::from_value(value).unwrap();
+		assert_eq!(decoded.request_id, request.request_id);
+		assert_eq!(decoded.timestamp, request.timestamp);
+		assert_eq!(decoded.metadata, request.metadata);
+	}
+}

@@ -35,12 +35,8 @@ impl DeleteStrategyRouter {
 			"Local deletion".to_string()
 		} else if local_count == 0 {
 			// Count unique remote devices
-			let mut devices = std::collections::HashSet::new();
-			for path in paths {
-				if let Some(device_id) = path.device_id() {
-					devices.insert(device_id);
-				}
-			}
+			let devices: std::collections::HashSet<_> =
+				paths.iter().filter_map(WingPath::device_slug).collect();
 			format!("Remote deletion ({} devices)", devices.len())
 		} else {
 			format!(
@@ -66,6 +62,28 @@ mod tests {
 			DeleteStrategyRouter::describe_strategy(&[cloud.clone(), WingPath::local("/tmp/a")])
 				.await,
 			"Local deletion"
+		);
+	}
+
+	#[tokio::test]
+	async fn remote_paths_are_counted_per_device() {
+		let peer = |slug: &str, path: &str| WingPath::physical(slug.to_string(), path);
+		let remote = [
+			peer("peer-a", "/a.txt"),
+			peer("peer-a", "/b.txt"),
+			peer("peer-b", "/c.txt"),
+		];
+		assert_eq!(
+			DeleteStrategyRouter::describe_strategy(&remote).await,
+			"Remote deletion (2 devices)"
+		);
+		assert_eq!(
+			DeleteStrategyRouter::describe_strategy(&[
+				WingPath::local("/tmp/a"),
+				remote[0].clone()
+			])
+			.await,
+			"Mixed deletion (1 local, 1 remote)"
 		);
 	}
 }
