@@ -1632,9 +1632,9 @@ impl FileSearchQuery {
 				device_slug: _,
 				path,
 			} => {
-				let path_str = path.to_string_lossy().to_string();
-
-				// Get all locations and find the one that is a parent of this path
+				// Find the innermost location whose root contains this path. Compare
+				// whole path components: `/docs` does not contain `/docs-archive`.
+				let mut innermost: Option<(usize, bool)> = None;
 				if let Ok(locations) = location::Entity::find().all(db).await {
 					for loc in locations {
 						// Get the location's root path
@@ -1642,16 +1642,19 @@ impl FileSearchQuery {
 							if let Ok(Some(dir_path)) =
 								directory_paths::Entity::find_by_id(entry_id).one(db).await
 							{
-								// Check if this location's path is a parent of the requested path
-								if path_str.starts_with(&dir_path.path) {
-									// Check if index_mode is "none"
-									return Some(loc.index_mode == "none");
+								let root = std::path::Path::new(&dir_path.path);
+								if path.starts_with(root) {
+									let depth = root.components().count();
+									if innermost.is_none_or(|(deepest, _)| depth > deepest) {
+										// Check if index_mode is "none"
+										innermost = Some((depth, loc.index_mode == "none"));
+									}
 								}
 							}
 						}
 					}
 				}
-				None
+				innermost.map(|(_, not_indexed)| not_indexed)
 			}
 			_ => None,
 		}

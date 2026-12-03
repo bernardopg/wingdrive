@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Searching a folder picks the wrong location when folder names share a prefix
+
+- Reproduced on 2026-12-03 in `core/src/ops/search/query.rs`, `check_location_index_mode` (`query:search.files` with a `Path` scope). The location that contains the searched folder was found by string prefix and the first match won, so with a not-indexed location at `.../docs` and an indexed one at `.../docs-archive`, a search in `docs-archive` was sent to the ephemeral index and failed with "Ephemeral index not found" instead of returning the indexed files. A nested location could also lose to its parent. The innermost location whose folder contains the path should decide.
+- The check now compares whole path components and keeps the deepest matching location. The regression `test_search_routing_does_not_match_sibling_folder_prefixes` (`search_test`) failed before the fix with "Ephemeral index not found".
+
 ## Creating a tag for files that do not exist leaves the tag behind
 
 - Reproduced on 2026-12-03 in `core/src/ops/tags/create/action.rs` (`action:tags.create.input` with `apply_to`). With an entry UUID that names no file, or an entry ID that does not exist, the action returned an error, but only after it had created and synced the tag, so a retry with a corrected list failed or produced a second tag. A request whose targets do not exist should change nothing.
