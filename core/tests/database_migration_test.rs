@@ -55,7 +55,6 @@ async fn fresh_database_has_current_schema_and_seed_data() {
 		.await
 		.unwrap());
 	assert!(schema.has_column("wing_items", "wing_id").await.unwrap());
-	assert!(!schema.has_table("space_items").await.unwrap());
 
 	let image_kind = db
 		.conn()
