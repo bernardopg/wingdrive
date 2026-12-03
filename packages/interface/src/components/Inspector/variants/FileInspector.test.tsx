@@ -15,6 +15,7 @@ import {
 
 const {JobsProvider} = await import('../../JobManager/hooks/JobsContext');
 const {FileInspector} = await import('./FileInspector');
+const {MultiFileInspector} = await import('./MultiFileInspector');
 
 afterEach(cleanup);
 
@@ -144,6 +145,34 @@ function inspect(file: File, answers: Record<string, unknown> = {}, platform = f
 		wrap: children => <JobsProvider>{children}</JobsProvider>
 	}).then(view => ({view, daemon}));
 }
+
+test('multi-selection summarizes sizes, counts repeated tags and updates when selection changes', async () => {
+	const first = {...photo(), size: 1024, created_at: '2026-01-02T12:00:00Z', modified_at: '2026-01-05T12:00:00Z'};
+	const extra = {...vacation, id: 'tag-2', canonical_name: 'to-review', color: null};
+	const second = fileFixture({
+		name: 'map', extension: 'jpg', content_kind: 'image', size: 2048, tags: [vacation, extra],
+		created_at: '2026-01-03T12:00:00Z', modified_at: first.modified_at
+	});
+	const third = fileFixture({
+		name: 'plan', extension: 'txt', content_kind: 'text', size: 1024, tags: [vacation],
+		created_at: first.created_at, modified_at: first.modified_at
+	});
+	const view = await mount(<MultiFileInspector files={[first, second, third]} />);
+	expect(view.host.querySelector('h2')?.textContent).toBe('3 Items Selected');
+	expect(view.text()).toContain('4 KB');
+	expect(view.text()).toContain('Image2');
+	expect(view.text()).toContain('Text1');
+	const chips = [...view.host.querySelectorAll<HTMLElement>('div.transition-opacity')];
+	expect(chips.map(chip => [chip.textContent, chip.style.opacity])).toEqual([['vacation', '1'], ['to-review(1)', '0.5']]);
+	expect(view.text()).toContain(`${new Date(first.created_at).toLocaleDateString()} - ${new Date(second.created_at).toLocaleDateString()}`);
+	expect(view.text()).toContain(new Date(first.modified_at).toLocaleDateString());
+
+	await view.rerender(<MultiFileInspector files={[third]} />);
+	expect(view.host.querySelector('h2')?.textContent).toBe('1 Items Selected');
+	expect(view.text()).toContain('1 KB');
+	expect(view.text()).not.toContain('to-review');
+	expect(view.text()).not.toContain('Image2');
+}, 15_000);
 
 describe('overview', () => {
 	test('a photo shows what the camera recorded and where', async () => {

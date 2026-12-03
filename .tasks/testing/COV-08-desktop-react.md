@@ -144,6 +144,35 @@ older copy reports "Merged 1 items"; items a copy job failed or skipped) wait on
 `wip/cov-08-compare-folders`. The floors stay as they are until a Coverage run on `main` confirms these
 numbers.
 
+## Compare Folders and multi-selection inspector (2026-12-03)
+
+Branch `fix/cov-08-compare-folders`, rebased on `main` at `cbbe38a18`, finishes the two Compare
+Folders cases left above:
+
+- New suite `CompareFoldersModal.test.tsx` (added to `ci.yml`): merging the selected differences in
+  one copy job per destination folder after trashing the older copy, a copy job that completes with
+  failed and skipped items, a copy job that fails outright, a trash job that cannot move the older
+  copy, and an identical comparison that offers no write.
+- New `FileInspector.test.tsx` case for `MultiFileInspector`: total size, counts by kind, tags shared
+  by only part of the selection, date ranges, and the update when the selection changes. It passed
+  without product changes.
+- Two defects fixed (BUGS.md, 2026-12-03): a merge whose trash job left an older copy in place now
+  stops with "Merge stopped: …" instead of "Merged 1 items", and the merge toast now counts failed
+  and skipped items and lists the job's error messages. New strings in English and Brazilian
+  Portuguese; the singular English strings of this dialog now say "1 item".
+
+Measured with `bun test --coverage --coverage-reporter=text <file>` per file (one process per file,
+as CI runs them), so lines that other suites cover are not counted:
+
+| File | Before | After |
+|---|---|---|
+| `components/modals/CompareFoldersModal.tsx` | 8.0% (`compareFolders.test.ts` only) | 98.7% |
+| `components/Inspector/variants/MultiFileInspector.tsx` | 5.1% (`FileInspector.test.tsx` on `main`) | 95.5% |
+
+Still open: the summary line of the comparison ("N differences · N identical …") is hard-coded
+English and is not in the catalogs yet; a copy job that outlives the 10-minute wait is still reported
+as failed rather than as running in Jobs. The full collector was not rerun for this branch.
+
 ## Realignment (2026-11-23)
 
 - PR #498 merged with Explorer clipboard/delete/i18n parity tests. No web UI+daemon smoke in sandbox, no 80% changed-module LCOV. Remains In Progress.
