@@ -1,5 +1,13 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Remote delete handler panics on every request
+- Reproduced on 2026-12-03 in `core/src/service/network/protocol/file_delete.rs`, `FileDeleteProtocolHandler::get_all_allowed_paths`. A handler built with the core context answered a `FileDeleteMessage::Request` for a file inside a library location by panicking with "Cannot block the current thread from within a runtime": it read the library manager with `blocking_read()` and listed libraries and locations with `Handle::current().block_on` while it ran on the Tokio runtime. The request should delete files inside library locations or the configured paths and refuse the rest.
+- The path check and the allowed-path list are now async and await the library manager, the library list and the location list. The regression `file_delete_requests_remove_only_files_in_allowed_places` in `core/tests/network_rpc_test.rs` failed before the fix with that panic; the four unit tests of the path check now run as async tests.
+
+## A network fingerprint does not verify against its own identity
+- Reproduced on 2026-12-03 in `core/src/service/network/utils/identity.rs`. `NetworkIdentity::network_fingerprint()`, the value devices exchange while pairing, hashes the public key to 32 hex characters (the first 16 bytes), while `NetworkFingerprint::from_identity()` used all 64 hex characters of the hash. `identity.network_fingerprint().verify(&identity)` returned false, so `verify` rejected every fingerprint a device produced for itself. It should accept the fingerprint of the same identity and reject another identity's.
+- `from_identity` now returns `identity.network_fingerprint()`, so both build the same value. The regression `a_fingerprint_verifies_against_the_identity_that_made_it` failed before the fix (the two hashes differed in length).
+
 ## Closing a library can wait forever for a database connection
 
 - Reproduced on 2026-12-03 in `core/src/infra/job/manager.rs`, `JobManager::shutdown`. The Rust Workspace job of PR #666 was cancelled after 60 minutes in `rpc_validation_contract_test::dispatcher_runs_each_operation_kind_and_logs_the_request`, and the test hung locally in 2 of 40 runs. Each hung run stopped after "Closing job database connection": the job database had been opened about 25 ms earlier, and the pool's `close()` waits until every pooled connection is returned, with no limit. A stack dump showed every SQLite worker idle and the runtime parked, so nothing was ever going to return the connection. Shutdown should finish even when a connection is not returned.
