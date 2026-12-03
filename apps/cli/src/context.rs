@@ -135,8 +135,9 @@ impl Context {
 			name: name.clone(),
 			path: Some(path),
 		};
+		// Creating a library is a core action: it must work before any library is selected.
 		let output: wing_core::ops::libraries::create::output::LibraryCreateOutput =
-			execute_action!(self, input);
+			execute_core_action!(self, input);
 
 		if set_as_current {
 			self.library_id = Some(output.library_id);

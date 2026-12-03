@@ -21,6 +21,9 @@ use crate::config::CliConfig;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Where the releases are listed.
+const GITHUB_API: &str = "https://api.github.com";
+
 /// The fields of a GitHub release that `wing update` reads.
 #[derive(Debug, Clone, Deserialize)]
 struct Release {
@@ -61,6 +64,11 @@ enum InstallKind {
 
 /// Checks the release repository and prints how to update this installation.
 pub async fn run(data_dir: PathBuf) -> Result<()> {
+	run_with_api(GITHUB_API, data_dir).await
+}
+
+/// `run` against the GitHub REST API at `api`, which tests point at a loopback server.
+async fn run_with_api(api: &str, data_dir: PathBuf) -> Result<()> {
 	let config = CliConfig::load(&data_dir)?;
 	let current = Version::parse(CURRENT_VERSION).context("parsing this build's version")?;
 	let include_prereleases = config.update.channel != "stable" || !current.pre.is_empty();
@@ -76,7 +84,7 @@ pub async fn run(data_dir: PathBuf) -> Result<()> {
 		}
 	);
 
-	let releases = fetch_releases(&config.update.repo).await?;
+	let releases = fetch_releases(api, &config.update.repo).await?;
 	let Some((release, latest)) = newest_release(&releases, include_prereleases) else {
 		println!("No release found in {}.", config.update.repo);
 		return Ok(());
@@ -93,8 +101,8 @@ pub async fn run(data_dir: PathBuf) -> Result<()> {
 }
 
 /// Lists the repository's releases, newest first, as GitHub returns them.
-async fn fetch_releases(repo: &str) -> Result<Vec<Release>> {
-	let url = format!("https://api.github.com/repos/{repo}/releases?per_page=50");
+async fn fetch_releases(api: &str, repo: &str) -> Result<Vec<Release>> {
+	let url = format!("{api}/repos/{repo}/releases?per_page=50");
 	let response = reqwest::Client::builder()
 		.user_agent("wingdrive-cli")
 		.build()?
@@ -401,5 +409,123 @@ mod tests {
 				"{kind:?}"
 			);
 		}
+	}
+
+	/// Serves `status` and `body` to each request on loopback; the request lines come back
+	/// through the returned receiver.
+	async fn release_api(
+		status: &'static str,
+		body: String,
+	) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+		use tokio::io::{AsyncReadExt, AsyncWriteExt};
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let api = format!("http://{}", listener.local_addr().unwrap());
+		let (seen, requests) = tokio::sync::mpsc::unbounded_channel();
+		tokio::spawn(async move {
+			while let Ok((mut stream, _)) = listener.accept().await {
+				let mut request = vec![0; 4096];
+				let read = stream.read(&mut request).await.unwrap_or(0);
+				let request = String::from_utf8_lossy(&request[..read]).to_string();
+				let _ = seen.send(request.lines().next().unwrap_or_default().to_string());
+				let reply = format!(
+					"HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+					body.len()
+				);
+				let _ = stream.write_all(reply.as_bytes()).await;
+			}
+		});
+		(api, requests)
+	}
+
+	fn listed(releases: &[(&str, bool, bool)]) -> String {
+		serde_json::Value::Array(
+			releases
+				.iter()
+				.map(|(tag, prerelease, draft)| {
+					serde_json::json!({"tag_name":tag,"prerelease":prerelease,"draft":draft,
+						"html_url":format!("https://example.invalid/{tag}"),"assets":[]})
+				})
+				.collect(),
+		)
+		.to_string()
+	}
+
+	fn data_dir(channel: &str) -> tempfile::TempDir {
+		let dir = tempfile::tempdir().unwrap();
+		CliConfig::default()
+			.set_update_channel(channel.into(), &dir.path().to_path_buf())
+			.unwrap();
+		dir
+	}
+
+	#[tokio::test]
+	async fn asks_the_release_api_of_the_configured_repository() {
+		for (channel, releases) in [
+			// A newer stable release, a newer pre-release and a draft.
+			(
+				"stable",
+				vec![
+					("v999.0.0", false, false),
+					("v1000.0.0-beta.1", true, false),
+					("v2000.0.0", false, true),
+				],
+			),
+			// Nightly considers the pre-release.
+			("nightly", vec![("v1000.0.0-beta.1", true, false)]),
+			// Older than this build.
+			("stable", vec![("v0.0.1", false, false)]),
+			// Nothing that parses as a version.
+			("stable", vec![("latest", false, false)]),
+		] {
+			let (api, mut requests) = release_api("200 OK", listed(&releases)).await;
+			let dir = data_dir(channel);
+			run_with_api(&api, dir.path().to_path_buf()).await.unwrap();
+			assert_eq!(
+				requests.recv().await.unwrap(),
+				"GET /repos/bernardopg/wingdrive/releases?per_page=50 HTTP/1.1"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn reports_a_failed_release_listing() {
+		let (api, _requests) = release_api("500 Internal Server Error", "{}".into()).await;
+		let dir = data_dir("stable");
+		let error = run_with_api(&api, dir.path().to_path_buf())
+			.await
+			.unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			"Failed to fetch releases of bernardopg/wingdrive: HTTP 500 Internal Server Error"
+		);
+
+		let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let api = format!("http://{}", closed.local_addr().unwrap());
+		drop(closed);
+		let error = run_with_api(&api, dir.path().to_path_buf())
+			.await
+			.unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			"fetching releases of bernardopg/wingdrive"
+		);
+	}
+
+	#[test]
+	fn a_file_outside_any_package_has_no_pacman_owner() {
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("wing");
+		std::fs::write(&file, "").unwrap();
+		assert_eq!(pacman_owner(&file), None);
+		// The test binary is a build output, never an installed package.
+		let exe = std::env::current_exe().unwrap().canonicalize().unwrap();
+		assert_eq!(
+			detect_install_kind(),
+			install_kind(
+				&exe,
+				std::env::var_os("APPIMAGE").is_some(),
+				std::env::consts::OS
+			)
+		);
 	}
 }
