@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { LibraryStatistics, Volume } from "@wingdrive/ts-client";
+import type { ExtendedJobListItem, LibraryStatistics, Volume } from "@wingdrive/ts-client";
 import { router, screen } from "../../__fixtures__/screenTest";
-import { registerScreenTest, queries, queryNormalized } from "../../__fixtures__/screenClient";
+import { jobControls, jobsData, registerScreenTest, queries, queryNormalized } from "../../__fixtures__/screenClient";
 
 registerScreenTest();
 
@@ -30,6 +30,16 @@ const detected = {
 	total_capacity: 2 ** 31,
 	available_space: 2 ** 30,
 } satisfies Partial<Volume>;
+
+const runningJob: ExtendedJobListItem = {
+	id: "scan", name: "indexer", status: "running", progress: 35, device_id: "phone",
+	action_type: "locations.add",
+	action_context: {
+		action_type: "locations.add", action_input: { path: "/Documents/Invoices" },
+		initiated_at: statistics.updated_at, initiated_by: null, context: null,
+	},
+	created_at: statistics.updated_at, started_at: statistics.updated_at, completed_at: null,
+};
 
 describe("Overview screen", () => {
 	test("distinguishes a loading query from a failed query with no cached library", async () => {
@@ -61,5 +71,51 @@ describe("Overview screen", () => {
 		expect(router.push).toHaveBeenLastCalledWith("/jobs");
 		await screen.press("Add Storage");
 		expect(router.navigate).toHaveBeenLastCalledWith("/browse");
+	});
+
+	test("shows job targets and sends pause, resume and cancel to the correct jobs", async () => {
+		queries.set("libraries.info", { data: { name: "Field notes", statistics } });
+		jobsData.jobs = [
+			{ ...runningJob, id: "archived", name: "finished_scan", status: "completed", action_context: null, progress: null },
+			{ ...runningJob, id: "paused", name: "copy", status: "paused", action_context: null },
+			runningJob,
+		];
+		jobsData.activeJobCount = 2;
+		jobsData.hasRunningJobs = true;
+		await screen.render(<OverviewRoute />);
+		expect(screen.text()).toContain("Indexing");
+		expect(screen.text()).toContain("Invoices");
+		expect(screen.text()).not.toContain("Finished Scan");
+		await screen.press("Pause");
+		await screen.press("Resume");
+		await screen.press("Cancel");
+		expect(jobControls.pause).toHaveBeenCalledWith("scan");
+		expect(jobControls.resume).toHaveBeenCalledWith("paused");
+		expect(jobControls.cancel).toHaveBeenCalledWith("paused");
+		await screen.press("Show All");
+		expect(screen.text()).toContain("Finished Scan");
+		await screen.press("Active Only");
+		expect(screen.text()).not.toContain("Finished Scan");
+	});
+
+	test("distinguishes loading jobs and a history with no active jobs", async () => {
+		queries.set("libraries.info", { data: { name: "Field notes", statistics } });
+		jobsData.isLoading = true;
+		await screen.render(<OverviewRoute />);
+		expect(screen.text()).toContain("Loading jobs...");
+		jobsData.isLoading = false;
+		jobsData.jobs = [{ ...runningJob, name: "finished_scan", status: "completed" }];
+		await screen.render(<OverviewRoute />);
+		expect(screen.text()).toContain("No active jobs");
+		await screen.press("Show All");
+		expect(screen.text()).toContain("Finished Scan");
+		expect(screen.text()).not.toContain("Pause");
+	});
+
+	test("reports a failed jobs query when Overview has no cached jobs", async () => {
+		queries.set("libraries.info", { data: { name: "Field notes", statistics } });
+		jobsData.error = new Error("Jobs service unavailable");
+		await screen.render(<OverviewRoute />);
+		expect(screen.text()).toContain("Jobs service unavailable");
 	});
 });
