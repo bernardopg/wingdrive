@@ -22,7 +22,7 @@
 
 use std::path::PathBuf;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use zbus::fdo::RequestNameFlags;
 
 use crate::launch::{self, OpenRequest};
@@ -110,7 +110,7 @@ pub fn should_serve(override_value: Option<&str>, default_handler: Option<&str>)
 /// file manager.
 ///
 /// Failure only costs the integration, so it is logged and the app goes on.
-pub async fn serve(app: AppHandle) {
+pub async fn serve<R: Runtime>(app: AppHandle<R>) {
 	let override_value = std::env::var(OVERRIDE_ENV).ok();
 	let default_handler = tauri::async_runtime::spawn_blocking(|| {
 		file_opening_linux::default_app_for_mime("inode/directory")
@@ -130,15 +130,13 @@ pub async fn serve(app: AppHandle) {
 	}
 }
 
-async fn try_serve(app: AppHandle) -> zbus::Result<()> {
-	let connection = claim_name(zbus::connection::Builder::session(), move |requests| {
+async fn try_serve<R: Runtime>(app: AppHandle<R>) -> zbus::Result<()> {
+	let _connection = claim_name(zbus::connection::Builder::session(), move |requests| {
 		launch::deliver(&app, requests);
 	})
 	.await?;
 	// The connection serves requests while alive; hold it until the app exits.
-	std::future::pending::<()>().await;
-	drop(connection);
-	Ok(())
+	std::future::pending().await
 }
 
 async fn claim_name(

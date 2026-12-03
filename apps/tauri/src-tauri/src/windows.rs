@@ -542,23 +542,50 @@ pub fn fit_to_work_area<R: Runtime>(window: &WebviewWindow<R>) {
 		return;
 	};
 	let area = monitor.work_area();
-	let Some((width, height)) = fitted_inner_size(
+	fit_into(
+		window,
 		(outer.width, outer.height),
 		(inner.width, inner.height),
-		(area.size.width, area.size.height),
-	) else {
+		(
+			(area.position.x, area.position.y),
+			(area.size.width, area.size.height),
+		),
+	);
+}
+
+/// Resizes `window` and centers it on `area` when its frame does not fit there.
+fn fit_into<R: Runtime>(
+	window: &WebviewWindow<R>,
+	outer: (u32, u32),
+	inner: (u32, u32),
+	area: MonitorArea,
+) {
+	let Some(((width, height), (x, y))) = fitted_bounds(outer, inner, area) else {
 		return;
 	};
 	if window
 		.set_size(tauri::PhysicalSize::new(width, height))
-		.is_err()
+		.is_ok()
 	{
-		return;
+		let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 	}
-	let (frame_width, frame_height) = (outer.width - inner.width, outer.height - inner.height);
-	let x = area.position.x + (area.size.width.saturating_sub(width + frame_width) / 2) as i32;
-	let y = area.position.y + (area.size.height.saturating_sub(height + frame_height) / 2) as i32;
-	let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+/// The inner size and outer position that center a window with this frame on
+/// `area`, or `None` when it already fits.
+fn fitted_bounds(
+	outer: (u32, u32),
+	inner: (u32, u32),
+	area: MonitorArea,
+) -> Option<((u32, u32), (i32, i32))> {
+	let (width, height) = fitted_inner_size(outer, inner, area.1)?;
+	let frame = (
+		outer.0.saturating_sub(inner.0),
+		outer.1.saturating_sub(inner.1),
+	);
+	let x = area.0 .0 + (area.1 .0.saturating_sub(width + frame.0) / 2) as i32;
+	let y = area.0 .1 + (area.1 .1.saturating_sub(height + frame.1) / 2) as i32;
+	Some(((width, height), (x, y)))
 }
 
 /// The inner size that keeps a window with this frame inside `area`, or `None` when it fits.

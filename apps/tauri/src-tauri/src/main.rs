@@ -1417,8 +1417,8 @@ async fn prepare_service_install<R: Runtime>(
 
 /// Install daemon as a service (LaunchAgent on macOS, systemd on Linux)
 #[tauri::command]
-async fn install_daemon_service(
-	app: tauri::AppHandle,
+async fn install_daemon_service<R: Runtime>(
+	app: AppHandle<R>,
 	daemon_state: tauri::State<'_, Arc<RwLock<DaemonState>>>,
 	app_state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
@@ -2570,6 +2570,100 @@ async fn open_library_request(socket_addr: &str, path: &Path) -> Result<serde_js
 	Err(format!("Failed to open library: {error}"))
 }
 
+/// Registers every command the webview calls. Tests build the mock app
+/// through it too, so a command the frontend uses cannot go missing here.
+fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+	builder.invoke_handler(tauri::generate_handler![
+		app_ready,
+		launch::take_open_requests,
+		launch::take_initial_open_request,
+		background::get_desktop_settings,
+		updates::updater_info,
+		updates::check_for_update,
+		updates::install_update,
+		background::set_desktop_settings,
+		background::set_tray_labels,
+		get_daemon_socket,
+		get_server_url,
+		get_file_stream_url,
+		set_library_id,
+		get_current_library_id,
+		set_current_library_id,
+		get_selected_file_ids,
+		set_selected_file_ids,
+		daemon_request,
+		subscribe_to_events,
+		unsubscribe_from_events,
+		cleanup_all_connections,
+		get_active_subscriptions,
+		update_menu_items,
+		get_daemon_status,
+		open_daemon_logs_folder,
+		start_daemon_process,
+		stop_daemon_process,
+		check_daemon_installed,
+		install_daemon_service,
+		uninstall_daemon_service,
+		open_macos_settings,
+		windows::show_window,
+		windows::close_window,
+		windows::toggle_voice_overlay,
+		windows::list_windows,
+		windows::apply_macos_styling,
+		windows::resize_overlay_window,
+		windows::position_context_menu,
+		drag::begin_drag,
+		drag::end_drag,
+		drag::get_drag_session,
+		drag::force_clear_drag_state,
+		files::reveal_file,
+		files::share_files,
+		files::get_sidecar_path,
+		files::resolve_symlink,
+		clipboard::write_file_clipboard,
+		clipboard::read_file_clipboard,
+		file_drag::start_file_drag,
+		file_opening::get_apps_for_paths,
+		file_opening::open_path_default,
+		file_opening::open_path_with_app,
+		file_opening::open_paths_with_app,
+		file_opening::set_default_app_for_path,
+		file_opening::get_context_actions,
+		file_opening::run_context_action,
+		admin::run_as_admin,
+		files::open_terminal,
+		terminal::terminal_open,
+		terminal::terminal_write,
+		terminal::terminal_resize,
+		terminal::terminal_follow,
+		terminal::terminal_close,
+		#[cfg(target_os = "linux")]
+		file_chooser::file_chooser_request,
+		#[cfg(target_os = "linux")]
+		file_chooser::file_chooser_respond,
+		#[cfg(target_os = "linux")]
+		file_chooser::file_chooser_cancel,
+		#[cfg(target_os = "linux")]
+		file_chooser::file_chooser_portal_status,
+		#[cfg(target_os = "linux")]
+		file_chooser::file_chooser_portal_set,
+		#[cfg(target_os = "linux")]
+		gvfs::list_network_mounts,
+		#[cfg(target_os = "linux")]
+		gvfs::list_mountable_volumes,
+		#[cfg(target_os = "linux")]
+		gvfs::mount_network_location,
+		#[cfg(target_os = "linux")]
+		gvfs::unmount_network_location,
+		#[cfg(target_os = "linux")]
+		network_discovery::discover_network_servers,
+		keybinds::register_keybind,
+		keybinds::unregister_keybind,
+		keybinds::get_registered_keybinds,
+		notifications::show_desktop_notification
+	])
+}
+
 fn main() {
 	#[cfg(all(target_os = "linux", target_env = "gnu"))]
 	if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
@@ -2637,7 +2731,7 @@ fn main() {
 			.dbus_id(single_instance_id)
 			.build(),
 	);
-	builder
+	with_commands(builder)
 		.manage(launch::PendingOpenRequests::new(launch_options.requests))
 		.manage(launch::StartHidden(launch_options.hidden.into()))
 		.manage(terminal::TerminalSessions::default())
@@ -2662,95 +2756,6 @@ fn main() {
 				})
 				.build(),
 		)
-		.invoke_handler(tauri::generate_handler![
-			app_ready,
-			launch::take_open_requests,
-			launch::take_initial_open_request,
-			background::get_desktop_settings,
-			updates::updater_info,
-			updates::check_for_update,
-			updates::install_update,
-			background::set_desktop_settings,
-			background::set_tray_labels,
-			get_daemon_socket,
-			get_server_url,
-			get_file_stream_url,
-			set_library_id,
-			get_current_library_id,
-			set_current_library_id,
-			get_selected_file_ids,
-			set_selected_file_ids,
-			daemon_request,
-			subscribe_to_events,
-			unsubscribe_from_events,
-			cleanup_all_connections,
-			get_active_subscriptions,
-			update_menu_items,
-			get_daemon_status,
-			open_daemon_logs_folder,
-			start_daemon_process,
-			stop_daemon_process,
-			check_daemon_installed,
-			install_daemon_service,
-			uninstall_daemon_service,
-			open_macos_settings,
-			windows::show_window,
-			windows::close_window,
-			windows::toggle_voice_overlay,
-			windows::list_windows,
-			windows::apply_macos_styling,
-			windows::resize_overlay_window,
-			windows::position_context_menu,
-			drag::begin_drag,
-			drag::end_drag,
-			drag::get_drag_session,
-			drag::force_clear_drag_state,
-			files::reveal_file,
-			files::share_files,
-			files::get_sidecar_path,
-			files::resolve_symlink,
-			clipboard::write_file_clipboard,
-			clipboard::read_file_clipboard,
-			file_drag::start_file_drag,
-			file_opening::get_apps_for_paths,
-			file_opening::open_path_default,
-			file_opening::open_path_with_app,
-			file_opening::open_paths_with_app,
-			file_opening::set_default_app_for_path,
-			file_opening::get_context_actions,
-			file_opening::run_context_action,
-			admin::run_as_admin,
-			files::open_terminal,
-			terminal::terminal_open,
-			terminal::terminal_write,
-			terminal::terminal_resize,
-			terminal::terminal_follow,
-			terminal::terminal_close,
-			#[cfg(target_os = "linux")]
-			file_chooser::file_chooser_request,
-			#[cfg(target_os = "linux")]
-			file_chooser::file_chooser_respond,
-			#[cfg(target_os = "linux")]
-			file_chooser::file_chooser_cancel,
-			#[cfg(target_os = "linux")]
-			file_chooser::file_chooser_portal_status,
-			#[cfg(target_os = "linux")]
-			file_chooser::file_chooser_portal_set,
-			#[cfg(target_os = "linux")]
-			gvfs::list_network_mounts,
-			#[cfg(target_os = "linux")]
-			gvfs::list_mountable_volumes,
-			#[cfg(target_os = "linux")]
-			gvfs::mount_network_location,
-			#[cfg(target_os = "linux")]
-			gvfs::unmount_network_location,
-			#[cfg(target_os = "linux")]
-			network_discovery::discover_network_servers,
-			keybinds::register_keybind,
-			keybinds::unregister_keybind,
-			keybinds::get_registered_keybinds,
-			notifications::show_desktop_notification
-		])
 		.setup(move |app| {
 			setup_menus(app.handle());
 

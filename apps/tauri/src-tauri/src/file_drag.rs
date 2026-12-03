@@ -70,11 +70,21 @@ fn begin_gtk_drag<R: tauri::Runtime>(
 	icon: &str,
 ) -> Result<(), String> {
 	let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
+	drag_from(gtk_window.upcast_ref(), uris, icon).map(|_| ())
+}
+
+/// Starts a drag from `widget` that offers `uris` to other apps until it ends.
+#[cfg(target_os = "linux")]
+fn drag_from(
+	widget: &gtk::Widget,
+	uris: Vec<String>,
+	icon: &str,
+) -> Result<gdk::DragContext, String> {
 	let targets = TargetList::new(&[TargetEntry::new("text/uri-list", TargetFlags::OTHER_APP, 0)]);
 
 	// Both handlers go when the drag ends, dropped or cancelled.
 	let handlers: Rc<RefCell<Vec<SignalHandlerId>>> = Rc::default();
-	let data_get = gtk_window.connect_drag_data_get(move |_, _, data, _, _| {
+	let data_get = widget.connect_drag_data_get(move |_, _, data, _, _| {
 		let refs: Vec<&str> = uris.iter().map(String::as_str).collect();
 		if !data.set_uris(&refs) {
 			tracing::warn!("Drop target rejected the file URI list");
@@ -82,7 +92,7 @@ fn begin_gtk_drag<R: tauri::Runtime>(
 	});
 	handlers.borrow_mut().push(data_get);
 	let ended = handlers.clone();
-	let drag_end = gtk_window.connect_drag_end(move |widget, _| {
+	let drag_end = widget.connect_drag_end(move |widget, _| {
 		for id in ended.borrow_mut().drain(..) {
 			widget.disconnect(id);
 		}
@@ -90,14 +100,14 @@ fn begin_gtk_drag<R: tauri::Runtime>(
 	handlers.borrow_mut().push(drag_end);
 
 	let actions = gdk::DragAction::COPY | gdk::DragAction::MOVE | gdk::DragAction::LINK;
-	match gtk_window.drag_begin_with_coordinates(&targets, actions, 1, None, -1, -1) {
+	match widget.drag_begin_with_coordinates(&targets, actions, 1, None, -1, -1) {
 		Some(context) => {
 			context.drag_set_icon_name(icon, 0, 0);
-			Ok(())
+			Ok(context)
 		}
 		None => {
 			for id in handlers.borrow_mut().drain(..) {
-				gtk_window.disconnect(id);
+				widget.disconnect(id);
 			}
 			Err("GTK refused to start the drag".to_string())
 		}
