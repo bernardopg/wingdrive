@@ -21,6 +21,9 @@ use crate::config::CliConfig;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Where the releases are listed.
+const GITHUB_API: &str = "https://api.github.com";
+
 /// The fields of a GitHub release that `wing update` reads.
 #[derive(Debug, Clone, Deserialize)]
 struct Release {
@@ -61,6 +64,11 @@ enum InstallKind {
 
 /// Checks the release repository and prints how to update this installation.
 pub async fn run(data_dir: PathBuf) -> Result<()> {
+	run_with_api(GITHUB_API, data_dir).await
+}
+
+/// `run` against the GitHub REST API at `api`, which tests point at a loopback server.
+async fn run_with_api(api: &str, data_dir: PathBuf) -> Result<()> {
 	let config = CliConfig::load(&data_dir)?;
 	let current = Version::parse(CURRENT_VERSION).context("parsing this build's version")?;
 	let include_prereleases = config.update.channel != "stable" || !current.pre.is_empty();
@@ -76,7 +84,7 @@ pub async fn run(data_dir: PathBuf) -> Result<()> {
 		}
 	);
 
-	let releases = fetch_releases(&config.update.repo).await?;
+	let releases = fetch_releases(api, &config.update.repo).await?;
 	let Some((release, latest)) = newest_release(&releases, include_prereleases) else {
 		println!("No release found in {}.", config.update.repo);
 		return Ok(());
@@ -93,8 +101,8 @@ pub async fn run(data_dir: PathBuf) -> Result<()> {
 }
 
 /// Lists the repository's releases, newest first, as GitHub returns them.
-async fn fetch_releases(repo: &str) -> Result<Vec<Release>> {
-	let url = format!("https://api.github.com/repos/{repo}/releases?per_page=50");
+async fn fetch_releases(api: &str, repo: &str) -> Result<Vec<Release>> {
+	let url = format!("{api}/repos/{repo}/releases?per_page=50");
 	let response = reqwest::Client::builder()
 		.user_agent("wingdrive-cli")
 		.build()?
