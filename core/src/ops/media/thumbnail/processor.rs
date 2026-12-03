@@ -124,11 +124,13 @@ impl ThumbnailProcessor {
 
 		debug!("→ Generating thumbnails for: {}", entry.path.display());
 
-		let count = super::generate_thumbnails_for_file(
+		let count = super::generate_thumbnail_variants(
 			&self.library,
 			&content_uuid,
 			&entry.path,
 			mime_type,
+			&self.variants,
+			self.regenerate,
 		)
 		.await
 		.map_err(|e| anyhow::anyhow!("Thumbnail generation failed: {}", e))?;

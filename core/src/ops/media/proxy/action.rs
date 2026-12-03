@@ -123,20 +123,17 @@ impl LibraryAction for GenerateProxyAction {
 		// Create proxy processor with custom settings
 		let use_hw = self.input.use_hardware_accel.unwrap_or(true);
 
-		let mut processor = ProxyProcessor::new(library.clone())
-			.with_enabled(true) // Enable for manual triggering
-			.with_hardware_accel(use_hw);
-
-		// Parse resolution if provided
-		if let Some(resolution_str) = &self.input.resolution {
-			let settings = serde_json::json!({
-				"enabled": true,
-				"resolution": resolution_str,
-			});
-			processor = processor
-				.with_settings(&settings)
-				.map_err(|e| ActionError::Internal(format!("Invalid settings: {}", e)))?;
+		let mut settings = serde_json::json!({
+			"enabled": true, // Enable for manual triggering
+			"use_hardware_accel": use_hw,
+			"regenerate": self.input.force,
+		});
+		if let Some(resolution) = &self.input.resolution {
+			settings["resolution"] = serde_json::json!(resolution);
 		}
+		let processor = ProxyProcessor::new(library.clone())
+			.with_settings(&settings)
+			.map_err(|e| ActionError::Internal(format!("Invalid settings: {}", e)))?;
 
 		// Check if processor should run
 		if !processor.should_process(&proc_entry) {
