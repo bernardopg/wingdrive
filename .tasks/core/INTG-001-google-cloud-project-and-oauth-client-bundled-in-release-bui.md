@@ -6,9 +6,9 @@ assignee: bernardopg
 parent: INTG-000
 priority: High
 milestone: M5
-sprint: S05
+sprint: S06
 tags: [integrations, google, oauth, release, ci, blocked]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 related_tasks: [CLOUD-004, REL-001]
 ---
 
@@ -85,9 +85,15 @@ check of the client source.
 
 ## Acceptance Criteria
 
-- [ ] A release build shows "Client ... included in this build" in Settings > Integrations.
-- [ ] Building without the secrets still compiles and asks for a client.
-- [ ] The client secret never appears in logs, crash reports or `integrations.google.client` output.
+- [x] A release build shows "Client ... included in this build" in Settings > Integrations.
+      (S06 log of 2026-11-28 and commit 724cc37, whose checkbox edit was lost: checked against the
+      3.8.2 release and a debug build without the secrets)
+- [x] Building without the secrets still compiles and asks for a client.
+      (S06 log of 2026-11-28 and commit 724cc37, whose checkbox edit was lost: checked against the
+      3.8.2 release and a debug build without the secrets)
+- [x] The client secret never appears in logs, crash reports or `integrations.google.client` output.
+      (S06 log of 2026-11-28 and commit 724cc37, whose checkbox edit was lost: checked against the
+      3.8.2 release and a debug build without the secrets)
 
 ## API key (2026-11-28)
 
@@ -97,3 +103,13 @@ up to 3.8.2 embed the older 2026-11-17 key, which has no application restriction
 builds are out of use, delete that key or restrict it the same way in the Cloud Console
 (APIs & Services > Credentials, project `wingdrive-514618`).
 
+## Sprint (2026-12-02)
+
+Carried over from S05, which ended on 2026-11-25, to S06.
+
+## State (2026-12-02)
+
+The three criteria were checked on 2026-11-28 (S06 log), but the commit that recorded them changed
+only `last_updated`; the boxes are checked now. The status stays To Do: the packaging steps are
+paused, as DEV-008 recorded on 2026-11-22. The AUR `wingdrive-nightly` source build, the server
+image, Flatpak and mobile do not get the client, and no CI check reads the client source.

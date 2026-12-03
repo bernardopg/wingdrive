@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-11-29
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -209,3 +209,12 @@ Veja [registro de bugs](BUGS.md#core-remover-uma-localização-retornava-antes-d
 ## Realignment (2026-11-23)
 
 - PR #502 merged with job lifecycle/sync resilience tests. Local compile/tests hit SIGTERM under host pressure; coverage not measured. Remains In Progress.
+
+## Measurement (2026-12-02)
+
+Coverage run 46778484523 on `main` at `a8cf40e`: the core component reads 66.1% (55,077 / 83,276).
+The core denominator was 95,463 lines on 2026-11-29 and is 83,276 now; nothing here records why, so
+the 65% criterion stays open until the drop is explained (a split of the components or excluded
+code). The job and sync modules: `infra/job` 75.4% (2,173 / 2,882), `service/sync` 74.1%
+(4,142 / 5,593), `infra/sync` 81.8% (3,164 / 3,867), all above 70% at module level; the criterion
+asks for counts per file, which this run does not record.

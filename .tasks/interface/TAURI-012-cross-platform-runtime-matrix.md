@@ -18,7 +18,9 @@ Split from TAURI-006 so M1 can close on Linux. Repeat the TAURI-006 checklist on
 ## Acceptance Criteria
 
 - [ ] TAURI-006 checklist passes on macOS
-- [ ] TAURI-006 checklist passes on Windows, on the installed `v3.0.0` (or later) `.exe` and `.msi`
+- [x] TAURI-006 checklist passes on Windows, on the installed `v3.0.0` (or later) `.exe` and `.msi`
+      (Windows 11 round on the installed 3.11.0 `.exe` and `.msi` on 2026-12-02; its faults were
+      fixed in #640 to #654 and retested on the installer from `main` (TAURI-021, Done))
 - [ ] Terminal state captured on macOS and Windows CI runners
 
 ### Windows checks left over from TAURI-016

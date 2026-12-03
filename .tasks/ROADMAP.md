@@ -1,6 +1,6 @@
 # WingDrive Roadmap
 
-Updated on 2026-11-28. Method and rules in [PLANNING.md](PLANNING.md).
+Updated on 2026-12-02. Method and rules in [PLANNING.md](PLANNING.md).
 
 Focus: WingDrive as a reliable **desktop file manager** (Tauri UI + CLI) before integrations
 between devices.
@@ -29,9 +29,9 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Base inherited from upstream | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager 1.0 | Done | 22 | 0 | 0 | 100% |
 | M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
-| M3 — Cross-platform desktop and release | Now | 16 | 17 | 2 | 46% |
+| M3 — Cross-platform desktop and release | Now | 18 | 15 | 2 | 51% |
 | M4 — Device integration | Later | 5 | 3 | 17 | 20% |
-| M5 — Optional | Later | 33 | 29 | 82 | 23% |
+| M5 — Optional | Later | 35 | 27 | 82 | 24% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -39,11 +39,11 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S02](sprints/S02.md) | 2026-10-15 to 2026-10-28 | 3/3 | 0 | 100% |
 | [S03](sprints/S03.md) | 2026-10-07 to 2026-10-28 | 32/32 | 0 | 100% |
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
-| [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/32 | 2 | 84% |
-| **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 15/40 | 21 | 38% |
+| [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
+| **[S06](sprints/S06.md)** (current) | 2026-11-26 to 2026-12-09 | 17/45 | 21 | 38% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 7/21 | 6 | 33% |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 1/21 | 3 | 5% |
-| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 0/25 | 12 | 0% |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/21 | 2 | 10% |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/25 | 11 | 4% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 0/15 | 6 | 0% |
 | [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 0/14 | 0 | 0% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/14 | 0 | 7% |
@@ -156,22 +156,27 @@ and delete).
 State on 2026-11-10: `v3.1.0` brings FILE-008 undo for copy, overwrite, move and trash to the core,
 the CLI and the web UI, and copies that lose no data when canceled or failed.
 
-| Order | Task | What is left | Sprint |
-|---|---|---|---|
-| 1 | REL-001 | Authenticode credentials and validation, Apple signing and notarization, Google Play key | S06 |
-| 2 | TAURI-018 | Explorer smoke (`scripts/release/explorer.cjs`) on every pull request and 10 scheduled runs; job in `ci.yml` since 2026-11-15 | S05 |
-| 3 | CORE-022 | Daemon and app logs free of noise from normal conditions (`/tmp` without permission, temporary files, teardown) | S06 |
-| 4 | TAURI-019 | Done on 2026-12-02: daemon without a console and tray icon checked on Windows 11 (TAURI-020) | — |
-| 5 | TAURI-012 | Regression matrix by hand: Windows round ran on 3.11.0 (2026-12-02, follow-ups in TAURI-021); background toast, SmartScreen and macOS left | S06 |
-| 6 | CORE-014 | "Open with" and opening files on Windows and macOS, checked in the TAURI-012 round | S06 |
-| 7 | TAURI-017 | Retry as administrator on Windows through UAC; waits for the REL-001 certificate | — |
-| 8 | CLI-002 | `wing update` finds no binaries in WingDrive releases (Done on 2026-11-05) | — |
-| 9 | FILE-008 | Done on 2026-11-12: every Explorer undo goes through the core journal (#378) | — |
-| 10 | TAURI-000 | Closes when REL-001, TAURI-018 and TAURI-012 close | S06 |
-
 The AppImage and the Windows installers have signed updates since `v3.4.0`. Since `v3.5.0`,
 Authenticode signing of the Windows installers turns on when the credentials are set. That keeps
-REL-001 and the per-platform validation in progress.
+REL-001 in progress until 2026-12-02.
+
+State on 2026-12-02: Windows and Android are supported platforms since `v3.12.0`, after a hand
+test of the installed 3.11.0 on a clean Windows 11 (TAURI-012 Windows round, follow-ups in
+TAURI-021, Done). macOS ships a preview `.dmg` for Apple silicon since `v3.7.0` (ad hoc signed, not
+notarized), and iOS an unsigned `.ipa` for SideStore or AltStore since `v3.10.0`. REL-001 is Done:
+every tag signs what has a credential (updater, APK and AAB) and warns for the rest; the Apple and
+Microsoft credentials themselves are REL-002.
+
+| Order | Task | State on 2026-12-02 | Sprint |
+|---|---|---|---|
+| 1 | REL-001 | Done on 2026-12-02 | S06 |
+| 2 | REL-002 | Apple Developer ID and Authenticode credentials (To Do, needs the author) | S08 |
+| 3 | TAURI-018 | Explorer smoke runs on every pull request; left: page errors fail it, 10 scheduled runs in a row (4 so far, 2026-11-28 to 12-01), required check | S06 |
+| 4 | CORE-022 | Done | — |
+| 5 | TAURI-012 | Windows Done (3.11.0 round and the TAURI-021 retest); left: macOS, CI terminal state, the background toast and SmartScreen | S06 |
+| 6 | CORE-014 | Windows checked on 2026-12-02; macOS left | S06 |
+| 7 | TAURI-017 | Retry as administrator shows up on Windows (W23); the UAC prompt and the signed helper are left (REL-002) | S06 |
+| 8 | TAURI-000 | Closes when TAURI-012 and TAURI-018 close | S06 |
 
 M3 closes with TAURI-012 Done on Windows and macOS, and a signed release on every platform that has
 a credential.
@@ -189,6 +194,11 @@ Contracts and critical regressions go into M2; M3 closes integration and gates w
 for the core, 75% for the desktop, 60% for the CLI and 60% for the React interface, plus 80% of
 changed production lines. They are future targets, checked by the full report, with no code excluded
 to raise the average. The epic closes with every child Done and evidence on main.
+
+Measured on `main` at `a8cf40e` (2026-12-02): core 66.1%, desktop 89.2%, CLI 78.2%, interface
+54.9%, changed production lines 91.7%. The final floors of COV-11 (core 65%, desktop 100%, CLI 75%,
+interface 60%) are met for core and CLI only, and the core denominator fell from 95,463 to 83,276
+lines since 2026-11-29 without a recorded reason.
 
 ## Later — M4: Device integration
 
@@ -248,6 +258,13 @@ List: `cargo run --bin task-validator -- list --milestone M5 --status "To Do"`.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | `.tasks/` audit against `main`, the releases and CI: REL-001, CORE-025, CLOUD-003 and MOB-020 Done; INTG-001 criteria restored (their 2026-11-28 edit was lost); CORE-014 Windows, TAURI-012 Windows and SETS-000 items checked; coverage measured on `main` in COV-03 to COV-06, COV-11 and COV-13; S05 leftovers moved to S06 |
+| 2026-12-02 | Release `v3.12.0` (#655): Windows and Android leave beta, iOS badge in the README; the Windows retest closes TAURI-021 (#652 to #654) |
+| 2026-12-01 | Releases `v3.10.0` (#637: unsigned iPhone build, devices no longer "Offline", mobile fixes) and `v3.11.0` (#639: the server image is published again) |
+| 2026-11-28 | Release `v3.9.0` (#602): source search, Android background sync, Play preparation (#598), FSYNC (#599, #601), `wing` JSON (#600) |
+| 2026-11-26 | Releases `v3.8.1` (#552: sync between devices) and `v3.8.2` (#556: full reconciliation of each device's data, LSYNC-024) |
+| 2026-11-25 | Release `v3.8.0` (#549): adapter store (#541 to #548) |
+| 2026-11-24 | Releases `v3.7.0` (#532: macOS `.dmg`, Flatpak, server archives, one `SHA256SUMS`; 3.6.0 and 3.6.1 were tagged and never published) and `v3.7.1` (#534: Settings > General loads again) |
 | 2026-12-02 | Windows round of TAURI-012 on 3.11.0 in a Windows 11 virtual machine: eight fixes (#640 to #647), TAURI-019 and TAURI-020 Done, follow-ups in TAURI-021 |
 | 2026-11-28 | Planning text in English: board tables, the roadmap and the open sprints S06 to S14 translated; closed sprints S03 to S05 keep their logs as written. |
 | 2026-11-20 | `v3.6.0` preparation: local operations, favorites, tags and trash in the Android Explorer (MOB-007, #431), fixes in the desktop, CLI and core. COV-07 stays open. |

@@ -6,7 +6,7 @@ assignee: bernardopg
 priority: High
 tags: [core, platform, file-operations]
 whitepaper: DESIGN-open-with.md
-last_updated: 2026-11-17
+last_updated: 2026-12-02
 related_tasks: [EXPL-004, DESK-004]
 milestone: M3
 sprint: S06
@@ -45,11 +45,17 @@ they can only be verified on those systems; the code locations are listed so the
   - [ ] Filter to `/Applications/` directory (code: `FileOpening.swift:93`, also `/System/Applications` and `~/Applications`)
   - [ ] Open with default via NSWorkspace (code: `FileOpening.swift:118`)
   - [ ] Open with specific app by bundle ID (code: `FileOpening.swift:142`, `:175` for several files)
-- [ ] Windows implementation using COM Shell APIs (needs Windows to verify)
-  - [ ] Query apps using `SHAssocEnumHandlers` (code: `file-opening-windows/src/lib.rs:132`)
-  - [ ] Thread-local COM initialization (code: `file-opening-windows/src/lib.rs:16`)
-  - [ ] Open with default via ShellExecute (code: `file-opening-windows/src/lib.rs:53`)
-  - [ ] Open with specific app via IAssocHandler (code: `file-opening-windows/src/lib.rs:83`, `:116`)
+- [x] Windows implementation using COM Shell APIs (needs Windows to verify)
+      (checked by hand on Windows 11 in the TAURI-012 round on 3.11.0, 2026-12-02: "Open with" lists
+      "Notepad (default)" and opens the file in it)
+  - [x] Query apps using `SHAssocEnumHandlers` (code: `file-opening-windows/src/lib.rs:132`)
+        (code now at `file-opening-windows/src/lib.rs:56`)
+  - [x] Thread-local COM initialization (code: `file-opening-windows/src/lib.rs:16`)
+        (code now at `file-opening-windows/src/lib.rs:19`)
+  - [x] Open with default via ShellExecute (code: `file-opening-windows/src/lib.rs:53`)
+        (code now at `file-opening-windows/src/lib.rs:170`, `:177`)
+  - [x] Open with specific app via IAssocHandler (code: `file-opening-windows/src/lib.rs:83`, `:116`)
+        (code now at `file-opening-windows/src/lib.rs:189`, `:223`)
 - [x] Linux implementation (done with the XDG specifications directly instead of GTK/GIO, see DESK-004)
   - [x] Content type detection: shared-mime-info globs first like GIO, then content sniffing through
         `xdg-mime query filetype` / `file --mime-type` (`file-opening-linux/src/mime_apps.rs:196`, `:223`, `:216`)

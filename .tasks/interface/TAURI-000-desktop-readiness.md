@@ -7,7 +7,7 @@ parent: UI-000
 priority: High
 milestone: M3
 tags: [epic, tauri, desktop, quality]
-last_updated: 2026-11-15
+last_updated: 2026-12-02
 sprint: S06
 ---
 
@@ -45,5 +45,7 @@ Order decided on 2026-11-15, all in S06 unless noted:
 - [x] Run the desktop regression matrix on Linux (TAURI-006)
 - [ ] Run it on macOS and Windows (TAURI-012, M3)
 - [ ] Explorer smoke runs on every pull request (TAURI-018)
-- [ ] Installed apps update themselves from signed releases (REL-001)
+- [x] Installed apps update themselves from signed releases (REL-001)
+      (REL-001 Done on 2026-12-02; the AppImage and the Windows installers update from signed
+      releases since v3.4.0)
 - [x] Verify a production bundle, not only the dev executable (TAURI-011, TAURI-015)

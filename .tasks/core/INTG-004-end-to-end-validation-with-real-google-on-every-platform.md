@@ -6,9 +6,9 @@ assignee: bernardopg
 parent: INTG-000
 priority: High
 milestone: M5
-sprint: S05
+sprint: S06
 tags: [integrations, google, testing, linux, windows, macos, blocked]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 related_tasks: [CLOUD-004, TAURI-012]
 ---
 
@@ -55,3 +55,7 @@ CLOUD-004 was verified against a fake Google (`core/tests/google_integration_tes
 
 - [ ] Every step of the matrix passes on Linux and Windows packages.
 - [ ] Results recorded with versions and dates.
+
+## Sprint (2026-12-02)
+
+Carried over from S05, which ended on 2026-11-25, to S06.

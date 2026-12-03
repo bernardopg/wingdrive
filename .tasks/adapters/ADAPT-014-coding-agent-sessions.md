@@ -9,7 +9,7 @@ milestone: M5
 sprint: S07
 tags: [adapters, ai, agents]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -34,9 +34,12 @@ author's machine: 527 MB, 651 MB and 1.4 GB.
 
 ## Acceptance Criteria
 
-- [ ] Lives in `bernardopg/wingdrive-adapters` under `adapters/<id>/`, created from the template (ADAPT-008), with README, license, icon and tests
+- [x] Lives in `bernardopg/wingdrive-adapters` under `adapters/<id>/`, created from the template (ADAPT-008), with README, license, icon and tests
       (built on the Python template's kit, `wingdrive_adapter.py` 1.0.0, with README EN/PT, the
       registry's Apache-2.0 license, icon and tests. Left: ADAPT-008, the template task, is To Do.)
+      (2026-12-02: `adapters/<id>/` in the registry holds `adapter.toml`, `README.md`,
+      `README.pt.md`, `icon.svg`, `fixtures/`, `tests/` and `sync.py`; the license is the
+      repository's `LICENSE`, and the Python template is `templates/python`)
 - [x] Published through a reviewed pull request that Wingbot's checks (ADAPT-007) pass, like any third-party adapter
       (0.2.0 through bernardopg/wingdrive-adapters#14: Structure, Code scan, Adapter tests and
       Contract harness pass, labeled `ready-for-review`; published in index 16)

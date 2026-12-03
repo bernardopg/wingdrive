@@ -10,7 +10,7 @@ sprint: S06
 tags: [adapters, store, docs, cli]
 depends_on: [ADAPT-003]
 related_tasks: [ADAPT-007]
-last_updated: 2026-11-24
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -25,7 +25,9 @@ check locally what the bots will check, and open a pull request to the registry.
       (2026-11-28: `test` and `validate` exist; `validate` runs the registry's `wingreg check`, see
       ADAPT-007. Left: `init` and `pack`.)
 - [ ] Guidelines in `docs/core/adapter-guidelines.mdx` and on wingdrive.org: naming, privacy (read only, no telemetry, local first), permissions, secrets, tests, review rules and reasons for rejection
-- [ ] Submission flow: issue form or pull request template in the registry with the checklist
+- [x] Submission flow: issue form or pull request template in the registry with the checklist
+      (`.github/pull_request_template.md` in the registry has the checklist: contract and
+      permissions, README sections, icon, tests, tag and version)
 
 ## Acceptance Criteria
 

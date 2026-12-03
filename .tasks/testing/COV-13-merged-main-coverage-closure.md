@@ -9,7 +9,7 @@ milestone: M3
 sprint: S08
 tags: [coverage, testing, ci, carryover]
 related_tasks: [COV-00, COV-11, COV-12]
-last_updated: 2026-11-27
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -44,3 +44,8 @@ COV PRs merged with targeted tests, but full coverage targets remain unproven on
 - Coverage run 45946782013 on branch `test/coverage-floors-elevate` (`bff522b2d`): ratchet OK. Core 57.6% (54424/94413), Desktop 91.8% (8210/8941), CLI 80.5% (6140/7628), Interface 74.5% (5617/7538), shared crates 71.3% (5732/8034).
 - Diagnostics: no warnings in the focused runs; no product defect found, so BUGS.md is unchanged. Two runs failed on infrastructure (packages.microsoft.com 403 during apt, and a Codex usage limit that stopped the delegated slices, finished in the main session).
 
+## Measurement (2026-12-02)
+
+Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): core 66.1%, CLI 78.2%, desktop 89.2%,
+interface 54.9%. Core and CLI meet their targets on this SHA; desktop and interface do not. Three
+consecutive passes and the PR-scope ratchet are not recorded yet.

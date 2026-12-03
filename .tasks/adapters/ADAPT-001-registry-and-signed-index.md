@@ -9,7 +9,7 @@ milestone: M5
 sprint: S06
 tags: [adapters, store, registry, security]
 related_tasks: [ADAPT-004, ADAPT-007]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -36,3 +36,9 @@ and a later push to the adapter repository changes nothing until the registry mo
 - [x] The publish workflow produces `index.json` and a signature that `minisign -V` accepts
 - [x] A tampered index or archive fails verification in a unit test of the daemon (ADAPT-004)
 - [ ] Docs in `docs/core/adapter-store.mdx` describe the format, trust levels and signing
+
+## State (2026-12-02)
+
+The registry publishes the signed index as a release asset (`index-17`: `index.json`,
+`index.json.minisig` and the three adapters). `https://wingdrive.org/adapters/index.json` still
+answers 404, so the criterion stays open.

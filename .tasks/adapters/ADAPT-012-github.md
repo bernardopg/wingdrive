@@ -9,7 +9,7 @@ milestone: M5
 sprint: S07
 tags: [adapters, github, api]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 ## Description
@@ -38,7 +38,10 @@ account `bernardopg`.
 
 ## Acceptance Criteria
 
-- [ ] Lives in `bernardopg/wingdrive-adapters` under `adapters/<id>/`, created from the template (ADAPT-008), with README, license, icon and tests
+- [x] Lives in `bernardopg/wingdrive-adapters` under `adapters/<id>/`, created from the template (ADAPT-008), with README, license, icon and tests
+      (2026-12-02: `adapters/<id>/` in the registry holds `adapter.toml`, `README.md`,
+      `README.pt.md`, `icon.svg`, `fixtures/`, `tests/` and `sync.py`; the license is the
+      repository's `LICENSE`, and the Python template is `templates/python`)
 - [x] Published through a reviewed pull request that Wingbot's checks (ADAPT-007) pass, like any third-party adapter
       (1.0.4 through bernardopg/wingdrive-adapters#13: Structure, Code scan, Adapter tests and
       Contract harness pass, Wingbot's comment shows them; published in index 15)
