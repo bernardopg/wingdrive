@@ -680,7 +680,16 @@ impl TagManager {
 		// Analyze tag co-occurrence patterns
 		let usage_patterns = self.usage_analyzer.get_frequent_co_occurrences(10).await?;
 
+		// Co-occurrence is recorded in both directions, so each pair comes back twice.
+		let mut seen_pairs = std::collections::HashSet::new();
 		for (tag1_id, tag2_id, count) in usage_patterns {
+			let pair = (
+				std::cmp::min(tag1_id, tag2_id),
+				std::cmp::max(tag1_id, tag2_id),
+			);
+			if !seen_pairs.insert(pair) {
+				continue;
+			}
 			// Check if these tags should be related
 			if count > 5 && !self.are_tags_related(tag1_id, tag2_id).await? {
 				patterns.push(OrganizationalPattern {

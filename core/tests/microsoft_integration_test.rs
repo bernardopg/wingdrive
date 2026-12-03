@@ -302,3 +302,136 @@ async fn onedrive_sign_in_rotation_custom_client_and_removal() -> TestResult {
 		.is_none());
 	Ok(())
 }
+
+async fn rpc(
+	core: &Arc<Core>,
+	library: &wing_core::library::Library,
+	method: &str,
+	payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+	wing_core::infra::daemon::rpc::RpcServer::execute_json_operation(
+		method,
+		Some(library.id()),
+		payload,
+		core,
+	)
+	.await
+}
+
+/// The Microsoft operations the desktop app calls, through the daemon's RPC entry point.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn microsoft_operations_through_rpc() -> TestResult {
+	let (_fake, base_url) = start_fake().await;
+	std::env::set_var("WINGDRIVE_MICROSOFT_ENDPOINTS_BASE", &base_url);
+	std::env::set_var("WINGDRIVE_MICROSOFT_CLIENT_ID", APP_CLIENT);
+
+	let temp = TempDir::new()?;
+	let core = Arc::new(Core::new(temp.path().join("data")).await?);
+	let library = core
+		.libraries
+		.create_library("Microsoft RPC", None, core.context.clone())
+		.await?;
+
+	let clients = rpc(
+		&core,
+		&library,
+		"query:integrations.microsoft.client",
+		json!({}),
+	)
+	.await?;
+	assert_eq!(clients["app"]["client_id"], APP_CLIENT);
+	assert!(clients["custom_client_id"].is_null());
+	let error = rpc(
+		&core,
+		&library,
+		"action:integrations.microsoft.set_client.input",
+		json!({ "client_id": "not-a-guid" }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("00000000-0000"), "{error}");
+	let saved = rpc(
+		&core,
+		&library,
+		"action:integrations.microsoft.set_client.input",
+		json!({ "client_id": OWN_CLIENT.to_uppercase() }),
+	)
+	.await?;
+	assert_eq!(
+		saved["custom_client_id"], OWN_CLIENT,
+		"the ID is stored lowercase"
+	);
+	let cleared = rpc(
+		&core,
+		&library,
+		"action:integrations.microsoft.set_client.input",
+		json!({ "client_id": null }),
+	)
+	.await?;
+	assert!(cleared["custom_client_id"].is_null());
+
+	let started = rpc(
+		&core,
+		&library,
+		"action:integrations.microsoft.connect.input",
+		json!({ "mode": "app", "login_hint": null }),
+	)
+	.await?;
+	let url = url::Url::parse(started["auth_url"].as_str().unwrap())?;
+	let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+	assert_eq!(query["client_id"], APP_CLIENT);
+	let callback = query["redirect_uri"].replace("localhost", "127.0.0.1");
+	reqwest::get(format!(
+		"{callback}?code=code-carla&state={}",
+		query["state"]
+	))
+	.await?;
+	let session_id: uuid::Uuid = serde_json::from_value(started["session_id"].clone())?;
+	let ConnectStatus::Completed { account } = wait_for(&core, library.id(), session_id).await?
+	else {
+		panic!("sign-in failed");
+	};
+
+	let unmounted = rpc(
+		&core,
+		&library,
+		"action:integrations.onedrive.mount.input",
+		json!({ "account_id": account.id, "mounted": false }),
+	)
+	.await?;
+	assert!(unmounted["drive"].is_null());
+	let fingerprint = account.drive.clone().expect("drive").fingerprint;
+	assert!(core
+		.context
+		.volume_manager
+		.get_volume(&VolumeFingerprint(fingerprint.clone()))
+		.await
+		.is_none());
+	let mounted = rpc(
+		&core,
+		&library,
+		"action:integrations.onedrive.mount.input",
+		json!({ "account_id": account.id, "mounted": true }),
+	)
+	.await?;
+	assert_eq!(mounted["drive"]["mounted"], true);
+	assert_eq!(mounted["drive"]["identifier"], "carla@outlook.com");
+	assert!(core
+		.context
+		.volume_manager
+		.get_volume(&VolumeFingerprint(fingerprint))
+		.await
+		.is_some());
+	let error = rpc(
+		&core,
+		&library,
+		"action:integrations.onedrive.mount.input",
+		json!({ "account_id": "ms-nobody", "mounted": true }),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("ms-nobody"), "{error}");
+
+	core.shutdown().await?;
+	Ok(())
+}

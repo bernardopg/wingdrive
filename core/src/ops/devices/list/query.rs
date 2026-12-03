@@ -7,7 +7,7 @@ use crate::{
 	infra::query::{LibraryQuery, QueryError, QueryResult},
 };
 use iroh::Watcher;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{EntityTrait, QueryOrder};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
@@ -98,16 +98,9 @@ impl LibraryQuery for ListLibraryDevicesQuery {
 		// Get current device ID for comparison
 		let current_device_id = get_current_device_id();
 
-		// Build query to fetch devices from database
-		let mut query = crate::infra::db::entities::device::Entity::find();
-
-		// Filter out offline devices if requested
-		if !self.input.include_offline {
-			query = query.filter(crate::infra::db::entities::device::Column::IsOnline.eq(true));
-		}
-
-		// Execute query
-		let device_models = query
+		// Fetch every device: the `is_online` column can be stale, so the online-only
+		// filter runs below, once the network state has decided who is online.
+		let device_models = crate::infra::db::entities::device::Entity::find()
 			.order_by_desc(crate::infra::db::entities::device::Column::LastSeenAt)
 			.all(db)
 			.await?;
@@ -236,6 +229,10 @@ impl LibraryQuery for ListLibraryDevicesQuery {
 					result.push(device);
 				}
 			}
+		}
+
+		if !self.input.include_offline {
+			result.retain(|device| device.is_online);
 		}
 
 		Ok(result)
