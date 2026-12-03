@@ -1,7 +1,7 @@
 ---
 id: COV-14
 title: "Cover the server (`wing-server`)"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium
@@ -27,15 +27,15 @@ Scope: `apps/server/`.
 - [x] List the files with the most uncovered lines in the component from the latest Coverage run.
 - [x] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
       collector already use.
-- [ ] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
+- [x] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
       reproduces it.
-- [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
+- [x] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
 ## Acceptance Criteria
 
-- [ ] The component reaches 75% of instrumented lines in a full Coverage run on `main`.
-- [ ] The measured denominator does not shrink, except for files that stop being production code.
-- [ ] Each defect found has a regression test that fails without its fix.
+- [x] The component reaches 75% of instrumented lines in a full Coverage run on `main`.
+- [x] The measured denominator does not shrink, except for files that stop being production code.
+- [x] Each defect found has a regression test that fails without its fix.
 
 ## 2026-12-03
 
@@ -74,3 +74,9 @@ Defects found: none in the server.
 
 Open: the floor in `scripts/coverage-floors.json` (the coordinator raises it) and the full-run
 criterion.
+
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): Server goes from 61.1% (250 / 409) to 77.1% (334 / 433). The denominator grew, so no line left the
+measurement. The tests found no defect in the server; the server needed a refactor of `main` into testable functions (PR #664). The floor in `scripts/coverage-floors.json` is now 0.5 points under the
+measured value.

@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, ci]
-last_updated: 2026-12-02
+last_updated: 2026-12-03
 ---
 
 ## Description
@@ -68,3 +68,10 @@ Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): every component is
 floor. Against the final floors: core 66.1% (65%), CLI 78.2% (75%) and changed production lines
 91.7% (80%) pass; desktop 89.2% (100%) and interface 54.9% (60%) do not. The core denominator fell
 from 95,463 to 83,276 lines on 2026-11-29, when the report stopped counting Rust test code.
+
+## Floors raised 2026-12-03
+
+After Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03), every component floor in `scripts/coverage-floors.json` sits 0.5 points under its
+measured value: core 68.4, desktop 91.2, CLI 77.8, server 76.6, mobile 85.0, shared crates 82.3,
+interface 64.6, TypeScript client 92.8, other packages 99.5. The changed-lines check of that run
+read 90.2% (1,022 / 1,133). The final floors criterion stays open only for desktop (100%).

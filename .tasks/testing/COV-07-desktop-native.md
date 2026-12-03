@@ -547,3 +547,9 @@ The 100% criterion stays open.
   `admin/tests/mod.rs` and `crates/wing-elevate`.
 - The instrumented runs above: `WingDrive` 354 passed, 1 failed (the `wing-daemon`
   precondition), 3 ignored; the two GTK tests on Xvfb passed; the crate tests passed.
+
+## Full Coverage run 2026-12-03
+
+Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03) measures the desktop component at 91.7% (6,540 / 7,131), up from 90.2% before PR #665. The
+100% criterion stays open; the remaining lines and their reasons are listed in the round of
+2026-12-03 above. The floor is now 91.2%.
