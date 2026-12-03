@@ -221,42 +221,24 @@ impl Syncable for Model {
 				let active = ActiveModel {
 					id: NotSet,
 					uuid: Set(uuid),
-					entry_uuid: Set(serde_json::from_value(
-						data.get("entry_uuid")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					content_identity_uuid: Set(serde_json::from_value(
-						data.get("content_identity_uuid")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					notes: Set(serde_json::from_value(
-						data.get("notes")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					favorite: Set(serde_json::from_value(
-						data.get("favorite")
-							.cloned()
-							.unwrap_or(serde_json::Value::Bool(false)),
-					)
-					.unwrap()),
-					hidden: Set(serde_json::from_value(
-						data.get("hidden")
-							.cloned()
-							.unwrap_or(serde_json::Value::Bool(false)),
-					)
-					.unwrap()),
-					custom_data: Set(serde_json::from_value(
-						data.get("custom_data")
-							.cloned()
-							.unwrap_or(serde_json::json!({})),
-					)
-					.unwrap()),
+					entry_uuid: Set(super::sync_field(data, "entry_uuid")?),
+					content_identity_uuid: Set(super::sync_field(data, "content_identity_uuid")?),
+					notes: Set(super::sync_field(data, "notes")?),
+					favorite: Set(super::sync_field_or(
+						data,
+						"favorite",
+						serde_json::Value::Bool(false),
+					)?),
+					hidden: Set(super::sync_field_or(
+						data,
+						"hidden",
+						serde_json::Value::Bool(false),
+					)?),
+					custom_data: Set(super::sync_field_or(
+						data,
+						"custom_data",
+						serde_json::json!({}),
+					)?),
 					created_at: Set(chrono::Utc::now().into()),
 					updated_at: Set(chrono::Utc::now().into()),
 				};

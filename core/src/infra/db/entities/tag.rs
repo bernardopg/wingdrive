@@ -327,102 +327,27 @@ impl Syncable for Model {
 				let active = ActiveModel {
 					id: NotSet, // Database PK, not synced
 					uuid: Set(uuid),
-					canonical_name: Set(serde_json::from_value(
-						data.get("canonical_name")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					display_name: Set(serde_json::from_value(
-						data.get("display_name")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					formal_name: Set(serde_json::from_value(
-						data.get("formal_name")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					abbreviation: Set(serde_json::from_value(
-						data.get("abbreviation")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					aliases: Set(serde_json::from_value(
-						data.get("aliases")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					namespace: Set(serde_json::from_value(
-						data.get("namespace")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					tag_type: Set(serde_json::from_value(
-						data.get("tag_type")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					color: Set(serde_json::from_value(
-						data.get("color")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					icon: Set(serde_json::from_value(
-						data.get("icon").cloned().unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					description: Set(serde_json::from_value(
-						data.get("description")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					is_organizational_anchor: Set(serde_json::from_value(
-						data.get("is_organizational_anchor")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					privacy_level: Set(serde_json::from_value(
-						data.get("privacy_level")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					search_weight: Set(serde_json::from_value(
-						data.get("search_weight")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					attributes: Set(serde_json::from_value(
-						data.get("attributes")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
-					composition_rules: Set(serde_json::from_value(
-						data.get("composition_rules")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					canonical_name: Set(super::sync_field(data, "canonical_name")?),
+					display_name: Set(super::sync_field(data, "display_name")?),
+					formal_name: Set(super::sync_field(data, "formal_name")?),
+					abbreviation: Set(super::sync_field(data, "abbreviation")?),
+					aliases: Set(super::sync_field(data, "aliases")?),
+					namespace: Set(super::sync_field(data, "namespace")?),
+					tag_type: Set(super::sync_field(data, "tag_type")?),
+					color: Set(super::sync_field(data, "color")?),
+					icon: Set(super::sync_field(data, "icon")?),
+					description: Set(super::sync_field(data, "description")?),
+					is_organizational_anchor: Set(super::sync_field(
+						data,
+						"is_organizational_anchor",
+					)?),
+					privacy_level: Set(super::sync_field(data, "privacy_level")?),
+					search_weight: Set(super::sync_field(data, "search_weight")?),
+					attributes: Set(super::sync_field(data, "attributes")?),
+					composition_rules: Set(super::sync_field(data, "composition_rules")?),
 					created_at: Set(chrono::Utc::now().into()), // Local timestamp
 					updated_at: Set(chrono::Utc::now().into()), // Local timestamp
-					created_by_device: Set(serde_json::from_value(
-						data.get("created_by_device")
-							.cloned()
-							.unwrap_or(serde_json::Value::Null),
-					)
-					.unwrap()),
+					created_by_device: Set(super::sync_field(data, "created_by_device")?),
 				};
 
 				// Idempotent upsert: insert or update based on UUID

@@ -332,40 +332,21 @@ impl Syncable for Model {
 				}
 				// If content-scoped, no ownership enforcement needed
 
-				let applied_context: Option<String> = serde_json::from_value(
-					data.get("applied_context")
-						.cloned()
-						.unwrap_or(serde_json::Value::Null),
-				)
-				.unwrap();
+				let applied_context: Option<String> = super::sync_field(data, "applied_context")?;
 
-				let applied_variant: Option<String> = serde_json::from_value(
-					data.get("applied_variant")
-						.cloned()
-						.unwrap_or(serde_json::Value::Null),
-				)
-				.unwrap();
+				let applied_variant: Option<String> = super::sync_field(data, "applied_variant")?;
 
-				let confidence: f32 = serde_json::from_value(
-					data.get("confidence")
-						.cloned()
-						.unwrap_or(serde_json::Value::from(1.0)),
-				)
-				.unwrap();
+				let confidence: f32 =
+					super::sync_field_or(data, "confidence", serde_json::Value::from(1.0))?;
 
-				let source: String = serde_json::from_value(
-					data.get("source")
-						.cloned()
-						.unwrap_or(serde_json::Value::String("sync".to_string())),
-				)
-				.unwrap();
+				let source: String = super::sync_field_or(
+					data,
+					"source",
+					serde_json::Value::String("sync".to_string()),
+				)?;
 
-				let instance_attributes: Option<Json> = serde_json::from_value(
-					data.get("instance_attributes")
-						.cloned()
-						.unwrap_or(serde_json::Value::Null),
-				)
-				.unwrap();
+				let instance_attributes: Option<Json> =
+					super::sync_field(data, "instance_attributes")?;
 
 				let version: i64 = serde_json::from_value(
 					data.get("version")

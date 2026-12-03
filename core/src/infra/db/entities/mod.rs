@@ -115,3 +115,15 @@ pub(crate) fn sync_field<T: serde::de::DeserializeOwned>(
 	serde_json::from_value(data.get(name).cloned().unwrap_or(serde_json::Value::Null))
 		.map_err(|e| sea_orm::DbErr::Custom(format!("Invalid {name}: {e}")))
 }
+
+/// Reads one field of a synced row, using `default` when the field is missing.
+///
+/// Like [`sync_field`], a value of the wrong type is an error that names the field.
+pub(crate) fn sync_field_or<T: serde::de::DeserializeOwned>(
+	data: &serde_json::Map<String, serde_json::Value>,
+	name: &str,
+	default: serde_json::Value,
+) -> Result<T, sea_orm::DbErr> {
+	serde_json::from_value(data.get(name).cloned().unwrap_or(default))
+		.map_err(|e| sea_orm::DbErr::Custom(format!("Invalid {name}: {e}")))
+}
