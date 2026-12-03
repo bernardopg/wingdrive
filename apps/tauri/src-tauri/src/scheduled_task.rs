@@ -53,8 +53,29 @@ fn windows_argument(value: &str) -> String {
 	quoted
 }
 
-/// The task definition that runs `daemon_path --data-dir data_dir` when the user logs in.
-pub fn task_xml(daemon_path: &Path, data_dir: &Path) -> String {
+/// The account the task belongs to, as `DOMAIN\user`, from the environment of the user's session.
+pub fn current_user() -> Option<String> {
+	let user = std::env::var("USERNAME")
+		.ok()
+		.filter(|user| !user.is_empty())?;
+	let domain = std::env::var("USERDOMAIN")
+		.or_else(|_| std::env::var("COMPUTERNAME"))
+		.ok()
+		.filter(|domain| !domain.is_empty());
+	Some(match domain {
+		Some(domain) => format!("{domain}\\{user}"),
+		None => user,
+	})
+}
+
+/// The task definition that runs `daemon_path --data-dir data_dir` when `user` logs in.
+///
+/// The logon trigger and the principal name `user`. A logon trigger without a user fires for
+/// anyone who logs in, and only an administrator may register that: the app runs without
+/// elevation, so `schtasks /Create` failed with "Access is denied". A task the user registers
+/// for themselves can also be deleted by the uninstaller, which runs without elevation too.
+pub fn task_xml(daemon_path: &Path, data_dir: &Path, user: &str) -> String {
+	let user = xml_escape(user);
 	let command = xml_escape(&windows_argument(&daemon_path.to_string_lossy()));
 	let arguments = xml_escape(&format!(
 		"--data-dir {}",
@@ -69,10 +90,12 @@ pub fn task_xml(daemon_path: &Path, data_dir: &Path) -> String {
   <Triggers>
     <LogonTrigger>
       <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
     </LogonTrigger>
   </Triggers>
   <Principals>
     <Principal>
+      <UserId>{user}</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
@@ -147,6 +170,7 @@ mod tests {
 		let xml = task_xml(
 			&PathBuf::from(r"C:\Program Files\WingDrive\wing-daemon.exe"),
 			&PathBuf::from(r"C:\Users\Ana & Bia\AppData\Roaming\WingDrive"),
+			r"PC-ANA\Ana & Bia",
 		);
 		assert!(xml.contains(
 			r#"<Command>&quot;C:\Program Files\WingDrive\wing-daemon.exe&quot;</Command>"#
@@ -155,6 +179,12 @@ mod tests {
 			r#"<Arguments>--data-dir &quot;C:\Users\Ana &amp; Bia\AppData\Roaming\WingDrive&quot;</Arguments>"#
 		));
 		assert!(xml.contains("<LogonTrigger>"));
+		// Trigger and principal name the user, so a user without elevation can register it.
+		assert_eq!(
+			xml.matches(r"<UserId>PC-ANA\Ana &amp; Bia</UserId>")
+				.count(),
+			2
+		);
 		// No raw ampersand is left: every one starts an entity.
 		assert!(!xml.contains("& "));
 	}

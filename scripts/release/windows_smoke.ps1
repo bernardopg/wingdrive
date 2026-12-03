@@ -20,6 +20,8 @@ $dataDir = Join-Path $workRoot "wingdrive-smoke-$Kind-data"
 $msiLog = Join-Path $workRoot "wingdrive-smoke-$Kind.log"
 $daemonTask = 'WingDriveDaemon'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
+# A daemon left running for the NSIS uninstall, which has to stop it to delete its files.
+$uninstallDaemon = $null
 
 Add-Type -TypeDefinition @'
 using System;
@@ -69,6 +71,7 @@ function Assert-ExitCode([int]$Code, [string]$Step) {
 function Stop-InstalledProcesses {
     Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } |
+        Where-Object { -not $uninstallDaemon -or $_.Id -ne $uninstallDaemon.Id } |
         ForEach-Object {
             $_.Kill()
             $_.WaitForExit(10000) | Out-Null
@@ -167,6 +170,15 @@ try {
     $daemonPath = Join-Path $installDir 'wing-daemon.exe'
     & schtasks.exe /Create /TN $daemonTask /TR "`"$daemonPath`"" /SC ONCE /ST 23:59 /F | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not register the $daemonTask scheduled task" }
+
+    if ($Kind -eq 'nsis') {
+        # Windows does not let the uninstaller delete a running program or the libraries it
+        # loaded. Before the uninstaller stopped the daemon, wing-daemon.exe and its DLLs stayed.
+        $uninstallDaemon = Start-Process -FilePath $daemonPath -PassThru -WindowStyle Hidden `
+            -ArgumentList @('--data-dir', "`"$dataDir-uninstall`"", '--instance', 'release-smoke-uninstall')
+        Start-Sleep -Seconds 5
+        if ($uninstallDaemon.HasExited) { throw "The daemon for the uninstall check exited with code $($uninstallDaemon.ExitCode)" }
+    }
 } finally {
     Stop-InstalledProcesses
     Uninstall-Bundle
@@ -174,11 +186,18 @@ try {
 
 # The NSIS uninstaller copies itself to a temporary folder and returns before it finishes.
 $deadline = (Get-Date).AddSeconds(60)
-while ((Test-Path -LiteralPath (Join-Path $installDir 'WingDrive.exe')) -and (Get-Date) -lt $deadline) {
+$programs = 'WingDrive.exe', 'wing-daemon.exe' | ForEach-Object { Join-Path $installDir $_ }
+while (($programs | Where-Object { Test-Path -LiteralPath $_ }) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 1
 }
-if (Test-Path -LiteralPath (Join-Path $installDir 'WingDrive.exe')) {
-    throw "WingDrive.exe is still present after the $Kind uninstall"
+if ($uninstallDaemon -and -not $uninstallDaemon.HasExited) {
+    $uninstallDaemon.Kill()
+    throw 'The NSIS uninstaller left the running daemon in place'
+}
+foreach ($program in $programs) {
+    if (Test-Path -LiteralPath $program) {
+        throw "$(Split-Path -Leaf $program) is still present after the $Kind uninstall"
+    }
 }
 & schtasks.exe /Query /TN $daemonTask 2>$null | Out-Null
 if ($LASTEXITCODE -eq 0) {

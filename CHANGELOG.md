@@ -7,9 +7,17 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Windows: "Install as persistent service" registers the `WingDriveDaemon` task without
+  administrator rights. The task fired at any user's login, which only an administrator may
+  register, so the app failed with "Access is denied". It now fires at the current user's
+  login, and the uninstaller, which runs without elevation, can remove it.
 - Windows: the installer stops a running daemon before it replaces it, and starts it again
   through the `WingDriveDaemon` task. With "Keep running in the background" on, or after a start
   at login, a manual install reported success and kept the old `wing-daemon.exe`.
+- Windows: uninstalling WingDrive while the daemon runs removes all its files. The uninstaller
+  ended the `WingDriveDaemon` task without waiting for the daemon to exit, so `wing-daemon.exe`
+  and the libraries it loaded stayed in the install folder. It now stops the daemon first, as
+  the installer does.
 - Windows: a path typed in the path bar opens. `C:\Users\wing\Docs` typed while browsing
   `C:\Users` became `/C:\Users/C:\Users\wing\Docs`, which Windows rejects with "The filename,
   directory name, or volume label syntax is incorrect". Drive and network paths are absolute,
@@ -74,6 +82,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 - The Windows smoke installs the NSIS bundle a second time over a running daemon and fails when
   the daemon is left in place.
+- The Windows smoke leaves a daemon running for the NSIS uninstall and fails when the daemon or
+  `wing-daemon.exe` remains.
 - `windows-bundle.yml` registers the `WingDriveDaemon` task after each install and fails when the
   uninstaller leaves it behind.
 - `windows-bundle.yml` checks the import tables of the installed files and of the command line
