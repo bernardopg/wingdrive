@@ -203,7 +203,7 @@ impl Syncable for Model {
 		let results = query.all(db).await?;
 
 		let mut sync_results = Vec::new();
-		for umt in results {
+		'rows: for umt in results {
 			let mut json = match umt.to_sync_json() {
 				Ok(j) => j,
 				Err(e) => {
@@ -222,7 +222,7 @@ impl Syncable for Model {
 						uuid = %umt.uuid,
 						"Failed to convert FK to UUID for user_metadata_tag"
 					);
-					continue;
+					continue 'rows;
 				}
 			}
 

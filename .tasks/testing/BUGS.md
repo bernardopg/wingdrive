@@ -1,5 +1,15 @@
 # Bugs encontrados na ampliação de cobertura
 
+## A synced media row with a field of the wrong type panics the daemon
+
+- Reproduced on 2026-12-03 in `core/src/infra/db/entities/{image,video,audio}_media_data.rs`, `Syncable::apply_shared_change`. A shared change from a peer with an array where an integer belongs (`iso`, `fps_num`, `audio_sample_rate`, and every other optional field) hit `serde_json::from_value(...).unwrap()` and panicked the task applying sync changes. It should reject that change with an error and write nothing.
+- The three entities read optional fields through `entities::sync_field`, which returns `DbErr::Custom("Invalid <field>: …")`; the apply then fails with `ApplyError::DatabaseError` and inserts no row. The cases `image_rejects_a_non_integer_iso`, `video_rejects_a_non_integer_frame_rate` and `audio_rejects_a_non_integer_sample_rate` in `core/tests/database_migration/media_sync.rs` panicked at the `unwrap` before the fix. The change removes the 54 copies of the parse code, so these files have fewer instrumented lines.
+
+## Sync backfill sends rows whose foreign key could not be converted
+
+- Reproduced on 2026-12-03 in `core/src/infra/db/entities/collection_entry.rs`, `Syncable::query_for_sync`. A collection membership whose entry has no UUID cannot be expressed to a peer, and the code logged "Failed to convert FK to UUID" and meant to skip the row. The `continue` only left the loop over foreign keys, so the row was still sent with the local integer `entry_id`, which means nothing on the peer.
+- The same loop had the same defect in `wing_group.rs`, `wing_item.rs` and `user_metadata_tag.rs` (`continue`) and in `location.rs` (`break`, with a log line that says "skipping location"); `tag_relationship.rs` was already correct. All five now continue the outer row loop. The regression `collection_backfill_skips_membership_without_a_portable_entry_id` in `core/tests/database_migration/relationships.rs` failed before the fix with two rows, one carrying `entry_id: 1`. The other four entities share the fix but have no dedicated test yet.
+
 ## Failed storage queries disappear from mobile Browse
 
 - Location `apps/mobile/src/screens/browse/components/LocationsGroup.tsx` and `VolumesGroup.tsx`, in `LocationsGroup` and `VolumesGroup`.

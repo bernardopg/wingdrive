@@ -103,3 +103,15 @@ pub use tag_closure::ActiveModel as TagClosureActive;
 pub use tag_relationship::ActiveModel as TagRelationshipActive;
 pub use tag_usage_pattern::ActiveModel as TagUsagePatternActive;
 pub use user_metadata_tag::ActiveModel as UserMetadataTagActive;
+
+/// Reads one optional field of a synced row, treating a missing field as `null`.
+///
+/// A peer can send a value of the wrong type; this returns an error that names
+/// the field instead of panicking while the change is applied.
+pub(crate) fn sync_field<T: serde::de::DeserializeOwned>(
+	data: &serde_json::Map<String, serde_json::Value>,
+	name: &str,
+) -> Result<T, sea_orm::DbErr> {
+	serde_json::from_value(data.get(name).cloned().unwrap_or(serde_json::Value::Null))
+		.map_err(|e| sea_orm::DbErr::Custom(format!("Invalid {name}: {e}")))
+}

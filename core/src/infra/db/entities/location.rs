@@ -217,7 +217,7 @@ impl Syncable for Model {
 		// Convert to sync format with FK mapping
 		let mut sync_results = Vec::new();
 
-		for location in results {
+		'rows: for location in results {
 			// Serialize to JSON
 			let mut json = match location.to_sync_json() {
 				Ok(j) => j,
@@ -238,7 +238,7 @@ impl Syncable for Model {
 						fk_field = fk.local_field,
 						"Failed to convert FK to UUID, skipping location"
 					);
-					break;
+					continue 'rows;
 				}
 			}
 
