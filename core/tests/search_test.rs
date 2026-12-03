@@ -1200,3 +1200,418 @@ async fn test_uppercase_extensions_keep_their_real_path() -> anyhow::Result<()> 
 	harness.shutdown().await?;
 	Ok(())
 }
+
+async fn rpc(
+	harness: &IndexingHarness,
+	method: &str,
+	payload: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+	wing_core::infra::daemon::rpc::RpcServer::execute_json_operation(
+		method,
+		Some(harness.library.id()),
+		payload,
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)
+}
+
+fn tag_search(query: &str, include: Vec<uuid::Uuid>, exclude: Vec<uuid::Uuid>) -> FileSearchInput {
+	FileSearchInput {
+		query: query.to_string(),
+		scope: SearchScope::Library,
+		mode: if query.is_empty() {
+			SearchMode::Fast
+		} else {
+			SearchMode::Normal
+		},
+		filters: SearchFilters {
+			tags: Some(wing_core::ops::search::input::TagFilter { include, exclude }),
+			..Default::default()
+		},
+		sort: SortOptions::default(),
+		pagination: PaginationOptions::default(),
+	}
+}
+
+fn names_of(output: &wing_core::ops::search::output::FileSearchOutput) -> Vec<String> {
+	let mut names: Vec<String> = output.results.iter().map(|r| r.file.name.clone()).collect();
+	names.sort();
+	names
+}
+
+#[tokio::test]
+async fn test_tag_filters_include_all_and_exclude_any_tag() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("search_tag_filters")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("tagged").await?;
+	location
+		.write_file("report final.txt", "final words")
+		.await?;
+	location
+		.write_file("report draft.txt", "draft words")
+		.await?;
+	location
+		.write_file("report copy.txt", "draft words")
+		.await?;
+	location.write_file("notes.txt", "notes").await?;
+	location.index("Tagged", IndexMode::Content).await?;
+
+	let entry = |name: &'static str| {
+		let db = harness.library.db().conn().clone();
+		async move {
+			use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+			let entry = wing_core::infra::db::entities::entry::Entity::find()
+				.filter(wing_core::infra::db::entities::entry::Column::Name.eq(name))
+				.one(&db)
+				.await?
+				.ok_or_else(|| anyhow::anyhow!("{name} is not indexed"))?;
+			let content = wing_core::infra::db::entities::content_identity::Entity::find_by_id(
+				entry.content_id.expect("content indexing identifies files"),
+			)
+			.one(&db)
+			.await?
+			.expect("content identity row");
+			anyhow::Ok((entry.uuid.unwrap(), content.uuid.unwrap()))
+		}
+	};
+	let (final_entry, _) = entry("report final").await?;
+	let (_, draft_content) = entry("report draft").await?;
+	let create = |name: &str, apply_to: serde_json::Value| {
+		rpc(
+			&harness,
+			"action:tags.create.input",
+			serde_json::json!({ "canonical_name": name, "aliases": [], "apply_to": apply_to }),
+		)
+	};
+	let keep: uuid::Uuid = serde_json::from_value(
+		create(
+			"keep",
+			serde_json::json!({ "type": "EntryUuid", "ids": [final_entry] }),
+		)
+		.await?["tag_id"]
+			.clone(),
+	)?;
+	// Tagging the content tags both files that share it.
+	let draft: uuid::Uuid = serde_json::from_value(
+		create(
+			"draft",
+			serde_json::json!({ "type": "Content", "ids": [draft_content] }),
+		)
+		.await?["tag_id"]
+			.clone(),
+	)?;
+	let unused = uuid::Uuid::new_v4();
+
+	for query in ["report", ""] {
+		let only_keep = execute_search(&harness, tag_search(query, vec![keep], vec![])).await?;
+		assert_eq!(names_of(&only_keep), ["report final"], "query {query:?}");
+		let drafts = execute_search(&harness, tag_search(query, vec![draft], vec![])).await?;
+		assert_eq!(
+			names_of(&drafts),
+			["report copy", "report draft"],
+			"query {query:?}"
+		);
+		let not_draft = execute_search(&harness, tag_search(query, vec![], vec![draft])).await?;
+		let names = names_of(&not_draft);
+		assert!(names.contains(&"report final".to_string()), "{names:?}");
+		assert!(
+			!names
+				.iter()
+				.any(|name| name == "report draft" || name == "report copy"),
+			"query {query:?}: {names:?}"
+		);
+		let both = execute_search(&harness, tag_search(query, vec![keep, draft], vec![])).await?;
+		assert!(both.results.is_empty(), "every included tag is required");
+		let unknown = execute_search(&harness, tag_search(query, vec![unused], vec![])).await?;
+		assert!(unknown.results.is_empty());
+		let excluded_all =
+			execute_search(&harness, tag_search(query, vec![keep], vec![keep])).await?;
+		assert!(excluded_all.results.is_empty());
+	}
+
+	harness.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn test_invalid_search_input_is_refused() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("search_invalid_input")
+		.disable_watcher()
+		.build()
+		.await?;
+	let base = || tag_search("report", vec![], vec![]);
+	let mut cases = Vec::new();
+	let mut input = base();
+	input.query = "   ".to_string();
+	cases.push((input, "Query cannot be empty"));
+	let mut input = base();
+	input.query = "x".repeat(1001);
+	cases.push((input, "cannot exceed 1000 characters"));
+	let mut input = base();
+	input.pagination.limit = 0;
+	cases.push((input, "greater than 0"));
+	let mut input = base();
+	input.pagination.limit = 1001;
+	cases.push((input, "cannot exceed 1000"));
+	let mut input = base();
+	input.filters.date_range = Some(DateRangeFilter {
+		field: DateField::ModifiedAt,
+		start: Some(chrono::Utc::now()),
+		end: Some(chrono::Utc::now() - chrono::Duration::days(1)),
+	});
+	cases.push((input, "start must be before end"));
+	let mut input = base();
+	input.filters.size_range = Some(SizeRangeFilter {
+		min: Some(10),
+		max: Some(1),
+	});
+	cases.push((input, "min must be less than max"));
+	for (input, message) in cases {
+		let error = execute_search(&harness, input)
+			.await
+			.unwrap_err()
+			.to_string();
+		assert!(error.contains(message), "expected {message:?}, got {error}");
+	}
+
+	harness.shutdown().await?;
+	Ok(())
+}
+
+/// A location whose folder name is a prefix of another location's folder name
+/// (`docs` and `docs-archive`) must not decide how the other one is searched.
+#[tokio::test]
+async fn test_search_routing_does_not_match_sibling_folder_prefixes() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("search_routing_prefix")
+		.disable_watcher()
+		.build()
+		.await?;
+
+	// `docs` is a location that is not indexed, so searches in it use the ephemeral index.
+	let docs = harness.temp_path().join("docs");
+	tokio::fs::create_dir_all(&docs).await?;
+	tokio::fs::write(docs.join("loose.txt"), "loose").await?;
+	rpc(
+		&harness,
+		"action:locations.add.input",
+		serde_json::json!({
+			"path": WingPath::local(docs.clone()),
+			"name": "Docs",
+			"mode": "None",
+			"job_policies": null,
+		}),
+	)
+	.await?;
+
+	// `docs-archive` is fully indexed.
+	let archive = harness.create_test_location("docs-archive").await?;
+	archive.write_file("ledger.txt", "ledger").await?;
+	archive.index("Archive", IndexMode::Shallow).await?;
+
+	let path_search = |path: std::path::PathBuf| FileSearchInput {
+		query: "ledger".to_string(),
+		scope: SearchScope::Path {
+			path: WingPath::local(path),
+		},
+		mode: SearchMode::Normal,
+		filters: SearchFilters::default(),
+		sort: SortOptions::default(),
+		pagination: PaginationOptions::default(),
+	};
+	let in_archive = execute_search(&harness, path_search(archive.path().to_path_buf())).await?;
+	assert_eq!(
+		in_archive.index_type,
+		IndexType::Persistent,
+		"docs-archive is indexed; the docs location must not claim it"
+	);
+	assert_eq!(names_of(&in_archive), ["ledger"]);
+
+	// The location that is not indexed is still searched through the ephemeral index.
+	index_ephemeral(&harness, docs.clone(), IndexScope::Recursive).await?;
+	let mut loose = path_search(docs.clone());
+	loose.query = "loose".to_string();
+	let in_docs = execute_search(&harness, loose).await?;
+	assert_eq!(in_docs.index_type, IndexType::Ephemeral);
+	assert_eq!(in_docs.results.len(), 1);
+
+	harness.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn test_redundancy_and_date_filters_narrow_persistent_results() -> anyhow::Result<()> {
+	use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+	let harness = IndexingHarnessBuilder::new("search_redundancy_filters")
+		.disable_watcher()
+		.build()
+		.await?;
+	let location = harness.create_test_location("single-copy").await?;
+	location.write_file("budget plan.txt", "numbers").await?;
+	location.write_file("trip plan.txt", "places").await?;
+	let single = location
+		.index("Single copy", IndexMode::Content)
+		.await?
+		.uuid;
+	let elsewhere = harness.create_test_location("elsewhere").await?;
+	elsewhere
+		.write_file("other plan.txt", "elsewhere stuff")
+		.await?;
+	let elsewhere = elsewhere.index("Elsewhere", IndexMode::Content).await?.uuid;
+
+	// Every file lives on one volume, the one the test folder is on.
+	let db = harness.library.db().conn();
+	let entry = wing_core::infra::db::entities::entry::Entity::find()
+		.filter(wing_core::infra::db::entities::entry::Column::Name.eq("budget plan"))
+		.one(db)
+		.await?
+		.expect("budget plan is indexed");
+	let volume = wing_core::infra::db::entities::volume::Entity::find_by_id(
+		entry.volume_id.expect("indexed files record their volume"),
+	)
+	.one(db)
+	.await?
+	.expect("volume row");
+
+	let search = |filters: SearchFilters| FileSearchInput {
+		query: "plan".to_string(),
+		scope: SearchScope::Library,
+		mode: SearchMode::Normal,
+		filters,
+		sort: SortOptions::default(),
+		pagination: PaginationOptions::default(),
+	};
+	let count = |filters: SearchFilters| {
+		let input = search(filters);
+		let harness = &harness;
+		async move { anyhow::Ok(execute_search(harness, input).await?.results.len()) }
+	};
+
+	assert_eq!(count(SearchFilters::default()).await?, 3);
+	let cases: Vec<(SearchFilters, usize)> = vec![
+		(
+			SearchFilters {
+				at_risk: Some(true),
+				..Default::default()
+			},
+			3,
+		),
+		(
+			SearchFilters {
+				at_risk: Some(false),
+				..Default::default()
+			},
+			0,
+		),
+		(
+			SearchFilters {
+				min_volume_count: Some(2),
+				..Default::default()
+			},
+			0,
+		),
+		(
+			SearchFilters {
+				max_volume_count: Some(1),
+				..Default::default()
+			},
+			3,
+		),
+		(
+			SearchFilters {
+				on_volumes: Some(vec![volume.uuid]),
+				..Default::default()
+			},
+			3,
+		),
+		(
+			SearchFilters {
+				not_on_volumes: Some(vec![volume.uuid]),
+				..Default::default()
+			},
+			0,
+		),
+		(
+			SearchFilters {
+				not_on_volumes: Some(vec![uuid::Uuid::new_v4()]),
+				..Default::default()
+			},
+			3,
+		),
+		(
+			SearchFilters {
+				file_types: Some(vec!["TXT".to_string()]),
+				size_range: Some(SizeRangeFilter {
+					min: Some(1),
+					max: Some(6),
+				}),
+				..Default::default()
+			},
+			1,
+		),
+		(
+			SearchFilters {
+				date_range: Some(DateRangeFilter {
+					field: DateField::IndexedAt,
+					start: Some(chrono::Utc::now() - chrono::Duration::days(1)),
+					end: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+				}),
+				..Default::default()
+			},
+			3,
+		),
+		(
+			SearchFilters {
+				date_range: Some(DateRangeFilter {
+					field: DateField::CreatedAt,
+					start: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+					end: None,
+				}),
+				..Default::default()
+			},
+			0,
+		),
+		(
+			SearchFilters {
+				date_range: Some(DateRangeFilter {
+					field: DateField::AccessedAt,
+					start: None,
+					end: Some(chrono::Utc::now() - chrono::Duration::days(365 * 100)),
+				}),
+				..Default::default()
+			},
+			0,
+		),
+		(
+			SearchFilters {
+				locations: Some(vec![single]),
+				..Default::default()
+			},
+			2,
+		),
+		(
+			SearchFilters {
+				locations: Some(vec![single, elsewhere]),
+				..Default::default()
+			},
+			3,
+		),
+		(
+			SearchFilters {
+				locations: Some(vec![uuid::Uuid::new_v4()]),
+				..Default::default()
+			},
+			0,
+		),
+	];
+	for (filters, expected) in cases {
+		let described = format!("{filters:?}");
+		assert_eq!(count(filters).await?, expected, "{described}");
+	}
+
+	harness.shutdown().await?;
+	Ok(())
+}
