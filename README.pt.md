@@ -21,8 +21,9 @@
   <a href="https://aur.archlinux.org/packages/wingdrive-bin/"><img src="https://img.shields.io/aur/version/wingdrive-bin?logo=archlinux&logoColor=white&label=AUR&color=1793d1" alt="AUR"/></a>
   <img src="https://img.shields.io/badge/Linux-suportado-2ea44f?logo=linux&logoColor=white" alt="Linux: suportado"/>
   <img src="https://img.shields.io/badge/macOS-pr%C3%A9via-d97706?logo=apple&logoColor=white" alt="macOS: prévia"/>
-  <img src="https://img.shields.io/badge/Windows-beta-d97706?logo=windows&logoColor=white" alt="Windows: beta"/>
-  <img src="https://img.shields.io/badge/Android-beta-d97706?logo=android&logoColor=white" alt="Android: beta"/>
+  <img src="https://img.shields.io/badge/Windows-supported-2ea44f?logo=windows&logoColor=white" alt="Windows: supported"/>
+  <img src="https://img.shields.io/badge/Android-supported-2ea44f?logo=android&logoColor=white" alt="Android: supported"/>
+  <img src="https://img.shields.io/badge/iOS-preview-d97706?logo=apple&logoColor=white" alt="iOS: preview"/>
   <a href="https://github.com/sponsors/bernardopg"><img src="https://img.shields.io/badge/patrocinar-%E2%99%A5-db2777?logo=githubsponsors&logoColor=white" alt="Patrocinar"/></a>
 </p>
 
@@ -50,11 +51,11 @@ discos externos e volumes de nuvem numa biblioteca só. Os arquivos ficam onde e
 tudo rápido de navegar, buscar e reconhecer entre os seus aparelhos. Sem conta, sem telemetria, sem
 servidor central.
 
-> **Alpha.** O Linux é a plataforma suportada, inclusive como gerenciador de arquivos padrão.
-> Windows e Android saem em beta. No Android, o Explorer copia, move, renomeia e manda para a lixeira
+> **Alpha.** Linux, Windows e Android são suportados, e o Linux também como gerenciador de arquivos padrão.
+> No Android, o Explorer copia, move, renomeia e manda para a lixeira
 > arquivos locais, e o app pode continuar sincronizando com os dispositivos pareados em segundo plano.
 > O macOS em Apple silicon sai como `.dmg` de prévia, assinado ad hoc e ainda sem
-> notarização. A milestone M3 trata das releases desktop para Windows e macOS.
+> notarização, e o iPhone como `.ipa` de prévia, que o SideStore ou o AltStore assinam no telefone. A milestone M3 trata das releases desktop para Windows e macOS.
 
 ## Instalação
 
@@ -62,9 +63,10 @@ servidor central.
 |---|---|
 | Arch Linux e derivados | `yay -S wingdrive-bin` (estável), ou `yay -S wingdrive-nightly` para todo release, inclusive alpha, beta e rc |
 | Qualquer Linux (x86_64) | AppImage, `.deb` ou pacote Flatpak em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
-| Windows 10 e 11 (x64), beta | `.exe` ou `.msi` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). O SmartScreen pode avisar quando a versão sai sem assinatura Authenticode |
+| Windows 10 e 11 (x64) | `.exe` ou `.msi` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). O SmartScreen pode avisar quando a versão sai sem assinatura Authenticode |
 | macOS em Apple silicon, prévia | `.dmg` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). Ainda sem notarização: rode `xattr -dr com.apple.quarantine /Applications/WingDrive.app` uma vez depois de copiar o app |
-| Android (ARM64), beta | APK em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
+| Android (ARM64) | APK em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
+| iPhone (iOS 18 ou mais novo), prévia | `.ipa` sem assinatura em [Releases](https://github.com/bernardopg/wingdrive/releases/latest), assinado no telefone pelo [SideStore](https://sidestore.io) ou AltStore com um Apple ID gratuito ([guia](https://wingdrive.org/pt/docs/installation/)) |
 | Servidor sem interface | `docker run -d -p 8080:8080 -v wingdrive-data:/data ghcr.io/bernardopg/wingdrive/server`, ou o arquivo `wing-server` para Linux x86_64 em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | Linha de comando | `wing` vem em todo pacote desktop e no arquivo `wing-server`; no Windows há também `wing-<versão>-windows-x64.zip` com `wing.exe` e `wing-daemon.exe` |
 | A partir do código | `just setup && just dev-desktop` ([guia](./docs/readme/installation.md)) |
@@ -194,7 +196,7 @@ tokens do próprio WingDrive.
 | **M2** · feito | Integração como gerenciador de arquivos padrão no Linux e Explorer com painel duplo (F3). Falta o acompanhamento de cobertura do desktop |
 | **M3** · agora | Releases desktop para Windows e macOS. Linux e Windows já têm atualização assinada, o macOS sai como `.dmg` de prévia, e a notarização e a validação nas plataformas continuam |
 | **M4** | Sync de arquivos entre aparelhos, links públicos de compartilhamento, Wingdrop para aparelhos próximos, Tailscale |
-| **M5** | Busca semântica, extensões WASM, criptografia em repouso, melhorias no beta do Android e releases para iOS |
+| **M5** | Busca semântica, extensões WASM, criptografia em repouso, melhorias no Android e releases para iOS |
 
 O plano vivo, sprint a sprint, está em [`.tasks/`](./.tasks/ROADMAP.md).
 

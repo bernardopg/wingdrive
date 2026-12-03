@@ -3,21 +3,43 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.12.0 — 2026-12-02
+
+Windows and Android leave beta. This release fixes what a full hand test of 3.11.0 found on a
+clean Windows 11: the daemon starts without the Visual C++ runtime, copies and renames show up in
+the listing at once, and many smaller faults in the app, the installers and `wing` are gone.
+
+### Highlights
+
+- Windows and Android are supported platforms.
+- Windows: the daemon starts on a Windows that never had the Visual C++ runtime (#640).
+- Windows: files made by copy, paste and duplicate, and files renamed outside WingDrive, appear
+  in the listing with their name at once (#641).
+- Windows: the installer replaces a running daemon and starts it again (#652).
+
+### Changed
+
+- Windows and Android leave beta. The README, the documentation and wingdrive.org list both as
+  supported. The README also has an iOS badge and an install line for the preview `.ipa`.
 
 ### Fixed
 
 - Windows: "Install as persistent service" registers the `WingDriveDaemon` task without
   administrator rights. The task fired at any user's login, which only an administrator may
   register, so the app failed with "Access is denied". It now fires at the current user's
-  login, and the uninstaller, which runs without elevation, can remove it.
+  login, and the uninstaller, which runs without elevation, can remove it (#654).
+- Windows: the file watcher pairs the two events of a rename. It took the new name for the old
+  one and reported it removed 100 ms later, so files written by a copy, a paste or a duplicate
+  were missing from the listing, and a rename outside WingDrive kept the old name (#641).
+- Windows: the icons of the Views menu show on light themes. The pairing dialog scrolls when the
+  window is short and no longer sits under the top bar (#645).
 - Windows: the installer stops a running daemon before it replaces it, and starts it again
   through the `WingDriveDaemon` task. With "Keep running in the background" on, or after a start
-  at login, a manual install reported success and kept the old `wing-daemon.exe`.
+  at login, a manual install reported success and kept the old `wing-daemon.exe` (#652, #654).
 - Windows: uninstalling WingDrive while the daemon runs removes all its files. The uninstaller
   ended the `WingDriveDaemon` task without waiting for the daemon to exit, so `wing-daemon.exe`
   and the libraries it loaded stayed in the install folder. It now stops the daemon first, as
-  the installer does.
+  the installer does (#654).
 - Windows: a path typed in the path bar opens. `C:\Users\wing\Docs` typed while browsing
   `C:\Users` became `/C:\Users/C:\Users\wing\Docs`, which Windows rejects with "The filename,
   directory name, or volume label syntax is incorrect". Drive and network paths are absolute,
@@ -27,11 +49,9 @@ version in the workspace manifests and the matching `v*` git tag.
   so nothing seemed to happen.
 - The desktop app no longer holds its daemon settings while a request waits for its reply, so a
   slow request cannot stop the requests behind it when the daemon restarts.
-- The job panel names copy and move jobs after their file ("Copying 'notes.txt'"). The copy
-  action queued its job without the action details the panel reads, so every copy showed as
-  "Copying 'items'" and a move as a copy.
-- The "Daemon Did Not Start" screen shows the exit code of a daemon that stopped during startup.
-  The app dropped that process before the screen asked, so a missing DLL showed no cause.
+- The job panel names copy and move jobs after their file ("Copying 'notes.txt'"), not the
+  whole path. The copy action queued its job without the action details the panel reads, so
+  every copy showed as "Copying 'items'" and a move as a copy (#645, #653).
 - Windows: uninstalling WingDrive removes the `WingDriveDaemon` scheduled task. The task lives in
   Task Scheduler, outside the install folder, so both the NSIS and the MSI uninstaller left it
   behind, and it tried to start a daemon that was gone at every login. An update keeps the task.
