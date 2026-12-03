@@ -783,8 +783,8 @@ impl WingPath {
 			Self::Cloud { .. } => Ok(self.clone()), // Cloud paths are already resolved
 			Self::Content { content_id } => {
 				use crate::infra::db::entities::{
-					content_identity, device, location, ContentIdentity, Device, DirectoryPaths,
-					Entry, Location,
+					content_identity, device, entry_closure, location, ContentIdentity, Device,
+					DirectoryPaths, Entry, EntryClosure, Location,
 				};
 				use sea_orm::{ColumnTrait, EntityTrait, ModelTrait, QueryFilter};
 
@@ -806,13 +806,23 @@ impl WingPath {
 					.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?;
 
 				for entry in entries {
-					let loc = Location::find()
-						.filter(location::Column::EntryId.eq(entry.id))
-						.one(db)
+					// The location's root is the entry itself or one of its ancestors.
+					let mut roots: Vec<i32> = EntryClosure::find()
+						.filter(entry_closure::Column::DescendantId.eq(entry.id))
+						.all(db)
+						.await
+						.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?
+						.into_iter()
+						.map(|row| row.ancestor_id)
+						.collect();
+					roots.push(entry.id);
+					let locations = Location::find()
+						.filter(location::Column::EntryId.is_in(roots))
+						.all(db)
 						.await
 						.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?;
 
-					if let Some(loc) = loc {
+					for loc in locations {
 						let dev = Device::find_by_id(loc.device_id)
 							.one(db)
 							.await
