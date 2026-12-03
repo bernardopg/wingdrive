@@ -152,3 +152,115 @@ impl DeviceConnection {
 		Ok(decrypted)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::service::network::{device::DeviceType, utils::identity::NetworkFingerprint};
+
+	fn connection(
+		keys: SessionKeys,
+	) -> (DeviceConnection, mpsc::UnboundedReceiver<OutgoingMessage>) {
+		let node_id = iroh::SecretKey::generate().public();
+		let info = DeviceInfo {
+			device_id: Uuid::new_v4(),
+			device_name: "Phone".to_string(),
+			device_slug: "phone".to_string(),
+			device_type: DeviceType::Mobile,
+			os_version: "14".to_string(),
+			app_version: "3.12.0".to_string(),
+			network_fingerprint: NetworkFingerprint {
+				node_id: node_id.to_string(),
+				public_key_hash: "hash".to_string(),
+			},
+			last_seen: Utc::now(),
+		};
+		DeviceConnection::new(node_id, info, keys)
+	}
+
+	#[tokio::test]
+	async fn messages_and_requests_go_through_the_outgoing_channel() {
+		let (connection, mut outgoing) = connection(SessionKeys::from_shared_secret(vec![7; 32]));
+		assert!(connection.is_valid());
+		assert_eq!(connection.stats.bytes_sent, 0);
+
+		connection
+			.send_message("sync", b"hello".to_vec())
+			.await
+			.unwrap();
+		let sent = outgoing.recv().await.unwrap();
+		assert_eq!(sent.protocol, "sync");
+		assert_eq!(sent.data, b"hello");
+		assert!(sent.response_channel.is_none());
+
+		let answer = tokio::spawn(async move {
+			let request = outgoing.recv().await.unwrap();
+			assert_eq!(request.protocol, "messaging");
+			request
+				.response_channel
+				.expect("a request waits for a reply")
+				.send(Ok(b"pong".to_vec()))
+				.unwrap();
+			outgoing
+		});
+		let reply = connection
+			.send_request("messaging", b"ping".to_vec())
+			.await
+			.unwrap();
+		assert_eq!(reply, b"pong");
+
+		// A request whose reply channel is dropped times out instead of hanging.
+		let mut outgoing = answer.await.unwrap();
+		let dropper = tokio::spawn(async move {
+			drop(outgoing.recv().await);
+			outgoing
+		});
+		let error = connection
+			.send_request("messaging", Vec::new())
+			.await
+			.unwrap_err();
+		assert!(matches!(error, NetworkingError::Timeout(_)), "{error}");
+
+		// Once the connection task is gone, nothing can be sent.
+		drop(dropper.await.unwrap());
+		assert!(!connection.is_valid());
+		assert!(matches!(
+			connection.send_message("sync", Vec::new()).await,
+			Err(NetworkingError::ConnectionFailed(_))
+		));
+		assert!(matches!(
+			connection.send_request("sync", Vec::new()).await,
+			Err(NetworkingError::ConnectionFailed(_))
+		));
+	}
+
+	#[test]
+	fn encryption_round_trips_between_paired_keys_and_stats_accumulate() {
+		let secret = vec![42u8; 32];
+		let (mut ours, _rx) = connection(SessionKeys::from_shared_secret(secret.clone()));
+		let (theirs, _rx2) = connection(SessionKeys::from_shared_secret(secret).swap_keys());
+
+		let plain = b"a message longer than the thirty-two byte key".to_vec();
+		let sealed = ours.encrypt(&plain).unwrap();
+		assert_ne!(sealed, plain);
+		assert_eq!(sealed.len(), plain.len());
+		assert_eq!(theirs.decrypt(&sealed).unwrap(), plain);
+		// Our own receive key is not the key we sent with.
+		assert_ne!(ours.decrypt(&sealed).unwrap(), plain);
+
+		let before = ours.stats.last_activity;
+		ours.update_stats(10, 4);
+		ours.update_stats(5, 1);
+		assert_eq!(ours.stats.bytes_sent, 15);
+		assert_eq!(ours.stats.bytes_received, 5);
+		assert!(ours.stats.last_activity >= before);
+	}
+
+	#[test]
+	fn expired_session_keys_invalidate_the_connection() {
+		let mut keys = SessionKeys::from_shared_secret(vec![1; 32]);
+		keys.expires_at = Some(Utc::now() - chrono::Duration::seconds(1));
+		let (connection, _rx) = connection(keys);
+		assert!(!connection.is_valid());
+	}
+}

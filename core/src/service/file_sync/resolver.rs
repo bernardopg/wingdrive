@@ -594,4 +594,155 @@ mod tests {
 
 		assert_eq!(paths(&ops.source_to_target.to_copy), ["b.bin"]);
 	}
+
+	fn sorted(entries: &[EntryWithPath]) -> Vec<&str> {
+		let mut names = paths(entries);
+		names.sort();
+		names
+	}
+
+	#[tokio::test]
+	async fn first_bidirectional_sync_copies_each_side_and_flags_files_on_both() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		db.migrate().await.unwrap();
+		let resolver = SyncResolver::new(Arc::new(db.conn().clone()));
+		let mut both = conduit(true);
+		both.sync_mode = "bidirectional".into();
+
+		let source = HashMap::from([
+			item("shared.txt", false, 1, Some(1)),
+			item("only-source.txt", false, 2, None),
+		]);
+		let target = HashMap::from([
+			item("shared.txt", false, 1, Some(2)),
+			item("only-target.txt", false, 3, None),
+		]);
+
+		// Without an earlier generation every file counts as changed.
+		let ops = resolver
+			.resolve_bidirectional(&source, &target, &both)
+			.await
+			.unwrap();
+		assert_eq!(sorted(&ops.source_to_target.to_copy), ["only-source.txt"]);
+		let back = ops.target_to_source.expect("bidirectional syncs both ways");
+		assert_eq!(sorted(&back.to_copy), ["only-target.txt"]);
+		assert!(back.to_delete.is_empty());
+		assert_eq!(ops.conflicts.len(), 1);
+		assert_eq!(ops.conflicts[0].relative_path, PathBuf::from("shared.txt"));
+		assert!(matches!(
+			ops.conflicts[0].conflict_type,
+			ConflictType::BothModified
+		));
+	}
+
+	#[test]
+	fn changes_are_entries_indexed_after_the_last_generation() {
+		let resolver = resolver();
+		let (fresh_path, mut fresh) = item("fresh.txt", false, 1, None);
+		let (old_path, mut old) = item("old.txt", false, 1, None);
+		let (unknown_path, mut unknown) = item("unknown.txt", false, 1, None);
+		let synced_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+		fresh.entry.indexed_at = Some(synced_at + chrono::Duration::seconds(10));
+		old.entry.indexed_at = Some(synced_at - chrono::Duration::seconds(10));
+		unknown.entry.indexed_at = None;
+		let entries = HashMap::from([
+			(fresh_path.clone(), fresh),
+			(old_path.clone(), old),
+			(unknown_path.clone(), unknown),
+		]);
+
+		let generation = |completed_at| sync_generation::Model {
+			id: 1,
+			conduit_id: 1,
+			generation: 3,
+			started_at: synced_at - chrono::Duration::hours(1),
+			completed_at,
+			files_copied: 0,
+			files_deleted: 0,
+			conflicts_resolved: 0,
+			bytes_transferred: 0,
+			errors_encountered: 0,
+			verified_at: None,
+			verification_status: "unverified".to_string(),
+		};
+
+		let completed = generation(Some(synced_at));
+		assert_eq!(
+			resolver.detect_changes(&entries, Some(&completed)),
+			HashSet::from([fresh_path.clone()])
+		);
+		// A generation that never completed counts from when it started.
+		let running = generation(None);
+		assert_eq!(
+			resolver.detect_changes(&entries, Some(&running)),
+			HashSet::from([fresh_path, old_path])
+		);
+		assert_eq!(resolver.detect_changes(&entries, None).len(), 3);
+	}
+
+	#[test]
+	fn each_conflict_strategy_picks_its_side() {
+		use crate::service::file_sync::conflict::{
+			ConflictResolution, ConflictResolver, ConflictStrategy,
+		};
+
+		let conflict = |source_secs: i64, target_secs: i64| {
+			let (_, mut source) = item("doc.txt", false, 1, Some(1));
+			let (_, mut target) = item("doc.txt", false, 1, Some(2));
+			source.entry.modified_at = chrono::DateTime::from_timestamp(source_secs, 0).unwrap();
+			target.entry.modified_at = chrono::DateTime::from_timestamp(target_secs, 0).unwrap();
+			SyncConflict {
+				relative_path: PathBuf::from("doc.txt"),
+				source_entry: source.entry,
+				target_entry: target.entry,
+				conflict_type: ConflictType::BothModified,
+			}
+		};
+
+		assert!(matches!(
+			ConflictStrategy::default(),
+			ConflictStrategy::NewestWins
+		));
+		let newest = ConflictResolver::new(ConflictStrategy::NewestWins);
+		assert!(matches!(
+			newest.resolve(conflict(20, 10)),
+			ConflictResolution::UseSource
+		));
+		assert!(matches!(
+			newest.resolve(conflict(10, 20)),
+			ConflictResolution::UseTarget
+		));
+		// A tie keeps the target.
+		assert!(matches!(
+			newest.resolve(conflict(10, 10)),
+			ConflictResolution::UseTarget
+		));
+		assert!(matches!(
+			ConflictResolver::new(ConflictStrategy::SourceWins).resolve(conflict(1, 2)),
+			ConflictResolution::UseSource
+		));
+		assert!(matches!(
+			ConflictResolver::new(ConflictStrategy::TargetWins).resolve(conflict(2, 1)),
+			ConflictResolution::UseTarget
+		));
+		match ConflictResolver::new(ConflictStrategy::CreateConflictFile).resolve(conflict(2, 1)) {
+			ConflictResolution::CreateConflictCopy {
+				original,
+				conflicted,
+			} => {
+				assert_eq!(original.content_id, Some(2));
+				assert_eq!(conflicted.content_id, Some(1));
+			}
+			other => panic!("expected a conflict copy, got {other:?}"),
+		}
+		match ConflictResolver::new(ConflictStrategy::PromptUser).resolve(conflict(2, 1)) {
+			ConflictResolution::PromptUser(conflict) => {
+				assert_eq!(conflict.relative_path, PathBuf::from("doc.txt"))
+			}
+			other => panic!("expected a prompt, got {other:?}"),
+		}
+	}
 }

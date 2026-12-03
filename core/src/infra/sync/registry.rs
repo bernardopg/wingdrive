@@ -1009,6 +1009,320 @@ mod tests {
 		assert!(!is_device_owned("nonexistent").await); // Returns false for unknown
 	}
 
+	fn ok_state(
+		_data: serde_json::Value,
+		_db: Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<(), sea_orm::DbErr>> + Send>> {
+		Box::pin(async { Ok(()) })
+	}
+
+	fn failing_state(
+		_data: serde_json::Value,
+		_db: Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<(), sea_orm::DbErr>> + Send>> {
+		Box::pin(async { Err(sea_orm::DbErr::Custom("disk full".into())) })
+	}
+
+	fn empty_query(
+		_device: Option<uuid::Uuid>,
+		_since: Option<chrono::DateTime<chrono::Utc>>,
+		_cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+		_batch: usize,
+		_db: Arc<DatabaseConnection>,
+	) -> Pin<
+		Box<
+			dyn Future<
+					Output = Result<
+						Vec<(uuid::Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>,
+						sea_orm::DbErr,
+					>,
+				> + Send,
+		>,
+	> {
+		Box::pin(async { Ok(Vec::new()) })
+	}
+
+	fn failing_delete(
+		_uuid: uuid::Uuid,
+		_db: Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<(), sea_orm::DbErr>> + Send>> {
+		Box::pin(async { Err(sea_orm::DbErr::Custom("locked".into())) })
+	}
+
+	fn ok_shared(
+		_entry: SharedChangeEntry,
+		_db: Arc<DatabaseConnection>,
+	) -> Pin<Box<dyn Future<Output = Result<(), sea_orm::DbErr>> + Send>> {
+		Box::pin(async { Ok(()) })
+	}
+
+	fn shared_entry(model_type: &str) -> SharedChangeEntry {
+		let device = uuid::Uuid::new_v4();
+		SharedChangeEntry {
+			hlc: crate::infra::sync::HLC::now(device, &crate::infra::sync::SystemTimeSource),
+			model_type: model_type.to_string(),
+			record_uuid: uuid::Uuid::new_v4(),
+			change_type: crate::infra::sync::ChangeType::Insert,
+			data: serde_json::json!({}),
+		}
+	}
+
+	fn disconnected() -> Arc<DatabaseConnection> {
+		Arc::new(DatabaseConnection::default())
+	}
+
+	#[tokio::test]
+	async fn routing_refuses_unknown_models_and_the_wrong_sync_type() {
+		register_device_owned(
+			"test_registry_owned",
+			"test_registry_owned_rows",
+			ok_state,
+			empty_query,
+			None,
+		)
+		.await;
+		register_shared(
+			"test_registry_shared",
+			"test_registry_shared_rows",
+			ok_shared,
+		)
+		.await;
+
+		assert_eq!(
+			get_table_name("test_registry_owned").await,
+			Some("test_registry_owned_rows")
+		);
+		assert!(is_device_owned("test_registry_owned").await);
+		assert!(!is_device_owned("test_registry_shared").await);
+		assert_eq!(
+			get_model_type_by_table("test_registry_shared_rows"),
+			Some("test_registry_shared")
+		);
+		assert_eq!(get_model_type_by_table("no_such_table"), None);
+		assert!(get_fk_mappings("test_registry_owned").is_none());
+		assert!(get_fk_mappings("no_such_model").is_none());
+		assert!(!has_fk_lookups("test_registry_owned").await);
+		assert!(!has_fk_lookups("no_such_model").await);
+
+		// A device-owned model applies, queries and refuses deletions it cannot handle.
+		apply_state_change("test_registry_owned", serde_json::json!({}), disconnected())
+			.await
+			.unwrap();
+		let rows = query_device_state("test_registry_owned", None, None, None, 5, disconnected())
+			.await
+			.unwrap();
+		assert!(rows.is_empty());
+		let uuid = uuid::Uuid::new_v4();
+		assert!(matches!(
+			apply_deletion("test_registry_owned", uuid, disconnected()).await,
+			Err(ApplyError::MissingDeletionHandler(model)) if model == "test_registry_owned"
+		));
+		// The deletion marker routes to the deletion handler, anything else to the upsert.
+		assert!(matches!(
+			apply_state(
+				"test_registry_owned",
+				uuid,
+				deletion_state(uuid),
+				disconnected()
+			)
+			.await,
+			Err(ApplyError::MissingDeletionHandler(_))
+		));
+		apply_state(
+			"test_registry_owned",
+			uuid,
+			serde_json::json!({"uuid": uuid, "_deleted": false}),
+			disconnected(),
+		)
+		.await
+		.unwrap();
+
+		// Shared changes go to shared models only.
+		apply_shared_change(shared_entry("test_registry_shared"), disconnected())
+			.await
+			.unwrap();
+		assert!(matches!(
+			apply_shared_change(shared_entry("test_registry_owned"), disconnected()).await,
+			Err(ApplyError::WrongSyncType { expected, .. }) if expected == "shared"
+		));
+		assert!(matches!(
+			apply_state_change("test_registry_shared", serde_json::json!({}), disconnected()).await,
+			Err(ApplyError::WrongSyncType { expected, .. }) if expected == "device-owned"
+		));
+		assert!(matches!(
+			apply_deletion("test_registry_shared", uuid, disconnected()).await,
+			Err(ApplyError::WrongSyncType { .. })
+		));
+		assert!(matches!(
+			query_device_state("test_registry_shared", None, None, None, 5, disconnected()).await,
+			Err(ApplyError::WrongSyncType { .. })
+		));
+
+		// Unknown models are named in the error.
+		for result in [
+			apply_state_change("no_such_model", serde_json::json!({}), disconnected()).await,
+			apply_deletion("no_such_model", uuid, disconnected()).await,
+			apply_shared_change(shared_entry("no_such_model"), disconnected()).await,
+		] {
+			assert!(matches!(result, Err(ApplyError::UnknownModel(m)) if m == "no_such_model"));
+		}
+		assert!(matches!(
+			query_device_state("no_such_model", None, None, None, 5, disconnected()).await,
+			Err(ApplyError::UnknownModel(_))
+		));
+		assert!(matches!(
+			lookup_id_by_uuid("no_such_model", uuid, disconnected()).await,
+			Err(ApplyError::UnknownModel(_))
+		));
+		assert!(matches!(
+			lookup_uuid_by_id("no_such_model", 1, disconnected()).await,
+			Err(ApplyError::UnknownModel(_))
+		));
+		assert!(matches!(
+			batch_lookup_ids_by_uuids("no_such_model", [uuid].into(), disconnected()).await,
+			Err(ApplyError::UnknownModel(_))
+		));
+		assert!(matches!(
+			batch_lookup_uuids_by_ids("no_such_model", [1].into(), disconnected()).await,
+			Err(ApplyError::UnknownModel(_))
+		));
+
+		// A model without FK lookups says so instead of guessing.
+		assert!(matches!(
+			lookup_id_by_uuid("test_registry_owned", uuid, disconnected()).await,
+			Err(ApplyError::MissingFkLookup(_))
+		));
+		assert!(matches!(
+			lookup_uuid_by_id("test_registry_owned", 1, disconnected()).await,
+			Err(ApplyError::MissingFkLookup(_))
+		));
+		assert!(matches!(
+			batch_lookup_ids_by_uuids("test_registry_owned", [uuid].into(), disconnected()).await,
+			Err(ApplyError::MissingFkLookup(_))
+		));
+		assert!(matches!(
+			batch_lookup_uuids_by_ids("test_registry_owned", [1].into(), disconnected()).await,
+			Err(ApplyError::MissingFkLookup(_))
+		));
+	}
+
+	#[tokio::test]
+	async fn database_failures_and_missing_handlers_are_reported() {
+		register_device_owned(
+			"test_registry_failing",
+			"test_registry_failing_rows",
+			failing_state,
+			empty_query,
+			Some(failing_delete),
+		)
+		.await;
+		{
+			let mut registry = SYNCABLE_REGISTRY.write().await;
+			let mut owned = SyncableModelRegistration::device_owned(
+				"test_registry_bare",
+				"test_registry_bare_rows",
+				ok_state,
+				empty_query,
+				None,
+			);
+			owned.state_apply_fn = None;
+			owned.state_query_fn = None;
+			registry.insert("test_registry_bare".to_string(), owned);
+			let mut shared = SyncableModelRegistration::shared(
+				"test_registry_bare_shared",
+				"test_registry_bare_shared_rows",
+				ok_shared,
+			);
+			shared.shared_apply_fn = None;
+			registry.insert("test_registry_bare_shared".to_string(), shared);
+		}
+
+		let error = apply_state_change(
+			"test_registry_failing",
+			serde_json::json!({}),
+			disconnected(),
+		)
+		.await
+		.unwrap_err();
+		assert!(
+			matches!(&error, ApplyError::DatabaseError(m) if m.contains("disk full")),
+			"{error}"
+		);
+		let error = apply_deletion(
+			"test_registry_failing",
+			uuid::Uuid::new_v4(),
+			disconnected(),
+		)
+		.await
+		.unwrap_err();
+		assert!(
+			matches!(&error, ApplyError::DatabaseError(m) if m.contains("locked")),
+			"{error}"
+		);
+
+		assert!(matches!(
+			apply_state_change("test_registry_bare", serde_json::json!({}), disconnected()).await,
+			Err(ApplyError::MissingApplyFunction(_))
+		));
+		assert!(matches!(
+			query_device_state("test_registry_bare", None, None, None, 1, disconnected()).await,
+			Err(ApplyError::MissingQueryFunction(_))
+		));
+		assert!(matches!(
+			apply_shared_change(shared_entry("test_registry_bare_shared"), disconnected()).await,
+			Err(ApplyError::MissingApplyFunction(_))
+		));
+		assert_eq!(
+			ApplyError::MissingQueryFunction("x".into()).to_string(),
+			"Missing query function for model: x"
+		);
+	}
+
+	#[tokio::test]
+	async fn registered_models_look_up_and_rebuild_against_a_library_database() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		db.migrate().await.unwrap();
+		let conn = Arc::new(db.conn().clone());
+
+		// Every shared model can be queried on an empty library.
+		let shared = query_all_shared_models(None, 10, conn.clone())
+			.await
+			.unwrap();
+		assert!(shared.values().all(|rows| !rows.is_empty()));
+
+		// FK targets resolve through the registry and find nothing yet.
+		assert!(has_fk_lookups("device").await);
+		let uuid = uuid::Uuid::new_v4();
+		assert_eq!(
+			lookup_id_by_uuid("device", uuid, conn.clone())
+				.await
+				.unwrap(),
+			None
+		);
+		assert_eq!(
+			lookup_uuid_by_id("device", 99, conn.clone()).await.unwrap(),
+			None
+		);
+		assert!(
+			batch_lookup_ids_by_uuids("device", [uuid].into(), conn.clone())
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		assert!(
+			batch_lookup_uuids_by_ids("device", [99].into(), conn.clone())
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		assert!(get_fk_mappings("entry").is_some_and(|m| !m.is_empty()));
+
+		run_post_backfill_rebuilds(conn).await.unwrap();
+	}
+
 	#[tokio::test]
 	async fn test_sync_order_computation() {
 		let order = compute_registry_sync_order().await.unwrap();

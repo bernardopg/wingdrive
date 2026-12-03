@@ -285,4 +285,132 @@ mod tests {
 
 		let _tm = TransactionManager::new(sync_events, event_bus);
 	}
+
+	fn manager() -> TransactionManager {
+		TransactionManager::new(
+			Arc::new(crate::infra::sync::SyncEventBus::default()),
+			Arc::new(EventBus::default()),
+		)
+	}
+
+	#[tokio::test]
+	async fn device_owned_commits_go_to_the_sync_bus() {
+		let tm = manager();
+		let mut sync_rx = tm.sync_events().subscribe();
+		let (library, record, device) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+
+		tm.commit_device_owned(
+			library,
+			"location",
+			record,
+			device,
+			serde_json::json!({"name": "home"}),
+		)
+		.await
+		.unwrap();
+
+		match sync_rx.try_recv().unwrap() {
+			crate::infra::sync::SyncEvent::StateChange {
+				library_id,
+				model_type,
+				record_uuid,
+				device_id,
+				data,
+				..
+			} => {
+				assert_eq!(
+					(library_id, record_uuid, device_id),
+					(library, record, device)
+				);
+				assert_eq!(model_type, "location");
+				assert_eq!(data["name"], "home");
+			}
+			other => panic!("unexpected event {other:?}"),
+		}
+	}
+
+	#[tokio::test]
+	async fn shared_commits_are_logged_with_increasing_clocks_and_broadcast() {
+		let dir = tempfile::tempdir().unwrap();
+		let (library, device) = (Uuid::new_v4(), Uuid::new_v4());
+		let peer_log = crate::infra::sync::PeerLog::open(library, device, dir.path())
+			.await
+			.unwrap();
+		let mut hlc = crate::infra::sync::HLCGenerator::new(
+			device,
+			Arc::new(crate::infra::sync::SystemTimeSource),
+		);
+		let tm = manager();
+		let mut sync_rx = tm.sync_events().subscribe();
+
+		for name in ["first", "second"] {
+			tm.commit_shared(
+				library,
+				"tag",
+				Uuid::new_v4(),
+				crate::infra::sync::ChangeType::Insert,
+				serde_json::json!({ "name": name }),
+				&peer_log,
+				&mut hlc,
+			)
+			.await
+			.unwrap();
+		}
+
+		assert_eq!(peer_log.count().await.unwrap(), 2);
+		let mut clocks = Vec::new();
+		for _ in 0..2 {
+			match sync_rx.try_recv().unwrap() {
+				crate::infra::sync::SyncEvent::SharedChange { library_id, entry } => {
+					assert_eq!(library_id, library);
+					assert_eq!(entry.model_type, "tag");
+					clocks.push(entry.hlc);
+				}
+				other => panic!("unexpected event {other:?}"),
+			}
+		}
+		assert!(clocks[0] < clocks[1]);
+		assert_eq!(peer_log.get_max_hlc().await.unwrap(), Some(clocks[1]));
+	}
+
+	#[tokio::test]
+	async fn deprecated_log_calls_count_per_library_and_announce_bulk_operations() {
+		let tm = manager();
+		let mut events = tm.event_bus().subscribe();
+		let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+
+		assert_eq!(tm.log_change_stubbed(a).await.unwrap(), 1);
+		assert_eq!(tm.log_batch_stubbed(a, 3).await.unwrap(), vec![2, 3, 4]);
+		assert_eq!(tm.log_change_stubbed(b).await.unwrap(), 1);
+		assert!(tm.log_batch_stubbed(b, 0).await.unwrap().is_empty());
+
+		let metadata = BulkOperationMetadata {
+			operation: BulkOperation::BulkDelete {
+				model_type: "entry".to_string(),
+				count: 12,
+			},
+			affected_count: 12,
+			hints: serde_json::json!({}),
+		};
+		assert_eq!(tm.log_bulk_stubbed(a, metadata).await.unwrap(), 5);
+		match events.try_recv().unwrap() {
+			Event::Custom { event_type, data } => {
+				assert_eq!(event_type, "BulkOperationCommitted");
+				assert_eq!(data["affected_count"], 12);
+				assert_eq!(data["operation"]["BulkDelete"]["count"], 12);
+			}
+			other => panic!("unexpected event {other:?}"),
+		}
+
+		let record = Uuid::new_v4();
+		tm.emit_change_event_simple(a, "album", record);
+		match events.try_recv().unwrap() {
+			Event::Custom { event_type, data } => {
+				assert_eq!(event_type, "album_changed");
+				assert_eq!(data["record_id"], serde_json::json!(record));
+				assert_eq!(data["library_id"], serde_json::json!(a));
+			}
+			other => panic!("unexpected event {other:?}"),
+		}
+	}
 }

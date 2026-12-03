@@ -245,3 +245,250 @@ impl Default for RemoteJobCache {
 		Self::new()
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn now() -> DateTime<Utc> {
+		Utc::now()
+	}
+
+	async fn send(cache: &RemoteJobCache, device: Uuid, library: Uuid, event: RemoteJobEvent) {
+		cache
+			.handle_event(device, "Laptop".to_string(), library, event)
+			.await;
+	}
+
+	#[tokio::test]
+	async fn job_events_drive_the_cached_state() {
+		let cache = RemoteJobCache::default();
+		let device = Uuid::new_v4();
+		let library = Uuid::new_v4();
+
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobQueued {
+				job_id: "index".into(),
+				job_type: "indexer".into(),
+				timestamp: now(),
+			},
+		)
+		.await;
+		// A queued job is not active yet.
+		assert!(cache.get_device_jobs(device).await.is_empty());
+
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobStarted {
+				job_id: "index".into(),
+				job_type: "indexer".into(),
+				timestamp: now(),
+			},
+		)
+		.await;
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobProgress {
+				job_id: "index".into(),
+				job_type: "indexer".into(),
+				progress: 0.4,
+				message: Some("walking".into()),
+				generic_progress: None,
+				timestamp: now(),
+			},
+		)
+		.await;
+		let jobs = cache.get_device_jobs(device).await;
+		assert_eq!(jobs.len(), 1);
+		assert_eq!(jobs[0].status, JobStatus::Running);
+		assert_eq!(jobs[0].progress, Some(0.4));
+		assert_eq!(jobs[0].message.as_deref(), Some("walking"));
+		assert_eq!(jobs[0].device_name, "Laptop");
+		assert_eq!(jobs[0].library_id, library);
+
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobPaused {
+				job_id: "index".into(),
+				timestamp: now(),
+			},
+		)
+		.await;
+		assert_eq!(
+			cache.get_device_jobs(device).await[0].status,
+			JobStatus::Paused
+		);
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobResumed {
+				job_id: "index".into(),
+				timestamp: now(),
+			},
+		)
+		.await;
+		assert_eq!(
+			cache.get_device_jobs(device).await[0].status,
+			JobStatus::Running
+		);
+
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobCompleted {
+				job_id: "index".into(),
+				job_type: "indexer".into(),
+				output: JobOutput::Success,
+				timestamp: now(),
+			},
+		)
+		.await;
+		assert!(cache.get_device_jobs(device).await.is_empty());
+		let stored = cache.jobs.read().await[&device]["index"].clone();
+		assert_eq!(stored.status, JobStatus::Completed);
+		assert_eq!(stored.progress, Some(100.0));
+		assert!(stored.completed_at.is_some());
+	}
+
+	#[tokio::test]
+	async fn progress_for_an_unseen_job_creates_it_and_terminal_events_need_a_known_job() {
+		let cache = RemoteJobCache::new();
+		let device = Uuid::new_v4();
+		let library = Uuid::new_v4();
+
+		// Events about jobs the cache never saw do not invent them.
+		for event in [
+			RemoteJobEvent::JobFailed {
+				job_id: "ghost".into(),
+				job_type: "copy".into(),
+				error: "gone".into(),
+				timestamp: now(),
+			},
+			RemoteJobEvent::JobCancelled {
+				job_id: "ghost".into(),
+				job_type: "copy".into(),
+				timestamp: now(),
+			},
+			RemoteJobEvent::JobPaused {
+				job_id: "ghost".into(),
+				timestamp: now(),
+			},
+			RemoteJobEvent::JobResumed {
+				job_id: "ghost".into(),
+				timestamp: now(),
+			},
+			RemoteJobEvent::JobCompleted {
+				job_id: "ghost".into(),
+				job_type: "copy".into(),
+				output: JobOutput::Success,
+				timestamp: now(),
+			},
+		] {
+			send(&cache, device, library, event).await;
+		}
+		assert!(cache.jobs.read().await[&device].is_empty());
+		assert!(cache.last_update.read().await.contains_key(&device));
+
+		// Progress mid-run, without a start event, still shows the job.
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobProgress {
+				job_id: "copy".into(),
+				job_type: "copy".into(),
+				progress: 0.9,
+				message: None,
+				generic_progress: None,
+				timestamp: now(),
+			},
+		)
+		.await;
+		let all = cache.get_all_active_jobs().await;
+		assert_eq!(all.len(), 1);
+		assert_eq!(all[&device][0].job_type, "copy");
+
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobFailed {
+				job_id: "copy".into(),
+				job_type: "copy".into(),
+				error: "disk full".into(),
+				timestamp: now(),
+			},
+		)
+		.await;
+		assert!(cache.get_all_active_jobs().await.is_empty());
+		let failed = cache.jobs.read().await[&device]["copy"].clone();
+		assert_eq!(failed.status, JobStatus::Failed);
+		assert_eq!(failed.error.as_deref(), Some("disk full"));
+	}
+
+	#[tokio::test]
+	async fn cleanup_drops_old_finished_jobs_and_disconnects_drop_the_device() {
+		let cache = RemoteJobCache::new();
+		let device = Uuid::new_v4();
+		let library = Uuid::new_v4();
+		for job in ["old", "recent", "running"] {
+			send(
+				&cache,
+				device,
+				library,
+				RemoteJobEvent::JobStarted {
+					job_id: job.into(),
+					job_type: "indexer".into(),
+					timestamp: now(),
+				},
+			)
+			.await;
+		}
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobCancelled {
+				job_id: "old".into(),
+				job_type: "indexer".into(),
+				timestamp: now() - Duration::hours(2),
+			},
+		)
+		.await;
+		send(
+			&cache,
+			device,
+			library,
+			RemoteJobEvent::JobCancelled {
+				job_id: "recent".into(),
+				job_type: "indexer".into(),
+				timestamp: now(),
+			},
+		)
+		.await;
+		assert_eq!(
+			cache.jobs.read().await[&device]["old"].status,
+			JobStatus::Cancelled
+		);
+
+		cache.cleanup_old_jobs(Duration::hours(1)).await;
+		let mut kept: Vec<_> = cache.jobs.read().await[&device].keys().cloned().collect();
+		kept.sort();
+		assert_eq!(kept, ["recent", "running"]);
+
+		cache.remove_device_jobs(device).await;
+		assert!(cache.get_device_jobs(device).await.is_empty());
+		assert!(!cache.last_update.read().await.contains_key(&device));
+	}
+}

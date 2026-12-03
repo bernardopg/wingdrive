@@ -405,4 +405,155 @@ mod tests {
 		assert!(state.is_ready());
 		assert!(!state.should_buffer());
 	}
+
+	fn state_change(at: DateTime<Utc>) -> BufferedUpdate {
+		BufferedUpdate::StateChange(StateChangeMessage {
+			model_type: "entry".to_string(),
+			record_uuid: Uuid::new_v4(),
+			device_id: Uuid::new_v4(),
+			data: serde_json::json!({}),
+			timestamp: at,
+		})
+	}
+
+	fn shared_change(hlc: HLC) -> BufferedUpdate {
+		BufferedUpdate::SharedChange(SharedChangeEntry {
+			hlc,
+			model_type: "tag".to_string(),
+			record_uuid: Uuid::new_v4(),
+			change_type: crate::infra::sync::ChangeType::Update,
+			data: serde_json::json!({}),
+		})
+	}
+
+	#[test]
+	fn state_predicates_name_each_phase() {
+		assert_eq!(DeviceSyncState::default(), DeviceSyncState::Uninitialized);
+		let backfilling = DeviceSyncState::Backfilling {
+			peer: Uuid::new_v4(),
+			progress: 1,
+		};
+		let catching_up = DeviceSyncState::CatchingUp { buffered_count: 2 };
+		assert!(backfilling.is_backfilling() && !backfilling.is_catching_up());
+		assert!(catching_up.is_catching_up() && !catching_up.is_backfilling());
+		assert!(catching_up.should_buffer());
+		assert!(!DeviceSyncState::Paused.should_buffer());
+		assert!(!DeviceSyncState::Paused.is_ready());
+	}
+
+	#[tokio::test]
+	async fn buffered_updates_pop_oldest_first_across_kinds() {
+		let queue = BufferQueue::new();
+		assert!(queue.is_empty().await);
+		let base = Utc::now();
+		let device = Uuid::new_v4();
+		let early_hlc = HLC {
+			timestamp: (base - chrono::Duration::seconds(30)).timestamp_millis() as u64,
+			counter: 0,
+			device_id: device,
+		};
+		let late_hlc = HLC {
+			counter: 1,
+			..early_hlc
+		};
+
+		queue.push(state_change(base)).await;
+		queue.push(shared_change(late_hlc)).await;
+		queue
+			.push(state_change(base - chrono::Duration::seconds(60)))
+			.await;
+		queue.push(shared_change(early_hlc)).await;
+		assert_eq!(queue.len().await, 4);
+
+		let order: Vec<_> = [
+			queue.pop_ordered().await.unwrap(),
+			queue.pop_ordered().await.unwrap(),
+			queue.pop_ordered().await.unwrap(),
+			queue.pop_ordered().await.unwrap(),
+		]
+		.into_iter()
+		.collect();
+		assert!(
+			order[0].hlc().is_none(),
+			"the minute-old state change first"
+		);
+		assert_eq!(order[1].hlc(), Some(early_hlc));
+		assert_eq!(order[2].hlc(), Some(late_hlc));
+		assert_eq!(order[3].timestamp(), base.timestamp_millis() as u64);
+		assert!(queue.pop_ordered().await.is_none());
+	}
+
+	#[tokio::test]
+	async fn a_full_buffer_drops_new_updates_and_counts_them() {
+		let queue = BufferQueue::with_max_size(2);
+		for _ in 0..5 {
+			queue.push(state_change(Utc::now())).await;
+		}
+		assert_eq!(queue.len().await, 2);
+		assert_eq!(queue.get_and_reset_dropped_count(), 3);
+		assert_eq!(queue.get_and_reset_dropped_count(), 0);
+
+		queue.clear().await;
+		assert!(queue.is_empty().await);
+	}
+
+	#[tokio::test]
+	async fn backfill_checkpoints_record_progress_once_per_model() {
+		let peer = Uuid::new_v4();
+		let mut checkpoint = BackfillCheckpoint::start(peer);
+		assert_eq!(checkpoint.peer, peer);
+		assert_eq!(checkpoint.progress, 0.0);
+		assert!(checkpoint.resume_token.is_none());
+
+		checkpoint.update(Some("entry-500".to_string()), 0.5);
+		assert_eq!(checkpoint.resume_token.as_deref(), Some("entry-500"));
+		assert_eq!(checkpoint.progress, 0.5);
+
+		checkpoint.mark_completed("location".to_string());
+		checkpoint.mark_completed("location".to_string());
+		checkpoint.mark_completed("entry".to_string());
+		assert_eq!(checkpoint.completed_models, ["location", "entry"]);
+
+		checkpoint.save().await.unwrap();
+		assert!(BackfillCheckpoint::load().await.unwrap().is_none());
+	}
+
+	#[test]
+	fn peer_selection_needs_an_online_peer_and_prefers_complete_idle_ones() {
+		let offline = PeerInfo {
+			device_id: Uuid::new_v4(),
+			is_online: false,
+			latency_ms: 1.0,
+			has_complete_state: true,
+			active_syncs: 0,
+		};
+		assert!(select_backfill_peer(vec![offline.clone()]).is_err());
+		assert!(select_backfill_peer(Vec::new()).is_err());
+
+		let unmeasured = PeerInfo {
+			device_id: Uuid::new_v4(),
+			is_online: true,
+			latency_ms: 0.0,
+			has_complete_state: true,
+			active_syncs: 0,
+		};
+		let partial = PeerInfo {
+			device_id: Uuid::new_v4(),
+			is_online: true,
+			latency_ms: 10.0,
+			has_complete_state: false,
+			active_syncs: 0,
+		};
+		assert_eq!(unmeasured.score(), 100.0);
+		assert_eq!(partial.score(), 100.0);
+		let busy = PeerInfo {
+			active_syncs: 5,
+			..unmeasured.clone()
+		};
+		assert_eq!(busy.score(), 50.0);
+		assert_eq!(
+			select_backfill_peer(vec![busy, unmeasured.clone(), offline]).unwrap(),
+			unmeasured.device_id
+		);
+	}
 }

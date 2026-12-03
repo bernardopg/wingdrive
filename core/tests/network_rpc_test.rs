@@ -16,10 +16,15 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 use uuid::Uuid;
 use wing_core::{
-	infra::daemon::rpc::RpcServer,
+	domain::addressing::WingPath,
+	infra::{daemon::rpc::RpcServer, sync::NetworkTransport},
+	ops::files::delete::{strategy::FileDeleteMessage, DeleteMode},
 	service::network::{
 		device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
-		protocol::{MessagingProtocolHandler, ProtocolHandler},
+		protocol::{
+			sync::messages::SyncMessage, FileDeleteProtocolHandler, MessagingProtocolHandler,
+			ProtocolHandler,
+		},
 		utils::identity::NetworkFingerprint,
 	},
 	Core,
@@ -314,6 +319,16 @@ async fn an_unreachable_paired_device_is_listed_refused_and_revoked() -> Result<
 	Ok(())
 }
 
+async fn library_has_device(library: &wing_core::library::Library, device: Uuid) -> Result<bool> {
+	use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+	use wing_core::infra::db::entities;
+	Ok(entities::device::Entity::find()
+		.filter(entities::device::Column::Uuid.eq(device))
+		.one(library.db().conn())
+		.await?
+		.is_some())
+}
+
 async fn wait_for_paired(core: &Arc<Core>, device_id: Uuid) -> Result<Value> {
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
 	loop {
@@ -339,10 +354,15 @@ async fn two_cores_pair_discover_libraries_and_revoke() -> Result<()> {
 	let alice = node("Alice").await?;
 	// Library rows record the process-wide current device, so Alice creates hers
 	// before Bob's core takes that slot.
-	alice
+	let shared = alice
 		.core
 		.libraries
 		.create_library("Shared Notes".to_string(), None, alice.core.context.clone())
+		.await?;
+	let journal = alice
+		.core
+		.libraries
+		.create_library("Journal".to_string(), None, alice.core.context.clone())
 		.await?;
 	let bob = node("Bob").await?;
 	let alice_id = alice.core.device.device_id()?;
@@ -414,6 +434,158 @@ async fn two_cores_pair_discover_libraries_and_revoke() -> Result<()> {
 		.map(|l| l["name"].as_str().unwrap().to_string())
 		.collect();
 	assert!(names.contains(&"Shared Notes".to_string()), "{names:?}");
+
+	// Alice shares a library: Bob creates it under the same id and both list each other.
+	let setup = |local: Uuid, remote: Uuid, library: Uuid, leader: Uuid, action: Value| {
+		json!({
+			"localDeviceId": local,
+			"remoteDeviceId": remote,
+			"localLibraryId": library,
+			"remoteLibraryId": null,
+			"action": action,
+			"leaderDeviceId": leader,
+		})
+	};
+	let error = rpc_error(
+		&alice.core,
+		"action:network.sync_setup.input",
+		setup(
+			alice_id,
+			bob_id,
+			shared.id(),
+			Uuid::new_v4(),
+			json!({ "type": "shareLocalLibrary", "libraryName": "Shared Notes" }),
+		),
+	)
+	.await;
+	assert!(error.contains("Leader device"), "{error}");
+	let error = rpc_error(
+		&alice.core,
+		"action:network.sync_setup.input",
+		setup(
+			alice_id,
+			bob_id,
+			Uuid::new_v4(),
+			alice_id,
+			json!({ "type": "shareLocalLibrary", "libraryName": "Shared Notes" }),
+		),
+	)
+	.await;
+	assert!(error.contains("Local library not found"), "{error}");
+	let shared_out = tokio::time::timeout(
+		Duration::from_secs(60),
+		rpc(
+			&alice.core,
+			"action:network.sync_setup.input",
+			setup(
+				alice_id,
+				bob_id,
+				shared.id(),
+				alice_id,
+				json!({ "type": "shareLocalLibrary", "libraryName": "Shared Notes" }),
+			),
+		),
+	)
+	.await??;
+	assert_eq!(shared_out["success"], true);
+	assert_eq!(shared_out["remoteLibraryId"], json!(shared.id()));
+	assert_eq!(shared_out["devicesRegistered"], true);
+	let bob_copy = bob
+		.core
+		.libraries
+		.get_library(shared.id())
+		.await
+		.ok_or_else(|| anyhow!("Bob did not create the shared library"))?;
+	assert_eq!(bob_copy.name().await, "Shared Notes");
+	assert!(library_has_device(&bob_copy, alice_id).await?);
+
+	// Bob joins Alice's other library and registers himself in it.
+	let bob_library = bob
+		.core
+		.libraries
+		.create_library("Bob's own".to_string(), None, bob.core.context.clone())
+		.await?;
+	let joined_out = tokio::time::timeout(
+		Duration::from_secs(60),
+		rpc(
+			&bob.core,
+			"action:network.sync_setup.input",
+			setup(
+				bob_id,
+				alice_id,
+				bob_library.id(),
+				alice_id,
+				json!({
+					"type": "joinRemoteLibrary",
+					"remoteLibraryId": journal.id(),
+					"remoteLibraryName": "Journal",
+				}),
+			),
+		),
+	)
+	.await??;
+	assert_eq!(joined_out["success"], true);
+	assert_eq!(joined_out["localLibraryId"], json!(journal.id()));
+	let bob_journal = bob
+		.core
+		.libraries
+		.get_library(journal.id())
+		.await
+		.ok_or_else(|| anyhow!("Bob did not create the joined library"))?;
+	assert_eq!(bob_journal.name().await, "Journal");
+	assert!(library_has_device(&journal, bob_id).await?);
+
+	// The sync transport reaches Bob's handler for the shared library over the network.
+	let net = alice.core.networking().unwrap();
+	assert_eq!(net.transport_name(), "NetworkingService");
+	let heartbeat = |library_id| SyncMessage::Heartbeat {
+		library_id,
+		device_id: alice_id,
+		timestamp: chrono::Utc::now(),
+		state_watermark: None,
+		shared_watermark: None,
+	};
+	let reply = tokio::time::timeout(
+		Duration::from_secs(60),
+		net.send_sync_request(bob_id, heartbeat(shared.id())),
+	)
+	.await??;
+	assert!(
+		matches!(reply, SyncMessage::Heartbeat { device_id, .. } if device_id == bob_id),
+		"{reply:?}"
+	);
+	net.send_sync_message(bob_id, heartbeat(shared.id()))
+		.await?;
+	let stranger = Uuid::new_v4();
+	let error = net
+		.send_sync_message(stranger, heartbeat(shared.id()))
+		.await
+		.unwrap_err();
+	assert!(
+		error.to_string().contains("not found in registry"),
+		"{error}"
+	);
+	assert!(net
+		.send_sync_request(stranger, heartbeat(shared.id()))
+		.await
+		.is_err());
+	// Bob registers himself in Alice's copy of the shared library after creating his.
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+	loop {
+		let partners = net
+			.get_connected_sync_partners(shared.id(), shared.db().conn())
+			.await?;
+		assert!(!partners.contains(&alice_id));
+		if partners == vec![bob_id] {
+			break;
+		}
+		assert!(
+			tokio::time::Instant::now() < deadline,
+			"Bob never became a sync partner: {partners:?}"
+		);
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+	assert!(!net.is_device_reachable(stranger).await);
 
 	// Revoking tells the peer, which drops the pairing on its side too.
 	let revoked = tokio::time::timeout(
@@ -605,5 +777,351 @@ async fn library_messages_are_answered_from_the_core() -> Result<()> {
 	] {
 		assert!(library_request(&handler, peer, response).await?.is_null());
 	}
+	Ok(())
+}
+
+/// Pairs `bob` with `alice` through a pairing code and waits until both list the other.
+async fn pair(alice: &Node, bob: &Node) -> Result<(Uuid, Uuid)> {
+	let alice_id = alice.core.device.device_id()?;
+	let bob_id = bob.core.device.device_id()?;
+	let generated = rpc(&alice.core, "action:network.pair.generate.input", json!({})).await?;
+	tokio::time::timeout(
+		Duration::from_secs(90),
+		rpc(
+			&bob.core,
+			"action:network.pair.join.input",
+			json!({ "code": generated["qr_json"], "node_id": null }),
+		),
+	)
+	.await??;
+	wait_for_paired(&alice.core, bob_id).await?;
+	wait_for_paired(&bob.core, alice_id).await?;
+	Ok((alice_id, bob_id))
+}
+
+async fn pending_offers(core: &Arc<Core>, count: usize) -> Result<Vec<Value>> {
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+	loop {
+		let pending = rpc(core, "query:network.wingdrop.pending", Value::Null).await?;
+		let offers = pending.as_array().cloned().unwrap_or_default();
+		if offers.len() >= count {
+			return Ok(offers);
+		}
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"only {} offers arrived",
+			offers.len()
+		);
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+}
+
+async fn send_drop(
+	alice: &Node,
+	library: Uuid,
+	bob_id: Uuid,
+	path: &std::path::Path,
+) -> Result<Value> {
+	RpcServer::execute_json_operation(
+		"action:network.wingdrop.send.input",
+		Some(library),
+		json!({
+			"device_id": bob_id,
+			"paths": [{ "Physical": { "device_slug": "local", "path": path } }],
+		}),
+		&alice.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)
+}
+
+#[tokio::test]
+async fn wingdrop_offers_reach_a_paired_core_and_accepted_files_arrive() -> Result<()> {
+	let alice = node("Alice").await?;
+	let library = alice
+		.core
+		.libraries
+		.create_library("Drops".to_string(), None, alice.core.context.clone())
+		.await?;
+	let bob = node("Bob").await?;
+	let (alice_id, bob_id) = pair(&alice, &bob).await?;
+
+	let inbox = TempDir::new()?;
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": inbox.path() }),
+	)
+	.await?;
+
+	let outbox = TempDir::new()?;
+	let folder = outbox.path().join("Holiday");
+	std::fs::create_dir_all(folder.join("day one"))?;
+	std::fs::create_dir_all(folder.join("empty"))?;
+	std::fs::write(folder.join("notes.txt"), "beach")?;
+	std::fs::write(folder.join("day one").join("photo.raw"), vec![7u8; 300_000])?;
+	let single = outbox.path().join("ticket.pdf");
+	std::fs::write(&single, "boarding pass")?;
+
+	// Sending needs files, existing ones, and another device.
+	let error = RpcServer::execute_json_operation(
+		"action:network.wingdrop.send.input",
+		Some(library.id()),
+		json!({ "device_id": bob_id, "paths": [] }),
+		&alice.core,
+	)
+	.await
+	.unwrap_err();
+	assert!(error.to_string().contains("Nothing to send"), "{error}");
+	assert!(
+		send_drop(&alice, library.id(), bob_id, &outbox.path().join("missing"))
+			.await
+			.is_err()
+	);
+	assert!(send_drop(&alice, library.id(), alice_id, &single)
+		.await
+		.is_err());
+
+	// Bob sees the folder offer, accepts it, and the files land in his inbox.
+	send_drop(&alice, library.id(), bob_id, &folder).await?;
+	let offers = pending_offers(&bob.core, 1).await?;
+	let offer = &offers[0];
+	assert_eq!(offer["from_device_id"], json!(alice_id));
+	assert_eq!(offer["from_device_name"], "Alice");
+	assert_eq!(offer["file_count"], 2);
+	assert_eq!(offer["total_bytes"], 300_005);
+	assert_eq!(offer["items"][0]["name"], "Holiday");
+	assert_eq!(offer["items"][0]["is_dir"], true);
+	let accepted = rpc(
+		&bob.core,
+		"action:network.wingdrop.respond.input",
+		json!({ "drop_id": offer["id"], "accept": true }),
+	)
+	.await?;
+	let destination = std::path::PathBuf::from(
+		accepted["destinations"][0]
+			.as_str()
+			.ok_or_else(|| anyhow!("no destination in {accepted}"))?,
+	);
+	assert!(destination.starts_with(inbox.path()));
+	let photo = destination.join("day one").join("photo.raw");
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+	loop {
+		let done = std::fs::read(&photo).map(|b| b.len()).unwrap_or(0) == 300_000
+			&& std::fs::read_to_string(destination.join("notes.txt"))
+				.ok()
+				.as_deref()
+				== Some("beach");
+		if done {
+			break;
+		}
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"the drop did not arrive in {}",
+			destination.display()
+		);
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+	assert!(destination.join("empty").is_dir());
+
+	// A declined offer leaves nothing behind; a pending one can be cancelled by Bob.
+	send_drop(&alice, library.id(), bob_id, &single).await?;
+	let offers = pending_offers(&bob.core, 1).await?;
+	let declined = rpc(
+		&bob.core,
+		"action:network.wingdrop.respond.input",
+		json!({ "drop_id": offers[0]["id"], "accept": false }),
+	)
+	.await?;
+	assert_eq!(declined["destinations"], json!([]));
+	assert!(!inbox.path().join("ticket.pdf").exists());
+	let again = rpc_error(
+		&bob.core,
+		"action:network.wingdrop.respond.input",
+		json!({ "drop_id": offers[0]["id"], "accept": true }),
+	)
+	.await;
+	assert!(!again.is_empty());
+
+	send_drop(&alice, library.id(), bob_id, &single).await?;
+	let offers = pending_offers(&bob.core, 1).await?;
+	let accepted = rpc(
+		&bob.core,
+		"action:network.wingdrop.respond.input",
+		json!({ "drop_id": offers[0]["id"], "accept": true }),
+	)
+	.await?;
+	let ticket = std::path::PathBuf::from(accepted["destinations"][0].as_str().unwrap());
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+	while std::fs::read_to_string(&ticket).ok().as_deref() != Some("boarding pass") {
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"the ticket did not arrive"
+		);
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+
+	// With Wingdrop turned off, Bob refuses offers and the send fails.
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_enabled": false }),
+	)
+	.await?;
+	send_drop(&alice, library.id(), bob_id, &single).await?;
+	tokio::time::sleep(Duration::from_millis(500)).await;
+	let pending = rpc(&bob.core, "query:network.wingdrop.pending", Value::Null).await?;
+	assert_eq!(pending, json!([]));
+
+	let stopped = rpc(&alice.core, "action:network.stop.input", json!({})).await?;
+	assert_eq!(stopped["stopped"], true);
+	Ok(())
+}
+
+fn delete_request(paths: Vec<WingPath>) -> Result<Vec<u8>> {
+	Ok(rmp_serde::to_vec(&FileDeleteMessage::Request {
+		paths,
+		mode: DeleteMode::Permanent,
+		request_id: Uuid::new_v4(),
+	})?)
+}
+
+fn delete_results(reply: &[u8]) -> Result<Vec<(bool, u64, Option<String>)>> {
+	match rmp_serde::from_slice::<FileDeleteMessage>(reply)? {
+		FileDeleteMessage::Response { results, .. } => Ok(results
+			.into_iter()
+			.map(|r| (r.success, r.bytes_freed, r.error))
+			.collect()),
+		other => Err(anyhow!("unexpected reply {other:?}")),
+	}
+}
+
+#[tokio::test]
+async fn file_delete_requests_remove_only_files_in_allowed_places() -> Result<()> {
+	let alice = node("Alice").await?;
+	let core = &alice.core;
+	let library = core
+		.libraries
+		.create_library("Deletes".to_string(), None, core.context.clone())
+		.await?;
+	let located = TempDir::new()?;
+	let in_location = located.path().join("in-location.txt");
+	std::fs::write(&in_location, "location")?;
+	RpcServer::execute_json_operation(
+		"action:locations.add.input",
+		Some(library.id()),
+		json!({
+			"path": WingPath::local(located.path()),
+			"name": "Deletable",
+			"mode": "Shallow",
+			"job_policies": null,
+		}),
+		core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+
+	let allowed = TempDir::new()?;
+	let outside = TempDir::new()?;
+	let doomed = allowed.path().join("doomed.txt");
+	let kept = outside.path().join("kept.txt");
+	std::fs::write(&doomed, "12345")?;
+	std::fs::write(&kept, "keep me")?;
+
+	// Without a core the handler refuses everything.
+	let bare = FileDeleteProtocolHandler::new();
+	assert_eq!(bare.protocol_name(), "file_delete");
+	assert!(bare
+		.handle_request(Uuid::nil(), delete_request(vec![WingPath::local(&doomed)])?)
+		.await
+		.is_err());
+
+	let handler = FileDeleteProtocolHandler::with_context(core.context.clone());
+	handler.set_allowed_paths(vec![allowed.path().to_path_buf()]);
+	let reply = handler
+		.handle_request(
+			Uuid::nil(),
+			delete_request(vec![
+				WingPath::local(&doomed),
+				WingPath::local(&in_location),
+				WingPath::local(&kept),
+				WingPath::local(allowed.path().join("missing.txt")),
+			])?,
+		)
+		.await?;
+	let results = delete_results(&reply)?;
+	assert_eq!(results[0], (true, 5, None));
+	assert_eq!(
+		results[1],
+		(true, 8, None),
+		"files in a library location may go"
+	);
+	let refused = Some("Path not within allowed locations".to_string());
+	assert_eq!(results[2], (false, 0, refused.clone()));
+	assert_eq!(results[3], (false, 0, refused));
+	assert!(!doomed.exists() && !in_location.exists());
+	assert!(kept.exists());
+
+	// Paths on another device fail the whole request; replies and junk are refused.
+	let remote = WingPath::Physical {
+		device_slug: "someone-else".to_string(),
+		path: kept.clone(),
+	};
+	let results = delete_results(
+		&handler
+			.handle_request(Uuid::nil(), delete_request(vec![remote])?)
+			.await?,
+	)?;
+	assert!(!results[0].0);
+	assert!(results[0]
+		.2
+		.as_deref()
+		.unwrap()
+		.contains("Strategy execution failed"));
+	let reply_message = rmp_serde::to_vec(&FileDeleteMessage::Response {
+		request_id: Uuid::new_v4(),
+		results: vec![],
+	})?;
+	assert!(handler
+		.handle_request(Uuid::nil(), reply_message.clone())
+		.await
+		.is_err());
+	assert!(handler
+		.handle_request(Uuid::nil(), vec![1, 2, 3])
+		.await
+		.is_err());
+	let node_id = iroh::SecretKey::generate().public();
+	handler
+		.handle_response(Uuid::nil(), node_id, reply_message.clone())
+		.await?;
+
+	// Over a stream: each request gets a length-prefixed reply until the peer stops.
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+	let again = allowed.path().join("again.txt");
+	std::fs::write(&again, "xy")?;
+	let (client, server) = tokio::io::duplex(1 << 16);
+	let (server_read, server_write) = tokio::io::split(server);
+	let (mut client_read, mut client_write) = tokio::io::split(client);
+	for message in [
+		reply_message,
+		delete_request(vec![WingPath::local(&again)])?,
+	] {
+		client_write
+			.write_all(&(message.len() as u32).to_be_bytes())
+			.await?;
+		client_write.write_all(&message).await?;
+	}
+	client_write.write_all(&3u32.to_be_bytes()).await?;
+	client_write.write_all(b"bad").await?;
+	client_write.shutdown().await?;
+	handler
+		.handle_stream(Box::new(server_write), Box::new(server_read), node_id)
+		.await;
+	let mut len = [0u8; 4];
+	client_read.read_exact(&mut len).await?;
+	let mut reply = vec![0u8; u32::from_be_bytes(len) as usize];
+	client_read.read_exact(&mut reply).await?;
+	assert_eq!(delete_results(&reply)?, vec![(true, 2, None)]);
+	assert!(!again.exists());
 	Ok(())
 }

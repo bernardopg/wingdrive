@@ -912,3 +912,40 @@ async fn reachable_sync_partners(peer_sync: &PeerSync) -> anyhow::Result<Vec<Uui
 	}
 	Ok(reachable)
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn catch_up_backs_off_exponentially_and_escalates_after_five_failures() {
+		let mut state = CatchUpRetryState::new();
+		assert!(state.should_retry());
+		assert!(!state.should_escalate());
+
+		state.record_failure();
+		assert_eq!(state.consecutive_failures, 1);
+		assert!(!state.should_retry(), "a failure starts a backoff");
+		let first_wait = state.next_retry_after - state.last_attempt;
+		assert!(
+			(19..=21).contains(&first_wait.num_seconds()),
+			"{first_wait}"
+		);
+
+		for _ in 0..4 {
+			state.record_failure();
+		}
+		assert!(state.should_escalate());
+		// The backoff is capped at five minutes.
+		let wait = state.next_retry_after - state.last_attempt;
+		assert!((299..=301).contains(&wait.num_seconds()), "{wait}");
+
+		state.record_success();
+		assert_eq!(state.consecutive_failures, 0);
+		assert!(state.should_retry());
+		assert!(!state.should_escalate());
+		// A success without earlier failures keeps the state clean.
+		state.record_success();
+		assert_eq!(state.consecutive_failures, 0);
+	}
+}

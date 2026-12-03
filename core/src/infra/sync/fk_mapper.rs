@@ -535,4 +535,216 @@ mod tests {
 		let fk = FKMapping::new("entry_id", "entries");
 		assert_eq!(fk.uuid_field_name(), "entry_uuid");
 	}
+
+	/// A migrated library database with two devices, returning their local ids and UUIDs.
+	async fn devices_db() -> (
+		crate::infra::db::Database,
+		tempfile::TempDir,
+		[(i32, Uuid); 2],
+	) {
+		use sea_orm::ConnectionTrait;
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		db.migrate().await.unwrap();
+		let mut devices = [(0, Uuid::nil()); 2];
+		for (i, slot) in devices.iter_mut().enumerate() {
+			let uuid = Uuid::new_v4();
+			db.conn()
+				.execute_unprepared(&format!(
+					"INSERT INTO devices (uuid, name, slug, os, network_addresses, is_online, \
+					 last_seen_at, capabilities, created_at, updated_at, sync_enabled) VALUES \
+					 (x'{}', 'Device {i}', 'device-{i}', 'Linux', '[]', 0, '2026-01-01 00:00:00', \
+					 '{{}}', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 1)",
+					uuid.simple()
+				))
+				.await
+				.unwrap();
+			let id = super::super::registry::lookup_id_by_uuid(
+				"device",
+				uuid,
+				Arc::new(db.conn().clone()),
+			)
+			.await
+			.unwrap()
+			.unwrap();
+			*slot = (id, uuid);
+		}
+		(db, dir, devices)
+	}
+
+	#[tokio::test]
+	async fn local_ids_become_uuids_and_back() {
+		let (db, _dir, [(id, uuid), _]) = devices_db().await;
+		let conn = db.conn();
+		let fk = FKMapping::new("device_id", "devices");
+
+		let mut record = json!({ "name": "a", "device_id": id });
+		convert_fk_to_uuid(&mut record, &fk, conn).await.unwrap();
+		assert_eq!(
+			record,
+			json!({ "name": "a", "device_uuid": uuid.to_string() })
+		);
+
+		let mut root = json!({ "device_id": null });
+		convert_fk_to_uuid(&mut root, &fk, conn).await.unwrap();
+		assert_eq!(root["device_uuid"], Value::Null);
+
+		let mut missing = json!({ "name": "b" });
+		let error = convert_fk_to_uuid(&mut missing, &fk, conn)
+			.await
+			.unwrap_err();
+		assert!(error.to_string().contains("Missing or invalid FK field"));
+		let mut dangling = json!({ "device_id": 9999 });
+		assert!(convert_fk_to_uuid(&mut dangling, &fk, conn)
+			.await
+			.unwrap_err()
+			.to_string()
+			.contains("not found"));
+		let unknown_table = FKMapping::new("device_id", "no_such_table");
+		let mut record_two = json!({ "device_id": id });
+		assert!(convert_fk_to_uuid(&mut record_two, &unknown_table, conn)
+			.await
+			.unwrap_err()
+			.to_string()
+			.contains("No model registered"));
+
+		// And back: a UUID maps to the local id, a null to a null FK.
+		let local = map_sync_json_to_local(record, vec![fk.clone()], conn)
+			.await
+			.unwrap();
+		assert_eq!(local, json!({ "name": "a", "device_id": id }));
+		let local = map_sync_json_to_local(root, vec![fk.clone()], conn)
+			.await
+			.unwrap();
+		assert_eq!(local, json!({ "device_id": null }));
+		// Already resolved records are left alone; records without either field get a null.
+		let resolved = map_sync_json_to_local(json!({ "device_id": id }), vec![fk.clone()], conn)
+			.await
+			.unwrap();
+		assert_eq!(resolved, json!({ "device_id": id }));
+		let empty = map_sync_json_to_local(json!({}), vec![fk.clone()], conn)
+			.await
+			.unwrap();
+		assert_eq!(empty, json!({ "device_id": null }));
+
+		let unknown = Uuid::new_v4();
+		let error = map_sync_json_to_local(
+			json!({ "device_uuid": unknown.to_string() }),
+			vec![fk.clone()],
+			conn,
+		)
+		.await
+		.unwrap_err();
+		assert!(
+			error.to_string().contains("Sync dependency missing"),
+			"{error}"
+		);
+		assert!(
+			map_sync_json_to_local(json!({ "device_uuid": 5 }), vec![fk.clone()], conn)
+				.await
+				.is_err()
+		);
+		assert!(map_sync_json_to_local(
+			json!({ "device_uuid": uuid.to_string() }),
+			vec![unknown_table],
+			conn
+		)
+		.await
+		.is_err());
+	}
+
+	#[tokio::test]
+	async fn batches_resolve_what_they_can_and_report_the_rest() {
+		let (db, _dir, [(first_id, first), (second_id, second)]) = devices_db().await;
+		let conn = db.conn();
+		let fk = FKMapping::new("device_id", "devices");
+
+		assert!(convert_fks_to_uuids_batch(&mut [], &fk, conn)
+			.await
+			.unwrap()
+			.is_empty());
+		let mut records = vec![
+			json!({ "device_id": first_id }),
+			json!({ "device_id": second_id }),
+			json!({ "device_id": null }),
+			json!({ "name": "no fk" }),
+			json!({ "device_id": "seven" }),
+			json!({ "device_id": 9999 }),
+		];
+		let failed = convert_fks_to_uuids_batch(&mut records, &fk, conn)
+			.await
+			.unwrap();
+		assert_eq!(failed, HashSet::from([3, 4, 5]));
+		assert_eq!(records[0], json!({ "device_uuid": first.to_string() }));
+		assert_eq!(records[1], json!({ "device_uuid": second.to_string() }));
+		assert_eq!(records[2], json!({ "device_uuid": null }));
+		// Only nulls means nothing to look up.
+		let mut nulls = vec![json!({ "device_id": null })];
+		assert!(convert_fks_to_uuids_batch(&mut nulls, &fk, conn)
+			.await
+			.unwrap()
+			.is_empty());
+		assert!(
+			batch_lookup_uuids_for_local_ids("devices", HashSet::new(), conn)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		assert!(
+			batch_lookup_uuids_for_local_ids("no_such_table", HashSet::from([1]), conn)
+				.await
+				.is_err()
+		);
+
+		let empty = batch_map_sync_json_to_local(vec![], vec![fk.clone()], conn)
+			.await
+			.unwrap();
+		assert!(empty.succeeded.is_empty() && empty.failed.is_empty());
+		let missing = Uuid::new_v4();
+		let result = batch_map_sync_json_to_local(
+			vec![
+				json!({ "device_uuid": first.to_string() }),
+				json!({ "device_uuid": null }),
+				json!({}),
+				json!({ "device_uuid": "not-a-uuid" }),
+				json!({ "device_uuid": missing.to_string() }),
+				json!({ "device_uuid": second.to_string() }),
+			],
+			vec![fk.clone()],
+			conn,
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			result.succeeded,
+			vec![
+				json!({ "device_id": first_id }),
+				json!({ "device_uuid": null, "device_id": null }),
+				json!({ "device_id": null }),
+				json!({ "device_id": second_id }),
+			]
+		);
+		let failed: Vec<_> = result
+			.failed
+			.iter()
+			.map(|(_, field, uuid)| (field.as_str(), *uuid))
+			.collect();
+		assert_eq!(
+			failed,
+			vec![("device_id", Uuid::nil()), ("device_id", missing)]
+		);
+		assert!(
+			batch_lookup_local_ids_for_uuids("devices", HashSet::new(), conn)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+		assert!(
+			batch_lookup_local_ids_for_uuids("no_such_table", HashSet::from([first]), conn)
+				.await
+				.is_err()
+		);
+	}
 }
