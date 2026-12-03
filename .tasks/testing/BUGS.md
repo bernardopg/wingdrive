@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Search ignores the locations filter
+
+- Reproduced on 2026-12-03 in `core/src/ops/search/query.rs`, `structured_filters` (`query:search.files`). `filters.locations` is part of the public search input, but `FilterBuilder::locations` was an empty TODO and `structured_filters` did not call it, so a search limited to one location returned files from every location, and a filter naming a location that does not exist returned everything. Only the files inside the listed locations should match.
+- `FilterBuilder::locations` now keeps entries below the root of any listed location (through `entry_closure`), and both the full-text and the empty-query paths apply it. The regression `test_redundancy_and_date_filters_narrow_persistent_results` (`search_test`) failed before the fix: a filter on one of two locations returned the files of both.
+
 ## Searching a folder picks the wrong location when folder names share a prefix
 
 - Reproduced on 2026-12-03 in `core/src/ops/search/query.rs`, `check_location_index_mode` (`query:search.files` with a `Path` scope). The location that contains the searched folder was found by string prefix and the first match won, so with a not-indexed location at `.../docs` and an indexed one at `.../docs-archive`, a search in `docs-archive` was sent to the ephemeral index and failed with "Ephemeral index not found" instead of returning the indexed files. A nested location could also lose to its parent. The innermost location whose folder contains the path should decide.

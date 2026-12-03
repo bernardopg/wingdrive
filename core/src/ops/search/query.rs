@@ -649,6 +649,7 @@ impl FileSearchQuery {
 			.file_types(&filters.file_types)
 			.date_range(&filters.date_range)
 			.size_range(&filters.size_range)
+			.locations(&filters.locations)
 			.content_types(&filters.content_types)
 			.favorite(&filters.favorite)
 			.include_hidden(&filters.include_hidden)
