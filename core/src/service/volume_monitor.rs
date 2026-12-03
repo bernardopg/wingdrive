@@ -7,7 +7,10 @@ use crate::{
 	volume::VolumeManager,
 };
 use anyhow::Result;
-use std::sync::{Arc, Weak};
+use std::sync::{
+	atomic::{AtomicBool, Ordering},
+	Arc, Weak,
+};
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{debug, error, info, warn};
@@ -35,7 +38,7 @@ pub struct VolumeMonitorService {
 	volume_manager: Arc<VolumeManager>,
 	library_manager: Weak<LibraryManager>,
 	config: VolumeMonitorConfig,
-	running: RwLock<bool>,
+	running: Arc<AtomicBool>,
 	handle: RwLock<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -50,7 +53,7 @@ impl VolumeMonitorService {
 			volume_manager,
 			library_manager,
 			config,
-			running: RwLock::new(false),
+			running: Arc::new(AtomicBool::new(false)),
 			handle: RwLock::new(None),
 		}
 	}
@@ -60,11 +63,11 @@ impl VolumeMonitorService {
 		volume_manager: Arc<VolumeManager>,
 		library_manager: Weak<LibraryManager>,
 		config: VolumeMonitorConfig,
-		running: Arc<RwLock<bool>>,
+		running: Arc<AtomicBool>,
 	) {
 		let mut interval = tokio::time::interval(Duration::from_secs(config.refresh_interval_secs));
 
-		while *running.read().await {
+		while running.load(Ordering::SeqCst) {
 			interval.tick().await;
 
 			// Refresh all volumes
@@ -219,24 +222,19 @@ fn vanished_volume_goes_offline(
 #[async_trait::async_trait]
 impl Service for VolumeMonitorService {
 	async fn start(&self) -> Result<()> {
-		let mut running = self.running.write().await;
-		if *running {
+		if self.running.swap(true, Ordering::SeqCst) {
 			warn!("Volume monitor service already running");
 			return Ok(());
 		}
 
-		*running = true;
-
 		let volume_manager = self.volume_manager.clone();
 		let library_manager = self.library_manager.clone();
 		let config = self.config.clone();
-		let running_flag = Arc::new(RwLock::new(*running));
-
 		let handle = tokio::spawn(Self::monitor_loop(
 			volume_manager,
 			library_manager,
 			config,
-			running_flag,
+			self.running.clone(),
 		));
 
 		*self.handle.write().await = Some(handle);
@@ -250,7 +248,7 @@ impl Service for VolumeMonitorService {
 	}
 
 	async fn stop(&self) -> Result<()> {
-		*self.running.write().await = false;
+		self.running.store(false, Ordering::SeqCst);
 
 		if let Some(handle) = self.handle.write().await.take() {
 			handle.abort();
@@ -261,8 +259,7 @@ impl Service for VolumeMonitorService {
 	}
 
 	fn is_running(&self) -> bool {
-		// Use blocking read since this is a sync method
-		*self.running.blocking_read()
+		self.running.load(Ordering::SeqCst)
 	}
 
 	fn name(&self) -> &'static str {
