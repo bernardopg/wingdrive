@@ -463,14 +463,38 @@ impl SourceManager {
 		self.engine.list_adapters_with_updates(None)
 	}
 
-	/// Adapters are updated through the store, which installs the new version for every library.
+	/// Reload an adapter whose files changed, such as one in `WINGDRIVE_DEV_ADAPTERS`.
+	///
+	/// New versions come from the store (`adapters.store.install`), which reloads every library
+	/// itself; this re-reads the installed and development folders so an edited adapter takes
+	/// effect without restarting the daemon. Its sources migrate their data at their next sync.
+	/// This used to refuse every call, so `wing sources reload-adapter` never worked.
 	pub fn update_adapter(
 		&self,
 		adapter_id: &str,
 	) -> Result<wing_archive::AdapterUpdateResult, String> {
-		Err(format!(
-			"Update {adapter_id} from the adapter store (adapters.store.install)"
-		))
+		let describe = || {
+			self.engine.adapters().get(adapter_id).map(|adapter| {
+				let schema = adapter
+					.schema()
+					.map(wing_archive::schema::migration::schema_hash)
+					.unwrap_or_default();
+				(adapter.version().to_string(), schema)
+			})
+		};
+		let (old_version, old_schema) = describe().ok_or_else(|| {
+			format!("No adapter {adapter_id} in this library; install it from the adapter store")
+		})?;
+		self.reload_installed();
+		let (new_version, new_schema) = describe()
+			.ok_or_else(|| format!("Adapter {adapter_id} is no longer installed or was revoked"))?;
+		Ok(wing_archive::AdapterUpdateResult {
+			adapter_id: adapter_id.to_string(),
+			old_version,
+			new_version,
+			schema_changed: old_schema != new_schema,
+			backup_path: String::new(),
+		})
 	}
 
 	/// Get config fields for an adapter.

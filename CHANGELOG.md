@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Adapters: when an adapter update adds a search field, the first sync after it rebuilds the
+  source's search index, so items are found by the new field without adding the source again; before,
+  the field was stored and never searched (ADAPT-027).
+- Adapters: `wing sources reload-adapter` loads an adapter's edited files again; it always failed
+  with a pointer to the store (ADAPT-027).
 - Sync: a device now gets the locations and files of library devices that are offline through any
   other device that has them; before, it got them only while both were online at the same time
   (CORE-028).
