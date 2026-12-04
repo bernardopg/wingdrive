@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Daemon: a client that subscribes to events while they stream gets each event exactly once and in
+  order; an event in the moment of subscribing could arrive twice or not at all (COV-05).
+- Daemon: a request whose payload has the wrong shape answers `Invalid input: <field>: <problem>`
+  instead of serde's message without the field, and a missing tag, location or device answers
+  `Resource not found` instead of an internal error (COV-06).
 - Adapters: when an adapter update adds a search field, the first sync after it rebuilds the
   source's search index, so items are found by the new field without adding the source again; before,
   the field was stored and never searched (ADAPT-027).

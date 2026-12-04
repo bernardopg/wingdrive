@@ -220,3 +220,104 @@ async fn a_persisted_copy_can_be_resumed_by_id_and_records_completion(
 	core.shutdown().await?;
 	Ok(())
 }
+
+/// A copy resumed after an interruption skips the sources it finished before.
+///
+/// With overwrite on, copying a finished source again would replace the file the first
+/// run wrote and leave an undo backup beside it; neither may happen.
+#[tokio::test]
+async fn a_resumed_copy_does_not_copy_finished_sources_again(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+	use sea_orm::{ActiveModelTrait, Set};
+	use wing_core::{
+		config::AppConfig,
+		domain::WingPath,
+		infra::job::{database::jobs, traits::SerializableJob},
+		ops::files::copy::job::{CopyOptions, FileCopyJob},
+	};
+
+	let root = TempDir::new()?;
+	let data_dir = root.path().join("data");
+	let mut config = AppConfig::default_with_dir(data_dir.clone());
+	config.services.networking_enabled = false;
+	let core = Core::new_with_config(data_dir, Some(config), None).await?;
+	let library = core.libraries.list().await[0].clone();
+	let manager = library.jobs();
+
+	let destination = root.path().join("destination");
+	tokio::fs::create_dir(&destination).await?;
+	let first = root.path().join("first.txt");
+	let second = root.path().join("second.txt");
+	tokio::fs::write(&first, b"first source").await?;
+	tokio::fs::write(&second, b"second source").await?;
+	// The interrupted run copied the first source; the file has changed since.
+	tokio::fs::write(destination.join("first.txt"), b"copied, then edited").await?;
+
+	let mut job = FileCopyJob::from_paths(
+		vec![WingPath::local(first), WingPath::local(second)],
+		WingPath::local(destination.clone()),
+	)
+	.with_options(CopyOptions {
+		overwrite: true,
+		..Default::default()
+	});
+	job.completed_indices = vec![0];
+
+	let id = JobId::new();
+	let db = manager.database();
+	jobs::ActiveModel {
+		id: Set(id.to_string()),
+		name: Set("file_copy".to_string()),
+		state: Set(job.serialize_state()?),
+		status: Set(JobStatus::Paused.to_string()),
+		priority: Set(0),
+		created_at: Set(chrono::Utc::now()),
+		paused_at: Set(Some(chrono::Utc::now())),
+		..Default::default()
+	}
+	.insert(db.conn())
+	.await?;
+
+	manager.resume_job(id).await?;
+	let finished = tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			let row = db.get_job(id).await?.expect("resumed copy history");
+			if row.status == JobStatus::Completed.to_string()
+				|| row.status == JobStatus::Failed.to_string()
+			{
+				return Ok::<_, wing_core::infra::job::error::JobError>(row);
+			}
+			sleep(Duration::from_millis(25)).await;
+		}
+	})
+	.await??;
+	assert_eq!(
+		finished.status,
+		JobStatus::Completed.to_string(),
+		"{:?}",
+		finished.error_message
+	);
+
+	assert_eq!(
+		tokio::fs::read(destination.join("first.txt")).await?,
+		b"copied, then edited",
+		"the finished source was copied again"
+	);
+	assert_eq!(
+		tokio::fs::read(destination.join("second.txt")).await?,
+		b"second source"
+	);
+	let mut names = Vec::new();
+	let mut entries = tokio::fs::read_dir(&destination).await?;
+	while let Some(entry) = entries.next_entry().await? {
+		names.push(entry.file_name().to_string_lossy().into_owned());
+	}
+	names.sort();
+	assert_eq!(
+		names,
+		["first.txt", "second.txt"],
+		"unexpected files: {names:?}"
+	);
+	core.shutdown().await?;
+	Ok(())
+}
