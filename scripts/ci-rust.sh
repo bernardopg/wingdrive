@@ -220,6 +220,10 @@ run_full_tests() {
 		cargo test --locked -p wing-archive --lib --test harness_test
 	fi
 
+	# ADAPT-027: an adapter update that adds a search field rebuilds the search index.
+	step "Test adapter source search migrations"
+	cargo test --locked -p wing-archive --test search_migration_test
+
 	step "Test branding, key storage and legacy path resolution"
 	cargo test --locked -p wing-branding
 	cargo_test --test branding_legacy_paths
