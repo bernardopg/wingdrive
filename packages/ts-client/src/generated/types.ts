@@ -195,8 +195,11 @@ export type AppConfigOutput = {
 	wingbot: WingbotConfigOutput,
 	/**  Wingdrop receiving configuration */
 	wingdrop: WingdropConfigOutput,
-	/**  Adapter update checks, notifications and automatic installs */
-	adapter_updates: AdapterUpdatesConfigOutput,
+	/**
+	 *  Adapter update checks, notifications and automatic installs. A daemon older than 3.14
+	 *  leaves it out; clients read the defaults then.
+	 */
+	adapter_updates?: AdapterUpdatesConfigOutput,
 };
 
 export type ApplyTagsInput = {
