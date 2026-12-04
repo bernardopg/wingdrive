@@ -699,6 +699,90 @@ impl EphemeralIndex {
 		(cleared, deleted_browsed_dirs)
 	}
 
+	/// Number of nodes the arena still holds for entries that were removed.
+	pub fn dead_entries(&self) -> usize {
+		self.arena.len().saturating_sub(self.path_index.len())
+	}
+
+	/// Compact the arena once removed entries outnumber the live ones.
+	///
+	/// The arena only appends. Removing an entry drops its path and UUID but
+	/// keeps its node, its child list and its place in the name registry, so
+	/// each rescan of a folder (a refresh, a path diff) left a full copy of
+	/// the old tree behind and the daemon grew with every scan. Returns
+	/// whether it compacted.
+	pub fn compact_if_sparse(&mut self) -> std::io::Result<bool> {
+		let dead = self.dead_entries();
+		if dead < COMPACT_MIN_DEAD || dead <= self.path_index.len() {
+			return Ok(false);
+		}
+		self.compact()?;
+		Ok(true)
+	}
+
+	/// Copy the live nodes into a new arena and renumber every map.
+	///
+	/// The live nodes are the ones `path_index` points to. They keep their
+	/// relative order, so parents still come before their children. Dropping
+	/// the old arena frees the dead nodes' child lists.
+	fn compact(&mut self) -> std::io::Result<()> {
+		let mut live: Vec<EntryId> = self
+			.path_index
+			.values()
+			.copied()
+			.filter(|id| self.arena.get(*id).is_some())
+			.collect();
+		live.sort_unstable_by_key(|id| id.as_usize());
+		live.dedup();
+		let renumber: HashMap<EntryId, EntryId> = live
+			.iter()
+			.enumerate()
+			.map(|(new, old)| (*old, EntryId::from_usize(new)))
+			.collect();
+		let renumbered = |id: &EntryId| renumber.get(id).copied();
+
+		let mut arena = NodeArena::with_capacity(live.len())?;
+		let mut registry = NameRegistry::new();
+		for old in &live {
+			let Some(node) = self.arena.get(*old) else {
+				continue;
+			};
+			let name = node.name();
+			let parent = node.name_ref.parent().and_then(|id| renumbered(&id));
+			let mut copy = FileNode::new(NameRef::new(name, parent.into()), node.meta);
+			copy.children = node.children.iter().filter_map(renumbered).collect();
+			let id = arena.insert(copy)?;
+			registry.insert(name, id);
+		}
+
+		self.path_index.retain(|_, id| match renumbered(id) {
+			Some(new) => {
+				*id = new;
+				true
+			}
+			None => false,
+		});
+		self.id_to_path = renumber_keys(std::mem::take(&mut self.id_to_path), &renumber);
+		self.entry_uuids = renumber_keys(std::mem::take(&mut self.entry_uuids), &renumber);
+		self.unscoped_owners = renumber_keys(std::mem::take(&mut self.unscoped_owners), &renumber);
+		self.content_kinds = renumber_keys(std::mem::take(&mut self.content_kinds), &renumber);
+		for uuids in self.entry_uuids_by_library.values_mut() {
+			*uuids = renumber_keys(std::mem::take(uuids), &renumber);
+		}
+		for ids in self.persistent_uuids_by_library.values_mut() {
+			*ids = ids.iter().filter_map(renumbered).collect();
+		}
+
+		tracing::debug!(
+			"Compacted ephemeral index from {} to {} nodes",
+			self.arena.len(),
+			arena.len()
+		);
+		self.arena = arena;
+		self.registry = registry;
+		Ok(())
+	}
+
 	fn reconstruct_path(&self, id: EntryId) -> Option<PathBuf> {
 		self.id_to_path.get(&id).cloned()
 	}
@@ -1032,6 +1116,18 @@ impl EphemeralIndex {
 	}
 }
 
+/// Fewest dead nodes worth a compaction; below this the copy costs more than it frees.
+const COMPACT_MIN_DEAD: usize = 4096;
+
+fn renumber_keys<V>(
+	map: HashMap<EntryId, V>,
+	renumber: &HashMap<EntryId, EntryId>,
+) -> HashMap<EntryId, V> {
+	map.into_iter()
+		.filter_map(|(id, value)| renumber.get(&id).map(|new| (*new, value)))
+		.collect()
+}
+
 impl Default for EphemeralIndex {
 	fn default() -> Self {
 		Self::new().expect("Failed to create default EphemeralIndex")
@@ -1193,5 +1289,61 @@ mod tests {
 			.expect("add entry");
 		assert!(added.is_some());
 		assert_eq!(index.list_directory(&root.join("a")), Some(vec![nested]));
+	}
+
+	/// Rescanning a folder removes its entries and adds them again. Without
+	/// compaction the arena kept every removed copy, so repeated scans grew
+	/// the index without bound.
+	#[test]
+	fn rescans_compact_the_arena_and_keep_entries_reachable() {
+		const FILES: usize = 6_000;
+		let library = Uuid::now_v7();
+		let root = PathBuf::from("/root");
+		let folder = root.join("photos");
+		let mut index = EphemeralIndex::new().expect("index");
+		let scan = |index: &mut EphemeralIndex| {
+			for i in 0..FILES {
+				let path = folder.join(format!("img-{i}.jpg"));
+				index
+					.add_entry(path.clone(), Uuid::now_v7(), file(path))
+					.expect("add entry");
+			}
+		};
+		scan(&mut index);
+		// An entry outside the rescanned folder keeps its identities across compactions.
+		let note = root.join("docs").join("note.txt");
+		index
+			.add_entry(note.clone(), Uuid::now_v7(), file(note.clone()))
+			.expect("add entry");
+		let note_uuid = index.get_entry_uuid(&note);
+		let note_scoped = index.get_or_assign_uuid_scoped(library, &note);
+		let live = index.path_index.len();
+
+		let mut compactions = 0;
+		for _ in 0..5 {
+			let unrelated = std::collections::HashSet::new();
+			index.clear_directory_children(&folder, &unrelated);
+			compactions += usize::from(index.compact_if_sparse().expect("compact"));
+			scan(&mut index);
+		}
+
+		assert!(compactions > 0, "no rescan compacted the arena");
+		assert!(
+			index.len() <= 2 * live,
+			"arena holds {} nodes for {live} live entries",
+			index.len()
+		);
+		let kept = folder.join("img-7.jpg");
+		assert_eq!(index.list_directory(&folder).map(|l| l.len()), Some(FILES));
+		let mut top = index.list_directory(&root).expect("root listing");
+		top.sort();
+		assert_eq!(top, vec![root.join("docs"), folder.clone()]);
+		assert_eq!(index.find_by_name("img-7.jpg"), vec![kept.clone()]);
+		assert!(index.get_entry(&kept).is_some());
+		assert_eq!(index.get_entry_uuid(&note), note_uuid);
+		assert_eq!(
+			index.get_entry_uuid_scoped(library, &note),
+			Some(note_scoped)
+		);
 	}
 }

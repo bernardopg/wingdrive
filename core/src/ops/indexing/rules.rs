@@ -618,6 +618,19 @@ pub static NEVER_INDEX: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule
 	.expect("valid")],
 });
 
+/// Undo stashes (`.wing-undo-<job>/`, `ops::files::journal`) hold the files an overwrite or a
+/// trash replaced until undo restores them. They are WingDrive's own data, never the user's, so
+/// no scan lists them, whatever the toggles.
+pub static NO_UNDO_STASHES: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule {
+	name: "No undo stashes",
+	default: true,
+	rules: vec![RulePerKind::new_reject_files_by_globs_str([format!(
+		"**/{}*",
+		crate::ops::files::journal::STASH_PREFIX
+	)])
+	.expect("valid")],
+});
+
 pub static NO_HIDDEN: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule {
 	name: "No Hidden files",
 	default: false,
@@ -710,7 +723,7 @@ impl RuleToggles {
 	/// All rules disabled, so the indexer sees every file on disk.
 	///
 	/// File sync and smart copy need this: a file filtered by a browsing rule is
-	/// indistinguishable from a missing one. `NEVER_INDEX` still applies.
+	/// indistinguishable from a missing one. `NEVER_INDEX` and `NO_UNDO_STASHES` still apply.
 	pub fn complete() -> Self {
 		Self {
 			no_system_files: false,
@@ -807,6 +820,7 @@ pub async fn build_default_ruler(
 	let mut base: Vec<IndexerRule> = Vec::new();
 	#[cfg(target_family = "unix")]
 	base.push((&*NEVER_INDEX).into());
+	base.push((&*NO_UNDO_STASHES).into());
 	if toggles.no_system_files {
 		base.push((&*NO_SYSTEM_FILES).into());
 	}
@@ -869,6 +883,20 @@ mod tests {
 		assert!(matches!(
 			decision(RuleToggles::default(), "/project/node_modules").await,
 			RulerDecision::Reject
+		));
+	}
+
+	#[tokio::test]
+	async fn undo_stashes_are_never_indexed() {
+		for toggles in [RuleToggles::default(), RuleToggles::complete()] {
+			assert!(matches!(
+				decision(toggles, "/project/photos/.wing-undo-2892b1531e7c").await,
+				RulerDecision::Reject
+			));
+		}
+		assert!(matches!(
+			decision(RuleToggles::complete(), "/project/photos/.wing-undone").await,
+			RulerDecision::Accept
 		));
 	}
 

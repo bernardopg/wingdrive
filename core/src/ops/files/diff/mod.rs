@@ -5,7 +5,9 @@
 mod action;
 mod input;
 mod output;
+mod plan;
 
 pub use action::PathDiffAction;
 pub use input::{DiffStrategy, PathDiffInput};
-pub use output::{CompareStatus, DiffEntry, PathDiffResult};
+pub use output::{CompareStatus, DiffEntry, MovedEntry, PathDiffResult};
+pub use plan::copy_plan;

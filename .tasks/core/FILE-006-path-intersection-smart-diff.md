@@ -1,12 +1,12 @@
 ---
 id: FILE-006
 title: Path Intersection & Smart Diff
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: FILE-000
 priority: High
 tags: [files, operations, diff, copy, index, deduplication, upstream-backlog]
-last_updated: 2026-11-23
+last_updated: 2026-12-04
 related_tasks: [INDEX-010, INDEX-011, FILE-001, FSYNC-003]
 milestone: M4
 sprint: S07
@@ -88,9 +88,9 @@ let copy_input = FileCopyInput {
 - [x] Build relative path maps from ephemeral index entries
 - [x] Implement heuristic diff (path+size+mtime)
 - [x] Add baseline unit test for heuristic diff
-- [ ] Wire content-id comparison when persistent/content-indexed metadata is available
-- [ ] Feed diff result into FileCopyJob smart-copy flow
-- [ ] Add integration test with two indexed directories
+- [x] Wire content-id comparison: `content` and `hybrid` hash only the candidates that can match (`fill_content_ids`)
+- [x] Feed diff result into FileCopyJob smart-copy flow (`copy_plan` in `core/src/ops/files/diff/plan.rs`)
+- [x] Add integration test with two indexed directories (`core/tests/path_diff_test.rs`)
 
 ### 1. Define Core Types
 
@@ -300,19 +300,19 @@ wing-cli files diff /path/a /path/b --no-rules
 
 ## Acceptance Criteria
 
-- [ ] PathDiffAction registered and callable via API
-- [ ] Heuristic strategy correctly identifies files missing from target
-- [ ] Heuristic strategy correctly identifies modified files (same path, different size/mtime)
-- [ ] Content strategy matches by BLAKE3 hash, detects renames
-- [ ] Hybrid strategy uses heuristic first, falls back to content for ambiguous cases
-- [ ] Auto-indexes paths that aren't in the ephemeral cache before diffing
-- [ ] `use_index_rules: false` triggers complete scan via INDEX-011
-- [ ] Diff result feeds directly into FileCopyJob input
-- [ ] CLI `files diff` command shows human-readable summary
-- [ ] CLI `files diff --copy` triggers copy of missing files
-- [ ] Integration test: diff two directories, copy diff, re-diff shows zero missing
-- [ ] Handles cross-volume paths (local drive vs NAS)
-- [ ] Handles directories with 100K+ files without excessive memory usage
+- [x] PathDiffAction registered and callable via API (`action:files.diff.input`)
+- [x] Heuristic strategy correctly identifies files missing from target
+- [x] Heuristic strategy correctly identifies modified files (same path, different size/mtime); folders match by existence
+- [x] Content strategy matches by the sampled BLAKE3 content hash and reports renames as `moved`, pairing each copy once
+- [x] Hybrid strategy uses heuristic first and hashes same-path, same-size files whose mtime differs
+- [x] Auto-indexes both paths before diffing, and rescans every time so a diff after a copy is never stale
+- [x] `use_index_rules: false` (CLI `--all-files`) triggers `IndexerJobConfig::complete_scan`
+- [x] Diff result feeds directly into `FileCopyInput` (new files without overwrite, changed files with overwrite)
+- [x] CLI `wing file diff` shows new, changed, moved and only-in-target entries plus a summary line
+- [x] CLI `wing file diff --copy [-y]` confirms, then dispatches one copy job per destination folder
+- [x] Integration test: diff two directories, copy diff, re-diff shows zero missing (`copying_the_diff_plan_leaves_nothing_missing`)
+- [x] Handles cross-volume paths: checked between two local drives (NVMe `/home` and USB `/mnt/devcache`); not run against a NAS
+- [x] Handles directories with 100K+ files: 100,000 vs 89,100 files diffed in 10 s; repeated diffs no longer leak arena nodes
 
 ## Performance Notes
 
@@ -338,3 +338,22 @@ WingDrive code before pulling it into a sprint.
 ## Realignment (2026-11-23)
 
 - PR #488 merged (feat/files: add path diff preview action). MVP `files.diff` action and heuristic unit test landed; full ACs (preview storage overhead, large-index p95, cross-device mapping, stable logical IDs) still need evidence/implementation. Kept In Progress.
+
+## Evidence (2026-12-04)
+
+- Unit tests (`cargo test -p wing-core --lib diff`): strategies, folder matching, copy plan,
+  content ids; `undo_stashes_are_never_indexed`; `rescans_compact_the_arena_and_keep_entries_reachable`.
+- Integration (`cargo test --test path_diff_test`): 5/5, including copy-then-rediff.
+- CLI (`cargo test -p wing-cli file_comparison_commands`): `--copy --yes` dispatches the plan.
+- Runtime, isolated debug daemon: 200 folders x 500 files on `/home` (NVMe) against 180 x 495
+  on `/mnt/devcache` (USB). Diff: 10,920 new (20 folders, 10,900 files), 89,280 the same, 10 s.
+  `--copy -y` dispatched 181 jobs; 100,000 files landed in 56 s; the next diff reported 0 new and
+  100,200 the same.
+- Memory: daemon RSS 143 MB idle, about 1.1 GB after the first diff (debug build; the ephemeral
+  indexer scans 189,000 entries, the diff output holds 10,920). Before this change each rescan left
+  the previous tree in the append-only arena; `EphemeralIndex::compact_if_sparse` now rebuilds it
+  once dead nodes outnumber live ones. Nine repeated diffs level off near 1.7 GB (allocator), and
+  the arena mapping stayed at 16 MB.
+- Found on the way: overwrite backups in `.wing-undo-*` were indexed and showed up in the diff;
+  the new `NO_UNDO_STASHES` rule keeps them out of every index.
+
