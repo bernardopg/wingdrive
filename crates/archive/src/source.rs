@@ -106,6 +106,7 @@ impl SourceManager {
 		let migration_result = diff_schemas(&stored_schema, current_schema);
 
 		// Apply safe migrations
+		let mut rebuild_search = false;
 		for action in &migration_result.applied {
 			match action {
 				crate::schema::migration::MigrationAction::AddTable { name: _ } => {
@@ -123,11 +124,9 @@ impl SourceManager {
 					sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await?;
 				}
 				crate::schema::migration::MigrationAction::AddFtsColumn { column: _ } => {
-					// FTS columns are handled by rebuilding the FTS index
-					// This requires a VACUUM/rebuild which is expensive — skip for now
-					tracing::info!(
-						"FTS column added — search index will update on next record change"
-					);
+					// The search index keeps the columns it was created with; it is rebuilt
+					// once below, after the system columns it filters on exist.
+					rebuild_search = true;
 				}
 			}
 		}
@@ -149,6 +148,14 @@ impl SourceManager {
 
 		let db = SourceDb::new(pool, current_schema.clone());
 		db.ensure_system_columns().await?;
+		if rebuild_search {
+			let indexed = db.rebuild_search_index().await?;
+			tracing::info!(
+				source_id,
+				indexed,
+				"rebuilt the search index for new search fields"
+			);
+		}
 
 		Ok((db, migration_result))
 	}

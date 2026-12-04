@@ -838,14 +838,34 @@ async fn sources_are_created_synced_browsed_updated_and_deleted() -> Result<()> 
 	assert_eq!(config["config"]["folder"], "pantry");
 	assert_eq!(config["stored_secrets"], json!(["token"]));
 
-	// Adapters are updated through the store; the old action points there.
-	let error = rpc_error(
+	// `wing sources reload-adapter` re-reads an adapter whose files changed on disk.
+	let manifest = harness
+		.core
+		.context
+		.data_dir
+		.join("adapters/installed/fixture/adapter.toml");
+	let edited = std::fs::read_to_string(&manifest)?.replacen(
+		"version = \"1.0.0\"",
+		"version = \"1.0.1\"",
+		1,
+	);
+	std::fs::write(&manifest, edited)?;
+	let reloaded = rpc(
 		&harness,
 		"action:adapters.update.input",
 		json!({ "adapter_id": "fixture" }),
 	)
+	.await?;
+	assert_eq!(reloaded["old_version"], "1.0.0");
+	assert_eq!(reloaded["new_version"], "1.0.1");
+	assert_eq!(reloaded["schema_changed"], false);
+	let error = rpc_error(
+		&harness,
+		"action:adapters.update.input",
+		json!({ "adapter_id": "missing" }),
+	)
 	.await;
-	assert!(error.contains("adapters.store.install"), "{error}");
+	assert!(error.contains("adapter store"), "{error}");
 	for (method, payload, message) in [
 		(
 			"action:adapters.update.input",

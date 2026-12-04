@@ -31,9 +31,25 @@ account `bernardopg`.
       10 minute budget wait in the cursor. Harness case `issue-comments` replays recorded API
       answers; 4 new unit tests cover writes, edits, deletions, the switch, the rate limit and the
       budget.)
-- [ ] Review comments on lines of a pull request's diff (`/repos/{repo}/pulls/{n}/comments`), which the issue comments endpoint leaves out
-- [ ] Real sync of comments on account `bernardopg` with the `gh` token after 1.1.0: counts, requests used, second run
-- [ ] Sources created with 1.0.x search their comments after the update (ADAPT-027)
+- [x] Review comments on lines of a pull request's diff (`/repos/{repo}/pulls/{n}/comments`), which the issue comments endpoint leaves out
+(1.2.0, bernardopg/wingdrive-adapters#17: each is a `comment` record `review_comment:<id>` with
+`path` and `line`, and the pull request's `comments` shows it as `author on path:line: text`.
+Every changed pull request is listed, since GitHub's comment count leaves review comments out.)
+- [x] Real sync of comments on account `bernardopg` with the `gh` token after 1.1.0: counts, requests used, second run
+(2026-12-04, isolated debug daemon with ADAPT-027, adapter from `WINGDRIVE_DEV_ADAPTERS`. A source
+created with 1.0.4: 4,196 items in 129 s, 44 requests. Reloaded as 1.2.0 (`wing sources
+reload-adapter github`: "1.0.4 -> 1.2.0", schema changed). First 1.2.0 sync: every issue listed
+again for the comments, 813 s, 1,596 requests, 1,157 comments (210 review comments) on 589 items,
+2,893 issues left in `comments_pending`. Second sync: 618 s, 1,472 requests, `issues_since`
+unchanged (incremental), 1,964 left; 1,890 comments (224 review comments) on 1,132 items. At
+about 930 issues per sync the backlog of this account clears in two more hourly syncs. `wing
+sources search grasshopper` finds a pull request last updated 2026-06-02 by its review comment on
+`.github/workflows/ci.yml:24`.)
+- [x] Sources created with 1.0.x search their comments after the update (ADAPT-027)
+(Two parts. WingDrive rebuilds the source's search index when an update adds a search field
+(ADAPT-027). The adapter records which comments its cursor fetched (`comments_v`): a cursor from
+1.0 or 1.1 lists every issue once more, so issues that did not change since also get their
+comments, over as many syncs as the 10 minute comment budget needs.)
 - [x] Closed or transferred items updated, deleted ones removed (repositories re-listed each sync; issues updated by `since`)
 
 ## Acceptance Criteria

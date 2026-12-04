@@ -148,6 +148,58 @@ impl SourceDb {
 		self.repair_search_delete_trigger().await
 	}
 
+	/// Rebuild the search index from the current schema; returns the records indexed.
+	///
+	/// When an adapter update adds a search field, the migration adds its column to the primary
+	/// table, but `search_index` and its triggers keep the columns they were created with, so the
+	/// new field was stored and never searched. This drops both, creates them again from the
+	/// schema and indexes the records screened as safe or flagged, the ones the triggers index.
+	/// FTS5's own `'rebuild'` would also index records held back by screening.
+	pub async fn rebuild_search_index(&self) -> Result<u64> {
+		let primary_table = pluralize(&self.schema.search.primary_model);
+		let fields: Vec<String> = self
+			.schema
+			.search
+			.search_fields
+			.iter()
+			.filter(|f| !f.starts_with("_derived."))
+			.map(|f| format!("\"{f}\""))
+			.collect();
+
+		let mut tx = self.pool.begin().await?;
+		for statement in [
+			"DROP TRIGGER IF EXISTS search_index_ai",
+			"DROP TRIGGER IF EXISTS search_index_au",
+			"DROP TRIGGER IF EXISTS search_index_ad",
+			"DROP TABLE IF EXISTS search_index",
+		] {
+			sqlx::query(statement).execute(&mut *tx).await?;
+		}
+		if fields.is_empty() {
+			tx.commit().await?;
+			return Ok(0);
+		}
+		for sql in crate::schema::codegen::generate_ddl(&self.schema)
+			.into_iter()
+			.filter(|sql| sql.contains("search_index"))
+		{
+			sqlx::query(sqlx::AssertSqlSafe(sql))
+				.execute(&mut *tx)
+				.await?;
+		}
+		let fields = fields.join(", ");
+		let indexed = sqlx::query(sqlx::AssertSqlSafe(format!(
+			"INSERT INTO search_index(rowid, {fields}) \
+			 SELECT rowid, {fields} FROM \"{primary_table}\" \
+			 WHERE _safety_verdict IN ('safe', 'flagged')"
+		)))
+		.execute(&mut *tx)
+		.await?
+		.rows_affected();
+		tx.commit().await?;
+		Ok(indexed)
+	}
+
 	/// Replace a `search_index_ad` trigger that deletes rows the FTS index never held.
 	async fn repair_search_delete_trigger(&self) -> Result<()> {
 		let current: Option<(String,)> = sqlx::query_as(

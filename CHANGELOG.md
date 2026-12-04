@@ -12,6 +12,11 @@ version in the workspace manifests and the matching `v*` git tag.
 - Daemon: a request whose payload has the wrong shape answers `Invalid input: <field>: <problem>`
   instead of serde's message without the field, and a missing tag, location or device answers
   `Resource not found` instead of an internal error (COV-06).
+- Adapters: when an adapter update adds a search field, the first sync after it rebuilds the
+  source's search index, so items are found by the new field without adding the source again; before,
+  the field was stored and never searched (ADAPT-027).
+- Adapters: `wing sources reload-adapter` loads an adapter's edited files again; it always failed
+  with a pointer to the store (ADAPT-027).
 - Files: `files.diff` rescans both folders on every run, so a diff right after a copy no longer
   shows the copied files as missing; folders match by existence instead of size and date, and the
   `.wing-undo-*` backups that overwrites leave behind are never indexed (FILE-006).
