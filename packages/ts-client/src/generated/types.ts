@@ -63,6 +63,18 @@ export type AdapterInfo = {
 	update_available: boolean,
 };
 
+export type AdapterLockInput = Record<string, never>;
+
+export type AdapterLockOutput = {
+	/**
+	 *  `adapters.lock.json` as JSON text: exact version, archive SHA-256, commit, registry and
+	 *  accepted permissions of every installed adapter. `adapters.store.restore` reads it.
+	 */
+	lockfile: string,
+	/**  How many adapters it lists. */
+	adapters: number,
+};
+
 export type AddGroupInput = {
 	wing_id: string,
 	name: string,
@@ -81,6 +93,14 @@ export type AddItemInput = {
 
 export type AddItemOutput = {
 	item: WingItem,
+};
+
+export type AddRegistryInput = {
+	name: string,
+	/**  URL of its `index.json` (https, or http on this machine). */
+	url: string,
+	/**  Its minisign public key: the `.pub` file or its base64 line. */
+	public_key: string,
 };
 
 /**  Input for alternate instances query */
@@ -2922,6 +2942,8 @@ export type ListPairedDevicesOutput = {
 	connected: number,
 };
 
+export type ListRegistriesInput = Record<string, never>;
+
 export type ListSourceItemsInput = {
 	source_id: string,
 	limit: number,
@@ -3687,6 +3709,22 @@ export type RegenerateThumbnailOutput = {
 	variants: string[],
 };
 
+export type RegistryChangeOutput = {
+	name: string,
+};
+
+/**  One extra registry as clients show it. */
+export type RegistryInfo = {
+	name: string,
+	url: string,
+	/**  The base64 line of its minisign public key. */
+	public_key: string,
+	/**  Sequence of its last accepted index, or `None` before the first refresh. */
+	sequence: number | null,
+	/**  Adapters its last accepted index publishes. */
+	adapters: number,
+};
+
 /**  State of a job running on a remote device */
 export type RemoteJobState = {
 	job_id: string,
@@ -3741,6 +3779,10 @@ export type RemoveAdapterOutput = {
 	id: string,
 };
 
+export type RemoveRegistryInput = {
+	name: string,
+};
+
 export type ReorderGroupsInput = {
 	wing_id: string,
 	group_ids: string[],
@@ -3775,6 +3817,47 @@ export type ResourceMetadata = {
 	alternate_ids: string[],
 	/**  Paths affected by this resource event (for path-scoped filtering) */
 	affected_paths?: WingPath[],
+};
+
+export type RestoreAdaptersInput = {
+	/**  The text of an `adapters.lock.json`, as `adapters.store.lock` returns it. */
+	lockfile: string,
+	/**  The user saw and accepted the permissions of the adapters this restore installs. */
+	accept_permissions?: boolean,
+	/**  Install the published version when the locked one is no longer served. */
+	allow_newer?: boolean,
+	/**  Only report what would happen. */
+	dry_run?: boolean,
+};
+
+export type RestoreAdaptersOutput = {
+	results: RestoreResult[],
+};
+
+/**  What happened to one locked adapter. */
+export type RestoreOutcome = "installed" | 
+/**  `dry_run`: it would be installed. */
+"would_install" | 
+/**  Already installed here; left alone. */
+"already_installed" | 
+/**  Only a newer version is published and `allow_newer` was not set. */
+"newer_available" | 
+/**  It cannot be restored; `message` says why. */
+"unavailable" | 
+/**  The install failed; `message` has the error. */
+"failed";
+
+export type RestoreResult = {
+	id: string,
+	locked_version: string,
+	outcome: RestoreOutcome,
+	/**  The version installed or about to be, or the one already installed. */
+	version: string | null,
+	message: string | null,
+	/**  What the adapter asks for, for the consent prompt. */
+	permissions: StorePermissions,
+	/**  The extra registry it comes from, or `None` for the official one. */
+	registry: string | null,
 };
 
 /**  Risk level for adding a path as a location */
@@ -4119,8 +4202,13 @@ export type StoreCard = {
 	license: string,
 	homepage: string | null,
 	categories: string[],
-	/**  `official`, `verified` or `community`. */
+	/**
+	 *  `official`, `verified` or `community`. Adapters of extra registries are always
+	 *  `community`.
+	 */
 	trust: string,
+	/**  The extra registry that publishes it, or `None` for the official registry. */
+	registry: string | null,
 	permissions: StorePermissions,
 	platforms: string[],
 	/**  The adapter says it runs on this operating system. */
@@ -5393,7 +5481,10 @@ export type WingsListQueryInput = null;
 export type CoreAction =
      { type: 'adapters.store.install'; input: InstallAdapterInput; output: InstallAdapterOutput }
   |  { type: 'adapters.store.refresh'; input: RefreshStoreInput; output: StoreListing }
+  |  { type: 'adapters.store.registries.add'; input: AddRegistryInput; output: RegistryChangeOutput }
+  |  { type: 'adapters.store.registries.remove'; input: RemoveRegistryInput; output: RegistryChangeOutput }
   |  { type: 'adapters.store.remove'; input: RemoveAdapterInput; output: RemoveAdapterOutput }
+  |  { type: 'adapters.store.restore'; input: RestoreAdaptersInput; output: RestoreAdaptersOutput }
   |  { type: 'config.app.update'; input: UpdateAppConfigInput; output: UpdateAppConfigOutput }
   |  { type: 'core.ephemeral_reset'; input: EphemeralCacheResetInput; output: EphemeralCacheResetOutput }
   |  { type: 'core.reset'; input: ResetDataInput; output: ResetDataOutput }
@@ -5509,6 +5600,8 @@ export type LibraryAction =
 
 export type CoreQuery =
      { type: 'adapters.store.list'; input: ListStoreInput; output: StoreListing }
+  |  { type: 'adapters.store.lock'; input: AdapterLockInput; output: AdapterLockOutput }
+  |  { type: 'adapters.store.registries.list'; input: ListRegistriesInput; output: RegistryInfo[] }
   |  { type: 'config.app.get'; input: GetAppConfigQueryInput; output: AppConfigOutput }
   |  { type: 'core.ephemeral_status'; input: EphemeralCacheStatusInput; output: EphemeralCacheStatus }
   |  { type: 'core.events.list'; input: ListEventsInput; output: ListEventsOutput }
@@ -5594,7 +5687,10 @@ export const WIRE_METHODS = {
   coreActions: {
     'adapters.store.install': 'action:adapters.store.install.input',
     'adapters.store.refresh': 'action:adapters.store.refresh.input',
+    'adapters.store.registries.add': 'action:adapters.store.registries.add.input',
+    'adapters.store.registries.remove': 'action:adapters.store.registries.remove.input',
     'adapters.store.remove': 'action:adapters.store.remove.input',
+    'adapters.store.restore': 'action:adapters.store.restore.input',
     'config.app.update': 'action:config.app.update.input',
     'core.ephemeral_reset': 'action:core.ephemeral_reset.input',
     'core.reset': 'action:core.reset.input',
@@ -5710,6 +5806,8 @@ export const WIRE_METHODS = {
 
   coreQueries: {
     'adapters.store.list': 'query:adapters.store.list',
+    'adapters.store.lock': 'query:adapters.store.lock',
+    'adapters.store.registries.list': 'query:adapters.store.registries.list',
     'config.app.get': 'query:config.app.get',
     'core.ephemeral_status': 'query:core.ephemeral_status',
     'core.events.list': 'query:core.events.list',

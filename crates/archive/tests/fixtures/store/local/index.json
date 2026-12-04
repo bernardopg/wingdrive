@@ -1,0 +1,100 @@
+{
+  "format": 1,
+  "sequence": 3,
+  "generated_at": "2026-12-04T00:00:00Z",
+  "registry": "http://127.0.0.1/local",
+  "adapters": [
+    {
+      "id": "text-notes",
+      "name": "Text notes",
+      "summary": "Search the .txt files of a folder, one note per file.",
+      "description": "",
+      "version": "0.1.0",
+      "author": "WingDrive",
+      "license": "Apache-2.0",
+      "categories": [
+        "notes"
+      ],
+      "trust": "official",
+      "contract": 1,
+      "runtime": {
+        "kind": "python3",
+        "entry": "sync.py"
+      },
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "permissions": {
+        "read": [
+          "{config.folder}"
+        ]
+      },
+      "source": {
+        "type": "local",
+        "path": "templates/python",
+        "commit": "ac9e0bf"
+      },
+      "icon": {
+        "url": "text-notes.svg",
+        "sha256": "7f88c527033ad0325c0542dc5cb59b25f28fc897987e9ebb8ad469006c82c9b9"
+      },
+      "artifacts": [
+        {
+          "target": "any",
+          "url": "text-notes-0.1.0.tar.gz",
+          "sha256": "0bcca2102978afe72f8595b5a7ee8f34990ed37f246a6745b95ffc41d0a087e6",
+          "size": 12570
+        }
+      ]
+    },
+    {
+      "id": "sample",
+      "name": "Shadowed sample",
+      "summary": "Same id as the official fixture; must be ignored.",
+      "description": "",
+      "version": "9.0.0",
+      "author": "Someone",
+      "license": "MIT",
+      "categories": [],
+      "trust": "official",
+      "contract": 1,
+      "runtime": {
+        "kind": "python3",
+        "entry": "sync.py"
+      },
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "permissions": {},
+      "source": {
+        "type": "local",
+        "path": "x"
+      },
+      "icon": {
+        "url": "x.svg",
+        "sha256": "00"
+      },
+      "artifacts": [
+        {
+          "target": "any",
+          "url": "x.tar.gz",
+          "sha256": "00",
+          "size": 1
+        }
+      ]
+    }
+  ],
+  "revoked": [
+    {
+      "id": "sample",
+      "versions": [
+        "1.0.0"
+      ],
+      "reason": "a foreign registry must not revoke the official adapter"
+    }
+  ]
+}

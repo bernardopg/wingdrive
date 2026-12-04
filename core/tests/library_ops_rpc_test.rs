@@ -4,7 +4,8 @@
 //! `RpcServer::execute_json_operation`, the path the desktop app, `wing` and the web UI
 //! take. The cases cover the device list, the redundancy summary, the event catalogue,
 //! the ephemeral cache status, the sync debugging queries, library export and info,
-//! archive sources with a local Python adapter, the adapter queries and the data reset.
+//! archive sources with a local Python adapter, the adapter store with a local registry, the
+//! adapter queries and the data reset.
 //!
 //! Every case starts its own `Core`, which sets the process-wide current device ID, so the
 //! file runs one case at a time:
@@ -996,6 +997,246 @@ async fn adapter_store_lists_and_removes_installed_adapters_without_the_network(
 
 	harness.shutdown().await?;
 	Ok(())
+}
+
+#[tokio::test]
+async fn adapter_store_installs_from_a_local_registry_syncs_and_restores_the_lockfile() -> Result<()>
+{
+	let harness = harness("ops_adapter_registry").await?;
+	// The official index is unreachable; the extra registry still works on its own.
+	let registry = serve_registry_folder().await?;
+	std::env::set_var(INDEX_URL_ENV, format!("{registry}/official/index.json"));
+
+	let bad = rpc_error(
+		&harness,
+		"action:adapters.store.registries.add.input",
+		json!({ "name": "local", "url": "http://example.test/index.json", "public_key": "x" }),
+	)
+	.await;
+	assert!(bad.contains("https"), "{bad}");
+	let key = std::fs::read_to_string(store_fixture("local.pub"))?;
+	rpc(
+		&harness,
+		"action:adapters.store.registries.add.input",
+		json!({ "name": "local", "url": format!("{registry}/local/index.json"), "public_key": key }),
+	)
+	.await?;
+	let registries = rpc(&harness, "query:adapters.store.registries.list", json!({})).await?;
+	assert_eq!(registries[0]["name"], "local");
+	assert!(registries[0]["sequence"].is_null(), "not fetched yet");
+
+	let listing = rpc(&harness, "action:adapters.store.refresh.input", json!({})).await?;
+	let card = listing["adapters"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|card| card["id"] == "text-notes")
+		.unwrap_or_else(|| panic!("text-notes missing from {listing}"))
+		.clone();
+	assert_eq!(card["registry"], "local");
+	assert_eq!(card["trust"], "community");
+	assert!(
+		card["icon_svg"]
+			.as_str()
+			.unwrap_or_default()
+			.contains("<svg"),
+		"the icon URL is relative to the index: {card}"
+	);
+	let registries = rpc(&harness, "query:adapters.store.registries.list", json!({})).await?;
+	assert_eq!(registries[0]["sequence"], 3);
+
+	// Install asks for consent, then downloads the archive the index lists by a relative URL.
+	let refused = rpc_error(
+		&harness,
+		"action:adapters.store.install.input",
+		json!({ "id": "text-notes" }),
+	)
+	.await;
+	assert!(refused.contains("asks for permissions"), "{refused}");
+	let installed = rpc(
+		&harness,
+		"action:adapters.store.install.input",
+		json!({ "id": "text-notes", "accept_permissions": true }),
+	)
+	.await?;
+	assert_eq!(installed["version"], "0.1.0");
+
+	// The template adapter syncs a folder of .txt files in the open library.
+	let notes = tempfile::tempdir()?;
+	std::fs::write(notes.path().join("groceries.txt"), "milk eggs and bread\n")?;
+	std::fs::write(notes.path().join("todo.txt"), "Call the bank\n")?;
+	std::fs::write(notes.path().join("readme.md"), "not a note\n")?;
+	let created = rpc(
+		&harness,
+		"action:sources.create.input",
+		json!({
+			"name": "Text notes",
+			"adapter_id": "text-notes",
+			"config": { "folder": notes.path().to_string_lossy() },
+		}),
+	)
+	.await?;
+	let source_id = created["id"].as_str().unwrap().to_string();
+	let receipt = rpc(
+		&harness,
+		"action:sources.sync.input",
+		json!({ "source_id": source_id }),
+	)
+	.await?;
+	wait_for_job(&harness, &receipt["id"]).await?;
+	let items = rpc(
+		&harness,
+		"query:sources.list_items",
+		json!({ "source_id": source_id, "limit": 10, "offset": 0 }),
+	)
+	.await?;
+	let mut titles: Vec<String> = items
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|item| item["title"].as_str().unwrap_or_default().to_string())
+		.collect();
+	titles.sort();
+	assert_eq!(titles, ["groceries", "todo"], "{items}");
+
+	// The lockfile records where it came from; the registry cannot go while it is installed.
+	let lock = rpc(&harness, "query:adapters.store.lock", json!({})).await?;
+	assert_eq!(lock["adapters"], 1);
+	let lockfile = lock["lockfile"].as_str().unwrap().to_string();
+	assert!(lockfile.contains("\"registry\": \"local\""), "{lockfile}");
+	let blocked = rpc_error(
+		&harness,
+		"action:adapters.store.registries.remove.input",
+		json!({ "name": "local" }),
+	)
+	.await;
+	assert!(blocked.contains("text-notes"), "{blocked}");
+
+	// Restore on a machine without the adapter: a dry run lists it, consent is required, and
+	// the restore installs the exact locked version again.
+	rpc(
+		&harness,
+		"action:adapters.store.remove.input",
+		json!({ "id": "text-notes" }),
+	)
+	.await?;
+	let error = rpc_error(
+		&harness,
+		"action:adapters.store.restore.input",
+		json!({ "lockfile": "not json" }),
+	)
+	.await;
+	assert!(error.contains("adapters.lock.json"), "{error}");
+	let plan = rpc(
+		&harness,
+		"action:adapters.store.restore.input",
+		json!({ "lockfile": lockfile, "dry_run": true }),
+	)
+	.await?;
+	assert_eq!(plan["results"][0]["outcome"], "would_install");
+	assert_eq!(
+		plan["results"][0]["permissions"]["read"][0],
+		"{config.folder}"
+	);
+	let refused = rpc_error(
+		&harness,
+		"action:adapters.store.restore.input",
+		json!({ "lockfile": lockfile }),
+	)
+	.await;
+	assert!(
+		refused.contains("text-notes ask for permissions"),
+		"{refused}"
+	);
+	let restored = rpc(
+		&harness,
+		"action:adapters.store.restore.input",
+		json!({ "lockfile": lockfile, "accept_permissions": true }),
+	)
+	.await?;
+	assert_eq!(restored["results"][0]["outcome"], "installed", "{restored}");
+	assert_eq!(restored["results"][0]["version"], "0.1.0");
+	let again = rpc(
+		&harness,
+		"action:adapters.store.restore.input",
+		json!({ "lockfile": lockfile, "accept_permissions": true }),
+	)
+	.await?;
+	assert_eq!(again["results"][0]["outcome"], "already_installed");
+	let adapters = rpc(&harness, "query:adapters.list", json!({})).await?;
+	assert!(
+		adapters
+			.as_array()
+			.unwrap()
+			.iter()
+			.any(|adapter| adapter["id"] == "text-notes"),
+		"the restored adapter is loaded in the open library: {adapters}"
+	);
+
+	rpc(
+		&harness,
+		"action:adapters.store.remove.input",
+		json!({ "id": "text-notes" }),
+	)
+	.await?;
+	rpc(
+		&harness,
+		"action:adapters.store.registries.remove.input",
+		json!({ "name": "local" }),
+	)
+	.await?;
+	std::env::remove_var(INDEX_URL_ENV);
+	assert_eq!(
+		rpc(&harness, "query:adapters.store.registries.list", json!({})).await?,
+		json!([])
+	);
+	Ok(())
+}
+
+fn store_fixture(name: &str) -> std::path::PathBuf {
+	Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../crates/archive/tests/fixtures/store/local")
+		.join(name)
+}
+
+/// Serves `crates/archive/tests/fixtures/store/local/` under `/local/`, a registry signed with
+/// its own test key, and answers 404 for anything else (the official index).
+async fn serve_registry_folder() -> Result<String> {
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+	let address = listener.local_addr()?;
+	tokio::spawn(async move {
+		while let Ok((mut stream, _)) = listener.accept().await {
+			tokio::spawn(async move {
+				let mut request = vec![0u8; 4096];
+				let read = stream.read(&mut request).await.unwrap_or(0);
+				let request = String::from_utf8_lossy(&request[..read]);
+				let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+				let file = path
+					.strip_prefix("/local/")
+					.filter(|name| !name.contains('/') && !name.contains(".."))
+					.and_then(|name| std::fs::read(store_fixture(name)).ok());
+				let response = match file {
+					Some(body) => {
+						let mut response = format!(
+							"HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+							body.len()
+						)
+						.into_bytes();
+						response.extend(body);
+						response
+					}
+					None => {
+						b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+							.to_vec()
+					}
+				};
+				let _ = stream.write_all(&response).await;
+				let _ = stream.shutdown().await;
+			});
+		}
+	});
+	Ok(format!("http://{address}"))
 }
 
 /// A loopback HTTP server for the adapter store: `/missing/...` answers 404 for the

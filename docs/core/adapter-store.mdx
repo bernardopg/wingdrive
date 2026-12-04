@@ -70,6 +70,9 @@ so a local mirror and the tests go through the same checks.
 | `i18n` | Store texts in other languages, keyed by language code. |
 | `revoked[]` | Versions the app must stop running. See [Revocation](#revocation). |
 
+Archive and icon URLs may be relative to the URL of `index.json` (`"url": "sample-1.0.0.tar.gz"`),
+so a registry can be a plain folder of files on any web server.
+
 The archives need no signature of their own. The signed index carries each archive's SHA-256 and
 its pinned commit, and the daemon checks the SHA-256 before unpacking.
 
@@ -118,7 +121,8 @@ minisign -V -p crates/archive/keys/active.pub -m index.json -x index.json.minisi
 The last accepted index is kept in `<data dir>/adapters/cache/`, so the store still works offline.
 Installed adapters live in `<data dir>/adapters/installed/<id>/` and are shared by every library.
 `<data dir>/adapters/adapters.lock.json` records each one's version, commit, SHA-256, trust level,
-the permissions the user accepted and when it was installed, plus the last accepted `sequence`.
+the permissions the user accepted, when it was installed and, for an extra registry, its name,
+plus the last accepted `sequence` of each registry.
 
 ## Revocation
 
@@ -146,3 +150,67 @@ exactly that. `wing adapters install` asks the same question and needs `--yes` t
 An update is available when the index publishes a higher `version` than the lockfile records, or
 when the installed version is revoked. An update that declares a path, host, secret or tool the
 user has not accepted yet asks for consent again before it installs.
+
+## Lock and restore
+
+`wing adapters lock` prints `adapters.lock.json` (`-o FILE` writes it to a file).
+`wing adapters restore FILE` installs the same adapters on another machine, or on the same one
+after a reinstall:
+
+```bash
+wing adapters lock -o adapters.lock.json
+# on the other machine
+wing adapters restore adapters.lock.json            # asks before granting permissions
+wing adapters restore adapters.lock.json --dry-run  # only shows the plan
+```
+
+The daemon fetches every configured registry and decides each adapter on its own
+(`plan_restore` in `crates/archive/src/store/restore.rs`):
+
+| Case | Result |
+|---|---|
+| Already installed here, in any version | Left alone |
+| The registry serves the locked version with the locked SHA-256 | Installed |
+| The registry serves the locked version with another SHA-256 | Refused: the archive changed |
+| Only a newer version is published | Installed with `--allow-newer`, otherwise reported |
+| The locked or the newer version is revoked | Refused, with the reason |
+| No configured registry publishes the id, or another registry publishes it | Refused: add the registry it came from first |
+
+Restoring asks for consent once for every adapter that declares permissions, the same as an
+install. The RPC operations are `query:adapters.store.lock` and `action:adapters.store.restore`
+(with `dry_run`, `accept_permissions` and `allow_newer`).
+
+## Extra registries
+
+Besides the official registry, WingDrive can read other registries, for example a company's
+private adapters or a registry you test before publishing. None is configured by default.
+
+```bash
+wing adapters registry add acme https://adapters.acme.test/index.json --key @acme.pub
+wing adapters registry list
+wing adapters browse          # fetches the official index and every extra one
+wing adapters registry remove acme
+```
+
+Each extra registry has its own minisign key; `--key` takes the base64 line of the key or `@path`
+to its `.pub` file. Its index is verified with that key only, and must follow the same format and
+trusted comment (`wingdrive-adapters index <sequence>`) as the official one, so the registry's
+`wingreg build` and Publish workflow work unchanged for a fork. The URL must use `https`, or plain
+`http` on this machine (`127.0.0.1`, `localhost`, `[::1]`).
+
+An extra registry is trusted only for what it signs:
+
+- Its adapters are always shown as `community`, whatever its index says, and their cards name the
+  registry.
+- It cannot publish an id the official registry publishes; such an entry is ignored. Between extra
+  registries, the one added first wins.
+- Its revocations apply only to the adapters it publishes.
+- An adapter keeps the registry it was installed from. Updates come only from that registry, and
+  the registry cannot be removed while an adapter installed from it remains.
+- When it cannot be reached, its last accepted index (in `cache/registries/<name>/`) is used, and
+  the official registry and the other ones still refresh.
+
+Extra registries live in `<data dir>/adapters/registries.json`. The RPC operations are
+`query:adapters.store.registries.list`, `action:adapters.store.registries.add` and
+`action:adapters.store.registries.remove`.
+

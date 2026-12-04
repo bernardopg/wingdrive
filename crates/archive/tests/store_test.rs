@@ -346,3 +346,342 @@ fn refuses_a_signature_that_is_not_minisign_and_keys_that_do_not_parse() {
 		"{error}"
 	);
 }
+
+// Extra registries and restore. `fixtures/store/local/` is a registry signed with its own
+// throwaway key (`local.pub`): it publishes the Python template adapter `text-notes`, with archive
+// and icon URLs relative to the index, plus an entry and a revocation for the id `sample` that the
+// official fixture index already publishes.
+
+fn local_registry(store: &Store) -> store::StoreIndex {
+	store
+		.add_registry(store::ExtraRegistry {
+			name: "local".into(),
+			url: "http://127.0.0.1:8080/index.json".into(),
+			public_key: fixture_text("local/local.pub"),
+		})
+		.unwrap();
+	store
+		.accept_registry_index(
+			"local",
+			&fixture("local/index.json"),
+			&fixture_text("local/index.json.minisig"),
+		)
+		.unwrap()
+}
+
+#[test]
+fn extra_registries_are_validated_and_listed_in_order() {
+	let tmp = tempfile::tempdir().unwrap();
+	let store = test_store(tmp.path());
+	assert!(store.registries().unwrap().is_empty(), "none by default");
+	let key = fixture_text("local/local.pub");
+	let registry = |name: &str, url: &str, key: &str| store::ExtraRegistry {
+		name: name.into(),
+		url: url.into(),
+		public_key: key.into(),
+	};
+	for (bad, message) in [
+		(
+			registry("Bad Name", "https://x.test/i.json", &key),
+			"lowercase",
+		),
+		(registry("", "https://x.test/i.json", &key), "lowercase"),
+		(
+			registry("official", "https://x.test/i.json", &key),
+			"built-in",
+		),
+		(registry("plain", "http://x.test/i.json", &key), "https"),
+		(
+			registry("plain", "http://127.0.0.1.evil.test/i.json", &key),
+			"https",
+		),
+		(
+			registry("nokey", "https://x.test/i.json", "not a key"),
+			"minisign",
+		),
+	] {
+		let error = store.add_registry(bad).unwrap_err().to_string();
+		assert!(error.contains(message), "{error}");
+	}
+	// The base64 line alone is accepted as well as the whole .pub file.
+	let line = key.lines().last().unwrap();
+	store
+		.add_registry(registry("b", "https://b.test/index.json", line))
+		.unwrap();
+	store
+		.add_registry(registry(" a ", " http://localhost:9/index.json ", &key))
+		.unwrap();
+	let names: Vec<String> = store
+		.registries()
+		.unwrap()
+		.into_iter()
+		.map(|r| r.name)
+		.collect();
+	assert_eq!(names, ["b", "a"]);
+	assert!(store
+		.add_registry(registry("a", "https://a.test/index.json", &key))
+		.unwrap_err()
+		.to_string()
+		.contains("already exists"));
+	store.remove_registry("b").unwrap();
+	assert!(store
+		.remove_registry("b")
+		.unwrap_err()
+		.to_string()
+		.contains("no registry named b"));
+}
+
+#[test]
+fn an_extra_registry_index_is_checked_with_its_own_key_only() {
+	let tmp = tempfile::tempdir().unwrap();
+	let store = test_store(tmp.path());
+	// The official keys of this store (test.pub) do not verify the local registry.
+	assert!(store
+		.accept_index(
+			&fixture("local/index.json"),
+			&fixture_text("local/index.json.minisig")
+		)
+		.is_err());
+	let local = local_registry(&store);
+	assert_eq!(local.sequence, 3);
+	let notes = local.adapter("text-notes").unwrap();
+	assert_eq!(notes.registry.as_deref(), Some("local"));
+	assert_eq!(notes.trust, store::Trust::Community, "never official");
+	// Its key does not verify an index the official registry signed.
+	assert!(store
+		.accept_registry_index(
+			"local",
+			&fixture("index.json"),
+			&fixture_text("index.json.minisig")
+		)
+		.unwrap_err()
+		.to_string()
+		.contains("does not match"));
+	let mut tampered = fixture("local/index.json");
+	tampered.push(b' ');
+	assert!(store
+		.accept_registry_index(
+			"local",
+			&tampered,
+			&fixture_text("local/index.json.minisig")
+		)
+		.is_err());
+	assert!(store
+		.accept_registry_index(
+			"missing",
+			&fixture("local/index.json"),
+			&fixture_text("local/index.json.minisig")
+		)
+		.unwrap_err()
+		.to_string()
+		.contains("no registry named missing"));
+	// The cache survives a restart and is verified again.
+	let cached = store.cached_registry_index("local").unwrap().unwrap();
+	assert_eq!(
+		cached.adapter("text-notes").unwrap().trust,
+		store::Trust::Community
+	);
+}
+
+#[test]
+fn merging_keeps_official_ids_and_foreign_revocations_out() {
+	let tmp = tempfile::tempdir().unwrap();
+	let store = test_store(tmp.path());
+	assert!(store.cached_indexes().unwrap().is_none());
+	let official = accepted(&store, "index");
+	let local = local_registry(&store);
+	let merged = store::merge_indexes(Some(official.clone()), vec![local.clone()]).unwrap();
+	assert_eq!(merged.sequence, official.sequence);
+	let ids: Vec<&str> = merged.adapters.iter().map(|a| a.id.as_str()).collect();
+	assert_eq!(ids, ["sample", "text-notes"]);
+	let sample = merged.adapter("sample").unwrap();
+	assert_eq!(sample.version, "1.0.0", "the official entry wins");
+	assert!(sample.registry.is_none());
+	assert!(
+		merged.revocation("sample", "1.0.0").is_none(),
+		"a registry cannot revoke an adapter it does not publish"
+	);
+	assert_eq!(
+		store.cached_indexes().unwrap().unwrap().adapters.len(),
+		2,
+		"the cached official and local indexes merge the same way"
+	);
+	// Without the official index, the extra registry still works on its own.
+	let alone = store::merge_indexes(None, vec![local]).unwrap();
+	assert_eq!(alone.sequence, 0);
+	assert_eq!(alone.adapters.len(), 2);
+	assert!(store::merge_indexes(None, vec![]).is_none());
+}
+
+#[test]
+fn installs_from_an_extra_registry_and_tracks_where_it_came_from() {
+	let tmp = tempfile::tempdir().unwrap();
+	let store = test_store(tmp.path());
+	let official = accepted(&store, "index");
+	let merged = store::merge_indexes(Some(official), vec![local_registry(&store)]).unwrap();
+	let entry = store
+		.install(
+			merged.adapter("text-notes").unwrap(),
+			&fixture("local/text-notes-0.1.0.tar.gz"),
+		)
+		.unwrap();
+	assert_eq!(entry.registry.as_deref(), Some("local"));
+	assert_eq!(entry.trust, store::Trust::Community);
+	assert!(store
+		.installed_dir()
+		.join("text-notes/adapter.toml")
+		.is_file());
+	assert!(store.updates(&merged).unwrap().is_empty());
+	// The registry cannot go while an adapter installed from it remains.
+	assert!(store
+		.remove_registry("local")
+		.unwrap_err()
+		.to_string()
+		.contains("text-notes"));
+	// An id that moved to another registry is not offered as an update.
+	let mut moved = merged.clone();
+	let notes = moved
+		.adapters
+		.iter_mut()
+		.find(|a| a.id == "text-notes")
+		.unwrap();
+	notes.registry = None;
+	notes.version = "0.2.0".into();
+	assert!(store.updates(&moved).unwrap().is_empty());
+	store.remove("text-notes").unwrap();
+	store.remove_registry("local").unwrap();
+	assert!(store.registries().unwrap().is_empty());
+}
+
+#[test]
+fn the_lockfile_round_trips_and_plans_a_restore() {
+	let tmp = tempfile::tempdir().unwrap();
+	let source = test_store(&tmp.path().join("source"));
+	let official = accepted(&source, "index");
+	let merged = store::merge_indexes(Some(official), vec![local_registry(&source)]).unwrap();
+	source
+		.install(
+			merged.adapter("sample").unwrap(),
+			&fixture("sample-1.0.0.tar.gz"),
+		)
+		.unwrap();
+	source
+		.install(
+			merged.adapter("text-notes").unwrap(),
+			&fixture("local/text-notes-0.1.0.tar.gz"),
+		)
+		.unwrap();
+	let json = source.lockfile_json().unwrap();
+	let locked = store::parse_lockfile(json.as_bytes()).unwrap();
+	assert_eq!(locked.len(), 2);
+	assert_eq!(locked["text-notes"].registry.as_deref(), Some("local"));
+	assert!(store::parse_lockfile(b"{}").is_err());
+	assert!(
+		store::parse_lockfile(b"{\"lockfile_version\": 2, \"adapters\": {}}")
+			.unwrap_err()
+			.to_string()
+			.contains("newer")
+	);
+
+	// A machine with the same registries and nothing installed installs both.
+	let target = test_store(&tmp.path().join("target"));
+	let plan = |index: Option<&store::StoreIndex>| -> Vec<(String, store::RestorePlan)> {
+		store::plan_restore(&locked, &target.installed().unwrap(), index)
+			.into_iter()
+			.map(|step| (step.id, step.plan))
+			.collect()
+	};
+	assert!(plan(None).iter().all(|(_, p)| matches!(
+		p,
+		store::RestorePlan::Unavailable { reason } if reason.contains("no adapter index")
+	)));
+	assert_eq!(
+		plan(Some(&merged)),
+		[
+			("sample".to_string(), store::RestorePlan::Install),
+			("text-notes".to_string(), store::RestorePlan::Install)
+		]
+	);
+
+	// Only the official registry here: the local adapter cannot be found.
+	let official_only = accepted(&target, "index");
+	let only = plan(Some(&official_only));
+	assert!(
+		matches!(&only[1].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("no registry configured here") && reason.contains("local"))
+	);
+
+	// A newer published version is offered, and the locked version can no longer be had.
+	let newer = accepted(&target, "index-update");
+	let mut newer_merged = store::merge_indexes(Some(newer), vec![]).unwrap();
+	assert!(
+		matches!(&plan(Some(&newer_merged))[0].1, store::RestorePlan::Newer { published }
+		if published == "1.1.0")
+	);
+	// A revoked newer version is not offered.
+	newer_merged.revoked.push(store::Revocation {
+		id: "sample".into(),
+		versions: vec!["1.1.0".into()],
+		reason: "broken".into(),
+		date: None,
+	});
+	assert!(
+		matches!(&plan(Some(&newer_merged))[0].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("broken"))
+	);
+
+	// Same version, different archive: refused.
+	let mut republished = merged.clone();
+	republished.adapters[0].artifacts[0].sha256 = "ff".repeat(32);
+	assert!(
+		matches!(&plan(Some(&republished))[0].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("differs from the locked checksum"))
+	);
+	// The locked version itself is revoked.
+	let mut revoked = merged.clone();
+	revoked.revoked.push(store::Revocation {
+		id: "sample".into(),
+		versions: vec!["1.0.0".into()],
+		reason: "leaks tokens".into(),
+		date: None,
+	});
+	assert!(
+		matches!(&plan(Some(&revoked))[0].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("leaks tokens"))
+	);
+	// Only an older version is published.
+	let mut older = merged.clone();
+	older.adapters[0].version = "0.9.0".into();
+	assert!(
+		matches!(&plan(Some(&older))[0].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("older than the locked"))
+	);
+	// The id now comes from another registry.
+	let mut moved = merged.clone();
+	moved.adapters[1].registry = None;
+	assert!(
+		matches!(&plan(Some(&moved))[1].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("came from local") && reason.contains("official publishes"))
+	);
+	// No build for this system.
+	let mut no_build = merged.clone();
+	no_build.adapters[0].artifacts.clear();
+	assert!(
+		matches!(&plan(Some(&no_build))[0].1, store::RestorePlan::Unavailable { reason }
+		if reason.contains("no build"))
+	);
+
+	// Already installed here: left alone, even in another version.
+	target
+		.install(
+			official_only.adapter("sample").unwrap(),
+			&fixture("sample-1.0.0.tar.gz"),
+		)
+		.unwrap();
+	assert_eq!(
+		plan(Some(&merged))[0].1,
+		store::RestorePlan::Installed {
+			version: "1.0.0".into()
+		}
+	);
+}

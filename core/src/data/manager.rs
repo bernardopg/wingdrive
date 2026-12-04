@@ -98,10 +98,21 @@ impl SourceManager {
 		let Ok(store) = wing_archive::store::Store::open(root.to_path_buf()) else {
 			return;
 		};
-		let (Ok(Some(index)), Ok(installed)) = (store.cached_index(), store.installed()) else {
+		let (Ok(Some(index)), Ok(installed)) = (store.cached_indexes(), store.installed()) else {
 			return;
 		};
 		for (id, entry) in installed {
+			// A revocation covers the adapter its registry publishes, not one with the same id
+			// installed from another registry. The official index may revoke an adapter it no
+			// longer lists.
+			let same_registry = index
+				.adapter(&id)
+				.map_or(entry.registry.is_none(), |published| {
+					published.registry == entry.registry
+				});
+			if !same_registry {
+				continue;
+			}
 			if let Some(revocation) = index.revocation(&id, &entry.version) {
 				warn!(
 					adapter = %id,
