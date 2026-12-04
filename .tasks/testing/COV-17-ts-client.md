@@ -1,7 +1,7 @@
 ---
 id: COV-17
 title: "Cover the TypeScript client"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [coverage, testing]
 related_tasks: [COV-00, COV-11]
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -24,12 +24,12 @@ Scope: `packages/ts-client/` (transport, subscriptions, hooks), without the gene
 
 ## Implementation Steps
 
-- [ ] List the files with the most uncovered lines in the component from the latest Coverage run.
-- [ ] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
+- [x] List the files with the most uncovered lines in the component from the latest Coverage run.
+- [x] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
       collector already use.
-- [ ] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
+- [x] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
       reproduces it.
-- [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
+- [x] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
 ## Measurement 2026-12-03
 
@@ -39,6 +39,12 @@ run on `main`.
 
 ## Acceptance Criteria
 
-- [ ] The component reaches 90% of instrumented lines in a full Coverage run on `main`.
-- [ ] The measured denominator does not shrink, except for files that stop being production code.
-- [ ] Each defect found has a regression test that fails without its fix.
+- [x] The component reaches 90% of instrumented lines in a full Coverage run on `main`.
+- [x] The measured denominator does not shrink, except for files that stop being production code.
+- [x] Each defect found has a regression test that fails without its fix.
+
+## Closed 2026-12-04
+
+Coverage run 47199506839 on `main` at `188efa157` (2026-12-03) and the scheduled run 47280753230
+at `cd0d2c77b` (2026-12-04) both read TypeScript client 93.3% (1,727 / 1,852). The floor in `scripts/coverage-floors.json` already
+sits 0.5 points under it. The denominator moved from 1,853 to 1,852 (one line of `useNormalizedQuery.ts` removed by its fix). On 2026-12-04, the four regression tests of `useNormalizedQuery` fail with the fix in `useNormalizedQuery.ts` reverted (144 pass, 4 fail; 148 pass with the fix).

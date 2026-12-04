@@ -1,7 +1,7 @@
 ---
 id: COV-18
 title: "Cover the other frontend packages"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [coverage, testing]
 related_tasks: [COV-00, COV-11]
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -24,12 +24,12 @@ Scope: `packages/` except `packages/interface/` (COV-08) and `packages/ts-client
 
 ## Implementation Steps
 
-- [ ] List the files with the most uncovered lines in the component from the latest Coverage run.
-- [ ] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
+- [x] List the files with the most uncovered lines in the component from the latest Coverage run.
+- [x] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
       collector already use.
-- [ ] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
+- [x] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
       reproduces it.
-- [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
+- [x] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
 ## Measurement 2026-12-03
 
@@ -39,6 +39,12 @@ run on `main`.
 
 ## Acceptance Criteria
 
-- [ ] The component reaches 100% of instrumented lines in a full Coverage run on `main`.
-- [ ] The measured denominator does not shrink, except for files that stop being production code.
-- [ ] Each defect found has a regression test that fails without its fix.
+- [x] The component reaches 100% of instrumented lines in a full Coverage run on `main`.
+- [x] The measured denominator does not shrink, except for files that stop being production code.
+- [x] Each defect found has a regression test that fails without its fix.
+
+## Closed 2026-12-04
+
+Coverage run 47199506839 on `main` at `188efa157` (2026-12-03) and the scheduled run 47280753230
+at `cd0d2c77b` (2026-12-04) both read Other packages 100.0% (6,798 / 6,798). The floor in `scripts/coverage-floors.json` already
+sits 0.5 points under it. The denominator moved from 6,796 to 6,798. On 2026-12-04, the two regression tests of `@wingdrive/primitives` (`PasswordInput` keyboard handler, promise toast) fail with the fixes in `Input.tsx` and `Toast.tsx` reverted (89 pass, 2 fail; 91 pass with the fixes).
