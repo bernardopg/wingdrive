@@ -685,3 +685,60 @@ fn the_lockfile_round_trips_and_plans_a_restore() {
 		}
 	);
 }
+
+#[test]
+fn pack_refuses_what_the_store_cannot_install() {
+	use wing_archive::store::pack::pack_adapter;
+	let tmp = tempfile::tempdir().unwrap();
+	let dir = tmp.path();
+	assert!(pack_adapter(dir).is_err(), "no adapter.toml");
+	let manifest = |runtime: &str| {
+		format!(
+			"[adapter]\nid = \"tiny\"\nname = \"Tiny\"\nversion = \"1.0.0\"\ncontract = 1\nicon = \"icon.svg\"\n\n[adapter.runtime]\n{runtime}\n"
+		)
+	};
+	std::fs::write(
+		dir.join("adapter.toml"),
+		manifest("kind = \"binary\"\nentry = \"tiny\""),
+	)
+	.unwrap();
+	assert!(pack_adapter(dir)
+		.err()
+		.unwrap()
+		.to_string()
+		.contains("compiled adapters"));
+	std::fs::write(
+		dir.join("adapter.toml"),
+		manifest("kind = \"python3\"\nentry = \"sync.py\""),
+	)
+	.unwrap();
+	assert!(pack_adapter(dir)
+		.err()
+		.unwrap()
+		.to_string()
+		.contains("entry"));
+	std::fs::write(dir.join("sync.py"), "print()\n").unwrap();
+	assert!(pack_adapter(dir)
+		.err()
+		.unwrap()
+		.to_string()
+		.contains("icon"));
+	std::fs::write(dir.join("icon.svg"), "<svg/>").unwrap();
+	std::fs::create_dir(dir.join("__pycache__")).unwrap();
+	std::fs::write(dir.join("__pycache__/x.pyc"), "x").unwrap();
+	let packed = pack_adapter(dir).unwrap();
+	assert_eq!(packed.archive_name(), "tiny-1.0.0.tar.gz");
+	let entry = packed.index_entry("/src/tiny");
+	assert_eq!(entry["icon"]["sha256"], store::sha256_hex(b"<svg/>"));
+	assert_eq!(entry["runtime"]["entry"], "sync.py");
+	// The archive leaves caches out and installs under the adapter's id.
+	let mut names = Vec::new();
+	let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(packed.archive.as_slice()));
+	for entry in tar.entries().unwrap() {
+		names.push(entry.unwrap().path().unwrap().display().to_string());
+	}
+	assert_eq!(
+		names,
+		["tiny/adapter.toml", "tiny/icon.svg", "tiny/sync.py"]
+	);
+}
