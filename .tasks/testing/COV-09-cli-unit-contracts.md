@@ -178,3 +178,8 @@ debug lines before its table. All four are fixed. `cli_process` and `cli_daemon`
 (`scripts/ci-rust.sh` only ran `--bin wing` and `daemon_service_test`); they run on Linux now.
 `cli_daemon` also used a fixed path in the author's home folder and could not find `wing-daemon`
 with Cargo's newer build-dir layout; both are fixed.
+
+Round 3 (#669). Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03): CLI (`wing`) 95.5% (6,674 / 6,989), up from 78.3%. Four defects fixed:
+`wing index start --library` used the current library, interactive selection returned the first of two
+equal labels, `wing job monitor --simple` panicked on short job ids, and creating a library through the
+CLI context needed a library already selected. The criterion on every Clap domain stays open.

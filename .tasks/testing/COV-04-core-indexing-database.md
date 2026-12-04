@@ -257,3 +257,9 @@ Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03):
 | `core/src/infra/db/entities` | 69.7% (2,803 / 4,023) |
 
 Indexing and persistence are both above 70%, so every acceptance criterion is met.
+
+Round 3 (#671). Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03): `core/src/infra/db` 80.3% (3,547 / 4,419), `core/src/ops/indexing` 78.1%
+(6,109 / 7,818), `core/src/infra/job` 77.9% (2,180 / 2,800), `core/src/domain` 88.7% (3,606 / 4,067),
+`core/src/ops/media` 64.7% (1,728 / 2,671). Eight more defects fixed with regression tests, among them a
+panic of persistent indexing through `indexing.index` and synced rows that panicked the apply on a field
+of the wrong type (BUGS.md).

@@ -2,13 +2,13 @@
   "version": 1,
   "description": "Versioned coverage floors per component. Floors never decrease automatically; raise them manually when coverage improves. Each floor sits 0.5 points under the measured value it was set from, because a few timing-dependent lines change between runs. min_lines guards against unexpectedly smaller denominators. Re-baselined on 2026-11-29 when the report stopped counting Rust test code and started counting frontend files that no test imports.",
   "source_summary": {
-    "commit": "2dcd3aab965a60596e9b126e0279754ce98faa80",
-    "generated": "2026-12-03T11:57Z",
-    "run": "https://github.com/bernardopg/wingdrive/actions/runs/47088594187"
+    "commit": "188efa15706a025601047fae8408403db51ac923",
+    "generated": "2026-12-03T23:46Z",
+    "run": "https://github.com/bernardopg/wingdrive/actions/runs/47199506839"
   },
   "components": {
     "core": {
-      "min_percent": 68.4,
+      "min_percent": 78.3,
       "target_percent": 65.0,
       "min_lines": 81031
     },
@@ -18,12 +18,12 @@
       "min_lines": 6649
     },
     "cli": {
-      "min_percent": 77.8,
+      "min_percent": 95.0,
       "target_percent": 80.0,
       "min_lines": 5628
     },
     "server": {
-      "min_percent": 76.6,
+      "min_percent": 91.2,
       "target_percent": 75.0,
       "min_lines": 396
     },
@@ -33,7 +33,7 @@
       "min_lines": 6534
     },
     "crates": {
-      "min_percent": 82.3,
+      "min_percent": 82.8,
       "target_percent": 75.0,
       "min_lines": 6821
     },

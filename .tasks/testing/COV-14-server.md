@@ -80,3 +80,5 @@ criterion.
 Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): Server goes from 61.1% (250 / 409) to 77.1% (334 / 433). The denominator grew, so no line left the
 measurement. The tests found no defect in the server; the server needed a refactor of `main` into testable functions (PR #664). The floor in `scripts/coverage-floors.json` is now 0.5 points under the
 measured value.
+
+Round 3 (#669). Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03): Server 91.7% (397 / 433), up from 77.1%; the floor is now 91.2.

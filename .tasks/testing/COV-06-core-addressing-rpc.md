@@ -307,3 +307,8 @@ a full Coverage run on `main` still has to confirm it.
 Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): `core/src/domain/addressing` 92.7% (467 / 504), `core/src/infra/wire` 95.8% (406 / 424),
 `core/src/infra/api` 95.4% (538 / 564). The line goal is met. The criteria on error codes and
 payloads and on generated TypeScript types stay open.
+
+Round 3 (#668). Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03): `core/src/ops/tags` 85.2% (2,423 / 2,845), `core/src/ops/search` 80.9%
+(1,710 / 2,113), `core/src/ops/locations` 78.4% (1,457 / 1,859); `infra/api` 95.4% and `infra/wire`
+95.8% unchanged. Six defects fixed in search, tags, devices and location export (BUGS.md). The criteria
+on error codes and generated types stay open.
