@@ -143,7 +143,7 @@ class LcovParseTest(unittest.TestCase):
 
 
 class ChangedLinesTest(unittest.TestCase):
-	def test_changed_lines_fail_when_no_instrumented_lines(self):
+	def test_changed_lines_pass_when_no_instrumented_lines(self):
 		with tempfile.TemporaryDirectory() as td:
 			repo = Path(td)
 			subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -169,8 +169,12 @@ class ChangedLinesTest(unittest.TestCase):
 				errors, details = ratchet.check_changed_production_lines([lcov], "HEAD~1", 80.0, repo_root=repo)
 			finally:
 				ratchet.ROOT = old_root
-			self.assertTrue(errors)
+			# A diff without instrumented production lines (a version bump, a lockfile)
+			# has nothing to measure and must not fail the scheduled run on main.
+			self.assertEqual(errors, [])
 			self.assertEqual(details["considered_lines"], 0)
+			self.assertIsNone(details["percent"])
+			self.assertEqual(details["skipped"], "no instrumented production lines changed")
 
 	def test_changed_lines_at_boundary_and_path_normalization(self):
 		with tempfile.TemporaryDirectory() as td:

@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, ci]
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -79,3 +79,12 @@ read 90.2% (1,022 / 1,133). The final floors criterion stays open only for deskt
 After Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03), the floors moved again to 0.5 points under each measurement: core 78.3, CLI 95.0, server
 91.2, shared crates 82.8; the others are unchanged (desktop 91.2, mobile 85.0, interface 64.6,
 TypeScript client 92.8, other packages 99.5). The final floors criterion stays open only for desktop.
+
+## Changed-line check without code changes (2026-12-04)
+
+The scheduled Coverage run 47280753230 on `main` at `cd0d2c77b` failed with "Changed-line check
+found no instrumented production lines". Its base `188efa157` differed only in the 3.13.0 version
+bump and JavaScript lockfiles, so there was nothing to measure, and every component was above its
+floor. `check_changed_production_lines` now passes such a diff and records
+`"skipped": "no instrumented production lines changed"` in `ratchet.json`; the unit test that
+expected a failure now expects the skip.

@@ -1,7 +1,7 @@
 ---
 id: COV-15
 title: "Cover the mobile app (Android and iOS)"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [coverage, testing]
 related_tasks: [COV-00, COV-11]
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -24,12 +24,12 @@ Scope: `apps/mobile/` TypeScript (screens, hooks, stores, the embedded core brid
 
 ## Implementation Steps
 
-- [ ] List the files with the most uncovered lines in the component from the latest Coverage run.
-- [ ] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
+- [x] List the files with the most uncovered lines in the component from the latest Coverage run.
+- [x] Add tests for behavior, failure paths and edge cases, in the runner that CI and the coverage
       collector already use.
-- [ ] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
+- [x] Record every defect the tests find in [BUGS.md](BUGS.md), fix it and keep the test that
       reproduces it.
-- [ ] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
+- [x] Raise the floor in `scripts/coverage-floors.json` to 0.5 points under the new measurement.
 
 ## Measurement 2026-12-03
 
@@ -39,11 +39,17 @@ run on `main`.
 
 ## Acceptance Criteria
 
-- [ ] The component reaches 85% of instrumented lines in a full Coverage run on `main`.
-- [ ] The measured denominator does not shrink, except for files that stop being production code.
-- [ ] Each defect found has a regression test that fails without its fix.
+- [x] The component reaches 85% of instrumented lines in a full Coverage run on `main`.
+- [x] The measured denominator does not shrink, except for files that stop being production code.
+- [x] Each defect found has a regression test that fails without its fix.
 
 ## Notes
 
 The floors file had a target of 81%, which the component almost meets; 85% is the goal from
 2026-12-03.
+
+## Closed 2026-12-04
+
+Coverage run 47199506839 on `main` at `188efa157` (2026-12-03) and the scheduled run 47280753230
+at `cd0d2c77b` (2026-12-04) both read Mobile 85.5% (5,696 / 6,660). The floor in `scripts/coverage-floors.json` already
+sits 0.5 points under it. The denominator moved from 6,649 to 6,660. On 2026-12-04, the four regression tests of PR #658 (`useQuery`, Browse Locations and Volumes, Overview jobs) fail with the fixes in `useQuery.ts`, `JobManagerPanel.tsx`, `LocationsGroup.tsx` and `VolumesGroup.tsx` reverted (181 pass, 4 fail; 185 pass with the fixes).
