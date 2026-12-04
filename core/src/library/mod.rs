@@ -5,6 +5,7 @@
 //! thumbnails, and other data.
 
 pub(crate) mod config;
+pub mod device_removal;
 mod error;
 mod lock;
 mod manager;

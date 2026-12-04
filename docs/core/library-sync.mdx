@@ -718,9 +718,37 @@ This is made possible by two core architectural principles:
 
 This architecture provides significant redundancy and resilience, as the library can stay in sync as long as there is any path of connectivity between peers.
 
-<Warning>
-  Transitive sync covers shared resources only. Device-owned data (volumes, locations, entries) is requested from its owner alone: `request_state_batch` sends `device_id: Some(peer)`. A device that joins a library while another member is offline sees that member in the device list and does not get its locations or files until both are online at the same time. `CORE-028` tracks relaying that data through a third device, and removing a device that left for good.
-</Warning>
+#### Device-owned data of offline devices
+
+Device-owned data (volumes, locations, entries) normally comes from its owner: after a catch-up
+with a peer, the receiver asks it for the records that peer owns (`StateRequest` with
+`device_id: Some(peer)`). A device that is never online at the same time as another one, such as
+a second app on the same phone or a device that left for good, would then never get its data.
+
+So, after the peer's own records, the receiver also asks the same peer for the records of every
+library device that is not connected now (`BackfillManager::relay_absent_devices`, in the
+initial backfill and in every catch-up). The peer answers from its copy with `device_id` set to
+the owner, and the receiver applies the records under that owner. Two rules keep a relayed copy
+from doing harm, because it can be incomplete:
+
+- Its watermark is kept per (peer, owner, model) under the key `relay:<owner>:<model>`, apart
+  from the owner's own watermark, which only the owner's answers move.
+- Nothing is reconciled against it: a record missing from a relayed copy is not deleted. The
+  owner's own catch-up, once it is online, reconciles as usual.
+
+`core/tests/sync_absent_device_test.rs` covers it: Bob gets the location and entries of a device
+he never met through Alice.
+
+#### Removing a device from a library
+
+`network.device.revoke` with `remove_from_library`, the desktop device menu's "Remove from
+library" and `wing devices remove <id>` call `Library::remove_device`
+(`core/src/library/device_removal.rs`). It deletes the entry tree of each location the device
+owns, the locations, its volumes and the device row, in one write transaction; deleting only the
+row used to fail on `locations.device_id` (`ON DELETE RESTRICT`). The deletion of the `device`
+row, a shared model, is then synced, and every other device runs the same removal when it applies
+it (`device::Model::apply_shared_change`). The device that was removed keeps its own data. A
+device cannot remove itself.
 
 ### Peer Selection
 

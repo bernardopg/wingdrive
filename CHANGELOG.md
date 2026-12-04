@@ -5,6 +5,15 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Fixed
+
+- Sync: a device now gets the locations and files of library devices that are offline through any
+  other device that has them; before, it got them only while both were online at the same time
+  (CORE-028).
+- Devices: removing a device from a library works for a device that owns locations, removes its
+  locations, files and volumes on every device of the library, and is available as `wing devices
+  remove` (CORE-028).
+
 ### Added
 
 - Adapters: the daemon announces each new adapter version once, shown as a desktop notification,

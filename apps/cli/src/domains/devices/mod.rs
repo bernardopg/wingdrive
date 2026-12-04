@@ -10,6 +10,7 @@ use wing_core::ops::devices::{
 	list::{output::LibraryDeviceInfo, query::ListLibraryDevicesInput},
 	UpdateDeviceOutput,
 };
+use wing_core::ops::network::revoke::{input::DeviceRevokeInput, output::DeviceRevokeOutput};
 
 use self::args::*;
 
@@ -19,6 +20,9 @@ pub enum DevicesCmd {
 	List(DevicesListArgs),
 	/// Rename this device or change its slug
 	Rename(DevicesRenameArgs),
+	/// Remove another device from every open library, with its locations, entries and volumes.
+	/// The other devices of the library remove it too. Also unpairs it
+	Remove(DevicesRemoveArgs),
 }
 
 pub async fn run(ctx: &Context, cmd: DevicesCmd) -> Result<()> {
@@ -64,6 +68,23 @@ pub async fn run(ctx: &Context, cmd: DevicesCmd) -> Result<()> {
 
 					println!("");
 				}
+			});
+		}
+		DevicesCmd::Remove(args) => {
+			confirm_or_abort(
+				&format!(
+					"Remove device {} and its locations from every library? Its files stay on that device.",
+					args.device_id
+				),
+				args.yes,
+			)?;
+			let input = DeviceRevokeInput {
+				device_id: args.device_id,
+				remove_from_library: true,
+			};
+			let out: DeviceRevokeOutput = execute_core_action!(ctx, input);
+			print_output!(ctx, &out, |_o: &DeviceRevokeOutput| {
+				println!("Removed {} from the library", args.device_id);
 			});
 		}
 		DevicesCmd::Rename(args) => {
