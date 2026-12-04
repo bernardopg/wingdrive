@@ -176,3 +176,133 @@ async fn diff_refuses_paths_that_are_not_local_files() {
 
 	harness.shutdown().await.unwrap();
 }
+
+/// The smart copy loop: diff two folders, copy what the plan says, and diff again.
+#[tokio::test]
+async fn copying_the_diff_plan_leaves_nothing_missing() {
+	use wing_core::ops::files::{copy::job::FileCopyJob, diff::copy_plan};
+
+	let harness = IndexingHarnessBuilder::new("path_diff_copy_plan")
+		.disable_watcher()
+		.build()
+		.await
+		.unwrap();
+	let when = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+	let later = when + Duration::from_secs(3600);
+	let source = harness.temp_path().join("photos");
+	let target = harness.temp_path().join("backup");
+	for dir in ["2024/trip", "2025"] {
+		std::fs::create_dir_all(source.join(dir)).unwrap();
+	}
+	std::fs::create_dir_all(target.join("2025")).unwrap();
+	write(&source.join("2024/trip/a.jpg"), "trip photo a", when);
+	write(&source.join("2024/trip/b.jpg"), "trip photo b", when);
+	write(&source.join("2025/kept.jpg"), "kept photo", when);
+	write(&target.join("2025/kept.jpg"), "kept photo", when);
+	write(&source.join("2025/edited.jpg"), "edited photo, new", when);
+	write(&target.join("2025/edited.jpg"), "edited photo", when);
+	// Same bytes, newer timestamp on the target: only a timestamp change.
+	write(&source.join("2025/touched.jpg"), "touched photo", when);
+	write(&target.join("2025/touched.jpg"), "touched photo", later);
+	// Same bytes under another name on the target.
+	write(&source.join("2025/renamed.jpg"), "renamed photo", when);
+	write(&target.join("2025/old-name.jpg"), "renamed photo", when);
+	write(&target.join("only-backup.txt"), "x", when);
+
+	let (src, dst) = (
+		WingPath::local(source.clone()),
+		WingPath::local(target.clone()),
+	);
+
+	// Content: the rename is a move, the timestamp change is no change.
+	let content = diff(
+		&harness,
+		src.clone(),
+		dst.clone(),
+		DiffStrategy::Content,
+		true,
+	)
+	.await
+	.unwrap();
+	assert_eq!(content.moved.len(), 1, "{:?}", content.moved);
+	assert_eq!(
+		content.moved[0].target.relative_path,
+		PathBuf::from("2025/old-name.jpg")
+	);
+	assert_eq!(files(&content.modified), [PathBuf::from("2025/edited.jpg")]);
+	assert_eq!(
+		files(&content.only_in_source),
+		[
+			PathBuf::from("2024/trip/a.jpg"),
+			PathBuf::from("2024/trip/b.jpg")
+		]
+	);
+	assert!(content.hashed_count >= 6, "hashed {}", content.hashed_count);
+
+	// Hybrid: the timestamp change matches, the rename is still new and extra.
+	let hybrid = diff(
+		&harness,
+		src.clone(),
+		dst.clone(),
+		DiffStrategy::Hybrid,
+		true,
+	)
+	.await
+	.unwrap();
+	assert_eq!(files(&hybrid.modified), [PathBuf::from("2025/edited.jpg")]);
+	assert!(files(&hybrid.only_in_source).contains(&PathBuf::from("2025/renamed.jpg")));
+
+	// Copy the heuristic diff's plan, then diff again.
+	let before = diff(
+		&harness,
+		src.clone(),
+		dst.clone(),
+		DiffStrategy::Heuristic,
+		true,
+	)
+	.await
+	.unwrap();
+	let plan = copy_plan(&before, &dst);
+	assert!(!plan.is_empty());
+	for input in plan {
+		let job = FileCopyJob::new(input.sources.clone(), input.destination.clone())
+			.with_options(input.to_copy_options());
+		harness
+			.library
+			.jobs()
+			.dispatch(job)
+			.await
+			.unwrap()
+			.wait()
+			.await
+			.unwrap();
+	}
+	assert_eq!(
+		std::fs::read_to_string(target.join("2024/trip/a.jpg")).unwrap(),
+		"trip photo a"
+	);
+	assert_eq!(
+		std::fs::read_to_string(target.join("2025/edited.jpg")).unwrap(),
+		"edited photo, new"
+	);
+
+	let after = diff(&harness, src, dst, DiffStrategy::Heuristic, true)
+		.await
+		.unwrap();
+	assert!(
+		after.only_in_source.is_empty() && after.modified.is_empty(),
+		"still missing {:?}, changed {:?}",
+		files(&after.only_in_source),
+		files(&after.modified)
+	);
+	assert_eq!(after.copy_size, 0);
+	// Nothing at the target is removed: the extra file and the old name stay.
+	assert_eq!(
+		files(&after.only_in_target),
+		[
+			PathBuf::from("2025/old-name.jpg"),
+			PathBuf::from("only-backup.txt")
+		]
+	);
+	harness.shutdown().await.unwrap();
+}

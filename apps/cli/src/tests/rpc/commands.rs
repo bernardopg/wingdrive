@@ -21,7 +21,12 @@ fn path(p: &str) -> Value {
 
 /// A plain path string as the CLI sends it: made absolute, which adds a drive on Windows.
 fn abs(p: &str) -> Value {
-	Value::String(std::path::absolute(p).unwrap().to_string_lossy().into_owned())
+	Value::String(
+		std::path::absolute(p)
+			.unwrap()
+			.to_string_lossy()
+			.into_owned(),
+	)
 }
 
 fn tag() -> Value {
@@ -815,10 +820,38 @@ async fn file_comparison_commands() {
 			"--strategy",
 			"content",
 		],
-		vec![success("action:files.diff.input", lib(), diff)],
+		vec![success("action:files.diff.input", lib(), diff.clone())],
 	)
 	.await;
 	assert_eq!(req[1]["strategy"], "content");
+	// --copy dispatches one copy per destination folder after the diff.
+	let entry_json = serde_json::to_value(&diff["only_in_source"][0]).unwrap();
+	let req = ok(
+		&["wing", "file", "diff", "/src", "/dst", "--copy", "--yes"],
+		vec![
+			success("action:files.diff.input", lib(), diff.clone()),
+			success(
+				"action:files.copy.input",
+				lib(),
+				json!({"id":"00000000-0000-0000-0000-000000000001","job_name":"file_copy"}),
+			),
+		],
+	)
+	.await;
+	assert_eq!(req[2]["sources"]["paths"][0], entry_json["wing_path"]);
+	assert_eq!(req[2]["overwrite"], false);
+	assert_eq!(
+		req[2]["destination"],
+		serde_json::to_value(WingPath::local(std::path::absolute("/dst").unwrap())).unwrap()
+	);
+	// Nothing missing: no copy is sent.
+	let empty = json!({"only_in_source":[],"only_in_target":[],"modified":[],"matched_count":4,"copy_size":0,"total_scanned":4});
+	let req = ok(
+		&["wing", "file", "diff", "/src", "/dst", "--copy", "--yes"],
+		vec![success("action:files.diff.input", lib(), empty)],
+	)
+	.await;
+	assert_eq!(req.len(), 2);
 	let req = ok(
 		&["wing", "file", "compare", "/a", "/b"],
 		vec![success(
