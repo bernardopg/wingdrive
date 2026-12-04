@@ -53,7 +53,9 @@ pub struct AppConfigOutput {
 	/// Wingdrop receiving configuration
 	pub wingdrop: WingdropConfigOutput,
 
-	/// Adapter update checks, notifications and automatic installs
+	/// Adapter update checks, notifications and automatic installs. A daemon older than 3.14
+	/// leaves it out; clients read the defaults then.
+	#[serde(default)]
 	pub adapter_updates: AdapterUpdatesConfigOutput,
 }
 
@@ -63,6 +65,17 @@ pub struct AdapterUpdatesConfigOutput {
 	pub check: bool,
 	pub notify: bool,
 	pub auto_install: bool,
+}
+
+impl Default for AdapterUpdatesConfigOutput {
+	fn default() -> Self {
+		let defaults = crate::config::AdapterUpdatesConfig::default();
+		Self {
+			check: defaults.check,
+			notify: defaults.notify,
+			auto_install: defaults.auto_install,
+		}
+	}
 }
 
 /// User preferences output
