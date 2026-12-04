@@ -261,10 +261,12 @@ impl RpcServer {
 					}
 					Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
 				};
-				// Add to buffer before broadcasting (for subscription race condition handling)
-				event_buffer.add_event(event.clone()).await;
-
+				// Buffer and broadcast under the connections lock. A new subscriber takes the
+				// write lock to read the buffer and register, so each event reaches it exactly
+				// once and in order: in its replay if buffered before, live if after. Buffering
+				// outside the lock sent an event in both, or in neither, when the two raced.
 				let connections_read = connections.read().await;
+				event_buffer.add_event(event.clone()).await;
 
 				// Broadcast event to all subscribed connections
 				for connection in connections_read.values() {
@@ -563,28 +565,28 @@ impl RpcServer {
 				event_types,
 				filter,
 			} => {
-				// Step 1: Get buffered events BEFORE registering connection
-				// This prevents race between replay and live events
-				let matching_events = event_buffer
+				// Hold the connections lock while replaying the buffer and registering: the
+				// broadcaster buffers each event under that lock, so every event is either in
+				// this replay or sent live afterwards, never both or neither, and replayed
+				// events come before live ones.
+				let mut registered = connections.write().await;
+				for event in event_buffer
 					.get_matching_events(&event_types, &filter)
-					.await;
-
-				// Step 2: Register connection for event streaming (starts receiving live events)
-				let connection = Connection {
-					id: connection_id,
-					response_tx: response_tx.clone(),
-					event_types: event_types.clone(),
-					filter: filter.clone(),
-					log_filter: None,
-				};
-
-				connections.write().await.insert(connection_id, connection);
-
-				// Step 3: Send buffered events in chronological order
-				// This ensures no gaps between buffered and live events
-				for event in matching_events {
+					.await
+				{
 					let _ = response_tx.send(DaemonResponse::Event((*event).clone()));
 				}
+				registered.insert(
+					connection_id,
+					Connection {
+						id: connection_id,
+						response_tx: response_tx.clone(),
+						event_types: event_types.clone(),
+						filter: filter.clone(),
+						log_filter: None,
+					},
+				);
+				drop(registered);
 
 				DaemonResponse::Subscribed
 			}

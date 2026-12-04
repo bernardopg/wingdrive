@@ -18,14 +18,27 @@ use uuid::Uuid;
 /// `null` for `()`. An empty object that fails to decode is retried as `null`,
 /// which keeps inputless operations such as `core.status` working for every
 /// client. Other payloads keep their original decode error.
+///
+/// A decode error reads like any other invalid input, `Invalid input: <field>:
+/// <problem>`, so clients show which field was wrong; serde's own message named
+/// neither the field nor the kind of error.
 fn decode_input<T: DeserializeOwned>(payload: serde_json::Value) -> Result<T, String> {
 	let empty_object = payload.as_object().is_some_and(|map| map.is_empty());
-	match serde_json::from_value(payload) {
+	match serde_path_to_error::deserialize(&payload) {
 		Ok(input) => Ok(input),
 		Err(error) if empty_object => {
-			serde_json::from_value(serde_json::Value::Null).map_err(|_| error.to_string())
+			serde_json::from_value(serde_json::Value::Null).map_err(|_| invalid_payload(error))
 		}
-		Err(error) => Err(error.to_string()),
+		Err(error) => Err(invalid_payload(error)),
+	}
+}
+
+fn invalid_payload(error: serde_path_to_error::Error<serde_json::Error>) -> String {
+	let path = error.path().to_string();
+	if path == "." {
+		format!("Invalid input: {}", error.inner())
+	} else {
+		format!("Invalid input: {path}: {}", error.inner())
 	}
 }
 
@@ -270,7 +283,12 @@ mod tests {
 			name: String,
 		}
 		let error = decode_input::<Named>(serde_json::json!({})).unwrap_err();
-		assert!(error.contains("missing field `name`"), "{error}");
+		assert_eq!(error, "Invalid input: missing field `name`");
+		let error = decode_input::<Named>(serde_json::json!({ "name": 5 })).unwrap_err();
+		assert_eq!(
+			error,
+			"Invalid input: name: invalid type: integer `5`, expected a string"
+		);
 		assert!(decode_input::<()>(serde_json::json!({ "extra": 1 })).is_err());
 	}
 

@@ -1,14 +1,14 @@
 ---
 id: COV-05
 title: "Cobrir jobs, checkpoints e sincronização entre dispositivos"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -166,7 +166,7 @@ Environment note: concurrent rustc/cc1 processes from other worktrees were prese
 ## Acceptance Criteria
 
 - [x] Ao menos 70% nos módulos selecionados de job/sync com contagens por arquivo.
-- [ ] Sem operações duplicadas após retomar ou reenviar eventos.
+- [x] Sem operações duplicadas após retomar ou reenviar eventos. (2026-12-04: retomada de cópia, assinatura de eventos durante o fluxo e reaplicação de mudanças; ver seção abaixo.)
 - [x] Core atinge pelo menos 65% de linhas no relatório completo, sem reduzir denominador para cumprir a meta.
       (Coverage run 46778484523, `main` at `a8cf40e`, 2026-12-02: 66.1%, 55,077 / 83,276. The
       denominator fell on 2026-11-29 because the report stopped counting Rust test code; no production
@@ -276,3 +276,22 @@ handler panicked on every request, and a network fingerprint did not verify agai
 The criterion on duplicate operations after a resume stays open. `proxy_pairing_test` and
 `transitive_sync_backfill_test` failed intermittently in CI during this round (also on `main`) and
 passed locally in the CI order; they need their own follow-up.
+
+## No duplicate operations after resume or resend (2026-12-04)
+
+- **Resumed copy.** `a_resumed_copy_does_not_copy_finished_sources_again` (`job_shutdown_test`) resumes a
+  persisted `FileCopyJob` with overwrite on and the first source marked done. The destination keeps the
+  file the first run wrote (edited since), the second source is copied, and no other file (such as an
+  undo backup) appears.
+- **Events resent to new subscribers.** `subscribers_joining_mid_stream_get_each_event_once_in_order`
+  (`daemon_rpc_test`) streams 1,500 events while 24 clients subscribe at spread points, and checks that
+  each one gets every event once, in order, without gaps. It found a bug: the broadcaster buffered an
+  event before it looked up the subscribers, and a subscriber read the buffer before it registered, so an
+  event in that window arrived twice or not at all, and replayed events could follow newer live ones.
+  With the code before the fix the test failed 4 of 5 runs ("got events out of order"); with the fix
+  (buffer and broadcast under the connections lock, replay and register under its write lock) it passed
+  8 of 8.
+- **Resent sync changes.** Already covered: `state_change_replay_is_idempotent` (`sync_resilience_test`)
+  applies the same record twice, and `sync_backfill_race_test` rejects duplicate files after concurrent
+  backfill; indexing resumption counts the files after each interruption point
+  (`job_resumption_integration_test`, `verify_index`).

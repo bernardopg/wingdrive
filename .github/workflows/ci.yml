@@ -172,6 +172,7 @@ jobs:
           bun test packages/ts-client/src/__tests__/sidebar-store.test.ts
           bun test packages/ts-client/src/__tests__/syncPreferences-store.test.ts
           bun test packages/ts-client/src/__tests__/transport.test.ts
+          bun test packages/ts-client/src/__tests__/daemon-errors.test.ts
           bun test packages/ts-client/src/__tests__/viewPreferences-store.test.ts
           bun test packages/ts-client/src/event-filter.test.ts
           bun test packages/ts-client/src/hooks/__tests__/useJobs.test.tsx

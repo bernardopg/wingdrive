@@ -39,6 +39,13 @@ pub enum ActionError {
 	#[error("Device {0} not found")]
 	DeviceNotFound(Uuid),
 
+	/// A resource the action names does not exist; clients get `ResourceNotFound` (404).
+	#[error("{resource_type} {resource_id} not found")]
+	ResourceNotFound {
+		resource_type: String,
+		resource_id: String,
+	},
+
 	/// File system error
 	#[error("File system error at '{path}': {error}")]
 	FileSystem { path: String, error: String },

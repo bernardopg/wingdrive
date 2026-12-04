@@ -104,14 +104,21 @@ struct RawConnection {
 }
 
 impl RawConnection {
-	/// Reads the next response, or `None` once the server closed the connection.
-	async fn next(&mut self) -> Option<DaemonResponse> {
+	/// Reads the next response line as sent, or `None` once the server closed the connection.
+	async fn next_line(&mut self) -> Option<String> {
 		let mut line = String::new();
 		let read = tokio::time::timeout(Duration::from_secs(10), self.reader.read_line(&mut line))
 			.await
 			.expect("server sent nothing for 10 s")
 			.expect("read from server");
-		(read > 0).then(|| serde_json::from_str(line.trim()).expect("response JSON"))
+		(read > 0).then(|| line.trim().to_string())
+	}
+
+	/// Reads the next response, or `None` once the server closed the connection.
+	async fn next(&mut self) -> Option<DaemonResponse> {
+		self.next_line()
+			.await
+			.map(|line| serde_json::from_str(&line).expect("response JSON"))
 	}
 
 	async fn send(&mut self, request: &DaemonRequest) {
@@ -125,6 +132,70 @@ fn operation_error(response: DaemonResponse) -> String {
 		DaemonResponse::Error(DaemonError::OperationFailed(message)) => message,
 		other => panic!("expected an operation error, got {other:?}"),
 	}
+}
+
+/// The error replies clients rely on, shared with the TypeScript client's tests.
+const ERROR_FIXTURE: &str = concat!(
+	env!("CARGO_MANIFEST_DIR"),
+	"/../packages/ts-client/src/__fixtures__/daemon-errors.json"
+);
+
+/// Each bad request in the shared fixture gets exactly the recorded reply.
+///
+/// The TypeScript client turns these replies into the text a person reads
+/// (`describeDaemonError`), and the CLI and the apps match on their prefixes, so a
+/// changed variant, field or message breaks clients even when the Rust side still
+/// compiles. Run with `WING_UPDATE_ERROR_FIXTURE=1` to rewrite the fixture after an
+/// intended change.
+#[tokio::test]
+async fn error_replies_match_the_client_fixture() -> TestResult {
+	let daemon = start_daemon().await?;
+	let library = daemon
+		.core
+		.libraries
+		.create_library("Errors", None, daemon.core.context.clone())
+		.await?;
+	let fill = |text: String| {
+		text.replace("{library}", &library.id().to_string())
+			.replace("{missing}", &Uuid::nil().to_string())
+	};
+
+	let mut fixture: serde_json::Value =
+		serde_json::from_str(&std::fs::read_to_string(ERROR_FIXTURE)?)?;
+	let mut mismatches = Vec::new();
+	for case in fixture["cases"].as_array_mut().expect("cases") {
+		let line = match case.get("line") {
+			Some(line) => line.as_str().expect("line").to_string(),
+			None => fill(serde_json::to_string(&case["request"])?),
+		};
+		let mut raw = daemon.raw(&line).await?;
+		let sent = raw.next_line().await.expect("a reply");
+		let reply: serde_json::Value =
+			serde_json::from_str(&fill_back(&sent, &library.id().to_string()))?;
+		if reply != case["response"] {
+			mismatches.push(format!("{}: got {reply}", case["name"]));
+			case["response"] = reply;
+		}
+	}
+
+	if std::env::var_os("WING_UPDATE_ERROR_FIXTURE").is_some() {
+		std::fs::write(
+			ERROR_FIXTURE,
+			serde_json::to_string_pretty(&fixture)? + "\n",
+		)?;
+	}
+	assert!(
+		mismatches.is_empty(),
+		"error replies changed; update the fixture and the clients:\n{}",
+		mismatches.join("\n")
+	);
+	daemon.stop().await
+}
+
+/// Put the placeholders back where a reply names the test's library or the missing one.
+fn fill_back(text: &str, library: &str) -> String {
+	text.replace(library, "{library}")
+		.replace(&Uuid::nil().to_string(), "{missing}")
 }
 
 #[tokio::test]
@@ -192,6 +263,102 @@ async fn one_shot_requests_get_replies_and_errors() -> TestResult {
 	));
 	assert!(raw.next().await.is_none());
 
+	daemon.stop().await
+}
+
+/// Subscribers that join while events stream get each event exactly once, in order.
+///
+/// A new subscriber gets the buffered events, then live ones. The broadcaster used to
+/// buffer an event before it looked up the subscribers, and a subscriber read the
+/// buffer before it registered: an event in that window was sent twice (live and
+/// replayed) or not at all, and replayed events could follow newer live ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn subscribers_joining_mid_stream_get_each_event_once_in_order() -> TestResult {
+	const EVENTS: u128 = 1_500;
+	const SUBSCRIBERS: u128 = 24;
+	let daemon = start_daemon().await?;
+	let last = Uuid::from_u128(u128::MAX);
+	let subscribe = serde_json::to_string(&DaemonRequest::Subscribe {
+		event_types: vec!["LibraryClosed".into(), "Refresh".into()],
+		filter: None,
+	})?;
+
+	let emitted = Arc::new(std::sync::atomic::AtomicU64::new(0));
+	let core = daemon.core.clone();
+	let counter = emitted.clone();
+	let emitter = tokio::spawn(async move {
+		for i in 0..EVENTS {
+			core.events.emit(Event::LibraryClosed {
+				id: Uuid::from_u128(i),
+				name: String::new(),
+			});
+			counter.store(i as u64 + 1, std::sync::atomic::Ordering::SeqCst);
+			if i % 20 == 0 {
+				tokio::time::sleep(Duration::from_millis(1)).await;
+			} else {
+				tokio::task::yield_now().await;
+			}
+		}
+	});
+
+	let mut readers = Vec::new();
+	for n in 0..SUBSCRIBERS {
+		// Join at evenly spread points of the stream.
+		let at = (EVENTS * n / SUBSCRIBERS) as u64;
+		while emitted.load(std::sync::atomic::Ordering::SeqCst) < at {
+			tokio::task::yield_now().await;
+		}
+		let mut raw = daemon.raw(&subscribe).await?;
+		readers.push(tokio::spawn(async move {
+			let mut seen = Vec::new();
+			let mut lagged = false;
+			while let Some(response) = raw.next().await {
+				match response {
+					DaemonResponse::Event(Event::LibraryClosed { id, .. }) if id == last => break,
+					DaemonResponse::Event(Event::LibraryClosed { id, .. }) => {
+						seen.push(id.as_u128())
+					}
+					DaemonResponse::Event(Event::Refresh) => lagged = true,
+					_ => {}
+				}
+			}
+			(n, seen, lagged)
+		}));
+	}
+	emitter.await?;
+	daemon.core.events.emit(Event::LibraryClosed {
+		id: last,
+		name: String::new(),
+	});
+
+	for reader in readers {
+		let (n, seen, lagged) = tokio::time::timeout(Duration::from_secs(30), reader).await??;
+		let mut unique = seen.clone();
+		unique.sort_unstable();
+		unique.dedup();
+		assert_eq!(
+			unique.len(),
+			seen.len(),
+			"subscriber {n} got an event twice"
+		);
+		assert!(
+			seen.windows(2).all(|pair| pair[0] < pair[1]),
+			"subscriber {n} got events out of order"
+		);
+		if !lagged {
+			assert!(
+				seen.windows(2).all(|pair| pair[1] == pair[0] + 1),
+				"subscriber {n} missed events between {:?} and {:?}",
+				seen.first(),
+				seen.last()
+			);
+			assert_eq!(
+				seen.last(),
+				Some(&(EVENTS - 1)),
+				"subscriber {n} missed the end"
+			);
+		}
+	}
 	daemon.stop().await
 }
 
