@@ -3292,6 +3292,12 @@ export type MountType =
 /**  User mount */
 "User";
 
+/**  The same content at another path on each side, found by the content and hybrid strategies. */
+export type MovedEntry = {
+	source: DiffEntry,
+	target: DiffEntry,
+};
+
 export type NetworkStartInput = Record<string, never>;
 
 export type NetworkStartOutput = {
@@ -3497,9 +3503,16 @@ export type PathDiffResult = {
 	only_in_source: DiffEntry[],
 	only_in_target: DiffEntry[],
 	modified: DiffEntry[],
+	/**
+	 *  Files whose content is at another path on the other side (renamed or moved). They need
+	 *  no copy. Only the content strategy fills it.
+	 */
+	moved?: MovedEntry[],
 	matched_count: number,
 	copy_size: number,
 	total_scanned: number,
+	/**  Files hashed to compare content (content and hybrid strategies). */
+	hashed_count?: number,
 };
 
 /**  Path mapping for resolving virtual paths to actual storage locations */

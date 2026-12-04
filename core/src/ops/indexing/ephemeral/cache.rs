@@ -267,6 +267,9 @@ impl EphemeralIndexCache {
 		);
 		let mut index = self.index.write().await;
 		let (cleared, deleted_browsed_dirs) = index.clear_directory_children(path, &indexed);
+		if let Err(error) = index.compact_if_sparse() {
+			tracing::warn!("Could not compact the ephemeral index: {error}");
+		}
 
 		if !deleted_browsed_dirs.is_empty() {
 			let mut indexed_paths = self.indexed_paths.write();

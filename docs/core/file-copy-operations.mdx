@@ -218,6 +218,32 @@ trash, new folder, new file and new link it starts, and Ctrl+Z undoes the latest
 `files.undo`. There is no separate desktop undo path. Permanent deletes record nothing. An undo is
 not itself journaled, so there is no redo.
 
+## Smart copy: copy only what is missing
+
+`files.diff` (`core/src/ops/files/diff/`) compares two local folders and reports what only the
+source has, what only the target has, what changed and how many entries match. It scans both
+folders into the ephemeral index every time, clearing earlier entries first, so a diff after a
+copy sees the copied files (the ephemeral watcher is shallow and does not keep a recursive
+listing current). `use_index_rules: false` scans with every browsing rule off; undo stashes
+(`.wing-undo-*`) and, on Unix, `/dev`, `/sys` and `/proc` are never listed.
+
+| Strategy | Compares | Hashes |
+|---|---|---|
+| `heuristic` (default) | Relative path, size and modification time | Nothing |
+| `content` | Content hash at the same path; a hash found at another path on the other side is a move (`moved`), not a missing and an extra file | Files whose size the other side also has |
+| `hybrid` | The heuristic, then the content of files that kept path and size but not time, so a timestamp change is no change | Only those files |
+
+Folders match when both sides have them; their size and time say nothing about their contents.
+The hash is the content identity hash the index uses, and `hashed_count` says how many files were
+read.
+
+`copy_plan(&diff, &target)` turns the result into `files.copy` inputs: a missing folder is copied
+whole, other new files are grouped by destination folder and never overwrite, changed files
+overwrite, and moved files and files only in the target are left alone. The inputs run in order
+of depth. `wing file diff <source> <target> --copy` runs the diff, shows it, asks once and
+dispatches the copies. `core/tests/path_diff_test.rs` diffs, copies the plan with `FileCopyJob`
+and diffs again with nothing left to copy.
+
 ## Job Resumption
 
 FileCopyJob tracks completed files in `completed_indices` and checkpoints every 20 files. If the job is interrupted, you can restart it and already-completed files will be skipped. The progress aggregator accounts for skipped files when calculating overall progress.

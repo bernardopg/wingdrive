@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Files: `files.diff` rescans both folders on every run, so a diff right after a copy no longer
+  shows the copied files as missing; folders match by existence instead of size and date, and the
+  `.wing-undo-*` backups that overwrites leave behind are never indexed (FILE-006).
+- Indexing: rescanning a folder no longer leaves the previous copy of its tree in memory; the
+  in-memory index compacts once removed entries outnumber live ones (FILE-006).
 - Sync: a device now gets the locations and files of library devices that are offline through any
   other device that has them; before, it got them only while both were online at the same time
   (CORE-028).
@@ -16,6 +21,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Added
 
+- Files: smart copy. `wing file diff <source> <target> --copy` copies only what the target is
+  missing or has older, one copy job per destination folder. The `content` strategy matches files by
+  hash and reports renamed files as moved; `hybrid` hashes only same-size files whose date changed
+  (FILE-006).
 - Adapters: the daemon announces each new adapter version once, shown as a desktop notification,
   a count on Settings > General and a tray entry, and can install updates by itself (off by
   default, never for updates that ask for new permissions). Settings > General > Adapter updates

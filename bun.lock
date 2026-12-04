@@ -31,7 +31,7 @@
     },
     "apps/mobile": {
       "name": "@wingdrive/mobile",
-      "version": "3.12.0",
+      "version": "3.13.0",
       "dependencies": {
         "@callstack/liquid-glass": "^0.8.2",
         "@dev-plugins/react-query": "^0.4.0",
@@ -107,7 +107,7 @@
     },
     "apps/tauri": {
       "name": "@wingdrive/tauri",
-      "version": "3.12.0",
+      "version": "3.13.0",
       "dependencies": {
         "@phosphor-icons/react": "^2.1.10",
         "@tauri-apps/api": "^2.13.0",

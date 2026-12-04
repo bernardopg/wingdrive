@@ -432,6 +432,7 @@ wing file chmod 755 ./run.sh
 wing file chmod -R 750 ./private
 wing file chgrp users ./shared
 wing file diff ~/Photos /media/usb/Photos --strategy hybrid
+wing file diff ~/Photos /media/usb/Photos --copy  # then copy what is missing or changed
 wing file compare ~/a ~/b
 wing file duplicates ~/Pictures --algorithm content-hash
 wing file unique <location-id>
