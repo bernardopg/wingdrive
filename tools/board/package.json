@@ -18,6 +18,9 @@
 		"yaml": "^2.9.1",
 		"zod": "^4.6.7"
 	},
+	"overrides": {
+		"cross-spawn": "^7.1.0"
+	},
 	"devDependencies": {
 		"@types/bun": "^1.4.4",
 		"@types/react": "^19.3.0",
