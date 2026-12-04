@@ -250,9 +250,10 @@ def check_changed_production_lines(
 		"uncovered_examples": uncovered,
 	}
 	if considered == 0:
-		errors.append(
-			"Changed-line check found no instrumented production lines in the provided LCOV reports"
-		)
+		# Nothing to measure: the diff touched only files without instrumented lines
+		# (manifests, lockfiles, docs, version bumps). A release bump on main used to
+		# turn the scheduled Coverage run red here although no code changed.
+		details["skipped"] = "no instrumented production lines changed"
 		return errors, details
 	if percent + 1e-9 < min_percent:
 		errors.append(
@@ -324,6 +325,8 @@ def cmd_check(args: argparse.Namespace) -> int:
 			f"- changed production lines: {changed_details['percent']:.1f}%"
 			f" ({changed_details['covered_lines']}/{changed_details['considered_lines']})"
 		)
+	elif changed_details and changed_details.get("skipped"):
+		print(f"- changed production lines: skipped ({changed_details['skipped']})")
 	return 0
 
 
