@@ -152,6 +152,8 @@ jobs:
           bun test packages/interface/src/Settings/pages/UpdatesSection.test.tsx
           bun test packages/interface/src/Settings/pages/AdapterUpdatesSection.test.tsx
           bun test packages/interface/src/components/AdapterUpdates/AdapterUpdateNotifier.test.tsx
+          bun test packages/interface/src/components/Sources/SourceSyncWatcher.test.tsx
+          bun test packages/interface/src/hooks/useEvent.test.tsx
           bun test packages/interface/src/components/AdapterUpdates/adapterUpdateNotification.test.ts
           bun test packages/interface/src/routes/explorer/hooks/useCreateFolder.test.ts
           bun test packages/interface/src/components/TabManager/TabView.test.tsx

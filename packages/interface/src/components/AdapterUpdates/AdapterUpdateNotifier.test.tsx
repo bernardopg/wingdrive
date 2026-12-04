@@ -31,7 +31,7 @@ test('notifies once per event, refreshes the badges and keeps the tray entry in 
 
 	pending = 0;
 	await act(async () => {
-		daemon.fire('wingdrive-event', {
+		daemon.emit({
 			AdapterUpdatesAvailable: {
 				updates: [{id: 'notes', name: 'Notes', installed: '1.0.0', available: '1.1.0', security: false, needs_consent: true}],
 				installed: []
@@ -47,8 +47,8 @@ test('notifies once per event, refreshes the badges and keeps the tray entry in 
 
 	// Other events and empty announcements show nothing.
 	await act(async () => {
-		daemon.fire('wingdrive-event', {JobProgress: {}});
-		daemon.fire('wingdrive-event', {AdapterUpdatesAvailable: {updates: [], installed: []}});
+		daemon.emit({JobProgress: {}});
+		daemon.emit({AdapterUpdatesAvailable: {updates: [], installed: []}});
 	});
 	expect(shown).toHaveLength(1);
 });
@@ -61,7 +61,7 @@ test('works on hosts without notifications or a tray', async () => {
 		wrap: (child) => <QueryClientProvider client={queryClient}>{child}</QueryClientProvider>
 	});
 	await act(async () => {
-		daemon.fire('wingdrive-event', {
+		daemon.emit({
 			AdapterUpdatesAvailable: {updates: [], installed: [{id: 'notes', name: 'Notes', installed: '1.0.0', available: '1.1.0', security: false, needs_consent: false}]}
 		});
 	});

@@ -10,6 +10,20 @@ and reads JSON lines from stdout. Python scripts and compiled programs speak the
 Users install adapters from the store (Sources > Add source > Adapters, or `wing adapters install
 <id>`). How the store publishes, signs and updates them is in
 [`docs/design/adapter-store.md`](https://github.com/bernardopg/wingdrive/blob/main/docs/design/adapter-store.md).
+In the app, opening an adapter shows what it may read, which hosts it may reach and which secrets
+it asks for before **Install**; **Add Source** then asks for its settings and runs the first sync.
+
+<Frame caption="The store's install dialog lists what the adapter can access.">
+  <img src="/public/WingAdapterObsidianInstall.webp" alt="Obsidian adapter in the store, with the paths it reads and no network access" />
+</Frame>
+
+When a sync ends, the Sources page and the open source refresh on their own. Each item opens next to
+the list with its date, its id in the service and its whole text.
+
+<Frame caption="A synced Obsidian note opened from its source.">
+  <img src="/public/WingAdapterObsidianItem.webp" alt="Garden notes source listing five notes, with the Tomatoes note open beside the list" />
+</Frame>
+
 This page is the contract an adapter follows. `ScriptAdapter` in `crates/archive/src/adapter/script.rs`
 implements it.
 

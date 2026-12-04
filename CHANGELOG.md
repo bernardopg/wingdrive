@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- App: the adapter update notification, badge refresh and tray entry now react to the daemon's
+  announcement; the event hook they used listened for a client event that nothing sent, so they only
+  worked in tests (ADAPT-018, ADAPT-010).
+- Sources: when a sync ends, the Sources page and the open source refresh on their own; they stayed
+  on "syncing" with the old item count until reloaded (ADAPT-010).
 - Daemon: a client that subscribes to events while they stream gets each event exactly once and in
   order; an event in the moment of subscribing could arrive twice or not at all (COV-05).
 - Daemon: a request whose payload has the wrong shape answers `Invalid input: <field>: <problem>`
