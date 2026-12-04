@@ -70,6 +70,8 @@ jobs:
           test -f dist/pt/index.html
           test -f dist/.htaccess
           grep -q 'releases/download/' dist/download/index.html
+          test -s dist/adapters/index.json
+          grep -q "trusted comment: wingdrive-adapters index $(jq -r .sequence dist/adapters/index.json)" dist/adapters/index.json.minisig
           echo "pages: $(find dist -name '*.html' | wc -l)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

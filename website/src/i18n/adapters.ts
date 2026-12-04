@@ -58,6 +58,44 @@ async function loadCatalog(): Promise<Catalog> {
 	}
 }
 
+type SignedIndex = { index: Uint8Array; signature: string; sequence: number };
+
+let signed: Promise<SignedIndex | undefined> | undefined;
+
+/**
+ * The newest signed index and its signature, byte for byte, for `/adapters/index.json` and
+ * `/adapters/index.json.minisig`. The index comes from the latest registry release; the signature
+ * comes from the release of that same sequence (`index-<sequence>`), so the pair always matches
+ * even when a publish lands between the two downloads. The app verifies the signature, so the
+ * site is only a mirror.
+ */
+export function signedIndex(): Promise<SignedIndex | undefined> {
+	return (signed ??= loadSignedIndex());
+}
+
+async function loadSignedIndex(): Promise<SignedIndex | undefined> {
+	try {
+		const res = await fetch(INDEX, { ...request, signal: AbortSignal.timeout(15_000) });
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		const index = new Uint8Array(await res.arrayBuffer());
+		const sequence = JSON.parse(new TextDecoder().decode(index)).sequence;
+		if (!Number.isSafeInteger(sequence)) throw new Error("Invalid adapter index");
+		const url = `${REGISTRY}/releases/download/index-${sequence}/index.json.minisig`;
+		const sig = await fetch(url, { ...request, signal: AbortSignal.timeout(15_000) });
+		if (!sig.ok) throw new Error(`HTTP ${sig.status} for ${url}`);
+		const signature = await sig.text();
+		if (!signature.includes(`trusted comment: wingdrive-adapters index ${sequence}\n`)) {
+			throw new Error(`The signature of index ${sequence} names another sequence`);
+		}
+		return { index, signature, sequence };
+	} catch (err) {
+		const message = `Signed adapter index lookup failed: ${err}`;
+		if (process.env.CI) throw new Error(message);
+		console.warn(message);
+		return;
+	}
+}
+
 export function webUrl(value?: string, base?: string): string | undefined {
 	if (!value) return;
 	try {

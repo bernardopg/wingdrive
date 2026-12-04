@@ -8,6 +8,12 @@
 //!
 //! Every installed adapter lives in `<data dir>/adapters/installed/<id>/`, shared by all libraries,
 //! and `adapters.lock.json` records the exact version and checksum, like `dms plugins lock`.
+//! [`Store::lockfile_json`] exports that file and [`restore::plan_restore`] decides what another
+//! machine installs from it.
+//!
+//! Besides the official registry, the user can add other registries by URL, each with its own
+//! public key ([`registries`]). Their adapters are always shown as `community`, and an adapter id
+//! the official registry publishes cannot come from another registry.
 //!
 //! ```rust,no_run
 //! use wing_archive::store::Store;
@@ -30,6 +36,12 @@ use sha2::{Digest, Sha256};
 
 use crate::adapter::script::{AdapterManifest, Permissions, RuntimeKind, SUPPORTED_CONTRACT};
 use crate::error::{Error, Result};
+
+pub mod registries;
+pub mod restore;
+
+pub use registries::{merge_indexes, ExtraRegistry, OFFICIAL_REGISTRY};
+pub use restore::{plan_restore, RestorePlan, RestoreStep};
 
 /// The registry key that signs every published index.
 pub const ACTIVE_KEY: &str = include_str!("../keys/active.pub");
@@ -100,6 +112,11 @@ pub struct StoreAdapter {
 	/// Store texts in other languages, keyed by language code (`pt`).
 	#[serde(default)]
 	pub i18n: BTreeMap<String, StoreText>,
+	/// The extra registry that publishes this adapter, or `None` for the official one. Set by
+	/// the store after the signature check, never read from the index itself, so an index cannot
+	/// claim to come from another registry.
+	#[serde(skip)]
+	pub registry: Option<String>,
 }
 
 /// The store texts of an adapter in one language.
@@ -179,6 +196,9 @@ pub struct LockEntry {
 	#[serde(default)]
 	pub commit: Option<String>,
 	pub installed_at: String,
+	/// The extra registry the adapter came from; absent for the official registry.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub registry: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -188,6 +208,22 @@ struct Lockfile {
 	/// Highest index sequence accepted, so an older (replayed) index is refused.
 	#[serde(default)]
 	last_sequence: u64,
+	/// The same for each extra registry, by name.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	registry_sequences: BTreeMap<String, u64>,
+}
+
+/// Reads the adapters of a lockfile written by [`Store::lockfile_json`] on any machine.
+pub fn parse_lockfile(bytes: &[u8]) -> Result<BTreeMap<String, LockEntry>> {
+	let lockfile: Lockfile = serde_json::from_slice(bytes)
+		.map_err(|e| Error::Store(format!("this is not an adapters.lock.json: {e}")))?;
+	if lockfile.lockfile_version > 1 {
+		return Err(Error::Store(format!(
+			"lockfile version {} is newer than this WingDrive understands",
+			lockfile.lockfile_version
+		)));
+	}
+	Ok(lockfile.adapters)
 }
 
 /// An installed adapter whose index entry is newer.
@@ -226,7 +262,7 @@ pub fn verify_index(index: &[u8], signature: &str, keys: &[&str]) -> Result<Stor
 	let signature = Signature::decode(signature)
 		.map_err(|e| Error::Store(format!("index signature is not a minisign signature: {e}")))?;
 	let verified = keys.iter().any(|key| {
-		PublicKey::decode(key)
+		decode_public_key(key)
 			.map(|key| key.verify(index, &signature, false).is_ok())
 			.unwrap_or(false)
 	});
@@ -252,6 +288,13 @@ pub fn verify_index(index: &[u8], signature: &str, keys: &[&str]) -> Result<Stor
 		)));
 	}
 	Ok(index)
+}
+
+/// A minisign public key, either the whole `.pub` file or only its base64 line.
+fn decode_public_key(key: &str) -> Option<PublicKey> {
+	PublicKey::decode(key)
+		.or_else(|_| PublicKey::from_base64(key.trim()))
+		.ok()
 }
 
 /// SHA-256 of `bytes` as lowercase hex.
@@ -309,6 +352,14 @@ impl Store {
 	/// Installed adapters with their locked versions.
 	pub fn installed(&self) -> Result<BTreeMap<String, LockEntry>> {
 		Ok(self.read_lockfile()?.adapters)
+	}
+
+	/// The lockfile as JSON, to restore the same adapters on another machine with
+	/// [`parse_lockfile`] and [`plan_restore`].
+	pub fn lockfile_json(&self) -> Result<String> {
+		let lockfile = self.read_lockfile()?;
+		serde_json::to_string_pretty(&lockfile)
+			.map_err(|e| Error::Store(format!("cannot write adapters.lock.json: {e}")))
 	}
 
 	/// Verifies a freshly downloaded index, refuses one older than the last accepted, and caches
@@ -420,6 +471,7 @@ impl Store {
 				.and_then(|c| c.as_str())
 				.map(str::to_owned),
 			installed_at: chrono::Utc::now().to_rfc3339(),
+			registry: adapter.registry.clone(),
 		};
 		let mut lockfile = self.read_lockfile()?;
 		lockfile.adapters.insert(adapter.id.clone(), entry.clone());
@@ -449,6 +501,11 @@ impl Store {
 			let Some(published) = index.adapter(&id) else {
 				continue;
 			};
+			// Another registry now publishes the same id: that is a different adapter, not an
+			// update of this one.
+			if published.registry != installed.registry {
+				continue;
+			}
 			let security = index.revocation(&id, &installed.version).is_some();
 			if security || version_key(&published.version) > version_key(&installed.version) {
 				let asks_more =
@@ -470,7 +527,7 @@ impl Store {
 	}
 }
 
-fn version_key(version: &str) -> Vec<u64> {
+pub(crate) fn version_key(version: &str) -> Vec<u64> {
 	version.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 

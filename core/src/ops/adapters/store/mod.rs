@@ -9,11 +9,18 @@
 //! `WINGDRIVE_STORE_INDEX_URL` points the daemon at a mirror of the index (its signature is read
 //! from the same URL plus `.minisig`). The signature is still checked against the keys built into
 //! WingDrive, so a mirror can only serve what the registry signed.
+//!
+//! Extra registries (`adapters.store.registries.*`) are fetched next to the official one and
+//! merged into one index ([`wing_archive::store::merge_indexes`]). Archive and icon URLs in any
+//! index may be relative to that index's URL, so a registry can be a plain folder of files.
 
 pub mod install;
 pub mod list;
+pub mod lock;
 pub mod refresh;
+pub mod registries;
 pub mod remove;
+pub mod restore;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -29,8 +36,11 @@ use crate::context::CoreContext;
 
 pub use install::*;
 pub use list::*;
+pub use lock::*;
 pub use refresh::*;
+pub use registries::*;
 pub use remove::*;
+pub use restore::*;
 
 /// Overrides the index URL, for mirrors and tests.
 pub const INDEX_URL_ENV: &str = "WINGDRIVE_STORE_INDEX_URL";
@@ -66,7 +76,7 @@ pub fn spawn_update_checks(context: Arc<CoreContext>) {
 			interval.tick().await;
 			let result = async {
 				let store = open(&context)?;
-				let index = fetch_index(&store).await?;
+				let index = fetch_all(&store).await?;
 				listing(&store, Some(&index))
 			}
 			.await;
@@ -120,10 +130,38 @@ async fn download(client: &reqwest::Client, url: &str, limit: usize) -> Result<V
 	Ok(bytes.to_vec())
 }
 
-/// Fetches, verifies and caches the newest index, then caches the icons it lists.
+/// The URL of the official index: the mirror from `WINGDRIVE_STORE_INDEX_URL`, or the registry.
+fn official_index_url() -> String {
+	std::env::var(INDEX_URL_ENV).unwrap_or_else(|_| store::INDEX_URL.to_string())
+}
+
+/// `url` resolved against the index it came from, so an index can list `sample-1.0.0.tar.gz`
+/// next to itself. Absolute URLs pass through.
+fn resolve_url(index_url: &str, url: &str) -> Result<String, String> {
+	reqwest::Url::parse(index_url)
+		.and_then(|base| base.join(url))
+		.map(String::from)
+		.map_err(|e| format!("{url} is not a valid URL relative to {index_url}: {e}"))
+}
+
+/// The URL of the index that published `adapter`, to resolve its archive and icon against.
+fn index_url_for(store: &Store, adapter: &StoreAdapter) -> Result<String, String> {
+	match &adapter.registry {
+		None => Ok(official_index_url()),
+		Some(name) => store
+			.registries()
+			.map_err(|e| e.to_string())?
+			.into_iter()
+			.find(|r| &r.name == name)
+			.map(|r| r.url)
+			.ok_or_else(|| format!("the registry {name} is no longer configured")),
+	}
+}
+
+/// Fetches, verifies and caches the newest official index, then caches the icons it lists.
 async fn fetch_index(store: &Store) -> Result<StoreIndex, String> {
 	let client = http()?;
-	let index_url = std::env::var(INDEX_URL_ENV).unwrap_or_else(|_| store::INDEX_URL.to_string());
+	let index_url = official_index_url();
 	let signature_url = if std::env::var(INDEX_URL_ENV).is_ok() {
 		format!("{index_url}.minisig")
 	} else {
@@ -136,7 +174,75 @@ async fn fetch_index(store: &Store) -> Result<StoreIndex, String> {
 	let index = store
 		.accept_index(&index, &signature)
 		.map_err(|e| e.to_string())?;
+	cache_icons(store, &client, &index_url, &index).await?;
+	Ok(index)
+}
 
+/// Fetches, verifies and caches the newest index of one extra registry.
+async fn fetch_registry_index(
+	store: &Store,
+	registry: &wing_archive::store::ExtraRegistry,
+) -> Result<StoreIndex, String> {
+	let client = http()?;
+	let index = download(&client, &registry.url, MAX_INDEX_BYTES).await?;
+	let signature = download(&client, &format!("{}.minisig", registry.url), 4096).await?;
+	let signature =
+		String::from_utf8(signature).map_err(|_| "The index signature is not text".to_string())?;
+	let index = store
+		.accept_registry_index(&registry.name, &index, &signature)
+		.map_err(|e| e.to_string())?;
+	cache_icons(store, &client, &registry.url, &index).await?;
+	Ok(index)
+}
+
+/// Fetches the official index and every extra registry, and merges them.
+///
+/// Without extra registries a failed official download is an error, as before. With them, a
+/// registry that cannot be reached falls back to its cached index, so one server being down does
+/// not hide the adapters of the others.
+async fn fetch_all(store: &Store) -> Result<StoreIndex, String> {
+	let official = fetch_index(store).await;
+	let registries = store.registries().map_err(|e| e.to_string())?;
+	if registries.is_empty() {
+		return official;
+	}
+	let official = match official {
+		Ok(index) => Some(index),
+		Err(error) => {
+			warn!(%error, "cannot refresh the official adapter index; using the cached one");
+			store.cached_index().ok().flatten()
+		}
+	};
+	let mut extras = Vec::new();
+	for registry in &registries {
+		match fetch_registry_index(store, registry).await {
+			Ok(index) => extras.push(index),
+			Err(error) => {
+				warn!(registry = %registry.name, %error, "cannot refresh adapter registry; using the cached index");
+				if let Ok(Some(index)) = store.cached_registry_index(&registry.name) {
+					extras.push(index);
+				}
+			}
+		}
+	}
+	store::merge_indexes(official, extras)
+		.ok_or_else(|| "No adapter registry could be reached".to_string())
+}
+
+/// The merged index: the cached one when present, otherwise downloaded now.
+async fn current_index(store: &Store) -> Result<StoreIndex, String> {
+	match store.cached_indexes().map_err(|e| e.to_string())? {
+		Some(index) => Ok(index),
+		None => fetch_all(store).await,
+	}
+}
+
+async fn cache_icons(
+	store: &Store,
+	client: &reqwest::Client,
+	index_url: &str,
+	index: &StoreIndex,
+) -> Result<(), String> {
 	let icons = icons_dir(store);
 	std::fs::create_dir_all(&icons).map_err(|e| e.to_string())?;
 	for adapter in &index.adapters {
@@ -144,7 +250,14 @@ async fn fetch_index(store: &Store) -> Result<StoreIndex, String> {
 		if path.exists() {
 			continue;
 		}
-		match download(&client, &adapter.icon.url, MAX_ICON_BYTES).await {
+		let url = match resolve_url(index_url, &adapter.icon.url) {
+			Ok(url) => url,
+			Err(e) => {
+				warn!(adapter = %adapter.id, error = %e, "cannot download adapter icon");
+				continue;
+			}
+		};
+		match download(client, &url, MAX_ICON_BYTES).await {
 			Ok(bytes) if store::sha256_hex(&bytes) == adapter.icon.sha256 => {
 				if let Err(e) = std::fs::write(&path, bytes) {
 					warn!(adapter = %adapter.id, error = %e, "cannot cache adapter icon");
@@ -154,7 +267,7 @@ async fn fetch_index(store: &Store) -> Result<StoreIndex, String> {
 			Err(e) => warn!(adapter = %adapter.id, error = %e, "cannot download adapter icon"),
 		}
 	}
-	Ok(index)
+	Ok(())
 }
 
 fn icons_dir(store: &Store) -> PathBuf {
@@ -162,11 +275,17 @@ fn icons_dir(store: &Store) -> PathBuf {
 }
 
 fn icon_path(store: &Store, adapter: &StoreAdapter) -> PathBuf {
-	icons_dir(store).join(format!("{}-{}.svg", adapter.id, adapter.version))
+	let prefix = adapter
+		.registry
+		.as_deref()
+		.map(|name| format!("{name}--"))
+		.unwrap_or_default();
+	icons_dir(store).join(format!("{prefix}{}-{}.svg", adapter.id, adapter.version))
 }
 
-/// Downloads the archive for this platform and checks its size against the index.
-async fn download_archive(adapter: &StoreAdapter) -> Result<Vec<u8>, String> {
+/// Downloads the archive for this platform and checks its size against the index. `index_url`
+/// is the URL of the index that lists it, for archives given relative to it.
+async fn download_archive(adapter: &StoreAdapter, index_url: &str) -> Result<Vec<u8>, String> {
 	let artifact = adapter.artifact().ok_or_else(|| {
 		format!(
 			"{} has no build for {}",
@@ -177,7 +296,8 @@ async fn download_archive(adapter: &StoreAdapter) -> Result<Vec<u8>, String> {
 	if artifact.size > MAX_ARCHIVE_BYTES {
 		return Err(format!("{} archive is larger than 64 MiB", adapter.id));
 	}
-	let bytes = download(&http()?, &artifact.url, artifact.size as usize).await?;
+	let url = resolve_url(index_url, &artifact.url)?;
+	let bytes = download(&http()?, &url, artifact.size as usize).await?;
 	if bytes.len() as u64 != artifact.size {
 		return Err(format!(
 			"{} archive is {} bytes, the index says {}",
@@ -260,8 +380,11 @@ pub struct StoreCard {
 	pub license: String,
 	pub homepage: Option<String>,
 	pub categories: Vec<String>,
-	/// `official`, `verified` or `community`.
+	/// `official`, `verified` or `community`. Adapters of extra registries are always
+	/// `community`.
 	pub trust: String,
+	/// The extra registry that publishes it, or `None` for the official registry.
+	pub registry: Option<String>,
 	pub permissions: StorePermissions,
 	pub platforms: Vec<String>,
 	/// The adapter says it runs on this operating system.
@@ -348,13 +471,15 @@ fn listing(store: &Store, index: Option<&StoreIndex>) -> Result<StoreListing, St
 				homepage: a.homepage.clone(),
 				categories: a.categories.clone(),
 				trust: format!("{:?}", a.trust).to_lowercase(),
+				registry: a.registry.clone(),
 				permissions: StorePermissions::from(&a.permissions),
 				platforms: a.platforms.clone(),
 				supported_here: a.supports_this_platform(),
 				runtime_available: runtime_available(a.runtime.kind),
-				revoked_reason: installed_version
-					.as_deref()
-					.and_then(|v| index.revocation(&a.id, v))
+				revoked_reason: installed
+					.get(&a.id)
+					.filter(|entry| entry.registry == a.registry)
+					.and_then(|entry| index.revocation(&a.id, &entry.version))
 					.map(|r| r.reason.clone()),
 				installed_version,
 				update_available: update.is_some(),
@@ -477,27 +602,52 @@ mod tests {
 		let index = accepted(&store, "index");
 		let mut adapter = index.adapters[0].clone();
 		adapter.artifacts.clear();
-		assert!(download_archive(&adapter)
+		assert!(download_archive(&adapter, "http://127.0.0.1:9/index.json")
 			.await
 			.unwrap_err()
 			.contains("no build"));
 		adapter.artifacts = index.adapters[0].artifacts.clone();
 		adapter.artifacts[0].size = MAX_ARCHIVE_BYTES + 1;
-		assert!(download_archive(&adapter)
+		assert!(download_archive(&adapter, "http://127.0.0.1:9/index.json")
 			.await
 			.unwrap_err()
 			.contains("larger than 64 MiB"));
 		adapter.artifacts[0].size = 5;
 		adapter.artifacts[0].url =
 			serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntest".to_vec());
-		assert!(download_archive(&adapter)
+		assert!(download_archive(&adapter, "http://127.0.0.1:9/index.json")
 			.await
 			.unwrap_err()
 			.contains("archive is 4 bytes"));
 		adapter.artifacts[0].size = 4;
 		adapter.artifacts[0].url =
 			serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntest".to_vec());
-		assert_eq!(download_archive(&adapter).await.unwrap(), b"test");
+		assert_eq!(
+			download_archive(&adapter, "http://127.0.0.1:9/index.json")
+				.await
+				.unwrap(),
+			b"test"
+		);
+	}
+
+	#[test]
+	fn archive_and_icon_urls_resolve_against_their_index() {
+		let index = "https://example.test/registry/index.json";
+		assert_eq!(
+			resolve_url(index, "sample-1.0.0.tar.gz").unwrap(),
+			"https://example.test/registry/sample-1.0.0.tar.gz"
+		);
+		assert_eq!(
+			resolve_url(index, "../icons/a.svg").unwrap(),
+			"https://example.test/icons/a.svg"
+		);
+		assert_eq!(
+			resolve_url(index, "https://cdn.test/a.tar.gz").unwrap(),
+			"https://cdn.test/a.tar.gz"
+		);
+		assert!(resolve_url("not a url", "a.tar.gz")
+			.unwrap_err()
+			.contains("not a valid URL"));
 	}
 
 	#[test]

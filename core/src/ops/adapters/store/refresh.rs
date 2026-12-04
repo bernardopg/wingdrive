@@ -1,11 +1,11 @@
-//! `adapters.store.refresh`: downloads and verifies the newest signed index.
+//! `adapters.store.refresh`: downloads and verifies the newest signed index of every registry.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::{fetch_index, listing, open, StoreListing};
+use super::{fetch_all, listing, open, StoreListing};
 use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, CoreAction},
@@ -27,7 +27,7 @@ impl CoreAction for RefreshStoreAction {
 
 	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
 		let store = open(&context).map_err(ActionError::Internal)?;
-		let index = fetch_index(&store).await.map_err(ActionError::Internal)?;
+		let index = fetch_all(&store).await.map_err(ActionError::Internal)?;
 		listing(&store, Some(&index)).map_err(ActionError::Internal)
 	}
 

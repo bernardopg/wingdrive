@@ -3,6 +3,19 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+### Added
+
+- Adapters: `wing adapters lock` exports the installed adapters and `wing adapters restore` installs
+  the same versions on another machine, refusing an archive that changed and asking once for the
+  permissions (ADAPT-004).
+- Adapters: extra registries by URL, each with its own signing key, with `wing adapters registry
+  add|list|remove`. None is configured by default, and their adapters always show as community
+  adapters (ADAPT-001).
+- Adapters: an index may give archive and icon URLs relative to itself, so a registry can be a plain
+  folder of files. wingdrive.org mirrors the signed index at `/adapters/index.json` (ADAPT-001).
+
 ## 3.13.0 — 2026-12-04
 
 A quality release. New tests across the daemon, the command line, the server, the shared crates,

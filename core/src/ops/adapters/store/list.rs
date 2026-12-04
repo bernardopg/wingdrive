@@ -32,7 +32,7 @@ impl CoreQuery for ListStoreQuery {
 	) -> QueryResult<Self::Output> {
 		let store = open(&context).map_err(QueryError::Internal)?;
 		let index = store
-			.cached_index()
+			.cached_indexes()
 			.map_err(|e| QueryError::Internal(e.to_string()))?;
 		listing(&store, index.as_ref()).map_err(QueryError::Internal)
 	}
