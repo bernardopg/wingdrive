@@ -264,6 +264,11 @@ impl BackfillManager {
 				.backfill_device_owned_state(selected_peer, None, false)
 				.await?;
 
+			// Phase 3b: the records of library devices that are offline, through the same peer
+			if let Err(error) = self.relay_absent_devices(selected_peer).await {
+				warn!(peer = %selected_peer, %error, "Could not fetch the records of offline devices through this peer");
+			}
+
 			Ok::<_, anyhow::Error>((max_shared_hlc, final_state_checkpoint))
 		})
 		.await?;
@@ -484,6 +489,11 @@ impl BackfillManager {
 			.backfill_device_owned_state(peer, effective_state_watermark, reconcile)
 			.await?;
 
+		// Records of library devices that are not online now, through this peer.
+		if let Err(error) = self.relay_absent_devices(peer).await {
+			warn!(peer = %peer, %error, "Could not fetch the records of offline devices through this peer");
+		}
+
 		if reconcile {
 			self.peer_sync
 				.set_reconciled_at(peer, chrono::Utc::now())
@@ -498,6 +508,67 @@ impl BackfillManager {
 
 		debug!("Incremental catch-up complete");
 		Ok(())
+	}
+
+	/// Fetches, through `peer`, the device-owned records of library devices that are not
+	/// connected now.
+	///
+	/// A device asks each peer for the records that peer owns, so the locations, entries and
+	/// volumes of a device reach another one only while both are online together. A device that
+	/// is never online at the same time (a second app on the same phone, a device that left for
+	/// good) would otherwise never reach a device that joins later. `peer` serves the copies it
+	/// has, under a watermark per (peer, owner, model) kept apart from the owner's own, because the
+	/// copy can be incomplete. For the same reason nothing is reconciled against it: a record
+	/// missing from a relayed copy is not deleted here.
+	async fn relay_absent_devices(&self, peer: Uuid) -> Result<()> {
+		let absent = self.absent_library_devices(peer).await?;
+		if absent.is_empty() {
+			return Ok(());
+		}
+		let mut model_types = Vec::new();
+		for model in crate::infra::sync::compute_registry_sync_order()
+			.await
+			.map_err(|e| anyhow::anyhow!("Failed to compute sync order: {}", e))?
+		{
+			if crate::infra::sync::is_device_owned(&model).await {
+				model_types.push(model);
+			}
+		}
+		for owner in absent {
+			for model_type in &model_types {
+				let key = relay_watermark_key(owner, model_type);
+				let since = self.peer_sync.get_resource_watermark(peer, &key).await?;
+				let (_, max_received) = self
+					.backfill_peer_state(peer, owner, vec![model_type.clone()], None, since, false)
+					.await?;
+				if let Some(max) = max_received {
+					self.peer_sync
+						.update_resource_watermark(peer, &key, max)
+						.await?;
+				}
+			}
+			debug!(peer = %peer, owner = %owner, "Relayed the records of an offline device");
+		}
+		Ok(())
+	}
+
+	/// Library devices other than this one and `peer` that are not connected now.
+	async fn absent_library_devices(&self, peer: Uuid) -> Result<Vec<Uuid>> {
+		use sea_orm::{EntityTrait, QuerySelect};
+		let db = self.peer_sync.db();
+		let devices: Vec<Uuid> = crate::infra::db::entities::device::Entity::find()
+			.select_only()
+			.column(crate::infra::db::entities::device::Column::Uuid)
+			.into_tuple()
+			.all(db.as_ref())
+			.await?;
+		let connected = self
+			.peer_sync
+			.network()
+			.get_connected_sync_partners(self.library_id, db.as_ref())
+			.await
+			.unwrap_or_default();
+		Ok(absent_devices(&devices, &connected, self.device_id, peer))
 	}
 
 	/// Backfill device-owned state from all peers in dependency order
@@ -553,6 +624,7 @@ impl BackfillManager {
 			let (checkpoint, max_received_timestamp) = self
 				.backfill_peer_state(
 					primary_peer,
+					primary_peer,
 					vec![model_type.clone()],
 					None,
 					resource_watermark, // Per-resource watermark!
@@ -606,6 +678,7 @@ impl BackfillManager {
 	async fn backfill_peer_state(
 		&self,
 		peer: Uuid,
+		owner: Uuid,
 		model_types: Vec<String>,
 		checkpoint: Option<BackfillCheckpoint>,
 		since_watermark: Option<chrono::DateTime<chrono::Utc>>,
@@ -642,6 +715,7 @@ impl BackfillManager {
 				let response = self
 					.request_state_batch(
 						peer,
+						owner,
 						vec![model_type.clone()],
 						cursor_checkpoint.clone(),
 						since_watermark,
@@ -1606,6 +1680,7 @@ impl BackfillManager {
 	async fn request_state_batch(
 		&self,
 		peer: Uuid,
+		owner: Uuid,
 		model_types: Vec<String>,
 		checkpoint: Option<String>,
 		since: Option<DateTime<Utc>>,
@@ -1615,7 +1690,8 @@ impl BackfillManager {
 		let request = SyncMessage::StateRequest {
 			library_id: self.library_id,
 			model_types: model_types.clone(),
-			device_id: Some(peer), // Request only entries owned by the peer
+			// Only records `owner` owns: the peer's own, or another device's it relays.
+			device_id: Some(owner),
 			since,
 			checkpoint,
 			batch_size,
@@ -1717,5 +1793,54 @@ impl BackfillManager {
 		self.peer_sync
 			.set_initial_watermarks(peer, final_state_checkpoint, max_shared_hlc)
 			.await
+	}
+}
+
+/// The watermark key of records `owner` owns, relayed by another peer: kept apart from the
+/// owner's own watermark, which only the owner's own answers move.
+fn relay_watermark_key(owner: Uuid, model_type: &str) -> String {
+	format!("relay:{owner}:{model_type}")
+}
+
+/// Of `devices`, those that are neither this device, the peer asked, nor connected.
+fn absent_devices(
+	devices: &[Uuid],
+	connected: &[Uuid],
+	this_device: Uuid,
+	peer: Uuid,
+) -> Vec<Uuid> {
+	devices
+		.iter()
+		.copied()
+		.filter(|d| *d != this_device && *d != peer && !connected.contains(d))
+		.collect()
+}
+
+#[cfg(test)]
+mod relay_tests {
+	use super::*;
+
+	#[test]
+	fn only_devices_that_are_not_here_and_not_connected_are_relayed() {
+		let (this, peer, online, offline) = (
+			Uuid::new_v4(),
+			Uuid::new_v4(),
+			Uuid::new_v4(),
+			Uuid::new_v4(),
+		);
+		let devices = [this, peer, online, offline];
+		assert_eq!(
+			absent_devices(&devices, &[peer, online], this, peer),
+			[offline]
+		);
+		assert!(absent_devices(&[this, peer], &[], this, peer).is_empty());
+	}
+
+	#[test]
+	fn relayed_watermarks_do_not_share_the_owner_key() {
+		let owner = Uuid::new_v4();
+		let key = relay_watermark_key(owner, "entry");
+		assert_eq!(key, format!("relay:{owner}:entry"));
+		assert_ne!(key, "entry");
 	}
 }

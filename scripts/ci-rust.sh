@@ -206,7 +206,8 @@ run_full_tests() {
 		--test branding_legacy_paths \
 		--test sync_metrics_test \
 		--test sync_realtime_test \
-		--test sync_backfill_test
+		--test sync_backfill_test \
+		--test sync_absent_device_test
 	# Small crates with their own dependency trees; building them apart costs seconds.
 	cargo test --locked --no-run -p wing-branding
 	cargo test --locked --no-run -p "$file_opening_crate"
@@ -268,7 +269,8 @@ run_full_tests() {
 	cargo_test \
 		--test sync_metrics_test \
 		--test sync_realtime_test \
-		--test sync_backfill_test
+		--test sync_backfill_test \
+		--test sync_absent_device_test
 }
 
 # The TypeScript client is generated from Rust types; a stale copy compiles but sends or

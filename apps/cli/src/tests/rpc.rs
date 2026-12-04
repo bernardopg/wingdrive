@@ -1187,6 +1187,26 @@ async fn network_revoke_forwards_device_and_preserves_library() {
 }
 
 #[tokio::test]
+async fn devices_remove_takes_the_device_out_of_the_library() {
+	let (result, req) = run(
+		&["wing", "devices", "remove", TAG, "--yes"],
+		OutputFormat::Human,
+		vec![
+			listing(),
+			success(
+				"action:network.device.revoke.input",
+				None,
+				json!({"revoked":true,"peer_notified":true}),
+			),
+		],
+	)
+	.await;
+	result.unwrap();
+	assert_eq!(req[1]["device_id"], TAG);
+	assert_eq!(req[1]["remove_from_library"], true);
+}
+
+#[tokio::test]
 async fn file_history_renders_operation_and_retention() {
 	let out = wing_core::ops::files::undo::UndoHistoryOutput {
 		operations: vec![wing_core::ops::files::undo::UndoableOperation {

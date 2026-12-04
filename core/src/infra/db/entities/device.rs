@@ -454,12 +454,28 @@ impl crate::infra::sync::Syncable for Model {
 			}
 
 			ChangeType::Delete => {
-				// Delete by UUID
+				// A device removed from the library takes its locations, entries and volumes
+				// along; deleting only the row fails on `locations.device_id`. The device that
+				// was removed keeps its own data: another device removing it says nothing about
+				// what it holds.
+				if entry.record_uuid == crate::device::get_current_device_id() {
+					tracing::info!(
+						"[DEVICE_SYNC] Another device removed this device from the library; keeping local data"
+					);
+					return Ok(());
+				}
 				tracing::debug!("[DEVICE_SYNC] Deleting device: uuid={}", entry.record_uuid);
-				Entity::delete_many()
-					.filter(Column::Uuid.eq(entry.record_uuid))
-					.exec(db)
-					.await?;
+				let txn = crate::infra::db::begin_write(db).await?;
+				let removed =
+					crate::library::device_removal::remove_device_records(&txn, entry.record_uuid)
+						.await?;
+				txn.commit().await?;
+				tracing::info!(
+					device = %entry.record_uuid,
+					locations = removed.locations,
+					volumes = removed.volumes,
+					"[DEVICE_SYNC] Removed a device another device removed from the library"
+				);
 			}
 		}
 
