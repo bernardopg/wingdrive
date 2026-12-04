@@ -3,6 +3,83 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## 3.13.0 — 2026-12-04
+
+A quality release. New tests across the daemon, the command line, the server, the shared crates,
+the desktop shell and the mobile app found and fixed more than fifty defects: indexing, search,
+tags, file operations, sync between devices, media metadata and error reporting all behave as
+documented now. JavaScript dependencies with known vulnerabilities were updated.
+
+### Highlights
+
+- Sync between devices no longer stops on a malformed row from a peer, and backfill no longer
+  sends rows whose links could not be translated (#660, #671).
+- Persistent indexing with `wing index start --persistent` works; it failed on every path
+  (#671).
+- Deleting a selection that mixes local files with files on another device deletes them; it
+  deleted nothing (#663).
+
+### Fixed
+
+- Sync: a synced image, video or audio row, or any synced row, with a field of the wrong type
+  stopped the task that applies changes. The change is now rejected with an error that names the
+  field (#660, #671).
+- Sync: backfill skipped the link of a collection entry, group item, tag or location it could not
+  translate but still sent the row with its local id. It now skips the whole row (#660).
+- Sync: deleting files on another device failed on every request, and a network fingerprint did
+  not verify against its own identity (#670).
+- Indexing: `wing index start --persistent` failed with "Location ID required for persistent
+  jobs". It now indexes into the location that holds the path and refuses a path outside every
+  location (#671).
+- Files: deleting a selection that mixed local paths with a path on another device deleted
+  nothing (#663).
+- Files: changing permissions on a symbolic link failed with an empty error; it now says to use
+  the link's target. Copy by content ID found files only at the root of a location (#661).
+- Files: the indexed listing never reported more pages, and links sorted before folders. A cloud
+  folder listed itself and sibling folders with the same prefix (#661).
+- Compare Folders: a merge went on when older copies could not be moved to the trash, and reported
+  full success when items failed or were skipped. It now stops, or reports the failed and skipped
+  counts (#662).
+- Search: the locations filter was ignored, and searching a folder could pick another location
+  whose name shares a prefix (#668).
+- Tags: creating a tag for files that do not exist left the tag behind, and tag suggestions listed
+  each pair twice (#668).
+- Devices: the online-only device list included offline devices. SMBIOS chassis type 30 is a
+  tablet, not a laptop (#668, #671).
+- Media: EXIF flash, bit depth, contrast, saturation, sharpness, date taken, GPS altitude and
+  direction are read correctly. Location export keeps all media metadata (#664, #668).
+- Media: thumbnail and proxy jobs honour their variants, resolution and regenerate settings. File
+  sidecars count as ready, with their real extension (#671).
+- Images: converting SVG to PNG failed (#664).
+- Explorer: breadcrumbs list the parent folders in tree order (#671).
+- Explorer: events after a sort change reach the listing, a moved file leaves the old listing, and
+  the column width slider resizes columns (#659).
+- Interface: a PDF that failed to load once shows when it loads later, a 59.6 s duration shows as
+  `1:00`, 3D previews load in the desktop app, and the View settings controls have accessible
+  names (#659).
+- Command line: `wing index start --library` indexed into the current library, interactive selects
+  could return the wrong device, `wing job monitor --simple` failed on short job ids, and creating
+  a library needed one already selected (#669).
+- Command line and apps: structured daemon errors showed as "unknown error" (#664).
+- Daemon: shutdown could wait forever for a database connection. It now gives up after 5 seconds
+  (#667).
+- Daemon: the volume monitor stops when asked (#671).
+- Mobile: Browse and Overview show an error with a retry when the locations, volumes or jobs query
+  fails; the sections disappeared. Library queries no longer run without a selected library
+  (#658).
+
+### Security
+
+- JavaScript dependencies updated past known advisories: cross-spawn, glob, minimatch, ws, terser,
+  react-router, node-forge and tar (#673).
+
+### Internal
+
+- Coverage rounds 1 to 3 across core, the command line, the server, the shared crates, the desktop
+  shell, the interface and the mobile app, with raised coverage floors (#657-#672).
+- The coverage defects are recorded in `.tasks/testing/BUGS.md`, each with a regression test.
+- Unused copy estimate helpers were removed from core (#663).
+
 ## 3.12.0 — 2026-12-02
 
 Windows and Android leave beta. This release fixes what a full hand test of 3.11.0 found on a

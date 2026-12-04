@@ -260,6 +260,7 @@ List: `cargo run --bin task-validator -- list --milestone M5 --status "To Do"`.
 
 | Date | Change |
 |---|---|
+| 2026-12-04 | Release `v3.13.0` (#674): defects found by coverage rounds 1 to 3 fixed (#658 to #672), JavaScript dependency advisories closed (#673) |
 | 2026-12-02 | `.tasks/` audit against `main`, the releases and CI: REL-001, CORE-025, CLOUD-003 and MOB-020 Done; INTG-001 criteria restored (their 2026-11-28 edit was lost); CORE-014 Windows, TAURI-012 Windows and SETS-000 items checked; coverage measured on `main` in COV-03 to COV-06, COV-11 and COV-13; S05 leftovers moved to S06 |
 | 2026-12-02 | Release `v3.12.0` (#655): Windows and Android leave beta, iOS badge in the README; the Windows retest closes TAURI-021 (#652 to #654) |
 | 2026-12-01 | Releases `v3.10.0` (#637: unsigned iPhone build, devices no longer "Offline", mobile fixes) and `v3.11.0` (#639: the server image is published again) |
