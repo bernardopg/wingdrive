@@ -37,6 +37,7 @@ use sha2::{Digest, Sha256};
 use crate::adapter::script::{AdapterManifest, Permissions, RuntimeKind, SUPPORTED_CONTRACT};
 use crate::error::{Error, Result};
 
+pub mod pack;
 pub mod registries;
 pub mod restore;
 

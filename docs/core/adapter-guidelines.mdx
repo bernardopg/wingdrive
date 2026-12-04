@@ -1,0 +1,156 @@
+---
+title: Adapter guidelines
+sidebarTitle: Adapter guidelines
+---
+
+These are the rules an adapter must follow to be published in the
+[adapter store](/core/adapter-store). The registry
+[`bernardopg/wingdrive-adapters`](https://github.com/bernardopg/wingdrive-adapters) applies them to
+every pull request. Most rules are checked by Wingbot; the others are checked by the maintainer who
+reviews the pull request. The table in [What is checked and how](#what-is-checked-and-how) lists
+each rule with the check that enforces it. [Adapters](/core/adapters) describes the contract
+itself: the manifest, the JSON lines an adapter prints and the harness.
+
+## Start from the template
+
+```bash
+wing adapter init my-notes            # a new folder from the Python template
+cd my-notes
+wing adapter test .                   # every fixtures/<case>, the way the daemon runs it
+wing adapter validate .               # the checks Wingbot runs on a pull request
+wing adapter pack . --out ../registry # an archive and an index entry for a test registry
+```
+
+`wing adapter init` copies `templates/python` from the registry and renames it: the folder name
+becomes the adapter id, and `--name` sets the display name. The copy passes
+`wing adapter validate` without edits. Change the texts, the config, the models and `sync.py`, and
+keep `wingdrive_adapter.py` (the adapter kit) as it is.
+
+`wing adapter init <folder> --lang rust` copies `templates/rust` instead: the same adapter as a
+compiled program (`runtime.kind = "binary"`, `entry = "bin/<id>"`), with process tests and a CI
+workflow that builds it and runs the harness. Compiled adapters run in the daemon and in
+`wing adapter test`, but the registry does not publish them yet: its build workflow, which builds
+every target from the reviewed commit, is not enabled (ADAPT-029), so `wing adapter validate` and
+`wing adapter pack` refuse them for now.
+
+`wing adapter pack` writes `<id>-<version>.tar.gz`, the icon and an `index.json` entry into a
+folder, with URLs relative to the index. Sign that index with minisign and add the folder as an
+[extra registry](/core/adapter-store#extra-registries) to install your adapter from it before you
+submit it. The registry builds its own archive from the pinned commit; `pack` is for testing.
+
+## Naming
+
+- The id is 3 to 40 characters: lowercase letters, digits and dashes, starting with a letter and ending with a letter or digit. It
+  names the source, not the author (`obsidian`, not `alice-notes`). It never changes after the
+  first publish.
+- The name says what the source is (`Obsidian vault`). It does not contain "WingDrive", "Wing" or
+  "official".
+- The summary fits in two lines of the store card: 140 characters at most.
+- The version is `MAJOR.MINOR.PATCH`. Any change to the published files needs a new version.
+
+## Privacy
+
+- **Read only.** An adapter reads its source and prints records. It never writes, moves or deletes
+  anything in the source, and never changes the user's accounts.
+- **No telemetry.** An adapter contacts only the hosts it needs to read its source. No analytics,
+  crash reporting, update checks or "phone home", even anonymous.
+- **Local first.** Data goes from the source to the user's library and nowhere else. An adapter
+  that reads local files uses no network.
+- **Only what it needs.** It reads the fields its models declare, and no more of the user's data
+  than its purpose needs.
+
+## Permissions
+
+`adapter.toml` declares everything the adapter reaches, in `[adapter.permissions]`:
+
+| Field | What it lists |
+|---|---|
+| `read` | Paths it reads. `"{config.folder}"` names the folder the user picks in a config field. |
+| `network` | Hosts it connects to. |
+| `secrets` | Config fields that hold secrets. |
+| `tools` | Programs it starts. |
+
+The store shows these to the user before an install, and again when an update adds any. On Linux
+the adapter runs in a sandbox where undeclared paths do not exist and, without declared hosts, there
+is no network. Declare the narrowest path or host that works.
+
+## Secrets
+
+- A config field that holds a token or password is `secret = true` and is listed in
+  `permissions.secrets`. WingDrive keeps it in the system keyring, never in the library.
+- Never print a secret, put it in a record or the cursor, or send it to a host other than the one
+  that issued it.
+- Never commit a credential, not even in a fixture. Fixtures use obviously fake values.
+
+## Code
+
+- Python adapters use only the standard library and modules in their own folder.
+- No code built or downloaded at run time: no `eval`, `exec`, `compile`, `pickle.loads` or
+  `importlib.import_module`.
+- No obfuscated or minified code, and no compiled files committed to the repository.
+- The source repository is public and has a license file that matches `license` in the manifest.
+
+## Tests
+
+- At least one harness case in `fixtures/<case>/` with `config.json` and `expected.json`. Cases run
+  without network, so each one ships the data it needs.
+- Unit tests in `tests/` that pass with `python -m unittest discover -s tests`.
+- `wing adapter test .` passes. It syncs every case twice, the way the daemon does, and the second
+  sync must leave the same records.
+
+## Store page
+
+- `README.md` has `## Setup`, `## Data` and `## Privacy`. A translated `README.pt.md` has
+  `## Configuração`, `## Dados` and `## Privacidade`.
+- The icon is a square SVG with a `viewBox`, under 64 KB, with no script, `foreignObject`, DTD or
+  external reference.
+
+## Review and reasons for rejection
+
+Open a pull request that adds `registry/<id>.json` to the registry, as `CONTRIBUTING.md` there
+describes. Wingbot runs the checks on every push and keeps one comment up to date. A maintainer
+then reads the code and the report, and publishes with `/wingbot publish` or closes the pull request
+with `/wingbot reject <reason>`.
+
+A pull request is rejected for:
+
+- network or file access the manifest does not declare;
+- telemetry, or data sent anywhere except the source's own service;
+- collecting data the adapter does not need for its purpose;
+- writing to the source or changing the user's accounts;
+- obfuscated code, committed binaries or code loaded at run time;
+- a credential in the repository;
+- a name that impersonates another project or WingDrive itself;
+- failing checks.
+
+A published version that turns out to break these rules is revoked: the app disables it and shows
+the reason ([Revocation](/core/adapter-store#revocation)).
+
+## What is checked and how
+
+"Structure", "Code scan", "Adapter tests" and "Contract harness" are the four checks Wingbot runs
+(`tools/wingreg` in the registry, the same code `wing adapter validate` runs). "Sandbox" is what the
+daemon enforces at run time on Linux. "Human" is the maintainer's review.
+
+| Rule | Checked by |
+|---|---|
+| Id format, summary length, version format, contract 1 | Structure (`schema/adapter.schema.json`) |
+| Id does not change; name does not impersonate | Human |
+| New version for changed files | Structure (archive compared with the published one) |
+| Tag still points at the pinned commit | Structure |
+| README sections, icon rules, license file | Structure |
+| Read only | Human; Sandbox mounts nothing the manifest does not list |
+| No telemetry, local first, only what it needs | Human; Code scan flags hosts not in `permissions.network` |
+| Hosts in the code declared in `permissions.network` | Code scan (heuristic); Sandbox has no network without declared hosts |
+| `~/` paths in the code declared in `permissions.read` | Code scan (heuristic); Sandbox |
+| Programs started declared in `permissions.tools` | Code scan |
+| Secret fields marked and listed in `permissions.secrets` | Code scan |
+| Secrets never printed or sent elsewhere | Human |
+| No committed credential | Code scan (token patterns) |
+| Standard library only, no `eval`/`exec`-like calls | Code scan |
+| Kit file unchanged | Code scan (compared with released kits) |
+| No obfuscated code, no committed binaries | Human |
+| At least one harness case, `tests/` present | Structure |
+| Unit tests pass | Adapter tests (bubblewrap, no network) |
+| Harness cases pass, two syncs agree | Contract harness (bubblewrap, no network) |
+| Permissions shown to the user, again when an update adds any | The app (consent in the store and `wing adapters`) |
