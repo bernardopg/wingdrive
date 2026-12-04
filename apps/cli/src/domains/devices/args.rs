@@ -28,6 +28,15 @@ impl DevicesListArgs {
 }
 
 #[derive(Args, Debug, Clone)]
+pub struct DevicesRemoveArgs {
+	/// Device ID, as `wing devices list` shows it
+	pub device_id: uuid::Uuid,
+	/// Do not ask for confirmation
+	#[arg(long, short = 'y')]
+	pub yes: bool,
+}
+
+#[derive(Args, Debug, Clone)]
 pub struct DevicesRenameArgs {
 	/// New name for this device
 	pub name: Option<String>,

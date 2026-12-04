@@ -26,6 +26,12 @@ impl CoreAction for DeviceRevokeAction {
 		context: Arc<crate::context::CoreContext>,
 	) -> std::result::Result<Self::Output, ActionError> {
 		tracing::info!("Revoking device: {}", self.device_id);
+		if self.device_id == crate::device::get_current_device_id() {
+			return Err(ActionError::Validation {
+				field: "device_id".to_string(),
+				message: "This is the current device; remove it from another device".to_string(),
+			});
+		}
 
 		let net = context
 			.get_networking()
@@ -95,33 +101,28 @@ impl CoreAction for DeviceRevokeAction {
 			let mut removed_from_libraries = 0;
 
 			for library in libraries.get_open_libraries().await {
-				let db = library.db().conn();
-
-				// Delete device from library database
-				use crate::infra::db::entities::device;
-				use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-				match device::Entity::delete_many()
-					.filter(device::Column::Uuid.eq(self.device_id))
-					.exec(db)
-					.await
-				{
-					Ok(result) => {
-						if result.rows_affected > 0 {
-							tracing::info!(
-								"Device {} removed from library {} database",
-								self.device_id,
-								library.id()
-							);
-							removed_from_libraries += 1;
-						}
+				match library.remove_device(self.device_id).await {
+					Ok(true) => {
+						tracing::info!(
+							"Device {} removed from library {}",
+							self.device_id,
+							library.id()
+						);
+						removed_from_libraries += 1;
 					}
+					Ok(false) => {}
 					Err(e) => {
 						tracing::warn!(
-							"Failed to remove device from library {} database: {}",
+							"Failed to remove device {} from library {}: {}",
+							self.device_id,
 							library.id(),
 							e
 						);
+						return Err(ActionError::Internal(format!(
+							"Could not remove the device from library {}: {}",
+							library.id(),
+							e
+						)));
 					}
 				}
 			}
