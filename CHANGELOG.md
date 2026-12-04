@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- App: the adapter update notification, badge refresh and tray entry now react to the daemon's
+  announcement; the event hook they used listened for a client event that nothing sent, so they only
+  worked in tests (ADAPT-018, ADAPT-010).
+- Sources: when a sync ends, the Sources page and the open source refresh on their own; they stayed
+  on "syncing" with the old item count until reloaded (ADAPT-010).
 - Adapters: when an adapter update adds a search field, the first sync after it rebuilds the
   source's search index, so items are found by the new field without adding the source again; before,
   the field was stored and never searched (ADAPT-027).

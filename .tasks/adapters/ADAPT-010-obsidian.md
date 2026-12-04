@@ -1,15 +1,15 @@
 ---
 id: ADAPT-010
 title: "Obsidian vault adapter"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: ADAPT-000
 priority: High
 milestone: M5
-sprint: S07
+sprint: S06
 tags: [adapters, obsidian, notes]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-12-02
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -35,7 +35,12 @@ tags, wikilinks between notes, created and modified dates. Starts from the proto
 - [x] Published through a reviewed pull request that Wingbot's checks (ADAPT-007) pass, like any third-party adapter
       (1.1.4 through bernardopg/wingdrive-adapters#14: Structure, Code scan, Adapter tests and
       Contract harness pass, labeled `ready-for-review`; published in index 16)
-- [ ] Installs from the store in the desktop app and from `wing adapters install <id>`
+- [x] Installs from the store in the desktop app and from `wing adapters install <id>`
+(2026-12-04. CLI: the packaged 3.13.0 (`/opt/wingdrive`) on an isolated instance, `wing adapters
+install obsidian --yes` read the live store and installed 1.1.4. App: Sources > Add Source > Adapters
+in the web UI, the same React interface the desktop app runs, on an isolated `wing-server`: store
+index 17, the Obsidian dialog lists its reads and no network, **Install** marks it Installed, **Add
+Source** creates the source and syncs. Screenshots in `docs/core/adapters.mdx`.)
 - [x] Defaults: the source path or account is detected on Linux and macOS (and Windows once ADAPT-002 lands); a wrong value fails `sources.create` with a message that names the field
       (2026-11-28: `sources.create` and `sources.update` now refuse a missing required field and a
       `path_type` folder or file that does not exist, as `config.vault_path`: "Vault: /x is not a
@@ -64,7 +69,13 @@ tags, wikilinks between notes, created and modified dates. Starts from the proto
       (2026-11-28: `fixtures/linked-notes` and `fixtures/missing-vault` pass `wing adapter test`, 2 of 2,
       in bernardopg/wingdrive-adapters#11. Since #13 there the registry's Validate runs the harness on
       them: 2 of 2 in run 46165091592, with the 1.1.3 unit tests.)
-- [ ] Real proof on the author's machine: install from the store, sync of real data with item counts, second run idempotent, items opened in the desktop app (screenshot in the PR)
+- [x] Real proof on the author's machine: install from the store, sync of real data with item counts, second run idempotent, items opened in the desktop app (screenshot in the PR)
+(2026-12-04. Real data, packaged 3.13.0, store install: `~/Documentos/Bitter` synced "50 upserted, 0
+deleted" in 0.7 s, then "0 upserted, 0 deleted". Screenshots use a synthetic vault (5 notes, then a
+sixth) so they show none of the author's notes: the item opens beside the list with its date and
+text. Found and fixed: the Sources page stayed on "syncing" until reloaded, because `useEvent`
+listened for a client event nothing emits; it now subscribes through the daemon, which also makes
+the adapter update notifications of ADAPT-018 arrive.)
       (2026-11-28, `wingdrive-bin` 3.8.2 on an isolated instance: `wing adapters install obsidian`
       from store index 9, `~/Documentos/Bitter` synced 50 notes, the second run "0 upserted, 0
       deleted", and the desktop app lists the 50 items. Screenshots kept off the PR: they show the
