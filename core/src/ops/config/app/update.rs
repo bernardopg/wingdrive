@@ -107,6 +107,18 @@ pub struct UpdateAppConfigInput {
 	/// Default sender name for embedded chat
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub wingbot_default_sender_name: Option<String>,
+
+	/// Check the adapter store for updates of installed adapters
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub adapter_updates_check: Option<bool>,
+
+	/// Announce each new adapter version once, as a desktop notification
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub adapter_updates_notify: Option<bool>,
+
+	/// Install adapter updates that ask for no new permissions by themselves
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub adapter_updates_auto_install: Option<bool>,
 }
 
 /// Output for update app configuration action
@@ -383,6 +395,31 @@ impl CoreAction for UpdateAppConfigAction {
 			if config.proxy_pairing.vouch_queue_retry_limit != retry_limit {
 				config.proxy_pairing.vouch_queue_retry_limit = retry_limit;
 				changes.push("proxy_pairing_vouch_queue_retry_limit");
+			}
+		}
+
+		for (value, field, name) in [
+			(
+				self.input.adapter_updates_check,
+				&mut config.adapter_updates.check,
+				"adapter_updates_check",
+			),
+			(
+				self.input.adapter_updates_notify,
+				&mut config.adapter_updates.notify,
+				"adapter_updates_notify",
+			),
+			(
+				self.input.adapter_updates_auto_install,
+				&mut config.adapter_updates.auto_install,
+				"adapter_updates_auto_install",
+			),
+		] {
+			if let Some(value) = value {
+				if *field != value {
+					*field = value;
+					changes.push(name);
+				}
 			}
 		}
 

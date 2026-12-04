@@ -21,6 +21,7 @@ pub mod refresh;
 pub mod registries;
 pub mod remove;
 pub mod restore;
+pub mod updates;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -41,6 +42,7 @@ pub use refresh::*;
 pub use registries::*;
 pub use remove::*;
 pub use restore::*;
+pub use updates::AdapterUpdateNotice;
 
 /// Overrides the index URL, for mirrors and tests.
 pub const INDEX_URL_ENV: &str = "WINGDRIVE_STORE_INDEX_URL";
@@ -63,8 +65,9 @@ pub fn installed_dir(data_dir: &Path) -> PathBuf {
 const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
 /// Fetches the signed index shortly after start and every six hours, so the update badges and
-/// revocations stay current without the user opening the store. `WINGDRIVE_STORE_CHECK=0`
-/// turns it off.
+/// revocations stay current without the user opening the store, then installs and announces
+/// updates as `adapter_updates` in the daemon config says ([`updates::check_once`]).
+/// `WINGDRIVE_STORE_CHECK=0` turns it off for the process; the `check` setting skips each run.
 pub fn spawn_update_checks(context: Arc<CoreContext>) {
 	if std::env::var("WINGDRIVE_STORE_CHECK").as_deref() == Ok("0") {
 		return;
@@ -74,18 +77,26 @@ pub fn spawn_update_checks(context: Arc<CoreContext>) {
 		let mut interval = tokio::time::interval(CHECK_EVERY);
 		loop {
 			interval.tick().await;
+			let settings = updates::settings(&context);
+			if !settings.check {
+				continue;
+			}
 			let result = async {
 				let store = open(&context)?;
 				let index = fetch_all(&store).await?;
-				listing(&store, Some(&index))
+				let root = store_root(&context.data_dir);
+				updates::check_once(&context, &store, &root, &index, settings).await
 			}
 			.await;
 			match result {
-				Ok(listing) => {
-					if listing.updates > 0 {
-						tracing::info!(updates = listing.updates, "adapter updates available");
+				Ok(outcome) => {
+					if !outcome.announced.is_empty() {
+						tracing::info!(
+							updates = outcome.announced.len(),
+							"adapter updates available"
+						);
 					}
-					// Revocations in the new index take effect now.
+					// Revocations and automatic updates take effect now.
 					reload_libraries(&context, None).await;
 				}
 				Err(error) => tracing::debug!(%error, "adapter store check failed"),

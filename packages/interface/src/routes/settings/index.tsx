@@ -23,6 +23,7 @@ import {
   AdvancedSettings,
   AboutSettings,
 } from "../../Settings/pages";
+import { useCoreQuery } from "../../contexts/WingDriveContext";
 import { usePlatform } from "../../contexts/PlatformContext";
 import { getCurrentPlatform } from "../../util/keybinds/platform";
 import { useTranslation } from "../../i18n";
@@ -61,6 +62,9 @@ function SettingsSidebar({
   onPageChange: (page: SettingsPage) => void;
 }) {
   const { t } = useTranslation();
+  // Pending adapter updates mark General, where their settings live.
+  const { data: store } = useCoreQuery({ type: "adapters.store.list", input: {} });
+  const updates = store?.updates ?? 0;
   return (
     <>
       <select
@@ -97,6 +101,15 @@ function SettingsSidebar({
             >
               <SectionIcon className="size-4 shrink-0" weight={active ? "fill" : "regular"} aria-hidden />
               {t(`sections.${id}`)}
+              {id === "general" && updates > 0 && (
+                <span
+                  className="ml-auto rounded-full bg-accent px-1.5 text-xs font-semibold text-white"
+                  aria-label={t("general.adapterUpdates.badge", { count: updates })}
+                  title={t("general.adapterUpdates.badge", { count: updates })}
+                >
+                  {updates}
+                </span>
+              )}
             </a>
           );
         })}

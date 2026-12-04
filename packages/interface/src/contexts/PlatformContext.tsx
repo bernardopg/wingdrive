@@ -114,6 +114,9 @@ export type Platform = {
 	/** Show a native desktop notification carrying WingDrive's name and logo */
 	showDesktopNotification?(request: DesktopNotificationRequest): Promise<void>;
 
+	/** Show a tray menu entry with this label (pending updates), or remove it with null */
+	setTrayUpdates?(label: string | null): Promise<void>;
+
 	/** Open file with specific application */
 	openPathWithApp?(path: string, appId: string): Promise<OpenResult>;
 

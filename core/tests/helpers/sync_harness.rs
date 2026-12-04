@@ -74,6 +74,7 @@ impl TestConfigBuilder {
 			proxy_pairing: wing_core::config::app_config::ProxyPairingConfig::default(),
 			wingbot: wing_core::config::app_config::WingbotConfig::default(),
 			wingdrop: Default::default(),
+			adapter_updates: Default::default(),
 		};
 
 		config.save()?;

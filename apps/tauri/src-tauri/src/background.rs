@@ -108,6 +108,11 @@ struct TrayMenu<R: Runtime = tauri::Wry> {
 	new_tab: MenuItem<R>,
 	logs: MenuItem<R>,
 	quit: MenuItem<R>,
+	/// The menu itself, to add or remove `updates`.
+	menu: Menu<R>,
+	/// "N adapter updates", shown at the top only while updates wait.
+	updates: MenuItem<R>,
+	updates_shown: std::sync::atomic::AtomicBool,
 }
 
 /// Tray menu labels in the current UI language, sent by the webview.
@@ -184,6 +189,7 @@ fn build_tray_menu<R: Runtime>(
 	let new_tab = MenuItemBuilder::with_id("tray-new-tab", labels.new_tab).build(app)?;
 	let logs = MenuItemBuilder::with_id("tray-logs", labels.logs).build(app)?;
 	let quit = MenuItemBuilder::with_id("tray-quit", labels.quit).build(app)?;
+	let updates = MenuItemBuilder::with_id("tray-updates", "").build(app)?;
 	let menu = MenuBuilder::new(app)
 		.item(&open)
 		.item(&new_tab)
@@ -192,12 +198,15 @@ fn build_tray_menu<R: Runtime>(
 		.item(&quit)
 		.build()?;
 	Ok((
-		menu,
+		menu.clone(),
 		TrayMenu {
 			open,
 			new_tab,
 			logs,
 			quit,
+			menu,
+			updates,
+			updates_shown: std::sync::atomic::AtomicBool::new(false),
 		},
 	))
 }
@@ -205,7 +214,7 @@ fn build_tray_menu<R: Runtime>(
 /// Runs the tray menu item with `id`.
 fn on_tray_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
 	match id {
-		"tray-open" => launch::show_main_window(app),
+		"tray-open" | "tray-updates" => launch::show_main_window(app),
 		"tray-new-tab" => {
 			// $HOME is unset on Windows, where this opened the root of the current drive.
 			let home = app.path().home_dir().unwrap_or_else(|_| "/".into());
@@ -287,6 +296,36 @@ pub fn set_tray_labels<R: Runtime>(app: AppHandle<R>, labels: TrayLabels) -> Res
 		(&menu.quit, labels.quit),
 	] {
 		item.set_text(text).map_err(|e| e.to_string())?;
+	}
+	Ok(())
+}
+
+/// Shows `label` (for example "2 adapter updates") at the top of the tray menu, or removes the
+/// entry with `None`. The webview calls it whenever the number of pending updates changes;
+/// choosing the entry brings the main window forward, whose sidebar links to the updates.
+#[tauri::command]
+pub fn set_tray_updates<R: Runtime>(
+	app: AppHandle<R>,
+	label: Option<String>,
+) -> Result<(), String> {
+	use std::sync::atomic::Ordering;
+	let Some(tray) = app.try_state::<TrayMenu<R>>() else {
+		return Ok(());
+	};
+	match label {
+		Some(text) => {
+			tray.updates.set_text(text).map_err(|e| e.to_string())?;
+			if !tray.updates_shown.swap(true, Ordering::SeqCst) {
+				tray.menu
+					.insert(&tray.updates, 0)
+					.map_err(|e| e.to_string())?;
+			}
+		}
+		None => {
+			if tray.updates_shown.swap(false, Ordering::SeqCst) {
+				tray.menu.remove(&tray.updates).map_err(|e| e.to_string())?;
+			}
+		}
 	}
 	Ok(())
 }
@@ -617,6 +656,37 @@ mod tests {
 		std::fs::create_dir(dir.path().join(TRAY_LABELS_FILE)).unwrap();
 		let app = app_with_settings(dir.path());
 		set_tray_labels(app.handle().clone(), TrayLabels::default()).unwrap();
+	}
+
+	#[test]
+	fn the_tray_lists_pending_updates_only_while_there_are_some() {
+		let dir = tempfile::tempdir().unwrap();
+		let app = app_with_settings(dir.path());
+		// Without a tray there is nothing to change.
+		set_tray_updates(app.handle().clone(), Some("1 adapter update".into())).unwrap();
+
+		let (menu, items) = build_tray_menu(app.handle(), TrayLabels::default()).unwrap();
+		let count = menu.items().unwrap().len();
+		app.manage(items);
+		let ids = || -> Vec<String> {
+			menu.items()
+				.unwrap()
+				.iter()
+				.map(|item| item.id().as_ref().to_string())
+				.collect()
+		};
+		set_tray_updates(app.handle().clone(), Some("2 adapter updates".into())).unwrap();
+		assert_eq!(ids()[0], "tray-updates");
+		assert_eq!(menu.items().unwrap().len(), count + 1);
+		// A new count renames the entry instead of adding another.
+		set_tray_updates(app.handle().clone(), Some("3 adapter updates".into())).unwrap();
+		assert_eq!(menu.items().unwrap().len(), count + 1);
+		let items = app.state::<TrayMenu<tauri::test::MockRuntime>>();
+		assert_eq!(items.updates.text().unwrap(), "3 adapter updates");
+		set_tray_updates(app.handle().clone(), None).unwrap();
+		set_tray_updates(app.handle().clone(), None).unwrap();
+		assert!(!ids().contains(&"tray-updates".to_string()));
+		assert_eq!(menu.items().unwrap().len(), count);
 	}
 
 	#[test]

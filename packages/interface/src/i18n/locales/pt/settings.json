@@ -90,6 +90,20 @@
 			"unsupportedHint": "Neste sistema, as atualizações vêm de novos downloads no wingdrive.org",
 			"automatic": "Verificar atualizações automaticamente",
 			"automaticHint": "Procurar uma versão nova depois que o WingDrive abrir e mostrar uma notificação"
+		},
+		"adapterUpdates": {
+			"title": "Atualizações de adaptadores",
+			"pending_one": "1 adaptador instalado tem atualização. Instale em Fontes > Adaptadores.",
+			"pending_other": "{{count}} adaptadores instalados têm atualização. Instale em Fontes > Adaptadores.",
+			"none": "Os adaptadores instalados estão atualizados",
+			"check": "Procurar atualizações de adaptadores",
+			"checkHint": "Atualizar a loja de adaptadores logo depois que o daemon inicia e a cada seis horas",
+			"notify": "Avisar sobre atualizações de adaptadores",
+			"notifyHint": "Uma notificação por versão nova, nunca repetida",
+			"autoInstall": "Instalar atualizações de adaptadores automaticamente",
+			"autoInstallHint": "Atualizações que pedem novas permissões sempre esperam por você",
+			"badge_one": "1 atualização",
+			"badge_other": "{{count}} atualizações"
 		}
 	},
 	"appearance": {

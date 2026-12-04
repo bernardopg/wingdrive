@@ -327,5 +327,17 @@
 		"cancelled": "A ação como administrador foi cancelada",
 		"partial": "A ação como administrador terminou com problemas: {{error}}",
 		"failed": "Não foi possível concluir como administrador: {{error}}"
+	},
+	"adapterUpdates": {
+		"title_one": "Há uma atualização de adaptador",
+		"title_other": "Há {{count}} atualizações de adaptadores",
+		"installedTitle_one": "Um adaptador foi atualizado",
+		"installedTitle_other": "{{count}} adaptadores foram atualizados",
+		"installed": "Atualizados automaticamente: {{names}}",
+		"security": "Uma delas corrige um problema de segurança.",
+		"consent": "Algumas pedem novas permissões e esperam por você em Fontes > Adaptadores.",
+		"open": "Abrir o WingDrive",
+		"tray_one": "1 atualização de adaptador",
+		"tray_other": "{{count}} atualizações de adaptadores"
 	}
 }

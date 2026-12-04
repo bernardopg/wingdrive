@@ -227,6 +227,7 @@ impl TestConfigBuilder {
 			proxy_pairing: crate::config::app_config::ProxyPairingConfig::default(),
 			wingbot: crate::config::app_config::WingbotConfig::default(),
 			wingdrop: Default::default(),
+			adapter_updates: Default::default(),
 		}
 	}
 

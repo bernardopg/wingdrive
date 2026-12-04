@@ -75,6 +75,26 @@ export type AdapterLockOutput = {
 	adapters: number,
 };
 
+/**  One adapter update, as an announcement names it. */
+export type AdapterUpdateNotice = {
+	id: string,
+	name: string,
+	/**  The installed version before the update. */
+	installed: string,
+	available: string,
+	/**  The installed version is revoked, so the update fixes a security problem. */
+	security: boolean,
+	/**  The update asks for permissions the user has not accepted; it waits for consent. */
+	needs_consent: boolean,
+};
+
+/**  Adapter update configuration output */
+export type AdapterUpdatesConfigOutput = {
+	check: boolean,
+	notify: boolean,
+	auto_install: boolean,
+};
+
 export type AddGroupInput = {
 	wing_id: string,
 	name: string,
@@ -175,6 +195,11 @@ export type AppConfigOutput = {
 	wingbot: WingbotConfigOutput,
 	/**  Wingdrop receiving configuration */
 	wingdrop: WingdropConfigOutput,
+	/**
+	 *  Adapter update checks, notifications and automatic installs. A daemon older than 3.14
+	 *  leaves it out; clients read the defaults then.
+	 */
+	adapter_updates?: AdapterUpdatesConfigOutput,
 };
 
 export type ApplyTagsInput = {
@@ -1448,6 +1473,15 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 ({ IntegrationAccountChanged: {
 	library_id: string,
 	account_id: string,
+} }) | 
+/**
+ *  The adapter store publishes versions of installed adapters that were not announced
+ *  before (`updates`), or the daemon installed some by itself (`installed`). Each version
+ *  is announced once, also across restarts.
+ */
+({ AdapterUpdatesAvailable: {
+	updates: AdapterUpdateNotice[],
+	installed: AdapterUpdateNotice[],
 } }) | ({ Custom: {
 	event_type: string,
 } });
@@ -4742,6 +4776,12 @@ export type UpdateAppConfigInput = {
 	wingbot_default_agent_id?: string | null,
 	/**  Default sender name for embedded chat */
 	wingbot_default_sender_name?: string | null,
+	/**  Check the adapter store for updates of installed adapters */
+	adapter_updates_check?: boolean | null,
+	/**  Announce each new adapter version once, as a desktop notification */
+	adapter_updates_notify?: boolean | null,
+	/**  Install adapter updates that ask for no new permissions by themselves */
+	adapter_updates_auto_install?: boolean | null,
 };
 
 /**  Output for update app configuration action */

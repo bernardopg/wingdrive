@@ -215,6 +215,7 @@ const REGISTERED: &[&str] = &[
 	"install_update",
 	"set_desktop_settings",
 	"set_tray_labels",
+	"set_tray_updates",
 	"get_daemon_socket",
 	"get_server_url",
 	"get_file_stream_url",

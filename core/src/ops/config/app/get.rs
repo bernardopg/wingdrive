@@ -52,6 +52,30 @@ pub struct AppConfigOutput {
 
 	/// Wingdrop receiving configuration
 	pub wingdrop: WingdropConfigOutput,
+
+	/// Adapter update checks, notifications and automatic installs. A daemon older than 3.14
+	/// leaves it out; clients read the defaults then.
+	#[serde(default)]
+	pub adapter_updates: AdapterUpdatesConfigOutput,
+}
+
+/// Adapter update configuration output
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct AdapterUpdatesConfigOutput {
+	pub check: bool,
+	pub notify: bool,
+	pub auto_install: bool,
+}
+
+impl Default for AdapterUpdatesConfigOutput {
+	fn default() -> Self {
+		let defaults = crate::config::AdapterUpdatesConfig::default();
+		Self {
+			check: defaults.check,
+			notify: defaults.notify,
+			auto_install: defaults.auto_install,
+		}
+	}
 }
 
 /// User preferences output
@@ -164,6 +188,11 @@ impl From<&AppConfig> for AppConfigOutput {
 				vouch_queue_retry_limit: config.proxy_pairing.vouch_queue_retry_limit,
 			},
 			wingbot: WingbotConfigOutput::from(&config.wingbot),
+			adapter_updates: AdapterUpdatesConfigOutput {
+				check: config.adapter_updates.check,
+				notify: config.adapter_updates.notify,
+				auto_install: config.adapter_updates.auto_install,
+			},
 			wingdrop: WingdropConfigOutput {
 				enabled: config.wingdrop.enabled,
 				auto_accept: config.wingdrop.auto_accept,
