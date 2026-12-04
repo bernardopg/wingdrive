@@ -147,6 +147,20 @@ impl From<crate::infra::action::error::ActionError> for ApiError {
 				details: format!("{}: {}", field, message),
 			},
 			ActionError::Timeout => ApiError::Timeout,
+			// A missing resource is the caller's mistake (404), not a failed action (500).
+			ActionError::ResourceNotFound {
+				resource_type,
+				resource_id,
+			} => ApiError::ResourceNotFound {
+				resource_type,
+				resource_id,
+			},
+			ActionError::LocationNotFound(id) => {
+				ApiError::resource_not_found("location", id.to_string())
+			}
+			ActionError::DeviceNotFound(id) => {
+				ApiError::resource_not_found("device", id.to_string())
+			}
 			_ => ApiError::ActionExecutionFailed {
 				reason: err.to_string(),
 			},
@@ -257,6 +271,24 @@ mod tests {
 				json!({"InvalidInput": {"details": "name: empty"}}),
 			),
 			(ActionError::Timeout, 408, json!("Timeout")),
+			(
+				ActionError::ResourceNotFound {
+					resource_type: "tag".into(),
+					resource_id: "7".into(),
+				},
+				404,
+				json!({"ResourceNotFound": {"resource_type": "tag", "resource_id": "7"}}),
+			),
+			(
+				ActionError::LocationNotFound(uuid::Uuid::nil()),
+				404,
+				json!({"ResourceNotFound": {"resource_type": "location", "resource_id": uuid::Uuid::nil().to_string()}}),
+			),
+			(
+				ActionError::DeviceNotFound(uuid::Uuid::nil()),
+				404,
+				json!({"ResourceNotFound": {"resource_type": "device", "resource_id": uuid::Uuid::nil().to_string()}}),
+			),
 			(
 				ActionError::Internal("disk".into()),
 				500,

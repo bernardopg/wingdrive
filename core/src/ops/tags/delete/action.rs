@@ -42,6 +42,12 @@ impl LibraryAction for DeleteTagAction {
 			.one(conn)
 			.await
 			.map_err(|e| ActionError::Internal(format!("DB error: {}", e)))?;
+		if tag_model.is_none() {
+			return Err(ActionError::ResourceNotFound {
+				resource_type: "tag".into(),
+				resource_id: self.input.tag_id.to_string(),
+			});
+		}
 		let affected_entry_uuids = {
 			let mut uuids = Vec::new();
 			if let Some(tag_model) = &tag_model {

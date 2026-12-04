@@ -1,0 +1,140 @@
+{
+	"about": "Errors the daemon sends for bad requests, exactly as they arrive on the socket. core/tests/daemon_rpc_test.rs sends each request to a real RpcServer and compares the reply; describeDaemonError.test.ts checks the text a person sees. {library} is a library the test created, {missing} one that does not exist.",
+	"cases": [
+		{
+			"message": "Unknown method: query:no.such.query",
+			"name": "unknown method",
+			"request": {
+				"Query": {
+					"library_id": null,
+					"method": "query:no.such.query",
+					"payload": {}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Unknown method: query:no.such.query"
+				}
+			}
+		},
+		{
+			"message": "Library ID required for library query",
+			"name": "library query without a library",
+			"request": {
+				"Query": {
+					"library_id": null,
+					"method": "query:tags.search",
+					"payload": {
+						"query": "x"
+					}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Library ID required for library query"
+				}
+			}
+		},
+		{
+			"message": "Library ID required for library action",
+			"name": "library action without a library",
+			"request": {
+				"Action": {
+					"library_id": null,
+					"method": "action:tags.create.input",
+					"payload": {
+						"canonical_name": "x"
+					}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Library ID required for library action"
+				}
+			}
+		},
+		{
+			"message": "Library not found: {missing}",
+			"name": "library that is not open",
+			"request": {
+				"Query": {
+					"library_id": "{missing}",
+					"method": "query:tags.search",
+					"payload": {
+						"query": "x"
+					}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Library not found: {missing}"
+				}
+			}
+		},
+		{
+			"message": "Invalid input: canonical_name: invalid type: integer `5`, expected a string",
+			"name": "payload of the wrong shape",
+			"request": {
+				"Action": {
+					"library_id": "{library}",
+					"method": "action:tags.create.input",
+					"payload": {
+						"canonical_name": 5
+					}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Invalid input: canonical_name: invalid type: integer `5`, expected a string"
+				}
+			}
+		},
+		{
+			"message": "Invalid input: canonical_name cannot be empty",
+			"name": "input that fails validation",
+			"request": {
+				"Action": {
+					"library_id": "{library}",
+					"method": "action:tags.create.input",
+					"payload": {
+						"aliases": [],
+						"canonical_name": "   "
+					}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Invalid input: canonical_name cannot be empty"
+				}
+			}
+		},
+		{
+			"message": "Resource not found: tag 00000000-0000-4000-8000-000000000001",
+			"name": "resource that does not exist",
+			"request": {
+				"Action": {
+					"library_id": "{library}",
+					"method": "action:tags.delete.input",
+					"payload": {
+						"tag_id": "00000000-0000-4000-8000-000000000001"
+					}
+				}
+			},
+			"response": {
+				"Error": {
+					"OperationFailed": "Resource not found: tag 00000000-0000-4000-8000-000000000001"
+				}
+			}
+		},
+		{
+			"line": "this is not json",
+			"message": "expected value at line 1 column 1",
+			"name": "line that is not a request",
+			"response": {
+				"Error": {
+					"SerializationError": "expected value at line 1 column 1"
+				}
+			}
+		}
+	]
+}

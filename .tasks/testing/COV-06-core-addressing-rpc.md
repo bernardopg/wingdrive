@@ -1,14 +1,14 @@
 ---
 id: COV-06
 title: "Cobrir endereçamento, validação e contratos RPC"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
 sprint: S06
 tags: [coverage, testing, core]
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 ## Description
@@ -28,8 +28,8 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 ## Acceptance Criteria
 
 - [x] Ao menos 85% de linhas nos módulos selecionados de endereçamento e validação. (Confirmed by Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03): addressing 92.7%, wire 95.8%, `infra/api` 95.4%.)
-- [ ] Erros de protocolo e de domínio mantêm códigos e payloads esperados.
-- [ ] Tipos públicos continuam atuais após generate_typescript_types.
+- [x] Erros de protocolo e de domínio mantêm códigos e payloads esperados. (2026-12-04: fixture compartilhado `packages/ts-client/src/__fixtures__/daemon-errors.json`; ver seção abaixo.)
+- [x] Tipos públicos continuam atuais após generate_typescript_types. (`check_generated_types` em `scripts/ci-rust.sh` regenera os tipos e falha o job Rust com qualquer diferença em `packages/ts-client/src/generated`; pegou tipos desatualizados no PR #681 antes do merge.)
 
 ## Tags e volumes pelo RPC 2026-11-29
 
@@ -312,3 +312,23 @@ Round 3 (#668). Coverage run 47199506839 (`main` at `188efa157`, 2026-12-03): `c
 (1,710 / 2,113), `core/src/ops/locations` 78.4% (1,457 / 1,859); `infra/api` 95.4% and `infra/wire`
 95.8% unchanged. Six defects fixed in search, tags, devices and location export (BUGS.md). The criteria
 on error codes and generated types stay open.
+
+## Error replies on the wire (2026-12-04)
+
+`packages/ts-client/src/__fixtures__/daemon-errors.json` holds eight bad requests and the exact reply
+the daemon sends for each: unknown method, library query and action without a library, a library that is
+not open, a payload of the wrong shape, input that fails validation, a resource that does not exist and a
+line that is not a request. `error_replies_match_the_client_fixture` (`daemon_rpc_test`) sends each one to
+a real `RpcServer` over TCP and compares the reply byte for byte (`WING_UPDATE_ERROR_FIXTURE=1` rewrites
+the fixture after an intended change). `daemon-errors.test.ts` feeds the same replies to
+`describeDaemonError` and to `WingDriveClient.execute`, so a change on either side fails a test.
+
+Two replies were wrong and are fixed:
+
+- A payload of the wrong shape answered serde's text alone (`invalid type: integer \`5\`, expected a
+  string`). `decode_input` now uses `serde_path_to_error` and answers `Invalid input: canonical_name:
+  invalid type: ...`, like every other invalid input.
+- Deleting a tag that does not exist answered `Action execution failed: Internal error: Failed to delete
+  tag: Tag not found` (500). It now answers `Resource not found: tag <id>` (404) through the new
+  `ActionError::ResourceNotFound`; `LocationNotFound` and `DeviceNotFound` also map to
+  `ResourceNotFound` instead of `ActionExecutionFailed`. `infra/api/error.rs` tests pin the codes.

@@ -13554,6 +13554,7 @@ dependencies = [
  "sea-orm-migration",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sevenz-rust2",
  "sha2 0.11.2",
  "smallvec",

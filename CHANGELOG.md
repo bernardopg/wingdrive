@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Daemon: a client that subscribes to events while they stream gets each event exactly once and in
+  order; an event in the moment of subscribing could arrive twice or not at all (COV-05).
+- Daemon: a request whose payload has the wrong shape answers `Invalid input: <field>: <problem>`
+  instead of serde's message without the field, and a missing tag, location or device answers
+  `Resource not found` instead of an internal error (COV-06).
 - Sync: a device now gets the locations and files of library devices that are offline through any
   other device that has them; before, it got them only while both were online at the same time
   (CORE-028).
