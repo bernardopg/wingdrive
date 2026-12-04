@@ -1,0 +1,144 @@
+{
+  "commit": "cd0d2c77b2309675ca43ecde5910c59d535b150d",
+  "generated": "2026-12-04T07:25Z",
+  "total": {
+    "files": 1303,
+    "untested_files": 87,
+    "lines": 162880,
+    "covered": 127034,
+    "percent": 78.0
+  },
+  "rust": {
+    "files": 738,
+    "untested_files": 38,
+    "lines": 104418,
+    "covered": 84708,
+    "percent": 81.1
+  },
+  "frontend": {
+    "files": 565,
+    "untested_files": 49,
+    "lines": 58462,
+    "covered": 42326,
+    "percent": 72.4
+  },
+  "components": [
+    {
+      "id": "core",
+      "title": "Core: daemon, operations, sync",
+      "files": 582,
+      "untested_files": 35,
+      "lines": 82866,
+      "covered": 65251,
+      "percent": 78.7,
+      "floor_percent": 78.3,
+      "target_percent": 65.0,
+      "min_lines": 81031,
+      "floor_status": "ok"
+    },
+    {
+      "id": "desktop",
+      "title": "Desktop: Tauri shell and its crates",
+      "files": 37,
+      "untested_files": 0,
+      "lines": 7131,
+      "covered": 6540,
+      "percent": 91.7,
+      "floor_percent": 91.2,
+      "target_percent": 95.0,
+      "min_lines": 6649,
+      "floor_status": "ok"
+    },
+    {
+      "id": "cli",
+      "title": "CLI (`wing`)",
+      "files": 53,
+      "untested_files": 0,
+      "lines": 6989,
+      "covered": 6674,
+      "percent": 95.5,
+      "floor_percent": 95.0,
+      "target_percent": 80.0,
+      "min_lines": 5628,
+      "floor_status": "ok"
+    },
+    {
+      "id": "server",
+      "title": "Server (`wing-server`)",
+      "files": 1,
+      "untested_files": 0,
+      "lines": 433,
+      "covered": 397,
+      "percent": 91.7,
+      "floor_percent": 91.2,
+      "target_percent": 75.0,
+      "min_lines": 396,
+      "floor_status": "ok"
+    },
+    {
+      "id": "mobile",
+      "title": "Mobile app (Android / iOS)",
+      "files": 100,
+      "untested_files": 9,
+      "lines": 6660,
+      "covered": 5696,
+      "percent": 85.5,
+      "floor_percent": 85.0,
+      "target_percent": 85.0,
+      "min_lines": 6534,
+      "floor_status": "ok"
+    },
+    {
+      "id": "crates",
+      "title": "Shared crates",
+      "files": 67,
+      "untested_files": 3,
+      "lines": 7075,
+      "covered": 5890,
+      "percent": 83.3,
+      "floor_percent": 82.8,
+      "target_percent": 75.0,
+      "min_lines": 6821,
+      "floor_status": "ok"
+    },
+    {
+      "id": "interface",
+      "title": "Interface (React)",
+      "files": 368,
+      "untested_files": 40,
+      "lines": 43076,
+      "covered": 28061,
+      "percent": 65.1,
+      "floor_percent": 64.6,
+      "target_percent": 65.0,
+      "min_lines": 41815,
+      "floor_status": "ok"
+    },
+    {
+      "id": "ts-client",
+      "title": "TypeScript client",
+      "files": 20,
+      "untested_files": 0,
+      "lines": 1852,
+      "covered": 1727,
+      "percent": 93.3,
+      "floor_percent": 92.8,
+      "target_percent": 90.0,
+      "min_lines": 1777,
+      "floor_status": "ok"
+    },
+    {
+      "id": "packages",
+      "title": "Other packages",
+      "files": 75,
+      "untested_files": 0,
+      "lines": 6798,
+      "covered": 6798,
+      "percent": 100.0,
+      "floor_percent": 99.5,
+      "target_percent": 100.0,
+      "min_lines": 6592,
+      "floor_status": "ok"
+    }
+  ]
+}

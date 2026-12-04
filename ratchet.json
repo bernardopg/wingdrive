@@ -1,0 +1,25 @@
+{
+  "ok": false,
+  "errors": [
+    "Changed-line check found no instrumented production lines in the provided LCOV reports"
+  ],
+  "checked_components": [
+    "cli",
+    "core",
+    "crates",
+    "desktop",
+    "interface",
+    "mobile",
+    "packages",
+    "server",
+    "ts-client"
+  ],
+  "changed_lines": {
+    "considered_lines": 0,
+    "covered_lines": 0,
+    "percent": null,
+    "uncovered_examples": []
+  },
+  "summary_commit": "cd0d2c77b2309675ca43ecde5910c59d535b150d",
+  "generated": "2026-12-04T07:25Z"
+}
