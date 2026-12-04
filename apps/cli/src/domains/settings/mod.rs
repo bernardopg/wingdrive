@@ -69,6 +69,15 @@ pub struct SettingsSetArgs {
 	/// Retries for queued vouches
 	#[arg(long)]
 	pub vouch_queue_retry_limit: Option<u32>,
+	/// Check the adapter store for updates of installed adapters
+	#[arg(long)]
+	pub adapter_update_check: Option<bool>,
+	/// Announce each new adapter version once, as a desktop notification
+	#[arg(long)]
+	pub adapter_update_notify: Option<bool>,
+	/// Install adapter updates that ask for no new permissions by themselves
+	#[arg(long)]
+	pub adapter_auto_update: Option<bool>,
 	/// Let paired devices offer files with Wingdrop
 	#[arg(long)]
 	pub wingdrop: Option<bool>,
@@ -119,6 +128,9 @@ impl SettingsSetArgs {
 			wingbot_auth_token: None,
 			wingbot_default_agent_id: self.wingbot_agent.clone(),
 			wingbot_default_sender_name: self.wingbot_sender_name.clone(),
+			adapter_updates_check: self.adapter_update_check,
+			adapter_updates_notify: self.adapter_update_notify,
+			adapter_updates_auto_install: self.adapter_auto_update,
 		};
 		let json = serde_json::to_value(&input)?;
 		if json
@@ -194,6 +206,9 @@ fn print_settings(o: &AppConfigOutput) {
 		"wingdrop-destination: {}",
 		o.wingdrop.effective_destination.display()
 	);
+	println!("adapter-update-check: {}", o.adapter_updates.check);
+	println!("adapter-update-notify: {}", o.adapter_updates.notify);
+	println!("adapter-auto-update: {}", o.adapter_updates.auto_install);
 	println!("wingbot: {}", o.wingbot.enabled);
 	println!("wingbot-url: {}", o.wingbot.base_url);
 	println!("wingbot-agent: {}", o.wingbot.default_agent_id);
@@ -233,5 +248,21 @@ mod tests {
 		assert!(parse(&[]).unwrap().to_input().is_err());
 		assert!(parse(&["--theme", "blue"]).is_err());
 		assert!(parse(&["--wingdrop", "maybe"]).is_err());
+	}
+
+	#[test]
+	fn adapter_update_flags_map_to_the_config() {
+		let input = parse(&[
+			"--adapter-auto-update",
+			"true",
+			"--adapter-update-notify",
+			"false",
+		])
+		.unwrap()
+		.to_input()
+		.unwrap();
+		assert_eq!(input.adapter_updates_auto_install, Some(true));
+		assert_eq!(input.adapter_updates_notify, Some(false));
+		assert_eq!(input.adapter_updates_check, None);
 	}
 }

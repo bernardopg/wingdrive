@@ -327,5 +327,17 @@
 		"cancelled": "Administrator action was cancelled",
 		"partial": "Administrator action completed with problems: {{error}}",
 		"failed": "Could not finish as administrator: {{error}}"
+	},
+	"adapterUpdates": {
+		"title_one": "An adapter update is available",
+		"title_other": "{{count}} adapter updates are available",
+		"installedTitle_one": "An adapter was updated",
+		"installedTitle_other": "{{count}} adapters were updated",
+		"installed": "Updated automatically: {{names}}",
+		"security": "One of them fixes a security problem.",
+		"consent": "Some ask for new permissions and wait for you in Sources > Adapters.",
+		"open": "Open WingDrive",
+		"tray_one": "1 adapter update",
+		"tray_other": "{{count}} adapter updates"
 	}
 }

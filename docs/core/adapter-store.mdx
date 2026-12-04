@@ -151,6 +151,22 @@ An update is available when the index publishes a higher `version` than the lock
 when the installed version is revoked. An update that declares a path, host, secret or tool the
 user has not accepted yet asks for consent again before it installs.
 
+The daemon refreshes every registry about 30 seconds after it starts and then every six hours.
+Three settings in the daemon config (`adapter_updates`) decide what it does with what it finds.
+They are in Settings > General > Adapter updates, and in `wing settings set`:
+
+| Setting | Default | Flag | Effect |
+|---|---|---|---|
+| `check` | on | `--adapter-update-check` | Run the refresh at all. `WINGDRIVE_STORE_CHECK=0` turns it off for one process. |
+| `notify` | on | `--adapter-update-notify` | Announce each new version once with the `AdapterUpdatesAvailable` event, which the desktop app shows as a notification. |
+| `auto_install` | off | `--adapter-auto-update` | Install updates by themselves. An update that asks for new permissions always waits for the user. |
+
+The announced versions are kept in `<data dir>/adapters/announced.json`, so a restart does not
+repeat a notification. Automatic installs are announced in the same event, under `installed`.
+While updates wait, Sources and Settings > General show a badge with their number, and the tray
+menu has an entry that opens the main window. `wing events monitor -t AdapterUpdatesAvailable`
+prints the announcements.
+
 ## Lock and restore
 
 `wing adapters lock` prints `adapters.lock.json` (`-o FILE` writes it to a file).

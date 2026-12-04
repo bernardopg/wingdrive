@@ -2583,6 +2583,7 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 		updates::install_update,
 		background::set_desktop_settings,
 		background::set_tray_labels,
+		background::set_tray_updates,
 		get_daemon_socket,
 		get_server_url,
 		get_file_stream_url,

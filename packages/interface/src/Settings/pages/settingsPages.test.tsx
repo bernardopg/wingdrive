@@ -134,6 +134,29 @@ describe('settings pages only offer settings with an effect', () => {
 		}
 	});
 
+	it('marks General with the number of pending adapter updates', async () => {
+		const originalUrl = window.location.href;
+		window.history.replaceState(null, '', '/settings/privacy');
+		// The mocked useCoreQuery answers every query with appConfig, the store listing included.
+		(appConfig as {updates?: number}).updates = 3;
+		const host = document.createElement('div');
+		const root = createRoot(host);
+		try {
+			await act(async () => root.render(
+				<QueryClientProvider client={new QueryClient()}><Settings /></QueryClientProvider>
+			));
+			const general = [...host.querySelectorAll('nav a')].find(a => a.getAttribute('href') === '/settings/general')!;
+			const badge = general.querySelector('[aria-label="3 updates"]');
+			expect(badge?.textContent).toBe('3');
+			const privacy = [...host.querySelectorAll('nav a')].find(a => a.getAttribute('href') === '/settings/privacy')!;
+			expect(privacy.querySelector('[aria-label]')).toBeNull();
+		} finally {
+			delete (appConfig as {updates?: number}).updates;
+			await act(async () => root.unmount());
+			window.history.replaceState(null, '', originalUrl);
+		}
+	});
+
 	it('pages render in Portuguese when the language is pt', async () => {
 		await i18n.changeLanguage('pt');
 		try {

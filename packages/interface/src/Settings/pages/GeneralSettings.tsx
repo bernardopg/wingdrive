@@ -21,6 +21,7 @@ import {
   inputClass,
 } from "../components";
 import { getCurrentPlatform } from "../../util/keybinds/platform";
+import { AdapterUpdatesSection } from "./AdapterUpdatesSection";
 import { UpdatesSection } from "./UpdatesSection";
 
 interface DeviceSettingsForm {
@@ -295,6 +296,8 @@ export function GeneralSettings() {
         settingsBusy={desktopBusy}
         onSettingChange={(value) => updateDesktopSetting("check_for_updates", value)}
       />
+
+      <AdapterUpdatesSection />
 
       {portal && (
         <SettingsSection title={t("general.fileChooser.title")}>

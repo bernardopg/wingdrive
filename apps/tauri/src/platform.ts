@@ -327,6 +327,10 @@ export const platform: Platform = {
 		await invoke('show_desktop_notification', {request});
 	},
 
+	async setTrayUpdates(label) {
+		await invoke('set_tray_updates', {label});
+	},
+
 	async getDesktopSettings() {
 		return await invoke<DesktopSettings>('get_desktop_settings');
 	},

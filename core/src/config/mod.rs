@@ -11,8 +11,8 @@ pub mod app_config;
 pub mod migration;
 
 pub use app_config::{
-	AppConfig, JobLoggingConfig, LogStreamConfig, LoggingConfig, ProxyPairingConfig, ServiceConfig,
-	WingbotConfig,
+	AdapterUpdatesConfig, AppConfig, JobLoggingConfig, LogStreamConfig, LoggingConfig,
+	ProxyPairingConfig, ServiceConfig, WingbotConfig,
 };
 pub use migration::Migrate;
 

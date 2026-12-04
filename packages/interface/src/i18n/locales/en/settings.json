@@ -90,6 +90,20 @@
 			"unsupportedHint": "Updates on this system come from new downloads on wingdrive.org",
 			"automatic": "Check for updates automatically",
 			"automaticHint": "Look for a new version after WingDrive starts and show a notification"
+		},
+		"adapterUpdates": {
+			"title": "Adapter updates",
+			"pending_one": "1 installed adapter has an update. Install it in Sources > Adapters.",
+			"pending_other": "{{count}} installed adapters have an update. Install them in Sources > Adapters.",
+			"none": "Installed adapters are up to date",
+			"check": "Check adapters for updates",
+			"checkHint": "Refresh the adapter store shortly after the daemon starts and every six hours",
+			"notify": "Notify me about adapter updates",
+			"notifyHint": "One notification per new version, never repeated",
+			"autoInstall": "Install adapter updates automatically",
+			"autoInstallHint": "Updates that ask for new permissions always wait for you",
+			"badge_one": "1 update",
+			"badge_other": "{{count}} updates"
 		}
 	},
 	"appearance": {

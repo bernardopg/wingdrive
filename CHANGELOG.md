@@ -7,6 +7,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Added
 
+- Adapters: the daemon announces each new adapter version once, shown as a desktop notification,
+  a count on Settings > General and a tray entry, and can install updates by itself (off by
+  default, never for updates that ask for new permissions). Settings > General > Adapter updates
+  and `wing settings set --adapter-update-check|--adapter-update-notify|--adapter-auto-update`
+  (ADAPT-018).
 - Adapters: `wing adapters lock` exports the installed adapters and `wing adapters restore` installs
   the same versions on another machine, refusing an archive that changed and asking once for the
   permissions (ADAPT-004).

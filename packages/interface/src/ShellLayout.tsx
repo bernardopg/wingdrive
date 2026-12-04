@@ -1,3 +1,4 @@
+import {AdapterUpdateNotifier} from './components/AdapterUpdates/AdapterUpdateNotifier';
 import {SidebarSimple} from '@phosphor-icons/react';
 import {CircleButton} from '@wingdrive/primitives';
 import type {Location} from '@wingdrive/ts-client';
@@ -355,6 +356,7 @@ export function ShellLayout() {
 									<TabDefaultsSync />
 									<PrimaryPaneOnly>
 										<LaunchRequestSync />
+										<AdapterUpdateNotifier />
 									</PrimaryPaneOnly>
 									<ShellLayoutContent />
 								</OpenFileProvider>

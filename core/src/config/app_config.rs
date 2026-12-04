@@ -50,6 +50,33 @@ pub struct AppConfig {
 	/// Receiving files from paired devices with Wingdrop
 	#[serde(default)]
 	pub wingdrop: WingdropConfig,
+
+	/// Checking, announcing and installing adapter updates
+	#[serde(default)]
+	pub adapter_updates: AdapterUpdatesConfig,
+}
+
+/// What the daemon does when the adapter store publishes an update of an installed adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdapterUpdatesConfig {
+	/// Refresh the signed index shortly after start and every six hours
+	pub check: bool,
+	/// Announce each new version once (`Event::AdapterUpdatesAvailable`), which the desktop app
+	/// shows as a notification
+	pub notify: bool,
+	/// Install updates by themselves. Never for an update that asks for more permissions.
+	pub auto_install: bool,
+}
+
+impl Default for AdapterUpdatesConfig {
+	fn default() -> Self {
+		Self {
+			check: true,
+			notify: true,
+			auto_install: false,
+		}
+	}
 }
 
 /// How this device answers Wingdrop offers.
@@ -311,6 +338,7 @@ impl AppConfig {
 			proxy_pairing: ProxyPairingConfig::default(),
 			wingbot: WingbotConfig::default(),
 			wingdrop: WingdropConfig::default(),
+			adapter_updates: AdapterUpdatesConfig::default(),
 		}
 	}
 

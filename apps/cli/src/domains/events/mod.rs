@@ -515,6 +515,24 @@ fn summarize_event(event: &Event) -> String {
 		Event::WingdropUpdated { drop_id, status } => {
 			format!("Wingdrop {}: {:?}", drop_id, status)
 		}
+		Event::AdapterUpdatesAvailable { updates, installed } => {
+			let list = |items: &[wing_core::ops::adapters::store::AdapterUpdateNotice]| {
+				items
+					.iter()
+					.map(|n| format!("{} {} to {}", n.id, n.installed, n.available))
+					.collect::<Vec<_>>()
+					.join(", ")
+			};
+			match (updates.is_empty(), installed.is_empty()) {
+				(false, true) => format!("Adapter updates available: {}", list(updates)),
+				(true, false) => format!("Adapters updated: {}", list(installed)),
+				_ => format!(
+					"Adapter updates available: {}; updated: {}",
+					list(updates),
+					list(installed)
+				),
+			}
+		}
 	}
 }
 
@@ -689,6 +707,40 @@ mod tests {
 			error_type: "config".into(),
 		};
 		assert!(summarize_event(&fail).contains("broken"));
+	}
+
+	#[test]
+	fn adapter_update_events_name_each_version() {
+		use wing_core::ops::adapters::store::AdapterUpdateNotice;
+		let notice = |id: &str| AdapterUpdateNotice {
+			id: id.into(),
+			name: id.into(),
+			installed: "1.0.0".into(),
+			available: "1.1.0".into(),
+			security: false,
+			needs_consent: false,
+		};
+		let only_new = Event::AdapterUpdatesAvailable {
+			updates: vec![notice("notes"), notice("mail")],
+			installed: vec![],
+		};
+		assert_eq!(
+			summarize_event(&only_new),
+			"Adapter updates available: notes 1.0.0 to 1.1.0, mail 1.0.0 to 1.1.0"
+		);
+		let only_installed = Event::AdapterUpdatesAvailable {
+			updates: vec![],
+			installed: vec![notice("notes")],
+		};
+		assert_eq!(
+			summarize_event(&only_installed),
+			"Adapters updated: notes 1.0.0 to 1.1.0"
+		);
+		let both = Event::AdapterUpdatesAvailable {
+			updates: vec![notice("mail")],
+			installed: vec![notice("notes")],
+		};
+		assert!(summarize_event(&both).contains("; updated: notes"));
 	}
 
 	#[test]

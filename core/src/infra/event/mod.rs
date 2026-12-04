@@ -381,6 +381,15 @@ pub enum Event {
 		account_id: String,
 	},
 
+	// Adapter store events
+	/// The adapter store publishes versions of installed adapters that were not announced
+	/// before (`updates`), or the daemon installed some by itself (`installed`). Each version
+	/// is announced once, also across restarts.
+	AdapterUpdatesAvailable {
+		updates: Vec<crate::ops::adapters::store::AdapterUpdateNotice>,
+		installed: Vec<crate::ops::adapters::store::AdapterUpdateNotice>,
+	},
+
 	// Custom events for extensibility
 	Custom {
 		event_type: String,
