@@ -15,10 +15,11 @@ use wing_core::domain::addressing::WingPath;
 use wing_core::infra::job::handle::JobReceipt;
 use wing_core::ops::files::{
 	compare::{CompareFoldersInput, CompareFoldersOutput},
+	copy::input::FileCopyInput,
 	create_entry::{
 		CreateEntryOutput, CreateFileInput, CreateFromTemplateInput, CreateSymlinkInput,
 	},
-	diff::{DiffStrategy, PathDiffInput, PathDiffResult},
+	diff::{copy_plan, DiffStrategy, PathDiffInput, PathDiffResult},
 	duplicate_detection::DuplicateDetectionInput,
 	permissions::{
 		PermissionsChanged, PermissionsOutput, PermissionsQuery, SetGroupInput, SetPermissionsInput,
@@ -114,6 +115,12 @@ pub struct FileDiffArgs {
 	/// Compare everything, including files the indexer rules skip
 	#[arg(long)]
 	pub all_files: bool,
+	/// Then copy what is missing or changed into the target (changed files are overwritten)
+	#[arg(long)]
+	pub copy: bool,
+	/// Do not ask before copying
+	#[arg(long, short = 'y')]
+	pub yes: bool,
 }
 
 impl From<FileDiffArgs> for PathDiffInput {
@@ -282,26 +289,34 @@ pub async fn run(ctx: &Context, cmd: FileMoreCmd) -> Result<()> {
 			print_output!(ctx, &out, print_changed);
 		}
 		FileMoreCmd::Diff(args) => {
-			let out: PathDiffResult = execute_action!(ctx, PathDiffInput::from(args));
-			print_output!(ctx, &out, |o: &PathDiffResult| {
-				for (label, entries) in [
-					("new", &o.only_in_source),
-					("changed", &o.modified),
-					("only in target", &o.only_in_target),
-				] {
-					for entry in entries {
-						println!("{label}: {}", entry.relative_path.display());
-					}
+			let (copy, yes) = (args.copy, args.yes);
+			let input = PathDiffInput::from(args);
+			let target = input.target.clone();
+			let out: PathDiffResult = execute_action!(ctx, input);
+			print_output!(ctx, &out, print_diff);
+			if copy {
+				let plan = copy_plan(&out, &target);
+				if plan.is_empty() {
+					println!("Nothing to copy: the target has everything");
+					return Ok(());
 				}
-				println!(
-					"{} new, {} changed, {} only in target, {} the same; {} bytes to copy",
-					o.only_in_source.len(),
-					o.modified.len(),
-					o.only_in_target.len(),
-					o.matched_count,
-					o.copy_size
-				);
-			});
+				confirm_or_abort(
+					&format!(
+						"Copy {} new and {} changed entries ({} bytes) into {}?",
+						out.only_in_source.len(),
+						out.modified.len(),
+						out.copy_size,
+						target
+					),
+					yes,
+				)?;
+				for step in plan {
+					let destination = step.destination.clone();
+					let input: FileCopyInput = step;
+					let receipt: JobReceipt = execute_action!(ctx, input);
+					println!("Dispatched copy job {} into {}", receipt.id, destination);
+				}
+			}
 		}
 		FileMoreCmd::Compare { left, right } => {
 			let input = CompareFoldersInput {
@@ -447,6 +462,34 @@ fn print_changed(o: &PermissionsChanged) {
 	for failed in &o.failed {
 		println!("Failed: {failed}");
 	}
+}
+
+fn print_diff(o: &PathDiffResult) {
+	for (label, entries) in [
+		("new", &o.only_in_source),
+		("changed", &o.modified),
+		("only in target", &o.only_in_target),
+	] {
+		for entry in entries {
+			println!("{label}: {}", entry.relative_path.display());
+		}
+	}
+	for moved in &o.moved {
+		println!(
+			"moved: {} -> {}",
+			moved.source.relative_path.display(),
+			moved.target.relative_path.display()
+		);
+	}
+	println!(
+		"{} new, {} changed, {} moved, {} only in target, {} the same; {} bytes to copy",
+		o.only_in_source.len(),
+		o.modified.len(),
+		o.moved.len(),
+		o.only_in_target.len(),
+		o.matched_count,
+		o.copy_size
+	);
 }
 
 #[cfg(test)]
