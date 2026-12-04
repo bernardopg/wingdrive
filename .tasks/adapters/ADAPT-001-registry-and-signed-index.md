@@ -1,7 +1,7 @@
 ---
 id: ADAPT-001
 title: "Registry repository and signed index format"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: ADAPT-000
 priority: High
@@ -26,7 +26,7 @@ and a later push to the adapter repository changes nothing until the registry mo
 - [x] Archive built from the pinned commit (`git archive`) and its SHA-256 recorded at publish time
 - [x] Index signed with an Ed25519 key in minisign format. The private key lives only in a protected GitHub environment (`registry-publish`) of the registry repository that needs the maintainer's approval for every run, with an offline backup in the author's password manager; nobody else and no other workflow can read it
 - [x] WingDrive bundles two public keys, the active one and a standby one, so a lost or leaked key is replaced by a registry release plus an app release without breaking installed apps
-- [ ] Index published as a release asset and on wingdrive.org (`/adapters/index.json` and `.minisig`)
+- [x] Index published as a release asset and on wingdrive.org (`/adapters/index.json` and `.minisig`)
 - [x] Support for extra registries by URL with their own public key, off by default
 - [x] Key rotation and revocation procedure written down: promote the standby key, generate a new standby, ship it in the next app release, and add a revocation list to the index for compromised adapter versions
 
@@ -64,4 +64,10 @@ answers 404, so the criterion stays open.
   build wrote `dist/adapters/index.json` (sequence 17) and its signature, and
   `minisign -V -p crates/archive/keys/active.pub` verified them. The criterion closes when the
   deployed `https://wingdrive.org/adapters/index.json` answers.
+
+## Closed 2026-12-04
+
+After #676 merged, the Website workflow deployed `main` (11:09 UTC). `https://wingdrive.org/adapters/index.json`
+answers 200 `application/json` and `/adapters/index.json.minisig` 200; `minisign -V -p
+crates/archive/keys/active.pub` verifies the pair ("Trusted comment: wingdrive-adapters index 17").
 

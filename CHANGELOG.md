@@ -22,6 +22,10 @@ version in the workspace manifests and the matching `v*` git tag.
 - Adapters: extra registries by URL, each with its own signing key, with `wing adapters registry
   add|list|remove`. None is configured by default, and their adapters always show as community
   adapters (ADAPT-001).
+- Adapters: `wing adapter init` starts a new adapter from the Python or Rust template, and
+  `wing adapter pack` turns it into a registry folder to sign and install from before submitting
+  it. New guidelines for adapter authors in `docs/core/adapter-guidelines.mdx` and on wingdrive.org
+  (ADAPT-008).
 - Adapters: an index may give archive and icon URLs relative to itself, so a registry can be a plain
   folder of files. wingdrive.org mirrors the signed index at `/adapters/index.json` (ADAPT-001).
 
