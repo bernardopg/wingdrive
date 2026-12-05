@@ -136,6 +136,7 @@ impl Core {
 
 		// Initialize volume detection (if enabled)
 		let config_read = config.read().await;
+		volumes.set_auto_mount_removable(config_read.services.auto_mount_removable);
 		if config_read.services.volume_monitoring_enabled {
 			info!("Initializing volume detection...");
 			match volumes.initialize().await {

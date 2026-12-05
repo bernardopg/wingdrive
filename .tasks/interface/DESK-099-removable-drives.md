@@ -1,0 +1,66 @@
+---
+id: DESK-099
+title: Removable drives mount on plug, show under Volumes and eject from the sidebar (Linux)
+status: In Progress
+assignee: bernardopg
+parent: DESK-000
+priority: High
+milestone: M3
+sprint: S06
+tags: [desktop, linux, volumes, udisks, sidebar]
+last_updated: 2026-12-05
+---
+
+## Description
+
+USB drives, SD cards and external disks did not behave as in other file managers (reported by the
+author on 2026-12-05). Three causes:
+
+- UDisks2 (udiskie, GNOME, KDE) mounts them under `/run/media/<user>/<label>`. The Linux detection
+  hid every mount under `/run/` as a system mount and classified it `MountType::System`, so the
+  drive never showed under Volumes and Eject refused it.
+- The directory watcher saw only `/media` and `/mnt`; a drive appeared at the next 30 second
+  refresh at best. Partitions nothing mounted (a second disk, a Windows partition) never showed.
+- Eject ran `umount`, which needs root for a drive the session mounted, and never powered the
+  drive off.
+
+## Implementation Steps
+
+- [x] `/run/media/` and `/media/` mounts are external and visible (`utils::is_removable_media_mount`)
+- [x] `volume::drives`: `lsblk -J -b` parsing, mountable filter (no EFI, Microsoft reserved, Windows recovery, swap, LUKS, LVM, RAID, loop), `udisksctl` mount, unmount and power-off
+- [x] Linux poll every 2 s of `/proc/self/mounts` and `/sys/class/block`; on a change refresh the volumes, the drive list (`Event::DrivesChanged`) and mount removable drives plugged in since the last scan
+- [x] `services.auto_mount_removable` (default on): config, `config.app.get/update`, `wing settings set --auto-mount`, Settings > Services switch
+- [x] `volumes.drives` core query and `volumes.mount` core action
+- [x] Eject through UDisks2 with power-off of a removable disk when nothing else on it is mounted, then an immediate refresh
+- [x] Sidebar: unmounted drives under Volumes (click mounts and opens), eject button next to mounted external volumes, toasts on success and failure
+- [x] Docs (`docs/core/volumes.mdx`) and changelog
+
+## Acceptance Criteria
+
+- [ ] A USB drive plugged in shows under Volumes within a few seconds, mounted, with automatic mounting on; with it off it shows dimmed below the volumes and a click mounts and opens it
+- [ ] The eject button unmounts the drive without a password and powers it off; the volume leaves the sidebar
+- [ ] A drive mounted by another automounter (udiskie) shows under Volumes as external and ejects the same way
+- [x] Partitions that are not mounted (the Windows partition on the author's laptop) are listed by label or size, and EFI, reserved and recovery partitions are not
+- [x] Unit tests cover the `lsblk` parsing, the mountable filter, the power-off decision, the `udisksctl` output and the classification of `/run/media`; interface tests cover the list, mounting, the drive event and eject results
+
+## Implementation Notes
+
+macOS and Windows mount drives themselves; `volumes.drives` reports none there. Windows eject is
+still not implemented (it says to use Explorer).
+
+## Evidence
+
+- 2026-12-05, dev daemon in an isolated instance on the author's laptop: `wing volume drives`
+  lists `/dev/nvme0n1p2  -  ntfs  511.1 GB` only; the Microsoft reserved (`nvme0n1p1`) and Windows
+  recovery (`nvme0n1p3`) partitions, the empty SD reader (`sdb`) and the mounted disks are left
+  out. `wing volume mount /dev/sda1` (mounted) answers "is not a drive that can be mounted",
+  `/dev/../etc/passwd` "is not a device path". `wing settings set --auto-mount false` turns the
+  setting off and it is stored in `wingdrive.json`.
+- `udisksctl loop-setup` needs an administrator password, so no USB drive could be simulated; the
+  plug, eject and power-off criteria wait for a real drive on the author's machine. That run also
+  showed `udisksctl` writes "Error creating textual authentication agent" before the real error
+  when it has no terminal; errors now keep the last line.
+- Tests: `cargo test -p wing-core --lib volume::` (102, including 7 in `volume::drives`),
+  `cargo test -p wing-cli volume` (27), `bun test` of `DrivesSection.test.tsx` (7),
+  `settingsPages.test.tsx` (10), `NetworkSection.test.tsx` and `catalogParity.test.ts`; workspace
+  clippy, interface typecheck.

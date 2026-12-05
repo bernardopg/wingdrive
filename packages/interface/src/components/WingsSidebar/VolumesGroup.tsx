@@ -1,10 +1,11 @@
-import {EyeSlash} from '@phosphor-icons/react';
+import {Eject, EyeSlash} from '@phosphor-icons/react';
 import {getVolumeIcon, useNormalizedQuery} from '@wingdrive/ts-client';
 import type {Device, Volume} from '@wingdrive/ts-client';
 import {SortableDynamicList} from './SortableDynamicList';
 import {GroupHeader} from './GroupHeader';
 import {WingItem} from './WingItem';
-import {useVolumeContextMenu} from './hooks/useVolumeContextMenu';
+import {canEject, useEjectVolume, useVolumeContextMenu} from './hooks/useVolumeContextMenu';
+import {DrivesSection} from './DrivesSection';
 import {NetworkSection} from './NetworkSection';
 import {useTranslation} from '../../i18n';
 
@@ -33,7 +34,10 @@ const getVolumeIndicator = (volume: Volume) => (
 
 // Component for individual volume items with context menu
 function VolumeItem({volume, index, volumesLength, devices}: {volume: Volume; index: number; volumesLength: number; devices: Device[]}) {
+	const {t} = useTranslation('navigation');
 	const contextMenu = useVolumeContextMenu({volume});
+	const eject = useEjectVolume();
+	const name = volume.display_name || volume.name;
 
 	// Look up the device by ID to get the slug (not the UUID)
 	const device = devices.find((d) => d.id === volume.device_id);
@@ -62,6 +66,19 @@ function VolumeItem({volume, index, volumesLength, devices}: {volume: Volume; in
 			allowInsertion={false}
 			isLastItem={index === volumesLength - 1}
 			onContextMenu={contextMenu.show}
+			rightAction={
+				canEject(volume) ? (
+					<button
+						type="button"
+						aria-label={t('drives.ejectNamed', {name})}
+						title={t('contextMenu.eject')}
+						className="text-sidebar-ink-faint hover:text-sidebar-ink shrink-0 rounded-md p-1"
+						onClick={() => void eject(volume)}
+					>
+						<Eject className="size-3.5" weight="bold" />
+					</button>
+				) : undefined
+			}
 		/>
 	);
 }
@@ -120,6 +137,7 @@ const {t} = useTranslation('navigation');
 						)}
 						</SortableDynamicList>
 					)}
+					<DrivesSection />
 					<NetworkSection groupId={groupId} />
 				</div>
 			)}

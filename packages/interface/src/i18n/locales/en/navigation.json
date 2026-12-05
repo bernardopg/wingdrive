@@ -167,6 +167,15 @@
 		},
 		"indexingTitle": "Indexing: {{indexed}} / {{total}} ({{percent}}%)"
 	},
+	"drives": {
+		"unnamed": "{{size}} Volume",
+		"mountNamed": "Mount {{name}}",
+		"mounting": "Mounting {{name}}…",
+		"mountFailed": "Could not mount {{name}}: {{error}}",
+		"ejected": "{{name}} can be removed",
+		"ejectFailed": "Could not eject {{name}}: {{error}}",
+		"ejectNamed": "Eject {{name}}"
+	},
 	"daemon": {
 		"title": "Daemon Manager",
 		"description": "Control the WingDrive daemon process",

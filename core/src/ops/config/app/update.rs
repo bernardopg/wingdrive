@@ -48,6 +48,10 @@ pub struct UpdateAppConfigInput {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub statistics_listener_enabled: Option<bool>,
 
+	/// Mount removable drives as soon as they are plugged in
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub auto_mount_removable: Option<bool>,
+
 	/// Whether job logging is enabled
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub job_logging_enabled: Option<bool>,
@@ -346,6 +350,16 @@ impl CoreAction for UpdateAppConfigAction {
 				config.services.statistics_listener_enabled = statistics_listener_enabled;
 				changes.push("statistics_listener_enabled");
 				requires_restart = true;
+			}
+		}
+
+		if let Some(auto_mount_removable) = self.input.auto_mount_removable {
+			if config.services.auto_mount_removable != auto_mount_removable {
+				config.services.auto_mount_removable = auto_mount_removable;
+				changes.push("auto_mount_removable");
+				context
+					.volume_manager
+					.set_auto_mount_removable(auto_mount_removable);
 			}
 		}
 

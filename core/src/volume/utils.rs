@@ -156,12 +156,20 @@ pub fn is_system_mount_point(mount_point: &Path) -> bool {
 		|| path_str.starts_with("/sys/")
 		|| path_str.starts_with("/proc/")
 		|| path_str.starts_with("/dev/")
-		|| path_str.starts_with("/run/")
+		|| (path_str.starts_with("/run/") && !is_removable_media_mount(mount_point))
 		|| path_str.starts_with("/var/log")
 		|| path_str.starts_with("/var/db/")
 		|| path_str.starts_with("/var/lib/systemd")
 		|| path_str.starts_with("/var/local/")
 		|| path_str.starts_with("/var/cache/")
+}
+
+/// Whether a mount point is where the desktop mounts removable media: UDisks2 uses
+/// `/run/media/<user>/<label>` (Arch, Fedora, openSUSE) or `/media/<user>/<label>` (Debian,
+/// Ubuntu), and older setups `/media/<label>`.
+pub fn is_removable_media_mount(mount_point: &Path) -> bool {
+	let path = mount_point.to_string_lossy();
+	path.starts_with("/run/media/") || path.starts_with("/media/")
 }
 
 /// Check if a mount point looks like a nested app/container volume that
@@ -455,6 +463,12 @@ mod tests {
 			assert!(is_system_mount_point(Path::new(path)), "{path}");
 		}
 		assert!(!is_system_mount_point(Path::new("/media/usb")));
+		// UDisks2 mounts removable drives under /run/media/<user>; they are user data.
+		assert!(!is_system_mount_point(Path::new("/run/media/alice/USB")));
+		assert!(is_removable_media_mount(Path::new("/run/media/alice/USB")));
+		assert!(is_removable_media_mount(Path::new("/media/alice/SD card")));
+		assert!(!is_removable_media_mount(Path::new("/run/user/1000")));
+		assert!(!is_removable_media_mount(Path::new("/mnt/backup")));
 	}
 
 	#[tokio::test]

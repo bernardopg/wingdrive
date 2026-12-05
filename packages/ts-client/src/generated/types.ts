@@ -1130,6 +1130,15 @@ export type DrivePickerState =
 /**  The session timed out before the user finished. */
 { state: "expired" };
 
+export type DrivesInput = Record<string, never>;
+
+export type DrivesOutput = {
+	/**  Drives that can be mounted, removable ones first. */
+	drives: UnmountedDrive[],
+	/**  Whether removable drives mount on their own when plugged in. */
+	auto_mount_removable: boolean,
+};
+
 /**  Input for file duplicate detection operations */
 export type DuplicateDetectionInput = {
 	/**  Paths to search for duplicates */
@@ -1484,6 +1493,14 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 ({ AdapterUpdatesAvailable: {
 	updates: AdapterUpdateNotice[],
 	installed: AdapterUpdateNotice[],
+} }) | 
+/**
+ *  A drive was plugged in, pulled out, mounted or unmounted, so the list of drives that can
+ *  be mounted (`volumes.drives`) changed. Mounted volumes change through `ResourceChanged`.
+ */
+({ DrivesChanged: {
+	/**  Drives plugged in and not mounted now. */
+	unmounted: number,
 } }) | ({ Custom: {
 	event_type: string,
 } });
@@ -3283,6 +3300,17 @@ export type ModelType =
 /**  Tesseract OCR language data */
 "Tesseract";
 
+export type MountDriveInput = {
+	/**  Block device from `volumes.drives`, such as `/dev/sdb1`. */
+	device: string,
+};
+
+export type MountDriveOutput = {
+	device: string,
+	/**  Where the drive was mounted. */
+	mount_point: string,
+};
+
 /**  Mount type classification */
 export type MountType = 
 /**  System mount (root, boot, etc.) */
@@ -4058,6 +4086,8 @@ export type ServiceConfigOutput = {
 	volume_monitoring_enabled: boolean,
 	fs_watcher_enabled: boolean,
 	statistics_listener_enabled: boolean,
+	/**  Older daemons do not send it; they did not mount drives either. */
+	auto_mount_removable?: boolean,
 };
 
 export type ServiceState = {
@@ -4729,6 +4759,23 @@ export type UniqueToLocationOutput = {
 	total_size: number,
 };
 
+/**  A partition, or a whole disk with a filesystem, that could be mounted and is not. */
+export type UnmountedDrive = {
+	/**  Block device path, such as `/dev/sdb1`. */
+	device: string,
+	/**  Filesystem label, if it has one. */
+	label: string | null,
+	/**  Filesystem type as `lsblk` reports it (`vfat`, `exfat`, `ntfs`, `ext4`, ...). */
+	file_system: string,
+	/**  Size in bytes. */
+	size: number,
+	/**
+	 *  Whether the disk is removable or hot-pluggable (USB drives, SD cards). These mount on
+	 *  their own when plugged in, if the setting allows it.
+	 */
+	removable: boolean,
+};
+
 export type UpdateAdapterInput = {
 	adapter_id: string,
 };
@@ -4761,6 +4808,8 @@ export type UpdateAppConfigInput = {
 	fs_watcher_enabled?: boolean | null,
 	/**  Whether statistics listener is enabled */
 	statistics_listener_enabled?: boolean | null,
+	/**  Mount removable drives as soon as they are plugged in */
+	auto_mount_removable?: boolean | null,
 	/**  Whether job logging is enabled */
 	job_logging_enabled?: boolean | null,
 	/**  Whether to include debug logs in job logs */
@@ -5562,6 +5611,7 @@ export type CoreAction =
   |  { type: 'network.wingdrop.respond'; input: WingdropRespondInput; output: WingdropRespondOutput }
   |  { type: 'trash.purge'; input: TrashPurgeInput; output: TrashPurgeOutput }
   |  { type: 'trash.restore'; input: TrashRestoreInput; output: TrashRestoreOutput }
+  |  { type: 'volumes.mount'; input: MountDriveInput; output: MountDriveOutput }
 ;
 
 export type LibraryAction =
@@ -5673,6 +5723,7 @@ export type CoreQuery =
   |  { type: 'network.sync_setup.discover'; input: DiscoverRemoteLibrariesInput; output: DiscoverRemoteLibrariesOutput }
   |  { type: 'network.wingdrop.pending'; input: WingdropPendingInput; output: WingdropOffer[] }
   |  { type: 'trash.list'; input: TrashListInput; output: TrashListOutput }
+  |  { type: 'volumes.drives'; input: DrivesInput; output: DrivesOutput }
 ;
 
 export type LibraryQuery =
@@ -5768,6 +5819,7 @@ export const WIRE_METHODS = {
     'network.wingdrop.respond': 'action:network.wingdrop.respond.input',
     'trash.purge': 'action:trash.purge.input',
     'trash.restore': 'action:trash.restore.input',
+    'volumes.mount': 'action:volumes.mount.input',
   },
 
   libraryActions: {
@@ -5879,6 +5931,7 @@ export const WIRE_METHODS = {
     'network.sync_setup.discover': 'query:network.sync_setup.discover',
     'network.wingdrop.pending': 'query:network.wingdrop.pending',
     'trash.list': 'query:trash.list',
+    'volumes.drives': 'query:volumes.drives',
   },
 
   libraryQueries: {

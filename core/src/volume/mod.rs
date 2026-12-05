@@ -7,6 +7,7 @@
 pub mod backend;
 pub mod classification;
 pub mod detection;
+pub mod drives;
 pub mod error;
 pub mod fs;
 pub mod manager;

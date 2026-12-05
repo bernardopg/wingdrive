@@ -48,6 +48,7 @@ const {AppearanceSettings} = await import('./AppearanceSettings');
 const {PrivacySettings} = await import('./PrivacySettings');
 const {AdvancedSettings} = await import('./AdvancedSettings');
 const {AboutSettings} = await import('./AboutSettings');
+const {ServicesSettings} = await import('./ServicesSettings');
 const {i18n} = await import('../../i18n');
 
 function render(element: ReactElement) {
@@ -64,6 +65,33 @@ describe('settings pages only offer settings with an effect', () => {
 		}
 		expect(html).toContain('System Volumes');
 		expect(html).toContain('External Volumes');
+	});
+
+	it('services offer automatic mounting of removable drives, off with volume monitoring', () => {
+		const config = appConfig as Record<string, unknown>;
+		const services = {
+			networking_enabled: true,
+			volume_monitoring_enabled: true,
+			fs_watcher_enabled: true,
+			statistics_listener_enabled: true,
+			auto_mount_removable: true
+		};
+		const autoMountSwitch = (html: string) => {
+			const row = html.slice(html.indexOf('Mount removable drives automatically'));
+			return row.slice(row.indexOf('role="switch"') - 200, row.indexOf('role="switch"') + 200);
+		};
+		try {
+			config.services = services;
+			let html = render(<ServicesSettings />);
+			expect(html).toContain('Mount removable drives automatically');
+			expect(html).toContain('Mount USB drives and SD cards as soon as they are plugged in');
+			expect(autoMountSwitch(html)).not.toContain('disabled');
+			config.services = {...services, volume_monitoring_enabled: false};
+			html = render(<ServicesSettings />);
+			expect(autoMountSwitch(html)).toContain('disabled');
+		} finally {
+			delete config.services;
+		}
 	});
 
 	it('offers a retry instead of editable defaults when library settings fail to load', () => {

@@ -146,6 +146,11 @@ pub struct ServiceConfig {
 	/// Whether statistics listener is enabled
 	#[serde(default = "default_true")]
 	pub statistics_listener_enabled: bool,
+
+	/// Mount removable drives (USB drives, SD cards) as soon as they are plugged in. Linux only;
+	/// other systems mount them themselves.
+	#[serde(default = "default_true")]
+	pub auto_mount_removable: bool,
 }
 
 fn default_true() -> bool {
@@ -159,6 +164,7 @@ impl Default for ServiceConfig {
 			volume_monitoring_enabled: true,
 			fs_watcher_enabled: true,
 			statistics_listener_enabled: true,
+			auto_mount_removable: true,
 		}
 	}
 }

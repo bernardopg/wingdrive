@@ -173,6 +173,8 @@
 		"networkingHint": "Enable P2P networking and device pairing",
 		"volumeMonitoring": "Volume Monitoring",
 		"volumeMonitoringHint": "Monitor for connected and disconnected volumes",
+		"autoMount": "Mount removable drives automatically",
+		"autoMountHint": "Mount USB drives and SD cards as soon as they are plugged in (Linux)",
 		"fsWatcher": "Filesystem Watcher",
 		"fsWatcherHint": "Watch for file changes in tracked locations",
 		"statistics": "Library statistics",

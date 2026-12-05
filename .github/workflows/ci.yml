@@ -202,6 +202,7 @@ jobs:
           bun test packages/interface/src/i18n/catalogParity.test.ts
           bun test packages/interface/src/components/WingsSidebar/FolderTree/folderTreePaths.test.ts
           bun test packages/interface/src/components/WingsSidebar/NetworkSection.test.tsx
+          bun test packages/interface/src/components/WingsSidebar/DrivesSection.test.tsx
           bun test packages/interface/src/components/WingsSidebar/reorderItems.test.ts
           bun test packages/interface/src/routes/explorer/views/ListView/listExpansion.test.ts
           bun test packages/interface/src/hooks/adminRetry.test.ts

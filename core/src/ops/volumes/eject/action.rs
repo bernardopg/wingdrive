@@ -77,7 +77,12 @@ impl crate::infra::action::LibraryAction for VolumeEjectAction {
 		}
 
 		// Platform-specific eject
-		let result = eject_volume_platform(&volume.mount_point.to_string_lossy()).await;
+		let result = eject_volume_platform(
+			&volume.mount_point.to_string_lossy(),
+			volume.hardware_id.as_deref(),
+		)
+		.await;
+		context.volume_manager.refresh_after_mount_change().await;
 
 		match result {
 			Ok(message) => {
@@ -106,7 +111,7 @@ impl crate::infra::action::LibraryAction for VolumeEjectAction {
 
 /// Platform-specific volume ejection
 #[cfg(target_os = "macos")]
-async fn eject_volume_platform(mount_point: &str) -> Result<String, String> {
+async fn eject_volume_platform(mount_point: &str, _device: Option<&str>) -> Result<String, String> {
 	use tokio::process::Command as TokioCommand;
 
 	info!("Ejecting volume at mount point: {}", mount_point);
@@ -127,10 +132,17 @@ async fn eject_volume_platform(mount_point: &str) -> Result<String, String> {
 	}
 }
 
-/// Platform-specific volume ejection
+/// Linux ejects through UDisks2, the way file managers do: it unmounts without root what the
+/// user's session mounted, then powers off a removable disk so it can be pulled out. Without
+/// a device path (a network mount) it falls back to `umount`.
 #[cfg(target_os = "linux")]
-async fn eject_volume_platform(mount_point: &str) -> Result<String, String> {
+async fn eject_volume_platform(mount_point: &str, device: Option<&str>) -> Result<String, String> {
 	use tokio::process::Command as TokioCommand;
+
+	if let Some(device) = device.filter(|d| crate::volume::drives::is_device_path(d)) {
+		info!("Ejecting {} mounted at {}", device, mount_point);
+		return crate::volume::drives::eject(device).await;
+	}
 
 	info!("Unmounting volume at mount point: {}", mount_point);
 
@@ -151,14 +163,20 @@ async fn eject_volume_platform(mount_point: &str) -> Result<String, String> {
 
 /// Platform-specific volume ejection
 #[cfg(target_os = "windows")]
-async fn eject_volume_platform(_mount_point: &str) -> Result<String, String> {
+async fn eject_volume_platform(
+	_mount_point: &str,
+	_device: Option<&str>,
+) -> Result<String, String> {
 	// Windows requires Win32 API calls or PowerShell
 	Err("Volume ejection is not yet implemented on Windows. Please use Windows Explorer to safely remove the device.".to_string())
 }
 
 /// Fallback for unsupported platforms
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-async fn eject_volume_platform(_mount_point: &str) -> Result<String, String> {
+async fn eject_volume_platform(
+	_mount_point: &str,
+	_device: Option<&str>,
+) -> Result<String, String> {
 	Err("Volume ejection is not supported on this platform".to_string())
 }
 

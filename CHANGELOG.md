@@ -7,6 +7,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Linux: drives mounted under `/run/media/<user>` (by UDisks2, udiskie, GNOME or KDE) were hidden
+  from Volumes as system mounts and could not be ejected; Eject ran `umount`, which needs root for
+  them, and never powered the drive off (DESK-099).
 - App: the adapter update notification, badge refresh and tray entry now react to the daemon's
   announcement; the event hook they used listened for a client event that nothing sent, so they only
   worked in tests (ADAPT-018, ADAPT-010).
@@ -36,6 +39,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Added
 
+- Linux: USB drives, SD cards and external disks mount as soon as they are plugged in and show
+  under Volumes within two seconds, with an eject button that unmounts them and powers the drive
+  off. Drives that are not mounted (a second disk, a Windows partition) are listed below the
+  volumes and mount with a click. Automatic mounting can be turned off in Settings > Services
+  (DESK-099).
 - Adapters: a config field can declare `pattern`, a regular expression the whole value must match.
   Adding or editing a source refuses a value that does not, naming the field, instead of failing at
   the first sync; the GitHub adapter uses it for the user name (ADAPT-012).
