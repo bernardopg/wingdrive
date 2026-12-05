@@ -5,37 +5,20 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
-### Fixed
+## 3.13.1 — 2026-12-05
 
-- Linux: drives mounted under `/run/media/<user>` (by UDisks2, udiskie, GNOME or KDE) were hidden
-  from Volumes as system mounts and could not be ejected; Eject ran `umount`, which needs root for
-  them, and never powered the drive off (DESK-099).
-- App: the adapter update notification, badge refresh and tray entry now react to the daemon's
-  announcement; the event hook they used listened for a client event that nothing sent, so they only
-  worked in tests (ADAPT-018, ADAPT-010).
-- Sources: when a sync ends, the Sources page and the open source refresh on their own; they stayed
-  on "syncing" with the old item count until reloaded (ADAPT-010).
-- Daemon: a client that subscribes to events while they stream gets each event exactly once and in
-  order; an event in the moment of subscribing could arrive twice or not at all (COV-05).
-- Daemon: a request whose payload has the wrong shape answers `Invalid input: <field>: <problem>`
-  instead of serde's message without the field, and a missing tag, location or device answers
-  `Resource not found` instead of an internal error (COV-06).
-- Adapters: when an adapter update adds a search field, the first sync after it rebuilds the
-  source's search index, so items are found by the new field without adding the source again; before,
-  the field was stored and never searched (ADAPT-027).
-- Adapters: `wing sources reload-adapter` loads an adapter's edited files again; it always failed
-  with a pointer to the store (ADAPT-027).
-- Files: `files.diff` rescans both folders on every run, so a diff right after a copy no longer
-  shows the copied files as missing; folders match by existence instead of size and date, and the
-  `.wing-undo-*` backups that overwrites leave behind are never indexed (FILE-006).
-- Indexing: rescanning a folder no longer leaves the previous copy of its tree in memory; the
-  in-memory index compacts once removed entries outnumber live ones (FILE-006).
-- Sync: a device now gets the locations and files of library devices that are offline through any
-  other device that has them; before, it got them only while both were online at the same time
-  (CORE-028).
-- Devices: removing a device from a library works for a device that owns locations, removes its
-  locations, files and volumes on every device of the library, and is available as `wing devices
-  remove` (CORE-028).
+USB drives, SD cards and external disks now show up in the sidebar as soon as they are plugged in
+on Linux, and eject the way other file managers do. Adapters get update notices, lock and restore,
+extra registries and a starter kit for authors. Smart copy sends only what a folder is missing, and
+devices that are offline no longer hold back sync.
+
+### Highlights
+
+- Linux: plugged-in drives mount on their own, show under Volumes and eject with one click, which
+  also powers the drive off (DESK-099, #686).
+- Adapters: update notices on the desktop, with optional automatic updates, plus lock and restore
+  between machines (ADAPT-018, ADAPT-004, #676, #678).
+- Files: `wing file diff --copy` copies only the missing or older files (FILE-006, #681).
 
 ### Added
 
@@ -43,31 +26,68 @@ version in the workspace manifests and the matching `v*` git tag.
   under Volumes within two seconds, with an eject button that unmounts them and powers the drive
   off. Drives that are not mounted (a second disk, a Windows partition) are listed below the
   volumes and mount with a click. Automatic mounting can be turned off in Settings > Services
-  (DESK-099).
+  (DESK-099, #686).
 - Adapters: a config field can declare `pattern`, a regular expression the whole value must match.
   Adding or editing a source refuses a value that does not, naming the field, instead of failing at
-  the first sync; the GitHub adapter uses it for the user name (ADAPT-012).
+  the first sync; the GitHub adapter uses it for the user name (ADAPT-012, #685).
 - Files: smart copy. `wing file diff <source> <target> --copy` copies only what the target is
   missing or has older, one copy job per destination folder. The `content` strategy matches files by
   hash and reports renamed files as moved; `hybrid` hashes only same-size files whose date changed
-  (FILE-006).
+  (FILE-006, #681).
 - Adapters: the daemon announces each new adapter version once, shown as a desktop notification,
   a count on Settings > General and a tray entry, and can install updates by itself (off by
   default, never for updates that ask for new permissions). Settings > General > Adapter updates
   and `wing settings set --adapter-update-check|--adapter-update-notify|--adapter-auto-update`
-  (ADAPT-018).
+  (ADAPT-018, #678).
 - Adapters: `wing adapters lock` exports the installed adapters and `wing adapters restore` installs
   the same versions on another machine, refusing an archive that changed and asking once for the
-  permissions (ADAPT-004).
+  permissions (ADAPT-004, #676).
 - Adapters: extra registries by URL, each with its own signing key, with `wing adapters registry
   add|list|remove`. None is configured by default, and their adapters always show as community
-  adapters (ADAPT-001).
+  adapters (ADAPT-001, #676).
 - Adapters: `wing adapter init` starts a new adapter from the Python or Rust template, and
   `wing adapter pack` turns it into a registry folder to sign and install from before submitting
   it. New guidelines for adapter authors in `docs/core/adapter-guidelines.mdx` and on wingdrive.org
-  (ADAPT-008).
+  (ADAPT-008, #677).
 - Adapters: an index may give archive and icon URLs relative to itself, so a registry can be a plain
-  folder of files. wingdrive.org mirrors the signed index at `/adapters/index.json` (ADAPT-001).
+  folder of files. wingdrive.org mirrors the signed index at `/adapters/index.json` (ADAPT-001,
+  #676, #680).
+
+### Fixed
+
+- Linux: drives mounted under `/run/media/<user>` (by UDisks2, udiskie, GNOME or KDE) were hidden
+  from Volumes as system mounts and could not be ejected; Eject ran `umount`, which needs root for
+  them, and never powered the drive off (DESK-099, #686).
+- App: the adapter update notification, badge refresh and tray entry now react to the daemon's
+  announcement; the event hook they used listened for a client event that nothing sent, so they only
+  worked in tests (ADAPT-018, ADAPT-010, #684).
+- Sources: when a sync ends, the Sources page and the open source refresh on their own; they stayed
+  on "syncing" with the old item count until reloaded (ADAPT-010, #684).
+- Daemon: a client that subscribes to events while they stream gets each event exactly once and in
+  order; an event in the moment of subscribing could arrive twice or not at all (COV-05, #683).
+- Daemon: a request whose payload has the wrong shape answers `Invalid input: <field>: <problem>`
+  instead of serde's message without the field, and a missing tag, location or device answers
+  `Resource not found` instead of an internal error (COV-06, #683).
+- Adapters: when an adapter update adds a search field, the first sync after it rebuilds the
+  source's search index, so items are found by the new field without adding the source again; before,
+  the field was stored and never searched (ADAPT-027, #682).
+- Adapters: `wing sources reload-adapter` loads an adapter's edited files again; it always failed
+  with a pointer to the store (ADAPT-027, #682).
+- Files: `files.diff` rescans both folders on every run, so a diff right after a copy no longer
+  shows the copied files as missing; folders match by existence instead of size and date, and the
+  `.wing-undo-*` backups that overwrites leave behind are never indexed (FILE-006, #681).
+- Indexing: rescanning a folder no longer leaves the previous copy of its tree in memory; the
+  in-memory index compacts once removed entries outnumber live ones (FILE-006, #681).
+- Sync: a device now gets the locations and files of library devices that are offline through any
+  other device that has them; before, it got them only while both were online at the same time
+  (CORE-028, #679).
+- Devices: removing a device from a library works for a device that owns locations, removes its
+  locations, files and volumes on every device of the library, and is available as `wing devices
+  remove` (CORE-028, #679).
+
+### Internal
+
+- Coverage: the changed-line check passes when a pull request changes no instrumented line (#675).
 
 ## 3.13.0 — 2026-12-04
 
