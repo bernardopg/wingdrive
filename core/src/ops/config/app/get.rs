@@ -102,7 +102,13 @@ pub struct ServiceConfigOutput {
 	pub volume_monitoring_enabled: bool,
 	pub fs_watcher_enabled: bool,
 	pub statistics_listener_enabled: bool,
+	/// Older daemons do not send it; they did not mount drives either.
+	#[serde(default = "default_auto_mount")]
 	pub auto_mount_removable: bool,
+}
+
+fn default_auto_mount() -> bool {
+	true
 }
 
 /// Logging configuration output
