@@ -24,6 +24,8 @@ pub struct AdapterConfigField {
 	pub default: Option<String>,
 	/// `folder` or `file` when the field holds a path, so the form can offer a picker.
 	pub path_type: Option<String>,
+	/// A regular expression the whole value must match; `sources.create` refuses one that does not.
+	pub pattern: Option<String>,
 	/// Values the adapter found on this machine, best first; the form pre-fills the first.
 	pub suggestions: Vec<String>,
 	/// `name` and `description` in other languages, keyed by language code (`pt`).
@@ -111,6 +113,7 @@ impl LibraryQuery for GetAdapterConfigQuery {
 					})
 					.collect(),
 				path_type: f.path_type,
+				pattern: f.pattern,
 				key: f.key,
 				name: f.name,
 				description: f.description,

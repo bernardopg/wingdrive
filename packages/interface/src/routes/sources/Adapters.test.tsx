@@ -83,7 +83,7 @@ const {act} = await import('react');
 const {createRoot} = await import('react-dom/client');
 const {MemoryRouter} = await import('react-router-dom');
 const {i18n} = await import('../../i18n');
-const {AdaptersScreen, ConfigureForm} = await import('./Adapters');
+const {AdaptersScreen, ConfigureForm, fitsPattern} = await import('./Adapters');
 
 async function render(path = '/sources/adapters') {
 	await i18n.changeLanguage('en');
@@ -267,6 +267,40 @@ describe('adapter store', () => {
 		]);
 		expect(calls).toContainEqual(['sources.sync', {source_id: 'source-1'}]);
 		act(() => root.unmount());
+	});
+
+	test('a value outside the field pattern is refused before the source exists', async () => {
+		store.adapters = [card({id: 'github', name: 'GitHub', installed_version: '1.2.1'})];
+		fields = [
+			{
+				key: 'username',
+				name: 'Username',
+				description: '',
+				field_type: 'string',
+				required: true,
+				secret: false,
+				default: null,
+				path_type: null,
+				pattern: '[A-Za-z0-9]+(-[A-Za-z0-9]+)*',
+				suggestions: ['ana silva'],
+				translations: {}
+			}
+		];
+		const {root} = await render('/sources/adapters?adapter=github');
+		await act(async () => button('Add Source')!.click());
+		await act(async () => button('Add & Sync')!.click());
+		expect(document.body.textContent).toContain('Username is not in the expected format');
+		expect(calls.map(([type]) => type)).not.toContain('sources.create');
+		act(() => root.unmount());
+	});
+
+	test('patterns match whole values and leave ones this browser cannot compile to the daemon', () => {
+		const username = '[A-Za-z0-9]+(-[A-Za-z0-9]+)*';
+		expect(fitsPattern(username, 'octo-cat')).toBe(true);
+		expect(fitsPattern(username, 'ana silva')).toBe(false);
+		expect(fitsPattern(username, 'github.com/ana')).toBe(false);
+		expect(fitsPattern(null, 'anything')).toBe(true);
+		expect(fitsPattern('(?P<name>x)', 'y')).toBe(true);
 	});
 
 	test('editing a source keeps a saved token unless a new one is typed', async () => {

@@ -1,7 +1,7 @@
 ---
 id: ADAPT-012
 title: "GitHub adapter: repositories, issues, pull requests and stars"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: ADAPT-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M5
 sprint: S07
 tags: [adapters, github, api]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-12-02
+last_updated: 2026-12-05
 ---
 
 ## Description
@@ -61,13 +61,26 @@ comments, over as many syncs as the 10 minute comment budget needs.)
 - [x] Published through a reviewed pull request that Wingbot's checks (ADAPT-007) pass, like any third-party adapter
       (1.0.4 through bernardopg/wingdrive-adapters#13: Structure, Code scan, Adapter tests and
       Contract harness pass, Wingbot's comment shows them; published in index 15)
-- [ ] Installs from the store in the desktop app and from `wing adapters install <id>`
-- [ ] Defaults: the source path or account is detected on Linux and macOS (and Windows once ADAPT-002 lands); a wrong value fails `sources.create` with a message that names the field
+- [x] Installs from the store in the desktop app and from `wing adapters install <id>`
+      (2026-12-05, packaged `wingdrive-bin` 3.13.0, isolated instances under Xvfb with a fake HOME
+      whose `hosts.yml` holds only `user:`: the app's store showed index 19 with GitHub v1.2.0,
+      **Install** listed `hosts.yml`, `api.github.com` and the `token` secret and installed 1.2.0;
+      in a second instance `wing adapters install github` asked for the same permissions and
+      printed "Installed github 1.2.0". Screenshot `docs/public/WingAdapterGitHubInstall.webp`.)
+- [x] Defaults: the source path or account is detected on Linux and macOS (and Windows once ADAPT-002 lands); a wrong value fails `sources.create` with a message that names the field
       (2026-11-28: the user name comes from the GitHub CLI's `hosts.yml`, tested with a fake HOME on
       Linux, macOS and Windows runners. Left: `sources.create` checks paths and required fields,
       not formats, so a user name with a space only fails at the first sync ("username is not a
       GitHub user name"). A manifest `pattern` for string fields, checked by `sources.create`,
       would cover it.)
+      (2026-12-05: config fields take `pattern`, a regular expression the whole value must match.
+      With the dev daemon and 1.2.1 from `WINGDRIVE_DEV_ADAPTERS`, `wing sources add github` answers
+      "Invalid input: config.username: GitHub user: bernardo pg is not in the expected format" for
+      `bernardo pg`, `https://github.com/bernardopg` and `-bernardopg` and adds `bernardopg`;
+      `wing sources update` refuses `ana silva` the same way. The form refuses it before sending, and a
+      manifest whose pattern does not compile fails to parse, so `wing adapter validate` reports
+      it. GitHub 1.2.1 declares `[A-Za-z0-9][A-Za-z0-9-]{0,38}`, the rule `sync.py` applies, in
+      bernardopg/wingdrive-adapters#18. Releases up to 3.13 ignore the key.)
 - [x] Declares only the permissions it uses (ADAPT-009); runs with network off unless it declares hosts
       (Wingbot's code scan passes: `api.github.com` is its only host, `~/.config/gh/hosts.yml` its only
       read path, `token` its only secret. It declares a host, so the sandbox gives it network; its
@@ -93,9 +106,18 @@ comments, over as many syncs as the 10 minute comment budget needs.)
       source), but the library search (`search.files`) does not query sources:
       `ArchiveEngine::search` has no caller in the core. ADAPT-026 adds it.)
 - [x] Script tests with fixtures cover parsing, cursors, deletions and malformed input, and the contract harness (ADAPT-003) passes in the adapter's CI (14 tests against a local fake API; since 1.0.4, five harness cases replay recorded API answers from `fixtures/<case>/api`, 5 of 5 in the registry's Validate run 46165091592)
-- [ ] Real proof on the author's machine: install from the store, sync of real data with item counts, second run idempotent, items opened in the desktop app (screenshot in the PR)
+- [x] Real proof on the author's machine: install from the store, sync of real data with item counts, second run idempotent, items opened in the desktop app (screenshot in the PR)
       (2026-11-28: `wing adapters install github` from store index 9 installed 1.0.3; the syncs
-      above, with and without a token. Left: opening items in the desktop app and its screenshot.)
+      above, with and without a token.)
+      (2026-12-05, packaged 3.13.0 desktop app, GitHub 1.2.0 installed from its store, account
+      `bernardopg` with the `gh` token typed into the form. **Add & Sync**: 5,808 upserted in 945 s,
+      about 1,490 requests, 5,273 items, 1,891 issues left in `comments_pending`. Then 1,556
+      upserted in 610 s; 1,192 in 609 s (1,647 requests, 733 left); 2,330 in 336 s (911 requests,
+      none left; 9,009 records: 305 repositories, 77 issues, 3,821 pull requests and 4,806
+      comments, 252 of them review comments). Next run: 11 upserted, 0 deleted in 10.1 s with 8
+      requests, 9,009 records, the repositories pushed since and the inclusive `since` rewritten in
+      place. Items open beside the list with date, `issue:<id>` and text; screenshot
+      `docs/public/WingAdapterGitHubItem.webp`.)
 - [x] Store listing on wingdrive.org/adapters and a user page (EN and PT) with setup, what is indexed and privacy notes
       (2026-11-28: wingdrive.org/adapters/github and /pt/adapters/github list the adapter with install
       steps (app and `wing adapters install github`) and its README, with the Setup, Data and Privacy

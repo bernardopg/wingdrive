@@ -312,6 +312,7 @@
 		"byAuthor": "por {{author}}",
 		"nameRequired": "O nome da fonte é obrigatório",
 		"fieldRequired": "{{name}} é obrigatório",
+		"fieldFormat": "{{name}} não está no formato esperado",
 		"created": "Fonte criada. A sincronização está sendo executada em segundo plano. Confira o gerenciador de tarefas para acompanhar o progresso.",
 		"configLoadFailed": "Falha ao carregar a configuração: {{error}}",
 		"added": "Fonte adicionada",

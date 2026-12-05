@@ -36,6 +36,9 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Added
 
+- Adapters: a config field can declare `pattern`, a regular expression the whole value must match.
+  Adding or editing a source refuses a value that does not, naming the field, instead of failing at
+  the first sync; the GitHub adapter uses it for the user name (ADAPT-012).
 - Files: smart copy. `wing file diff <source> <target> --copy` copies only what the target is
   missing or has older, one copy job per destination folder. The `content` strategy matches files by
   hash and reports renamed files as moved; `hybrid` hashes only same-size files whose date changed

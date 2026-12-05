@@ -294,8 +294,8 @@ impl SourceManager {
 
 	/// Config fields the adapter marks secret.
 	/// Checks the config a user sends for an adapter's source against its manifest: a required
-	/// field has a value, and a `path_type = "folder"` or `"file"` field names one that exists on
-	/// this machine. With `only`, just those keys are checked, as an edit that leaves the other
+	/// field has a value, a field with a `pattern` matches it, and a `path_type = "folder"` or
+	/// `"file"` field names one that exists on this machine. With `only`, just those keys are checked, as an edit that leaves the other
 	/// fields alone. Secret fields are left to the secret store.
 	pub fn check_config(
 		&self,
@@ -327,6 +327,12 @@ impl SourceManager {
 				}
 				continue;
 			};
+			if !field.fits_pattern(value) {
+				return Err(ConfigProblem::new(
+					&field.key,
+					format!("{}: {value} is not in the expected format", field.name),
+				));
+			}
 			let kind = match field.path_type.as_deref() {
 				Some("folder") => "folder",
 				Some("file") => "file",
@@ -740,6 +746,10 @@ search_fields = ["title", "body"]
 			"key = \"folder\"\nname = \"Folder\"\ntype = \"string\"",
 			"key = \"folder\"\nname = \"Folder\"\ntype = \"string\"\npath_type = \"folder\"\nrequired = true",
 		);
+		let manifest = manifest.replace(
+			"[data_type]",
+			"[[adapter.config]]\nkey = \"username\"\nname = \"User name\"\npattern = '[A-Za-z0-9]+(-[A-Za-z0-9]+)*'\n\n[data_type]",
+		);
 		assert!(manifest.contains("path_type"));
 		std::fs::write(adapter.join("adapter.toml"), manifest).unwrap();
 		std::fs::write(adapter.join("sync.py"), "").unwrap();
@@ -778,6 +788,28 @@ search_fields = ["title", "body"]
 		manager
 			.check_config("fixture", &json!({"folder": folder}), None)
 			.unwrap();
+		// A field with a `pattern` takes only values it matches whole; an empty optional one is
+		// left alone.
+		assert_eq!(
+			problem(json!({"folder": folder, "username": "bernardo pg"})),
+			ConfigProblem::new(
+				"username",
+				"User name: bernardo pg is not in the expected format".to_string()
+			)
+		);
+		assert_eq!(
+			problem(json!({"folder": folder, "username": "github.com/octocat"})).key,
+			"username"
+		);
+		for username in ["octo-cat", " bernardopg ", ""] {
+			manager
+				.check_config(
+					"fixture",
+					&json!({"folder": folder, "username": username}),
+					None,
+				)
+				.unwrap();
+		}
 		// An edit checks only the fields it changes, and never the secret ones.
 		manager
 			.check_config(
