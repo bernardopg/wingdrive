@@ -4086,7 +4086,8 @@ export type ServiceConfigOutput = {
 	volume_monitoring_enabled: boolean,
 	fs_watcher_enabled: boolean,
 	statistics_listener_enabled: boolean,
-	auto_mount_removable: boolean,
+	/**  Older daemons do not send it; they did not mount drives either. */
+	auto_mount_removable?: boolean,
 };
 
 export type ServiceState = {
