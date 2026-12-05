@@ -500,6 +500,19 @@ function AdapterDetail({
 }
 
 /** `{config.vault_path}` reads as "the folder you choose". */
+/**
+ * Whether a config value matches the field's `pattern` from start to end. The daemon checks it
+ * again with Rust's `regex`; a pattern this browser cannot compile is left to that check.
+ */
+export function fitsPattern(pattern: string | null | undefined, value: string) {
+	if (!pattern) return true;
+	try {
+		return new RegExp(`^(?:${pattern})$`, 'u').test(value);
+	} catch {
+		return true;
+	}
+}
+
 function prettyPath(path: string) {
 	return path.startsWith('{config.') ? `‹${path.slice(8, -1)}›` : path;
 }
@@ -699,6 +712,10 @@ export function ConfigureForm({
 					continue;
 				}
 				if (!val) continue;
+				if (!fitsPattern(field.pattern, val)) {
+					setError(t('sources.fieldFormat', {name: label(field)}));
+					return;
+				}
 
 				if (field.field_type === 'integer' && val) {
 					config[field.key] = parseInt(val, 10);

@@ -527,6 +527,38 @@ fn manifests_carry_translated_store_texts_and_config_labels() {
 	);
 }
 
+/// A config field's `pattern` must match the whole value, and a manifest whose pattern does not
+/// compile is refused when it is parsed, so `wing adapter validate` catches it.
+#[test]
+fn config_patterns_match_whole_values_and_bad_ones_are_refused() {
+	let field = |pattern: &str| {
+		MANIFEST.replace(
+			"[adapter.runtime]",
+			&format!(
+				"[[adapter.config]]\nkey = \"username\"\nname = \"User name\"\npattern = '{pattern}'\n\n[adapter.runtime]"
+			),
+		)
+	};
+	let parsed = wing_archive::adapter::script::AdapterManifest::parse(&field(
+		"[A-Za-z0-9]+(-[A-Za-z0-9]+)*",
+	))
+	.unwrap();
+	let username = &parsed.adapter.config[0];
+	assert!(username.fits_pattern("bernardopg"));
+	assert!(username.fits_pattern("octo-cat"));
+	assert!(!username.fits_pattern("bernardo pg"));
+	assert!(!username.fits_pattern("-octocat"));
+	assert!(!username.fits_pattern("https://github.com/octocat"));
+
+	let error = wing_archive::adapter::script::AdapterManifest::parse(&field("[unclosed"))
+		.unwrap_err()
+		.to_string();
+	assert!(
+		error.contains("config field username has an invalid pattern"),
+		"{error}"
+	);
+}
+
 /// `[search] date_field` names the column the item list shows as each item's date.
 #[tokio::test]
 async fn listed_items_carry_the_search_date_field() {

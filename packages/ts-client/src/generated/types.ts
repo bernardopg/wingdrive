@@ -40,6 +40,8 @@ export type AdapterConfigField = {
 	default: string | null,
 	/**  `folder` or `file` when the field holds a path, so the form can offer a picker. */
 	path_type: string | null,
+	/**  A regular expression the whole value must match; `sources.create` refuses one that does not. */
+	pattern: string | null,
 	/**  Values the adapter found on this machine, best first; the form pre-fills the first. */
 	suggestions: string[],
 	/**  `name` and `description` in other languages, keyed by language code (`pt`). */

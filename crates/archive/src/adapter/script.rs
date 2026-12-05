@@ -178,6 +178,25 @@ pub struct ConfigField {
 	pub options: Vec<String>,
 	#[serde(default)]
 	pub path_type: Option<String>,
+	/// A regular expression the whole value must match (Rust `regex` syntax). `sources.create`
+	/// and `sources.update` refuse a value that does not, naming the field.
+	#[serde(default)]
+	pub pattern: Option<String>,
+}
+
+impl ConfigField {
+	/// Whether `value` matches the field's `pattern` from start to end. A field without one
+	/// takes any value; a pattern that does not compile was refused when the manifest was parsed.
+	pub fn fits_pattern(&self, value: &str) -> bool {
+		let Some(pattern) = self.pattern.as_deref() else {
+			return true;
+		};
+		anchored(pattern).is_ok_and(|regex| regex.is_match(value))
+	}
+}
+
+fn anchored(pattern: &str) -> std::result::Result<regex::Regex, regex::Error> {
+	regex::Regex::new(&format!("^(?:{pattern})$"))
 }
 
 fn default_config_type() -> String {
@@ -194,6 +213,7 @@ impl AdapterManifest {
 			.map_err(|e| Error::SchemaParse(format!("adapter.toml: {e}")))?;
 		manifest.raw_toml = toml_str.to_string();
 		manifest.check_runtime()?;
+		manifest.check_patterns()?;
 		Ok(manifest)
 	}
 
@@ -230,6 +250,20 @@ impl AdapterManifest {
 				"adapter.toml: {} needs runtime.command (or contract = 1 with kind and entry)",
 				meta.id
 			)));
+		}
+		Ok(())
+	}
+
+	fn check_patterns(&self) -> Result<()> {
+		for field in &self.adapter.config {
+			if let Some(pattern) = field.pattern.as_deref() {
+				anchored(pattern).map_err(|e| {
+					Error::SchemaParse(format!(
+						"adapter.toml: {} config field {} has an invalid pattern: {e}",
+						self.adapter.id, field.key
+					))
+				})?;
+			}
 		}
 		Ok(())
 	}

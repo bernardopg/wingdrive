@@ -27,6 +27,9 @@ tar             = "0.4"
 sha2            = "0.11"
 hex             = "0.4"
 
+# Config field `pattern` checks
+regex = "1"
+
 # Contract harness: each case syncs into its own temporary source
 tempfile = { workspace = true }
 

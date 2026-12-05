@@ -312,6 +312,7 @@
 		"byAuthor": "by {{author}}",
 		"nameRequired": "Source name is required",
 		"fieldRequired": "{{name}} is required",
+		"fieldFormat": "{{name}} is not in the expected format",
 		"created": "Source created. Sync is running in the background — check the job manager for progress.",
 		"configLoadFailed": "Failed to load config: {{error}}",
 		"added": "Source added",

@@ -24,6 +24,18 @@ the list with its date, its id in the service and its whole text.
   <img src="/public/WingAdapterObsidianItem.webp" alt="Garden notes source listing five notes, with the Tomatoes note open beside the list" />
 </Frame>
 
+An adapter that reaches the network says which hosts, and holds its token as a secret: the GitHub
+adapter connects only to `api.github.com` and reads only the GitHub CLI's `hosts.yml`, to fill in
+the user name.
+
+<Frame caption="The GitHub adapter after installing it from the store.">
+  <img src="/public/WingAdapterGitHubInstall.webp" alt="GitHub adapter 1.2.0 installed, listing hosts.yml, api.github.com and the token secret" />
+</Frame>
+
+<Frame caption="A pull request from a GitHub source with 5,273 items, opened beside the list.">
+  <img src="/public/WingAdapterGitHubItem.webp" alt="GitHub source listing pull requests by date, with one pull request open showing its repository, date, id and text" />
+</Frame>
+
 This page is the contract an adapter follows. `ScriptAdapter` in `crates/archive/src/adapter/script.rs`
 implements it.
 
@@ -103,6 +115,18 @@ date_field = "modified"
 contract is newer than its own. Folders without `contract` are contract 0 prototypes, which run
 `runtime.command` through `sh -c`, inherit the daemon's environment and receive only the config on
 stdin. Nothing in the store is contract 0.
+
+Each `[[adapter.config]]` field is a line in the form that adds a source. WingDrive checks the
+values before the source exists, and the error names the field:
+
+| Key | Check |
+|---|---|
+| `required = true` | the field has a value, or the manifest gives a `default` |
+| `path_type = "folder"` or `"file"` | the value is an absolute path (or starts with `~/`) to a folder or file on this device; the form offers a picker |
+| `pattern = "<regex>"` | the whole value matches the regular expression, in Rust `regex` syntax (no look-around or back-references); `[A-Za-z0-9]+(-[A-Za-z0-9]+)*` takes `octo-cat` and refuses `octo cat` |
+
+A pattern that does not compile makes the manifest invalid, so `wing adapter validate` reports it.
+WingDrive 3.13 and earlier ignore `pattern`; the adapter still has to reject a bad value itself.
 
 Field types are `string`, `text`, `integer`, `float`, `boolean`, `datetime` and `json`. Each model
 becomes a table keyed by `external_id`. `many_to_many` creates a junction table; a model related
