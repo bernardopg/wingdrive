@@ -67,6 +67,13 @@ export function ServicesSettings() {
           onChange={(value) => save({ volume_monitoring_enabled: value })}
         />
         <SwitchRow
+          label={t("services.autoMount")}
+          hint={t("services.autoMountHint")}
+          checked={services?.auto_mount_removable ?? true}
+          disabled={!config || isSaving || services?.volume_monitoring_enabled === false}
+          onChange={(value) => save({ auto_mount_removable: value })}
+        />
+        <SwitchRow
           label={t("services.fsWatcher")}
           hint={t("services.fsWatcherHint")}
           checked={services?.fs_watcher_enabled ?? true}

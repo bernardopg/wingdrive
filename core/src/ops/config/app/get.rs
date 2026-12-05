@@ -102,6 +102,7 @@ pub struct ServiceConfigOutput {
 	pub volume_monitoring_enabled: bool,
 	pub fs_watcher_enabled: bool,
 	pub statistics_listener_enabled: bool,
+	pub auto_mount_removable: bool,
 }
 
 /// Logging configuration output
@@ -176,6 +177,7 @@ impl From<&AppConfig> for AppConfigOutput {
 				volume_monitoring_enabled: config.services.volume_monitoring_enabled,
 				fs_watcher_enabled: config.services.fs_watcher_enabled,
 				statistics_listener_enabled: config.services.statistics_listener_enabled,
+				auto_mount_removable: config.services.auto_mount_removable,
 			},
 			logging: LoggingConfigOutput {
 				main_filter: config.logging.main_filter.clone(),

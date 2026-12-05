@@ -390,6 +390,14 @@ pub enum Event {
 		installed: Vec<crate::ops::adapters::store::AdapterUpdateNotice>,
 	},
 
+	// Drive events
+	/// A drive was plugged in, pulled out, mounted or unmounted, so the list of drives that can
+	/// be mounted (`volumes.drives`) changed. Mounted volumes change through `ResourceChanged`.
+	DrivesChanged {
+		/// Drives plugged in and not mounted now.
+		unmounted: u32,
+	},
+
 	// Custom events for extensibility
 	Custom {
 		event_type: String,

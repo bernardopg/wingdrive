@@ -48,6 +48,9 @@ pub struct SettingsSetArgs {
 	/// Keep library statistics up to date
 	#[arg(long)]
 	pub statistics_listener: Option<bool>,
+	/// Mount USB drives and SD cards as soon as they are plugged in (Linux)
+	#[arg(long)]
+	pub auto_mount: Option<bool>,
 	/// Write a log file for each job
 	#[arg(long)]
 	pub job_logging: Option<bool>,
@@ -112,6 +115,7 @@ impl SettingsSetArgs {
 			volume_monitoring_enabled: self.volume_monitoring,
 			fs_watcher_enabled: self.fs_watcher,
 			statistics_listener_enabled: self.statistics_listener,
+			auto_mount_removable: self.auto_mount,
 			job_logging_enabled: self.job_logging,
 			job_logging_include_debug: self.job_logging_debug,
 			proxy_pairing_auto_accept_vouched: self.auto_accept_vouched,
@@ -181,6 +185,7 @@ fn print_settings(o: &AppConfigOutput) {
 		"statistics-listener: {}",
 		o.services.statistics_listener_enabled
 	);
+	println!("auto-mount: {}", o.services.auto_mount_removable);
 	println!("job-logging: {}", o.job_logging.enabled);
 	println!("job-logging-debug: {}", o.job_logging.include_debug);
 	println!(

@@ -17,6 +17,10 @@ use wing_core::ops::volumes::{
 	refresh::VolumeRefreshInput, track::VolumeTrackInput, untrack::VolumeUntrackInput,
 };
 
+use wing_core::ops::volumes::drives::{
+	DrivesInput, DrivesOutput, MountDriveInput, MountDriveOutput,
+};
+
 use self::args::*;
 
 #[derive(Subcommand, Debug)]
@@ -40,8 +44,15 @@ pub enum VolumeCmd {
 		/// Volume ID from `wing volume list`
 		volume_id: uuid::Uuid,
 	},
-	/// Safely eject a removable volume
+	/// Safely eject a removable volume: unmount it and power off its drive
 	Eject { fingerprint: String },
+	/// List drives that are plugged in but not mounted (Linux)
+	Drives,
+	/// Mount a drive from `wing volume drives` and print where it was mounted
+	Mount {
+		/// Block device, such as /dev/sdb1
+		device: String,
+	},
 	/// Recount how much data only each volume holds
 	Refresh {
 		/// Recount even when the numbers are recent
@@ -149,6 +160,16 @@ pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
 				}
 			});
 		}
+		VolumeCmd::Drives => {
+			let out: DrivesOutput = execute_query!(ctx, DrivesInput {});
+			print_output!(ctx, &out, print_drives);
+		}
+		VolumeCmd::Mount { device } => {
+			let out: MountDriveOutput = execute_action!(ctx, MountDriveInput { device });
+			print_output!(ctx, &out, |o: &MountDriveOutput| {
+				println!("Mounted {} at {}", o.device, o.mount_point);
+			});
+		}
 		VolumeCmd::Refresh { force } => {
 			let out: VolumeRefreshOutput = execute_action!(ctx, VolumeRefreshInput { force });
 			print_output!(ctx, &out, |o: &VolumeRefreshOutput| {
@@ -222,5 +243,57 @@ fn format_bytes(bytes: u64) -> String {
 		format!("{} {}", bytes, UNITS[unit])
 	} else {
 		format!("{:.2} {}", value, UNITS[unit])
+	}
+}
+
+fn print_drives(out: &DrivesOutput) {
+	if out.drives.is_empty() {
+		println!("No drives waiting to be mounted.");
+	}
+	for drive in &out.drives {
+		println!(
+			"{}  {}  {}  {}{}",
+			drive.device,
+			drive.label.as_deref().unwrap_or("-"),
+			drive.file_system,
+			human_bytes(drive.size),
+			if drive.removable { "  removable" } else { "" }
+		);
+	}
+	println!(
+		"Automatic mounting of removable drives: {}",
+		if out.auto_mount_removable {
+			"on"
+		} else {
+			"off"
+		}
+	);
+}
+
+fn human_bytes(bytes: u64) -> String {
+	const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+	let mut value = bytes as f64;
+	let mut unit = 0;
+	while value >= 1000.0 && unit < UNITS.len() - 1 {
+		value /= 1000.0;
+		unit += 1;
+	}
+	if unit == 0 {
+		format!("{bytes} B")
+	} else {
+		format!("{value:.1} {}", UNITS[unit])
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::human_bytes;
+
+	#[test]
+	fn drive_sizes_read_like_a_disk_label() {
+		assert_eq!(human_bytes(512), "512 B");
+		assert_eq!(human_bytes(30_000_000_000), "30.0 GB");
+		assert_eq!(human_bytes(512_110_190_592), "512.1 GB");
+		assert_eq!(human_bytes(2_000_000_000_000), "2.0 TB");
 	}
 }

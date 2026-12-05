@@ -533,6 +533,9 @@ fn summarize_event(event: &Event) -> String {
 				),
 			}
 		}
+		Event::DrivesChanged { unmounted } => {
+			format!("Drives changed: {unmounted} not mounted")
+		}
 	}
 }
 
@@ -741,6 +744,10 @@ mod tests {
 			installed: vec![notice("notes")],
 		};
 		assert!(summarize_event(&both).contains("; updated: notes"));
+		assert_eq!(
+			summarize_event(&Event::DrivesChanged { unmounted: 2 }),
+			"Drives changed: 2 not mounted"
+		);
 	}
 
 	#[test]

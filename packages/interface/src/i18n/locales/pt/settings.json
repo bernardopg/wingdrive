@@ -173,6 +173,8 @@
 		"networkingHint": "Ativar rede P2P e pareamento de dispositivos",
 		"volumeMonitoring": "Monitoramento de volumes",
 		"volumeMonitoringHint": "Monitorar volumes conectados e desconectados",
+		"autoMount": "Montar mídias removíveis automaticamente",
+		"autoMountHint": "Monta pendrives e cartões SD assim que são conectados (Linux)",
 		"fsWatcher": "Observador do sistema de arquivos",
 		"fsWatcherHint": "Observar alterações de arquivos nos locais rastreados",
 		"statistics": "Estatísticas da biblioteca",

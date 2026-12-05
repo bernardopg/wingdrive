@@ -124,7 +124,7 @@ impl VolumeClassifier for LinuxClassifier {
 			}
 
 			// External/removable media
-			path if path.starts_with("/media/")
+			path if crate::volume::utils::is_removable_media_mount(&info.mount_point)
 				|| path.starts_with("/mnt/")
 				|| info.is_removable.unwrap_or(false) =>
 			{
@@ -230,6 +230,7 @@ mod tests {
 			(info("/dev/shm", ext4()), VolumeType::System),
 			(info("/boot/efi", ext4()), VolumeType::System),
 			(info("/media/usb", ext4()), VolumeType::External),
+			(info("/run/media/ana/USB", ext4()), VolumeType::External),
 			(info("/mnt/backup", ext4()), VolumeType::External),
 			(removable(info("/srv/card", ext4())), VolumeType::External),
 			(

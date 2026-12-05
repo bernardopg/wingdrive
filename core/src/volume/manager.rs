@@ -6,6 +6,7 @@ use crate::infra::sync::ChangeType;
 use crate::library::LibraryManager;
 use crate::volume::{
 	detection,
+	drives::{self, UnmountedDrive},
 	error::{VolumeError, VolumeResult},
 	types::{
 		TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeInfo,
@@ -19,6 +20,7 @@ use sea_orm::ExprTrait;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration as StdDuration;
 use tokio::{fs, sync::RwLock, time::Duration};
@@ -90,7 +92,21 @@ pub struct VolumeManager {
 
 	/// Weak reference to library manager for database operations
 	library_manager: Arc<RwLock<Option<Weak<LibraryManager>>>>,
+
+	/// Mount a removable drive as soon as it is plugged in (`services.auto_mount_removable`).
+	auto_mount_removable: Arc<AtomicBool>,
+
+	/// Drives plugged in but not mounted, from the last scan.
+	unmounted_drives: Arc<RwLock<Vec<UnmountedDrive>>>,
 }
+
+/// How often Linux checks `/proc/self/mounts` and `/sys/class/block` for a drive that was
+/// plugged in, pulled out, mounted or unmounted.
+const DRIVE_POLL: Duration = Duration::from_secs(2);
+
+/// Scans after a change: a new partition gets its filesystem type from udev a moment after it
+/// appears, and another automounter may be mounting it at the same time.
+const DRIVE_SETTLE_SCANS: u8 = 3;
 
 impl VolumeManager {
 	/// Create a new VolumeManager instance
@@ -109,7 +125,69 @@ impl VolumeManager {
 			is_monitoring: Arc::new(RwLock::new(false)),
 			volume_watcher: Arc::new(RwLock::new(None)),
 			library_manager: Arc::new(RwLock::new(None)),
+			auto_mount_removable: Arc::new(AtomicBool::new(true)),
+			unmounted_drives: Arc::new(RwLock::new(Vec::new())),
 		}
+	}
+
+	/// Turn mounting removable drives on plug in on or off.
+	pub fn set_auto_mount_removable(&self, enabled: bool) {
+		self.auto_mount_removable.store(enabled, Ordering::Relaxed);
+	}
+
+	/// Whether removable drives mount on their own when plugged in.
+	pub fn auto_mount_removable(&self) -> bool {
+		self.auto_mount_removable.load(Ordering::Relaxed)
+	}
+
+	/// Drives plugged in but not mounted, removable ones first.
+	pub async fn unmounted_drives(&self) -> Vec<UnmountedDrive> {
+		self.unmounted_drives.read().await.clone()
+	}
+
+	/// Mount a drive that is plugged in and not mounted, and return where it was mounted.
+	pub async fn mount_drive(self: &Arc<Self>, device: &str) -> Result<PathBuf, String> {
+		if !drives::is_device_path(device) {
+			return Err(format!("{device} is not a device path"));
+		}
+		let devices = drives::block_devices().await;
+		if !drives::unmounted_drives(&devices)
+			.iter()
+			.any(|drive| drive.device == device)
+		{
+			return Err(format!("{device} is not a drive that can be mounted"));
+		}
+		let mount_point = drives::mount(device).await?;
+		info!("Mounted {} at {}", device, mount_point.display());
+		self.refresh_after_mount_change().await;
+		Ok(mount_point)
+	}
+
+	/// Refresh the volumes and the drive list right after a mount or an eject, instead of
+	/// waiting for the next poll.
+	pub async fn refresh_after_mount_change(self: &Arc<Self>) {
+		if let Err(e) = self.refresh_volumes().await {
+			warn!("Volume refresh after a mount change failed: {}", e);
+		}
+		let devices = drives::block_devices().await;
+		Self::store_drives(&self.unmounted_drives, &self.events, &devices).await;
+	}
+
+	/// Keep the drive list from `devices` and tell clients when it changed.
+	async fn store_drives(
+		store: &RwLock<Vec<UnmountedDrive>>,
+		events: &EventBus,
+		devices: &[drives::BlockDevice],
+	) -> Vec<UnmountedDrive> {
+		let list = drives::unmounted_drives(devices);
+		let mut current = store.write().await;
+		if *current != list {
+			*current = list.clone();
+			events.emit(Event::DrivesChanged {
+				unmounted: list.len() as u32,
+			});
+		}
+		list
 	}
 
 	/// Set the library manager reference
@@ -461,6 +539,10 @@ impl VolumeManager {
 		// Start file system watcher for real-time detection
 		self.start_volume_watcher().await;
 
+		// Notice drives being plugged in, mounted and pulled out within seconds
+		#[cfg(target_os = "linux")]
+		self.start_drive_poll();
+
 		// Continue with existing timer-based monitoring as fallback
 		let volumes = self.volumes.clone();
 		let path_cache = self.path_cache.clone();
@@ -498,6 +580,83 @@ impl VolumeManager {
 			}
 
 			info!("Volume monitoring stopped");
+		});
+	}
+
+	/// Poll the mount table and the block devices, refresh the volumes when either changes, and
+	/// mount removable drives that were plugged in since the last scan.
+	///
+	/// UDisks2 mounts under `/run/media/<user>`, which the directory watcher does not see, and a
+	/// drive that is plugged in but not mounted shows up only in `/sys/class/block`.
+	#[cfg(target_os = "linux")]
+	fn start_drive_poll(&self) {
+		let volumes = self.volumes.clone();
+		let path_cache = self.path_cache.clone();
+		let events = self.events.clone();
+		let config = self.config.clone();
+		let library_manager = self.library_manager.clone();
+		let device_id = self.device_id;
+		let is_monitoring = self.is_monitoring.clone();
+		let unmounted = self.unmounted_drives.clone();
+		let auto_mount = self.auto_mount_removable.clone();
+
+		tokio::spawn(async move {
+			let devices = drives::block_devices().await;
+			// Drives already plugged in at start are left as they are.
+			let mut known = drives::known_filesystems(&devices);
+			Self::store_drives(&unmounted, &events, &devices).await;
+			let mut signature = drives::mount_signature();
+			let mut settle = 0u8;
+			let mut tick = tokio::time::interval(DRIVE_POLL);
+
+			while *is_monitoring.read().await {
+				tick.tick().await;
+				let current = drives::mount_signature();
+				if current != signature {
+					signature = current;
+					settle = DRIVE_SETTLE_SCANS;
+				}
+				if settle == 0 {
+					continue;
+				}
+				settle -= 1;
+
+				if let Err(e) = Self::refresh_volumes_internal(
+					device_id,
+					&volumes,
+					&path_cache,
+					&events,
+					&config,
+					&library_manager,
+					None,
+				)
+				.await
+				{
+					error!("Error during drive-triggered volume refresh: {}", e);
+				}
+				let devices = drives::block_devices().await;
+				let list = Self::store_drives(&unmounted, &events, &devices).await;
+				let plugged_in: Vec<String> = list
+					.iter()
+					.filter(|drive| drive.removable && !known.contains(&drive.device))
+					.map(|drive| drive.device.clone())
+					.collect();
+				known = drives::known_filesystems(&devices);
+
+				if !auto_mount.load(Ordering::Relaxed) {
+					continue;
+				}
+				for device in plugged_in {
+					match drives::mount(&device).await {
+						Ok(path) => {
+							info!("Mounted {} at {}", device, path.display());
+							settle = std::cmp::max(settle, 1);
+						}
+						// Another automounter (udiskie, a desktop) may have mounted it first.
+						Err(e) => debug!("Did not mount {}: {}", device, e),
+					}
+				}
+			}
 		});
 	}
 

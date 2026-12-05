@@ -676,6 +676,32 @@ async fn volume_commands_reach_their_operations() {
 	)
 	.await;
 	assert_eq!(req[1]["scope"], "Current");
+	for drives in [
+		json!([]),
+		json!([{"device":"/dev/sdc1","label":"PHOTOS","file_system":"exfat","size":30000000000_u64,"removable":true},
+			{"device":"/dev/nvme0n1p2","label":null,"file_system":"ntfs","size":512000000000_u64,"removable":false}]),
+	] {
+		let req = ok(
+			&["wing", "volume", "drives"],
+			vec![success(
+				"query:volumes.drives",
+				lib(),
+				json!({"drives":drives,"auto_mount_removable":true}),
+			)],
+		)
+		.await;
+		assert_eq!(req[1], json!({}));
+	}
+	let req = ok(
+		&["wing", "volume", "mount", "/dev/sdc1"],
+		vec![success(
+			"action:volumes.mount.input",
+			lib(),
+			json!({"device":"/dev/sdc1","mount_point":"/run/media/ana/PHOTOS"}),
+		)],
+	)
+	.await;
+	assert_eq!(req[1]["device"], "/dev/sdc1");
 }
 
 #[tokio::test]

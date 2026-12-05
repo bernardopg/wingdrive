@@ -222,6 +222,7 @@ impl TestConfigBuilder {
 				volume_monitoring_enabled: self.volume_monitoring_enabled,
 				fs_watcher_enabled: self.fs_watcher_enabled,
 				statistics_listener_enabled: self.statistics_listener_enabled,
+				auto_mount_removable: false,
 			},
 			logging: crate::config::app_config::LoggingConfig::default(),
 			proxy_pairing: crate::config::app_config::ProxyPairingConfig::default(),

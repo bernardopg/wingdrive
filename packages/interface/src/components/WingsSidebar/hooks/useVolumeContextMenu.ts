@@ -11,8 +11,41 @@ import {
 	type ContextMenuItem,
 	type ContextMenuResult
 } from '../../../hooks/useContextMenu';
+import { toast } from '@wingdrive/primitives';
 import { useLibraryMutation } from '../../../contexts/WingDriveContext';
 import {useTranslation} from '../../../i18n';
+import { useSidebarNavigate } from '../../TabManager/useSidebarNavigate';
+
+/** Whether a volume offers Eject: a mounted external drive (USB, SD card, removable disk). */
+export function canEject(volume: Volume) {
+	return volume.mount_type === 'External' && volume.is_mounted === true;
+}
+
+/**
+ * Ejects a volume: unmounts it and, for a removable drive, powers it off so it can be pulled
+ * out. Says so either way, and leaves a tab that was showing the drive.
+ */
+export function useEjectVolume() {
+	const { t } = useTranslation('navigation');
+	const ejectVolume = useLibraryMutation('volumes.eject');
+	const navigate = useSidebarNavigate();
+
+	return async (volume: Volume) => {
+		const name = volume.display_name || volume.name;
+		try {
+			const result = await ejectVolume.mutateAsync({ fingerprint: volume.fingerprint });
+			if (!result.success) {
+				toast.error(t('drives.ejectFailed', { name, error: result.message ?? '' }));
+				return;
+			}
+			toast.success(t('drives.ejected', { name }));
+			const mount = volume.mount_point;
+			if (mount && decodeURIComponent(window.location.href).includes(mount)) navigate('/');
+		} catch (error) {
+			toast.error(t('drives.ejectFailed', { name, error: String(error) }));
+		}
+	};
+}
 
 interface UseVolumeContextMenuOptions {
 	volume: Volume;
@@ -36,9 +69,7 @@ const {t} = useTranslation('navigation');
 	const untrackVolume = useLibraryMutation('volumes.untrack');
 	const speedTestVolume = useLibraryMutation('volumes.speed_test');
 	const indexVolume = useLibraryMutation('volumes.index');
-	const ejectVolume = useLibraryMutation('volumes.eject');
-
-	const isRemovable = volume.mount_type === 'External';
+	const eject = useEjectVolume();
 
 	const items: ContextMenuItem[] = [
 		{
@@ -112,21 +143,8 @@ const {t} = useTranslation('navigation');
 		{
 			icon: EjectSimple,
 			label: t('contextMenu.eject'),
-			onClick: async () => {
-				try {
-					const result = await ejectVolume.mutateAsync({
-						fingerprint: volume.fingerprint
-					});
-					if (result.success) {
-						console.log('Volume ejected successfully');
-					} else {
-						console.error('Eject failed:', result.message);
-					}
-				} catch (err) {
-					console.error('Failed to eject volume:', err);
-				}
-			},
-			condition: () => isRemovable && volume.is_mounted === true
+			onClick: () => eject(volume),
+			condition: () => canEject(volume)
 		}
 	];
 

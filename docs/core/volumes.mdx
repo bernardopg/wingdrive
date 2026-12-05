@@ -257,6 +257,41 @@ Uses `diskutil` and `df` to detect APFS volumes and identify SSD/HDD types.
 ### Linux
 Parses `/sys/block/` and `df` output for filesystem and disk type information.
 
+#### Removable drives
+
+USB drives, SD cards and external disks work the way they do in other file managers:
+
+- **Plugging in.** Every 2 seconds the daemon compares `/proc/self/mounts` and the names in
+  `/sys/class/block`. When either changes it refreshes the volumes and lists the block devices
+  with `lsblk`. A removable or hot-pluggable partition that was not there before mounts at once
+  through UDisks2 (`udisksctl mount`), under `/run/media/<user>/<label>`, without a password.
+  Turn this off in **Settings > Services > Mount removable drives automatically**, or with
+  `wing settings set --auto-mount false`. Drives already plugged in when the daemon starts, and
+  drives you unmounted, are left as they are. Another automounter (udiskie, a desktop session)
+  mounting the drive first is fine.
+- **Volumes.** Drives mounted under `/run/media/` or `/media/` are external volumes: they show
+  under **Volumes** in the sidebar, whoever mounted them.
+- **Not mounted.** Partitions with a filesystem that nothing mounted (a second internal disk, a
+  Windows partition, a USB drive with automatic mounting off) are listed below the volumes, dimmed,
+  by label or by size ("477 GB Volume"). Clicking one mounts it and opens it. An internal disk asks
+  for the administrator password through the session's polkit agent. EFI, Microsoft reserved and
+  Windows recovery partitions, swap, encrypted (LUKS), LVM and RAID members are not listed.
+- **Eject.** The eject button next to an external volume, or **Eject** in its context menu,
+  unmounts it through UDisks2 (`udisksctl unmount`, no root needed) and powers off the disk when
+  it is removable and nothing else on it is mounted, so it can be pulled out. A volume without a
+  device path, such as a network mount, falls back to `umount`. Filesystem roots, `/home` and
+  system volumes are never ejected.
+
+| RPC | Kind | What it does |
+|---|---|---|
+| `volumes.drives` | core query | Drives plugged in but not mounted, and whether automatic mounting is on |
+| `volumes.mount` | core action | Mounts one of them by device path (`/dev/sdb1`) and returns the mount point |
+| `volumes.eject` | library action | Unmounts a volume and powers off its removable disk |
+
+`Event::DrivesChanged { unmounted }` fires when the list of drives that can be mounted changes;
+mounted volumes change through `ResourceChanged` like any other volume. UDisks2 (`udisks2`
+package) must be installed; without it, mounting and ejecting report that `udisksctl` is missing.
+
 ### Windows
 Uses PowerShell cmdlets for volume enumeration (implementation pending).
 

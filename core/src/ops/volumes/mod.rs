@@ -9,6 +9,7 @@
 //! - Ejecting removable volumes
 
 pub mod add_cloud;
+pub mod drives;
 pub mod eject;
 pub mod index;
 pub mod list;

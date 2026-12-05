@@ -256,7 +256,9 @@ fn determine_mount_type(mount_point: &str, device: &str) -> MountType {
 		MountType::System
 	} else if device.starts_with("//") || device.contains("nfs") {
 		MountType::Network
-	} else if mount_point.starts_with("/media/") || mount_point.starts_with("/mnt/") {
+	} else if utils::is_removable_media_mount(std::path::Path::new(mount_point))
+		|| mount_point.starts_with("/mnt/")
+	{
 		MountType::External
 	} else {
 		MountType::System
@@ -522,6 +524,7 @@ mod tests {
 			("/srv/share", "//nas/share", MountType::Network),
 			("/srv/nfs", "nas:/export/nfs", MountType::Network),
 			("/media/usb", "/dev/sdb1", MountType::External),
+			("/run/media/ana/USB", "/dev/sdb1", MountType::External),
 			("/mnt/disk", "/dev/sdc1", MountType::External),
 			("/srv/data", "/dev/sdd1", MountType::System),
 		];
