@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "errors": [],
+  "checked_components": [
+    "cli",
+    "core",
+    "crates",
+    "desktop",
+    "interface",
+    "mobile",
+    "packages",
+    "server",
+    "ts-client"
+  ],
+  "changed_lines": {
+    "considered_lines": 2577,
+    "covered_lines": 2166,
+    "percent": 84.1,
+    "uncovered_examples": [
+      "apps/cli/src/domains/adapter/mod.rs:93",
+      "apps/cli/src/domains/adapter/mod.rs:122",
+      "apps/cli/src/domains/adapter/mod.rs:149",
+      "apps/cli/src/domains/adapter/mod.rs:152",
+      "apps/cli/src/domains/adapter/mod.rs:260",
+      "apps/cli/src/domains/adapter/mod.rs:270",
+      "apps/cli/src/domains/adapter/mod.rs:273",
+      "apps/cli/src/domains/adapters/mod.rs:186",
+      "apps/cli/src/domains/adapters/mod.rs:231",
+      "apps/cli/src/domains/adapters/mod.rs:232",
+      "apps/cli/src/domains/adapters/mod.rs:233",
+      "apps/cli/src/domains/adapters/mod.rs:261",
+      "apps/cli/src/domains/adapters/mod.rs:275",
+      "apps/cli/src/domains/adapters/mod.rs:276",
+      "apps/cli/src/domains/adapters/mod.rs:408",
+      "apps/cli/src/domains/adapters/mod.rs:445",
+      "apps/cli/src/domains/file/more.rs:478",
+      "apps/cli/src/domains/file/more.rs:480",
+      "apps/cli/src/domains/file/more.rs:481",
+      "apps/cli/src/domains/volume/mod.rs:268"
+    ]
+  },
+  "summary_commit": "497456498e8c06a2d78314f47b70f545fbb77b1e",
+  "generated": "2026-12-06T15:59Z"
+}
