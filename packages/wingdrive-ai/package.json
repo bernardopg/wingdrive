@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.3",
-    "@tanstack/react-virtual": "^3.14.28",
+    "@tanstack/react-virtual": "^3.14.32",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
