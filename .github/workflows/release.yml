@@ -83,7 +83,7 @@ jobs:
             > "$RUNNER_TEMP/disk-cleanup.log" 2>&1 &
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.4'
+          bun-version: '1.4.5'
       - uses: ./.github/actions/setup-rust
         with:
           target: x86_64-unknown-linux-gnu
@@ -211,7 +211,7 @@ jobs:
             > "$RUNNER_TEMP/disk-cleanup.log" 2>&1 &
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.4'
+          bun-version: '1.4.5'
       - uses: ./.github/actions/setup-rust
         with:
           target: x86_64-unknown-linux-gnu
@@ -483,7 +483,7 @@ jobs:
           python3 release-tooling/scripts/release/notes.py "$RELEASE_TAG" dist "$GITHUB_REPOSITORY" release-notes.md
           echo "RELEASE_TITLE=WingDrive ${RELEASE_TAG#v}" >> "$GITHUB_ENV"
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TITLE }}

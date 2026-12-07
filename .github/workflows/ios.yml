@@ -31,7 +31,7 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.release-tag }}
-  BUN_VERSION: "1.4.4"
+  BUN_VERSION: "1.4.5"
   RUST_TARGET: aarch64-apple-ios
   IPHONEOS_DEPLOYMENT_TARGET: "18.0"
 

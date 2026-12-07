@@ -16,10 +16,6 @@ reason = "ruzstd via wasmer-compiler, which never decompresses; the fix needs wa
 # Rust
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2024-0429"
-reason = "glib 0.18.5 is patches/glib-0.18.5, which carries the upstream fix (patches/README.md). The lockfile still names 0.18.5."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0186"
 ignoreUntil = 2027-02-05
 reason = "memmap2 0.6.2 via wasmer's shared-buffer 0.1.4 (latest), which only calls Mmap::map. The unchecked ranges are in advise_range and flush_range. wasmer is pinned at 7.1, see core/Cargo.toml."
