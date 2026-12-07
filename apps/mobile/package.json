@@ -52,7 +52,7 @@
 		"expo-status-bar": "~58.0.4",
 		"expo-symbols": "~58.0.5",
 		"i18next": "^27.2.10",
-		"nativewind": "5.0.0-rc.1",
+		"nativewind": "5.0.0-rc.2",
 		"phosphor-react-native": "^3.0.6",
 		"react": "19.3.0",
 		"react-i18next": "^18.0.1",
