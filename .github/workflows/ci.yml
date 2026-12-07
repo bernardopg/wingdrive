@@ -304,7 +304,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Warm runs take about 35 minutes. A toolchain bump changes the cache key, so the
+    # first pull request after one builds cold (about 35 minutes of compiling alone).
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
