@@ -87,7 +87,7 @@ blake3 = "1.5"  # Content addressing
 bytes  = "1.7"  # Efficient byte buffers for I/O operations
 hex    = "0.4"  # Hex encoding for volume fingerprints
 md-5   = "0.11" # Compare local files with Google Drive's md5Checksum during sync
-notify = "8.2"  # File system watching
+notify = "9.0"  # File system watching
 sha2   = "0.11" # SHA-256 hashing for CAS IDs
 
 # Cloud storage integration
