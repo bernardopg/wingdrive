@@ -190,7 +190,7 @@ whoami    = "2.1"
 
 # Secure storage
 keyring = "4.2"  # Only for device key in keychain
-redb = "4.3"     # Encrypted KV store for library keys, credentials, etc.
+redb = "5.0"     # Encrypted KV store for library keys, credentials, etc.
 redb-legacy = { package = "redb", version = "2.6" }
 
 # CLI dependencies
