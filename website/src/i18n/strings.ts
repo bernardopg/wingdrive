@@ -156,7 +156,7 @@ const en = {
 		items: [
 			{ os: "Linux", s: "Supported", tone: "ok", d: "AppImage, .deb, Flatpak and AUR (wingdrive-bin, wingdrive-nightly)." },
 			{ os: "Windows 10 / 11", s: "Supported", tone: "ok", d: ".exe and .msi installers with signed updates. SmartScreen may warn on builds without Authenticode." },
-			{ os: "macOS", s: "Preview", tone: "warn", d: ".dmg for Apple silicon, signed ad hoc. Notarization and auto-updates are planned for milestone M3." },
+			{ os: "macOS", s: "Preview", tone: "warn", d: ".dmg for Apple silicon and Intel, signed ad hoc. Notarization and auto-updates are planned for milestone M3." },
 			{ os: "Server", s: "Supported", tone: "ok", d: "Docker image for x86_64 and ARM64, or the wing-server archive for Linux x86_64." },
 			{ os: "Android", s: "Supported", tone: "ok", d: "ARM64 APK: browse, copy, move and sync your files on Android." },
 		],
@@ -231,7 +231,7 @@ const en = {
 			s: "From source",
 			d: "Prebuilt, signed builds are planned for milestone M3. Until then, build from source:",
 			preview: "Preview",
-			dmg: "Apple silicon. Signed ad hoc, not yet notarized: after moving WingDrive to Applications, clear the download quarantine once.",
+			dmg: "Signed ad hoc, not yet notarized: after moving WingDrive to Applications, clear the download quarantine once.",
 		},
 		android: {
 			t: "Android",
@@ -531,7 +531,7 @@ const pt: Strings = {
 		items: [
 			{ os: "Linux", s: "Suportado", tone: "ok", d: "AppImage, .deb, Flatpak e AUR (wingdrive-bin, wingdrive-nightly)." },
 			{ os: "Windows 10 / 11", s: "Suportado", tone: "ok", d: "Instaladores .exe e .msi com atualização assinada. O SmartScreen pode avisar em versões sem Authenticode." },
-			{ os: "macOS", s: "Prévia", tone: "warn", d: ".dmg para Apple silicon, com assinatura ad hoc. Notarização e atualização automática estão planejadas para o marco M3." },
+			{ os: "macOS", s: "Prévia", tone: "warn", d: ".dmg para Apple silicon e Intel, com assinatura ad hoc. Notarização e atualização automática estão planejadas para o marco M3." },
 			{ os: "Servidor", s: "Suportado", tone: "ok", d: "Imagem Docker para x86_64 e ARM64, ou o arquivo wing-server para Linux x86_64." },
 			{ os: "Android", s: "Suportado", tone: "ok", d: "APK ARM64: navegue, copie, mova e sincronize seus arquivos no Android." },
 		],
@@ -606,7 +606,7 @@ const pt: Strings = {
 			s: "Pelo código-fonte",
 			d: "Builds prontos e assinados estão planejados para o marco M3. Até lá, compile pelo código-fonte:",
 			preview: "Prévia",
-			dmg: "Apple silicon. Assinado ad hoc, ainda sem notarização: depois de mover o WingDrive para Aplicativos, limpe a quarentena do download uma vez.",
+			dmg: "Assinado ad hoc, ainda sem notarização: depois de mover o WingDrive para Aplicativos, limpe a quarentena do download uma vez.",
 		},
 		android: {
 			t: "Android",

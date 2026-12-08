@@ -10,7 +10,7 @@ Get the latest build from [GitHub Releases](https://github.com/bernardopg/wingdr
   AUR packages see every mount; the Flatpak sandbox sees fewer volumes.
 - **Windows 10 and 11 (x64):** NSIS installer (`.exe`) or `.msi`. SmartScreen may warn on
   builds without Authenticode signing.
-- **macOS on Apple silicon, preview:** `.dmg`, signed ad hoc and not notarized yet. After copying
+- **macOS on Apple silicon or Intel, preview:** `.dmg` (`aarch64` or `x86_64`), signed ad hoc and not notarized yet. After copying
   the app to Applications, run `xattr -dr com.apple.quarantine /Applications/WingDrive.app` once.
   The macOS app does not update itself yet.
 - **Android (ARM64):** APK.

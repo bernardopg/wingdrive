@@ -6,6 +6,25 @@ struct OpenWithApp: Codable {
     let id: String
     let name: String
     let icon: String?
+    let isDefault: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case icon
+        case isDefault = "is_default"
+    }
+}
+
+func encodeJSON<T: Encodable>(_ value: T, fallback: String) -> SRString {
+    let json = (try? JSONEncoder().encode(value)) ?? Data()
+    return SRString(String(data: json, encoding: .utf8) ?? fallback)
+}
+
+/// Opening a missing file reports the file, like Windows and Linux, instead of a
+/// generic failure from Launch Services.
+func fileExists(_ url: URL) -> Bool {
+    FileManager.default.fileExists(atPath: url.path)
 }
 
 enum OpenResult: Codable {
@@ -84,76 +103,80 @@ func getAppsForPath(path: SRString) -> SRString {
         // Fallback for older macOS
         appURLs = getAppsLegacy(for: url)
     }
+    // The app a double click opens the file with.
+    let defaultAppURL = NSWorkspace.shared.urlForApplication(toOpen: url)?.standardizedFileURL
 
     // Filter to standard app directories
     // /Applications/ - user/admin installed apps
     // /System/Applications/ - system apps (macOS 10.15+)
     // ~/Applications/ - user-specific apps
+    // The default app is kept wherever it lives.
     let homeDir = FileManager.default.homeDirectoryForCurrentUser.path
     let validPrefixes = ["/Applications/", "/System/Applications/", "\(homeDir)/Applications/"]
 
-    let apps: [OpenWithApp] = appURLs
-        .filter { appURL in
-            validPrefixes.contains { appURL.path.hasPrefix($0) }
+    var seen = Set<String>()
+    var apps: [OpenWithApp] = []
+    for appURL in appURLs {
+        let isDefault = appURL.standardizedFileURL == defaultAppURL
+        guard isDefault || validPrefixes.contains(where: { appURL.path.hasPrefix($0) }),
+              let bundle = Bundle(url: appURL),
+              let bundleId = bundle.bundleIdentifier else {
+            continue
         }
-        .compactMap { appURL in
-            guard let bundle = Bundle(url: appURL),
-                  let bundleId = bundle.bundleIdentifier,
-                  let displayName = bundle.infoDictionary?["CFBundleDisplayName"] as? String
-                    ?? bundle.infoDictionary?["CFBundleName"] as? String else {
-                return nil
+        // Launch Services lists every copy of an app; the bundle ID opens one of them.
+        guard !seen.contains(bundleId) else {
+            if isDefault, let index = apps.firstIndex(where: { $0.id == bundleId }) {
+                let app = apps[index]
+                apps[index] = OpenWithApp(id: app.id, name: app.name, icon: nil, isDefault: true)
             }
-
-            return OpenWithApp(id: bundleId, name: displayName, icon: nil)
+            continue
         }
+        seen.insert(bundleId)
+        let name = bundle.infoDictionary?["CFBundleDisplayName"] as? String
+            ?? bundle.infoDictionary?["CFBundleName"] as? String
+            ?? FileManager.default.displayName(atPath: appURL.path)
+        apps.append(OpenWithApp(id: bundleId, name: name, icon: nil, isDefault: isDefault))
+    }
 
-    let json = (try? JSONEncoder().encode(apps)) ?? Data()
-    return SRString(String(data: json, encoding: .utf8) ?? "[]")
+    // The default first, then the others by name, as on Windows.
+    apps.sort { lhs, rhs in
+        if lhs.isDefault != rhs.isDefault {
+            return lhs.isDefault
+        }
+        return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+    }
+
+    return encodeJSON(apps, fallback: "[]")
 }
 
 @_cdecl("open_path_with_default")
 func openPathWithDefault(path: SRString) -> SRString {
     let url = URL(fileURLWithPath: path.toString())
-    
+    guard fileExists(url) else {
+        return encodeJSON(OpenResult.fileNotFound(path: url.path), fallback: "{}")
+    }
+
     let success = NSWorkspace.shared.open(url)
     let result = success
         ? OpenResult.success
         : OpenResult.platformError(message: "Failed to open file")
-    
-    let json = (try? JSONEncoder().encode(result)) ?? Data()
-    return SRString(String(data: json, encoding: .utf8) ?? "{}")
+
+    return encodeJSON(result, fallback: "{}")
 }
 
 @_cdecl("open_path_with_app")
 func openPathWithApp(path: SRString, appId: SRString) -> SRString {
     let fileURL = URL(fileURLWithPath: path.toString())
     let bundleId = appId.toString()
-    
+
     guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else {
-        let result = OpenResult.appNotFound(appId: bundleId)
-        let json = (try? JSONEncoder().encode(result)) ?? Data()
-        return SRString(String(data: json, encoding: .utf8) ?? "{}")
+        return encodeJSON(OpenResult.appNotFound(appId: bundleId), fallback: "{}")
     }
-    
-    let config = NSWorkspace.OpenConfiguration()
-    var openResult = OpenResult.success
-    let semaphore = DispatchSemaphore(value: 0)
-    
-    NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { _, error in
-        if let error = error {
-            openResult = OpenResult.platformError(message: error.localizedDescription)
-        }
-        semaphore.signal()
+    guard fileExists(fileURL) else {
+        return encodeJSON(OpenResult.fileNotFound(path: fileURL.path), fallback: "{}")
     }
-    
-    // Wait for completion with timeout
-    let timeoutResult = semaphore.wait(timeout: .now() + 5)
-    if timeoutResult == .timedOut {
-        openResult = OpenResult.platformError(message: "Operation timed out after 5 seconds")
-    }
-    
-    let json = (try? JSONEncoder().encode(openResult)) ?? Data()
-    return SRString(String(data: json, encoding: .utf8) ?? "{}")
+
+    return encodeJSON(open([fileURL], withApplicationAt: appURL), fallback: "{}")
 }
 
 @_cdecl("open_paths_with_app")
@@ -161,33 +184,41 @@ func openPathsWithApp(paths: SRString, appId: SRString) -> SRString {
     let pathStrings = paths.toString().split(separator: "\0")
     let fileURLs = pathStrings.map { URL(fileURLWithPath: String($0)) }
     let bundleId = appId.toString()
-    
+
     guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else {
         let results = fileURLs.map { _ in OpenResult.appNotFound(appId: bundleId) }
-        let json = (try? JSONEncoder().encode(results)) ?? Data()
-        return SRString(String(data: json, encoding: .utf8) ?? "{}")
+        return encodeJSON(results, fallback: "[]")
     }
-    
+
+    // Missing files are reported one by one; the others open together in one launch.
+    let existing = fileURLs.filter(fileExists)
+    let openResult = existing.isEmpty ? OpenResult.success : open(existing, withApplicationAt: appURL)
+
+    let results = fileURLs.map { url in
+        fileExists(url) ? openResult : OpenResult.fileNotFound(path: url.path)
+    }
+    return encodeJSON(results, fallback: "[]")
+}
+
+/// Opens the files in the app and waits up to 5 seconds for Launch Services to answer.
+func open(_ fileURLs: [URL], withApplicationAt appURL: URL) -> OpenResult {
     let config = NSWorkspace.OpenConfiguration()
     var openResult = OpenResult.success
     let semaphore = DispatchSemaphore(value: 0)
-    
+
     NSWorkspace.shared.open(fileURLs, withApplicationAt: appURL, configuration: config) { _, error in
         if let error = error {
             openResult = OpenResult.platformError(message: error.localizedDescription)
         }
         semaphore.signal()
     }
-    
+
     // Wait for completion with timeout
     let timeoutResult = semaphore.wait(timeout: .now() + 5)
     if timeoutResult == .timedOut {
         openResult = OpenResult.platformError(message: "Operation timed out after 5 seconds")
     }
-    
-    let results = fileURLs.map { _ in openResult }
-    let json = (try? JSONEncoder().encode(results)) ?? Data()
-    return SRString(String(data: json, encoding: .utf8) ?? "{}")
+    return openResult
 }
 
 func getAppsLegacy(for url: URL) -> [URL] {

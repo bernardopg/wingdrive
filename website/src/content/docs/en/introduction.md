@@ -9,7 +9,7 @@ WingDrive is a desktop file manager with a background daemon that indexes your f
 
 There is no account, no telemetry and no central server. Indexing, thumbnails and search run on your machine.
 
-> **Alpha.** Linux, Windows and Android are supported, and Linux also as the default file manager. macOS on Apple silicon ships as a preview `.dmg`. Milestone M3 focuses on desktop releases for Windows and macOS.
+> **Alpha.** Linux, Windows and Android are supported, and Linux also as the default file manager. macOS ships as a preview `.dmg` for Apple silicon and Intel. Milestone M3 focuses on desktop releases for Windows and macOS.
 
 <figure class="shot">
 <a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="WingDrive grid view with the Inspector"></a>

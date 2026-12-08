@@ -20,6 +20,7 @@ apart. `<v>` is the version without the `v`.
 | `WingDrive-<v>-x64-setup.exe` and `.sig` | Windows x64 | `windows-bundle.yml` | yes |
 | `WingDrive-<v>-x64.msi` | Windows x64 | `windows-bundle.yml` | stable only |
 | `WingDrive-<v>-aarch64.dmg` | macOS Apple silicon | `macos-bundle.yml` | yes |
+| `WingDrive-<v>-x86_64.dmg` | macOS Intel | `macos-bundle.yml` | yes |
 | `WingDrive-<v>-android-arm64-v8a.apk`, `WingDrive-<v>-android.aab` | Android | `mobile.yml` | when the keystore secrets exist |
 | `WingDrive-<v>-ios-unsigned.ipa` | iPhone, iOS 18 or later | `ios.yml` | yes |
 | `sidestore-source.json` | SideStore and AltStore source | `release.yml` › publish | yes |
@@ -233,9 +234,10 @@ flatpak run com.wingdrive.desktop
 
 ### macOS (`macos-bundle.yml`)
 
-Builds the Apple silicon app on `macos-15`, re-signs the bundled daemon with
-`DaemonEntitlements.plist` (the app's sandbox entitlement would stop it), seals the app again ad hoc
-and packs `WingDrive-<v>-aarch64.dmg` with `hdiutil`. The job mounts the image, verifies the
+Runs twice per release: the Apple silicon app on `macos-15` and the Intel app on `macos-15-intel`
+(the `arch` input, `aarch64` or `x86_64`; a manual run picks one). Each job re-signs the bundled
+daemon with `DaemonEntitlements.plist` (the app's sandbox entitlement would stop it), seals the app
+again ad hoc and packs `WingDrive-<v>-<arch>.dmg` with `hdiutil`. The job mounts the image, verifies the
 signature and the libraries, runs the daemon smoke test and starts the app until it spawns its
 daemon. There is no Developer ID or notarization yet (REL-001, "Apple plan"): users clear the
 quarantine once with `xattr -dr com.apple.quarantine /Applications/WingDrive.app`, and macOS is not

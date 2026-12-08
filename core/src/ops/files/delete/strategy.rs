@@ -265,13 +265,13 @@ impl LocalDeleteStrategy {
 	///
 	/// Uses the `trash` crate for native platform support:
 	/// - Windows: SHFileOperation → Recycle Bin
-	/// - macOS: NSFileManager → Trash
+	/// - macOS: NSFileManager → Trash (see `ops::trash::move_to_system_trash`)
 	/// - Linux: XDG trash spec
 	#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 	pub async fn move_to_trash(&self, path: &Path) -> Result<(), std::io::Error> {
 		let path = path.to_path_buf();
 		tokio::task::spawn_blocking(move || {
-			trash::delete(&path).map_err(|e| {
+			crate::ops::trash::move_to_system_trash(&path).map_err(|e| {
 				std::io::Error::new(
 					std::io::ErrorKind::Other,
 					format!("Failed to move to trash: {}", e),

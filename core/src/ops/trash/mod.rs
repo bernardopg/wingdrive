@@ -80,6 +80,27 @@ pub struct TrashPurgeOutput {
 	pub purged: u32,
 }
 
+/// Moves a file or folder to the platform trash.
+///
+/// On macOS the `trash` crate asks Finder to delete through AppleScript by default, which
+/// makes macOS ask the user to let WingDrive control Finder, and fails if they refuse.
+/// `NSFileManager` trashes the item without that prompt; Finder then shows no "Put Back"
+/// for it, which WingDrive does not use.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) fn move_to_system_trash(path: &std::path::Path) -> Result<(), trash::Error> {
+	#[cfg(target_os = "macos")]
+	{
+		use trash::macos::{DeleteMethod, TrashContextExtMacos};
+		let mut context = trash::TrashContext::default();
+		context.set_delete_method(DeleteMethod::NsFileManager);
+		context.delete(path)
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		trash::delete(path)
+	}
+}
+
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod android;
 

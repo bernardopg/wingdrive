@@ -54,7 +54,7 @@ servidor central.
 > **Alpha.** Linux, Windows e Android são suportados, e o Linux também como gerenciador de arquivos padrão.
 > No Android, o Explorer copia, move, renomeia e manda para a lixeira
 > arquivos locais, e o app pode continuar sincronizando com os dispositivos pareados em segundo plano.
-> O macOS em Apple silicon sai como `.dmg` de prévia, assinado ad hoc e ainda sem
+> O macOS sai como `.dmg` de prévia para Apple silicon e Intel, assinado ad hoc e ainda sem
 > notarização, e o iPhone como `.ipa` de prévia, que o SideStore ou o AltStore assinam no telefone. A milestone M3 trata das releases desktop para Windows e macOS.
 
 ## Instalação
@@ -64,7 +64,7 @@ servidor central.
 | Arch Linux e derivados | `yay -S wingdrive-bin` (estável), ou `yay -S wingdrive-nightly` para todo release, inclusive alpha, beta e rc |
 | Qualquer Linux (x86_64) | AppImage, `.deb` ou pacote Flatpak em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | Windows 10 e 11 (x64) | `.exe` ou `.msi` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). O SmartScreen pode avisar quando a versão sai sem assinatura Authenticode |
-| macOS em Apple silicon, prévia | `.dmg` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). Ainda sem notarização: rode `xattr -dr com.apple.quarantine /Applications/WingDrive.app` uma vez depois de copiar o app |
+| macOS (Apple silicon ou Intel), prévia | `.dmg` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). Ainda sem notarização: rode `xattr -dr com.apple.quarantine /Applications/WingDrive.app` uma vez depois de copiar o app |
 | Android (ARM64) | APK em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | iPhone (iOS 18 ou mais novo), prévia | `.ipa` sem assinatura em [Releases](https://github.com/bernardopg/wingdrive/releases/latest), assinado no telefone pelo [SideStore](https://sidestore.io) ou AltStore com um Apple ID gratuito ([guia](https://wingdrive.org/pt/docs/installation/)) |
 | Servidor sem interface | `docker run -d -p 8080:8080 -v wingdrive-data:/data ghcr.io/bernardopg/wingdrive/server`, ou o arquivo `wing-server` para Linux x86_64 em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |

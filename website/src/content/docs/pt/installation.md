@@ -97,13 +97,13 @@ A atualização automática começa na 3.4.0. Se você usa um AppImage ou instal
 
 ## macOS (prévia)
 
-Baixe o `WingDrive-*-aarch64.dmg` para Macs com Apple silicon, abra o arquivo e arraste o WingDrive para Aplicativos. O app tem assinatura ad hoc e ainda não é notarizado, então remova a quarentena uma vez antes de abrir:
+Baixe o `WingDrive-*-aarch64.dmg` para Macs com Apple silicon ou o `WingDrive-*-x86_64.dmg` para Macs com processador Intel, abra o arquivo e arraste o WingDrive para Aplicativos. O app tem assinatura ad hoc e ainda não é notarizado, então remova a quarentena uma vez antes de abrir:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/WingDrive.app
 ```
 
-O app do macOS ainda não se atualiza sozinho: baixe cada novo `.dmg` na [página de download](/pt/download/). Versões notarizadas estão planejadas para o marco M3. Macs com Intel precisam compilar a partir do código-fonte (abaixo).
+O app do macOS ainda não se atualiza sozinho: baixe cada novo `.dmg` na [página de download](/pt/download/). Versões notarizadas estão planejadas para o marco M3. O build para Intel sai nas releases depois da 3.13.1; para uma versão anterior, compile a partir do código-fonte (abaixo).
 
 ## iPhone (prévia)
 

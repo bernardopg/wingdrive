@@ -97,13 +97,13 @@ Self-updating starts with 3.4.0. If you run an older AppImage or Windows install
 
 ## macOS (preview)
 
-Download `WingDrive-*-aarch64.dmg` for Macs with Apple silicon, open it and drag WingDrive to Applications. The app is signed ad hoc and not notarized yet, so clear the quarantine once before the first launch:
+Download `WingDrive-*-aarch64.dmg` for Macs with Apple silicon or `WingDrive-*-x86_64.dmg` for Macs with Intel processors, open it and drag WingDrive to Applications. The app is signed ad hoc and not notarized yet, so clear the quarantine once before the first launch:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/WingDrive.app
 ```
 
-The macOS app does not update itself yet: download each new `.dmg` from the [download page](/download/). Notarized builds are planned for milestone M3. Intel Macs need a build from source (below).
+The macOS app does not update itself yet: download each new `.dmg` from the [download page](/download/). Notarized builds are planned for milestone M3. Intel builds ship with the releases after 3.13.1; for an older version, build from source (below).
 
 ## iPhone (preview)
 
