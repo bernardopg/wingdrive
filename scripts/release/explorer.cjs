@@ -23,16 +23,46 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({viewport: {width: 1400, height: 900}});
   let diagnosticPage = page;
   const errors = [];
+  // The daemon answers a failed query or action with HTTP 200 and an `Error` body. Every such
+  // answer fails the smoke unless it matches one of these, and only in that phase (TAURI-018).
+  const expectedRpcErrors = [
+    // The fixture is not a location, so the recursive media listing has no index to read.
+    // The Media view then shows the media of the folder listing, checked below.
+    {phase: 'browse', method: 'query:files.media_listing', message: /has not been indexed yet/},
+    // The deleted folder of the last step.
+    {phase: 'missing location', method: 'query:files.directory_listing', message: /\(os error [23]\)/},
+  ];
+  let phase = 'browse';
+  const pendingRpcChecks = [];
+  const rpcErrors = [];
+  const recordRpcError = async (response, phase) => {
+    let body;
+    try { body = await response.json(); } catch { return; }
+    const error = body && (body.Error ?? body.error);
+    if (error === undefined) return;
+    let method = 'unknown';
+    try {
+      const request = response.request().postDataJSON();
+      method = (request.Query ?? request.Action)?.method ?? Object.keys(request)[0];
+    } catch {}
+    const message = typeof error === 'string' ? error : JSON.stringify(error);
+    rpcErrors.push({phase, method, message});
+    const expected = expectedRpcErrors.some(rule =>
+      rule.phase === phase && rule.method === method && rule.message.test(message));
+    if (!expected) errors.push(`RPC error from ${method} while ${phase}: ${message}`);
+  };
   const configurePage = async page => {
     page.setDefaultTimeout(20000);
     page.on('pageerror', error => errors.push(error.message));
-    // A server error on an RPC call fails the smoke even when the page recovers (TAURI-018).
-    // Expected failures, such as the missing location checked below, answer with a 4xx or a
-    // JSON error body, not a 5xx.
+    // A failed RPC call fails the smoke even when the page recovers (TAURI-018): an HTTP error
+    // from wing-server, or an `Error` answer from the daemon that `expectedRpcErrors` does not list.
     page.on('response', response => {
-      if (response.url().endsWith('/rpc') && response.status() >= 500) {
+      if (!response.url().endsWith('/rpc')) return;
+      if (response.status() >= 400) {
         errors.push(`RPC ${response.status()} from ${response.url()}`);
+        return;
       }
+      pendingRpcChecks.push(recordRpcError(response, phase));
     });
     if (process.env.RPC_URL) {
       await page.route('**/rpc', async route => {
@@ -136,6 +166,8 @@ const { chromium } = require('playwright');
     await page.screenshot({path: path.join(output, 'WingColumnView.png')});
     console.log('Media');
     await mode('Media');
+    // Only the image of the fixture is media, and the view must show it without an index.
+    await page.waitForFunction(() => document.querySelectorAll('[data-file-id]').length === 1);
     await page.screenshot({path: path.join(output, 'WingMediaView.png')});
     console.log('Size');
     await mode('Size');
@@ -227,6 +259,7 @@ const { chromium } = require('playwright');
     assert(browserMemoryAfter.renderer < 500 * 1024 * 1024, '15 tabs exceeded 500 MB renderer memory');
     assert(memoryAfter - memoryBefore < 100 * 1024 * 1024, '100 tab switches retained excessive memory');
     console.log('Missing location');
+    phase = 'missing location';
     // Reopen the deep link in a clean session. The performance fixture
     // leaves 15 routers and pending tab-state writes in the first session.
     const recoveryPage = await browser.newPage({viewport: {width: 1400, height: 900}});
@@ -245,6 +278,8 @@ const { chromium } = require('playwright');
     }
     await locationError.getByRole('button', {name: 'Go to Overview', exact: true}).click();
     await recoveryPage.waitForURL(base + '/');
+    await Promise.all(pendingRpcChecks);
+    fs.writeFileSync(path.join(output, 'rpc-errors.json'), JSON.stringify(rpcErrors, null, 2));
     assert.equal(errors.length, 0, errors.join('\n'));
     const report = {files: 10003, performanceFilesPerTab: 50, gridMounted, cycles: 100, tabs: 15,
       switchMedianMs: timings.sort((a,b)=>a-b)[50], switchP95Ms: timings[95],
@@ -257,6 +292,7 @@ const { chromium } = require('playwright');
     assert(Number.isFinite(switchBudget) && switchBudget > 0 && switchMedian < switchBudget,
       `Tab switch median ${switchMedian.toFixed(1)} ms exceeded ${switchBudget} ms budget`);
   } catch (error) {
+    fs.writeFileSync(path.join(output, 'rpc-errors.json'), JSON.stringify(rpcErrors, null, 2));
     await diagnosticPage.screenshot({path: path.join(output, "failure.png")});
     console.log("Failure state", diagnosticPage.url(), (await diagnosticPage.locator("body").innerText()).slice(-2400));
     console.log("Storage", await diagnosticPage.evaluate(() => {
