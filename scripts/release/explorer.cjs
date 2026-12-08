@@ -35,9 +35,29 @@ const { chromium } = require('playwright');
   let phase = 'browse';
   const pendingRpcChecks = [];
   const rpcErrors = [];
+  // Reading a response body can wait forever in Playwright once its tab has moved on: the
+  // scheduled run of 2026-12-08 hung 35 minutes on this wait. A body not read in time is
+  // listed as unread in rpc-errors.json and the log, so its error cannot be checked.
+  const RPC_BODY_TIMEOUT_MS = 10000;
+  const unreadRpcBodies = [];
   const recordRpcError = async (response, phase) => {
+    const notRead = Symbol('not read');
     let body;
-    try { body = await response.json(); } catch { return; }
+    let timer;
+    try {
+      body = await Promise.race([
+        response.json(),
+        new Promise(resolve => { timer = setTimeout(() => resolve(notRead), RPC_BODY_TIMEOUT_MS); }),
+      ]);
+    } catch {
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (body === notRead) {
+      unreadRpcBodies.push({phase, url: response.url()});
+      return;
+    }
     const error = body && (body.Error ?? body.error);
     if (error === undefined) return;
     let method = 'unknown';
@@ -279,7 +299,8 @@ const { chromium } = require('playwright');
     await locationError.getByRole('button', {name: 'Go to Overview', exact: true}).click();
     await recoveryPage.waitForURL(base + '/');
     await Promise.all(pendingRpcChecks);
-    fs.writeFileSync(path.join(output, 'rpc-errors.json'), JSON.stringify(rpcErrors, null, 2));
+    fs.writeFileSync(path.join(output, 'rpc-errors.json'), JSON.stringify({rpcErrors, unreadRpcBodies}, null, 2));
+    if (unreadRpcBodies.length) console.log(`RPC answers not read within ${RPC_BODY_TIMEOUT_MS} ms`, unreadRpcBodies);
     assert.equal(errors.length, 0, errors.join('\n'));
     const report = {files: 10003, performanceFilesPerTab: 50, gridMounted, cycles: 100, tabs: 15,
       switchMedianMs: timings.sort((a,b)=>a-b)[50], switchP95Ms: timings[95],
@@ -292,7 +313,7 @@ const { chromium } = require('playwright');
     assert(Number.isFinite(switchBudget) && switchBudget > 0 && switchMedian < switchBudget,
       `Tab switch median ${switchMedian.toFixed(1)} ms exceeded ${switchBudget} ms budget`);
   } catch (error) {
-    fs.writeFileSync(path.join(output, 'rpc-errors.json'), JSON.stringify(rpcErrors, null, 2));
+    fs.writeFileSync(path.join(output, 'rpc-errors.json'), JSON.stringify({rpcErrors, unreadRpcBodies}, null, 2));
     await diagnosticPage.screenshot({path: path.join(output, "failure.png")});
     console.log("Failure state", diagnosticPage.url(), (await diagnosticPage.locator("body").innerText()).slice(-2400));
     console.log("Storage", await diagnosticPage.evaluate(() => {
