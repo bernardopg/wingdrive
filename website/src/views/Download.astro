@@ -2,7 +2,7 @@
 import Base from "../layouts/Base.astro";
 import Icon from "../components/Icon.astro";
 import CopyCode from "../components/CopyCode.astro";
-import { t, type Lang, RELEASES, AUR, DOCKER } from "../i18n/strings";
+import { t, href, type Lang, RELEASES, AUR, DOCKER } from "../i18n/strings";
 import { latestRelease, pick, fmtSize } from "../i18n/release";
 
 interface Props {
@@ -134,6 +134,7 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 			<p>{s.verifyLead}</p>
 			<CopyCode code={`sha256sum -c SHA256SUMS --ignore-missing\n# Windows (PowerShell)\nGet-FileHash .\\WingDrive-${r.version}-x64-setup.exe -Algorithm SHA256`} />
 			<p class="small">{s.after}</p>
+			<p class="small"><a href={href(lang, "/code-signing/")}>{s.codeSigning}</a></p>
 		</div>
 	</section>
 </Base>
