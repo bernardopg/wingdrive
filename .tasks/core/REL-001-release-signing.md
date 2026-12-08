@@ -51,6 +51,10 @@ removed on 2026-11-02; the history is in git).
 - The `v3.0.0` Windows installers are unsigned: SmartScreen warns on first run, and Smart App
   Control may block them (TAURI-016). The UAC helper of TAURI-017 also needs the certificate.
 - `wing update` (CLI-002) should download only signed artifacts, if it downloads at all.
+- Observed on Windows 11 with 3.13.1 (TAURI-012, 2026-12-08): SmartScreen stops the downloaded
+  installer with "Windows protected your PC" and "Unknown publisher"; "More info", then "Run
+  anyway" installs it. Smart App Control in evaluation mode did not block it; when it is on,
+  unsigned apps without reputation are blocked, which signing fixes.
 
 ## Updater (2026-11-16)
 

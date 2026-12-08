@@ -1,7 +1,7 @@
 ---
 id: TAURI-012
 title: Runtime Regression Matrix on macOS and Windows
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
@@ -37,8 +37,12 @@ Windows machine:
 - [x] "Open with" and opening files with the default app (CORE-014)
 - [x] The daemon service registered through `schtasks` starts at login and stops cleanly
 - [x] A named instance (`WINGDRIVE_INSTANCE`) runs next to the everyday WingDrive
-- [ ] A job that ends in the background shows a toast with the WingDrive logo
-- [ ] SmartScreen and Smart App Control behavior on a fresh machine, recorded for REL-001
+- [x] A job that ends in the background shows a toast with the WingDrive logo
+      (3.13.1 on Windows 11, 2026-12-08: a 16 GB copy that ends with the window in the tray shows
+      "Finished" with the WingDrive name and logo, and it stays in the notification center)
+- [x] SmartScreen and Smart App Control behavior on a fresh machine, recorded for REL-001
+      (3.13.1 `.exe` marked as downloaded from GitHub, 2026-12-08; details under Progress and in
+      REL-001)
 
 ## Progress
 
@@ -92,4 +96,27 @@ needs a person at the machine.
   prompt (checked in the VM).
 - Seen, not macOS-specific: the job list shows some copies as `file_copy` and others as
   "File Copy".
+
+2026-12-08: the last two Windows checks, on the installed 3.13.1 (Windows 11 Pro 26200, the test VM).
+
+- Toast: five copies of a 16 GB file ended with the window hidden in the tray. Four showed the
+  toast with the WingDrive name and logo, and every one of those stayed in the notification
+  center; one started from the CLI. The first copy after installing showed none, and it did not
+  happen again after two more installs, so it is left as seen once. The toast said "file_copy"
+  because the job list read only Local paths and fell back to the internal job name; the same
+  change fixes it (below).
+- SmartScreen: the unsigned `WingDrive-3.13.1-x64-setup.exe`, marked as downloaded from the
+  GitHub release, opened "Windows protected your PC" with only "Don't run". "More info" shows
+  "Unknown publisher" and adds "Run anyway". After that Windows removes the download mark, so
+  running the same file again shows nothing.
+- Smart App Control was in evaluation mode, as on a new Windows 11 install
+  (`VerifiedAndReputablePolicyState` 2): it blocked neither the installer nor the app, and Code
+  Integrity logged no block. With Smart App Control on, Windows blocks unsigned apps that have no
+  reputation, so a person whose machine turned it on cannot install WingDrive until it is signed
+  (REL-001). It was not switched on in the VM: leaving evaluation is one-way, and turning it off
+  again could not be undone.
+- Job names: copies from the Explorer showed "file_copy" and renames "File Copy" in the job list
+  and the toast. Rename, delete and the move into a new folder now pass an action context, and the
+  interface reads Physical, Local and Cloud paths, so the list says "Copying 'foto1.jpg'",
+  "Renaming 'Album'" or "Deleting 'copia.jpg'".
 

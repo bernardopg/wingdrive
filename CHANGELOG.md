@@ -17,6 +17,9 @@ version in the workspace manifests and the matching `v*` git tag.
   that lacks it. liblzma is now built into the app, and the release check fails on any library
   outside macOS and the app.
 - macOS: moving files to the Trash no longer asks to let WingDrive control Finder.
+- Jobs: the job list and the desktop notification name copies, moves, renames and deletes after
+  their first file ("Copying 'photo.jpg'"). Copies from the Explorer showed "file_copy" and renames
+  "File Copy".
 - macOS: Open With marks the app a double click uses, lists it first and the other apps by name,
   shows each app once, and reports a missing file instead of a generic error (CORE-014).
 

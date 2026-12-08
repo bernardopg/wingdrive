@@ -5,7 +5,10 @@ use super::output::CreateFolderOutput;
 use crate::{
 	context::CoreContext,
 	domain::addressing::{WingPath, WingPathBatch},
-	infra::action::{error::ActionError, LibraryAction, ValidationResult},
+	infra::{
+		action::{context::ActionContext, error::ActionError, LibraryAction, ValidationResult},
+		job::types::JobPriority,
+	},
 	ops::files::{
 		copy::job::{FileCopyJob, MoveMode},
 		journal,
@@ -145,6 +148,19 @@ impl LibraryAction for CreateFolderAction {
 				folder_path.display()
 			);
 
+			// Shaped like a copy action's input, so the job list says "Moving" and names
+			// the first item, as it does for a move.
+			let action_context = ActionContext::new(
+				"files.move",
+				serde_json::json!({
+					"sources": { "paths": &self.items },
+					"destination": &folder_path,
+				}),
+				serde_json::json!({
+					"sources": self.items.len(),
+					"destination": folder_path.to_string(),
+				}),
+			);
 			let job = FileCopyJob::new_move(
 				WingPathBatch::new(self.items),
 				folder_path.clone(),
@@ -153,7 +169,7 @@ impl LibraryAction for CreateFolderAction {
 
 			let job_handle = library
 				.jobs()
-				.dispatch(job)
+				.dispatch_with_priority(job, JobPriority::NORMAL, Some(action_context))
 				.await
 				.map_err(ActionError::Job)?;
 
