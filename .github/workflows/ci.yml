@@ -416,7 +416,8 @@ jobs:
           failed=0
           for run in $(seq "$SMOKE_RUNS"); do
             echo "::group::Explorer smoke run $run of $SMOKE_RUNS"
-            WINGDRIVE_TEST_OUTPUT="$WINGDRIVE_TEST_OUTPUT/run-$run" node scripts/release/explorer.cjs \
+            # A run takes about 30 seconds; one that hangs fails alone instead of taking the job's hour.
+            WINGDRIVE_TEST_OUTPUT="$WINGDRIVE_TEST_OUTPUT/run-$run" timeout --kill-after=15 300 node scripts/release/explorer.cjs \
               || { failed=$((failed + 1)); echo "::error::Explorer smoke run $run failed"; }
             echo "::endgroup::"
           done
