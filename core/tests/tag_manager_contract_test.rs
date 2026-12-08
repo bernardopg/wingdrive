@@ -161,7 +161,7 @@ mod usage {
 		// A name with one match needs no ranking.
 		assert_eq!(
 			manager
-				.resolve_ambiguous_tag("Rust", &[island.clone()])
+				.resolve_ambiguous_tag("Rust", std::slice::from_ref(&island))
 				.await?
 				.len(),
 			1
@@ -197,7 +197,7 @@ mod usage {
 		assert!((score - 0.03).abs() < f32::EPSILON, "{score}");
 		assert_eq!(
 			analyzer
-				.calculate_co_occurrence_score(&language, &[programming.clone()])
+				.calculate_co_occurrence_score(&language, std::slice::from_ref(&programming))
 				.await?,
 			0.0
 		);

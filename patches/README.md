@@ -1,13 +1,5 @@
 # Local crate patches
 
-## glib-0.18.5
-
-Linux Tauri still pulls gtk-rs GTK3 (glib 0.18.x) through wry/webkit2gtk.
-Upstream fixed GHSA-wrw7-89jp-8q8g (unsound `VariantStrIter::impl_get`) only
-in glib >= 0.20, so this is glib 0.18.5 with the one-line backport
-(`&p` -> `&mut p` in `src/variant_iter.rs`). Remove once Tauri's Linux stack
-moves to glib >= 0.20.
-
 ## proc-macro-error2-2.0.1
 
 `wasmer-derive` (Wasmer 7.1, pinned in `core/Cargo.toml`; 7.5 still uses it)
@@ -19,13 +11,3 @@ compiler's suggested one-line fix (`extern crate proc_macro;` ->
 `pub extern crate proc_macro;` in `src/lib.rs`). Remove once a
 `proc-macro-error2` release fixes it
 (GnomedDev/proc-macro-error-2#13) or Wasmer drops the dependency.
-
-## react-native-css@3.1.0-rc.1.patch
-
-NativeWind's `react-native-css` sends every `react-native` import through
-`components/index.cjs`, which lists React Native's exports one by one. React
-Native 0.88 added `AssetRegistry` and the list does not have it, so
-`expo-asset` read `undefined` and every font and image asset failed with
-"Cannot read property 'getAssetByID' of undefined". The patch adds the getter.
-Bun applies it on install (`patchedDependencies` in the root `package.json`).
-Remove once a react-native-css release exports `AssetRegistry`.

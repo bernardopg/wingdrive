@@ -5,6 +5,13 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Changed
+
+- Dependencies: Tauri 2.13 (GTK 0.19 on Linux), redb 5, notify 9, specta rc.28, reqwest 0.13 in the
+  CLI and xtask, NativeWind 5.0.0-rc.2 with react-native-css 4.0.0-rc.1, Expo 58.1.1, Bun 1.4.5 and
+  Rust 1.100.1, plus every minor and patch release. The local glib 0.18 and react-native-css patches
+  are gone: Tauri now uses glib 0.22, and react-native-css exports `AssetRegistry` itself.
+
 ## 3.13.1 — 2026-12-05
 
 USB drives, SD cards and external disks now show up in the sidebar as soon as they are plugged in

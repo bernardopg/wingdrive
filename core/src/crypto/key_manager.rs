@@ -293,14 +293,18 @@ impl KeyManager {
 		let table_result = read_txn.open_table(SECRETS_TABLE);
 
 		if let Ok(table) = table_result {
-			if let Some(encrypted_value) = table.get(key_id.as_str())? {
+			// redb 5 access guards borrow the table, so copy the value out before dropping it.
+			let encrypted_value = table
+				.get(key_id.as_str())?
+				.map(|value| value.value().to_vec());
+			if let Some(encrypted_value) = encrypted_value {
 				drop(table);
 				drop(read_txn);
 				drop(db);
 
 				// Decrypt the library key
 				let device_key = self.get_device_key().await?;
-				let decrypted = self.decrypt(&encrypted_value.value(), &device_key)?;
+				let decrypted = self.decrypt(&encrypted_value, &device_key)?;
 
 				if decrypted.len() != KEY_LENGTH {
 					return Err(KeyManagerError::InvalidKeyFormat);

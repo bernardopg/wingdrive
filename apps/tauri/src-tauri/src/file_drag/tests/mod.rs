@@ -128,7 +128,7 @@ fn settle(done: impl Fn() -> bool) {
 #[ignore = "needs a display"]
 fn a_real_gtk_drag_offers_uris_and_drops_its_handlers_when_it_ends() {
 	use gtk::{
-		glib::{signal::signal_has_handler_pending, subclass::SignalId, StaticType},
+		glib::{prelude::StaticType, signal::signal_has_handler_pending, subclass::SignalId},
 		prelude::*,
 	};
 
