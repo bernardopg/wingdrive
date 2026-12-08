@@ -9,7 +9,7 @@ milestone: M3
 sprint: S06
 tags: [tauri, explorer, testing, ci, playwright]
 related_tasks: [CORE-021, TAURI-006, COV-08, COV-11]
-last_updated: 2026-12-02
+last_updated: 2026-12-08
 ---
 
 ## Description
@@ -32,7 +32,7 @@ smokes in `release.yml` and `windows-bundle.yml`.
       requests that touch `core/`, `packages/`, `apps/web/`, `apps/tauri/` or the lockfiles.
 - [x] Reuse the warm `target/` cache of the Rust jobs; keep the job under 15 minutes.
 - [x] Upload the screenshots, the browser console and `wing-server` log as an artifact when it fails.
-- [ ] Fail on any page error or failed RPC call that the smoke records, not only on a missing item.
+- [x] Fail on any page error or failed RPC call that the smoke records, not only on a missing item.
 - [x] Add a scheduled run that repeats the smoke 10 times on `main` and reports how many failed, so
       an intermittent failure such as CORE-021 is measured instead of retried away.
 - [x] Keep `release.yml` running the same script on the release build.
@@ -64,6 +64,27 @@ listing. The Explorer smoke failed (`locator.waitFor: Timeout 90000ms exceeded`,
 of 1 runs passed", run 46141480224), and the TypeScript unit tests failed too. #565 was closed
 without merging. Left: 10 green scheduled runs, the required check, and the decision on JSON-RPC
 errors in a 200 answer (see above).
+
+2026-12-08: the smoke fails on every RPC error, not only on an HTTP error. The daemon answers a
+failed query with HTTP 200 and an `Error` body; the smoke now reads each answer, records the method,
+the message and the step in `rpc-errors.json`, and fails unless the error is listed in
+`expectedRpcErrors` for that step. Two are listed: the deleted folder of the missing location step
+(`files.directory_listing`, os error 2 or 3), and `files.media_listing` on the fixture, which is
+not a location. The first local run with the new check found a real bug: the Media view of a
+folder outside every location stayed on "Loading media..." and then showed nothing. It now shows
+the media of the folder listing (`MediaView.tsx`, test in `explorerViews.test.tsx`), and the smoke
+checks that the fixture's image is the one item of the Media view. Local run against a debug
+`wing-server`: passed, no WARN or ERROR from own targets in the server log.
+
+Scheduled runs on `main`: 9 in a row passed from 2026-11-28 to 2026-12-07 (no run on 2026-12-02).
+The run of 2026-12-08 is the tenth.
+
+Required check: `.github/rulesets/main.json` has listed `Explorer smoke` since c03ceccc2
+(2026-11-23), but the live `main` ruleset does not. It was last changed on 2026-12-01, outside the
+file, to add `Check server image` and `Check server image (arm64)`, and that change dropped the
+smoke. The file now lists all three, so `scripts/github-settings.sh` makes the smoke required
+without dropping the image checks. Run it after this pull request merges and the tenth scheduled
+run passes.
 
 ## Sprint (2026-12-02)
 
