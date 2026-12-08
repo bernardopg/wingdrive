@@ -304,4 +304,18 @@ describe('media view', () => {
 		await waitForText('No media files found');
 		expect(view.text()).toContain('No images or videos in this location');
 	});
+
+	test('a folder without an index shows the media of its listing', async () => {
+		await explore({
+			mode: 'media',
+			daemon: library({
+				'query:files.media_listing': () => {
+					throw new Error("Directory '/home/user/Documents' has not been indexed yet.");
+				}
+			})
+		});
+		await waitFor(() => item(beach), 'the image of the folder listing');
+		expect(item(notes)).toBeNull();
+		expect(item(photos)).toBeNull();
+	});
 });
