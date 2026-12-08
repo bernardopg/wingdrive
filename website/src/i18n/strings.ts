@@ -201,6 +201,7 @@ const en = {
 			about: "About",
 			privacy: "Privacy",
 			terms: "Terms of Service",
+			codeSigning: "Code signing policy",
 		},
 		legal: "WingDrive is open source under the Apache License 2.0.",
 	},
@@ -213,6 +214,7 @@ const en = {
 		all: "All releases",
 		verify: "Verify your download",
 		verifyLead: "Every release ships SHA256SUMS files. Check the file before you run it:",
+		codeSigning: "How Windows releases are signed: code signing policy",
 		recommended: "Recommended for you",
 		linux: {
 			t: "Linux",
@@ -281,7 +283,7 @@ const en = {
 	privacy: {
 		title: "Privacy Policy",
 		lead: "Short version: WingDrive collects nothing. Your files and accounts stay on your devices.",
-		updated: "Last updated: November 28, 2026",
+		updated: "Last updated: December 8, 2026",
 		sections: [
 			{
 				h: "The app",
@@ -325,8 +327,52 @@ const en = {
 				],
 			},
 			{
+				h: "Connections the app makes on its own",
+				p: [
+					"WingDrive sends no information about you or your files to anyone. A few features reach the network without you starting an action each time; each one can be turned off:",
+					"Updates: the desktop app downloads the release manifest (latest.json) from GitHub shortly after it starts, to tell you when a new version exists. Turn it off in Settings > General > Updates > Check for updates automatically.",
+					"Adapter updates: the daemon downloads the signed adapter index from the GitHub releases of github.com/bernardopg/wingdrive-adapters shortly after it starts and every six hours. Turn it off in Settings > General > Adapter updates > Check adapters for updates.",
+					"Device pairing and sync: so that your paired devices can find each other, the daemon publishes its device key and network addresses to the iroh discovery service (dns.iroh.link) and may route encrypted traffic through iroh relay servers run by n0, the makers of iroh. The relays cannot read that traffic, which is end-to-end encrypted. Turn it off in Settings > Services > Networking.",
+					"GitHub, wingdrive.org and n0 may log these requests like any other, under their own privacy policies.",
+				],
+			},
+			{
 				h: "Contact",
 				p: ["Questions or requests about privacy: bernardo.gomes@bebitterbebetter.com.br."],
+			},
+		],
+	},
+	codeSigning: {
+		title: "Code signing policy",
+		lead: "How WingDrive's Windows releases are signed, who can sign them, and what the signed programs do on your computer.",
+		updated: "Last updated: December 8, 2026",
+		sections: [
+			{
+				h: "Signing",
+				p: [
+					"Free code signing provided by SignPath.io, certificate by SignPath Foundation.",
+					"Only programs built from the source code in github.com/bernardopg/wingdrive by its GitHub Actions workflows are signed: the WingDrive app, the wing-daemon and wing programs, and the Windows installers. Each release is built on GitHub's runners from a tagged commit, and every signing request is approved by hand before SignPath signs it. Releases published before this program started are not signed.",
+				],
+			},
+			{
+				h: "Team roles",
+				p: [
+					"Committers and reviewers: Bernardo Gomes (github.com/bernardopg), the author and maintainer. Changes from other contributors arrive as pull requests and are reviewed before they are merged.",
+					"Approvers: Bernardo Gomes (github.com/bernardopg) approves each signing request.",
+					"Every team member uses multi-factor authentication on GitHub and SignPath.",
+				],
+			},
+			{
+				h: "Privacy policy",
+				p: [
+					"This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. The automatic update and adapter checks and device discovery it can do on its own, and the settings that turn each one off, are listed in the privacy policy at wingdrive.org/privacy/.",
+				],
+			},
+			{
+				h: "Reporting",
+				p: [
+					"Report a signed program that misbehaves, or a signature you do not trust, to bernardo.gomes@bebitterbebetter.com.br or privately through GitHub Security Advisories.",
+				],
 			},
 		],
 	},
@@ -576,6 +622,7 @@ const pt: Strings = {
 			about: "Sobre",
 			privacy: "Privacidade",
 			terms: "Termos de Serviço",
+			codeSigning: "Política de assinatura de código",
 		},
 		legal: "O WingDrive é código aberto sob a Licença Apache 2.0.",
 	},
@@ -588,6 +635,7 @@ const pt: Strings = {
 		all: "Todas as versões",
 		verify: "Verifique o download",
 		verifyLead: "Toda release traz arquivos SHA256SUMS. Confira o arquivo antes de executar:",
+		codeSigning: "Como as releases do Windows são assinadas: política de assinatura de código (code signing policy)",
 		recommended: "Recomendado para você",
 		linux: {
 			t: "Linux",
@@ -700,8 +748,52 @@ const pt: Strings = {
 				],
 			},
 			{
+				h: "Conexões que o app faz sozinho",
+				p: [
+					"O WingDrive não envia nenhuma informação sobre você ou seus arquivos para ninguém. Alguns recursos usam a rede sem que você inicie uma ação a cada vez; cada um pode ser desligado:",
+					"Atualizações: o app desktop baixa o manifesto da versão (latest.json) do GitHub logo depois de abrir, para avisar quando existe uma versão nova. Desligue em Configurações > Geral > Atualizações > Verificar atualizações automaticamente.",
+					"Atualizações de adaptadores: o daemon baixa o índice assinado de adaptadores das releases de github.com/bernardopg/wingdrive-adapters logo depois de iniciar e a cada seis horas. Desligue em Configurações > Geral > Atualizações de adaptadores > Procurar atualizações de adaptadores.",
+					"Pareamento e sincronização: para que seus dispositivos pareados se encontrem, o daemon publica a chave e os endereços de rede do dispositivo no serviço de descoberta do iroh (dns.iroh.link) e pode passar tráfego criptografado pelos relays do iroh, mantidos pela n0, criadora do iroh. Os relays não leem esse tráfego, que é criptografado de ponta a ponta. Desligue em Configurações > Serviços > Rede.",
+					"O GitHub, o wingdrive.org e a n0 podem registrar essas requisições como qualquer outra, conforme as políticas de privacidade deles.",
+				],
+			},
+			{
 				h: "Contato",
 				p: ["Dúvidas ou pedidos sobre privacidade: bernardo.gomes@bebitterbebetter.com.br."],
+			},
+		],
+	},
+	codeSigning: {
+		title: "Política de assinatura de código",
+		lead: "Como as releases do WingDrive para Windows são assinadas, quem pode assiná-las e o que os programas assinados fazem no seu computador. Em inglês: code signing policy.",
+		updated: "Última atualização: 8 de dezembro de 2026",
+		sections: [
+			{
+				h: "Assinatura",
+				p: [
+					"Free code signing provided by SignPath.io, certificate by SignPath Foundation. (Assinatura de código gratuita fornecida pelo SignPath.io, certificado da SignPath Foundation.)",
+					"Só são assinados os programas compilados a partir do código de github.com/bernardopg/wingdrive pelos workflows do GitHub Actions: o app WingDrive, os programas wing-daemon e wing e os instaladores do Windows. Cada release é compilada nos runners do GitHub a partir de um commit com tag, e cada pedido de assinatura é aprovado à mão antes de o SignPath assinar. As releases publicadas antes deste programa não são assinadas.",
+				],
+			},
+			{
+				h: "Papéis da equipe",
+				p: [
+					"Commit e revisão: Bernardo Gomes (github.com/bernardopg), autor e mantenedor. Mudanças de outras pessoas chegam como pull requests e são revisadas antes do merge.",
+					"Aprovação: Bernardo Gomes (github.com/bernardopg) aprova cada pedido de assinatura.",
+					"Todos na equipe usam autenticação em dois fatores no GitHub e no SignPath.",
+				],
+			},
+			{
+				h: "Política de privacidade",
+				p: [
+					"Este programa não transfere nenhuma informação para outros sistemas em rede, a não ser quando o usuário ou quem o instala ou opera pede isso. As verificações automáticas de atualização e de adaptadores e a descoberta de dispositivos que ele pode fazer sozinho, e as opções que desligam cada uma, estão na política de privacidade em wingdrive.org/pt/privacy/.",
+				],
+			},
+			{
+				h: "Denúncias",
+				p: [
+					"Relate um programa assinado com comportamento suspeito, ou uma assinatura em que você não confia, para bernardo.gomes@bebitterbebetter.com.br ou em particular pelo GitHub Security Advisories.",
+				],
 			},
 		],
 	},

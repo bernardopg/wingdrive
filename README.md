@@ -216,6 +216,22 @@ requests help just as much: [Issues](https://github.com/bernardopg/wingdrive/iss
 
 Report security issues privately through [GitHub Security Advisories](https://github.com/bernardopg/wingdrive/security/advisories/new) ([SECURITY.md](./SECURITY.md)), not in public issues.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). Only programs that GitHub Actions builds from this
+repository are signed, and each signing request is approved by hand.
+
+- Committers and reviewers: [Bernardo Gomes](https://github.com/bernardopg). Pull requests from
+  other contributors are reviewed before they are merged.
+- Approvers: [Bernardo Gomes](https://github.com/bernardopg).
+- Privacy: this program will not transfer any information to other networked systems unless
+  specifically requested by the user or the person installing or operating it. The checks it can
+  make on its own, and how to turn each one off, are in the
+  [privacy policy](https://wingdrive.org/privacy/).
+
+The full policy is at [wingdrive.org/code-signing](https://wingdrive.org/code-signing/).
+
 ## License
 
 [Apache-2.0](./LICENSE). WingDrive started from the Spacedrive codebase; that origin and every

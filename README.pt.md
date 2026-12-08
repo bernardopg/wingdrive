@@ -222,6 +222,23 @@ Relate falhas de segurança em particular pelo
 [GitHub Security Advisories](https://github.com/bernardopg/wingdrive/security/advisories/new)
 ([SECURITY.md](./SECURITY.md)), nunca em issues públicas.
 
+## Política de assinatura de código (code signing policy)
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org): assinatura de código gratuita do SignPath.io, com
+certificado da SignPath Foundation. Só são assinados os programas que o GitHub Actions compila a
+partir deste repositório, e cada pedido de assinatura é aprovado à mão.
+
+- Commit e revisão: [Bernardo Gomes](https://github.com/bernardopg). Pull requests de outras pessoas
+  são revisados antes do merge.
+- Aprovação: [Bernardo Gomes](https://github.com/bernardopg).
+- Privacidade: este programa não transfere nenhuma informação para outros sistemas em rede, a não
+  ser quando o usuário ou quem o instala ou opera pede isso. As verificações que ele pode fazer
+  sozinho, e como desligar cada uma, estão na
+  [política de privacidade](https://wingdrive.org/pt/privacy/).
+
+A política completa está em [wingdrive.org/pt/code-signing](https://wingdrive.org/pt/code-signing/).
+
 ## Licença
 
 [Apache-2.0](./LICENSE). O WingDrive nasceu do código do Spacedrive; essa origem e todos os avisos
