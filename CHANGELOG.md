@@ -5,7 +5,15 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Added
+
+- macOS: each release also ships `WingDrive-<version>-x86_64.dmg` for Macs with Intel processors,
+  built and started on an Intel runner like the Apple silicon image.
+
 ### Fixed
+
+- macOS: Open With marks the app a double click uses, lists it first and the other apps by name,
+  shows each app once, and reports a missing file instead of a generic error (CORE-014).
 
 - Explorer: the Media view of a folder outside every location shows the images and videos of that
   folder. It stayed on "Loading media..." and then showed nothing, because the recursive media

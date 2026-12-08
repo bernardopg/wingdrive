@@ -48,6 +48,7 @@ DESKTOP = [
     ("WingDrive-{v}-x64-setup.exe", "Windows x64", "Installer", "Updates itself"),
     ("WingDrive-{v}-x64.msi", "Windows x64", "MSI", "For managed installs"),
     ("WingDrive-{v}-aarch64.dmg", "macOS Apple silicon", "Disk image", "Not notarized; see the note below"),
+    ("WingDrive-{v}-x86_64.dmg", "macOS Intel", "Disk image", "Not notarized; see the note below"),
     ("WingDrive-{v}-android-arm64-v8a.apk", "Android arm64", "APK", "Sideload"),
     ("WingDrive-{v}-android.aab", "Android", "App bundle", "For app stores"),
     ("WingDrive-{v}-ios-unsigned.ipa", "iPhone (iOS 18+)", "Unsigned IPA", "Sideload with SideStore or AltStore"),
@@ -95,6 +96,7 @@ def required_assets(version: str) -> list[str]:
         "WingDrive-{v}-x86_64.flatpak",
         "WingDrive-{v}-x64-setup.exe",
         "WingDrive-{v}-aarch64.dmg",
+        "WingDrive-{v}-x86_64.dmg",
         "WingDrive-{v}-ios-unsigned.ipa",
         "sidestore-source.json",
         "wing-server-{v}-linux-x86_64.tar.gz",
@@ -204,7 +206,7 @@ def downloads(version: str, tag: str, repo: str, dist: pathlib.Path) -> str:
         out += [
             "",
             "> [!NOTE]",
-            "> The macOS disk image is signed ad hoc, not notarized (REL-001). After moving WingDrive to",
+            "> The macOS disk images are signed ad hoc, not notarized (REL-001). After moving WingDrive to",
             "> Applications, run `xattr -dr com.apple.quarantine /Applications/WingDrive.app` once.",
         ]
     out += ["", "### Server and command line", "", "| Platform | Contents | File | Size |", "|---|---|---|---|"]

@@ -9,7 +9,7 @@ O WingDrive é um gerenciador de arquivos para desktop com um daemon em segundo 
 
 Não há conta, telemetria nem servidor central. A indexação, as miniaturas e a pesquisa são executadas na sua máquina.
 
-> **Alpha.** Linux, Windows e Android são suportados, e no Linux o WingDrive também pode ser o gerenciador de arquivos padrão. O macOS em Apple silicon sai como `.dmg` de prévia. O marco M3 prioriza as versões desktop para Windows e macOS.
+> **Alpha.** Linux, Windows e Android são suportados, e no Linux o WingDrive também pode ser o gerenciador de arquivos padrão. O macOS sai como `.dmg` de prévia para Apple silicon e Intel. O marco M3 prioriza as versões desktop para Windows e macOS.
 
 <figure class="shot">
 <a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Visualização em grade do WingDrive com o Inspetor"></a>

@@ -1,12 +1,10 @@
 name: WingDrive macOS Bundle
 
-# Builds the Apple silicon app, signs it ad hoc (no Developer ID yet, REL-001), packs it in a
-# disk image, and starts the daemon and the app from the mounted image. The Release workflow
-# calls this for a tag. Pull requests that change the macOS bundle run it too, so a build can
-# be tried from the run's artifacts without publishing a version.
-#
-# A manual run can build for Intel Macs instead, on an Intel runner. Releases do not ship it;
-# it is for checking the app on an Intel Mac or the macOS test VM (TAURI-012).
+# Builds the macOS app for Apple silicon (aarch64) or Intel (x86_64, on an Intel runner), signs
+# it ad hoc (no Developer ID yet, REL-001), packs it in a disk image, and starts the daemon and
+# the app from the mounted image. The Release workflow calls this once per processor for a tag.
+# Pull requests that change the macOS bundle build Apple silicon, so a build can be tried from
+# the run's artifacts without publishing a version; a manual run picks the processor.
 
 on:
   pull_request:
@@ -153,11 +151,11 @@ jobs:
       - name: Prepare release assets
         run: |
           cd dist
-          shasum -a 256 ./* > SHA256SUMS-macos
-          cat SHA256SUMS-macos
+          shasum -a 256 ./* > "SHA256SUMS-macos-$ARCH"
+          cat "SHA256SUMS-macos-$ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ (inputs.arch || 'aarch64') == 'x86_64' && 'wingdrive-macos-x86_64' || 'wingdrive-macos-release' }}
+          name: ${{ (inputs.arch || 'aarch64') == 'x86_64' && 'wingdrive-macos-x86_64-release' || 'wingdrive-macos-release' }}
           path: dist/*
           if-no-files-found: error
           retention-days: 14

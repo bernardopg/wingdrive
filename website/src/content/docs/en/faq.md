@@ -31,7 +31,7 @@ Copy, overwrite, move, rename, trash and new folders, files and links can be und
 
 ## Which platforms are supported?
 
-Linux and Windows 10 and 11 are supported. Macs with Apple silicon get a preview `.dmg`, signed ad hoc and not notarized until milestone M3. Android is supported, with an ARM64 APK available in [Releases](https://github.com/bernardopg/wingdrive/releases/latest).
+Linux and Windows 10 and 11 are supported. Macs with Apple silicon or Intel processors get a preview `.dmg`, signed ad hoc and not notarized until milestone M3. Android is supported, with an ARM64 APK available in [Releases](https://github.com/bernardopg/wingdrive/releases/latest).
 
 ## Why does Windows warn about the installer?
 

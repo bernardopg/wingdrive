@@ -18,6 +18,8 @@ const msi = pick(r, /\.msi$/);
 const apk = pick(r, /arm64-v8a\.apk$/);
 const flatpak = pick(r, /x86_64\.flatpak$/);
 const dmg = pick(r, /aarch64\.dmg$/);
+// Intel builds start after 3.13.1.
+const dmgIntel = pick(r, /x86_64\.dmg$/);
 const serverTarXz = pick(r, /^wing-server-.*-linux-x86_64\.tar\.xz$/);
 const serverTarGz = pick(r, /^wing-server-.*-linux-x86_64\.tar\.gz$/);
 const serverZip = pick(r, /^wing-server-.*-linux-x86_64\.zip$/);
@@ -78,6 +80,7 @@ const notesUrl = `${RELEASES}/tag/${r.tag}`;
 					<p>{s.mac.dmg}</p>
 					<div class="btns">
 						<a class="btn btn-primary" href={dmg.url}><Icon name="download" size={17} />Apple silicon .dmg <small>{fmtSize(dmg.size)}</small></a>
+						{dmgIntel && <a class="btn" href={dmgIntel.url}><Icon name="download" size={17} />Intel .dmg <small>{fmtSize(dmgIntel.size)}</small></a>}
 					</div>
 					<CopyCode code="xattr -dr com.apple.quarantine /Applications/WingDrive.app" />
 				</>

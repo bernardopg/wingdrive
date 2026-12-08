@@ -336,6 +336,16 @@ jobs:
       release-tag: ${{ github.event.inputs.tag || github.ref_name }}
     secrets: inherit
 
+  # The same disk image for Intel Macs, built on an Intel runner.
+  macos-intel:
+    name: macOS Intel
+    if: ${{ !inputs.aur_only && (inputs.component == 'all' || inputs.component == 'macos' || github.event_name == 'push') }}
+    uses: ./.github/workflows/macos-bundle.yml
+    with:
+      release-tag: ${{ github.event.inputs.tag || github.ref_name }}
+      arch: x86_64
+    secrets: inherit
+
   # Unsigned NSIS and MSI installers. REL-001 tracks signing.
   windows:
     name: Windows
@@ -425,7 +435,7 @@ jobs:
   publish:
     name: Publish verified GitHub Release
     # Needing every job means a run that skipped one component never publishes.
-    needs: [desktop, server, flatpak, macos, windows, android, ios, ci]
+    needs: [desktop, server, flatpak, macos, macos-intel, windows, android, ios, ci]
     if: (github.event_name == 'push' || inputs.publish) && !inputs.aur_only
     runs-on: ubuntu-24.04
     timeout-minutes: 20
