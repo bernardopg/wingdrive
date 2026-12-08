@@ -1,12 +1,12 @@
 ---
 id: CORE-014
 title: Cross-Platform File Opening Backend
-status: In Progress
+status: Done
 assignee: bernardopg
 priority: High
 tags: [core, platform, file-operations]
 whitepaper: DESIGN-open-with.md
-last_updated: 2026-12-02
+last_updated: 2026-12-08
 related_tasks: [EXPL-004, DESK-004]
 milestone: M3
 sprint: S06
@@ -40,11 +40,13 @@ they can only be verified on those systems; the code locations are listed so the
 - [x] Shared `file-opening` crate with `FileOpener` trait and types
       (`apps/tauri/crates/file-opening/src/lib.rs:7` `OpenWithApp`, `:30` `OpenResult`, `:39` `FileOpener`;
       types live in `lib.rs`, no separate `types.rs`)
-- [ ] macOS implementation using Swift FFI + NSWorkspace (needs a Mac to verify)
-  - [ ] Query apps using `urlsForApplications(toOpen:)` API (code: `file-opening-macos/src-swift/FileOpening.swift:82`)
-  - [ ] Filter to `/Applications/` directory (code: `FileOpening.swift:93`, also `/System/Applications` and `~/Applications`)
-  - [ ] Open with default via NSWorkspace (code: `FileOpening.swift:118`)
-  - [ ] Open with specific app by bundle ID (code: `FileOpening.swift:142`, `:175` for several files)
+- [x] macOS implementation using Swift FFI + NSWorkspace
+      (checked on macOS 26.7.3, Intel, in the TAURI-012 round on 2026-12-08, with unit tests that ran
+      in the same VM)
+  - [x] Query apps using `urlsForApplications(toOpen:)` API (code: `file-opening-macos/src-swift/FileOpening.swift:101`)
+  - [x] Filter to `/Applications/` directory (code: `FileOpening.swift:115`, also `/System/Applications` and `~/Applications`)
+  - [x] Open with default via NSWorkspace (code: `FileOpening.swift:159`)
+  - [x] Open with specific app by bundle ID (code: `FileOpening.swift:168`, `:183` for several files)
 - [x] Windows implementation using COM Shell APIs (needs Windows to verify)
       (checked by hand on Windows 11 in the TAURI-012 round on 3.11.0, 2026-12-02: "Open with" lists
       "Notepad (default)" and opens the file in it)
@@ -132,3 +134,12 @@ program path, marks the default program from `AssocQueryStringW` and lists it fi
 strings the shell allocates, and reports a missing file before invoking a handler. New tests list
 the handlers of the Windows CI runner without starting a program. The boxes above stay open until
 the TAURI-012 check on a real machine.
+
+2026-12-08: macOS checked on the macbox VM (macOS 26.7.3, Intel). Unit tests in
+`file-opening-macos` found two gaps, both fixed: no app was marked as the default, and a missing
+file came back as a generic platform error. The backend now marks the app Launch Services uses
+(`urlForApplication(toOpen:)`), lists it first and the others by name, lists each bundle ID once,
+and reports `FileNotFound` before opening. In the app, "Open With" on a `.txt` lists
+"TextEdit (default)", Notes, Script Editor and Xcode; choosing TextEdit opens the file, three
+selected files open in three TextEdit windows, and a double click opens TextEdit.
+

@@ -1,13 +1,13 @@
 ---
 id: TAURI-012
 title: Runtime Regression Matrix on macOS and Windows
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
 milestone: M3
 tags: [tauri, testing, ci, macos, windows]
-last_updated: 2026-12-02
+last_updated: 2026-12-08
 sprint: S06
 ---
 
@@ -17,11 +17,16 @@ Split from TAURI-006 so M1 can close on Linux. Repeat the TAURI-006 checklist on
 
 ## Acceptance Criteria
 
-- [ ] TAURI-006 checklist passes on macOS
+- [x] TAURI-006 checklist passes on macOS
+      (macOS 26.7.3 on Intel, the macbox VM, on the x86_64 `.dmg` of the macOS bundle workflow,
+      2026-12-08; findings and fixes under Progress)
 - [x] TAURI-006 checklist passes on Windows, on the installed `v3.0.0` (or later) `.exe` and `.msi`
       (Windows 11 round on the installed 3.11.0 `.exe` and `.msi` on 2026-12-02; its faults were
       fixed in #640 to #654 and retested on the installer from `main` (TAURI-021, Done))
-- [ ] Terminal state captured on macOS and Windows CI runners
+- [x] Terminal state captured on macOS and Windows CI runners
+      (`macos-bundle.yml` on Apple silicon and Intel and `windows-bundle.yml` start the installed
+      app and its daemon and fail if either exits; since 2026-12-08 the macOS job also fails on any
+      library outside macOS and the app)
 
 ### Windows checks left over from TAURI-016
 
@@ -62,4 +67,29 @@ needs a person at the machine.
 - The `.exe` (also as an update over a running daemon) and the `.msi` install, open and uninstall.
 - The TAURI-006 checklist ran through the Explorer, Settings, tags, favorites, Recents, Overview,
   Quick Look and the terminal. Its faults were fixed in #640 to #647; the rest are in TAURI-021.
+
+2026-12-08: macOS round on the macbox VM (macOS 26.7.3, Intel, 10 cores, 12 GB). The published
+`.dmg` is Apple silicon only, so `macos-bundle.yml` gained an `arch` input and built
+`WingDrive-3.13.1-x86_64.dmg` on `macos-15-intel`; releases now ship it too.
+
+- The daemon did not start: `wing` and `wing-daemon` linked Homebrew's
+  `/usr/local/opt/xz/lib/liblzma.5.dylib`. The published 3.13.1 Apple silicon image links
+  `/opt/homebrew/opt/xz/lib/liblzma.5.dylib` the same way, so it fails on any Mac without
+  Homebrew's xz. The CI check let it through because the file exists on the runner. Fixed: `xz2`
+  builds liblzma in on macOS and iOS, and the check fails on any library outside macOS and the app.
+- With the library pointed at the system copy for the round: the app opened, the daemon started
+  and the main window connected. A location added from the CLI appeared live.
+- Browsing, the Inspector, grid, list, column and media views with thumbnails, Quick Preview with
+  arrow navigation, search in "This Folder" (5 results), Recents, Settings as a native window and
+  the Job Manager popover and full screen with the job history all worked.
+- New Folder (Cmd+Shift+N) entered rename; Enter renamed a file; copy and paste worked, a 2 GB
+  copy finished at once as an APFS clone, so no progress bar showed; delete asked for
+  confirmation and moved the file to the Trash.
+- Open With: see CORE-014. "TextEdit (default)" comes first, a three-file selection opens in
+  TextEdit, and a double click opens the default app.
+- Delete made macOS ask to let WingDrive control Finder, because the `trash` crate deletes through
+  Finder by default, and the job took 24 s. WingDrive now trashes through NSFileManager, with no
+  prompt (checked in the VM).
+- Seen, not macOS-specific: the job list shows some copies as `file_copy` and others as
+  "File Copy".
 

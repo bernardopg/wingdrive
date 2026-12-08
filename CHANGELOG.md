@@ -12,6 +12,11 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- macOS: the daemon and the `wing` command start on Macs without Homebrew. The 3.13.1 disk image
+  linked Homebrew's liblzma, so the daemon stopped at launch with "Library not loaded" on any Mac
+  that lacks it. liblzma is now built into the app, and the release check fails on any library
+  outside macOS and the app.
+- macOS: moving files to the Trash no longer asks to let WingDrive control Finder.
 - macOS: Open With marks the app a double click uses, lists it first and the other apps by name,
   shows each app once, and reports a missing file instead of a generic error (CORE-014).
 
