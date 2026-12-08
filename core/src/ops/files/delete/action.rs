@@ -6,8 +6,12 @@ use crate::{
 	context::CoreContext,
 	domain::addressing::{WingPath, WingPathBatch},
 	infra::{
-		action::{error::ActionError, LibraryAction},
-		job::handle::JobHandle,
+		action::{
+			context::{sanitize_action_input, ActionContext, ActionContextProvider},
+			error::ActionError,
+			LibraryAction,
+		},
+		job::{handle::JobHandle, types::JobPriority},
 	},
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +35,26 @@ impl FileDeleteAction {
 	}
 }
 
+impl ActionContextProvider for FileDeleteAction {
+	fn create_action_context(&self) -> ActionContext {
+		ActionContext::new(
+			Self::action_type_name(),
+			sanitize_action_input(self),
+			serde_json::json!({
+				"targets": self.targets.paths.len(),
+				"permanent": self.options.permanent,
+			}),
+		)
+	}
+
+	fn action_type_name() -> &'static str
+	where
+		Self: Sized,
+	{
+		"files.delete"
+	}
+}
+
 // Implement the unified LibraryAction
 impl LibraryAction for FileDeleteAction {
 	type Input = FileDeleteInput;
@@ -51,6 +75,8 @@ impl LibraryAction for FileDeleteAction {
 		library: std::sync::Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
+		// The context names the job after the first item in the job list and notifications.
+		let action_context = self.create_action_context();
 		// `permanent` arrives only after the client confirmed it (the UI
 		// dialog or the CLI prompt), so the action carries that confirmation.
 		let job = if self.options.permanent {
@@ -61,7 +87,7 @@ impl LibraryAction for FileDeleteAction {
 
 		let job_handle = library
 			.jobs()
-			.dispatch(job)
+			.dispatch_with_priority(job, JobPriority::NORMAL, Some(action_context))
 			.await
 			.map_err(ActionError::Job)?;
 
@@ -167,5 +193,25 @@ async fn cloud_folder_has_contents(context: &CoreContext, path: &WingPath) -> bo
 				.is_ok_and(|entries| !entries.is_empty())
 		}
 		_ => false,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_job_context_names_the_first_target() {
+		let action = FileDeleteAction::with_defaults(WingPathBatch::new(vec![
+			WingPath::local(PathBuf::from("/test/a.txt")),
+			WingPath::local(PathBuf::from("/test/b.txt")),
+		]));
+		let context = action.create_action_context();
+		assert_eq!(context.action_type, "files.delete");
+		assert_eq!(
+			context.action_input["targets"]["paths"][0]["Physical"]["path"],
+			"/test/a.txt"
+		);
+		assert_eq!(context.context["targets"], 2);
 	}
 }

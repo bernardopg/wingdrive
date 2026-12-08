@@ -6,8 +6,12 @@ use crate::{
 	context::CoreContext,
 	domain::addressing::WingPath,
 	infra::{
-		action::{error::ActionError, LibraryAction, ValidationResult},
-		job::handle::JobReceipt,
+		action::{
+			context::{sanitize_action_input, ActionContext, ActionContextProvider},
+			error::ActionError,
+			LibraryAction, ValidationResult,
+		},
+		job::{handle::JobReceipt, types::JobPriority},
 	},
 	ops::files::copy::job::{same_entry, FileCopyJob},
 };
@@ -98,12 +102,14 @@ impl LibraryAction for FileRenameAction {
 		library: Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
-		// Use FileCopyJob::new_rename which handles the rename as a move operation
+		// Use FileCopyJob::new_rename which handles the rename as a move operation.
+		// The context names the job after the item in the job list and notifications.
+		let action_context = self.create_action_context();
 		let job = FileCopyJob::new_rename(self.target, self.new_name);
 
 		let job_handle = library
 			.jobs()
-			.dispatch(job)
+			.dispatch_with_priority(job, JobPriority::NORMAL, Some(action_context))
 			.await
 			.map_err(ActionError::Job)?;
 
@@ -115,12 +121,44 @@ impl LibraryAction for FileRenameAction {
 	}
 }
 
+impl ActionContextProvider for FileRenameAction {
+	fn create_action_context(&self) -> ActionContext {
+		ActionContext::new(
+			Self::action_type_name(),
+			sanitize_action_input(self),
+			serde_json::json!({ "new_name": self.new_name }),
+		)
+	}
+
+	fn action_type_name() -> &'static str
+	where
+		Self: Sized,
+	{
+		"files.rename"
+	}
+}
+
 // Register with the action-centric registry
 crate::register_library_action!(FileRenameAction, "files.rename");
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_job_context_names_the_renamed_item() {
+		let action = FileRenameAction::new(
+			WingPath::local(std::path::PathBuf::from("/test/file.txt")),
+			"newname.txt",
+		);
+		let context = action.create_action_context();
+		assert_eq!(context.action_type, "files.rename");
+		assert_eq!(
+			context.action_input["target"]["Physical"]["path"],
+			"/test/file.txt"
+		);
+		assert_eq!(context.action_input["new_name"], "newname.txt");
+	}
 
 	#[test]
 	fn test_action_creation() {

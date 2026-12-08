@@ -19,20 +19,38 @@ export const STATUS_DOT_SIZE = 8; // px
 export const PROGRESS_BAR_HEIGHT = 12; // px
 
 /**
+ * Name of a job that carries no action context: jobs started by the daemon itself, and jobs
+ * recorded before their action passed one.
+ */
+function getJobFallbackName(name: string): string {
+  switch (name) {
+    case "indexer":
+      return i18n.t("dialogs:jobs.indexing");
+    case "thumbnail_generation":
+      return i18n.t("dialogs:jobs.generatingThumbnails");
+    case "file_copy":
+      return i18n.t("dialogs:jobs.copyingFiles");
+    case "delete_files":
+      return i18n.t("dialogs:jobs.deletingFiles");
+    default:
+      return name
+        .split("_")
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(" ");
+  }
+}
+
+/** "notes.txt" for ".../Docs/notes.txt" on any platform. */
+function fileName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+
+/**
  * Extracts a meaningful display name from the job's action context
  */
 export function getJobDisplayName(job: JobListItem): string {
   if (!job.action_context?.action_type) {
-    // Fallback to capitalizing job name
-    if (job.name === "indexer") {
-      return i18n.t("dialogs:jobs.indexing");
-    }
-    if (job.name === "thumbnail_generation") {
-      return i18n.t("dialogs:jobs.generatingThumbnails");
-    }
-    return job.name.split("_").map(word =>
-      word.charAt(0).toUpperCase() + word.slice(1)
-    ).join(" ");
+    return getJobFallbackName(job.name);
   }
 
   const { action_type, action_input } = job.action_context;
@@ -51,24 +69,28 @@ export function getJobDisplayName(job: JobListItem): string {
       case "files.copy": {
         const source = extractSourcePath(action_input);
         if (source) {
-          const fileName = source.split(/[\\/]/).pop() || source;
-          return i18n.t("dialogs:jobs.copyingFile", { name: fileName });
+          return i18n.t("dialogs:jobs.copyingFile", { name: fileName(source) });
         }
         break;
       }
       case "files.move": {
         const source = extractSourcePath(action_input);
         if (source) {
-          const fileName = source.split(/[\\/]/).pop() || source;
-          return i18n.t("dialogs:jobs.movingFile", { name: fileName });
+          return i18n.t("dialogs:jobs.movingFile", { name: fileName(source) });
+        }
+        break;
+      }
+      case "files.rename": {
+        const target = extractTargetPath(action_input);
+        if (target) {
+          return i18n.t("dialogs:jobs.renamingFile", { name: fileName(target) });
         }
         break;
       }
       case "files.delete": {
         const target = extractTargetPath(action_input);
         if (target) {
-          const fileName = target.split(/[\\/]/).pop() || target;
-          return i18n.t("dialogs:jobs.deletingFile", { name: fileName });
+          return i18n.t("dialogs:jobs.deletingFile", { name: fileName(target) });
         }
         break;
       }
@@ -101,7 +123,8 @@ export function getJobDisplayName(job: JobListItem): string {
     console.warn("Failed to extract display name from action context:", error);
   }
 
-  return job.name;
+  // An action context whose input has no readable path still names the job's kind.
+  return getJobFallbackName(job.name);
 }
 
 /**
@@ -201,75 +224,57 @@ export function timeAgo(date: string | Date | undefined): string {
 }
 
 // Helper functions to extract paths from JsonValue
-function extractPath(input: JsonValue): string | null {
-  if (typeof input === "object" && input !== null && "path" in input) {
-    const path = input.path;
-    // Handle Physical path: { Physical: { device_slug: "...", path: "..." } }
-    if (typeof path === "object" && path !== null && "Physical" in path) {
-      const physical = path.Physical;
-      if (typeof physical === "object" && physical !== null && "path" in physical) {
-        return String(physical.path);
+/**
+ * The readable path of a serialized `WingPath`: `{ Physical: { path } }` from the Explorer,
+ * `{ Local: { path } }`, `{ Cloud: { path } }`, or a plain string. Content and sidecar paths
+ * have none.
+ */
+function wingPathText(value: JsonValue | undefined): string | null {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  for (const variant of ["Physical", "Local", "Cloud"]) {
+    const inner = (value as Record<string, JsonValue>)[variant];
+    if (typeof inner === "object" && inner !== null && !Array.isArray(inner)) {
+      const path = (inner as Record<string, JsonValue>).path;
+      if (typeof path === "string") {
+        return path;
       }
-    }
-    // Handle Local path: { Local: { path: "..." } }
-    if (typeof path === "object" && path !== null && "Local" in path) {
-      const local = path.Local;
-      if (typeof local === "object" && local !== null && "path" in local) {
-        return String(local.path);
-      }
-    }
-    // Handle direct string path
-    if (typeof path === "string") {
-      return path;
     }
   }
   return null;
+}
+
+/** The first readable path of `input[single]`, or of `input[batch].paths`. */
+function firstPath(input: JsonValue, single: string, batch: string): string | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return null;
+  }
+  const fields = input as Record<string, JsonValue>;
+  if (single in fields) {
+    return wingPathText(fields[single]);
+  }
+  const group = fields[batch];
+  if (typeof group === "object" && group !== null && !Array.isArray(group)) {
+    const paths = (group as Record<string, JsonValue>).paths;
+    if (Array.isArray(paths) && paths.length > 0) {
+      return wingPathText(paths[0]);
+    }
+  }
+  return null;
+}
+
+function extractPath(input: JsonValue): string | null {
+  return firstPath(input, "path", "paths");
 }
 
 function extractSourcePath(input: JsonValue): string | null {
-  if (typeof input === "object" && input !== null && "source" in input) {
-    return String(input.source);
-  }
-  if (typeof input === "object" && input !== null && "sources" in input) {
-    const sources = input.sources;
-    if (
-      typeof sources === "object" &&
-      sources !== null &&
-      "paths" in sources &&
-      Array.isArray(sources.paths) &&
-      sources.paths.length > 0
-    ) {
-      const firstPath = sources.paths[0];
-      if (
-        typeof firstPath === "object" &&
-        firstPath !== null &&
-        "Local" in firstPath
-      ) {
-        const local = firstPath.Local;
-        if (typeof local === "object" && local !== null && "path" in local) {
-          return String(local.path);
-        }
-      }
-    }
-  }
-  return null;
+  return firstPath(input, "source", "sources");
 }
 
 function extractTargetPath(input: JsonValue): string | null {
-  if (typeof input === "object" && input !== null && "target" in input) {
-    return String(input.target);
-  }
-  if (typeof input === "object" && input !== null && "targets" in input) {
-    const targets = input.targets;
-    if (
-      typeof targets === "object" &&
-      targets !== null &&
-      "paths" in targets &&
-      Array.isArray(targets.paths) &&
-      targets.paths.length > 0
-    ) {
-      return String(targets.paths[0]);
-    }
-  }
-  return null;
+  return firstPath(input, "target", "targets");
 }
