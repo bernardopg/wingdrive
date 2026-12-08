@@ -121,14 +121,15 @@ jobs:
           app="$mount/WingDrive.app"
           codesign --verify --strict --verbose=2 "$app"
           test "$(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString)" = "$VERSION"
-          for program in WingDrive wing-daemon wing; do
+          for program in WingDrive wing-daemon wing wing-elevate; do
             test -x "$app/Contents/MacOS/$program"
-            # Every library resolves; anything outside the system must ship inside the app.
+            # Anything outside the system must ship inside the app. A library that exists only
+            # on the runner, like Homebrew's, is missing on a user's Mac, so the path alone fails.
             otool -L "$app/Contents/MacOS/$program" | tail -n +2 | awk '{print $1}' | while read -r library; do
               case "$library" in
                 /usr/lib/*|/System/*) ;;
                 @rpath/*|@executable_path/*|@loader_path/*) ;;
-                *) test -e "$library" || { echo "$program needs $library"; exit 1; } ;;
+                *) echo "$program links $library, which is not in macOS or the app"; exit 1 ;;
               esac
             done
           done

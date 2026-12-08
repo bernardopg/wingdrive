@@ -218,6 +218,10 @@ windows-sys = { version = "0.52", features = ["Win32_Storage_FileSystem", "Win32
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 whisper-rs = { version = "0.16.0", features = ["metal"], optional = true }
+# Builds liblzma into the binary. Without it, pkg-config on a build Mac links Homebrew's
+# copy (/opt/homebrew or /usr/local), which a user's Mac does not have, and the daemon
+# stops at launch.
+xz2 = { version = "0.1", features = ["static"] }
 
 # iOS-specific dependencies for volume detection via Objective-C FFI
 [target.'cfg(target_os = "ios")'.dependencies]
