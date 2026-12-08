@@ -5,6 +5,12 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Fixed
+
+- Explorer: the Media view of a folder outside every location shows the images and videos of that
+  folder. It stayed on "Loading media..." and then showed nothing, because the recursive media
+  listing needs an index (TAURI-018).
+
 ### Changed
 
 - Dependencies: Tauri 2.13 (GTK 0.19 on Linux), redb 5, notify 9, specta rc.28, reqwest 0.13 in the

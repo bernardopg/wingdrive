@@ -151,13 +151,19 @@ const {t} = useTranslation("explorer");
 		// No resourceFilter needed - the backend query already filters for media
 	});
 
+	// The recursive listing needs an index. A folder outside every indexed
+	// location fails it, so show the media of the folder listing instead,
+	// which works without an index (not recursive).
+	const showsFolderMedia =
+		usesExplorerFiles || (mediaQuery.isError && !mediaQuery.data);
+
 	const mediaFiles = useMemo(() => {
-		if (usesExplorerFiles) {
+		if (showsFolderMedia) {
 			return explorerFiles.filter(isMediaFile);
 		}
 		// Normal mode: use media_listing query
 		return mediaQuery.data?.files ?? [];
-	}, [usesExplorerFiles, explorerFiles, mediaQuery.data?.files]);
+	}, [showsFolderMedia, explorerFiles, mediaQuery.data?.files]);
 	const { files, unfilteredCount } = useFolderFilter(mediaFiles);
 
 	// Update current files in explorer context for quick preview navigation

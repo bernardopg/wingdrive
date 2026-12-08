@@ -36,7 +36,9 @@
           { "context": "TypeScript (Windows)", "integration_id": 15368 },
           { "context": "Rust Workspace (Windows)", "integration_id": 15368 },
           { "context": "Explorer smoke", "integration_id": 15368 },
-          { "context": "TruffleHog", "integration_id": 15368 }
+          { "context": "TruffleHog", "integration_id": 15368 },
+          { "context": "Check server image", "integration_id": 15368 },
+          { "context": "Check server image (arm64)", "integration_id": 15368 }
         ]
       }
     },
