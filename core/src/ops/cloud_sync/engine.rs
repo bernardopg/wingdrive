@@ -391,9 +391,10 @@ async fn trash_local(path: &Path, use_system_trash: bool) -> std::io::Result<()>
 	#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 	if use_system_trash {
 		let owned = path.to_path_buf();
-		let trashed = tokio::task::spawn_blocking(move || trash::delete(&owned))
-			.await
-			.map_err(|e| std::io::Error::other(e.to_string()))?;
+		let trashed =
+			tokio::task::spawn_blocking(move || crate::ops::trash::move_to_system_trash(&owned))
+				.await
+				.map_err(|e| std::io::Error::other(e.to_string()))?;
 		if trashed.is_ok() {
 			return Ok(());
 		}
