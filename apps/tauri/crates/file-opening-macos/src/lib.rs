@@ -63,3 +63,74 @@ impl FileOpener for MacFileOpener {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::fs;
+
+	/// A file in a fresh temporary folder, removed with the folder.
+	fn temp_file(name: &str) -> (PathBuf, PathBuf) {
+		let dir =
+			std::env::temp_dir().join(format!("wingdrive-open-with-{}-{name}", std::process::id()));
+		fs::create_dir_all(&dir).unwrap();
+		let path = dir.join(name);
+		fs::write(&path, "WingDrive").unwrap();
+		(dir, path)
+	}
+
+	#[test]
+	fn text_files_list_textedit_as_the_default() {
+		let (dir, path) = temp_file("notes.txt");
+		let apps = MacFileOpener.get_apps_for_file(&path);
+		fs::remove_dir_all(dir).unwrap();
+		let apps = apps.expect("listing .txt handlers");
+		let textedit = apps
+			.iter()
+			.find(|app| app.id == "com.apple.TextEdit")
+			.unwrap_or_else(|| panic!("TextEdit opens .txt files: {apps:?}"));
+		assert_eq!(textedit.name, "TextEdit");
+		assert!(textedit.is_default, "{apps:?}");
+		assert!(apps[0].is_default, "the default comes first: {apps:?}");
+		assert_eq!(apps.iter().filter(|app| app.is_default).count(), 1);
+		let mut ids: Vec<_> = apps.iter().map(|app| &app.id).collect();
+		ids.sort();
+		ids.dedup();
+		assert_eq!(ids.len(), apps.len(), "each app once: {apps:?}");
+	}
+
+	#[test]
+	fn unknown_app_is_reported_without_opening_anything() {
+		let (dir, path) = temp_file("unknown-app.txt");
+		let result = MacFileOpener.open_with_app(&path, "org.wingdrive.no-such-app");
+		fs::remove_dir_all(dir).unwrap();
+		assert!(
+			matches!(result, Ok(OpenResult::AppNotFound { .. })),
+			"{result:?}"
+		);
+	}
+
+	#[test]
+	fn missing_files_are_reported_without_opening_anything() {
+		let path = PathBuf::from("/wingdrive-missing-folder/notes.txt");
+		let default = MacFileOpener.open_with_default(&path);
+		assert!(
+			matches!(default, Ok(OpenResult::FileNotFound { .. })),
+			"{default:?}"
+		);
+		let with_app = MacFileOpener.open_with_app(&path, "com.apple.TextEdit");
+		assert!(
+			matches!(with_app, Ok(OpenResult::FileNotFound { .. })),
+			"{with_app:?}"
+		);
+		let several = MacFileOpener
+			.open_files_with_app(&[path.clone(), path], "com.apple.TextEdit")
+			.unwrap();
+		assert!(
+			several
+				.iter()
+				.all(|result| matches!(result, OpenResult::FileNotFound { .. })),
+			"{several:?}"
+		);
+	}
+}
