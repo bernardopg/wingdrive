@@ -1,14 +1,14 @@
 ---
 id: INTG-022
 title: OneDrive and SharePoint integration
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: INTG-000
 priority: High
 milestone: M5
 sprint: S06
-tags: [integrations, onedrive, microsoft, oauth, blocked]
-last_updated: 2026-12-02
+tags: [integrations, onedrive, microsoft, oauth]
+last_updated: 2026-12-08
 related_tasks: [INTG-020, INTG-010]
 ---
 
@@ -41,10 +41,40 @@ libraries and "Shared with me", delta queries, and publisher verification.
 > Entra app registration, publisher verification, and real OneDrive/SharePoint validation; not
 > actively in progress.
 
+## Progress (2026-12-08)
+
+- WingDrive's app registration exists in Microsoft Entra: "WingDrive", application (client) ID
+  `1d0188c4-1c41-4f93-aa82-db8e0c445a90`, personal and work or school accounts, public client,
+  redirect `http://localhost/oauth/callback`, delegated Graph scopes `openid`, `profile`, `email`,
+  `offline_access`, `User.Read`, `Files.ReadWrite`, privacy and terms URLs on wingdrive.org.
+  The repository secret `WINGDRIVE_MICROSOFT_CLIENT_ID` holds the ID, so the next release ships
+  it (`release.yml`, `windows-bundle.yml`, `macos-bundle.yml` already pass it).
+- Real round trip with a personal account, CLI against a daemon built from this branch: list the
+  root and nested folders, create folders in the root and with accents, upload a text file and a
+  30 MB file, download both (SHA-256 equal), rename, move to the recycle bin, and a two-way cloud
+  sync pair (local add, remote add, local edit, local delete propagated, remote edit of the same
+  size).
+- Two OpenDAL bugs found on the way, fixed by calling Graph directly in `OneDriveBackend`:
+  listing failed on every personal OneDrive root ("data did not match any variant of untagged
+  enum ItemType", the Personal Vault has only a `remoteItem` facet; OneNote `package` items
+  break it too), and creating a folder in the drive root sent `root:/children` (400), which also
+  failed every copy into a new top-level folder. Covered by a fake Graph test.
+
+Left:
+
+- Check the Settings > Integrations sign-in in a release build that carries the client ID.
+- Publisher verification: the consent page says "unverified". It needs a Microsoft Partner
+  Network ID tied to a verified domain.
+- SharePoint libraries and "Shared with me": the account used has no Microsoft 365 business
+  tenant, so they cannot be tested for real without a paid or developer tenant. They need
+  `Sites.Read.All` / `Files.ReadWrite.All`, which work and school tenants may gate on admin
+  consent.
+- Delta queries for change detection.
+
 ## Acceptance Criteria
 
 - [ ] Users connect the service from Settings > Integrations with no developer setup.
-- [ ] Browse, upload, download, rename, trash and cloud sync work against the real service.
+- [x] Browse, upload, download, rename, trash and cloud sync work against the real service.
 - [x] Several accounts per library.
 - [x] Docs in `docs/core/integrations.mdx`; website still to do.
 

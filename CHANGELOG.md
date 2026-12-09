@@ -12,6 +12,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- OneDrive: the top of a personal OneDrive opens. It failed with "data did not match any variant
+  of untagged enum ItemType", because the Personal Vault is neither a file nor a folder; WingDrive
+  now skips it and OneNote notebooks and lists the rest. Folders created at the top of OneDrive,
+  including the folder a copy goes into, no longer fail with an error 400.
 - macOS: the daemon and the `wing` command start on Macs without Homebrew. The 3.13.1 disk image
   linked Homebrew's liblzma, so the daemon stopped at launch with "Library not loaded" on any Mac
   that lacks it. liblzma is now built into the app, and the release check fails on any library
