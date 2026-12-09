@@ -13,7 +13,10 @@
 //! `remoteItem` facet. OneNote notebooks (`package`) break it the same way.
 //! WingDrive skips those children and lists the rest. Creating folders goes to
 //! Graph too: OpenDAL addresses a folder in the drive root as `root:/children`,
-//! which Graph rejects, and it replaces a folder that already exists.
+//! which Graph rejects, and it replaces a folder that already exists. Deleting
+//! goes to Graph as well: OpenDAL removes a folder by listing it, which fails
+//! for the same reason, while one Graph request moves the whole folder to the
+//! recycle bin.
 //!
 //! Deleting a OneDrive item moves it to the OneDrive recycle bin, so `trash`
 //! and `delete` are the same request.
@@ -151,6 +154,11 @@ impl OneDriveBackend {
 
 	/// Graph URL of the children of the folder whose path has these names.
 	fn children_url_of(&self, parts: &[&str]) -> Result<Url, VolumeError> {
+		self.item_url(parts, true)
+	}
+
+	/// Graph URL of the item whose path has these names, or of its children.
+	fn item_url(&self, parts: &[&str], children: bool) -> Result<Url, VolumeError> {
 		let mut url = Url::parse(&self.endpoints.graph)
 			.map_err(|e| VolumeError::Service(format!("Invalid Graph URL: {e}")))?;
 		let mut segments = url
@@ -159,15 +167,19 @@ impl OneDriveBackend {
 		segments.pop_if_empty().extend(["me", "drive"]);
 		match parts.split_last() {
 			None => {
-				segments.extend(["root", "children"]);
+				segments.push("root");
+				if children {
+					segments.push("children");
+				}
 			}
-			// Path addressing: `root:/a/b:/children`. Each name is percent-encoded.
+			// Path addressing: `root:/a/b` and `root:/a/b:/children`. Each name is percent-encoded.
 			Some((last, parents)) => {
-				segments
-					.push("root:")
-					.extend(parents)
-					.push(&format!("{last}:"))
-					.push("children");
+				segments.push("root:").extend(parents);
+				if children {
+					segments.push(&format!("{last}:")).push("children");
+				} else {
+					segments.push(last);
+				}
 			}
 		}
 		drop(segments);
@@ -254,6 +266,40 @@ impl OneDriveBackend {
 			parts.join("/")
 		)))
 	}
+
+	/// Moves the item at `path` to the OneDrive recycle bin; a folder goes with its contents.
+	async fn delete_item(&self, path: &Path) -> Result<(), VolumeError> {
+		let parts = path_parts(path)?;
+		if parts.is_empty() {
+			return Err(VolumeError::PermissionDenied(
+				"The OneDrive root cannot be deleted".to_string(),
+			));
+		}
+		let url = self.item_url(&parts, false)?;
+		let token = self.tokens.access_token().await?;
+		let response = self
+			.http
+			.delete(url)
+			.bearer_auth(token)
+			.send()
+			.await
+			.map_err(|e| VolumeError::Service(e.to_string()))?;
+		let status = response.status();
+		if status.is_success() {
+			return Ok(());
+		}
+		if status == reqwest::StatusCode::NOT_FOUND {
+			return Err(VolumeError::NotFound(path.display().to_string()));
+		}
+		if status == reqwest::StatusCode::UNAUTHORIZED {
+			self.tokens.invalidate().await;
+		}
+		let body = response.text().await.unwrap_or_default();
+		Err(VolumeError::Service(format!(
+			"Deleting OneDrive item {} failed ({status}): {body}",
+			path.display()
+		)))
+	}
 }
 
 /// The names in a path relative to the drive root.
@@ -291,7 +337,7 @@ impl VolumeBackend for OneDriveBackend {
 	}
 
 	async fn delete(&self, path: &Path) -> Result<(), VolumeError> {
-		self.backend().await?.delete(path).await
+		self.delete_item(path).await
 	}
 
 	async fn create_directory(&self, path: &Path, recursive: bool) -> Result<(), VolumeError> {

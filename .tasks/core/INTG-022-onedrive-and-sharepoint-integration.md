@@ -54,11 +54,12 @@ libraries and "Shared with me", delta queries, and publisher verification.
   30 MB file, download both (SHA-256 equal), rename, move to the recycle bin, and a two-way cloud
   sync pair (local add, remote add, local edit, local delete propagated, remote edit of the same
   size).
-- Two OpenDAL bugs found on the way, fixed by calling Graph directly in `OneDriveBackend`:
+- Three OpenDAL bugs found on the way, fixed by calling Graph directly in `OneDriveBackend`:
   listing failed on every personal OneDrive root ("data did not match any variant of untagged
   enum ItemType", the Personal Vault has only a `remoteItem` facet; OneNote `package` items
   break it too), and creating a folder in the drive root sent `root:/children` (400), which also
-  failed every copy into a new top-level folder. Covered by a fake Graph test.
+  failed every copy into a new top-level folder, and deleting a folder listed it first and failed
+  like the root listing. Covered by a fake Graph test.
 
 Left:
 

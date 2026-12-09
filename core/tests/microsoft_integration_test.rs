@@ -55,6 +55,8 @@ struct FakeState {
 	base_url: String,
 	/// Folders created through the fake, as `parent children URL path -> name`.
 	created: Vec<(String, String)>,
+	/// Item URL paths deleted through the fake.
+	deleted: Vec<String>,
 }
 
 type Shared = Arc<Mutex<FakeState>>;
@@ -145,6 +147,14 @@ async fn children(
 ) -> Response {
 	if !authorized(&state, &headers) {
 		return StatusCode::UNAUTHORIZED.into_response();
+	}
+	if method == axum::http::Method::DELETE {
+		let path = uri.path().to_string();
+		if path.starts_with("/v1.0/me/drive/root:/Sumiu") {
+			return StatusCode::NOT_FOUND.into_response();
+		}
+		state.lock().unwrap().deleted.push(path);
+		return StatusCode::NO_CONTENT.into_response();
 	}
 	if method == axum::http::Method::POST {
 		let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -614,6 +624,21 @@ async fn onedrive_listing_skips_unsupported_items_and_follows_pages() -> TestRes
 			),
 		]
 	);
+	// Deleting sends one request per item, a folder included.
+	backend.delete(Path::new("/WingDrive-Test/a b")).await?;
+	backend.trash(Path::new("Documentos/Relatório #1")).await?;
+	assert_eq!(
+		fake.lock().unwrap().deleted,
+		[
+			"/v1.0/me/drive/root:/WingDrive-Test/a%20b".to_string(),
+			"/v1.0/me/drive/root:/Documentos/Relat%C3%B3rio%20%231".to_string(),
+		]
+	);
+	assert!(matches!(
+		backend.delete(Path::new("/Sumiu")).await,
+		Err(VolumeError::NotFound(_))
+	));
+	assert!(backend.delete(Path::new("/")).await.is_err());
 	// Without `recursive`, a missing parent is an error.
 	assert!(matches!(
 		backend
