@@ -141,7 +141,9 @@ jobs:
         env:
           WINGDRIVE_TEST_OUTPUT: /tmp/wingdrive-browser-evidence
         run: |
-          mapfile -t images < <(find target/x86_64-unknown-linux-gnu/release/bundle -name '*.AppImage')
+          # Tauri keeps linuxdeploy and its plugins as AppImages in bundle/appimage/tools,
+          # so only the top level of bundle/appimage holds the app.
+          mapfile -t images < <(find target/x86_64-unknown-linux-gnu/release/bundle/appimage -maxdepth 1 -name '*.AppImage')
           test "${#images[@]}" -eq 1
           # pdfium is opened with dlopen from usr/lib/wingdrive, so no ldd check catches it missing.
           image=$(realpath "${images[0]}")
