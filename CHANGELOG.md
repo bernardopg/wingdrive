@@ -5,59 +5,77 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+## 3.14.0 — 2026-12-09
+
+Copies to and from Google Drive, OneDrive and other cloud storage now wait out a dropped
+connection and continue after a restart. Personal OneDrive accounts open, and folders can be
+created and deleted there. Macs with Intel processors get their own disk image, and the macOS app
+starts on Macs without Homebrew. Every dependency moved to its latest release.
+
+### Highlights
+
+- Cloud transfers wait for the network instead of failing, and interrupted copies, cloud sync and
+  Google Photos jobs continue after a restart (CORE-029, #709).
+- OneDrive: the top of a personal OneDrive opens, and folders are created and deleted without
+  error 400 (INTG-022, #707).
+- macOS: a disk image for Intel Macs, and the daemon starts on Macs without Homebrew (TAURI-012,
+  #703).
+
 ### Added
 
 - macOS: each release also ships `WingDrive-<version>-x86_64.dmg` for Macs with Intel processors,
-  built and started on an Intel runner like the Apple silicon image.
+  built and started on an Intel runner like the Apple silicon image (#703).
 
 ### Changed
 
-- Dependencies: every dependency moved to its latest release, majors included: React Router 8,
-  TypeScript 7, framer-motion 15, OpenDAL 0.60, resvg 0.51, libheif-rs 3, windows 0.101 and the
-  rest of the Rust and JavaScript packages, the GitHub Actions and the CI tools. Development uses
+- Dependencies: every dependency moved to its latest release, majors included: Tauri 2.13 (GTK
+  0.19 on Linux), React Router 8, TypeScript 7, framer-motion 15, OpenDAL 0.60, redb 5, notify 9,
+  resvg 0.51, libheif-rs 3, windows 0.101, Expo 58.1.1, Bun 1.4.5 and Rust 1.100.1, plus the rest
+  of the Rust and JavaScript packages, the GitHub Actions and the CI tools. Development uses
   Node.js 26.14.0. Some stay where their platform needs them: the mobile app keeps the versions
   Expo SDK 58 supports (Babel 7 and its native modules), Android keeps Gradle 9.4.1 because React
-  Native 0.88 builds with Kotlin 2.2, and Wasmer stays at 7.1.0 until CORE-027.
+  Native 0.88 builds with Kotlin 2.2, and Wasmer stays at 7.1.0 until CORE-027. The local glib
+  0.18 and react-native-css patches are gone (#698, #710).
 - Sync metrics: `total_time_in_state` and `transition_count` report objects (`{state,
   duration_ms}` and `{from, to, count}`) instead of arrays, so the generated Swift client can
-  encode them.
+  encode them (#710).
 
 ### Fixed
 
 - Cloud transfers: copies to and from Google Drive, OneDrive and other cloud storage wait for the
   network instead of failing when the connection drops. A Drive upload continues from the last
   byte Google stored, a download from where it stopped. Copies, cloud sync and Google Photos jobs
-  that a restart or a crash interrupted continue by themselves; jobs you paused stay paused.
+  that a restart or a crash interrupted continue by themselves; jobs you paused stay paused
+  (CORE-029, #709).
 - Delete: a delete that removes nothing now fails and says why ("Could not delete …"), instead of
-  reporting success. When only some items fail, the job lists them.
+  reporting success. When only some items fail, the job lists them (CORE-030, #709).
 - Explorer: a folder that is still loading, such as a cloud folder, shows "Loading…" instead of an
-  empty view with "0 files".
+  empty view with "0 files" (DESK-100, #709).
+- Explorer: the Media view of a folder outside every location shows the images and videos of that
+  folder. It stayed on "Loading media..." and then showed nothing, because the recursive media
+  listing needs an index (TAURI-018, #702).
 - OneDrive: the top of a personal OneDrive opens. It failed with "data did not match any variant
   of untagged enum ItemType", because the Personal Vault is neither a file nor a folder; WingDrive
   now skips it and OneNote notebooks and lists the rest. Folders created at the top of OneDrive,
   including the folder a copy goes into, no longer fail with an error 400, and folders move to
-  the OneDrive recycle bin; deleting one failed with the same error as listing.
+  the OneDrive recycle bin; deleting one failed with the same error as listing (INTG-022, #707).
 - macOS: the daemon and the `wing` command start on Macs without Homebrew. The 3.13.1 disk image
   linked Homebrew's liblzma, so the daemon stopped at launch with "Library not loaded" on any Mac
   that lacks it. liblzma is now built into the app, and the release check fails on any library
-  outside macOS and the app.
-- macOS: moving files to the Trash no longer asks to let WingDrive control Finder.
+  outside macOS and the app (#703).
+- macOS: moving files to the Trash no longer asks to let WingDrive control Finder (#703).
+- macOS: Open With marks the app a double click uses, lists it first and the other apps by name,
+  shows each app once, and reports a missing file instead of a generic error (CORE-014, #703).
 - Jobs: the job list and the desktop notification name copies, moves, renames and deletes after
   their first file ("Copying 'photo.jpg'"). Copies from the Explorer showed "file_copy" and renames
-  "File Copy".
-- macOS: Open With marks the app a double click uses, lists it first and the other apps by name,
-  shows each app once, and reports a missing file instead of a generic error (CORE-014).
+  "File Copy" (#704).
 
-- Explorer: the Media view of a folder outside every location shows the images and videos of that
-  folder. It stayed on "Loading media..." and then showed nothing, because the recursive media
-  listing needs an index (TAURI-018).
+### Internal
 
-### Changed
-
-- Dependencies: Tauri 2.13 (GTK 0.19 on Linux), redb 5, notify 9, specta rc.28, reqwest 0.13 in the
-  CLI and xtask, NativeWind 5.0.0-rc.2 with react-native-css 4.0.0-rc.1, Expo 58.1.1, Bun 1.4.5 and
-  Rust 1.100.1, plus every minor and patch release. The local glib 0.18 and react-native-css patches
-  are gone: Tauri now uses glib 0.22, and react-native-css exports `AssetRegistry` itself.
+- Website: a code signing policy page (EN and PT) for the SignPath Foundation application, and a
+  list of the connections WingDrive makes on its own (REL-001, #705).
+- CI: the Explorer smoke fails on every failed RPC call, not only on HTTP errors, and no longer
+  hangs on an unread answer (TAURI-018, #702, #706).
 
 ## 3.13.1 — 2026-12-05
 
