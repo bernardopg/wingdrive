@@ -250,7 +250,7 @@ jobs:
           NODE_PATH: /tmp/wingdrive-playwright/node_modules
           WINGDRIVE_TEST_OUTPUT: /tmp/wingdrive-browser-evidence
         run: |
-          npm install --prefix /tmp/wingdrive-playwright playwright@1.62.1
+          npm install --prefix /tmp/wingdrive-playwright playwright@1.65.2
           /tmp/wingdrive-playwright/node_modules/.bin/playwright install --with-deps chromium
           export LD_LIBRARY_PATH="$PWD/apps/.deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           target/x86_64-unknown-linux-gnu/release/wing-server --host 127.0.0.1 --port 18765 --auth disabled --data-dir /tmp/wingdrive-browser --instance release-browser > /tmp/wingdrive-server.log 2>&1 &
