@@ -12,6 +12,14 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ### Fixed
 
+- Cloud transfers: copies to and from Google Drive, OneDrive and other cloud storage wait for the
+  network instead of failing when the connection drops. A Drive upload continues from the last
+  byte Google stored, a download from where it stopped. Copies, cloud sync and Google Photos jobs
+  that a restart or a crash interrupted continue by themselves; jobs you paused stay paused.
+- Delete: a delete that removes nothing now fails and says why ("Could not delete …"), instead of
+  reporting success. When only some items fail, the job lists them.
+- Explorer: a folder that is still loading, such as a cloud folder, shows "Loading…" instead of an
+  empty view with "0 files".
 - OneDrive: the top of a personal OneDrive opens. It failed with "data did not match any variant
   of untagged enum ItemType", because the Personal Vault is neither a file nor a folder; WingDrive
   now skips it and OneNote notebooks and lists the rest. Folders created at the top of OneDrive,

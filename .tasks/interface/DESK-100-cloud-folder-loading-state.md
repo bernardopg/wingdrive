@@ -1,14 +1,14 @@
 ---
 id: DESK-100
 title: Cloud folders show a loading state instead of "0 files"
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Low
 milestone: M5
 sprint: S07
 tags: [desktop, explorer, cloud, ux]
 related_tasks: [CLOUD-004, INTG-004]
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 ---
 
 ## Description
@@ -19,6 +19,14 @@ A slow cloud listing looks like an empty folder.
 
 ## Acceptance Criteria
 
-- [ ] While a cloud listing is in flight, the Explorer shows a loading state and the status bar
+- [x] While a cloud listing is in flight, the Explorer shows a loading state and the status bar
       does not say "0 files".
-- [ ] An empty cloud folder still says it is empty once the listing returns.
+- [x] An empty cloud folder still says it is empty once the listing returns.
+
+## Log
+
+- 2026-12-09: done. Grid and list views show "Loading…" in the middle and the status bar says
+  "Loading…" until the first answer for the folder arrives. After that the counts come back,
+  "0 files" included for an empty folder. Checked on an isolated `wing-server` of the branch with
+  the OneDrive root, the listing request held for 4 seconds by Playwright: "Loading…" while it
+  waited, then "10 folders".

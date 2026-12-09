@@ -1,14 +1,14 @@
 ---
 id: CORE-030
 title: Delete jobs that delete nothing do not report success
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Medium
 milestone: M5
 sprint: S07
 tags: [core, jobs, delete, cloud]
 related_tasks: [INTG-022]
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 ---
 
 ## Description
@@ -25,6 +25,14 @@ reached the user.
 
 ## Acceptance Criteria
 
-- [ ] A delete where every item fails ends as `Failed` with the first error in the job list.
-- [ ] A delete where some items fail says how many failed.
-- [ ] Test in `core/tests/` with a backend that refuses deletion.
+- [x] A delete where every item fails ends as `Failed` with the first error in the job list.
+- [x] A delete where some items fail says how many failed.
+- [x] Test in `core/tests/` with a backend that refuses deletion.
+
+## Log
+
+- 2026-12-09: done. A delete job that deletes nothing fails with "Could not delete <path>: <reason>",
+  or "None of the N items could be deleted. <path>: <reason>". When only some items fail, each one
+  is a non-critical error of the job and the counts stay in the output.
+  `core/tests/files_cloud_delete_test.rs` covers a trash request on storage without a trash, two
+  missing files and a secure delete on cloud storage.
