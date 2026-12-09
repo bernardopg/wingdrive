@@ -28,4 +28,4 @@ thiserror  = { workspace = true }
 tokio      = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
 # Specific Media Metadata dependencies
-kamadak-exif = "0.6.1"
+kamadak-exif = "0.6.2"

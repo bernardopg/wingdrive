@@ -41,13 +41,13 @@ hex              = "0.4.3"
 rand_chacha      = "0.10.0"
 rand_core        = "0.10.1"
 serdect          = "0.4.3"
-typenum          = "1.17"
+typenum          = "1.20"
 
 old-rand-core = { package = "rand_core", version = "0.6.4" }
 
 [dev-dependencies]
 pastey   = "0.2"
-tempfile = "3.10"
+tempfile = "3.27"
 
 [[example]]
 name = "secure_erase"
