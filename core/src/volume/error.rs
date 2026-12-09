@@ -68,6 +68,11 @@ pub enum VolumeError {
 	/// A remote storage service rejected the request
 	#[error("Storage service error: {0}")]
 	Service(String),
+
+	/// A remote storage service could not be reached: no network, a dropped
+	/// connection or a timeout. Transfers wait and try again.
+	#[error("Storage service unreachable: {0}")]
+	Unavailable(String),
 }
 
 impl VolumeError {
@@ -79,6 +84,23 @@ impl VolumeError {
 	/// Create a detection failed error
 	pub fn detection_failed(msg: impl Into<String>) -> Self {
 		Self::DetectionFailed(msg.into())
+	}
+
+	/// Whether the operation may succeed if tried again once the network is back.
+	pub fn is_transient(&self) -> bool {
+		match self {
+			Self::Unavailable(_) | Self::Timeout => true,
+			Self::Io(io) => matches!(
+				io.kind(),
+				std::io::ErrorKind::ConnectionReset
+					| std::io::ErrorKind::ConnectionAborted
+					| std::io::ErrorKind::ConnectionRefused
+					| std::io::ErrorKind::NotConnected
+					| std::io::ErrorKind::BrokenPipe
+					| std::io::ErrorKind::TimedOut
+			),
+			_ => false,
+		}
 	}
 
 	/// Create an insufficient space error

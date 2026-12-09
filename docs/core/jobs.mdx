@@ -27,7 +27,7 @@ Job created and waiting for execution. Initial state after dispatch.
 Job actively executing. Progress updates flow to subscribers.
 </Step>
 <Step title="Paused">
-Job interrupted but resumable. State persisted to database.
+Job interrupted but resumable. State persisted to database. After a restart, transfer jobs that were running (copies, cloud sync, Google Photos) resume by themselves; other interrupted jobs and jobs the user paused wait for a resume.
 </Step>
 <Step title="Completed">
 Job finished successfully. Moved to history table.

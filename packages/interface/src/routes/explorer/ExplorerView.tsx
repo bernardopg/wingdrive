@@ -78,7 +78,13 @@ export function ExplorerView() {
 	} = useExplorer();
 
 	const {isVirtualView} = useVirtualListing();
-	const {error: listingError} = useExplorerFiles();
+	const {error: listingError, isLoading: listingLoading} = useExplorerFiles();
+	// A slow listing (a cloud folder) must not look like an empty folder.
+	const showListingLoading =
+		listingLoading &&
+		mode.type === 'browse' &&
+		listedFiles.length === 0 &&
+		(viewMode === 'grid' || viewMode === 'list');
 	const queryClient = useQueryClient();
 	const routerNavigate = useNavigate();
 	const isPreviewActive = !!quickPreviewFileId;
@@ -425,6 +431,13 @@ export function ExplorerView() {
 								<button onClick={() => routerNavigate('/')}>
 									{t('actions.goToOverview')}
 								</button>
+							</div>
+						) : showListingLoading ? (
+							<div
+								className="flex h-full items-center justify-center text-sm text-ink-dull"
+								role="status"
+							>
+								{t('statusBar.loading')}
 							</div>
 						) : mode.type === 'search' ? (
 							<SearchView />

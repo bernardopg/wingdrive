@@ -92,6 +92,11 @@ pub struct FakeState {
 	next_id: u64,
 	sessions: HashMap<String, UploadSession>,
 	pub upload_chunks: u32,
+	/// The next this many chunk uploads store half of their bytes and then drop
+	/// the connection, like a network that goes away mid-request.
+	pub drop_chunks: u32,
+	/// Upload status queries (`Content-Range: bytes */<total>`) received.
+	pub status_queries: u32,
 	/// Forces small listing pages to exercise pagination.
 	pub page_size: usize,
 	pub photos_uploads: HashMap<String, (String, Vec<u8>)>,
@@ -533,16 +538,43 @@ async fn upload_chunk(
 		.to_string();
 	let mut s = state.lock().unwrap();
 	s.upload_chunks += 1;
+	let dropping = s.drop_chunks > 0 && !body.is_empty();
+	if dropping {
+		s.drop_chunks -= 1;
+	}
+	if range.starts_with("bytes */") {
+		s.status_queries += 1;
+	}
 	let Some(session) = s.sessions.get_mut(&sid) else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
-	session.data.extend_from_slice(&body);
+	// Like Google, keep only bytes past what is already stored.
+	let start: usize = range
+		.strip_prefix("bytes ")
+		.and_then(|r| r.split('-').next())
+		.and_then(|v| v.parse().ok())
+		.unwrap_or(session.data.len());
+	if start > session.data.len() {
+		return StatusCode::BAD_REQUEST.into_response();
+	}
+	let skip = (session.data.len() - start).min(body.len());
+	let fresh = &body[skip..];
+	if dropping {
+		session.data.extend_from_slice(&fresh[..fresh.len() / 2]);
+		drop(s);
+		// Closes the connection without an answer.
+		panic!("fake network drop");
+	}
+	session.data.extend_from_slice(fresh);
 	let total: usize = range
 		.rsplit('/')
 		.next()
 		.and_then(|t| t.parse().ok())
 		.unwrap_or(0);
 	if session.data.len() < total {
+		if session.data.is_empty() {
+			return StatusCode::PERMANENT_REDIRECT.into_response();
+		}
 		let last = session.data.len() - 1;
 		return (
 			StatusCode::PERMANENT_REDIRECT,

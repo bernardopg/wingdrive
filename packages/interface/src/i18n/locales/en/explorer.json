@@ -491,7 +491,8 @@
 		"filtered": "{{shown}} of {{total}} items shown",
 		"selected_one": "{{count}} selected",
 		"selected_other": "{{count}} selected",
-		"free": "{{size}} free"
+		"free": "{{size}} free",
+		"loading": "Loading…"
 	},
 	"vcs": {
 		"untracked": "Untracked",

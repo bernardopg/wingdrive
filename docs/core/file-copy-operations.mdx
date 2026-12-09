@@ -153,6 +153,16 @@ For move operations, if the copy succeeds but source deletion fails, the operati
 When using checksum verification, corrupted copies are automatically deleted to prevent partial or incorrect files from persisting.
 </Warning>
 
+### Cloud transfers and the network
+
+A cloud service that cannot be reached (no network, a dropped connection, a timeout) is reported as `VolumeError::Unavailable`, which `is_transient()`. Transfers wait it out instead of failing:
+
+- **Downloads** (`read_to_file`) retry each 8 MiB range with waits of 1, 2, 4 … up to 30 seconds, and continue from the byte where they stopped.
+- **Google Drive uploads** keep their resumable session: after a failed chunk they ask Google which bytes it stored (`Content-Range: bytes */<total>`) and send the rest. An expired session starts the file again.
+- **Other uploads** (OneDrive, OpenDAL services) start that file again once the service answers.
+
+Each step gives up after `TRANSFER_PATIENCE` (10 minutes) without an answer, and the file is then listed as failed.
+
 ## Data Safety
 
 A copy or move never leaves a damaged file behind and never loses the one it replaces:
@@ -247,5 +257,7 @@ and diffs again with nothing left to copy.
 ## Job Resumption
 
 FileCopyJob tracks completed files in `completed_indices` and checkpoints every 20 files. If the job is interrupted, you can restart it and already-completed files will be skipped. The progress aggregator accounts for skipped files when calculating overall progress.
+
+A copy stopped by a restart or a crash continues by itself once the daemon is back and cloud volumes are mounted (`JobManager::resume_transfers_interrupted_by_restart`). The same holds for cloud sync and the Google Photos upload and import jobs (`AUTO_RESUME_AFTER_RESTART`). Shutdown pauses running jobs and then marks them as running again, so the next start can tell them from jobs the user paused, which stay paused.
 
 This works for both single-file and directory operations. Each source path in the batch counts as one index, even if it contains hundreds of files.

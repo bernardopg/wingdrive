@@ -213,6 +213,24 @@ impl JobHandler for DeleteJob {
 			deleted_count, failed_count
 		));
 
+		// A run that deleted nothing is a failure, so the job list and the
+		// notification say so instead of "completed".
+		if deleted_count == 0 {
+			if let Some(first) = failed_deletions.first() {
+				return Err(JobError::execution(delete_failure_message(
+					&failed_deletions,
+					first,
+				)));
+			}
+		}
+		for failure in &failed_deletions {
+			ctx.add_non_critical_error(format!(
+				"Could not delete {}: {}",
+				failure.path.display(),
+				failure.error
+			));
+		}
+
 		Ok(DeleteOutput {
 			deleted_count,
 			failed_count,
@@ -221,6 +239,21 @@ impl JobHandler for DeleteJob {
 			failed_deletions,
 			mode: self.mode.clone(),
 		})
+	}
+}
+
+/// The job error when no item could be deleted: the reason for one item, or
+/// the count and the first reason for several.
+fn delete_failure_message(failures: &[DeleteError], first: &DeleteError) -> String {
+	if failures.len() == 1 {
+		format!("Could not delete {}: {}", first.path.display(), first.error)
+	} else {
+		format!(
+			"None of the {} items could be deleted. {}: {}",
+			failures.len(),
+			first.path.display(),
+			first.error
+		)
 	}
 }
 

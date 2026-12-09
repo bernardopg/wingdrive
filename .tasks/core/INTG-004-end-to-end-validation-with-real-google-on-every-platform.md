@@ -1,14 +1,14 @@
 ---
 id: INTG-004
 title: End-to-end validation with real Google on every platform
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: INTG-000
 priority: High
 milestone: M5
 sprint: S06
-tags: [integrations, google, testing, linux, windows, macos, blocked]
-last_updated: 2026-12-02
+tags: [integrations, google, testing, linux, windows, macos]
+last_updated: 2026-12-08
 related_tasks: [CLOUD-004, TAURI-012]
 ---
 
@@ -50,11 +50,49 @@ CLOUD-004 was verified against a fake Google (`core/tests/google_integration_tes
   - `integrations remove --yes` revoked the grant: WingDrive no longer appears in the account's
     third-party connections. Instance stopped and its data deleted. No key or client secret in the
     daemon log.
+- 2026-12-08: full matrix on Linux and Windows with 3.13.1 and WingDrive's bundled client.
+  - Linux: `wingdrive-bin` 3.13.1 (AUR, `/usr/bin/wing`), isolated instance `gtest`, CLI.
+  - Windows: Windows 11 VM, `WingDrive-3.13.1-x64-setup.exe` installed with `/S` (exit code 2,
+    files and app in place, app relaunched), CLI `wing.exe` against the app's daemon, desktop app
+    UI driven through WebView2 DevTools. The sign-in redirect reached the VM's loopback listener
+    through an SSH tunnel from the host browser.
+  - Two accounts: the author's main account and a second personal account, each with its own
+    Drive volume. The account chooser and consent screen show "WingDrive" with the privacy and
+    terms links. One account asked for a phone confirmation, a Google account policy.
+  - Drive browse with duplicates and Google Docs: two Docs named "Documento sem título", granted
+    through the Drive Picker (started over RPC, two sessions because each click replaces the
+    selection), list as `Documento sem título.docx` and `Documento sem título (2).docx`. A
+    download is a valid Word file. The same listing appears on Windows.
+  - Large transfer: 1.1 GB up and down on Linux, with the daemon killed in the middle of each.
+    Both jobs came back `Paused`, finished after `wing job resume`, and the SHA-256 matched.
+    1 GiB up and down on Windows, SHA-256 equal. With the VM network disabled for 40 s during the
+    upload, the job failed at once and could not be resumed (CORE-029).
+  - Rename (accents included), move between Drive folders (a copy and delete, so the modified time
+    changes), trash: Linux and Windows.
+  - Two-way sync with `--propagate-deletes`: local add, remote add, remote overwrite against a
+    local edit (both sides keep `conflito (conflict copy <time>).txt`), local delete and remote
+    delete propagated. Linux and Windows.
+  - Photos: two images uploaded to a new album "WingDrive INTG-004" from Linux, one more into the
+    same album from Windows; the Photos picker downloaded the two selected images to a local
+    folder.
+  - Revoking WingDrive from https://myaccount.google.com/connections: the next listing failed with
+    "Google account access was revoked or expired; reconnect the account" and the account showed
+    `needs_reconnect: true`. Connecting again set it back to `false` and the Drive files WingDrive
+    had used were visible again.
+  - Disconnect with `integrations remove --yes` revoked the grant. The grant is per client and
+    user, so disconnecting on Windows also cut the Linux instance off.
+  - Desktop app (Windows, packaged 3.13.1): the Google Drive location opened in the Explorer and
+    folders navigated. It showed "0 files" until the listing arrived (DESK-100).
+  - Not covered: the deb, AppImage and Flatpak packages (same binaries as the AUR package), the
+    `wing-server` web UI, Windows Firewall prompts (loopback needs none), macOS.
+  - Test folders were moved to the Drive trash. The three test images stay in Google Photos,
+    because the Photos API cannot delete them.
 
 ## Acceptance Criteria
 
-- [ ] Every step of the matrix passes on Linux and Windows packages.
-- [ ] Results recorded with versions and dates.
+- [ ] Every step of the matrix passes on Linux and Windows packages. Open on 2026-12-08: a dropped
+      connection fails the transfer (CORE-029).
+- [x] Results recorded with versions and dates.
 
 ## Sprint (2026-12-02)
 

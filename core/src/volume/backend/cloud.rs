@@ -470,6 +470,8 @@ fn map_opendal_error(error: opendal::Error) -> VolumeError {
 		)),
 		opendal::ErrorKind::Unsupported => VolumeError::Unsupported(error.to_string()),
 		opendal::ErrorKind::PermissionDenied => VolumeError::PermissionDenied(error.to_string()),
+		// OpenDAL marks network failures and 5xx answers as temporary.
+		_ if error.is_temporary() => VolumeError::Unavailable(error.to_string()),
 		_ => VolumeError::Service(error.to_string()),
 	}
 }
@@ -736,6 +738,10 @@ mod tests {
 			};
 			assert_eq!(label, expected);
 		}
+		assert!(map_opendal_error(
+			opendal::Error::new(opendal::ErrorKind::Unexpected, "connection reset").set_temporary()
+		)
+		.is_transient());
 		assert!(is_not_found(&map_opendal_error(opendal::Error::new(
 			opendal::ErrorKind::NotFound,
 			"gone"

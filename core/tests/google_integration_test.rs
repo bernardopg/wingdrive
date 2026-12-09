@@ -44,6 +44,10 @@ use wing_core::{
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
+/// Held by tests that point `Core` at their fake through environment variables,
+/// which every test in this process shares.
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn users() -> Vec<FakeUser> {
 	vec![
 		FakeUser {
@@ -167,6 +171,25 @@ async fn drive_backend_covers_every_volume_operation() -> TestResult {
 		.read_to_file(Path::new("Docs/big.bin"), &temp.path().join("back.bin"))
 		.await?;
 	assert_eq!(std::fs::read(temp.path().join("back.bin"))?, big);
+
+	// A network that drops in the middle of a chunk: `GoogleApi` retries the
+	// chunk, then the upload asks Google what it stored and continues from there.
+	fake.state.lock().unwrap().drop_chunks = 4;
+	assert_eq!(
+		drive
+			.write_from_file(Path::new("Docs/dropped.bin"), &temp.path().join("big.bin"))
+			.await?,
+		big.len() as u64
+	);
+	assert_eq!(fake.state.lock().unwrap().drop_chunks, 0);
+	assert!(fake.state.lock().unwrap().status_queries >= 1);
+	drive
+		.read_to_file(
+			Path::new("Docs/dropped.bin"),
+			&temp.path().join("dropped.bin"),
+		)
+		.await?;
+	assert_eq!(std::fs::read(temp.path().join("dropped.bin"))?, big);
 
 	// Overwriting updates the same file and changes its revision.
 	drive
@@ -300,6 +323,7 @@ fn gdrive(identifier: &str, path: &str) -> WingPath {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_accounts_drive_photos_sync_edit_and_removal() -> TestResult {
+	let _env = ENV_LOCK.lock().await;
 	let fake = FakeGoogle::start(users()).await;
 	// Set before Core starts: the integration service reads them once.
 	std::env::set_var("WINGDRIVE_GOOGLE_ENDPOINTS_BASE", &fake.base_url);
@@ -661,6 +685,7 @@ async fn two_accounts_drive_photos_sync_edit_and_removal() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn google_invalid_grant_marks_account_for_reconnect() -> TestResult {
+	let _env = ENV_LOCK.lock().await;
 	let fake = FakeGoogle::start(users()).await;
 	std::env::set_var(
 		"WINGDRIVE_GOOGLE_CLIENT_ID",
@@ -767,6 +792,7 @@ const CLIENT_DOMAIN: &str = concat!(".apps.", "googleusercontent", ".com");
 /// and cloud sync, each through the daemon's RPC entry point against the fake.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn google_operations_through_rpc() -> TestResult {
+	let _env = ENV_LOCK.lock().await;
 	use serde_json::json;
 
 	let fake = FakeGoogle::start(users()).await;
