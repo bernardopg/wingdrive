@@ -6,7 +6,7 @@ import type {Location} from '@wingdrive/ts-client';
 import clsx from 'clsx';
 import {AnimatePresence, motion} from 'framer-motion';
 import {useEffect, useMemo} from 'react';
-import {Outlet, useLocation, useParams} from 'react-router-dom';
+import {Outlet, useLocation, useParams} from 'react-router';
 import {FilePickerBar} from './components/FilePicker/FilePickerBar';
 import {isFilePickerWindow} from './components/FilePicker/filePicker';
 import {Inspector} from './components/Inspector/Inspector';

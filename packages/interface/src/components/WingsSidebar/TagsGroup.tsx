@@ -2,7 +2,7 @@ import {CaretRight, Plus, Tag as TagIcon, Trash} from '@phosphor-icons/react';
 import type {Tag} from '@wingdrive/ts-client';
 import clsx from 'clsx';
 import {useState} from 'react';
-import {useLocation} from 'react-router-dom';
+import {useLocation} from 'react-router';
 import {useSidebarNavigate} from '../TabManager/useSidebarNavigate';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {

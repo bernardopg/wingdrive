@@ -5,7 +5,7 @@ import {Button, CircleButton, toast} from '@wingdrive/primitives';
 import type {TrashEntry} from '@wingdrive/ts-client';
 import clsx from 'clsx';
 import {useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate} from 'react-router';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useCoreMutation, useCoreQuery} from '../../contexts/WingDriveContext';
 import {TopBarItem, TopBarPortal} from '../../TopBar';

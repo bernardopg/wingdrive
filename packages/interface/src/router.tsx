@@ -1,4 +1,4 @@
-import {createBrowserRouter, Navigate, Outlet, useLocation} from 'react-router-dom';
+import {createBrowserRouter, Navigate, Outlet, useLocation} from 'react-router';
 import {JobsScreen} from './components/JobManager';
 import {DaemonManager} from './routes/daemon';
 import {ExplorerView} from './routes/explorer';

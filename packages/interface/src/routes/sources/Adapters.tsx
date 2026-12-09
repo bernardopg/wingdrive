@@ -16,7 +16,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {CircleButton} from '@wingdrive/primitives';
 import type {StoreCard} from '@wingdrive/ts-client';
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {useNavigate, useSearchParams} from 'react-router-dom';
+import {useNavigate, useSearchParams} from 'react-router';
 import {SourceTypeIcon} from '../../components/Sources/SourceTypeIcon';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {

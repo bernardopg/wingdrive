@@ -10,7 +10,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {CircleButton, CircleButtonGroup} from '@wingdrive/primitives';
 import clsx from 'clsx';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate} from 'react-router';
 import {useTabManager} from '../../components/TabManager';
 import {TopBarItem, TopBarPortal} from '../../TopBar';
 import {ExpandableSearchButton} from './components/ExpandableSearchButton';

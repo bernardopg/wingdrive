@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo, useRef } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router";
 import { ArrowLeft, ShieldWarning } from "@phosphor-icons/react";
 import { CircleButton } from "@wingdrive/primitives";
 import type { SearchFilters } from "@wingdrive/ts-client";

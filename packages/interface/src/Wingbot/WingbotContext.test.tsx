@@ -5,7 +5,7 @@ import type {useWingbotEventSource} from './useWingbotEventSource';
 import {useQuery} from '@tanstack/react-query';
 
 type Events = Parameters<typeof useWingbotEventSource>[1];
-const {MemoryRouter, Route, Routes, useLocation} = await import('react-router-dom');
+const {MemoryRouter, Route, Routes, useLocation} = await import('react-router');
 const {queryClient} = await import('@wingdrive/ts-client/hooks');
 const availableFlag = process.env.VITE_WINGBOT_AVAILABLE;
 const conversation: PortalConversationSummary = {

@@ -1,5 +1,5 @@
 import {useEffect} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate} from 'react-router';
 
 import {usePlatform} from '../../contexts/PlatformContext';
 import {requestReveal} from '../../routes/explorer/pendingReveal';

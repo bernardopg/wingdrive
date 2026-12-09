@@ -1,5 +1,5 @@
 import { CaretRight, Database } from "@phosphor-icons/react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "../../i18n";
 
 interface SourcePathBarProps {

@@ -2,7 +2,7 @@ import { ListBullets, CircleNotch, FunnelSimple, ArrowsOut } from "@phosphor-ico
 import { Popover, usePopover, CircleButton } from "@wingdrive/primitives";
 import clsx from "clsx";
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { motion } from "framer-motion";
 import { JobList } from "./components/JobList";
 import { useJobsContext } from "./hooks/JobsContext";

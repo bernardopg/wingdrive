@@ -1,5 +1,5 @@
 import {useCallback} from 'react';
-import {createPath, useNavigate, type NavigateOptions, type To} from 'react-router-dom';
+import {createPath, useNavigate, type NavigateOptions, type To} from 'react-router';
 import {usePane} from './PaneContext';
 import {useTabManager} from './useTabManager';
 

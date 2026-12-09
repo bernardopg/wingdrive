@@ -1,7 +1,7 @@
 import {ArrowLeft, Plus} from '@phosphor-icons/react';
 import {CircleButton, SearchBar} from '@wingdrive/primitives';
 import {useMemo, useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate} from 'react-router';
 import {SourceCard} from '../../components/Sources/SourceCard';
 import {useTabManager} from '../../components/TabManager/useTabManager';
 import {useCoreQuery, useLibraryQuery} from '../../contexts/WingDriveContext';

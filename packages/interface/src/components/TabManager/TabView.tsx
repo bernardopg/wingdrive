@@ -1,7 +1,7 @@
 import {useDroppable} from '@dnd-kit/core';
 import clsx from 'clsx';
 import {useLayoutEffect, useMemo, useState} from 'react';
-import {RouterProvider} from 'react-router-dom';
+import {RouterProvider} from 'react-router/dom';
 import {folderOfUrl} from './otherPane';
 import {PaneContext} from './PaneContext';
 import {TabManagerContext, type PaneId} from './TabManagerContext';

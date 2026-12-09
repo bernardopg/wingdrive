@@ -91,7 +91,7 @@ mock.module('../../contexts/WingDriveContext', () => ({
 }));
 
 const {createRoot} = await import('react-dom/client');
-const {MemoryRouter, useLocation} = await import('react-router-dom');
+const {MemoryRouter, useLocation} = await import('react-router');
 const {SelectionContext} = await import('./SelectionContext');
 const explorer = await import('./context');
 const {ExplorerProvider, useExplorer, useOptionalExplorer} = explorer;
