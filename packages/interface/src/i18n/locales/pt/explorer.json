@@ -491,7 +491,8 @@
 		"filtered": "{{shown}} de {{total}} itens exibidos",
 		"selected_one": "{{count}} selecionado",
 		"selected_other": "{{count}} selecionados",
-		"free": "{{size}} livres"
+		"free": "{{size}} livres",
+		"loading": "Carregando…"
 	},
 	"vcs": {
 		"untracked": "Não rastreado",

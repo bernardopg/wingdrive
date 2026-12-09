@@ -3,6 +3,7 @@ import {useMemo} from 'react';
 import {useNormalizedQuery} from '../../../contexts/WingDriveContext';
 import {useTranslation} from '../../../i18n';
 import {useExplorer} from '../context';
+import {useExplorerFiles} from '../hooks/useExplorerFiles';
 import {useSelection} from '../SelectionContext';
 import {formatBytes} from '../utils';
 import {deviceIdForSlug, summarizeFiles, volumeForPath} from './statusBar';
@@ -17,6 +18,7 @@ export function ExplorerStatusBar({path}: ExplorerStatusBarProps) {
 	const {t} = useTranslation('explorer');
 	const {listedFiles, devices, unfilteredFileCount} = useExplorer();
 	const {selectedFiles} = useSelection();
+	const {isLoading} = useExplorerFiles();
 
 	const physical = path && 'Physical' in path ? path.Physical : null;
 	const deviceId = useMemo(
@@ -44,6 +46,9 @@ export function ExplorerStatusBar({path}: ExplorerStatusBarProps) {
 	if (selectedFiles.length > 0) {
 		parts.push(t('statusBar.selected', {count: selectedFiles.length}));
 		if (selection.bytes > 0) parts.push(formatBytes(selection.bytes));
+	} else if (isLoading && listedFiles.length === 0) {
+		// Until the first answer arrives, "0 files" would read as an empty folder.
+		parts.push(t('statusBar.loading'));
 	} else if (unfilteredFileCount !== null) {
 		parts.push(
 			t('statusBar.filtered', {shown: listedFiles.length, total: unfilteredFileCount})
