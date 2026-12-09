@@ -8,7 +8,7 @@ priority: High
 milestone: M5
 sprint: S06
 tags: [cloud, integrations, google-drive, google-photos, oauth, sync]
-last_updated: 2026-11-28
+last_updated: 2026-12-08
 related_tasks: [CLOUD-003, FILE-003, INTG-000, INTG-001, INTG-002, INTG-003, INTG-004, INTG-005]
 ---
 
@@ -47,7 +47,7 @@ behavior are documented in `docs/core/integrations.mdx`.
 - [x] The Drive volume survives a daemon restart and the volume monitor's refresh.
 - [x] Integration test against a fake Google (`core/tests/google_integration_test.rs`) and runtime check on an isolated `wing-server`.
 - [x] Sign-in and one round trip against real Google with a WingDrive OAuth client (2026-11-13 from a debug build; 2026-11-28 from the packaged 3.8.2 build, see INTG-004).
-- [ ] Checked in the packaged desktop app.
+- [x] Checked in the packaged desktop app (Windows 11, 3.13.1, 2026-12-08; see INTG-004).
 
 ## Next
 
@@ -80,3 +80,9 @@ This task closes when INTG-001 to INTG-004 are Done.
   listed, Drive Picker opened, disconnect revoked the grant. Details in INTG-004. The desktop app UI
   of a package was not driven in this round, so "Checked in the packaged desktop app" stays open.
   INTG-002 and INTG-003 are Done; INTG-001 and INTG-004 remain.
+- 2026-12-08: checked in the packaged desktop app. On Windows 11 with the 3.13.1 installer, the
+  Google Drive location opened in the Explorer of the desktop app, listed the Drive root (two
+  folders, two Google Docs with the same name, an image) and navigated into folders. The rest of
+  the INTG-004 matrix ran the same day on Linux and Windows; it found CORE-029 (transfers fail
+  on a dropped connection) and DESK-100 (cloud folders show "0 files" while loading). The task
+  stays open until INTG-001 and INTG-004 are Done.
