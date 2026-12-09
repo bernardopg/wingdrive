@@ -446,7 +446,7 @@ pub(crate) fn reg_read_hklm(subkey: &str, value_name: &str) -> Option<String> {
 	use std::ffi::OsString;
 	use std::os::windows::ffi::{OsStrExt, OsStringExt};
 	use windows_sys::Win32::System::Registry::{
-		RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
+		RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
 	};
 
 	let subkey_wide: Vec<u16> = std::ffi::OsStr::new(subkey)
@@ -458,7 +458,7 @@ pub(crate) fn reg_read_hklm(subkey: &str, value_name: &str) -> Option<String> {
 		.chain(std::iter::once(0))
 		.collect();
 
-	let mut hkey = 0isize;
+	let mut hkey: HKEY = std::ptr::null_mut();
 	if unsafe {
 		RegOpenKeyExW(
 			HKEY_LOCAL_MACHINE,
@@ -530,7 +530,7 @@ fn reg_enum_display_adapters() -> Vec<String> {
 	use std::ffi::OsString;
 	use std::os::windows::ffi::{OsStrExt, OsStringExt};
 	use windows_sys::Win32::System::Registry::{
-		RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY_LOCAL_MACHINE, KEY_READ,
+		RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
 	};
 
 	const CLASS_KEY: &str =
@@ -540,7 +540,7 @@ fn reg_enum_display_adapters() -> Vec<String> {
 		.chain(std::iter::once(0))
 		.collect();
 
-	let mut hkey = 0isize;
+	let mut hkey: HKEY = std::ptr::null_mut();
 	if unsafe {
 		RegOpenKeyExW(
 			HKEY_LOCAL_MACHINE,
