@@ -10,6 +10,18 @@ version in the workspace manifests and the matching `v*` git tag.
 - macOS: each release also ships `WingDrive-<version>-x86_64.dmg` for Macs with Intel processors,
   built and started on an Intel runner like the Apple silicon image.
 
+### Changed
+
+- Dependencies: every dependency moved to its latest release, majors included: React Router 8,
+  TypeScript 7, framer-motion 15, OpenDAL 0.60, resvg 0.51, libheif-rs 3, windows 0.101 and the
+  rest of the Rust and JavaScript packages, the GitHub Actions and the CI tools. Development uses
+  Node.js 26.14.0. Some stay where their platform needs them: the mobile app keeps the versions
+  Expo SDK 58 supports (Babel 7 and its native modules), Android keeps Gradle 9.4.1 because React
+  Native 0.88 builds with Kotlin 2.2, and Wasmer stays at 7.1.0 until CORE-027.
+- Sync metrics: `total_time_in_state` and `transition_count` report objects (`{state,
+  duration_ms}` and `{from, to, count}`) instead of arrays, so the generated Swift client can
+  encode them.
+
 ### Fixed
 
 - Cloud transfers: copies to and from Google Drive, OneDrive and other cloud storage wait for the
