@@ -2,7 +2,8 @@
 //!
 //! The cases register an in-memory OpenDAL store as an S3 volume, then delete files and
 //! folders on it permanently and to the trash, and check the job counts, the bytes
-//! freed and what is left in the store. No request leaves the process.
+//! freed, the failure of a job that deleted nothing and what is left in the
+//! store. No request leaves the process.
 //!
 //! ```bash
 //! cargo test -p wing-core --test files_cloud_delete_test
@@ -238,15 +239,13 @@ async fn a_secure_delete_job_refuses_cloud_storage() -> Result<()> {
 		.jobs()
 		.dispatch(DeleteJob::secure(targets, true))
 		.await?;
-	let output = tokio::time::timeout(Duration::from_secs(30), confirmed.wait()).await??;
-	assert!(matches!(
-		output,
-		JobOutput::FileDelete {
-			deleted_count: 0,
-			failed_count: 1,
-			total_bytes: 0
-		}
-	));
+	// Nothing was deleted, so the job fails and says why instead of completing.
+	let error = tokio::time::timeout(Duration::from_secs(30), confirmed.wait())
+		.await?
+		.unwrap_err()
+		.to_string();
+	assert!(error.contains("Could not delete"), "{error}");
+	assert!(error.contains("docs/a.txt"), "{error}");
 	assert_eq!(
 		backend.read(Path::new("docs/a.txt")).await?.as_ref(),
 		b"alpha"
@@ -316,10 +315,29 @@ async fn cloud_files_are_deleted_permanently_but_not_trashed() -> Result<()> {
 	assert_eq!((deleted, failed, bytes), (1, 0, 5));
 	assert!(!backend.exists(Path::new("docs/a.txt")).await?);
 
-	// The store has no trash, so a trash request leaves the file alone.
-	let (deleted, failed, _) = delete(&harness, vec![cloud("docs/b.txt")], false, false).await?;
-	assert_eq!((deleted, failed), (0, 1));
+	// The store has no trash, so a trash request leaves the file alone and the
+	// job fails with the reason.
+	let error = delete(&harness, vec![cloud("docs/b.txt")], false, false)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("Could not delete"), "{error}");
 	assert!(backend.exists(Path::new("docs/b.txt")).await?);
+
+	// When every item fails, the error counts them and gives the first reason.
+	let error = delete(
+		&harness,
+		vec![cloud("docs/missing.txt"), cloud("docs/gone.txt")],
+		true,
+		false,
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		error
+			.to_string()
+			.contains("None of the 2 items could be deleted"),
+		"{error}"
+	);
 
 	// A missing file and an unknown bucket fail on their own; the rest still goes.
 	let unknown = WingPath::cloud(CloudServiceType::S3, "no-such-bucket".into(), "x.txt");
