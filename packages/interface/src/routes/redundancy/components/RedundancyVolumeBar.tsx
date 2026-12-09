@@ -4,7 +4,7 @@ import { useTranslation } from "../../../i18n";
 
 interface RedundancyVolumeBarProps {
 	volumeUuid: string;
-	displayName: string | null;
+	displayName?: string | null;
 	totalBytes: number;
 	atRiskBytes: number;
 	atRiskFileCount: number;

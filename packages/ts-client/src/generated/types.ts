@@ -8,7 +8,7 @@ export type Empty = Record<string, never>;
 export type ActionContextInfo = {
 	action_type: string,
 	initiated_at: string,
-	initiated_by: string | null,
+	initiated_by?: string | null,
 	action_input: Value,
 	context: Value,
 };
@@ -18,8 +18,8 @@ export type ActiveJobItem = {
 	name: string,
 	status: JobStatus,
 	progress: number | null,
-	action_type: string | null,
-	action_context: ActionContextInfo | null,
+	action_type?: string | null,
+	action_context?: ActionContextInfo | null,
 };
 
 export type ActiveJobsInput = Record<string, never>;
@@ -37,11 +37,11 @@ export type AdapterConfigField = {
 	field_type: string,
 	required: boolean,
 	secret: boolean,
-	default: string | null,
+	default?: string | null,
 	/**  `folder` or `file` when the field holds a path, so the form can offer a picker. */
-	path_type: string | null,
+	path_type?: string | null,
 	/**  A regular expression the whole value must match; `sources.create` refuses one that does not. */
-	pattern: string | null,
+	pattern?: string | null,
 	/**  Values the adapter found on this machine, best first; the form pre-fills the first. */
 	suggestions: string[],
 	/**  `name` and `description` in other languages, keyed by language code (`pt`). */
@@ -50,8 +50,8 @@ export type AdapterConfigField = {
 
 /**  A config field's label and help in one language. */
 export type AdapterConfigFieldText = {
-	name: string | null,
-	description: string | null,
+	name?: string | null,
+	description?: string | null,
 };
 
 export type AdapterInfo = {
@@ -61,7 +61,7 @@ export type AdapterInfo = {
 	version: string,
 	author: string,
 	data_type: string,
-	icon_svg: string | null,
+	icon_svg?: string | null,
 	update_available: boolean,
 };
 
@@ -109,7 +109,7 @@ export type AddGroupOutput = {
 
 export type AddItemInput = {
 	wing_id: string,
-	group_id: string | null,
+	group_id?: string | null,
 	item_type: ItemType,
 };
 
@@ -156,8 +156,8 @@ export type ApfsVolumeInfo = {
 	uuid: string,
 	role: ApfsVolumeRole,
 	name: string,
-	mount_point: string | null,
-	snapshot_mount_point: string | null,
+	mount_point?: string | null,
+	snapshot_mount_point?: string | null,
 	capacity_consumed: number,
 	sealed: boolean,
 	filevault: boolean,
@@ -210,13 +210,13 @@ export type ApplyTagsInput = {
 	/**  Tag IDs to apply */
 	tag_ids: string[],
 	/**  Source of the tag application */
-	source: TagSource | null,
+	source?: TagSource | null,
 	/**  Confidence score (for AI-applied tags) */
-	confidence: number | null,
+	confidence?: number | null,
 	/**  Context when applying (e.g., "image_analysis", "user_input") */
-	applied_context: string | null,
+	applied_context?: string | null,
 	/**  Instance-specific attributes for this application */
-	instance_attributes: { [key in string]: Value } | null,
+	instance_attributes?: { [key in string]: Value } | null,
 };
 
 export type ApplyTagsOutput = {
@@ -279,22 +279,22 @@ export type ArchiveOpenMemberOutput = {
 /**  Audio metadata extracted from FFmpeg */
 export type AudioMediaData = {
 	uuid: string,
-	duration_seconds: number | null,
-	bit_rate: number | null,
-	sample_rate: number | null,
-	channels: string | null,
-	codec: string | null,
-	title: string | null,
-	artist: string | null,
-	album: string | null,
-	album_artist: string | null,
-	genre: string | null,
-	year: number | null,
-	track_number: number | null,
-	disc_number: number | null,
-	composer: string | null,
-	publisher: string | null,
-	copyright: string | null,
+	duration_seconds?: number | null,
+	bit_rate?: number | null,
+	sample_rate?: number | null,
+	channels?: string | null,
+	codec?: string | null,
+	title?: string | null,
+	artist?: string | null,
+	album?: string | null,
+	album_artist?: string | null,
+	genre?: string | null,
+	year?: number | null,
+	track_number?: number | null,
+	disc_number?: number | null,
+	composer?: string | null,
+	publisher?: string | null,
+	copyright?: string | null,
 };
 
 /**  Uploads pending changes and removes the local copy. */
@@ -331,7 +331,7 @@ export type CloudEditSessionInfo = {
 	path: WingPath,
 	local_path: string,
 	state: CloudEditState,
-	last_synced_at: string | null,
+	last_synced_at?: string | null,
 };
 
 /**  Upload state of an editing session. */
@@ -356,23 +356,23 @@ export type CloudPreviewOutput = {
 /**  Cloud service type identifier */
 export type CloudServiceType = "s3" | "gdrive" | "dropbox" | "onedrive" | "gcs" | "azblob" | "b2" | "wasabi" | "spaces" | "cloud";
 
-export type CloudStorageConfig = { type: "S3"; bucket: string; region: string; access_key_id: string; secret_access_key: string; endpoint: string | null } | 
+export type CloudStorageConfig = { type: "S3"; bucket: string; region: string; access_key_id: string; secret_access_key: string; endpoint?: string | null } | 
 /**
  *  Google Drive with OAuth 2.0 credentials.
  *  Requires both access_token and refresh_token for automatic token renewal.
  */
-{ type: "GoogleDrive"; root: string | null; access_token: string; refresh_token: string; client_id: string; client_secret: string } | 
+{ type: "GoogleDrive"; root?: string | null; access_token: string; refresh_token: string; client_id: string; client_secret: string } | 
 /**
  *  OneDrive with OAuth 2.0 credentials.
  *  Requires both access_token and refresh_token for automatic token renewal.
  */
-{ type: "OneDrive"; root: string | null; access_token: string; refresh_token: string; client_id: string; client_secret: string } | 
+{ type: "OneDrive"; root?: string | null; access_token: string; refresh_token: string; client_id: string; client_secret: string } | 
 /**
  *  Dropbox with OAuth 2.0 refresh token for long-term access.
  *  OpenDAL automatically obtains and refreshes access tokens as needed.
  *  Only refresh_token is required (not access_token).
  */
-{ type: "Dropbox"; root: string | null; refresh_token: string; client_id: string; client_secret: string } | { type: "AzureBlob"; container: string; endpoint: string | null; account_name: string; account_key: string } | { type: "GoogleCloudStorage"; bucket: string; root: string | null; endpoint: string | null; credential: string };
+{ type: "Dropbox"; root?: string | null; refresh_token: string; client_id: string; client_secret: string } | { type: "AzureBlob"; container: string; endpoint?: string | null; account_name: string; account_key: string } | { type: "GoogleCloudStorage"; bucket: string; root?: string | null; endpoint?: string | null; credential: string };
 
 /**  Creates a sync pair. */
 export type CloudSyncCreateInput = {
@@ -383,7 +383,7 @@ export type CloudSyncCreateInput = {
 	remote: WingPath,
 	mode: SyncMode,
 	propagate_deletes: boolean,
-	interval_minutes: number | null,
+	interval_minutes?: number | null,
 	/**  Start the first run right away. */
 	run_now: boolean,
 };
@@ -409,13 +409,13 @@ export type CloudSyncPairInfo = {
 	mode: SyncMode,
 	propagate_deletes: boolean,
 	/**  Minutes between automatic runs; `None` runs only on demand. */
-	interval_minutes: number | null,
+	interval_minutes?: number | null,
 	enabled: boolean,
-	last_run_at: string | null,
+	last_run_at?: string | null,
 	/**  "success", "partial" or "failed". */
-	last_status: string | null,
-	last_error: string | null,
-	last_report: SyncReport | null,
+	last_status?: string | null,
+	last_error?: string | null,
+	last_report?: SyncReport | null,
 	running: boolean,
 };
 
@@ -427,12 +427,12 @@ export type CloudSyncRunInput = {
 /**  Changes a sync pair. Omitted fields keep their value. */
 export type CloudSyncUpdateInput = {
 	id: string,
-	name: string | null,
-	mode: SyncMode | null,
-	propagate_deletes: boolean | null,
+	name?: string | null,
+	mode?: SyncMode | null,
+	propagate_deletes?: boolean | null,
 	/**  Zero clears the schedule. Null or omission keeps the current interval. */
-	interval_minutes: number | null,
-	enabled: boolean | null,
+	interval_minutes?: number | null,
+	enabled?: boolean | null,
 };
 
 /**  The page that shows a cloud item in its service's web interface. */
@@ -442,15 +442,15 @@ export type CloudWebLinkInput = {
 
 export type CloudWebLinkOutput = {
 	/**  `None` when the service has no web interface for the item. */
-	url: string | null,
+	url?: string | null,
 };
 
 export type CompareEntry = {
 	/**  Path below both roots, `/`-separated */
 	relative_path: string,
 	status: CompareStatus,
-	left: CompareSide | null,
-	right: CompareSide | null,
+	left?: CompareSide | null,
+	right?: CompareSide | null,
 };
 
 export type CompareFoldersInput = {
@@ -471,7 +471,7 @@ export type CompareSide = {
 	/**  Bytes; zero for folders */
 	size: number,
 	/**  Seconds since the Unix epoch */
-	modified: number | null,
+	modified?: number | null,
 };
 
 export type CompareStatus = "OnlyLeft" | "OnlyRight" | 
@@ -536,9 +536,9 @@ export type ContentIdentity = {
 	uuid: string,
 	kind: ContentKind,
 	content_hash: string,
-	integrity_hash: string | null,
-	mime_type_id: number | null,
-	text_content: string | null,
+	integrity_hash?: string | null,
+	mime_type_id?: number | null,
+	text_content?: string | null,
 	total_size: number,
 	entry_count: number,
 	first_seen_at: string,
@@ -587,9 +587,9 @@ export type CopyFileEntry = {
 	/**  Current status of this file/directory */
 	status: CopyFileStatus,
 	/**  Error message if status is Failed */
-	error: string | null,
+	error?: string | null,
 	/**  Entry UUID if source is in database (for building File objects) */
-	entry_id: string | null,
+	entry_id?: string | null,
 };
 
 /**  Status of a file in the copy operation. */
@@ -608,7 +608,7 @@ export type CopyFileStatus =
 /**  Full metadata for a copy job, queryable via jobs.get_copy_metadata. */
 export type CopyJobMetadata = {
 	/**  Strategy metadata (name, description, flags) */
-	strategy: CopyStrategyMetadata | null,
+	strategy?: CopyStrategyMetadata | null,
 	/**  List of files/directories being copied */
 	files: CopyFileEntry[],
 	/**  Total bytes across all files */
@@ -624,9 +624,9 @@ export type CopyJobMetadata = {
 /**  Output from the copy metadata query. */
 export type CopyMetadataOutput = {
 	/**  The copy job metadata, if the job exists and is a copy job */
-	metadata: CopyJobMetadata | null,
+	metadata?: CopyJobMetadata | null,
 	/**  Error message if the job is not a copy job or doesn't have metadata */
-	error: string | null,
+	error?: string | null,
 };
 
 /**  Input for the copy metadata query. */
@@ -759,26 +759,26 @@ export type CreateTagInput = {
 	/**  The canonical name for this tag */
 	canonical_name: string,
 	/**  Optional display name (if different from canonical) */
-	display_name: string | null,
+	display_name?: string | null,
 	/**  Semantic variants */
-	formal_name: string | null,
-	abbreviation: string | null,
+	formal_name?: string | null,
+	abbreviation?: string | null,
 	aliases: string[],
 	/**  Context and categorization */
-	namespace: string | null,
-	tag_type: TagType | null,
+	namespace?: string | null,
+	tag_type?: TagType | null,
 	/**  Visual properties */
-	color: string | null,
-	icon: string | null,
-	description: string | null,
+	color?: string | null,
+	icon?: string | null,
+	description?: string | null,
 	/**  Advanced capabilities */
-	is_organizational_anchor: boolean | null,
-	privacy_level: PrivacyLevel | null,
-	search_weight: number | null,
+	is_organizational_anchor?: boolean | null,
+	privacy_level?: PrivacyLevel | null,
+	search_weight?: number | null,
 	/**  Initial attributes */
-	attributes: { [key in string]: Value } | null,
+	attributes?: { [key in string]: Value } | null,
 	/**  Optional: Targets to immediately apply this tag to after creation */
-	apply_to: ApplyToTargets | null,
+	apply_to?: ApplyToTargets | null,
 };
 
 export type CreateTagOutput = {
@@ -787,7 +787,7 @@ export type CreateTagOutput = {
 	/**  The canonical name of the created tag */
 	canonical_name: string,
 	/**  The namespace if specified */
-	namespace: string | null,
+	namespace?: string | null,
 	/**  Success message */
 	message: string,
 };
@@ -808,8 +808,8 @@ export type DateField = "CreatedAt" | "ModifiedAt" | "AccessedAt" | "IndexedAt";
 /**  Filter for a time-based field */
 export type DateRangeFilter = {
 	field: DateField,
-	start: string | null,
-	end: string | null,
+	start?: string | null,
+	end?: string | null,
 };
 
 export type DeleteGroupInput = {
@@ -868,33 +868,33 @@ export type Device = {
 	/**  Operating system */
 	os: OperatingSystem,
 	/**  Operating system version */
-	os_version: string | null,
+	os_version?: string | null,
 	/**  Hardware model (e.g., "MacBook Pro", "iPhone 15") */
-	hardware_model: string | null,
+	hardware_model?: string | null,
 	/**  CPU model name (e.g., "Apple M3 Max", "Intel Core i9-13900K") */
-	cpu_model: string | null,
+	cpu_model?: string | null,
 	/**  CPU architecture (e.g., "arm64", "x86_64") */
-	cpu_architecture: string | null,
+	cpu_architecture?: string | null,
 	/**  Number of physical CPU cores */
-	cpu_cores_physical: number | null,
+	cpu_cores_physical?: number | null,
 	/**  Number of logical CPU cores (with hyperthreading) */
-	cpu_cores_logical: number | null,
+	cpu_cores_logical?: number | null,
 	/**  CPU base frequency in MHz */
-	cpu_frequency_mhz: number | null,
+	cpu_frequency_mhz?: number | null,
 	/**  Total system memory in bytes */
-	memory_total_bytes: number | null,
+	memory_total_bytes?: number | null,
 	/**  Device form factor */
-	form_factor: DeviceFormFactor | null,
+	form_factor?: DeviceFormFactor | null,
 	/**  Device manufacturer (e.g., "Apple", "Dell", "Lenovo") */
-	manufacturer: string | null,
+	manufacturer?: string | null,
 	/**  GPU model names (can have multiple GPUs) */
-	gpu_models: string[] | null,
+	gpu_models?: string[] | null,
 	/**  Boot disk type (e.g., "SSD", "HDD", "NVMe") */
-	boot_disk_type: string | null,
+	boot_disk_type?: string | null,
 	/**  Boot disk capacity in bytes */
-	boot_disk_capacity_bytes: number | null,
+	boot_disk_capacity_bytes?: number | null,
 	/**  Total swap space in bytes */
-	swap_total_bytes: number | null,
+	swap_total_bytes?: number | null,
 	/**  Network addresses for P2P connections */
 	network_addresses: string[],
 	/**  Device capabilities (indexing, P2P, volume detection, etc.) */
@@ -924,7 +924,7 @@ export type DeviceDebugInfo = {
 	name: string,
 	sync_enabled: boolean,
 	has_node_id: boolean,
-	node_id: string | null,
+	node_id?: string | null,
 };
 
 /**  Device form factor types */
@@ -935,7 +935,7 @@ export type DeviceInfo = {
 	name: string,
 	slug: string,
 	os: string,
-	hardware_model: string | null,
+	hardware_model?: string | null,
 	created_at: string,
 };
 
@@ -995,10 +995,10 @@ export type DeviceSyncState =
 export type DiffEntry = {
 	relative_path: string,
 	wing_path: WingPath,
-	uuid: string | null,
+	uuid?: string | null,
 	size: number,
-	modified_at: number | null,
-	content_id: string | null,
+	modified_at?: number | null,
+	content_id?: string | null,
 	kind: EntryKind,
 };
 
@@ -1015,13 +1015,13 @@ export type DirectoryListingInput = {
 	/**  The directory path to list contents for */
 	path: WingPath,
 	/**  Optional limit on number of results (default: 1000) */
-	limit: number | null,
+	limit?: number | null,
 	/**  Whether to include hidden files (default: false) */
-	include_hidden: boolean | null,
+	include_hidden?: boolean | null,
 	/**  Sort order for results */
 	sort_by: DirectorySortBy,
 	/**  Whether to show folders before files (default: false) */
-	folders_first: boolean | null,
+	folders_first?: boolean | null,
 	/**  Sort direction; when absent each `sort_by` uses its natural default */
 	sort_direction?: SortDirection | null,
 };
@@ -1254,8 +1254,8 @@ export type ErrorEvent = {
 	timestamp: string,
 	error_type: string,
 	message: string,
-	model_type: string | null,
-	device_id: string | null,
+	model_type?: string | null,
+	device_id?: string | null,
 };
 
 /**  Error metrics snapshot */
@@ -1290,7 +1290,7 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	deleted_data: boolean,
 } }) | ({ LibraryLoadFailed: {
 	/**  Library ID if config was readable, None otherwise */
-	id: string | null,
+	id?: string | null,
 	/**  Path to the library directory */
 	path: string,
 	/**  Human-readable error message */
@@ -1361,8 +1361,8 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	job_type: string,
 	device_id: string,
 	progress: number | null,
-	message: string | null,
-	generic_progress: GenericProgress | null,
+	message?: string | null,
+	generic_progress?: GenericProgress | null,
 } }) | ({ JobCompleted: {
 	job_id: string,
 	job_type: string,
@@ -1388,7 +1388,7 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 } }) | ({ IndexingProgress: {
 	location_id: string,
 	processed: number,
-	total: number | null,
+	total?: number | null,
 } }) | ({ IndexingCompleted: {
 	location_id: string,
 	total_files: number,
@@ -1410,7 +1410,7 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	library_id: string,
 	peer_device_id: string,
 	activity_type: SyncActivityType,
-	model_type: string | null,
+	model_type?: string | null,
 	count: number,
 	timestamp: string,
 } }) | ({ SyncConnectionChanged: {
@@ -1421,7 +1421,7 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	timestamp: string,
 } }) | ({ SyncError: {
 	library_id: string,
-	peer_device_id: string | null,
+	peer_device_id?: string | null,
 	error_type: string,
 	message: string,
 	timestamp: string,
@@ -1549,7 +1549,7 @@ export type ExtractTextInput = {
 	/**  UUID of the entry to extract text from */
 	entry_uuid: string,
 	/**  Languages to use for OCR (e.g., ["eng", "spa"]) */
-	languages: string[] | null,
+	languages?: string[] | null,
 	/**  Force re-extraction even if text exists */
 	force: boolean,
 };
@@ -1576,7 +1576,7 @@ export type File = {
 	/**  The name of the file, including the extension */
 	name: string,
 	/**  The file extension (without dot) */
-	extension: string | null,
+	extension?: string | null,
 	/**  The size of the file in bytes */
 	size: number,
 	/**
@@ -1585,9 +1585,9 @@ export type File = {
 	 *  `None` means the directory has not been aggregated. Callers must not
 	 *  treat `size` as a directory's content total in that case.
 	 */
-	directory_size: number | null,
+	directory_size?: number | null,
 	/**  Information about the file's content, including its content hash */
-	content_identity: ContentIdentity | null,
+	content_identity?: ContentIdentity | null,
 	/**  A list of other paths that share the same content identity */
 	alternate_paths: WingPath[],
 	/**  The semantic tags associated with this file */
@@ -1597,18 +1597,18 @@ export type File = {
 	/**  A list of sidecars associated with this file */
 	sidecars: Sidecar[],
 	/**  Media-specific metadata (extracted from EXIF/FFmpeg) */
-	image_media_data: ImageMediaData | null,
-	video_media_data: VideoMediaData | null,
-	audio_media_data: AudioMediaData | null,
+	image_media_data?: ImageMediaData | null,
+	video_media_data?: VideoMediaData | null,
+	audio_media_data?: AudioMediaData | null,
 	/**  Timestamps for creation, modification, and access */
 	created_at: string,
 	modified_at: string,
-	accessed_at: string | null,
+	accessed_at?: string | null,
 	/**  Additional computed fields */
 	content_kind: ContentKind,
 	is_local: boolean,
 	/**  Video duration (for grid display optimization) */
-	duration_seconds: number | null,
+	duration_seconds?: number | null,
 	/**
 	 *  The archive file this entry lives in, when it is a member of one.
 	 *  Members are read-only: they are opened from a cached copy or extracted.
@@ -1661,7 +1661,7 @@ export type FileCopyInput = {
 	/**  Preferred copy method to use */
 	copy_method: CopyMethod,
 	/**  How to handle file conflicts (set by CLI confirmation) */
-	on_conflict: FileConflictResolution | null,
+	on_conflict?: FileConflictResolution | null,
 };
 
 /**  Input for deleting files */
@@ -1682,9 +1682,9 @@ export type FilePreflightInput = {
 	operation: PreflightOperation,
 	sources: WingPath[],
 	/**  Folder (or new name) for a copy or move; ignored for a delete. */
-	destination: WingPath | null,
+	destination?: WingPath | null,
 	/**  Conflict policy the job will run with; `None` plans conflicts as `Ask`. */
-	on_conflict: FileConflictResolution | null,
+	on_conflict?: FileConflictResolution | null,
 };
 
 /**  The plan: totals over every source, and the first sources in detail. */
@@ -1698,9 +1698,9 @@ export type FilePreflightOutput = {
 	/**  The file walk stopped early; counts are lower bounds. */
 	truncated: boolean,
 	/**  Delete only: indexed files whose content exists nowhere else in the library. */
-	last_copies: number | null,
+	last_copies?: number | null,
 	/**  Delete only: files the index cannot vouch for (not indexed, or no content identity). */
-	unknown_files: number | null,
+	unknown_files?: number | null,
 };
 
 /**  Input for renaming a file or directory */
@@ -1751,7 +1751,7 @@ export type FileSearchResult = {
 	score: number | null,
 	score_breakdown: ScoreBreakdown,
 	highlights: TextHighlight[],
-	matched_content: string | null,
+	matched_content?: string | null,
 };
 
 /**  Filesystem type */
@@ -1812,11 +1812,11 @@ export type GenerateProxyInput = {
 	/**  UUID of the entry to generate proxy for */
 	entry_uuid: string,
 	/**  Proxy resolution (scrubbing, ultra_low, quick, editing) */
-	resolution: string | null,
+	resolution?: string | null,
 	/**  Force regeneration even if proxy exists */
 	force: boolean,
 	/**  Use hardware acceleration if available */
-	use_hardware_accel: boolean | null,
+	use_hardware_accel?: boolean | null,
 };
 
 export type GenerateProxyOutput = {
@@ -1830,7 +1830,7 @@ export type GenerateProxyOutput = {
 
 export type GenerateSplatInput = {
 	entry_uuid: string,
-	model_path: string | null,
+	model_path?: string | null,
 };
 
 export type GenerateSplatOutput = {
@@ -1843,7 +1843,7 @@ export type GenerateThumbstripInput = {
 	/**  UUID of the entry to generate thumbstrip for */
 	entry_uuid: string,
 	/**  Optional variant names (defaults to thumbstrip_preview) */
-	variants: string[] | null,
+	variants?: string[] | null,
 	/**  Force regeneration even if thumbstrip exists */
 	force: boolean,
 };
@@ -1862,7 +1862,7 @@ export type GenericProgress = {
 	/**  Current phase or stage name (e.g., "Discovery", "Processing", "Finalizing") */
 	phase: string,
 	/**  Current path being processed (if applicable) */
-	current_path: WingPath | null,
+	current_path?: WingPath | null,
 	/**  Human-readable message describing current activity */
 	message: string,
 	/**  Completion metrics */
@@ -1946,17 +1946,17 @@ export type GetSyncEventLogOutput = {
 
 export type GetSyncMetricsInput = {
 	/**  Filter metrics since this time */
-	since: string | null,
+	since?: string | null,
 	/**  Filter metrics for specific peer device */
-	peer_id: string | null,
+	peer_id?: string | null,
 	/**  Filter metrics for specific model type */
-	model_type: string | null,
+	model_type?: string | null,
 	/**  Show only state metrics */
-	state_only: boolean | null,
+	state_only?: boolean | null,
 	/**  Show only operation metrics */
-	operations_only: boolean | null,
+	operations_only?: boolean | null,
 	/**  Show only error metrics */
-	errors_only: boolean | null,
+	errors_only?: boolean | null,
 };
 
 export type GetSyncMetricsOutput = {
@@ -1984,7 +1984,7 @@ export type GetTagByIdInput = {
 };
 
 export type GetTagByIdOutput = {
-	tag: Tag | null,
+	tag?: Tag | null,
 };
 
 export type GetTagChildrenInput = {
@@ -2022,7 +2022,7 @@ export type GoogleConnectInput = {
 	/**  Services to request; empty requests Drive and Photos. */
 	services: GoogleService[],
 	/**  Preselects an account on the consent page, for reconnecting. */
-	login_hint: string | null,
+	login_hint?: string | null,
 };
 
 export type GoogleConnectOutput = {
@@ -2041,7 +2041,7 @@ export type GoogleDriveMountInput = {
 };
 
 export type GoogleDriveMountOutput = {
-	drive: DriveMountInfo | null,
+	drive?: DriveMountInfo | null,
 };
 
 /**
@@ -2080,8 +2080,8 @@ export type GoogleService =
  */
 export type GoogleSetClientInput = {
 	/**  `None` clears the custom client. */
-	client_id: string | null,
-	client_secret: string | null,
+	client_id?: string | null,
+	client_secret?: string | null,
 };
 
 /**  Types of groups that can appear in a wing */
@@ -2112,24 +2112,24 @@ export type ImageMediaData = {
 	uuid: string,
 	width: number,
 	height: number,
-	blurhash: string | null,
-	date_taken: string | null,
-	latitude: number | null,
-	longitude: number | null,
-	camera_make: string | null,
-	camera_model: string | null,
-	lens_model: string | null,
-	focal_length: string | null,
-	aperture: string | null,
-	shutter_speed: string | null,
-	iso: number | null,
-	orientation: number | null,
-	color_space: string | null,
-	color_profile: string | null,
-	bit_depth: string | null,
-	artist: string | null,
-	copyright: string | null,
-	description: string | null,
+	blurhash?: string | null,
+	date_taken?: string | null,
+	latitude?: number | null,
+	longitude?: number | null,
+	camera_make?: string | null,
+	camera_model?: string | null,
+	lens_model?: string | null,
+	focal_length?: string | null,
+	aperture?: string | null,
+	shutter_speed?: string | null,
+	iso?: number | null,
+	orientation?: number | null,
+	color_space?: string | null,
+	color_profile?: string | null,
+	bit_depth?: string | null,
+	artist?: string | null,
+	copyright?: string | null,
+	description?: string | null,
 };
 
 /**  Statistics about what was imported */
@@ -2246,9 +2246,9 @@ export type IndexVolumeOutput = {
 	/**  Job ID for tracking progress */
 	job_id: string,
 	/**  Total files found (if job completed) */
-	total_files: number | null,
+	total_files?: number | null,
 	/**  Total directories found (if job completed) */
-	total_directories: number | null,
+	total_directories?: number | null,
 	/**  Success message */
 	message: string,
 };
@@ -2278,8 +2278,8 @@ export type IndexerMetrics = {
 	critical_errors: number,
 	non_critical_errors: number,
 	skipped_paths: number,
-	peak_memory_bytes: number | null,
-	avg_memory_bytes: number | null,
+	peak_memory_bytes?: number | null,
+	avg_memory_bytes?: number | null,
 };
 
 /**  Indexer settings controlling rule toggles */
@@ -2331,7 +2331,7 @@ export type InstallAdapterOutput = {
 	id: string,
 	version: string,
 	/**  The version this install replaced, when it was an update. */
-	previous_version: string | null,
+	previous_version?: string | null,
 };
 
 /**  A connected account as clients see it, without secrets. */
@@ -2339,8 +2339,8 @@ export type IntegrationAccountInfo = {
 	id: string,
 	provider: IntegrationProvider,
 	email: string,
-	name: string | null,
-	picture: string | null,
+	name?: string | null,
+	picture?: string | null,
 	/**
 	 *  Google services the account granted access to; empty for Microsoft,
 	 *  whose only service is OneDrive (`drive`).
@@ -2349,12 +2349,12 @@ export type IntegrationAccountInfo = {
 	/**  Whose OAuth client the account signed in with. */
 	mode: ConnectionMode,
 	connected_at: string,
-	drive: DriveMountInfo | null,
+	drive?: DriveMountInfo | null,
 	/**
 	 *  How much of Google Drive the account granted; `None` for Microsoft and
 	 *  for Google accounts without Drive.
 	 */
-	drive_access: DriveAccess | null,
+	drive_access?: DriveAccess | null,
 	/**
 	 *  Whether the account can open existing Drive files through the Google
 	 *  Picker: it has `drive.file` access and the build has a Picker API key.
@@ -2390,9 +2390,9 @@ export type IntegrityDifference = {
 	/**  Type of issue */
 	issue_type: IssueType,
 	/**  Expected value (from filesystem or correct state) */
-	expected: string | null,
+	expected?: string | null,
 	/**  Actual value (from database) */
-	actual: string | null,
+	actual?: string | null,
 	/**  Human-readable description */
 	description: string,
 	/**  Debug: database entry ID for investigation */
@@ -2478,9 +2478,9 @@ export type JobInfoOutput = {
 	status: JobStatus,
 	progress: number | null,
 	created_at: string,
-	started_at: string | null,
-	completed_at: string | null,
-	error_message: string | null,
+	started_at?: string | null,
+	completed_at?: string | null,
+	error_message?: string | null,
 };
 
 export type JobInfoQueryInput = {
@@ -2488,7 +2488,7 @@ export type JobInfoQueryInput = {
 };
 
 export type JobListInput = {
-	status: JobStatus | null,
+	status?: JobStatus | null,
 };
 
 export type JobListItem = {
@@ -2497,11 +2497,11 @@ export type JobListItem = {
 	device_id: string,
 	status: JobStatus,
 	progress: number | null,
-	action_type: string | null,
-	action_context: ActionContextInfo | null,
+	action_type?: string | null,
+	action_context?: ActionContextInfo | null,
 	created_at: string,
-	started_at: string | null,
-	completed_at: string | null,
+	started_at?: string | null,
+	completed_at?: string | null,
 };
 
 export type JobListOutput = {
@@ -2703,7 +2703,7 @@ export type Library = {
 	/**  Human-readable library name */
 	name: string,
 	/**  Optional description */
-	description: string | null,
+	description?: string | null,
 	/**  Path to the library directory */
 	path: string,
 	/**  When the library was created */
@@ -2721,7 +2721,7 @@ export type LibraryCreateInput = {
 	/**  Name of the library */
 	name: string,
 	/**  Optional path for the library (if not provided, will use default location) */
-	path: string | null,
+	path?: string | null,
 };
 
 /**  Output from library create action dispatch */
@@ -2778,7 +2778,7 @@ export type LibraryInfo = {
 	/**  Path to the library directory */
 	path: string,
 	/**  Optional statistics if requested */
-	stats: LibraryStatistics | null,
+	stats?: LibraryStatistics | null,
 };
 
 /**  Input for library info query */
@@ -2838,7 +2838,7 @@ export type LibrarySettings = {
 	/**  File extensions to ignore during indexing */
 	ignored_extensions: string[],
 	/**  TODO: ai slop config pls remove this */
-	max_file_size: number | null,
+	max_file_size?: number | null,
 	/**  Whether to automatically track system volumes */
 	auto_track_system_volumes: boolean,
 	/**  Whether to automatically track external volumes when connected */
@@ -2899,7 +2899,7 @@ export type LibraryStatistics = {
 	 */
 	browsed_file_count?: number,
 	/**  Last time the library was fully indexed */
-	last_indexed: string | null,
+	last_indexed?: string | null,
 	/**  When these statistics were last updated */
 	updated_at: string,
 };
@@ -2931,7 +2931,7 @@ export type LibrarySyncSetupInput = {
 	/**  Local library to set up sync for */
 	localLibraryId: string,
 	/**  Remote library to sync with (optional for RegisterOnly) */
-	remoteLibraryId: string | null,
+	remoteLibraryId?: string | null,
 	/**  Sync action to perform */
 	action: LibrarySyncAction,
 	/**  DEPRICATED: Which device should be the sync leader (for future sync implementation) */
@@ -2945,7 +2945,7 @@ export type LibrarySyncSetupOutput = {
 	/**  Local library ID that was configured */
 	localLibraryId: string,
 	/**  Remote library ID that was linked (if applicable) */
-	remoteLibraryId: string | null,
+	remoteLibraryId?: string | null,
 	/**  Whether devices were successfully registered in each other's libraries */
 	devicesRegistered: boolean,
 	/**  Message describing the result */
@@ -3005,7 +3005,7 @@ export type ListSourceItemsInput = {
 
 export type ListSourcesInput = {
 	/**  Filter by data type */
-	data_type: string | null,
+	data_type?: string | null,
 };
 
 export type ListStoreInput = Record<string, never>;
@@ -3030,7 +3030,7 @@ export type Location = {
 	/**  Indexing configuration */
 	index_mode: IndexMode,
 	/**  How often to rescan (None = manual only) */
-	scan_interval: Duration | null,
+	scan_interval?: Duration | null,
 	/**  Statistics */
 	total_size: number,
 	file_count: number,
@@ -3040,7 +3040,7 @@ export type Location = {
 	/**  Timestamps */
 	created_at: string,
 	updated_at: string,
-	last_scan_at: string | null,
+	last_scan_at?: string | null,
 	/**  Whether this location is currently available */
 	is_available: boolean,
 	/**  Hidden glob patterns (e.g., [".*", "node_modules"]) */
@@ -3051,17 +3051,17 @@ export type Location = {
 
 export type LocationAddInput = {
 	path: WingPath,
-	name: string | null,
+	name?: string | null,
 	mode: IndexMode,
-	job_policies: Value | null,
+	job_policies?: Value | null,
 };
 
 /**  Output from location add action dispatch */
 export type LocationAddOutput = {
 	location_id: string,
 	path: WingPath,
-	name: string | null,
-	job_id: string | null,
+	name?: string | null,
+	job_id?: string | null,
 };
 
 /**  Input for exporting a location */
@@ -3083,7 +3083,7 @@ export type LocationExportInput = {
 /**  Output from location export action */
 export type LocationExportOutput = {
 	location_uuid: string,
-	location_name: string | null,
+	location_name?: string | null,
 	export_path: string,
 	file_size_bytes: number,
 	stats: ExportStats,
@@ -3094,7 +3094,7 @@ export type LocationImportInput = {
 	/**  Path to the SQL dump file to import */
 	import_path: string,
 	/**  Optional new name for the imported location (overrides name in dump) */
-	new_name: string | null,
+	new_name?: string | null,
 	/**  Whether to skip entries that already exist (by UUID) */
 	skip_existing?: boolean,
 };
@@ -3102,7 +3102,7 @@ export type LocationImportInput = {
 /**  Output from location import action */
 export type LocationImportOutput = {
 	location_uuid: string,
-	location_name: string | null,
+	location_name?: string | null,
 	import_path: string,
 	stats: ImportStats,
 };
@@ -3114,7 +3114,7 @@ export type LocationRemoveInput = {
 /**  Output from location remove action dispatch */
 export type LocationRemoveOutput = {
 	location_id: string,
-	path: string | null,
+	path?: string | null,
 };
 
 export type LocationRescanInput = {
@@ -3151,9 +3151,9 @@ export type LocationUpdateInput = {
 	/**  UUID of the location to update */
 	id: string,
 	/**  Optional new name for the location */
-	name: string | null,
+	name?: string | null,
 	/**  Optional job policies to update */
-	job_policies: JobPolicies | null,
+	job_policies?: JobPolicies | null,
 };
 
 export type LocationUpdateOutput = {
@@ -3178,11 +3178,11 @@ export type MediaListingInput = {
 	/**  The directory path to list media for */
 	path: WingPath,
 	/**  Whether to include media from descendant directories (default: false) */
-	include_descendants: boolean | null,
+	include_descendants?: boolean | null,
 	/**  Which media types to include (default: both Image and Video) */
-	media_types: ContentKind[] | null,
+	media_types?: ContentKind[] | null,
 	/**  Optional limit on number of results (default: 1000) */
-	limit: number | null,
+	limit?: number | null,
 	/**  Sort order for results */
 	sort_by: MediaSortBy,
 };
@@ -3237,7 +3237,7 @@ export type MicrosoftConnectInput = {
 	/**  Whose app registration to sign in with. */
 	mode: ConnectionMode,
 	/**  Preselects an account on the sign-in page, for reconnecting. */
-	login_hint: string | null,
+	login_hint?: string | null,
 };
 
 export type MicrosoftConnectOutput = {
@@ -3254,7 +3254,7 @@ export type MicrosoftConnectOutput = {
  */
 export type MicrosoftSetClientInput = {
 	/**  `None` clears the custom app registration. */
-	client_id: string | null,
+	client_id?: string | null,
 };
 
 /**  Information about a model */
@@ -3274,7 +3274,7 @@ export type ModelInfo = {
 	/**  Whether this model is currently downloaded */
 	downloaded: boolean,
 	/**  Optional description */
-	description: string | null,
+	description?: string | null,
 };
 
 /**  Model provider */
@@ -3336,12 +3336,12 @@ export type NetworkStartOutput = {
 
 export type NetworkStatus = {
 	running: boolean,
-	node_id: string | null,
+	node_id?: string | null,
 	addresses: string[],
 	paired_devices: number,
 	connected_devices: number,
 	version: string,
-	relay_url: string | null,
+	relay_url?: string | null,
 };
 
 export type NetworkStatusQueryInput = null;
@@ -3362,9 +3362,9 @@ export type OAuthClientSource =
 /**  The OAuth clients a library can sign in with, for one provider. */
 export type OAuthClientsInfo = {
 	/**  WingDrive's own client; `None` when this build has none. */
-	app: AppClientInfo | null,
+	app?: AppClientInfo | null,
 	/**  The ID of the client the user saved in this library, if any. */
-	custom_client_id: string | null,
+	custom_client_id?: string | null,
 };
 
 /**  Object detection policy (for future AI features) */
@@ -3398,7 +3398,7 @@ export type OneDriveMountInput = {
 };
 
 export type OneDriveMountOutput = {
-	drive: DriveMountInfo | null,
+	drive?: DriveMountInfo | null,
 };
 
 /**  Operating system types */
@@ -3454,7 +3454,7 @@ export type PairConfirmProxyInput = {
 
 export type PairConfirmProxyOutput = {
 	success: boolean,
-	error: string | null,
+	error?: string | null,
 };
 
 export type PairGenerateInput = Record<string, never>;
@@ -3466,13 +3466,13 @@ export type PairGenerateOutput = {
 	/**  QR code JSON format (includes NodeId for remote pairing) */
 	qr_json: string,
 	/**  Node ID for relay-based pairing (share this for cross-network pairing) */
-	node_id: string | null,
+	node_id?: string | null,
 };
 
 export type PairJoinInput = {
 	code: string,
 	/**  Optional node ID for relay-based pairing (enables cross-network connections) */
-	node_id: string | null,
+	node_id?: string | null,
 };
 
 export type PairJoinOutput = {
@@ -3517,8 +3517,8 @@ export type PairedDeviceInfo = {
 export type PairingSessionSummary = {
 	id: string,
 	state: SerializablePairingState,
-	remote_device_id: string | null,
-	expires_at: string | null,
+	remote_device_id?: string | null,
+	expires_at?: string | null,
 };
 
 export type PathDiffInput = {
@@ -3560,7 +3560,7 @@ export type PeerActivity = {
 	entriesReceived: number,
 	bytesReceived: number,
 	bytesSent: number,
-	watermarkLagMs: number | null,
+	watermarkLagMs?: number | null,
 };
 
 /**  Performance and timing metrics */
@@ -3568,9 +3568,9 @@ export type PerformanceMetrics = {
 	/**  Processing rate (items per second) */
 	rate: number | null,
 	/**  Estimated time remaining */
-	estimated_remaining: Duration | null,
+	estimated_remaining?: Duration | null,
 	/**  Time elapsed since start */
-	elapsed: Duration | null,
+	elapsed?: Duration | null,
 	/**  Number of errors encountered */
 	error_count: number,
 	/**  Number of warnings */
@@ -3652,7 +3652,7 @@ export type PhotosPickerStartOutput = {
 
 export type PhotosPickerStatus = {
 	ready: boolean,
-	expire_time: string | null,
+	expire_time?: string | null,
 };
 
 /**  Whether the user finished selecting in the picker. */
@@ -3667,9 +3667,9 @@ export type PhotosUploadInput = {
 	/**  Local files or folders; folders are walked recursively. */
 	paths: WingPath[],
 	/**  Add the uploads to this existing WingDrive album. */
-	album_id: string | null,
+	album_id?: string | null,
 	/**  Or create a new album with this title. */
-	new_album_title: string | null,
+	new_album_title?: string | null,
 };
 
 export type PingInput = {
@@ -3708,9 +3708,9 @@ export type PreferencesOutput = {
 export type PreflightItem = {
 	source: WingPath,
 	/**  Where a copy or move puts it; `None` for a delete. */
-	destination: WingPath | null,
+	destination?: WingPath | null,
 	/**  The conflict decision for a copy or move; `None` for a delete. */
-	decision: PlanDecision | null,
+	decision?: PlanDecision | null,
 	files: number,
 	bytes: number,
 };
@@ -3734,9 +3734,9 @@ export type ProgressCompletion = {
 	/**  Total items to complete */
 	total: number,
 	/**  Bytes processed (if applicable) */
-	bytes_completed: number | null,
+	bytes_completed?: number | null,
 	/**  Total bytes to process (if applicable) */
-	total_bytes: number | null,
+	total_bytes?: number | null,
 };
 
 /**  Proxy pairing configuration output */
@@ -3776,7 +3776,7 @@ export type RegenerateThumbnailInput = {
 	/**  UUID of the entry to regenerate thumbnails for */
 	entry_uuid: string,
 	/**  Optional variant names (defaults to grid@1x, grid@2x, detail@1x) */
-	variants: string[] | null,
+	variants?: string[] | null,
 	/**  Force regeneration even if thumbnails exist */
 	force: boolean,
 };
@@ -3797,7 +3797,7 @@ export type RegistryInfo = {
 	/**  The base64 line of its minisign public key. */
 	public_key: string,
 	/**  Sequence of its last accepted index, or `None` before the first refresh. */
-	sequence: number | null,
+	sequence?: number | null,
 	/**  Adapters its last accepted index publishes. */
 	adapters: number,
 };
@@ -3810,12 +3810,12 @@ export type RemoteJobState = {
 	device_id: string,
 	device_name: string,
 	status: JobStatus,
-	progress: number | null,
-	message: string | null,
-	generic_progress: GenericProgress | null,
-	started_at: string | null,
-	completed_at: string | null,
-	error: string | null,
+	progress?: number | null,
+	message?: string | null,
+	generic_progress?: GenericProgress | null,
+	started_at?: string | null,
+	completed_at?: string | null,
+	error?: string | null,
 };
 
 /**  Query for all remote jobs across all devices */
@@ -3841,7 +3841,7 @@ export type RemoteLibraryInfo = {
 	/**  Library name */
 	name: string,
 	/**  Library description (if any) */
-	description: string | null,
+	description?: string | null,
 	/**  When the library was created */
 	createdAt: string,
 	/**  Statistics about the library */
@@ -3866,7 +3866,7 @@ export type ReorderGroupsInput = {
 };
 
 export type ReorderItemsInput = {
-	group_id: string | null,
+	group_id?: string | null,
 	item_ids: string[],
 };
 
@@ -3929,12 +3929,12 @@ export type RestoreResult = {
 	locked_version: string,
 	outcome: RestoreOutcome,
 	/**  The version installed or about to be, or the one already installed. */
-	version: string | null,
-	message: string | null,
+	version?: string | null,
+	message?: string | null,
 	/**  What the adapter asks for, for the consent prompt. */
 	permissions: StorePermissions,
 	/**  The extra registry it comes from, or `None` for the official one. */
-	registry: string | null,
+	registry?: string | null,
 };
 
 /**  Risk level for adding a path as a location */
@@ -3965,7 +3965,7 @@ export type ScanState =
 /**  Detailed breakdown of how the score was calculated */
 export type ScoreBreakdown = {
 	temporal_score: number | null,
-	semantic_score: number | null,
+	semantic_score?: number | null,
 	metadata_score: number | null,
 	recency_boost: number | null,
 	user_preference_boost: number | null,
@@ -3985,29 +3985,29 @@ export type SearchFacets = {
 
 /**  Container for all structured filters */
 export type SearchFilters = {
-	file_types: string[] | null,
-	tags: TagFilter | null,
-	date_range: DateRangeFilter | null,
-	size_range: SizeRangeFilter | null,
-	locations: string[] | null,
-	content_types: ContentKind[] | null,
+	file_types?: string[] | null,
+	tags?: TagFilter | null,
+	date_range?: DateRangeFilter | null,
+	size_range?: SizeRangeFilter | null,
+	locations?: string[] | null,
+	content_types?: ContentKind[] | null,
 	/**  Filter by persisted entry-scoped favorite state. */
-	favorite: boolean | null,
-	include_hidden: boolean | null,
-	include_archived: boolean | null,
+	favorite?: boolean | null,
+	include_hidden?: boolean | null,
+	include_archived?: boolean | null,
 	/**
 	 *  Only return files that are at risk (true) or redundant (false).
 	 *  At risk = content exists on exactly one volume.
 	 */
-	at_risk: boolean | null,
+	at_risk?: boolean | null,
 	/**  Only return files whose content is present on all of these volumes */
-	on_volumes: string[] | null,
+	on_volumes?: string[] | null,
 	/**  Only return files whose content is NOT present on these volumes */
-	not_on_volumes: string[] | null,
+	not_on_volumes?: string[] | null,
 	/**  Minimum number of distinct volumes the content must exist on */
-	min_volume_count: number | null,
+	min_volume_count?: number | null,
 	/**  Maximum number of distinct volumes the content can exist on */
-	max_volume_count: number | null,
+	max_volume_count?: number | null,
 };
 
 /**  Defines the search mode and performance characteristics */
@@ -4036,9 +4036,9 @@ export type SearchSourcesInput = {
 	/**  Words to find. Every word must match, as a prefix; FTS5 syntax is searched as text. */
 	query: string,
 	/**  Search one source only. */
-	source_id: string | null,
+	source_id?: string | null,
 	/**  Most hits to return, `DEFAULT_SOURCE_SEARCH_LIMIT` when absent, at most `MAX_SOURCE_SEARCH_LIMIT`. */
-	limit: number | null,
+	limit?: number | null,
 };
 
 export type SearchSourcesOutput = {
@@ -4050,17 +4050,17 @@ export type SearchTagsInput = {
 	/**  Search query (searches across all name variants) */
 	query: string,
 	/**  Optional namespace filter */
-	namespace: string | null,
+	namespace?: string | null,
 	/**  Optional tag type filter */
-	tag_type: TagType | null,
+	tag_type?: TagType | null,
 	/**  Whether to include archived/hidden tags */
-	include_archived: boolean | null,
+	include_archived?: boolean | null,
 	/**  Maximum number of results to return */
-	limit: number | null,
+	limit?: number | null,
 	/**  Whether to resolve ambiguous results using context */
-	resolve_ambiguous: boolean | null,
+	resolve_ambiguous?: boolean | null,
 	/**  Context tags for disambiguation (UUIDs) */
-	context_tag_ids: string[] | null,
+	context_tag_ids?: string[] | null,
 };
 
 export type SearchTagsOutput = {
@@ -4092,7 +4092,7 @@ export type ServiceConfigOutput = {
 
 export type ServiceState = {
 	running: boolean,
-	details: string | null,
+	details?: string | null,
 };
 
 export type ServiceStatus = {
@@ -4169,8 +4169,8 @@ export type SidecarVariant = string;
 
 /**  Filter for file size in bytes */
 export type SizeRangeFilter = {
-	min: number | null,
-	max: number | null,
+	min?: number | null,
+	max?: number | null,
 };
 
 /**  Sort direction */
@@ -4207,7 +4207,7 @@ export type SourceInfo = {
 	/**  Number of items */
 	item_count: number,
 	/**  Last sync timestamp */
-	last_synced: string | null,
+	last_synced?: string | null,
 	/**  Current status */
 	status: string,
 };
@@ -4216,10 +4216,10 @@ export type SourceItem = {
 	id: string,
 	external_id: string,
 	title: string,
-	preview: string | null,
-	subtitle: string | null,
+	preview?: string | null,
+	subtitle?: string | null,
 	/**  The item's date as the adapter stored it (`[search] date_field`, usually RFC 3339), if any. */
-	date: string | null,
+	date?: string | null,
 };
 
 /**  One item of a source that matched the search. */
@@ -4229,16 +4229,16 @@ export type SourceSearchHit = {
 	/**  The item's id in the service it came from. */
 	external_id: string,
 	title: string,
-	subtitle: string | null,
+	subtitle?: string | null,
 	/**  The start of the item's preview text, at most `SOURCE_HIT_PREVIEW_CHARS` characters. */
-	preview: string | null,
+	preview?: string | null,
 	/**
 	 *  Text around the match. Each matched term sits between U+0002 and U+0003, and `…` marks
 	 *  cut text.
 	 */
-	snippet: string | null,
+	snippet?: string | null,
 	/**  The item's date as the adapter stored it (`[search] date_field`), if any. */
-	date: string | null,
+	date?: string | null,
 	source_id: string,
 	source_name: string,
 	adapter_id: string,
@@ -4252,11 +4252,22 @@ export type SpeechPolicy = {
 	/**  Whether to run speech-to-text on this location */
 	enabled: boolean,
 	/**  Language for transcription */
-	language: string | null,
+	language?: string | null,
 	/**  Model to use (e.g., "base", "small", "medium", "large") */
 	model: string,
 	/**  Whether to reprocess files that already have transcriptions */
 	reprocess: boolean,
+};
+
+/**
+ *  Total time spent in one sync state.
+ * 
+ *  A named struct instead of a tuple, because Swift's `Codable` cannot encode
+ *  tuples and the Swift client is generated from these types.
+ */
+export type StateDuration = {
+	state: DeviceSyncState,
+	duration_ms: number,
 };
 
 /**  State transition event */
@@ -4264,7 +4275,14 @@ export type StateTransition = {
 	from: DeviceSyncState,
 	to: DeviceSyncState,
 	timestamp: string,
-	reason: string | null,
+	reason?: string | null,
+};
+
+/**  How many times the device moved from one sync state to another. */
+export type StateTransitionCount = {
+	from: DeviceSyncState,
+	to: DeviceSyncState,
+	count: number,
 };
 
 /**  One adapter as the store shows it. */
@@ -4279,7 +4297,7 @@ export type StoreCard = {
 	version: string,
 	author: string,
 	license: string,
-	homepage: string | null,
+	homepage?: string | null,
 	categories: string[],
 	/**
 	 *  `official`, `verified` or `community`. Adapters of extra registries are always
@@ -4287,38 +4305,38 @@ export type StoreCard = {
 	 */
 	trust: string,
 	/**  The extra registry that publishes it, or `None` for the official registry. */
-	registry: string | null,
+	registry?: string | null,
 	permissions: StorePermissions,
 	platforms: string[],
 	/**  The adapter says it runs on this operating system. */
 	supported_here: boolean,
 	/**  The interpreter it needs (Python) is installed. */
 	runtime_available: boolean,
-	installed_version: string | null,
+	installed_version?: string | null,
 	update_available: boolean,
 	/**  The update asks for permissions the installed version did not have. */
 	update_needs_consent: boolean,
 	/**  Set when the installed version is revoked; the reason says why. */
-	revoked_reason: string | null,
-	icon_svg: string | null,
+	revoked_reason?: string | null,
+	icon_svg?: string | null,
 };
 
 /**  An adapter's store texts in one language. */
 export type StoreCardText = {
 	summary: string,
-	description: string | null,
+	description?: string | null,
 };
 
 /**  The store: every published adapter and the state of the installed ones. */
 export type StoreListing = {
 	/**  Sequence of the index shown, or `None` before the first refresh. */
-	sequence: number | null,
+	sequence?: number | null,
 	/**
 	 *  How adapters are confined here: `bubblewrap` (only their declared paths and, without
 	 *  declared hosts, no network), `flatpak` (the app's own sandbox) or `none`.
 	 */
 	isolation: string,
-	generated_at: string | null,
+	generated_at?: string | null,
 	adapters: StoreCard[],
 	/**  Installed adapters with an update or a revoked version. */
 	updates: number,
@@ -4357,7 +4375,7 @@ export type SyncActivityType = { type: "BroadcastSent"; data: {
 
 /**  A logged sync event */
 export type SyncEventLog = {
-	id: number | null,
+	id?: number | null,
 	timestamp: string,
 	device_id: string,
 	event_type: SyncEventType,
@@ -4462,15 +4480,15 @@ export type SyncStateSnapshot = {
 	state_entered_at: string,
 	uptime_seconds: number,
 	state_history: StateTransition[],
-	total_time_in_state: ([DeviceSyncState, number])[],
-	transition_count: ([[DeviceSyncState, DeviceSyncState], number])[],
+	total_time_in_state: StateDuration[],
+	transition_count: StateTransitionCount[],
 };
 
 export type SystemInfo = {
-	uptime: number | null,
+	uptime?: number | null,
 	data_directory: string,
-	instance_name: string | null,
-	current_library: string | null,
+	instance_name?: string | null,
+	current_library?: string | null,
 };
 
 /**  A tag with advanced capabilities for contextual organization */
@@ -4479,18 +4497,18 @@ export type Tag = {
 	id: string,
 	/**  Core identity */
 	canonical_name: string,
-	display_name: string | null,
+	display_name?: string | null,
 	/**  Semantic variants for flexible access */
-	formal_name: string | null,
-	abbreviation: string | null,
+	formal_name?: string | null,
+	abbreviation?: string | null,
 	aliases: string[],
 	/**  Context and categorization */
-	namespace: string | null,
+	namespace?: string | null,
 	tag_type: TagType,
 	/**  Visual and behavioral properties */
-	color: string | null,
-	icon: string | null,
-	description: string | null,
+	color?: string | null,
+	icon?: string | null,
+	description?: string | null,
 	/**  Advanced capabilities */
 	is_organizational_anchor: boolean,
 	privacy_level: PrivacyLevel,
@@ -4513,10 +4531,10 @@ export type TagFilter = {
 };
 
 export type TagSearchFilters = {
-	namespace: string | null,
-	tag_type: string | null,
+	namespace?: string | null,
+	tag_type?: string | null,
 	include_archived: boolean,
-	limit: number | null,
+	limit?: number | null,
 };
 
 export type TagSearchResult = {
@@ -4525,9 +4543,9 @@ export type TagSearchResult = {
 	/**  Relevance score (0.0-1.0) */
 	relevance: number | null,
 	/**  Which name variant matched the search */
-	matched_variant: string | null,
+	matched_variant?: string | null,
 	/**  Context score if disambiguation was used */
-	context_score: number | null,
+	context_score?: number | null,
 };
 
 /**  Source of tag application */
@@ -4578,7 +4596,7 @@ export type TemplatesInput = Record<string, never>;
 /**  The user's templates, sorted by name. */
 export type TemplatesOutput = {
 	/**  Templates folder in use, or `None` when there is none. */
-	directory: string | null,
+	directory?: string | null,
 	templates: TemplateFile[],
 };
 
@@ -4618,8 +4636,8 @@ export type ThumbstripPolicy = {
 
 export type TranscribeAudioInput = {
 	entry_uuid: string,
-	model: string | null,
-	language: string | null,
+	model?: string | null,
+	language?: string | null,
 };
 
 export type TranscribeAudioOutput = {
@@ -4638,7 +4656,7 @@ export type TrashEntry = {
 	deleted_at: number,
 	is_dir: boolean,
 	/**  Size in bytes for files, `None` for folders */
-	size: number | null,
+	size?: number | null,
 };
 
 export type TrashListInput = Record<string, never>;
@@ -4746,7 +4764,7 @@ export type UniqueToLocationInput = {
 	/**  The location ID to find unique files for */
 	location_id: string,
 	/**  Optional limit on number of results */
-	limit: number | null,
+	limit?: number | null,
 };
 
 /**  Output containing files that are unique to the specified location */
@@ -4764,7 +4782,7 @@ export type UnmountedDrive = {
 	/**  Block device path, such as `/dev/sdb1`. */
 	device: string,
 	/**  Filesystem label, if it has one. */
-	label: string | null,
+	label?: string | null,
 	/**  Filesystem type as `lsblk` reports it (`vfat`, `exfat`, `ntfs`, `ext4`, ...). */
 	file_system: string,
 	/**  Size in bytes. */
@@ -4876,8 +4894,8 @@ export type UpdateDeviceOutput = {
 
 export type UpdateGroupInput = {
 	group_id: string,
-	name: string | null,
-	is_collapsed: boolean | null,
+	name?: string | null,
+	is_collapsed?: boolean | null,
 };
 
 export type UpdateGroupOutput = {
@@ -4929,12 +4947,12 @@ export type UpdateLibraryConfigOutput = {
 export type UpdateSourceInput = {
 	source_id: string,
 	/**  New display name, or none to keep it. */
-	name: string | null,
+	name?: string | null,
 	/**
 	 *  Config fields to change, or none to keep the config. A secret field that is empty or
 	 *  missing keeps its stored value.
 	 */
-	config: Value | null,
+	config?: Value | null,
 };
 
 /**  The source after the change. */
@@ -4959,7 +4977,7 @@ export type ValidateLocationPathOutput = {
 	/**  List of warnings (empty if no issues) */
 	warnings: ValidationWarning[],
 	/**  Alternative suggestion to use volume indexing */
-	suggested_alternative: VolumeIndexingSuggestion | null,
+	suggested_alternative?: VolumeIndexingSuggestion | null,
 	/**  Path depth from root (number of components) */
 	path_depth: number,
 	/**  Whether path is on the primary system volume */
@@ -4969,7 +4987,7 @@ export type ValidateLocationPathOutput = {
 /**  A validation warning message */
 export type ValidationWarning = {
 	message: string,
-	suggestion: string | null,
+	suggestion?: string | null,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
@@ -4999,12 +5017,12 @@ export type VcsStatusInput = {
 /**  Git state of a folder's direct children. */
 export type VcsStatusOutput = {
 	/**  Root of the working tree, or `None` when the folder is not in one. */
-	repository_root: string | null,
+	repository_root?: string | null,
 	/**
 	 *  State of every entry without its own, set when the folder itself is
 	 *  untracked: `git` reports an untracked folder once, not per file.
 	 */
-	inherited_status: VcsFileStatus | null,
+	inherited_status?: VcsFileStatus | null,
 	/**
 	 *  State of each direct child that differs from the last commit, keyed by
 	 *  file name. Unchanged entries are absent.
@@ -5017,26 +5035,26 @@ export type VideoMediaData = {
 	uuid: string,
 	width: number,
 	height: number,
-	blurhash: string | null,
-	duration_seconds: number | null,
-	bit_rate: number | null,
-	codec: string | null,
-	pixel_format: string | null,
-	color_space: string | null,
-	color_range: string | null,
-	color_primaries: string | null,
-	color_transfer: string | null,
-	fps_num: number | null,
-	fps_den: number | null,
-	audio_codec: string | null,
-	audio_channels: string | null,
-	audio_sample_rate: number | null,
-	audio_bit_rate: number | null,
-	title: string | null,
-	artist: string | null,
-	album: string | null,
-	creation_time: string | null,
-	date_captured: string | null,
+	blurhash?: string | null,
+	duration_seconds?: number | null,
+	bit_rate?: number | null,
+	codec?: string | null,
+	pixel_format?: string | null,
+	color_space?: string | null,
+	color_range?: string | null,
+	color_primaries?: string | null,
+	color_transfer?: string | null,
+	fps_num?: number | null,
+	fps_den?: number | null,
+	audio_codec?: string | null,
+	audio_channels?: string | null,
+	audio_sample_rate?: number | null,
+	audio_bit_rate?: number | null,
+	title?: string | null,
+	artist?: string | null,
+	album?: string | null,
+	creation_time?: string | null,
+	date_captured?: string | null,
 };
 
 /**  A volume in WingDrive - unified model for runtime and database */
@@ -5050,7 +5068,7 @@ export type Volume = {
 	/**  Human-readable name */
 	name: string,
 	/**  Library this volume belongs to (None for untracked volumes) */
-	library_id: string | null,
+	library_id?: string | null,
 	/**  Whether this volume is being tracked by WingDrive */
 	is_tracked: boolean,
 	/**  Primary mount point */
@@ -5072,19 +5090,19 @@ export type Volume = {
 	/**  Whether volume is read-only */
 	is_read_only: boolean,
 	/**  Hardware identifier (device path, UUID, etc.) */
-	hardware_id: string | null,
+	hardware_id?: string | null,
 	/**
 	 *  Cloud identifier (bucket/drive/container name) for cloud volumes
 	 *  This is separate from mount_point to allow display names with suffixes
 	 *  while maintaining the correct cloud resource identifier for backend operations
 	 */
-	cloud_identifier: string | null,
+	cloud_identifier?: string | null,
 	/**  Cloud service configuration (service-specific settings like region, endpoint) */
-	cloud_config: Value | null,
+	cloud_config?: Value | null,
 	/**  APFS container information (macOS only) */
-	apfs_container: ApfsContainer | null,
+	apfs_container?: ApfsContainer | null,
 	/**  Container-relative volume ID for same-container detection */
-	container_volume_id: string | null,
+	container_volume_id?: string | null,
 	/**  Path resolution mappings (for firmlinks/symlinks) */
 	path_mappings: PathMapping[],
 	/**  Whether this volume should be visible in default views */
@@ -5092,23 +5110,23 @@ export type Volume = {
 	/**  Whether this volume should be auto-tracked */
 	auto_track_eligible: boolean,
 	/**  Performance metrics */
-	read_speed_mbps: number | null,
-	write_speed_mbps: number | null,
+	read_speed_mbps?: number | null,
+	write_speed_mbps?: number | null,
 	/**  Timestamps */
 	created_at: string,
 	updated_at: string,
 	last_seen_at: string,
 	/**  Statistics */
-	total_files: number | null,
-	total_directories: number | null,
-	last_stats_update: string | null,
+	total_files?: number | null,
+	total_directories?: number | null,
+	last_stats_update?: string | null,
 	/**  User preferences */
-	display_name: string | null,
+	display_name?: string | null,
 	is_favorite: boolean,
-	color: string | null,
-	icon: string | null,
+	color?: string | null,
+	icon?: string | null,
 	/**  Error state */
-	error_message: string | null,
+	error_message?: string | null,
 	/**
 	 *  Whether the volume supports block cloning / copy-on-write
 	 *  Set by filesystem-specific enhance_volume() (e.g. ReFS IOCTL version check)
@@ -5155,7 +5173,7 @@ export type VolumeEjectOutput = {
 	/**  Whether the eject was successful */
 	success: boolean,
 	/**  Optional message (error or success details) */
-	message: string | null,
+	message?: string | null,
 };
 
 export type VolumeFilter = 
@@ -5183,9 +5201,9 @@ export type VolumeIndexingSuggestion = {
 export type VolumeInfo = {
 	is_mounted: boolean,
 	total_bytes_available: number,
-	read_speed_mbps: number | null,
-	write_speed_mbps: number | null,
-	error_status: string | null,
+	read_speed_mbps?: number | null,
+	write_speed_mbps?: number | null,
+	error_status?: string | null,
 };
 
 export type VolumeListOutput = {
@@ -5202,7 +5220,7 @@ export type VolumeRedundancySummary = {
 	/**  Volume UUID */
 	volume_uuid: string,
 	/**  Display name of the volume */
-	display_name: string | null,
+	display_name?: string | null,
 	/**  Total bytes of file content on this volume (deduplicated within volume) */
 	total_bytes: number,
 	/**  Bytes of content unique to this volume (at risk if volume is lost) */
@@ -5246,16 +5264,16 @@ export type VolumeSpeedTestOutput = {
 	/**  The fingerprint of the tested volume */
 	fingerprint: VolumeFingerprint,
 	/**  Read speed in MB/s (if measured) */
-	read_speed_mbps: number | null,
+	read_speed_mbps?: number | null,
 	/**  Write speed in MB/s (if measured) */
-	write_speed_mbps: number | null,
+	write_speed_mbps?: number | null,
 };
 
 export type VolumeTrackInput = {
 	/**  Fingerprint of the volume to track */
 	fingerprint: string,
 	/**  Optional custom display name */
-	display_name: string | null,
+	display_name?: string | null,
 };
 
 export type VolumeTrackOutput = {
@@ -5307,7 +5325,7 @@ export type VouchState = {
 	device_name: string,
 	status: VouchStatus,
 	updated_at: string,
-	reason: string | null,
+	reason?: string | null,
 };
 
 export type VouchStatus = "Selected" | "Queued" | "Waiting" | "Accepted" | "Rejected" | "Unreachable";
@@ -5327,7 +5345,7 @@ export type VouchingSessionInput = {
 };
 
 export type VouchingSessionOutput = {
-	session: VouchingSession | null,
+	session?: VouchingSession | null,
 };
 
 export type VouchingSessionState = "Pending" | "InProgress" | "Completed";
@@ -5408,7 +5426,7 @@ export type WingItem = {
 	/**  Wing this item belongs to */
 	wing_id: string,
 	/**  Group this item belongs to (None = wing-level item) */
-	group_id: string | null,
+	group_id?: string | null,
 	/**  Type discriminant (for quick type checking) */
 	item_type: ItemType,
 	/**  Sort order within wing or group */
@@ -5491,9 +5509,9 @@ export type WingPathBatch = {
 
 export type WingUpdateInput = {
 	wing_id: string,
-	name: string | null,
-	icon: string | null,
-	color: string | null,
+	name?: string | null,
+	icon?: string | null,
+	color?: string | null,
 };
 
 export type WingUpdateOutput = {
@@ -5504,7 +5522,7 @@ export type WingUpdateOutput = {
 export type WingbotConfigOutput = {
 	enabled: boolean,
 	base_url: string,
-	auth_token: string | null,
+	auth_token?: string | null,
 	default_agent_id: string,
 	default_sender_name: string,
 };
@@ -5523,7 +5541,7 @@ export type WingdropConfigOutput = {
 	enabled: boolean,
 	auto_accept: boolean,
 	/**  The configured folder, if any */
-	destination: string | null,
+	destination?: string | null,
 	/**  Where drops land now: the configured folder or the default */
 	effective_destination: string,
 };
@@ -5572,7 +5590,7 @@ export type WingdropSendInput = {
 };
 
 /**  What became of a drop, as clients see it. */
-export type WingdropStatus = { status: "accepted" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; reason: string | null } | { status: "completed"; paths: string[] };
+export type WingdropStatus = { status: "accepted" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; reason?: string | null } | { status: "completed"; paths: string[] };
 
 export type WingsListOutput = {
 	wings: Wing[],

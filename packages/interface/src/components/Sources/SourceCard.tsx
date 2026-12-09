@@ -13,7 +13,7 @@ interface SourceCardProps {
 		adapter_id: string;
 		status: string;
 		item_count: number;
-		last_synced: string | null;
+		last_synced?: string | null;
 	};
 }
 

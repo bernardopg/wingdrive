@@ -644,7 +644,7 @@ mod tests {
 			operations.len(),
 			queries.len()
 		);
-		println!("Type collection has {} types", collection.len());
+		println!("Type collection has {} types", collection.named_len());
 
 		// Should have some operations if the system is working
 		if !operations.is_empty() {

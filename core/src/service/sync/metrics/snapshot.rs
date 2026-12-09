@@ -38,8 +38,26 @@ pub struct SyncStateSnapshot {
 	pub state_entered_at: DateTime<Utc>,
 	pub uptime_seconds: u64,
 	pub state_history: Vec<StateTransition>,
-	pub total_time_in_state: Vec<(DeviceSyncState, u64)>, // milliseconds
-	pub transition_count: Vec<((DeviceSyncState, DeviceSyncState), u64)>,
+	pub total_time_in_state: Vec<StateDuration>,
+	pub transition_count: Vec<StateTransitionCount>,
+}
+
+/// Total time spent in one sync state.
+///
+/// A named struct instead of a tuple, because Swift's `Codable` cannot encode
+/// tuples and the Swift client is generated from these types.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct StateDuration {
+	pub state: DeviceSyncState,
+	pub duration_ms: u64,
+}
+
+/// How many times the device moved from one sync state to another.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct StateTransitionCount {
+	pub from: DeviceSyncState,
+	pub to: DeviceSyncState,
+	pub count: u64,
 }
 
 /// Operation metrics snapshot
@@ -147,7 +165,10 @@ impl SyncMetricsSnapshot {
 			.read()
 			.await
 			.iter()
-			.map(|(k, v)| (*k, v.as_millis() as u64))
+			.map(|(state, duration)| StateDuration {
+				state: *state,
+				duration_ms: duration.as_millis() as u64,
+			})
 			.collect();
 		let transition_count = metrics
 			.state
@@ -155,7 +176,11 @@ impl SyncMetricsSnapshot {
 			.read()
 			.await
 			.iter()
-			.map(|(k, v)| (*k, *v))
+			.map(|((from, to), count)| StateTransitionCount {
+				from: *from,
+				to: *to,
+				count: *count,
+			})
 			.collect();
 
 		let state = SyncStateSnapshot {

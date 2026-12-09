@@ -60,15 +60,15 @@ mime_guess = "2"
 reqwest    = { version = "0.13", features = ["stream"] }
 url        = "2.5"
 specta = { workspace = true, features = [
-	"chrono",
+	"chrono04",
 	"derive",
-	"serde_json",
-	"uuid"
+	"serde_json1",
+	"uuid1"
 ] }
-specta-serde = "=0.0.15"
-specta-swift = "=0.0.6"
-specta-typescript = "=0.0.15"
-specta-util = "=0.0.15"
+specta-serde = "=0.0.16"
+specta-swift = "=0.0.7"
+specta-typescript = "=0.0.16"
+specta-util = "=0.0.16"
 strum = { version = "0.28", features = ["derive"] }
 toml = "1.2"
 hostname = "^0.4"
@@ -91,7 +91,7 @@ notify = "9.0"  # File system watching
 sha2   = "0.11" # SHA-256 hashing for CAS IDs
 
 # Cloud storage integration
-opendal = { version = "0.59.5", features = [
+opendal = { version = "0.60.0", features = [
 	"services-s3",
 	"services-gdrive",
 	"services-onedrive",
@@ -247,6 +247,6 @@ path = "src/bin/daemon.rs"
 [dev-dependencies]
 axum              = { workspace = true }
 # The in-memory service lets the cloud backend tests run without network access.
-opendal           = { version = "0.59.5", features = ["services-memory"] }
+opendal           = { version = "0.60.0", features = ["services-memory"] }
 pretty_assertions = "1.4"
 tempfile          = "3.27"

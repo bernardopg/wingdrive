@@ -622,11 +622,11 @@ export function ConfigureForm({
 	const platform = usePlatform();
 	const queryClient = useQueryClient();
 	const language = (i18n.resolvedLanguage ?? i18n.language ?? 'en').split('-')[0];
-	const label = (field: {name: string; translations?: Record<string, {name: string | null} | undefined>}) =>
+	const label = (field: {name: string; translations?: Record<string, {name?: string | null} | undefined>}) =>
 		field.translations?.[language]?.name ?? field.name;
 	const help = (field: {
 		description: string;
-		translations?: Record<string, {description: string | null} | undefined>;
+		translations?: Record<string, {description?: string | null} | undefined>;
 	}) => field.translations?.[language]?.description ?? field.description;
 
 	const {

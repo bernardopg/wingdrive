@@ -15,7 +15,7 @@ mod tests {
 			operations.len(),
 			queries.len()
 		);
-		println!("Type collection has {} types", collection.len());
+		println!("Type collection has {} types", collection.named_len());
 
 		// Show discovered operations
 		for op in operations.iter() {

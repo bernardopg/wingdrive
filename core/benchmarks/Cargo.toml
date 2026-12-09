@@ -23,7 +23,6 @@ tokio              = { version = "1.54", features = ["full"] }
 tracing            = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid               = { version = "1.29", features = ["serde", "v4"] }
-walkdir            = "2.5"
 
 [lib]
 name = "wing_bench"

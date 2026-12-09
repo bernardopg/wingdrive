@@ -34,9 +34,9 @@ const SEARCH_LIMIT = 200;
 interface ItemRow {
 	id: string;
 	title: string;
-	subtitle: string | null;
-	preview: string | null;
-	date: string | null;
+	subtitle?: string | null;
+	preview?: string | null;
+	date?: string | null;
 	snippet?: string | null;
 }
 
