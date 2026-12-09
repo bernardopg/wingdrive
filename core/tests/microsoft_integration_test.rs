@@ -1,7 +1,7 @@
 //! End-to-end test of the Microsoft integration against a local fake of the
 //! Microsoft identity platform and the Graph endpoints WingDrive calls itself
-//! (`/me` and `/me/drive`). File operations go through OpenDAL to the real
-//! Graph and are not exercised here.
+//! (`/me`, `/me/drive` and folder listings). The other file operations go
+//! through OpenDAL to the real Graph and are not exercised here.
 //!
 //! The test runs the product flow through `Core`: sign-in with WingDrive's
 //! app registration, OneDrive mounted as a volume with a sidebar location,
@@ -10,29 +10,37 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use tempfile::TempDir;
-use wing_core::service::integrations::microsoft::MicrosoftClient;
+use wing_core::ops::indexing::state::EntryKind;
+use wing_core::service::integrations::microsoft::{
+	MicrosoftClient, MicrosoftEndpoints, MicrosoftTokenSource, OneDriveBackend,
+};
 use wing_core::service::integrations::store::IntegrationStore;
 use wing_core::service::integrations::{
 	ConnectStatus, ConnectionMode, IntegrationError, IntegrationProvider,
 };
-use wing_core::volume::VolumeFingerprint;
+use wing_core::volume::{VolumeBackend, VolumeError, VolumeFingerprint};
 use wing_core::Core;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 const APP_CLIENT: &str = "11111111-1111-1111-1111-111111111111";
 const OWN_CLIENT: &str = "22222222-2222-2222-2222-222222222222";
+
+/// Held by tests that point `Core` at their fake through environment variables,
+/// which every test in this process shares.
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Default)]
 struct FakeState {
@@ -43,6 +51,12 @@ struct FakeState {
 	/// Every token request carried a client secret, which public clients must not send.
 	secrets_sent: u32,
 	client_ids: Vec<String>,
+	/// Base URL of the fake, for `@odata.nextLink`.
+	base_url: String,
+	/// Folders created through the fake, as `parent children URL path -> name`.
+	created: Vec<(String, String)>,
+	/// Item URL paths deleted through the fake.
+	deleted: Vec<String>,
 }
 
 type Shared = Arc<Mutex<FakeState>>;
@@ -123,17 +137,118 @@ async fn drive(State(state): State<Shared>, headers: HeaderMap) -> Response {
 	Json(json!({"quota": {"total": 5368709120u64, "remaining": 4294967296u64}})).into_response()
 }
 
+/// Folder listings and folder creation, addressed by item path the way Graph does it.
+async fn children(
+	State(state): State<Shared>,
+	method: axum::http::Method,
+	headers: HeaderMap,
+	uri: Uri,
+	body: Bytes,
+) -> Response {
+	if !authorized(&state, &headers) {
+		return StatusCode::UNAUTHORIZED.into_response();
+	}
+	if method == axum::http::Method::DELETE {
+		let path = uri.path().to_string();
+		if path.starts_with("/v1.0/me/drive/root:/Sumiu") {
+			return StatusCode::NOT_FOUND.into_response();
+		}
+		state.lock().unwrap().deleted.push(path);
+		return StatusCode::NO_CONTENT.into_response();
+	}
+	if method == axum::http::Method::POST {
+		let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+		assert_eq!(body["@microsoft.graph.conflictBehavior"], "fail");
+		assert!(body["folder"].is_object());
+		let name = body["name"].as_str().unwrap_or_default().to_string();
+		let parent = uri.path().to_string();
+		// The parent must be a folder Graph knows, and names are unique in it.
+		let known = parent == "/v1.0/me/drive/root/children"
+			|| state
+				.lock()
+				.unwrap()
+				.created
+				.iter()
+				.any(|(p, n)| parent == child_url(p, n));
+		if !known {
+			return StatusCode::NOT_FOUND.into_response();
+		}
+		let mut s = state.lock().unwrap();
+		if s.created
+			.iter()
+			.any(|c| *c == (parent.clone(), name.clone()))
+		{
+			return (
+				StatusCode::CONFLICT,
+				Json(json!({"error": {"code": "nameAlreadyExists"}})),
+			)
+				.into_response();
+		}
+		s.created.push((parent, name.clone()));
+		return (
+			StatusCode::CREATED,
+			Json(json!({"name": name, "folder": {}})),
+		)
+			.into_response();
+	}
+	let base_url = state.lock().unwrap().base_url.clone();
+	let page = match (uri.path(), uri.query()) {
+		// A personal OneDrive root: a folder, a file, the Personal Vault (only a
+		// `remoteItem` facet) and a OneNote notebook (`package`), over two pages.
+		("/v1.0/me/drive/root/children", None) => json!({
+			"value": [
+				{"name": "Documentos", "size": 4096, "folder": {"childCount": 1},
+				 "eTag": "\"{D0C},1\"", "lastModifiedDateTime": "2026-12-01T10:00:00Z"},
+				{"name": "Cofre Pessoal", "remoteItem": {"id": "vault"}},
+				{"name": "Notas", "package": {"type": "oneNote"}},
+			],
+			"@odata.nextLink": format!("{base_url}/v1.0/me/drive/root/children?$skiptoken=2"),
+		}),
+		("/v1.0/me/drive/root/children", Some("$skiptoken=2")) => json!({
+			"value": [
+				{"name": "nota.txt", "size": 12, "file": {"mimeType": "text/plain"},
+				 "eTag": "\"{F1},3\"", "lastModifiedDateTime": "2026-12-02T10:00:00Z",
+				 "createdDateTime": "2026-12-01T09:00:00Z"},
+			],
+		}),
+		("/v1.0/me/drive/root:/Documentos/Relat%C3%B3rio%20%231:/children", None) => json!({
+			"value": [{"name": "dados.csv", "size": 30, "file": {}}],
+		}),
+		_ => {
+			return (
+				StatusCode::NOT_FOUND,
+				Json(json!({"error": {"code": "itemNotFound"}})),
+			)
+				.into_response()
+		}
+	};
+	Json(page).into_response()
+}
+
+/// The children URL of folder `name` inside the folder whose children URL is `parent`.
+fn child_url(parent: &str, name: &str) -> String {
+	let name = url::form_urlencoded::byte_serialize(name.as_bytes())
+		.collect::<String>()
+		.replace('+', "%20");
+	match parent.strip_suffix("/root/children") {
+		Some(drive) => format!("{drive}/root:/{name}:/children"),
+		None => parent.replace(":/children", &format!("/{name}:/children")),
+	}
+}
+
 async fn start_fake() -> (Shared, String) {
 	let state: Shared = Arc::default();
 	let app = Router::new()
 		.route("/common/oauth2/v2.0/token", post(token))
 		.route("/v1.0/me", get(me))
 		.route("/v1.0/me/drive", get(drive))
+		.fallback(children)
 		.with_state(state.clone());
 	let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
 		.await
 		.unwrap();
 	let base_url = format!("http://{}", listener.local_addr().unwrap());
+	state.lock().unwrap().base_url = base_url.clone();
 	tokio::spawn(async move {
 		axum::serve(listener, app).await.unwrap();
 	});
@@ -162,6 +277,7 @@ async fn wait_for(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn onedrive_sign_in_rotation_custom_client_and_removal() -> TestResult {
+	let _env = ENV_LOCK.lock().await;
 	let (fake, base_url) = start_fake().await;
 	// Set before Core starts: the integration service reads the endpoints once.
 	std::env::set_var("WINGDRIVE_MICROSOFT_ENDPOINTS_BASE", &base_url);
@@ -321,6 +437,7 @@ async fn rpc(
 /// The Microsoft operations the desktop app calls, through the daemon's RPC entry point.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn microsoft_operations_through_rpc() -> TestResult {
+	let _env = ENV_LOCK.lock().await;
 	let (_fake, base_url) = start_fake().await;
 	std::env::set_var("WINGDRIVE_MICROSOFT_ENDPOINTS_BASE", &base_url);
 	std::env::set_var("WINGDRIVE_MICROSOFT_CLIENT_ID", APP_CLIENT);
@@ -433,5 +550,101 @@ async fn microsoft_operations_through_rpc() -> TestResult {
 	assert!(error.contains("ms-nobody"), "{error}");
 
 	core.shutdown().await?;
+	Ok(())
+}
+
+/// Listing goes to Graph directly: it skips the Personal Vault and OneNote
+/// notebooks, which OpenDAL cannot parse, follows `@odata.nextLink`, and
+/// percent-encodes each name in a path.
+#[tokio::test]
+async fn onedrive_listing_skips_unsupported_items_and_follows_pages() -> TestResult {
+	let (fake, base_url) = start_fake().await;
+	fake.lock().unwrap().access_tokens.push("at-list".into());
+	let endpoints = MicrosoftEndpoints::for_base_url(&base_url);
+	let tokens = Arc::new(MicrosoftTokenSource::new(
+		reqwest::Client::new(),
+		endpoints.clone(),
+		MicrosoftClient {
+			client_id: APP_CLIENT.into(),
+		},
+		"rt-unused".into(),
+		None,
+	));
+	tokens.seed("at-list".into(), 3600).await;
+	let backend = OneDriveBackend::new(reqwest::Client::new(), endpoints, tokens);
+
+	let mut root = backend.read_dir(Path::new("/")).await?;
+	root.sort_by(|a, b| a.name.cmp(&b.name));
+	let names: Vec<_> = root.iter().map(|e| e.name.as_str()).collect();
+	assert_eq!(names, ["Documentos", "nota.txt"]);
+	assert_eq!(root[0].kind, EntryKind::Directory);
+	assert_eq!(root[0].size, 0);
+	assert_eq!(root[1].kind, EntryKind::File);
+	assert_eq!(root[1].size, 12);
+	assert_eq!(root[1].revision.as_deref(), Some("\"{F1},3\""));
+	assert!(root[1].modified.is_some() && root[1].created.is_some());
+
+	let nested = backend
+		.read_dir(Path::new("Documentos/Relatório #1"))
+		.await?;
+	assert_eq!(nested.len(), 1);
+	assert_eq!(nested[0].name, "dados.csv");
+
+	assert!(matches!(
+		backend.read_dir(Path::new("/Sumiu")).await,
+		Err(VolumeError::NotFound(_))
+	));
+
+	// A folder in the drive root, then a nested path with every parent created.
+	backend
+		.create_directory(Path::new("/WingDrive-Test"), false)
+		.await?;
+	backend
+		.create_directory(Path::new("/WingDrive-Test/a b/ção"), true)
+		.await?;
+	// Creating a folder that exists is not an error.
+	backend
+		.create_directory(Path::new("WingDrive-Test"), false)
+		.await?;
+	let created = fake.lock().unwrap().created.clone();
+	assert_eq!(
+		created,
+		[
+			(
+				"/v1.0/me/drive/root/children".to_string(),
+				"WingDrive-Test".to_string()
+			),
+			(
+				"/v1.0/me/drive/root:/WingDrive-Test:/children".to_string(),
+				"a b".to_string()
+			),
+			(
+				"/v1.0/me/drive/root:/WingDrive-Test/a%20b:/children".to_string(),
+				"ção".to_string()
+			),
+		]
+	);
+	// Deleting sends one request per item, a folder included.
+	backend.delete(Path::new("/WingDrive-Test/a b")).await?;
+	backend.trash(Path::new("Documentos/Relatório #1")).await?;
+	assert_eq!(
+		fake.lock().unwrap().deleted,
+		[
+			"/v1.0/me/drive/root:/WingDrive-Test/a%20b".to_string(),
+			"/v1.0/me/drive/root:/Documentos/Relat%C3%B3rio%20%231".to_string(),
+		]
+	);
+	assert!(matches!(
+		backend.delete(Path::new("/Sumiu")).await,
+		Err(VolumeError::NotFound(_))
+	));
+	assert!(backend.delete(Path::new("/")).await.is_err());
+	// Without `recursive`, a missing parent is an error.
+	assert!(matches!(
+		backend
+			.create_directory(Path::new("/Falta/filha"), false)
+			.await,
+		Err(VolumeError::NotFound(_))
+	));
 	Ok(())
 }
