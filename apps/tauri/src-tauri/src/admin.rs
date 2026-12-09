@@ -337,7 +337,7 @@ fn shell_execute_runas(
 	}
 
 	let process: HANDLE = info.hProcess;
-	if process == 0 {
+	if process.is_null() {
 		return Err(ElevationLaunchError::Message(
 			"Elevated helper started without a process handle".into(),
 		));

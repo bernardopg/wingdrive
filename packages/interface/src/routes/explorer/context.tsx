@@ -25,7 +25,7 @@ import {
 	useState,
 	type ReactNode
 } from 'react';
-import {useLocation, useNavigate} from 'react-router-dom';
+import {useLocation, useNavigate} from 'react-router';
 import type {
 	SortBy as TabSortBy,
 	ViewMode as TabViewMode

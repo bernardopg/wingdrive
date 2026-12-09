@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use crate::{consts::SVG_TARGET_PX, scale_dimensions, Error, ImageHandler, Result};
 use image::DynamicImage;
@@ -17,8 +17,12 @@ impl ImageHandler for SvgHandler {
 	fn handle_image(&self, path: &Path) -> Result<DynamicImage> {
 		let data = self.get_data(path)?;
 
-		let mut fontdb = usvg::fontdb::Database::new();
-		fontdb.load_system_fonts();
+		// The resolver loads the system fonts only when the SVG has text.
+		let font_resolver = usvg::FontdbResolver::system();
+		let resolvers = usvg::Resolvers {
+			image_href: usvg::ImageHrefResolver::default(),
+			font: &font_resolver,
+		};
 
 		let options = usvg::Options {
 			resources_dir: None,
@@ -32,14 +36,11 @@ impl ImageHandler for SvgHandler {
 			image_rendering: usvg::ImageRendering::default(),
 			#[allow(clippy::expect_used)]
 			default_size: usvg::Size::from_wh(100.0, 100.0).expect("Must be a valid size"),
-			image_href_resolver: usvg::ImageHrefResolver::default(),
-			font_resolver: usvg::FontResolver::default(),
-			fontdb: Arc::new(fontdb),
 			style_sheet: None,
 			..usvg::Options::default()
 		};
 
-		let rtree = usvg::Tree::from_data(&data, &options)?;
+		let rtree = usvg::Tree::from_data(&data, &options, &resolvers)?;
 
 		let (scaled_w, scaled_h) =
 			scale_dimensions(rtree.size().width(), rtree.size().height(), SVG_TARGET_PX);

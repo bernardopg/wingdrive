@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import type { SearchTagsInput, SearchTagsOutput } from '@wingdrive/ts-client';
 import { useTabManager } from '../../components/TabManager/useTabManager';
 import { useNormalizedQuery } from '../../contexts/WingDriveContext';

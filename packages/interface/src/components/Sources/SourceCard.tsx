@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useAdapterIcons } from "../../hooks/useAdapterIcons";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { SourceStatusBadge } from "./SourceStatusBadge";
@@ -13,7 +13,7 @@ interface SourceCardProps {
 		adapter_id: string;
 		status: string;
 		item_count: number;
-		last_synced: string | null;
+		last_synced?: string | null;
 	};
 }
 

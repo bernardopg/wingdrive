@@ -53,7 +53,7 @@ fn check_refs_version_sync(path: &Path) -> Option<RefsIoctlResult> {
 			null(),
 			OPEN_EXISTING,
 			FILE_FLAG_BACKUP_SEMANTICS,
-			0,
+			std::ptr::null_mut(),
 		)
 	};
 

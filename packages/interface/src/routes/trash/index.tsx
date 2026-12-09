@@ -5,7 +5,7 @@ import {Button, CircleButton, toast} from '@wingdrive/primitives';
 import type {TrashEntry} from '@wingdrive/ts-client';
 import clsx from 'clsx';
 import {useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate} from 'react-router';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useCoreMutation, useCoreQuery} from '../../contexts/WingDriveContext';
 import {TopBarItem, TopBarPortal} from '../../TopBar';
@@ -195,7 +195,7 @@ function TrashRow({
 					<div className="text-ink-faint truncate text-xs">{parent || '/'}</div>
 				</div>
 				<div className="text-ink-dull w-20 shrink-0 text-right text-xs">
-					{item.size !== null ? formatBytes(item.size) : '—'}
+					{item.size != null ? formatBytes(item.size) : '—'}
 				</div>
 				<div className="text-ink-dull w-28 shrink-0 text-right text-xs">
 					{formatRelativeTime(new Date(item.deleted_at * 1000))}

@@ -104,7 +104,7 @@ fn default_program(extension: &str) -> Option<String> {
 			ASSOCSTR_EXECUTABLE,
 			&HSTRING::from(extension),
 			w!("open"),
-			PWSTR::null(),
+			None,
 			&mut length,
 		);
 		if length == 0 {
@@ -116,7 +116,7 @@ fn default_program(extension: &str) -> Option<String> {
 			ASSOCSTR_EXECUTABLE,
 			&HSTRING::from(extension),
 			w!("open"),
-			PWSTR(buffer.as_mut_ptr()),
+			Some(PWSTR(buffer.as_mut_ptr())),
 			&mut length,
 		)
 		.ok()

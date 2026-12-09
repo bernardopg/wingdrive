@@ -37,7 +37,7 @@ export function fileDisplayName(file: Pick<File, "name" | "extension">): string 
 export function fileDisplaySize(
 	file: Pick<File, "kind" | "size" | "directory_size">,
 ): number | null {
-	return file.kind === "Directory" ? file.directory_size : file.size;
+	return (file.kind === "Directory" ? file.directory_size : file.size) ?? null;
 }
 
 /**

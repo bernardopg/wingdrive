@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { ConversationScreen } from '../ConversationScreen';
 import { useWingbot } from '../WingbotContext';
 

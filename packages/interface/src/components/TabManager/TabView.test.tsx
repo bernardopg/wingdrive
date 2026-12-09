@@ -7,7 +7,7 @@ if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 
 const {startTransition, useLayoutEffect} = await import('react');
 const {createRoot} = await import('react-dom/client');
-const {Outlet, useLocation} = await import('react-router-dom');
+const {Outlet, useLocation} = await import('react-router');
 const {TabManagerContext} = await import('./TabManagerContext');
 const {createTabRouter} = await import('./tabRouter');
 const {renderedLocationKeys, TabView} = await import('./TabView');

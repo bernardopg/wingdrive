@@ -1,4 +1,4 @@
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import type { WingItem as WingItemType } from "@wingdrive/ts-client";
 import { useExplorer } from "../../../routes/explorer/context";
 

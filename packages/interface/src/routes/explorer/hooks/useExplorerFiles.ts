@@ -8,7 +8,7 @@ import type {
 } from "@wingdrive/ts-client";
 import { withDirectorySizes } from "@wingdrive/ts-client";
 import { useEffect, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import {
 	useLibraryQuery,
 	useNormalizedQuery,

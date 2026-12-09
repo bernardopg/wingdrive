@@ -7,7 +7,7 @@ import {
 import { Popover, usePopover, CircleButton } from "@wingdrive/primitives";
 import clsx from "clsx";
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { motion } from "framer-motion";
 import { PeerList } from "./components/PeerList";
 import { ActivityFeed } from "./components/ActivityFeed";

@@ -23,9 +23,9 @@ chrono     = { workspace = true, features = ["serde"] }
 image      = { workspace = true }
 serde      = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta     = { workspace = true, features = ["chrono", "derive"] }
+specta     = { workspace = true, features = ["chrono04", "derive"] }
 thiserror  = { workspace = true }
 tokio      = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
 # Specific Media Metadata dependencies
-kamadak-exif = "0.6.1"
+kamadak-exif = "0.6.2"

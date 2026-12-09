@@ -13,7 +13,7 @@ import type {File, WingPath} from '@wingdrive/ts-client';
 import {useNormalizedQuery, useSidebarStore} from '@wingdrive/ts-client';
 import clsx from 'clsx';
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {useSearchParams} from 'react-router';
 import {useSidebarNavigate} from '../../TabManager/useSidebarNavigate';
 
 import {usePlatform} from '../../../contexts/PlatformContext';

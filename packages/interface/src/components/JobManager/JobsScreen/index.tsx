@@ -1,7 +1,7 @@
 import { X, FunnelSimple } from "@phosphor-icons/react";
 import { CircleButton } from "@wingdrive/primitives";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useJobsContext } from "../hooks/JobsContext";
 import { JobRow } from "./JobRow";
 import { useTranslation } from "../../../i18n";

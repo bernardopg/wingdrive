@@ -1,4 +1,4 @@
-import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -34,9 +34,9 @@ const SEARCH_LIMIT = 200;
 interface ItemRow {
 	id: string;
 	title: string;
-	subtitle: string | null;
-	preview: string | null;
-	date: string | null;
+	subtitle?: string | null;
+	preview?: string | null;
+	date?: string | null;
 	snippet?: string | null;
 }
 

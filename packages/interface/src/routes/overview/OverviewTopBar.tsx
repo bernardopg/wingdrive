@@ -11,7 +11,7 @@ import {useLibraryMutation} from '@wingdrive/ts-client';
 import {CircleButton, Popover, usePopover} from '@wingdrive/primitives';
 import clsx from 'clsx';
 import {useEffect, useMemo, useState} from 'react';
-import {useNavigate} from 'react-router-dom';
+import {useNavigate} from 'react-router';
 import {useCreateLibraryDialog} from '../../components/modals/CreateLibraryModal';
 import {PairingModal} from '../../components/modals/PairingModal';
 import {useSyncSetupDialog} from '../../components/modals/SyncSetupModal';

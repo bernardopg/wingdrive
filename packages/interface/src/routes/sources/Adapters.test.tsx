@@ -81,7 +81,7 @@ mock.module('../../TopBar', () => ({
 const {QueryClient, QueryClientProvider} = await import('@tanstack/react-query');
 const {act} = await import('react');
 const {createRoot} = await import('react-dom/client');
-const {MemoryRouter} = await import('react-router-dom');
+const {MemoryRouter} = await import('react-router');
 const {i18n} = await import('../../i18n');
 const {AdaptersScreen, ConfigureForm, fitsPattern} = await import('./Adapters');
 

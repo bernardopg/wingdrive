@@ -23,11 +23,12 @@ tracing   = { workspace = true }
 # bincode optional dep removed: unmaintained (RUSTSEC-2025-0141) and its
 # Encode/Decode derive was never enabled by any crate in the workspace.
 # libheif defaults stay off to avoid bindgen and use pre-compiled headers.
-libheif-rs  = { version = "1.0", default-features = false, optional = true }
-libheif-sys = { version = "2.1", default-features = false, optional = true }
-resvg       = "0.50"
+# v1_17 is the oldest libheif API we support (Ubuntu 24.04 ships 1.17.6).
+libheif-rs  = { version = "3.0", default-features = false, features = ["v1_17"], optional = true }
+libheif-sys = { version = "5.3", default-features = false, features = ["v1_17"], optional = true }
+resvg       = "0.51"
 
 [dependencies.pdfium-render]
 default-features = false
 features         = ["image_025", "pdfium_6666", "thread_safe"]
-version          = "0.9.3"
+version          = "0.9.7"

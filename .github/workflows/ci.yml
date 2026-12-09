@@ -396,7 +396,7 @@ jobs:
 
       - name: Install Chromium for Playwright
         run: |
-          npm install --prefix /tmp/wingdrive-playwright playwright@1.62.1
+          npm install --prefix /tmp/wingdrive-playwright playwright@1.65.2
           /tmp/wingdrive-playwright/node_modules/.bin/playwright install --with-deps chromium
 
       - name: Run the Explorer smoke

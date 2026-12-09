@@ -646,7 +646,7 @@ function AccountRow({
 						alt=""
 						className="size-9 shrink-0 rounded-full object-cover"
 						referrerPolicy="no-referrer"
-						onError={() => setFailedPicture(account.picture)}
+						onError={() => setFailedPicture(account.picture ?? null)}
 					/>
 				) : (
 					<div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent/20 text-sm font-semibold text-accent">

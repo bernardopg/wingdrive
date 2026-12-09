@@ -1,4 +1,4 @@
-import { Navigate, Outlet, type RouteObject } from 'react-router-dom';
+import { Navigate, Outlet, type RouteObject } from 'react-router';
 import { WingbotLayout } from './WingbotLayout';
 import { ChatRoute } from './routes/ChatRoute';
 import { ConversationRoute } from './routes/ConversationRoute';

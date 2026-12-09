@@ -1,4 +1,4 @@
-import { createMemoryRouter, type RouteObject } from "react-router-dom";
+import { createMemoryRouter, type RouteObject } from "react-router";
 
 export function createTabRouter(
 	routes: RouteObject[],

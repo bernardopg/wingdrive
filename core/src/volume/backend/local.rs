@@ -71,7 +71,7 @@ impl LocalBackend {
 				std::ptr::null_mut(),
 				OPEN_EXISTING,
 				FILE_FLAG_BACKUP_SEMANTICS, // Required to open directories
-				0,
+				std::ptr::null_mut(),
 			)
 		};
 

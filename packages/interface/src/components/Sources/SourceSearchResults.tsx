@@ -1,7 +1,7 @@
 import { CaretDown, CaretRight, Warning } from "@phosphor-icons/react";
 import type { SourceSearchHit } from "@wingdrive/ts-client";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useAdapterIcons } from "../../hooks/useAdapterIcons";
 import { uiLocale, useTranslation } from "../../i18n";
 import { SnippetText } from "./SnippetText";

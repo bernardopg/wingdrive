@@ -2,7 +2,7 @@ import {getIcon} from '@wingdrive/assets/util';
 import {useIsDarkTheme} from '../../hooks/useTheme';
 import type {ContentKindStatsOutput, SearchFilters} from '@wingdrive/ts-client';
 import {useEffect, useMemo} from 'react';
-import {useNavigate, useParams} from 'react-router-dom';
+import {useNavigate, useParams} from 'react-router';
 import {useNormalizedQuery} from '../../contexts/WingDriveContext';
 import {ExplorerView, useExplorer} from '../explorer';
 import {useTranslation} from '../../i18n';

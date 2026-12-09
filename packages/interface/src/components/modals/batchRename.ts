@@ -11,7 +11,7 @@ export interface BatchRenameRule {
 
 export interface BatchRenameSource {
 	name: string;
-	extension: string | null;
+	extension?: string | null;
 }
 
 /** Why a planned name cannot be applied. */

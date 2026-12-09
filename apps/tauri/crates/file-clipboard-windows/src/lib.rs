@@ -134,7 +134,7 @@ mod win32 {
 			// Another program can hold the clipboard for a few milliseconds.
 			for _ in 0..10 {
 				// SAFETY: no owner window; the guard closes the clipboard.
-				if unsafe { OpenClipboard(0) } != 0 {
+				if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
 					return Ok(Self);
 				}
 				std::thread::sleep(Duration::from_millis(20));
@@ -174,7 +174,7 @@ mod win32 {
 			}
 			std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast::<u8>(), bytes.len());
 			GlobalUnlock(memory);
-			if SetClipboardData(format, memory as HANDLE) == 0 {
+			if SetClipboardData(format, memory as HANDLE).is_null() {
 				GlobalFree(memory);
 				return Err("Could not write the file clipboard".to_string());
 			}
@@ -187,7 +187,7 @@ mod win32 {
 		// SAFETY: the clipboard is open, and the block is read within `GlobalSize` while locked.
 		unsafe {
 			let handle = GetClipboardData(format);
-			if handle == 0 {
+			if handle.is_null() {
 				return None;
 			}
 			let memory = handle as HGLOBAL;

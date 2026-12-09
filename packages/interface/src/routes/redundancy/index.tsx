@@ -6,7 +6,7 @@
  */
 
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { ShieldCheck, Warning, ArrowRight } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import { TopBarPortal, TopBarItem } from "../../TopBar";

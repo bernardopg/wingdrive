@@ -13,7 +13,7 @@ import {
 	useState,
 	type ReactNode
 } from 'react';
-import type {RouteObject} from 'react-router-dom';
+import type {RouteObject} from 'react-router';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useWingDriveClient} from '@wingdrive/ts-client';
 import {deriveTitleFromPath} from './deriveTitle';

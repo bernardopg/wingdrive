@@ -16,7 +16,7 @@ import {
 } from '@wingdrive/primitives';
 import {ReactQueryDevtools} from '@tanstack/react-query-devtools';
 import {useEffect, useState} from 'react';
-import {Outlet, useLocation, useNavigate} from 'react-router-dom';
+import {Outlet, useLocation, useNavigate} from 'react-router';
 import {useTranslation} from '../i18n';
 import {
 	agents,

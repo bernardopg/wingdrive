@@ -20,7 +20,8 @@ import {
 	TasksRoute,
 } from "@wingdrive/interface/Wingbot";
 import { VoiceOverlay } from "@wingdrive/interface/windows/VoiceOverlay";
-import {createMemoryRouter, Navigate, Outlet, RouterProvider} from "react-router-dom";
+import {createMemoryRouter, Navigate, Outlet} from "react-router";
+import {RouterProvider} from "react-router/dom";
 import {
 	WingDriveClient,
 	TauriTransport,
