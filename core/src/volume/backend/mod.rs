@@ -5,9 +5,10 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use std::fmt::Debug;
+use std::future::Future;
 use std::ops::Range;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::error::VolumeError;
@@ -100,24 +101,29 @@ pub trait VolumeBackend: Send + Sync + Debug {
 	///
 	/// The default reads in ranges of `TRANSFER_CHUNK_SIZE` so a large file never
 	/// sits in memory whole. The data goes to a sibling temporary file first, so a
-	/// failed download never leaves a truncated file under the final name.
+	/// failed download never leaves a truncated file under the final name. When
+	/// the service cannot be reached, each range is retried for up to
+	/// `TRANSFER_PATIENCE`, so a dropped connection continues where it stopped.
 	async fn read_to_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
 		use tokio::io::AsyncWriteExt;
 
-		let size = self.metadata(path).await?.size;
+		let size = retry_transient("read metadata", || self.metadata(path))
+			.await?
+			.size;
 		let partial = partial_download_path(local);
 		let mut file = tokio::fs::File::create(&partial).await?;
 		let mut written = 0u64;
 		let result: Result<(), VolumeError> = async {
 			if size == 0 {
 				// Some services report no size for exported documents, so read whole.
-				let data = self.read(path).await?;
+				let data = retry_transient("download", || self.read(path)).await?;
 				file.write_all(&data).await?;
 				written = data.len() as u64;
 			} else {
 				while written < size {
 					let end = (written + TRANSFER_CHUNK_SIZE).min(size);
-					let chunk = self.read_range(path, written..end).await?;
+					let chunk =
+						retry_transient("download", || self.read_range(path, written..end)).await?;
 					if chunk.is_empty() {
 						break;
 					}
@@ -165,6 +171,50 @@ pub trait VolumeBackend: Send + Sync + Debug {
 /// Google Drive requires resumable upload chunks to be multiples of 256 KiB, and
 /// 8 MiB keeps request overhead low without holding much memory per transfer.
 pub const TRANSFER_CHUNK_SIZE: u64 = 8 * 1024 * 1024;
+
+/// How long a transfer waits for an unreachable storage service before it fails.
+pub const TRANSFER_PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// Longest pause between two attempts while a service is unreachable.
+const RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
+
+/// Runs `op` until it succeeds, fails for a reason other than the network, or
+/// the service has been unreachable for `TRANSFER_PATIENCE`.
+///
+/// Waits start at one second and double up to 30 seconds. `what` names the
+/// step in the log.
+pub async fn retry_transient<T, F, Fut>(what: &str, op: F) -> Result<T, VolumeError>
+where
+	F: FnMut() -> Fut,
+	Fut: Future<Output = Result<T, VolumeError>>,
+{
+	retry_transient_for(what, TRANSFER_PATIENCE, Duration::from_secs(1), op).await
+}
+
+/// `retry_transient` with its limits as arguments, for tests.
+pub async fn retry_transient_for<T, F, Fut>(
+	what: &str,
+	patience: Duration,
+	first_delay: Duration,
+	mut op: F,
+) -> Result<T, VolumeError>
+where
+	F: FnMut() -> Fut,
+	Fut: Future<Output = Result<T, VolumeError>>,
+{
+	let started = tokio::time::Instant::now();
+	let mut delay = first_delay;
+	loop {
+		match op().await {
+			Err(error) if error.is_transient() && started.elapsed() < patience => {
+				tracing::warn!(%error, step = what, retry_in = ?delay, "Storage service unreachable, waiting");
+				tokio::time::sleep(delay).await;
+				delay = (delay * 2).min(RETRY_MAX_DELAY);
+			}
+			result => return result,
+		}
+	}
+}
 
 /// Temporary sibling path a download writes to before it is renamed into place.
 pub fn partial_download_path(local: &Path) -> std::path::PathBuf {
@@ -277,4 +327,68 @@ pub struct RawMetadata {
 	pub permissions: Option<u32>,
 	/// Content revision reported by the service, see `RawDirEntry::revision`.
 	pub revision: Option<String>,
+}
+
+#[cfg(test)]
+mod retry_tests {
+	use std::sync::atomic::{AtomicU32, Ordering};
+
+	use super::*;
+
+	#[tokio::test(start_paused = true)]
+	async fn transient_errors_are_retried_until_the_service_answers() {
+		let calls = AtomicU32::new(0);
+		let result = retry_transient_for(
+			"test",
+			Duration::from_secs(60),
+			Duration::from_secs(1),
+			|| {
+				let call = calls.fetch_add(1, Ordering::SeqCst);
+				async move {
+					if call < 3 {
+						Err(VolumeError::Unavailable("offline".into()))
+					} else {
+						Ok(call)
+					}
+				}
+			},
+		)
+		.await;
+		assert_eq!(result.unwrap(), 3);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn other_errors_fail_at_once() {
+		let calls = AtomicU32::new(0);
+		let result: Result<(), _> = retry_transient_for(
+			"test",
+			Duration::from_secs(60),
+			Duration::from_secs(1),
+			|| {
+				calls.fetch_add(1, Ordering::SeqCst);
+				async { Err(VolumeError::PermissionDenied("no".into())) }
+			},
+		)
+		.await;
+		assert!(matches!(result, Err(VolumeError::PermissionDenied(_))));
+		assert_eq!(calls.load(Ordering::SeqCst), 1);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn an_outage_longer_than_the_patience_fails() {
+		let calls = AtomicU32::new(0);
+		let result: Result<(), _> = retry_transient_for(
+			"test",
+			Duration::from_secs(60),
+			Duration::from_secs(1),
+			|| {
+				calls.fetch_add(1, Ordering::SeqCst);
+				async { Err(VolumeError::Unavailable("offline".into())) }
+			},
+		)
+		.await;
+		assert!(matches!(result, Err(VolumeError::Unavailable(_))));
+		// 1 + 2 + 4 + 8 + 16 + 30 seconds of waits pass 60 seconds after the seventh try.
+		assert_eq!(calls.load(Ordering::SeqCst), 7);
+	}
 }

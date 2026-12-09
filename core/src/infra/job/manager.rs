@@ -56,7 +56,20 @@ pub struct JobManager {
 	shutdown_tx: watch::Sender<bool>,
 	context: Arc<CoreContext>,
 	library_id: uuid::Uuid,
+	/// Transfer jobs the last process left running, found by
+	/// `reconcile_interrupted_jobs` and resumed by
+	/// `resume_transfers_interrupted_by_restart` once cloud volumes are mounted.
+	interrupted_transfers: std::sync::Mutex<Vec<JobId>>,
 }
+
+/// Job types that continue by themselves after a restart or crash stopped
+/// them. Other resumable jobs wait as paused until the user resumes them.
+const AUTO_RESUME_AFTER_RESTART: &[&str] = &[
+	"file_copy",
+	"cloud_sync",
+	"google_photos_upload",
+	"google_photos_import",
+];
 
 struct RunningJob {
 	handle: JobHandle,
@@ -125,6 +138,7 @@ impl JobManager {
 			shutdown_tx,
 			context,
 			library_id,
+			interrupted_transfers: std::sync::Mutex::new(Vec::new()),
 		};
 
 		Ok(manager)
@@ -147,9 +161,11 @@ impl JobManager {
 
 	/// Settles job rows a previous process left running or queued.
 	///
-	/// Jobs are not auto-resumed on startup, but rows still marked running
-	/// made the UI show them as active forever. Resumable jobs become paused,
-	/// so the user can resume them; the rest are recorded as failed.
+	/// Rows still marked running made the UI show them as active forever.
+	/// Resumable jobs become paused, so the user can resume them, and the rest
+	/// are recorded as failed. Transfers in `AUTO_RESUME_AFTER_RESTART` that
+	/// were running (not paused by the user) are remembered for
+	/// `resume_transfers_interrupted_by_restart`.
 	pub async fn reconcile_interrupted_jobs(&self) -> JobResult<()> {
 		use sea_orm::{ColumnTrait, QueryFilter};
 		// Paused rows are included: shutdown pauses every running job, and a
@@ -169,6 +185,12 @@ impl JobManager {
 			match REGISTRY.resumable(&record.name) {
 				Some(true) if record.status == JobStatus::Paused.to_string() => {}
 				Some(true) => {
+					if AUTO_RESUME_AFTER_RESTART.contains(&record.name.as_str()) {
+						self.interrupted_transfers
+							.lock()
+							.unwrap_or_else(|e| e.into_inner())
+							.push(job_id);
+					}
 					info!(job = %job_id, name = %record.name, "Interrupted job left paused");
 					if let Err(e) = self.db.update_status(job_id, JobStatus::Paused).await {
 						error!(job = %job_id, %e, "could not pause interrupted job, row left stale");
@@ -188,6 +210,25 @@ impl JobManager {
 			}
 		}
 		Ok(())
+	}
+
+	/// Resumes the transfers a restart or crash stopped in the middle.
+	///
+	/// Call it after cloud volumes are mounted, so a copy to Drive or OneDrive
+	/// finds its volume. A job the user paused before the restart stays paused.
+	pub async fn resume_transfers_interrupted_by_restart(&self) {
+		let jobs = std::mem::take(
+			&mut *self
+				.interrupted_transfers
+				.lock()
+				.unwrap_or_else(|e| e.into_inner()),
+		);
+		for job_id in jobs {
+			match self.resume_job(job_id).await {
+				Ok(()) => info!(job = %job_id, "Resumed transfer interrupted by restart"),
+				Err(e) => warn!(job = %job_id, %e, "Could not resume interrupted transfer"),
+			}
+		}
 	}
 
 	/// Dispatch a job for execution
@@ -2447,15 +2488,22 @@ impl JobManager {
 		let job_ids: Vec<JobId> = self.running_jobs.read().await.keys().copied().collect();
 
 		info!("Pausing {} running jobs before shutdown", job_ids.len());
+		let mut paused_for_shutdown = Vec::new();
 		for job_id in &job_ids {
 			// Check if job is still running before pausing
 			if let Some(running_job) = self.running_jobs.read().await.get(job_id) {
 				let status = running_job.handle.status();
+				let auto_resumes =
+					AUTO_RESUME_AFTER_RESTART.contains(&running_job.job_name.as_str());
 				if status == JobStatus::Running {
 					info!("Pausing job {} for shutdown", job_id);
-					if let Err(e) = self.pause_job(*job_id).await {
-						warn!("Failed to pause job {} during shutdown: {}", job_id, e);
-						// Continue with shutdown even if pause fails
+					match self.pause_job(*job_id).await {
+						Ok(()) if auto_resumes => paused_for_shutdown.push(*job_id),
+						Ok(()) => {}
+						Err(e) => {
+							warn!("Failed to pause job {} during shutdown: {}", job_id, e);
+							// Continue with shutdown even if pause fails
+						}
 					}
 				}
 			}
@@ -2570,6 +2618,14 @@ impl JobManager {
 			"State persistence completed in {:.2}s",
 			persistence_elapsed.as_secs_f32()
 		);
+
+		// The shutdown paused these transfers, not the user: mark them running again
+		// so the next start resumes them, like after a crash. Other jobs stay paused.
+		for job_id in paused_for_shutdown {
+			if let Err(e) = self.db.update_status(job_id, JobStatus::Running).await {
+				warn!(job = %job_id, %e, "Could not mark job as interrupted by shutdown");
+			}
+		}
 
 		// Close database connection properly
 		info!("Closing job database connection");

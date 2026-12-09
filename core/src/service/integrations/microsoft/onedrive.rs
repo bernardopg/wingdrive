@@ -197,7 +197,7 @@ impl OneDriveBackend {
 				.bearer_auth(token)
 				.send()
 				.await
-				.map_err(|e| VolumeError::Service(e.to_string()))?;
+				.map_err(|e| VolumeError::Unavailable(e.to_string()))?;
 			let status = response.status();
 			if status == reqwest::StatusCode::NOT_FOUND {
 				return Err(VolumeError::NotFound(path.display().to_string()));
@@ -249,7 +249,7 @@ impl OneDriveBackend {
 			)
 			.send()
 			.await
-			.map_err(|e| VolumeError::Service(e.to_string()))?;
+			.map_err(|e| VolumeError::Unavailable(e.to_string()))?;
 		let status = response.status();
 		if status.is_success() || status == reqwest::StatusCode::CONFLICT {
 			return Ok(());
@@ -283,7 +283,7 @@ impl OneDriveBackend {
 			.bearer_auth(token)
 			.send()
 			.await
-			.map_err(|e| VolumeError::Service(e.to_string()))?;
+			.map_err(|e| VolumeError::Unavailable(e.to_string()))?;
 		let status = response.status();
 		if status.is_success() {
 			return Ok(());
@@ -377,7 +377,7 @@ impl VolumeBackend for OneDriveBackend {
 			.bearer_auth(token)
 			.send()
 			.await
-			.map_err(|e| VolumeError::Service(e.to_string()))?;
+			.map_err(|e| VolumeError::Unavailable(e.to_string()))?;
 		if !response.status().is_success() {
 			return Ok(None);
 		}

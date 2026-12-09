@@ -71,6 +71,7 @@ impl From<MicrosoftError> for VolumeError {
 			MicrosoftError::InvalidGrant | MicrosoftError::Api { status: 403, .. } => {
 				VolumeError::PermissionDenied(error.to_string())
 			}
+			MicrosoftError::Network(_) => VolumeError::Unavailable(error.to_string()),
 			other => VolumeError::Service(other.to_string()),
 		}
 	}

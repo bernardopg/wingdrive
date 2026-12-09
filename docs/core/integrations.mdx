@@ -147,7 +147,7 @@ gdrive://ana@example.com/Projects/report.pdf
 
 - **Paths over IDs.** Drive addresses files by ID and allows duplicate names in a folder. The backend lists each folder and gives every child a unique name. Duplicates become `name (2).ext` in creation order, so a path keeps pointing at the same file. A `/` in a name becomes `_`.
 - **Google Docs.** Docs, Sheets, Slides and Drawings have no bytes of their own. They appear as `.docx`, `.xlsx`, `.pptx` and `.pdf` and download as exports. Writing to them is refused, and opening them goes to the browser. Forms, Sites and shortcuts are hidden.
-- **Uploads** use Drive's resumable protocol in 8 MiB chunks, streamed from disk. After an interrupted chunk the upload resumes from the byte Google confirmed.
+- **Uploads** use Drive's resumable protocol in 8 MiB chunks, streamed from disk. After an interrupted chunk the upload asks Google which bytes it stored, waiting up to 10 minutes for the network, and resumes from the byte Google confirmed.
 - **Downloads** read 8 MiB ranges into a `.wingpart` sibling and rename it into place, so a failed download leaves no truncated file.
 - **Rename and move** inside Drive are a single server-side `PATCH`, folders included. **Copy** of a file is server side; folders are recreated file by file.
 - **Trash.** Deleting to the trash moves the item to Drive's trash, where it can be restored. Permanent deletion is also available. Secure deletion is refused on cloud storage.
@@ -247,7 +247,7 @@ All of them are library operations. Jobs: `cloud_sync`, `google_photos_upload`, 
 
 ## Testing
 
-`core/tests/google_integration_test.rs` runs the whole flow against an in-memory fake of the Google APIs (`core/tests/helpers/fake_google.rs`): sign-in of two accounts through the real loopback listener, Drive listing with pagination and duplicate names, ranged downloads, Google Docs export, chunked resumable uploads, rename, copy, trash, a forced `401` recovered by a refresh, copy jobs in both directions, a volume refresh, cloud sync, Photos upload and picker import, a cloud editing session, and account removal with revocation.
+`core/tests/google_integration_test.rs` runs the whole flow against an in-memory fake of the Google APIs (`core/tests/helpers/fake_google.rs`): sign-in of two accounts through the real loopback listener, Drive listing with pagination and duplicate names, ranged downloads, Google Docs export, chunked resumable uploads (one with a connection that drops mid-chunk four times), rename, copy, trash, a forced `401` recovered by a refresh, copy jobs in both directions, a volume refresh, cloud sync, Photos upload and picker import, a cloud editing session, and account removal with revocation.
 
 `core/tests/microsoft_integration_test.rs` runs the Microsoft sign-in against a fake identity platform and Graph `/me`: the `app` mode, OneDrive mounted with its location and capacity, the rotated refresh token saved back, no client secret sent, the `custom` mode and account removal. A third test lists folders and creates them against fake Graph `children` routes: the Personal Vault and a OneNote notebook skipped, two pages, names with accents, spaces and `#` percent-encoded, a missing folder, nested folders created with `recursive`, a folder that already exists, and items deleted with one request each. The other OneDrive file operations go through OpenDAL to the real Graph and are not covered by the fake. `WINGDRIVE_MICROSOFT_ENDPOINTS_BASE` points sign-in and `/me` at another server.
 

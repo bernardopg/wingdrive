@@ -97,6 +97,7 @@ impl From<GoogleError> for VolumeError {
 			GoogleError::Api { status: 403, .. } => {
 				VolumeError::PermissionDenied(error.to_string())
 			}
+			GoogleError::Network(_) => VolumeError::Unavailable(error.to_string()),
 			other => VolumeError::Service(other.to_string()),
 		}
 	}

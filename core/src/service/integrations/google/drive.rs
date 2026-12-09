@@ -20,8 +20,10 @@
 //! user picks in the Google Picker (`drive_picker`) appear at the top level.
 //!
 //! Uploads use Drive's resumable protocol in `TRANSFER_CHUNK_SIZE` chunks, so a
-//! large file never sits in memory whole and a dropped connection resumes from
-//! the last byte Google confirmed.
+//! large file never sits in memory whole. When a chunk fails because the
+//! network went away, the upload asks Google what it stored, waiting up to
+//! `TRANSFER_PATIENCE` for the network, and continues from the last byte Google
+//! confirmed.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -34,13 +36,14 @@ use bytes::Bytes;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Mutex;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::error::{GoogleError, GoogleResult};
 use super::tokens::{GoogleApi, QueryPairs};
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::backend::{
 	BackendType, CloudServiceType, RawDirEntry, RawMetadata, VolumeBackend, TRANSFER_CHUNK_SIZE,
+	TRANSFER_PATIENCE,
 };
 use crate::volume::error::VolumeError;
 
@@ -261,6 +264,47 @@ struct CachedListing {
 enum UploadSource<'a> {
 	Bytes(&'a Bytes),
 	File(&'a Path),
+}
+
+/// What Google stored of a resumable upload.
+enum UploadStatus {
+	/// Every byte arrived and Drive created or replaced the file.
+	Done(DriveFile),
+	/// Bytes before this offset arrived; the upload continues from here.
+	Received(u64),
+}
+
+/// The offset after the last byte Google confirmed in a `308` answer's
+/// `Range` header (`bytes=0-1234`), or 0 when it stored nothing.
+fn next_offset(headers: &reqwest::header::HeaderMap) -> u64 {
+	headers
+		.get(reqwest::header::RANGE)
+		.and_then(|v| v.to_str().ok())
+		.and_then(|v| v.rsplit('-').next())
+		.and_then(|v| v.parse::<u64>().ok())
+		.map(|last| last + 1)
+		.unwrap_or(0)
+}
+
+/// Runs `op` until it stops failing with a network error or `TRANSFER_PATIENCE`
+/// has passed, waiting one second first and doubling up to 30 seconds.
+async fn patient<T, F, Fut>(what: &str, mut op: F) -> GoogleResult<T>
+where
+	F: FnMut() -> Fut,
+	Fut: std::future::Future<Output = GoogleResult<T>>,
+{
+	let started = tokio::time::Instant::now();
+	let mut delay = Duration::from_secs(1);
+	loop {
+		match op().await {
+			Err(GoogleError::Network(error)) if started.elapsed() < TRANSFER_PATIENCE => {
+				warn!(%error, step = what, retry_in = ?delay, "Google unreachable, waiting");
+				tokio::time::sleep(delay).await;
+				delay = (delay * 2).min(Duration::from_secs(30));
+			}
+			result => return result,
+		}
+	}
 }
 
 /// Google Drive as a WingDrive volume backend.
@@ -545,32 +589,37 @@ impl GoogleDriveBackend {
 			),
 		};
 		let metadata = serde_json::to_vec(&metadata)?;
-		let response = self
-			.api
-			.send(|http| {
-				http.request(method.clone(), &url)
-					.query_pairs(&[
-						("uploadType", "resumable"),
-						("fields", fields),
-						("supportsAllDrives", "true"),
-					])
-					.header(
-						reqwest::header::CONTENT_TYPE,
-						"application/json; charset=UTF-8",
+		let start_session = || async {
+			let response = self
+				.api
+				.send(|http| {
+					http.request(method.clone(), &url)
+						.query_pairs(&[
+							("uploadType", "resumable"),
+							("fields", fields),
+							("supportsAllDrives", "true"),
+						])
+						.header(
+							reqwest::header::CONTENT_TYPE,
+							"application/json; charset=UTF-8",
+						)
+						.header("X-Upload-Content-Type", mime.as_str())
+						.header("X-Upload-Content-Length", total.to_string())
+						.body(metadata.clone())
+				})
+				.await?;
+			response
+				.headers()
+				.get(reqwest::header::LOCATION)
+				.and_then(|v| v.to_str().ok())
+				.map(str::to_string)
+				.ok_or_else(|| {
+					GoogleError::InvalidResponse(
+						"resumable upload returned no session URL".to_string(),
 					)
-					.header("X-Upload-Content-Type", mime.as_str())
-					.header("X-Upload-Content-Length", total.to_string())
-					.body(metadata.clone())
-			})
-			.await?;
-		let session = response
-			.headers()
-			.get(reqwest::header::LOCATION)
-			.and_then(|v| v.to_str().ok())
-			.map(str::to_string)
-			.ok_or_else(|| {
-				GoogleError::InvalidResponse("resumable upload returned no session URL".to_string())
-			})?;
+				})
+		};
+		let session = patient("start upload", start_session).await?;
 
 		let mut file = match source {
 			UploadSource::File(path) => Some(tokio::fs::File::open(path).await?),
@@ -594,29 +643,68 @@ impl GoogleDriveBackend {
 			} else {
 				format!("bytes {}-{}/{}", offset, end - 1, total)
 			};
-			let response = self
+			let sent = self
 				.api
 				.send(|http| {
 					http.put(&session)
 						.header(reqwest::header::CONTENT_RANGE, content_range.as_str())
 						.body(chunk.clone())
 				})
-				.await?;
+				.await;
+			let response = match sent {
+				Ok(response) => response,
+				// The chunk may have arrived in part or not at all. Ask Google what it
+				// stored, waiting for the network, and continue from there.
+				Err(GoogleError::Network(error)) => {
+					warn!(%error, offset, total, "Drive upload interrupted, asking where to resume");
+					match self.upload_status(&session, total).await? {
+						UploadStatus::Done(file) => return Ok(file),
+						UploadStatus::Received(next) => {
+							offset = next;
+							continue;
+						}
+					}
+				}
+				Err(error) => return Err(error),
+			};
 			if response.status() == reqwest::StatusCode::PERMANENT_REDIRECT {
 				// Google reports what it stored; resume from there, not from our offset.
-				offset = response
-					.headers()
-					.get(reqwest::header::RANGE)
-					.and_then(|v| v.to_str().ok())
-					.and_then(|v| v.rsplit('-').next())
-					.and_then(|v| v.parse::<u64>().ok())
-					.map(|last| last + 1)
-					.unwrap_or(0);
+				offset = next_offset(response.headers());
 				continue;
 			}
 			let bytes = response.bytes().await?;
 			return Ok(serde_json::from_slice(&bytes)?);
 		}
+	}
+
+	/// Asks Google how much of a resumable upload it stored, waiting up to
+	/// `TRANSFER_PATIENCE` for the network to come back.
+	///
+	/// An expired session comes back as a network error, so the caller's retry
+	/// starts the upload again.
+	async fn upload_status(&self, session: &str, total: u64) -> GoogleResult<UploadStatus> {
+		let content_range = format!("bytes */{total}");
+		let response = patient("resume upload", || async {
+			self.api
+				.send(|http| {
+					http.put(session)
+						.header(reqwest::header::CONTENT_RANGE, content_range.as_str())
+						.header(reqwest::header::CONTENT_LENGTH, "0")
+				})
+				.await
+				.map_err(|error| match error {
+					GoogleError::NotFound(_) | GoogleError::Api { status: 410, .. } => {
+						GoogleError::Network(format!("upload session expired: {error}"))
+					}
+					other => other,
+				})
+		})
+		.await?;
+		if response.status() == reqwest::StatusCode::PERMANENT_REDIRECT {
+			return Ok(UploadStatus::Received(next_offset(response.headers())));
+		}
+		let bytes = response.bytes().await?;
+		Ok(UploadStatus::Done(serde_json::from_slice(&bytes)?))
 	}
 
 	async fn write_source(

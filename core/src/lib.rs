@@ -318,6 +318,13 @@ impl Core {
 			.integrations
 			.restore_drive_volumes(&loaded_libraries)
 			.await;
+		// Cloud volumes are mounted now, so transfers a restart stopped can continue.
+		for library in &loaded_libraries {
+			library
+				.jobs()
+				.resume_transfers_interrupted_by_restart()
+				.await;
+		}
 		context
 			.integrations
 			.cloud_edits
