@@ -20,7 +20,7 @@
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
         "cspell": "^10.7.0",
-        "node-gyp": "^13.1.0",
+        "node-gyp": "^13.2.0",
         "prettier": "^3.10.2",
         "prettier-plugin-tailwindcss": "^0.8.1",
         "turbo": "^2.11.14",
@@ -402,7 +402,7 @@
         "eslint-config-standard": "^17.1.0",
         "eslint-plugin-jsdoc": "^65.7.5",
         "eslint-plugin-prettier": "^5.5.7",
-        "node-gyp": "^13.1.0",
+        "node-gyp": "^13.2.0",
         "typescript": "^7.0.2",
       },
     },
@@ -3404,7 +3404,7 @@
 
     "node-forge": ["node-forge@1.4.4", "", {}, "sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg=="],
 
-    "node-gyp": ["node-gyp@13.1.0", "", { "dependencies": { "env-paths": "^2.2.0", "exponential-backoff": "^3.1.1", "graceful-fs": "^4.2.6", "nopt": "^10.0.0", "proc-log": "^7.0.0", "semver": "^7.3.5", "tar": "^7.5.7", "tinyglobby": "^0.2.12", "undici": "^8.4.1", "which": "^7.0.0" }, "bin": { "node-gyp": "bin/node-gyp.js" } }, "sha512-FpNzOLFACKG0oRBYbZ5WOeWD1EqRTIWX90MaRIWTO18lVYPx8fqIjrdS3pihjnCkSmgop6zVGkSqg1vXZLksuw=="],
+    "node-gyp": ["node-gyp@13.2.0", "", { "dependencies": { "env-paths": "^2.2.0", "exponential-backoff": "^3.1.1", "graceful-fs": "^4.2.6", "nopt": "^10.0.0", "proc-log": "^7.0.0", "semver": "^7.3.5", "tar": "^8.0.2", "tinyglobby": "^0.2.12", "undici": "^8.4.1", "which": "^7.0.0" }, "bin": { "node-gyp": "bin/node-gyp.js" } }, "sha512-hRNGzgl+ikdZourc5ci/X+xs4bsIi3XspJtdTTpUDWO4k9S5vJAFh/QH6PffFt229Gyl+YlO+U5pGK4ujkY/GA=="],
 
     "node-int64": ["node-int64@0.4.0", "", {}, "sha512-O5lz91xSOeoXP6DulyHfllpq+Eg00MWitZIbtPfoSEvqIHdl5gfcY6hYzDWnj0qD5tz52PI08u9qUvSVeUBeHw=="],
 
