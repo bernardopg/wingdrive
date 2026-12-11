@@ -125,6 +125,9 @@ wing-task-system = { path = "../crates/task-system" }
 # Archive system - indexes external data sources (emails, notes, etc.)
 wing-archive = { path = "../crates/archive" }
 
+# Public share wire contracts (docs/design/shares.md)
+wing-share-protocol = { path = "../crates/share-protocol" }
+
 # Vector database for memory files (optional for now)
 # lancedb = "0.15"  # Embedded vector database (conflicts with gpui)
 

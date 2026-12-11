@@ -206,7 +206,7 @@ async fn redundancy_summary_separates_at_risk_and_replicated_content() -> Result
 		volumes
 			.iter()
 			.find(|volume| volume["volume_uuid"] == json!(uuid))
-			.unwrap_or_else(|| panic!("volume {uuid} missing from {volumes:?}"))
+			.expect("every volume of the library is in the redundancy summary")
 			.clone()
 	};
 	let disk_a = disk(first);

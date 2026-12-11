@@ -83,7 +83,7 @@ const {act} = await import('react');
 const {createRoot} = await import('react-dom/client');
 const {MemoryRouter} = await import('react-router');
 const {i18n} = await import('../../i18n');
-const {AdaptersScreen, ConfigureForm, fitsPattern} = await import('./Adapters');
+const {AdaptersScreen, ConfigureForm, fitsPattern, prettyPath} = await import('./Adapters');
 
 async function render(path = '/sources/adapters') {
 	await i18n.changeLanguage('en');
@@ -378,5 +378,12 @@ describe('adapter store', () => {
 		]);
 		expect(calls).toContainEqual(['sources.sync', {source_id: 'source-1'}]);
 		act(() => root.unmount());
+	});
+
+	test('permission paths show every config placeholder by its name', () => {
+		expect(prettyPath('{config.vault_path}')).toBe('‹vault_path›');
+		expect(prettyPath('{config.opencode_db}-wal')).toBe('‹opencode_db›-wal');
+		expect(prettyPath('{config.root}/{config.sub}')).toBe('‹root›/‹sub›');
+		expect(prettyPath('~/.claude/projects')).toBe('~/.claude/projects');
 	});
 });
