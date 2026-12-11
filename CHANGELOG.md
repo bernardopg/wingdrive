@@ -5,6 +5,12 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Changed
+
+- Copies to and from Google Drive and OneDrive show their progress by bytes: the percentage, speed
+  and time left move while a large file uploads or downloads, instead of staying at 0% until it
+  ends, and hold still while the network is away (CORE-031).
+
 ### Fixed
 
 - OneDrive: an upload that loses the network continues from the last byte OneDrive stored instead

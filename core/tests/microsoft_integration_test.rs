@@ -790,10 +790,19 @@ async fn onedrive_upload_resumes_after_dropped_connections() -> TestResult {
 	std::fs::write(&local, &big)?;
 
 	fake.lock().unwrap().drop_ranges = 3;
+	let reports = std::sync::Mutex::new(Vec::new());
 	let written = backend
-		.write_from_file(Path::new("/Backups/big file.bin"), &local)
+		.write_from_file_reporting(Path::new("/Backups/big file.bin"), &local, &|bytes| {
+			reports.lock().unwrap().push(bytes)
+		})
 		.await?;
 	assert_eq!(written, big.len() as u64);
+	// Progress follows what Graph confirmed after each drop, never restarts at 0.
+	const MIB: u64 = 1024 * 1024;
+	assert_eq!(
+		reports.into_inner().unwrap(),
+		[0, 5 * MIB, 10 * MIB, 15 * MIB, 25 * MIB]
+	);
 
 	let s = fake.lock().unwrap();
 	assert_eq!(s.drop_ranges, 0);

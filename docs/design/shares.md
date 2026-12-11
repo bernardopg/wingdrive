@@ -1,6 +1,6 @@
 # Public Shares via wingdrive.app
 
-Status: approved design for SHARE-002 onward (SHARE-001). Source-of-truth contract between core (this repo) and the wingdrive.app cloud service (separate repo).
+Status: approved by the author on 2026-12-11 (SHARE-001); SHARE-002 onward build against it. Source-of-truth contract between core (this repo) and the wingdrive.app cloud service (separate repo).
 
 The typed contract is the `wing-share-protocol` crate (`crates/share-protocol`). Its tests generate
 two files that the wingdrive.app side builds and tests against:
