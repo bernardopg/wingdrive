@@ -5,17 +5,28 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+## 3.14.1 — 2026-12-11
+
+OneDrive uploads that lose the network now continue where they stopped instead of starting over,
+and copies to and from Google Drive and OneDrive show real progress while a large file moves. This
+release also closes the security alerts open against build tools and the command line.
+
+### Highlights
+
+- OneDrive: an interrupted upload continues from the last byte OneDrive stored (CORE-029, #714).
+- Cloud copies show percentage, speed and time left while a large file moves (CORE-031, #715).
+
 ### Changed
 
 - Copies to and from Google Drive and OneDrive show their progress by bytes: the percentage, speed
   and time left move while a large file uploads or downloads, instead of staying at 0% until it
-  ends, and hold still while the network is away (CORE-031).
+  ends, and hold still while the network is away (CORE-031, #715).
 
 ### Fixed
 
 - OneDrive: an upload that loses the network continues from the last byte OneDrive stored instead
   of sending the whole file again, and a large file no longer has to fit in memory to upload
-  (CORE-029).
+  (CORE-029, #714).
 - Adapter store: an adapter's access list shows a setting inside a longer path, such as
   `‹opencode_db›-wal`, instead of a broken name (ADAPT-014, #713).
 - `wing events` no longer prints the account id of a connected Google or Microsoft account in its
@@ -26,7 +37,7 @@ version in the workspace manifests and the matching `v*` git tag.
 - The `tar` package used while installing build dependencies moves to 8.1.7, which fixes
   CVE-2026-140118, CVE-2026-140119 and CVE-2026-140229 (#713).
 - The `css-what` package, which `svgo` uses to read CSS selectors at build time, moves to 8.1.0 in
-  the app and in the website, which fixes CVE-2026-141399, CVE-2026-141400 and CVE-2026-141401.
+  the app and in the website, which fixes CVE-2026-141399, CVE-2026-141400 and CVE-2026-141401 (#716).
 
 ## 3.14.0 — 2026-12-09
 
