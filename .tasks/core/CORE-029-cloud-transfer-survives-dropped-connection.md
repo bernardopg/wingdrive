@@ -78,5 +78,5 @@ Found in the INTG-004 round of 2026-12-08 with the packaged 3.13.1 build.
   - The test files were deleted from Drive, the account removed (grant revoked) and the instance
     deleted. No token in the daemon log.
   - Seen on the way: `wing job active` and `wing job list` show 0% for the whole cloud upload and
-    jump to 100% at the end.
+    jump to 100% at the end: CORE-031.
 
