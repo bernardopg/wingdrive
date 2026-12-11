@@ -9,7 +9,7 @@ milestone: M5
 sprint: S07
 tags: [core, cloud, jobs, google-drive, onedrive, reliability]
 related_tasks: [INTG-004, CLOUD-004]
-last_updated: 2026-12-09
+last_updated: 2026-12-10
 ---
 
 ## Description
@@ -40,8 +40,8 @@ Found in the INTG-004 round of 2026-12-08 with the packaged 3.13.1 build.
       without starting over.
 - [x] A transfer interrupted by a daemon restart continues by itself, or the UI says it is paused
       and offers to resume it.
-- [ ] Tested with the real services on Linux and Windows. Linux with OneDrive done on 2026-12-09;
-      Windows and real Drive wait for a release build.
+- [ ] Tested with the real services on Linux and Windows. Linux with OneDrive done on 2026-12-09,
+      Linux with Google Drive on 2026-12-10 with the 3.14.0 release; Windows is left.
 
 ## Log
 
@@ -64,3 +64,19 @@ Found in the INTG-004 round of 2026-12-08 with the packaged 3.13.1 build.
     daemon killed (`kill -9`) resumed by itself after `wing start` and finished with the right
     SHA-256; a 300 MB upload through a local HTTPS proxy that was down for 60 seconds logged
     "Storage service unreachable, waiting", finished, and the SHA-256 matched.
+- 2026-12-10: Linux with the real Google Drive and the released `wingdrive-bin` 3.14.0, isolated
+  instance (`--data-dir` on `/mnt/devcache`, `--instance gtest`), WingDrive's bundled client with
+  `drive.file`. The daemon reached Google through a local CONNECT proxy (`HTTPS_PROXY`), so stopping
+  the proxy cut only this daemon's network. One 1 GiB random file, SHA-256 `949bc1b6...71274`.
+  - Upload with the proxy down for 60 s, 20 s in: the log shows "Google request failed, retrying"
+    and "Google unreachable, waiting" at 1, 2, 4 ... s; the same job finished 65 s after the proxy
+    came back, "1 files, 1073741824 bytes, 0 failed".
+  - Download of that file with the proxy down for 60 s, 15 s in (117 MB written): "Storage service
+    unreachable, waiting", then the job finished and the SHA-256 matched.
+  - Upload with `kill -9` on the daemon 30 s in, then `wing start`: "Resumed transfer interrupted by
+    restart" with no command from the user, finished in 67 s; downloaded again, SHA-256 matched.
+  - The test files were deleted from Drive, the account removed (grant revoked) and the instance
+    deleted. No token in the daemon log.
+  - Seen on the way: `wing job active` and `wing job list` show 0% for the whole cloud upload and
+    jump to 100% at the end.
+
