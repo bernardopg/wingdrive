@@ -25,6 +25,8 @@ version in the workspace manifests and the matching `v*` git tag.
 
 - The `tar` package used while installing build dependencies moves to 8.1.7, which fixes
   CVE-2026-140118, CVE-2026-140119 and CVE-2026-140229 (#713).
+- The `css-what` package, which `svgo` uses to read CSS selectors at build time, moves to 8.1.0 in
+  the app and in the website, which fixes CVE-2026-141399, CVE-2026-141400 and CVE-2026-141401.
 
 ## 3.14.0 — 2026-12-09
 
