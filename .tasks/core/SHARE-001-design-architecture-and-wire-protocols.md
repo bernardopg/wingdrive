@@ -1,14 +1,14 @@
 ---
 id: SHARE-001
 title: "Design: Share Architecture & Wire Protocols"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SHARE-000
 priority: High
 milestone: M4
 sprint: S07
 tags: [sharing, design, protocol, cloud, upstream-backlog]
-last_updated: 2026-12-10
+last_updated: 2026-12-11
 ---
 
 ## Description
@@ -45,7 +45,7 @@ Produce the contracts between core, wingdrive.app, and the browser viewer. This 
 - [x] Design document covers all six sequence diagrams listed above
 - [x] Wire protocols are typed and machine-checkable on both sides
 - [x] Token / URL / password protocols are specified with rationale
-- [ ] Design is approved before SHARE-002+ begins
+- [x] Design is approved before SHARE-002+ begins
 
 ## WingDrive triage (2026-10-16)
 
@@ -72,4 +72,7 @@ WingDrive code before pulling it into a sprint.
     file drifts. wingdrive.app validates against the same two files.
   - `SHARE_ALPN` is reserved in `core/src/service/network/core/mod.rs`; the endpoint does not accept
     it until SHARE-005.
+- 2026-12-11: the author approved the design and asked to close the task after reviewing the
+  summary of #713 (contract crate, schema, test vectors and `docs/design/shares.md`). SHARE-002 and
+  the tasks after it build against `crates/share-protocol` and the two generated files.
 
