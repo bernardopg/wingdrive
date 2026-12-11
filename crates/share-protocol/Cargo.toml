@@ -1,0 +1,24 @@
+[package]
+name        = "wing-share-protocol"
+version     = "0.1.0"
+description = "Wire contracts for public shares between the WingDrive core, the wingdrive.app registry and the browser viewer"
+
+edition.workspace      = true
+license.workspace      = true
+homepage.workspace     = true
+repository.workspace   = true
+rust-version.workspace = true
+
+[dependencies]
+argon2     = { version = "0.6.0", default-features = false, features = ["alloc"] }
+base64     = { workspace = true }
+getrandom  = "0.3.4"
+hmac       = "0.13"
+schemars   = "1.2.3"
+serde      = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2       = "0.11"
+thiserror  = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = "1.4"

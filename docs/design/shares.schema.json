@@ -1,0 +1,754 @@
+{
+  "$defs": {
+    "DenyReason": {
+      "description": "Why the core refused a session.",
+      "oneOf": [
+        {
+          "enum": [
+            "expired",
+            "revoked",
+            "bad_token",
+            "bad_password"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "More than five failed handshakes for this token in the last minute.",
+          "type": "string"
+        }
+      ]
+    },
+    "EntryKind": {
+      "enum": [
+        "file",
+        "folder"
+      ],
+      "type": "string"
+    },
+    "GuestErrorCode": {
+      "description": "Why a request inside a session failed.",
+      "oneOf": [
+        {
+          "enum": [
+            "not_found",
+            "internal"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "scope_violation",
+          "description": "The path left the share or did not parse; the core closes the session after sending it.",
+          "type": "string"
+        },
+        {
+          "const": "protocol_error",
+          "description": "The message type or its fields were not understood; the session stays open.",
+          "type": "string"
+        }
+      ]
+    },
+    "GuestRequest": {
+      "description": "What the viewer sends.",
+      "oneOf": [
+        {
+          "description": "Opens the session for one share.",
+          "properties": {
+            "token": {
+              "$ref": "#/$defs/ShareToken"
+            },
+            "type": {
+              "const": "hello",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "token"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Answers a challenge: `mac` is base64 of HMAC-SHA256 keyed by the share key over the\ndecoded nonce bytes (`password::password_proof`).",
+          "properties": {
+            "mac": {
+              "type": "string"
+            },
+            "nonce": {
+              "type": "string"
+            },
+            "type": {
+              "const": "auth",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "nonce",
+            "mac"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists one folder of the share.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "list_contents",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Describes one item of the share.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "get_metadata",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads `length` bytes from `offset`, or up to the end of the file when `length` is null.",
+          "properties": {
+            "length": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "offset": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "const": "read_range",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "offset"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GuestResponse": {
+      "description": "What the core sends.",
+      "oneOf": [
+        {
+          "description": "The share has a password: prove it over this nonce (base64 of 48 bytes).",
+          "properties": {
+            "nonce": {
+              "type": "string"
+            },
+            "type": {
+              "const": "challenge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "nonce"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/ShareScope"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "session_ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session_id",
+            "scope"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/DenyReason"
+            },
+            "type": {
+              "const": "session_denied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/ShareEntry"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "list_contents_ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "entries"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/EntryKind"
+            },
+            "mime": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "modified_at": {
+              "description": "RFC 3339 time in UTC.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "thumb_available": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "const": "get_metadata_ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Header of a bounded range: `bytes` raw bytes follow on the stream.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "eof": {
+              "type": "boolean"
+            },
+            "type": {
+              "const": "read_range_ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bytes",
+            "eof"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Header of one chunk of an open-ended range: `bytes` raw bytes follow on the stream.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "eof": {
+              "type": "boolean"
+            },
+            "type": {
+              "const": "read_range_chunk",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bytes",
+            "eof"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/GuestErrorCode"
+            },
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HeartbeatRequest": {
+      "description": "`POST /api/shares/{token}/heartbeat`: the device is online at this address.",
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "relay_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "relay_url"
+      ],
+      "type": "object"
+    },
+    "HeartbeatResponse": {
+      "description": "`200` answer to [`HeartbeatRequest`]. A `404` means the registry lost the share and the core\npublishes it again.",
+      "properties": {
+        "next_heartbeat_in": {
+          "description": "Seconds until the next heartbeat.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "next_heartbeat_in"
+      ],
+      "type": "object"
+    },
+    "KdfAlgorithm": {
+      "enum": [
+        "argon2id"
+      ],
+      "type": "string"
+    },
+    "KdfParams": {
+      "description": "Argon2id cost, stored with each share so new defaults do not break old shares.",
+      "properties": {
+        "algorithm": {
+          "$ref": "#/$defs/KdfAlgorithm"
+        },
+        "iterations": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memory_kib": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parallelism": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "algorithm",
+        "memory_kib",
+        "iterations",
+        "parallelism"
+      ],
+      "type": "object"
+    },
+    "OwnerShareStatus": {
+      "properties": {
+        "first_published_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "last_resolved_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolve_count_24h": {
+          "description": "Resolutions in the last 24 hours, when the registry keeps that count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "token": {
+          "$ref": "#/$defs/ShareToken"
+        }
+      },
+      "required": [
+        "token",
+        "first_published_at"
+      ],
+      "type": "object"
+    },
+    "OwnerSharesResponse": {
+      "description": "`GET /api/shares`: the calling device's published shares.",
+      "properties": {
+        "shares": {
+          "items": {
+            "$ref": "#/$defs/OwnerShareStatus"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shares"
+      ],
+      "type": "object"
+    },
+    "PublicMetadata": {
+      "description": "What the owner chose to make public about a share. The owner's name, email and account are\nnever part of it.",
+      "properties": {
+        "cover_thumb_url": {
+          "description": "Cover picture on wingdrive.app's CDN, only when the owner opted in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item_count": {
+          "description": "Items at the top level of the share.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/ShareKind"
+        },
+        "name": {
+          "description": "Title the visitor sees; defaults to the name of the shared item.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "item_count",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PublishShareRequest": {
+      "description": "`POST /api/shares`: publishes or updates a share. Idempotent on `token`.",
+      "properties": {
+        "expires_at": {
+          "description": "RFC 3339 time in UTC after which the registry answers `410 Gone`.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node_id": {
+          "description": "Iroh endpoint id of the serving device, as Iroh prints it.",
+          "type": "string"
+        },
+        "password_required": {
+          "type": "boolean"
+        },
+        "public_metadata": {
+          "$ref": "#/$defs/PublicMetadata"
+        },
+        "relay_url": {
+          "description": "Home relay of the serving device. Required: a browser reaches Iroh only through a relay.",
+          "type": "string"
+        },
+        "token": {
+          "$ref": "#/$defs/ShareToken"
+        }
+      },
+      "required": [
+        "token",
+        "node_id",
+        "relay_url",
+        "public_metadata",
+        "password_required"
+      ],
+      "type": "object"
+    },
+    "PublishShareResponse": {
+      "description": "`201` answer to [`PublishShareRequest`].",
+      "properties": {
+        "resolves_at": {
+          "description": "Public link, `https://wingdrive.app/s/<token>`.",
+          "type": "string"
+        },
+        "token": {
+          "$ref": "#/$defs/ShareToken"
+        }
+      },
+      "required": [
+        "token",
+        "resolves_at"
+      ],
+      "type": "object"
+    },
+    "RegistryError": {
+      "description": "Body of every `4xx` and `5xx` registry answer.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/RegistryErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "RegistryErrorCode": {
+      "oneOf": [
+        {
+          "const": "invalid_request",
+          "description": "`400`: the body does not match this schema.",
+          "type": "string"
+        },
+        {
+          "const": "bad_signature",
+          "description": "`401`: missing headers or a signature that does not verify.",
+          "type": "string"
+        },
+        {
+          "const": "replayed_nonce",
+          "description": "`401`: the nonce was already used or is outside the window.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "`404`: no share with this token.",
+          "type": "string"
+        },
+        {
+          "const": "token_conflict",
+          "description": "`409`: the token belongs to another device key.",
+          "type": "string"
+        },
+        {
+          "const": "gone",
+          "description": "`410`: the share was revoked or expired.",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "`429`: too many calls from this device.",
+          "type": "string"
+        },
+        {
+          "const": "internal",
+          "description": "`5xx`.",
+          "type": "string"
+        }
+      ]
+    },
+    "ShareBootstrap": {
+      "description": "Inlined by `GET /s/{token}` in `<script id=\"wing-share-bootstrap\" type=\"application/json\">`.",
+      "properties": {
+        "expires_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_seen_at": {
+          "description": "RFC 3339 time of the last heartbeat, so the viewer can say how long the owner has been away.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "password_required": {
+          "type": "boolean"
+        },
+        "public_metadata": {
+          "$ref": "#/$defs/PublicMetadata"
+        },
+        "relay_url": {
+          "type": "string"
+        },
+        "token": {
+          "$ref": "#/$defs/ShareToken"
+        }
+      },
+      "required": [
+        "token",
+        "node_id",
+        "relay_url",
+        "public_metadata",
+        "password_required"
+      ],
+      "type": "object"
+    },
+    "ShareEntry": {
+      "description": "One item of a folder listing.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EntryKind"
+        },
+        "mime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "thumb_available": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ShareKind": {
+      "description": "What a share points at, shown to visitors.",
+      "enum": [
+        "wing",
+        "file",
+        "folder",
+        "selection"
+      ],
+      "type": "string"
+    },
+    "ShareScope": {
+      "description": "What the session may see.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ShareKind"
+        },
+        "root": {
+          "description": "Always `/`: the viewer never learns where the share lives on the owner's disk.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "root"
+      ],
+      "type": "object"
+    },
+    "ShareToken": {
+      "description": "128 random bits as 26 characters of lowercase Crockford base32.",
+      "maxLength": 26,
+      "minLength": 26,
+      "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$",
+      "type": "string"
+    }
+  },
+  "$id": "https://wingdrive.org/schemas/share-protocol-1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated by crates/share-protocol (cargo test -p wing-share-protocol). Do not edit by hand.",
+  "title": "WingDrive public share protocol",
+  "x-wing-alpn": "wingdrive/share/1",
+  "x-wing-messages": {
+    "GuestRequest": {
+      "$ref": "#/$defs/GuestRequest"
+    },
+    "GuestResponse": {
+      "$ref": "#/$defs/GuestResponse"
+    },
+    "HeartbeatRequest": {
+      "$ref": "#/$defs/HeartbeatRequest"
+    },
+    "HeartbeatResponse": {
+      "$ref": "#/$defs/HeartbeatResponse"
+    },
+    "KdfParams": {
+      "$ref": "#/$defs/KdfParams"
+    },
+    "OwnerSharesResponse": {
+      "$ref": "#/$defs/OwnerSharesResponse"
+    },
+    "PublishShareRequest": {
+      "$ref": "#/$defs/PublishShareRequest"
+    },
+    "PublishShareResponse": {
+      "$ref": "#/$defs/PublishShareResponse"
+    },
+    "RegistryError": {
+      "$ref": "#/$defs/RegistryError"
+    },
+    "ShareBootstrap": {
+      "$ref": "#/$defs/ShareBootstrap"
+    }
+  }
+}

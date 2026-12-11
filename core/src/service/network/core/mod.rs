@@ -27,6 +27,9 @@ pub const FILE_TRANSFER_ALPN: &[u8] = b"wingdrive/filetransfer/1";
 pub const MESSAGING_ALPN: &[u8] = b"wingdrive/messaging/1";
 pub const SYNC_ALPN: &[u8] = b"wingdrive/sync/1";
 pub const JOB_ACTIVITY_ALPN: &[u8] = b"wingdrive/jobactivity/1";
+/// Reserved for the public share guest protocol (`docs/design/shares.md`). The endpoint does not
+/// accept it until SHARE-005 adds the handler.
+pub const SHARE_ALPN: &[u8] = wing_share_protocol::ALPN;
 
 /// How long a joiner waits for the initiator to finish the pairing exchange. It covers the
 /// initiator asking its user to confirm, so it is generous.
