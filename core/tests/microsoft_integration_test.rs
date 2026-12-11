@@ -1,7 +1,7 @@
 //! End-to-end test of the Microsoft integration against a local fake of the
 //! Microsoft identity platform and the Graph endpoints WingDrive calls itself
-//! (`/me`, `/me/drive` and folder listings). The other file operations go
-//! through OpenDAL to the real Graph and are not exercised here.
+//! (`/me`, `/me/drive`, folder listings and upload sessions). The other file
+//! operations go through OpenDAL to the real Graph and are not exercised here.
 //!
 //! The test runs the product flow through `Core`: sign-in with WingDrive's
 //! app registration, OneDrive mounted as a volume with a sidebar location,
@@ -57,6 +57,18 @@ struct FakeState {
 	created: Vec<(String, String)>,
 	/// Item URL paths deleted through the fake.
 	deleted: Vec<String>,
+	/// Open upload sessions by id: item URL path, total size and bytes stored.
+	sessions: HashMap<String, (String, u64, Vec<u8>)>,
+	/// Files completed through upload sessions, by item URL path.
+	uploaded: HashMap<String, Vec<u8>>,
+	/// The next this many range uploads store half of their bytes and then drop
+	/// the connection, like a network that goes away mid-request.
+	drop_ranges: u32,
+	/// Range uploads received, status queries received, and requests to a
+	/// session URL that carried an access token (Graph rejects those).
+	ranges: u32,
+	status_queries: u32,
+	session_auth: u32,
 }
 
 type Shared = Arc<Mutex<FakeState>>;
@@ -137,6 +149,89 @@ async fn drive(State(state): State<Shared>, headers: HeaderMap) -> Response {
 	Json(json!({"quota": {"total": 5368709120u64, "remaining": 4294967296u64}})).into_response()
 }
 
+/// Upload session ranges and status queries, at `/upload/<id>` like Graph's
+/// pre-authorized session URLs.
+fn upload_session(
+	state: &Shared,
+	method: &axum::http::Method,
+	headers: &HeaderMap,
+	id: &str,
+	body: &[u8],
+) -> Response {
+	let mut guard = state.lock().unwrap();
+	let s = &mut *guard;
+	if headers.contains_key("authorization") {
+		s.session_auth += 1;
+	}
+	if !s.sessions.contains_key(id) {
+		return StatusCode::NOT_FOUND.into_response();
+	}
+	if *method != axum::http::Method::PUT {
+		s.status_queries += 1;
+		let (_, total, data) = &s.sessions[id];
+		return Json(json!({"nextExpectedRanges": [format!("{}-{}", data.len(), total - 1)]}))
+			.into_response();
+	}
+	let range = headers
+		.get("content-range")
+		.and_then(|v| v.to_str().ok())
+		.unwrap_or_default();
+	let (start, end, size) = range
+		.strip_prefix("bytes ")
+		.and_then(|r| r.split_once('/'))
+		.and_then(|(span, size)| {
+			let (a, b) = span.split_once('-')?;
+			Some((
+				a.parse::<u64>().ok()?,
+				b.parse::<u64>().ok()?,
+				size.parse::<u64>().ok()?,
+			))
+		})
+		.expect("Content-Range bytes a-b/total");
+	assert_eq!(end - start + 1, body.len() as u64);
+	// Like Graph: every range but the last is a multiple of 320 KiB.
+	if end + 1 < size {
+		assert_eq!(body.len() % (320 * 1024), 0);
+	}
+	let dropping = s.drop_ranges > 0;
+	if dropping {
+		s.drop_ranges -= 1;
+	}
+	let (item, total, data) = s.sessions.get_mut(id).unwrap();
+	// The size arrives with the first range.
+	if *total == 0 {
+		*total = size;
+	}
+	assert_eq!(*total, size);
+	if start != data.len() as u64 {
+		return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+	}
+	if dropping {
+		data.extend_from_slice(&body[..body.len() / 2]);
+		drop(guard);
+		// Closes the connection without an answer.
+		panic!("fake network drop");
+	}
+	data.extend_from_slice(body);
+	let next = data.len() as u64;
+	let item = item.clone();
+	s.ranges += 1;
+	if next == size {
+		let (_, _, data) = s.sessions.remove(id).unwrap();
+		s.uploaded.insert(item, data);
+		return (
+			StatusCode::CREATED,
+			Json(json!({"name": "done", "size": size, "file": {}})),
+		)
+			.into_response();
+	}
+	(
+		StatusCode::ACCEPTED,
+		Json(json!({"nextExpectedRanges": [format!("{next}-")]})),
+	)
+		.into_response()
+}
+
 /// Folder listings and folder creation, addressed by item path the way Graph does it.
 async fn children(
 	State(state): State<Shared>,
@@ -145,6 +240,9 @@ async fn children(
 	uri: Uri,
 	body: Bytes,
 ) -> Response {
+	if let Some(id) = uri.path().strip_prefix("/upload/") {
+		return upload_session(&state, &method, &headers, id, &body);
+	}
 	if !authorized(&state, &headers) {
 		return StatusCode::UNAUTHORIZED.into_response();
 	}
@@ -157,6 +255,18 @@ async fn children(
 		return StatusCode::NO_CONTENT.into_response();
 	}
 	if method == axum::http::Method::POST {
+		if let Some(item) = uri.path().strip_suffix(":/createUploadSession") {
+			let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+			assert_eq!(body["item"]["@microsoft.graph.conflictBehavior"], "replace");
+			let mut s = state.lock().unwrap();
+			let id = format!("s{}", s.sessions.len() + s.uploaded.len() + 1);
+			// The size arrives with the first range; record it then.
+			s.sessions
+				.insert(id.clone(), (item.to_string(), 0, Vec::new()));
+			let url = format!("{}/upload/{id}", s.base_url);
+			return Json(json!({"uploadUrl": url, "expirationDateTime": "2030-01-01T00:00:00Z"}))
+				.into_response();
+		}
 		let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
 		assert_eq!(body["@microsoft.graph.conflictBehavior"], "fail");
 		assert!(body["folder"].is_object());
@@ -243,6 +353,8 @@ async fn start_fake() -> (Shared, String) {
 		.route("/v1.0/me", get(me))
 		.route("/v1.0/me/drive", get(drive))
 		.fallback(children)
+		// Upload ranges are 10 MiB, above axum's 2 MiB default.
+		.layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
 		.with_state(state.clone());
 	let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
 		.await
@@ -646,5 +758,56 @@ async fn onedrive_listing_skips_unsupported_items_and_follows_pages() -> TestRes
 			.await,
 		Err(VolumeError::NotFound(_))
 	));
+	Ok(())
+}
+
+/// Uploads from a file go through an upload session in 320 KiB-aligned ranges
+/// and continue from the byte Graph reports after the connection drops in the
+/// middle of a range, instead of sending the file again.
+#[tokio::test]
+async fn onedrive_upload_resumes_after_dropped_connections() -> TestResult {
+	let (fake, base_url) = start_fake().await;
+	fake.lock().unwrap().access_tokens.push("at-up".into());
+	let endpoints = MicrosoftEndpoints::for_base_url(&base_url);
+	let tokens = Arc::new(MicrosoftTokenSource::new(
+		reqwest::Client::new(),
+		endpoints.clone(),
+		MicrosoftClient {
+			client_id: APP_CLIENT.into(),
+		},
+		"rt-unused".into(),
+		None,
+	));
+	tokens.seed("at-up".into(), 3600).await;
+	let backend = OneDriveBackend::new(reqwest::Client::new(), endpoints, tokens);
+
+	let temp = TempDir::new()?;
+	// Two full ranges and a short last one.
+	let big: Vec<u8> = (0..25 * 1024 * 1024u32)
+		.map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+		.collect();
+	let local = temp.path().join("big.bin");
+	std::fs::write(&local, &big)?;
+
+	fake.lock().unwrap().drop_ranges = 3;
+	let written = backend
+		.write_from_file(Path::new("/Backups/big file.bin"), &local)
+		.await?;
+	assert_eq!(written, big.len() as u64);
+
+	let s = fake.lock().unwrap();
+	assert_eq!(s.drop_ranges, 0);
+	assert_eq!(
+		s.session_auth, 0,
+		"session URLs must not get the access token"
+	);
+	assert!(s.sessions.is_empty());
+	// Each drop kept half of a 10 MiB range and was followed by one status
+	// query, so the upload went on from 5, 10 and 15 MiB, and one last whole
+	// range finished the 25 MiB.
+	assert_eq!(s.status_queries, 3);
+	assert_eq!(s.ranges, 1);
+	let stored = &s.uploaded["/v1.0/me/drive/root:/Backups/big%20file.bin"];
+	assert!(stored == &big, "the uploaded bytes differ from the file");
 	Ok(())
 }

@@ -1,7 +1,7 @@
 ---
 id: CORE-029
 title: Cloud transfers survive a dropped connection and a daemon restart
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: INTG-000
 priority: High
@@ -9,7 +9,7 @@ milestone: M5
 sprint: S07
 tags: [core, cloud, jobs, google-drive, onedrive, reliability]
 related_tasks: [INTG-004, CLOUD-004]
-last_updated: 2026-12-10
+last_updated: 2026-12-11
 ---
 
 ## Description
@@ -40,8 +40,9 @@ Found in the INTG-004 round of 2026-12-08 with the packaged 3.13.1 build.
       without starting over.
 - [x] A transfer interrupted by a daemon restart continues by itself, or the UI says it is paused
       and offers to resume it.
-- [ ] Tested with the real services on Linux and Windows. Linux with OneDrive done on 2026-12-09,
-      Linux with Google Drive on 2026-12-10 with the 3.14.0 release; Windows is left.
+- [x] Tested with the real services on Linux and Windows. Linux with OneDrive on 2026-12-09 and
+      again on 2026-12-11 with the resumable upload, Linux with Google Drive on 2026-12-10 with
+      3.14.0, Windows with Google Drive and OneDrive on 2026-12-11 with 3.14.0.
 
 ## Log
 
@@ -79,4 +80,29 @@ Found in the INTG-004 round of 2026-12-08 with the packaged 3.13.1 build.
     deleted. No token in the daemon log.
   - Seen on the way: `wing job active` and `wing job list` show 0% for the whole cloud upload and
     jump to 100% at the end: CORE-031.
+- 2026-12-11: Windows 11 VM with the released `WingDrive-3.14.0-x64-setup.exe` (silent install),
+  the app's own daemon, WingDrive's bundled clients, one 1 GiB random file. The network was cut by
+  unplugging the VM's network card (`set_link net0 off` in the QEMU monitor) for 60 s.
+  - Google Drive upload, 20 s in: "Google unreachable, waiting", then "Cloud copy finished: 1
+    files, 1073741824 bytes, 0 failed" 57 s after the link came back.
+  - Google Drive upload with `Stop-Process -Force` on `wing-daemon` 30 s in. The desktop app does
+    not start the daemon again by itself; after `wing start` the log shows "Resuming: files the
+    stopped run finished are kept" and the job finished with no command from the user.
+  - Google Drive download of the first file with the link cut 15 s in: the TCP connection stalled
+    for the 60 s and went on without an error; SHA-256 equal to the original.
+  - OneDrive upload with the link cut 20 s in: "Storage service unreachable, waiting" and the job
+    finished. Reading the code showed why it took 7 minutes: OneDrive used the default
+    `write_from_file`, which read the whole file into memory and sent all of it again after a
+    failure. So the first criterion did not hold for OneDrive.
+  - Test files deleted from both services, both accounts removed, VM stopped.
+- 2026-12-11: OneDrive uploads from a file go through a Graph upload session in 10 MiB ranges read
+  from disk. After a failed range the backend asks the session which bytes it still expects and
+  continues from there; a session Graph forgot is started again at most three times, unless the
+  file is already complete. `onedrive_upload_resumes_after_dropped_connections` drops the
+  connection in the middle of a range three times against the fake Graph.
+  - Real check on Linux with a debug build of the branch, isolated instance behind a local CONNECT
+    proxy, the author's OneDrive: 1 GiB upload with the proxy down for 60 s. The log shows "OneDrive
+    upload interrupted, asking where to resume" at `offset=157286400`, no new session, and the job
+    finished 2 min 17 s after the proxy came back. Downloaded again, SHA-256 matched. File deleted,
+    account removed, instance deleted, no token in the log.
 
