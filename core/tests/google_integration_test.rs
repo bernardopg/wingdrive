@@ -174,15 +174,25 @@ async fn drive_backend_covers_every_volume_operation() -> TestResult {
 
 	// A network that drops in the middle of a chunk: `GoogleApi` retries the
 	// chunk, then the upload asks Google what it stored and continues from there.
+	// Progress follows what Google confirmed: it never goes back and ends at the size.
 	fake.state.lock().unwrap().drop_chunks = 4;
+	let reports = std::sync::Mutex::new(Vec::new());
 	assert_eq!(
 		drive
-			.write_from_file(Path::new("Docs/dropped.bin"), &temp.path().join("big.bin"))
+			.write_from_file_reporting(
+				Path::new("Docs/dropped.bin"),
+				&temp.path().join("big.bin"),
+				&|bytes| reports.lock().unwrap().push(bytes),
+			)
 			.await?,
 		big.len() as u64
 	);
 	assert_eq!(fake.state.lock().unwrap().drop_chunks, 0);
 	assert!(fake.state.lock().unwrap().status_queries >= 1);
+	let reports = reports.into_inner().unwrap();
+	assert!(reports.windows(2).all(|w| w[0] <= w[1]), "{reports:?}");
+	assert_eq!(reports.last(), Some(&(big.len() as u64)));
+	assert!(reports.len() >= 2, "{reports:?}");
 	drive
 		.read_to_file(
 			Path::new("Docs/dropped.bin"),

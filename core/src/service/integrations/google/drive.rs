@@ -42,8 +42,8 @@ use super::error::{GoogleError, GoogleResult};
 use super::tokens::{GoogleApi, QueryPairs};
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::backend::{
-	BackendType, CloudServiceType, RawDirEntry, RawMetadata, VolumeBackend, TRANSFER_CHUNK_SIZE,
-	TRANSFER_PATIENCE,
+	BackendType, ByteProgress, CloudServiceType, RawDirEntry, RawMetadata, VolumeBackend,
+	TRANSFER_CHUNK_SIZE, TRANSFER_PATIENCE,
 };
 use crate::volume::error::VolumeError;
 
@@ -570,6 +570,7 @@ impl GoogleDriveBackend {
 		existing_id: Option<&str>,
 		total: u64,
 		source: UploadSource<'_>,
+		progress: ByteProgress<'_>,
 	) -> GoogleResult<DriveFile> {
 		let mime = mime_guess::from_path(name)
 			.first_or_octet_stream()
@@ -658,9 +659,13 @@ impl GoogleDriveBackend {
 				Err(GoogleError::Network(error)) => {
 					warn!(%error, offset, total, "Drive upload interrupted, asking where to resume");
 					match self.upload_status(&session, total).await? {
-						UploadStatus::Done(file) => return Ok(file),
+						UploadStatus::Done(file) => {
+							progress(total);
+							return Ok(file);
+						}
 						UploadStatus::Received(next) => {
 							offset = next;
+							progress(offset);
 							continue;
 						}
 					}
@@ -670,9 +675,11 @@ impl GoogleDriveBackend {
 			if response.status() == reqwest::StatusCode::PERMANENT_REDIRECT {
 				// Google reports what it stored; resume from there, not from our offset.
 				offset = next_offset(response.headers());
+				progress(offset);
 				continue;
 			}
 			let bytes = response.bytes().await?;
+			progress(total);
 			return Ok(serde_json::from_slice(&bytes)?);
 		}
 	}
@@ -712,6 +719,7 @@ impl GoogleDriveBackend {
 		path: &Path,
 		total: u64,
 		source: UploadSource<'_>,
+		progress: ByteProgress<'_>,
 	) -> GoogleResult<()> {
 		let (parent_id, parent_key, name) = self.parent_of(path).await?;
 		let existing = self
@@ -733,8 +741,15 @@ impl GoogleDriveBackend {
 			None => None,
 		};
 		debug!(path = %path.display(), total, "Uploading to Google Drive");
-		self.upload(&parent_id, &name, existing_id.as_deref(), total, source)
-			.await?;
+		self.upload(
+			&parent_id,
+			&name,
+			existing_id.as_deref(),
+			total,
+			source,
+			progress,
+		)
+		.await?;
 		self.invalidate(&parent_key).await;
 		Ok(())
 	}
@@ -824,7 +839,7 @@ impl VolumeBackend for GoogleDriveBackend {
 	async fn write(&self, path: &Path, data: Bytes) -> Result<(), VolumeError> {
 		let total = data.len() as u64;
 		Ok(self
-			.write_source(path, total, UploadSource::Bytes(&data))
+			.write_source(path, total, UploadSource::Bytes(&data), &|_| {})
 			.await?)
 	}
 
@@ -1049,9 +1064,14 @@ impl VolumeBackend for GoogleDriveBackend {
 		Ok(())
 	}
 
-	async fn write_from_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
+	async fn write_from_file_reporting(
+		&self,
+		path: &Path,
+		local: &Path,
+		progress: ByteProgress<'_>,
+	) -> Result<u64, VolumeError> {
 		let total = tokio::fs::metadata(local).await?.len();
-		self.write_source(path, total, UploadSource::File(local))
+		self.write_source(path, total, UploadSource::File(local), progress)
 			.await?;
 		Ok(total)
 	}

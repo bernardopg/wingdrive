@@ -48,8 +48,8 @@ use super::tokens::MicrosoftTokenSource;
 use super::MicrosoftEndpoints;
 use crate::ops::indexing::state::EntryKind;
 use crate::volume::backend::{
-	retry_transient, BackendType, CloudBackend, CloudServiceType, RawDirEntry, RawMetadata,
-	VolumeBackend,
+	retry_transient, BackendType, ByteProgress, CloudBackend, CloudServiceType, RawDirEntry,
+	RawMetadata, VolumeBackend,
 };
 use crate::volume::error::VolumeError;
 
@@ -445,7 +445,12 @@ impl OneDriveBackend {
 	}
 
 	/// Uploads the local file `local` to `path`, replacing what is there.
-	async fn upload_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
+	async fn upload_file(
+		&self,
+		path: &Path,
+		local: &Path,
+		progress: ByteProgress<'_>,
+	) -> Result<u64, VolumeError> {
 		let total = tokio::fs::metadata(local).await?.len();
 		let parts = path_parts(path)?;
 		if parts.is_empty() {
@@ -456,6 +461,7 @@ impl OneDriveBackend {
 		if total == 0 {
 			// Upload sessions take no empty file; a simple upload does.
 			self.write(path, Bytes::new()).await?;
+			progress(0);
 			return Ok(0);
 		}
 		debug!(path = %path.display(), total, "Uploading to OneDrive");
@@ -466,6 +472,7 @@ impl OneDriveBackend {
 			let session =
 				retry_transient("start upload", || self.create_upload_session(&parts)).await?;
 			let mut offset = 0u64;
+			progress(0);
 			loop {
 				let end = (offset + UPLOAD_CHUNK_SIZE).min(total);
 				file.seek(std::io::SeekFrom::Start(offset)).await?;
@@ -485,12 +492,19 @@ impl OneDriveBackend {
 					Err(error) => return Err(error),
 				};
 				match step {
-					UploadStep::Continue(next) if next < total => offset = next,
-					UploadStep::Continue(_) | UploadStep::Done => return Ok(total),
+					UploadStep::Continue(next) if next < total => {
+						offset = next;
+						progress(offset);
+					}
+					UploadStep::Continue(_) | UploadStep::Done => {
+						progress(total);
+						return Ok(total);
+					}
 					UploadStep::Gone => {
 						// The last range may have completed the file before its answer got lost.
 						let stored = retry_transient("check upload", || self.metadata(path)).await;
 						if matches!(&stored, Ok(meta) if meta.size == total) {
+							progress(total);
 							return Ok(total);
 						}
 						if attempt >= UPLOAD_SESSION_ATTEMPTS {
@@ -567,8 +581,13 @@ impl VolumeBackend for OneDriveBackend {
 		self.backend().await?.write(path, data).await
 	}
 
-	async fn write_from_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
-		self.upload_file(path, local).await
+	async fn write_from_file_reporting(
+		&self,
+		path: &Path,
+		local: &Path,
+		progress: ByteProgress<'_>,
+	) -> Result<u64, VolumeError> {
+		self.upload_file(path, local, progress).await
 	}
 
 	async fn read_dir(&self, path: &Path) -> Result<Vec<RawDirEntry>, VolumeError> {

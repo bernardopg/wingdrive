@@ -87,24 +87,46 @@ pub trait VolumeBackend: Send + Sync + Debug {
 	}
 
 	/// Uploads a local file to `path`, replacing any file already there.
-	///
-	/// The default reads the whole file into memory. Backends with resumable or
-	/// chunked uploads override it so large files do not need that much RAM.
 	async fn write_from_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
+		self.write_from_file_reporting(path, local, &|_| {}).await
+	}
+
+	/// `write_from_file` that tells `progress` how far the upload got.
+	///
+	/// The default reads the whole file into memory and reports only the end.
+	/// Backends with resumable or chunked uploads override it so large files do
+	/// not need that much RAM and report each range the service confirmed.
+	async fn write_from_file_reporting(
+		&self,
+		path: &Path,
+		local: &Path,
+		progress: ByteProgress<'_>,
+	) -> Result<u64, VolumeError> {
 		let data = tokio::fs::read(local).await?;
 		let size = data.len() as u64;
 		self.write(path, Bytes::from(data)).await?;
+		progress(size);
 		Ok(size)
 	}
 
 	/// Downloads `path` into the local file `local`, replacing it.
+	async fn read_to_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
+		self.read_to_file_reporting(path, local, &|_| {}).await
+	}
+
+	/// `read_to_file` that tells `progress` how many bytes are written after each range.
 	///
 	/// The default reads in ranges of `TRANSFER_CHUNK_SIZE` so a large file never
 	/// sits in memory whole. The data goes to a sibling temporary file first, so a
 	/// failed download never leaves a truncated file under the final name. When
 	/// the service cannot be reached, each range is retried for up to
 	/// `TRANSFER_PATIENCE`, so a dropped connection continues where it stopped.
-	async fn read_to_file(&self, path: &Path, local: &Path) -> Result<u64, VolumeError> {
+	async fn read_to_file_reporting(
+		&self,
+		path: &Path,
+		local: &Path,
+		progress: ByteProgress<'_>,
+	) -> Result<u64, VolumeError> {
 		use tokio::io::AsyncWriteExt;
 
 		let size = retry_transient("read metadata", || self.metadata(path))
@@ -119,6 +141,7 @@ pub trait VolumeBackend: Send + Sync + Debug {
 				let data = retry_transient("download", || self.read(path)).await?;
 				file.write_all(&data).await?;
 				written = data.len() as u64;
+				progress(written);
 			} else {
 				while written < size {
 					let end = (written + TRANSFER_CHUNK_SIZE).min(size);
@@ -129,6 +152,7 @@ pub trait VolumeBackend: Send + Sync + Debug {
 					}
 					file.write_all(&chunk).await?;
 					written += chunk.len() as u64;
+					progress(written);
 				}
 			}
 			file.flush().await?;
@@ -165,6 +189,15 @@ pub trait VolumeBackend: Send + Sync + Debug {
 		Ok(None)
 	}
 }
+
+/// Receives how many bytes of one file a transfer has moved so far, counted
+/// from the start of the file.
+///
+/// A range sent again after a dropped connection reports the offset the service
+/// confirmed rather than adding to a running sum, so the count never runs past
+/// the file's size. It can go back when a service forgets a partial upload and
+/// the file starts again.
+pub type ByteProgress<'a> = &'a (dyn Fn(u64) + Send + Sync);
 
 /// Chunk size for ranged downloads and chunked uploads.
 ///
