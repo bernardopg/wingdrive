@@ -489,14 +489,10 @@ fn summarize_event(event: &Event) -> String {
 		}
 
 		// Integration events
-		Event::IntegrationAccountChanged {
-			library_id,
-			account_id,
-		} => {
-			format!(
-				"Integration account changed: {} in library {}",
-				account_id, library_id
-			)
+		// The account id stays out of the one-line summary: it names an external account.
+		// `--format json` still prints the whole event.
+		Event::IntegrationAccountChanged { library_id, .. } => {
+			format!("Integration account changed in library {}", library_id)
 		}
 
 		// Custom events

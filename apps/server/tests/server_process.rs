@@ -164,7 +164,12 @@ fn server_starts_its_own_daemon_in_the_home_folder_and_stops_on_sigterm() {
 	assert_eq!(health_check(server.port), Some(0));
 
 	let page = get(server.port, "/").expect("web UI answers");
-	assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+	// Only the parsed status code goes into the failure message, never the reply itself.
+	let status = page
+		.strip_prefix("HTTP/1.1 ")
+		.and_then(|rest| rest.get(..3))
+		.and_then(|code| code.parse::<u16>().ok());
+	assert_eq!(status, Some(200), "the web UI answers 200");
 
 	let log = server.log();
 	assert!(log.contains("Starting embedded daemon"), "{log}");
