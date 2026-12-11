@@ -1,0 +1,48 @@
+{
+  "ok": false,
+  "errors": [
+    "Component crates regressed below floor: 79.5% < 82.8%",
+    "Changed production line coverage below floor: 52.7% < 80.0%",
+    "Uncovered changed lines (first 20): apps/cli/src/domains/events/mod.rs:495, core/src/infra/job/manager.rs:191, core/src/infra/job/manager.rs:193, core/src/infra/job/manager.rs:224, core/src/infra/job/manager.rs:227, core/src/infra/job/manager.rs:228, core/src/infra/job/manager.rs:229, core/src/infra/job/manager.rs:2504, core/src/infra/job/manager.rs:2625, core/src/infra/job/manager.rs:2626, core/src/infra/job/manager.rs:2627, core/src/ops/files/copy/cloud.rs:238, core/src/ops/files/copy/cloud.rs:239, core/src/ops/files/copy/cloud.rs:240, core/src/ops/files/copy/cloud.rs:271, core/src/ops/files/copy/cloud.rs:272, core/src/ops/files/copy/cloud.rs:273, core/src/ops/files/copy/cloud.rs:396, core/src/ops/files/copy/cloud.rs:434, core/src/ops/files/copy/cloud.rs:603"
+  ],
+  "checked_components": [
+    "cli",
+    "core",
+    "crates",
+    "desktop",
+    "interface",
+    "mobile",
+    "packages",
+    "server",
+    "ts-client"
+  ],
+  "changed_lines": {
+    "considered_lines": 1299,
+    "covered_lines": 684,
+    "percent": 52.7,
+    "uncovered_examples": [
+      "apps/cli/src/domains/events/mod.rs:495",
+      "core/src/infra/job/manager.rs:191",
+      "core/src/infra/job/manager.rs:193",
+      "core/src/infra/job/manager.rs:224",
+      "core/src/infra/job/manager.rs:227",
+      "core/src/infra/job/manager.rs:228",
+      "core/src/infra/job/manager.rs:229",
+      "core/src/infra/job/manager.rs:2504",
+      "core/src/infra/job/manager.rs:2625",
+      "core/src/infra/job/manager.rs:2626",
+      "core/src/infra/job/manager.rs:2627",
+      "core/src/ops/files/copy/cloud.rs:238",
+      "core/src/ops/files/copy/cloud.rs:239",
+      "core/src/ops/files/copy/cloud.rs:240",
+      "core/src/ops/files/copy/cloud.rs:271",
+      "core/src/ops/files/copy/cloud.rs:272",
+      "core/src/ops/files/copy/cloud.rs:273",
+      "core/src/ops/files/copy/cloud.rs:396",
+      "core/src/ops/files/copy/cloud.rs:434",
+      "core/src/ops/files/copy/cloud.rs:603"
+    ]
+  },
+  "summary_commit": "b58ab20f91dc8d75de27ff81aaeae5b9ff219244",
+  "generated": "2026-12-11T23:46Z"
+}
