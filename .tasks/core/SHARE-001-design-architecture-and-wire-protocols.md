@@ -8,7 +8,7 @@ priority: High
 milestone: M4
 sprint: S07
 tags: [sharing, design, protocol, cloud, upstream-backlog]
-last_updated: 2026-10-16
+last_updated: 2026-12-10
 ---
 
 ## Description
@@ -42,9 +42,9 @@ Produce the contracts between core, wingdrive.app, and the browser viewer. This 
 
 ## Acceptance Criteria
 
-- [ ] Design document covers all six sequence diagrams listed above
-- [ ] Wire protocols are typed and machine-checkable on both sides
-- [ ] Token / URL / password protocols are specified with rationale
+- [x] Design document covers all six sequence diagrams listed above
+- [x] Wire protocols are typed and machine-checkable on both sides
+- [x] Token / URL / password protocols are specified with rationale
 - [ ] Design is approved before SHARE-002+ begins
 
 ## WingDrive triage (2026-10-16)
@@ -52,3 +52,24 @@ Produce the contracts between core, wingdrive.app, and the browser viewer. This 
 Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
 `.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
 WingDrive code before pulling it into a sprint.
+
+## Log
+
+- 2026-12-10: design re-checked against the current code and the contract made executable.
+  - `docs/design/shares.md` has the six sequence diagrams (creation, resolution, listing and
+    metadata, streaming, revocation, expiry), the registry and guest protocols, token, URL and
+    password rules, a Rationale section and a "Checked against the current code" section. Spacedrive
+    names are gone: the ALPN is `wingdrive/share/1`, like `wingdrive/pairing/1`, and the share kind
+    is `wing` instead of `space`.
+  - New crate `crates/share-protocol` (`wing-share-protocol`): typed registry requests and answers,
+    the viewer bootstrap, guest requests and responses, frame encoding with the 1 MiB limit, path
+    parsing that refuses escapes, token encoding (lowercase Crockford base32, 26 characters),
+    Argon2id share key, self-validating challenge nonces, password proofs and the request signing
+    payload. 23 unit tests.
+  - Machine-checkable on both sides: the crate generates `docs/design/shares.schema.json` (JSON
+    Schema 2020-12 of every message) and `docs/design/shares-test-vectors.json` (known answers for
+    every cryptographic step plus one example of every message), and its tests fail when either
+    file drifts. wingdrive.app validates against the same two files.
+  - `SHARE_ALPN` is reserved in `core/src/service/network/core/mod.rs`; the endpoint does not accept
+    it until SHARE-005.
+
