@@ -5,6 +5,21 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+### Fixed
+
+- OneDrive: an upload that loses the network continues from the last byte OneDrive stored instead
+  of sending the whole file again, and a large file no longer has to fit in memory to upload
+  (CORE-029).
+- Adapter store: an adapter's access list shows a setting inside a longer path, such as
+  `‹opencode_db›-wal`, instead of a broken name (ADAPT-014, #713).
+- `wing events` no longer prints the account id of a connected Google or Microsoft account in its
+  one-line summary (#713).
+
+### Security
+
+- The `tar` package used while installing build dependencies moves to 8.1.7, which fixes
+  CVE-2026-140118, CVE-2026-140119 and CVE-2026-140229 (#713).
+
 ## 3.14.0 — 2026-12-09
 
 Copies to and from Google Drive, OneDrive and other cloud storage now wait out a dropped
