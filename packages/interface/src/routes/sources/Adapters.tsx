@@ -499,7 +499,6 @@ function AdapterDetail({
 	);
 }
 
-/** `{config.vault_path}` reads as "the folder you choose". */
 /**
  * Whether a config value matches the field's `pattern` from start to end. The daemon checks it
  * again with Rust's `regex`; a pattern this browser cannot compile is left to that check.
@@ -513,8 +512,12 @@ export function fitsPattern(pattern: string | null | undefined, value: string) {
 	}
 }
 
-function prettyPath(path: string) {
-	return path.startsWith('{config.') ? `‹${path.slice(8, -1)}›` : path;
+/**
+ * `{config.vault_path}` reads as "the folder you choose". A placeholder can sit inside a longer
+ * path, like `{config.opencode_db}-wal`, so every one is replaced where it stands.
+ */
+export function prettyPath(path: string) {
+	return path.replace(/\{config\.([A-Za-z0-9_]+)\}/g, '‹$1›');
 }
 
 function Permission({

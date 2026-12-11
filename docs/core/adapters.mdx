@@ -36,6 +36,14 @@ the user name.
   <img src="/public/WingAdapterGitHubItem.webp" alt="GitHub source listing pull requests by date, with one pull request open showing its repository, date, id and text" />
 </Frame>
 
+The coding agent sessions adapter reads local files only. Its access list shows each setting it
+reads as `‹name›`, so `‹opencode_db›-wal` is the write-ahead log next to the OpenCode database you
+choose. Secrets found in prompts and answers are stored as `[secret]`.
+
+<Frame caption="A Claude Code session from the adapter's test fixtures, opened in the desktop app.">
+  <img src="/public/WingAdapterCodingSessionsItem.webp" alt="Demo sessions source with three sessions; Fix the parser is open with its project folder, date, id claude:c1 and a token shown as [secret]" />
+</Frame>
+
 This page is the contract an adapter follows. `ScriptAdapter` in `crates/archive/src/adapter/script.rs`
 implements it.
 
