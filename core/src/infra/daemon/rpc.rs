@@ -138,6 +138,14 @@ impl RpcServer {
 	}
 
 	pub async fn start(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+		self.start_until(std::future::pending()).await
+	}
+
+	pub(super) async fn start_until(
+		&mut self,
+		shutdown: impl std::future::Future<Output = ()>,
+	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+		tokio::pin!(shutdown);
 		tracing::info!("Starting RPC server...");
 		let listener = TcpListener::bind(&self.socket_addr).await?;
 		tracing::info!("RPC server bound to: {}", self.socket_addr);
@@ -211,21 +219,15 @@ impl RpcServer {
 					}
 				}
 
-				// Handle shutdown signal
-				_ = self.shutdown_rx.recv() => {
-					eprintln!("Shutdown signal received, stopping RPC server");
-
-					// Perform graceful shutdown of the core
-					tracing::info!("Performing graceful core shutdown...");
-					if let Err(e) = self.core.shutdown().await {
-						tracing::error!("Error during core shutdown: {}", e);
-					}
-
-					break;
-				}
+				_ = self.shutdown_rx.recv() => break,
+				_ = &mut shutdown => break,
 			}
 		}
 
+		tracing::info!("Performing graceful core shutdown...");
+		if let Err(e) = self.core.shutdown().await {
+			tracing::error!("Error during core shutdown: {}", e);
+		}
 		Ok(())
 	}
 

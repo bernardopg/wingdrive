@@ -11,6 +11,22 @@ pub async fn start_default_server(
 	data_dir: PathBuf,
 	enable_networking: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+	start_server_until(
+		socket_addr,
+		data_dir,
+		enable_networking,
+		std::future::pending(),
+	)
+	.await
+}
+
+/// Keep the core alive until active jobs have handled shutdown.
+pub async fn start_server_until(
+	socket_addr: String,
+	data_dir: PathBuf,
+	enable_networking: bool,
+	shutdown: impl std::future::Future<Output = ()>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	// Initialize basic tracing with file logging first
 	initialize_tracing_with_file_logging(&data_dir)?;
 
@@ -42,7 +58,7 @@ pub async fn start_default_server(
 	let mut server = RpcServer::new(socket_addr, core.clone());
 
 	// Start the server, which will initialize event streaming
-	server.start().await
+	server.start_until(shutdown).await
 }
 
 /// Raises the soft file descriptor limit to the hard limit.

@@ -150,7 +150,8 @@ impl PersistentEventHandler {
 			// large locations, so it never blocks the caller: the daemon must
 			// answer RPCs while the watches settle.
 			let fs_watcher = fs_watcher.clone();
-			let location_id = location_id;
+			let context = self.context.clone();
+			let library_id = meta.library_id;
 			let root_path = root_path.clone();
 			let is_running = self.is_running.clone();
 			tokio::spawn(async move {
@@ -172,6 +173,10 @@ impl PersistentEventHandler {
 						e
 					);
 				} else {
+					if let Some(library) = context.get_library(library_id).await {
+						crate::service::stale::watcher_registration(&library, location_id, true)
+							.await;
+					}
 					info!(
 						"Watch registered for location {} at {}",
 						location_id,
@@ -203,7 +208,13 @@ impl PersistentEventHandler {
 				.map(|(path, _)| path.clone());
 
 			if let Some(path) = &path {
-				locations.remove(path);
+				let removed = locations.remove(path);
+				drop(locations);
+				if let Some(meta) = removed {
+					if let Some(lib) = self.context.get_library(meta.library_id).await {
+						crate::service::stale::watcher_registration(&lib, location_id, false).await;
+					}
+				}
 			}
 			path
 		};
@@ -259,6 +270,7 @@ impl PersistentEventHandler {
 
 			let fs_watcher = fs_watcher.clone();
 			let meta = meta.clone();
+			let context = self.context.clone();
 			let is_running = self.is_running.clone();
 			tokio::spawn(async move {
 				if !is_running.load(Ordering::SeqCst) {
@@ -279,6 +291,9 @@ impl PersistentEventHandler {
 						e
 					);
 				} else {
+					if let Some(library) = context.get_library(meta.library_id).await {
+						crate::service::stale::watcher_registration(&library, meta.id, true).await;
+					}
 					info!(
 						"Watch registered for location {} at {}",
 						meta.id,
@@ -293,6 +308,7 @@ impl PersistentEventHandler {
 		let locations = self.locations.clone();
 		let workers = self.workers.clone();
 		let is_running = self.is_running.clone();
+		let context = self.context.clone();
 
 		tokio::spawn(async move {
 			debug!("PersistentEventHandler routing task started");
@@ -306,6 +322,17 @@ impl PersistentEventHandler {
 					}
 					Err(broadcast::error::RecvError::Lagged(n)) => {
 						warn!("PersistentEventHandler lagged by {} events", n);
+						let affected: Vec<_> = locations.read().await.values().cloned().collect();
+						for meta in affected {
+							if let Some(lib) = context.get_library(meta.library_id).await {
+								crate::service::stale::watcher_event(
+									lib.db().conn(),
+									meta.id,
+									true,
+								)
+								.await;
+							}
+						}
 					}
 					Err(broadcast::error::RecvError::Closed) => {
 						debug!("FsWatcher channel closed, stopping PersistentEventHandler");
@@ -441,6 +468,12 @@ impl PersistentEventHandler {
 		use std::collections::HashMap;
 		use wing_fs_watcher::FsEventKind;
 
+		let mut config = config;
+		if let Some(lib) = context.get_library(meta.library_id).await {
+			if let Ok(cfg) = crate::service::stale::settings(lib.db().conn(), meta.id).await {
+				config.debounce_window_ms = cfg.debounce_ms.clamp(10, 5000) as u64;
+			}
+		}
 		info!("Location worker started for {}", meta.id);
 
 		// Buffer for pending removes - maps inode to (path, timestamp, is_directory)
@@ -535,7 +568,7 @@ impl PersistentEventHandler {
 			}
 
 			// Pass FsEvent batch directly to responder
-			if let Err(e) = responder::apply_batch(
+			let applied = responder::apply_batch(
 				&context,
 				meta.library_id,
 				meta.id,
@@ -544,8 +577,12 @@ impl PersistentEventHandler {
 				&meta.root_path,
 				None, // volume_backend - TODO: resolve from context
 			)
-			.await
-			{
+			.await;
+			if let Some(lib) = context.get_library(meta.library_id).await {
+				crate::service::stale::watcher_event(lib.db().conn(), meta.id, applied.is_err())
+					.await;
+			}
+			if let Err(e) = applied {
 				error!("Failed to apply batch for location {}: {}", meta.id, e);
 			}
 		}

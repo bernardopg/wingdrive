@@ -167,6 +167,8 @@
 		"appliesNextScan": "Estas regras valem para os locais adicionados a partir de agora. Os locais já adicionados mantêm o índice atual."
 	},
 	"services": {
+		"recovery": "Recuperar alterações pendentes",
+		"recoveryHint": "Verifica os índices locais após períodos offline e no intervalo de cada localização. A verificação manual continua disponível.",
 		"description": "Configure os serviços em segundo plano do daemon.",
 		"restartWarning": "Alterações nos serviços podem exigir reiniciar o daemon para ter efeito.",
 		"networking": "Rede",

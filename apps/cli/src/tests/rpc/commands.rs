@@ -426,6 +426,9 @@ fn app_config(token: Value) -> Value {
 
 #[tokio::test]
 async fn settings_show_hides_the_wingbot_token_and_set_sends_flags() {
+	let legacy: wing_core::ops::config::app::get::AppConfigOutput =
+		serde_json::from_value(app_config(Value::Null)).unwrap();
+	assert!(!legacy.services.recovery_enabled);
 	for token in [json!("secret"), Value::Null] {
 		ok(
 			&["wing", "settings", "show"],
@@ -440,6 +443,8 @@ async fn settings_show_hides_the_wingbot_token_and_set_sends_flags() {
 			"set",
 			"--theme",
 			"light",
+			"--recovery",
+			"true",
 			"--wingdrop",
 			"false",
 		],
@@ -452,6 +457,7 @@ async fn settings_show_hides_the_wingbot_token_and_set_sends_flags() {
 	.await;
 	assert_eq!(req[1]["theme"], "light");
 	assert_eq!(req[1]["wingdrop_enabled"], false);
+	assert_eq!(req[1]["recovery_enabled"], true);
 	assert!(req[1]["wingbot_auth_token"].is_null());
 }
 

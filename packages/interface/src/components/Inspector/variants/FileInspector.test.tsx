@@ -388,3 +388,32 @@ describe('cloud files', () => {
 		expect(openLink).not.toHaveBeenCalled();
 	});
 });
+
+describe('offline location recovery', () => {
+	test('the inspector saves the location policy and checks on demand without starting sync', async () => {
+		const {LocationServices} = await import('./LocationServices');
+		const settings = {
+			watcher_enabled: true,
+			recovery_enabled: true,
+			interval_secs: 3600,
+			offline_secs: 60,
+			debounce_ms: 150
+		};
+		const daemon = fakeDaemon({
+			'query:locations.getServiceSettings': {settings, service_enabled: true, watching: true, pruned: 8, scanned: 2, status: 'completed'},
+			'query:cloud_sync.list': [],
+			'action:locations.updateServiceSettings.input': {},
+			'action:locations.triggerStaleDetection.input': {job_id: 'job-id'}
+		});
+		const view = await mount(<LocationServices location={{id: 'loc', wing_path: {Physical: {device_slug: 'test', path: '/test'}}}} />, {daemon});
+		await waitFor(() => view.text().includes('80%'));
+		expect(view.text()).toContain('Watching for changes');
+		await click(view.host.querySelectorAll('input[type=checkbox]')[1]!);
+		expect(daemon.callsTo('action:locations.updateServiceSettings.input')).toEqual([
+			{location_id: 'loc', settings: {...settings, recovery_enabled: false}}
+		]);
+		await click(button('Check for missed changes'));
+		expect(daemon.callsTo('action:locations.triggerStaleDetection.input')).toEqual([{location_id: 'loc'}]);
+		expect(daemon.callsTo('action:cloud_sync.run.input')).toEqual([]);
+	});
+});

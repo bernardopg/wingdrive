@@ -52,6 +52,7 @@ pub async fn run_discovery_phase(
 			rule_toggles,
 			volume_backend,
 			cloud_url_base,
+			None,
 		)
 		.await;
 	}
@@ -424,6 +425,31 @@ struct LocalStats {
 	bytes: u64,
 }
 
+pub(crate) async fn recover(
+	state: &mut IndexerState,
+	ctx: &JobContext<'_>,
+	root: &Path,
+	rules: RuleToggles,
+	backend: Option<&Arc<dyn crate::volume::VolumeBackend>>,
+	id: uuid::Uuid,
+) -> Result<(), JobError> {
+	let cache = super::recovery::Snapshot::load(ctx.library_db(), id)
+		.await
+		.unwrap_or_else(|error| {
+			tracing::warn!(%error, "Recovery cache unavailable, walking every directory");
+			Default::default()
+		});
+	let mut scan = super::recovery::Scan::new(cache);
+	run_discovery_phase_sequential(state, ctx, root, rules, backend, None, Some(&mut scan)).await?;
+	if !state.errors.is_empty() {
+		return Err(JobError::execution(
+			"Incomplete recovery walk, preserving the previous index",
+		));
+	}
+	crate::service::stale::record_counts(ctx.library_db(), id, scan.scanned, scan.pruned).await;
+	scan.finish(state, ctx, root, id).await
+}
+
 /// Single-threaded directory traversal fallback for concurrency = 1.
 ///
 /// Uses a simple queue-based approach without task spawning overhead. Processes
@@ -436,6 +462,7 @@ async fn run_discovery_phase_sequential(
 	rule_toggles: RuleToggles,
 	volume_backend: Option<&Arc<dyn crate::volume::VolumeBackend>>,
 	cloud_url_base: Option<String>,
+	mut recovery: Option<&mut super::recovery::Scan>,
 ) -> Result<(), JobError> {
 	ctx.log(format!(
 		"Discovery phase starting from: {} (sequential mode)",
@@ -451,6 +478,19 @@ async fn run_discovery_phase_sequential(
 			continue;
 		}
 
+		if let Some(scan) = recovery.as_deref_mut() {
+			if !tokio::fs::symlink_metadata(&dir_path)
+				.await
+				.is_ok_and(|m| m.is_dir())
+			{
+				return Err(JobError::execution(
+					"Directory disappeared or became a symlink during recovery",
+				));
+			}
+			if scan.prune(&dir_path, state).await? {
+				continue;
+			}
+		}
 		let dir_ruler = build_default_ruler(rule_toggles, root_path, &dir_path).await;
 
 		let indexer_progress = IndexerProgress {

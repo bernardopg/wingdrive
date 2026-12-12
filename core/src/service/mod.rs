@@ -16,6 +16,7 @@ pub mod integrations;
 pub mod network;
 pub mod session;
 pub mod sidecar_manager;
+pub mod stale;
 pub mod statistics_listener;
 pub mod sync;
 pub mod volume_monitor;

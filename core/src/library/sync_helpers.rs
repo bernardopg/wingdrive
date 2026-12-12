@@ -248,6 +248,34 @@ impl Library {
 		}
 	}
 
+	/// Recovery only updates existing files. Resolve each kind of foreign key once
+	/// and keep the same resource events and per-record sync commits as normal indexing.
+	pub(crate) async fn sync_recovered_files(
+		&self,
+		files: &[crate::infra::db::entities::entry::Model],
+		db: &DatabaseConnection,
+	) -> Result<()> {
+		use crate::infra::{db::entities::entry, sync::fk_mapper::convert_fks_to_uuids_batch};
+		if files.len() <= 1 {
+			return self.sync_models_batch(files, ChangeType::Update, db).await;
+		}
+		let mut records = files
+			.iter()
+			.map(Syncable::to_sync_json)
+			.collect::<Result<Vec<_>, _>>()?;
+		for fk in entry::Model::foreign_key_mappings() {
+			let failed = convert_fks_to_uuids_batch(&mut records, &fk, db).await?;
+			anyhow::ensure!(
+				failed.is_empty(),
+				"Unresolved recovery references for {}",
+				fk.local_field
+			);
+		}
+		let data = files.iter().map(Syncable::sync_id).zip(records).collect();
+		self.sync_device_owned_batch_internal(entry::Model::SYNC_MODEL, data)
+			.await
+	}
+
 	// ============ Internal Helpers ============
 
 	/// Announce deleted device-owned records to peers.

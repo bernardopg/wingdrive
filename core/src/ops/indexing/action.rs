@@ -117,7 +117,11 @@ impl LibraryAction for IndexingAction {
 								path.display()
 							),
 						})?;
-					let mut c = IndexerJobConfig::new(location.id, wing_path, self.input.mode);
+					let mut c = IndexerJobConfig::new(
+						location.id,
+						wing_path,
+						self.input.mode.inner_mode().clone(),
+					);
 					c.scope = self.input.scope;
 					if self.input.scope == IndexScope::Current {
 						c.max_depth = Some(1);
@@ -126,7 +130,7 @@ impl LibraryAction for IndexingAction {
 				}
 			};
 
-			config.mode = self.input.mode;
+			config.mode = self.input.mode.inner_mode().clone();
 
 			// TODO: Apply include_hidden via rule_toggles when available
 
