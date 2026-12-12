@@ -227,6 +227,10 @@ impl DynJob for IndexerJob {
 	/// One walk per root at a time. A second track of the same root while a
 	/// walk is running would race the sweep it is part of.
 	fn dedup_key(&self) -> Option<String> {
+		// A caller-owned index cannot receive the output of another walk.
+		if self.config.is_ephemeral() && self.ephemeral_index.is_some() {
+			return None;
+		}
 		Some(self.config.path.display())
 	}
 
@@ -1225,6 +1229,18 @@ impl From<IndexerOutput> for JobOutput {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn private_ephemeral_output_never_reuses_a_persistent_walk() {
+		let path = WingPath::local("/project");
+		let persisted =
+			IndexerJob::from_location(uuid::Uuid::new_v4(), path.clone(), IndexMode::Shallow);
+		assert_eq!(persisted.dedup_key(), Some(path.display()));
+		let mut scan =
+			IndexerJob::new(IndexerJobConfig::complete_scan(path, IndexScope::Recursive));
+		scan.set_ephemeral_index(Arc::new(RwLock::new(EphemeralIndex::new().unwrap())));
+		assert_eq!(scan.dedup_key(), None);
+	}
 
 	#[test]
 	fn complete_scan_is_ephemeral_without_rules() {

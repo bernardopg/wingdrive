@@ -221,146 +221,66 @@ impl IndexVerifyAction {
 				ActionError::Internal(format!("Failed to query directory paths: {}", e))
 			})?;
 
-		if let Some(root_dir) = root_entry {
-			// Get all descendant entries using closure table
-			let descendant_closures = entities::entry_closure::Entity::find()
-				.filter(entities::entry_closure::Column::AncestorId.eq(root_dir.entry_id))
-				.all(db)
-				.await
-				.map_err(|e| {
-					ActionError::Internal(format!("Failed to query entry closure: {}", e))
-				})?;
-
-			let descendant_ids: Vec<i32> = descendant_closures
-				.iter()
-				.map(|ec| ec.descendant_id)
-				.collect();
-
-			if descendant_ids.is_empty() {
-				tracing::warn!("No descendants found for root directory");
-				return Ok(entries_map);
-			}
-
-			// Fetch all entries
-			let entries = entities::entry::Entity::find()
-				.filter(entities::entry::Column::Id.is_in(descendant_ids))
-				.all(db)
-				.await
-				.map_err(|e| ActionError::Internal(format!("Failed to query entries: {}", e)))?;
-
-			tracing::debug!("Found {} descendant entries", entries.len());
-
-			// Resolve full paths for all entries
-			for entry in entries {
-				let full_path = PathResolver::get_full_path(db, entry.id)
-					.await
-					.unwrap_or_else(|_| PathBuf::from(&entry.name));
-
-				entries_map.insert(full_path.clone(), (entry, full_path));
-			}
+		let ancestor = if let Some(root_dir) = root_entry {
+			root_dir.entry_id
 		} else {
-			// Path is within a location but not the root - need to find the entry ID for this path
-			// by traversing from the location root
-			tracing::debug!("Path is subdirectory of location, traversing from root");
-
-			let relative_path = root_path.strip_prefix(&location_path).map_err(|e| {
-				ActionError::Internal(format!("Failed to compute relative path: {}", e))
+			let mut parent = location
+				.entry_id
+				.ok_or_else(|| ActionError::Internal("Location has no entry_id".to_string()))?;
+			let relative = root_path.strip_prefix(&location_path).map_err(|e| {
+				ActionError::Internal(format!("Failed to compute relative path: {e}"))
 			})?;
-
-			// Get path components
-			let components: Vec<&str> = relative_path
-				.components()
-				.filter_map(|c| c.as_os_str().to_str())
-				.collect();
-
-			if components.is_empty() {
-				// This is the location root, use location.entry_id
-				let root_entry_id = location.entry_id;
-
-				// Get all descendants using closure table
-				let descendant_closures = entities::entry_closure::Entity::find()
-					.filter(entities::entry_closure::Column::AncestorId.eq(root_entry_id))
-					.all(db)
+			for component in relative.components() {
+				let child = entities::entry::Entity::find()
+					.filter(entities::entry::Column::ParentId.eq(parent))
+					.filter(
+						entities::entry::Column::Name
+							.eq(component.as_os_str().to_string_lossy().into_owned()),
+					)
+					.one(db)
 					.await
-					.map_err(|e| {
-						ActionError::Internal(format!("Failed to query entry closure: {}", e))
-					})?;
+					.map_err(|e| ActionError::Internal(format!("Failed to query entry: {e}")))?;
+				let Some(child) = child else {
+					return Ok(entries_map);
+				};
+				parent = child.id;
+			}
+			parent
+		};
 
-				let descendant_ids: Vec<i32> = descendant_closures
-					.iter()
-					.map(|ec| ec.descendant_id)
-					.collect();
-
-				let entries = entities::entry::Entity::find()
-					.filter(entities::entry::Column::Id.is_in(descendant_ids))
-					.all(db)
-					.await
-					.map_err(|e| {
-						ActionError::Internal(format!("Failed to query entries: {}", e))
-					})?;
-
-				for entry in entries {
-					let full_path = PathResolver::get_full_path(db, entry.id)
-						.await
-						.unwrap_or_else(|_| PathBuf::from(&entry.name));
-					entries_map.insert(full_path.clone(), (entry, full_path));
+		// Keep the descendant IDs in SQLite so the parameter count is independent of tree size.
+		let descendants = sea_orm::sea_query::Query::select()
+			.column(entities::entry_closure::Column::DescendantId)
+			.from(entities::entry_closure::Entity)
+			.and_where(entities::entry_closure::Column::AncestorId.eq(ancestor))
+			.to_owned();
+		let directories: HashMap<_, _> = entities::directory_paths::Entity::find()
+			.filter(entities::directory_paths::Column::EntryId.in_subquery(descendants.clone()))
+			.all(db)
+			.await
+			.map_err(|e| ActionError::Internal(format!("Failed to query directory paths: {e}")))?
+			.into_iter()
+			.map(|dir| (dir.entry_id, PathBuf::from(dir.path)))
+			.collect();
+		let entries = entities::entry::Entity::find()
+			.filter(entities::entry::Column::Id.in_subquery(descendants))
+			.all(db)
+			.await
+			.map_err(|e| ActionError::Internal(format!("Failed to query entries: {e}")))?;
+		for entry in entries {
+			let full_path = if let Some(path) = directories.get(&entry.id) {
+				path.clone()
+			} else if let Some(parent) = entry.parent_id.and_then(|id| directories.get(&id)) {
+				match &entry.extension {
+					Some(ext) => parent.join(format!("{}.{ext}", entry.name)),
+					None => parent.join(&entry.name),
 				}
 			} else {
-				// Traverse from location root to find the target directory
-				let mut current_parent_id = location
-					.entry_id
-					.ok_or_else(|| ActionError::Internal("Location has no entry_id".to_string()))?;
-
-				for component in &components {
-					// Find child with this name
-					let child = entities::entry::Entity::find()
-						.filter(entities::entry::Column::ParentId.eq(current_parent_id))
-						.filter(entities::entry::Column::Name.eq(*component))
-						.one(db)
-						.await
-						.map_err(|e| {
-							ActionError::Internal(format!("Failed to query entry: {}", e))
-						})?;
-
-					if let Some(c) = child {
-						current_parent_id = c.id;
-					} else {
-						// Path not found in database
-						return Ok(entries_map);
-					}
-				}
-
-				// Get all descendants of this subdirectory
-				let descendant_closures = entities::entry_closure::Entity::find()
-					.filter(entities::entry_closure::Column::AncestorId.eq(current_parent_id))
-					.all(db)
+				PathResolver::get_full_path(db, entry.id)
 					.await
-					.map_err(|e| {
-						ActionError::Internal(format!("Failed to query entry closure: {}", e))
-					})?;
-
-				let descendant_ids: Vec<i32> = descendant_closures
-					.iter()
-					.map(|ec| ec.descendant_id)
-					.collect();
-
-				let entries = entities::entry::Entity::find()
-					.filter(entities::entry::Column::Id.is_in(descendant_ids))
-					.all(db)
-					.await
-					.map_err(|e| {
-						ActionError::Internal(format!("Failed to query entries: {}", e))
-					})?;
-
-				for entry in entries {
-					let full_path = PathResolver::get_full_path(db, entry.id)
-						.await
-						.unwrap_or_else(|_| PathBuf::from(&entry.name));
-					entries_map.insert(full_path.clone(), (entry, full_path));
-				}
-			}
-
-			tracing::debug!("Found {} entries in database", entries_map.len());
+					.unwrap_or_else(|_| PathBuf::from(&entry.name))
+			};
+			entries_map.insert(full_path.clone(), (entry, full_path));
 		}
 
 		Ok(entries_map)

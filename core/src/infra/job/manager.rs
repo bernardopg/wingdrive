@@ -2627,6 +2627,14 @@ impl JobManager {
 			persistence_elapsed.as_secs_f32()
 		);
 
+		// Paused tasks still own completion senders until their workers shut down.
+		if tokio::time::timeout(persistence_timeout, self.dispatcher.shutdown())
+			.await
+			.is_err()
+		{
+			warn!("Timed out waiting for task workers to stop");
+		}
+
 		// The shutdown paused these transfers, not the user: mark them running again
 		// so the next start resumes them, like after a crash. Other jobs stay paused.
 		for job_id in paused_for_shutdown {

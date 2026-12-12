@@ -209,7 +209,8 @@ impl Scan {
 				return Ok(());
 			}
 			// Only an intact namespace permits updating existing files without a deletion sweep.
-			if self.edits.len() <= 96 {
+			// Bound writer time and the number of models retained for publication.
+			if self.edits.len() <= 16_384 {
 				ctx.check_interrupt().await?;
 				crate::service::stale::check_root(ctx.library(), id, root)
 					.await
@@ -242,48 +243,53 @@ impl Scan {
 		let db = ctx.library_db();
 		let now = Utc::now();
 		// Nine parameters per file stay under SQLite's older 999-variable limit.
-		let mut values: Vec<sea_orm::Value> = Vec::with_capacity(self.edits.len() * 9 + 2);
+		const BATCH: usize = 96;
 		let mut deltas: HashMap<&Path, i64> = HashMap::new();
-		for edit in &self.edits {
-			let file = &edit.file;
-			let (Some(parent), Some(name), Some(inode), Some(modified)) = (
-				file.path.parent(),
-				file.path.file_name(),
-				file.inode,
-				file.modified,
-			) else {
-				return Ok(false);
-			};
-			let ancestors = parent.ancestors().take_while(|p| p.starts_with(root));
-			let depth = ancestors.clone().count();
-			if depth == 0 {
-				return Ok(false);
-			}
-			values.extend([
-				sea_orm::Value::from(edit.id),
-				(inode as i64).into(),
-				edit.old_size.into(),
-				edit.old_modified.into(),
-				parent.to_string_lossy().into_owned().into(),
-				name.to_string_lossy().into_owned().into(),
-				(file.size as i64).into(),
-				DateTime::<Utc>::from(modified).into(),
-				(depth as i64).into(),
-			]);
-			let delta = file.size as i64 - edit.old_size;
-			if delta != 0 {
-				for ancestor in ancestors {
-					*deltas.entry(ancestor).or_default() += delta;
+		let txn = begin_write(db).await?;
+		for batch in self.edits.chunks(BATCH) {
+			ctx.check_interrupt().await?;
+			let mut values: Vec<sea_orm::Value> = Vec::with_capacity(batch.len() * 9 + 2);
+			for edit in batch {
+				let file = &edit.file;
+				let (Some(parent), Some(name), Some(inode), Some(modified)) = (
+					file.path.parent(),
+					file.path.file_name(),
+					file.inode,
+					file.modified,
+				) else {
+					return Ok(false);
+				};
+				let ancestors = parent.ancestors().take_while(|p| p.starts_with(root));
+				let depth = ancestors.clone().count();
+				if depth == 0 {
+					return Ok(false);
+				}
+				values.extend([
+					sea_orm::Value::from(edit.id),
+					(inode as i64).into(),
+					edit.old_size.into(),
+					edit.old_modified.into(),
+					parent.to_string_lossy().into_owned().into(),
+					name.to_string_lossy().into_owned().into(),
+					(file.size as i64).into(),
+					DateTime::<Utc>::from(modified).into(),
+					(depth as i64).into(),
+				]);
+				let delta = file.size as i64 - edit.old_size;
+				if delta != 0 {
+					for ancestor in ancestors {
+						*deltas.entry(ancestor).or_default() += delta;
+					}
 				}
 			}
-		}
-		// Only placeholders are interpolated. All paths, names and metadata are bound.
-		let rows = vec!["(?,?,?,?,?,?,?,?,?)"; self.edits.len()].join(",");
-		values.extend([sea_orm::Value::from(now), location.into()]);
-		let txn = begin_write(db).await?;
-		let update_files = format!(
+			// Only placeholders are interpolated. All paths, names and metadata are bound.
+			let rows = vec!["(?,?,?,?,?,?,?,?,?)"; batch.len()].join(",");
+			values.extend([sea_orm::Value::from(now), location.into()]);
+			// SQLite otherwise scans every file via the kind index for each batch.
+			// NOT INDEXED still permits primary-key lookups by the edit's rowid.
+			let update_files = format!(
 			"WITH edits(eid,ino,old_size,old_time,parent,filename,bytes,mtime,levels) AS (VALUES {rows})
-			 UPDATE entries AS e SET size=x.bytes,modified_at=x.mtime,indexed_at=?,content_id=NULL
+			 UPDATE entries AS e NOT INDEXED SET size=x.bytes,modified_at=x.mtime,indexed_at=?,content_id=NULL
 			 FROM edits x JOIN directory_paths dp ON dp.path=x.parent
 			 JOIN entry_closure c ON c.descendant_id=dp.entry_id
 			 JOIN locations l ON l.entry_id=c.ancestor_id
@@ -292,16 +298,17 @@ impl Scan {
 			   AND e.name || CASE WHEN coalesce(e.extension,'')='' THEN '' ELSE '.' || e.extension END=x.filename
 			   AND (SELECT count(*) FROM entry_closure WHERE descendant_id=e.id AND depth>0)=x.levels"
 		);
-		let updated = txn
-			.execute_raw(Statement::from_sql_and_values(
-				DbBackend::Sqlite,
-				update_files,
-				values,
-			))
-			.await?;
-		if updated.rows_affected() != self.edits.len() as u64 {
-			txn.rollback().await?;
-			return Ok(false);
+			let updated = txn
+				.execute_raw(Statement::from_sql_and_values(
+					DbBackend::Sqlite,
+					update_files,
+					values,
+				))
+				.await?;
+			if updated.rows_affected() != batch.len() as u64 {
+				txn.rollback().await?;
+				return Ok(false);
+			}
 		}
 		// A shared ancestor receives the sum once, even when several siblings changed.
 		let mut changes = deltas.into_iter();
@@ -336,15 +343,23 @@ impl Scan {
 				return Ok(false);
 			}
 		}
-		let updated = entry::Entity::find()
-			.filter(entry::Column::Id.is_in(self.edits.iter().map(|edit| edit.id)))
-			.all(&txn)
-			.await?;
+		let mut updated = Vec::with_capacity(self.edits.len());
+		for batch in self.edits.chunks(BATCH) {
+			ctx.check_interrupt().await?;
+			updated.extend(
+				entry::Entity::find()
+					.filter(entry::Column::Id.is_in(batch.iter().map(|edit| edit.id)))
+					.all(&txn)
+					.await?,
+			);
+		}
 		txn.commit().await?;
-		ctx.library()
-			.sync_recovered_files(&updated, db)
-			.await
-			.map_err(|e| JobError::execution(e.to_string()))?;
+		for batch in updated.chunks(BATCH) {
+			ctx.library()
+				.sync_recovered_files(batch, db)
+				.await
+				.map_err(|e| JobError::execution(e.to_string()))?;
+		}
 		Ok(true)
 	}
 }

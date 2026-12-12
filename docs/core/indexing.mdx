@@ -352,9 +352,12 @@ It does not hash every unchanged file. A write that preserves size, timestamp an
 identity may require a separate content check. If a directory cannot be read, recovery
 stops before the deletion sweep.
 
-On Unix, when names and file identities match, recovery can apply up to 96 in-place edits
-in one transaction. It updates changed files and ancestor sizes together. Structural edits,
-hard-linked writes, and uncertain identities use regular reconciliation. A verified subtree
+On Unix, when names and file identities match, recovery can apply up to 16,384 in-place
+edits in one transaction. It processes 96 files per statement to stay within SQLite's
+parameter limit. It updates changed files and ancestor sizes together. Larger sets,
+structural edits, hard-linked writes and uncertain identities use regular reconciliation.
+When a file moves and changes offline, the indexer updates its size and timestamps and
+clears the previous content link if the size or modification time changed. A verified subtree
 skips the discovery queue. Checking it still requires reading names and metadata.
 
 Use `wing settings set --recovery false` to pause automatic recovery globally. Use

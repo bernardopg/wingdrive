@@ -437,7 +437,12 @@ pub async fn run_processing_phase(
 						new_path.display()
 					));
 					match DatabaseStorage::simple_move_entry_in_conn(
-						state, entry_id, &old_path, &new_path, &txn,
+						state,
+						entry_id,
+						&old_path,
+						&new_path,
+						Some(&entry),
+						&txn,
 					)
 					.await
 					{
@@ -449,6 +454,7 @@ pub async fn run_processing_phase(
 								new_path.display()
 							));
 							total_processed += 1;
+							updated_entry_ids.push(entry_id);
 
 							if *mode >= IndexMode::Content && entry.kind == EntryKind::File {
 								state.entries_for_content.push((entry_id, new_path));

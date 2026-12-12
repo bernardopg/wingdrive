@@ -1,7 +1,7 @@
 ---
 id: INDEX-009
 title: Intelligent Stale Detection Service with Modified-Time Optimization
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: INDEX-000
 priority: High
@@ -22,10 +22,20 @@ The sections below describe the original proposal. See `docs/core/indexing.mdx` 
 - In `core/src/service/stale.rs`, `ServiceCoordinator` applies watcher settings and creates, wakes or removes a worker per enabled local location. Each worker uses its own deadline. A shared permit bounds automatic work to one walk per library. The test `offline_recovery_applies_independent_worker_deadlines_and_disable` covers independent deadlines, disable and re-enable on two locations.
 - In `core/src/ops/indexing/phases/recovery.rs`, the snapshot groups children by directory. Up to four blocking tasks verify sibling folders. Verified subtrees skip regular discovery. Missing cache rows return to the discovery queue. The test `recovery_enqueues_only_uncertain_branches` exercises both cases. `offline_recovery_reconciles_deep_changes_and_keeps_cold_files` covers changes under a parent with unchanged mtime, stable IDs, closure integrity and a second walk with five pruned directories and zero rescanned.
 - `offline_recovery_waits_for_sync_and_only_the_owner_publishes_changes` runs two cores, separate databases and a mock transport. The non-owner rejects recovery. The owner defers while backfilling or catching up. The peer receives the created entry with the same UUID, two in-place edits with content links and a deletion. No physical devices or network services were used.
-- Restart and consent tests simulate a disconnected root by renaming it and use a synthetic million-file count. The UI tests use mocked RPC responses. A physical drive unplug and live desktop-to-daemon operation were not exercised.
+- On Linux a separate daemon indexed an NTFS USB drive. A clean unmount followed by a restart preserved all 100,106 entries across both test locations. With the watcher off and the offline threshold set to zero, both locations stayed pending until remount. The first run exposed stale metadata after inode reuse. After the fix, the first automatic pass handled an offline rename with edits, deletion and creation. `wing index verify` reported three files, two directories and no issues. This used a filesystem unmount, not a physical cable pull.
+- Two isolated daemons on the same Linux host paired over the real network transport and shared a library. The peer rejected manual recovery of the owner's USB location. After the owner restarted, the peer received the renamed 17-byte file with its original UUID and the new 7-byte file with its matching UUID. A later manual recovery propagated deletion. Separate physical hosts and live desktop RPC remain untested.
 - The Windows and Linux CLI jobs on the previous revision reproduced a missing `recovery_enabled` response field. The response now defaults to false for legacy daemons. The CLI suite passed locally with 761 tests. The generated client marks the field optional. The settings test checks a disabled legacy switch. Chromium recorded 153 frames with no drops in the settings interaction.
 
 Local validation passed 49 integration tests in the reconciliation, verification, migration and realtime sync suites, seven targeted core unit tests, 761 CLI tests, 32 interface tests, generated TypeScript checks, Clippy with warnings denied for core and CLI, and formatting for changed Rust files.
+
+### Scale checks with the Linux daemon
+
+These are single observations with a debug build. They include job dispatch and completion. Cache state, disk and concurrent work varied. The regular comparison used a shallow location rescan with the same number of writes in the opposite direction. Each directory contained 1,000 files. Edits changed the first ten files in each directory from 8 to 12 bytes. The first USB index took 293.4 s.
+
+- USB NTFS, 100,000 real files. After remount, the unchanged scan took about 41 s. With 1,000 edits, the regular rescan took 29.4 s. The original recovery path took 15.8 s. The final batched path took 10.1 s to shrink the files and 2.6 s to grow them again. It updated 1,000 rows and the root reached 804,000 bytes. The CLI independently verified all 100,000 files and 101 directories and a nested directory with 1,000 files. Running verification while startup recovery was active also passed after separating private ephemeral output from persistent jobs.
+- Local NVMe, 1,000,000 real files. A disposable database was seeded from filesystem metadata and closure rows. The daemon required a manual trigger. Unchanged recovery took 22.1 s. With 10,000 edits the regular rescan took 167.4 s, original recovery took 127.3 s and batched recovery took 19.9 s. The root reached 8,040,000 bytes and 10,000 entries had size 12. The CLI independently verified all 1,000,000 files and 1,001 directories in 105.2 s.
+- The 96-row SQL batches share a transaction and apply ancestor deltas once. SQLite's query plan used the kind index to scan all files per batch until the update forced primary-key lookups. Interrupting a slow run left zero partially updated files. The next startup marked it interrupted. The regression `offline_recovery_batches_edits_across_shared_ancestors` spans three batches.
+- SIGINT during another million-file recovery saved job state, stopped the workers and exited with code 0. On restart the run was marked interrupted. A new manual check finished in 12.9 s with the same file count and byte total. Six daemon RPC tests and seven job manager tests passed.
 
 ### Measured recovery performance
 

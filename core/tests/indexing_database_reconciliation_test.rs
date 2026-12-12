@@ -341,6 +341,7 @@ async fn offline_recovery_reconciles_deep_changes_and_keeps_cold_files() -> Resu
 		.await?;
 	let tree = harness.create_test_location("tree").await?;
 	tree.write_file("cold/keep.txt", "same").await?;
+	tree.write_file("hot/deep/before.txt", "old").await?;
 	tree.write_file("hot/deep/remove.txt", "gone").await?;
 	tree.write_file("edits/inside.txt", "short").await?;
 	let loc = tree.index("Offline", IndexMode::Shallow).await?;
@@ -373,6 +374,9 @@ async fn offline_recovery_reconciles_deep_changes_and_keeps_cold_files() -> Resu
 		.await?;
 	tree.write_file("edits/inside.txt", "a longer version")
 		.await?;
+	loc.move_file("hot/deep/before.txt", "hot/deep/after.txt")
+		.await?;
+	tree.write_file("hot/deep/after.txt", "changed").await?;
 	loc.delete_file("hot/deep/remove.txt").await?;
 	assert_eq!(tree.path().metadata()?.modified()?, root_time);
 	assert!(loc
@@ -404,7 +408,10 @@ async fn offline_recovery_reconciles_deep_changes_and_keeps_cold_files() -> Resu
 			"{result:?} {:?}",
 			rows.iter().map(|r| (&r.name, r.size)).collect::<Vec<_>>()
 		);
-		assert!(!rows.iter().any(|e| e.name == "remove"));
+		assert!(!rows
+			.iter()
+			.any(|e| e.name == "remove" || e.name == "before"));
+		assert!(rows.iter().any(|e| e.name == "after" && e.size == 7));
 		assert!(rows.iter().any(|e| e.name == "inside" && e.size == 16));
 		assert!(rows
 			.iter()
@@ -414,7 +421,7 @@ async fn offline_recovery_reconciles_deep_changes_and_keeps_cold_files() -> Resu
 	let offline = loc.path.with_extension("disconnected");
 	tokio::fs::rename(&loc.path, &offline).await?;
 	assert!(trigger(&harness.library, loc.uuid).await.is_err());
-	assert_eq!(loc.count_files().await?, 3);
+	assert_eq!(loc.count_files().await?, 4);
 	tokio::fs::rename(offline, &loc.path).await?;
 	harness.shutdown().await
 }
@@ -507,6 +514,54 @@ async fn offline_recovery_requires_consent_for_large_locations_and_rejects_unkno
 	assert!(result.watch_interrupted && result.needs_confirmation);
 	assert!(result.status.is_none());
 	drop(reopened);
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn offline_recovery_batches_edits_across_shared_ancestors() -> Result<()> {
+	use wing_core::{
+		domain::addressing::WingPath,
+		ops::indexing::{IndexMode as Depth, IndexerJob},
+	};
+	let harness = IndexingHarnessBuilder::new("offline_batches")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let tree = harness.create_test_location("tree").await?;
+	for i in 0..193 {
+		tree.write_file(&format!("parent/dir{}/file{i}.txt", i % 2), "old")
+			.await?;
+	}
+	let loc = tree.index("Batches", IndexMode::Shallow).await?;
+	for i in 0..193 {
+		tree.write_file(&format!("parent/dir{}/file{i}.txt", i % 2), "changed")
+			.await?;
+	}
+	let job = IndexerJob::from_location(
+		loc.uuid,
+		WingPath::local(&loc.path),
+		Depth::Stale(Box::new(Depth::Shallow)),
+	);
+	harness.library.jobs().dispatch(job).await?.wait().await?;
+	let entries = loc.get_all_entries().await?;
+	assert_eq!(
+		entries
+			.iter()
+			.filter(|row| row.kind == 0 && row.size == 7)
+			.count(),
+		193
+	);
+	for (name, count) in [("parent", 193), ("dir0", 97), ("dir1", 96)] {
+		assert_eq!(
+			entries
+				.iter()
+				.find(|row| row.name == name)
+				.unwrap()
+				.aggregate_size,
+			count * 7
+		);
+	}
 	harness.shutdown().await
 }
 
