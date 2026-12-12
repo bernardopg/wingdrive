@@ -17,6 +17,8 @@ sprint: S10
 
 The sections below describe the original proposal. See `docs/core/indexing.mdx` for the implemented behavior.
 
+Validation for [PR #718](https://github.com/bernardopg/wingdrive/pull/718) passed 37 integration tests across indexing reconciliation, index verification and database migration, six focused unit tests, 32 interface tests and the separate timing run. Clippy passed for wing-core and wing-cli with warnings denied. Changed Rust files passed rustfmt. The workspace formatting check reported existing differences in CLI coverage, Tauri admin code and wing-elevate.
+
 - `core/src/service/stale.rs` schedules individual deadlines on a shared library task. It submits one automatic recovery at a time. The library owner runs the check and normal indexing publishes changes. There is no separate distributed lock or per-location task.
 - `core/src/ops/indexing/phases/recovery.rs` checks immediate names, metadata and directory timestamps. A parent timestamp cannot establish that grandchildren are unchanged. Reuse skips index processing but still checks nested folders. The snapshot is linear in indexed entries with constant-time average lookup per directory.
 - `cargo test -p wing-core --test indexing_database_reconciliation_test offline_recovery` covers offline edits, nested additions, deletions, stable IDs, closure integrity, detached roots, configuration, restart and the million-file prompt. The size threshold uses a synthetic count. A renamed root simulates disconnection.
