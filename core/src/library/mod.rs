@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 /// Represents an open WingDrive library
 pub struct Library {
+	pub(crate) recovery: crate::service::stale::StaleDetectionService,
 	/// Root directory of the library (the .winglibrary folder)
 	path: PathBuf,
 
@@ -500,6 +501,9 @@ impl Library {
 
 	/// Shutdown the library, gracefully stopping all jobs
 	pub async fn shutdown(&self) -> Result<()> {
+		if let Err(error) = crate::service::Service::stop(&self.recovery).await {
+			tracing::warn!(%error, "Could not close recovery session");
+		}
 		debug!("Shutting down library {}", self.id());
 
 		// Stop sync service

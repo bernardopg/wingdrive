@@ -19,6 +19,7 @@ import {
 	FolderOpen,
 	ArrowsClockwise,
 } from "@phosphor-icons/react";
+import { LocationServices } from "./LocationServices";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
@@ -51,6 +52,7 @@ const { t } = useTranslation("inspector");
 	const tabs = [
 { id: "overview", label: t("inspector.location.overview"), icon: Info },
 { id: "indexing", label: t("inspector.location.indexing"), icon: Gear },
+{ id: "services", label: t("recovery.title"), icon: ArrowsClockwise },
 { id: "jobs", label: t("inspector.location.jobs"), icon: Briefcase },
 { id: "activity", label: t("inspector.location.activity"), icon: ClockCounterClockwise },
 { id: "devices", label: t("inspector.location.devices"), icon: HardDrive },
@@ -70,6 +72,10 @@ const { t } = useTranslation("inspector");
 
 				<TabContent id="indexing" activeTab={activeTab}>
 					<IndexingTab location={location} />
+				</TabContent>
+
+				<TabContent id="services" activeTab={activeTab}>
+					{activeTab === "services" && <LocationServices key={location.id} location={location} />}
 				</TabContent>
 
 				<TabContent id="jobs" activeTab={activeTab}>

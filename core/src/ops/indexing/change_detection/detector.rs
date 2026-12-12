@@ -236,6 +236,9 @@ impl ChangeDetector {
 
 		// Check modification time
 		if let (Some(db_modified), Ok(fs_modified)) = (db_entry.modified, metadata.modified()) {
+			if self.timestamp_precision_ms == 0 {
+				return db_modified != fs_modified;
+			}
 			let db_time = db_modified
 				.duration_since(SystemTime::UNIX_EPOCH)
 				.unwrap_or_default()
@@ -251,6 +254,14 @@ impl ChangeDetector {
 		}
 
 		false
+	}
+
+	/// A reused directory never passes through the insertion path that normally caches its ID.
+	pub(crate) fn directory_ids(&self) -> impl Iterator<Item = (PathBuf, i32)> + '_ {
+		self.path_to_entry
+			.values()
+			.filter(|entry| entry.kind == EntryKind::Directory)
+			.map(|entry| (entry.path.clone(), entry.id))
 	}
 
 	/// Set timestamp precision for comparison (in milliseconds)

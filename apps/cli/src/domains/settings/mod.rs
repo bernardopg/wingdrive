@@ -45,6 +45,9 @@ pub struct SettingsSetArgs {
 	/// Watch locations for file changes
 	#[arg(long)]
 	pub fs_watcher: Option<bool>,
+	/// Recover missed changes in local locations automatically
+	#[arg(long)]
+	pub recovery: Option<bool>,
 	/// Keep library statistics up to date
 	#[arg(long)]
 	pub statistics_listener: Option<bool>,
@@ -114,6 +117,7 @@ impl SettingsSetArgs {
 			networking_enabled: self.networking,
 			volume_monitoring_enabled: self.volume_monitoring,
 			fs_watcher_enabled: self.fs_watcher,
+			recovery_enabled: self.recovery,
 			statistics_listener_enabled: self.statistics_listener,
 			auto_mount_removable: self.auto_mount,
 			job_logging_enabled: self.job_logging,
@@ -181,6 +185,7 @@ fn print_settings(o: &AppConfigOutput) {
 		o.services.volume_monitoring_enabled
 	);
 	println!("fs-watcher: {}", o.services.fs_watcher_enabled);
+	println!("recovery: {}", o.services.recovery_enabled);
 	println!(
 		"statistics-listener: {}",
 		o.services.statistics_listener_enabled

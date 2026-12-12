@@ -167,6 +167,8 @@
 		"appliesNextScan": "These rules apply to locations you add from now on. Locations you already added keep their current index."
 	},
 	"services": {
+		"recovery": "Recover missed changes",
+		"recoveryHint": "Check local indexes after downtime and at each location’s scheduled interval. Manual checks remain available.",
 		"description": "Configure daemon background services.",
 		"restartWarning": "Changes to service settings may require a daemon restart to take effect.",
 		"networking": "Networking",

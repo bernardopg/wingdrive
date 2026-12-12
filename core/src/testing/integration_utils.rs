@@ -221,6 +221,7 @@ impl TestConfigBuilder {
 				networking_enabled: self.networking_enabled,
 				volume_monitoring_enabled: self.volume_monitoring_enabled,
 				fs_watcher_enabled: self.fs_watcher_enabled,
+				recovery_enabled: true,
 				statistics_listener_enabled: self.statistics_listener_enabled,
 				auto_mount_removable: false,
 			},

@@ -36,6 +36,7 @@ impl FileSyncTestSetup {
 				networking_enabled: false,
 				volume_monitoring_enabled: false,
 				fs_watcher_enabled: false,
+				recovery_enabled: false,
 				statistics_listener_enabled: false,
 				auto_mount_removable: false,
 			},

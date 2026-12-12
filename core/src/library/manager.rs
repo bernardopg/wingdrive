@@ -585,6 +585,7 @@ impl LibraryManager {
 
 		// Create library instance
 		let library = Arc::new(Library {
+			recovery: Default::default(),
 			path: path.to_path_buf(),
 			id: config.id,
 			config: Arc::new(RwLock::new(config.clone())),
@@ -747,6 +748,10 @@ impl LibraryManager {
 			path: path.to_path_buf(),
 		});
 
+		let _ = library.recovery.library.set(Arc::downgrade(&library));
+		if let Err(error) = crate::service::Service::start(&library.recovery).await {
+			warn!(%error, "Failed to start offline recovery");
+		}
 		info!("Opened library {} at {:?}", library.id(), path);
 
 		Ok(library)

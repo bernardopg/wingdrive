@@ -80,10 +80,12 @@ pub async fn run_processing_phase(
 	location_id: Uuid,
 	state: &mut IndexerState,
 	ctx: &JobContext<'_>,
-	mode: IndexMode,
+	requested_mode: &IndexMode,
 	location_root_path: &Path,
 	volume_backend: Option<&Arc<dyn crate::volume::VolumeBackend>>,
 ) -> Result<(), JobError> {
+	let mode = requested_mode.inner_mode();
+	let recovery = requested_mode.uses_mtime_pruning();
 	let total_batches = state.entry_batches.len();
 	ctx.log(format!(
 		"Processing phase starting with {} batches",
@@ -104,7 +106,7 @@ pub async fn run_processing_phase(
 		));
 	}
 
-	if total_batches == 0 {
+	if total_batches == 0 && !recovery {
 		ctx.log("No batches to process - transitioning to Aggregation phase");
 		state.phase = crate::ops::indexing::state::Phase::Aggregation;
 		return Ok(());
@@ -188,6 +190,9 @@ pub async fn run_processing_phase(
 		.await;
 
 	let mut change_detector = ChangeDetector::new();
+	if recovery {
+		change_detector.set_timestamp_precision(0);
+	}
 	// Always load existing entries for change detection during reindexing.
 	// This is required to detect moves, modifications, and deletions regardless
 	// of IndexMode. The mode only affects what metadata gets extracted, not
@@ -200,6 +205,8 @@ pub async fn run_processing_phase(
 		"Loaded {} existing entries",
 		change_detector.entry_count()
 	));
+
+	state.entry_id_cache.extend(change_detector.directory_ids());
 
 	// Sort all discovered entries by depth (parents before children) to ensure parent entries
 	// exist in the database before we try to create children with parent_id foreign keys.
@@ -334,6 +341,16 @@ pub async fn run_processing_phase(
 
 			match change {
 				Some(Change::New(_)) => {
+					if recovery
+						&& !entry
+							.path
+							.parent()
+							.is_some_and(|p| state.entry_id_cache.contains_key(p))
+					{
+						return Err(JobError::execution(
+							"Recovery could not resolve the parent directory",
+						));
+					}
 					match DatabaseStorage::create_entry_in_conn(
 						state,
 						&entry,
@@ -354,7 +371,7 @@ pub async fn run_processing_phase(
 							));
 							total_processed += 1;
 
-							if mode >= IndexMode::Content && entry.kind == EntryKind::File {
+							if *mode >= IndexMode::Content && entry.kind == EntryKind::File {
 								state.entries_for_content.push((entry_id, entry.path));
 							}
 
@@ -393,7 +410,7 @@ pub async fn run_processing_phase(
 							total_processed += 1;
 							updated_entry_ids.push(entry_id);
 
-							if mode >= IndexMode::Content && entry.kind == EntryKind::File {
+							if *mode >= IndexMode::Content && entry.kind == EntryKind::File {
 								state.entries_for_content.push((entry_id, entry.path));
 							}
 						}
@@ -433,7 +450,7 @@ pub async fn run_processing_phase(
 							));
 							total_processed += 1;
 
-							if mode >= IndexMode::Content && entry.kind == EntryKind::File {
+							if *mode >= IndexMode::Content && entry.kind == EntryKind::File {
 								state.entries_for_content.push((entry_id, new_path));
 							}
 						}
@@ -634,9 +651,10 @@ pub async fn run_processing_phase(
 				|| {
 					if let Ok(modified) = metadata.modified() {
 						if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-							if let Some(timestamp) =
-								chrono::DateTime::from_timestamp(duration.as_secs() as i64, 0)
-							{
+							if let Some(timestamp) = chrono::DateTime::from_timestamp(
+								duration.as_secs() as i64,
+								duration.subsec_nanos(),
+							) {
 								root_entry.modified_at != timestamp
 							} else {
 								false
@@ -724,6 +742,12 @@ pub async fn run_processing_phase(
 		}
 	}
 
+	if recovery && !state.errors.is_empty() {
+		return Err(JobError::execution(
+			"Incomplete recovery, skipping deletions",
+		));
+	}
+
 	// Handle deleted entries
 	if change_detector.entry_count() > 0 {
 		ctx.log("Checking for deleted entries...");
@@ -736,12 +760,25 @@ pub async fn run_processing_phase(
 			state.seen_paths.iter().cloned().collect();
 		seen_paths.insert(location_root_path.to_path_buf());
 
+		if recovery {
+			crate::service::stale::check_root(ctx.library(), location_id, location_root_path)
+				.await
+				.map_err(|e| JobError::execution(e.to_string()))?;
+		}
 		let deleted = change_detector.find_deleted(&seen_paths);
 
 		if !deleted.is_empty() {
 			ctx.log(format!("Found {} deleted entries", deleted.len()));
 			for change in deleted {
 				if let Change::Deleted { path, entry_id } = change {
+					// A watcher can add a path between discovery and the deletion sweep.
+					if recovery {
+						match tokio::fs::symlink_metadata(&path).await {
+							Ok(_) => continue,
+							Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+							Err(err) => return Err(JobError::execution(err.to_string())),
+						}
+					}
 					// Skip deleting the location root entry - it shouldn't be deleted during indexing
 					if entry_id == location_entry_id {
 						ctx.log(format!(

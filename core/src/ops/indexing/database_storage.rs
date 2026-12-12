@@ -401,13 +401,8 @@ impl DatabaseStorage {
 
 		let modified_at = entry
 			.modified
-			.and_then(|t| {
-				chrono::DateTime::from_timestamp(
-					t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64,
-					0,
-				)
-			})
-			.unwrap_or_else(|| chrono::Utc::now());
+			.map(chrono::DateTime::<chrono::Utc>::from)
+			.unwrap_or_else(chrono::Utc::now);
 		// The file's birth time; filesystems without one fall back to the modification
 		// time, which is never later than the real creation.
 		let created_at = entry
@@ -636,16 +631,7 @@ impl DatabaseStorage {
 		// Update modifiable fields
 		entry_active.size = Set(entry.size as i64);
 		if let Some(modified) = entry.modified {
-			if let Some(timestamp) = chrono::DateTime::from_timestamp(
-				modified
-					.duration_since(std::time::UNIX_EPOCH)
-					.ok()
-					.map(|d| d.as_secs() as i64)
-					.unwrap_or(0),
-				0,
-			) {
-				entry_active.modified_at = Set(timestamp);
-			}
+			entry_active.modified_at = Set(modified.into());
 		}
 		if let Some(timestamp) = entry.created.and_then(|created| {
 			chrono::DateTime::from_timestamp(
@@ -1174,7 +1160,7 @@ impl DatabaseStorage {
 				if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
 					entry_active.modified_at = Set(chrono::DateTime::from_timestamp(
 						duration.as_secs() as i64,
-						0,
+						duration.subsec_nanos(),
 					)
 					.unwrap_or_default());
 				}

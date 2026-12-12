@@ -1,5 +1,15 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Earlier daemon settings broke the CLI after INDEX-009
+
+- The Windows CLI suite on 2026-12-12 reproduced a deserialization failure in `settings_show_hides_the_wingbot_token_and_set_sends_flags` with a settings response missing `recovery_enabled`.
+- The response defaults to false for older daemons. The regression keeps the original payload and verifies the new flag independently. New daemons still enable recovery by default in their local configuration.
+
+## Recovery lost a new file below a reused parent
+
+- Reproduced on 2026-12-12 with `offline_recovery_reconciles_deep_changes_and_keeps_cold_files`. After adding a nested file offline, the database contained the file but the location closure did not include it.
+- Recovery now seeds the directory ID cache when it reuses a parent. The regression checks the new file through the location closure, the deleted file, the edited file, and the IDs of unchanged entries.
+
 ## Remote delete handler panics on every request
 
 - Reproduced on 2026-12-03 in `core/src/service/network/protocol/file_delete.rs`, `FileDeleteProtocolHandler::get_all_allowed_paths`. A handler built with the core context answered a `FileDeleteMessage::Request` for a file inside a library location by panicking with "Cannot block the current thread from within a runtime": it read the library manager with `blocking_read()` and listed libraries and locations with `Handle::current().block_on` while it ran on the Tokio runtime. The request should delete files inside library locations or the configured paths and refuse the rest.

@@ -94,7 +94,8 @@ impl LibraryAction for LocationAddAction {
 		// Add the location using LocationManager
 		let location_manager = LocationManager::new(context.events.as_ref().clone());
 
-		let location_mode = match self.input.mode {
+		let location_mode = match self.input.mode.inner_mode() {
+			IndexMode::Stale(_) => unreachable!(),
 			IndexMode::None => crate::location::IndexMode::None,
 			IndexMode::Shallow => crate::location::IndexMode::Shallow,
 			IndexMode::Content => crate::location::IndexMode::Content,

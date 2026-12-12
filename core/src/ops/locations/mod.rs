@@ -7,6 +7,7 @@ pub mod import;
 pub mod list;
 pub mod remove;
 pub mod rescan;
+pub mod services;
 pub mod suggested;
 pub mod trigger_job;
 pub mod update;

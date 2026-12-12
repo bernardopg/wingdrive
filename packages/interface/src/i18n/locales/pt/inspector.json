@@ -1,4 +1,32 @@
 {
+	"recovery": {
+		"globalOff": "Recuperação automática desativada em Configurações → Serviços.",
+		"title": "Serviços",
+		"loading": "Carregando serviços…",
+		"unavailable": "Serviços indisponíveis neste dispositivo.",
+		"failed": "Não foi possível concluir a solicitação. Verifique a unidade e tente novamente.",
+		"watcher": "Monitorar arquivos",
+		"active": "Monitoramento ativo",
+		"stopped": "Monitoramento parado",
+		"debounce_ms": "Espera por lote (ms)",
+		"automatic": "Recuperar índice automaticamente",
+		"interval_secs": "Verificar a cada (s)",
+		"offline_secs": "Tempo mínimo offline (s)",
+		"never": "Nenhuma verificação ainda",
+		"pruned": "Processamento dispensado em {{percent}}% de {{total}} pastas",
+		"confirm": "Esta localização é grande ou ficou offline por mais de 30 dias. Inicie a verificação manualmente.",
+		"run": "Verificar alterações pendentes",
+		"queued": "Verificação do índice na fila",
+		"sync": "Sincronização na nuvem",
+		"noPairs": "Nenhum par de sincronização para esta pasta.",
+		"state": {
+			"running": "Verificando…",
+			"completed": "Verificação concluída",
+			"failed": "Falha na verificação",
+			"interrupted": "Verificação interrompida",
+			"unknown": "Estado desconhecido"
+		}
+	},
 	"inspector": {
 		"popOut": "Abrir o Inspetor em outra janela",
 		"emptyState": "Selecione um item para ver os detalhes",
