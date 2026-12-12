@@ -10,15 +10,31 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use sea_orm::{DatabaseConnection, DbBackend, FromQueryResult, Statement};
+use sea_orm::{
+	ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, FromQueryResult,
+	QueryFilter, Statement,
+};
 use uuid::Uuid;
 
-use crate::{infra::job::prelude::JobError, ops::indexing::state::IndexerState};
+use crate::{
+	infra::{
+		db::{begin_write, entities::entry},
+		job::prelude::{JobContext, JobError},
+	},
+	ops::indexing::state::{DirEntry, EntryKind, IndexerState, Phase},
+};
 
 #[derive(FromQueryResult)]
-struct Child {
+struct Directory {
 	path: String,
 	parent_modified: DateTime<Utc>,
+	children: String,
+}
+
+// One SQLite row per directory avoids decoding the parent path and timestamp per file.
+#[derive(serde::Deserialize)]
+struct Child {
+	id: i32,
 	name: String,
 	extension: Option<String>,
 	kind: i32,
@@ -28,18 +44,19 @@ struct Child {
 }
 
 #[derive(Default)]
-pub(super) struct Snapshot(HashMap<PathBuf, Vec<Child>>);
+pub(super) struct Snapshot(HashMap<PathBuf, Directory>);
 
 impl Snapshot {
 	pub(super) async fn load(db: &DatabaseConnection, id: Uuid) -> Result<Self, sea_orm::DbErr> {
-		let rows = Child::find_by_statement(Statement::from_sql_and_values(
+		let rows = Directory::find_by_statement(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
-			"SELECT dp.path, p.modified_at AS parent_modified, e.name, e.extension,
-			 e.kind, e.size, e.modified_at, e.inode FROM locations l
+			"SELECT dp.path, p.modified_at AS parent_modified,
+			 json_group_array(json_array(e.id, e.name, e.extension, e.kind, e.size, e.modified_at, e.inode))
+			 FILTER (WHERE e.id IS NOT NULL) AS children FROM locations l
 			 JOIN entry_closure c ON c.ancestor_id = l.entry_id
 			 JOIN directory_paths dp ON dp.entry_id = c.descendant_id
-			 JOIN entries p ON p.id = dp.entry_id JOIN entries e ON e.parent_id = p.id
-			 WHERE l.uuid = ?",
+			 JOIN entries p ON p.id = dp.entry_id LEFT JOIN entries e ON e.parent_id = p.id
+			 WHERE l.uuid = ? GROUP BY p.id",
 			[id.into()],
 		))
 		.all(db)
@@ -48,15 +65,91 @@ impl Snapshot {
 		for mut row in rows {
 			snapshot
 				.0
-				.entry(PathBuf::from(std::mem::take(&mut row.path)))
-				.or_default()
-				.push(row);
+				.insert(PathBuf::from(std::mem::take(&mut row.path)), row);
 		}
 		Ok(snapshot)
 	}
+
+	// Only children of verified parents may be inspected. Bound both the number of
+	// blocking tasks and the work done between indexer interruption checks.
+	async fn verify_tree(&mut self, root: PathBuf) -> Result<Verified, JobError> {
+		let mut result = Verified::default();
+		let mut stack = vec![root];
+		let mut budget = 256;
+		while !stack.is_empty() && budget > 0 {
+			let count = stack.len().min(budget);
+			budget -= count;
+			let width = if count < 8 { 1 } else { 4 };
+			let mut batches: Vec<Vec<_>> = (0..width).map(|_| Vec::new()).collect();
+			for (i, dir) in stack.drain(stack.len() - count..).enumerate() {
+				if let Some(row) = self.0.remove(&dir) {
+					batches[i % width].push((dir, row));
+				} else {
+					result.dirty.push(dir);
+				}
+			}
+			let mut tasks = tokio::task::JoinSet::new();
+			for batch in batches.into_iter().filter(|batch| !batch.is_empty()) {
+				tasks.spawn_blocking(move || {
+					batch
+						.into_iter()
+						.map(|(dir, row)| {
+							let children = serde_json::from_str::<Vec<Child>>(&row.children)
+								.ok()
+								.and_then(|children| verify(&dir, row.parent_modified, children));
+							(dir, children)
+						})
+						.collect::<Vec<_>>()
+				});
+			}
+			while let Some(batch) = tasks.join_next().await {
+				for (dir, children) in batch.map_err(|e| JobError::execution(e.to_string()))? {
+					let Some(children) = children else {
+						result.dirty.push(dir);
+						continue;
+					};
+					result.directories.push(dir);
+					result.edits.extend(children.edits);
+					for (path, kind, size) in children.paths {
+						if kind == 1 {
+							stack.push(path);
+						} else {
+							result.files.push(path);
+							result.bytes += size;
+						}
+					}
+				}
+			}
+		}
+		result.dirty.extend(stack);
+		Ok(result)
+	}
+}
+
+#[derive(Default)]
+struct Verified {
+	edits: Vec<Edit>,
+	directories: Vec<PathBuf>,
+	dirty: Vec<PathBuf>,
+	files: Vec<PathBuf>,
+	bytes: u64,
+}
+
+struct Edit {
+	id: i32,
+	old_size: i64,
+	old_modified: DateTime<Utc>,
+	file: DirEntry,
+}
+
+#[derive(Default)]
+struct CheckedDirectory {
+	paths: Vec<(PathBuf, i32, u64)>,
+	edits: Vec<Edit>,
 }
 
 pub(super) struct Scan {
+	edits: Vec<Edit>,
 	cache: Snapshot,
 	pub scanned: i64,
 	pub pruned: i64,
@@ -66,6 +159,7 @@ impl Scan {
 	pub(super) fn new(cache: Snapshot) -> Self {
 		Self {
 			cache,
+			edits: Vec::new(),
 			scanned: 0,
 			pruned: 0,
 		}
@@ -77,34 +171,190 @@ impl Scan {
 		state: &mut IndexerState,
 	) -> Result<bool, JobError> {
 		self.scanned += 1;
-		let Some(children) = self.cache.0.remove(path) else {
+		if !self.cache.0.contains_key(path) {
 			return Ok(false);
-		};
-		let dir = path.to_owned();
-		let Some(verified) = tokio::task::spawn_blocking(move || verify(&dir, children))
-			.await
-			.map_err(|e| JobError::execution(e.to_string()))?
-		else {
+		}
+		let result = self.cache.verify_tree(path.to_owned()).await?;
+		if result.directories.is_empty() {
 			return Ok(false);
-		};
-		for (child, kind, size) in verified {
-			if kind == 1 {
-				state.dirs_to_walk.push_back(child);
-				state.stats.dirs += 1;
-			} else {
-				state.seen_paths.insert(child);
-				state.stats.files += 1;
-				state.stats.bytes += size;
+		}
+		self.edits.extend(result.edits);
+		self.scanned -= 1;
+		self.pruned += result.directories.len() as i64;
+		state.stats.dirs += (result.directories.len() - 1 + result.dirty.len()) as u64;
+		state.stats.files += result.files.len() as u64;
+		state.stats.bytes += result.bytes;
+		// A complete, verified root never enters the deletion sweep.
+		if self.scanned != 0
+			|| !result.dirty.is_empty()
+			|| !state.dirs_to_walk.is_empty()
+			|| !self.edits.is_empty()
+		{
+			state.seen_paths.extend(result.directories);
+			state.seen_paths.extend(result.files);
+		}
+		state.dirs_to_walk.extend(result.dirty);
+		Ok(true)
+	}
+	pub(super) async fn finish(
+		self,
+		state: &mut IndexerState,
+		ctx: &JobContext<'_>,
+		root: &Path,
+		id: Uuid,
+	) -> Result<(), JobError> {
+		if self.scanned == 0 && self.pruned > 0 {
+			if self.edits.is_empty() {
+				state.phase = Phase::Complete;
+				return Ok(());
+			}
+			// Only an intact namespace permits updating existing files without a deletion sweep.
+			if self.edits.len() <= 96 {
+				ctx.check_interrupt().await?;
+				crate::service::stale::check_root(ctx.library(), id, root)
+					.await
+					.map_err(|e| JobError::execution(e.to_string()))?;
+				if self.apply_edits(ctx, id, root).await? {
+					state
+						.entries_for_content
+						.extend(self.edits.into_iter().map(|edit| (edit.id, edit.file.path)));
+					state.phase = Phase::ContentIdentification;
+					return Ok(());
+				}
 			}
 		}
-		self.scanned -= 1;
-		self.pruned += 1;
+		if !self.edits.is_empty() {
+			state
+				.entry_batches
+				.push(self.edits.into_iter().map(|edit| edit.file).collect());
+		}
+		Ok(())
+	}
+
+	// Commit file metadata and ancestor totals together. A concurrent watcher write
+	// invalidates the delta and sends the whole batch through normal reconciliation.
+	async fn apply_edits(
+		&self,
+		ctx: &JobContext<'_>,
+		location: Uuid,
+		root: &Path,
+	) -> Result<bool, JobError> {
+		let db = ctx.library_db();
+		let now = Utc::now();
+		// Nine parameters per file stay under SQLite's older 999-variable limit.
+		let mut values: Vec<sea_orm::Value> = Vec::with_capacity(self.edits.len() * 9 + 2);
+		let mut deltas: HashMap<&Path, i64> = HashMap::new();
+		for edit in &self.edits {
+			let file = &edit.file;
+			let (Some(parent), Some(name), Some(inode), Some(modified)) = (
+				file.path.parent(),
+				file.path.file_name(),
+				file.inode,
+				file.modified,
+			) else {
+				return Ok(false);
+			};
+			let ancestors = parent.ancestors().take_while(|p| p.starts_with(root));
+			let depth = ancestors.clone().count();
+			if depth == 0 {
+				return Ok(false);
+			}
+			values.extend([
+				sea_orm::Value::from(edit.id),
+				(inode as i64).into(),
+				edit.old_size.into(),
+				edit.old_modified.into(),
+				parent.to_string_lossy().into_owned().into(),
+				name.to_string_lossy().into_owned().into(),
+				(file.size as i64).into(),
+				DateTime::<Utc>::from(modified).into(),
+				(depth as i64).into(),
+			]);
+			let delta = file.size as i64 - edit.old_size;
+			if delta != 0 {
+				for ancestor in ancestors {
+					*deltas.entry(ancestor).or_default() += delta;
+				}
+			}
+		}
+		// Only placeholders are interpolated. All paths, names and metadata are bound.
+		let rows = vec!["(?,?,?,?,?,?,?,?,?)"; self.edits.len()].join(",");
+		values.extend([sea_orm::Value::from(now), location.into()]);
+		let txn = begin_write(db).await?;
+		let update_files = format!(
+			"WITH edits(eid,ino,old_size,old_time,parent,filename,bytes,mtime,levels) AS (VALUES {rows})
+			 UPDATE entries AS e SET size=x.bytes,modified_at=x.mtime,indexed_at=?,content_id=NULL
+			 FROM edits x JOIN directory_paths dp ON dp.path=x.parent
+			 JOIN entry_closure c ON c.descendant_id=dp.entry_id
+			 JOIN locations l ON l.entry_id=c.ancestor_id
+			 WHERE l.uuid=? AND e.id=x.eid AND e.kind=0 AND e.parent_id=dp.entry_id
+			   AND e.inode=x.ino AND e.size=x.old_size AND e.modified_at=x.old_time
+			   AND e.name || CASE WHEN coalesce(e.extension,'')='' THEN '' ELSE '.' || e.extension END=x.filename
+			   AND (SELECT count(*) FROM entry_closure WHERE descendant_id=e.id AND depth>0)=x.levels"
+		);
+		let updated = txn
+			.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				update_files,
+				values,
+			))
+			.await?;
+		if updated.rows_affected() != self.edits.len() as u64 {
+			txn.rollback().await?;
+			return Ok(false);
+		}
+		// A shared ancestor receives the sum once, even when several siblings changed.
+		let mut changes = deltas.into_iter();
+		loop {
+			let batch: Vec<_> = changes.by_ref().take(400).collect();
+			if batch.is_empty() {
+				break;
+			}
+			let rows = vec!["(?,?)"; batch.len()].join(",");
+			let mut args = Vec::with_capacity(batch.len() * 2 + 2);
+			for (path, delta) in &batch {
+				args.push(sea_orm::Value::from(path.to_string_lossy().into_owned()));
+				args.push((*delta).into());
+			}
+			args.extend([sea_orm::Value::from(now), location.into()]);
+			let result = txn
+				.execute_raw(Statement::from_sql_and_values(
+					DbBackend::Sqlite,
+					format!(
+						"WITH changes(path,delta) AS (VALUES {rows})
+				 UPDATE entries AS e SET aggregate_size=e.aggregate_size+x.delta,indexed_at=?
+				 FROM changes x JOIN directory_paths dp ON dp.path=x.path
+				 JOIN entry_closure c ON c.descendant_id=dp.entry_id
+				 JOIN locations l ON l.entry_id=c.ancestor_id
+				 WHERE l.uuid=? AND e.id=dp.entry_id AND e.kind=1 AND e.aggregate_size+x.delta>=0"
+					),
+					args,
+				))
+				.await?;
+			if result.rows_affected() != batch.len() as u64 {
+				txn.rollback().await?;
+				return Ok(false);
+			}
+		}
+		let updated = entry::Entity::find()
+			.filter(entry::Column::Id.is_in(self.edits.iter().map(|edit| edit.id)))
+			.all(&txn)
+			.await?;
+		txn.commit().await?;
+		ctx.library()
+			.sync_recovered_files(&updated, db)
+			.await
+			.map_err(|e| JobError::execution(e.to_string()))?;
 		Ok(true)
 	}
 }
 
-fn verify(dir: &Path, children: Vec<Child>) -> Option<Vec<(PathBuf, i32, u64)>> {
-	let stamp = SystemTime::from(children.first()?.parent_modified);
+fn verify(
+	dir: &Path,
+	parent_modified: DateTime<Utc>,
+	children: Vec<Child>,
+) -> Option<CheckedDirectory> {
+	let stamp = SystemTime::from(parent_modified);
 	let metadata = dir.symlink_metadata().ok()?;
 	if !metadata.is_dir() {
 		return None;
@@ -125,7 +375,10 @@ fn verify(dir: &Path, children: Vec<Child>) -> Option<Vec<(PathBuf, i32, u64)>> 
 	if names.len() != children.len() {
 		return None;
 	}
-	let mut verified = Vec::with_capacity(children.len());
+	let mut verified = CheckedDirectory {
+		paths: Vec::with_capacity(children.len()),
+		edits: Vec::new(),
+	};
 	for child in children {
 		let name = match child.extension {
 			Some(ext) if !ext.is_empty() => format!("{}.{ext}", child.name),
@@ -143,15 +396,40 @@ fn verify(dir: &Path, children: Vec<Child>) -> Option<Vec<(PathBuf, i32, u64)>> 
 				return None;
 			}
 		}
-		if metadata.modified().ok()? != SystemTime::from(child.modified_at) {
-			return None;
-		}
+		let modified = metadata.modified().ok()?;
+		let same_time = modified == SystemTime::from(child.modified_at);
 		match child.kind {
-			0 if metadata.is_file() && metadata.len() == child.size as u64 => (),
-			1 if metadata.is_dir() => (),
+			0 if metadata.is_file() => {
+				if !same_time || metadata.len() != child.size as u64 {
+					// A hard link can change several branches. Recompute those totals together.
+					#[cfg(unix)]
+					{
+						use std::os::unix::fs::MetadataExt;
+						if metadata.nlink() != 1 || child.inode.is_none() {
+							return None;
+						}
+						verified.edits.push(Edit {
+							id: child.id,
+							old_size: child.size,
+							old_modified: child.modified_at,
+							file: DirEntry {
+								path: path.clone(),
+								kind: EntryKind::File,
+								size: metadata.len(),
+								modified: Some(modified),
+								created: metadata.created().ok(),
+								inode: Some(metadata.ino()),
+							},
+						});
+					}
+					#[cfg(not(unix))]
+					return None;
+				}
+			}
+			1 if metadata.is_dir() && same_time => (),
 			_ => return None,
 		}
-		verified.push((path, child.kind, metadata.len()));
+		verified.paths.push((path, child.kind, metadata.len()));
 	}
 	(dir.metadata().ok()?.modified().ok()? == actual).then_some(verified)
 }
@@ -181,6 +459,54 @@ mod tests {
 		}
 	}
 
+	#[tokio::test]
+	async fn recovery_enqueues_only_uncertain_branches() {
+		use crate::domain::addressing::WingPath;
+
+		let root = tempfile::tempdir().unwrap();
+		let nested = root.path().join("nested");
+		std::fs::create_dir(&nested).unwrap();
+		let root_time: DateTime<Utc> = root.path().metadata().unwrap().modified().unwrap().into();
+		let nested_time: DateTime<Utc> = nested.metadata().unwrap().modified().unwrap().into();
+		let snapshot = || {
+			Snapshot(HashMap::from([
+				(
+					root.path().to_owned(),
+					Directory {
+						path: String::new(),
+						parent_modified: root_time,
+						children: serde_json::json!([[1, "nested", null, 1, 0, nested_time, null]])
+							.to_string(),
+					},
+				),
+				(
+					nested.clone(),
+					Directory {
+						path: String::new(),
+						parent_modified: nested_time,
+						children: "[]".to_owned(),
+					},
+				),
+			]))
+		};
+		let mut state = IndexerState::new(&WingPath::local(root.path()));
+		state.dirs_to_walk.clear();
+		let mut scan = Scan::new(snapshot());
+		assert!(scan.prune(root.path(), &mut state).await.unwrap());
+		assert!(state.dirs_to_walk.is_empty());
+		assert_eq!((scan.pruned, scan.scanned), (2, 0));
+
+		// An absent directory snapshot cannot establish that the subtree is unchanged.
+		let mut partial = snapshot();
+		partial.0.remove(&nested);
+		let mut scan = Scan::new(partial);
+		assert!(scan.prune(root.path(), &mut state).await.unwrap());
+		assert_eq!(
+			state.dirs_to_walk.into_iter().collect::<Vec<_>>(),
+			vec![nested]
+		);
+	}
+
 	#[test]
 	fn matching_directory_times_do_not_hide_new_names_or_in_place_writes() {
 		let dir = tempfile::tempdir().unwrap();
@@ -190,8 +516,7 @@ mod tests {
 		let modified = file.metadata().unwrap().modified().unwrap();
 		let rows = || {
 			vec![Child {
-				path: dir.path().display().to_string(),
-				parent_modified: stamp.into(),
+				id: 1,
 				name: "same".into(),
 				extension: Some("txt".into()),
 				kind: 0,
@@ -200,8 +525,8 @@ mod tests {
 				inode: None,
 			}]
 		};
-		assert!(verify(dir.path(), rows()).is_some());
-		assert!(verify(dir.path(), Vec::new()).is_none());
+		assert!(verify(dir.path(), stamp.into(), rows()).is_some());
+		assert!(verify(dir.path(), stamp.into(), Vec::new()).is_none());
 		std::fs::write(&file, "xyz").unwrap();
 		std::fs::File::options()
 			.write(true)
@@ -209,7 +534,7 @@ mod tests {
 			.unwrap()
 			.set_modified(modified + std::time::Duration::from_millis(20))
 			.unwrap();
-		assert!(verify(dir.path(), rows()).is_none());
+		assert!(verify(dir.path(), stamp.into(), rows()).is_none());
 		std::fs::File::options()
 			.write(true)
 			.open(&file)
@@ -217,6 +542,6 @@ mod tests {
 			.set_modified(modified)
 			.unwrap();
 		std::fs::write(dir.path().join("new.txt"), "new").unwrap();
-		assert!(verify(dir.path(), rows()).is_none());
+		assert!(verify(dir.path(), stamp.into(), rows()).is_none());
 	}
 }

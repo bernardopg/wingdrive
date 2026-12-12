@@ -891,3 +891,100 @@ async fn test_volume_tracked_while_indexing_reaches_the_peer() -> anyhow::Result
 
 	Ok(())
 }
+
+#[tokio::test]
+async fn offline_recovery_waits_for_sync_and_only_the_owner_publishes_changes() -> anyhow::Result<()>
+{
+	use wing_core::service::{
+		stale::{status, trigger},
+		sync::state::DeviceSyncState,
+	};
+
+	let harness = TwoDeviceHarnessBuilder::new("recovery_owner")
+		.await?
+		.build()
+		.await?;
+	let files = tempfile::tempdir()?;
+	tokio::fs::write(files.path().join("before.txt"), "before").await?;
+	let id = harness
+		.add_and_index_location_alice(files.path().to_str().unwrap(), "Owned")
+		.await?;
+	harness.wait_for_sync(Duration::from_secs(30)).await?;
+	let alice = &harness.library_alice;
+	let bob = &harness.library_bob;
+	assert!(entities::location::Entity::find()
+		.filter(entities::location::Column::Uuid.eq(id))
+		.one(bob.db().conn())
+		.await?
+		.is_some());
+	assert!(trigger(bob, id)
+		.await
+		.unwrap_err()
+		.to_string()
+		.contains("not on this device"));
+	let peer = alice.sync_service().unwrap().peer_sync();
+	tokio::fs::write(files.path().join("recovered.txt"), "after").await?;
+	for state in [
+		DeviceSyncState::Backfilling {
+			peer: harness.device_bob_id,
+			progress: 50,
+		},
+		DeviceSyncState::CatchingUp { buffered_count: 1 },
+	] {
+		peer.set_state_for_test(state).await;
+		assert!(trigger(alice, id)
+			.await
+			.unwrap_err()
+			.to_string()
+			.contains("synchronizing"));
+		assert!(status(alice, id).await?.status.is_none());
+	}
+	peer.set_state_for_test(DeviceSyncState::Ready).await;
+	let recover = async || -> anyhow::Result<()> {
+		trigger(alice, id).await?;
+		tokio::time::timeout(Duration::from_secs(30), async {
+			loop {
+				match status(alice, id).await?.status.as_deref() {
+					Some("completed") => return Ok::<_, anyhow::Error>(()),
+					Some("failed") => anyhow::bail!("Owner recovery failed"),
+					_ => tokio::time::sleep(Duration::from_millis(50)).await,
+				}
+			}
+		})
+		.await??;
+		harness.wait_for_sync(Duration::from_secs(30)).await?;
+		Ok(())
+	};
+	recover().await?;
+	let mut uuids = Vec::new();
+	for library in [alice, bob] {
+		let rows = entities::entry::Entity::find()
+			.filter(entities::entry::Column::Name.eq("recovered"))
+			.all(library.db().conn())
+			.await?;
+		assert_eq!(rows.len(), 1);
+		assert!(rows[0].content_id.is_some());
+		uuids.push(rows[0].uuid.unwrap());
+	}
+	assert_eq!(uuids[0], uuids[1]);
+	let by_id =
+		|| entities::entry::Entity::find().filter(entities::entry::Column::Uuid.eq(uuids[0]));
+	let previous = by_id().one(bob.db().conn()).await?.unwrap().content_id;
+	tokio::fs::write(files.path().join("recovered.txt"), "edited while offline").await?;
+	tokio::fs::write(files.path().join("before.txt"), "another edit").await?;
+	recover().await?;
+	let synced = by_id().one(bob.db().conn()).await?.unwrap();
+	assert_eq!(synced.size, 20);
+	let second = entities::entry::Entity::find()
+		.filter(entities::entry::Column::Name.eq("before"))
+		.one(bob.db().conn())
+		.await?
+		.unwrap();
+	assert_eq!(second.size, 12);
+	assert!(second.content_id.is_some());
+	assert!(synced.content_id.is_some() && synced.content_id != previous);
+	tokio::fs::remove_file(files.path().join("recovered.txt")).await?;
+	recover().await?;
+	assert!(by_id().one(bob.db().conn()).await?.is_none());
+	Ok(())
+}

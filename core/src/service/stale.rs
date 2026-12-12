@@ -1,9 +1,10 @@
 //! # Offline index recovery
 //!
-//! One scheduler multiplexes location deadlines so reconnecting multiple drives
-//! cannot launch a full set of simultaneous walks. Only the owner scans a path.
+//! Each location has an independent timer. Automatic scans share a library permit
+//! so a reconnect cannot start several walks at once. Only the owner scans a path.
 
 use std::{
+	collections::HashMap,
 	path::{Path, PathBuf},
 	sync::{Arc, Weak},
 	time::Duration,
@@ -95,6 +96,16 @@ async fn root(library: &Library, loc: &location::Model) -> Result<PathBuf> {
 }
 
 pub(crate) async fn check_root(library: &Library, id: Uuid, path: &Path) -> Result<()> {
+	if let Some(sync) = library.sync_service() {
+		ensure!(
+			!sync.peer_sync().state().await.should_buffer(),
+			"Recovery deferred while synchronizing library state"
+		);
+	}
+	check_volume(library, id, path).await
+}
+
+async fn check_volume(library: &Library, id: Uuid, path: &Path) -> Result<()> {
 	let loc = local(library, id).await?;
 	ensure!(
 		loc.index_mode != "none" && root(library, &loc).await? == path,
@@ -173,24 +184,11 @@ pub async fn update(library: &Library, id: Uuid, cfg: RecoverySettings) -> Resul
 	let old = settings(db, id).await?;
 	db.execute_raw(sql("UPDATE location_watcher_state SET watcher_enabled=?, debounce_ms=?, recovery_enabled=?, interval_secs=?, offline_secs=? WHERE location_id=?",
 		[cfg.watcher_enabled.into(), cfg.debounce_ms.into(), cfg.recovery_enabled.into(), cfg.interval_secs.into(), cfg.offline_secs.into(), loc.id.into()])).await?;
-	if old.watcher_enabled != cfg.watcher_enabled || old.debounce_ms != cfg.debounce_ms {
-		if let Some(watcher) = library.core_context().get_fs_watcher().await {
-			watcher.unwatch_location(id).await?;
-			if cfg.watcher_enabled && loc.index_mode != "none" {
-				let path = root(library, &loc).await?;
-				if check_root(library, id, &path).await.is_ok() {
-					watcher
-						.watch_location(LocationMeta {
-							id,
-							library_id: library.id(),
-							root_path: path,
-							rule_toggles: Default::default(),
-						})
-						.await?;
-				}
-			}
-		}
-	}
+	library
+		.recovery
+		.coordinator
+		.apply(library, &loc, &cfg, old.debounce_ms != cfg.debounce_ms)
+		.await?;
 	library.recovery.wake.notify_one();
 	status(library, id).await
 }
@@ -224,10 +222,15 @@ pub(crate) async fn watcher_event(db: &DatabaseConnection, id: Uuid, failed: boo
 }
 
 pub async fn trigger(library: &Arc<Library>, id: Uuid) -> Result<Uuid> {
-	detect_stale(library, id, "manual").await
+	detect_stale(library, id, "manual", None).await
 }
 
-async fn detect_stale(library: &Arc<Library>, id: Uuid, trigger: &'static str) -> Result<Uuid> {
+async fn detect_stale(
+	library: &Arc<Library>,
+	id: Uuid,
+	trigger: &'static str,
+	permit: Option<tokio::sync::OwnedMutexGuard<()>>,
+) -> Result<Uuid> {
 	let _guard = library.recovery.dispatch.lock().await;
 	ensure!(library.recovery.is_running(), "Recovery service stopped");
 	ensure!(
@@ -238,7 +241,13 @@ async fn detect_stale(library: &Arc<Library>, id: Uuid, trigger: &'static str) -
 	if trigger != "manual" {
 		let state = load_status(library.db().conn(), &loc).await?;
 		ensure!(
-			state.settings.recovery_enabled && !state.needs_confirmation,
+			state
+				.due(
+					Utc::now().timestamp(),
+					loc.last_scan_at.unwrap_or(loc.created_at).timestamp()
+				)
+				.is_some()
+				&& automatic_enabled(library).await?,
 			"Automatic recovery disabled"
 		);
 	}
@@ -284,6 +293,7 @@ async fn detect_stale(library: &Arc<Library>, id: Uuid, trigger: &'static str) -
 	while monitors.try_join_next().is_some() {}
 	let library = library.clone();
 	monitors.spawn(async move {
+		let _permit = permit;
 		let success = handle.wait().await.is_ok();
 		crate::location::monitor_indexing_job(
 			handle,
@@ -321,14 +331,148 @@ pub struct StaleDetectionService {
 	monitors: Mutex<tokio::task::JoinSet<()>>,
 	pub(crate) dispatch: Mutex<()>,
 	wake: Arc<Notify>,
+	coordinator: ServiceCoordinator,
 }
 
-impl StaleDetectionService {
-	async fn tick(library: &Arc<Library>) -> Result<()> {
-		let db = library.db().conn();
-		let dir = library.core_context().data_dir.clone();
-		let config = tokio::task::spawn_blocking(move || AppConfig::load_from(&dir)).await??;
+async fn automatic_enabled(library: &Library) -> Result<bool> {
+	let dir = library.core_context().data_dir.clone();
+	Ok(
+		tokio::task::spawn_blocking(move || AppConfig::load_from(&dir))
+			.await??
+			.services
+			.recovery_enabled,
+	)
+}
 
+#[derive(Default)]
+struct ServiceCoordinator {
+	workers: Mutex<HashMap<Uuid, LocationWorker>>,
+	automatic: Arc<Mutex<()>>,
+}
+
+struct LocationWorker {
+	task: JoinHandle<()>,
+	wake: Arc<Notify>,
+}
+
+impl Drop for LocationWorker {
+	fn drop(&mut self) {
+		self.task.abort();
+	}
+}
+
+impl ServiceCoordinator {
+	async fn apply(
+		&self,
+		library: &Library,
+		loc: &location::Model,
+		cfg: &RecoverySettings,
+		restart: bool,
+	) -> Result<()> {
+		let id = loc.uuid;
+		let enabled = loc.index_mode != "none";
+		if let Some(watcher) = library
+			.core_context()
+			.get_fs_watcher()
+			.await
+			.filter(|w| w.is_running())
+		{
+			let registered = watcher.watched_locations().await.iter().any(|m| m.id == id);
+			let path = root(library, loc).await.ok();
+			let available = match &path {
+				Some(path) if enabled && cfg.watcher_enabled => {
+					check_volume(library, id, path).await.is_ok()
+				}
+				_ => false,
+			};
+			if registered && (!available || restart) {
+				watcher.unwatch_location(id).await?;
+			}
+			if available && (!registered || restart) {
+				watcher
+					.watch_location(LocationMeta {
+						id,
+						library_id: library.id(),
+						root_path: path.context("Missing location root")?,
+						rule_toggles: Default::default(),
+					})
+					.await?;
+			}
+		}
+		let mut workers = self.workers.lock().await;
+		if !enabled || !cfg.recovery_enabled {
+			workers.remove(&id);
+		} else if let Some(worker) = workers.get(&id) {
+			worker.wake.notify_one();
+		} else {
+			let weak = library
+				.recovery
+				.library
+				.get()
+				.context("Missing library")?
+				.clone();
+			let wake = Arc::new(Notify::new());
+			let signal = wake.clone();
+			let slot = self.automatic.clone();
+			let task = tokio::spawn(async move {
+				loop {
+					let Some(lib) = weak.upgrade() else { break };
+					let delay = match Self::check(&lib, id, &slot).await {
+						Ok(delay) => delay,
+						Err(error) => {
+							tracing::debug!(%id,%error,"Recovery deferred");
+							30
+						}
+					};
+					drop(lib);
+					tokio::select! { _ = signal.notified() => (), _ = tokio::time::sleep(Duration::from_secs(delay)) => () }
+				}
+			});
+			workers.insert(id, LocationWorker { task, wake });
+		}
+		Ok(())
+	}
+
+	async fn check(library: &Arc<Library>, id: Uuid, slot: &Arc<Mutex<()>>) -> Result<u64> {
+		let loc = local(library, id).await?;
+		let db = library.db().conn();
+		let state = load_status(db, &loc).await?;
+		if state.status.as_deref() == Some("running")
+			|| !state.settings.recovery_enabled
+			|| state.needs_confirmation
+		{
+			return Ok(30);
+		}
+		let path = root(library, &loc).await?;
+		if check_root(library, id, &path).await.is_err() {
+			if !state.pending {
+				db.execute_raw(sql(
+					"UPDATE location_watcher_state SET pending=1 WHERE location_id=?",
+					[loc.id.into()],
+				))
+				.await?;
+			}
+			return Ok(30);
+		}
+		let now = Utc::now().timestamp();
+		let baseline = loc.last_scan_at.unwrap_or(loc.created_at).timestamp();
+		if let Some(trigger) = state.due(now, baseline) {
+			if automatic_enabled(library).await? {
+				let permit = slot.clone().lock_owned().await;
+				detect_stale(library, id, trigger, Some(permit)).await?;
+			}
+			return Ok(30);
+		}
+		let deadline = state.last_run.unwrap_or(baseline) + i64::from(state.settings.interval_secs);
+		Ok(if deadline > now {
+			(deadline - now) as u64
+		} else {
+			30
+		})
+	}
+
+	async fn reconcile(&self, library: &Arc<Library>) -> Result<()> {
+		let db = library.db().conn();
 		let Some(device) = device::Entity::find()
 			.filter(device::Column::Uuid.eq(library.core_context().device_manager.device_id()?))
 			.one(db)
@@ -338,87 +482,27 @@ impl StaleDetectionService {
 		};
 		let locations = location::Entity::find()
 			.filter(location::Column::DeviceId.eq(device.id))
-			.filter(location::Column::IndexMode.ne("none"))
 			.all(db)
 			.await?;
-		let watcher = library
-			.core_context()
-			.get_fs_watcher()
-			.await
-			.filter(|w| w.is_running());
-		let watched = if let Some(w) = &watcher {
-			w.watched_locations().await
-		} else {
-			Vec::new()
-		};
-		let mut due = Vec::new();
-		let mut busy = false;
+		self.workers.lock().await.retain(|id, worker| {
+			!worker.task.is_finished() && locations.iter().any(|loc| loc.uuid == *id)
+		});
 		for loc in locations {
-			let state = load_status(db, &loc).await?;
-			if state.status.as_deref() == Some("running") {
-				busy = true;
-				continue;
-			}
-			if !state.settings.watcher_enabled && !state.settings.recovery_enabled {
-				continue;
-			}
-			let Ok(path) = root(library, &loc).await else {
+			let _guard = library.recovery.dispatch.lock().await;
+			let Ok(cfg) = settings(db, loc.uuid).await else {
 				continue;
 			};
-			let registered = watched.iter().any(|meta| meta.id == loc.uuid);
-			if check_root(library, loc.uuid, &path).await.is_err() {
-				if registered {
-					if let Some(w) = &watcher {
-						w.unwatch_location(loc.uuid).await?;
-					}
-				}
-				if !state.pending {
-					db.execute_raw(sql(
-						"UPDATE location_watcher_state SET pending=1 WHERE location_id=?",
-						[loc.id.into()],
-					))
-					.await?;
-				}
-				continue;
-			}
-			if let Some(w) = &watcher {
-				if state.settings.watcher_enabled && !registered {
-					let _guard = library.recovery.dispatch.lock().await;
-					if settings(db, loc.uuid)
-						.await
-						.is_ok_and(|s| s.watcher_enabled)
-					{
-						w.watch_location(LocationMeta {
-							id: loc.uuid,
-							library_id: library.id(),
-							root_path: path,
-							rule_toggles: Default::default(),
-						})
-						.await?;
-					}
-				}
-			}
-			if !config.services.recovery_enabled {
-				continue;
-			}
-			if let Some(trigger) = state.due(
-				Utc::now().timestamp(),
-				loc.last_scan_at.unwrap_or(loc.created_at).timestamp(),
-			) {
-				due.push((state.last_run, loc.uuid, trigger));
-			}
-		}
-		if busy {
-			return Ok(());
-		}
-		due.sort_unstable();
-		for (_, id, trigger) in due {
-			match detect_stale(library, id, trigger).await {
-				Ok(_) => break,
-				Err(error) => tracing::debug!(%id,%error,"Recovery deferred"),
+			if let Err(error) = self.apply(library, &loc, &cfg, false).await {
+				tracing::warn!(%error,id=%loc.uuid,"Could not apply location services");
 			}
 		}
 		Ok(())
+	}
+}
+
+impl StaleDetectionService {
+	pub(crate) async fn remove_worker(&self, id: Uuid) {
+		self.coordinator.workers.lock().await.remove(&id);
 	}
 }
 
@@ -460,7 +544,7 @@ impl Service for StaleDetectionService {
 		*task = Some(tokio::spawn(async move {
 			loop {
 				let Some(lib) = weak.upgrade() else { break };
-				if let Err(error) = Self::tick(&lib).await {
+				if let Err(error) = lib.recovery.coordinator.reconcile(&lib).await {
 					tracing::warn!(%error, "Recovery check failed");
 				}
 				drop(lib);
@@ -476,6 +560,7 @@ impl Service for StaleDetectionService {
 			task.abort();
 			let _ = task.await;
 			let _guard = self.dispatch.lock().await;
+			self.coordinator.workers.lock().await.clear();
 			self.monitors.lock().await.shutdown().await;
 			if let Some(lib) = self.library.get().and_then(Weak::upgrade) {
 				if let Some(watcher) = lib.core_context().get_fs_watcher().await {

@@ -447,10 +447,7 @@ pub(crate) async fn recover(
 		));
 	}
 	crate::service::stale::record_counts(ctx.library_db(), id, scan.scanned, scan.pruned).await;
-	if scan.scanned == 0 && scan.pruned > 0 {
-		state.phase = crate::ops::indexing::state::Phase::Complete;
-	}
-	Ok(())
+	scan.finish(state, ctx, root, id).await
 }
 
 /// Single-threaded directory traversal fallback for concurrency = 1.

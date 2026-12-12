@@ -4117,7 +4117,7 @@ export type ServiceConfigOutput = {
 	networking_enabled: boolean,
 	volume_monitoring_enabled: boolean,
 	fs_watcher_enabled: boolean,
-	recovery_enabled: boolean,
+	recovery_enabled?: boolean,
 	statistics_listener_enabled: boolean,
 	/**  Older daemons do not send it; they did not mount drives either. */
 	auto_mount_removable?: boolean,

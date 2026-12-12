@@ -74,6 +74,7 @@ impl LibraryAction for LocationRemoveAction {
 			.await
 			.map_err(|e| ActionError::Internal(e.to_string()))?;
 
+		library.recovery.remove_worker(self.input.location_id).await;
 		Ok(LocationRemoveOutput::new(self.input.location_id, None))
 	}
 

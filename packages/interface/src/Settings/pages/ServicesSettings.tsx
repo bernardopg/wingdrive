@@ -83,8 +83,8 @@ export function ServicesSettings() {
         <SwitchRow
           label={t("services.recovery")}
           hint={t("services.recoveryHint")}
-          checked={services?.recovery_enabled ?? true}
-          disabled={!config || isSaving}
+          checked={services?.recovery_enabled ?? false}
+          disabled={services?.recovery_enabled === undefined || isSaving}
           onChange={(value) => save({ recovery_enabled: value })}
         />
         <SwitchRow

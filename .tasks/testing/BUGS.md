@@ -1,5 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Earlier daemon settings broke the CLI after INDEX-009
+
+- The Windows CLI suite on 2026-12-12 reproduced a deserialization failure in `settings_show_hides_the_wingbot_token_and_set_sends_flags` with a settings response missing `recovery_enabled`.
+- The response defaults to false for older daemons. The regression keeps the original payload and verifies the new flag independently. New daemons still enable recovery by default in their local configuration.
+
 ## Recovery lost a new file below a reused parent
 
 - Reproduced on 2026-12-12 with `offline_recovery_reconciles_deep_changes_and_keeps_cold_files`. After adding a nested file offline, the database contained the file but the location closure did not include it.

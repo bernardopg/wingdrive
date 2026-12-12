@@ -17,13 +17,28 @@ sprint: S10
 
 The sections below describe the original proposal. See `docs/core/indexing.mdx` for the implemented behavior.
 
-Validation for [PR #718](https://github.com/bernardopg/wingdrive/pull/718) passed 37 integration tests across indexing reconciliation, index verification and database migration, six focused unit tests, 32 interface tests and the separate timing run. Clippy passed for wing-core and wing-cli with warnings denied. Changed Rust files passed rustfmt. The workspace formatting check reported existing differences in CLI coverage, Tauri admin code and wing-elevate.
+[PR #718](https://github.com/bernardopg/wingdrive/pull/718) adds recovery without relying on directory timestamps alone.
 
-- `core/src/service/stale.rs` schedules individual deadlines on a shared library task. It submits one automatic recovery at a time. The library owner runs the check and normal indexing publishes changes. There is no separate distributed lock or per-location task.
-- `core/src/ops/indexing/phases/recovery.rs` checks immediate names, metadata and directory timestamps. A parent timestamp cannot establish that grandchildren are unchanged. Reuse skips index processing but still checks nested folders. The snapshot is linear in indexed entries with constant-time average lookup per directory.
-- `cargo test -p wing-core --test indexing_database_reconciliation_test offline_recovery` covers offline edits, nested additions, deletions, stable IDs, closure integrity, detached roots, configuration, restart and the million-file prompt. The size threshold uses a synthetic count. A renamed root simulates disconnection.
-- `RUST_LOG=indexing_database_reconciliation_test=info cargo test -p wing-core --test indexing_database_reconciliation_test offline_recovery_benchmark -- --ignored --nocapture` checked 1,000 unchanged files in 50 folders. Full versus recovery times in milliseconds were 391.9/38.8, 253.1/30.1 and 352.9/206.3. This does not establish a 10x lower bound.
-- `bun run typecheck` and the Inspector and Settings suites passed. The isolated Chromium panel used mock query responses. The final recording passed sim-fps with 184 frames and no drops. Earlier captures dropped frames. A live desktop-to-daemon run, physical unplug and a two-device exercise remain unverified.
+- In `core/src/service/stale.rs`, `ServiceCoordinator` applies watcher settings and creates, wakes or removes a worker per enabled local location. Each worker uses its own deadline. A shared permit bounds automatic work to one walk per library. The test `offline_recovery_applies_independent_worker_deadlines_and_disable` covers independent deadlines, disable and re-enable on two locations.
+- In `core/src/ops/indexing/phases/recovery.rs`, the snapshot groups children by directory. Up to four blocking tasks verify sibling folders. Verified subtrees skip regular discovery. Missing cache rows return to the discovery queue. The test `recovery_enqueues_only_uncertain_branches` exercises both cases. `offline_recovery_reconciles_deep_changes_and_keeps_cold_files` covers changes under a parent with unchanged mtime, stable IDs, closure integrity and a second walk with five pruned directories and zero rescanned.
+- `offline_recovery_waits_for_sync_and_only_the_owner_publishes_changes` runs two cores, separate databases and a mock transport. The non-owner rejects recovery. The owner defers while backfilling or catching up. The peer receives the created entry with the same UUID, two in-place edits with content links and a deletion. No physical devices or network services were used.
+- Restart and consent tests simulate a disconnected root by renaming it and use a synthetic million-file count. The UI tests use mocked RPC responses. A physical drive unplug and live desktop-to-daemon operation were not exercised.
+- The Windows and Linux CLI jobs on the previous revision reproduced a missing `recovery_enabled` response field. The response now defaults to false for legacy daemons. The CLI suite passed locally with 761 tests. The generated client marks the field optional. The settings test checks a disabled legacy switch. Chromium recorded 153 frames with no drops in the settings interaction.
+
+Local validation passed 49 integration tests in the reconciliation, verification, migration and realtime sync suites, seven targeted core unit tests, 761 CLI tests, 32 interface tests, generated TypeScript checks, Clippy with warnings denied for core and CLI, and formatting for changed Rust files.
+
+### Measured recovery performance
+
+The manual benchmark uses a temporary local Linux tree with 1,000 files in 50 directories, shallow indexing and the unoptimized test profile. It times both jobs through dispatch and completion, alternating order. Each series discards one warm-up pair and takes the median of the nine remaining paired speedups. After each job it checks file count, edited sizes and the root aggregate when edits are present.
+
+| Files edited before each job | Median paired speedup | Repeat with 10x assertion for every series |
+| --- | --- | --- |
+| 0, three independent series | 19.88x, 22.93x, 22.68x | 22.96x, 24.07x, 23.05x |
+| 1 | 14.50x | 15.65x |
+| 5 | 15.14x | 14.54x |
+| 50 | 11.11x | 10.08x |
+
+Run `RUST_LOG=indexing_database_reconciliation_test=info WING_RECOVERY_BENCH_CHANGES=5 cargo test -p wing-core --test indexing_database_reconciliation_test offline_recovery_benchmark -- --ignored --nocapture`. Repeat with 0, 1 and 50. The 10x target is a median for the specified workload. Individual pairs fell below 10x. No 1,000x result, per-run minimum, physical disk or cross-platform speed guarantee was established. The timing test stays opt-in to avoid failures from shared CI load.
 
 ## Executive Summary
 
@@ -954,7 +969,7 @@ export function LocationServiceSettings({ locationId }: { locationId: string }) 
 - [x] All existing match statements updated for Stale variant
 - [x] Discovery phase queries database for directory mtimes via `directory_paths` join
 - [x] Modified time comparison with 1-second tolerance
-- [ ] Directories with matching mtimes are skipped (not enqueued)
+- [x] Directories with matching mtimes are skipped (not enqueued)
 - [x] Statistics track directories pruned vs scanned
 - [x] Works with `directory_paths` cache for O(1) lookups
 - [x] Handles missing database entries gracefully (doesn't prune)
@@ -967,7 +982,7 @@ export function LocationServiceSettings({ locationId }: { locationId: string }) 
 - [x] Spawns IndexerJob with `IndexMode::Stale(Box::new(location.index_mode))`
 - [x] Respects location's configured indexing depth (Shallow/Content/Deep)
 - [x] `should_detect_stale()` checks watcher state and thresholds
-- [ ] Creates per-location workers with custom intervals
+- [x] Creates per-location workers with custom intervals
 - [x] Workers check periodically based on config
 - [x] Spawns jobs when staleness detected
 - [x] Records runs in `stale_detection_runs` table
@@ -976,7 +991,7 @@ export function LocationServiceSettings({ locationId }: { locationId: string }) 
 ### Service Settings Architecture
 - [x] Database schema supports per-location service config
 - [x] Domain models for all service settings
-- [ ] ServiceCoordinator applies settings to services
+- [x] ServiceCoordinator applies settings to services
 - [x] Default settings initialized on location creation
 - [x] Settings persisted and loaded correctly
 
@@ -1011,7 +1026,7 @@ export function LocationServiceSettings({ locationId }: { locationId: string }) 
 - [x] Pruning efficiency displayed (e.g., "Pruned 90% of directories")
 
 ### Performance
-- [ ] Pruning provides 10-1000x speedup depending on change density
+- [x] Pruning provides 10-1000x speedup depending on change density (measured median range 10.08x to 24.07x on the local fixture, see evidence above)
 - [x] Doesn't block app startup
 - [x] Large locations (1M+ files) prompt user before auto-scan
 - [x] Per-location workers don't overwhelm system
@@ -1020,7 +1035,7 @@ export function LocationServiceSettings({ locationId }: { locationId: string }) 
 ### Edge Cases
 - [x] External drive unmounted - skips stale detection
 - [x] Very long offline period - prompts user
-- [ ] Multiple devices with same location - coordinate via sync
+- [x] Multiple devices with same location - coordinate via sync
 - [x] Location with no previous index - doesn't prune (safe default)
 - [x] Crashed watcher - triggers stale detection on next startup
 - [x] Database query failure - doesn't prune (safe default)
@@ -1105,7 +1120,7 @@ async fn test_stale_detection_without_pruning_scans_all() {
 
 ## Performance Characteristics
 
-### Modified-Time Pruning Efficiency
+### Original estimates for modified-time pruning
 
 | Scenario | Files in Location | Files Changed | Traditional Scan | With Pruning | Speedup |
 |----------|-------------------|---------------|------------------|--------------|---------|
@@ -1114,7 +1129,7 @@ async fn test_stale_detection_without_pruning_scans_all() {
 | Multiple dirs | 1,000,000 | 10,000 | 1,000,000 | ~50,000 | 20x |
 | No changes | 1,000,000 | 0 | 1,000,000 | ~1,000 | 1000x |
 
-**Key Insight**: Pruning provides 10-1000x speedup depending on change density. Best case (no changes) only needs to check top-level directories.
+These are original estimates, not measurements. Checking only the top directory would miss changes below it. See the measured results above.
 
 ## Visualization for Marketing/Documentation
 

@@ -395,7 +395,8 @@ async fn offline_recovery_reconciles_deep_changes_and_keeps_cold_files() -> Resu
 		.await??;
 		assert_eq!(result.status.as_deref(), Some("completed"), "{result:?}");
 		if pass == 1 {
-			assert!(result.pruned.unwrap_or_default() > 0, "{result:?}");
+			assert_eq!(result.pruned, Some(5), "{result:?}");
+			assert_eq!(result.scanned, Some(0), "{result:?}");
 		}
 		let rows = loc.get_all_entries().await?;
 		assert!(
@@ -530,27 +531,120 @@ async fn offline_recovery_benchmark() -> Result<()> {
 		}
 	}
 	let loc = tree.index("Benchmark", IndexMode::Shallow).await?;
-	for pass in 0..3 {
-		let start = Instant::now();
-		loc.reindex().await?;
-		let full = start.elapsed();
-		let start = Instant::now();
-		let job = IndexerJob::from_location(
-			loc.uuid,
-			WingPath::local(&loc.path),
-			Depth::Stale(Box::new(Depth::Shallow)),
-		);
-		let output = harness.library.jobs().dispatch(job).await?.wait().await?;
-		let recovery = start.elapsed();
-		assert_eq!(output.as_indexed().unwrap().total_files, 1000);
-		assert_eq!(loc.count_files().await?, 1000);
-		tracing::info!(
-			pass,
-			?full,
-			?recovery,
-			speedup = full.as_secs_f64() / recovery.as_secs_f64(),
-			"Offline index benchmark"
-		);
+	let changed = std::env::var("WING_RECOVERY_BENCH_CHANGES")
+		.unwrap_or_else(|_| "0".to_owned())
+		.parse::<usize>()?;
+	assert!(changed <= 50);
+	let mut version = 0;
+	let mut ratios = Vec::new();
+	for pass in 0..10 {
+		let mut elapsed = [std::time::Duration::ZERO; 2];
+		// Alternate ordering so neither job consistently benefits from a warm filesystem cache.
+		for index in [pass % 2, 1 - pass % 2] {
+			let mode = if index == 0 {
+				Depth::Shallow
+			} else {
+				Depth::Stale(Box::new(Depth::Shallow))
+			};
+			version += 1;
+			for dir in 0..changed {
+				tree.write_file(&format!("dir{dir}/file0.txt"), &"x".repeat(10 + version))
+					.await?;
+			}
+			let start = Instant::now();
+			let job = IndexerJob::from_location(loc.uuid, WingPath::local(&loc.path), mode);
+			let output = harness.library.jobs().dispatch(job).await?.wait().await?;
+			elapsed[index] = start.elapsed();
+			assert_eq!(output.as_indexed().unwrap().total_files, 1000);
+			assert_eq!(loc.count_files().await?, 1000);
+			if changed > 0 {
+				let root = entry::Entity::find_by_id(loc.entry_id.unwrap())
+					.one(harness.library.db().conn())
+					.await?
+					.unwrap();
+				assert_eq!(root.aggregate_size, (4000 + changed * (6 + version)) as i64);
+				assert_eq!(
+					entry::Entity::find()
+						.filter(entry::Column::Name.eq("file0"))
+						.filter(entry::Column::Size.eq((10 + version) as i64))
+						.count(harness.library.db().conn())
+						.await?,
+					changed as u64
+				);
+			}
+		}
+		let [full, recovery] = elapsed;
+		let speedup = full.as_secs_f64() / recovery.as_secs_f64();
+		tracing::info!(pass, ?full, ?recovery, speedup, "Offline index benchmark");
+		if pass > 0 {
+			ratios.push(speedup);
+		}
 	}
+	ratios.sort_by(f64::total_cmp);
+	let median = ratios[ratios.len() / 2];
+	tracing::info!(median, changed, "Median offline recovery speedup");
+	assert!(
+		median >= 10.0,
+		"Expected a median 10x speedup with {changed} edited files, observed {median:.2}x"
+	);
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn offline_recovery_applies_independent_worker_deadlines_and_disable() -> Result<()> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+	use std::time::Duration;
+	use wing_core::service::stale::{status, update};
+
+	let harness = IndexingHarnessBuilder::new("offline_workers")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let first = harness.create_test_location("first").await?;
+	let second = harness.create_test_location("second").await?;
+	let a = first.index("First", IndexMode::Shallow).await?;
+	let b = second.index("Second", IndexMode::Shallow).await?;
+	let lib = &harness.library;
+	let mut cfg = status(lib, b.uuid).await?.settings;
+	cfg.recovery_enabled = false;
+	update(lib, b.uuid, cfg.clone()).await?;
+	first.write_file("added.txt", "first").await?;
+	second.write_file("added.txt", "second").await?;
+	lib.db()
+		.conn()
+		.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE locations SET last_scan_at=? WHERE id IN (?,?)",
+			[
+				(chrono::Utc::now() - chrono::Duration::seconds(120)).into(),
+				a.db_id.into(),
+				b.db_id.into(),
+			],
+		))
+		.await?;
+	cfg.interval_secs = 60;
+	cfg.recovery_enabled = true;
+	update(lib, a.uuid, cfg.clone()).await?;
+	let wait = |id| async move {
+		tokio::time::timeout(Duration::from_secs(20), async {
+			loop {
+				let state = status(lib, id).await?;
+				assert_ne!(state.status.as_deref(), Some("failed"));
+				if state.status.as_deref() == Some("completed") {
+					return Ok::<_, anyhow::Error>(());
+				}
+				tokio::time::sleep(Duration::from_millis(50)).await;
+			}
+		})
+		.await?
+	};
+	wait(a.uuid).await?;
+	assert_eq!(a.count_files().await?, 1);
+	assert!(status(lib, b.uuid).await?.status.is_none());
+	assert_eq!(b.count_files().await?, 0);
+	update(lib, b.uuid, cfg).await?;
+	wait(b.uuid).await?;
+	assert_eq!(b.count_files().await?, 1);
 	harness.shutdown().await
 }

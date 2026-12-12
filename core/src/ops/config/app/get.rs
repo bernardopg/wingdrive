@@ -101,6 +101,8 @@ pub struct ServiceConfigOutput {
 	pub networking_enabled: bool,
 	pub volume_monitoring_enabled: bool,
 	pub fs_watcher_enabled: bool,
+	// A daemon predating offline recovery cannot run it.
+	#[serde(default)]
 	pub recovery_enabled: bool,
 	pub statistics_listener_enabled: bool,
 	/// Older daemons do not send it; they did not mount drives either.

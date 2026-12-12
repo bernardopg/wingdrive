@@ -73,6 +73,7 @@ describe('settings pages only offer settings with an effect', () => {
 			networking_enabled: true,
 			volume_monitoring_enabled: true,
 			fs_watcher_enabled: true,
+			recovery_enabled: true,
 			statistics_listener_enabled: true,
 			auto_mount_removable: true
 		};
@@ -87,6 +88,10 @@ describe('settings pages only offer settings with an effect', () => {
 			expect(html).toContain('Recover missed changes');
 			expect(html).toContain('Mount USB drives and SD cards as soon as they are plugged in');
 			expect(autoMountSwitch(html)).not.toContain('disabled');
+			config.services = {...services, recovery_enabled: undefined};
+			const legacy = render(<ServicesSettings />).split('Recover missed changes')[1];
+			expect(legacy.split('</button>')[0]).toContain('disabled');
+			expect(legacy.split('</button>')[0]).toContain('aria-checked="false"');
 			config.services = {...services, volume_monitoring_enabled: false};
 			html = render(<ServicesSettings />);
 			expect(autoMountSwitch(html)).toContain('disabled');
