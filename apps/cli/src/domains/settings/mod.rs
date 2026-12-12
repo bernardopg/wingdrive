@@ -114,6 +114,7 @@ impl SettingsSetArgs {
 			networking_enabled: self.networking,
 			volume_monitoring_enabled: self.volume_monitoring,
 			fs_watcher_enabled: self.fs_watcher,
+			recovery_enabled: None,
 			statistics_listener_enabled: self.statistics_listener,
 			auto_mount_removable: self.auto_mount,
 			job_logging_enabled: self.job_logging,

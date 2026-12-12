@@ -43,7 +43,7 @@ impl LibraryAction for LocationRemoveAction {
 		library: std::sync::Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
-		// Remove the location from DB
+		let _guard = library.recovery.dispatch.lock().await;
 		// Stop new work before the rows go: the watcher would queue indexing
 		// for the tree, and live jobs keep writing while the delete waits for
 		// the write lock.

@@ -328,6 +328,34 @@ The verification system detects:
 
 Verification runs as a library action and returns a detailed `IntegrityReport` with per-file diagnostics.
 
+## Recovering changes made offline
+
+Open a local location in the inspector and select Services. The file watcher handles live
+events. Automatic index recovery checks for changes missed while the app was closed or a
+drive was away. To check immediately, select Check for missed changes. This updates the
+index and preserves the files on disk. Cloud sync pairs have separate switches.
+
+Settings → Services controls automatic recovery for the whole app. Each indexed location
+also has its own switch, check interval (default 3,600 seconds), minimum downtime (default
+60 seconds) and watcher batch delay (default 150 milliseconds). The scheduler checks
+deadlines every 30 seconds and starts one automatic walk at a time per library. The owning
+device runs the walk. A missing or replaced volume defers it until the expected volume
+returns. A location with at least one million indexed files or a gap longer than 30 days
+needs a manual check.
+
+The inspector reports how many folders skipped normal processing. A folder's timestamp
+does not prove its descendants are unchanged. The recovery job checks names and file
+metadata, visits nested folders independently and skips database work for verified entries.
+It does not hash every unchanged file. A write that preserves size, timestamp and file
+identity may require a separate content check. If a directory cannot be read, recovery
+stops before the deletion sweep.
+
+The library stores local settings and session boundaries in `location_watcher_state` and
+run outcomes in `stale_detection_runs`. After an interrupted session it queues another
+check. Clients can use `locations.getServiceSettings`, `locations.updateServiceSettings`
+and `locations.triggerStaleDetection` with a location UUID. The manual action returns
+the job UUID in `job_id`. `services.getConfig` and `services.updateConfig` expose the app-wide switch.
+
 ## Job System Integration
 
 The indexing system leverages WingDrive's job infrastructure for reliability and monitoring.

@@ -84,6 +84,7 @@ describe('settings pages only offer settings with an effect', () => {
 			config.services = services;
 			let html = render(<ServicesSettings />);
 			expect(html).toContain('Mount removable drives automatically');
+			expect(html).toContain('Recover missed changes');
 			expect(html).toContain('Mount USB drives and SD cards as soon as they are plugged in');
 			expect(autoMountSwitch(html)).not.toContain('disabled');
 			config.services = {...services, volume_monitoring_enabled: false};

@@ -1891,6 +1891,8 @@ export type GetFilesByTagOutput = {
 /**  Input for getting library configuration */
 export type GetLibraryConfigQueryInput = null;
 
+export type GetServicesInput = null;
+
 export type GetSourceConfigInput = {
 	source_id: string,
 };
@@ -3129,6 +3131,10 @@ export type LocationRescanOutput = {
 	full_rescan: boolean,
 };
 
+export type LocationServicesInput = {
+	location_id: string,
+};
+
 export type LocationTriggerJobInput = {
 	/**  UUID of the location to run the job on */
 	location_id: string,
@@ -3756,6 +3762,32 @@ export type ProxyPolicy = {
 	regenerate: boolean,
 };
 
+export type RecoverySettings = {
+	watcher_enabled: boolean,
+	debounce_ms: number,
+	recovery_enabled: boolean,
+	interval_secs: number,
+	offline_secs: number,
+};
+
+export type RecoveryStatus = {
+	service_enabled: boolean,
+	settings: RecoverySettings,
+	started?: number | null,
+	watch_started?: number | null,
+	watch_stopped?: number | null,
+	stopped?: number | null,
+	last_event?: number | null,
+	watch_interrupted: boolean,
+	pending: boolean,
+	status?: string | null,
+	scanned?: number | null,
+	pruned?: number | null,
+	last_run?: number | null,
+	watching: boolean,
+	needs_confirmation: boolean,
+};
+
 /**  Input for the redundancy summary query */
 export type RedundancySummaryInput = {
 	/**  Optional: restrict summary to specific volumes. None = all volumes. */
@@ -4085,6 +4117,7 @@ export type ServiceConfigOutput = {
 	networking_enabled: boolean,
 	volume_monitoring_enabled: boolean,
 	fs_watcher_enabled: boolean,
+	recovery_enabled: boolean,
 	statistics_listener_enabled: boolean,
 	/**  Older daemons do not send it; they did not mount drives either. */
 	auto_mount_removable?: boolean,
@@ -4691,6 +4724,14 @@ export type TrashRestoreOutput = {
 	restored: number,
 };
 
+export type TriggerRecoveryInput = {
+	location_id: string,
+};
+
+export type TriggerRecoveryOutput = {
+	job_id: string,
+};
+
 /**  What to untag — uses entry UUIDs (matching the File.id exposed to frontend) */
 export type UnapplyTagsInput = {
 	/**  Entry UUIDs (File.id) to remove tags from */
@@ -4824,6 +4865,7 @@ export type UpdateAppConfigInput = {
 	volume_monitoring_enabled?: boolean | null,
 	/**  Whether filesystem watcher is enabled */
 	fs_watcher_enabled?: boolean | null,
+	recovery_enabled?: boolean | null,
 	/**  Whether statistics listener is enabled */
 	statistics_listener_enabled?: boolean | null,
 	/**  Mount removable drives as soon as they are plugged in */
@@ -4941,6 +4983,15 @@ export type UpdateLibraryConfigOutput = {
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
+};
+
+export type UpdateLocationServicesInput = {
+	location_id: string,
+	settings: RecoverySettings,
+};
+
+export type UpdateServicesInput = {
+	recovery_enabled: boolean,
 };
 
 /**  Input for changing a source. */
@@ -5627,6 +5678,7 @@ export type CoreAction =
   |  { type: 'network.sync_setup'; input: LibrarySyncSetupInput; output: LibrarySyncSetupOutput }
   |  { type: 'network.wingdrop.cancel'; input: WingdropCancelInput; output: WingdropCancelOutput }
   |  { type: 'network.wingdrop.respond'; input: WingdropRespondInput; output: WingdropRespondOutput }
+  |  { type: 'services.updateConfig'; input: UpdateServicesInput; output: UpdateAppConfigOutput }
   |  { type: 'trash.purge'; input: TrashPurgeInput; output: TrashPurgeOutput }
   |  { type: 'trash.restore'; input: TrashRestoreInput; output: TrashRestoreOutput }
   |  { type: 'volumes.mount'; input: MountDriveInput; output: MountDriveOutput }
@@ -5683,7 +5735,9 @@ export type LibraryAction =
   |  { type: 'locations.remove'; input: LocationRemoveInput; output: LocationRemoveOutput }
   |  { type: 'locations.rescan'; input: LocationRescanInput; output: LocationRescanOutput }
   |  { type: 'locations.triggerJob'; input: LocationTriggerJobInput; output: LocationTriggerJobOutput }
+  |  { type: 'locations.triggerStaleDetection'; input: TriggerRecoveryInput; output: TriggerRecoveryOutput }
   |  { type: 'locations.update'; input: LocationUpdateInput; output: LocationUpdateOutput }
+  |  { type: 'locations.updateServiceSettings'; input: UpdateLocationServicesInput; output: RecoveryStatus }
   |  { type: 'media.ocr.extract'; input: ExtractTextInput; output: ExtractTextOutput }
   |  { type: 'media.proxy.generate'; input: GenerateProxyInput; output: GenerateProxyOutput }
   |  { type: 'media.speech.transcribe'; input: TranscribeAudioInput; output: TranscribeAudioOutput }
@@ -5740,6 +5794,7 @@ export type CoreQuery =
   |  { type: 'network.status'; input: NetworkStatusQueryInput; output: NetworkStatus }
   |  { type: 'network.sync_setup.discover'; input: DiscoverRemoteLibrariesInput; output: DiscoverRemoteLibrariesOutput }
   |  { type: 'network.wingdrop.pending'; input: WingdropPendingInput; output: WingdropOffer[] }
+  |  { type: 'services.getConfig'; input: GetServicesInput; output: ServiceConfigOutput }
   |  { type: 'trash.list'; input: TrashListInput; output: TrashListOutput }
   |  { type: 'volumes.drives'; input: DrivesInput; output: DrivesOutput }
 ;
@@ -5779,6 +5834,7 @@ export type LibraryQuery =
   |  { type: 'jobs.info'; input: JobInfoQueryInput; output: JobInfoOutput }
   |  { type: 'jobs.list'; input: JobListInput; output: JobListOutput }
   |  { type: 'libraries.info'; input: LibraryInfoQueryInput; output: Library }
+  |  { type: 'locations.getServiceSettings'; input: LocationServicesInput; output: RecoveryStatus }
   |  { type: 'locations.list'; input: LocationsListQueryInput; output: LocationsListOutput }
   |  { type: 'locations.suggested'; input: SuggestedLocationsQueryInput; output: SuggestedLocationsOutput }
   |  { type: 'locations.validate_path'; input: ValidateLocationPathInput; output: ValidateLocationPathOutput }
@@ -5835,6 +5891,7 @@ export const WIRE_METHODS = {
     'network.sync_setup': 'action:network.sync_setup.input',
     'network.wingdrop.cancel': 'action:network.wingdrop.cancel.input',
     'network.wingdrop.respond': 'action:network.wingdrop.respond.input',
+    'services.updateConfig': 'action:services.updateConfig.input',
     'trash.purge': 'action:trash.purge.input',
     'trash.restore': 'action:trash.restore.input',
     'volumes.mount': 'action:volumes.mount.input',
@@ -5891,7 +5948,9 @@ export const WIRE_METHODS = {
     'locations.remove': 'action:locations.remove.input',
     'locations.rescan': 'action:locations.rescan.input',
     'locations.triggerJob': 'action:locations.triggerJob.input',
+    'locations.triggerStaleDetection': 'action:locations.triggerStaleDetection.input',
     'locations.update': 'action:locations.update.input',
+    'locations.updateServiceSettings': 'action:locations.updateServiceSettings.input',
     'media.ocr.extract': 'action:media.ocr.extract.input',
     'media.proxy.generate': 'action:media.proxy.generate.input',
     'media.speech.transcribe': 'action:media.speech.transcribe.input',
@@ -5948,6 +6007,7 @@ export const WIRE_METHODS = {
     'network.status': 'query:network.status',
     'network.sync_setup.discover': 'query:network.sync_setup.discover',
     'network.wingdrop.pending': 'query:network.wingdrop.pending',
+    'services.getConfig': 'query:services.getConfig',
     'trash.list': 'query:trash.list',
     'volumes.drives': 'query:volumes.drives',
   },
@@ -5987,6 +6047,7 @@ export const WIRE_METHODS = {
     'jobs.info': 'query:jobs.info',
     'jobs.list': 'query:jobs.list',
     'libraries.info': 'query:libraries.info',
+    'locations.getServiceSettings': 'query:locations.getServiceSettings',
     'locations.list': 'query:locations.list',
     'locations.suggested': 'query:locations.suggested',
     'locations.validate_path': 'query:locations.validate_path',

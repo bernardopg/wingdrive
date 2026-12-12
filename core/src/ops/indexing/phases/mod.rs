@@ -15,6 +15,7 @@ pub mod aggregation;
 pub mod content;
 pub mod discovery;
 pub mod processing;
+mod recovery;
 
 pub use aggregation::run_aggregation_phase;
 pub use content::run_content_phase;

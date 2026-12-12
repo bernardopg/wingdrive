@@ -142,6 +142,8 @@ pub struct ServiceConfig {
 
 	/// Whether filesystem watcher is enabled
 	pub fs_watcher_enabled: bool,
+	#[serde(default = "default_true")]
+	pub recovery_enabled: bool,
 
 	/// Whether statistics listener is enabled
 	#[serde(default = "default_true")]
@@ -163,6 +165,7 @@ impl Default for ServiceConfig {
 			networking_enabled: true,
 			volume_monitoring_enabled: true,
 			fs_watcher_enabled: true,
+			recovery_enabled: true,
 			statistics_listener_enabled: true,
 			auto_mount_removable: true,
 		}

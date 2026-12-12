@@ -2099,6 +2099,14 @@ impl JobManager {
 		Ok(())
 	}
 
+	pub(crate) async fn has_active_indexer(&self, id: Uuid) -> bool {
+		self.running_jobs.read().await.values().any(|job| {
+			job.location_scope == Some(id)
+				&& job.job_name == "indexer"
+				&& !job.handle.status().is_terminal()
+		})
+	}
+
 	/// Cancel the live jobs that work on a location.
 	///
 	/// Called before the location is removed, so its walk and thumbnail

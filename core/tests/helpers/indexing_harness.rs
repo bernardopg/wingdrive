@@ -26,6 +26,7 @@ pub struct IndexingHarnessBuilder {
 	test_name: String,
 	watcher_enabled: bool,
 	daemon_enabled: bool,
+	recovery_enabled: bool,
 }
 
 impl IndexingHarnessBuilder {
@@ -35,12 +36,18 @@ impl IndexingHarnessBuilder {
 			test_name: test_name.into(),
 			watcher_enabled: true, // Enabled by default
 			daemon_enabled: false, // Disabled by default (only for TypeScript bridge tests)
+			recovery_enabled: false,
 		}
 	}
 
 	/// Disable the filesystem watcher for this test
 	pub fn disable_watcher(mut self) -> Self {
 		self.watcher_enabled = false;
+		self
+	}
+
+	pub fn enable_recovery(mut self) -> Self {
+		self.recovery_enabled = true;
 		self
 	}
 
@@ -79,6 +86,7 @@ impl IndexingHarnessBuilder {
 
 		// Set watcher state based on builder configuration
 		config.services.fs_watcher_enabled = self.watcher_enabled;
+		config.services.recovery_enabled = self.recovery_enabled;
 		// Enable volume monitoring so VolumeManager detects volumes
 		config.services.volume_monitoring_enabled = true;
 		config.save()?;
@@ -99,7 +107,11 @@ impl IndexingHarnessBuilder {
 			.await?;
 
 		// Use the real device UUID so the watcher can find locations
-		let device_id = wing_core::device::get_current_device_id();
+		let device_id = if !self.recovery_enabled {
+			wing_core::device::get_current_device_id()
+		} else {
+			core.context.device_manager.device_id()?
+		};
 		// Make device name unique per test to avoid slug collisions in parallel tests
 		let device_name = format!(
 			"{}-{}",

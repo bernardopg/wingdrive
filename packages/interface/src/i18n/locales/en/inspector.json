@@ -1,4 +1,32 @@
 {
+	"recovery": {
+		"globalOff": "Automatic recovery is disabled in Settings → Services.",
+		"title": "Services",
+		"loading": "Loading services…",
+		"unavailable": "Services unavailable on this device.",
+		"failed": "Could not complete the request. Check the drive and try again.",
+		"watcher": "File watcher",
+		"active": "Watching for changes",
+		"stopped": "Stopped",
+		"debounce_ms": "Batch delay (ms)",
+		"automatic": "Automatic index recovery",
+		"interval_secs": "Check every (s)",
+		"offline_secs": "Minimum downtime (s)",
+		"never": "No checks yet",
+		"pruned": "Skipped processing in {{percent}}% of {{total}} folders",
+		"confirm": "This location is large or has been offline for over 30 days. Start the check manually.",
+		"run": "Check for missed changes",
+		"queued": "Index check queued",
+		"sync": "Cloud sync",
+		"noPairs": "No sync pairs for this folder.",
+		"state": {
+			"running": "Checking…",
+			"completed": "Check complete",
+			"failed": "Check failed",
+			"interrupted": "Check interrupted",
+			"unknown": "Unknown status"
+		}
+	},
 	"inspector": {
 		"popOut": "Pop out Inspector",
 		"emptyState": "Select an item to view details",

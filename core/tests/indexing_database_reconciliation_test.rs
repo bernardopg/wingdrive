@@ -328,3 +328,229 @@ async fn concurrent_reindex_dispatches_do_not_duplicate_entries() -> Result<()> 
 
 	harness.shutdown().await
 }
+
+#[tokio::test]
+async fn offline_recovery_reconciles_deep_changes_and_keeps_cold_files() -> Result<()> {
+	use std::time::Duration;
+	use wing_core::service::stale::{status, trigger, update};
+
+	let harness = IndexingHarnessBuilder::new("offline_recovery")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let tree = harness.create_test_location("tree").await?;
+	tree.write_file("cold/keep.txt", "same").await?;
+	tree.write_file("hot/deep/remove.txt", "gone").await?;
+	tree.write_file("edits/inside.txt", "short").await?;
+	let loc = tree.index("Offline", IndexMode::Shallow).await?;
+	let original = loc
+		.get_all_entries()
+		.await?
+		.into_iter()
+		.find(|e| e.name == "keep")
+		.unwrap();
+	let initial = status(&harness.library, loc.uuid).await?;
+	assert!(initial.settings.recovery_enabled);
+	let mut cfg = initial.settings;
+	cfg.interval_secs = 0;
+	assert!(update(&harness.library, loc.uuid, cfg.clone())
+		.await
+		.is_err());
+	cfg.interval_secs = 900;
+	cfg.recovery_enabled = false;
+	update(&harness.library, loc.uuid, cfg).await?;
+	assert_eq!(
+		status(&harness.library, loc.uuid)
+			.await?
+			.settings
+			.interval_secs,
+		900
+	);
+
+	let root_time = tree.path().metadata()?.modified()?;
+	tree.write_file("hot/deep/new.txt", "created offline")
+		.await?;
+	tree.write_file("edits/inside.txt", "a longer version")
+		.await?;
+	loc.delete_file("hot/deep/remove.txt").await?;
+	assert_eq!(tree.path().metadata()?.modified()?, root_time);
+	assert!(loc
+		.get_all_entries()
+		.await?
+		.iter()
+		.any(|e| e.name == "remove"));
+
+	for pass in 0..2 {
+		trigger(&harness.library, loc.uuid).await?;
+		let result = tokio::time::timeout(Duration::from_secs(30), async {
+			loop {
+				let state = status(&harness.library, loc.uuid).await?;
+				if state.status.as_deref() != Some("running") {
+					break Ok::<_, anyhow::Error>(state);
+				}
+				tokio::time::sleep(Duration::from_millis(50)).await;
+			}
+		})
+		.await??;
+		assert_eq!(result.status.as_deref(), Some("completed"), "{result:?}");
+		if pass == 1 {
+			assert!(result.pruned.unwrap_or_default() > 0, "{result:?}");
+		}
+		let rows = loc.get_all_entries().await?;
+		assert!(
+			rows.iter().any(|e| e.name == "new"),
+			"{result:?} {:?}",
+			rows.iter().map(|r| (&r.name, r.size)).collect::<Vec<_>>()
+		);
+		assert!(!rows.iter().any(|e| e.name == "remove"));
+		assert!(rows.iter().any(|e| e.name == "inside" && e.size == 16));
+		assert!(rows
+			.iter()
+			.any(|e| e.uuid == original.uuid && e.id == original.id));
+		loc.verify_closure_table_integrity().await?;
+	}
+	let offline = loc.path.with_extension("disconnected");
+	tokio::fs::rename(&loc.path, &offline).await?;
+	assert!(trigger(&harness.library, loc.uuid).await.is_err());
+	assert_eq!(loc.count_files().await?, 3);
+	tokio::fs::rename(offline, &loc.path).await?;
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn offline_recovery_reopens_library_and_removes_the_last_file() -> Result<()> {
+	use std::time::Duration;
+	use wing_core::service::stale::{status, update};
+
+	let harness = IndexingHarnessBuilder::new("offline_restart")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let tree = harness.create_test_location("tree").await?;
+	let file = tree.write_file("last.txt", "remove me").await?;
+	let loc = tree.index("Offline", IndexMode::Shallow).await?;
+	let mut settings = status(&harness.library, loc.uuid).await?.settings;
+	settings.offline_secs = 0;
+	settings.watcher_enabled = false;
+	update(&harness.library, loc.uuid, settings).await?;
+	let manager = &harness.core.libraries;
+	manager.close_library(harness.library.id()).await?;
+	tokio::fs::remove_file(file).await?;
+	let reopened = manager
+		.open_library(harness.library.path(), harness.core.context.clone())
+		.await?;
+	tokio::time::timeout(Duration::from_secs(60), async {
+		loop {
+			let result = status(&reopened, loc.uuid).await?;
+			assert!(!result.settings.watcher_enabled);
+			assert_ne!(result.status.as_deref(), Some("failed"));
+			if result.status.as_deref() == Some("completed") {
+				break Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(100)).await;
+		}
+	})
+	.await??;
+	assert_eq!(
+		entry::Entity::find()
+			.filter(entry::Column::ParentId.eq(loc.entry_id.unwrap()))
+			.count(reopened.db().conn())
+			.await?,
+		0
+	);
+	drop(reopened);
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn offline_recovery_requires_consent_for_large_locations_and_rejects_unknown_ids(
+) -> Result<()> {
+	use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DbBackend, Statement};
+	use wing_core::{
+		infra::db::entities::location,
+		service::stale::{status, trigger},
+	};
+
+	let harness = IndexingHarnessBuilder::new("offline_limits")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let tree = harness.create_test_location("tree").await?;
+	tree.write_file("keep.txt", "keep").await?;
+	let loc = tree.index("Limits", IndexMode::Shallow).await?;
+	let db = harness.library.db().conn();
+	let mut model: location::ActiveModel = location::Entity::find_by_id(loc.db_id)
+		.one(db)
+		.await?
+		.unwrap()
+		.into();
+	model.total_file_count = Set(1_000_000);
+	model.update(db).await?;
+	assert!(status(&harness.library, loc.uuid).await?.needs_confirmation);
+	assert!(trigger(&harness.library, Uuid::new_v4()).await.is_err());
+	db.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"UPDATE location_watcher_state SET pending=1,watch_interrupted=1 WHERE location_id=?",
+		[loc.db_id.into()],
+	))
+	.await?;
+	let manager = &harness.core.libraries;
+	manager.close_library(harness.library.id()).await?;
+	let reopened = manager
+		.open_library(harness.library.path(), harness.core.context.clone())
+		.await?;
+	let result = status(&reopened, loc.uuid).await?;
+	assert!(result.watch_interrupted && result.needs_confirmation);
+	assert!(result.status.is_none());
+	drop(reopened);
+	harness.shutdown().await
+}
+
+#[tokio::test]
+#[ignore = "timing comparison on a disposable tree"]
+async fn offline_recovery_benchmark() -> Result<()> {
+	use std::time::Instant;
+	use wing_core::{
+		domain::addressing::WingPath,
+		ops::indexing::{IndexMode as Depth, IndexerJob},
+	};
+	let harness = IndexingHarnessBuilder::new("offline_benchmark")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let tree = harness.create_test_location("tree").await?;
+	for dir in 0..50 {
+		for file in 0..20 {
+			tree.write_file(&format!("dir{dir}/file{file}.txt"), "data")
+				.await?;
+		}
+	}
+	let loc = tree.index("Benchmark", IndexMode::Shallow).await?;
+	for pass in 0..3 {
+		let start = Instant::now();
+		loc.reindex().await?;
+		let full = start.elapsed();
+		let start = Instant::now();
+		let job = IndexerJob::from_location(
+			loc.uuid,
+			WingPath::local(&loc.path),
+			Depth::Stale(Box::new(Depth::Shallow)),
+		);
+		let output = harness.library.jobs().dispatch(job).await?.wait().await?;
+		let recovery = start.elapsed();
+		assert_eq!(output.as_indexed().unwrap().total_files, 1000);
+		assert_eq!(loc.count_files().await?, 1000);
+		tracing::info!(
+			pass,
+			?full,
+			?recovery,
+			speedup = full.as_secs_f64() / recovery.as_secs_f64(),
+			"Offline index benchmark"
+		);
+	}
+	harness.shutdown().await
+}
