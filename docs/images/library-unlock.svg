@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 238" role="img" aria-labelledby="title description">
+<title id="title">Database access after a daemon restart</title>
+<desc id="description">SQLite could read zero of six encrypted schemas. WingDrive reopened both libraries with the correct password. Missing and wrong passwords were rejected for the RPC library.</desc>
+<rect width="720" height="238" fill="#111c2c" rx="14"/>
+<g font-family="system-ui, sans-serif" font-size="15" fill="#f5f8fc">
+<text x="24" y="34" font-size="20" font-weight="650">Successful reads or unlocks</text>
+<text x="24" y="57" font-size="13" fill="#b9cae4">Linux · two disposable libraries · one password · December 13, 2026</text>
+<text x="24" y="94">SQLite schema reads without a key</text>
+<rect x="332" y="80" width="40" height="16" rx="3" fill="#485c76"/>
+<rect x="378" y="80" width="40" height="16" rx="3" fill="#485c76"/>
+<rect x="424" y="80" width="40" height="16" rx="3" fill="#485c76"/>
+<rect x="470" y="80" width="40" height="16" rx="3" fill="#485c76"/>
+<rect x="516" y="80" width="40" height="16" rx="3" fill="#485c76"/>
+<rect x="562" y="80" width="40" height="16" rx="3" fill="#485c76"/>
+<text x="680" y="94" text-anchor="end">0 / 6</text>
+<text x="24" y="131">RPC unlock without a password</text>
+<rect x="332" y="117" width="40" height="16" rx="3" fill="#485c76"/>
+<text x="680" y="131" text-anchor="end">0 / 1</text>
+<text x="24" y="168">RPC unlock with a wrong password</text>
+<rect x="332" y="154" width="40" height="16" rx="3" fill="#485c76"/>
+<text x="680" y="168" text-anchor="end">0 / 1</text>
+<text x="24" y="205">Correct password via RPC and CLI</text>
+<rect x="332" y="191" width="40" height="16" rx="3" fill="#45cfb0"/>
+<rect x="378" y="191" width="40" height="16" rx="3" fill="#45cfb0"/>
+<text x="680" y="205" text-anchor="end">2 / 2</text>
+<text x="24" y="223" font-size="12" fill="#b9cae4">One block per attempt. Gray indicates refusal. Green indicates success.</text></g></svg>

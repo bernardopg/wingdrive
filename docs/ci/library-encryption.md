@@ -22,6 +22,8 @@ bun run typecheck
 
 ## Observations on December 13, 2026
 
+![Successful reads and unlocks by credential](../images/library-unlock.svg)
+
 | Probe | Observed result |
 | --- | --- |
 | Create via RPC and via CLI | Both libraries created. The CLI asked twice and did not echo the secret. |
