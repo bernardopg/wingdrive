@@ -204,6 +204,7 @@
 		"pastWeek": "Past week",
 		"pastMonth": "Past month",
 		"pastYear": "Past year",
+		"searching": "Searching…",
 		"results_one": "{{count}} result",
 		"results_other": "{{count}} results",
 		"noFileResults": "No files match. The matches above are in your sources."

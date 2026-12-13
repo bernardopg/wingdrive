@@ -62,13 +62,6 @@ impl LibraryQuery for FileSearchQuery {
 		context: Arc<CoreContext>,
 		session: crate::infra::api::SessionContext,
 	) -> QueryResult<Self::Output> {
-		let start_time = std::time::Instant::now();
-
-		// Validate input
-		self.input.validate().map_err(|e| {
-			QueryError::Internal(format!("Invalid search input: {}", e.to_string()))
-		})?;
-
 		let library_id = session
 			.current_library_id
 			.ok_or_else(|| QueryError::Internal("No library in session".to_string()))?;
@@ -79,9 +72,29 @@ impl LibraryQuery for FileSearchQuery {
 			.await
 			.ok_or_else(|| QueryError::Internal("Library not found".to_string()))?;
 
-		let db = library.db();
-		let search_id = Uuid::new_v4();
+		self.run_search(context, library, Uuid::new_v4(), None)
+			.await
+	}
+}
 
+type Preview<'a> = Option<&'a (dyn Fn(SearchPage) + Send + Sync)>;
+
+impl FileSearchQuery {
+	pub(super) async fn run_search(
+		&self,
+		context: Arc<CoreContext>,
+		library: Arc<crate::library::Library>,
+		search_id: Uuid,
+		preview: Preview<'_>,
+	) -> QueryResult<FileSearchOutput> {
+		let start_time = std::time::Instant::now();
+
+		// Validate input
+		self.input.validate().map_err(|e| {
+			QueryError::Internal(format!("Invalid search input: {}", e.to_string()))
+		})?;
+
+		let db = library.db();
 		// Determine which index to use (ephemeral or persistent)
 		let index_type = self.determine_index_type(&context, db.conn()).await?;
 
@@ -97,33 +110,7 @@ impl LibraryQuery for FileSearchQuery {
 
 		match index_type {
 			crate::ops::search::IndexType::Persistent => {
-				// Build device slug lookup map from database
-				use std::collections::HashMap;
-				let devices = crate::infra::db::entities::device::Entity::find()
-					.all(db.conn())
-					.await
-					.map_err(QueryError::SeaOrm)?;
-				let device_slug_map: HashMap<Uuid, String> = devices
-					.into_iter()
-					.map(|device| (device.uuid, device.slug))
-					.collect();
-
-				// Perform the search based on mode
-				let page = match self.input.mode {
-					crate::ops::search::input::SearchMode::Fast => {
-						self.execute_fast_search(db.conn(), &device_slug_map)
-							.await?
-					}
-					crate::ops::search::input::SearchMode::Normal => {
-						self.execute_normal_search(db.conn(), &device_slug_map)
-							.await?
-					}
-					crate::ops::search::input::SearchMode::Full => {
-						self.execute_full_search(db.conn(), &device_slug_map)
-							.await?
-					}
-				};
-
+				let page = self.ranked_page(db.conn(), preview).await?;
 				let execution_time = start_time.elapsed().as_millis() as u64;
 
 				Ok(FileSearchOutput::new_persistent(
@@ -196,8 +183,30 @@ impl FileSearchQuery {
 		db: &DatabaseConnection,
 		_device_slug_map: &std::collections::HashMap<Uuid, String>,
 	) -> QueryResult<SearchPage> {
-		use sea_orm::Statement;
+		self.search_page(db, None).await
+	}
 
+	async fn ranked_page(
+		&self,
+		db: &DatabaseConnection,
+		preview: Preview<'_>,
+	) -> QueryResult<SearchPage> {
+		use super::input::SearchMode;
+		let mut page = self.search_page(db, preview).await?;
+		if !matches!(self.input.mode, SearchMode::Fast) {
+			Self::rank_normal(&mut page);
+		}
+		if matches!(self.input.mode, SearchMode::Full) {
+			Self::rank_full(&mut page);
+		}
+		Ok(page)
+	}
+
+	async fn search_page(
+		&self,
+		db: &DatabaseConnection,
+		preview: Preview<'_>,
+	) -> QueryResult<SearchPage> {
 		// For empty queries (recents view), skip FTS and query entries directly
 		if self.input.query.trim().is_empty() {
 			let results = self.execute_fast_search_no_fts(db).await?;
@@ -212,13 +221,40 @@ impl FileSearchQuery {
 		let fts_query = self.build_fts5_query();
 		let mut fts_results = self.execute_fts5_search(db, &fts_query).await?;
 
-		let fts_count = fts_results.len();
-		tracing::info!(
-			"FTS5 search returned {} results for query '{}'",
-			fts_count,
-			self.input.query
-		);
+		// Prefix matches can be displayed while SQLite scans for mid-word matches.
+		if let Some(publish) = preview {
+			if !fts_results.is_empty() && fts_results.len() < FTS_MATCH_CAP as usize {
+				let candidates = fts_results
+					.iter()
+					.take((self.input.pagination.offset as usize).saturating_add(64))
+					.copied()
+					.collect();
+				let first = self
+					.materialize(
+						db,
+						&fts_query,
+						candidates,
+						self.input.pagination.limit.min(16),
+					)
+					.await?;
+				if !first.results.is_empty() {
+					publish(first);
+				}
+			}
+		}
+		self.append_substring_matches(db, &mut fts_results).await?;
+		self.materialize(db, &fts_query, fts_results, self.input.pagination.limit)
+			.await
+	}
 
+	async fn materialize(
+		&self,
+		db: &DatabaseConnection,
+		fts_query: &str,
+		mut fts_results: Vec<(i32, f64)>,
+		limit: u32,
+	) -> QueryResult<SearchPage> {
+		let fts_count = fts_results.len();
 		if fts_results.is_empty() {
 			return Ok(SearchPage::default());
 		}
@@ -270,7 +306,7 @@ impl FileSearchQuery {
 		let fts_results: Vec<(i32, f64)> = fts_results
 			.into_iter()
 			.skip(self.input.pagination.offset as usize)
-			.take(self.input.pagination.limit as usize)
+			.take(limit as usize)
 			.collect();
 		if fts_results.is_empty() {
 			return Ok(SearchPage {
@@ -535,7 +571,7 @@ impl FileSearchQuery {
 					recency_boost,
 					user_preference_boost,
 				),
-				highlights: self.extract_highlights(&fts_query, &entry_name, &entry_extension),
+				highlights: self.extract_highlights(fts_query, &entry_name, &entry_extension),
 				matched_content: None,
 			};
 
@@ -562,15 +598,7 @@ impl FileSearchQuery {
 		})
 	}
 
-	/// Execute normal search with FTS5 + enhanced ranking
-	async fn execute_normal_search(
-		&self,
-		db: &DatabaseConnection,
-		device_slug_map: &std::collections::HashMap<Uuid, String>,
-	) -> QueryResult<SearchPage> {
-		// Use FTS5 as base, then enhance with additional ranking factors
-		let mut page = self.execute_fast_search(db, device_slug_map).await?;
-
+	fn rank_normal(page: &mut SearchPage) {
 		// Enhanced ranking for normal search
 		for result in &mut page.results {
 			let mut enhanced_score = result.score;
@@ -606,21 +634,8 @@ impl FileSearchQuery {
 				.partial_cmp(&a.score)
 				.unwrap_or(std::cmp::Ordering::Equal)
 		});
-
-		Ok(page)
 	}
-
-	/// Execute full search with FTS5 + content analysis
-	async fn execute_full_search(
-		&self,
-		db: &DatabaseConnection,
-		device_slug_map: &std::collections::HashMap<Uuid, String>,
-	) -> QueryResult<SearchPage> {
-		// Start with normal search results
-		let mut page = self.execute_normal_search(db, device_slug_map).await?;
-
-		// For full search, we would add content analysis here
-		// This is a placeholder for future implementation
+	fn rank_full(page: &mut SearchPage) {
 		for result in &mut page.results {
 			// TODO: Add content extraction and analysis
 			// For now, just add a small boost for files that might have content
@@ -638,8 +653,6 @@ impl FileSearchQuery {
 				.partial_cmp(&a.score)
 				.unwrap_or(std::cmp::Ordering::Equal)
 		});
-
-		Ok(page)
 	}
 
 	/// Entry-column filters shared by the FTS and empty-query paths.
@@ -1187,13 +1200,14 @@ impl FileSearchQuery {
 		query: &str,
 	) -> QueryResult<Vec<(i32, f64)>> {
 		let location_root = self.location_scope_root(db).await?;
+		// CROSS JOIN keeps FTS first so SQLite does not probe it once per descendant.
 		let sql = match &self.input.scope {
 			SearchScope::Location { .. } => {
 				r#"
 					SELECT e.id, bm25(search_index) AS rank
 					FROM search_index
-					JOIN entries e ON e.id = search_index.rowid
-					JOIN entry_closure ec ON ec.descendant_id = e.id
+					CROSS JOIN entries e ON e.id = search_index.rowid
+					CROSS JOIN entry_closure ec ON ec.descendant_id = e.id
 					WHERE search_index MATCH ? AND ec.ancestor_id = ? AND ec.depth > 0
 					ORDER BY rank
 					LIMIT ? OFFSET ?
@@ -1288,8 +1302,6 @@ impl FileSearchQuery {
 			let rank: f64 = row.try_get("", "rank")?;
 			fts_results.push((entry_id, rank));
 		}
-
-		self.append_substring_matches(db, &mut fts_results).await?;
 
 		Ok(fts_results)
 	}
@@ -1523,30 +1535,7 @@ impl FileSearchQuery {
 		&self,
 		db: &DatabaseConnection,
 	) -> QueryResult<Vec<EnhancedFileSearchResult>> {
-		// Build device slug lookup map from database
-		use std::collections::HashMap;
-		let devices = crate::infra::db::entities::device::Entity::find()
-			.all(db)
-			.await
-			.map_err(QueryError::SeaOrm)?;
-		let device_slug_map: HashMap<Uuid, String> = devices
-			.into_iter()
-			.map(|device| (device.uuid, device.slug))
-			.collect();
-
-		// First get the basic search results
-		let entry_results = match self.input.mode {
-			crate::ops::search::input::SearchMode::Fast => {
-				self.execute_fast_search(db, &device_slug_map).await?
-			}
-			crate::ops::search::input::SearchMode::Normal => {
-				self.execute_normal_search(db, &device_slug_map).await?
-			}
-			crate::ops::search::input::SearchMode::Full => {
-				self.execute_full_search(db, &device_slug_map).await?
-			}
-		}
-		.results;
+		let entry_results = self.ranked_page(db, None).await?.results;
 
 		if entry_results.is_empty() {
 			return Ok(Vec::new());

@@ -203,6 +203,10 @@ pub enum Event {
 		job_type: String,
 		device_id: uuid::Uuid,
 	},
+	SearchResultsReady {
+		library_id: Uuid,
+		query_id: Uuid,
+	},
 	JobStarted {
 		job_id: String,
 		job_type: String,
@@ -983,6 +987,7 @@ impl EventFilter for Event {
 		matches!(
 			self,
 			Event::JobQueued { .. }
+				| Event::SearchResultsReady { .. }
 				| Event::JobStarted { .. }
 				| Event::JobProgress { .. }
 				| Event::JobCompleted { .. }
@@ -1004,7 +1009,8 @@ impl EventFilter for Event {
 	// TODO: events should have an envelope that contains the library_id instead of this
 	fn is_for_library(&self, library_id: Uuid) -> bool {
 		match self {
-			Event::LibraryCreated { id, .. }
+			Event::SearchResultsReady { library_id: id, .. }
+			| Event::LibraryCreated { id, .. }
 			| Event::LibraryOpened { id, .. }
 			| Event::LibraryClosed { id, .. }
 			| Event::LibraryDeleted { id, .. } => *id == library_id,

@@ -204,6 +204,7 @@
 		"pastWeek": "Última semana",
 		"pastMonth": "Último mês",
 		"pastYear": "Último ano",
+		"searching": "Pesquisando…",
 		"results_one": "{{count}} resultado",
 		"results_other": "{{count}} resultados",
 		"noFileResults": "Nenhum arquivo corresponde. Os resultados acima estão nas suas fontes."

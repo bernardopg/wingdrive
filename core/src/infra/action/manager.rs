@@ -86,9 +86,14 @@ impl ActionManager {
 
 		// Create audit log entry (capture values before move)
 		let action_kind = action.action_kind();
-		let audit_entry = self
-			.create_action_audit_log(library_id, action_kind)
-			.await?;
+		let audit_entry = if A::TRANSIENT {
+			None
+		} else {
+			Some(
+				self.create_action_audit_log(library_id, action_kind)
+					.await?,
+			)
+		};
 
 		// Validate the action first
 		let validation_result = action.validate(&library, self.context.clone()).await?;
@@ -115,8 +120,10 @@ impl ActionManager {
 			Ok(_) => Ok("Action completed successfully".to_string()),
 			Err(e) => Err(ActionError::Internal(e.to_string())),
 		};
-		self.finalize_audit_log(audit_entry, &audit_result, library_id)
-			.await?;
+		if let Some(entry) = audit_entry {
+			self.finalize_audit_log(entry, &audit_result, library_id)
+				.await?;
+		}
 
 		result
 	}

@@ -586,6 +586,7 @@ impl LibraryManager {
 		// Create library instance
 		let library = Arc::new(Library {
 			recovery: Default::default(),
+			searches: Default::default(),
 			path: path.to_path_buf(),
 			id: config.id,
 			config: Arc::new(RwLock::new(config.clone())),

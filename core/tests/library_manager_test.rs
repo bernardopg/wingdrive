@@ -347,3 +347,29 @@ async fn statistics_and_thumbnails_of_an_open_library() -> TestResult {
 	core.shutdown().await?;
 	Ok(())
 }
+
+#[tokio::test]
+async fn statistics_count_file_instances_and_reset_empty_kinds() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library = create(&core, "Counts").await?;
+	let pool = library.db().conn().get_sqlite_connection_pool();
+	sqlx::raw_sql("
+		UPDATE content_kinds SET file_count = 7;
+		INSERT INTO content_identities
+		(id, uuid, content_hash, kind_id, total_size, first_seen_at, last_verified_at)
+		VALUES (1, randomblob(16), 'count-fixture', 1, 3, datetime('now'), datetime('now'));
+		INSERT INTO entries (uuid, name, kind, size, aggregate_size, child_count, file_count, created_at, modified_at, content_id)
+		VALUES (randomblob(16), 'one', 0, 3, 0, 0, 0, datetime('now'), datetime('now'), 1),
+			(randomblob(16), 'two', 0, 3, 0, 0, 0, datetime('now'), datetime('now'), 1),
+			(randomblob(16), 'folder', 1, 0, 0, 0, 0, datetime('now'), datetime('now'), 1);
+	").execute(pool).await?;
+	library.calculate_statistics_for_query().await?;
+	let counts: Vec<(i64, i64)> =
+		sqlx::query_as("SELECT id, file_count FROM content_kinds WHERE file_count != 0")
+			.fetch_all(pool)
+			.await?;
+	assert_eq!(counts, vec![(1, 2)]);
+	core.shutdown().await?;
+	Ok(())
+}

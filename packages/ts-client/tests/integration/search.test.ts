@@ -1,6 +1,8 @@
 import { test, expect } from 'bun:test';
 import { beforeAllBridge, describeBridge } from './bridge';
 import { readFile } from 'fs/promises';
+import { backgroundSearch } from '../../src/backgroundSearch';
+import type { FileSearchInput,FileSearchOutput } from '../../src/generated/types';
 import { WingDriveClient } from '../../src/client';
 
 interface SearchBridgeConfig {
@@ -361,3 +363,24 @@ async function getDeviceSlug(): Promise<string> {
 	// TODO: This should come from the daemon API
 	return 'james-s-macbook-pro'; // Matches the test environment
 }
+
+describeBridge('Background search', () => {
+    test('returns the direct page on both indexes', async () => {
+        const device_slug = await getDeviceSlug();
+        const scopes: FileSearchInput['scope'][] = [
+            {Location: {location_id: bridgeConfig.persistent_location_uuid}},
+            {Path: {path: {Physical: {device_slug, path: bridgeConfig.ephemeral_dir_path}}}}
+        ];
+        for (const scope of scopes) {
+            const input:FileSearchInput = {
+                query: 'report', mode:'Normal',scope,filters:{},
+                sort:{field:'Relevance',direction:'Desc'},pagination:{limit:50,offset:0}
+            };
+            const reference = await client.execute<FileSearchInput, FileSearchOutput>('query:search.files', input);
+            const page = await backgroundSearch(client,bridgeConfig.library_id,input,new AbortController().signal,()=>{});
+            expect(page.files.map(f=>f.name)).toEqual(reference.files.map(f=>f.name));
+            expect(page.total_found).toBe(reference.total_found);
+            expect(page.index_type).toBe(reference.index_type);
+        }
+    });
+});

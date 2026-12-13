@@ -41,6 +41,7 @@
  */
 
 // Core client
+export { backgroundSearch } from "./backgroundSearch";
 export { WingDriveClient } from "./client";
 export type { Transport } from "./transport";
 export {

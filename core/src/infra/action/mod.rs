@@ -97,6 +97,9 @@ pub trait CoreAction: Send + Sync + 'static {
 /// These actions work on files, locations, indexing, etc. within a library.
 /// The ActionManager validates library existence and provides the Library object directly.
 pub trait LibraryAction: Send + Sync + 'static {
+	/// Set only for transient operations with no library or filesystem mutations.
+	const TRANSIENT: bool = false;
+
 	/// The output type for this action - can be domain objects, job handles, etc.
 	type Output: Send + Sync + 'static;
 	/// The associated input type (wire contract) for this action

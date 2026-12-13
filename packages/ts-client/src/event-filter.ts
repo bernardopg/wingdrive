@@ -60,6 +60,7 @@ export const DEFAULT_EVENT_SUBSCRIPTION: EventVariant[] = [
 	"VolumeError",
 	// Job lifecycle
 	"JobQueued",
+	"SearchResultsReady",
 	"JobStarted",
 	"JobProgress",
 	"JobCompleted",

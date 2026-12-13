@@ -78,6 +78,7 @@ fn get_default_event_subscription() -> Vec<&'static str> {
 		"VolumeError",
 		// Job lifecycle
 		"JobQueued",
+		"SearchResultsReady",
 		"JobStarted",
 		"JobProgress",
 		"JobCompleted",

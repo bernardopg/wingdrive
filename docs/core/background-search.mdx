@@ -1,0 +1,50 @@
+---
+title: Background file search
+---
+
+Explorer runs typed searches in the library job manager. Change the text, filters
+or scope to replace a search. Clearing the search stops the current request when
+its last observer leaves. Recent files and filtered views keep their direct queries.
+
+The first rows can appear while the toolbar still says **Searching…**. They come
+from indexed prefix matches and can change order. Wait for the result count before
+using facets. The final page includes mid-word matches and uses the same ranking,
+filters and 5,000-candidate limit as `search.files`. In-memory folder searches
+return a single final page.
+
+## CLI
+
+```bash
+wing search files ledger --background --limit 50
+wing search results <query-id>
+wing search results <query-id> --wait
+wing search cancel <query-id>
+```
+
+Use the query ID, not the job ID. Stay in the library that started the search.
+For scripts that expect a single result, keep using `wing search files ledger`.
+
+## Client lifecycle
+
+1. Dispatch `search.start` with a `search` field containing the usual file search
+   input. Keep the returned `query_id` and `job_id`.
+2. Read `search.results` with `query_id`. Pass the last revision as `after` to wait
+   up to one second for a change. A repeated revision means no change. Clients can
+   skip intermediate states when the job finishes quickly.
+3. Treat `Queued`, `Running` and `Preview` as provisional. Only `Complete` supplies
+   the final page. The daemon emits `SearchResultsReady` with library and query IDs
+   after publishing this page. Reading by revision also works if the event was missed.
+4. Stop on `Failed` or `Cancelled`. The `search.cancel` action returns
+   `cancelled: false` for an unknown or terminal query. A cancelled query cannot
+   publish a late result. SQLite may finish an already submitted statement.
+
+Each open library retains up to 16 searches. New requests evict the earliest
+submitted terminal search first. If all 16 are active, the daemon rejects new
+requests. A job times out after 120 seconds. Snapshots expire 120 seconds after
+termination. Closing the library or restarting the daemon discards them.
+Interactive searches use transient jobs. They do not write search terms or results
+to job history. Diagnostic logging may include search terms.
+
+Library scope searches the current index, including entries synchronized from
+other devices. It does not start searches on remote peers. This release does
+not add embeddings or semantic reranking.

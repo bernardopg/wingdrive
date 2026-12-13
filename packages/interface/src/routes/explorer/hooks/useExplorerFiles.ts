@@ -6,7 +6,7 @@ import type {
 	VcsStatusOutput,
 	WingPath,
 } from "@wingdrive/ts-client";
-import { withDirectorySizes } from "@wingdrive/ts-client";
+import { backgroundSearch, withDirectorySizes } from "@wingdrive/ts-client";
 import { useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import {
@@ -39,6 +39,7 @@ export interface ExplorerFilesResult {
 	searchScopeFallback?: boolean;
 	/** Match count of a search before pagination. */
 	totalFound?: number;
+	searchPending?: boolean;
 	/** Search facets over the whole match set, for the refinement pills. */
 	facets?: FileSearchOutput["facets"];
 	/** Git state of the folder's entries, set only for directory listings. */
@@ -199,6 +200,7 @@ export function useExplorerFiles(): ExplorerFilesResult {
 	const searchQuery = useNormalizedQuery<FileSearchInput, FileSearchOutput>({
 		query: "search.files",
 		input: searchQueryInput!,
+		fetchPage: backgroundSearch,
 		resourceType: "file",
 		pathScope:
 			isSearchMode &&
@@ -444,8 +446,9 @@ export function useExplorerFiles(): ExplorerFilesResult {
 		isLoading,
 		error,
 		source,
-		totalFound: searchOutput ? Number(searchOutput.total_found) : undefined,
-		facets: searchOutput?.facets,
+		searchPending: isSearchMode && searchQuery.isFetching,
+		totalFound: searchOutput && !searchQuery.isFetching ? Number(searchOutput.total_found) : undefined,
+		facets: searchQuery.isFetching ? undefined : searchOutput?.facets,
 		vcsStatus:
 			source === "directory"
 				? (vcsStatusQuery.data as VcsStatusOutput | undefined)

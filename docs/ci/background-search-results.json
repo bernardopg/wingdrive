@@ -1,0 +1,278 @@
+{
+  "before_grouped_counts": [
+    {
+      "scope": "nvme",
+      "total": 1000,
+      "samples_ms": [
+        {
+          "dispatch": 12.65,
+          "first": 80.99,
+          "final": 1025.8,
+          "direct": 3890.98
+        },
+        {
+          "dispatch": 9.61,
+          "first": 39.49,
+          "final": 968.59,
+          "direct": 1193.38
+        },
+        {
+          "dispatch": 10.97,
+          "first": 85.88,
+          "final": 1554.82,
+          "direct": 1158.74
+        },
+        {
+          "dispatch": 6.09,
+          "first": 26.15,
+          "final": 613.2,
+          "direct": 530.22
+        },
+        {
+          "dispatch": 6.16,
+          "first": 1225.81,
+          "final": 1742.45,
+          "direct": 511.64
+        }
+      ],
+      "median_ms": {
+        "dispatch": 9.61,
+        "first": 80.99,
+        "final": 1025.8,
+        "direct": 1158.74
+      }
+    },
+    {
+      "scope": "usb",
+      "total": 100,
+      "samples_ms": [
+        {
+          "dispatch": 5.68,
+          "first": 18.53,
+          "final": 60.72,
+          "direct": 262.15
+        },
+        {
+          "dispatch": 5.23,
+          "first": 17.27,
+          "final": 79.28,
+          "direct": 88.62
+        },
+        {
+          "dispatch": 7.26,
+          "first": 24.7,
+          "final": 79.06,
+          "direct": 86.22
+        },
+        {
+          "dispatch": 6.62,
+          "first": 20.58,
+          "final": 70.18,
+          "direct": 95.45
+        },
+        {
+          "dispatch": 5.89,
+          "first": 20.14,
+          "final": 83.91,
+          "direct": 87.53
+        }
+      ],
+      "median_ms": {
+        "dispatch": 5.89,
+        "first": 20.14,
+        "final": 79.06,
+        "direct": 88.62
+      }
+    },
+    {
+      "scope": "library",
+      "total": 1100,
+      "samples_ms": [
+        {
+          "dispatch": 6.71,
+          "first": 7522.87,
+          "final": 7975.16,
+          "direct": 316.41
+        },
+        {
+          "dispatch": 10.18,
+          "first": 34.38,
+          "final": 469.86,
+          "direct": 361.7
+        },
+        {
+          "dispatch": 6.29,
+          "first": 21.1,
+          "final": 405.6,
+          "direct": 340.04
+        },
+        {
+          "dispatch": 6.24,
+          "first": 25.85,
+          "final": 349.75,
+          "direct": 317.27
+        },
+        {
+          "dispatch": 6.22,
+          "first": 6183.28,
+          "final": 6495.37,
+          "direct": 288.5
+        }
+      ],
+      "median_ms": {
+        "dispatch": 6.29,
+        "first": 34.38,
+        "final": 469.86,
+        "direct": 317.27
+      }
+    },
+    {
+      "cancel_confirmed_ms": [
+        12.09,
+        21.33,
+        15.66,
+        16.23,
+        12.89
+      ],
+      "median_ms": 15.66
+    }
+  ],
+  "after_grouped_counts": [
+    {
+      "scope": "nvme",
+      "total": 1000,
+      "samples_ms": [
+        {
+          "dispatch": 4.46,
+          "first": 15.66,
+          "final": 461.53,
+          "direct": 673.27
+        },
+        {
+          "dispatch": 5.48,
+          "first": 19.96,
+          "final": 466.2,
+          "direct": 368.36
+        },
+        {
+          "dispatch": 4.71,
+          "first": 19.84,
+          "final": 406.55,
+          "direct": 409.13
+        },
+        {
+          "dispatch": 4.27,
+          "first": 15.53,
+          "final": 378.34,
+          "direct": 399.63
+        },
+        {
+          "dispatch": 4.81,
+          "first": 18.29,
+          "final": 386.28,
+          "direct": 388.36
+        }
+      ],
+      "median_ms": {
+        "dispatch": 4.71,
+        "first": 18.29,
+        "final": 406.55,
+        "direct": 399.63
+      }
+    },
+    {
+      "scope": "usb",
+      "total": 100,
+      "samples_ms": [
+        {
+          "dispatch": 4.47,
+          "first": 15.49,
+          "final": 76.58,
+          "direct": 80.18
+        },
+        {
+          "dispatch": 5.45,
+          "first": 11.64,
+          "final": 50.88,
+          "direct": 52.24
+        },
+        {
+          "dispatch": 5.26,
+          "first": 15.86,
+          "final": 55.08,
+          "direct": 64.05
+        },
+        {
+          "dispatch": 3.86,
+          "first": 13.08,
+          "final": 64.69,
+          "direct": 66.98
+        },
+        {
+          "dispatch": 4.37,
+          "first": 14.56,
+          "final": 76.15,
+          "direct": 60.61
+        }
+      ],
+      "median_ms": {
+        "dispatch": 4.47,
+        "first": 14.56,
+        "final": 64.69,
+        "direct": 64.05
+      }
+    },
+    {
+      "scope": "library",
+      "total": 1100,
+      "samples_ms": [
+        {
+          "dispatch": 4.56,
+          "first": 24.43,
+          "final": 220.36,
+          "direct": 257.58
+        },
+        {
+          "dispatch": 3.88,
+          "first": 14.12,
+          "final": 216.24,
+          "direct": 262.39
+        },
+        {
+          "dispatch": 5.26,
+          "first": 15.75,
+          "final": 190.35,
+          "direct": 273.81
+        },
+        {
+          "dispatch": 3.64,
+          "first": 13.69,
+          "final": 221.09,
+          "direct": 211.28
+        },
+        {
+          "dispatch": 5.46,
+          "first": 17.78,
+          "final": 217.49,
+          "direct": 200.59
+        }
+      ],
+      "median_ms": {
+        "dispatch": 4.56,
+        "first": 15.75,
+        "final": 217.49,
+        "direct": 257.58
+      }
+    },
+    {
+      "cancel_confirmed_ms": [
+        12.09,
+        19.72,
+        12.48,
+        12.82,
+        12.78
+      ],
+      "median_ms": 12.78
+    }
+  ]
+}
