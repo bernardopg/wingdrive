@@ -17,6 +17,9 @@ use wing_core::ops::network::sync_setup::{
 
 #[derive(Args, Debug)]
 pub struct LibraryCreateArgs {
+	/// Encrypt the library and prompt for a password twice.
+	#[arg(long)]
+	pub password: bool,
 	pub name: String,
 }
 
@@ -112,6 +115,9 @@ impl LibraryExportArgs {
 
 #[derive(Args, Debug)]
 pub struct LibraryOpenArgs {
+	/// Prompt for the library password without echoing it.
+	#[arg(long)]
+	pub password: bool,
 	/// Library folder (`.winglibrary`) to open
 	pub path: PathBuf,
 }
@@ -120,6 +126,7 @@ impl From<LibraryOpenArgs> for LibraryOpenInput {
 	fn from(args: LibraryOpenArgs) -> Self {
 		Self {
 			path: std::path::absolute(&args.path).unwrap_or(args.path),
+			password: None,
 		}
 	}
 }

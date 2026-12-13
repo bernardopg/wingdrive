@@ -29,10 +29,19 @@ impl PeerLog {
 		device_id: Uuid,
 		library_path: &Path,
 	) -> Result<Self, PeerLogError> {
+		Self::open_with_password(library_id, device_id, library_path, None).await
+	}
+
+	pub(crate) async fn open_with_password(
+		library_id: Uuid,
+		device_id: Uuid,
+		library_path: &Path,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
+	) -> Result<Self, PeerLogError> {
 		let sync_db_path = library_path.join("sync.db");
 
 		let database_url = format!("sqlite://{}?mode=rwc", sync_db_path.display());
-		let conn = crate::infra::db::connect_sqlite(&database_url, 10)
+		let conn = crate::infra::db::cipher::connect(&database_url, 10, password)
 			.await
 			.map_err(|e| PeerLogError::ConnectionError(e.to_string()))?;
 

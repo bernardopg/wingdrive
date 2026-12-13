@@ -174,9 +174,14 @@ impl SyncService {
 
 		// Create sync.db (peer log) for this device
 		let peer_log = Arc::new(
-			crate::infra::sync::PeerLog::open(library_id, device_id, library.path())
-				.await
-				.map_err(|e| anyhow::anyhow!("Failed to open sync.db: {}", e))?,
+			crate::infra::sync::PeerLog::open_with_password(
+				library_id,
+				device_id,
+				library.path(),
+				library.db().password.as_ref(),
+			)
+			.await
+			.map_err(|e| anyhow::anyhow!("Failed to open sync.db: {}", e))?,
 		);
 
 		// Create event logger

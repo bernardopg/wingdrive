@@ -41,6 +41,37 @@ describe('create library', () => {
 		return daemon;
 	}
 
+	test('encryption requires matching passwords and sends only the password', async () => {
+		const daemon = await open({'action:libraries.create.input': {library_id: 'locked'}});
+		await type(input('name'), 'Locked');
+		await click(input('encrypt'));
+		expect(input('password').type).toBe('password');
+		await type(input('password'), 'test-only');
+		await click(button('Create Library'));
+		await waitForText('Passwords do not match');
+		expect(daemon.callsTo('action:libraries.create.input')).toEqual([]);
+		await type(input('confirmation'), 'test-only');
+		await click(button('Create Library'));
+		await waitFor(() => daemon.callsTo('action:libraries.create.input').length === 1, 'protected create');
+		expect(daemon.callsTo('action:libraries.create.input')).toEqual([{name: 'Locked', path: null, password: 'test-only'}]);
+	});
+
+	test('opening a protected folder uses the open action and switches libraries', async () => {
+		const daemon = await open({'action:libraries.open.input': {library_id: 'reopened'}});
+		await click(button('Open encrypted library'));
+		await type(input('path'), '/tmp/Archive.winglibrary');
+		await type(input('password'), 'test-only');
+		await click(button('Open encrypted library'));
+		await waitFor(() => daemon.client.getCurrentLibraryId() === 'reopened', 'protected open');
+		expect(daemon.callsTo('action:libraries.open.input')).toEqual([{path: '/tmp/Archive.winglibrary', password: 'test-only'}]);
+	});
+
+	test('web clients do not offer a library password prompt', async () => {
+		await open({}, {platform: 'web'});
+		expect(input('encrypt')).toBeNull();
+		expect(document.body.textContent).not.toContain('Open encrypted library');
+	});
+
 	test('a blank name is refused before anything is sent', async () => {
 		const daemon = await open({'action:libraries.create.input': {library_id: 'library-2'}});
 		await type(input('name'), '   ');

@@ -132,6 +132,7 @@ impl Context {
 		set_as_current: bool,
 	) -> Result<Uuid> {
 		let input = wing_core::ops::libraries::create::input::LibraryCreateInput {
+			password: None,
 			name: name.clone(),
 			path: Some(path),
 		};
