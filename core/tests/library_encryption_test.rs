@@ -45,8 +45,36 @@ async fn encrypted_library_reopens_only_with_the_password() {
 		assert_eq!(algorithm, "PBKDF2_HMAC_SHA512");
 	}
 	drop((first, second));
+	library.init_source_manager().await.unwrap();
+	let sources = library.source_manager().unwrap().engine().sources();
+	let schema = wing_archive::schema::parser::parse(
+		r#"
+[data_type]
+id = "proof"
+name = "Proof"
+[models.item]
+fields.title = "string"
+fields.body = "text"
+[search]
+primary_model = "item"
+title = "title"
+preview = "body"
+search_fields = ["title", "body"]
+"#,
+	)
+	.unwrap();
+	sources.create("fixture", &schema).await.unwrap();
+	sources
+		.open_with_migration("fixture", &schema)
+		.await
+		.unwrap();
 	let mut salts = std::collections::HashSet::new();
-	for file in ["library.db", "jobs.db"] {
+	for file in [
+		"library.db",
+		"jobs.db",
+		"archive/registry.db",
+		"archive/sources/fixture/data.db",
+	] {
 		let bytes = tokio::fs::read(path.join(file)).await.unwrap();
 		assert_ne!(&bytes[..16], b"SQLite format 3\0");
 		assert!(salts.insert(bytes[..16].to_vec()));
@@ -99,6 +127,15 @@ async fn encrypted_library_reopens_only_with_the_password() {
 		.await
 		.unwrap();
 	assert_eq!(reopened.id(), id);
+	reopened.init_source_manager().await.unwrap();
+	reopened
+		.source_manager()
+		.unwrap()
+		.engine()
+		.sources()
+		.open("fixture")
+		.await
+		.unwrap();
 	let row: String = sqlx::query_scalar("SELECT item FROM proof")
 		.fetch_one(reopened.db().conn().get_sqlite_connection_pool())
 		.await

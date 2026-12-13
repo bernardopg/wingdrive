@@ -31,6 +31,12 @@ wing location rescan <location>
 wing location remove <location>
 ```
 
+Use `wing library create Archive --password` for a new library with encrypted databases.
+After the daemon restarts, run `wing library open /path/to/Archive.winglibrary --password`.
+Enter the password at the hidden prompt. WingDrive cannot recover it.
+Original files, previews and configuration remain outside these databases.
+Other clients can use the library while the daemon has it open.
+
 ## Indexing and search
 
 ```bash

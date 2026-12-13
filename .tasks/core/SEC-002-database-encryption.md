@@ -9,12 +9,12 @@ tags: [security, database, core, encryption, upstream-backlog]
 whitepaper: Section 8.1
 milestone: M5
 sprint: S11
-last_updated: 2026-12-12
+last_updated: 2026-12-13
 ---
 
 ## Description
 
-Implement transparent, at-rest encryption for all library databases (`.winglibrary/database.db`) using SQLCipher. Keys should be derived from a user-provided password using PBKDF2 to protect against brute-force attacks.
+Implement transparent, at-rest encryption for all library databases inside a `.winglibrary` directory using SQLCipher. Keys should be derived from a user-provided password using PBKDF2 to protect against brute-force attacks.
 
 ## Implementation Steps
 
@@ -25,12 +25,13 @@ Implement transparent, at-rest encryption for all library databases (`.winglibra
 
 ## Acceptance Criteria
 
-- [ ] A new library created with a password has its `database.db` file encrypted.
-- [ ] The application can successfully connect to and query an encrypted database with the correct password.
-- [ ] An attempt to open an encrypted database without a password fails with a clear error.
+- [x] A new library created with a password has its `library.db`, `jobs.db` and `sync.db` files encrypted.
+- [x] The application can successfully connect to and query an encrypted database with the correct password.
+- [x] An attempt to open an encrypted database without a password fails with a clear error.
 
-## WingDrive triage (2026-10-16)
+## Evidence
 
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
+[Linux verification and reproduction steps](../../docs/ci/library-encryption.md)
+cover the daemon restart, terminal prompts, independent SQLite reader, password
+checks and desktop dialog. The [library guide](../../docs/core/library.mdx)
+explains how to unlock a library and what remains outside database encryption.

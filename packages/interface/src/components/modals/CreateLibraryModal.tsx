@@ -329,13 +329,16 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 					setStep('form');
 					setErrorMessage(null);
 				}}
+				closeLabel={t('common.close')}
 				onCancelled={true}
 			>
 				<div className="flex flex-col items-center justify-center gap-4 py-6">
 					<Warning className="size-12 text-red-500" weight="fill" />
 					<div className="text-center">
 						<p className="text-ink text-sm font-medium">
-							{t('createLibrary.createFailed')}
+							{opening
+								? t('createLibrary.unlock')
+								: t('createLibrary.createFailed')}
 						</p>
 						<p className="mt-1 text-xs text-red-400">
 							{errorMessage}
@@ -364,6 +367,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 			ctaLabel={
 				opening ? t('createLibrary.unlock') : t('createLibrary.create')
 			}
+			closeLabel={t('common.close')}
 			onCancelled={true}
 			loading={form.formState.isSubmitting}
 		>

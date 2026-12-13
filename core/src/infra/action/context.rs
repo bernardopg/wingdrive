@@ -106,11 +106,13 @@ mod tests {
 	fn test_sanitize_action_input() {
 		#[derive(Serialize)]
 		struct TestInput {
+			password: String,
 			path: String,
 			name: Option<String>,
 		}
 
 		let input = TestInput {
+			password: "private".into(),
 			path: "/test/path".to_string(),
 			name: Some("Test".to_string()),
 		};

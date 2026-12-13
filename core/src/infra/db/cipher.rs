@@ -52,40 +52,14 @@ pub(crate) async fn connect(
 		return super::connect_sqlite(url, size).await;
 	};
 	password.validate()?;
-	let secret = Arc::new(password.clone());
+
 	let options = url
 		.parse::<SqliteConnectOptions>()
 		.map_err(|e| DbErr::Custom(e.to_string()))?
 		.busy_timeout(Duration::from_secs(5));
-	let pool = sqlx::sqlite::SqlitePoolOptions::new()
+	let pool = keyed_pool(password)
 		.max_connections(size.max(1))
 		.min_connections(1)
-		.after_connect(move |conn, _| {
-			let secret = secret.clone();
-			Box::pin(async move {
-				{
-					let mut handle = conn.lock_handle().await?;
-					// SAFETY: the guard excludes SQLx's worker and the passphrase
-					// stays alive through this call. No password enters SQL text.
-					let rc = unsafe {
-						libsqlite3_sys::sqlite3_key(
-							handle.as_raw_handle().as_ptr(),
-							secret.0.as_ptr().cast(),
-							secret.0.len() as i32,
-						)
-					};
-					if rc != libsqlite3_sys::SQLITE_OK {
-						return Err(sqlx::Error::Protocol(
-							"Failed to initialize SQLCipher".into(),
-						));
-					}
-				}
-				sqlx::raw_sql("PRAGMA temp_store=MEMORY;")
-					.execute(&mut *conn)
-					.await?;
-				Ok(())
-			})
-		})
 		.connect_with(options)
 		.await
 		.map_err(|_| {
@@ -104,4 +78,34 @@ pub(crate) async fn connect(
 		.await
 		.map_err(|e| DbErr::Custom(e.to_string()))?;
 	Ok(sea_orm::SqlxSqliteConnector::from_sqlx_sqlite_pool(pool))
+}
+
+pub(crate) fn keyed_pool(password: &LibraryPassword) -> sqlx::sqlite::SqlitePoolOptions {
+	let secret = Arc::new(password.clone());
+	sqlx::sqlite::SqlitePoolOptions::new().after_connect(move |conn, _| {
+		let secret = secret.clone();
+		Box::pin(async move {
+			{
+				let mut handle = conn.lock_handle().await?;
+				// SAFETY: the guard excludes SQLx's worker and the passphrase
+				// stays alive through this call. No password enters SQL text.
+				let rc = unsafe {
+					libsqlite3_sys::sqlite3_key(
+						handle.as_raw_handle().as_ptr(),
+						secret.0.as_ptr().cast(),
+						secret.0.len() as i32,
+					)
+				};
+				if rc != libsqlite3_sys::SQLITE_OK {
+					return Err(sqlx::Error::Protocol(
+						"Failed to initialize SQLCipher".into(),
+					));
+				}
+			}
+			sqlx::raw_sql("PRAGMA temp_store=MEMORY;")
+				.execute(&mut *conn)
+				.await?;
+			Ok(())
+		})
+	})
 }
