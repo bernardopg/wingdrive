@@ -65,6 +65,11 @@ allow = [
 	"bzip2-1.0.6",
 ]
 
+# sqlcipher-src bundles the SQLite amalgamation, which carries the SQLite blessing.
+exceptions = [
+	{ crate = "sqlcipher-src@420.0.0", allow = ["blessing"] },
+]
+
 # Workspace crates are not published to crates.io and carry the repository's license.
 [licenses.private]
 ignore = true
