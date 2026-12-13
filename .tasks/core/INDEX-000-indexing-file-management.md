@@ -44,7 +44,7 @@ The hybrid indexing engine is WingDrive's core filesystem discovery and processi
 - **INDEX-006**: Data Structures & Memory Optimizations - Done
 - **INDEX-007**: Index Verification System - Done
 - **INDEX-008**: Nested Locations Support - To Do
-- **INDEX-009**: Stale File Detection - To Do
+- **INDEX-009**: Stale File Detection - In Progress
 - **INDEX-010**: Bidirectional UUID Reconciliation - To Do (Critical, blocks FSYNC-003)
 - **INDEX-011**: Rules-Free Ephemeral Scan Mode - To Do (blocks FSYNC-003, FILE-006)
 - **INDEX-012**: Ephemeral Cache Parent Path Deduplication - To Do (correctness fix)

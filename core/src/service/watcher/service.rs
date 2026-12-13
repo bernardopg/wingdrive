@@ -244,6 +244,12 @@ impl FsWatcherService {
 		);
 
 		for loc in locations {
+			if !crate::service::stale::settings(db, loc.uuid)
+				.await?
+				.watcher_enabled
+			{
+				continue;
+			}
 			// Skip locations without entry_id (not yet indexed)
 			let Some(entry_id) = loc.entry_id else {
 				debug!("Skipping location {} - no entry_id", loc.uuid);

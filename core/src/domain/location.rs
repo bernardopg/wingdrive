@@ -57,7 +57,7 @@ pub struct Location {
 }
 
 /// How deeply to index files in this location
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Type)]
 pub enum IndexMode {
 	/// Location exists but is not indexed
 	None,
@@ -70,6 +70,22 @@ pub enum IndexMode {
 
 	/// Full indexing - content IDs, text extraction, thumbnails
 	Deep,
+	/// A recovery pass retains the configured content depth.
+	#[specta(skip)]
+	Stale(Box<IndexMode>),
+}
+
+impl IndexMode {
+	pub fn uses_mtime_pruning(&self) -> bool {
+		matches!(self, Self::Stale(_))
+	}
+
+	pub fn inner_mode(&self) -> &Self {
+		match self {
+			Self::Stale(mode) => mode.inner_mode(),
+			mode => mode,
+		}
+	}
 }
 
 /// Current scanning state of a location

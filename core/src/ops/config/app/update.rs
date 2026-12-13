@@ -14,7 +14,7 @@ use crate::{
 
 /// Input for updating app configuration
 /// All fields are optional for partial updates
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Default)]
 pub struct UpdateAppConfigInput {
 	/// Whether telemetry is enabled
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -43,6 +43,8 @@ pub struct UpdateAppConfigInput {
 	/// Whether filesystem watcher is enabled
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub fs_watcher_enabled: Option<bool>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub recovery_enabled: Option<bool>,
 
 	/// Whether statistics listener is enabled
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -337,6 +339,12 @@ impl CoreAction for UpdateAppConfigAction {
 			}
 		}
 
+		if let Some(enabled) = self.input.recovery_enabled {
+			if config.services.recovery_enabled != enabled {
+				config.services.recovery_enabled = enabled;
+				changes.push("recovery_enabled");
+			}
+		}
 		if let Some(fs_watcher_enabled) = self.input.fs_watcher_enabled {
 			if config.services.fs_watcher_enabled != fs_watcher_enabled {
 				config.services.fs_watcher_enabled = fs_watcher_enabled;

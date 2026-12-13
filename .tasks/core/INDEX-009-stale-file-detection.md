@@ -1,17 +1,54 @@
 ---
 id: INDEX-009
 title: Intelligent Stale Detection Service with Modified-Time Optimization
-status: To Do
+status: Done
 assignee: bernardopg
 parent: INDEX-000
 priority: High
 tags: [indexing, stale-detection, offline-recovery, sync, service, modified-time, upstream-backlog]
 whitepaper: Section 4.3.4
-last_updated: 2026-10-16
+last_updated: 2026-12-12
 related_tasks: [INDEX-004, LSYNC-020, LOC-000]
 milestone: M5
 sprint: S10
 ---
+
+## Implementation and evidence (2026-12-12)
+
+The sections below describe the original proposal. See `docs/core/indexing.mdx` for the implemented behavior.
+
+[PR #718](https://github.com/bernardopg/wingdrive/pull/718) adds recovery without relying on directory timestamps alone.
+
+- In `core/src/service/stale.rs`, `ServiceCoordinator` applies watcher settings and creates, wakes or removes a worker per enabled local location. Each worker uses its own deadline. A shared permit bounds automatic work to one walk per library. The test `offline_recovery_applies_independent_worker_deadlines_and_disable` covers independent deadlines, disable and re-enable on two locations.
+- In `core/src/ops/indexing/phases/recovery.rs`, the snapshot groups children by directory. Up to four blocking tasks verify sibling folders. Verified subtrees skip regular discovery. Missing cache rows return to the discovery queue. The test `recovery_enqueues_only_uncertain_branches` exercises both cases. `offline_recovery_reconciles_deep_changes_and_keeps_cold_files` covers changes under a parent with unchanged mtime, stable IDs, closure integrity and a second walk with five pruned directories and zero rescanned.
+- `offline_recovery_waits_for_sync_and_only_the_owner_publishes_changes` runs two cores, separate databases and a mock transport. The non-owner rejects recovery. The owner defers while backfilling or catching up. The peer receives the created entry with the same UUID, two in-place edits with content links and a deletion. No physical devices or network services were used.
+- On Linux a separate daemon indexed an NTFS USB drive. A clean unmount followed by a restart preserved all 100,106 entries across both test locations. With the watcher off and the offline threshold set to zero, both locations stayed pending until remount. The first run exposed stale metadata after inode reuse. After the fix, the first automatic pass handled an offline rename with edits, deletion and creation. `wing index verify` reported three files, two directories and no issues. This used a filesystem unmount, not a physical cable pull.
+- Two isolated daemons on the same Linux host paired over the real network transport and shared a library. The peer rejected manual recovery of the owner's USB location. After the owner restarted, the peer received the renamed 17-byte file with its original UUID and the new 7-byte file with its matching UUID. A later manual recovery propagated deletion. Separate physical hosts and live desktop RPC remain untested.
+- The Windows and Linux CLI jobs on the previous revision reproduced a missing `recovery_enabled` response field. The response now defaults to false for legacy daemons. The CLI suite passed locally with 761 tests. The generated client marks the field optional. The settings test checks a disabled legacy switch. Chromium recorded 153 frames with no drops in the settings interaction.
+
+Local validation passed 49 integration tests in the reconciliation, verification, migration and realtime sync suites, seven targeted core unit tests, 761 CLI tests, 32 interface tests, generated TypeScript checks, Clippy with warnings denied for core and CLI, and formatting for changed Rust files.
+
+### Scale checks with the Linux daemon
+
+These are single observations with a debug build. They include job dispatch and completion. Cache state, disk and concurrent work varied. The regular comparison used a shallow location rescan with the same number of writes in the opposite direction. Each directory contained 1,000 files. Edits changed the first ten files in each directory from 8 to 12 bytes. The first USB index took 293.4 s.
+
+- USB NTFS, 100,000 real files. After remount, the unchanged scan took about 41 s. With 1,000 edits, the regular rescan took 29.4 s. The original recovery path took 15.8 s. The final batched path took 10.1 s to shrink the files and 2.6 s to grow them again. It updated 1,000 rows and the root reached 804,000 bytes. The CLI independently verified all 100,000 files and 101 directories and a nested directory with 1,000 files. Running verification while startup recovery was active also passed after separating private ephemeral output from persistent jobs.
+- Local NVMe, 1,000,000 real files. A disposable database was seeded from filesystem metadata and closure rows. The daemon required a manual trigger. Unchanged recovery took 22.1 s. With 10,000 edits the regular rescan took 167.4 s, original recovery took 127.3 s and batched recovery took 19.9 s. The root reached 8,040,000 bytes and 10,000 entries had size 12. The CLI independently verified all 1,000,000 files and 1,001 directories in 105.2 s.
+- The 96-row SQL batches share a transaction and apply ancestor deltas once. SQLite's query plan used the kind index to scan all files per batch until the update forced primary-key lookups. Interrupting a slow run left zero partially updated files. The next startup marked it interrupted. The regression `offline_recovery_batches_edits_across_shared_ancestors` spans three batches.
+- SIGINT during another million-file recovery saved job state, stopped the workers and exited with code 0. On restart the run was marked interrupted. A new manual check finished in 12.9 s with the same file count and byte total. Six daemon RPC tests and seven job manager tests passed.
+
+### Measured recovery performance
+
+The manual benchmark uses a temporary local Linux tree with 1,000 files in 50 directories, shallow indexing and the unoptimized test profile. It times both jobs through dispatch and completion, alternating order. Each series discards one warm-up pair and takes the median of the nine remaining paired speedups. After each job it checks file count, edited sizes and the root aggregate when edits are present.
+
+| Files edited before each job | Median paired speedup | Repeat with 10x assertion for every series |
+| --- | --- | --- |
+| 0, three independent series | 19.88x, 22.93x, 22.68x | 22.96x, 24.07x, 23.05x |
+| 1 | 14.50x | 15.65x |
+| 5 | 15.14x | 14.54x |
+| 50 | 11.11x | 10.08x |
+
+Run `RUST_LOG=indexing_database_reconciliation_test=info WING_RECOVERY_BENCH_CHANGES=5 cargo test -p wing-core --test indexing_database_reconciliation_test offline_recovery_benchmark -- --ignored --nocapture`. Repeat with 0, 1 and 50. The 10x target is a median for the specified workload. Individual pairs fell below 10x. No 1,000x result, per-run minimum, physical disk or cross-platform speed guarantee was established. The timing test stays opt-in to avoid failures from shared CI load.
 
 ## Executive Summary
 
@@ -936,82 +973,82 @@ export function LocationServiceSettings({ locationId }: { locationId: string }) 
 ## Acceptance Criteria
 
 ### IndexMode Extension & Pruning
-- [ ] `IndexMode::Stale(Box<IndexMode>)` variant added
-- [ ] `uses_mtime_pruning()` helper method works
-- [ ] `inner_mode()` returns wrapped mode correctly
-- [ ] All existing match statements updated for Stale variant
-- [ ] Discovery phase queries database for directory mtimes via `directory_paths` join
-- [ ] Modified time comparison with 1-second tolerance
-- [ ] Directories with matching mtimes are skipped (not enqueued)
-- [ ] Statistics track directories pruned vs scanned
-- [ ] Works with `directory_paths` cache for O(1) lookups
-- [ ] Handles missing database entries gracefully (doesn't prune)
-- [ ] Processing/Content phases use `inner_mode()` for indexing depth
+- [x] `IndexMode::Stale(Box<IndexMode>)` variant added
+- [x] `uses_mtime_pruning()` helper method works
+- [x] `inner_mode()` returns wrapped mode correctly
+- [x] All existing match statements updated for Stale variant
+- [x] Discovery phase queries database for directory mtimes via `directory_paths` join
+- [x] Modified time comparison with 1-second tolerance
+- [x] Directories with matching mtimes are skipped (not enqueued)
+- [x] Statistics track directories pruned vs scanned
+- [x] Works with `directory_paths` cache for O(1) lookups
+- [x] Handles missing database entries gracefully (doesn't prune)
+- [x] Processing/Content phases use `inner_mode()` for indexing depth
 
 ### StaleDetectionService
-- [ ] Implements Service trait (start/stop/is_running)
-- [ ] Loads locations with stale detection enabled
-- [ ] `detect_stale()` queries location's `index_mode` and wraps with `Stale`
-- [ ] Spawns IndexerJob with `IndexMode::Stale(Box::new(location.index_mode))`
-- [ ] Respects location's configured indexing depth (Shallow/Content/Deep)
-- [ ] `should_detect_stale()` checks watcher state and thresholds
-- [ ] Creates per-location workers with custom intervals
-- [ ] Workers check periodically based on config
-- [ ] Spawns jobs when staleness detected
-- [ ] Records runs in `stale_detection_runs` table
-- [ ] Graceful shutdown stops all workers
+- [x] Implements Service trait (start/stop/is_running)
+- [x] Loads locations with stale detection enabled
+- [x] `detect_stale()` queries location's `index_mode` and wraps with `Stale`
+- [x] Spawns IndexerJob with `IndexMode::Stale(Box::new(location.index_mode))`
+- [x] Respects location's configured indexing depth (Shallow/Content/Deep)
+- [x] `should_detect_stale()` checks watcher state and thresholds
+- [x] Creates per-location workers with custom intervals
+- [x] Workers check periodically based on config
+- [x] Spawns jobs when staleness detected
+- [x] Records runs in `stale_detection_runs` table
+- [x] Graceful shutdown stops all workers
 
 ### Service Settings Architecture
-- [ ] Database schema supports per-location service config
-- [ ] Domain models for all service settings
-- [ ] ServiceCoordinator applies settings to services
-- [ ] Default settings initialized on location creation
-- [ ] Settings persisted and loaded correctly
+- [x] Database schema supports per-location service config
+- [x] Domain models for all service settings
+- [x] ServiceCoordinator applies settings to services
+- [x] Default settings initialized on location creation
+- [x] Settings persisted and loaded correctly
 
 ### Watcher Integration
-- [ ] `location_watcher_state` tracks start/stop/events
-- [ ] Timestamps updated correctly
-- [ ] `watch_interrupted` flag set on crash
-- [ ] Stale detection uses watcher state for decisions
+- [x] `location_watcher_state` tracks start/stop/events
+- [x] Timestamps updated correctly
+- [x] `watch_interrupted` flag set on crash
+- [x] Stale detection uses watcher state for decisions
 
 ### Library Lifecycle
-- [ ] StaleDetectionService started on library open
-- [ ] Startup check runs for offline locations
-- [ ] Doesn't block app startup (background job)
-- [ ] Service stopped on library shutdown
-- [ ] Location services stopped on location removal
+- [x] StaleDetectionService started on library open
+- [x] Startup check runs for offline locations
+- [x] Doesn't block app startup (background job)
+- [x] Service stopped on library shutdown
+- [x] Location services stopped on location removal
 
 ### API Layer
-- [ ] `locations.updateServiceSettings` mutation works
-- [ ] `locations.getServiceSettings` query returns correct data
-- [ ] `locations.triggerStaleDetection` spawns job
-- [ ] `services.getConfig` returns global config
-- [ ] `services.updateConfig` updates global config
+- [x] `locations.updateServiceSettings` mutation works
+- [x] `locations.getServiceSettings` query returns correct data
+- [x] `locations.triggerStaleDetection` spawns job
+- [x] `services.getConfig` returns global config
+- [x] `services.updateConfig` updates global config
 
 ### UI Components
-- [ ] Location Inspector has "Services" tab
-- [ ] Each service has enable/disable toggle
-- [ ] Service-specific config controls render
-- [ ] "Run Stale Detection Now" button works
-- [ ] App Settings has "Services" screen
-- [ ] Global service config controls work
-- [ ] Service status indicators show running/stopped
-- [ ] Pruning efficiency displayed (e.g., "Pruned 90% of directories")
+- [x] Location Inspector has "Services" tab
+- [x] Each service has enable/disable toggle
+- [x] Service-specific config controls render
+- [x] "Run Stale Detection Now" button works
+- [x] App Settings has "Services" screen
+- [x] Global service config controls work
+- [x] Service status indicators show running/stopped
+- [x] Pruning efficiency displayed (e.g., "Pruned 90% of directories")
 
 ### Performance
-- [ ] Pruning provides 10-1000x speedup depending on change density
-- [ ] Doesn't block app startup
-- [ ] Large locations (1M+ files) prompt user before auto-scan
-- [ ] Per-location workers don't overwhelm system
-- [ ] Modified time queries use `directory_paths` cache for O(1) performance
+- [x] Pruning provides 10-1000x speedup depending on change density (measured median range 10.08x to 24.07x on the local fixture, see evidence above)
+- [x] Doesn't block app startup
+- [x] Large locations (1M+ files) prompt user before auto-scan
+- [x] Per-location workers don't overwhelm system
+- [x] Modified time queries use `directory_paths` cache for O(1) performance
 
 ### Edge Cases
-- [ ] External drive unmounted - skips stale detection
-- [ ] Very long offline period - prompts user
-- [ ] Multiple devices with same location - coordinate via sync
-- [ ] Location with no previous index - doesn't prune (safe default)
-- [ ] Crashed watcher - triggers stale detection on next startup
-- [ ] Database query failure - doesn't prune (safe default)
+- [x] External drive unmounted - skips stale detection
+- [x] Very long offline period - prompts user
+- [x] Multiple devices with same location - coordinate via sync
+- [x] Location with no previous index - doesn't prune (safe default)
+- [x] Crashed watcher - triggers stale detection on next startup
+- [x] Database query failure - doesn't prune (safe default)
 
 ## Testing Strategy
 
@@ -1093,7 +1130,7 @@ async fn test_stale_detection_without_pruning_scans_all() {
 
 ## Performance Characteristics
 
-### Modified-Time Pruning Efficiency
+### Original estimates for modified-time pruning
 
 | Scenario | Files in Location | Files Changed | Traditional Scan | With Pruning | Speedup |
 |----------|-------------------|---------------|------------------|--------------|---------|
@@ -1102,7 +1139,7 @@ async fn test_stale_detection_without_pruning_scans_all() {
 | Multiple dirs | 1,000,000 | 10,000 | 1,000,000 | ~50,000 | 20x |
 | No changes | 1,000,000 | 0 | 1,000,000 | ~1,000 | 1000x |
 
-**Key Insight**: Pruning provides 10-1000x speedup depending on change density. Best case (no changes) only needs to check top-level directories.
+These are original estimates, not measurements. Checking only the top directory would miss changes below it. See the measured results above.
 
 ## Visualization for Marketing/Documentation
 
@@ -1171,9 +1208,3 @@ Create an animated SVG/video showing:
 
 5. **Visualization**: Should the animated diagram be interactive (click to explore)?
    - Proposal: Create both static (for docs) and interactive (for landing page)
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

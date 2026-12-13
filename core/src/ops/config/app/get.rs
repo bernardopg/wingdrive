@@ -101,6 +101,9 @@ pub struct ServiceConfigOutput {
 	pub networking_enabled: bool,
 	pub volume_monitoring_enabled: bool,
 	pub fs_watcher_enabled: bool,
+	// A daemon predating offline recovery cannot run it.
+	#[serde(default)]
+	pub recovery_enabled: bool,
 	pub statistics_listener_enabled: bool,
 	/// Older daemons do not send it; they did not mount drives either.
 	#[serde(default = "default_auto_mount")]
@@ -182,6 +185,7 @@ impl From<&AppConfig> for AppConfigOutput {
 				networking_enabled: config.services.networking_enabled,
 				volume_monitoring_enabled: config.services.volume_monitoring_enabled,
 				fs_watcher_enabled: config.services.fs_watcher_enabled,
+				recovery_enabled: config.services.recovery_enabled,
 				statistics_listener_enabled: config.services.statistics_listener_enabled,
 				auto_mount_removable: config.services.auto_mount_removable,
 			},

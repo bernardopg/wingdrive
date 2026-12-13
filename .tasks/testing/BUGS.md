@@ -1,5 +1,35 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Concurrent verification reused recovery output
+
+- On 2026-12-12, verification during startup recovery reused the persistent job for the same root. The private in-memory index stayed empty and all 100,101 entries appeared stale. A separate run matched the whole tree.
+- Keep jobs with private ephemeral output independent of persistent walks. Test the deduplication key and run verification during a recovery.
+
+## Signal shutdown dropped an active recovery
+
+- On 2026-12-12, SIGINT during a million-file recovery dropped the RPC server future. A worker panicked with `TaskHandle done channel dropped before sending a result`. SQLite rolled back all edits and the next startup marked the run interrupted.
+- Let the RPC server shut the core down on process signals, as it does for a remote stop request. Stop the dispatcher after persisting paused jobs. The repeat run exited cleanly and the next manual recovery completed.
+
+## Index verification exceeded SQLite's parameter limit
+
+- On 2026-12-12, `wing index verify` on a shallow NTFS USB location with 100,000 files returned `too many SQL variables`. The verifier passed every descendant ID in one statement.
+- Select descendants inside SQLite and load directory paths by subtree. Verify the full location and a nested directory with extensions.
+
+## Offline moves kept stale file metadata
+
+- On 2026-12-12 an NTFS USB remount exposed a size of 7 bytes for a new 6-byte file after inode reuse. The CLI also reported a stale modification time. A rename followed by an edit reproduced the same problem in `offline_recovery_reconciles_deep_changes_and_keeps_cold_files`.
+- Apply the discovered metadata in the move transaction and invalidate changed content. Check the renamed file on the first recovery pass.
+
+## Earlier daemon settings broke the CLI after INDEX-009
+
+- The Windows CLI suite on 2026-12-12 reproduced a deserialization failure in `settings_show_hides_the_wingbot_token_and_set_sends_flags` with a settings response missing `recovery_enabled`.
+- The response defaults to false for older daemons. The regression keeps the original payload and verifies the new flag independently. New daemons still enable recovery by default in their local configuration.
+
+## Recovery lost a new file below a reused parent
+
+- Reproduced on 2026-12-12 with `offline_recovery_reconciles_deep_changes_and_keeps_cold_files`. After adding a nested file offline, the database contained the file but the location closure did not include it.
+- Recovery now seeds the directory ID cache when it reuses a parent. The regression checks the new file through the location closure, the deleted file, the edited file, and the IDs of unchanged entries.
+
 ## Remote delete handler panics on every request
 
 - Reproduced on 2026-12-03 in `core/src/service/network/protocol/file_delete.rs`, `FileDeleteProtocolHandler::get_all_allowed_paths`. A handler built with the core context answered a `FileDeleteMessage::Request` for a file inside a library location by panicking with "Cannot block the current thread from within a runtime": it read the library manager with `blocking_read()` and listed libraries and locations with `Handle::current().block_on` while it ran on the Tokio runtime. The request should delete files inside library locations or the configured paths and refuse the rest.

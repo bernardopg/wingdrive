@@ -5,6 +5,12 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
+WingDrive checks for files added, edited or removed while the app was closed.
+
+### Added
+
+- Recover missed changes automatically or on demand from the Services tab of a local location (INDEX-009, #718).
+
 ## 3.14.1 — 2026-12-11
 
 OneDrive uploads that lose the network now continue where they stopped instead of starting over,

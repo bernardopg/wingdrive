@@ -81,6 +81,13 @@ export function ServicesSettings() {
           onChange={(value) => save({ fs_watcher_enabled: value })}
         />
         <SwitchRow
+          label={t("services.recovery")}
+          hint={t("services.recoveryHint")}
+          checked={services?.recovery_enabled ?? false}
+          disabled={services?.recovery_enabled === undefined || isSaving}
+          onChange={(value) => save({ recovery_enabled: value })}
+        />
+        <SwitchRow
           label={t("services.statistics")}
           hint={t("services.statisticsHint")}
           checked={services?.statistics_listener_enabled ?? true}

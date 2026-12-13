@@ -2108,6 +2108,14 @@ impl JobManager {
 		Ok(())
 	}
 
+	pub(crate) async fn has_active_indexer(&self, id: Uuid) -> bool {
+		self.running_jobs.read().await.values().any(|job| {
+			job.location_scope == Some(id)
+				&& job.job_name == "indexer"
+				&& !job.handle.status().is_terminal()
+		})
+	}
+
 	/// Cancel the live jobs that work on a location.
 	///
 	/// Called before the location is removed, so its walk and thumbnail
@@ -2627,6 +2635,14 @@ impl JobManager {
 			"State persistence completed in {:.2}s",
 			persistence_elapsed.as_secs_f32()
 		);
+
+		// Paused tasks still own completion senders until their workers shut down.
+		if tokio::time::timeout(persistence_timeout, self.dispatcher.shutdown())
+			.await
+			.is_err()
+		{
+			warn!("Timed out waiting for task workers to stop");
+		}
 
 		// The shutdown paused these transfers, not the user: mark them running again
 		// so the next start resumes them, like after a crash. Other jobs stay paused.

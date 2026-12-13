@@ -84,22 +84,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	#[cfg(not(unix))]
 	let terminate = std::future::pending::<()>();
 
-	// Run the daemon server with signal handling
-	tokio::select! {
-		result = wing_core::infra::daemon::bootstrap::start_default_server(
-			socket_addr,
-			data_dir,
-			true, // Always enable networking
-		) => {
-			result
+	let shutdown = async {
+		tokio::select! {
+			() = ctrl_c => tracing::info!("Received Ctrl+C"),
+			() = terminate => tracing::info!("Received SIGTERM"),
 		}
-		() = ctrl_c => {
-			println!("Received Ctrl+C, shutting down gracefully...");
-			Ok(())
-		}
-		() = terminate => {
-			println!("Received SIGTERM, shutting down gracefully...");
-			Ok(())
-		}
-	}
+	};
+	wing_core::infra::daemon::bootstrap::start_server_until(socket_addr, data_dir, true, shutdown)
+		.await
 }

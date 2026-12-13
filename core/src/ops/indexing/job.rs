@@ -227,6 +227,10 @@ impl DynJob for IndexerJob {
 	/// One walk per root at a time. A second track of the same root while a
 	/// walk is running would race the sweep it is part of.
 	fn dedup_key(&self) -> Option<String> {
+		// A caller-owned index cannot receive the output of another walk.
+		if self.config.is_ephemeral() && self.ephemeral_index.is_some() {
+			return None;
+		}
 		Some(self.config.path.display())
 	}
 
@@ -406,7 +410,23 @@ impl IndexerJob {
 							None
 						};
 
-					if self.config.is_current_scope() {
+					if self.config.mode.uses_mtime_pruning() {
+						let id = self.config.location_id.ok_or_else(|| {
+							JobError::execution("Recovery requires a managed location")
+						})?;
+						crate::service::stale::check_root(ctx.library(), id, root_path)
+							.await
+							.map_err(|e| JobError::execution(e.to_string()))?;
+						phases::discovery::recover(
+							state,
+							&ctx,
+							root_path,
+							self.config.rule_toggles.clone(),
+							volume_backend.as_ref(),
+							id,
+						)
+						.await?;
+					} else if self.config.is_current_scope() {
 						Self::run_current_scope_discovery_static(state, &ctx, root_path).await?;
 					} else {
 						phases::run_discovery_phase(
@@ -443,13 +463,22 @@ impl IndexerJob {
 						)
 						.await?;
 					} else {
+						if self.config.mode.uses_mtime_pruning() {
+							crate::service::stale::check_root(
+								ctx.library(),
+								self.config.location_id.unwrap(),
+								root_path,
+							)
+							.await
+							.map_err(|e| JobError::execution(e.to_string()))?;
+						}
 						phases::run_processing_phase(
 							self.config
 								.location_id
 								.expect("Location ID required for persistent jobs"),
 							state,
 							&ctx,
-							self.config.mode,
+							&self.config.mode,
 							root_path,
 							volume_backend.as_ref(),
 						)
@@ -481,7 +510,7 @@ impl IndexerJob {
 				}
 
 				Phase::ContentIdentification => {
-					if self.config.mode >= IndexMode::Content {
+					if *self.config.mode.inner_mode() >= IndexMode::Content {
 						if self.config.is_ephemeral() {
 							ctx.log("Skipping content identification for ephemeral job");
 							state.phase = Phase::Complete;
@@ -533,7 +562,7 @@ impl IndexerJob {
 		ctx.log(&metrics.format_summary());
 
 		#[cfg(feature = "ffmpeg")]
-		if self.config.mode == IndexMode::Deep && !self.config.is_ephemeral() {
+		if *self.config.mode.inner_mode() == IndexMode::Deep && !self.config.is_ephemeral() {
 			use crate::ops::media::thumbnail::{ThumbnailJob, ThumbnailJobConfig};
 
 			ctx.log("Deep mode enabled - dispatching thumbnail generation job");
@@ -874,6 +903,10 @@ impl JobHandler for IndexerJob {
 	}
 
 	async fn on_resume(&mut self, ctx: &JobContext<'_>) -> JobResult {
+		if self.config.mode.uses_mtime_pruning() {
+			// A paused walk cannot vouch for names observed before the interruption.
+			self.state = Some(IndexerState::new(&self.config.path));
+		}
 		if let Some(state) = &self.state {
 			ctx.log(format!("Resuming indexer in {:?} phase", state.phase));
 			ctx.log(format!(
@@ -1196,6 +1229,18 @@ impl From<IndexerOutput> for JobOutput {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn private_ephemeral_output_never_reuses_a_persistent_walk() {
+		let path = WingPath::local("/project");
+		let persisted =
+			IndexerJob::from_location(uuid::Uuid::new_v4(), path.clone(), IndexMode::Shallow);
+		assert_eq!(persisted.dedup_key(), Some(path.display()));
+		let mut scan =
+			IndexerJob::new(IndexerJobConfig::complete_scan(path, IndexScope::Recursive));
+		scan.set_ephemeral_index(Arc::new(RwLock::new(EphemeralIndex::new().unwrap())));
+		assert_eq!(scan.dedup_key(), None);
+	}
 
 	#[test]
 	fn complete_scan_is_ephemeral_without_rules() {

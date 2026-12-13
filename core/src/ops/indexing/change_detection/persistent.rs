@@ -1020,6 +1020,15 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 
 		let indexing_path_str = indexing_path.to_string_lossy().to_string();
 		let indexing_path_entry_id = match directory_paths::Entity::find()
+			.filter(
+				directory_paths::Column::EntryId.in_subquery(
+					sea_orm::sea_query::Query::select()
+						.column(entry_closure::Column::DescendantId)
+						.from(entry_closure::Entity)
+						.and_where(entry_closure::Column::AncestorId.eq(location_root_entry_id))
+						.to_owned(),
+				),
+			)
 			.filter(directory_paths::Column::Path.eq(&indexing_path_str))
 			.one(self.ctx.library_db())
 			.await
@@ -1068,28 +1077,43 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 			existing_entries.append(&mut batch);
 		}
 
-		let mut result = HashMap::new();
-
-		self.ctx.log(format!(
-			"Loading {} existing entries",
-			existing_entries.len()
-		));
-
+		// Load each parent once. Resolving every file separately costs two queries per path.
+		let mut paths = HashMap::new();
+		let ids: Vec<_> = existing_entries
+			.iter()
+			.filter(|entry| entry.kind == 1)
+			.map(|entry| entry.id)
+			.collect();
+		for chunk in ids.chunks(chunk_size) {
+			let rows = directory_paths::Entity::find()
+				.filter(directory_paths::Column::EntryId.is_in(chunk.iter().copied()))
+				.all(self.ctx.library_db())
+				.await
+				.map_err(|e| JobError::execution(e.to_string()))?;
+			paths.extend(
+				rows.into_iter()
+					.map(|row| (row.entry_id, PathBuf::from(row.path))),
+			);
+		}
+		let mut result = HashMap::with_capacity(existing_entries.len());
 		for entry in existing_entries {
-			let full_path =
-				crate::ops::indexing::PathResolver::get_full_path(self.ctx.library_db(), entry.id)
-					.await
-					.unwrap_or_else(|_| PathBuf::from(&entry.name));
-
-			let modified_time =
+			let full_path = if entry.kind == 1 {
+				paths.get(&entry.id).cloned()
+			} else {
 				entry
-					.modified_at
-					.timestamp()
-					.try_into()
-					.ok()
-					.and_then(|secs: u64| {
-						std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs))
-					});
+					.parent_id
+					.and_then(|id| paths.get(&id))
+					.map(|parent| match &entry.extension {
+						Some(ext) => parent.join(format!("{}.{ext}", entry.name)),
+						None => parent.join(&entry.name),
+					})
+			};
+			let Some(full_path) = full_path else {
+				// A partial cache cannot establish that the file was deleted.
+				continue;
+			};
+
+			let modified_time = Some(std::time::SystemTime::from(entry.modified_at));
 
 			result.insert(
 				full_path,

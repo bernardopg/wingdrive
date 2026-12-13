@@ -401,13 +401,8 @@ impl DatabaseStorage {
 
 		let modified_at = entry
 			.modified
-			.and_then(|t| {
-				chrono::DateTime::from_timestamp(
-					t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64,
-					0,
-				)
-			})
-			.unwrap_or_else(|| chrono::Utc::now());
+			.map(chrono::DateTime::<chrono::Utc>::from)
+			.unwrap_or_else(chrono::Utc::now);
 		// The file's birth time; filesystems without one fall back to the modification
 		// time, which is never later than the real creation.
 		let created_at = entry
@@ -636,16 +631,7 @@ impl DatabaseStorage {
 		// Update modifiable fields
 		entry_active.size = Set(entry.size as i64);
 		if let Some(modified) = entry.modified {
-			if let Some(timestamp) = chrono::DateTime::from_timestamp(
-				modified
-					.duration_since(std::time::UNIX_EPOCH)
-					.ok()
-					.map(|d| d.as_secs() as i64)
-					.unwrap_or(0),
-				0,
-			) {
-				entry_active.modified_at = Set(timestamp);
-			}
+			entry_active.modified_at = Set(modified.into());
 		}
 		if let Some(timestamp) = entry.created.and_then(|created| {
 			chrono::DateTime::from_timestamp(
@@ -1046,6 +1032,7 @@ impl DatabaseStorage {
 		entry_id: i32,
 		old_path: &Path,
 		new_path: &Path,
+		discovered: Option<&super::state::DirEntry>,
 		txn: &DatabaseTransaction,
 	) -> Result<(), JobError> {
 		// Get the entry
@@ -1057,6 +1044,23 @@ impl DatabaseStorage {
 
 		let is_file = db_entry.kind == Self::entry_kind_to_int(EntryKind::File);
 		let mut entry_active: entities::entry::ActiveModel = db_entry.into();
+
+		// An offline rename can include an edit or reuse a deleted file's inode.
+		if let Some(file) = discovered.filter(|file| is_file && file.kind == EntryKind::File) {
+			let modified = file.modified.map(chrono::DateTime::<chrono::Utc>::from);
+			if *entry_active.size.as_ref() != file.size as i64
+				|| modified.is_some_and(|time| time != *entry_active.modified_at.as_ref())
+			{
+				entry_active.content_id = Set(None);
+			}
+			entry_active.size = Set(file.size as i64);
+			if let Some(time) = modified {
+				entry_active.modified_at = Set(time);
+			}
+			if let Some(created) = file.created {
+				entry_active.created_at = Set(created.into());
+			}
+		}
 
 		let new_parent_id = if let Some(parent_path) = new_path.parent() {
 			// Check cache first, then fall back to database query
@@ -1130,7 +1134,9 @@ impl DatabaseStorage {
 		let mut moved_count = 0;
 
 		for (entry_id, old_path, new_path, _) in moves {
-			match Self::simple_move_entry_in_conn(state, *entry_id, old_path, new_path, txn).await {
+			match Self::simple_move_entry_in_conn(state, *entry_id, old_path, new_path, None, txn)
+				.await
+			{
 				Ok(()) => {
 					moved_count += 1;
 				}
@@ -1174,7 +1180,7 @@ impl DatabaseStorage {
 				if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
 					entry_active.modified_at = Set(chrono::DateTime::from_timestamp(
 						duration.as_secs() as i64,
-						0,
+						duration.subsec_nanos(),
 					)
 					.unwrap_or_default());
 				}
