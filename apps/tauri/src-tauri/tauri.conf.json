@@ -1,6 +1,6 @@
 {
   "productName": "WingDrive",
-  "version": "3.14.1",
+  "version": "3.15.0",
   "identifier": "com.wingdrive.desktop",
   "plugins": {
     "updater": {

@@ -3,7 +3,7 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.15.0 — 2026-12-14
 
 WingDrive checks for files added, edited or removed while the app was closed. You can also protect new library databases with a password.
 Explorer can show matches while a search is still running and rank indexed filenames by topic.

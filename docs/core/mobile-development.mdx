@@ -30,6 +30,14 @@ The Gradle `preBuild` step runs `modules/wing-mobile-core/android/build-scripts/
 
 ## CI and releases
 
+React Native 0.88.2 requests the Foojay resolver in its included Gradle build.
+If settings evaluation fails on `foojay-resolver-convention`, the bridge tests
+have not started. Both Android jobs provision Temurin 17 and run
+`node apps/mobile/scripts/ci-local-jdk.cjs` after dependency installation.
+The script removes only that resolver declaration in the runner's copy.
+It replaces the file atomically to preserve Bun's hard-linked cache.
+Recheck the JDK requirement and declaration on React Native upgrades.
+
 If `Install Android NDK` fails with `Error on ZipFile unknown archive`, the SDK manager could not
 read the downloaded NDK archive. Gradle has yet to run at that point. Rerun the failed job on a
 fresh runner. If the error repeats, check the SDK download and the pinned NDK version before
