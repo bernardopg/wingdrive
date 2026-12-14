@@ -68,9 +68,11 @@ pub trait ActionContextProvider {
 
 /// Helper to safely serialize action input, removing sensitive fields if needed
 pub fn sanitize_action_input<T: Serialize>(input: &T) -> serde_json::Value {
-	// For now, serialize as-is. In the future, we could implement
-	// field-level sanitization to remove passwords, tokens, etc.
-	serde_json::to_value(input).unwrap_or_default()
+	let mut value = serde_json::to_value(input).unwrap_or_default();
+	if let Some(fields) = value.as_object_mut() {
+		fields.remove("password");
+	}
+	value
 }
 
 #[cfg(test)]
@@ -104,11 +106,13 @@ mod tests {
 	fn test_sanitize_action_input() {
 		#[derive(Serialize)]
 		struct TestInput {
+			password: String,
 			path: String,
 			name: Option<String>,
 		}
 
 		let input = TestInput {
+			password: "private".into(),
 			path: "/test/path".to_string(),
 			name: Some("Test".to_string()),
 		};

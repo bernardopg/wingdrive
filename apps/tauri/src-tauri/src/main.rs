@@ -892,7 +892,7 @@ async fn daemon_request(
 	// writer waiting behind a held read lock (a daemon restart) would stop every later request.
 	let socket_addr = state.read().await.socket_addr.clone();
 
-	tracing::debug!("Proxying daemon request: {:?}", request);
+	// Requests can carry library passwords. Keep payloads out of diagnostics.
 
 	// Connect to daemon via TCP
 	use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -908,8 +908,6 @@ async fn daemon_request(
 	let request_line = serde_json::to_string(&request)
 		.map_err(|e| format!("Failed to serialize request: {}", e))?;
 
-	tracing::debug!("Sending to daemon: {}", request_line);
-
 	writer
 		.write_all(format!("{}\n", request_line).as_bytes())
 		.await
@@ -924,7 +922,7 @@ async fn daemon_request(
 		.await
 		.map_err(|e| format!("Failed to read response: {}", e))?;
 
-	tracing::debug!("Received from daemon: {}", response_line.trim());
+	tracing::debug!(bytes = response_line.len(), "Received daemon response");
 
 	// The daemon closes a connection it cannot take, for example at its connection limit.
 	if response_line.trim().is_empty() {

@@ -31,6 +31,12 @@ wing location rescan <location>
 wing location remove <location>
 ```
 
+Use `wing library create Arquivo --password` para criar uma biblioteca com bancos de dados criptografados.
+Depois de reiniciar o daemon, execute `wing library open /caminho/Arquivo.winglibrary --password`.
+Digite a senha quando o terminal pedir. A senha fica oculta e o WingDrive não pode recuperá-la.
+Arquivos originais, prévias e configurações ficam fora desses bancos.
+Outros clientes podem usar a biblioteca enquanto ela estiver aberta no daemon.
+
 ## Indexação e pesquisa
 
 ```bash

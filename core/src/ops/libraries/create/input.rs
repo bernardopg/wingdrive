@@ -7,6 +7,10 @@ use std::path::PathBuf;
 /// Input for creating a new library
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct LibraryCreateInput {
+	/// Optional passphrase for this session only.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[specta(optional, type = Option<String>)]
+	pub password: Option<crate::infra::db::cipher::LibraryPassword>,
 	/// Name of the library
 	pub name: String,
 
@@ -17,7 +21,11 @@ pub struct LibraryCreateInput {
 impl LibraryCreateInput {
 	/// Create a new library creation input
 	pub fn new(name: String) -> Self {
-		Self { name, path: None }
+		Self {
+			name,
+			path: None,
+			password: None,
+		}
 	}
 
 	/// Create with a specific path

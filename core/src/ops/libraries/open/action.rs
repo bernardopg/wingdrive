@@ -36,7 +36,11 @@ impl CoreAction for LibraryOpenAction {
 
 		// Open the library
 		let library = library_manager
-			.open_library(&self.input.path, context.clone())
+			.open_library_with_password(
+				&self.input.path,
+				context.clone(),
+				self.input.password.as_ref(),
+			)
 			.await
 			.map_err(|e| match e {
 				LibraryError::AlreadyOpen(id) => ActionError::Validation {

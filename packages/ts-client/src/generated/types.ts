@@ -2723,6 +2723,8 @@ export type Library = {
 
 /**  Input for creating a new library */
 export type LibraryCreateInput = {
+	/**  Optional passphrase for this session only. */
+	password?: string | null,
 	/**  Name of the library */
 	name: string,
 	/**  Optional path for the library (if not provided, will use default location) */
@@ -2790,6 +2792,8 @@ export type LibraryInfo = {
 export type LibraryInfoQueryInput = null;
 
 export type LibraryOpenInput = {
+	/**  Optional passphrase for this session only. */
+	password?: string | null,
 	/**  Path to the library directory to open */
 	path: string,
 };

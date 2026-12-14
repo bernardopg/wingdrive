@@ -206,6 +206,17 @@
 		"skippedItems_other": "{{count}} items were skipped because the destination already has items with those names."
 	},
 	"createLibrary": {
+		"encrypt": "Encrypt library databases",
+		"password": "Password",
+		"confirmPassword": "Confirm password",
+		"mismatch": "Passwords do not match",
+		"passwordRequired": "Enter a password",
+		"folderRequired": "Choose the .winglibrary folder",
+		"unlock": "Open encrypted library",
+		"unlocking": "Opening library",
+		"folderHint": "Choose the existing .winglibrary folder and enter its password.",
+		"unlockFailed": "Check the folder and password, or whether the library is already open.",
+		"encryptionHint": "You need the password after each restart. It cannot be recovered. Files, previews, logs and configuration remain outside the encrypted databases.",
 		"chooseLocation": "Choose library location",
 		"nameRequired": "Library name is required",
 		"createFailed": "Failed to create library",

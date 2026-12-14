@@ -170,7 +170,21 @@ impl LibraryManager {
 		location: Option<PathBuf>,
 		context: Arc<CoreContext>,
 	) -> Result<Arc<Library>> {
-		self.create_library_internal(name, location, context, true)
+		self.create_library_with_password(name, location, context, None)
+			.await
+	}
+
+	pub async fn create_library_with_password(
+		&self,
+		name: impl Into<String>,
+		location: Option<PathBuf>,
+		context: Arc<CoreContext>,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
+	) -> Result<Arc<Library>> {
+		if let Some(secret) = password {
+			secret.validate()?;
+		}
+		self.create_library_internal(name, location, context, true, password)
 			.await
 	}
 
@@ -181,7 +195,7 @@ impl LibraryManager {
 		location: Option<PathBuf>,
 		context: Arc<CoreContext>,
 	) -> Result<Arc<Library>> {
-		self.create_library_internal(name, location, context, false)
+		self.create_library_internal(name, location, context, false, None)
 			.await
 	}
 
@@ -418,6 +432,7 @@ impl LibraryManager {
 		location: Option<PathBuf>,
 		context: Arc<CoreContext>,
 		auto_init_sync: bool,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
 	) -> Result<Arc<Library>> {
 		let name = name.into();
 
@@ -455,11 +470,13 @@ impl LibraryManager {
 		tokio::fs::create_dir_all(&library_path).await?;
 
 		// Initialize library
-		self.initialize_library(&library_path, name.to_string(), context.clone())
+		self.initialize_library(&library_path, name.to_string(), context.clone(), password)
 			.await?;
 
 		// Open the newly created library
-		let library = self.open_library(&library_path, context.clone()).await?;
+		let library = self
+			.open_library_with_password(&library_path, context.clone(), password)
+			.await?;
 
 		// Create default wing with Quick Access group
 		self.create_default_wing(&library).await?;
@@ -480,6 +497,15 @@ impl LibraryManager {
 		&self,
 		path: impl AsRef<Path>,
 		context: Arc<CoreContext>,
+	) -> Result<Arc<Library>> {
+		self.open_library_with_password(path, context, None).await
+	}
+
+	pub async fn open_library_with_password(
+		&self,
+		path: impl AsRef<Path>,
+		context: Arc<CoreContext>,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
 	) -> Result<Arc<Library>> {
 		let path = path.as_ref();
 		info!("Opening library at {:?}", path);
@@ -555,7 +581,7 @@ impl LibraryManager {
 
 		// Open database
 		let db_path = new_db_path;
-		let db = Arc::new(Database::open(&db_path).await?);
+		let db = Arc::new(Database::open_with_password(&db_path, password).await?);
 
 		// Run migrations to ensure schema is up to date
 		db.migrate().await?;
@@ -576,8 +602,10 @@ impl LibraryManager {
 		));
 
 		// Create job manager with context
-		let job_manager =
-			Arc::new(JobManager::new(path.to_path_buf(), context.clone(), config.id).await?);
+		let job_manager = Arc::new(
+			JobManager::new_with_password(path.to_path_buf(), context.clone(), config.id, password)
+				.await?,
+		);
 		job_manager.initialize().await?;
 
 		// Load device cache from library database
@@ -957,6 +985,7 @@ impl LibraryManager {
 		path: &Path,
 		name: String,
 		context: Arc<CoreContext>,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
 	) -> Result<()> {
 		// Create subdirectories
 		tokio::fs::create_dir_all(path.join("previews")).await?;
@@ -995,7 +1024,7 @@ impl LibraryManager {
 
 		// Initialize database
 		let db_path = path.join(LIBRARY_DB_FILENAME);
-		let db = Database::create(&db_path).await?;
+		let db = Database::create_with_password(&db_path, password).await?;
 
 		// Run initial migrations
 		db.migrate().await?;
