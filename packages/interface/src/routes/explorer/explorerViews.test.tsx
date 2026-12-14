@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, mock, test} from 'bun:test';
-import type {DirectoryListingInput, File, FileSearchInput} from '@wingdrive/ts-client';
+import type {DirectoryListingInput, File, SearchStartInput} from '@wingdrive/ts-client';
 import {
 	act,
 	button,
@@ -132,13 +132,14 @@ describe('size view', () => {
 describe('search toolbar', () => {
 	test('updates the search scope and filter arguments through accessible controls', async () => {
 		const daemon = library({
-			'query:search.files': {
+			'action:search.start.input': {query_id: 'search-1', job_id: 'job-1'},
+			'query:search.results': {phase: 'Complete', revision: 2, output: {
 				files: [beach], total_found: 1,
-				facets: {file_types: {jpg: 4, txt: 1}, kinds: {image: 4}, size_ranges: {'< 1 KB': 1}, date_ranges: {Today: 1}}
+				facets: {file_types: {jpg: 4, txt: 1}, kinds: {image: 4}, size_ranges: {'< 1 KB': 1}, date_ranges: {Today: 1}}}
 			}
 		});
 		const {view} = await explore({daemon});
-		const searchCalls = () => daemon.callsTo('query:search.files') as FileSearchInput[];
+		const searchCalls = () => (daemon.callsTo('action:search.start.input') as SearchStartInput[]).map(input => input.search);
 		await view.run(({explorer}) => explorer.enterSearchMode('beach', 'folder'));
 		await waitForText('1 result');
 		expect(button('This Folder').getAttribute('aria-pressed')).toBe('true');

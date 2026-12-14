@@ -140,7 +140,8 @@ impl EventBuffer {
 						return job_id == filter_job_id;
 					}
 				}
-				Event::LibraryCreated { id, .. }
+				Event::SearchResultsReady { library_id: id, .. }
+				| Event::LibraryCreated { id, .. }
 				| Event::LibraryOpened { id, .. }
 				| Event::LibraryClosed { id, .. } => {
 					if let Some(filter_library_id) = &filter.library_id {

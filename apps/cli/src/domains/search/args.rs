@@ -10,6 +10,10 @@ use wing_core::ops::search::input::{
 
 #[derive(Args, Debug)]
 pub struct FileSearchArgs {
+	/// Return a query ID immediately. Fetch it with wing search results.
+	#[arg(long)]
+	pub background: bool,
+
 	/// Search query
 	pub query: String,
 

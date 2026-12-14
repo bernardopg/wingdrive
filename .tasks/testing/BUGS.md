@@ -1,5 +1,15 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Repeated content statistics scans competed with search
+
+- On 2026-12-13, startup on a Linux library with 1.1 million files logged a locked database updating content counts. Library::update_content_kind_counts_static reset every count before running a correlated scan for each of 25 kinds. A failed second write could leave the reset visible.
+- Compute grouped counts once and update all kinds in one statement. The read-only comparison on the shallow index took 2.596 s versus 0.102 s and returned the same 25 counts. The library manager regression includes duplicate files, a directory and a stale count.
+
+## Location search checked FTS once per entry
+
+- On 2026-12-13, the Linux daemon spent 15.85 s finding 100 ledger matches among 100,000 USB files. SQLite started with the location closure and probed FTS for each descendant in FileSearchQuery::execute_fts5_search.
+- On one read snapshot, the original SQL took 11,762 ms and the FTS-first plan took 2.88 ms. Both returned identical ordered IDs and BM25 scores. Keep the indexed closure lookup after the FTS match. See SEARCH-001 for end-to-end tests.
+
 ## Concurrent verification reused recovery output
 
 - On 2026-12-12, verification during startup recovery reused the persistent job for the same root. The private in-memory index stayed empty and all 100,101 entries appeared stale. A separate run matched the whole tree.

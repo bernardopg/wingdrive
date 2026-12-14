@@ -43,7 +43,12 @@ Outros clientes podem usar a biblioteca enquanto ela estiver aberta no daemon.
 wing index start ~/Projects
 wing index verify <location>     # compara o índice com o disco
 wing search files "invoice 2026"
+wing search files "invoice 2026" --background
+wing search results <query-id> --wait
+wing search cancel <query-id>
 ```
+
+Use o identificador retornado por `--background` e mantenha a mesma biblioteca aberta. Execute `wing search results <query-id>` sem `--wait` para consultar o andamento. Os resultados expiram depois de dois minutos ou antes, se novas buscas encherem o cache.
 
 ## Arquivos
 

@@ -181,7 +181,7 @@ export class WingDriveClient extends SimpleEventEmitter {
 	 * Execute a wire method with the given input
 	 * This is the low-level method used by TanStack Query hooks
 	 */
-	async execute<I, O>(wireMethod: string, input: I): Promise<O> {
+	async execute<I, O>(wireMethod: string, input: I, libraryId = this.currentLibraryId): Promise<O> {
 		// Determine if this is a query or action based on wire method prefix
 		const isQuery = wireMethod.startsWith("query:");
 		const isAction = wireMethod.startsWith("action:");
@@ -194,14 +194,14 @@ export class WingDriveClient extends SimpleEventEmitter {
 			? {
 					Query: {
 						method: wireMethod,
-						library_id: this.currentLibraryId, // ← Sibling field!
+						library_id: libraryId,
 						payload: input,
 					},
 				}
 			: {
 					Action: {
 						method: wireMethod,
-						library_id: this.currentLibraryId, // ← Sibling field!
+						library_id: libraryId,
 						payload: input,
 					},
 				};

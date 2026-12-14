@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 360" role="img" aria-labelledby="title desc">
+<title id="title">Search latency by scope</title>
+<desc id="desc">Median milliseconds to first visible page, background completion and direct response. Shorter bars indicate less time.</desc>
+<rect width="780" height="360" rx="12" fill="#101e32"/>
+<g font-family="system-ui,sans-serif" fill="#f1f5f9">
+<text x="24" y="35" font-size="21" font-weight="600">Search latency · median of five runs (ms)</text>
+<rect x="24" y="55" width="12" height="12" rx="2" fill="#4adbc4"/><text x="43" y="66" font-size="15">First page</text>
+<rect x="210" y="55" width="12" height="12" rx="2" fill="#94bafa"/><text x="229" y="66" font-size="15">Background complete</text>
+<rect x="480" y="55" width="12" height="12" rx="2" fill="#ddad68"/><text x="499" y="66" font-size="15">Direct</text>
+<text x="24" y="123" font-size="17">NVMe</text>
+<rect x="125" y="87" width="21.82" height="14" rx="3" fill="#4adbc4"/><text x="155.82" y="100" font-size="15">18.29</text>
+<rect x="125" y="109" width="485.00" height="14" rx="3" fill="#94bafa"/><text x="619.00" y="122" font-size="15">406.55</text>
+<rect x="125" y="131" width="476.74" height="14" rx="3" fill="#ddad68"/><text x="610.74" y="144" font-size="15">399.63</text>
+<text x="24" y="212" font-size="17">USB</text>
+<rect x="125" y="176" width="17.37" height="14" rx="3" fill="#4adbc4"/><text x="151.37" y="189" font-size="15">14.56</text>
+<rect x="125" y="198" width="77.17" height="14" rx="3" fill="#94bafa"/><text x="211.17" y="211" font-size="15">64.69</text>
+<rect x="125" y="220" width="76.41" height="14" rx="3" fill="#ddad68"/><text x="210.41" y="233" font-size="15">64.05</text>
+<text x="24" y="301" font-size="17">Library</text>
+<rect x="125" y="265" width="18.79" height="14" rx="3" fill="#4adbc4"/><text x="152.79" y="278" font-size="15">15.75</text>
+<rect x="125" y="287" width="259.46" height="14" rx="3" fill="#94bafa"/><text x="393.46" y="300" font-size="15">217.49</text>
+<rect x="125" y="309" width="307.28" height="14" rx="3" fill="#ddad68"/><text x="441.28" y="322" font-size="15">257.58</text>
+</g></svg>

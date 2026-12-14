@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 /// Represents an open WingDrive library
 pub struct Library {
+	pub(crate) searches: crate::ops::search::job::SearchCache,
 	pub(crate) recovery: crate::service::stale::StaleDetectionService,
 	/// Root directory of the library (the .winglibrary folder)
 	path: PathBuf,
@@ -1098,29 +1099,23 @@ impl Library {
 
 		debug!("Starting content kind counts update");
 
-		// Reset all counts to 0 first, then update with actual counts in a single query.
-		// This handles both updates and resets efficiently.
-		db.execute_raw(Statement::from_string(
-			sea_orm::DbBackend::Sqlite,
-			"UPDATE content_kinds SET file_count = 0".to_owned(),
-		))
-		.await?;
-
-		// Use raw SQL with GROUP BY to count efficiently in the database.
-		// This avoids loading all content_identity records into memory.
+		// One grouped scan avoids a write lock across one full scan per kind.
 		let rows_affected = db
 			.execute_raw(Statement::from_string(
 				sea_orm::DbBackend::Sqlite,
 				r#"
-						UPDATE content_kinds
-						SET file_count = (
-							SELECT COUNT(*)
-							FROM entries
-							INNER JOIN content_identities ON entries.content_id = content_identities.id
-							WHERE entries.kind = 0
-							AND content_identities.kind_id = content_kinds.id
-						)
-					"#
+					WITH counts AS MATERIALIZED (
+						SELECT i.kind_id, COUNT(*) AS n
+						FROM entries e
+						JOIN content_identities i ON i.id = e.content_id
+						WHERE e.kind = 0
+						GROUP BY i.kind_id
+					)
+					UPDATE content_kinds
+					SET file_count = COALESCE(
+						(SELECT n FROM counts WHERE kind_id = content_kinds.id), 0
+					)
+				"#
 				.to_owned(),
 			))
 			.await?

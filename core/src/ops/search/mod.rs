@@ -7,6 +7,7 @@ pub mod ephemeral_search;
 pub mod facets;
 pub mod filters;
 pub mod input;
+pub mod job;
 pub mod output;
 pub mod query;
 pub mod sorting;

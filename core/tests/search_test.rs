@@ -1615,3 +1615,115 @@ async fn test_redundancy_and_date_filters_narrow_persistent_results() -> anyhow:
 	harness.shutdown().await?;
 	Ok(())
 }
+
+#[tokio::test]
+async fn background_search_matches_direct_results_and_signals_readiness() -> anyhow::Result<()> {
+	use wing_core::infra::event::Event;
+	use wing_core::ops::search::job::{SearchPhase, SearchReceipt, SearchSnapshot};
+	let harness = IndexingHarnessBuilder::new("background_search")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("reports").await?;
+	for i in 0..40 {
+		folder
+			.write_file(&format!("ledger-{i:03}.txt"), "abcd")
+			.await?;
+	}
+	folder.write_file("ledger-other.jpg", "abcdef").await?;
+	let location = folder.index("Reports", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::comprehensive("ledger".into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	input.filters.file_types = Some(vec!["txt".into()]);
+	input.pagination = PaginationOptions {
+		offset: 3,
+		limit: 25,
+	};
+	let reference = execute_search(&harness, input.clone()).await?;
+	assert_eq!(reference.files.len(), 25);
+	let mut events = harness.core.context.events.subscribe();
+	let receipt: SearchReceipt = serde_json::from_value(
+		rpc(
+			&harness,
+			"action:search.start.input",
+			serde_json::json!({"search":input}),
+		)
+		.await?,
+	)?;
+	let id = receipt.query_id;
+	assert_ne!(receipt.job_id, id);
+	tokio::time::timeout(Duration::from_secs(15),events.recv_filtered(|e| matches!(e,Event::SearchResultsReady{library_id,query_id} if *library_id==harness.library.id() && *query_id==id))).await??;
+	for _ in 0..2 {
+		let snapshot: SearchSnapshot = serde_json::from_value(
+			rpc(
+				&harness,
+				"query:search.results",
+				serde_json::json!({"query_id":id}),
+			)
+			.await?,
+		)?;
+		assert_eq!(snapshot.phase, SearchPhase::Complete);
+		assert_eq!(snapshot.revision, 3, "running, preview, complete");
+		let output = snapshot.output.unwrap();
+		assert_eq!(output.search_id, id);
+		assert_eq!(names_of(&output), names_of(&reference));
+		assert_eq!(output.total_found, reference.total_found);
+		assert_eq!(output.facets.file_types, reference.facets.file_types);
+	}
+	assert_eq!(
+		rpc(
+			&harness,
+			"action:search.cancel.input",
+			serde_json::json!({"query_id":id})
+		)
+		.await?["cancelled"],
+		false
+	);
+	assert!(rpc(
+		&harness,
+		"query:search.results",
+		serde_json::json!({"query_id":uuid::Uuid::new_v4()})
+	)
+	.await
+	.is_err());
+	input.pagination.limit = 0;
+	assert!(rpc(
+		&harness,
+		"action:search.start.input",
+		serde_json::json!({"search":input})
+	)
+	.await
+	.is_err());
+	harness.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn background_search_cancels_before_a_blocked_read_completes() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("cancel_search")
+		.disable_watcher()
+		.build()
+		.await?;
+	let pool = harness.library.db().conn().get_sqlite_connection_pool();
+	let mut connections = Vec::new();
+	for _ in 0..pool.options().get_max_connections() {
+		connections.push(pool.acquire().await?);
+	}
+	let request = serde_json::json!({"search":FileSearchInput::simple("ledger".into())});
+	let receipt = rpc(&harness, "action:search.start.input", request).await?;
+	let key = serde_json::json!({"query_id":receipt["query_id"]});
+	let cancel = rpc(&harness, "action:search.cancel.input", key.clone()).await?;
+	assert_eq!(cancel["cancelled"], true);
+	drop(connections);
+	let state = rpc(&harness, "query:search.results", key.clone()).await?;
+	assert_eq!(state["phase"], "Cancelled");
+	assert!(state["output"].is_null());
+	assert_eq!(
+		rpc(&harness, "action:search.cancel.input", key).await?["cancelled"],
+		false
+	);
+	harness.shutdown().await?;
+	Ok(())
+}

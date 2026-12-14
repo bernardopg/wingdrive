@@ -27,6 +27,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import invariant from "tiny-invariant";
 import type { Simplify } from "type-fest";
 import * as v from "valibot";
+import type { WingDriveClient } from "../client";
 import type { Event, WingPath } from "../generated/types";
 import { useWingDriveClient } from "./useClient";
 
@@ -35,6 +36,14 @@ import { useWingDriveClient } from "./useClient";
 export type UseNormalizedQueryOptions<I, O = any, TSelected = O> = Simplify<{
 	/** Query method to call (e.g., "files.directory_listing") */
 	query: string;
+	/** Publish intermediate snapshots under the same cache key. */
+	fetchPage?: (
+		client: WingDriveClient,
+		libraryId: string,
+		input: I,
+		signal: AbortSignal,
+		preview: (page: O) => void,
+	) => Promise<O>;
 	/** Input for the query */
 	input: I;
 	/** Resource type for event filtering (e.g., "file", "location") */
@@ -149,8 +158,13 @@ export function useNormalizedQuery<I, O = any, TSelected = O>(
 	// Standard TanStack Query
 	const query = useQuery<O, Error, TSelected>({
 		queryKey,
-		queryFn: async () => {
+		queryFn: async (ctx) => {
 			invariant(libraryId, "Library ID must be set before querying");
+			if (options.fetchPage) {
+				return options.fetchPage(client, libraryId, options.input, ctx.signal, (page) => {
+					if (!ctx.signal.aborted) queryClient.setQueryData(queryKey, page);
+				});
+			}
 			return await client.execute<I, O>(wireMethod, options.input);
 		},
 		enabled: (options.enabled ?? true) && !!libraryId,

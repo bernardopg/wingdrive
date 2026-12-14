@@ -1352,6 +1352,9 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	job_id: string,
 	job_type: string,
 	device_id: string,
+} }) | ({ SearchResultsReady: {
+	library_id: string,
+	query_id: string,
 } }) | ({ JobStarted: {
 	job_id: string,
 	job_type: string,
@@ -4008,6 +4011,14 @@ export type ScoreBreakdown = {
 	final_score: number | null,
 };
 
+export type SearchCancelInput = {
+	query_id: string,
+};
+
+export type SearchCancelOutput = {
+	cancelled: boolean,
+};
+
 /**  Search facets for filtering UI */
 export type SearchFacets = {
 	file_types: { [key in string]: number },
@@ -4055,6 +4066,19 @@ export type SearchMode =
 /**  Full search with content analysis (<500ms) */
 "Full";
 
+export type SearchPhase = "Queued" | "Running" | "Preview" | "Complete" | "Cancelled" | "Failed";
+
+export type SearchReceipt = {
+	query_id: string,
+	job_id: string,
+};
+
+export type SearchResultsInput = {
+	query_id: string,
+	/**  Wait briefly for a newer snapshot when the client already has this revision. */
+	after?: number | null,
+};
+
 /**  Defines the scope of the filesystem to search within */
 export type SearchScope = 
 /**  Search the entire library (default) */
@@ -4068,6 +4092,13 @@ export type SearchScope =
 	path: WingPath,
 } });
 
+export type SearchSnapshot = {
+	phase: SearchPhase,
+	revision: number,
+	output?: FileSearchOutput | null,
+	error?: string | null,
+};
+
 export type SearchSourcesInput = {
 	/**  Words to find. Every word must match, as a prefix; FTS5 syntax is searched as text. */
 	query: string,
@@ -4080,6 +4111,10 @@ export type SearchSourcesInput = {
 export type SearchSourcesOutput = {
 	/**  Best match first, across every searched source. */
 	hits: SourceSearchHit[],
+};
+
+export type SearchStartInput = {
+	search: FileSearchInput,
 };
 
 export type SearchTagsInput = {
@@ -5751,6 +5786,8 @@ export type LibraryAction =
   |  { type: 'media.thumbstrip.generate'; input: GenerateThumbstripInput; output: GenerateThumbstripOutput }
   |  { type: 'metadata.set_favorite'; input: SetFavoriteInput; output: SetFavoriteOutput }
   |  { type: 'network.wingdrop.send'; input: WingdropSendInput; output: JobReceipt }
+  |  { type: 'search.cancel'; input: SearchCancelInput; output: SearchCancelOutput }
+  |  { type: 'search.start'; input: SearchStartInput; output: SearchReceipt }
   |  { type: 'sources.create'; input: CreateSourceInput; output: CreateSourceOutput }
   |  { type: 'sources.delete'; input: DeleteSourceInput; output: DeleteSourceOutput }
   |  { type: 'sources.sync'; input: SyncSourceInput; output: JobReceipt }
@@ -5844,6 +5881,7 @@ export type LibraryQuery =
   |  { type: 'locations.validate_path'; input: ValidateLocationPathInput; output: ValidateLocationPathOutput }
   |  { type: 'redundancy.summary'; input: RedundancySummaryInput; output: RedundancySummaryOutput }
   |  { type: 'search.files'; input: FileSearchInput; output: FileSearchOutput }
+  |  { type: 'search.results'; input: SearchResultsInput; output: SearchSnapshot }
   |  { type: 'sources.config'; input: GetSourceConfigInput; output: SourceConfig }
   |  { type: 'sources.get'; input: GetSourceInput; output: SourceInfo }
   |  { type: 'sources.get_item'; input: GetSourceItemInput; output: SourceItem }
@@ -5964,6 +6002,8 @@ export const WIRE_METHODS = {
     'media.thumbstrip.generate': 'action:media.thumbstrip.generate.input',
     'metadata.set_favorite': 'action:metadata.set_favorite.input',
     'network.wingdrop.send': 'action:network.wingdrop.send.input',
+    'search.cancel': 'action:search.cancel.input',
+    'search.start': 'action:search.start.input',
     'sources.create': 'action:sources.create.input',
     'sources.delete': 'action:sources.delete.input',
     'sources.sync': 'action:sources.sync.input',
@@ -6057,6 +6097,7 @@ export const WIRE_METHODS = {
     'locations.validate_path': 'query:locations.validate_path',
     'redundancy.summary': 'query:redundancy.summary',
     'search.files': 'query:search.files',
+    'search.results': 'query:search.results',
     'sources.config': 'query:sources.config',
     'sources.get': 'query:sources.get',
     'sources.get_item': 'query:sources.get_item',

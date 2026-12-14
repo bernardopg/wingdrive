@@ -268,6 +268,7 @@ fn summarize_event(event: &Event) -> String {
 		} => {
 			format!("Job queued: {} ({})", job_type, short_job_id(job_id))
 		}
+		Event::SearchResultsReady { query_id, .. } => format!("Search results ready: {query_id}"),
 		Event::JobStarted {
 			job_id, job_type, ..
 		} => {

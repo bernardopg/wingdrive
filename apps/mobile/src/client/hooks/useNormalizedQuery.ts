@@ -19,7 +19,7 @@ export function useNormalizedQuery<
 	T extends AnyQuery["type"],
 	TSelected = QueryOutput<T>,
 >(
-	options: Omit<UseNormalizedQueryOptions<QueryInput<T>, QueryOutput<T>, TSelected>, "query" | "input" | "enabled"> &
+	options: Omit<UseNormalizedQueryOptions<QueryInput<T>, QueryOutput<T>, TSelected>, "query" | "input" | "enabled" | "fetchPage"> &
 		{ query: T } &
 		({ input: QueryInput<T>; enabled?: boolean } | { input: null; enabled: false }),
 ) {

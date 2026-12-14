@@ -43,7 +43,12 @@ Other clients can use the library while the daemon has it open.
 wing index start ~/Projects
 wing index verify <location>     # compare the index with the disk
 wing search files "invoice 2026"
+wing search files "invoice 2026" --background
+wing search results <query-id> --wait
+wing search cancel <query-id>
 ```
+
+Use the query ID returned by `--background`. Keep the same library open. Run `wing search results <query-id>` without `--wait` to inspect progress. Results expire after two minutes or sooner if newer searches fill the cache.
 
 ## Files
 

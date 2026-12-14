@@ -22,7 +22,7 @@ function toggle<T>(list: readonly T[], value: T): T[] {
 export function SearchToolbar() {
 	const { t } = useTranslation("explorer");
 	const explorer = useExplorer();
-	const { searchScopeFallback, totalFound, facets } = useExplorerFiles();
+	const { searchScopeFallback, totalFound, facets, searchPending } = useExplorerFiles();
 	const [filtersOpen, setFiltersOpen] = useState(false);
 
 	if (explorer.mode.type !== "search") {
@@ -111,6 +111,11 @@ export function SearchToolbar() {
 					{activeCount > 0 ? t("search.filtersCount", { count: activeCount }) : t("search.filters")}
 				</button>
 
+				{searchPending && (
+					<span className="text-xs text-sidebar-ink-dull" role="status">
+						{t("search.searching")}
+					</span>
+				)}
 				{totalFound !== undefined && (
 					<span className="text-xs text-sidebar-ink-dull" role="status">
 						{t("search.results", { count: totalFound })}

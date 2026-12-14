@@ -6,10 +6,12 @@ version in the workspace manifests and the matching `v*` git tag.
 ## Unreleased
 
 WingDrive checks for files added, edited or removed while the app was closed. You can also protect new library databases with a password.
+Explorer can show matches while a search is still running.
 
 ### Added
 
 - Recover missed changes automatically or on demand from the Services tab of a local location (INDEX-009, #718).
+- Preview matches in Explorer, cancel replaced searches and run file searches in the background from the CLI (SEARCH-001, #720).
 
 ### Security
 
