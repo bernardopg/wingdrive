@@ -75,7 +75,7 @@
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "gray-matter": "^4.0.3",
-    "maplibre-gl": "^6.21.0",
+    "maplibre-gl": "^6.22.0",
     "react": "19.3.1"
   }
 }
