@@ -59,7 +59,7 @@ jobs:
       - name: Select Xcode
         run: |
           ls -d /Applications/Xcode*.app
-          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcode="$(printf "%s\n" /Applications/Xcode_*.app | sort -V | tail -1)"
           sudo xcode-select -s "$xcode"
           xcodebuild -version
 

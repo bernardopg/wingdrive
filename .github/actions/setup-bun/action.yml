@@ -43,9 +43,10 @@ runs:
 
         # Build NASM
         cd ~/ffmpeg_sources && \
-        wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.01/nasm-2.16.01.tar.bz2 && \
-        tar xjvf nasm-2.16.01.tar.bz2 && \
-        cd nasm-2.16.01 && \
+        wget https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.bz2 && \
+        echo "ce7ed93281615379e4a9d4e76503c64a79c1d5ca696dbe148f16cf0b93e239af  nasm-3.02.tar.bz2" | sha256sum --check && \
+        tar xjvf nasm-3.02.tar.bz2 && \
+        cd nasm-3.02 && \
         ./autogen.sh && \
         PATH="$HOME/bin:$PATH" ./configure --prefix="$HOME/ffmpeg_build" --bindir="$HOME/bin" && \
         make && \
@@ -128,10 +129,11 @@ runs:
 
         # Build vmaf
         cd ~/ffmpeg_sources && \
-        wget https://github.com/Netflix/vmaf/archive/v3.0.0.tar.gz && \
-        tar xvf v3.0.0.tar.gz && \
-        mkdir -p vmaf-3.0.0/libvmaf/build &&\
-        cd vmaf-3.0.0/libvmaf/build && \
+        wget https://github.com/Netflix/vmaf/archive/v3.2.1.tar.gz && \
+        echo "5df7386911bc15fd1ca783132528748d219768ae4fc5f8e0b61184f041648092  v3.2.1.tar.gz" | sha256sum --check && \
+        tar xvf v3.2.1.tar.gz && \
+        mkdir -p vmaf-3.2.1/libvmaf/build &&\
+        cd vmaf-3.2.1/libvmaf/build && \
         meson setup -Denable_tests=false -Denable_docs=false --buildtype=release --default-library=static .. --prefix "$HOME/ffmpeg_build" --bindir="$HOME/bin" --libdir="$HOME/ffmpeg_build/lib" && \
         ninja && \
         ninja install

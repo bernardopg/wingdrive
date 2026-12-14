@@ -252,7 +252,7 @@ jobs:
           NODE_PATH: /tmp/wingdrive-playwright/node_modules
           WINGDRIVE_TEST_OUTPUT: /tmp/wingdrive-browser-evidence
         run: |
-          npm install --prefix /tmp/wingdrive-playwright playwright@1.65.2
+          npm install --prefix /tmp/wingdrive-playwright playwright@1.66.0
           /tmp/wingdrive-playwright/node_modules/.bin/playwright install --with-deps chromium
           export LD_LIBRARY_PATH="$PWD/apps/.deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           target/x86_64-unknown-linux-gnu/release/wing-server --host 127.0.0.1 --port 18765 --auth disabled --data-dir /tmp/wingdrive-browser --instance release-browser > /tmp/wingdrive-server.log 2>&1 &
@@ -405,7 +405,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" -q .sha)
-          if ! gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" -q .status | grep -qE '^(identical|behind)$'; then
+          if ! gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" -q .status | grep -E '^(identical|behind)$' >/dev/null; then
             echo "::warning::$RELEASE_TAG ($sha) is not on main. Tag a commit that main already contains."
           fi
           find_run() {
@@ -495,7 +495,7 @@ jobs:
           python3 release-tooling/scripts/release/notes.py "$RELEASE_TAG" dist "$GITHUB_REPOSITORY" release-notes.md
           echo "RELEASE_TITLE=WingDrive ${RELEASE_TAG#v}" >> "$GITHUB_ENV"
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TITLE }}
