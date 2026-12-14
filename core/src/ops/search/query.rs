@@ -110,7 +110,7 @@ impl FileSearchQuery {
 
 		match index_type {
 			crate::ops::search::IndexType::Persistent => {
-				let page = self.ranked_page(db.conn(), preview).await?;
+				let page = self.search_page(db.conn(), preview).await?;
 				let execution_time = start_time.elapsed().as_millis() as u64;
 
 				Ok(FileSearchOutput::new_persistent(
@@ -186,22 +186,6 @@ impl FileSearchQuery {
 		self.search_page(db, None).await
 	}
 
-	async fn ranked_page(
-		&self,
-		db: &DatabaseConnection,
-		preview: Preview<'_>,
-	) -> QueryResult<SearchPage> {
-		use super::input::SearchMode;
-		let mut page = self.search_page(db, preview).await?;
-		if !matches!(self.input.mode, SearchMode::Fast) {
-			Self::rank_normal(&mut page);
-		}
-		if matches!(self.input.mode, SearchMode::Full) {
-			Self::rank_full(&mut page);
-		}
-		Ok(page)
-	}
-
 	async fn search_page(
 		&self,
 		db: &DatabaseConnection,
@@ -254,7 +238,6 @@ impl FileSearchQuery {
 		mut fts_results: Vec<(i32, f64)>,
 		limit: u32,
 	) -> QueryResult<SearchPage> {
-		let fts_count = fts_results.len();
 		if fts_results.is_empty() {
 			return Ok(SearchPage::default());
 		}
@@ -275,23 +258,46 @@ impl FileSearchQuery {
 		// Structured filters run over every match before paging, and the same
 		// rows feed the facets, so counts and total describe the whole match set.
 		let mut facets = SearchFacets::default();
-		let mut matching_ids = HashSet::new();
-		let rows: Vec<(i32, Option<String>, i64, DateTime<Utc>, Option<i32>)> =
-			entry::Entity::find()
-				.select_only()
-				.column(entry::Column::Id)
-				.column(entry::Column::Extension)
-				.column(entry::Column::Size)
-				.column(entry::Column::ModifiedAt)
-				.column(content_identity::Column::KindId)
-				.join(JoinType::LeftJoin, entry::Relation::ContentIdentity.def())
-				.filter(entry::Column::Id.is_in(fts_results.iter().map(|(id, _)| *id)))
-				.filter(self.structured_filters())
-				.into_tuple()
-				.all(db)
-				.await?;
-		for (id, extension, size, modified_at, kind_id) in rows {
-			matching_ids.insert(id);
+		use super::{
+			input::{SearchMode, SortDirection, SortField},
+			output::ScoreBreakdown,
+			semantic,
+		};
+		let ranked = !matches!(self.input.mode, SearchMode::Fast)
+			&& matches!(self.input.sort.field, SortField::Relevance);
+		let context = ranked
+			.then(|| semantic::Context::new(&self.input.query))
+			.flatten();
+		let relevance = super::sorting::RelevanceCalculator::new(self.input.query.clone());
+		let mut scores = std::collections::HashMap::new();
+		let use_vectors =
+			ranked && context.is_none() && std::env::var_os("WINGDRIVE_SEARCH_VECTORS").is_some();
+		let mut names = Vec::new();
+		let rows = entry::Entity::find()
+			.select_only()
+			.column(entry::Column::Id)
+			.column(entry::Column::Name)
+			.column(entry::Column::Extension)
+			.column(entry::Column::Size)
+			.column(entry::Column::ModifiedAt)
+			.column(content_identity::Column::KindId)
+			.join(JoinType::LeftJoin, entry::Relation::ContentIdentity.def())
+			.filter(entry::Column::Id.is_in(fts_results.iter().map(|(id, _)| *id)))
+			.filter(self.structured_filters())
+			.into_tuple::<(i32, String, Option<String>, i64, DateTime<Utc>, Option<i32>)>()
+			.all(db)
+			.await?;
+		for (id, name, extension, size, modified_at, kind_id) in rows {
+			let semantic = context.as_ref().map(|model| model.similarity(&name));
+			if use_vectors {
+				names.push((id, name));
+			}
+			let metadata = if ranked {
+				semantic::metadata(&self.input.mode, size, extension.as_deref())
+			} else {
+				0.0
+			};
+			scores.insert(id, (semantic, metadata, modified_at));
 			facets.add(
 				extension.as_deref(),
 				kind_id.map_or(crate::domain::ContentKind::Unknown, |kind_id| {
@@ -301,24 +307,69 @@ impl FileSearchQuery {
 				modified_at,
 			);
 		}
-		fts_results.retain(|(id, _)| matching_ids.contains(id));
-		let total = fts_results.len() as u64;
-		let fts_results: Vec<(i32, f64)> = fts_results
+		if !names.is_empty() {
+			let query = self.input.query.clone();
+			match tokio::task::spawn_blocking(move || super::vectors::similarities(&query, names))
+				.await
+			{
+				Ok(similarities) => {
+					for (id, similarity) in similarities {
+						if let Some(score) = scores.get_mut(&id) {
+							score.0 = Some(similarity);
+						}
+					}
+				}
+				Err(error) => tracing::warn!(%error, "Search vector scoring failed"),
+			}
+		}
+		// SQLite BM25 is negative. Bound its magnitude so semantic evidence
+		// can break close matches regardless of corpus size.
+		let mut candidates: Vec<_> = fts_results
+			.into_iter()
+			.filter_map(|(id, rank)| {
+				let (semantic, metadata, modified) = scores.remove(&id)?;
+				let strength = (-rank).max(0.0);
+				let lexical = (strength / (1.0 + strength)) as f32;
+				let score = ScoreBreakdown::new(
+					lexical,
+					semantic,
+					metadata,
+					relevance.calculate_recency_boost(modified),
+					relevance.calculate_user_preference_boost(id),
+				);
+				Some((id, score))
+			})
+			.collect();
+		if ranked {
+			candidates.sort_by(|(a, left), (b, right)| {
+				let order = left.final_score.total_cmp(&right.final_score);
+				let order = if matches!(self.input.sort.direction, SortDirection::Asc) {
+					order
+				} else {
+					order.reverse()
+				};
+				order.then_with(|| a.cmp(b))
+			});
+		}
+		let total = candidates.len() as u64;
+		let mut score_map = std::collections::HashMap::new();
+		let entry_ids: Vec<_> = candidates
 			.into_iter()
 			.skip(self.input.pagination.offset as usize)
 			.take(limit as usize)
+			.enumerate()
+			.map(|(position, (id, score))| {
+				score_map.insert(id, (position, score));
+				id
+			})
 			.collect();
-		if fts_results.is_empty() {
+		if entry_ids.is_empty() {
 			return Ok(SearchPage {
 				results: Vec::new(),
 				total,
 				facets,
 			});
 		}
-
-		// Build a map of entry_id -> bm25_score for later lookup
-		let score_map: std::collections::HashMap<i32, f64> = fts_results.iter().cloned().collect();
-		let entry_ids: Vec<i32> = fts_results.iter().map(|(id, _)| *id).collect();
 
 		// Build single efficient query with all joins
 		let entry_ids_str = entry_ids
@@ -431,9 +482,6 @@ impl FileSearchQuery {
 
 		// Convert results to FileSearchResult objects
 		let mut results = Vec::new();
-		let relevance_calc =
-			crate::ops::search::sorting::RelevanceCalculator::new(self.input.query.clone());
-
 		for row in rows {
 			let entry_id: i32 = row.try_get("", "entry_id").unwrap_or(0);
 			let entry_uuid: Option<Uuid> = row.try_get("", "entry_uuid").ok();
@@ -555,104 +603,27 @@ impl FileSearchQuery {
 				file.content_kind = crate::domain::ContentKind::from(kind_name.as_str());
 			}
 
-			// Get BM25 score and calculate final score
-			let bm25_score = score_map.get(&entry_id).copied().unwrap_or(0.0);
-			let recency_boost = relevance_calc.calculate_recency_boost(file.modified_at);
-			let user_preference_boost = relevance_calc.calculate_user_preference_boost(entry_id);
-			let final_score = bm25_score as f32 + recency_boost + user_preference_boost;
-
+			let Some((position, score_breakdown)) = score_map.remove(&entry_id) else {
+				continue;
+			};
 			let result = crate::ops::search::output::FileSearchResult {
 				file,
-				score: final_score,
-				score_breakdown: crate::ops::search::output::ScoreBreakdown::new(
-					bm25_score as f32,
-					None,
-					0.0,
-					recency_boost,
-					user_preference_boost,
-				),
+				score: score_breakdown.final_score,
+				score_breakdown,
 				highlights: self.extract_highlights(fts_query, &entry_name, &entry_extension),
 				matched_content: None,
 			};
 
-			results.push(result);
+			results.push((position, result));
 		}
 
-		tracing::info!(
-			"Built {} FileSearchResult objects from {} FTS5 results",
-			results.len(),
-			fts_count
-		);
-
-		// Sort by final score
-		results.sort_by(|a, b| {
-			b.score
-				.partial_cmp(&a.score)
-				.unwrap_or(std::cmp::Ordering::Equal)
-		});
-
+		results.sort_unstable_by_key(|(position, _)| *position);
+		let results = results.into_iter().map(|(_, result)| result).collect();
 		Ok(SearchPage {
 			results,
 			total,
 			facets,
 		})
-	}
-
-	fn rank_normal(page: &mut SearchPage) {
-		// Enhanced ranking for normal search
-		for result in &mut page.results {
-			let mut enhanced_score = result.score;
-
-			// Add metadata-based scoring
-			let size = result.file.size;
-			// Slightly boost files with reasonable sizes
-			if size > 1024 && size < 10_000_000 {
-				// 1KB to 10MB
-				enhanced_score += 0.1;
-			}
-
-			// Boost files with extensions that match common document types
-			if let Some(ref extension) = result.file.extension {
-				match extension.to_lowercase().as_str() {
-					"pdf" | "doc" | "docx" | "txt" | "md" => enhanced_score += 0.2,
-					"jpg" | "png" | "gif" | "webp" => enhanced_score += 0.1,
-					_ => {}
-				}
-			}
-
-			// Update the score
-			result.score = enhanced_score;
-			result.score_breakdown.metadata_score = enhanced_score
-				- result.score_breakdown.temporal_score
-				- result.score_breakdown.recency_boost
-				- result.score_breakdown.user_preference_boost;
-		}
-
-		// Re-sort with enhanced scores
-		page.results.sort_by(|a, b| {
-			b.score
-				.partial_cmp(&a.score)
-				.unwrap_or(std::cmp::Ordering::Equal)
-		});
-	}
-	fn rank_full(page: &mut SearchPage) {
-		for result in &mut page.results {
-			// TODO: Add content extraction and analysis
-			// For now, just add a small boost for files that might have content
-			let size = result.file.size;
-			if size > 0 && size < 100_000_000 {
-				// Up to 100MB
-				result.score += 0.05;
-				result.score_breakdown.metadata_score += 0.05;
-			}
-		}
-
-		// Re-sort with content analysis scores
-		page.results.sort_by(|a, b| {
-			b.score
-				.partial_cmp(&a.score)
-				.unwrap_or(std::cmp::Ordering::Equal)
-		});
 	}
 
 	/// Entry-column filters shared by the FTS and empty-query paths.
@@ -1209,7 +1180,7 @@ impl FileSearchQuery {
 					CROSS JOIN entries e ON e.id = search_index.rowid
 					CROSS JOIN entry_closure ec ON ec.descendant_id = e.id
 					WHERE search_index MATCH ? AND ec.ancestor_id = ? AND ec.depth > 0
-					ORDER BY rank
+					ORDER BY rank, e.id
 					LIMIT ? OFFSET ?
 				"#
 			}
@@ -1221,7 +1192,7 @@ impl FileSearchQuery {
 							SELECT rowid, bm25(search_index) AS rank
 							FROM search_index
 							WHERE search_index MATCH ?
-							ORDER BY rank
+							ORDER BY rank, rowid
 							LIMIT 5000
 						)
 						SELECT e.id, fts.rank
@@ -1229,7 +1200,7 @@ impl FileSearchQuery {
 						JOIN entries e ON e.id = fts.rowid
 						JOIN directory_paths dp ON dp.entry_id = e.parent_id
 						WHERE (dp.path = ? OR dp.path LIKE ? ESCAPE '\')
-						ORDER BY fts.rank
+						ORDER BY fts.rank, e.id
 						LIMIT ? OFFSET ?
 					"#
 				} else {
@@ -1239,7 +1210,7 @@ impl FileSearchQuery {
 						FROM search_index
 						JOIN entries e ON e.id = search_index.rowid
 						WHERE search_index MATCH ?
-						ORDER BY rank
+						ORDER BY rank, e.id
 						LIMIT ? OFFSET ?
 					"#
 				}
@@ -1251,7 +1222,7 @@ impl FileSearchQuery {
 					FROM search_index
 					JOIN entries e ON e.id = search_index.rowid
 					WHERE search_index MATCH ?
-					ORDER BY rank
+					ORDER BY rank, e.id
 					LIMIT ? OFFSET ?
 				"#
 			}
@@ -1535,7 +1506,7 @@ impl FileSearchQuery {
 		&self,
 		db: &DatabaseConnection,
 	) -> QueryResult<Vec<EnhancedFileSearchResult>> {
-		let entry_results = self.ranked_page(db, None).await?.results;
+		let entry_results = self.search_page(db, None).await?.results;
 
 		if entry_results.is_empty() {
 			return Ok(Vec::new());

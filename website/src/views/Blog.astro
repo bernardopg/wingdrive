@@ -1,0 +1,53 @@
+---
+import Base from "../layouts/Base.astro";
+import Icon from "../components/Icon.astro";
+import { href, type Lang } from "../i18n/strings";
+import { dateLabel, labels, link, posts } from "../lib/blog";
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const entries = await posts(lang);
+const copy = labels[lang];
+---
+<Base lang={lang} title="Blog" description={copy.lead}>
+	<section class="wrap journal">
+		<header>
+			<h1 class="h-xl">Blog</h1>
+			<p class="lead">{copy.lead}</p>
+			<a href={href(lang, "/blog/rss.xml")}>RSS <Icon name="arrow" size={16} /></a>
+		</header>
+		{entries.map((post) => (
+			<article>
+				<div class="meta">
+					<span class="eyebrow">{copy[post.data.category]}</span>
+					<time datetime={post.data.date}>{dateLabel(lang, post.data.date)}</time>
+				</div>
+				<div>
+					<h2><a href={link(lang, post)}>{post.data.title}</a></h2>
+					<p>{post.data.description}</p>
+				</div>
+				<span class="arrow" aria-hidden="true"><Icon name="arrow" size={22} /></span>
+			</article>
+		))}
+	</section>
+</Base>
+<style>
+	.journal { max-width: 1060px; padding-block: clamp(110px, 12vw, 160px) 90px; }
+	header, article { display: grid; grid-template-columns: 23% 1fr auto; gap: 30px; align-items: baseline; }
+	header { padding-bottom: 48px; align-items: center; }
+	header a, .arrow { display: inline-flex; align-items: center; gap: 6px; color: var(--lavender); font-family: var(--mono); }
+	article { position: relative; padding-block: 40px; border-top: 1px solid var(--line-strong); }
+	.meta { display: grid; gap: 12px; }
+	time { font-size: 14px; color: var(--muted); }
+	h2 { font-size: clamp(24px, 3vw, 36px); line-height: 1.14; text-wrap: balance; }
+	h2 a::after { content: ""; position: absolute; inset: 0; }
+	article:focus-within h2, article:hover h2, header a:hover { color: var(--lavender); text-decoration: underline; text-underline-offset: 5px; }
+	article p { margin-top: 14px; color: var(--muted); max-width: 60ch; }
+	.arrow { font-size: 24px; }
+	@media (max-width: 760px) {
+		header, article { grid-template-columns: 1fr auto; gap: 16px; padding-bottom: 28px; }
+		header p { grid-column: 1 / -1; grid-row: 2; }
+		article { padding-top: 28px; }
+		.meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; }
+	}
+</style>

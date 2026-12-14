@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="280" viewBox="0 0 760 280" role="img" aria-labelledby="title desc">
+  <title id="title">Indexed filename search on Linux</title>
+  <desc id="desc">Fast returned one payment name in the first ten and took 7.714 milliseconds. Normal returned ten and took 10.166 milliseconds. Times are medians of eleven warm runs.</desc>
+  <rect width="760" height="280" rx="16" fill="#140d29"/>
+  <g fill="#eeebfb" font-family="system-ui,sans-serif">
+    <text x="28" y="40" font-size="21" font-weight="bold">Searching 1,000 invoice filenames</text>
+    <g font-size="15">
+      <text x="126" y="83">Payment names in top 10</text>
+      <text x="448" y="83">Median latency (ms)</text>
+      <text x="28" y="131">Fast</text><text x="28" y="185">Normal</text>
+      <path d="M126 125h20M448 125h151.76" stroke="#b8a1f9" stroke-width="18"/>
+      <path d="M126 179h200M448 179h200" stroke="#4fd1b5" stroke-width="18"/>
+      <text x="158" y="131">1</text><text x="338" y="185">10</text>
+      <text x="612" y="131">7.714</text><text x="660" y="185">10.166</text>
+      <text x="28" y="244" fill="#c4b5fd">Synthetic names · debug build · 11 warm runs per mode · built-in topics</text>
+    </g>
+  </g>
+</svg>

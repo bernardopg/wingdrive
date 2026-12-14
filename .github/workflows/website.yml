@@ -68,6 +68,7 @@ jobs:
         run: |
           test -f dist/index.html
           test -f dist/pt/index.html
+          python3 scripts/check-blog.py
           test -f dist/.htaccess
           grep -q 'releases/download/' dist/download/index.html
           test -s dist/adapters/index.json
@@ -127,7 +128,7 @@ jobs:
         run: rm -f ~/.ssh/deploy
       - name: Check the live site
         run: |
-          for path in / /pt/ /download/ /changelog/; do
+          for path in / /pt/ /download/ /changelog/ /blog/ /pt/blog/ /blog/rss.xml /pt/blog/rss.xml; do
             code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-all-errors "https://wingdrive.org$path")
             echo "$path -> $code"
             [ "$code" = 200 ] || { echo "::error::https://wingdrive.org$path returned $code"; exit 1; }

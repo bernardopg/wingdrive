@@ -1,13 +1,13 @@
 ---
 id: DESK-104
 title: Distinguish fixed Linux mounts from removable drives
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: DESK-000
 priority: High
 milestone: M3
 tags: []
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 ---
 
 ## Description

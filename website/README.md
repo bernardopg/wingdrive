@@ -37,3 +37,17 @@ bun run build                                  # static output in website/dist/
 after each `WingDrive Release` run and daily, so new releases reach the download page and the
 changelog with no manual step. Credentials live only in the `website` GitHub environment.
 `public/.htaccess` forces HTTPS, sets the 404 page and cache headers.
+
+## Publishing a blog post
+
+Create matching Markdown files in `src/content/blog/en/` and `src/content/blog/pt/`.
+Use the same lowercase, hyphenated filename in both directories. The filename
+becomes the URL, so keep it stable. Set localized `title` and `description`,
+a quoted ISO `date` and a `category` of `benchmarks`, `tests`, `engineering`
+or `releases`. The build validates that dates and categories match across languages.
+
+Run `bun run build` in this directory. Check both indexes, the language switch
+on each article and the two RSS feeds at `/blog/rss.xml` and `/pt/blog/rss.xml`.
+A merge to main publishes both translations immediately. Keep drafts on a branch.
+Use a permanent link to the tested revision for benchmark data and describe
+the machine, workload and limits. Link release articles to the published tag.

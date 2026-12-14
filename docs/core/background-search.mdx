@@ -46,5 +46,59 @@ Interactive searches use transient jobs. They do not write search terms or resul
 to job history. Diagnostic logging may include search terms.
 
 Library scope searches the current index, including entries synchronized from
-other devices. It does not start searches on remote peers. This release does
-not add embeddings or semantic reranking.
+other devices. It does not start searches on remote peers.
+
+## Ranking indexed filenames
+
+Use Filters in Explorer and select By filename topic. On the CLI, use
+`wing search files invoice --mode normal --sort-field relevance`.
+Use `--mode fast` to skip topic scoring. The Full mode also gives a small
+boost to nonempty files under 100 MB. Neither mode opens file contents.
+
+The first stage uses FTS5 and the existing mid-word fallback. Scope, tags
+and structured filters constrain the candidates. Only eligible names reach
+the second stage. For relevance sorting, Normal and Full compute a score
+for each candidate before selecting a page. Equal scores use entry ID.
+The preview covers fewer candidates and can change as the search finishes.
+
+The built-in vocabulary groups English and Portuguese words into 20 topics.
+Cosine similarity compares the query with the remaining words in each name.
+For example, `invoice-pagamento.txt` has payment context that `invoice-guitar.txt`
+lacks. A file called `pagamento.txt` alone does not match `invoice`.
+When no query term has a known topic, the daemon can use optional word vectors.
+If neither model knows the query, ranking uses the lexical and metadata signals.
+
+The API reports the semantic contribution in `score_breakdown.semantic_score`.
+A null value means the second stage found no query representation or was off.
+Zero means it found no positive similarity. The existing `temporal_score` field
+holds the lexical contribution. For a negative SQLite BM25 rank with magnitude
+x, the contribution is x / (1 + x). Metadata, recency and user preference
+boosts add to those two components. The sum is the reported final score.
+
+### Optional local vectors
+
+Prepare a local directory containing `model.onnx` and `tokenizer.json` from
+Qdrant/all-MiniLM-L6-v2-onnx. From the repository root, use Python 3.11
+in an isolated environment with NumPy, ONNX Runtime and tokenizers.
+
+```bash
+python3 scripts/search-vectors.py /path/to/snapshot /path/to/wing.vec
+WINGDRIVE_SEARCH_VECTORS=/path/to/wing.vec wing-daemon
+```
+
+Set the variable on the daemon process. Restart it to change the model.
+The exporter runs offline over the tokenizer vocabulary. It averages the
+three hidden states for each standalone word including the two special tokens,
+centers the matrix and normalizes each row. The daemon loads the text file
+on a blocking worker once per process, when an eligible query needs it.
+The first such search pays the parsing cost. The daemon averages known
+word directions and normalizes the result. Negative similarity contributes
+zero. Unknown words contribute nothing. This static vocabulary loses word
+order and sentence context. It does not require a running Python service.
+
+You can supply a UTF-8 word2vec text file with a count and dimension header.
+Use unique lowercase words and finite nonzero vectors. Limits are 128 MiB,
+100,000 rows, 1,024 dimensions and 16 million values. On load failure the
+daemon logs a warning and keeps keyword search available. No library data
+goes into the model or leaves the device. SEARCH-003 tracks persistent
+per-file vectors.

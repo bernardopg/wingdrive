@@ -7,7 +7,8 @@ parent: MEDIA-000
 priority: Medium
 milestone: M5
 tags: []
-last_updated: 2026-12-13
+last_updated: 2026-12-14
+sprint: S12
 ---
 
 ## Description
