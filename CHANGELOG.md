@@ -3,7 +3,7 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.16.1 — 2026-12-14
 
 This update refreshes the libraries and build tools used across WingDrive.
 
