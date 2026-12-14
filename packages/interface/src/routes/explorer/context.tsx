@@ -849,13 +849,24 @@ export function ExplorerProvider({
 		]
 	);
 
-	const setSidebarVisible = useCallback((visible: boolean) => {
-		uiDispatch({type: 'SET_SIDEBAR_VISIBLE', visible});
+	// A compact window has space for one side panel. Keep wide-window preferences intact.
+	const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1150);
+	const [panel, setPanel] = useState<'sidebar' | 'inspector' | null>('sidebar');
+	useEffect(() => {
+		const resize = () => setCompact(window.innerWidth < 1150);
+		window.addEventListener('resize', resize);
+		return () => window.removeEventListener('resize', resize);
 	}, []);
 
+	const setSidebarVisible = useCallback((visible: boolean) => {
+		if (compact) return setPanel(visible ? 'sidebar' : null);
+		uiDispatch({type: 'SET_SIDEBAR_VISIBLE', visible});
+	}, [compact]);
+
 	const setInspectorVisible = useCallback((visible: boolean) => {
+		if (compact) return setPanel(visible ? 'inspector' : null);
 		uiDispatch({type: 'SET_INSPECTOR_VISIBLE', visible});
-	}, []);
+	}, [compact]);
 
 	const openQuickPreview = useCallback((fileId: string) => {
 		uiDispatch({type: 'SET_QUICK_PREVIEW', fileId});
@@ -958,9 +969,9 @@ export function ExplorerProvider({
 			setScrollPosition,
 			sizeViewTransform,
 			setSizeViewTransform,
-			sidebarVisible: uiState.sidebarVisible,
+			sidebarVisible: compact ? panel === 'sidebar' : uiState.sidebarVisible,
 			setSidebarVisible,
-			inspectorVisible: uiState.inspectorVisible,
+			inspectorVisible: compact ? panel === 'inspector' : uiState.inspectorVisible,
 			setInspectorVisible,
 			quickPreviewFileId: uiState.quickPreviewFileId,
 			openQuickPreview,
@@ -1016,6 +1027,8 @@ export function ExplorerProvider({
 			sizeViewTransform,
 			setSizeViewTransform,
 			uiState.sidebarVisible,
+			compact,
+			panel,
 			setSidebarVisible,
 			uiState.inspectorVisible,
 			setInspectorVisible,

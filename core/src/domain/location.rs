@@ -341,6 +341,9 @@ impl Location {
 /// This allows per-location customization of thumbnail generation, OCR, speech-to-text, etc.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct JobPolicies {
+	/// An absent override keeps the library defaults.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub indexing: Option<crate::ops::indexing::RuleToggles>,
 	/// Thumbnail generation policy
 	#[serde(default)]
 	pub thumbnail: ThumbnailPolicy,
@@ -366,9 +369,16 @@ pub struct JobPolicies {
 	pub object_detection: ObjectDetectionPolicy,
 }
 
+impl JobPolicies {
+	pub(crate) fn indexing_rules(json: Option<&str>) -> Option<crate::ops::indexing::RuleToggles> {
+		serde_json::from_str::<Self>(json?).ok()?.indexing
+	}
+}
+
 impl Default for JobPolicies {
 	fn default() -> Self {
 		Self {
+			indexing: None,
 			thumbnail: ThumbnailPolicy::default(),
 			thumbstrip: ThumbstripPolicy::default(),
 			proxy: ProxyPolicy::default(),

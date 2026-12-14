@@ -66,6 +66,7 @@ impl From<LocationRenameArgs> for LocationUpdateInput {
 		Self {
 			id: args.location_id,
 			name: Some(args.name),
+			index_mode: None,
 			job_policies: None,
 		}
 	}

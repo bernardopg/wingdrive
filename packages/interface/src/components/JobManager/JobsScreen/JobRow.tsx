@@ -2,7 +2,7 @@ import { Pause, Play, X } from "@phosphor-icons/react";
 import { useState } from "react";
 import clsx from "clsx";
 import type { JobListItem } from "../types";
-import { getJobDisplayName, formatDuration, timeAgo } from "../types";
+import { getJobDisplayName, indexingPhase, formatDuration, timeAgo } from "../types";
 import { JobStatusIndicator } from "../components/JobStatusIndicator";
 import { useTranslation } from "../../../i18n";
 
@@ -44,8 +44,9 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 	const progressPercent = Math.round((job.progress ?? 0) * 100);
 
 	// Get phase and message
-	const phase = job.current_phase;
-	const message = job.status_message;
+	const localized = indexingPhase(job);
+ const phase = localized ?? job.current_phase;
+	const message = localized ? null : job.status_message;
 
 	// Calculate duration - prefer started_at for accuracy, fallback to created_at
 	const startTime = job.started_at || job.created_at;

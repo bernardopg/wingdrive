@@ -1727,3 +1727,45 @@ async fn background_search_cancels_before_a_blocked_read_completes() -> anyhow::
 	harness.shutdown().await?;
 	Ok(())
 }
+
+#[tokio::test]
+async fn location_rules_survive_reload_and_apply_on_rescan() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("location_rules")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("documents").await?;
+	folder.write_file("visible.txt", "base").await?;
+	let location = folder.index("Reports", IndexMode::Shallow).await?;
+	let update = "action:locations.update.input";
+	let rules = wing_core::ops::indexing::RuleToggles {
+		no_hidden: true,
+		..Default::default()
+	};
+	rpc(
+		&harness,
+		update,
+		serde_json::json!({"id":location.uuid,"index_mode":"Content","job_policies":{"indexing":rules}}),
+	)
+	.await?;
+	let saved = rpc(&harness, "query:locations.list", serde_json::Value::Null).await?;
+	let record = &saved["locations"][0];
+	assert_eq!(record["index_mode"], "Content");
+	assert_eq!(record["job_policies"]["indexing"]["no_hidden"], true);
+	folder.write_file(".hidden.txt", "hidden").await?;
+	folder.write_file("included.txt", "visible").await?;
+	location.reindex().await?;
+	let rows = location.get_all_entries().await?;
+	assert!(rows.iter().any(|e| e.name == "included"));
+	assert!(!rows.iter().any(|e| e.name == ".hidden"));
+	assert!(rpc(
+		&harness,
+		update,
+		serde_json::json!({"id":location.uuid,"index_mode":"None"})
+	)
+	.await
+	.is_err());
+	harness.shutdown().await?;
+	Ok(())
+}

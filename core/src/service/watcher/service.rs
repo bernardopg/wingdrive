@@ -7,7 +7,7 @@
 use crate::context::CoreContext;
 use crate::library::Library;
 use crate::ops::indexing::handlers::{EphemeralEventHandler, LocationMeta, PersistentEventHandler};
-use crate::ops::indexing::rules::RuleToggles;
+
 use crate::service::Service;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -292,7 +292,10 @@ impl FsWatcherService {
 				id: loc.uuid,
 				library_id: library.id(),
 				root_path: path,
-				rule_toggles: RuleToggles::default(),
+				rule_toggles: crate::domain::location::JobPolicies::indexing_rules(
+					loc.job_policies.as_deref(),
+				)
+				.unwrap_or(library.config().await.settings.indexer.into()),
 			};
 
 			if let Err(e) = self.watch_location(meta).await {

@@ -779,6 +779,25 @@ impl JobHandler for IndexerJob {
 	type Output = IndexerOutput;
 
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
+		if let Some(id) = self
+			.config
+			.location_id
+			.filter(|_| !self.config.is_ephemeral() && !self.config.is_volume_indexing)
+		{
+			use entities::location;
+			if let Some(loc) = location::Entity::find()
+				.filter(location::Column::Uuid.eq(id))
+				.one(ctx.library_db())
+				.await
+				.map_err(|e| JobError::execution(e.to_string()))?
+			{
+				if let Some(rules) = crate::domain::location::JobPolicies::indexing_rules(
+					loc.job_policies.as_deref(),
+				) {
+					self.config.rule_toggles = rules;
+				}
+			}
+		}
 		if self.timer.is_none() {
 			self.timer = Some(PhaseTimer::new());
 		}

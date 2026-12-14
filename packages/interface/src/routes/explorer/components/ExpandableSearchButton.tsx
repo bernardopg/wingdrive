@@ -74,13 +74,13 @@ export function ExpandableSearchButton({
 	};
 
 	return (
-		<div ref={containerRef}>
+		<div ref={containerRef} data-search-open={isExpanded ? "" : undefined}>
 			<motion.div
 				animate={{
 					width: isExpanded ? 256 : 32, // w-64 = 256px, button = 32px
 				}}
 				transition={{ duration: 0.2, ease: [0.25, 1, 0.5, 1] }}
-				className="overflow-hidden"
+				className="overflow-hidden @max-[540px]/toolbar:max-w-48"
 				onAnimationComplete={handleAnimationComplete}
 			>
 				<AnimatePresence mode="wait" initial={false}>
@@ -112,7 +112,7 @@ export function ExpandableSearchButton({
 								onChange={onChange}
 								onClear={onClear}
 							placeholder={placeholder ?? t("search.placeholder")}
-								className="w-64"
+								className="w-64 @max-[540px]/toolbar:w-48"
 								onBlur={handleBlur}
 								autoFocus
 							/>

@@ -13,6 +13,13 @@ Explorer can show matches while a search is still running.
 - Recover missed changes automatically or on demand from the Services tab of a local location (INDEX-009, #718).
 - Preview matches in Explorer, cancel replaced searches and run file searches in the background from the CLI (SEARCH-001, #720).
 
+### Fixed
+
+- Remove stale search matches after renaming or deleting files, including changes made while WingDrive was closed (DESK-101, #721).
+- Save indexing rules for each location and show its host, scan dates and indexing progress in the desktop app (DESK-102, #721).
+- Keep search and filters accessible in small Explorer windows (DESK-103, #721).
+- Hide the eject action for fixed Linux drives mounted under `/mnt` (DESK-104, #721).
+
 ### Security
 
 - Protect a new library's local databases with a password and unlock them from the desktop app or CLI after a restart (SEC-002, #719).

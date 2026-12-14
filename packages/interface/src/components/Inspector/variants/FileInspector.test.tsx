@@ -417,3 +417,59 @@ describe('offline location recovery', () => {
 		expect(daemon.callsTo('action:cloud_sync.run.input')).toEqual([]);
 	});
 });
+
+test('location inspector uses the host and timestamps and saves real indexing options', async () => {
+	const {locationFixture} = await import('../../../__tests__/fixtures');
+	const {LocationInspector} = await import('./LocationInspector');
+	const indexer = {
+		no_git: true,
+		no_hidden: false,
+		no_system_files: true,
+		no_dev_dirs: true,
+		gitignore: true,
+		only_images: false
+	};
+	const daemon = fakeDaemon({
+		'query:config.library.get': {indexer},
+		'action:locations.update.input': {id: 'location-documents'}
+	});
+	const location = locationFixture({
+		index_mode: 'Shallow',
+		job_policies: {},
+		scan_state: {Scanning: {progress: 0}}
+	});
+	const {MemoryRouter} = await import('react-router');
+	const view = await mount(
+		<MemoryRouter>
+			<LocationInspector location={location} />
+		</MemoryRouter>,
+		{daemon}
+	);
+	const tab = (title: string) =>
+		click(view.host.querySelector(`[title="${title}"]`)!);
+	expect(view.text()).toContain('Indexing…');
+	await tab('Devices');
+	expect(view.text()).toContain('laptop');
+	expect(view.text()).not.toContain('MacBook Pro');
+	await tab('Activity');
+	expect(view.text()).toContain('2026');
+	expect(view.text()).not.toContain('12,456');
+	await tab('Indexing');
+	await waitFor(
+		() => view.host.querySelectorAll('input[type=checkbox]').length === 6
+	);
+	const modes = view.host.querySelectorAll('button[aria-pressed]');
+	expect(modes[0]?.getAttribute('aria-pressed')).toBe('true');
+	await click(modes[2]!);
+	await waitFor(
+		() => daemon.callsTo('action:locations.update.input').length === 1
+	);
+	expect(daemon.callsTo('action:locations.update.input')[0]).toMatchObject({
+		id: location.id,
+		index_mode: 'Deep'
+	});
+	await click(view.host.querySelectorAll('input[type=checkbox]')[1]!);
+	expect(daemon.callsTo('action:locations.update.input')[1]).toMatchObject({
+		job_policies: {indexing: {...indexer, no_git: false}}
+	});
+});

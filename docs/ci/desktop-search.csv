@@ -1,0 +1,6 @@
+term,before_direct,before_background,before_fts,after_direct,after_background,after_fts
+auditoria,103,103,104,103,103,103
+auditoria-original,1,1,1,0,0,0
+auditoria-renomeado,1,1,1,1,1,1
+auditoria-remover,0,0,1,0,0,0
+auditoria-novo,1,1,1,1,1,1

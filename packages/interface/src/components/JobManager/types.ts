@@ -130,10 +130,21 @@ export function getJobDisplayName(job: JobListItem): string {
 /**
  * Gets the subtext to display below the job title
  */
+export function indexingPhase(job: JobListItem): string | undefined {
+ if (job.name !== "indexer") return;
+ switch (job.current_phase ?? job.generic_progress?.phase) {
+  case "Discovery": return i18n.t("dialogs:jobs.discoveringFiles");
+  case "Processing": return i18n.t("dialogs:jobs.processingEntries");
+  case "Content Identification": return i18n.t("dialogs:jobs.identifyingContent");
+  case "Finalizing": return i18n.t("dialogs:jobs.finishingIndex");
+ }
+}
+
 export function getJobSubtext(job: JobListItem): string {
   switch (job.status) {
     case "running": {
-      // Use rich metadata from JobProgress events if available
+      const phase = indexingPhase(job);
+      if (phase) return phase;
       if (job.status_message) return job.status_message;
       if (job.current_phase) return job.current_phase;
       if (job.current_path) {

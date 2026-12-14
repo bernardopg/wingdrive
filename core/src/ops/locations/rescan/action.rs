@@ -82,7 +82,8 @@ impl LibraryAction for LocationRescanAction {
 		};
 
 		// Create indexer job for rescan
-		let job = IndexerJob::from_location(self.input.location_id, location_path, mode);
+		let mut job = IndexerJob::from_location(self.input.location_id, location_path, mode);
+		job.config.rule_toggles = library.config().await.settings.indexer.into();
 
 		// Dispatch the job
 		let job_handle = library

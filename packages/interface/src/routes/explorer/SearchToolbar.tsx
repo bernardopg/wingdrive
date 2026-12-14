@@ -66,13 +66,13 @@ export function SearchToolbar() {
 		new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
 	return (
-		<div className="border-b border-sidebar-line/30 bg-sidebar-box/10">
-			<div className="flex items-center gap-3 px-4 py-2">
-				<div className="flex items-center gap-2">
+		<div className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-sidebar-line/30 bg-sidebar-box/10">
+			<div className="flex flex-wrap items-center gap-2 px-3 py-2">
+				<div className="flex flex-wrap items-center gap-2">
 					<span className="text-xs font-medium text-sidebar-ink-dull">
 						{t("search.searchIn")}
 					</span>
-					<div className="flex items-center gap-1 rounded-lg bg-sidebar-box/30 p-0.5">
+					<div className="flex flex-wrap items-center gap-1 rounded-lg bg-sidebar-box/30 p-0.5">
 						<ScopeButton
 							active={scope === "folder"}
 							onClick={() => handleScopeChange("folder")}

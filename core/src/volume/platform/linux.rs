@@ -107,7 +107,11 @@ fn parse_df_line(
 	let mount_type = determine_mount_type(mount_point, filesystem_device);
 	let disk_type = detect_disk_type_linux(filesystem_device)?;
 	let file_system = utils::parse_filesystem_type(filesystem_type);
-	let volume_type = classify_volume(&mount_path, &file_system, &name);
+	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
+		crate::volume::types::VolumeType::Secondary
+	} else {
+		classify_volume(&mount_path, &file_system, &name)
+	};
 
 	// Determine if volume should be user-visible
 	let is_user_visible = should_be_user_visible_linux(&mount_path, filesystem_type);
@@ -250,6 +254,26 @@ fn parent_block_device(name: &str) -> &str {
 	}
 }
 
+// USB hard disks often report removable=0. Their sysfs path still identifies the bus.
+fn removable_device(device: &str) -> bool {
+	let Some(name) = device
+		.strip_prefix("/dev/")
+		.filter(|n| !n.contains('/') && !n.is_empty())
+	else {
+		return false;
+	};
+	let disk = std::path::Path::new("/sys/class/block").join(parent_block_device(name));
+	std::fs::read_to_string(disk.join("removable")).is_ok_and(|v| v.trim() == "1")
+		|| disk.canonicalize().is_ok_and(|path| {
+			path.iter().any(|p| {
+				p.to_str().is_some_and(|s| {
+					s.strip_prefix("usb")
+						.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+				})
+			})
+		})
+}
+
 /// Determine mount type based on mount point and device
 fn determine_mount_type(mount_point: &str, device: &str) -> MountType {
 	if mount_point == "/" || mount_point.starts_with("/boot") {
@@ -257,7 +281,7 @@ fn determine_mount_type(mount_point: &str, device: &str) -> MountType {
 	} else if device.starts_with("//") || device.contains("nfs") {
 		MountType::Network
 	} else if utils::is_removable_media_mount(std::path::Path::new(mount_point))
-		|| mount_point.starts_with("/mnt/")
+		|| (mount_point.starts_with("/mnt/") && removable_device(device))
 	{
 		MountType::External
 	} else {
@@ -378,7 +402,11 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 
 	let mount_type = determine_mount_type(&mount.mount_point, &mount.device);
 	let disk_type = detect_disk_type_linux(&mount.device)?;
-	let volume_type = classify_volume(&mount_path, &file_system, &name);
+	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
+		crate::volume::types::VolumeType::Secondary
+	} else {
+		classify_volume(&mount_path, &file_system, &name)
+	};
 
 	let is_user_visible = should_be_user_visible_linux(&mount_path, &mount.filesystem_type);
 	let auto_track_eligible = is_user_visible
@@ -525,7 +553,7 @@ mod tests {
 			("/srv/nfs", "nas:/export/nfs", MountType::Network),
 			("/media/usb", "/dev/sdb1", MountType::External),
 			("/run/media/ana/USB", "/dev/sdb1", MountType::External),
-			("/mnt/disk", "/dev/sdc1", MountType::External),
+			("/mnt/disk", "/dev/wing-internal1", MountType::System),
 			("/srv/data", "/dev/sdd1", MountType::System),
 		];
 		for (mount, device, expected) in cases {

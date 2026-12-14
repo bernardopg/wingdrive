@@ -29,9 +29,9 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Base inherited from upstream | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager 1.0 | Done | 22 | 0 | 0 | 100% |
 | M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
-| M3 — Cross-platform desktop and release | Now | 29 | 11 | 1 | 71% |
+| M3 — Cross-platform desktop and release | Now | 29 | 15 | 3 | 62% |
 | M4 — Device integration | Later | 8 | 1 | 16 | 32% |
-| M5 — Optional | Later | 48 | 25 | 75 | 32% |
+| M5 — Optional | Later | 48 | 25 | 83 | 31% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
