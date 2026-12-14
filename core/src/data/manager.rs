@@ -51,12 +51,29 @@ impl SourceManager {
 		secrets: Arc<KeyManager>,
 		library_id: Uuid,
 	) -> Result<Self, String> {
+		Self::with_pool_options(
+			library_path,
+			installed_dir,
+			secrets,
+			library_id,
+			sqlx::sqlite::SqlitePoolOptions::new(),
+		)
+		.await
+	}
+
+	pub(crate) async fn with_pool_options(
+		library_path: PathBuf,
+		installed_dir: PathBuf,
+		secrets: Arc<KeyManager>,
+		library_id: Uuid,
+		pool_options: sqlx::sqlite::SqlitePoolOptions,
+	) -> Result<Self, String> {
 		let data_dir = library_path.join("archive");
 
 		let config = EngineConfig {
 			data_dir: data_dir.clone(),
 		};
-		let engine = Engine::new(config)
+		let engine = Engine::with_pool_options(config, pool_options)
 			.await
 			.map_err(|e| format!("Failed to initialize archive engine: {e}"))?;
 

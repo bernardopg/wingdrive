@@ -7,7 +7,7 @@ Libraries are self-contained directories that store all your data, metadata, and
 
 ## Structure
 
-Each library contains `library.json` for configuration and metadata, `database.db` for the SQLite database, and a `thumbnails/` directory with two-level sharding for performance. The thumbnails directory includes `metadata.json` for generation settings. A `.winglibrary.lock` file appears when the library is open to prevent multiple processes from accessing it simultaneously.
+Each library contains `library.json` for configuration and metadata, `library.db` for the index, `jobs.db` for jobs, `sync.db` for synchronization, and a `thumbnails/` directory with two-level sharding for performance. The thumbnails directory includes `metadata.json` for generation settings. A `.winglibrary.lock` file appears when the library is open to prevent multiple processes from accessing it simultaneously.
 
 Future directories include `previews/` for full-size previews, `indexes/` for search indexes, and `exports/` for temporary exports.
 
@@ -20,6 +20,37 @@ The **LibraryManager** creates, opens, and discovers libraries on your system. E
 Create a library with `create_library("My Photos", None)`. Omit the path to use your default libraries directory. Open an existing library with `open_library()` by providing its path. The manager checks for lock files and loads configuration before returning the instance.
 
 Scan your system for libraries with `scan_for_libraries()`. This searches common locations and returns metadata without opening each library.
+
+## Password-protected libraries
+
+On desktop, choose **Create New Library**, select **Encrypt library databases**
+and enter the same password twice. To unlock an existing library after restarting
+the daemon, choose **Open encrypted library** in that dialog, select the
+`.winglibrary` folder and enter its password. The web interface does not offer
+a password prompt.
+
+![Create and unlock a library in Brazilian Portuguese](/images/library-encryption.png)
+
+The CLI prompts without echoing the password. Never put the password in the command.
+
+```sh
+wing library create Archive --password
+# After a daemon restart, use the folder printed by the create command.
+wing library open /path/to/Archive.winglibrary --password
+```
+
+SQLCipher derives a separate key for each database with PBKDF2-HMAC-SHA512 and
+a random salt in its header. Each pooled connection receives the password before
+it reads the schema. The daemon keeps the library unlocked while it is open.
+Clients with access to the running daemon can use that library. Keep the password
+in a password manager. WingDrive cannot recover it.
+
+SQLCipher protects the index, jobs, synchronization log, archive registry and each
+archive source database. The original files, library name,
+configuration, previews, exports, diagnostic logs and copies on other devices
+need their own protection. It does not convert existing plaintext libraries or
+change an existing password. Libraries created without a password remain readable
+without one.
 
 ## Thumbnail Management
 

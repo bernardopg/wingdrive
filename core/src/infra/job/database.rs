@@ -162,6 +162,13 @@ pub mod journal {
 
 /// Initialize job database
 pub async fn init_database(db_file_path: &Path) -> JobResult<DatabaseConnection> {
+	init_database_with_password(db_file_path, None).await
+}
+
+pub(crate) async fn init_database_with_password(
+	db_file_path: &Path,
+	password: Option<&crate::infra::db::cipher::LibraryPassword>,
+) -> JobResult<DatabaseConnection> {
 	// Ensure the parent directory exists
 	if let Some(parent) = db_file_path.parent() {
 		tokio::fs::create_dir_all(parent).await?;
@@ -169,7 +176,7 @@ pub async fn init_database(db_file_path: &Path) -> JobResult<DatabaseConnection>
 
 	let db_url = format!("sqlite://{}?mode=rwc", db_file_path.display());
 
-	let db = crate::infra::db::connect_sqlite(&db_url, 10).await?;
+	let db = crate::infra::db::cipher::connect(&db_url, 10, password).await?;
 
 	// Create tables
 	create_tables(&db).await?;

@@ -5,7 +5,7 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
-WingDrive checks for files added, edited or removed while the app was closed.
+WingDrive checks for files added, edited or removed while the app was closed. You can also protect new library databases with a password.
 Explorer can show matches while a search is still running.
 
 ### Added
@@ -19,6 +19,10 @@ Explorer can show matches while a search is still running.
 - Save indexing rules for each location and show its host, scan dates and indexing progress in the desktop app (DESK-102, #721).
 - Keep search and filters accessible in small Explorer windows (DESK-103, #721).
 - Hide the eject action for fixed Linux drives mounted under `/mnt` (DESK-104, #721).
+
+### Security
+
+- Protect a new library's local databases with a password and unlock them from the desktop app or CLI after a restart (SEC-002, #719).
 
 ## 3.14.1 — 2026-12-11
 

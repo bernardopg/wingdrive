@@ -33,10 +33,11 @@ impl CoreAction for LibraryCreateAction {
 	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
 		let library_manager = context.libraries().await;
 		let library = library_manager
-			.create_library(
+			.create_library_with_password(
 				self.input.name.clone(),
 				self.input.path.clone(),
 				context.clone(),
+				self.input.password.as_ref(),
 			)
 			.await?;
 

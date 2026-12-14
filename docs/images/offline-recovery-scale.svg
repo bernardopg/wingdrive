@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 370" role="img" aria-labelledby="title desc">
+<title id="title">Offline index recovery with one percent of files edited</title>
+<desc id="desc">Shallow rescan, original recovery and batched recovery took 29.4, 15.8 and 2.6 seconds on USB, and 167.4, 127.3 and 19.9 seconds on NVMe. A reverse USB edit took 10.1 seconds.</desc>
+<rect width="760" height="370" rx="14" fill="#111c2c"/>
+<g font-family="system-ui,sans-serif" fill="#f5f8fc">
+<text x="26" y="35" font-size="20" font-weight="650">Elapsed seconds with 1% of files edited</text>
+<g font-size="13" fill="#b9cae4">
+<text x="26" y="60">Linux · debug daemon · single runs · lower is faster</text>
+<text x="26" y="338">Each group has its own scale. Shrinking the same files on USB took 10.1 s with batching.</text>
+<text x="26" y="357">Cache state varied. The NVMe index was seeded from filesystem metadata.</text>
+</g>
+<g font-size="15" font-weight="650">
+<text x="26" y="95">USB · NTFS · 100,000 files</text>
+<text x="26" y="217">NVMe · 1,000,000 files</text>
+</g>
+<g fill="#ace0ff"><rect x="178" y="109" width="485" height="16" rx="4"/><rect x="178" y="231" width="485" height="16" rx="4"/></g>
+<g fill="#8696ba"><rect x="178" y="136" width="261" height="16" rx="4"/><rect x="178" y="258" width="369" height="16" rx="4"/></g>
+<g fill="#4edbb5"><rect x="178" y="163" width="43" height="16" rx="4"/><rect x="178" y="285" width="58" height="16" rx="4"/></g>
+<g font-size="14">
+<text x="26" y="122">Shallow rescan</text><text x="674" y="122">29.4 s</text>
+<text x="26" y="149">Original recovery</text><text x="450" y="149">15.8 s</text>
+<text x="26" y="176">Batched recovery</text><text x="232" y="176">2.6 s</text>
+<text x="26" y="244">Shallow rescan</text><text x="674" y="244">167.4 s</text>
+<text x="26" y="271">Original recovery</text><text x="558" y="271">127.3 s</text>
+<text x="26" y="298">Batched recovery</text><text x="247" y="298">19.9 s</text>
+</g></g></svg>

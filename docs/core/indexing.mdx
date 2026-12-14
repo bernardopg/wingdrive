@@ -360,6 +360,25 @@ When a file moves and changes offline, the indexer updates its size and timestam
 clears the previous content link if the size or modification time changed. A verified subtree
 skips the discovery queue. Checking it still requires reading names and metadata.
 
+### Offline recovery measurements
+
+![Elapsed seconds for regular rescans and recovery on USB and NVMe](/images/offline-recovery-scale.svg)
+
+On December 12, 2026, the Linux daemon indexed a temporary NTFS USB tree and
+checked a local NVMe tree with a seeded index. Both contained real files in
+directories of 1,000 files each. We changed the first ten files per directory
+from 8 to 12 bytes. The shallow rescan reversed the writes. The runs had
+different cache states. These single observations do not establish a minimum speedup.
+
+After recovery, `wing index verify` matched 100,000 files and 101 directories on USB,
+and 1,000,000 files and 1,001 directories on NVMe. The root totals were 804,000 and
+8,040,000 bytes. Restarting with the USB volume unmounted preserved the index until
+remount. Two paired daemons on one host propagated creates, edits, moves and deletes.
+The peer refused to start a scan for the owner's location.
+
+See [INDEX-009 test evidence](https://github.com/bernardopg/wingdrive/blob/a483c14/.tasks/core/INDEX-009-stale-file-detection.md)
+for the fixture, repeated small-tree benchmarks, interruption test and limits.
+
 Use `wing settings set --recovery false` to pause automatic recovery globally. Use
 `wing settings set --recovery true` to resume it. The manual action remains available.
 With an older daemon that omits the setting, the CLI reports recovery as off and the

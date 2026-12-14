@@ -58,7 +58,13 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 	match cmd {
 		LibraryCmd::Create(args) => {
 			let mut ctx = ctx.clone(); // Clone to allow mutation
-			let input: LibraryCreateInput = args.into();
+			let encrypted = args.password;
+			let mut input: LibraryCreateInput = args.into();
+			if encrypted {
+				input.password = Some(wing_core::infra::db::cipher::LibraryPassword::new(
+					inquire::Password::new("Library password:").prompt()?,
+				));
+			}
 			let out: LibraryCreateOutput = execute_core_action!(ctx, input);
 
 			// Automatically switch to the newly created library
@@ -246,7 +252,16 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 			});
 		}
 		LibraryCmd::Open(args) => {
-			let out: LibraryOpenOutput = execute_core_action!(ctx, LibraryOpenInput::from(args));
+			let encrypted = args.password;
+			let mut input = LibraryOpenInput::from(args);
+			if encrypted {
+				input.password = Some(wing_core::infra::db::cipher::LibraryPassword::new(
+					inquire::Password::new("Library password:")
+						.without_confirmation()
+						.prompt()?,
+				));
+			}
+			let out: LibraryOpenOutput = execute_core_action!(ctx, input);
 			print_output!(ctx, &out, |o: &LibraryOpenOutput| {
 				println!(
 					"Opened library {} ({}) at {}",

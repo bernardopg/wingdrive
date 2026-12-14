@@ -11,12 +11,22 @@ use crate::schema::DataTypeSchema;
 /// Manages source folders on disk.
 pub struct SourceManager {
 	sources_dir: PathBuf,
+	pool_options: sqlx::sqlite::SqlitePoolOptions,
 }
 
 impl SourceManager {
 	/// Create a new SourceManager.
 	pub fn new(sources_dir: PathBuf) -> Self {
-		Self { sources_dir }
+		Self::with_pool_options(sources_dir, sqlx::sqlite::SqlitePoolOptions::new())
+	}
+	pub(crate) fn with_pool_options(
+		sources_dir: PathBuf,
+		pool_options: sqlx::sqlite::SqlitePoolOptions,
+	) -> Self {
+		Self {
+			sources_dir,
+			pool_options,
+		}
 	}
 
 	/// Create a new source folder with database.
@@ -26,7 +36,7 @@ impl SourceManager {
 
 		let db_path = source_dir.join("data.db");
 		let db_url = format!("sqlite:{}?mode=rwc", db_path.display());
-		let pool = sqlx::SqlitePool::connect(&db_url).await?;
+		let pool = self.pool_options.clone().connect(&db_url).await?;
 
 		// Apply DDL
 		let ddl = generate_ddl(schema);
@@ -63,7 +73,7 @@ impl SourceManager {
 
 		let db_path = source_dir.join("data.db");
 		let db_url = format!("sqlite:{}?mode=rw", db_path.display());
-		let pool = sqlx::SqlitePool::connect(&db_url).await?;
+		let pool = self.pool_options.clone().connect(&db_url).await?;
 
 		// Load current schema from _schema table
 		let row: Option<(String,)> = sqlx::query_as("SELECT schema_toml FROM _schema WHERE id = 1")
@@ -90,7 +100,7 @@ impl SourceManager {
 		let source_dir = self.sources_dir.join(source_id);
 		let db_path = source_dir.join("data.db");
 		let db_url = format!("sqlite:{}?mode=rw", db_path.display());
-		let pool = sqlx::SqlitePool::connect(&db_url).await?;
+		let pool = self.pool_options.clone().connect(&db_url).await?;
 
 		// Load stored schema
 		let row: Option<(String,)> = sqlx::query_as("SELECT schema_toml FROM _schema WHERE id = 1")

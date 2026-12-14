@@ -34,6 +34,8 @@ futures       = "0.3"
 tokio         = { version = "1.54", features = ["full"] }
 
 # Database
+libsqlite3-sys = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+zeroize = "1"
 sea-orm = { version = "2.0", default-features = false, features = [
 	"macros",
 	"runtime-tokio-rustls",
