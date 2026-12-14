@@ -31,7 +31,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
 | M3 — Cross-platform desktop and release | Now | 33 | 11 | 3 | 70% |
 | M4 — Device integration | Later | 8 | 1 | 16 | 32% |
-| M5 — Optional | Later | 51 | 23 | 82 | 33% |
+| M5 — Optional | Later | 51 | 24 | 81 | 33% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -45,7 +45,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/22 | 2 | 9% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/25 | 11 | 4% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/15 | 6 | 7% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 3/14 | 0 | 21% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 3/14 | 1 | 21% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/22 | 0 | 5% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 2/12 | 0 | 17% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 0/10 | 0 | 0% |

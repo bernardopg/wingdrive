@@ -95,6 +95,8 @@ pub enum SearchModeArg {
 	Fast,
 	Normal,
 	Full,
+	/// Find related indexed files by filename and text similarity.
+	Semantic,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone)]
@@ -146,6 +148,7 @@ impl From<FileSearchArgs> for FileSearchInput {
 			SearchModeArg::Fast => SearchMode::Fast,
 			SearchModeArg::Normal => SearchMode::Normal,
 			SearchModeArg::Full => SearchMode::Full,
+			SearchModeArg::Semantic => SearchMode::Semantic,
 		};
 
 		let scope = if let Some(path) = args.wing_path {

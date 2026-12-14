@@ -26,7 +26,12 @@ static MODEL: LazyLock<Option<Vocabulary>> = LazyLock::new(|| {
 	model
 });
 
-struct Vocabulary {
+pub(super) fn vocabulary() -> Option<&'static Vocabulary> {
+	MODEL.as_ref()
+}
+
+pub(super) struct Vocabulary {
+	pub(super) fingerprint: String,
 	dim: usize,
 	rows: HashMap<String, Vec<f32>>,
 }
@@ -60,10 +65,14 @@ impl Vocabulary {
 				return None;
 			}
 		}
-		(rows.len() == count).then_some(Self { dim, rows })
+		(rows.len() == count).then_some(Self {
+			dim,
+			rows,
+			fingerprint: blake3::hash(text.as_bytes()).to_hex().to_string(),
+		})
 	}
 
-	fn embed<'a>(&self, terms: impl Iterator<Item = &'a str>) -> Option<Vec<f32>> {
+	pub(super) fn embed<'a>(&self, terms: impl Iterator<Item = &'a str>) -> Option<Vec<f32>> {
 		let mut sum = vec![0.0; self.dim];
 		for vector in terms.filter_map(|term| self.rows.get(term)) {
 			for (value, weight) in sum.iter_mut().zip(vector) {

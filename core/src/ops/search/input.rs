@@ -16,7 +16,7 @@ pub struct FileSearchInput {
 	/// Search scope (library, location, or specific path)
 	pub scope: SearchScope,
 
-	/// Search mode (fast, normal, full)
+	/// Search mode
 	pub mode: SearchMode,
 
 	/// Filters to narrow results
@@ -49,6 +49,8 @@ pub enum SearchMode {
 	Normal,
 	/// Also boost nonempty files under 100 MB
 	Full,
+	/// Search persistent filename and text vectors, including nonliteral matches.
+	Semantic,
 }
 
 /// Container for all structured filters

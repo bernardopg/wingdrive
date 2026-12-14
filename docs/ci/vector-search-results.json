@@ -1,0 +1,162 @@
+{
+  "benchmark": [
+    {
+      "source": "NVMe",
+      "files": 1000,
+      "index_seconds": 131.529,
+      "index_per_second": 8,
+      "cold_ms": 310.3,
+      "warm_ms": [
+        35.41,
+        35.39,
+        35.24,
+        36.23,
+        33.81,
+        34.57,
+        37.31,
+        38.33,
+        37.14,
+        36.45,
+        37.69
+      ],
+      "median_ms": 36.23,
+      "precision_at_10": 1.0,
+      "found": 100,
+      "rows": 1000,
+      "embedding_bytes": 425800,
+      "model": "v1:cfc90ec500a830cd084a3eee41b116e404c24dff43c5a94d69a2a118714fffc1",
+      "rss_kib": [
+        162100,
+        196336,
+        1755324
+      ]
+    },
+    {
+      "restart": true,
+      "edit": true,
+      "delete": true,
+      "rename": true,
+      "create": true,
+      "found": 99
+    },
+    {
+      "source": "USB HDD",
+      "files": 1000,
+      "index_seconds": 127.903,
+      "index_per_second": 8,
+      "cold_ms": 387.58,
+      "warm_ms": [
+        43.27,
+        43.03,
+        44.21,
+        37.16,
+        40.48,
+        40.95,
+        49.81,
+        45.24,
+        38.61,
+        37.76,
+        38.14
+      ],
+      "median_ms": 40.95,
+      "precision_at_10": 1.0,
+      "found": 100,
+      "rows": 1000,
+      "embedding_bytes": 425800,
+      "model": "v1:cfc90ec500a830cd084a3eee41b116e404c24dff43c5a94d69a2a118714fffc1",
+      "rss_kib": [
+        152168,
+        186756,
+        1629904
+      ]
+    },
+    {
+      "restart": true,
+      "edit": true,
+      "delete": true,
+      "rename": true,
+      "create": true,
+      "found": 99
+    }
+  ],
+  "exact_membership_check": [
+    {
+      "source": "NVMe",
+      "files": 1000,
+      "index_seconds": 148.986,
+      "index_per_second": 7,
+      "cold_ms": 287.68,
+      "warm_ms": [
+        44.21,
+        55.86,
+        41.03,
+        49.44,
+        42.1,
+        38.55,
+        40.02,
+        39.8,
+        42.47,
+        51.61,
+        45.8
+      ],
+      "median_ms": 42.47,
+      "precision_at_10": 1.0,
+      "found": 100,
+      "rows": 1000,
+      "embedding_bytes": 425800,
+      "model": "v1:cfc90ec500a830cd084a3eee41b116e404c24dff43c5a94d69a2a118714fffc1",
+      "rss_kib": [
+        171732,
+        206192,
+        1695396
+      ]
+    },
+    {
+      "restart": true,
+      "edit": true,
+      "delete": true,
+      "rename": true,
+      "create": true,
+      "found": 99
+    },
+    {
+      "source": "USB HDD",
+      "files": 1000,
+      "index_seconds": 140.647,
+      "index_per_second": 7,
+      "cold_ms": 363.89,
+      "warm_ms": [
+        45.37,
+        40.84,
+        43.55,
+        41.16,
+        40.51,
+        43.18,
+        39.11,
+        39.8,
+        42.0,
+        34.3,
+        48.79
+      ],
+      "median_ms": 41.16,
+      "precision_at_10": 1.0,
+      "found": 100,
+      "rows": 1000,
+      "embedding_bytes": 425800,
+      "model": "v1:cfc90ec500a830cd084a3eee41b116e404c24dff43c5a94d69a2a118714fffc1",
+      "rss_kib": [
+        132176,
+        175020,
+        1608960
+      ]
+    },
+    {
+      "restart": true,
+      "edit": true,
+      "delete": true,
+      "rename": true,
+      "create": true,
+      "found": 99
+    }
+  ]
+}

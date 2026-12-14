@@ -3,6 +3,14 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+Explorer and the CLI can find related local files even when the filename lacks the search term.
+
+### Added
+
+- Choose Similar names and text in Explorer or use `wing search files invoice --mode semantic` to search indexed names and, with deep indexing, supported text. WingDrive reuses vectors stored in the library (SEARCH-003, #729).
+
 ## 3.15.0 — 2026-12-14
 
 WingDrive checks for files added, edited or removed while the app was closed. You can also protect new library databases with a password.

@@ -71,6 +71,7 @@ export type SearchDatePreset = 'day' | 'week' | 'month' | 'year';
 
 export interface SearchFilters {
 	byTopic?: boolean;
+	semantic?: boolean;
 	contentTypes?: ContentKind[];
 	fileTypes?: string[];
 	size?: SearchSizePreset;

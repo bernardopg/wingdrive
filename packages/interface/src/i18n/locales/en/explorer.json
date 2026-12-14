@@ -196,6 +196,7 @@
 		"modified": "Modified",
 		"hidden": "Hidden",
 		"ranking": "Ranking",
+		"semantic": "Similar names and text (text requires deep indexing)",
 		"byTopic": "By filename topic (indexed files)",
 		"showHidden": "Include hidden files",
 		"sizeTiny": "Under 1 KB",

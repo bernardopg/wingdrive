@@ -196,6 +196,7 @@
 		"modified": "Modificado",
 		"hidden": "Ocultos",
 		"ranking": "Ordenação",
+		"semantic": "Nomes e textos semelhantes (texto exige indexação profunda)",
 		"byTopic": "Por assunto no nome (arquivos indexados)",
 		"showHidden": "Incluir arquivos ocultos",
 		"sizeTiny": "Menos de 1 KB",

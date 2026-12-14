@@ -10,6 +10,7 @@ pub mod input;
 pub mod job;
 pub mod output;
 pub mod query;
+mod repository;
 mod semantic;
 pub mod sorting;
 mod vectors;

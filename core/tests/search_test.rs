@@ -1879,6 +1879,7 @@ async fn benchmark_semantic_search() -> anyhow::Result<()> {
 #[ignore = "requires WINGDRIVE_SEARCH_VECTORS exported from all-MiniLM-L6-v2"]
 async fn local_word_vectors_rank_an_unlisted_topic() -> anyhow::Result<()> {
 	let harness = IndexingHarnessBuilder::new("semantic_vectors")
+		.enable_recovery()
 		.disable_watcher()
 		.build()
 		.await?;
@@ -1901,5 +1902,141 @@ async fn local_word_vectors_rank_an_unlisted_topic() -> anyhow::Result<()> {
 		.collect();
 	eprintln!("SEARCH-002 ocean sea={} keyboard={}", scores[0], scores[1]);
 	assert!(scores[0] > scores[1]);
+	let mut related = FileSearchInput::simple("ocean".into());
+	related.mode = SearchMode::Semantic;
+	related.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	let semantic = execute_search(&harness, related).await?;
+	assert!(semantic.results.iter().any(|r| r.file.name == "sea"));
+	harness.shutdown().await?;
 	Ok(())
+}
+
+#[tokio::test]
+async fn repository_content_scope_cache_and_invalidation() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("repo_content")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("archive").await?;
+	folder
+		.write_file("opaque.txt", "pagamento de boleto")
+		.await?;
+	folder.write_file("from-name-invoice.md", "").await?;
+	folder.write_file("other.txt", "guitar").await?;
+	let location = folder.index("Archive", IndexMode::Deep).await?;
+	let sibling = harness.create_test_location("sibling").await?;
+	sibling.write_file("payment.txt", "guitar").await?;
+	sibling.write_file("else.txt", "pagamento").await?;
+	let other = sibling.index("Sibling", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::simple("invoice".into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	input.mode = SearchMode::Semantic;
+	input.filters.file_types = Some(vec!["txt".into()]);
+	let result = execute_search(&harness, input.clone()).await?;
+	assert_eq!(names_of(&result), ["opaque"]);
+	assert_eq!(result.results[0].score_breakdown.semantic_score, Some(1.0));
+	let pool = harness.library.db().conn().get_sqlite_connection_pool();
+	let count =
+		|| sqlx::query_scalar::<_, i64>("SELECT count(*) FROM search_vectors").fetch_one(pool);
+	assert_eq!(count().await?, 3);
+	sqlx::query("CREATE TRIGGER test_no_rewrite BEFORE INSERT ON search_vectors BEGIN SELECT RAISE(ABORT,'warm query rewrote vector'); END").execute(pool).await?;
+	assert_eq!(
+		names_of(&execute_search(&harness, input.clone()).await?),
+		["opaque"]
+	);
+	sqlx::query("DROP TRIGGER test_no_rewrite")
+		.execute(pool)
+		.await?;
+	let mut by_path = input.clone();
+	by_path.scope = SearchScope::Path {
+		path: WingPath::local(folder.path().to_path_buf()),
+	};
+	assert_eq!(
+		names_of(&execute_search(&harness, by_path).await?),
+		["opaque"]
+	);
+	let mut secondary = input.clone();
+	secondary.scope = SearchScope::Location {
+		location_id: other.uuid,
+	};
+	assert_eq!(
+		names_of(&execute_search(&harness, secondary).await?),
+		["payment"]
+	);
+	assert_eq!(count().await?, 5);
+	sqlx::query("UPDATE entries SET name='renamed' WHERE name='opaque'")
+		.execute(pool)
+		.await?;
+	assert_eq!(count().await?, 4);
+	sqlx::query("DELETE FROM entries WHERE name='other'")
+		.execute(pool)
+		.await?;
+	assert_eq!(count().await?, 3);
+	sqlx::query("UPDATE locations SET index_mode='shallow' WHERE id=?")
+		.bind(location.db_id)
+		.execute(pool)
+		.await?;
+	assert_eq!(count().await?, 2);
+	assert!(execute_search(&harness, input).await?.results.is_empty());
+	harness.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn repository_background_search_and_pagination() -> anyhow::Result<()> {
+	use wing_core::ops::search::job::{SearchPhase, SearchReceipt, SearchSnapshot};
+	let harness = IndexingHarnessBuilder::new("repo_async")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("files").await?;
+	for file in ["payment.txt", "recibo.txt", "hotel.txt"] {
+		folder.write_file(file, "data").await?;
+	}
+	let location = folder.index("Files", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::simple("invoice".into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	input.mode = SearchMode::Semantic;
+	let page = execute_search(&harness, input.clone()).await?;
+	assert_eq!(page.total_found, 2);
+	input.pagination = PaginationOptions {
+		limit: 1,
+		offset: 1,
+	};
+	let receipt: SearchReceipt = serde_json::from_value(
+		rpc(
+			&harness,
+			"action:search.start.input",
+			serde_json::json!({"search":input}),
+		)
+		.await?,
+	)?;
+	let mut revision = None::<u32>;
+	for _ in 0..8 {
+		let snap: SearchSnapshot = serde_json::from_value(
+			rpc(
+				&harness,
+				"query:search.results",
+				serde_json::json!({"query_id":receipt.query_id,"after":revision}),
+			)
+			.await?,
+		)?;
+		if snap.phase == SearchPhase::Complete {
+			let output = snap.output.unwrap();
+			assert_eq!(output.total_found, 2);
+			assert_eq!(output.results[0].file.id, page.results[1].file.id);
+			harness.shutdown().await?;
+			return Ok(());
+		}
+		revision = Some(snap.revision);
+	}
+	anyhow::bail!("semantic search did not complete")
 }

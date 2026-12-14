@@ -134,6 +134,24 @@ with tempfile.TemporaryDirectory(prefix="wing-sec002-") as td:
         print("cli", args[0], step, "prompts", child.returncode)
         assert child.returncode == 0
 
+    def run(*args):
+        return subprocess.check_output(
+            [root / "target/debug/wing", *opts, "--format", "json", *args],
+            env=env,
+            timeout=45,
+            text=True,
+        )
+
+    def search_vectors():
+        run("library", "switch", "--library-id", lib)
+        for _ in range(60):
+            result = json.loads(run("search", "files", "invoice", "--mode", "semantic"))
+            if any(f["name"] == "opaque" for f in result["files"]):
+                print("encrypted semantic lookup ok")
+                return
+            time.sleep(0.25)
+        raise AssertionError("missing protected search result")
+
     try:
         start()
         r = rpc("create", {"name": "Protected", "password": pwd})
@@ -141,6 +159,12 @@ with tempfile.TemporaryDirectory(prefix="wing-sec002-") as td:
         path = pathlib.Path(r["JsonOk"]["path"])
         lib = r["JsonOk"]["library_id"]
         print("RPC create ok")
+        folder = base / "sample"
+        folder.mkdir()
+        (folder / "opaque.txt").write_text("pagamento boleto")
+        run("library", "switch", "--library-id", lib)
+        run("location", "add", str(folder), "--name", "sample", "--mode", "deep")
+        search_vectors()
         cli("create", "Prompt", "--password")
         stop()
         salts = set()
@@ -179,6 +203,7 @@ with tempfile.TemporaryDirectory(prefix="wing-sec002-") as td:
             == lib
         )
         print("correct password restored same UUID")
+        search_vectors()
         cli("open", str(path.parent / "Prompt.winglibrary"), "--password")
         stop()
         leaks = [

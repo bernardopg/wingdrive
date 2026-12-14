@@ -51,7 +51,7 @@ pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
 		.filter(|s| !s.is_empty())
 }
 
-fn topics(word: &str) -> u64 {
+pub(super) fn topics(word: &str) -> u64 {
 	TOPIC_BITS.get(word).copied().unwrap_or_default()
 }
 
