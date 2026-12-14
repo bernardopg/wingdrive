@@ -1,15 +1,31 @@
 ---
 id: COV-09
-title: "Cobrir parsing, configuração e saída do CLI"
-status: In Progress
+title: "Verify CLI argument and output contracts"
+status: To Do
 assignee: bernardopg
 parent: COV-00
-priority: High
+priority: Medium
 milestone: M3
-sprint: S06
-tags: [coverage, testing, cli]
-last_updated: 2026-11-28
+sprint: S13
+tags: [coverage, testing, cli, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [COV-01]
 ---
+
+## Outcome
+
+Cover aliases, invalid combinations, isolated settings and machine-readable responses across command domains.
+
+Prerequisites: [COV-01](../testing/COV-01-baseline-and-inventory.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Check exit code, stderr and parseable JSON for success and denial. Publish the CLI report against the 75% target.
+
+## Engineering notes and existing criteria
 
 ## Description
 

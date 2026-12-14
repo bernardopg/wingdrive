@@ -1,15 +1,27 @@
 ---
 id: PLUG-000
-title: "Epic: WASM Extension System"
-status: In Progress
+title: "Bound extension access to user data"
+status: To Do
 assignee: bernardopg
-priority: High
-milestone: M5
-sprint: S09
-tags: [epic, plugins, wasm, extensibility, extensions, upstream-backlog]
+priority: Medium
+milestone: M9
+sprint: S18
+tags: [epic, plugins, wasm, extensibility, extensions, partial]
 whitepaper: Section 6.7
-last_updated: 2026-10-16
+last_updated: 2026-12-14
 ---
+
+## Outcome
+
+Build on the existing WASM runtime. Define supported operations, permission prompts and revocation across upgrades.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Install a fixture with limited access and revoke it during use. Verify denied operations leave no side effects and the daemon remains usable.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -35,9 +47,3 @@ This epic covers the implementation of the WebAssembly (WASM) based extension sy
 - `core/src/infra/extension/README.md` - Implementation details
 - `workbench/sdk/EXTENSION_SDK_SPECIFICATION_V2.md` - Complete SDK spec
 - `workbench/core/extensions/EXTENSION_DATA_STORAGE_PHILOSOPHY.md` - Storage model
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

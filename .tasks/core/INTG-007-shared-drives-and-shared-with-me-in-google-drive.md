@@ -1,16 +1,30 @@
 ---
 id: INTG-007
-title: Shared drives and "Shared with me" in Google Drive
+title: "Browse shared Google Drive spaces"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: Medium
-milestone: M5
-sprint: S12
+milestone: M8
+sprint: S16
 tags: [integrations, google, drive]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [CLOUD-004]
+whitepaper: Section 4.10
+depends_on: [INTG-004]
 ---
+
+## Outcome
+
+Preserve provider IDs and ownership on shared drives and items shared with the user.
+
+Prerequisites: [INTG-004](../core/INTG-004-end-to-end-validation-with-real-google-on-every-platform.md).
+
+## Acceptance test
+
+- [ ] List repeated names under separate owners, paginate and remove access. An inaccessible item cannot appear as a locally deleted file.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,15 +1,26 @@
 ---
 id: DIST-000
-title: "App store distribution: Google Play, F-Droid, Flathub, winget and the other stores"
+title: "Maintain one verified installation path per platform"
 status: To Do
 assignee: bernardopg
-priority: High
-milestone: M5
-sprint: S08
+priority: Medium
+milestone: M3
+sprint: S12
 tags: [epic, release, distribution, android, linux, windows, macos]
 related_tasks: [REL-001, REL-002, MOB-009, INTG-003]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Separate direct downloads, package registries and stores. Preserve existing desktop, server and mobile artifacts.
+
+## Acceptance test
+
+- [ ] Install and upgrade the same version on each claimed channel. Verify checksum, publisher, retained library and removal. Link the exact package receipt.
+
+## Engineering notes and existing criteria
 
 ## Description
 

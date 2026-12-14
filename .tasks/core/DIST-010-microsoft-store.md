@@ -1,16 +1,30 @@
 ---
 id: DIST-010
-title: "Microsoft Store: publish the signed Win32 installer"
+title: "Submit the signed Windows installer to the Store"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
-milestone: M5
-sprint: S11
+milestone: M3
+sprint: S12
 tags: [windows, microsoft-store, distribution, signing, blocked]
 related_tasks: [REL-002, DIST-009]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [REL-002]
 ---
+
+## Outcome
+
+Validate publisher identity, silent installation and upgrade behavior with the same signed payload as direct releases.
+
+Prerequisites: [REL-002](../core/REL-002-apple-microsoft-signing-credentials.md).
+
+## Acceptance test
+
+- [ ] Exercise Store install and upgrade in a clean profile. Record certification outcome and verify no second daemon remains active.
+
+## Engineering notes and existing criteria
 
 ## Description
 

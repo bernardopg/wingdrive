@@ -1,15 +1,29 @@
 ---
 id: SEC-009
-title: "Restore CodeQL Swift analysis for the iOS app"
+title: "Restore Swift analysis against the iOS target"
 status: To Do
 assignee: bernardopg
 parent: SEC-008
 priority: Medium
-milestone: M5
-sprint: S13
+milestone: M3
+sprint: S14
 tags: ["ci", "security", "codeql", "mobile"]
-last_updated: 2026-10-16
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [MOB-010]
 ---
+
+## Outcome
+
+Identify the generated workspace and simulator target used in CI, including dependency setup.
+
+Prerequisites: [MOB-010](../mobile/MOB-010-ios-dev-client.md).
+
+## Acceptance test
+
+- [ ] Show a successful analysis and uploaded Swift result for a native change. A skipped or empty extraction must remain visible.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -34,8 +48,3 @@ coverage.
 - The `Analyze (swift)` job finishes inside its timeout on pull requests
 - Alerts raised on Swift source appear in the Code Scanning tab with the `/language:swift` category
 - The remaining four CodeQL jobs keep passing
-
-## WingDrive triage (2026-10-16)
-
-M1 closed without it. Swift analysis matters only for the iOS build of the mobile app, so it moves
-with mobile to M5.

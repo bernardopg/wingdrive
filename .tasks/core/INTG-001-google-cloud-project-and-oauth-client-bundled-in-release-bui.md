@@ -1,16 +1,27 @@
 ---
 id: INTG-001
-title: Google Cloud project and OAuth client bundled in release builds
+title: "Verify release OAuth client configuration"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: High
-milestone: M5
-sprint: S06
+priority: Medium
+milestone: M8
+sprint: S16
 tags: [integrations, google, oauth, release, ci, blocked]
-last_updated: 2026-12-02
+last_updated: 2026-12-14
 related_tasks: [CLOUD-004, REL-001]
+whitepaper: Section 4.10
 ---
+
+## Outcome
+
+Audit the existing bundled configuration and distinguish public client IDs from secrets. Document platform redirects and owner-only prerequisites.
+
+## Acceptance test
+
+- [ ] Verify a clean release build can start authorization without developer setup. A missing configuration shows an actionable message and logs no credentials.
+
+## Engineering notes and existing criteria
 
 ## Description
 

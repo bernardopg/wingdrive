@@ -194,9 +194,13 @@ tokens do próprio WingDrive.
 |---|---|
 | **M1** · feito | Um gerenciador de arquivos desktop confiável no Linux, a partir de um bundle de produção |
 | **M2** · feito | Integração como gerenciador de arquivos padrão no Linux e Explorer com painel duplo (F3). Falta o acompanhamento de cobertura do desktop |
-| **M3** · agora | Releases desktop para Windows e macOS. Linux e Windows já têm atualização assinada, o macOS sai como `.dmg` de prévia, e a notarização e a validação nas plataformas continuam |
-| **M4** | Sync de arquivos entre aparelhos, links públicos de compartilhamento, Wingdrop para aparelhos próximos, Tailscale |
-| **M5** | Busca semântica, extensões WASM, criptografia em repouso, melhorias no Android e releases para iOS |
+| **M3** · agora | Instalação, atualização, assinatura e testes nativos por plataforma |
+| **M5** · agora | Busca incremental e semântica com limites claros de memória, latência e qualidade |
+| **M4** · a seguir | Encontrar um arquivo offline, reconectar e recuperar uma cópia verificada |
+| **M6** · a seguir | Identificar cópias independentes e proteger o último exemplar antes de mover dados |
+| **M7** · a seguir | Restaurar bibliotecas protegidas e limitar ou revogar o acesso de convidados |
+| **M8** · depois | Validar provedores de armazenamento e a atualização das fontes importadas |
+| **M9** · depois | Pré-visualizações, extensões com permissões limitadas e assistência local opcional |
 
 O plano vivo, sprint a sprint, está em [`.tasks/`](./.tasks/ROADMAP.md).
 

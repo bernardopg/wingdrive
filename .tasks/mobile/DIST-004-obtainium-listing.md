@@ -1,16 +1,27 @@
 ---
 id: DIST-004
-title: "Obtainium: document installing and updating the Android app from GitHub Releases"
+title: "Document verified Android updates through Obtainium"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: Low
-milestone: M5
-sprint: S08
+priority: Medium
+milestone: M3
+sprint: S14
 tags: [android, distribution, docs, website]
 related_tasks: [MOB-019]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Select the stable APK from the official release, excluding bundles and unrelated artifacts.
+
+## Acceptance test
+
+- [ ] Upgrade a previous installation and compare signer and library identity. Demonstrate that a mismatched signer is rejected.
+
+## Engineering notes and existing criteria
 
 ## Description
 

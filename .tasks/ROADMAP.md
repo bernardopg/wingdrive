@@ -1,23 +1,41 @@
-# WingDrive Roadmap
+# WingDrive roadmap
 
-Updated on 2026-12-02. Method and rules in [PLANNING.md](PLANNING.md).
+Updated 2026-12-14. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
 
-Focus: WingDrive as a reliable **desktop file manager** (Tauri UI + CLI) before integrations
-between devices.
+A user should be able to find a file while its disk is away, see how many
+independent copies exist, reconnect the source and recover a verified copy.
+The user decides when data moves. A failed or incomplete scan must never authorize deletion.
+
+## Decisions for the next release cycles
+
+1. Measure the cost of deep indexing and explain search availability. [RES-002](core/RES-002-deep-scan-memory.md) comes first because the [Linux measurements](../docs/ci/vector-search.md) found 1.55 to 1.67 GiB resident after a small deep scan. That is whole-process memory. The cause remains open.
+2. Prove the two-host path in [FSYNC-007](core/FSYNC-007-two-host-fetch.md). Require a [read-only plan](core/FSYNC-008-mirror-preview.md) and [recovery](core/FSYNC-009-recoverable-mirror.md) before exposing folder mutation.
+3. Show the risk of losing a last copy. Verify [protection on a second volume](core/RED-001-verified-second-copy.md) before recommending storage tiers.
+4. Keep supported packages installable throughout. A broken upgrade or data-loss reproducer interrupts the queue. Publisher credentials and store review can proceed independently.
+5. Expand access to guests, cloud providers and extensions only after the relevant failure and authorization tests pass.
 
 ## Sprint calendar
 
-Since 2026-11-13 every open task has a sprint, and every task has a milestone and an assignee
-(`bernardopg`). Future sprints are a backlog plan: when each one opens, review the list against what
-is left.
+S01 through S06 retain the original decisions and evidence. S07 is the current
+window. Later dates schedule backlog reviews, not delivery guarantees. Each
+sprint links the first two outcomes, prerequisites, a demo and a reserve.
+Completed work stays in its recorded sprint even when delivered early.
 
-| Sprint | Dates | Milestone | Focus |
+| Window | Dates | Scope | Review outcome |
 |---|---|---|---|
-| [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | M2 | Close M2 (DESK-051, BRAND-003, CORE-021) and release 3.4.0 |
-| [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | M3, M5 | Signed updater, Explorer smoke on every PR, Windows by hand, Google for any user |
-| [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | M4 | File sync and sharing |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | M4 | Close M4 |
-| [S09](sprints/S09.md) to [S14](sprints/S14.md) | 2027-01-07 to 2027-03-31 | M5 | Optional work by priority |
+| [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | M5 | Find a document without blocking the desktop or hiding the limits of its index. |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | M4, M7 | Recover a file from a peer and inspect a local mirror without writing to either root. |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | M4 | Let a user approve, stop and recover one manual mirror. |
+| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | M6 | Distinguish a second path from a verified independent copy. |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | M3, M5 | Keep removable drives and indexing decisions understandable in Explorer. |
+| [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | M3 | Make a desktop update verifiable from download through first launch. |
+| [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | M3 | Make a missing or stale coverage report fail visibly. |
+| [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | M3 | Protect Android data and signing continuity through a real upgrade. |
+| [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | M7 | Persist the owner policy and revocation record before exposing guest reads. |
+| [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | M8 | Give each connected account an explicit set of supported actions. |
+| [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | M8 | Verify remote paths and overwrite behavior on two open storage protocols. |
+| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | M9 | Verify derivative addressing and extension compatibility before adding automation. |
+| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | M8 | Explain the freshness and origin of imported results. |
 
 <!-- board:begin progress -->
 ## Progress
@@ -26,12 +44,16 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 
 | Milestone | Phase | Done | In Progress | To Do | Progress |
 |---|---|---|---|---|---|
-| M0 — Base inherited from upstream | Done | 78 | 0 | 0 | 100% |
-| M1 — Linux desktop file manager 1.0 | Done | 22 | 0 | 0 | 100% |
-| M2 — Default file manager on Linux | Done | 75 | 1 | 0 | 99% |
-| M3 — Cross-platform desktop and release | Now | 33 | 11 | 3 | 70% |
-| M4 — Device integration | Later | 8 | 1 | 16 | 32% |
-| M5 — Optional | Later | 52 | 23 | 81 | 33% |
+| M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
+| M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
+| M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
+| M3 — Reliable clients and distribution | Now | 33 | 0 | 43 | 43% |
+| M4 — Verified file recovery and synchronization | Next | 8 | 0 | 9 | 47% |
+| M5 — Bounded indexing and useful search | Now | 52 | 0 | 12 | 81% |
+| M6 — Independent copies and storage policy | Next | 0 | 0 | 8 | 0% |
+| M7 — Recovery, privacy and controlled sharing | Next | 0 | 0 | 19 | 0% |
+| M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
+| M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 15 | 0% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -40,226 +62,139 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S03](sprints/S03.md) | 2026-10-07 to 2026-10-28 | 32/32 | 0 | 100% |
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
-| [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/53 | 16 | 64% |
-| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 16/24 | 1 | 67% |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/22 | 2 | 9% |
-| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/25 | 11 | 4% |
-| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/15 | 6 | 7% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 4/14 | 0 | 29% |
-| [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/22 | 0 | 5% |
-| [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 2/12 | 0 | 17% |
-| [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 0/10 | 0 | 0% |
+| [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
+| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 16/24 | 0 | 67% |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/8 | 0 | 25% |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/6 | 0 | 17% |
+| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/9 | 0 | 11% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 4/22 | 0 | 18% |
+| [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/8 | 0 | 13% |
+| [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 2/11 | 0 | 18% |
+| [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 0/13 | 0 | 0% |
+| [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | 0/17 | 0 | 0% |
+| [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | 0/13 | 0 | 0% |
+| [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | 0/10 | 0 | 0% |
+| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 0/15 | 0 | 0% |
+| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 0/16 | 0 | 0% |
 <!-- board:end progress -->
 
-## Done — M0: Base inherited from upstream
+## Done — M0: Inherited foundations
 
-Tasks finished in Spacedrive before the fork, with no milestone until 2026-11-13. They stay as a
-record of what WingDrive inherited ready; none is revalidated here (M4 revalidates `NET-000` and
-`LSYNC-000`). List: `cargo run --bin task-validator -- list --milestone M0`.
+Keep the inherited implementation as a historical baseline. Verify any reused
+capability on the current branch before depending on it.
 
-## Done — M1: Linux desktop file manager 1.0
+## Done — M1: Linux desktop file manager
 
-Result: on Linux, browse, open, copy, move, rename, create folders and delete files from the UI and
-the CLI, with no known bug, running from a production bundle.
+The installed desktop shell, CLI, navigation and core file operations established
+the first usable Linux workflow. Preserve launch and operation regression tests.
 
-Epics: `TAURI-000`, `EXPL-000`, `CLI-000` (extended by `CLI-001`).
+## Done — M2: Linux desktop integration
 
-Finished in S01: WATCH-003, WATCH-004, CLI-001, EXPL-001/002/003/005/006/007, TAURI-008/009/010/011,
-DEV-003, BRAND-001 and the rename to `wing`. Release `v2.0.0-alpha.6` published on GitHub and on the
-AUR (`wingdrive-bin`).
+Folder handling, dual panes, the tray and default file manager integration were
+accepted in S03 through S05. Current removable media and coverage follow-ups
+belong to M3. Historical [release notes](../CHANGELOG.md) retain version details.
 
-Rest of M1, in order:
+## Now — M3: Reliable clients and distribution
 
-| Order | Task | Title | Sprint |
-|---|---|---|---|
-| 1 | TAURI-013 | Linux stabilization: data safety (Done) | S01 |
-| 2 | — | The next tag updates the AUR with no manual step (Done) | S01 |
-| 3 | TAURI-014 | Runtime robustness and search parity (Done) | S02 |
-| 4 | TAURI-006 | Close the Linux regression matrix (Done) | S02 |
-| 5 | BRAND-002 | Wingbot, WingUI, Wingdrop and Wings (Done) | S02 |
+Linux and Windows have signed updates. Android builds already ship. macOS and
+iOS remain previews. Separate updater verification from installer signatures,
+notarization, store review and real-device upgrades.
 
-Out of order, already Done: the Apache-2.0 license and the port of upstream fixes (#114, #115).
-Release `v2.0.0-alpha.7` ships TAURI-013, TAURI-014 and those fixes; see the
-[CHANGELOG](../CHANGELOG.md).
+Exit when a fresh install, in-place upgrade and recovery preserve the same
+library on each claimed platform. Require per-channel evidence, native keyboard
+and scaling checks and a reproducible coverage report. Start with DESK-099,
+DESK-105, REL-002 and DIST-009. Evaluate Flathub and Android signing continuity
+independently of access to paid accounts.
 
-M1 closes when these five are Done and a release ships with no known bug.
+## Next — M4: Verified file recovery and synchronization
 
-## Done — M2: Default file manager on Linux
+[Library sync](../docs/core/library-sync.mdx) replicates catalog state.
+[File sync](../docs/core/file-sync.mdx) changes bytes. The CLI already previews
+individual fetches and the service implements a local mirror. FSYNC-006 records
+a same-host constraint. Paired Wingdrop already exists in NET-005.
 
-Top priority by the user's decision (2026-10-07). Result: WingDrive replaces Dolphin, Nautilus or
-Yazi in daily use. `xdg-open` on folders and "Show in folder" from other apps open WingDrive, it
-stays resident in the tray and opens at once, and it has the basic operations of a file manager.
-Navigation stays graphical; a Yazi-style modal mode is out of scope.
+Exit when two independent hosts pass offline lookup, reconnect, verified
+transfer and a zero-byte repeat. A changed plan, full disk or interrupted
+copy must preserve the destination. FSYNC-008 and FSYNC-009 gate the manual
+interface in FSYNC-004. Scheduling and unpaired discovery follow separately.
 
-Epic: `DESK-000`. Sprints S03 to S05.
+## Now — M5: Bounded indexing and useful search
 
-| Order | Task | Title |
+INDEX-009, SEC-002 and SEARCH-001 through SEARCH-003 provide offline recovery,
+protected databases and background and semantic search. The first semantic
+request fills local vectors. Filters follow a 5,000-candidate limit.
+
+Exit when SRCH-004 explains fallback and cancellation, RES-002 and RES-001
+establish measurable resource budgets and SEARCH-005 quantifies losses against
+an exhaustive filtered reference. Report cold and warm p50 and p95, peak and
+idle memory, recall and indexing throughput. Preserve keyword-only operation.
+
+## Next — M6: Independent copies and storage policy
+
+The [summary query](../core/src/ops/redundancy/summary/query.rs) and at-risk
+search exist. Reconcile counts before assigning a protection status. Two
+paths or partitions can share one physical failure domain.
+
+Exit when VOL-001, RED-000 and RED-001 agree on copies before and after detach,
+corruption and retry. VOL-006 can then propose tier changes and explain exclusions.
+An unavailable volume is neither proof of loss nor proof of a readable backup.
+
+## Next — M7: Recovery, privacy and controlled sharing
+
+First prove [protected library restore](core/SEC-011-protected-restore.md).
+Require owner policy, grant persistence, scope and revocation before guest reads.
+The initial path is read-only and private. Hosted registry publication stays optional.
+
+Exit when wrong credentials preserve the destination, a guest cannot enumerate
+siblings and revocation survives disconnect, restart and stale replay. Document
+what a database backup protects separately from original file bytes.
+
+## Later — M8: Storage providers and source imports
+
+Use INTG-020 to expose provider capabilities and test real account boundaries.
+Start with Google and existing Microsoft flows, then WebDAV and object storage.
+Treat read-only source records separately from writable filesystem entries.
+
+Exit per provider with listing, pagination, denial, retry, cursor recovery,
+account isolation and a published operation matrix. ADAPT-030 and ADAPT-029
+gate broader imports on visible freshness and reproducible binaries.
+
+## Later — M9: Derivatives, extensions and local assistance
+
+Verify sidecar addressing, cache limits and the existing WASM runtime before
+expanding the SDK. Keep user content out of training by default. Require
+a reviewable plan and a verified undo path for any agent mutation.
+
+Exit when a reference extension installs, resumes and uninstalls without
+changing originals, revoked handles stop working and search remains usable
+without an AI model.
+
+## White paper traceability
+
+The [source paper](../whitepaper/upstream-whitepaper.tex) describes a design.
+A row links the claim to a local artifact and the next falsifiable test.
+Store packaging and coverage are delivery requirements of this project.
+
+| Section | Evidence to start from | Remaining proof |
 |---|---|---|
-| 1 | DESK-001 | XDG integration, command-line paths and single instance |
-| 2 | DESK-003 | Background in the tray and start with the session |
-| 3 | DESK-002 | D-Bus service `org.freedesktop.FileManager1` |
-| 4 | DESK-004 | Real "Open with" on Linux |
-| 5 | DESK-005 | "Open terminal here" |
-| 6 | DESK-006 | New empty file and symbolic link |
-| 7 | DESK-007 | Permissions and owner in properties |
-| 8 | DESK-008 | Compress and extract |
-| 9 | DESK-009 | Network and devices through GIO/gvfs (MTP, SMB, SFTP) |
-| 10 | DESK-010 | Startup latency and memory budget |
-
-Prerequisite: TAURI-015 (AUR package with the system GTK/WebKit, daemon stopped on quit).
-
-State on 2026-11-02: S01, S02 and S03 closed. Done in M2: DESK-001 to DESK-012, DESK-014,
-DESK-015, DESK-018 to DESK-032, DESK-034 to DESK-040, TAURI-015, INDEX-013, INDEX-014,
-NET-005 to NET-007, SEC-010, WATCH-007, WATCH-008 and the upstream ports (#230, #234, #235). The
-check on the 2026-11-02 package closed 16 tasks at once (log of [S04](sprints/S04.md)). What was
-left to close M2:
-
-| Task | What was left | Sprint |
-|---|---|---|
-| BRAND-003 | Done on 2026-11-15: Wings sidebar on the desktop and sync with the moto g(7) on 3.3.1 | S05 |
-| DESK-051 | Done on 2026-11-15: cold login with `wingdrive-bin` 3.3.1 checked by the author | S05 |
-| CORE-021 | Done on 2026-11-15: 15 Explorer smoke rounds with no empty folder | S05 |
-| DESK-097 | Done on 2026-11-15: a login with `--hidden` passed to the open instance does not show the window; "Start minimized to the tray" setting | S05 |
-| DESK-000 | Done on 2026-11-15 | S05 |
-
-DESK-043 and DESK-090 closed on 2026-11-14: ten `v3.3.0` sessions with 15 tabs stayed under
-550 MiB, and the renderer's high mode did not come back even with `v3.0.0`.
-
-INDEX-010, DESK-041 and DESK-042 closed on 2026-11-03. DESK-017 (several days of use of the AUR
-package, reported by the author) and DESK-033 (real `pkexec` and polkit on the author's machine)
-closed on 2026-11-05, together with WATCH-006 (connection at login confirmed in the journal),
-DESK-016 (dual pane in the package) and DESK-013 (full pt-BR review on Crowdin and AppImage checked
-on Hyprland).
-
-**M2 closed on 2026-11-15.** The author checked DESK-051 with `wingdrive-bin` `3.3.1` (cold login
-and upload in Chrome), BRAND-003 finished with the Wings sidebar on the desktop and sync with a phone
-on `3.3.1`, CORE-021 passed 15 Explorer smoke rounds, and DESK-097 (window shown at login) was
-fixed. With every child Done and the day of use from DESK-017, DESK-000 closed. The coverage tasks
-that were in M2 moved to M3, where their targets are.
-
-[COV-07](testing/COV-07-desktop-native.md) was reopened in M2 on 2026-11-19 for the target of 100%
-line coverage of the desktop shell. The default file manager delivery closed on 2026-11-15, and M3
-stays the focus.
-
-## Now — M3: Cross-platform desktop and release
-
-Result: the same level as M1 on macOS and Windows, with a signed public release.
-
-State on 2026-11-05: `v3.0.0` shipped the first Windows installers (`.exe` and `.msi`, unsigned)
-next to the Linux packages. The Windows CI jobs are required checks on `main`. Windows is in beta:
-everything passes in CI and in the installer smoke, but nobody has tested it by hand on a real
-machine. macOS still only builds from source.
-
-Done in M3: `TAURI-016` (Windows base, CI and installers) and `FILE-007` (preflight for copy, move
-and delete).
-
-State on 2026-11-10: `v3.1.0` brings FILE-008 undo for copy, overwrite, move and trash to the core,
-the CLI and the web UI, and copies that lose no data when canceled or failed.
-
-The AppImage and the Windows installers have signed updates since `v3.4.0`. Since `v3.5.0`,
-Authenticode signing of the Windows installers turns on when the credentials are set. That keeps
-REL-001 in progress until 2026-12-02.
-
-State on 2026-12-02: Windows and Android are supported platforms since `v3.12.0`, after a hand
-test of the installed 3.11.0 on a clean Windows 11 (TAURI-012 Windows round, follow-ups in
-TAURI-021, Done). macOS ships a preview `.dmg` for Apple silicon since `v3.7.0` (ad hoc signed, not
-notarized), and iOS an unsigned `.ipa` for SideStore or AltStore since `v3.10.0`. REL-001 is Done:
-every tag signs what has a credential (updater, APK and AAB) and warns for the rest; the Apple and
-Microsoft credentials themselves are REL-002.
-
-| Order | Task | State on 2026-12-02 | Sprint |
-|---|---|---|---|
-| 1 | REL-001 | Done on 2026-12-02 | S06 |
-| 2 | REL-002 | Apple Developer ID and Authenticode credentials (To Do, needs the author) | S08 |
-| 3 | TAURI-018 | Explorer smoke runs on every pull request; left: page errors fail it, 10 scheduled runs in a row (4 so far, 2026-11-28 to 12-01), required check | S06 |
-| 4 | CORE-022 | Done | — |
-| 5 | TAURI-012 | Windows Done (3.11.0 round and the TAURI-021 retest); left: macOS, CI terminal state, the background toast and SmartScreen | S06 |
-| 6 | CORE-014 | Windows checked on 2026-12-02; macOS left | S06 |
-| 7 | TAURI-017 | Retry as administrator shows up on Windows (W23); the UAC prompt and the signed helper are left (REL-002) | S06 |
-| 8 | TAURI-000 | Closes when TAURI-012 and TAURI-018 close | S06 |
-
-M3 closes with TAURI-012 Done on Windows and macOS, and a signed release on every platform that has
-a credential.
-
-### Test coverage in M2 and M3
-
-At the user's request on 2026-11-03, epic `COV-00` widens the coverage of the core, desktop and CLI
-with the DEV-006 infrastructure. [Plan and targets](testing/README.md). Tasks `COV-01` to `COV-12`
-have dependencies and verifiable criteria. On 2026-11-10, COV-01 to COV-04, COV-06 and COV-07 are
-In Progress, with suites on `main` (#343, #344, #358, #359) and without the LCOV measurement that
-closes each target; the rest stay in the backlog, without changing the S04/S05 commitment until
-planning has capacity.
-
-Contracts and critical regressions go into M2; M3 closes integration and gates with targets of 50%
-for the core, 75% for the desktop, 60% for the CLI and 60% for the React interface, plus 80% of
-changed production lines. They are future targets, checked by the full report, with no code excluded
-to raise the average. The epic closes with every child Done and evidence on main.
-
-Measured on `main` at `188efa157` (2026-12-03, Coverage run 47199506839): core 78.8%, desktop
-91.7%, CLI 95.5%, server 91.7%, interface 65.1%. The final floors of COV-11 (core 65%, desktop 100%,
-CLI 75%, interface 60%) are met for every component except desktop. The core denominator fell from 95,463 to 83,276
-lines on 2026-11-29, when the report stopped counting Rust test code. COV-14 to COV-18 (2026-12-03)
-add goals for the server (75%), mobile (85%), shared crates (75%), TypeScript client (90%) and the
-other packages (100%).
-
-## Later — M4: Device integration
-
-Reliable pairing, Wingdrop, library sync and file sync between desktops.
-
-- `FSYNC-000` File Sync
-- `SHARE-001` sharing architecture
-- Revalidate `NET-000` and `LSYNC-000` (marked Done upstream) in real use
-
-## Later — M5: Optional
-
-Cloud (`CLOUD-000`, `CLOUD-003`), extensions (`PLUG-000`), Wingbot (`TAURI-004`), AI (`AI-000`),
-mobile (`RES-000`, `SEC-009`). They come in only after M4, unless explicitly decided.
-
-Exception decided on 2026-11-12: third-party cloud integrations (epic `INTG-000`). The Google
-integration (`CLOUD-004`: Drive as a volume, Google Photos, folder sync with the cloud) entered S05
-at the author's request and closes the copy part of `FILE-003`. For any user to connect by signing
-in alone, INTG-001 to INTG-005 are left (built-in OAuth client, privacy policy, Google verification,
-real validation and reconnection), planned in [S06](sprints/S06.md). Then come the provider
-framework (INTG-020) and Dropbox, OneDrive, Nextcloud, WebDAV, iCloud Drive, Box, pCloud, MEGA,
-Proton Drive, object storage, SFTP and SMB (INTG-021 to INTG-031).
-
-On 2026-11-13 signing in with the button alone worked with real Google: each provider has two
-modes, "Account" (WingDrive's client built into the release, as GNOME Online Accounts does) and an
-own client (Google Cloud or Microsoft Entra), chosen from a catalog of cards in Settings >
-Integrations (INTG-010). OneDrive (INTG-022) already signs in through the browser; the WingDrive app
-still has to be registered with Microsoft. INTG-001 to INTG-004 moved forward in S05.
-
-Exception decided on 2026-11-24: an adapter store (epic `ADAPT-000`, folder `.tasks/adapters/`).
-Sources > Add source shows "No adapters installed" on every install, because no package ships the
-adapters. Instead of bundling them, each adapter gets its own repository, a signed registry lists
-them, bots review submissions, and the app installs adapters from a store with cards, as
-DankMaterialShell does with plugins. The store platform (ADAPT-001, 003, 004, 005, 007, 008, 009)
-enters S06; the Obsidian, GitHub, Thunderbird and coding agent session adapters and the
-wingdrive.org/adapters catalog follow in S07. The other adapters stay in the backlog.
-
-Exception decided on 2026-10-17: the mobile epic `MOB-000` (working Android, fast dev loop, parity
-with the desktop) was pulled forward. MOB-001 to MOB-005 enter S03.
-
-## Backlog inherited from upstream
-
-Tasks created upstream that were still open; since 2026-11-13 all have `bernardopg` as assignee. In
-the 2026-10-16 audit they got the `upstream-backlog` tag and a "WingDrive triage" note in the file,
-with nothing deleted:
-
-- M4 (20 tasks): file sync (`FSYNC-*`), public sharing (`SHARE-*`), Wingdrop and Tailscale
-  (`NET-003`, `NET-004`), sidecar sync between devices (`VSS-004`) and `FILE-006`.
-- M5 (45 tasks): AI, cloud, extensions, semantic search (`SEARCH-*`), encryption and RBAC (`SEC-*`),
-  mobile and virtual volumes, sidecars, collections and ingestion, inherited interface epics
-  (`UI-000`, `UI-001`, `MEDIA-000`, `NAV-000`, `SETS-000`, `SRCH-000`).
-- Closed as obsolete: `CORE-012` (Swift type registry, no Swift app in the repository) and
-  `CORE-013` (replaced by `useNormalizedQuery` in `ts-client`).
-
-List: `cargo run --bin task-validator -- list --milestone M5 --status "To Do"`.
+| 4.1 VDFS and addressing | [Addressing](../core/src/domain/addressing.rs) | VSS-001 round-trip, LOC-005 scope isolation |
+| 4.2 Identity and redundancy | [Summary](../core/src/ops/redundancy/summary) | RED-001 independent verified copy |
+| 4.3 Indexing | [Index verification](../core/tests/index_verify_test.rs) | INDEX-008 overlap and RES-002 resource trace |
+| 4.4 Transactional actions | [Local mirror tests](../core/tests/file_sync_mirror_e2e_test.rs) | FSYNC-008 stale preview, FSYNC-009 recovery, ACT-002 durable history |
+| 4.5 Library sync and networking | [Peer tests](../core/tests/sync_peer_test.rs) | FSYNC-007 two hosts, NET-003 temporary consent |
+| 4.6 Local intelligence | [Word vectors](../core/src/ops/search/vectors.rs) | AI-002 licensed corpus and AI-001 reversible advice |
+| 4.7 Temporal and semantic search | [Search results](../docs/ci/vector-search-results.json) | SEARCH-005 filtered recall, SRCH-004 fallback |
+| 4.8–4.9 Storage tiers and classification | [Volume identity](../core/tests/volume_fingerprint_stability_test.rs) | VOL-001 intent, VOL-002 detection, VOL-006 preview |
+| 4.10 Integrations | [Provider operations](../core/src/ops/integrations) | INTG-020 contract and FILE-003 interruption |
+| 5 Managed peers and collaboration | [Network operations](../core/src/ops/network) | SHARE-007 revocation before SHARE-005, CLOUD-001 isolation |
+| 6 Evaluation and extensions | [Tests](../core/tests), [SDK](../crates/sdk) | COV-13 comparable reports, PLUG-002 permission checks, ADAPT-030 freshness |
+| 7 Security and privacy | [Protected library smoke](../scripts/tests/library_encryption_smoke.py) | SEC-011 restore and SEC-007 sharing policy |
 
 ## History
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | SEARCH-003 merged in #729. Version 3.15.0 shipped offline recovery, protected libraries and background search. Replanned remaining capabilities by evidence and dependency. |
 | 2026-12-09 | Release `v3.14.0`: cloud transfers survive outages and restarts, failed deletes fail, cloud folders show Loading (#709), OneDrive through Graph (#707), Intel macOS disk image and macOS fixes (#703), job names (#704), Media view without an index (#702), every dependency at its latest release (#698, #710) |
 | 2026-12-05 | Release `v3.13.1` (#687): removable drives on Linux (#686), adapter updates, lock and restore, extra registries and author kit (#676 to #678, #680), smart copy (#681), offline-device relay (#679), fixes #682 to #685 |
 | 2026-12-04 | Release `v3.13.0` (#674): defects found by coverage rounds 1 to 3 fixed (#658 to #672), JavaScript dependency advisories closed (#673) |

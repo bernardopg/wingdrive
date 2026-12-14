@@ -1,16 +1,29 @@
 ---
 id: CLOUD-002
-title: Asynchronous Relay Server
+title: "Prototype bounded offline relay delivery"
 status: To Do
 assignee: bernardopg
 parent: CLOUD-000
-priority: High
-tags: [cloud, networking, relay, sharing, upstream-backlog]
+priority: Low
+tags: [cloud, networking, relay, sharing]
 whitepaper: Section 5.3
-milestone: M5
-sprint: S10
-last_updated: 2026-10-16
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+depends_on: [CLOUD-001]
 ---
+
+## Outcome
+
+Specify encrypted envelopes, quotas, acknowledgement and deletion deadlines for a local prototype.
+
+Prerequisites: [CLOUD-001](../core/CLOUD-001-design-cloud-core-infra.md).
+
+## Acceptance test
+
+- [ ] Deliver out of order and duplicate messages across restart. Verify idempotence, expiry and a bounded queue without logging payloads.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +41,3 @@ Implement the relay server functionality that enables asynchronous communication
 - [ ] The relay server can be deployed and run as a standalone service.
 - [ ] Two peers can communicate asynchronously through the relay server.
 - [ ] The system gracefully falls back to using the relay when direct connection fails.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

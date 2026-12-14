@@ -1,15 +1,31 @@
 ---
 id: COV-07
-title: "Cobrir shell desktop, IPC e segurança do undo"
-status: In Progress
+title: "Measure desktop shell, IPC and undo behavior"
+status: To Do
 assignee: bernardopg
 parent: COV-00
-priority: High
-milestone: M2
-sprint: S06
-tags: [coverage, testing, desktop]
-last_updated: 2026-12-03
+priority: Medium
+milestone: M3
+sprint: S13
+tags: [coverage, testing, desktop, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [COV-01]
 ---
+
+## Outcome
+
+Use isolated configuration and real helper processes for supported native paths. Preserve the desktop coverage target.
+
+Prerequisites: [COV-01](../testing/COV-01-baseline-and-inventory.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Exercise denied IPC, interrupted undo and unavailable daemon startup. Publish uncovered production lines against the 100% target.
+
+## Engineering notes and existing criteria
 
 ## Description
 

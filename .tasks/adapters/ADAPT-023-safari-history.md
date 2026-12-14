@@ -1,16 +1,29 @@
 ---
 id: ADAPT-023
-title: "Safari history adapter"
+title: "Import Safari history safely"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Low
-milestone: M5
-sprint: S09
+priority: Medium
+milestone: M8
+sprint: S19
 tags: [adapters]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Read an authorized snapshot and normalize timestamps and visit IDs without opening a live database for writing.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Test concurrent browser activity, denied permissions and two visits to the same URL. Repeat the import without inflating counts.
+
+## Engineering notes and existing criteria
 
 ## Description
 

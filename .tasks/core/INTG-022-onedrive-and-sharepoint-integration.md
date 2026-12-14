@@ -1,16 +1,32 @@
 ---
 id: INTG-022
-title: OneDrive and SharePoint integration
-status: In Progress
+title: "Separate OneDrive and SharePoint identities"
+status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: High
-milestone: M5
-sprint: S06
-tags: [integrations, onedrive, microsoft, oauth]
-last_updated: 2026-12-08
+priority: Medium
+milestone: M8
+sprint: S16
+tags: [integrations, onedrive, microsoft, oauth, partial]
+last_updated: 2026-12-14
 related_tasks: [INTG-020, INTG-010]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Audit existing Graph support. Scope tokens, drive IDs and delta cursors by account, site and document library.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Test personal and organizational fixtures with overlapping paths. Revoke one site and confirm the other remains accessible.
+
+## Engineering notes and existing criteria
 
 ## Description
 

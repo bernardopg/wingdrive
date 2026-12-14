@@ -1,16 +1,29 @@
 ---
 id: ADAPT-011
-title: "Chromium browsers adapter: history and bookmarks"
+title: "Import browser history and bookmarks by profile"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
 priority: Medium
-milestone: M5
-sprint: S09
+milestone: M8
+sprint: S19
 tags: [adapters, browser, chrome]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Read a consistent copy of the selected Chromium profile. Keep visits and bookmark nodes distinct.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Test a locked database, duplicate URLs, private exclusions and incremental reruns. Confirm the original profile files are unchanged.
+
+## Engineering notes and existing criteria
 
 ## Description
 

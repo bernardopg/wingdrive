@@ -1,15 +1,29 @@
 ---
 id: SHARE-003
-title: Share CRUD Operations
+title: "Create and revoke grants through typed operations"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
-priority: High
-tags: [sharing, ops, upstream-backlog]
-milestone: M4
-sprint: S07
-last_updated: 2026-10-16
+priority: Medium
+tags: [sharing, ops]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-002]
 ---
+
+## Outcome
+
+Validate owner authority, scope and expiry before issuing a grant. Redact tokens from history and errors.
+
+Prerequisites: [SHARE-002](../core/SHARE-002-public-share-schema.md).
+
+## Acceptance test
+
+- [ ] Test repeated create requests, double revoke and a non-owner attempt. Apply one effective revocation and preserve unrelated grants.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -33,9 +47,3 @@ Library operations for managing shares from the desktop client. Each action is r
 - [ ] Tokens are cryptographically random and uniqueness-enforced
 - [ ] Password updates re-hash with fresh salt
 - [ ] Revoking a share blocks subsequent guest access (verified in SHARE-005 tests)
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

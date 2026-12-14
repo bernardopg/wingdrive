@@ -1,15 +1,29 @@
 ---
 id: SHARE-009
-title: "Interface: Share Creation UI"
+title: "Preview scope and expiry before creating a link"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
-priority: High
-tags: [interface, sharing, ui, upstream-backlog]
-milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+priority: Medium
+tags: [interface, sharing, ui]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-005]
 ---
+
+## Outcome
+
+Show the exact item, permission, expiry and recipient-visible details. Keep the final confirmation explicit.
+
+Prerequisites: [SHARE-005](../core/SHARE-005-guest-access-protocol.md).
+
+## Acceptance test
+
+- [ ] Test cancel, unavailable relay and successful copy in both locales. Failed creation leaves no misleading active link.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -33,9 +47,3 @@ Desktop UI for creating shares from Spaces, files, and folder selections.
 - [ ] Generated link is copyable and QR-renderable
 - [ ] Password and expiry inputs validated client-side
 - [ ] Works against a mocked cloud during development
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

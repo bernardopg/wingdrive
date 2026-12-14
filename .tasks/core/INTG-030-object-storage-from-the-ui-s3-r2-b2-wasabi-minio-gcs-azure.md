@@ -1,16 +1,30 @@
 ---
 id: INTG-030
-title: "Object storage from the UI: S3, R2, B2, Wasabi, MinIO, GCS, Azure"
+title: "Configure object storage in the UI"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: Medium
-milestone: M5
-sprint: S13
+priority: High
+milestone: M8
+sprint: S17
 tags: [integrations, s3, object-storage, gcs, azure]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Expose endpoint, region, bucket and prefix separately. Begin with an isolated S3-compatible fixture and label untested vendors.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] List paginated keys, distinguish a prefix from an object and deny writes outside the selected scope. Reopen the profile without displaying secrets.
+
+## Engineering notes and existing criteria
 
 ## Description
 

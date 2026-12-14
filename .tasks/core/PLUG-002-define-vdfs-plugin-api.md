@@ -1,16 +1,28 @@
 ---
 id: PLUG-002
-title: Define and Implement VDFS Plugin API Bridge
-status: In Progress
+title: "Expose a scoped VDFS bridge to WASM"
+status: To Do
 assignee: bernardopg
 parent: PLUG-000
-priority: High
-milestone: M5
-sprint: S09
-tags: [plugins, wasm, api, vdfs, wire, upstream-backlog]
-whitepaper: Section 6.8
-last_updated: 2026-10-16
+priority: Medium
+milestone: M9
+sprint: S18
+tags: [plugins, wasm, api, vdfs, wire, partial]
+whitepaper: Section 6.7
+last_updated: 2026-12-14
 ---
+
+## Outcome
+
+Audit the existing SDK and host calls. Bind library, path scope and resource limits to each extension invocation.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Test allowed reads, a denied sibling, an expired handle and resource exhaustion. Verify no access survives revocation.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -53,9 +65,3 @@ The key architectural insight: expose ONE generic `wingdrive_call()` function th
 - core/src/infra/extension/permissions.rs - Capability-based security
 - core/src/infra/extension/README.md - Architecture documentation
 - extensions/wingdrive-sdk/ - Guest-side SDK (referenced)
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

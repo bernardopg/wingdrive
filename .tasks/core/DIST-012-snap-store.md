@@ -1,16 +1,27 @@
 ---
 id: DIST-012
-title: "Snap Store: strictly confined snap"
+title: "Evaluate a confined Snap package"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Low
-milestone: M5
+milestone: M3
 sprint: S12
 tags: [linux, snap, distribution]
 related_tasks: [DIST-008]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+List required interfaces for selected folders, removable media and daemon communication.
+
+## Acceptance test
+
+- [ ] Install under strict confinement. Test allowed and denied paths, disconnect removable access and document any blocking interface request.
+
+## Engineering notes and existing criteria
 
 ## Description
 

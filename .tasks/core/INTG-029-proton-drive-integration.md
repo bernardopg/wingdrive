@@ -1,16 +1,30 @@
 ---
 id: INTG-029
-title: Proton Drive integration
+title: "Evaluate Proton Drive interoperability"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: Low
-milestone: M5
-sprint: S14
+milestone: M8
+sprint: S17
 tags: [integrations, proton, encryption]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Confirm a supported integration path and model locked, unlocked and signed-out states before claiming support.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] Use disposable encrypted fixtures. Demonstrate revocation and relock, or record the missing provider capability and keep the option unavailable.
+
+## Engineering notes and existing criteria
 
 ## Description
 

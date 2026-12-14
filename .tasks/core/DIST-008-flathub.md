@@ -1,16 +1,27 @@
 ---
 id: DIST-008
-title: "Flathub: app ID on wingdrive.org, metainfo and the flathub submission"
+title: "Validate a Flathub submission in isolation"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: High
-milestone: M5
-sprint: S09
+priority: Medium
+milestone: M3
+sprint: S12
 tags: [linux, flatpak, flathub, distribution, website]
 related_tasks: [REL-003, INTG-001]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Check the app ID, metainfo, filesystem portals and update path against the existing Flatpak.
+
+## Acceptance test
+
+- [ ] Install the candidate, open a selected location and access a removable drive after restart. Record permission prompts and the upstream review outcome.
+
+## Engineering notes and existing criteria
 
 ## Description
 

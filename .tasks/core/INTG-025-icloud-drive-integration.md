@@ -1,16 +1,30 @@
 ---
 id: INTG-025
-title: iCloud Drive integration
+title: "Assess supported iCloud Drive access"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: Medium
-milestone: M5
-sprint: S13
+priority: Low
+milestone: M8
+sprint: S17
 tags: [integrations, icloud, apple, macos, windows]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Separate OS-managed local placeholders from supported provider APIs and document platform constraints before any write path.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] On an authorized host test evicted, downloaded and unavailable files. No placeholder may be indexed as an empty file.
+
+## Engineering notes and existing criteria
 
 ## Description
 

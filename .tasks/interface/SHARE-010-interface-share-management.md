@@ -1,15 +1,29 @@
 ---
 id: SHARE-010
-title: "Interface: Share Management View"
+title: "Inspect and revoke existing shares"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
 priority: Medium
-tags: [interface, sharing, ui, upstream-backlog]
-milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+tags: [interface, sharing, ui]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-009]
 ---
+
+## Outcome
+
+List active, expired and revoked grants separately. Surface pending remote removal.
+
+Prerequisites: [SHARE-009](../interface/SHARE-009-interface-share-creation.md).
+
+## Acceptance test
+
+- [ ] Revoke offline and restart. Local access remains denied, pending cleanup remains visible and retry does not duplicate records.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +42,3 @@ Per-Space and global "My Shares" view to inspect, edit, and revoke shares.
 - [ ] User can see all active shares for a given Space
 - [ ] User can revoke a share and the link stops resolving within seconds
 - [ ] User can regenerate a token without losing the underlying share
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

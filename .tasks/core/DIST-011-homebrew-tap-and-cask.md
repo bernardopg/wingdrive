@@ -1,16 +1,27 @@
 ---
 id: DIST-011
-title: "Homebrew: own tap now, official cask after notarization"
+title: "Offer a verified Homebrew installation path"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: Low
-milestone: M5
-sprint: S10
+priority: Medium
+milestone: M3
+sprint: S12
 tags: [macos, homebrew, distribution]
 related_tasks: [REL-002]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Separate the project tap from an official cask submission. Gate the latter on notarization in REL-002.
+
+## Acceptance test
+
+- [ ] Resolve the correct Intel and Apple silicon artifacts, check both digests and perform install, upgrade and uninstall on supported hosts.
+
+## Engineering notes and existing criteria
 
 ## Description
 

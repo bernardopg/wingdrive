@@ -1,18 +1,30 @@
 ---
 id: VSS-002
-title: "Sidecar Generation Job System Integration"
+title: "Make derivative generation resumable"
 status: To Do
 assignee: bernardopg
 parent: CORE-008
-priority: High
-tags: [vss, jobs, generation, indexing, upstream-backlog]
-whitepaper: "Section 4.1.5"
-last_updated: 2026-10-16
+priority: Medium
+tags: [vss, jobs, generation, indexing]
+whitepaper: Section 4.1
+last_updated: 2026-12-14
 related_tasks: [CORE-008, JOB-000]
-dependencies: [VSS-001]
-milestone: M5
-sprint: S12
+milestone: M9
+sprint: S18
+depends_on: [VSS-001]
 ---
+
+## Outcome
+
+Deduplicate thumbnail jobs by content identity, recipe and version. Persist completion only after durable output.
+
+Prerequisites: [VSS-001](../core/VSS-001-wingpath-integration.md).
+
+## Acceptance test
+
+- [ ] Interrupt generation, restart and submit the same request twice. One readable artifact survives and temporary files are cleaned up.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -232,9 +244,3 @@ Estimated: 1 week focused work
 ## Dependencies
 
 Requires VSS-001 (WingPath integration) to be complete for full testing, but can be developed in parallel.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

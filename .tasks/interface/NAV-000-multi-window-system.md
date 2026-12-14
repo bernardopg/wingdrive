@@ -1,16 +1,28 @@
 ---
 id: NAV-000
-title: Multi-Window System
-status: In Progress
+title: "Keep independent windows consistent"
+status: To Do
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [navigation, windows, architecture, upstream-backlog]
-whitepaper: N/A
-last_updated: 2026-12-13
-milestone: M5
-sprint: S10
+tags: [navigation, windows, architecture, partial]
+whitepaper: Section 6.4
+last_updated: 2026-12-14
+milestone: M3
+sprint: S11
 ---
+
+## Outcome
+
+Define which state follows the window and which follows the active library.
+
+Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Navigate in two windows, rename a shared file and close one. The other retains its own path, selection and active jobs.
+
+## Engineering notes and existing criteria
 
 ## Description
 

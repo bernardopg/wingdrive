@@ -1,16 +1,27 @@
 ---
 id: MOB-019
-title: "Android: cut the APK size (Rust core, ABIs, R8)"
+title: "Reduce download size without dropping supported ABIs"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
-milestone: M5
-sprint: S09
+milestone: M3
+sprint: S14
 tags: [mobile, android, size, release]
 related_tasks: [MOB-018, DIST-007]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Break down native libraries and resources by ABI before changing stripping or shrinker rules.
+
+## Acceptance test
+
+- [ ] Compare APK and installed size per architecture, then launch, pair and upgrade each tested variant. Keep symbols available for crash diagnosis.
+
+## Engineering notes and existing criteria
 
 ## Description
 

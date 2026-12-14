@@ -1,68 +1,83 @@
-# WingDrive Planning
+# Planning WingDrive
 
-The single source of truth for what to do, in what order, and how far along it is.
-If something is not here or in a task under `.tasks/`, it is not planned.
+[Roadmap](ROADMAP.md) · [Sprint files](sprints/) · [Task schema](task.schema.json)
 
-Everything under `.tasks/` is written in English: tasks, sprints, the roadmap, logs and the bug log.
+## Decide what to start
 
-## Method
+Use the current sprint's pull order. The first assignment is the highest
+ready outcome, followed by one independent task if capacity permits. Count
+at most two active non-epic tasks across the project. A lead task can span
+multiple windows. Its acceptance test determines completion.
 
-**Solo Scrumban**: Scrum cadence (short sprints with a goal, review and retro) with Kanban flow
-(a WIP limit, pull the next task from the top of the backlog). Small teams and solo developers use
-it most because it keeps the plan predictable without big-team ceremony.
-
-- **Two-week** sprints, each with a one-sentence **goal**.
-- **WIP limit: 2 tasks** `In Progress` inside the sprint. Finish before starting.
-- Roadmap in **Now / Next / Later** form per milestone, with no fixed dates beyond the current sprint.
-- Backlog priority: value for daily use as a desktop file manager first; risk of data loss above
-  everything.
-
-## Hierarchy
-
-```
-Roadmap (ROADMAP.md)
-└── Milestone  M1, M2, ...        deliverable outcome (e.g. "Linux desktop file manager 1.0")
-    └── Epic   TAURI-000, EXPL-000 task tagged `epic`; groups work by area
-        └── Task  TAURI-006, CLI-001 unit of work with acceptance criteria
-Sprint (sprints/SNN.md)           time box; pulls tasks from a milestone
-Backlog                           `To Do` tasks of a milestone without `sprint`
-```
-
-Each task records the hierarchy in its front matter:
-
-```yaml
-parent: TAURI-000   # epic
-milestone: M1       # roadmap milestone
-sprint: S01         # only once committed to a sprint
-```
-
-## Naming
-
-Nothing in the project is called "Spacedrive" or uses an `sd`/`sd-` prefix. Use `wingdrive` or
-`wing` (crates, binaries, packages, scripts, functions, types, environment variables, text). The
-exception is legal attribution to upstream, kept in `CREDITS.md`.
-
-## Definition of Ready (enters the sprint)
-
-- Verifiable acceptance criteria written in the task.
-- `milestone` set and dependencies resolved.
-
-## Definition of Done (leaves the sprint)
-
-- Every acceptance criterion checked `[x]` with evidence (a test, a command or a runtime check).
-- `cargo fmt`, `cargo clippy -D warnings` and `bun run typecheck` clean for what changed.
-- Task at `status: Done` with `last_updated` current; sprint file updated.
-- Merged to `main` with a Conventional Commits message.
-
-## Rituals
-
-| When | What | Where to record it |
+| Order | Decision | Example |
 |---|---|---|
-| Sprint start | Planning: goal and tasks pulled from the backlog | `sprints/SNN.md`, `sprint` field of the tasks |
-| Every session | Update checkboxes and status of the tasks touched | task file and sprint log |
-| Sprint end | Review (what shipped) and retro (what changes) | last section of `sprints/SNN.md` |
-| Sprint end | Unfinished tasks go back to the backlog or to the next sprint | `sprint` field |
-| Milestone end | Update `ROADMAP.md` (Now/Next/Later) | `ROADMAP.md` |
+| Interrupt | Reproduced data loss, unintended disclosure or unusable upgrade | Stop affected writes, preserve a fixture and document recovery |
+| High | Removes a daily blocker or establishes evidence for several dependent tasks | Measure deep scan cost before changing concurrency |
+| Medium | Completes a known flow after its prerequisites | Save an Explorer search after its query contract is stable |
+| Low | Optional reach, external feasibility or speculative automation | Evaluate a provider with no supported integration yet |
+
+When priorities tie, choose the task with the clearest user impact and the
+fewest unresolved dependencies. Prefer a verified improvement on supported
+platforms over a new channel with no update path. Record the reason for any
+change in the sprint log.
+
+## Read the records
+
+- A milestone identifies an outcome and its exit conditions. The number is
+  stable. The phase in the roadmap determines ordering. Independent tracks can run together.
+- A parent groups related work. A dependency in `depends_on` is a prerequisite.
+  A historical parent can be complete while a new follow-up remains open.
+- The sprint field assigns a two-week review window. Only the pull order is
+  proposed for execution. Other rows are reserve or earlier deliveries.
+  Counts include epics and early deliveries. Do not interpret them as velocity.
+- Keep original sprint dates, logs and shipped task records. At a review,
+  move unfinished work to its next realistic window and log what remains.
+- Use English in planning files. Keep stable task IDs and paths, and include
+  the appropriate paper section when a claim comes from the design. A paper
+  reference explains intent. Only a test or observed result proves delivery.
+
+## Definition of Ready
+
+Write the user outcome, current implementation, smallest useful change and
+explicit exclusions. Check every prerequisite against the current branch.
+Describe the starting fixture, action, expected result and failure behavior.
+Name any required platform, account or device. If a credential, external
+approval or host is unavailable, record the blocker and pick independent work.
+Do not use a simulated result to close a real-device criterion.
+
+## Status and evidence
+
+Use `To Do` for queued work. The `partial` tag preserves previous progress
+while a task is parked. Keep completed checkboxes, evidence and unresolved
+risks. Use `In Progress` only while actively working. When resuming, verify
+the latest implementation before reusing older design notes. The outcome
+and acceptance test at the top define the current scope. Reconcile older
+criteria explicitly and move additional scope to linked follow-ups before
+closing. Never discard a failing criterion to make a task pass.
+
+## Definition of Done
+
+1. Check every acceptance item and attach the revision, environment, command,
+   expected and observed results, failures and remaining limits. Link an
+   artifact or regression test. Keep credentials and personal paths out.
+2. Exercise interruption and recovery for writes. Compare digests and item
+   sets, including a repeated operation. For interface changes verify keyboard,
+   localization, narrow layouts and native behavior where claimed.
+3. For performance claims report dataset, build profile, hardware, cache state,
+   sample count, baseline and distribution. For releases verify the published
+   checksums, update feed and actual install channel. A CI build alone cannot
+   establish publication or successful upgrade.
+4. Run relevant formatting, Clippy and type checks. Merge the tested revision
+   into main. Mark Done with the merge reference and update the sprint log.
+   State any unavailable checks explicitly.
+
+## Review every two weeks
+
+Demonstrate the goal using the sprint fixture. Publish the result, failed
+assumptions and one decision for the next window. Split oversized work by
+a user-visible outcome. Recheck blocked items and keep the active limit
+when carrying work forward. Rebuild generated tables and run the strict
+board check after changes.
 
 ## Board
 

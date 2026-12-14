@@ -1,15 +1,31 @@
 ---
 id: COV-11
-title: "Aplicar metas progressivas e impedir regressão de cobertura"
-status: In Progress
+title: "Enforce per-component coverage floors"
+status: To Do
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
-sprint: S06
-tags: [coverage, testing, ci]
-last_updated: 2026-12-04
+sprint: S13
+tags: [coverage, testing, ci, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [COV-01]
 ---
+
+## Outcome
+
+Read current reports only and make the changed-line calculation explainable in CI.
+
+Prerequisites: [COV-01](../testing/COV-01-baseline-and-inventory.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Replay missing, stale and below-floor fixtures. Verify failure identifies the component and includes the numerator and denominator.
+
+## Engineering notes and existing criteria
 
 ## Description
 

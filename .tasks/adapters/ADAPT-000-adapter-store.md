@@ -1,14 +1,25 @@
 ---
 id: ADAPT-000
-title: "Epic: Adapter store"
+title: "Make imports repeatable and inspectable"
 status: To Do
 assignee: bernardopg
-priority: High
-milestone: M5
-sprint: S06
+priority: Medium
+milestone: M8
+sprint: S19
 tags: [epic, adapters, store, sources]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Use the existing registry and source list. Track provenance, granted permissions, last success and retry behavior.
+
+## Acceptance test
+
+- [ ] Install a signed fixture, import twice and roll back a bad update. Verify no duplicate records and no loss of previously indexed data.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,15 +1,28 @@
 ---
 id: COV-01
-title: "Medir baseline e inventariar lacunas por componente"
-status: In Progress
+title: "Inventory testable production lines by component"
+status: To Do
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
-sprint: S06
-tags: [coverage, testing, ci]
-last_updated: 2026-11-15
+sprint: S13
+tags: [coverage, testing, ci, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
 ---
+
+## Outcome
+
+Identify which core, CLI, Tauri and React files each runner actually instruments.
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Compare the source inventory with the emitted reports and list every missing module, intentional exclusion and responsible test target.
+
+## Engineering notes and existing criteria
 
 ## Description
 

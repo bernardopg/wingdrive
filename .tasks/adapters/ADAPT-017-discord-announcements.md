@@ -1,17 +1,32 @@
 ---
 id: ADAPT-017
-title: "Adapter announcements on Discord"
-status: In Progress
+title: "Make adapter release notices idempotent"
+status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Medium
-milestone: M5
-sprint: S06
-tags: [adapters, discord, automation]
+priority: Low
+milestone: M8
+sprint: S19
+tags: [adapters, discord, automation, partial]
 depends_on: [ADAPT-007]
 related_tasks: [ADAPT-016]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Validate the existing notification path against release metadata and permission changes. Use a local receiver.
+
+Prerequisites: [ADAPT-007](../adapters/ADAPT-007-registry-review-bots.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Replay a tag and simulate a delivery failure. Capture one correctly localized payload per version without posting to a live channel.
+
+## Engineering notes and existing criteria
 
 ## Description
 

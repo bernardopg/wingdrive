@@ -1,16 +1,29 @@
 ---
 id: TAURI-018
-title: Explorer smoke on every pull request
-status: In Progress
+title: "Prove reliable Explorer CI coverage"
+status: To Do
 assignee: bernardopg
 parent: TAURI-000
-priority: High
+priority: Medium
 milestone: M3
-sprint: S06
-tags: [tauri, explorer, testing, ci, playwright]
+sprint: S11
+tags: [tauri, explorer, testing, ci, playwright, partial]
 related_tasks: [CORE-021, TAURI-006, COV-08, COV-11]
-last_updated: 2026-12-08
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Check the live branch rules against the repository ruleset. The successful rerun on #729 still reported the smoke as optional.
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Record ten consecutive scheduled runs and the effective check names. Reproduce an unavailable tool download separately from a browser assertion failure.
+
+## Engineering notes and existing criteria
 
 ## Description
 

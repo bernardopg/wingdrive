@@ -1,17 +1,32 @@
 ---
 id: FILE-003
-title: Cloud Volume File Operations
-status: In Progress
+title: "Recover interrupted cloud file operations"
+status: To Do
 assignee: bernardopg
 parent: FILE-000
-priority: High
-tags: [core, file-ops, cloud, jobs, upstream-backlog]
-whitepaper: Section 4.4.6
+priority: Medium
+tags: [core, file-ops, cloud, jobs, partial]
+whitepaper: Section 4.4
 related_tasks: [FILE-001, CLOUD-003, VOL-004]
-last_updated: 2026-11-12
-milestone: M5
-sprint: S09
+last_updated: 2026-12-14
+milestone: M8
+sprint: S16
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Finish progress and recovery for existing remote reads and writes. Track stable provider IDs through renames.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Interrupt a multipart copy, expire credentials and retry. Report verified bytes once, remove abandoned temporary objects and never delete an unverified source.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -87,12 +102,6 @@ Extend the file copy job system to support cloud volumes, enabling users to copy
 3. Add integration tests with MinIO or LocalStack
 4. Benchmark performance and optimize chunk sizes
 5. Add support for cloud-native copy operations where available
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
 
 ## Progress (2026-11-12, CLOUD-004)
 

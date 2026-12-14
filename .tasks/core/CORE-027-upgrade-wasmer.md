@@ -1,16 +1,27 @@
 ---
 id: CORE-027
-title: Upgrade Wasmer past 7.1.0
+title: "Resolve the Wasmer upgrade constraint"
 status: To Do
 assignee: bernardopg
 parent: PLUG-000
-priority: Low
-milestone: M5
-sprint: S06
+priority: High
+milestone: M9
+sprint: S18
 tags: [core, plugins, wasm, dependencies, windows]
 related_tasks: [PLUG-001]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.7
 ---
+
+## Outcome
+
+Reproduce the store ownership issue before changing the pinned runtime or execution backend.
+
+## Acceptance test
+
+- [ ] Record compiler results on supported targets, run the fixture extension and verify cancellation. Remove the version exception only after compatibility passes.
+
+## Engineering notes and existing criteria
 
 ## Description
 

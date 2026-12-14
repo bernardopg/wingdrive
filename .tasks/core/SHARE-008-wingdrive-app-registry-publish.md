@@ -1,16 +1,30 @@
 ---
 id: SHARE-008
-title: Publish Shares to wingdrive.app Registry
+title: "Publish minimal grant metadata to an optional registry"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
-priority: High
-tags: [sharing, cloud, sync, upstream-backlog]
+priority: Medium
+tags: [sharing, cloud, sync]
 related_tasks: [CLOUD-002]
-milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-005, SHARE-011]
 ---
+
+## Outcome
+
+Separate local link creation from explicit publication. Document ownership, removal and retry semantics.
+
+Prerequisites: [SHARE-005](../core/SHARE-005-guest-access-protocol.md), [SHARE-011](../core/SHARE-011-wingdrive-app-account-linking.md).
+
+## Acceptance test
+
+- [ ] With a stub registry, retry a failed publish and revoke while offline. Reconnect without restoring a revoked link or exposing local paths.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -37,9 +51,3 @@ Core publishes share metadata to wingdrive.app's registry so `wingdrive.app/s/{t
 ## Notes
 
 This is the only piece of the original "asynchronous relay" idea (CLOUD-002) we actually need: store-and-forward at the metadata layer, not the data layer.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

@@ -1,17 +1,30 @@
 ---
 id: PLUG-003
-title: Develop Production Extension (Photos or Email)
+title: "Ship one reproducible reference extension"
 status: To Do
 assignee: bernardopg
 parent: PLUG-000
 priority: Medium
-tags: [plugins, wasm, extension, production, upstream-backlog]
-whitepaper: Section 6.8
-last_updated: 2026-10-16
+tags: [plugins, wasm, extension, production]
+whitepaper: Section 6.7
+last_updated: 2026-12-14
 related_tasks: [PLUG-001, PLUG-002]
-milestone: M5
-sprint: S13
+milestone: M9
+sprint: S18
+depends_on: [PLUG-002]
 ---
+
+## Outcome
+
+Choose a narrow photo workflow with a versioned manifest, a read-only input set and removable derived state.
+
+Prerequisites: [PLUG-002](../core/PLUG-002-define-vdfs-plugin-api.md).
+
+## Acceptance test
+
+- [ ] Install, interrupt, resume and uninstall the extension. Compare original digests and confirm extension-owned artifacts are removable.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -67,9 +80,3 @@ Develop a production-ready extension as a real-world validation of the WASM exte
 - **Supersedes**: Original PLUG-003 (Twitter Archive) is outdated
 - **Current Focus**: Photos extension is partially implemented
 - **Reference**: See docs/extensions/ for SDK documentation and examples/
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

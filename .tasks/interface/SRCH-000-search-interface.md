@@ -1,16 +1,28 @@
 ---
 id: SRCH-000
-title: Search Interface
-status: In Progress
+title: "Make search scope and ranking visible"
+status: To Do
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [search, interface, upstream-backlog]
-whitepaper: Section 6.0
-last_updated: 2026-12-13
+tags: [search, interface, partial]
+whitepaper: Section 4.7
+last_updated: 2026-12-14
 milestone: M5
-sprint: S10
+sprint: S07
 ---
+
+## Outcome
+
+Keep filters and ranking stable while changing folders, queries and result pages.
+
+Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Replay the same search through the toolbar and CLI. Compare IDs, ordering and result counts after cancellation and restart.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,16 +1,28 @@
 ---
 id: SETS-000
-title: "Epic: Settings Interface"
-status: In Progress
+title: "Make preferences durable and scoped"
+status: To Do
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [epic, settings, interface, upstream-backlog]
-whitepaper: N/A
-last_updated: 2026-12-02
-milestone: M5
-sprint: S10
+tags: [epic, settings, interface, partial]
+whitepaper: Section 6.4
+last_updated: 2026-12-14
+milestone: M3
+sprint: S11
 ---
+
+## Outcome
+
+Identify which preferences apply to the device, library and individual view. Show persistence failures.
+
+Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Change settings across two libraries and restart. A failed write restores the last saved value without changing the other library.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -52,12 +64,6 @@ Build comprehensive settings pages for configuring libraries, appearance, sync, 
       comes from `RUST_LOG`)
 - [ ] All settings persist correctly
 - [ ] Settings sync across devices
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
 
 ## State (2026-12-02)
 

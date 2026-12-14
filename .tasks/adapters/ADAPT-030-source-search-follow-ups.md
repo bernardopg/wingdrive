@@ -1,17 +1,30 @@
 ---
 id: ADAPT-030
-title: "Source search follow-ups: prefixes, scopes and freshness"
+title: "Make source search freshness visible"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Medium
-milestone: M5
-sprint: S08
+priority: High
+milestone: M8
+sprint: S19
 tags: [adapters, search, core, interface]
 depends_on: [ADAPT-026]
 related_tasks: [ADAPT-010, ADAPT-012, ADAPT-014]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Expose prefix behavior, account scope, indexing lag and last successful refresh for imported records.
+
+Prerequisites: [ADAPT-026](../adapters/ADAPT-026-library-search-source-items.md).
+
+## Acceptance test
+
+- [ ] Compare two sources sharing a title. Update one while the other fails and verify scope, stale indicator, counts and recovery after restart.
+
+## Engineering notes and existing criteria
 
 ## Description
 

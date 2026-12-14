@@ -1,15 +1,29 @@
 ---
 id: SHARE-005
-title: Guest Access Protocol over Iroh
+title: "Authenticate scoped guest reads over Iroh"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
-priority: High
-tags: [sharing, networking, protocol, iroh, upstream-backlog]
-milestone: M4
-sprint: S07
-last_updated: 2026-10-16
+priority: Medium
+tags: [sharing, networking, protocol, iroh]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-006, SHARE-007]
 ---
+
+## Outcome
+
+Bind the guest session to a live grant and check it on each new file request.
+
+Prerequisites: [SHARE-006](../core/SHARE-006-file-and-folder-share-scope.md), [SHARE-007](../core/SHARE-007-expiry-and-revocation.md).
+
+## Acceptance test
+
+- [ ] Use independent owner and guest processes. Test interrupted reads, changed target identity and revoked sessions with no library listing access.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -36,9 +50,3 @@ New ALPN and protocol handler in core to serve unauthenticated share visitors ov
 - [ ] Token, password, expiry, and revocation gates are all enforced server-side
 - [ ] Path traversal attacks are rejected (covered by tests)
 - [ ] Range requests work for files of any size
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

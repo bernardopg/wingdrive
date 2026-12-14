@@ -1,20 +1,30 @@
 ---
 id: AI-002
-title: "Create Fine-Tuning Dataset for AI Agent"
+title: "Define an auditable evaluation corpus"
 status: To Do
 assignee: bernardopg
 parent: AI-000
-priority: Medium
+priority: Low
 tags:
   - ai
   - llm
   - training-data
   - research
 whitepaper: "Section 4.6: AI-Native VDFS"
-milestone: M5
-sprint: S12
-last_updated: 2026-10-16
+milestone: M9
+sprint: S18
+last_updated: 2026-12-14
 ---
+
+## Outcome
+
+Start with synthetic or explicitly licensed examples and separate training, evaluation and deletion policies.
+
+## Acceptance test
+
+- [ ] Publish provenance, duplicate checks and a held-out split. Remove a sample and regenerate the manifest without collecting user files.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -66,9 +76,3 @@ We will start by creating a Proof of Concept dataset.
 - The file contains at least 300-500 high-quality examples.
 - The dataset includes a mix of both QA and text-to-GraphQL pairs.
 - The data is sufficient to begin an initial fine-tuning experiment.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

@@ -1,16 +1,32 @@
 ---
 id: CLOUD-004
-title: Google integration (Drive, Photos and cloud folder sync)
-status: In Progress
+title: "Validate the complete Google workspace flow"
+status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: High
-milestone: M5
-sprint: S06
-tags: [cloud, integrations, google-drive, google-photos, oauth, sync]
-last_updated: 2026-12-08
+priority: Medium
+milestone: M8
+sprint: S16
+tags: [cloud, integrations, google-drive, google-photos, oauth, sync, partial]
+last_updated: 2026-12-14
 related_tasks: [CLOUD-003, FILE-003, INTG-000, INTG-001, INTG-002, INTG-003, INTG-004, INTG-005]
+whitepaper: Section 4.10
+depends_on: [INTG-004]
 ---
+
+## Outcome
+
+Inventory the existing Drive, Photos and folder sync surfaces. Separate bundled-client readiness from each feature result.
+
+Prerequisites: [INTG-004](../core/INTG-004-end-to-end-validation-with-real-google-on-every-platform.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Link evidence for login, selective sync, offline recovery and disconnect on each supported client. Document restricted scopes and account limitations.
+
+## Engineering notes and existing criteria
 
 ## Description
 

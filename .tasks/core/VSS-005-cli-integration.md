@@ -1,18 +1,30 @@
 ---
 id: VSS-005
-title: "CLI Sidecar Commands"
+title: "Inspect and maintain sidecars from the CLI"
 status: To Do
 assignee: bernardopg
 parent: CORE-008
 priority: Medium
-tags: [vss, cli, tooling, upstream-backlog]
-whitepaper: "Section 4.1.5"
-last_updated: 2026-10-16
+tags: [vss, cli, tooling]
+whitepaper: Section 4.1
+last_updated: 2026-12-14
 related_tasks: [CORE-008, CLI-000]
-dependencies: [VSS-001, VSS-002]
-milestone: M5
-sprint: S13
+milestone: M9
+sprint: S18
+depends_on: [VSS-001, VSS-002]
 ---
+
+## Outcome
+
+Provide typed list, inspect and scoped cleanup previews. Keep machine-readable output stable.
+
+Prerequisites: [VSS-001](../core/VSS-001-wingpath-integration.md), [VSS-002](../core/VSS-002-job-system-integration.md).
+
+## Acceptance test
+
+- [ ] Run against two libraries sharing content. Verify dry-run counts, invalid target errors and zero changes to originals.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -234,9 +246,3 @@ Estimated: 4-5 days focused work
 - Day 3: Cleanup and regenerate commands
 - Day 4: Integration with standard operations
 - Day 5: Testing, polish, documentation
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

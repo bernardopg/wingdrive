@@ -1,16 +1,29 @@
 ---
 id: TAURI-017
-title: Administrator retries on Windows through UAC
-status: In Progress
+title: "Verify elevated retries on Windows"
+status: To Do
 assignee: bernardopg
 parent: TAURI-000
-priority: Low
+priority: Medium
 milestone: M3
-sprint: S06
-tags: [tauri, windows, permissions, file-operations]
+sprint: S11
+tags: [tauri, windows, permissions, file-operations, partial]
 related_tasks: [DESK-033, TAURI-016]
-last_updated: 2026-12-02
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Use the existing UAC helper for a denied operation. Bind the retry to the original source and destination.
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Record success and cancellation from a standard Windows account. A changed destination requires new consent. Verify a single final copy and no persistent elevation.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -91,4 +104,3 @@ untouched, and accepting completes a copy and a delete in a protected folder. Th
 never offered the action: a copy into `C:\Program Files` failed with "Access is denied. (os error
 5)", which `isPermissionError` did not know. #646 fixes that. The two acceptance criteria above
 stay open until the button is checked in an installer built from `main`.
-

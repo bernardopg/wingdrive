@@ -1,15 +1,29 @@
 ---
 id: SHARE-006
-title: File & Folder Share Scope
+title: "Restrict guest reads to a file or folder"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
 priority: Medium
-tags: [sharing, scope, upstream-backlog]
-milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+tags: [sharing, scope]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-003]
 ---
+
+## Outcome
+
+Resolve targets by approved identity and validate descendants at the time of access.
+
+Prerequisites: [SHARE-003](../core/SHARE-003-share-crud-ops.md).
+
+## Acceptance test
+
+- [ ] Exercise a rename, moved child, sibling prefix and link leaving the root. Only current authorized descendants may open.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +42,3 @@ Extend share creation beyond Spaces to support sharing a single file or an arbit
 - [ ] User can share a single file from the explorer right-click menu
 - [ ] User can share a multi-selection of files and folders as one share
 - [ ] Renaming a shared file or folder does not break the share link
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

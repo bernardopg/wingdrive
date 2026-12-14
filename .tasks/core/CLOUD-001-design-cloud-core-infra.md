@@ -1,16 +1,26 @@
 ---
 id: CLOUD-001
-title: Design Managed Cloud Core Infrastructure
+title: "Specify managed peer isolation and export"
 status: To Do
 assignee: bernardopg
 parent: CLOUD-000
-priority: High
-tags: [cloud, infrastructure, design, kubernetes, upstream-backlog]
+priority: Low
+tags: [cloud, infrastructure, design, kubernetes]
 whitepaper: Section 5.1
-milestone: M5
-sprint: S10
-last_updated: 2026-10-16
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
 ---
+
+## Outcome
+
+Define tenant boundaries, key ownership, recovery and deletion requirements in an architecture decision.
+
+## Acceptance test
+
+- [ ] Model two tenants with identical paths, export one and remove it. The other tenant retains access only to its own records.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +38,3 @@ Design the infrastructure for provisioning and running isolated `wing-core` inst
 - [ ] A detailed architecture document is created.
 - [ ] The design addresses scalability, security, and cost-effectiveness.
 - [ ] The design is approved and ready for implementation.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

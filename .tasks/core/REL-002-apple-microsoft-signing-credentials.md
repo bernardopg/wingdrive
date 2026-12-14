@@ -1,16 +1,27 @@
 ---
 id: REL-002
-title: Apple and Microsoft signing credentials for release signing
+title: "Verify publisher identity for Windows and macOS"
 status: To Do
 assignee: bernardopg
 parent: TAURI-000
 priority: High
 milestone: M3
-sprint: S08
+sprint: S12
 tags: [release, signing, windows, macos, blocked]
 related_tasks: [REL-001, TAURI-016]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Separate updater signatures from executable signing and Apple notarization. Keep credentials external and document owner prerequisites.
+
+## Acceptance test
+
+- [ ] On clean hosts verify the installer chain and stapled ticket, exercise an update and reject a modified package. Keep preview labels until verified.
+
+## Engineering notes and existing criteria
 
 ## Description
 

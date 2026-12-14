@@ -1,16 +1,29 @@
 ---
 id: AI-001
-title: AI Agent for Proactive Assistance
+title: "Preview local recommendations before execution"
 status: To Do
 assignee: bernardopg
 parent: AI-000
-priority: Medium
-tags: [ai, agent, core, upstream-backlog]
+priority: Low
+tags: [ai, agent, core]
 whitepaper: Section 4.6
-milestone: M5
-sprint: S12
-last_updated: 2026-10-16
+milestone: M9
+sprint: S18
+last_updated: 2026-12-14
+depends_on: [AI-002, ACT-002]
 ---
+
+## Outcome
+
+Generate one reversible suggestion from an approved fixture. Explain inputs, uncertainty and the proposed action.
+
+Prerequisites: [AI-002](../core/AI-002-create-finetuning-dataset.md), [ACT-002](../core/ACT-002-verified-recovery.md).
+
+## Acceptance test
+
+- [ ] Reject a suggestion and compare the entire tree. Accept another through the action system, undo it and verify restoration.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +41,3 @@ Implement the core AI agent that observes user behavior and proactively suggests
 - [ ] The agent can detect when a user repeatedly performs the same organizational task.
 - [ ] The agent can propose a valid, pre-visualized `Action` to automate that task.
 - [ ] The user can approve or deny the suggestion.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

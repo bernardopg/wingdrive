@@ -1,18 +1,30 @@
 ---
 id: VSS-004
-title: "Cross-Device Sidecar Sync"
+title: "Transfer authorized derivatives across devices"
 status: To Do
 assignee: bernardopg
 parent: CORE-008
 priority: Medium
-tags: [vss, sync, networking, p2p, upstream-backlog]
-whitepaper: "Section 4.1.5"
-last_updated: 2026-10-16
+tags: [vss, sync, networking, p2p]
+whitepaper: Section 4.1
+last_updated: 2026-12-14
 related_tasks: [CORE-008, LSYNC-000, NET-000]
-dependencies: [VSS-001, VSS-002]
-milestone: M4
-sprint: S08
+milestone: M9
+sprint: S18
+depends_on: [VSS-001, VSS-002, FSYNC-007]
 ---
+
+## Outcome
+
+Negotiate missing variants per library without implicitly copying the original file.
+
+Prerequisites: [VSS-001](../core/VSS-001-wingpath-integration.md), [VSS-002](../core/VSS-002-job-system-integration.md), [FSYNC-007](../core/FSYNC-007-two-host-fetch.md).
+
+## Acceptance test
+
+- [ ] Request the same preview twice, corrupt one transfer and revoke peer access. Only verified artifacts may enter the cache.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -290,9 +302,3 @@ async fn test_cross_device_sidecar_fetch() {
     assert!(matches!(resolved2, ResolvedPath::Local { .. }));
 }
 ```
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

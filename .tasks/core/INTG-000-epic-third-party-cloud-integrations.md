@@ -1,15 +1,26 @@
 ---
 id: INTG-000
-title: "Epic: Third-party cloud integrations"
+title: "Make provider behavior explicit and testable"
 status: To Do
 assignee: bernardopg
-priority: High
-milestone: M5
-sprint: S10
+priority: Medium
+milestone: M8
+sprint: S16
 tags: [epic, cloud, integrations]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [CLOUD-004, CLOUD-003, FILE-003]
+whitepaper: Section 4.10
 ---
+
+## Outcome
+
+Define a capability matrix for list, read, write, move, delete, search and offline cache for each supported provider.
+
+## Acceptance test
+
+- [ ] Run a common contract suite and publish supported operations by platform. Unsupported operations must be disabled before dispatch.
+
+## Engineering notes and existing criteria
 
 ## Description
 

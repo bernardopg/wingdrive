@@ -1,15 +1,28 @@
 ---
 id: TAURI-000
-title: "Epic: Tauri Desktop Readiness"
-status: In Progress
+title: "Close native desktop release gaps"
+status: To Do
 assignee: bernardopg
 parent: UI-000
-priority: High
+priority: Medium
 milestone: M3
-tags: [epic, tauri, desktop, quality]
-last_updated: 2026-12-02
-sprint: S06
+tags: [epic, tauri, desktop, quality, partial]
+last_updated: 2026-12-14
+sprint: S11
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Track platform-specific shell behavior, installer trust and update evidence independently.
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Publish a support matrix with launch, update, file association and rollback results per tested platform and package.
+
+## Engineering notes and existing criteria
 
 ## Description
 

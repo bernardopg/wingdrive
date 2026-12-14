@@ -1,16 +1,30 @@
 ---
 id: INTG-032
-title: Google OAuth app verification external process
+title: "Track Google OAuth verification separately from code"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: High
-milestone: M5
-sprint: S08
+priority: Medium
+milestone: M8
+sprint: S16
 tags: [integrations, google, oauth, blocked, external]
 related_tasks: [INTG-003, CLOUD-004]
-last_updated: 2026-11-22
+last_updated: 2026-12-14
+whitepaper: Section 4.10
+depends_on: [INTG-001]
 ---
+
+## Outcome
+
+Document requested scopes, user-facing consent, privacy links and required owner actions. Keep live submission explicit.
+
+Prerequisites: [INTG-001](../core/INTG-001-google-cloud-project-and-oauth-client-bundled-in-release-bui.md).
+
+## Acceptance test
+
+- [ ] Record a dated provider decision or outstanding requirement and show the effect on new users without treating test-account login as approval.
+
+## Engineering notes and existing criteria
 
 ## Description
 

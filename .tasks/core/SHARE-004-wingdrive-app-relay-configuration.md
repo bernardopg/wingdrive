@@ -1,16 +1,27 @@
 ---
 id: SHARE-004
-title: Custom wingdrive.app Relay Configuration
+title: "Validate a user-configured relay endpoint"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
-priority: High
-tags: [sharing, networking, iroh, relay, cloud, upstream-backlog]
+priority: Medium
+tags: [sharing, networking, iroh, relay, cloud]
 related_tasks: [CLOUD-002, NET-001]
-milestone: M4
-sprint: S07
-last_updated: 2026-10-16
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
 ---
+
+## Outcome
+
+Keep relay configuration isolated per profile. Explain which data reaches the service and require authenticated transport.
+
+## Acceptance test
+
+- [ ] Use a local test relay, then replace it with an unreachable one. Verify explicit failure without silently switching to a public relay.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -38,9 +49,3 @@ Replace Iroh's default relay with wingdrive.app-operated relays for hosted WingD
 ## Notes
 
 `CLOUD-002` is re-scoped: rather than building a store-and-forward relay, wingdrive.app operates standard Iroh relays. The asynchronous coordination need is satisfied at the share-registry layer instead (see SHARE-008).
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.
