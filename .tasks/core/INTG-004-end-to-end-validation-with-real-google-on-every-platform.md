@@ -1,16 +1,32 @@
 ---
 id: INTG-004
-title: End-to-end validation with real Google on every platform
-status: In Progress
+title: "Validate Google authorization and file access per platform"
+status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: High
-milestone: M5
-sprint: S06
-tags: [integrations, google, testing, linux, windows, macos]
-last_updated: 2026-12-08
+milestone: M8
+sprint: S16
+tags: [integrations, google, testing, linux, windows, macos, partial]
+last_updated: 2026-12-14
 related_tasks: [CLOUD-004, TAURI-012]
+whitepaper: Section 4.10
+depends_on: [INTG-001]
 ---
+
+## Outcome
+
+Use an authorized test account and isolated folder for each claimed client. Keep provider approval separate from implementation.
+
+Prerequisites: [INTG-001](../core/INTG-001-google-cloud-project-and-oauth-client-bundled-in-release-bui.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Record a read, reversible write where permitted, token refresh, revocation and reconnect. Explicitly mark clients lacking real account evidence.
+
+## Engineering notes and existing criteria
 
 ## Description
 

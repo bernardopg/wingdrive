@@ -1,16 +1,28 @@
 ---
 id: MEDIA-000
-title: Media Viewer
-status: In Progress
+title: "Keep preview and file identity in sync"
+status: To Do
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [media, viewer, photos, videos, upstream-backlog]
-whitepaper: N/A
-last_updated: 2026-12-13
-milestone: M5
-sprint: S10
+tags: [media, viewer, photos, videos, partial]
+whitepaper: Section 4.1
+last_updated: 2026-12-14
+milestone: M9
+sprint: S18
 ---
+
+## Outcome
+
+Use the existing viewer and sidecar paths for images, video and unavailable files.
+
+Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Switch selections rapidly, revoke access and reopen offline. A stale frame must never appear under a different filename.
+
+## Engineering notes and existing criteria
 
 Quick tag actions and slideshow mode shipped (commits 577c1d56c, f26665d27). Favorite action and Live Photo playback still pending.
 

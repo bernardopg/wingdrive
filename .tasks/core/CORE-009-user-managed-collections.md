@@ -1,16 +1,29 @@
 ---
 id: CORE-009
-title: User-Managed Collections
+title: "Keep manual collections stable across moves"
 status: To Do
 assignee: bernardopg
 parent: CORE-000
-priority: Low
-tags: [core, vdfs, collections, organization, upstream-backlog]
+priority: Medium
+tags: [core, vdfs, collections, organization]
 whitepaper: Section 4.1
 milestone: M5
-sprint: S14
-last_updated: 2026-10-16
+sprint: S11
+last_updated: 2026-12-14
+depends_on: [SRCH-002]
 ---
+
+## Outcome
+
+Store membership using durable identities and distinguish missing members from deleted files.
+
+Prerequisites: [SRCH-002](../interface/SRCH-002-save-and-reuse-explorer-searches.md).
+
+## Acceptance test
+
+- [ ] Rename and move a member, then remove the collection. The file remains intact and membership never leaks to a second library.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -29,9 +42,3 @@ Implement the ability for users to save selections of files into persistent coll
 - [ ] A user can add files and directories to a collection.
 - [ ] A user can view the contents of a collection.
 - [ ] A user can remove items from a collection.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

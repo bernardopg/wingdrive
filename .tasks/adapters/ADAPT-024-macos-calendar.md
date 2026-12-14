@@ -1,16 +1,29 @@
 ---
 id: ADAPT-024
-title: "macOS Calendar adapter"
+title: "Preserve calendar recurrence and time zones"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Low
-milestone: M5
-sprint: S09
+priority: Medium
+milestone: M8
+sprint: S19
 tags: [adapters]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Import selected calendars with stable series and instance IDs. Keep private calendar boundaries visible.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Replay daylight-saving changes, a moved occurrence and a cancelled event. Confirm the next sync updates only affected instances.
+
+## Engineering notes and existing criteria
 
 ## Description
 

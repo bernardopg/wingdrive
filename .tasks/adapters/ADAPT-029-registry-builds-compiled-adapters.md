@@ -1,17 +1,30 @@
 ---
 id: ADAPT-029
-title: "Registry CI builds compiled adapters from the pinned commit"
+title: "Build registry binaries from pinned source"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Medium
-milestone: M5
-sprint: S09
+priority: High
+milestone: M8
+sprint: S19
 tags: [adapters, store, ci, security]
 depends_on: [ADAPT-007, ADAPT-008]
 related_tasks: [ADAPT-001]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Tie the compiled artifact to its reviewed commit, platform, checksum and declared permissions.
+
+Prerequisites: [ADAPT-007](../adapters/ADAPT-007-registry-review-bots.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Rebuild the same commit on a clean runner, reject a mismatched digest and verify that failed builds cannot replace the trusted index.
+
+## Engineering notes and existing criteria
 
 ## Description
 

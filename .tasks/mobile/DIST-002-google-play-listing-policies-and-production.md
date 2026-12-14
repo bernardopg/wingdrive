@@ -1,16 +1,30 @@
 ---
 id: DIST-002
-title: "Google Play: store listing, policy declarations and production release"
+title: "Prepare bilingual Play listing and privacy disclosures"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: High
-milestone: M5
-sprint: S10
+priority: Medium
+milestone: M3
+sprint: S14
 tags: [android, google-play, policy, privacy]
 related_tasks: [DIST-001, MOB-020, INTG-002]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [DIST-001]
 ---
+
+## Outcome
+
+Map each requested permission and data declaration to behavior in the release build.
+
+Prerequisites: [DIST-001](../mobile/DIST-001-google-play-account-signing-and-closed-test.md).
+
+## Acceptance test
+
+- [ ] Check screenshots and copy in both locales. Record console validation and resolve discrepancies before submitting the listing.
+
+## Engineering notes and existing criteria
 
 ## Description
 

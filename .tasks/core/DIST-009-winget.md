@@ -1,16 +1,27 @@
 ---
 id: DIST-009
-title: "winget: manifest in microsoft/winget-pkgs and updates from the release workflow"
+title: "Install and upgrade WingDrive through winget"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: Medium
-milestone: M5
-sprint: S08
+priority: High
+milestone: M3
+sprint: S12
 tags: [windows, winget, distribution, ci]
 related_tasks: [REL-002, TAURI-016]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Generate the manifest from the published installer and checksums. Verify the package identity and upstream acceptance requirements.
+
+## Acceptance test
+
+- [ ] Install on a clean Windows profile, upgrade from the prior stable build and uninstall. Confirm that library data survives and installer hashes match.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,16 +1,29 @@
 ---
 id: VOL-002
-title: Automatic Volume Classification
+title: "Classify volumes with confidence and overrides"
 status: To Do
 assignee: bernardopg
 parent: VOL-000
 priority: Medium
-tags: [volume, classification, automation, upstream-backlog]
-whitepaper: Section 4.8
-milestone: M5
-sprint: S13
-last_updated: 2026-10-16
+tags: [volume, classification, automation]
+whitepaper: Section 4.9
+milestone: M6
+sprint: S10
+last_updated: 2026-12-14
+depends_on: [VOL-001]
 ---
+
+## Outcome
+
+Combine OS metadata and optional bounded probes. Explain the signal behind every suggested class.
+
+Prerequisites: [VOL-001](../core/VOL-001-volume-physicalclass-and-location-logicalclass.md).
+
+## Acceptance test
+
+- [ ] Exercise SSD, USB bridge, network mount and missing metadata. An explicit override survives remount and a read-only volume gets no write benchmark.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +41,3 @@ Implement the logic for automatic classification of a Volume's `PhysicalClass`. 
 - [ ] The system can run performance benchmarks on a Volume.
 - [ ] The system can automatically assign a `PhysicalClass` to a Volume based on the benchmark results.
 - [ ] The user can manually change the `PhysicalClass` of a Volume.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

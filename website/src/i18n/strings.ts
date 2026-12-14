@@ -166,11 +166,11 @@ const en = {
 		eyebrow: "Roadmap",
 		title: "Where we are, where we're going",
 		items: [
-			{ m: "M1", s: "Done", t: "A reliable desktop file manager on Linux, from a production bundle." },
-			{ m: "M2", s: "Done", t: "The default file manager on Linux: dual-pane Explorer and a full day of use without falling back." },
-			{ m: "M3", s: "Now", t: "Desktop releases for Windows and macOS. Signed updates already ship for Linux and Windows, and macOS has a preview .dmg." },
-			{ m: "M4", s: "Later", t: "File sync between devices, public sharing links, Wingdrop to nearby devices, Tailscale." },
-			{ m: "M5", s: "Later", t: "Semantic search, WASM extensions, encryption at rest, Android improvements and iOS releases." },
+			{ m: "M1–2", s: "Done", t: "Linux desktop integration and a dual-pane Explorer." },
+			{ m: "M3 + M5", s: "Now", t: "Reliable installs and upgrades. Measure indexing costs and explain search options." },
+			{ m: "M4", s: "Next", t: "Find files from an offline device and recover a verified copy when it reconnects." },
+			{ m: "M6–7", s: "Next", t: "Protect the last copy, restore libraries and revoke shared access." },
+			{ m: "M8–9", s: "Later", t: "Expand storage providers, imports, extensions and local assistance with explicit permissions." },
 		],
 	},
 	cta: {
@@ -588,11 +588,11 @@ const pt: Strings = {
 		eyebrow: "Roadmap",
 		title: "Onde estamos, para onde vamos",
 		items: [
-			{ m: "M1", s: "Feito", t: "Um gerenciador de arquivos confiável no Linux, a partir de um bundle de produção." },
-			{ m: "M2", s: "Feito", t: "O gerenciador de arquivos padrão no Linux: Explorer em dois painéis e um dia inteiro de uso sem voltar ao antigo." },
-			{ m: "M3", s: "Agora", t: "Releases desktop para Windows e macOS. Linux e Windows já têm atualização assinada, e o macOS tem um .dmg de prévia." },
-			{ m: "M4", s: "Depois", t: "Sincronização de arquivos entre dispositivos, links públicos, Wingdrop para dispositivos próximos, Tailscale." },
-			{ m: "M5", s: "Depois", t: "Busca semântica, extensões WASM, criptografia em repouso, melhorias no Android e lançamento para iOS." },
+			{ m: "M1–2", s: "Feito", t: "Integração ao desktop Linux e Explorer com dois painéis." },
+			{ m: "M3 + M5", s: "Agora", t: "Instalação e atualização confiáveis. Medir o custo da indexação e explicar as opções de busca." },
+			{ m: "M4", s: "A seguir", t: "Encontrar arquivos de um aparelho offline e recuperar uma cópia verificada ao reconectar." },
+			{ m: "M6–7", s: "A seguir", t: "Proteger a última cópia, restaurar bibliotecas e revogar acessos compartilhados." },
+			{ m: "M8–9", s: "Depois", t: "Ampliar provedores, importações, extensões e assistência local com permissões explícitas." },
 		],
 	},
 	cta: {

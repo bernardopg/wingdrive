@@ -1,16 +1,32 @@
 ---
 id: COV-13
-title: "S08 carryover: coverage closure on merged-main same-SHA evidence"
-status: In Progress
+title: "Collect comparable coverage on merged main"
+status: To Do
 assignee: bernardopg
 parent: COV-00
-priority: High
+priority: Medium
 milestone: M3
-sprint: S08
-tags: [coverage, testing, ci, carryover]
+sprint: S13
+tags: [coverage, testing, ci, carryover, partial]
 related_tasks: [COV-00, COV-11, COV-12]
-last_updated: 2026-12-02
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [COV-07, COV-08, COV-09, COV-11]
 ---
+
+## Outcome
+
+Preserve the original baseline and collect all four reports on one revision for each run.
+
+Prerequisites: [COV-07](../testing/COV-07-desktop-native.md), [COV-08](../testing/COV-08-desktop-react.md), [COV-09](../testing/COV-09-cli-unit-contracts.md), [COV-11](../testing/COV-11-coverage-ratchet.md).
+
+Resume from the evidence below. This work was partially complete in S08 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Link three consecutive passing runs, including exclusions, runner versions and raw denominators. A missing platform blocks closure.
+
+## Engineering notes and existing criteria
 
 ## Description
 

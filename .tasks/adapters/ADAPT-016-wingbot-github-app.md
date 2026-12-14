@@ -1,16 +1,29 @@
 ---
 id: ADAPT-016
-title: "Wingbot GitHub App"
-status: In Progress
+title: "Scope Wingbot registry automation"
+status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: High
-milestone: M5
-sprint: S06
-tags: [adapters, automation, github, bot]
+priority: Medium
+milestone: M8
+sprint: S19
+tags: [adapters, automation, github, bot, partial]
 related_tasks: [ADAPT-007, ADAPT-017]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Document the minimum GitHub App permissions and installation scope for its intended registry workflows.
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Use a test repository to replay a webhook and revoke installation. Verify idempotence and absence of credentials in job logs.
+
+## Engineering notes and existing criteria
 
 ## Description
 

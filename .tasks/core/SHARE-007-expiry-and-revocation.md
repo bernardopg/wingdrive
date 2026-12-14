@@ -1,15 +1,29 @@
 ---
 id: SHARE-007
-title: Share Expiry & Revocation Enforcement
+title: "Enforce expiry and revocation across reconnection"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
 priority: Medium
-tags: [sharing, lifecycle, upstream-backlog]
-milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+tags: [sharing, lifecycle]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-003]
 ---
+
+## Outcome
+
+Centralize authorization for opening and continuing a guest stream. Record the revocation decision durably.
+
+Prerequisites: [SHARE-003](../core/SHARE-003-share-crud-ops.md).
+
+## Acceptance test
+
+- [ ] Use a controlled clock at expiry, revoke mid-transfer and retry from an offline peer. Reject stale state after restart and bound in-flight data.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -29,9 +43,3 @@ Enforce share lifecycle end-to-end: expiry, manual revocation, and propagation t
 - [ ] Manually revoked shares close in-flight sessions within seconds
 - [ ] wingdrive.app registry is updated within seconds of revoke or expiry (when core is online)
 - [ ] Offline core: shares are unreachable, link resolution fails cleanly
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

@@ -1,16 +1,28 @@
 ---
 id: UI-001
-title: Core Component Primitives
-status: In Progress
+title: "Standardize keyboard and focus behavior of shared controls"
+status: To Do
 assignee: bernardopg
 parent: UI-000
-priority: High
-tags: [ui, components, design-system, upstream-backlog]
+priority: Medium
+tags: [ui, components, design-system, partial]
 whitepaper: N/A
-last_updated: 2026-10-16
-milestone: M5
-sprint: S09
+last_updated: 2026-12-14
+milestone: M3
+sprint: S11
 ---
+
+## Outcome
+
+Start with dialogs and menus used in destructive actions. Document disabled and pending states.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Test tab order, Escape, focus restoration and double submission using the production components with long translations.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -57,9 +69,3 @@ Build a complete set of reusable UI primitives in @wingdrive/primitives that fol
 - [ ] All components keyboard accessible
 - [ ] All components follow V2 rounded style
 - [ ] Documented in Storybook or docs
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

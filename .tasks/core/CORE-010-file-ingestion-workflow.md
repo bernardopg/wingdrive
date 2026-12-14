@@ -1,16 +1,29 @@
 ---
 id: CORE-010
-title: File Ingestion Workflow
+title: "Preview incoming batches before ingestion"
 status: To Do
 assignee: bernardopg
 parent: CORE-000
-priority: High
-tags: [core, vdfs, ingestion, workflow, upstream-backlog]
-whitepaper: Section 4.4.7
-milestone: M5
-sprint: S10
-last_updated: 2026-10-16
+priority: Medium
+tags: [core, vdfs, ingestion, workflow]
+whitepaper: Section 4.4
+milestone: M8
+sprint: S19
+last_updated: 2026-12-14
+depends_on: [ADAPT-030]
 ---
+
+## Outcome
+
+Separate provider reads, duplicate detection, destination approval and durable cursor advancement.
+
+Prerequisites: [ADAPT-030](../adapters/ADAPT-030-source-search-follow-ups.md).
+
+## Acceptance test
+
+- [ ] Cancel midway and retry an import containing duplicates. Every accepted record has one provenance link and failed records remain retryable.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +41,3 @@ Implement the "Ingest Location" workflow, which provides a quarantine zone for n
 - [ ] A user can configure an Ingest Location.
 - [ ] New files uploaded to the Ingest Location are processed according to the configured workflow.
 - [ ] Processed files are moved to their final destination in the library.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

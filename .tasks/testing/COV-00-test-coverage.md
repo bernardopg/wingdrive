@@ -1,15 +1,28 @@
 ---
 id: COV-00
-title: "Epic: Aumentar cobertura de testes do core, desktop e CLI"
-status: In Progress
+title: "Close measured coverage gaps on one revision"
+status: To Do
 assignee: bernardopg
 parent: DEV-000
-priority: High
+priority: Medium
 milestone: M3
-sprint: S06
-tags: [epic, coverage, testing, core, desktop, cli]
-last_updated: 2026-12-03
+sprint: S13
+tags: [epic, coverage, testing, core, desktop, cli, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
 ---
+
+## Outcome
+
+Coordinate the component inventory, regression tests and report collectors. Keep existing percentage targets and exclusions visible.
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Link reports for all four components from the same merged revision. Missing reports or a failed collector cannot count as passing.
+
+## Engineering notes and existing criteria
 
 ## Description
 

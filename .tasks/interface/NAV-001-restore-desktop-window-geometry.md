@@ -1,23 +1,30 @@
 ---
 id: NAV-001
-title: Restore desktop window geometry
+title: "Restore window geometry on available monitors"
 status: To Do
 assignee: bernardopg
 parent: NAV-000
 priority: Medium
-milestone: M5
+milestone: M3
 tags: []
 last_updated: 2026-12-14
-sprint: S12
+sprint: S11
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Save bounds per window and constrain restoration to the current work area.
+
+## Acceptance test
+
+- [ ] Disconnect a monitor and change scaling before restart. Every title bar remains reachable and maximize state survives.
+
+## Engineering notes and existing criteria
 
 ## Description
 
 Persist window placement separately from tab navigation.
-
-## Implementation Steps
-
-- [ ] Add the user flow and regression tests described in the acceptance criteria.
 
 ## Acceptance Criteria
 

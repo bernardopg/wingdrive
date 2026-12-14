@@ -1,16 +1,29 @@
 ---
 id: LOC-005
-title: "Virtual Locations via Pure Hierarchical Model"
+title: "Project virtual locations without duplicating entries"
 status: To Do
 assignee: bernardopg
 parent: LOC-000
-priority: High
-tags: [core, vdfs, database, refactor, upstream-backlog]
-whitepaper: "Section 4.1.2, 4.3"
-milestone: M5
-sprint: S11
-last_updated: 2026-10-16
+priority: Medium
+tags: [core, vdfs, database, refactor]
+whitepaper: Section 4.1
+milestone: M6
+sprint: S10
+last_updated: 2026-12-14
+depends_on: [INDEX-008]
 ---
+
+## Outcome
+
+Define membership, addressing and permission inheritance over existing indexed roots.
+
+Prerequisites: [INDEX-008](../core/INDEX-008-nested-locations-support.md).
+
+## Acceptance test
+
+- [ ] Move a source and remove a virtual view. The underlying bytes and tags survive. Reject cycles and prevent navigation outside the authorized scope.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -31,9 +44,3 @@ A "Location" should not be a rigid, physical path on a disk. It should be a virt
 - [ ] The `relative_path` column is successfully removed from the database schema.
 - [ ] Path reconstruction for files is performant, leveraging the `directory_paths` cache.
 - [ ] [cite_start]Moving a directory correctly updates its path in the cache and triggers a background job to update descendant paths[cite: 5562].
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

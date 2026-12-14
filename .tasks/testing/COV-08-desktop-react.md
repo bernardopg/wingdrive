@@ -1,15 +1,31 @@
 ---
 id: COV-08
-title: "Cobrir fluxos do Explorer e sidebar na interface React"
-status: In Progress
+title: "Exercise Explorer and sidebar behavior through React"
+status: To Do
 assignee: bernardopg
 parent: COV-00
-priority: High
+priority: Medium
 milestone: M3
-sprint: S06
-tags: [coverage, testing, desktop]
-last_updated: 2026-12-03
+sprint: S13
+tags: [coverage, testing, desktop, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [COV-01]
 ---
+
+## Outcome
+
+Mount the real components with isolated client data, including delayed responses and both locales.
+
+Prerequisites: [COV-01](../testing/COV-01-baseline-and-inventory.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Check keyboard navigation, stale selections and error recovery. Publish the interface report against the 60% target.
+
+## Engineering notes and existing criteria
 
 ## Description
 

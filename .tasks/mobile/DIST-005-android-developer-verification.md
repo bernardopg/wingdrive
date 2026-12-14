@@ -1,16 +1,30 @@
 ---
 id: DIST-005
-title: "Android developer verification: register com.wingdrive.app and its signing keys"
+title: "Verify the Android package and developer identity"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
-milestone: M5
-sprint: S11
+milestone: M3
+sprint: S14
 tags: [android, distribution, signing, policy]
 related_tasks: [DIST-001, DIST-006]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [DIST-001]
 ---
+
+## Outcome
+
+Track account approval and app registration separately from build signing.
+
+Prerequisites: [DIST-001](../mobile/DIST-001-google-play-account-signing-and-closed-test.md).
+
+## Acceptance test
+
+- [ ] Record non-secret confirmation for the exact package and signer. Test a supported install path and document any regional restriction.
+
+## Engineering notes and existing criteria
 
 ## Description
 

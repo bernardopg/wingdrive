@@ -1,14 +1,27 @@
 ---
 id: MOB-000
-title: "Mobile app: functional Android, fast dev loop and Tauri parity"
-status: In Progress
+title: "Define tested mobile capabilities by distribution channel"
+status: To Do
 assignee: bernardopg
-priority: High
-milestone: M5
-sprint: S09
-tags: [epic, mobile, android, ios]
-last_updated: 2026-10-17
+priority: Medium
+milestone: M3
+sprint: S14
+tags: [epic, mobile, android, ios, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Separate Android support from iOS preview and retain the distinction between simulator and physical hardware.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Record launch, pairing, offline browsing and an upgrade on each claimed device family with version and signing provenance.
+
+## Engineering notes and existing criteria
 
 ## Description
 

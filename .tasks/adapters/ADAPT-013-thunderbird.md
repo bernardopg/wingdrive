@@ -1,17 +1,30 @@
 ---
 id: ADAPT-013
-title: "Thunderbird local mail adapter"
+title: "Index selected Thunderbird mail folders locally"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: High
-milestone: M5
-sprint: S07
+priority: Medium
+milestone: M8
+sprint: S19
 tags: [adapters, mail, thunderbird]
 depends_on: [ADAPT-004, ADAPT-008]
 related_tasks: [ADAPT-020]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Read test mail stores without changing message flags or collecting account credentials. Define message and attachment identity.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Replay duplicate Message-IDs, moved folders and a malformed message. Verify stable IDs, skipped-item reporting and no source writes.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,15 +1,29 @@
 ---
 id: NET-004
-title: First-Class Tailscale Support
+title: "Verify private-network peer routing"
 status: To Do
 assignee: bernardopg
 parent: NET-000
 priority: Medium
-tags: [networking, tailscale, p2p, discovery, upstream-backlog]
+tags: [networking, tailscale, p2p, discovery]
 milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+sprint: S09
+last_updated: 2026-12-14
+whitepaper: Section 4.5
+depends_on: [FSYNC-007]
 ---
+
+## Outcome
+
+Compare direct discovery and explicitly configured tailnet peers using the same library and device identities.
+
+Prerequisites: [FSYNC-007](../core/FSYNC-007-two-host-fetch.md).
+
+## Acceptance test
+
+- [ ] Switch routes during a fetch. Verify one peer identity and one digest. Removing the route must surface offline state without silently publishing a service.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -69,9 +83,3 @@ When two nodes are on the same Tailscale network, direct UDP connectivity alread
 - [ ] The network settings UI exposes the transport mode option.
 - [ ] Pairing works correctly in tailscale mode (mDNS or Tailscale discovery path).
 - [ ] Graceful fallback: if Tailscale is not running, warn the user and suggest switching to `auto` mode.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

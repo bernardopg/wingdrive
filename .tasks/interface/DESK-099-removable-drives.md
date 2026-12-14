@@ -1,15 +1,31 @@
 ---
 id: DESK-099
-title: Removable drives mount on plug, show under Volumes and eject from the sidebar (Linux)
-status: In Progress
+title: "Validate hotplug and safe eject on desktop"
+status: To Do
 assignee: bernardopg
 parent: DESK-000
 priority: High
 milestone: M3
-sprint: S06
-tags: [desktop, linux, volumes, udisks, sidebar]
-last_updated: 2026-12-05
+sprint: S11
+tags: [desktop, linux, volumes, udisks, sidebar, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [DESK-104]
 ---
+
+## Outcome
+
+Recheck the existing volume UI and mount policy with removable and fixed drives. Treat prior simulated results separately from hotplug proof.
+
+Prerequisites: [DESK-104](../interface/DESK-104-distinguish-fixed-linux-mounts-from-removable.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Capture plug, mount, busy eject, safe eject and reconnect on Linux. Verify a single row, stable identity and no mount of a fixed system partition.
+
+## Engineering notes and existing criteria
 
 ## Description
 

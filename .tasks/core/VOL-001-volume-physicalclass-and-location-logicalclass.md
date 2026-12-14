@@ -1,16 +1,26 @@
 ---
 id: VOL-001
-title: Volume PhysicalClass and Location LogicalClass
+title: "Separate physical media from storage intent"
 status: To Do
 assignee: bernardopg
 parent: VOL-000
 priority: High
-tags: [volume, storage-tiering, classification, upstream-backlog]
-whitepaper: Section 4.8
-milestone: M5
-sprint: S12
-last_updated: 2026-10-16
+tags: [volume, storage-tiering, classification]
+whitepaper: Section 4.9
+milestone: M6
+sprint: S10
+last_updated: 2026-12-14
 ---
+
+## Outcome
+
+Describe detected media and user-selected location policy independently. Preserve unknown values and existing library identities through migration.
+
+## Acceptance test
+
+- [ ] Round-trip a mixed library with two partitions and an offline USB disk. Changing intent cannot move files or change a volume fingerprint.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +38,3 @@ Implement the `PhysicalClass` for Volumes and `LogicalClass` for Locations. This
 - [ ] The `PhysicalClass` and `LogicalClass` enums are defined.
 - [ ] The system can correctly identify the `PhysicalClass` of a Volume.
 - [ ] A user can assign a `LogicalClass` to a Location.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

@@ -1,17 +1,30 @@
 ---
 id: ADAPT-028
-title: "Related records of a source item in the app"
+title: "Navigate related source records"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
 priority: Medium
-milestone: M5
-sprint: S09
+milestone: M8
+sprint: S19
 tags: [adapters, interface, archive]
-depends_on: [ADAPT-004, ADAPT-005]
+depends_on: [ADAPT-004, ADAPT-005, ADAPT-030]
 related_tasks: [ADAPT-010, ADAPT-012, ADAPT-014]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Define relation labels, direction and scope. Preserve the current query and selection when returning.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-005](../adapters/ADAPT-005-store-ui.md), [ADAPT-030](../adapters/ADAPT-030-source-search-follow-ups.md).
+
+## Acceptance test
+
+- [ ] Use a cyclic thread, deleted parent and inaccessible source. Bound traversal and prevent unauthorized previews.
+
+## Engineering notes and existing criteria
 
 ## Description
 

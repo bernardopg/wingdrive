@@ -1,16 +1,29 @@
 ---
 id: ADAPT-020
-title: "Gmail adapter"
+title: "Import authorized Gmail labels incrementally"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Low
-milestone: M5
-sprint: S09
+priority: Medium
+milestone: M8
+sprint: S19
 tags: [adapters]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Limit the first import to selected labels and read-only access. Persist the account-specific history cursor.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Expire the cursor, change labels and retry. Preserve a single record per message and prevent an account switch from exposing earlier data.
+
+## Engineering notes and existing criteria
 
 ## Description
 

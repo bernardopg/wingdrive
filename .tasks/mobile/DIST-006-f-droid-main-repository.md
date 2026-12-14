@@ -1,16 +1,30 @@
 ---
 id: DIST-006
-title: "F-Droid: build recipe in fdroiddata and inclusion in the main repository"
+title: "Prepare a reproducible F-Droid variant"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
-milestone: M5
-sprint: S11
+milestone: M3
+sprint: S14
 tags: [android, f-droid, reproducible-builds, distribution]
 related_tasks: [MOB-018, MOB-020, DIST-005]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [MOB-018]
 ---
+
+## Outcome
+
+Inventory binary dependencies, service requirements and signing differences from the direct APK.
+
+Prerequisites: [MOB-018](../mobile/MOB-018-floss-qr-scanner-without-play-services.md).
+
+## Acceptance test
+
+- [ ] Build from a pinned source tarball without proprietary service dependencies. Demonstrate offline launch and pairing and link the recipe review.
+
+## Engineering notes and existing criteria
 
 ## Description
 

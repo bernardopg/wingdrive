@@ -1,15 +1,28 @@
 ---
 id: MOB-005
-title: "Android manifest hardening: backup and unused permissions"
-status: In Progress
+title: "Validate the effective release manifest"
+status: To Do
 assignee: bernardopg
 parent: MOB-000
 priority: High
-milestone: M5
-sprint: S09
-tags: [mobile, android, security]
-last_updated: 2026-10-28
+milestone: M3
+sprint: S14
+tags: [mobile, android, security, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Existing source manifest changes need confirmation after all Android dependencies merge their permissions.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Inspect merged release manifest and packaged APK. Verify backup is disabled and debug overlay and recording permissions are absent. Exercise pairing without those permissions.
+
+## Engineering notes and existing criteria
 
 ## Description
 

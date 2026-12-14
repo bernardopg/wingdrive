@@ -1,16 +1,29 @@
 ---
 id: VOL-005
-title: "Mobile as a Virtual Volume"
+title: "Import selected mobile files through a virtual volume"
 status: To Do
 assignee: bernardopg
 parent: VOL-000
-priority: High
-tags: [feature, import, ios, volume, macos, upstream-backlog]
-whitepaper: "Section 4.3.5"
-milestone: M5
-sprint: S12
-last_updated: 2026-10-16
+priority: Medium
+tags: [feature, import, ios, volume, macos]
+whitepaper: Section 4.10
+milestone: M9
+sprint: S18
+last_updated: 2026-12-14
+depends_on: [FSYNC-007]
 ---
+
+## Outcome
+
+Preserve mobile device identity and explicit selection. Keep the first flow read-only on the phone.
+
+Prerequisites: [FSYNC-007](../core/FSYNC-007-two-host-fetch.md).
+
+## Acceptance test
+
+- [ ] Disconnect during import, reconnect and retry. Compare full digests, avoid duplicate imports and verify unchanged originals.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -31,9 +44,3 @@ Implement a feature for the macOS build that detects a physically connected iPho
 - [ ] The contents of the iPhone's camera roll (photos and videos) are displayed correctly.
 - [ ] A user can select items from the iPhone volume and import them into a standard WingDrive Location.
 - [ ] The import operation shows progress and is resumable, like other WingDrive jobs.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

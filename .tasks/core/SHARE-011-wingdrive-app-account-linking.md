@@ -1,15 +1,29 @@
 ---
 id: SHARE-011
-title: wingdrive.app Account Linking
+title: "Link an optional registry account"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
-priority: High
-tags: [sharing, cloud, accounts, auth, upstream-backlog]
-milestone: M4
-sprint: S08
-last_updated: 2026-10-16
+priority: Medium
+tags: [sharing, cloud, accounts, auth]
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SHARE-004]
 ---
+
+## Outcome
+
+Scope account credentials to the selected profile and define disconnect behavior before enabling publication.
+
+Prerequisites: [SHARE-004](../core/SHARE-004-wingdrive-app-relay-configuration.md).
+
+## Acceptance test
+
+- [ ] Simulate consent rejection, refresh failure and unlink. Verify another profile cannot reuse tokens and private local access still works.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -29,9 +43,3 @@ Link a desktop device to an wingdrive.app account so shares can be created, publ
 - [ ] Linked device can create and publish shares
 - [ ] User can unlink without affecting other linked devices
 - [ ] Compromised device sessions can be revoked from wingdrive.app; the desktop UI surfaces the linked-device list
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

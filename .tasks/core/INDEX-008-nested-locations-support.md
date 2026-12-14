@@ -1,16 +1,30 @@
 ---
 id: INDEX-008
-title: Nested Locations Support
+title: "Define ownership for nested indexed folders"
 status: To Do
 assignee: bernardopg
 priority: Medium
-tags: [indexing, locations, architecture, sync, upstream-backlog]
-last_updated: 2026-10-16
+tags: [indexing, locations, architecture, sync]
+last_updated: 2026-12-14
 parent: INDEX-000
 related_tasks: [CORE-001, LSYNC-010, LOC-000]
-milestone: M5
-sprint: S12
+milestone: M6
+sprint: S10
+whitepaper: Section 4.3
+depends_on: [INDEX-009]
 ---
+
+## Outcome
+
+Choose one watcher and an explicit indexing rule precedence for overlapping roots. Preserve the shared file identity when removing a location.
+
+Prerequisites: [INDEX-009](../core/INDEX-009-stale-file-detection.md).
+
+## Acceptance test
+
+- [ ] Add parent and child in either order, change exclusions, then remove each independently. Counts, search results and tags must agree after restart.
+
+## Engineering notes and existing criteria
 
 # Nested Locations Support (Entry Reuse Architecture)
 
@@ -855,9 +869,3 @@ Photos (/Users/jamespine/Pictures)
 - **Dynamic nesting**: Auto-detect and suggest nested locations
 - **Cross-device virtual views**: Read-only "nested" views of remote device locations
 - **Location templates**: Predefined nesting structures for common use cases
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

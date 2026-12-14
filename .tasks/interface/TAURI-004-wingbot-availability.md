@@ -1,15 +1,28 @@
 ---
 id: TAURI-004
-title: Make Wingbot Availability Explicit
-status: In Progress
+title: "Explain Wingbot availability before use"
+status: To Do
 assignee: bernardopg
 parent: TAURI-000
-priority: High
-milestone: M5
-sprint: S09
-tags: [tauri, wingbot, integration, upstream-backlog]
-last_updated: 2026-10-16
+priority: Medium
+milestone: M3
+sprint: S11
+tags: [tauri, wingbot, integration, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Resolve whether Wingbot can run in the current build, library and user configuration.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Test missing runtime, disabled setting and enabled service. An unavailable action explains how to recover without sending content.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -31,9 +44,3 @@ The tracked fallback `@wingbot/api-client` returns empty data and successful no-
 - Typecheck and the production Vite build pass without the private repository.
 - The private `wingbot/packages/api-client` repository is absent on this system, so the real-runtime contract remains pending.
 - All criteria implementable without the private repository are complete (commit 6ccd013bb). The remaining contract test is blocked on access to `wingbot/packages/api-client`; reassign or unblock to finish.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

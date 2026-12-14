@@ -1,16 +1,30 @@
 ---
 id: INTG-009
-title: "Google Photos: choose albums and show upload progress"
+title: "Choose photo albums and report upload state"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: Low
-milestone: M5
-sprint: S14
+priority: Medium
+milestone: M8
+sprint: S16
 tags: [integrations, google, photos, ux]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [CLOUD-004]
+whitepaper: Section 4.10
+depends_on: [INTG-004]
 ---
+
+## Outcome
+
+Separate album selection, photo upload and album association. Explain provider limits in the UI.
+
+Prerequisites: [INTG-004](../core/INTG-004-end-to-end-validation-with-real-google-on-every-platform.md).
+
+## Acceptance test
+
+- [ ] Test an interrupted batch, duplicate retry and revoked album access. Show per-item failures and avoid a second upload for a confirmed photo.
+
+## Engineering notes and existing criteria
 
 ## Description
 

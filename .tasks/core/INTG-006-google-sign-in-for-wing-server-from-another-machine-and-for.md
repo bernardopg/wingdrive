@@ -1,16 +1,30 @@
 ---
 id: INTG-006
-title: Google sign-in for wing-server from another machine and for mobile
+title: "Complete remote server sign-in"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: Medium
-milestone: M5
-sprint: S12
+milestone: M8
+sprint: S16
 tags: [integrations, google, oauth, server, mobile]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-001, MOB-000]
+whitepaper: Section 4.10
+depends_on: [INTG-001]
 ---
+
+## Outcome
+
+Define browser callback ownership for a client and server on different machines. Bind each request to its originating session.
+
+Prerequisites: [INTG-001](../core/INTG-001-google-cloud-project-and-oauth-client-bundled-in-release-bui.md).
+
+## Acceptance test
+
+- [ ] Try simultaneous logins, an expired callback and user denial. Credentials must reach only the intended server profile.
+
+## Engineering notes and existing criteria
 
 ## Description
 

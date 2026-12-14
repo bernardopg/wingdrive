@@ -1,16 +1,27 @@
 ---
 id: INTG-020
-title: Integration provider framework
+title: "Define a capability-based provider contract"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: High
-milestone: M5
-sprint: S11
+milestone: M8
+sprint: S16
 tags: [integrations, architecture]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [CLOUD-004]
+whitepaper: Section 4.10
 ---
+
+## Outcome
+
+Use an existing Google flow as the reference and a local fake to prove registration, cancellation and typed errors without vendor-specific settings code.
+
+## Acceptance test
+
+- [ ] Load both providers. Test paginated listing, revoked credentials, rate limiting and a read-only account. No action may appear for an unsupported capability.
+
+## Engineering notes and existing criteria
 
 ## Description
 

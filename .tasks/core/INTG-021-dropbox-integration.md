@@ -1,16 +1,30 @@
 ---
 id: INTG-021
-title: Dropbox integration
+title: "Add Dropbox with resumable listing"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: High
-milestone: M5
-sprint: S11
+priority: Medium
+milestone: M8
+sprint: S17
 tags: [integrations, dropbox, oauth]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Implement cursor-based listing and read-only access before enabling writes. Preserve provider case semantics.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] Exercise cursor reset, shared folder access and a case-only rename. Compare one complete listing with incremental results.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,15 +1,30 @@
 ---
 id: INDEX-000
-title: "Epic: Hybrid Indexing Engine"
-status: In Progress
+title: "Preserve catalog identity across rescans"
+status: To Do
 assignee: bernardopg
-priority: High
-tags: [epic, core, indexing, upstream-backlog]
+priority: Medium
+tags: [epic, core, indexing, partial]
 whitepaper: Section 4.3
-last_updated: 2026-10-16
-milestone: M5
-sprint: S09
+last_updated: 2026-12-14
+milestone: M6
+sprint: S10
+depends_on: [INDEX-009]
 ---
+
+## Outcome
+
+Connect offline recovery, verification and nested root ownership. Keep local and remote availability distinct.
+
+Prerequisites: [INDEX-009](../core/INDEX-009-stale-file-detection.md).
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Compare the incremental catalog with a clean scan after moves, deletion and reconnect. Explain every ID change and check tag retention.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -48,9 +63,3 @@ The hybrid indexing engine is WingDrive's core filesystem discovery and processi
 - **INDEX-010**: Bidirectional UUID Reconciliation - To Do (Critical, blocks FSYNC-003)
 - **INDEX-011**: Rules-Free Ephemeral Scan Mode - To Do (blocks FSYNC-003, FILE-006)
 - **INDEX-012**: Ephemeral Cache Parent Path Deduplication - To Do (correctness fix)
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

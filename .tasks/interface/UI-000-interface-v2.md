@@ -1,14 +1,27 @@
 ---
 id: UI-000
-title: "Epic: Interface V2 Architecture"
-status: In Progress
+title: "Make shared desktop controls predictable"
+status: To Do
 assignee: bernardopg
-priority: High
-tags: [epic, interface, react, upstream-backlog]
-last_updated: 2026-10-16
-milestone: M5
-sprint: S09
+priority: Medium
+tags: [epic, interface, react, partial]
+last_updated: 2026-12-14
+milestone: M3
+sprint: S11
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Exercise the same navigation and file operation paths in Tauri and the browser client.
+
+Resume from the evidence below. This work was partially complete in S09 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Record keyboard-only selection, focus return, visible failure and retry in both locales. Keep platform-only actions hidden where unavailable.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -39,9 +52,3 @@ Complete rewrite of the WingDrive interface using React 19, TypeScript, and a cl
 - [ ] Settings pages functional
 - [ ] Multi-window support
 - [ ] Mobile app integration
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

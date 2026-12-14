@@ -1,16 +1,30 @@
 ---
 id: INTG-023
-title: Nextcloud and ownCloud integration
+title: "Verify Nextcloud and ownCloud interoperability"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: High
-milestone: M5
-sprint: S11
+priority: Medium
+milestone: M8
+sprint: S17
 tags: [integrations, nextcloud, owncloud, webdav, self-hosted]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-024]
 ---
+
+## Outcome
+
+Reuse the WebDAV contract and document server-specific paths, capabilities and locking behavior.
+
+Prerequisites: [INTG-024](../core/INTG-024-generic-webdav-integration.md).
+
+## Acceptance test
+
+- [ ] Run the same Unicode tree on both servers. Capture quota denial and locked-file responses without overwriting a newer revision.
+
+## Engineering notes and existing criteria
 
 ## Description
 

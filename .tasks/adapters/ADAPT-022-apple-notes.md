@@ -1,16 +1,29 @@
 ---
 id: ADAPT-022
-title: "Apple Notes adapter"
+title: "Read Apple Notes with explicit local consent"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
-priority: Low
-milestone: M5
-sprint: S09
+priority: Medium
+milestone: M8
+sprint: S19
 tags: [adapters]
 depends_on: [ADAPT-004, ADAPT-008]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Separate locked notes, attachments and supported database versions. Avoid modifying system-owned data.
+
+Prerequisites: [ADAPT-004](../adapters/ADAPT-004-store-backend.md), [ADAPT-008](../adapters/ADAPT-008-developer-guidelines-and-template.md).
+
+## Acceptance test
+
+- [ ] Test denied access, an unreadable note and a changed attachment. Locked content must remain unavailable in search.
+
+## Engineering notes and existing criteria
 
 ## Description
 

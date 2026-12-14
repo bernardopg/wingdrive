@@ -1,16 +1,27 @@
 ---
 id: MOB-018
-title: "Android: scan pairing QR codes without Google Play Services or ML Kit"
+title: "Pair Android devices without Play Services"
 status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: High
-milestone: M5
-sprint: S09
+priority: Medium
+milestone: M3
+sprint: S14
 tags: [mobile, android, f-droid, dependencies]
 related_tasks: [DIST-006, DIST-007, MOB-019]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Provide a local QR decoding path and a manual fallback when camera access is unavailable.
+
+## Acceptance test
+
+- [ ] Scan a valid invitation on a device without Google services. Reject expired codes and recover from camera denial without losing the session.
+
+## Engineering notes and existing criteria
 
 ## Description
 

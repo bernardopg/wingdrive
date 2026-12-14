@@ -1,16 +1,32 @@
 ---
 id: DIST-001
-title: "Google Play: developer account, app signing key and the 14-day closed test"
-status: In Progress
+title: "Preserve the Android signing identity for Play"
+status: To Do
 assignee: bernardopg
 parent: DIST-000
-priority: High
-milestone: M5
-sprint: S08
-tags: [android, google-play, release, signing]
+priority: Medium
+milestone: M3
+sprint: S14
+tags: [android, google-play, release, signing, partial]
 related_tasks: [MOB-009, REL-001, MOB-020]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [MOB-009]
 ---
+
+## Outcome
+
+Distinguish developer enrollment, app signing and upload keys. Document which provider controls each without recording private material.
+
+Prerequisites: [MOB-009](../mobile/MOB-009-android-release-signing.md).
+
+Resume from the evidence below. This work was partially complete in S08 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Compare the public signer fingerprints from a sideloaded APK and a Play test install. Record compatibility or a migration blocker before rollout.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,16 +1,30 @@
 ---
 id: SHARE-002
-title: PublicShare Schema, Sync, Migrations
+title: "Persist scoped grants and revocation history"
 status: To Do
 assignee: bernardopg
 parent: SHARE-000
 priority: High
-tags: [sharing, database, sync, upstream-backlog]
+tags: [sharing, database, sync]
 related_tasks: [SEC-007]
-milestone: M4
-sprint: S07
-last_updated: 2026-10-16
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
+depends_on: [SEC-007]
 ---
+
+## Outcome
+
+Define a stable grant ID, owner, target identity, expiry and revocation marker. Protect secret material separately.
+
+Prerequisites: [SEC-007](../core/SEC-007-per-library-encryption-policies-for-public-sharing.md).
+
+## Acceptance test
+
+- [ ] Migrate an existing library, replay older events after revocation and restore a backup. No expired grant becomes valid again.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -37,9 +51,3 @@ Database entity and sync support for `PublicShare`. Shares are owner-scoped with
 - [ ] `PublicShare` rows sync across paired devices in the same library
 - [ ] Schema supports Space, single Entry, and arbitrary Path targets
 - [ ] Token field has DB-level uniqueness constraint
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

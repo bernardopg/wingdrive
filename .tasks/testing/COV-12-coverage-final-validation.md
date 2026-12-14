@@ -1,15 +1,31 @@
 ---
 id: COV-12
-title: "Auditar metas, estabilidade e evidências do épico"
-status: In Progress
+title: "Audit final targets and test stability"
+status: To Do
 assignee: bernardopg
 parent: COV-00
 priority: Medium
 milestone: M3
-sprint: S06
-tags: [coverage, testing, ci]
-last_updated: 2026-11-23
+sprint: S13
+tags: [coverage, testing, ci, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.3
+depends_on: [COV-13]
 ---
+
+## Outcome
+
+Reconcile the independently collected reports with the tracked defects and component criteria.
+
+Prerequisites: [COV-13](../testing/COV-13-merged-main-coverage-closure.md).
+
+Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Reproduce the decision from archived artifacts. Require core 65%, desktop 100%, CLI 75% and interface 60% unless a separately approved change supersedes them.
+
+## Engineering notes and existing criteria
 
 ## Description
 

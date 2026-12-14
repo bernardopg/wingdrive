@@ -1,23 +1,30 @@
 ---
 id: NAV-003
-title: Finish window commands and native controls
+title: "Route native commands to the active window"
 status: To Do
 assignee: bernardopg
 parent: NAV-000
 priority: Medium
-milestone: M5
+milestone: M3
 tags: []
 last_updated: 2026-12-14
-sprint: S12
+sprint: S11
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Map close, focus, minimize and new-window commands to an explicit target.
+
+## Acceptance test
+
+- [ ] Switch focus rapidly between two windows and verify that shortcuts do not close another window or stop a running job.
+
+## Engineering notes and existing criteria
 
 ## Description
 
 Make multi-window shutdown and platform controls consistent.
-
-## Implementation Steps
-
-- [ ] Add the user flow and regression tests described in the acceptance criteria.
 
 ## Acceptance Criteria
 

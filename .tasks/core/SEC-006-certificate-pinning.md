@@ -1,16 +1,26 @@
 ---
 id: SEC-006
-title: Certificate Pinning
+title: "Plan certificate rotation and recovery for managed endpoints"
 status: To Do
 assignee: bernardopg
 parent: SEC-000
 priority: Medium
-tags: [security, networking, certificate-pinning, upstream-backlog]
-whitepaper: Section 8
-milestone: M5
-sprint: S13
-last_updated: 2026-10-16
+tags: [security, networking, certificate-pinning]
+whitepaper: Section 7.5
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
 ---
+
+## Outcome
+
+Identify which endpoints the project controls and document trust bootstrap and rotation before adding pins.
+
+## Acceptance test
+
+- [ ] Test a current certificate, overlapping replacement, expiry and an unrelated issuer on a local fixture. Do not weaken default TLS verification.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -28,9 +38,3 @@ Implement certificate pinning for all connections to third-party cloud storage p
 - [ ] The application rejects connections to servers with untrusted certificates.
 - [ ] The application can successfully connect to trusted cloud storage providers.
 - [ ] The list of pinned certificates can be updated without requiring a full application update.
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

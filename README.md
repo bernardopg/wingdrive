@@ -190,9 +190,13 @@ and no network unless it declares hosts, and it never sees WingDrive's own token
 |---|---|
 | **M1** · done | A reliable desktop file manager on Linux, from a production bundle |
 | **M2** · done | Default file manager integration on Linux and dual-pane Explorer (F3). Desktop coverage follow-up remains open |
-| **M3** · now | Desktop releases for Windows and macOS. Linux and Windows already support signed updates, macOS ships a preview `.dmg`, and notarization and platform validation continue |
-| **M4** | File sync between devices, public sharing links, Wingdrop to nearby devices, Tailscale |
-| **M5** | Semantic search, WASM extensions, encryption at rest, Android improvements and iOS releases |
+| **M3** · now | Installation, upgrades, signing and native tests per platform |
+| **M5** · now | Incremental and semantic search with measured memory, latency and retrieval quality |
+| **M4** · next | Find an offline file, reconnect and recover a verified copy |
+| **M6** · next | Count independent copies and protect the last copy before moving data |
+| **M7** · next | Restore protected libraries and enforce guest scope and revocation |
+| **M8** · later | Verify storage providers and the freshness of imported sources |
+| **M9** · later | Previews, permission-limited extensions and optional local assistance |
 
 The live plan, sprint by sprint, is in [`.tasks/`](./.tasks/ROADMAP.md).
 

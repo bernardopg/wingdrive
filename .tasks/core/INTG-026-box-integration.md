@@ -1,16 +1,30 @@
 ---
 id: INTG-026
-title: Box integration
+title: "Support Box item identities and pagination"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: Low
-milestone: M5
-sprint: S14
+milestone: M8
+sprint: S17
 tags: [integrations, box, oauth]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Resolve folder IDs independently of names and document enterprise restrictions on access and collaboration.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] Exercise a shared folder, rate-limit response and revoked session. Resume listing without duplicate IDs.
+
+## Engineering notes and existing criteria
 
 ## Description
 

@@ -1,16 +1,30 @@
 ---
 id: VSS-006
-title: Ephemeral Sidecar System
+title: "Bound temporary previews outside the index"
 status: To Do
 assignee: bernardopg
 parent: CORE-008
-priority: High
-tags: [core, vdfs, sidecars, ephemeral, thumbnails, upstream-backlog]
-last_updated: 2026-10-16
+priority: Medium
+tags: [core, vdfs, sidecars, ephemeral, thumbnails]
+last_updated: 2026-12-14
 related_tasks: [CORE-008, VSS-001, VSS-002, INDEX-000]
-milestone: M5
-sprint: S12
+milestone: M9
+sprint: S18
+whitepaper: Section 4.1
+depends_on: [VSS-001]
 ---
+
+## Outcome
+
+Define ownership, memory limits and eviction for non-indexed folders. Keep temporary identities separate from durable records.
+
+Prerequisites: [VSS-001](../core/VSS-001-wingpath-integration.md).
+
+## Acceptance test
+
+- [ ] Browse an unindexed location, detach it and close the view. Reclaim cache entries and confirm no permanent records appear.
+
+## Engineering notes and existing criteria
 
 ## Overview
 
@@ -947,9 +961,3 @@ pub struct EphemeralThumbnailConfig {
 - The HTTP endpoint automatically distinguishes managed vs ephemeral by trying both paths
 - This system is completely orthogonal to the managed sidecar system (VSS) - they can coexist without conflicts
 - Ephemeral sidecars are a **caching layer**, not persistent storage - they can be deleted without data loss
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.

@@ -1,15 +1,27 @@
 ---
 id: CORE-024
-title: Replace the unmaintained chrono crate with a maintained date and time library
+title: "Review date and time dependency maintenance"
 status: To Do
 assignee: bernardopg
 priority: Medium
-milestone: M5
-sprint: S14
+milestone: M3
+sprint: S13
 tags: [core, dependencies, security, database, sync]
 related_tasks: [SEC-008, LSYNC-000]
-last_updated: 2026-11-17
+last_updated: 2026-12-14
+parent: CORE-000
+whitepaper: Section 6.3
 ---
+
+## Outcome
+
+Verify the current maintenance evidence before proposing a migration. Inventory wire, database and display formats.
+
+## Acceptance test
+
+- [ ] Round-trip preexisting timestamps, offsets, leap days and DST transitions. Publish the compatibility decision even if no replacement is justified.
+
+## Engineering notes and existing criteria
 
 ## Description
 

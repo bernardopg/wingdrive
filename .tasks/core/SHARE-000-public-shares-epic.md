@@ -1,15 +1,26 @@
 ---
 id: SHARE-000
-title: "Epic: Public Shares via wingdrive.app"
+title: "Deliver expiring read-only access with revocation"
 status: To Do
 assignee: bernardopg
-priority: High
-tags: [epic, sharing, cloud, networking, upstream-backlog]
+priority: Medium
+tags: [epic, sharing, cloud, networking]
 related_tasks: [CLOUD-000, CLOUD-002, SEC-007, NET-001]
-milestone: M4
-sprint: S07
-last_updated: 2026-10-16
+milestone: M7
+sprint: S15
+last_updated: 2026-12-14
+whitepaper: Section 5.6
 ---
+
+## Outcome
+
+Start with a single owner and a scoped guest. Keep public registry discovery separate from private transfer.
+
+## Acceptance test
+
+- [ ] Demonstrate create, read, expire and revoke across restart. A guest cannot enumerate siblings or reuse a revoked link.
+
+## Engineering notes and existing criteria
 
 ## Description
 
@@ -43,9 +54,3 @@ Public sharing of WingDrive Spaces (and individual files/folders) via wingdrive.
 - `CLOUD-002` — Asynchronous Relay Server (re-scoped; see SHARE-004 note)
 - `SEC-007` — Per-Library Encryption Policies for Public Sharing
 - `NET-001` — Iroh P2P stack (foundation, already Done)
-
-## WingDrive triage (2026-10-16)
-
-Inherited from upstream Spacedrive. It belongs to multi-device integration (M4 in
-`.tasks/ROADMAP.md`), which starts only after M2 and M3. Re-check the design against current
-WingDrive code before pulling it into a sprint.

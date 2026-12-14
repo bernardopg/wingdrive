@@ -1,16 +1,30 @@
 ---
 id: INTG-024
-title: Generic WebDAV integration
+title: "Provide a portable WebDAV baseline"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: Medium
-milestone: M5
-sprint: S13
+priority: High
+milestone: M8
+sprint: S17
 tags: [integrations, webdav, self-hosted]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Map collection discovery, escaped paths, ETags and conditional writes to provider capabilities.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] Use a local DAV fixture with spaces and Unicode names. Force a stale ETag, assert conflict and compare the remote bytes.
+
+## Engineering notes and existing criteria
 
 ## Description
 

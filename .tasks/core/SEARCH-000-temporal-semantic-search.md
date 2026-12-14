@@ -1,22 +1,23 @@
 ---
 id: SEARCH-000
-title: "Search"
+title: "Make retrieval quality measurable"
 status: To Do
 assignee: bernardopg
-priority: High
-tags: [epic, search, ai, fts, upstream-backlog]
+priority: Medium
+tags: [epic, search, ai, fts]
 whitepaper: Section 4.7
 milestone: M5
-sprint: S11
-last_updated: 2026-10-16
+sprint: S07
+last_updated: 2026-12-14
+depends_on: [SEARCH-003]
 ---
 
-## Description
+## Outcome
 
-This epic covers the implementation of the Temporal-Semantic Search engine. This is a sophisticated search system that goes beyond simple keyword matching, combining temporal filtering, full-text search, and semantic vector search to provide highly relevant results.
+Track literal, substring and related-file retrieval separately. The daemon already supports jobs and stored vectors.
 
-## WingDrive triage (2026-10-16)
+Prerequisites: [SEARCH-003](../core/SEARCH-003-unified-vector-repositories.md).
 
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
+## Acceptance test
+
+- [ ] Replay a fixed query set through direct and background paths. Compare ordered IDs, filter counts and time to first and final page.

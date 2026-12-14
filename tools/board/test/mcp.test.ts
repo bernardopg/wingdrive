@@ -45,9 +45,9 @@ test("overview names the current sprint", async () => {
 });
 
 test("moves a task and logs it in the sprint", async () => {
-	const todo = await call("list_tasks", { sprint: "S06", status: "To Do", limit: 1 });
+	const todo = await call("list_tasks", { status: "To Do", limit: 1 });
 	const id = /- ([A-Z]+-\d+)/.exec(todo.text)![1];
-	const moved = await call("update_task", { id, status: "In Progress" });
+	const moved = await call("update_task", { id, sprint: "S06", status: "In Progress" });
 	expect(moved.isError).toBe(false);
 	expect(moved.text).toContain(`${id} (In Progress`);
 	const detail = await call("get_task", { id });

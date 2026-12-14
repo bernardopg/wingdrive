@@ -1,16 +1,30 @@
 ---
 id: INTG-028
-title: MEGA integration
+title: "Evaluate encrypted MEGA access"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
 priority: Low
-milestone: M5
-sprint: S14
+milestone: M8
+sprint: S17
 tags: [integrations, mega, encryption]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Document client-side key handling and dependency licensing before implementing a read-only fixture.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] Compare downloaded data against a known digest, reject a corrupt payload and confirm logout clears access to decrypted previews.
+
+## Engineering notes and existing criteria
 
 ## Description
 

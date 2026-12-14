@@ -1,16 +1,32 @@
 ---
 id: DIST-003
-title: "Google Play: upload the AAB to the internal track from the release workflow"
-status: In Progress
+title: "Verify internal Play distribution from a stable tag"
+status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
-milestone: M5
-sprint: S10
-tags: [android, google-play, ci, release]
+milestone: M3
+sprint: S14
+tags: [android, google-play, ci, release, partial]
 related_tasks: [DIST-001, MOB-009]
-last_updated: 2026-11-28
+last_updated: 2026-12-14
+whitepaper: Section 6.4
+depends_on: [DIST-001]
 ---
+
+## Outcome
+
+Reuse the signed AAB from the release workflow and bind the upload to the intended package and internal track.
+
+Prerequisites: [DIST-001](../mobile/DIST-001-google-play-account-signing-and-closed-test.md).
+
+Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Check the version code on a tester device. Repeat delivery of the same artifact without duplicate releases or promotion to production.
+
+## Engineering notes and existing criteria
 
 ## Description
 

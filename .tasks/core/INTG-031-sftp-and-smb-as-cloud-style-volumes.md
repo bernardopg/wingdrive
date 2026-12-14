@@ -1,16 +1,30 @@
 ---
 id: INTG-031
-title: SFTP and SMB as cloud-style volumes
+title: "Distinguish SFTP and SMB connection policies"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: Low
-milestone: M5
-sprint: S14
+priority: Medium
+milestone: M8
+sprint: S17
 tags: [integrations, sftp, smb, network]
-last_updated: 2026-11-12
+last_updated: 2026-12-14
 related_tasks: [INTG-020]
+whitepaper: Section 4.10
+depends_on: [INTG-020]
 ---
+
+## Outcome
+
+Model remote identities, trust prompts, case sensitivity and reconnect behavior by protocol.
+
+Prerequisites: [INTG-020](../core/INTG-020-integration-provider-framework.md).
+
+## Acceptance test
+
+- [ ] Test two local servers with matching paths. Reject a changed host identity and handle a dropped share without removing the catalog.
+
+## Engineering notes and existing criteria
 
 ## Description
 

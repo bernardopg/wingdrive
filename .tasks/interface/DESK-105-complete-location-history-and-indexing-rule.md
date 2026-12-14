@@ -1,15 +1,29 @@
 ---
 id: DESK-105
-title: Complete location history and indexing rule management
+title: "Finish scan history and location rule management"
 status: To Do
 assignee: bernardopg
 parent: DESK-000
-priority: Medium
+priority: High
 milestone: M3
 tags: []
 last_updated: 2026-12-14
-sprint: S08
+sprint: S11
+whitepaper: Section 6.4
+depends_on: [DESK-102]
 ---
+
+## Outcome
+
+Build on persisted indexing controls. Show the last scan result and the effect of a proposed exclusion before saving.
+
+Prerequisites: [DESK-102](../interface/DESK-102-persist-location-indexing-controls-and-show.md).
+
+## Acceptance test
+
+- [ ] Change and undo an exclusion, restart and rescan. Verify both the file list and history. A failed scan must remain distinguishable from an empty folder.
+
+## Engineering notes and existing criteria
 
 ## Description
 

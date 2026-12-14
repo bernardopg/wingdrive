@@ -1,15 +1,26 @@
 ---
 id: MOB-010
-title: "iOS dev client on macOS or EAS"
+title: "Make iOS development builds repeatable"
 status: To Do
 assignee: bernardopg
 parent: MOB-000
-priority: Low
-milestone: M5
+priority: Medium
+milestone: M3
 sprint: S14
 tags: [mobile, ios]
-last_updated: 2026-12-02
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Document a pinned native build path, provisioning prerequisites and separation from preview distribution.
+
+## Acceptance test
+
+- [ ] Run a clean simulator launch and a provisioned device launch where available. Mark missing real-device evidence explicitly.
+
+## Engineering notes and existing criteria
 
 ## Description
 

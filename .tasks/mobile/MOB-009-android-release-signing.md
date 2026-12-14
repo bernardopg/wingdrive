@@ -1,15 +1,28 @@
 ---
 id: MOB-009
-title: "Release signing and versioning for Android"
-status: In Progress
+title: "Verify stable upgrades with the existing Android signer"
+status: To Do
 assignee: bernardopg
 parent: MOB-000
-priority: Medium
-milestone: M5
-sprint: S10
-tags: [mobile, android, release]
-last_updated: 2026-11-28
+priority: High
+milestone: M3
+sprint: S14
+tags: [mobile, android, release, partial]
+last_updated: 2026-12-14
+whitepaper: Section 6.4
 ---
+
+## Outcome
+
+Signed APK and AAB already ship. Check version-code ordering, signing continuity and recovery procedures.
+
+Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+
+## Acceptance test
+
+- [ ] Compare consecutive release fingerprints and codes, install the upgrade over a populated library and retain only public evidence.
+
+## Engineering notes and existing criteria
 
 ## Description
 

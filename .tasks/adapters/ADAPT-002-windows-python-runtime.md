@@ -1,16 +1,27 @@
 ---
 id: ADAPT-002
-title: "Python runtime for adapters on Windows"
+title: "Resolve the Windows Python runtime for adapters"
 status: To Do
 assignee: bernardopg
 parent: ADAPT-000
 priority: Medium
-milestone: M5
-sprint: S09
+milestone: M8
+sprint: S19
 tags: [adapters, windows, runtime]
 related_tasks: [ADAPT-004]
-last_updated: 2026-11-24
+last_updated: 2026-12-14
+whitepaper: Section 6.8
 ---
+
+## Outcome
+
+Detect a usable interpreter independently of shell aliases. Explain installation or recovery without changing the global environment.
+
+## Acceptance test
+
+- [ ] Test a clean Windows profile, paths containing spaces, a missing interpreter and a supported runtime. Surface errors without changing the source cursor.
+
+## Engineering notes and existing criteria
 
 ## Description
 
