@@ -119,9 +119,18 @@ impl JobManager {
 		context: Arc<CoreContext>,
 		library_id: uuid::Uuid,
 	) -> JobResult<Self> {
+		Self::new_with_password(data_dir, context, library_id, None).await
+	}
+
+	pub(crate) async fn new_with_password(
+		data_dir: PathBuf,
+		context: Arc<CoreContext>,
+		library_id: uuid::Uuid,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
+	) -> JobResult<Self> {
 		// Initialize job database at library root
 		let job_db_path = data_dir.join("jobs.db");
-		let db = database::init_database(&job_db_path).await?;
+		let db = database::init_database_with_password(&job_db_path, password).await?;
 
 		let logs_dir = data_dir.join("logs");
 		tokio::task::spawn_blocking(move || prune_job_logs(&logs_dir));

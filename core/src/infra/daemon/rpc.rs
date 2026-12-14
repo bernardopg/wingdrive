@@ -485,7 +485,7 @@ impl RpcServer {
 								Err(e) => {
 									tracing::error!("Failed to parse daemon request: {}", e);
 									// A malformed request can still carry credentials; keep it out of the default log.
-									tracing::debug!("Raw request: {}", line.trim());
+									tracing::debug!("Discarded malformed RPC request");
 									// Send error response
 									let error_response = DaemonResponse::Error(DaemonError::SerializationError(e.to_string()));
 									let response_json = serde_json::to_string(&error_response)

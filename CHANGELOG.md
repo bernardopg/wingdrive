@@ -5,11 +5,15 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
-WingDrive checks for files added, edited or removed while the app was closed.
+WingDrive checks for files added, edited or removed while the app was closed. You can also protect new library databases with a password.
 
 ### Added
 
 - Recover missed changes automatically or on demand from the Services tab of a local location (INDEX-009, #718).
+
+### Security
+
+- Protect a new library's local databases with a password and unlock them from the desktop app or CLI after a restart (SEC-002, #719).
 
 ## 3.14.1 — 2026-12-11
 

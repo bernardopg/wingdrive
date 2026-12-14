@@ -36,6 +36,14 @@ pub struct Engine {
 impl Engine {
 	/// Create a new engine rooted at the given data directory.
 	pub async fn new(config: EngineConfig) -> Result<Self> {
+		Self::with_pool_options(config, sqlx::sqlite::SqlitePoolOptions::new()).await
+	}
+
+	/// Apply the library's connection policy to the registry and every source.
+	pub async fn with_pool_options(
+		config: EngineConfig,
+		pool_options: sqlx::sqlite::SqlitePoolOptions,
+	) -> Result<Self> {
 		let data_dir = &config.data_dir;
 
 		// Ensure data directory exists
@@ -44,13 +52,13 @@ impl Engine {
 		// Initialize registry (registry.db)
 		let registry_path = data_dir.join("registry.db");
 		let registry_url = format!("sqlite:{}?mode=rwc", registry_path.display());
-		let pool = sqlx::SqlitePool::connect(&registry_url).await?;
+		let pool = pool_options.clone().connect(&registry_url).await?;
 		let registry = Arc::new(Registry::new(pool).await?);
 
 		// Initialize source manager
 		let sources_dir = data_dir.join("sources");
 		std::fs::create_dir_all(&sources_dir)?;
-		let sources = Arc::new(SourceManager::new(sources_dir));
+		let sources = Arc::new(SourceManager::with_pool_options(sources_dir, pool_options));
 
 		// Initialize embedding model
 		let cache_dir = data_dir.join("models");

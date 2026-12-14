@@ -11,6 +11,8 @@ use std::str::FromStr;
 use std::time::Duration;
 use tracing::info;
 
+pub mod cipher;
+use cipher::LibraryPassword;
 pub mod entities;
 pub mod migration;
 
@@ -60,6 +62,7 @@ async fn close_within(conn: DatabaseConnection, limit: Duration) -> Result<(), D
 
 /// Database wrapper for WingDrive
 pub struct Database {
+	pub(crate) password: Option<LibraryPassword>,
 	/// SeaORM database connection
 	conn: DatabaseConnection,
 }
@@ -110,6 +113,13 @@ pub(crate) async fn connect_sqlite(url: &str, pool_size: u32) -> Result<Database
 impl Database {
 	/// Create a new database at the specified path
 	pub async fn create(path: &Path) -> Result<Self, DbErr> {
+		Self::create_with_password(path, None).await
+	}
+
+	pub async fn create_with_password(
+		path: &Path,
+		password: Option<&LibraryPassword>,
+	) -> Result<Self, DbErr> {
 		let db_url = if path.as_os_str() == ":memory:" {
 			"sqlite::memory:".to_string()
 		} else {
@@ -127,15 +137,25 @@ impl Database {
 			.and_then(|s| s.parse().ok())
 			.unwrap_or(30);
 
-		let conn = connect_sqlite(&db_url, pool_size).await?;
+		let conn = cipher::connect(&db_url, pool_size, password).await?;
 
 		info!("Created new database at {:?}", path);
 
-		Ok(Self { conn })
+		Ok(Self {
+			conn,
+			password: password.cloned(),
+		})
 	}
 
 	/// Open an existing database
 	pub async fn open(path: &Path) -> Result<Self, DbErr> {
+		Self::open_with_password(path, None).await
+	}
+
+	pub async fn open_with_password(
+		path: &Path,
+		password: Option<&LibraryPassword>,
+	) -> Result<Self, DbErr> {
 		if !path.exists() {
 			return Err(DbErr::Custom(format!(
 				"Database does not exist: {}",
@@ -143,6 +163,18 @@ impl Database {
 			)));
 		}
 
+		if password.is_none() {
+			use tokio::io::AsyncReadExt;
+			let mut file = tokio::fs::File::open(path)
+				.await
+				.map_err(|e| DbErr::Custom(e.to_string()))?;
+			let mut header = [0; 16];
+			if file.read_exact(&mut header).await.is_ok() && &header != b"SQLite format 3\0" {
+				return Err(DbErr::Custom(
+					"Library password required or database header damaged".into(),
+				));
+			}
+		}
 		let db_url = format!("sqlite://{}", path.display());
 
 		let pool_size = std::env::var("WINGDRIVE_DB_POOL_SIZE")
@@ -151,11 +183,14 @@ impl Database {
 			.and_then(|s| s.parse().ok())
 			.unwrap_or(30);
 
-		let conn = connect_sqlite(&db_url, pool_size).await?;
+		let conn = cipher::connect(&db_url, pool_size, password).await?;
 
 		info!("Opened database at {:?}", path);
 
-		Ok(Self { conn })
+		Ok(Self {
+			conn,
+			password: password.cloned(),
+		})
 	}
 
 	/// Run migrations on one pinned connection.
@@ -230,6 +265,7 @@ mod tests {
 			.await
 			.unwrap();
 		let db = Database {
+			password: None,
 			conn: sea_orm::SqlxSqliteConnector::from_sqlx_sqlite_pool(pool),
 		};
 

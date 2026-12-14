@@ -148,11 +148,16 @@ impl Library {
 			.get_or_try_init(|| async {
 				let installed =
 					crate::ops::adapters::store::installed_dir(&self.core_context.data_dir);
-				let source_manager = crate::data::manager::SourceManager::new(
+				let source_manager = crate::data::manager::SourceManager::with_pool_options(
 					self.path.clone(),
 					installed,
 					self.core_context.key_manager.clone(),
 					self.id(),
+					self.db
+						.password
+						.as_ref()
+						.map(crate::infra::db::cipher::keyed_pool)
+						.unwrap_or_default(),
 				)
 				.await
 				.map_err(|e| {
