@@ -4071,11 +4071,11 @@ export type SearchFilters = {
 
 /**  Defines the search mode and performance characteristics */
 export type SearchMode = 
-/**  Fast, metadata-only search (<10ms) */
+/**  Keyword search without semantic scoring */
 "Fast" | 
-/**  Normal search with semantic ranking (<100ms) */
+/**  Rank indexed names by relevance and topic similarity */
 "Normal" | 
-/**  Full search with content analysis (<500ms) */
+/**  Also boost nonempty files under 100 MB */
 "Full";
 
 export type SearchPhase = "Queued" | "Running" | "Preview" | "Complete" | "Cancelled" | "Failed";

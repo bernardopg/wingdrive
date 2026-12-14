@@ -50,6 +50,8 @@ wing search cancel <query-id>
 
 Use the query ID returned by `--background`. Keep the same library open. Run `wing search results <query-id>` without `--wait` to inspect progress. Results expire after two minutes or sooner if newer searches fill the cache.
 
+For indexed filenames, use `wing search files invoice --mode normal --sort-field relevance` to rank by topic. A name like `invoice-pagamento.txt` has a payment clue. The query still requires a keyword match. Use `--mode fast` to skip topic scoring. In Explorer, open Filters and select By filename topic.
+
 ## Files
 
 ```bash

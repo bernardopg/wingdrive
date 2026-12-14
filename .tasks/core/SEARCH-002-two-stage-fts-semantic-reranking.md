@@ -1,7 +1,7 @@
 ---
 id: SEARCH-002
 title: Two-Stage FTS5 + Semantic Re-ranking
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: SEARCH-000
 priority: High
@@ -9,7 +9,7 @@ tags: [search, fts, semantic-search, ai, upstream-backlog]
 whitepaper: Section 4.7
 milestone: M5
 sprint: S11
-last_updated: 2026-10-16
+last_updated: 2026-12-14
 ---
 
 ## Description
@@ -25,12 +25,17 @@ Implement the two-stage search process that combines fast FTS5 keyword filtering
 
 ## Acceptance Criteria
 
-- [ ] The system can perform fast keyword searches using FTS5.
-- [ ] The system can re-rank search results based on semantic similarity.
-- [ ] The two-stage search process is implemented and functional.
+- [x] The system can perform fast keyword searches using FTS5.
+- [x] The system can re-rank search results based on semantic similarity.
+- [x] The two-stage search process is implemented and functional.
 
-## WingDrive triage (2026-10-16)
+## Delivery evidence
 
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
+The existing FTS5 candidate stage feeds a bounded relevance pass before
+pagination. The daemon supports local bilingual topics and optional static
+word vectors. SEARCH-003 owns persistent per-file vectors.
+
+See [the Linux report](../../docs/ci/search-ranking.md) for the 23 regular
+integration tests, two explicit runs, raw measurements, USB checks and
+Explorer controls. The [usage guide](../../docs/core/background-search.mdx)
+documents the CLI and model setup.

@@ -50,6 +50,8 @@ wing search cancel <query-id>
 
 Use o identificador retornado por `--background` e mantenha a mesma biblioteca aberta. Execute `wing search results <query-id>` sem `--wait` para consultar o andamento. Os resultados expiram depois de dois minutos ou antes, se novas buscas encherem o cache.
 
+Para ordenar nomes indexados por assunto, use `wing search files invoice --mode normal --sort-field relevance`. Em `invoice-pagamento.txt`, a palavra pagamento reforça o assunto da consulta. O nome ainda precisa corresponder à palavra pesquisada. Use `--mode fast` para pular essa etapa. No Explorer, abra Filtros e selecione Por assunto no nome.
+
 ## Arquivos
 
 ```bash

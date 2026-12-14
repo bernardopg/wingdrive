@@ -1769,3 +1769,137 @@ async fn location_rules_survive_reload_and_apply_on_rescan() -> anyhow::Result<(
 	harness.shutdown().await?;
 	Ok(())
 }
+
+#[tokio::test]
+async fn semantic_context_promotes_related_names_before_paging() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("semantic_context")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("receipts").await?;
+	for name in [
+		"invoice-guitar.txt",
+		"invoice-piano.txt",
+		"invoice-pagamento.txt",
+		"invoice-payment.jpg",
+		"payment.txt",
+	] {
+		folder.write_file(name, "data").await?;
+	}
+	let location = folder.index("Receipts", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::simple("invoice".into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	input.filters.file_types = Some(vec!["txt".into()]);
+	input.mode = SearchMode::Fast;
+	let fast = execute_search(&harness, input.clone()).await?;
+	assert_eq!(fast.total_found, 3);
+	assert!(fast
+		.results
+		.iter()
+		.all(|r| r.score_breakdown.semantic_score.is_none()));
+	for mode in [SearchMode::Normal, SearchMode::Full] {
+		input.mode = mode;
+		input.pagination = PaginationOptions {
+			limit: 10,
+			offset: 0,
+		};
+		let all = execute_search(&harness, input.clone()).await?;
+		assert_eq!(all.total_found, fast.total_found);
+		assert_eq!(all.facets.file_types, fast.facets.file_types);
+		assert_eq!(all.results[0].file.name, "invoice-pagamento");
+		assert_eq!(all.results[0].score_breakdown.semantic_score, Some(1.0));
+		assert_eq!(all.results[1].score_breakdown.semantic_score, Some(0.0));
+		for (offset, hit) in all.results.iter().enumerate() {
+			assert_eq!(hit.score, hit.score_breakdown.final_score);
+			input.pagination = PaginationOptions {
+				limit: 1,
+				offset: offset as u32,
+			};
+			let page = execute_search(&harness, input.clone()).await?;
+			assert_eq!(page.results[0].file.name, hit.file.name);
+		}
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "local ranking benchmark on an isolated library"]
+async fn benchmark_semantic_search() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("semantic_bench")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("bench").await?;
+	for i in 0..1000 {
+		let topic = if i % 10 == 9 { "pagamento" } else { "guitar" };
+		folder
+			.write_file(&format!("invoice-{topic}-{i:04}.txt"), "data")
+			.await?;
+	}
+	let location = folder.index("Bench", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::simple("invoice".into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	input.pagination.limit = 10;
+	for mode in [SearchMode::Fast, SearchMode::Normal] {
+		input.mode = mode;
+		let mut times = Vec::new();
+		for i in 0..12 {
+			let start = std::time::Instant::now();
+			let page = execute_search(&harness, input.clone()).await?;
+			let elapsed = start.elapsed().as_micros();
+			assert_eq!(page.total_found, 1000);
+			let hits = page
+				.results
+				.iter()
+				.filter(|r| r.file.name.contains("pagamento"))
+				.count();
+			if matches!(input.mode, SearchMode::Normal) {
+				assert_eq!(hits, 10);
+			}
+			if i > 0 {
+				times.push(elapsed);
+			}
+			if i == 11 {
+				times.sort_unstable();
+				eprintln!(
+					"SEARCH-002 {:?} median_us={} relevant_at_10={hits} samples_us={times:?}",
+					input.mode, times[5]
+				);
+			}
+		}
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires WINGDRIVE_SEARCH_VECTORS exported from all-MiniLM-L6-v2"]
+async fn local_word_vectors_rank_an_unlisted_topic() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("semantic_vectors")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("vectors").await?;
+	for name in ["ocean-keyboard.txt", "ocean-sea.txt", "sea.txt"] {
+		folder.write_file(name, "data").await?;
+	}
+	let location = folder.index("Vectors", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::simple("ocean".into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	let output = execute_search(&harness, input).await?;
+	assert_eq!(output.total_found, 2);
+	let hits = output.results;
+	assert_eq!(hits[0].file.name, "ocean-sea");
+	let scores: Vec<_> = hits
+		.iter()
+		.map(|hit| hit.score_breakdown.semantic_score.unwrap())
+		.collect();
+	eprintln!("SEARCH-002 ocean sea={} keyboard={}", scores[0], scores[1]);
+	assert!(scores[0] > scores[1]);
+	Ok(())
+}

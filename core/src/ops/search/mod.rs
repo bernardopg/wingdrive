@@ -10,7 +10,9 @@ pub mod input;
 pub mod job;
 pub mod output;
 pub mod query;
+mod semantic;
 pub mod sorting;
+mod vectors;
 
 #[cfg(test)]
 mod tests;

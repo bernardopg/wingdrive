@@ -1,7 +1,7 @@
 ---
 id: SEC-002
 title: SQLCipher for At-Rest Library Encryption
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SEC-000
 priority: High
@@ -9,7 +9,7 @@ tags: [security, database, core, encryption, upstream-backlog]
 whitepaper: Section 8.1
 milestone: M5
 sprint: S11
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 ---
 
 ## Description

@@ -7,7 +7,8 @@ parent: DESK-000
 priority: Medium
 milestone: M3
 tags: []
-last_updated: 2026-12-13
+last_updated: 2026-12-14
+sprint: S08
 ---
 
 ## Description

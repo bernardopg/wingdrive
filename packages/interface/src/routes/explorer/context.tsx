@@ -70,6 +70,7 @@ export type SearchSizePreset = 'tiny' | 'small' | 'medium' | 'huge';
 export type SearchDatePreset = 'day' | 'week' | 'month' | 'year';
 
 export interface SearchFilters {
+	byTopic?: boolean;
 	contentTypes?: ContentKind[];
 	fileTypes?: string[];
 	size?: SearchSizePreset;

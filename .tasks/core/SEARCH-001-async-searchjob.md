@@ -1,7 +1,7 @@
 ---
 id: SEARCH-001
 title: Asynchronous SearchJob
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SEARCH-000
 priority: High
@@ -9,7 +9,7 @@ tags: [search, jobs, async, upstream-backlog]
 whitepaper: Section 4.7
 milestone: M5
 sprint: S11
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 ---
 
 ## Description

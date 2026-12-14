@@ -25,6 +25,13 @@ const base: SearchRequest = {
 };
 
 describe('buildSearchInput', () => {
+	it('requests descending relevance without replacing the folder sort', () => {
+		const input = buildSearchInput({...base, filters: {byTopic: true}});
+		expect(input.mode).toBe('Normal');
+		expect(input.sort).toEqual({field: 'Relevance', direction: 'Desc'});
+		expect(buildSearchInput(base).sort).toEqual({field: 'Name', direction: 'Asc'});
+	});
+
 	it('searches under the current folder', () => {
 		expect(buildSearchInput(base).scope).toEqual({
 			Path: {path: path('/home/me/docs')}

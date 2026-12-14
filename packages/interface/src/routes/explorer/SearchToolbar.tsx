@@ -35,6 +35,7 @@ export function SearchToolbar() {
 	const activeExtensions = filters.fileTypes ?? [];
 	const hiddenOn = filters.includeHidden ?? explorer.viewSettings.showHiddenFiles;
 	const activeCount =
+		(filters.byTopic ? 1 : 0) +
 		activeKinds.length +
 		activeExtensions.length +
 		(filters.size ? 1 : 0) +
@@ -209,6 +210,15 @@ export function SearchToolbar() {
 								{t(label)}
 							</ScopeButton>
 						))}
+					</PillRow>
+
+					<PillRow label={t("search.ranking")}>
+						<ScopeButton
+							active={!!filters.byTopic}
+							onClick={() => update({ byTopic: !filters.byTopic })}
+						>
+							{t("search.byTopic")}
+						</ScopeButton>
 					</PillRow>
 
 					<PillRow label={t("search.hidden")}>

@@ -185,7 +185,7 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 			max_volume_count: null
 		},
 		mode: 'Normal',
-		sort: {
+		sort: request.filters.byTopic ? {field: 'Relevance', direction: 'Desc'} : {
 			field: searchSortField(request.sortBy),
 			direction: request.sortDirection
 		},
