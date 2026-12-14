@@ -223,6 +223,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Use the installed JDK for React Native
+        run: node apps/mobile/scripts/ci-local-jdk.cjs
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
@@ -282,6 +284,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Use the installed JDK for React Native
+        run: node apps/mobile/scripts/ci-local-jdk.cjs
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
@@ -341,8 +345,8 @@ jobs:
         run: |
           apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -n 1)
-          "$aapt2" dump badging "$apk" | grep -q "versionCode='$VERSION_CODE'"
-          unzip -l "$apk" | grep -q "lib/$ANDROID_ABI/libwing_mobile_core.so"
+          "$aapt2" dump badging "$apk" | grep "versionCode='$VERSION_CODE'" >/dev/null
+          unzip -l "$apk" | grep "lib/$ANDROID_ABI/libwing_mobile_core.so" >/dev/null
           if [ "$SIGNED" = "true" ]; then
             apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -n 1)
             certs=$("$apksigner" verify --print-certs "$apk")
@@ -396,7 +400,7 @@ jobs:
           zip -q -d "$aab" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' 'META-INF/MANIFEST.MF' || true
           jarsigner -keystore "$keystore" -storepass:env UPLOAD_KEYSTORE_PASSWORD \
             -sigalg SHA256withRSA -digestalg SHA-256 "$aab" "$UPLOAD_KEY_ALIAS" > /dev/null
-          jarsigner -verify -certs "$aab" | grep -q "jar verified"
+          jarsigner -verify -certs "$aab" | grep "jar verified" >/dev/null
           rm -f "$keystore"
           echo "aab=$aab" >> "$GITHUB_OUTPUT"
       - name: Upload the AAB to Google Play
