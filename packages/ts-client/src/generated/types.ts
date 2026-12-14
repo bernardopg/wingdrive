@@ -2630,6 +2630,8 @@ export type JobPauseOutput = {
  *  This allows per-location customization of thumbnail generation, OCR, speech-to-text, etc.
  */
 export type JobPolicies = {
+	/**  An absent override keeps the library defaults. */
+	indexing?: RuleToggles | null,
 	/**  Thumbnail generation policy */
 	thumbnail?: ThumbnailPolicy,
 	/**  Thumbstrip generation policy */
@@ -3159,6 +3161,7 @@ export type LocationTriggerJobOutput = {
 export type LocationUpdateInput = {
 	/**  UUID of the location to update */
 	id: string,
+	index_mode?: IndexMode | null,
 	/**  Optional new name for the location */
 	name?: string | null,
 	/**  Optional job policies to update */
@@ -3980,6 +3983,15 @@ export type RiskLevel =
 "medium" | 
 /**  Warning - system directory or root-level path (e.g., /, /System) */
 "high";
+
+export type RuleToggles = {
+	no_system_files: boolean,
+	no_hidden: boolean,
+	no_git: boolean,
+	gitignore: boolean,
+	only_images: boolean,
+	no_dev_dirs: boolean,
+};
 
 /**  Current scanning state of a location */
 export type ScanState = 

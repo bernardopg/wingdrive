@@ -28,7 +28,7 @@ export const TopBar = memo(function TopBar({ sidebarWidth = 0, inspectorWidth = 
 
 	return (
 		<div
-			className="absolute top-0 z-[60] h-12"
+			className="absolute top-0 z-[60] h-12 @container/toolbar"
 			data-tauri-drag-region
 			style={{
 				left: sidebarWidth,
@@ -37,7 +37,7 @@ export const TopBar = memo(function TopBar({ sidebarWidth = 0, inspectorWidth = 
 		>
 			<div
 				ref={containerRef}
-				className="relative flex items-center h-full px-3 gap-3 overflow-hidden"
+				className="relative flex items-center h-full px-3 gap-3 overflow-hidden @max-[720px]/toolbar:has-[[data-search-open]]:[&_[data-path-item]]:hidden"
 				data-tauri-drag-region
 				style={{
 					paddingLeft: leftPadding ? `${leftPadding}px` : undefined,

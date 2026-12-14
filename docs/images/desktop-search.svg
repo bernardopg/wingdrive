@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 220" role="img" aria-labelledby="title desc">
+<title id="title">Stale search references on the same NTFS library</title>
+<desc id="desc">A reference to the old name and a reference to the deleted file were both removed on upgrade.</desc>
+<rect width="700" height="220" rx="10" fill="#102237"/>
+<g fill="#f6fbff" font-family="system-ui,sans-serif">
+<text x="24" y="36" font-size="19" font-weight="600">Stale FTS5 references after offline changes</text>
+<text x="24" y="87">Before upgrade</text>
+<rect x="185" y="66" width="185" height="28" fill="#efb366"/>
+<rect x="371" y="66" width="185" height="28" fill="#a1a5fc"/>
+<text x="567" y="87">2</text>
+<text x="24" y="141">After upgrade</text>
+<rect x="185" y="120" width="0" height="28" fill="#efb366"/>
+<rect x="185" y="120" width="0" height="28" fill="#a1a5fc"/>
+<text x="195" y="141">0</text>
+<circle cx="190" cy="188" r="6" fill="#efb366"/><text x="205" y="193">Previous name</text>
+<circle cx="380" cy="188" r="6" fill="#a1a5fc"/><text x="395" y="193">Deleted file</text></g></svg>

@@ -132,7 +132,6 @@ impl LibraryAction for LocationAddAction {
 		if let Some(local_path) = self.input.path.as_local_path() {
 			if let Some(fs_watcher) = context.get_fs_watcher().await {
 				use crate::ops::indexing::handlers::LocationMeta;
-				use crate::ops::indexing::RuleToggles;
 
 				let root_path = tokio::fs::canonicalize(local_path)
 					.await
@@ -143,7 +142,7 @@ impl LibraryAction for LocationAddAction {
 					id: location_id,
 					library_id: library.id(),
 					root_path,
-					rule_toggles: RuleToggles::default(),
+					rule_toggles: library.config().await.settings.indexer.into(),
 				};
 				if let Err(e) = fs_watcher.watch_location(meta).await {
 					tracing::warn!("Failed to register location with watcher: {}", e);

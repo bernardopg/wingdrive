@@ -702,6 +702,19 @@ pub struct RuleToggles {
 	pub no_dev_dirs: bool,
 }
 
+impl From<crate::library::config::IndexerSettings> for RuleToggles {
+	fn from(settings: crate::library::config::IndexerSettings) -> Self {
+		Self {
+			no_system_files: settings.no_system_files,
+			no_hidden: settings.no_hidden,
+			no_git: settings.no_git,
+			gitignore: settings.gitignore,
+			only_images: settings.only_images,
+			no_dev_dirs: settings.no_dev_dirs,
+		}
+	}
+}
+
 impl Default for RuleToggles {
 	fn default() -> Self {
 		Self {

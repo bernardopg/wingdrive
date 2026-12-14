@@ -454,7 +454,7 @@ export function PathBar({path, devices, onNavigate}: PathBarProps) {
 				onMouseLeave={() => !isEditing && setIsExpanded(false)}
 				onClick={handleContainerClick}
 				className={clsx(
-					'flex h-8 items-center gap-1.5 rounded-full px-3',
+					'flex h-8 items-center gap-1.5 rounded-full px-3 max-w-[max(7rem,calc(100cqw_-_24rem))]',
 					'border-app-line/50 border backdrop-blur-xl',
 					'bg-app-overlay/80 transition-colors',
 					'focus-within:bg-sidebar-box/30 focus-within:border-sidebar-line/40',

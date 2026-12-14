@@ -7,7 +7,7 @@ parent: UI-000
 priority: Medium
 tags: [navigation, windows, architecture, upstream-backlog]
 whitepaper: N/A
-last_updated: 2026-10-16
+last_updated: 2026-12-13
 milestone: M5
 sprint: S10
 ---
@@ -29,15 +29,13 @@ Implement support for multiple windows, each with independent navigation state. 
 ## Acceptance Criteria
 
 - [x] Open new Explorer window from menu (DESK-015, #217; runtime check in S04)
-- [ ] Each window has independent navigation
+- [x] Each window has independent navigation
 - [ ] Window position/size persists
 - [ ] Cross-window drag and drop
 - [x] Windows share library state
 - [ ] Close all windows command
 - [ ] Platform-specific window controls (traffic lights on macOS)
 
-## WingDrive triage (2026-10-16)
+## Linux audit (2026-12-13)
 
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
+Ctrl+N opened a second Explorer. Opening a subfolder there left the first window at the root.

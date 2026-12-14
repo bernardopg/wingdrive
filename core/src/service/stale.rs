@@ -69,7 +69,7 @@ fn sql(text: &str, args: impl IntoIterator<Item = Value>) -> Statement {
 	Statement::from_sql_and_values(DbBackend::Sqlite, text, args)
 }
 
-async fn local(library: &Library, id: Uuid) -> Result<location::Model> {
+pub(crate) async fn local(library: &Library, id: Uuid) -> Result<location::Model> {
 	let db = library.db().conn();
 	let device = device::Entity::find()
 		.filter(device::Column::Uuid.eq(library.core_context().device_manager.device_id()?))
@@ -169,6 +169,16 @@ pub async fn status(library: &Library, id: Uuid) -> Result<RecoveryStatus> {
 		}
 	}
 	Ok(state)
+}
+
+pub(crate) async fn refresh_rules(library: &Library, loc: &location::Model) -> Result<()> {
+	let _guard = library.recovery.dispatch.lock().await;
+	let cfg = settings(library.db().conn(), loc.uuid).await?;
+	library
+		.recovery
+		.coordinator
+		.apply(library, loc, &cfg, true)
+		.await
 }
 
 pub async fn update(library: &Library, id: Uuid, cfg: RecoverySettings) -> Result<RecoveryStatus> {
@@ -272,15 +282,7 @@ async fn detect_stale(
 		WingPath::local(path.clone()),
 		IndexMode::Stale(Box::new(depth)),
 	);
-	let rules = library.config().await.settings.indexer;
-	job.config.rule_toggles = crate::ops::indexing::RuleToggles {
-		no_system_files: rules.no_system_files,
-		no_hidden: rules.no_hidden,
-		no_git: rules.no_git,
-		gitignore: rules.gitignore,
-		only_images: rules.only_images,
-		no_dev_dirs: rules.no_dev_dirs,
-	};
+	job.config.rule_toggles = library.config().await.settings.indexer.into();
 	let handle = match library.jobs().dispatch(job).await {
 		Ok(handle) => handle,
 		Err(error) => {
@@ -394,7 +396,10 @@ impl ServiceCoordinator {
 						id,
 						library_id: library.id(),
 						root_path: path.context("Missing location root")?,
-						rule_toggles: Default::default(),
+						rule_toggles: crate::domain::location::JobPolicies::indexing_rules(
+							loc.job_policies.as_deref(),
+						)
+						.unwrap_or(library.config().await.settings.indexer.into()),
 					})
 					.await?;
 			}

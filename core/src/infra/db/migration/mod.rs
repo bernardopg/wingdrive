@@ -49,6 +49,7 @@ mod m20261112_000001_create_cloud_sync_pairs;
 mod m20261115_000001_rename_spaces_to_wings;
 mod m20261122_000001_add_paused_by_reconnect_to_cloud_sync_pairs;
 mod m20261212_000001_location_services;
+mod m20261213_000001_repair_search_terms;
 
 pub struct Migrator;
 
@@ -103,6 +104,7 @@ impl MigratorTrait for Migrator {
 			Box::new(m20261115_000001_rename_spaces_to_wings::Migration),
 			Box::new(m20261122_000001_add_paused_by_reconnect_to_cloud_sync_pairs::Migration),
 			Box::new(m20261212_000001_location_services::Migration),
+			Box::new(m20261213_000001_repair_search_terms::Migration),
 		]
 	}
 }

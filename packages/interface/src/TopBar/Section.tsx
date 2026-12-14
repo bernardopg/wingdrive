@@ -31,7 +31,7 @@ function ItemWrapper({ id, children }: { id: string; children: React.ReactNode }
 	}, [id, updateItemWidth]);
 
 	return (
-		<div ref={ref} className="inline-flex" data-quick-preview={id.startsWith("preview-") || undefined}>
+		<div ref={ref} data-path-item={id === "path-bar" || id === "virtual-path-bar" ? "" : undefined} className="inline-flex" data-quick-preview={id.startsWith("preview-") || undefined}>
 			{children}
 		</div>
 	);

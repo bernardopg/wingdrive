@@ -23,6 +23,8 @@ use uuid::Uuid;
 pub struct LocationUpdateInput {
 	/// UUID of the location to update
 	pub id: Uuid,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub index_mode: Option<crate::domain::IndexMode>,
 
 	/// Optional new name for the location
 	pub name: Option<String>,
@@ -65,9 +67,32 @@ impl LibraryAction for LocationUpdateAction {
 			.map_err(ActionError::SeaOrm)?
 			.ok_or_else(|| ActionError::LocationNotFound(self.input.id))?;
 
+		let indexing_changed = self.input.index_mode.is_some()
+			|| self.input.job_policies.as_ref().is_some_and(|p| {
+				p.indexing.is_some()
+					|| JobPolicies::indexing_rules(location.job_policies.as_deref()).is_some()
+			});
+		if indexing_changed {
+			crate::service::stale::local(&library, location.uuid)
+				.await
+				.map_err(|e| ActionError::InvalidInput(e.to_string()))?;
+		}
 		// Build the update
 		let mut active: entities::location::ActiveModel = location.clone().into();
 
+		if let Some(mode) = self.input.index_mode {
+			use crate::domain::IndexMode;
+			if location.index_mode == "none" {
+				return Err(ActionError::InvalidInput("Enable indexing first".into()));
+			}
+			active.index_mode = Set(match mode {
+				IndexMode::Shallow => "shallow",
+				IndexMode::Content => "content",
+				IndexMode::Deep => "deep",
+				_ => return Err(ActionError::InvalidInput("Unsupported index mode".into())),
+			}
+			.to_string());
+		}
 		if let Some(name) = &self.input.name {
 			active.name = Set(Some(name.clone()));
 		}
@@ -84,6 +109,11 @@ impl LibraryAction for LocationUpdateAction {
 		// Execute update
 		let updated_location = active.update(db).await.map_err(ActionError::SeaOrm)?;
 
+		if indexing_changed {
+			crate::service::stale::refresh_rules(&library, &updated_location)
+				.await
+				.map_err(|e| ActionError::Internal(e.to_string()))?;
+		}
 		// Emit ResourceChanged event for UI reactivity using EventEmitter trait
 		use crate::domain::resource::EventEmitter;
 		crate::domain::Location::emit_changed_batch(db, &context.events, &[updated_location.uuid])

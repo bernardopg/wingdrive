@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 
-import {getJobDisplayName, type JobListItem} from './types';
+import {getJobDisplayName, getJobSubtext, type JobListItem} from './types';
 
 function job(name: string, actionType?: string, actionInput: unknown = null): JobListItem {
 	return {
@@ -94,4 +94,15 @@ describe('getJobDisplayName', () => {
 			getJobDisplayName(job('indexer', 'locations.add', {path: physical('/srv/media')}))
 		).toBe('Added location /srv/media');
 	});
+});
+
+test('indexer cards use translated phases instead of daemon messages', () => {
+	expect(
+		getJobSubtext({
+			...job('indexer'),
+			status: 'running',
+			current_phase: 'Processing',
+			status_message: 'Processing entries (batch 3/8)'
+		})
+	).toBe('Processing entries');
 });

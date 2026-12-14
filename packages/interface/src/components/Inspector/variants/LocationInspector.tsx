@@ -12,7 +12,6 @@ import {
 	FunnelX,
 	ToggleLeft,
 	ToggleRight,
-	X,
 	Play,
 	FilmStrip,
 	VideoCamera,
@@ -33,8 +32,8 @@ import {
 } from "../Inspector";
 import clsx from "clsx";
 import type { Location, ScanState } from "@wingdrive/ts-client";
-import { Button, Dialog, dialogManager, useDialog, CircleButton, type UseDialogProps } from "@wingdrive/primitives";
-import { useLibraryMutation } from "../../../contexts/WingDriveContext";
+import { toast, Button, Dialog, dialogManager, useDialog, CircleButton, type UseDialogProps } from "@wingdrive/primitives";
+import { useLibraryMutation, useLibraryQuery } from "../../../contexts/WingDriveContext";
 import { useContextMenu } from "../../../hooks/useContextMenu";
 import LocationIcon from "@wingdrive/assets/icons/Location.webp";
 import { useTranslation } from "../../../i18n";
@@ -153,7 +152,7 @@ label: t("inspector.location.fullReindex"),
 const formatScanState = (scanState: ScanState | null | undefined) => {
 if (!scanState) return t("inspector.location.unknown");
 		if (typeof scanState === "string") return t(`inspector.location.scanStates.${scanState}`, { defaultValue: scanState });
-if ("Scanning" in scanState) return t("inspector.location.scanning", { progress: scanState.Scanning.progress });
+if ("Scanning" in scanState) return scanState.Scanning.progress > 0 ? t("inspector.location.scanning", { progress: scanState.Scanning.progress }) : t("inspector.location.inProgress");
 return t("inspector.location.unknown");
 	};
 
@@ -224,83 +223,111 @@ label={t("inspector.location.lastScan")}
 <Section title={t("inspector.location.indexMode")} icon={Gear}>
 				<InfoRow
 label={t("inspector.location.mode")}
-					value={
-						location.index_mode.charAt(0).toUpperCase() +
-						location.index_mode.slice(1)
-					}
-				/>
+					value={t(`inspector.location.${location.index_mode.toLowerCase()}`)}
+                    />
 			</Section>
 		</div>
 	);
 }
 
-function IndexingTab({ location }: { location: Location }) {
-const { t } = useTranslation("inspector");
-	const [indexMode, setIndexMode] = useState<"shallow" | "content" | "deep">(
-		location.index_mode as "shallow" | "content" | "deep",
-	);
-	const [ignoreRules, setIgnoreRules] = useState([
-		".git",
-		"node_modules",
-		"*.tmp",
-		".DS_Store",
-	]);
+const rules = [
+	['no_system_files', 'skipSystem'],
+	['no_git', 'skipGit'],
+	['no_dev_dirs', 'skipDev'],
+	['no_hidden', 'skipHidden'],
+	['gitignore', 'gitignore'],
+	['only_images', 'onlyImages']
+] as const;
 
+function IndexingTab({location}: {location: Location}) {
+	const {t} = useTranslation('inspector');
+	const {t: settings} = useTranslation('settings');
+	const update = useLibraryMutation('locations.update');
+	const {data} = useLibraryQuery({type: 'config.library.get', input: null});
+	const policies = location.job_policies;
+	const effective = policies?.indexing ?? data?.indexer;
+	const save = async (
+		mode: Location['index_mode'],
+		indexing = policies?.indexing
+	) => {
+		if (!policies || update.isPending) return;
+		try {
+			await update.mutateAsync({
+				id: location.id,
+				name: null,
+				index_mode: mode,
+				job_policies: {...policies, indexing}
+			});
+			toast.success(t('inspector.location.saved'));
+		} catch (error) {
+			toast.error(settings('saveFailed', {error: String(error)}));
+		}
+	};
+	if (location.index_mode === 'None')
+		return <p className="p-3 text-xs">{t('inspector.location.none')}</p>;
 	return (
-		<div className="no-scrollbar mask-fade-out flex flex-col space-y-5 overflow-x-hidden overflow-y-auto pb-10 px-3 pt-2">
-<Section title={t("inspector.location.indexMode")} icon={Gear}>
-				<p className="text-xs text-sidebar-ink-dull mb-3">
-{t("inspector.location.indexDepthHint")}
-				</p>
-
-				<div className="space-y-2">
-					<RadioOption
-						value="shallow"
-label={t("inspector.location.shallow")}
-description={t("inspector.location.shallowDescription")}
-						checked={indexMode === "shallow"}
-						onChange={() => setIndexMode("shallow")}
-					/>
-					<RadioOption
-						value="content"
-label={t("inspector.location.content")}
-description={t("inspector.location.contentDescription")}
-						checked={indexMode === "content"}
-						onChange={() => setIndexMode("content")}
-					/>
-					<RadioOption
-						value="deep"
-label={t("inspector.location.deep")}
-description={t("inspector.location.deepDescription")}
-						checked={indexMode === "deep"}
-						onChange={() => setIndexMode("deep")}
-					/>
-				</div>
-			</Section>
-
-<Section title={t("inspector.location.ignoreRules")} icon={FunnelX}>
-				<p className="text-xs text-sidebar-ink-dull mb-3">
-{t("inspector.location.ignoreRulesDescription")}
-				</p>
-
-				<div className="space-y-1">
-					{ignoreRules.map((pattern, i) => (
-						<IgnoreRule
-							key={i}
-							pattern={pattern}
-							onRemove={() => {
-								setIgnoreRules(
-									ignoreRules.filter((_, idx) => idx !== i),
-								);
-							}}
-						/>
-					))}
-				</div>
-
-				<button className="mt-2 text-xs text-accent hover:text-accent/80 transition-colors">
-{t("inspector.location.addRule")}
-				</button>
-			</Section>
+		<div className="overflow-y-auto px-3 pt-2 pb-10">
+			<fieldset
+				disabled={!policies || update.isPending}
+				className="space-y-5 disabled:opacity-60"
+			>
+				<Section title={t('inspector.location.indexMode')} icon={Gear}>
+					<p className="text-sidebar-ink-dull mb-3 text-xs">
+						{t('inspector.location.nextScan')}
+					</p>
+					<div className="space-y-2">
+						{(['Shallow', 'Content', 'Deep'] as const).map(
+							(mode) => (
+								<RadioOption
+									key={mode}
+									value={mode}
+									label={t(
+										`inspector.location.${mode.toLowerCase()}`
+									)}
+									description={t(
+										`inspector.location.${mode.toLowerCase()}Description`
+									)}
+									checked={location.index_mode === mode}
+									onChange={() => void save(mode)}
+								/>
+							)
+						)}
+					</div>
+				</Section>
+				<Section
+					title={t('inspector.location.ignoreRules')}
+					icon={FunnelX}
+				>
+					{effective &&
+						rules.map(([key, label]) => (
+							<label
+								key={key}
+								className="flex items-center gap-2 py-2 text-xs"
+								title={settings(`indexer.${label}Hint`)}
+							>
+								<input
+									type="checkbox"
+									checked={effective[key]}
+									onChange={(event) =>
+										void save(location.index_mode, {
+											...effective,
+											[key]: event.target.checked
+										})
+									}
+								/>
+								{settings(`indexer.${label}`)}
+							</label>
+						))}
+					{policies?.indexing && (
+						<button
+							className="text-accent py-2 text-xs"
+							onClick={() => void save(location.index_mode, null)}
+						>
+							{t('inspector.location.resetRules')}
+						</button>
+					)}
+				</Section>
+			</fieldset>
 		</div>
 	);
 }
@@ -466,111 +493,36 @@ description={t("inspector.location.speechDescription")}
 	);
 }
 
-function ActivityTab({ location: _location }: { location: Location }) {
-	const { t } = useTranslation("inspector");
-	const activity = [
-		{ action: t("inspector.location.fullScanCompleted"), time: t("inspector.location.minutesAgo", { count: 10 }), files: 12456 },
-		{ action: t("inspector.location.thumbnailsGenerated"), time: t("inspector.location.hoursAgo", { count: 1 }), files: 234 },
-		{ action: t("inspector.location.contentHashesUpdated"), time: t("inspector.location.hoursAgo", { count: 3 }), files: 5678 },
-		{ action: t("inspector.location.metadataExtracted"), time: t("inspector.location.hoursAgo", { count: 5 }), files: 890 },
-		{ action: t("inspector.location.locationAdded"), time: t("inspector.location.addedDate"), files: 0 },
-	];
-
-	return (
-		<div className="no-scrollbar mask-fade-out flex flex-col space-y-4 overflow-x-hidden overflow-y-auto pb-10 px-3 pt-2">
-			<p className="text-xs text-sidebar-ink-dull">
-				{t("inspector.location.recentActivity")}
-			</p>
-
-			<div className="space-y-0.5">
-				{activity.map((item, i) => (
-					<div
-						key={i}
-						className="flex items-start gap-3 p-2 hover:bg-app-box/40 rounded-lg transition-colors"
-					>
-						<ClockCounterClockwise
-							className="size-4 text-sidebar-ink-dull shrink-0 mt-0.5"
-							weight="bold"
-						/>
-						<div className="flex-1 min-w-0">
-							<div className="text-xs text-sidebar-ink">
-								{item.action}
-							</div>
-							<div className="text-[11px] text-sidebar-ink-dull mt-0.5">
-								{item.time}
-								{item.files > 0 &&
-									` · ${item.files.toLocaleString()} ${t("inspector.location.files")}`}
-							</div>
-						</div>
-					</div>
-				))}
-			</div>
+function ActivityTab({location}: {location: Location}) {
+	const {t} = useTranslation('inspector');
+	const event = (label: string, value: string) => (
+		<div className="space-y-1">
+			<dt className="text-sidebar-ink-dull">{label}</dt>
+			<dd><time dateTime={value}>{new Date(value).toLocaleString(uiLocale())}</time></dd>
 		</div>
+	);
+	return (
+		<dl className="space-y-4 overflow-y-auto p-3 text-xs">
+			{location.last_scan_at && event(t('inspector.location.lastScan'), location.last_scan_at)}
+			{event(t('inspector.location.locationAdded'), location.created_at)}
+		</dl>
 	);
 }
 
-function DevicesTab({ location: _location }: { location: Location }) {
-	const { t } = useTranslation("inspector");
-	const devices = [
-		{
-			name: "MacBook Pro",
-			status: "online" as const,
-			lastSeen: t("inspector.location.minutesAgo", { count: 2 }),
-		},
-		{
-			name: t("inspector.location.desktopPc"),
-			status: "offline" as const,
-			lastSeen: t("inspector.location.daysAgo", { count: 2 }),
-		},
-		{
-			name: t("inspector.location.homeServer"),
-			status: "online" as const,
-			lastSeen: t("inspector.location.minutesAgo", { count: 5 }),
-		},
-	];
-
+function DevicesTab({location}: {location: Location}) {
+	const {t} = useTranslation('inspector');
+	const path = location.wing_path;
 	return (
-		<div className="no-scrollbar mask-fade-out flex flex-col space-y-4 overflow-x-hidden overflow-y-auto pb-10 px-3 pt-2">
-			<p className="text-xs text-sidebar-ink-dull">
-				{t("inspector.location.devicesDescription")}
+		<div className="space-y-3 overflow-y-auto p-3 text-xs">
+			{'Physical' in path && (
+				<InfoRow
+					label={t('inspector.location.host')}
+					value={path.Physical.device_slug}
+				/>
+			)}
+			<p className="text-sidebar-ink-dull">
+				{t('inspector.location.accessUnknown')}
 			</p>
-
-			<div className="space-y-2">
-				{devices.map((device, i) => (
-					<div
-						key={i}
-						className="p-2.5 bg-app-box/40 rounded-lg border border-app-line/50"
-					>
-						<div className="flex items-center gap-2">
-							<HardDrive
-								className="size-4 text-accent"
-								weight="bold"
-							/>
-							<div className="flex-1 min-w-0">
-								<div className="text-xs font-medium text-sidebar-ink">
-									{device.name}
-								</div>
-								<div className="text-[11px] text-sidebar-ink-dull flex items-center gap-1">
-									<div
-										className={clsx(
-											"size-1.5 rounded-full",
-											device.status === "online"
-												? "bg-green-500"
-												: "bg-sidebar-ink-dull",
-										)}
-									/>
-									<span>
-										{device.status === "online"
-											? t("inspector.location.online")
-											: t("inspector.location.offline")}{" "}
-										· {device.lastSeen}
-									</span>
-								</div>
-							</div>
-						</div>
-					</div>
-				))}
-			</div>
 		</div>
 	);
 }
@@ -709,7 +661,8 @@ function RadioOption({
 }: RadioOptionProps) {
 	return (
 		<button
-			onClick={onChange}
+			aria-pressed={checked}
+ onClick={onChange}
 			className={clsx(
 				"w-full p-2.5 rounded-lg border transition-colors text-left",
 				checked
@@ -738,29 +691,6 @@ function RadioOption({
 				</div>
 			</div>
 		</button>
-	);
-}
-
-interface IgnoreRuleProps {
-	pattern: string;
-	onRemove: () => void;
-}
-
-function IgnoreRule({ pattern, onRemove }: IgnoreRuleProps) {
-	const { t } = useTranslation("inspector");
-	return (
-		<div className="flex items-center gap-2 p-2 bg-app-box/40 rounded-lg border border-app-line/50 group">
-			<code className="flex-1 text-xs text-sidebar-ink font-mono">
-				{pattern}
-			</code>
-			<button
-				onClick={onRemove}
-				className="size-5 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-red-500/20 transition-all"
-title={t("inspector.location.removeRule")}
-			>
-				<X className="size-3 text-red-400" weight="bold" />
-			</button>
-		</div>
 	);
 }
 

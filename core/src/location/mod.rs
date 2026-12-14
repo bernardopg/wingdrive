@@ -12,9 +12,7 @@ use crate::{
 		sync::ChangeType,
 	},
 	library::Library,
-	ops::indexing::{
-		rules::RuleToggles, IndexMode as JobIndexMode, IndexerJob, IndexerJobConfig, PathResolver,
-	},
+	ops::indexing::{IndexMode as JobIndexMode, IndexerJob, IndexerJobConfig, PathResolver},
 };
 
 use sea_orm::{
@@ -357,14 +355,7 @@ async fn start_location_indexing(
 	let lib_cfg = library.config().await;
 	let idx_cfg = lib_cfg.settings.indexer;
 	let mut config = IndexerJobConfig::new(location_uuid, location_wing_path, index_mode.into());
-	config.rule_toggles = RuleToggles {
-		no_system_files: idx_cfg.no_system_files,
-		no_hidden: idx_cfg.no_hidden,
-		no_git: idx_cfg.no_git,
-		gitignore: idx_cfg.gitignore,
-		only_images: idx_cfg.only_images,
-		no_dev_dirs: idx_cfg.no_dev_dirs,
-	};
+	config.rule_toggles = idx_cfg.into();
 	let indexer_job = IndexerJob::new(config);
 
 	match library.jobs().dispatch(indexer_job).await {

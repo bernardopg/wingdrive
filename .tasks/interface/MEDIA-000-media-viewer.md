@@ -7,7 +7,7 @@ parent: UI-000
 priority: Medium
 tags: [media, viewer, photos, videos, upstream-backlog]
 whitepaper: N/A
-last_updated: 2026-10-16
+last_updated: 2026-12-13
 milestone: M5
 sprint: S10
 ---
@@ -45,12 +45,10 @@ Build a full-screen media viewer for photos and videos with support for navigati
 - [x] Display metadata panel
 - [x] Quick tag actions
 - [x] Slideshow mode
-- [ ] Favorite action
+- [x] Favorite action
 - [ ] Live Photo playback
 - [x] Smooth transitions between items
 
-## WingDrive triage (2026-10-16)
+## Linux audit (2026-12-13)
 
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
+A file opened in Quick Preview on Linux was starred in the Inspector and appeared in Favorites. Live Photo playback remains open.

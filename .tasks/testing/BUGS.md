@@ -1,4 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
+## Desktop audit on Linux, 2026-12-13
+
+- DESK-101. On a disposable NTFS location, stop the daemon, rename a file and delete a second file. After recovery, FTS5 retained both obsolete terms. The old name returned the renamed file. Test with a populated external-content table and verify integrity after an upgrade and subsequent mutations.
+- DESK-102. Select Deep and remove a displayed rule in the location inspector. Switching tabs reverted both changes. The history and device list were static samples. The scan state showed 0% for the entire scan and job cards included English messages in Portuguese.
+- DESK-103. Open filters at 1400 by 750 with both side panels and shrink to 768 by 500. The search actions and all result rows disappeared.
+- DESK-104. A fixed NVMe at /mnt/devcache offered Eject alongside a USB disk because the path alone determined mount type. No internal disk was ejected.
 
 ## Repeated content statistics scans competed with search
 
