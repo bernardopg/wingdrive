@@ -1,7 +1,7 @@
 ---
 id: SEARCH-002
 title: Two-Stage FTS5 + Semantic Re-ranking
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SEARCH-000
 priority: High
