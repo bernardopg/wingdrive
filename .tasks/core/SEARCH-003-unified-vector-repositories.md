@@ -1,7 +1,7 @@
 ---
 id: SEARCH-003
 title: Unified Vector Repositories
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SEARCH-000
 priority: High
