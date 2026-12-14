@@ -74,9 +74,6 @@ $packageJson = Get-Content -Raw -Path "$projectRoot\package.json" | ConvertFrom-
 # Valid winget exit status
 $wingetValidExit = 0, -1978335189, -1978335153, -1978335135
 
-# Currently LLVM >= 16 is not supported due to incompatibilities with ffmpeg-sys-next
-# See https://github.com/bernardopg/wingdrive/issues/677
-$llvmVersion = [Version]'15.0.7'
 $libclangDir = "$env:SystemDrive\libclang"
 
 Write-Host 'WingDrive Development Environment Setup' -ForegroundColor Magenta
@@ -91,7 +88,7 @@ To set up your machine for WingDrive development, this script will do the follow
 6) Install Nasm, CMake and 7-Zip
 7) Install Strawberry perl (used by to build the openssl-sys crate)
 8) Install Node.js (when missing) and Bun
-9) Install libclang $llvmVersion (used by bindgen for the ffmpeg-sys-next crate)
+9) Install libclang (used by bindgen for the ffmpeg-sys-next crate)
 10) Add Git's sh to the PATH (just runs its recipes with it)
 "@
 
@@ -244,21 +241,7 @@ https://learn.microsoft.com/windows/package-manager/winget/
 
     Write-Host
     Write-Host 'Checking for libclang...' -ForegroundColor Yellow
-    # Only libclang.dll is needed, as in .github/actions/setup-system. A full LLVM on the PATH exposes
-    # clang-cl.exe, which makes aws-lc-sys mis-detect __builtin_bswap and fail to link with MSVC.
-    if (-not (Test-Path "$libclangDir\libclang.dll" -PathType Leaf)) {
-        $llvmInstaller = Join-Path $env:TEMP "LLVM-$llvmVersion-win64.exe"
-        curl.exe -fsSL -C - --retry 5 --retry-all-errors -o "$llvmInstaller" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$llvmVersion/LLVM-$llvmVersion-win64.exe"
-        if ($LASTEXITCODE -ne 0) {
-            Exit-WithError 'Failed to download LLVM'
-        }
-        New-Item -ItemType Directory -Force -Path $libclangDir | Out-Null
-        & "$env:ProgramFiles\7-Zip\7z.exe" e "$llvmInstaller" "-o$libclangDir" 'bin\libclang.dll' -r -y | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Exit-WithError 'Failed to extract libclang.dll'
-        }
-        Remove-Item -LiteralPath $llvmInstaller -Force
-    }
+    & "$PSScriptRoot\install-libclang.ps1" -Destination $libclangDir
     [System.Environment]::SetEnvironmentVariable('LIBCLANG_PATH', $libclangDir, 'User')
     $env:LIBCLANG_PATH = $libclangDir
 

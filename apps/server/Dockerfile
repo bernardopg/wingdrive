@@ -11,7 +11,7 @@
 #--
 # Web UI bundle
 #--
-FROM oven/bun:1.4.5 AS web
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS web
 WORKDIR /src
 # The workspace needs every package.json it lists, so the stage takes the
 # whole context; the root .dockerignore keeps node_modules and target out.
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 #--
 # Rust build
 #--
-FROM ubuntu:26.04 AS builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS builder
 ARG TARGETARCH
 
 # Install build dependencies
@@ -84,7 +84,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 #--
 # Runtime image
 #--
-FROM ubuntu:26.04
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 # Install runtime dependencies only
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,target=/var/lib/apt,sharing=locked \

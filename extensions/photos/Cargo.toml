@@ -16,7 +16,7 @@ serde_json     = "1.0"
 wingdrive-sdk = { path = "../../crates/sdk" }
 thiserror      = "2.0"
 tracing        = "0.1"
-uuid           = { version = "1.0", features = ["js", "serde", "v4"] }
+uuid           = { version = "1.29", features = ["js", "serde", "v4"] }
 
 [profile.release]
 codegen-units = 1

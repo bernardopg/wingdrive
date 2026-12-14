@@ -55,26 +55,13 @@ runs:
       id: cache-libclang
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        key: libclang-15-win64
+        key: libclang-win64-${{ hashFiles('scripts/install-libclang.ps1') }}
         path: C:\libclang
 
-    - name: Download libclang for bindgen
-      if: ${{ runner.os == 'Windows' && steps.cache-libclang.outputs.cache-hit != 'true' }}
+    - name: Verify or install libclang for bindgen
+      if: runner.os == 'Windows'
       shell: powershell
-      run: |
-        # Only libclang.dll is needed (for bindgen). Installing the full LLVM toolchain
-        # puts clang-cl.exe on PATH, which causes aws-lc-sys to mis-detect compiler
-        # support for __builtin_bswap — leading to unresolved symbol errors with MSVC.
-        $installer = "$env:TEMP\llvm-15.exe"
-        Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-15.0.7/LLVM-15.0.7-win64.exe" -OutFile $installer
-        New-Item -ItemType Directory -Force -Path "C:\libclang"
-        7z e $installer "-oC:\libclang" "bin\libclang.dll" -r -y
-        Remove-Item $installer -Force
-        if (!(Test-Path "C:\libclang\libclang.dll")) {
-          Write-Error "Failed to extract libclang.dll"
-          exit 1
-        }
-        Write-Host "Extracted libclang.dll to C:\libclang"
+      run: ./scripts/install-libclang.ps1
 
     - name: Save libclang cache
       if: ${{ runner.os == 'Windows' && inputs.save-cache == 'true' }}
@@ -94,22 +81,14 @@ runs:
       if: runner.os == 'macOS'
       run: brew install bash
 
-    # Same NASM build ilammy/setup-nasm v1.5.2 installed, without its Node 20 runtime
-    # (the action has no newer release). The hash pins the official win64 zip.
     - name: Install Nasm (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        $version = '2.16.01'
-        $sha256 = '029EED31FAF0D2C5F95783294432CBEA6C15BF633430F254BB3C1F195C67CA3A'
+        $version = '3.02'
+        $sha256 = '161D0BFAFF53C2F9E9F3E69FD0672323EBABAFD1268976A5CEC11BE92A19AEE7'
         $zip = Join-Path $env:RUNNER_TEMP "nasm-$version-win64.zip"
-        $urls = @(
-          "https://github.com/ilammy/setup-nasm/raw/mirror/releasebuilds/$version/win64/nasm-$version-win64.zip",
-          "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip"
-        )
-        foreach ($url in $urls) {
-          try { Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3; break } catch { Write-Host "Download failed from ${url}: $_" }
-        }
+        Invoke-WebRequest -Uri "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-$version-win64.zip" -OutFile $zip -MaximumRetryCount 3
         if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $sha256) { throw "NASM $version zip hash mismatch" }
         Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
         $dir = Join-Path $env:RUNNER_TEMP "nasm-$version"
@@ -129,8 +108,10 @@ runs:
         # job with "gzip: stdin: not in gzip format" and could not be retried.
         archive="$RUNNER_TEMP/mold.tar.gz"
         curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 \
-          -o "$archive" 'https://github.com/rui314/mold/releases/download/v2.4.0/mold-2.4.0-x86_64-linux.tar.gz'
+          -o "$archive" 'https://github.com/rui314/mold/releases/download/v3.0.0/mold-3.0.0-x86_64-linux.tar.gz'
+        echo "6c90d4a474c7c0409dfb575be03a5345878ac14fdba18de8b40fa58c60121189  $archive" | sha256sum --check
         sudo tar -xzf "$archive" -C /usr/local
+        echo "/usr/local/mold-3.0.0-x86_64-linux/bin" >> "$GITHUB_PATH"
 
     - name: Remove 32-bit libs and incompatible pre-installed pkgs from Runner
       shell: bash
