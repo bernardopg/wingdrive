@@ -3,6 +3,15 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+This update refreshes the libraries and build tools used across WingDrive.
+
+### Internal
+
+- Updated Tauri, Expo SDK 58 packages, Rust crates, web dependencies, Node.js and CI tools.
+  Container builds now pin image digests and the Windows build verifies libclang before use (#732).
+
 ## 3.16.0 — 2026-12-14
 
 Explorer and the CLI can find related local files even when the filename lacks the search term.
