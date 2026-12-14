@@ -3,7 +3,7 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.16.0 — 2026-12-14
 
 Explorer and the CLI can find related local files even when the filename lacks the search term.
 
