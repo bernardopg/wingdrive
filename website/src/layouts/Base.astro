@@ -9,8 +9,9 @@ interface Props {
 	title?: string;
 	description?: string;
 	image?: string;
+	published?: string;
 }
-const { lang, title, description, image = "/og.png" } = Astro.props;
+const { lang, title, description, published, image = "/og.png" } = Astro.props;
 const s = t[lang];
 const fullTitle = title ? `${title} · WingDrive` : s.meta.title;
 const desc = description ?? s.meta.description;
@@ -19,7 +20,14 @@ const enUrl = new URL(swapLang(Astro.url.pathname, "en"), Astro.site);
 const ptUrl = new URL(swapLang(Astro.url.pathname, "pt"), Astro.site);
 const ogImage = new URL(image, Astro.site);
 const defaultImage = image === "/og.png";
-const ld = {
+const ld = published ? {
+	"@context": "https://schema.org",
+	"@type": "BlogPosting",
+	headline: title, description: desc, datePublished: published,
+	inLanguage: lang === "pt" ? "pt-BR" : "en",
+	url: canonical.href, image: ogImage.href,
+	author: { "@type": "Organization", name: "WingDrive" },
+} : {
 	"@context": "https://schema.org",
 	"@type": "SoftwareApplication",
 	name: "WingDrive",
@@ -40,6 +48,7 @@ const ld = {
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>{fullTitle}</title>
 		<meta name="description" content={desc} />
+		<link rel="alternate" type="application/rss+xml" title="WingDrive Blog" href={swapLang("/blog/rss.xml", lang)} />
 		<link rel="canonical" href={canonical} />
 		<link rel="alternate" hreflang="en" href={enUrl} />
 		<link rel="alternate" hreflang="pt-BR" href={ptUrl} />
@@ -49,7 +58,7 @@ const ld = {
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<link rel="manifest" href="/site.webmanifest" />
 		<meta name="theme-color" content="#0a0614" />
-		<meta property="og:type" content="website" />
+		<meta property="og:type" content={published ? "article" : "website"} />
 		<meta property="og:site_name" content="WingDrive" />
 		<meta property="og:title" content={fullTitle} />
 		<meta property="og:description" content={desc} />
@@ -66,7 +75,7 @@ const ld = {
 		<meta name="twitter:title" content={fullTitle} />
 		<meta name="twitter:description" content={desc} />
 		<meta name="twitter:image" content={ogImage} />
-		<script type="application/ld+json" set:html={JSON.stringify(ld)} />
+		<script type="application/ld+json" set:html={JSON.stringify(ld).replaceAll("<", "\\u003c")} />
 		<slot name="head" />
 	</head>
 	<body>

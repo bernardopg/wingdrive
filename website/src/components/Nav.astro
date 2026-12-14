@@ -15,6 +15,7 @@ const links = [
 	{ label: s.nav.why, to: href(lang, "/#why") },
 	{ label: s.nav.docs, to: href(lang, "/docs/") },
 	{ label: s.nav.adapters, to: href(lang, "/adapters/") },
+	{ label: s.nav.blog, to: href(lang, "/blog/") },
 	{ label: s.nav.changelog, to: href(lang, "/changelog/") },
 	{ label: s.nav.about, to: href(lang, "/about/") },
 ];
@@ -171,7 +172,11 @@ const active = (to: string) => !to.includes("#") && path.startsWith(to.replace(/
 	.mnav .btn {
 		margin-top: 12px;
 	}
-	@media (max-width: 920px) {
+	@media (min-width: 1101px) and (max-width: 1220px) {
+		.links a { padding-inline: 8px; white-space: nowrap; }
+		.bar { gap: 16px; }
+	}
+	@media (max-width: 1100px) {
 		.links,
 		.hide-sm {
 			display: none;
@@ -185,7 +190,7 @@ const active = (to: string) => !to.includes("#") && path.startsWith(to.replace(/
 			margin-left: auto;
 		}
 	}
-	@media (min-width: 921px) {
+	@media (min-width: 1101px) {
 		.mnav {
 			display: none !important;
 		}

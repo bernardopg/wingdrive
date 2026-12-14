@@ -32,6 +32,7 @@ const en = {
 			"WingDrive is a local-first, open-source file manager that indexes your folders, external drives and cloud volumes into one fast library. No account, no telemetry.",
 	},
 	nav: {
+		blog: "Blog",
 		features: "Features",
 		why: "Why WingDrive",
 		docs: "Docs",
@@ -454,6 +455,7 @@ const pt: Strings = {
 			"WingDrive é um gerenciador de arquivos local-first e de código aberto que indexa suas pastas, drives externos e volumes na nuvem em uma biblioteca rápida. Sem conta, sem telemetria.",
 	},
 	nav: {
+		blog: "Blog",
 		features: "Recursos",
 		why: "Por que WingDrive",
 		docs: "Docs",
