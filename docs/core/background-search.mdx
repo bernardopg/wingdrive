@@ -100,5 +100,47 @@ You can supply a UTF-8 word2vec text file with a count and dimension header.
 Use unique lowercase words and finite nonzero vectors. Limits are 128 MiB,
 100,000 rows, 1,024 dimensions and 16 million values. On load failure the
 daemon logs a warning and keeps keyword search available. No library data
-goes into the model or leaves the device. SEARCH-003 tracks persistent
-per-file vectors.
+goes into the model or leaves the device.
+
+## Search by similarity
+
+Use **Filters → Similar names and text** in Explorer, or try this on an indexed
+local location. The second command runs the same search in the job manager.
+
+```bash
+wing search files invoice --mode semantic
+wing search files invoice --mode semantic --background --location <location-uuid>
+wing search results <query-id> --wait
+```
+
+A document named `opaque.txt` containing `pagamento boleto` can match
+`invoice`. The name does not need to contain any part of the query. Use Normal
+for keyword matches ranked by topic. In-memory folder search remains lexical.
+
+The first semantic query builds vectors for files in scope, in batches of 256.
+It can take longer than a keyword lookup, especially on a hard disk. A background
+query sends one final page. Cancelling leaves completed batches available.
+Later queries scan the stored vectors and fill gaps left by changes to entries,
+extracted text, index mode or model. The scan is linear. The top 5,000 candidates
+go through the usual filters, facets and pagination. A selective filter can miss
+matches beyond that limit. Narrow the folder or location first.
+
+All indexed modes use the name and extension. Deep and Full also use up to
+16,384 characters of existing extracted text. Where that is absent, the daemon
+checks the volume and reads at most 16 KiB of a local UTF-8 file with a txt, md,
+csv, log, rst, json, toml, html or xml extension. It skips binary data and final
+symlinks. Unavailable sources can still match by name. Already computed vectors
+remain searchable offline. Search does not start OCR or download a model.
+
+The first 128 tokens longer than one UTF-8 byte contribute to the vector. Each
+match takes the highest cosine similarity among built-in topics, distinct term
+fingerprints and optional signed 8-bit word vectors. Dense scores below 0.35
+are ignored. A changed vocabulary file takes effect on daemon restart. The
+BLAKE3 fingerprint prevents reuse across models.
+
+The library database holds the derived vectors in `search_vectors`. A protected
+library encrypts them with the rest of the database. Term fingerprints can reveal
+known words to someone with access to an unprotected database. Use a protected
+library for sensitive text. The model file contains only the shared vocabulary.
+
+See the [Linux experiment](../ci/vector-search.md) for the workload and limits.

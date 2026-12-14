@@ -1,7 +1,7 @@
 ---
 id: SEARCH-003
 title: Unified Vector Repositories
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: SEARCH-000
 priority: High
@@ -9,28 +9,31 @@ tags: [search, vector-search, ai, repositories, upstream-backlog]
 whitepaper: Section 4.7
 milestone: M5
 sprint: S11
-last_updated: 2026-10-16
+last_updated: 2026-12-14
 ---
 
 ## Description
 
-Implement the Unified Vector Repositories, a system for storing and querying vector embeddings of file content and metadata. This is the foundation of the semantic search capabilities.
+Retrieve related local files by name and content without requiring a literal
+filename match. Keep the derived index inside the library encryption boundary.
 
 ## Implementation Steps
 
-1.  Choose a vector database or library for storing and querying vector embeddings.
-2.  Implement the logic to generate vector embeddings for files and metadata.
-3.  Create a `VectorRepository` service that provides an API for adding, updating, and searching for vectors.
-4.  Integrate the `VectorRepository` with the `SearchJob` and the semantic re-ranking logic.
+1. Store vectors per location and entry in the library database.
+2. Combine topic and term similarity with optional local word vectors.
+3. Fill missing records on demand and invalidate changed entries in SQLite.
+4. Route direct and background searches through the same repository.
 
 ## Acceptance Criteria
 
-- [ ] The system can generate and store vector embeddings for files.
-- [ ] The `VectorRepository` can perform efficient vector similarity searches.
-- [ ] The semantic search capabilities are integrated into the overall search system.
+- [x] Generate and persist file vectors. See `repository_content_scope_cache_and_invalidation` and the protected library smoke test.
+- [x] Reuse stored vectors for similarity queries. See the [Linux measurements](../../docs/ci/vector-search.md) and warm-query insert guard.
+- [x] Support semantic mode in Explorer, CLI and SearchJob. See `repository_background_search_and_pagination` and `searchQuery.test.ts`.
 
-## WingDrive triage (2026-10-16)
+## Limits
 
-Inherited from upstream Spacedrive. It is not on WingDrive's desktop file-manager path, so it
-is parked in the Later milestone M5 (`.tasks/ROADMAP.md`). Re-decide whether WingDrive wants it
-before pulling it into a sprint.
+Search scans vectors in local indexed locations. Shallow indexing uses metadata.
+Deep indexing reads bounded text. The first request fills missing vectors in
+batches. The [search guide](../../docs/core/background-search.mdx) describes the
+5,000-candidate cap and optional model. Profile the whole daemon during deep
+indexing before drawing conclusions about peak memory or larger collections.

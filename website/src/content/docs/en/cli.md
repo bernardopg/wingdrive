@@ -52,6 +52,8 @@ Use the query ID returned by `--background`. Keep the same library open. Run `wi
 
 For indexed filenames, use `wing search files invoice --mode normal --sort-field relevance` to rank by topic. A name like `invoice-pagamento.txt` has a payment clue. The query still requires a keyword match. Use `--mode fast` to skip topic scoring. In Explorer, open Filters and select By filename topic.
 
+Use `wing search files invoice --mode semantic` to find related files even when the name has no matching keyword. In Explorer, select **Similar names and text** under Filters. Indexed names work in shallow mode. Deep indexing also lets the first search read supported local text files and reuse extracted text. Later searches reuse vectors in the library. Add `--background` for a large location.
+
 ## Files
 
 ```bash

@@ -52,6 +52,8 @@ Use o identificador retornado por `--background` e mantenha a mesma biblioteca a
 
 Para ordenar nomes indexados por assunto, use `wing search files invoice --mode normal --sort-field relevance`. Em `invoice-pagamento.txt`, a palavra pagamento reforça o assunto da consulta. O nome ainda precisa corresponder à palavra pesquisada. Use `--mode fast` para pular essa etapa. No Explorer, abra Filtros e selecione Por assunto no nome.
 
+Use `wing search files invoice --mode semantic` para encontrar arquivos relacionados mesmo quando o nome não contém a palavra pesquisada. No Explorer, selecione **Nomes e textos semelhantes** em Filtros. A indexação superficial usa os nomes. Com a indexação profunda, a primeira consulta também pode ler arquivos de texto locais compatíveis e aproveitar texto já extraído. As consultas seguintes reutilizam os vetores da biblioteca. Em locais grandes, acrescente `--background`.
+
 ## Arquivos
 
 ```bash

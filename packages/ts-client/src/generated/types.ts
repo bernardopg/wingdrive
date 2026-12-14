@@ -1720,7 +1720,7 @@ export type FileSearchInput = {
 	query: string,
 	/**  Search scope (library, location, or specific path) */
 	scope: SearchScope,
-	/**  Search mode (fast, normal, full) */
+	/**  Search mode */
 	mode: SearchMode,
 	/**  Filters to narrow results */
 	filters: SearchFilters,
@@ -4076,7 +4076,9 @@ export type SearchMode =
 /**  Rank indexed names by relevance and topic similarity */
 "Normal" | 
 /**  Also boost nonempty files under 100 MB */
-"Full";
+"Full" | 
+/**  Search persistent filename and text vectors, including nonliteral matches. */
+"Semantic";
 
 export type SearchPhase = "Queued" | "Running" | "Preview" | "Complete" | "Cancelled" | "Failed";
 

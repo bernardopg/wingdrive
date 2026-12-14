@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 304" role="img" aria-labelledby="title">
+<title id="title">Tempo por consulta (ms)</title>
+<rect width="720" height="304" rx="16" fill="#101927"/>
+<g font-family="system-ui,sans-serif" fill="#f4f7ff" font-size="19">
+<text x="26" y="40" font-size="25" font-weight="700">Tempo por consulta (ms)</text>
+<circle cx="32" cy="74" r="7" fill="#8dbaff"/><text x="50" y="81">Primeira consulta</text>
+<circle cx="306" cy="74" r="7" fill="#68e0b4"/><text x="324" y="81">Mediana das 11 seguintes</text>
+<text x="26" y="145" font-weight="600">NVMe</text>
+<rect x="145" y="108" width="320.24" height="24" rx="4" fill="#8dbaff"/><text x="477.24" y="127">310,30 ms</text>
+<rect x="145" y="144" width="37.39" height="24" rx="4" fill="#68e0b4"/><text x="194.39" y="163">36,23 ms</text>
+<text x="26" y="240" font-weight="600">USB HDD</text>
+<rect x="145" y="203" width="400.00" height="24" rx="4" fill="#8dbaff"/><text x="557.00" y="222">387,58 ms</text>
+<rect x="145" y="239" width="42.26" height="24" rx="4" fill="#68e0b4"/><text x="199.26" y="258">40,95 ms</text>
+</g>
+</svg>

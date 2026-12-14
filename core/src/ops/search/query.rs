@@ -32,7 +32,7 @@ use crate::domain::addressing::join_entry_path;
 
 /// Most FTS matches one search reads. Total and facets cover this many at most.
 // shortcut: matches past the cap are unreachable; page in SQL if libraries outgrow it.
-const FTS_MATCH_CAP: u32 = 5000;
+pub(super) const FTS_MATCH_CAP: u32 = 5000;
 
 /// Entry ids start at 1, so a scope bound to this id matches no entry.
 const NO_ENTRY: i32 = -1;
@@ -110,7 +110,25 @@ impl FileSearchQuery {
 
 		match index_type {
 			crate::ops::search::IndexType::Persistent => {
-				let page = self.search_page(db.conn(), preview).await?;
+				let page = if matches!(self.input.mode, super::input::SearchMode::Semantic) {
+					let hits = super::repository::VectorRepository::search(
+						&library,
+						&self.input.scope,
+						&self.input.query,
+					)
+					.await
+					.map_err(|err| QueryError::Internal(err.to_string()))?;
+					let mut hits: Vec<_> = hits
+						.into_iter()
+						.map(|(id, score)| (id, f64::from(score)))
+						.collect();
+					hits.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+					hits.truncate(FTS_MATCH_CAP as usize);
+					self.materialize(db.conn(), "", hits, self.input.pagination.limit)
+						.await?
+				} else {
+					self.search_page(db.conn(), preview).await?
+				};
 				let execution_time = start_time.elapsed().as_millis() as u64;
 
 				Ok(FileSearchOutput::new_persistent(
@@ -263,15 +281,18 @@ impl FileSearchQuery {
 			output::ScoreBreakdown,
 			semantic,
 		};
+		let semantic_mode = matches!(self.input.mode, SearchMode::Semantic);
 		let ranked = !matches!(self.input.mode, SearchMode::Fast)
 			&& matches!(self.input.sort.field, SortField::Relevance);
-		let context = ranked
+		let context = (ranked && !semantic_mode)
 			.then(|| semantic::Context::new(&self.input.query))
 			.flatten();
 		let relevance = super::sorting::RelevanceCalculator::new(self.input.query.clone());
 		let mut scores = std::collections::HashMap::new();
-		let use_vectors =
-			ranked && context.is_none() && std::env::var_os("WINGDRIVE_SEARCH_VECTORS").is_some();
+		let use_vectors = !semantic_mode
+			&& ranked
+			&& context.is_none()
+			&& std::env::var_os("WINGDRIVE_SEARCH_VECTORS").is_some();
 		let mut names = Vec::new();
 		let rows = entry::Entity::find()
 			.select_only()
@@ -292,7 +313,7 @@ impl FileSearchQuery {
 			if use_vectors {
 				names.push((id, name));
 			}
-			let metadata = if ranked {
+			let metadata = if ranked && !semantic_mode {
 				semantic::metadata(&self.input.mode, size, extension.as_deref())
 			} else {
 				0.0
@@ -328,6 +349,12 @@ impl FileSearchQuery {
 			.into_iter()
 			.filter_map(|(id, rank)| {
 				let (semantic, metadata, modified) = scores.remove(&id)?;
+				if semantic_mode {
+					return Some((
+						id,
+						ScoreBreakdown::new(0.0, Some(rank as f32), 0.0, 0.0, 0.0),
+					));
+				}
 				let strength = (-rank).max(0.0);
 				let lexical = (strength / (1.0 + strength)) as f32;
 				let score = ScoreBreakdown::new(
@@ -610,7 +637,11 @@ impl FileSearchQuery {
 				file,
 				score: score_breakdown.final_score,
 				score_breakdown,
-				highlights: self.extract_highlights(fts_query, &entry_name, &entry_extension),
+				highlights: if semantic_mode {
+					Vec::new()
+				} else {
+					self.extract_highlights(fts_query, &entry_name, &entry_extension)
+				},
 				matched_content: None,
 			};
 

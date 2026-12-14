@@ -184,8 +184,8 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 			min_volume_count: null,
 			max_volume_count: null
 		},
-		mode: 'Normal',
-		sort: request.filters.byTopic ? {field: 'Relevance', direction: 'Desc'} : {
+		mode: request.filters.semantic ? 'Semantic' : 'Normal',
+		sort: request.filters.byTopic || request.filters.semantic ? {field: 'Relevance', direction: 'Desc'} : {
 			field: searchSortField(request.sortBy),
 			direction: request.sortDirection
 		},

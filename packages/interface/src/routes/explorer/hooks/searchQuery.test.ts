@@ -32,6 +32,13 @@ describe('buildSearchInput', () => {
 		expect(buildSearchInput(base).sort).toEqual({field: 'Name', direction: 'Asc'});
 	});
 
+	it('keeps folder scope and ranks related files by similarity', () => {
+		const input = buildSearchInput({...base, filters: {semantic: true}});
+		expect(input.mode).toBe('Semantic');
+		expect(input.sort).toEqual({field: 'Relevance', direction: 'Desc'});
+		expect(input.scope).toEqual(buildSearchInput(base).scope);
+	});
+
 	it('searches under the current folder', () => {
 		expect(buildSearchInput(base).scope).toEqual({
 			Path: {path: path('/home/me/docs')}

@@ -97,6 +97,14 @@ content_case!(
 	Image,
 	false
 );
+content_case!(
+	content_semantic_image,
+	"semantic",
+	Semantic,
+	"image",
+	Image,
+	false
+);
 content_case!(content_fast_image_true, "fast", Fast, "image", Image, true);
 content_case!(
 	content_fast_video_false,
