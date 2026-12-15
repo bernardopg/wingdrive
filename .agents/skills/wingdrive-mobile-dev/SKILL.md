@@ -69,6 +69,18 @@ reach the activity and can open the dev menu or system settings. Never toggle sy
 
 ## iOS
 
-Xcode and the Simulator run only on macOS. Build the dev client on a Mac with
-`just dev-mobile-ios`; it can load JS from Metro on any machine. On Linux, say that iOS cannot be
-built locally rather than trying.
+On a Mac, build the dev client with `just dev-mobile-ios`; it can load JS from Metro on any
+machine.
+
+On Linux, the iOS Simulator needs x86Sim (`command -v x86sim`). With it:
+
+```bash
+just mobile-ios-sim-core                     # the embedded core for aarch64-apple-ios-sim
+x86sim dev run apps/mobile --phone <device>  # build, install, launch; starts Metro
+x86sim --phone <device> open 'exp+wingdrive://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081'
+```
+
+A machine may wrap these in its own commands (the owner's has `ios-sim` and `wing-ios-run`): use
+them when the machine's instructions name them. Details and failures:
+`docs/core/mobile-development.mdx`, "iOS Simulator on Linux". Without x86Sim, say that iOS cannot
+be built locally rather than trying.
