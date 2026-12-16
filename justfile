@@ -40,6 +40,11 @@ mobile-emulator avd="wingdrive-api36":
 mobile-install-android abi="x86_64":
 	cd apps/mobile/android && ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006" WING_ANDROID_ABIS={{abi}} WING_ANDROID_PROFILE=mobile-dev ./gradlew installDebug -PreactNativeArchitectures={{abi}}
 
+# Build the embedded core for the arm64 iOS Simulator on Linux, with x86Sim's SDK
+# (docs/core/mobile-development.mdx, "iOS Simulator on Linux"). On macOS: `cargo xtask build-mobile`.
+mobile-ios-sim-core *args:
+	scripts/mobile-ios-sim-core.sh {{args}}
+
 # Build the standard test corpus (docs/core/test-corpus.mdx). profile: small, standard or large.
 test-corpus profile="standard":
 	python3 scripts/test-corpus/corpus.py build test-corpus/WingDriveCorpus --profile {{profile}}

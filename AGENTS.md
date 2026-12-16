@@ -950,6 +950,10 @@ Never iterate with release APKs. Use the debug dev client and Metro: `just mobil
 `just mobile-install-android`, `just dev-mobile`. Full loop in `docs/core/mobile-development.mdx`
 and the agent skill `.agents/skills/wingdrive-mobile-dev/SKILL.md`.
 
+iOS Simulator on Linux: `just mobile-ios-sim-core`, then `x86sim dev run apps/mobile`
+(`docs/core/mobile-development.mdx`, "iOS Simulator on Linux"). A macOS VM is needed only to test
+macOS itself.
+
 ### Checking UI Changes at Runtime
 
 Typecheck and unit tests miss rendering bugs, so check Explorer and sidebar changes in the web UI

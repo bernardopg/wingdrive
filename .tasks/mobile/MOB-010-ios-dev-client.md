@@ -8,7 +8,7 @@ priority: Medium
 milestone: M3
 sprint: S14
 tags: [mobile, ios]
-last_updated: 2026-12-14
+last_updated: 2026-12-15
 whitepaper: Section 6.4
 ---
 
@@ -24,15 +24,27 @@ Document a pinned native build path, provisioning prerequisites and separation f
 
 ## Description
 
-iOS builds need Xcode, so they cannot run on the Linux workstation. Pick a Mac or EAS Build. EAS
+Apple ships Xcode only for macOS: pick a Mac or EAS Build. Since 2026-12-15 the simulator build also
+runs on the Linux workstation through x86Sim (`docs/core/mobile-development.mdx`, "iOS Simulator on
+Linux"). EAS
 needs an `eas-build-pre-install` hook that installs `rustup` and `aarch64-apple-ios`.
 
 ## Acceptance Criteria
 
-- [ ] iOS dev client installed on a simulator or iPhone and loading JS from Metro
+- [x] iOS dev client installed on a simulator or iPhone and loading JS from Metro
+      (2026-12-15, Linux: arm64 simulator of iOS 27.2 under x86Sim 0.14.0. `scripts/mobile-ios-sim-core.sh`
+      built the core in 15 minutes, `x86sim dev run apps/mobile` built and installed the dev client, and
+      it loaded the Metro bundle, 5872 modules, and drew the library overview with the embedded core.
+      The SDK came from Xcode 26.6, so `expo-dev-launcher` needed a one-line local change; a clean run
+      waits for the Xcode 27 SDK)
 - [x] Steps recorded in `docs/core/mobile-development.mdx`
       (section "iOS": the dev client with `just dev-mobile-ios` on a Mac, EAS with the pre-install
       hook, and the `WingDrive iOS` workflow)
+
+## State (2026-12-15)
+
+The dev client builds on Linux and runs on x86Sim's arm64 iOS 27.2 simulator, loading JavaScript from
+Metro. Open: the same run with the Xcode 27 SDK, without the local change, and a provisioned device.
 
 ## State (2026-12-02)
 

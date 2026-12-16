@@ -56,7 +56,24 @@ Use the emulator for UI and logic work. It boots in seconds with KVM, and agents
 
 ## iOS
 
-Xcode and the iOS Simulator run only on macOS. The app has its own native module, so Expo Go cannot load it. Build the dev client on a Mac with `just dev-mobile-ios`, then point it at a Metro server on any machine. EAS Build can produce a dev client in the cloud, but it must install `rustup` and the `aarch64-apple-ios` target in an `eas-build-pre-install` hook, and the core build is long.
+Apple ships Xcode and the iOS Simulator only for macOS. The app has its own native module, so Expo Go cannot load it. Build the dev client on a Mac with `just dev-mobile-ios`, then point it at a Metro server on any machine. On Linux, [x86Sim](https://github.com/x86sim/x86sim) runs the simulator without a Mac (next section). EAS Build can produce a dev client in the cloud, but it must install `rustup` and the `aarch64-apple-ios` target in an `eas-build-pre-install` hook, and the core build is long.
+
+### iOS Simulator on Linux
+
+[x86Sim](https://github.com/x86sim/x86sim) runs Apple's arm64 simulator runtime as Linux processes and builds the app with an iOS SDK taken from an `Xcode.xip`. Apple's license allows Xcode and its SDKs only on Apple-branded computers, so treat this as a development aid and ship releases from a Mac or the `WingDrive iOS` workflow.
+
+```bash
+x86sim dev setup all --xip Xcode_27.xip      # once: Swift, the SDK, then `cocoapods`, `swiftbuild`, `rust`
+just mobile-ios-sim-core                     # the embedded core for aarch64-apple-ios-sim
+x86sim dev run apps/mobile --phone <device>  # prebuild, pod install, build, install, launch; starts Metro
+x86sim --phone <device> open 'exp+wingdrive://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081'
+```
+
+- `cargo xtask build-mobile` builds the iOS libraries only on macOS. `scripts/mobile-ios-sim-core.sh` (the `just` recipe) is the Linux path for the simulator: x86Sim's clang wrapper as compiler and linker, its `xcrun` stand-in for the vendored OpenSSL, `llvm-ar` and `llvm-ranlib` for the Mach-O archives, and no host `CFLAGS`. A cold build takes about 14 minutes on a 12-thread laptop; the app build after it about 6.
+- The SDK has to match the Swift compiler. With the SDK of Xcode 26.6 and Swift 6.4, `expo-dev-launcher` 58.1.1 fails with `cannot find 'axisBehavior' in scope`: use the SDK of Xcode 27.
+- `x86sim dev run` wants the Node version of `.nvmrc`.
+- The build runs `expo prebuild` and `pod install`, which rewrite `apps/mobile/ios/WingDrive.xcodeproj/project.pbxproj` and `Info.plist` and leave `Podfile.lock` and ninja files beside them. Do not commit those: `git checkout -- apps/mobile/ios`.
+- The development build opens on the launcher; the `open` command above points it at Metro on the same machine.
 
 ### Unsigned build for a device, without a Mac
 
