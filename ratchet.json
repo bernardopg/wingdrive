@@ -1,0 +1,48 @@
+{
+  "ok": false,
+  "errors": [
+    "Component crates regressed below floor: 79.7% < 82.8%",
+    "Changed production line coverage below floor: 73.8% < 80.0%",
+    "Uncovered changed lines (first 20): apps/cli/src/domains/events/mod.rs:271, apps/cli/src/domains/events/mod.rs:496, apps/cli/src/domains/library/mod.rs:64, apps/cli/src/domains/library/mod.rs:65, apps/cli/src/domains/library/mod.rs:258, apps/cli/src/domains/library/mod.rs:259, apps/cli/src/domains/library/mod.rs:260, apps/cli/src/domains/library/mod.rs:261, apps/cli/src/domains/search/mod.rs:37, apps/cli/src/domains/search/mod.rs:38, apps/cli/src/domains/search/mod.rs:39, apps/cli/src/domains/search/mod.rs:41, apps/cli/src/domains/search/mod.rs:42, apps/cli/src/domains/search/mod.rs:44, apps/cli/src/domains/search/mod.rs:47, apps/cli/src/domains/search/mod.rs:50, apps/cli/src/domains/search/mod.rs:53, apps/cli/src/domains/search/mod.rs:54, apps/cli/src/domains/search/mod.rs:55, apps/cli/src/domains/search/mod.rs:56"
+  ],
+  "checked_components": [
+    "cli",
+    "core",
+    "crates",
+    "desktop",
+    "interface",
+    "mobile",
+    "packages",
+    "server",
+    "ts-client"
+  ],
+  "changed_lines": {
+    "considered_lines": 4162,
+    "covered_lines": 3070,
+    "percent": 73.8,
+    "uncovered_examples": [
+      "apps/cli/src/domains/events/mod.rs:271",
+      "apps/cli/src/domains/events/mod.rs:496",
+      "apps/cli/src/domains/library/mod.rs:64",
+      "apps/cli/src/domains/library/mod.rs:65",
+      "apps/cli/src/domains/library/mod.rs:258",
+      "apps/cli/src/domains/library/mod.rs:259",
+      "apps/cli/src/domains/library/mod.rs:260",
+      "apps/cli/src/domains/library/mod.rs:261",
+      "apps/cli/src/domains/search/mod.rs:37",
+      "apps/cli/src/domains/search/mod.rs:38",
+      "apps/cli/src/domains/search/mod.rs:39",
+      "apps/cli/src/domains/search/mod.rs:41",
+      "apps/cli/src/domains/search/mod.rs:42",
+      "apps/cli/src/domains/search/mod.rs:44",
+      "apps/cli/src/domains/search/mod.rs:47",
+      "apps/cli/src/domains/search/mod.rs:50",
+      "apps/cli/src/domains/search/mod.rs:53",
+      "apps/cli/src/domains/search/mod.rs:54",
+      "apps/cli/src/domains/search/mod.rs:55",
+      "apps/cli/src/domains/search/mod.rs:56"
+    ]
+  },
+  "summary_commit": "98ce51f131b06b968417ba719d24560bc6175285",
+  "generated": "2026-12-19T12:26Z"
+}
