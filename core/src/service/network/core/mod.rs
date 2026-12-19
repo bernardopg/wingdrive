@@ -2053,7 +2053,7 @@ async fn spawn_connection_watcher_task(
 		// Remove only this specific connection (by node_id AND alpn)
 		let has_other_connections = {
 			let mut connections = active_connections.write().await;
-			connections.remove(&(node_id, alpn_bytes.clone()));
+			crate::service::network::utils::untrack_connection(&mut connections, node_id, &conn);
 
 			// Check if there are any other active connections to this node
 			connections.keys().any(|(nid, _)| *nid == node_id)

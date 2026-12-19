@@ -13,6 +13,28 @@ use tokio::sync::RwLock;
 
 use super::logging::NetworkLogger;
 
+/// Stops tracking `conn`, leaving a newer connection to the same node and protocol in place.
+///
+/// The map holds one connection per node and protocol, so a later connection replaces an
+/// earlier one under the same key. The map is often the only owner of a connection, and
+/// dropping the last handle closes it at once, discarding data the peer has not read yet.
+/// Removing by key when an earlier connection closed therefore cut off the one that
+/// replaced it. Returns whether `conn` was the tracked connection.
+pub fn untrack_connection(
+	connections: &mut HashMap<(EndpointId, Vec<u8>), Connection>,
+	node_id: EndpointId,
+	conn: &Connection,
+) -> bool {
+	let key = (node_id, conn.alpn().to_vec());
+	let tracked = connections
+		.get(&key)
+		.is_some_and(|current| current.stable_id() == conn.stable_id());
+	if tracked {
+		connections.remove(&key);
+	}
+	tracked
+}
+
 /// Get or create a connection to a specific node
 ///
 /// This implements Iroh's best practice of reusing persistent connections

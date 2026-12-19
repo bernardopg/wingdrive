@@ -30,6 +30,12 @@ fn selected_path_rtt(conn: &Connection) -> Option<std::time::Duration> {
 		.map(|path| path.rtt())
 }
 
+/// How long a one-way message waits for the peer to acknowledge it.
+///
+/// An acknowledgement normally arrives within one round trip. The limit keeps an
+/// unresponsive peer from holding the event loop.
+const SEND_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Commands that can be sent to the event loop
 #[derive(Debug)]
 pub enum EventLoopCommand {
@@ -307,8 +313,11 @@ impl NetworkingEventLoop {
 			// Only remove connection if it's actually closed
 			if conn.close_reason().is_some() {
 				let mut connections = active_connections.write().await;
-				let alpn_bytes = conn.alpn().to_vec();
-				connections.remove(&(remote_node_id, alpn_bytes));
+				crate::service::network::utils::untrack_connection(
+					&mut connections,
+					remote_node_id,
+					&conn,
+				);
 				logger
 					.info(&format!(
 						"Connection to {} removed (closed)",
@@ -722,7 +731,11 @@ impl NetworkingEventLoop {
 					// Clean up when handler exits
 					if conn.close_reason().is_some() {
 						let mut connections = active_connections.write().await;
-						connections.remove(&(node_id, alpn_bytes));
+						crate::service::network::utils::untrack_connection(
+							&mut connections,
+							node_id,
+							&conn,
+						);
 						logger
 							.info(&format!(
 								"Outbound connection to {} closed and removed",
@@ -858,6 +871,21 @@ impl NetworkingEventLoop {
 								}
 
 								let _ = send.finish();
+
+								// Nothing else waits on this connection. Until the peer has the
+								// message, a connection that replaces this one in the tracking
+								// map would close it and the message would be lost.
+								if tokio::time::timeout(SEND_ACK_TIMEOUT, send.stopped())
+									.await
+									.is_err()
+								{
+									self.logger
+										.warn(&format!(
+											"Peer {} did not acknowledge the {} message in time",
+											node_id, protocol
+										))
+										.await;
+								}
 							}
 							Err(e) => {
 								self.logger
