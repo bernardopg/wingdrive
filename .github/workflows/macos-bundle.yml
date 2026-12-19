@@ -34,6 +34,10 @@ on:
         required: false
         default: aarch64
 
+concurrency:
+  group: macos-bundle-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.arch || 'default' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

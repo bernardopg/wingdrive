@@ -506,10 +506,8 @@ async fn jobs_pause_resume_and_cancel_through_rpc() -> Result<()> {
 	.await?;
 	assert_eq!(resumed["success"], true);
 	wait_for_job(&harness, &json!(job_id)).await?;
-	assert_eq!(
-		job_status(&harness, job_id).await?.as_deref(),
-		Some("completed")
-	);
+	// The job handle can finish before the manager removes it from the active RPC view.
+	wait_for_status(&harness, job_id, "completed").await?;
 	let resumed_again = rpc(
 		&harness,
 		"action:jobs.resume.input",
