@@ -235,16 +235,11 @@ jobs:
           keytool -genkeypair -keystore apps/mobile/android/app/debug.keystore -storepass android
           -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000
           -dname "CN=Android Debug,O=Android,C=US"
-      - name: Test the Android bridge on the JVM
-        env:
-          WING_SKIP_RUST: "1"
-        run: ./gradlew :wing-mobile-core:testDebugUnitTest -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
-        working-directory: apps/mobile/android
       # The rust-android job covers the core; this one checks the JS bundle and the native modules.
-      - name: Assemble release APK
+      - name: Test the Android bridge and assemble the release APK
         env:
           WING_SKIP_RUST: "1"
-        run: ./gradlew assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
+        run: ./gradlew :wing-mobile-core:testDebugUnitTest assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
         working-directory: apps/mobile/android
 
   release:

@@ -27,6 +27,11 @@ on:
   push:
     branches: [main]
   workflow_call:
+    secrets:
+      DISCORD_WEBHOOK_COMMITS:
+        required: false
+      DISCORD_WEBHOOK_CHANGELOG:
+        required: false
     inputs:
       tag:
         description: Published release tag to post to #changelog

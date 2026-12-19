@@ -119,6 +119,7 @@ jobs:
               dist/ "$USER@$HOST:domains/wingdrive.org/public_html/"; then
               exit 0
             fi
+            [ "$attempt" -lt 4 ] || exit 1
             echo "::warning::rsync attempt $attempt failed, retrying in $((attempt * 30)) s"
             sleep $((attempt * 30))
           done
@@ -129,7 +130,7 @@ jobs:
       - name: Check the live site
         run: |
           for path in / /pt/ /download/ /changelog/ /blog/ /pt/blog/ /blog/rss.xml /pt/blog/rss.xml; do
-            code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-all-errors "https://wingdrive.org$path")
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 --retry 3 --retry-all-errors "https://wingdrive.org$path")
             echo "$path -> $code"
             [ "$code" = 200 ] || { echo "::error::https://wingdrive.org$path returned $code"; exit 1; }
           done

@@ -22,6 +22,15 @@ on:
         options: [aarch64, x86_64]
         default: aarch64
   workflow_call:
+    secrets:
+      WINGDRIVE_GOOGLE_CLIENT_ID:
+        required: false
+      WINGDRIVE_GOOGLE_CLIENT_SECRET:
+        required: false
+      WINGDRIVE_MICROSOFT_CLIENT_ID:
+        required: false
+      WINGDRIVE_GOOGLE_API_KEY:
+        required: false
     inputs:
       release-tag:
         description: Version tag to build. Empty builds the current commit.
@@ -47,13 +56,6 @@ env:
   RELEASE_TAG: ${{ inputs.release-tag }}
   ARCH: ${{ inputs.arch || 'aarch64' }}
   TARGET: ${{ inputs.arch || 'aarch64' }}-apple-darwin
-  # WingDrive's own OAuth clients (INTG-001, INTG-022), compiled into wing-core
-  # with option_env!. Without the secrets the build still works and users sign in
-  # with a client of their own.
-  WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
-  WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
-  WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
-  WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
 
 jobs:
   bundle:

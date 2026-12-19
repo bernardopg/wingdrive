@@ -20,7 +20,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -143,6 +142,9 @@ jobs:
           push: false
 
   image:
+    permissions:
+      contents: read
+      packages: write
     name: Build native ${{ matrix.arch }} server
     if: github.event_name != 'pull_request'
     strategy:
@@ -218,6 +220,9 @@ jobs:
           retention-days: 1
 
   manifest:
+    permissions:
+      contents: read
+      packages: write
     name: Publish verified multi-platform server image
     if: github.event_name != 'pull_request'
     needs: image

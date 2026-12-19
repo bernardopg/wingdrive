@@ -158,7 +158,11 @@ runs:
     - name: Run setup.sh script
       shell: bash
       if: ${{ runner.os == 'Linux' || runner.os == 'macOS' }}
-      run: ./scripts/setup.sh ${{ inputs.setup-arg }}
+      env:
+        SETUP_ARGS: ${{ inputs.setup-arg }}
+      run: |
+        read -r -a args <<< "$SETUP_ARGS"
+        ./scripts/setup.sh "${args[@]}"
 
     - name: Save apt downloads
       if: ${{ runner.os == 'Linux' && steps.cache-apt.outputs.cache-hit != 'true' }}
@@ -183,4 +187,7 @@ runs:
       env:
         TARGET_TRIPLE: ${{ inputs.target }}
         GITHUB_TOKEN: ${{ inputs.token }}
-      run: cargo run -p xtask -- setup ${{ inputs.xtask-setup-args }}
+        XTASK_ARGS: ${{ inputs.xtask-setup-args }}
+      run: |
+        read -r -a args <<< "$XTASK_ARGS"
+        cargo run --locked -p xtask -- setup "${args[@]}"

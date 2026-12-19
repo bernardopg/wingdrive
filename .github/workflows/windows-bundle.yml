@@ -17,6 +17,31 @@ on:
       - scripts/release/daemon_smoke.py
   workflow_dispatch:
   workflow_call:
+    secrets:
+      WINGDRIVE_GOOGLE_CLIENT_ID:
+        required: false
+      WINGDRIVE_GOOGLE_CLIENT_SECRET:
+        required: false
+      WINGDRIVE_MICROSOFT_CLIENT_ID:
+        required: false
+      WINGDRIVE_GOOGLE_API_KEY:
+        required: false
+      AZURE_TENANT_ID:
+        required: false
+      AZURE_CLIENT_ID:
+        required: false
+      AZURE_CLIENT_SECRET:
+        required: false
+      WINDOWS_SIGNING_ENDPOINT:
+        required: false
+      WINDOWS_SIGNING_ACCOUNT:
+        required: false
+      WINDOWS_SIGNING_PROFILE:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
     inputs:
       release-tag:
         description: Version tag to build. Empty builds the current commit.
@@ -38,14 +63,6 @@ env:
   # version.py and the smoke tests read UTF-8 files, and Python on Windows defaults to cp1252.
   PYTHONUTF8: '1'
   RELEASE_TAG: ${{ inputs.release-tag }}
-  # WingDrive's own OAuth clients (INTG-001, INTG-022), compiled into wing-core
-  # with option_env!. Without the secrets the build still works and users sign in
-  # with a client of their own.
-  WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
-  WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
-  WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
-  # Browser API key for the Google Picker (INTG-011), restricted to the Picker API.
-  WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
 
 jobs:
   # A version bump edits tauri.conf.json, which would start a 50 minute installer build on a
@@ -165,6 +182,10 @@ jobs:
           echo "config=$config" >> "$GITHUB_OUTPUT"
       - name: Build production installers
         env:
+          WINGDRIVE_GOOGLE_CLIENT_ID: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_CLIENT_ID || '' }}
+          WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET || '' }}
+          WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_MICROSOFT_CLIENT_ID || '' }}
+          WINGDRIVE_GOOGLE_API_KEY: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_API_KEY || '' }}
           # The updater key (REL-001) signs the installers of tagged releases.
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.release-tag != '' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.release-tag != '' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}

@@ -42,14 +42,6 @@ env:
   # Hosted runners lose about 25 s to a D-Bus timeout during GTK start-up.
   WINGDRIVE_STARTUP_BUDGET_SECONDS: ${{ vars.WINGDRIVE_STARTUP_BUDGET_SECONDS || '45' }}
   WINGDRIVE_RESIDENT_OPEN_BUDGET_MS: ${{ vars.WINGDRIVE_RESIDENT_OPEN_BUDGET_MS || '300' }}
-  # WingDrive's own OAuth clients (INTG-001, INTG-022), compiled into wing-core
-  # with option_env!. Without the secrets the build still works and users sign in
-  # with a client of their own.
-  WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
-  WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
-  WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
-  # Browser API key for the Google Picker (INTG-011), restricted to the Picker API.
-  WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
 
 jobs:
   # Desktop bundles and the server binaries build on separate runners in parallel.
@@ -120,6 +112,10 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build production desktop bundles
         env:
+          WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
+          WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
+          WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
+          WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
           # The updater key (REL-001) signs the AppImage for installs that update themselves.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -241,6 +237,11 @@ jobs:
           persist-credentials: false
       # wing-server embeds apps/web/dist at compile time, so the web build goes first.
       - name: Build production server and command line binaries
+        env:
+          WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
+          WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
+          WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
+          WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
         run: |
           bun install --frozen-lockfile
           bun run --cwd apps/web build
@@ -336,7 +337,11 @@ jobs:
     uses: ./.github/workflows/macos-bundle.yml
     with:
       release-tag: ${{ github.event.inputs.tag || github.ref_name }}
-    secrets: inherit
+    secrets:
+      WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
+      WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
+      WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
+      WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
 
   # The same disk image for Intel Macs, built on an Intel runner.
   macos-intel:
@@ -346,7 +351,11 @@ jobs:
     with:
       release-tag: ${{ github.event.inputs.tag || github.ref_name }}
       arch: x86_64
-    secrets: inherit
+    secrets:
+      WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
+      WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
+      WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
+      WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
 
   # Unsigned NSIS and MSI installers. REL-001 tracks signing.
   windows:
@@ -355,7 +364,19 @@ jobs:
     uses: ./.github/workflows/windows-bundle.yml
     with:
       release-tag: ${{ github.event.inputs.tag || github.ref_name }}
-    secrets: inherit
+    secrets:
+      WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
+      WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
+      WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
+      WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      WINDOWS_SIGNING_ENDPOINT: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+      WINDOWS_SIGNING_ACCOUNT: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+      WINDOWS_SIGNING_PROFILE: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   # Unsigned .ipa for SideStore or AltStore: there is no Apple Developer Program membership,
   # so a free Apple ID signs it on the device (docs/core/mobile-development.mdx, "iOS").
@@ -370,7 +391,7 @@ jobs:
   # so a desktop release does not wait on Google Play credentials (REL-001).
   android:
     name: Android
-    if: ${{ !inputs.aur_only && inputs.component == 'all' || github.event_name == 'push' }}
+    if: ${{ !inputs.aur_only && (inputs.component == 'all' || github.event_name == 'push') }}
     # A called workflow cannot ask for more than its caller grants, and the changes job of
     # mobile.yml reads runs and pull requests; without these the release fails to start.
     permissions:
@@ -410,7 +431,7 @@ jobs:
           fi
           find_run() {
             gh run list -R "$GITHUB_REPOSITORY" -w ci.yml --commit "$sha" \
-              --json databaseId,conclusion -q '[.[]|select(.conclusion != "cancelled")][0].databaseId'
+              --json databaseId,conclusion,event -q '[.[]|select(.event != "pull_request" and .conclusion != "cancelled")][0].databaseId'
           }
           # A push to main starts CI a few seconds after the tag push, so wait briefly first.
           for _ in {1..4}; do
@@ -520,7 +541,8 @@ jobs:
     uses: ./.github/workflows/discord.yml
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
-    secrets: inherit
+    secrets:
+      DISCORD_WEBHOOK_CHANGELOG: ${{ secrets.DISCORD_WEBHOOK_CHANGELOG }}
 
   aur:
     name: Publish ${{ matrix.package }} on AUR

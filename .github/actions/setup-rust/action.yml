@@ -58,8 +58,9 @@ runs:
     - name: Add build target (self-hosted only)
       if: ${{ inputs.target != '' && steps.check-rust.outputs.installed == 'true' }}
       shell: bash
-      run: |
-        rustup target add ${{ inputs.target }}
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+      run: rustup target add "$BUILD_TARGET"
 
     - name: Verify Rust installation
       shell: bash

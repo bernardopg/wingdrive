@@ -101,7 +101,7 @@ jobs:
         with:
           key: ios
           # Pull request runs save too, so the next run of the same pull request skips the core.
-          save-if: true
+          save-if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
       # The module's podspec links libwing_mobile_core.a from ios/libs/device.
       - name: Build the embedded core
