@@ -10,11 +10,11 @@ name: Auto-merge
 # merge is made as the owner and those workflows run. The release gate
 # dispatches CI itself when a tagged commit has no run, so the fallback is safe.
 #
-# Runs on pull_request_target without checking out the pull request, so no
-# code from the branch runs with these permissions.
+# Runs on pull_request and only for branches of this repository: a pull request
+# from a fork gets a read-only token and no secrets.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review]
 
 permissions:
@@ -25,17 +25,21 @@ jobs:
   enable:
     name: Enable auto-merge
     if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
       github.event.pull_request.user.login == github.repository_owner &&
       !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Enable auto-merge with a merge commit
         env:
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
           HAS_OWNER_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN != '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           if [ "$HAS_OWNER_TOKEN" != "true" ]; then
             echo "::warning::AUTO_MERGE_TOKEN is not set; the merge will not trigger push workflows on main."
           fi
-          gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --auto --merge
+          gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$HEAD_SHA"

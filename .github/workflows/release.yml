@@ -75,6 +75,7 @@ jobs:
             > "$RUNNER_TEMP/disk-cleanup.log" 2>&1 &
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: '1.4.5'
       - uses: ./.github/actions/setup-rust
         with:
@@ -209,6 +210,7 @@ jobs:
             > "$RUNNER_TEMP/disk-cleanup.log" 2>&1 &
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: '1.4.5'
       - uses: ./.github/actions/setup-rust
         with:
@@ -528,6 +530,20 @@ jobs:
           fail_on_unmatched_files: true
           files: dist/*
 
+  website:
+    name: Refresh downloads on main
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the trusted website build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run website.yml --ref main -R "$GITHUB_REPOSITORY"
+
   # wingdrive-bin follows stable releases. wingdrive-nightly follows every release,
   # alpha, beta and rc included, so a stable tag updates both and nightly users are
   # never behind wingdrive-bin. A pre-release never reaches wingdrive-bin.
@@ -573,10 +589,12 @@ jobs:
           cd dist
           sha256sum --check --ignore-missing SHA256SUMS
       - name: Generate and validate AUR package in Arch Linux
+        env:
+          MEMORY_BUDGET_MIB: ${{ vars.WINGDRIVE_AUR_MEMORY_BUDGET_MIB || '850' }}
         run: |
           python3 scripts/release/aur.py "${RELEASE_TAG#v}" "dist/WingDrive-${RELEASE_TAG#v}-x86_64.AppImage" dist/LICENSE packaging/aur "$AUR_PACKAGE"
           # Arch's newer system WebKit uses more memory than the bundled one.
-          docker run --rm -e WINGDRIVE_NATIVE_MEMORY_BUDGET_MIB="${{ vars.WINGDRIVE_AUR_MEMORY_BUDGET_MIB || '850' }}" -v "$PWD:/work" archlinux:base bash -euc '
+          docker run --rm -e WINGDRIVE_NATIVE_MEMORY_BUDGET_MIB="$MEMORY_BUDGET_MIB" -v "$PWD:/work" archlinux:base bash -euc '
             pacman -Syu --noconfirm base-devel git
             useradd -m builder
             cp -r /work/packaging/aur /tmp/aur

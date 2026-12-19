@@ -345,12 +345,17 @@ results, so check the run count during weeks with unusually high activity.
 Run `scripts/ci-workflows.sh` on x86_64 Linux for the same checks as Repository Metadata.
 The script verifies the actionlint archive and zizmor wheel with SHA-256. Update the digests
 when updating these versions. It scans locally with no GitHub token. Syntax errors, persisted
-checkout credentials, blanket secret inheritance and high severity template injection fail
+checkout credentials, blanket secret inheritance and every high severity finding fail
 the check. Other findings appear in the summary and logs for review. In particular, inspect
 the following when changing workflows.
 
-- Check that Labeler and Auto-merge use pull request metadata only. The Website deployment
-  builds main and consumes its own artifact after a release.
+- No workflow runs on `pull_request_target` or `workflow_run`. Labeler and Auto-merge run on
+  `pull_request` for branches of this repository and use pull request metadata only. A daily
+  Labeler run on `main` labels fork and Dependabot pull requests, whose tokens are read-only.
+- `release.yml` dispatches the Website workflow on `main` after it publishes a release. The
+  deployment builds `main` and consumes its own artifact.
+- Setup actions write to the runner's `PATH` and environment through `actions/github-script`
+  with fixed or verified values, never through shell redirection.
 - Review cache inputs before publishing artifacts. Keep untrusted branches from writing
   caches used by release builds.
 - Check that setup actions only write trusted tool paths to the runner environment.

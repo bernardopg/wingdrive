@@ -41,12 +41,12 @@ runs:
     # GITHUB_PATH needs native paths, and the Windows image already has rustup on PATH.
     - name: Ensure rustup binaries are used
       if: runner.os != 'Windows'
-      shell: bash
-      run: |
-        # Ensure rustup's cargo/rustc are in PATH before Homebrew's
-        if [ -d "$HOME/.cargo/bin" ]; then
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-        fi
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const bin = require("node:path").join(require("node:os").homedir(), ".cargo", "bin")
+          if (/[\r\n:]/.test(bin)) throw new Error("Invalid Cargo bin directory")
+          if (require("node:fs").existsSync(bin)) core.addPath(bin)
 
     # rustup deprecated installing the rust-toolchain.toml toolchain as a side
     # effect of other commands (rust-lang/rustup#4836), so install it first.

@@ -814,9 +814,9 @@ bun run assets   # rebuild images, hero sparkle points, favicons and og.png from
 - The download page reads the latest GitHub Release and the changelog page renders the root
   `CHANGELOG.md`, both at build time. Neither is edited by hand on the site.
 - `.github/workflows/website.yml` builds pull requests and deploys `main` to Hostinger over SSH
-  (rsync into `domains/wingdrive.org/public_html`). It redeploys after every `WingDrive Release`
-  run, on pushes that touch `website/` or `CHANGELOG.md`, and daily, so releases reach the site with
-  no manual step.
+  (rsync into `domains/wingdrive.org/public_html`). `release.yml` dispatches it
+  after publishing a release. It also redeploys on pushes that touch `website/` or `CHANGELOG.md`,
+  and daily, so releases reach the site with no manual step.
 - Deploy credentials live only in the `website` GitHub environment (`WEBSITE_SSH_KEY`,
   `WEBSITE_SSH_KNOWN_HOSTS`, `WEBSITE_SSH_HOST`, `WEBSITE_SSH_PORT`, `WEBSITE_SSH_USER`), limited to
   `main`. The key is a dedicated deploy key on the Hostinger account. Never commit keys, hostnames
