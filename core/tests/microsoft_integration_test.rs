@@ -390,6 +390,7 @@ async fn wait_for(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn onedrive_sign_in_rotation_custom_client_and_removal() -> TestResult {
 	let _env = ENV_LOCK.lock().await;
+	let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_test_writer().try_init(); // TEMP-REPRO
 	let (fake, base_url) = start_fake().await;
 	// Set before Core starts: the integration service reads the endpoints once.
 	std::env::set_var("WINGDRIVE_MICROSOFT_ENDPOINTS_BASE", &base_url);
@@ -461,6 +462,7 @@ async fn onedrive_sign_in_rotation_custom_client_and_removal() -> TestResult {
 	let locations = wing_core::location::LocationManager::new(core.context.events.as_ref().clone())
 		.list_locations(&library)
 		.await?;
+	eprintln!("TEMP-REPRO locations: {:?}", locations.iter().map(|l| l.path.to_string_lossy().to_string()).collect::<Vec<_>>());
 	assert!(locations
 		.iter()
 		.any(|l| l.path.to_string_lossy() == "onedrive://carla@outlook.com/"));

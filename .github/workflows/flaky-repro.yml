@@ -1,0 +1,64 @@
+name: Flaky test reproduction (temporary)
+
+# Throwaway branch only. Loops two intermittently failing suites on a hosted runner with
+# logging enabled, to capture the failing step. Never merge.
+on:
+  push:
+    branches: [debug/flaky-repro]
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    name: Loop flaky suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/free-disk-space
+        with:
+          phase: start
+      - uses: ./.github/actions/setup-system
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          target: x86_64-unknown-linux-gnu
+          save-cache: false
+          cache-key: ci
+          xtask-setup-args: --no-daemon
+      - uses: ./.github/actions/free-disk-space
+        with:
+          phase: wait
+      - name: Build the two suites
+        run: cargo test --locked -p wing-core -p wing-cli -p wing-bench -p wingdrive --test microsoft_integration_test --test proxy_pairing_test --no-run
+      - name: Loop microsoft_integration_test
+        run: |
+          fails=0
+          for i in $(seq 1 400); do
+            if ! cargo test --locked -p wing-core -p wing-cli -p wing-bench -p wingdrive --test microsoft_integration_test -- --test-threads=1 > ms.log 2>&1; then
+              fails=$((fails + 1))
+              echo "::group::microsoft failure at iteration $i"
+              cat ms.log
+              echo "::endgroup::"
+              [ "$fails" -ge 3 ] && break
+            fi
+          done
+          echo "microsoft_integration_test: $fails failures in $i iterations" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Loop proxy_pairing_test
+        if: always()
+        env:
+          RUST_LOG: warn,wing_core::service::network=debug
+        run: |
+          fails=0
+          for i in $(seq 1 25); do
+            if ! cargo test --locked -p wing-core -p wing-cli -p wing-bench -p wingdrive --test proxy_pairing_test > proxy.log 2>&1; then
+              fails=$((fails + 1))
+              echo "::group::proxy pairing failure at iteration $i"
+              cat proxy.log
+              echo "::endgroup::"
+              [ "$fails" -ge 2 ] && break
+            fi
+          done
+          echo "proxy_pairing_test: $fails failures in $i iterations" | tee -a "$GITHUB_STEP_SUMMARY"

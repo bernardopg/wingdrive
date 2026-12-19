@@ -30,6 +30,7 @@ async fn alice_proxy_pairing_scenario() {
 	if env::var("TEST_ROLE").unwrap_or_default() != "alice" {
 		return;
 	}
+	let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).with_ansi(false).try_init(); // TEMP-REPRO
 
 	env::set_var("WINGDRIVE_TEST_DIR", TEST_DIR);
 	let data_dir = PathBuf::from(format!("{}/alice", TEST_DIR));
@@ -235,6 +236,7 @@ async fn carol_proxy_pairing_scenario() {
 	if env::var("TEST_ROLE").unwrap_or_default() != "carol" {
 		return;
 	}
+	let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).with_ansi(false).try_init(); // TEMP-REPRO
 
 	env::set_var("WINGDRIVE_TEST_DIR", TEST_DIR);
 	let data_dir = PathBuf::from(format!("{}/carol", TEST_DIR));
@@ -401,6 +403,7 @@ async fn bob_proxy_pairing_scenario() {
 	if env::var("TEST_ROLE").unwrap_or_default() != "bob" {
 		return;
 	}
+	let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).with_ansi(false).try_init(); // TEMP-REPRO
 
 	env::set_var("WINGDRIVE_TEST_DIR", TEST_DIR);
 	let data_dir = PathBuf::from(format!("{}/bob", TEST_DIR));
