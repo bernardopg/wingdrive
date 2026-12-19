@@ -270,7 +270,6 @@ async fn alice_transitive_sync_scenario() {
 			.unwrap_or_default();
 
 		if !paired_devices.is_empty() {
-			println!("Alice: Bob paired successfully!");
 			if let Ok(device_infos) = core.services.device.get_connected_devices_info().await {
 				for info in &device_infos {
 					println!("Alice sees: {} ({})", info.device_name, info.device_id);
@@ -279,7 +278,12 @@ async fn alice_transitive_sync_scenario() {
 					}
 				}
 			}
-			break;
+			// A connection can be counted before the peer's name is listed, and an earlier
+			// peer can reconnect. Keep waiting until the expected device appears.
+			if bob_device_id.is_some() {
+				println!("Alice: Bob paired successfully!");
+				break;
+			}
 		}
 
 		attempts += 1;
@@ -439,7 +443,6 @@ async fn bob_transitive_sync_scenario() {
 			.unwrap_or_default();
 
 		if !paired_devices.is_empty() {
-			println!("Bob: Paired with Alice!");
 			if let Ok(device_infos) = core.services.device.get_connected_devices_info().await {
 				for info in &device_infos {
 					println!("Bob sees: {} ({})", info.device_name, info.device_id);
@@ -448,7 +451,12 @@ async fn bob_transitive_sync_scenario() {
 					}
 				}
 			}
-			break;
+			// A connection can be counted before the peer's name is listed, and an earlier
+			// peer can reconnect. Keep waiting until the expected device appears.
+			if alice_device_id.is_some() {
+				println!("Bob: Paired with Alice!");
+				break;
+			}
 		}
 
 		attempts += 1;
@@ -552,7 +560,6 @@ async fn bob_transitive_sync_scenario() {
 			.unwrap_or_default();
 
 		if paired_devices.len() > initial_paired_count {
-			println!("Bob: Carol paired successfully!");
 			if let Ok(device_infos) = core.services.device.get_connected_devices_info().await {
 				for info in &device_infos {
 					println!("Bob sees: {} ({})", info.device_name, info.device_id);
@@ -561,7 +568,12 @@ async fn bob_transitive_sync_scenario() {
 					}
 				}
 			}
-			break;
+			// A connection can be counted before the peer's name is listed, and an earlier
+			// peer can reconnect. Keep waiting until the expected device appears.
+			if carol_device_id.is_some() {
+				println!("Bob: Carol paired successfully!");
+				break;
+			}
 		}
 
 		attempts += 1;
@@ -687,7 +699,6 @@ async fn carol_transitive_sync_scenario() {
 			.unwrap_or_default();
 
 		if !paired_devices.is_empty() {
-			println!("Carol: Paired with Bob!");
 			if let Ok(device_infos) = core.services.device.get_connected_devices_info().await {
 				for info in &device_infos {
 					println!("Carol sees: {} ({})", info.device_name, info.device_id);
@@ -696,7 +707,12 @@ async fn carol_transitive_sync_scenario() {
 					}
 				}
 			}
-			break;
+			// A connection can be counted before the peer's name is listed, and an earlier
+			// peer can reconnect. Keep waiting until the expected device appears.
+			if bob_device_id.is_some() {
+				println!("Carol: Paired with Bob!");
+				break;
+			}
 		}
 
 		attempts += 1;

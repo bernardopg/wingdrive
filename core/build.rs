@@ -10,6 +10,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	println!("cargo:rerun-if-changed=src/infra/event");
 	println!("cargo:rerun-if-changed=src/domain");
 
+	// SQLCipher's vendored OpenSSL objects name `ossl_static.pdb`, which is not shipped with
+	// the static library. link.exe then reports LNK4099 once per object, about 800 lines per
+	// binary. The C debug information is not used, so the warning carries nothing to act on.
+	if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+		println!("cargo:rustc-link-arg=/IGNORE:4099");
+	}
+
 	// Generate Swift API code automatically (Apple targets only)
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	generate_swift_api_code()?;
