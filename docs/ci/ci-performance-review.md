@@ -300,3 +300,29 @@ every platform from the tag.
    build on Rust pull requests.
 3. The release tab switch budget (60 ms) sits inside the runner's spread: the same commit measured
    34.8 ms on one run and 59.6 ms on another, and the `v3.8.0` run failed at 61.1 ms.
+
+## 2026-12-19, pull request runtime and coverage
+
+Run 49376944590 spent 14m15s on Linux Clippy, 26m53s building the main test binaries
+and 20m40s running filesystem suites. Full pull requests run Clippy and test verification
+on separate Linux runners. The required Rust Workspace job checks the matrix result.
+Main keeps the combined build so both profiles populate one dependency cache. The split
+adds a runner setup and can increase billed minutes even when it reduces elapsed time.
+
+Linux CI and coverage set WING_PARALLEL_TESTS=1. Cargo builds the test targets once.
+The runner uses the exact executable and package directory from each Cargo artifact.
+It runs at most two filesystem suites together and keeps the single-thread restriction
+inside timing-sensitive binaries. To reproduce locally, run
+`WING_PARALLEL_TESTS=1 scripts/ci-rust.sh verify`. Omit the variable for serial execution.
+Compare the same suites and cache state when measuring the change on hosted runners.
+
+Replaying the diffs of #733 (22m34s) and #734 (39m44s) now yields scope=none, ts=false
+and ui=false. The dependency update in #732 still selects every gate. The old durations
+include setup and queueing. They do not measure savings after this change.
+
+Coverage run 50479132986 measured 444 uncovered lines in wing-share-protocol because the
+shared crate list omitted its tests. When adding a shared crate, include its package in
+scripts/coverage-rust.sh. To diagnose a floor failure, inspect the Report job and compare
+the merged LCOV against the last successful main run. Replaying the run's artifacts with
+the protocol tests on 98ce51f13 raised shared crates from 6415/8045 to 6860/8052 and
+changed lines from 3070/4162 to 3515/4169 against 2190900c9. Both passed the existing floors.

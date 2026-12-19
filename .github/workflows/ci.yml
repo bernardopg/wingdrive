@@ -301,8 +301,15 @@ jobs:
           bun test packages/wingdrive-primitives/src/__tests__/Toast.test.tsx
           # packages/ts-client/tests/integration needs a live daemon: typescript_bridge_test in the Rust job runs it.
 
-  core:
-    name: Rust Workspace
+  linux:
+    name: Linux Rust (${{ matrix.gate }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Main warms one cache with both profiles. Full PRs restore it read-only in parallel.
+        gate: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.scope == 'full' && '["lint","verify"]' || '["combined"]') }}
+    env:
+      WING_PARALLEL_TESTS: '1'
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
@@ -347,15 +354,25 @@ jobs:
 
       # Same script as `just ci-local`. Scoped runs lint and test only the apps that changed.
       - name: Setup Bun for bridge tests
-        if: needs.changes.outputs.scope == 'full'
+        if: needs.changes.outputs.scope == 'full' && matrix.gate != 'lint'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
       - name: Install bridge test dependencies
-        if: needs.changes.outputs.scope == 'full'
+        if: needs.changes.outputs.scope == 'full' && matrix.gate != 'lint'
         run: bun install --frozen-lockfile
       - name: Rust gates (${{ needs.changes.outputs.scope }})
-        run: scripts/ci-rust.sh ${{ needs.changes.outputs.scope }}
+        run: scripts/ci-rust.sh ${{ matrix.gate == 'combined' && needs.changes.outputs.scope || matrix.gate }}
+
+  core:
+    name: Rust Workspace
+    needs: [changes, linux]
+    if: ${{ always() && needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every Linux Rust gate
+        run: test "${{ needs.linux.result }}" = success
 
   # TAURI-018: the Explorer end to end against a real backend. The desktop app and wing-server
   # serve the same interface, so a break here breaks the Tauri app's Explorer too. The nightly
@@ -363,7 +380,7 @@ jobs:
   explorer-smoke:
     name: Explorer smoke
     needs: changes
-    if: needs.changes.outputs.verified != 'true' && (needs.changes.outputs.scope != 'none' || needs.changes.outputs.ui == 'true')
+    if: needs.changes.outputs.verified != 'true' && (needs.changes.outputs.scope == 'full' || contains(needs.changes.outputs.scope, 'server') || needs.changes.outputs.ui == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -537,7 +554,7 @@ jobs:
   extensions:
     name: WASM Extensions
     needs: changes
-    if: needs.changes.outputs.verified != 'true' && needs.changes.outputs.scope != 'none'
+    if: needs.changes.outputs.verified != 'true' && needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

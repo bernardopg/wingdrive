@@ -35,6 +35,31 @@ changed=$(git diff --name-only "$range")
 
 while IFS= read -r file; do
 	[ -n "$file" ] || continue
+	# Match only the package version, even if a dependency uses its own version line.
+	if [ "$file" = apps/mobile/modules/wing-mobile-core/core/Cargo.toml ] &&
+		only_version_changed "$file" &&
+		git diff -U3 "$range" -- "$file" | awk '
+			/^ \[package\]$/ { package = 1 }
+			/^ \[/ && !/^ \[package\]$/ { package = 0 }
+			/^[+-]version *=/ && package { versions++ }
+			END { exit !(versions == 2) }
+		'; then
+		continue
+	fi
+	# Compare only the marketing version. Build numbers and other plist fields still trigger CI.
+	if [ "$file" = apps/mobile/ios/WingDrive/Info.plist ]; then
+		patch=$(git diff -U1 "$range" -- "$file")
+		if awk '
+			/^[[:space:]]+<key>CFBundleShortVersionString<\/key>$/ { key = NR }
+			/^[+-]/ && !/^(---|\+\+\+) / { changes++ }
+			/^[+-][[:space:]]*<string>[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?<\/string>$/ {
+				if (key && (NR == key + 1 || NR == key + 2)) versions++
+			}
+			END { exit !(changes == 2 && versions == 2) }
+		' <<< "$patch"; then
+			continue
+		fi
+	fi
 	if [[ "$file" =~ $version_files ]] && only_version_changed "$file"; then
 		continue
 	fi

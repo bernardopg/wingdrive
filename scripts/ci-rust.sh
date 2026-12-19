@@ -6,7 +6,7 @@
 # `desktop` lints only that app's crates and runs only its tests, which skips the
 # test build of wing-core (about 7 minutes on a hosted runner).
 #
-# Usage: scripts/ci-rust.sh full | tests | <area>...   (areas: desktop server cli mobile)
+# Usage: scripts/ci-rust.sh full | lint | verify | tests | <area>...   (areas: desktop server cli mobile)
 #
 # `tests` runs only the test part of `full`; scripts/coverage-rust.sh uses it so
 # coverage measures the same tests CI runs.
@@ -200,14 +200,17 @@ run_full_tests() {
 		# cli_daemon starts the wing-daemon built above with the core tests.
 		cli_test_flags+=(--test daemon_service_test --test cli_process --test cli_daemon)
 	fi
-	cargo_test --no-run --lib --bin WingDrive --bin wing \
-		"${cli_test_flags[@]}" \
-		"${core_test_flags[@]}" \
-		--test branding_legacy_paths \
-		--test sync_metrics_test \
-		--test sync_realtime_test \
-		--test sync_backfill_test \
-		--test sync_absent_device_test
+	local build_args=(--no-run --lib --bin WingDrive --bin wing
+		"${cli_test_flags[@]}" "${core_test_flags[@]}"
+		--test branding_legacy_paths --test sync_metrics_test --test sync_realtime_test
+		--test sync_backfill_test --test sync_absent_device_test)
+	local artifacts=""
+	if [ "${WING_PARALLEL_TESTS:-0}" = 1 ] && [ "$(uname -s)" = Linux ]; then
+		artifacts=$(mktemp)
+		cargo_test "${build_args[@]}" --message-format=json-render-diagnostics > "$artifacts"
+	else
+		cargo_test "${build_args[@]}"
+	fi
 	# Small crates with their own dependency trees; building them apart costs seconds.
 	cargo test --locked --no-run -p wing-branding
 	cargo test --locked --no-run -p "$file_opening_crate"
@@ -242,6 +245,7 @@ run_full_tests() {
 
 	if [ "${#core_filesystem_tests[@]}" -gt 0 ]; then
 		step "Test core libraries, indexing and file operations on a real filesystem"
+		local suites=()
 		for test in "${core_filesystem_tests[@]}"; do
 			case "$test" in
 				# These share watcher and indexer timing, so their cases run one at a time.
@@ -250,10 +254,23 @@ run_full_tests() {
 				# device ID; in parallel, one case could resolve "local" paths against another
 				# case's device and find nothing.
 				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | file_undo_test | typescript_bridge_test | library_lifecycle_rpc_test | metadata_manager_test | volume_cloud_add_test | files_cloud_delete_test | files_rpc_e2e_test | network_rpc_test | library_ops_rpc_test | microsoft_integration_test)
-					cargo_test --test "$test" -- --test-threads=1 ;;
-				*) cargo_test --test "$test" ;;
+					if [ -n "$artifacts" ]; then
+						suites+=("$test:serial")
+					else
+						cargo_test --test "$test" -- --test-threads=1
+					fi ;;
+				*)
+					if [ -n "$artifacts" ]; then
+						suites+=("$test")
+					else
+						cargo_test --test "$test"
+					fi ;;
 			esac
 		done
+		if [ -n "$artifacts" ]; then
+			python3 scripts/ci-suites.py "$artifacts" "${suites[@]}"
+			rm -f "$artifacts"
+		fi
 	fi
 
 	step "Test CLI contracts and configuration"
@@ -293,14 +310,16 @@ check_generated_types() {
 
 if [ "$1" = "tests" ]; then
 	run_full_tests
-elif [ "$1" = "full" ]; then
-	check_desktop_shell_deps
-
-	step "clippy (workspace)"
-	cargo clippy --workspace --locked -- -D warnings
-
-	run_full_tests
-	check_generated_types
+elif [ "$1" = "full" ] || [ "$1" = "lint" ] || [ "$1" = "verify" ]; then
+	if [ "$1" != verify ]; then
+		check_desktop_shell_deps
+		step "clippy (workspace)"
+		cargo clippy --workspace --locked -- -D warnings
+	fi
+	if [ "$1" != lint ]; then
+		run_full_tests
+		check_generated_types
+	fi
 else
 	packages=()
 	for area in "$@"; do

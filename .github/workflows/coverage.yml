@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: coverage
+  group: coverage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -146,6 +146,8 @@ jobs:
       - name: Install bridge test dependencies
         run: bun install --frozen-lockfile
       - name: Run tests with coverage
+        env:
+          WING_PARALLEL_TESTS: '1'
         run: scripts/coverage-rust.sh coverage/rust/rust.lcov
 
       - name: Upload report
