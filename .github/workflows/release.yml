@@ -236,6 +236,10 @@ jobs:
           sparse-checkout: scripts/release
           persist-credentials: false
       # wing-server embeds apps/web/dist at compile time, so the web build goes first.
+      - name: Build web interface
+        run: |
+          bun install --frozen-lockfile
+          bun run --cwd apps/web build
       - name: Build production server and command line binaries
         env:
           WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
@@ -243,8 +247,6 @@ jobs:
           WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
           WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
         run: |
-          bun install --frozen-lockfile
-          bun run --cwd apps/web build
           export LD_LIBRARY_PATH="$PWD/apps/.deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           cargo build --locked --release --target x86_64-unknown-linux-gnu --features wing-core/ffmpeg,wing-core/heif --bin wing-server --bin wing
       - name: Verify explorer in Chromium with the production backend

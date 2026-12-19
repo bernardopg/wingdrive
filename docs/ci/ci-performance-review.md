@@ -326,3 +326,33 @@ scripts/coverage-rust.sh. To diagnose a floor failure, inspect the Report job an
 the merged LCOV against the last successful main run. Replaying the run's artifacts with
 the protocol tests on 98ce51f13 raised shared crates from 6415/8045 to 6860/8052 and
 changed lines from 3070/4162 to 3515/4169 against 2190900c9. Both passed the existing floors.
+
+### Release and workflow review
+
+The macOS Intel job in release run 49397014695 took 1h48m47s. The Tauri build compiled
+wing-core twice. The daemon build took 50m02s and the CLI build took another 27m14s.
+The sidecar script now requests all three binaries in one Cargo invocation. It enables
+FFmpeg and HEIF on wing-core, so the CLI links the same core as the daemon. Check the
+Windows archive and both disk images for native library loading before publishing.
+The second build time includes linking the CLI and is not a prediction of time saved.
+
+The Dependencies workflow writes a weekly Actions report to its job summary. You can
+also dispatch it manually. Compare the same workflow and event across weeks. The report
+uses the API's run start and last update timestamps and lists cancellations separately.
+It links the latest failed run in each group. GitHub can limit filtered searches to 1,000
+results, so check the run count during weeks with unusually high activity.
+
+Run `scripts/ci-workflows.sh` on x86_64 Linux for the same checks as Repository Metadata.
+The script verifies the actionlint archive and zizmor wheel with SHA-256. Update the digests
+when updating these versions. It scans locally with no GitHub token. Syntax errors, persisted
+checkout credentials, blanket secret inheritance and high severity template injection fail
+the check. Other findings appear in the summary and logs for review. In particular, inspect
+the following when changing workflows.
+
+- Check that Labeler and Auto-merge use pull request metadata only. The Website deployment
+  builds main and consumes its own artifact after a release.
+- Review cache inputs before publishing artifacts. Keep untrusted branches from writing
+  caches used by release builds.
+- Check that setup actions only write trusted tool paths to the runner environment.
+- On the release path, pass each reusable workflow only the credentials it consumes.
+  The Android signing and Play upload keys remain separate.

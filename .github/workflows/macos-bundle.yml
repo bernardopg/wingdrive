@@ -95,6 +95,11 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
       - name: Build the app bundle
+        env:
+          WINGDRIVE_GOOGLE_CLIENT_ID: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_CLIENT_ID || '' }}
+          WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET || '' }}
+          WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_MICROSOFT_CLIENT_ID || '' }}
+          WINGDRIVE_GOOGLE_API_KEY: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_API_KEY || '' }}
         run: bun run --cwd apps/tauri tauri build --verbose --target "$TARGET" --bundles app
       # The app carries the sandbox entitlement; the daemon cannot run inside it, so it gets
       # its own entitlements, and the app is sealed again around the re-signed daemon.
