@@ -7,6 +7,7 @@
 //! helper reads its operation from a file, never from its command line, and file
 //! paths are passed to filesystem APIs as data, never through a shell.
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -16,6 +17,8 @@ pub use wing_elevate::{AdminItemFailure, AdminOperation};
 /// Outcome returned to the frontend after an administrator retry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
+// Platforms without administrator retries return an error and build no outcome.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub enum AdminRunOutcome {
 	/// Every requested item completed.
 	Completed,

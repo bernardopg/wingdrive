@@ -57,6 +57,9 @@ pub struct StartHidden(pub AtomicBool);
 
 impl StartHidden {
 	/// Whether the launch asked to stay hidden and has not been consumed yet.
+	///
+	/// Only development builds read it, to show the window at once.
+	#[cfg(any(debug_assertions, test))]
 	pub fn is_set(&self) -> bool {
 		self.0.load(Ordering::SeqCst)
 	}

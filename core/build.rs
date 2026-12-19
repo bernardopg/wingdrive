@@ -32,9 +32,8 @@ fn generate_swift_api_code() -> Result<(), Box<dyn std::error::Error>> {
 	let swift_client_path = Path::new("packages/swift-client/Sources/WingDriveClient");
 	let api_file_path = swift_client_path.join("WingDriveAPI.swift");
 
-	// Check if the Swift client directory exists
+	// Generation is optional: a build without the Swift client sources skips it.
 	if !swift_client_path.exists() {
-		println!("cargo:warning=Swift client directory not found, skipping API generation");
 		return Ok(());
 	}
 

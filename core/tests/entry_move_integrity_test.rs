@@ -69,7 +69,6 @@ async fn test_entry_metadata_preservation_on_move() {
 		.await
 		.unwrap();
 	let library_id = library.id();
-	println!("Created fresh library with ID: {}", library_id);
 
 	let action_manager = core
 		.context

@@ -75,8 +75,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 		println!("   Using existing library: {}", lib.name().await);
 		lib
 	};
-	println!("   Library ID: {}", library.id());
-	println!("   Library path: {}\n", library.path().display());
 
 	// 3. Set up desktop location
 	println!("3. Adding Desktop as a location...");
