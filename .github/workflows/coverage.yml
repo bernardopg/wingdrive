@@ -261,7 +261,7 @@ jobs:
   floors:
     name: Coverage floors
     needs: [report, pages]
-    if: ${{ !cancelled() && needs.report.result == 'success' }}
+    if: ${{ !cancelled() && needs.report.result == 'success' && needs.report.outputs.ratchet != 'skipped' && needs.report.outputs.ratchet != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -271,6 +271,5 @@ jobs:
         run: |
           case "$RATCHET" in
             success) echo "Every component is at or above its floor." ;;
-            skipped|"") echo "The floors were not checked: a test job is missing." ;;
             *) echo "::error::Coverage fell below a floor. The Report job's \"Check coverage floors\" step lists which."; exit 1 ;;
           esac
