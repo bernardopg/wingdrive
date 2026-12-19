@@ -826,6 +826,12 @@ impl IntegrationService {
 				{
 					warn!(%error, volume = %mount.label, "Mounted a cloud drive but could not add its location");
 				}
+			} else {
+				warn!(
+					device = %volume.device_id,
+					volume = %mount.label,
+					"Mounted a cloud drive but this device is not in the library, so it has no location"
+				);
 			}
 		}
 
