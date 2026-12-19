@@ -16,7 +16,7 @@ echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e
 	"$tmp/venv/bin/pip" install --disable-pip-version-check --only-binary=:all: --require-hashes -r /dev/stdin
 "$tmp/venv/bin/zizmor" --offline --no-exit-codes --format json-v1 .github > "$tmp/findings.json"
 
-# Keep contextual warnings visible. Block every high-severity finding, credential
+# Keep low-severity notes visible. Block every high or medium severity finding, credential
 # persistence and broad secret forwarding without requiring a GitHub write token.
 {
 	echo '### Workflow security review'
@@ -27,5 +27,6 @@ echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 jq -r '.[] | [.determinations.severity,.ident,.locations[0].symbolic.key.Local.verbatim_path,
 	(.locations[0].concrete.location.start_point.row + 1)] | @tsv' "$tmp/findings.json"
-jq -e 'all(.[]; (.determinations.severity == "High" or .ident == "artipacked" or
+jq -e 'all(.[]; (.determinations.severity == "High" or .determinations.severity == "Medium" or
+	.ident == "artipacked" or
 	.ident == "secrets-inherit") | not)' "$tmp/findings.json"

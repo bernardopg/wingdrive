@@ -345,7 +345,7 @@ results, so check the run count during weeks with unusually high activity.
 Run `scripts/ci-workflows.sh` on x86_64 Linux for the same checks as Repository Metadata.
 The script verifies the actionlint archive and zizmor wheel with SHA-256. Update the digests
 when updating these versions. It scans locally with no GitHub token. Syntax errors, persisted
-checkout credentials, blanket secret inheritance and every high severity finding fail
+checkout credentials, blanket secret inheritance and every high or medium severity finding fail
 the check. Other findings appear in the summary and logs for review. In particular, inspect
 the following when changing workflows.
 
