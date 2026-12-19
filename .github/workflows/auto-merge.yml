@@ -10,11 +10,13 @@ name: Auto-merge
 # merge is made as the owner and those workflows run. The release gate
 # dispatches CI itself when a tagged commit has no run, so the fallback is safe.
 #
-# Runs on pull_request and only for branches of this repository: a pull request
-# from a fork gets a read-only token and no secrets.
+# Runs on pull_request_target without checking out the pull request, so no
+# code from the branch runs with these permissions, and a pull request cannot
+# change the workflow that receives the token. The repository's Actions policy
+# allows this event for this file alone.
 
 on:
-  pull_request:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout, metadata only
     types: [opened, reopened, ready_for_review]
 
 permissions:

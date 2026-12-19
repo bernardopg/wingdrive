@@ -1,16 +1,17 @@
 name: Labeler
 
-# Pull requests from branches of this repository get labels at once. Fork and
-# Dependabot tokens cannot write labels, so main labels those pull requests daily
-# (or on a manual run) from API metadata, without fetching contributor code.
+# Pull request jobs run on pull_request_target, from the base branch's workflow
+# and config, so pull requests from forks get labels too. That is safe because no
+# job checks out or runs the pull request's code: they read its paths, title and
+# line counts through the API, and the title only ever reaches a script as an
+# environment variable. The repository's Actions policy allows this event for
+# this file; a new trigger here needs that policy updated first.
 on:
-  pull_request:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout, metadata only
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
     paths: [.github/labels.yml]
-  schedule:
-    - cron: '37 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,46 +19,12 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edit' || 'sync' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.action != 'edited' }}
 
 jobs:
-  select:
-    name: Select pull requests
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login != 'dependabot[bot]' &&
-       (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      pull-requests: read
-    outputs:
-      numbers: ${{ steps.select.outputs.numbers }}
-    steps:
-      - id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if [ -n "$PR" ]; then
-            echo "numbers=[$PR]" >> "$GITHUB_OUTPUT"
-          else
-            numbers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
-              --jq '.[] | select(.head.repo.full_name != .base.repo.full_name or .user.login == "dependabot[bot]") | .number' | jq -sc .)
-            echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
-          fi
-
   paths:
-    name: Label pull request
-    needs: select
-    if: needs.select.outputs.numbers != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        number: ${{ fromJSON(needs.select.outputs.numbers) }}
+    name: Label by paths and branch
+    if: github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -65,21 +32,30 @@ jobs:
       # Creates a label from .github/labeler.yml that the sync job has not made yet.
       issues: write
       pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      PR: ${{ matrix.number }}
     steps:
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
-          pr-number: ${{ matrix.number }}
           configuration-path: .github/labeler.yml
           # Keep labels added by hand or by Dependabot when later pushes stop matching.
           sync-labels: false
+
+  meta:
+    name: Label size and type
+    if: github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      TITLE: ${{ github.event.pull_request.title }}
+    steps:
       - name: Apply size and conventional commit type labels
         run: |
           set -euo pipefail
-          TITLE=$(gh api "repos/$REPO/pulls/$PR" --jq .title)
 
           # Lockfiles, committed bundles and generated types would make a one-line
           # dependency bump look like an XL change.
@@ -122,7 +98,7 @@ jobs:
 
   sync:
     name: Sync label definitions
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request_target'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

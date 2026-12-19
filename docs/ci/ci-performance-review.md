@@ -349,9 +349,14 @@ checkout credentials, blanket secret inheritance and every high severity finding
 the check. Other findings appear in the summary and logs for review. In particular, inspect
 the following when changing workflows.
 
-- No workflow runs on `pull_request_target` or `workflow_run`. Labeler and Auto-merge run on
-  `pull_request` for branches of this repository and use pull request metadata only. A daily
-  Labeler run on `main` labels fork and Dependabot pull requests, whose tokens are read-only.
+- Only Labeler and Auto-merge run on `pull_request_target`. Neither checks out pull request
+  code, and both use pull request metadata only, so each carries a `zizmor: ignore` comment
+  with that reason. No workflow listens to `workflow_run`.
+- Two repository Actions policies (Settings, Actions, Policies) list the events that may start
+  `labeler.yml` and `auto-merge.yml`. A run from any other event ends in `startup_failure` with
+  "Event is not allowed to trigger Actions workflows". Update the policy before adding a
+  trigger to either file: `gh api -H "X-GitHub-Api-Version: 2026-03-10"
+  repos/bernardopg/wingdrive/actions/policies`.
 - `release.yml` dispatches the Website workflow on `main` after it publishes a release. The
   deployment builds `main` and consumes its own artifact.
 - Setup actions write to the runner's `PATH` and environment through `actions/github-script`
