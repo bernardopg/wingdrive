@@ -42,10 +42,12 @@ jobs:
       ts: ${{ steps.filter.outputs.ts }}
       ui: ${{ steps.filter.outputs.ui }}
       verified: ${{ steps.filter.outputs.verified }}
+      workflows: ${{ steps.filter.outputs.workflows }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # A push to main that merged an up-to-date pull request repeats a run that
@@ -61,7 +63,17 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BEFORE_SHA: ${{ github.event.before }}
-        run: scripts/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          scripts/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+            if ! grep -qE '^(\.github/|scripts/ci-workflows\.sh$)' <<< "$files"; then
+              echo "workflows=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "workflows=true" >> "$GITHUB_OUTPUT"
 
   repository:
     name: Repository Metadata
@@ -72,6 +84,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate workflows and report security findings
+        if: needs.changes.outputs.workflows == 'true'
+        run: scripts/ci-workflows.sh
 
       # Cached like the Rust job, so task-validator stops compiling from scratch on every run.
       - name: Setup Rust
@@ -127,6 +145,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -319,6 +339,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         uses: ./.github/actions/free-disk-space
@@ -362,7 +384,11 @@ jobs:
         if: needs.changes.outputs.scope == 'full' && matrix.gate != 'lint'
         run: bun install --frozen-lockfile
       - name: Rust gates (${{ needs.changes.outputs.scope }})
-        run: scripts/ci-rust.sh ${{ matrix.gate == 'combined' && needs.changes.outputs.scope || matrix.gate }}
+        env:
+          RUST_SCOPE: ${{ matrix.gate == 'combined' && needs.changes.outputs.scope || matrix.gate }}
+        run: |
+          read -r -a scope <<< "$RUST_SCOPE"
+          scripts/ci-rust.sh "${scope[@]}"
 
   core:
     name: Rust Workspace
@@ -391,6 +417,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup System and Rust
         uses: ./.github/actions/setup-system
@@ -497,6 +525,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -526,6 +556,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup System and Rust
         uses: ./.github/actions/setup-system
@@ -545,7 +577,11 @@ jobs:
         run: printf '\n[profile.dev.package."*"]\nopt-level = 1\n' >> .cargo/config.toml
 
       - name: Rust gates (${{ needs.changes.outputs.scope }})
-        run: scripts/ci-rust.sh ${{ needs.changes.outputs.scope }}
+        env:
+          RUST_SCOPE: ${{ needs.changes.outputs.scope }}
+        run: |
+          read -r -a scope <<< "$RUST_SCOPE"
+          scripts/ci-rust.sh "${scope[@]}"
 
       - name: Report disk usage
         if: always()
@@ -560,6 +596,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Each extension is its own workspace, so the Rust Workspace job never compiles them.
       - name: Build extensions for wasm32

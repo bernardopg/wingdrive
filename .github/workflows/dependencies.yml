@@ -68,3 +68,25 @@ jobs:
         --config=osv-scanner.toml
         -r
         ./
+
+  health:
+    name: Weekly Actions report
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Report failures and elapsed time by workflow and event
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs?created=%3E%3D$since&per_page=100" |
+            python3 scripts/ci-health.py >> "$GITHUB_STEP_SUMMARY"

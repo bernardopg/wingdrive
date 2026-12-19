@@ -139,8 +139,6 @@ async fn test_location_export_import() -> Result<(), Box<dyn std::error::Error +
 		.create_library("Export Test Library", None, core.context.clone())
 		.await?;
 
-	println!("Library created: {}", library1.id());
-
 	// Add location using action
 	let location_input = LocationAddInput {
 		path: WingPath::local(test_location.clone()),
@@ -265,8 +263,6 @@ async fn test_location_export_import() -> Result<(), Box<dyn std::error::Error +
 		.libraries
 		.create_library("Import Test Library", None, core.context.clone())
 		.await?;
-
-	println!("Second library created: {}", library2.id());
 
 	// Verify library2 is empty
 	let lib2_entries_before = entities::entry::Entity::find()

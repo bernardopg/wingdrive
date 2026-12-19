@@ -4,9 +4,10 @@ name: Labeler
 # and config, so pull requests from forks get labels too. That is safe because no
 # job checks out or runs the pull request's code: they read its paths, title and
 # line counts through the API, and the title only ever reaches a script as an
-# environment variable.
+# environment variable. The repository's Actions policy allows this event for
+# this file; a new trigger here needs that policy updated first.
 on:
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout, metadata only
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
@@ -17,13 +18,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edit' || 'sync' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.action != 'edited' }}
 
 jobs:
   paths:
     name: Label by paths and branch
-    if: github.event_name == 'pull_request_target' && github.event.action != 'edited'
+    if: github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -40,7 +41,7 @@ jobs:
 
   meta:
     name: Label size and type
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

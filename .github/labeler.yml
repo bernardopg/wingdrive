@@ -74,6 +74,9 @@
       - any-glob-to-any-file:
           - .github/**
           - scripts/ci-*.sh
+          - scripts/ci-*.py
+          - scripts/coverage-*
+          - scripts/tests/test_ci_*
           - scripts/check-wingdrive-independence.sh
 
 # Toolchains, workspace manifests, editor and formatter settings, and dev scripts.
@@ -136,6 +139,8 @@ security:
               - .github/rulesets/**
               - .github/workflows/codeql.yml
               - .github/workflows/trufflehog.yml
+              - .github/workflows/dependencies.yml
+              - scripts/ci-workflows.sh
               - SECURITY.md
       - head-branch: ["^(sec|security)/"]
 

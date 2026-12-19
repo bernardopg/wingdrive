@@ -7,7 +7,7 @@
 #
 # Minor and patch releases arrive grouped, one pull request per ecosystem and week.
 # Majors stay separate because they usually need code changes. The cooldown keeps a
-# release out until it has been public for a few days, which skips most yanked or
+# release out until it has been public for a week, which skips most yanked or
 # compromised versions; security updates ignore it.
 version: 2
 updates:
@@ -27,9 +27,12 @@ updates:
     commit-message:
       prefix: chore(deps)
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
       cargo-minor-patch:
         update-types: [minor, patch]
     ignore:
@@ -52,10 +55,13 @@ updates:
       prefix: chore(deps)
       prefix-development: chore(deps-dev)
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     groups:
-      # The Expo SDK pins these together; `bunx expo install --fix` upgrades them as a set.
+      bun-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      # The Expo SDK pins these together.
       expo:
         patterns:
           - expo
@@ -104,9 +110,12 @@ updates:
       - dependency-name: typescript
         update-types: [version-update:semver-major]
 
-  # website/ is a standalone Bun project with its own lockfile (wingdrive.org).
+  # Each standalone project has its own Bun lockfile.
   - package-ecosystem: bun
-    directory: /website
+    directories:
+      - /website
+      - /website/raw-assets/promo
+      - /tools/board
     schedule:
       interval: weekly
       day: monday
@@ -118,10 +127,10 @@ updates:
       prefix: chore(deps)
       prefix-development: chore(deps-dev)
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     groups:
-      website-minor-patch:
+      standalone-bun-minor-patch:
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
@@ -138,7 +147,7 @@ updates:
     commit-message:
       prefix: chore(deps)
     cooldown:
-      default-days: 3
+      default-days: 7
     groups:
       github-actions:
         patterns: ["*"]
@@ -157,7 +166,7 @@ updates:
     commit-message:
       prefix: chore(deps)
     cooldown:
-      default-days: 3
+      default-days: 7
 
   - package-ecosystem: docker
     directory: /apps/server
@@ -169,4 +178,4 @@ updates:
     commit-message:
       prefix: chore(deps)
     cooldown:
-      default-days: 3
+      default-days: 7

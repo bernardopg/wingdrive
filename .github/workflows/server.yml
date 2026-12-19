@@ -20,7 +20,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,6 +37,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Validate compose files
         working-directory: apps/server
@@ -130,6 +131,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -143,6 +146,9 @@ jobs:
           push: false
 
   image:
+    permissions:
+      contents: read
+      packages: write
     name: Build native ${{ matrix.arch }} server
     if: github.event_name != 'pull_request'
     strategy:
@@ -158,10 +164,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: "1.4.5"
 
       - name: Build web frontend
@@ -218,6 +227,9 @@ jobs:
           retention-days: 1
 
   manifest:
+    permissions:
+      contents: read
+      packages: write
     name: Publish verified multi-platform server image
     if: github.event_name != 'pull_request'
     needs: image

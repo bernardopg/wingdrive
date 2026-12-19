@@ -22,6 +22,15 @@ on:
         options: [aarch64, x86_64]
         default: aarch64
   workflow_call:
+    secrets:
+      WINGDRIVE_GOOGLE_CLIENT_ID:
+        required: false
+      WINGDRIVE_GOOGLE_CLIENT_SECRET:
+        required: false
+      WINGDRIVE_MICROSOFT_CLIENT_ID:
+        required: false
+      WINGDRIVE_GOOGLE_API_KEY:
+        required: false
     inputs:
       release-tag:
         description: Version tag to build. Empty builds the current commit.
@@ -47,13 +56,6 @@ env:
   RELEASE_TAG: ${{ inputs.release-tag }}
   ARCH: ${{ inputs.arch || 'aarch64' }}
   TARGET: ${{ inputs.arch || 'aarch64' }}-apple-darwin
-  # WingDrive's own OAuth clients (INTG-001, INTG-022), compiled into wing-core
-  # with option_env!. Without the secrets the build still works and users sign in
-  # with a client of their own.
-  WINGDRIVE_GOOGLE_CLIENT_ID: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_ID }}
-  WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET }}
-  WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ secrets.WINGDRIVE_MICROSOFT_CLIENT_ID }}
-  WINGDRIVE_GOOGLE_API_KEY: ${{ secrets.WINGDRIVE_GOOGLE_API_KEY }}
 
 jobs:
   bundle:
@@ -72,6 +74,7 @@ jobs:
           python3 scripts/release/version.py "$RELEASE_TAG"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: '1.4.5'
       # Tauri's beforeBuildCommand builds the release daemon, so the setup skips it.
       - name: Setup System and Rust
@@ -93,6 +96,11 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
       - name: Build the app bundle
+        env:
+          WINGDRIVE_GOOGLE_CLIENT_ID: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_CLIENT_ID || '' }}
+          WINGDRIVE_GOOGLE_CLIENT_SECRET: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_CLIENT_SECRET || '' }}
+          WINGDRIVE_MICROSOFT_CLIENT_ID: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_MICROSOFT_CLIENT_ID || '' }}
+          WINGDRIVE_GOOGLE_API_KEY: ${{ inputs.release-tag != '' && secrets.WINGDRIVE_GOOGLE_API_KEY || '' }}
         run: bun run --cwd apps/tauri tauri build --verbose --target "$TARGET" --bundles app
       # The app carries the sandbox entitlement; the daemon cannot run inside it, so it gets
       # its own entitlements, and the app is sealed again around the re-signed daemon.

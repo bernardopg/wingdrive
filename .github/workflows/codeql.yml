@@ -49,6 +49,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "Rust analysis runs nightly. The Rust PR upload only reserves the required category." >> "$GITHUB_STEP_SUMMARY"
+          fi
           case "$EVENT" in
             schedule)
               base=$(gh run list -R "$GITHUB_REPOSITORY" -w codeql.yml --event schedule --branch main \
@@ -73,7 +76,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      packages: read
       security-events: write
     strategy:
       fail-fast: false

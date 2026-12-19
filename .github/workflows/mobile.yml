@@ -145,6 +145,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
       # Typecheck runs in ci.yml with the other packages.
@@ -217,6 +218,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -235,16 +237,11 @@ jobs:
           keytool -genkeypair -keystore apps/mobile/android/app/debug.keystore -storepass android
           -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000
           -dname "CN=Android Debug,O=Android,C=US"
-      - name: Test the Android bridge on the JVM
-        env:
-          WING_SKIP_RUST: "1"
-        run: ./gradlew :wing-mobile-core:testDebugUnitTest -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
-        working-directory: apps/mobile/android
       # The rust-android job covers the core; this one checks the JS bundle and the native modules.
-      - name: Assemble release APK
+      - name: Test the Android bridge and assemble the release APK
         env:
           WING_SKIP_RUST: "1"
-        run: ./gradlew assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
+        run: ./gradlew :wing-mobile-core:testDebugUnitTest assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
         working-directory: apps/mobile/android
 
   release:
@@ -278,6 +275,7 @@ jobs:
         run: python3 scripts/release/android_version.py "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
+          no-cache: true
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

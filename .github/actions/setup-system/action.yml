@@ -43,12 +43,15 @@ runs:
     # and MinGW's gcc, cmake and nasm would shadow the MSVC toolchain.
     - name: Remove LLVM and MinGW from PATH
       if: ${{ runner.os == 'Windows' }}
-      shell: pwsh
-      run: |
-        $kept = $env:Path -split ';' | Where-Object { $_ -and $_ -notmatch '\\LLVM\\|\\mingw64\\|\\Strawberry\\c\\' }
-        "PATH=$($kept -join ';')" | Out-File -FilePath $env:GITHUB_ENV -Append
-        # shell: bash finds Git's MSYS perl first, which lacks the modules OpenSSL's Configure needs.
-        "OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const entries = process.env.PATH.split(";").filter(Boolean)
+          if (entries.some(p => /[\r\n]/.test(p))) throw new Error("Invalid Windows PATH")
+          const kept = entries.filter(p => !/\\(LLVM|mingw64|Strawberry\\c)\\/i.test(p))
+          core.exportVariable("PATH", kept.join(";"))
+          core.exportVariable("OPENSSL_SRC_PERL", "C:\\Strawberry\\perl\\bin\\perl.exe")
+          core.exportVariable("LIBCLANG_PATH", "C:\\libclang")
 
     - name: Restore cached libclang
       if: ${{ runner.os == 'Windows' }}
@@ -70,18 +73,13 @@ runs:
         key: ${{ steps.cache-libclang.outputs.cache-primary-key }}
         path: C:\libclang
 
-    - name: Set LIBCLANG_PATH
-      if: ${{ runner.os == 'Windows' }}
-      shell: pwsh
-      # pwsh writes UTF-8. Windows PowerShell's >> writes UTF-16, which the runner cannot read.
-      run: '"LIBCLANG_PATH=C:\libclang" | Out-File -FilePath $env:GITHUB_ENV -Append'
-
     - name: Install current Bash on macOS
       shell: bash
       if: runner.os == 'macOS'
       run: brew install bash
 
     - name: Install Nasm (Windows)
+      id: nasm
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
@@ -92,8 +90,22 @@ runs:
         if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $sha256) { throw "NASM $version zip hash mismatch" }
         Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
         $dir = Join-Path $env:RUNNER_TEMP "nasm-$version"
-        $dir | Out-File -FilePath $env:GITHUB_PATH -Append
         & (Join-Path $dir 'nasm.exe') -v
+        "dir=$dir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+    - name: Use the verified NASM installation
+      if: runner.os == 'Windows'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        NASM_DIR: ${{ steps.nasm.outputs.dir }}
+      with:
+        script: |
+          const bin = process.env.NASM_DIR
+          if (!bin || /[\r\n;]/.test(bin)) throw new Error("Invalid NASM bin directory")
+          if (!require("node:fs").existsSync(require("node:path").join(bin, "nasm.exe"))) {
+            throw new Error("Missing verified NASM executable")
+          }
+          core.addPath(bin)
 
     - name: Install Nasm (macOS)
       if: runner.os == 'macOS'
@@ -120,6 +132,9 @@ runs:
         set -eux
         if dpkg -l | grep i386; then
           sudo apt-get purge --allow-remove-essential libc6-i386 ".*:i386" || true
+        fi
+        # dpkg warns when asked to remove an architecture that is not registered.
+        if dpkg --print-foreign-architectures | grep -qx i386; then
           sudo dpkg --remove-architecture i386 || true
         fi
 
@@ -158,7 +173,11 @@ runs:
     - name: Run setup.sh script
       shell: bash
       if: ${{ runner.os == 'Linux' || runner.os == 'macOS' }}
-      run: ./scripts/setup.sh ${{ inputs.setup-arg }}
+      env:
+        SETUP_ARGS: ${{ inputs.setup-arg }}
+      run: |
+        read -r -a args <<< "$SETUP_ARGS"
+        ./scripts/setup.sh "${args[@]}"
 
     - name: Save apt downloads
       if: ${{ runner.os == 'Linux' && steps.cache-apt.outputs.cache-hit != 'true' }}
@@ -183,4 +202,7 @@ runs:
       env:
         TARGET_TRIPLE: ${{ inputs.target }}
         GITHUB_TOKEN: ${{ inputs.token }}
-      run: cargo run -p xtask -- setup ${{ inputs.xtask-setup-args }}
+        XTASK_ARGS: ${{ inputs.xtask-setup-args }}
+      run: |
+        read -r -a args <<< "$XTASK_ARGS"
+        cargo run --locked -p xtask -- setup "${args[@]}"

@@ -57,8 +57,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 			.create_library("Lifecycle Demo Library", None, core.context.clone())
 			.await?;
 		println!("   ✓ Library created: {}", library.name().await);
-		println!("   ✓ ID: {}", library.id());
-		println!("   ✓ Path: {}", library.path().display());
 
 		// 6. Add some test data
 		println!("\n6. Adding test data...");

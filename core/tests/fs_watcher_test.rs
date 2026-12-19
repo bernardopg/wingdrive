@@ -459,8 +459,6 @@ impl TestHarness {
 			.create_library("FS Watcher Test", None, core.context.clone())
 			.await?;
 
-		println!("✓ Created library: {}", library.id());
-
 		let test_dir = temp_dir.path().join("watched");
 		tokio::fs::create_dir_all(&test_dir).await?;
 		println!("✓ Created test directory: {}", test_dir.display());
