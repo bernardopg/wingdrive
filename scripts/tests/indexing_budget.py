@@ -12,7 +12,7 @@ from pathlib import Path
 from vector_search_bench import profile
 
 
-def run(count, mode, distinct, model, idle, interactive=False):
+def run(count, mode, distinct, model, idle, interactive=False, passive=False):
     if model:
         os.environ["WINGDRIVE_SEARCH_VECTORS"] = model
     else:
@@ -60,6 +60,20 @@ def run(count, mode, distinct, model, idle, interactive=False):
             phases["load"] = sample()
             cli("location", "add", str(root), "--name", "Budget", "--mode", mode)
             latencies = []
+            # Repeated location.list RPCs consume daemon CPU even during sleeps.
+            # Observe the job log locally in background-only runs.
+            if passive:
+                if mode != "deep" or interactive:
+                    raise ValueError("passive sampling requires a background deep scan")
+                while time.monotonic() - origin < 7200:
+                    if any(
+                        b"Content identification complete:" in path.read_bytes()[-8192:]
+                        for path in state.glob("instances/*/libraries/*/logs/*.log")
+                    ):
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise TimeoutError("missing job completion")
             while time.monotonic() - origin < 7200:
                 loc = json.loads(cli("location", "list"))["locations"][0]
                 if loc["file_count"] == count and loc["scan_state"] == "Completed":
@@ -127,4 +141,5 @@ if __name__ == "__main__":
         sys.argv[4] or None,
         int(sys.argv[5]),
         "interactive" in sys.argv,
+        "passive" in sys.argv,
     )

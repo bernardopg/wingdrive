@@ -46,6 +46,10 @@ def compare(direct, search, loc, runs):
         ("related", "invoice", "Semantic"),
     ]:
         request = payload(query, mode, loc)
+        expected = {
+            f"ledger-{i}" if i < 20 else f"opaque-{i}"
+            for i in (range(0, 300, 10) if label == "related" else range(20))
+        }
         samples = []
         for i in range(runs):
             if i % 2:
@@ -55,10 +59,11 @@ def compare(direct, search, loc, runs):
                 ref, ms = direct(request)
                 result, measured = search(request)
                 measured["direct"] = ms
-            assert ref["total_found"] == result["total_found"] > 0, (
+            assert ref["total_found"] == result["total_found"] == len(expected), (
                 label,
                 result["total_found"],
             )
+            assert {f["name"] for f in result["files"]} == expected, label
             assert ref["facets"] == result["facets"], label
             assert [f["id"] for f in ref["files"]] == [
                 f["id"] for f in result["files"]

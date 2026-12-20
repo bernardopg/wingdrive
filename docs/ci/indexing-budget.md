@@ -76,11 +76,14 @@ transaction. Each sleep checks cancellation every 100 ms.
 | Signal | Enter | Recover | Sleep per second of work |
 | --- | --- | --- | --- |
 | Persistent search | 150 ms | Five seconds without a slow query | 1 s |
-| Battery | Discharging | External power | 15 s |
+| Battery | Discharging | External power | 15 s, or 23 s during foreground activity |
 | Memory | Less than 1,024 MiB available | At least 2,048 MiB | 3 s |
 | Temperature | Within 5 °C of sensor critical limit | More than 12 °C below limit | 3 s |
 
-The largest delay wins. While discharging, only power status needs polling. Work time is capped at five seconds per boundary.
+The largest delay wins. While discharging, only power status needs polling. Directory listings, location listings and persistent search requests signal
+activity for five seconds. Work time is capped at five seconds per boundary.
+No single delay exceeds 20 seconds. A battery wait checks for external
+power at least every two seconds between scheduler wakeups.
 These are initial budgets. They do not enforce a process memory ceiling.
 Power detection covers Linux system batteries, Windows AC status and macOS
 power source. Thermal monitoring requires a sensor with a reported critical

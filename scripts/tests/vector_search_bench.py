@@ -20,13 +20,20 @@ def profile(parent, count, distinct=None):
     with (
         tempfile.TemporaryDirectory(dir=Path.cwd(), prefix=".wing-state-") as home,
         tempfile.TemporaryDirectory(dir=parent, prefix="wing-vectors-") as folder,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation,
     ):
         for _ in range(32):
             instance = "vec" + secrets.token_hex(6 + secrets.randbelow(16))
             port = 6970 + sum(instance.encode()) % 1000
             with socket.socket() as probe:
-                if probe.connect_ex(("127.0.0.1", port)) != 0:
-                    break
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    continue
+            # Two profiles may choose the same port before either daemon binds TCP.
+            try:
+                reservation.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            break
         else:
             raise RuntimeError("No free test instance port")
         state = Path(home) / "state"
@@ -72,7 +79,9 @@ def profile(parent, count, distinct=None):
                     break
                 if online():
                     time.sleep(2)
-                    return proc
+                    if proc.poll() is None and online():
+                        return proc
+                    break
                 time.sleep(0.25)
             stop(proc)
             raise RuntimeError("Test daemon did not start")

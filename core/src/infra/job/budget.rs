@@ -10,6 +10,12 @@ use std::{
 
 use super::{context::JobContext, error::JobResult};
 
+static FOREGROUND: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn record_foreground() {
+	*FOREGROUND.lock().unwrap() = Some(Instant::now());
+}
+
 static SLOW_SEARCH: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn record_search(elapsed: Duration) {
@@ -36,8 +42,10 @@ impl Pressure {
 		self.battery = battery;
 	}
 
-	fn ratio(self, slow: bool) -> u32 {
-		if self.battery {
+	fn ratio(self, slow: bool, interactive: bool) -> u32 {
+		if self.battery && interactive {
+			23
+		} else if self.battery {
 			15
 		} else if self.hot || self.memory {
 			3
@@ -169,8 +177,13 @@ pub(crate) async fn pace(ctx: &JobContext<'_>) -> JobResult<bool> {
 		.lock()
 		.unwrap()
 		.is_some_and(|at| at.elapsed() < Duration::from_secs(5));
-	let ratio = budget.pressure.ratio(slow);
-	let mut delay = budget.last.elapsed().min(Duration::from_secs(5)) * ratio;
+	let interactive = FOREGROUND
+		.lock()
+		.unwrap()
+		.is_some_and(|at| at.elapsed() < Duration::from_secs(5));
+	let ratio = budget.pressure.ratio(slow, interactive);
+	let mut delay =
+		(budget.last.elapsed().min(Duration::from_secs(5)) * ratio).min(Duration::from_secs(20));
 	while !delay.is_zero() {
 		let slice = delay.min(Duration::from_millis(100));
 		tokio::time::sleep(slice).await;
@@ -199,20 +212,21 @@ mod tests {
 	#[test]
 	fn thresholds_recover_with_headroom() {
 		let mut p = Pressure::default();
-		assert_eq!(p.ratio(false), 0);
-		assert_eq!(p.ratio(true), 1);
+		assert_eq!(p.ratio(false, false), 0);
+		assert_eq!(p.ratio(true, false), 1);
 		p.update(Some(1023), Some(20.), false);
-		assert_eq!(p.ratio(false), 3);
+		assert_eq!(p.ratio(false, false), 3);
 		p.update(Some(1536), Some(20.), false);
 		assert!(p.memory);
 		p.update(Some(2048), Some(5.), true);
 		assert!(!p.memory && p.hot);
 		p.update(None, Some(10.), true);
 		assert!(p.hot);
-		assert_eq!(p.ratio(false), 15);
+		assert_eq!(p.ratio(false, true), 23);
+		assert_eq!(p.ratio(false, false), 15);
 		p.update(None, Some(13.), true);
-		assert_eq!(p.ratio(false), 15);
+		assert_eq!(p.ratio(false, false), 15);
 		p.update(None, None, false);
-		assert_eq!(p.ratio(false), 0);
+		assert_eq!(p.ratio(false, false), 0);
 	}
 }

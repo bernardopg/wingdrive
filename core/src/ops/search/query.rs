@@ -87,6 +87,7 @@ impl FileSearchQuery {
 		search_id: Uuid,
 		preview: Preview<'_>,
 	) -> QueryResult<FileSearchOutput> {
+		crate::infra::job::budget::record_foreground();
 		let start_time = std::time::Instant::now();
 
 		// Validate input

@@ -2,7 +2,7 @@ use super::output::LocationsListOutput;
 use crate::domain::{addressing::WingPath, Location};
 use crate::infra::query::{QueryError, QueryResult};
 use crate::{context::CoreContext, infra::query::LibraryQuery};
-use sea_orm::EntityTrait;
+use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
@@ -26,6 +26,7 @@ impl LibraryQuery for LocationsListQuery {
 		context: Arc<CoreContext>,
 		session: crate::infra::api::SessionContext,
 	) -> QueryResult<Self::Output> {
+		crate::infra::job::budget::record_foreground();
 		let library_id = session
 			.current_library_id
 			.ok_or_else(|| QueryError::Internal("No library selected".to_string()))?;
@@ -39,48 +40,43 @@ impl LibraryQuery for LocationsListQuery {
 
 		let db = library.db().conn();
 
-		let rows = crate::infra::db::entities::location::Entity::find()
-			.find_also_related(crate::infra::db::entities::entry::Entity)
-			.all(db)
+		// Foreground polling must not hydrate every root and issue two extra
+		// queries per location while an indexer is writing.
+		let rows = db
+			.query_all_raw(Statement::from_string(
+				DbBackend::Sqlite,
+				"SELECT l.*, e.id AS root_key, p.path AS root_path, d.slug AS device_slug
+             FROM locations l
+             LEFT JOIN entries e ON e.id = l.entry_id
+             LEFT JOIN directory_paths p ON p.entry_id = e.id
+             LEFT JOIN devices d ON d.id = l.device_id",
+			))
 			.await?;
-
-		let mut out = Vec::new();
-
-		for (location_model, entry_opt) in rows {
-			let entry = match entry_opt {
-				Some(e) => e,
-				None => {
-					tracing::warn!(
-						location_id = %location_model.uuid,
-						"Location has no root entry, skipping"
-					);
-					continue;
-				}
+		let mut out = Vec::with_capacity(rows.len());
+		for row in rows {
+			let location_model =
+				crate::infra::db::entities::location::Model::from_query_result(&row, "")?;
+			let Some(root) = row.try_get::<Option<i32>>("", "root_key")? else {
+				tracing::warn!(location_id = %location_model.uuid, "Location has no root entry, skipping");
+				continue;
 			};
-
-			let directory_path =
-				crate::infra::db::entities::directory_paths::Entity::find_by_id(entry.id)
-					.one(db)
-					.await?
-					.ok_or_else(|| {
-						QueryError::Internal(format!(
-							"No directory path found for location {} entry {}",
-							location_model.uuid, entry.id
-						))
-					})?;
-
-			let device =
-				crate::infra::db::entities::device::Entity::find_by_id(location_model.device_id)
-					.one(db)
-					.await?
-					.ok_or_else(|| {
-						QueryError::Internal(format!(
-							"Device not found for location {}",
-							location_model.uuid
-						))
-					})?;
-
-			let wing_path = WingPath::from_stored_location(&device.slug, &directory_path.path);
+			let path = row
+				.try_get::<Option<String>>("", "root_path")?
+				.ok_or_else(|| {
+					QueryError::Internal(format!(
+						"No directory path found for location {} entry {}",
+						location_model.uuid, root
+					))
+				})?;
+			let slug = row
+				.try_get::<Option<String>>("", "device_slug")?
+				.ok_or_else(|| {
+					QueryError::Internal(format!(
+						"Device not found for location {}",
+						location_model.uuid
+					))
+				})?;
+			let wing_path = WingPath::from_stored_location(&slug, &path);
 
 			out.push(Location::from_db_model(
 				&location_model,

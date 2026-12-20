@@ -14,10 +14,12 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 ### Fixed
 
 - Cancelling a search or changing libraries discards late results and filter counts. Semantic searches now find tagged files beyond the first 5,000 candidates (#739).
+- Resuming a directory transfer reuses the original destination and verifies completed files before skipping them. Progress counts each published file once (#740).
 
 ### Performance
 
 - Deep scans avoid expanding long lists of duplicate paths. Background indexing and file copies slow down on battery power, under memory or thermal pressure, or after slow searches (#739).
+- Directory transfers share a limit of two writers per volume. Battery pacing now takes priority when the device is also hot. Searches with selective tags load fewer vectors (#740).
 
 ## 3.16.1 — 2026-12-14
 

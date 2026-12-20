@@ -17,6 +17,7 @@ for count in 10000 100000; do
   python3 scripts/tests/filtered_recall.py "$count" "$MODEL"
 done
 python3 scripts/tests/battery_replay.py
+python3 scripts/tests/battery_replay.py --poll
 ```
 
 Measurements on 2026-12-20 used the same Linux i7-1255U, NVMe SSD and
@@ -76,6 +77,14 @@ preempt an active SQLite transaction. Under saturation, directory reads
 can wait for a writer even while cancellation stays within the target.
 Mobile values are proposals without a hardware replay.
 
+A [second replay](job-search/interactive-repeat.jsonl) with a later build
+and less contention measured 37.28 ms browse p95 at idle and 46.57 ms
+during indexing. Cancellation p95 was 12.87 and 18.46 ms. One of the
+idle searches completed before cancellation. All 20 during indexing
+were cancelled. The second pass wrote 782,336 bytes in 1.147 seconds.
+Both passes remained under 168 MiB sampled RSS. The different host loads
+preclude attributing the difference to the binary change.
+
 ## Search equivalence
 
 The first three rows of the interactive trace contain 20 runs per query,
@@ -90,6 +99,12 @@ A single-page response can serve both. All 60 comparisons matched.
 | ledger, literal | Fast | 20 | 20.93 / 25.27 | 26.36 / 32.22 | 26.37 / 32.23 |
 | edge, substring | Normal | 20 | 19.14 / 25.25 | 28.60 / 33.96 | 28.61 / 33.97 |
 | invoice, related Portuguese text | Semantic | 30 | 24.68 / 29.87 | 33.39 / 40.92 | 33.39 / 40.93 |
+
+The second replay added an independent check of each returned name against
+the seeded corpus. All 60 comparisons passed again. Its direct, first and
+final p95 times were 12.12, 12.59 and 20.31 ms for literal matches,
+18.20, 20.41 and 20.42 ms for substrings and 24.96, 30.32 and 30.33 ms
+for related text.
 
 ## Selective tag search
 
@@ -142,3 +157,63 @@ the target. Two also left more RSS headroom than four relative to the
 deep scan. These are separate workloads. Do not add their peaks together.
 The small-file measurements span a change in pressure and cannot establish
 a scaling factor. They support keeping the single-writer fallback.
+
+
+## Battery and foreground work
+
+Run the two daemons of each pair on the same logical CPU. Give each a
+separate library with 1,000 distinct files and a deep scan. Leave normal
+power and thermal detection enabled on the control. Inject discharging in
+the second daemon. Alternate the launch order. Both scans must finish.
+CPU rate is the increase in daemon CPU seconds divided by elapsed scan
+seconds. Reduction is one minus the ratio of the battery and control rates.
+The target is at least 50% in each pair. These are simulated power events.
+CPU rate is not battery life or energy per file.
+
+Passive sampling reads the scan log locally and confirms completion with
+the daemon once. The polling variant calls location.list every half second.
+It counts that additional foreground CPU. The initial 15-second delay per
+second of work cut CPU by 69.2%, 70.7% and 70.1% with passive observation.
+With polling the reductions were 42.7%, 57.6% and 62.0%. The first run
+missed the target during concurrent compilation and another scan pair.
+
+The revised scheduler uses 23 seconds per second of work when a listing
+or search has been requested in the last five seconds on battery. Otherwise
+the battery ratio is 15. A single wait is capped at 20 seconds. It checks
+for cancellation every 100 ms and samples power again during long waits.
+Immediate foreground queries remain outside the job budget.
+
+The [background trials](job-search/background.jsonl) and the
+[polling control](job-search/polling-control.jsonl) ran before foreground
+activity changed the delay. In addition to that change, locations.list
+now fetches root paths and device slugs in one SQLite statement. Previously
+the daemon loaded the root entry and issued two queries per location on
+every poll. A missing root still skips the location. A missing directory
+path or device still fails the request.
+
+The script runs three pairs sequentially by default. Use the following
+commands for the polling stress test. Each sample records elapsed seconds,
+RSS in KiB, CPU seconds, physical read bytes and logical read bytes at
+start and end. Set the logical CPU numbers to ones available on your host.
+
+```bash
+for run in 1 2 3; do
+  taskset -c "$((run+3))" python3 scripts/tests/battery_replay.py --pair "$run" --poll > "active$run.jsonl" &
+done
+wait
+```
+
+| Observation | Pair | Normal CPU % | Battery CPU % | Reduction | Normal s | Battery s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Background | 1 | 20.89 | 6.44 | 69.2% | 35.2 | 115.1 |
+| Background | 2 | 22.13 | 6.49 | 70.7% | 32.5 | 110.6 |
+| Background | 3 | 22.13 | 6.61 | 70.1% | 28.8 | 135.2 |
+| Polling | 1 | 24.55 | 7.77 | 68.3% | 42.3 | 171.5 |
+| Polling | 2 | 21.67 | 8.17 | 62.3% | 48.8 | 189.6 |
+| Polling | 3 | 20.90 | 7.00 | 66.5% | 49.4 | 186.8 |
+
+The [polling trials](job-search/polling.jsonl) completed with the revised
+scheduler and joined query. Each pair exceeded the 50% target. The tradeoff
+is longer elapsed time on battery. The benchmark does not isolate the effects
+of the SQL change and pacing from differences in host load. The earlier
+six-pair stress attempt was interrupted and is excluded from these results.
