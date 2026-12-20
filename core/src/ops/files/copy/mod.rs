@@ -5,6 +5,7 @@ pub mod cloud;
 pub mod database;
 pub mod input;
 pub mod job;
+mod lanes;
 pub mod metadata;
 pub mod output;
 pub mod routing;

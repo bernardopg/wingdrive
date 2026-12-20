@@ -150,6 +150,7 @@ impl LibraryQuery for DirectoryListingQuery {
 		context: Arc<CoreContext>,
 		session: crate::infra::api::SessionContext,
 	) -> QueryResult<Self::Output> {
+		crate::infra::job::budget::record_foreground();
 		tracing::debug!("DirectoryListingQuery path={:?}", self.input.path);
 		if let Some(path) = self.input.path.as_local_path() {
 			let probe = path.to_path_buf();

@@ -13,33 +13,26 @@ import time
 import uuid
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("port", type=int)
-    parser.add_argument("library", type=uuid.UUID)
-    parser.add_argument("nvme", type=uuid.UUID)
-    parser.add_argument("usb", type=uuid.UUID)
-    parser.add_argument("--runs", type=int, default=5)
-    args = parser.parse_args()
+def elapsed(start):
+    return round((time.perf_counter() - start) * 1000, 2)
 
+
+def client(port, library):
     def rpc(method, payload):
         kind = "Query" if method.startswith("query:") else "Action"
         message = {
             kind: {
                 "method": method,
-                "library_id": str(args.library),
+                "library_id": str(library),
                 "payload": payload,
             }
         }
-        with socket.create_connection(("127.0.0.1", args.port), timeout=90) as stream:
+        with socket.create_connection(("127.0.0.1", port), timeout=90) as stream:
             stream.sendall(json.dumps(message).encode() + b"\n")
             answer = json.loads(stream.makefile().readline())
             if "JsonOk" not in answer:
                 raise RuntimeError(str(answer)[:300])
             return answer["JsonOk"]
-
-    def elapsed(start):
-        return round((time.perf_counter() - start) * 1000, 2)
 
     def search(payload):
         start = time.perf_counter()
@@ -70,6 +63,20 @@ def main():
         start = time.perf_counter()
         page = rpc("query:search.files", payload)
         return page, elapsed(start)
+
+    return rpc, direct, search
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", type=int)
+    parser.add_argument("library", type=uuid.UUID)
+    parser.add_argument("nvme", type=uuid.UUID)
+    parser.add_argument("usb", type=uuid.UUID)
+    parser.add_argument("--runs", type=int, default=5)
+    args = parser.parse_args()
+
+    rpc, direct, search = client(args.port, args.library)
 
     for name, location in [("nvme", args.nvme), ("usb", args.usb), ("library", None)]:
         payload = {

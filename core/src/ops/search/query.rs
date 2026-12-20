@@ -87,6 +87,7 @@ impl FileSearchQuery {
 		search_id: Uuid,
 		preview: Preview<'_>,
 	) -> QueryResult<FileSearchOutput> {
+		crate::infra::job::budget::record_foreground();
 		let start_time = std::time::Instant::now();
 
 		// Validate input
@@ -117,7 +118,7 @@ impl FileSearchQuery {
 						&library,
 						&self.input.scope,
 						&self.input.query,
-						|id| tags.accepts(id),
+						&tags,
 					)
 					.await
 					.map_err(|err| QueryError::Internal(err.to_string()))?;
@@ -1861,13 +1862,41 @@ impl FileSearchQuery {
 crate::register_library_query!(FileSearchQuery, "search.files");
 
 #[derive(Default)]
-struct TagCandidates {
+pub(super) struct TagCandidates {
 	include: Option<HashSet<i32>>,
 	exclude: HashSet<i32>,
 }
 
 impl TagCandidates {
-	fn accepts(&self, id: i32) -> bool {
+	// Keep enough SQLite parameters free for the scope and model predicates.
+	pub(super) fn selective_ids(&self) -> Option<Vec<i32>> {
+		self.include
+			.as_ref()
+			.filter(|ids| ids.len() <= 512)
+			.map(|ids| ids.difference(&self.exclude).copied().collect())
+	}
+
+	pub(super) fn accepts(&self, id: i32) -> bool {
 		self.include.as_ref().is_none_or(|ids| ids.contains(&id)) && !self.exclude.contains(&id)
+	}
+}
+
+#[cfg(test)]
+mod candidate_tests {
+	use super::*;
+
+	#[test]
+	fn selective_sql_preserves_exclusion_and_falls_back_for_large_sets() {
+		let mut tags = TagCandidates::default();
+		assert_eq!(tags.selective_ids(), None);
+		tags.include = Some(HashSet::from([1, 2]));
+		tags.exclude = HashSet::from([2]);
+		assert_eq!(tags.selective_ids(), Some(vec![1]));
+		tags.exclude.insert(1);
+		assert_eq!(tags.selective_ids(), Some(Vec::new()));
+		tags.include = Some((0..513).collect());
+		assert_eq!(tags.selective_ids(), None);
+		assert!(tags.accepts(512));
+		assert!(!tags.accepts(2));
 	}
 }

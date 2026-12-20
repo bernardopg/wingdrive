@@ -128,7 +128,11 @@ It can take longer than a keyword lookup, especially on a hard disk. A backgroun
 query sends one final page. Cancelling leaves completed batches available.
 Later queries scan the stored vectors and fill gaps left by changes to entries,
 extracted text, index mode or model. The scan is linear. Semantic search applies tag
-inclusions and exclusions before keeping the best 5,000 candidates. Other
+inclusions and exclusions before keeping the best 5,000 candidates. For
+up to 512 included entry IDs the daemon also binds the eligible IDs to
+the SQLite query. An empty intersection returns immediately. Larger sets
+and exclusions alone use the bounded scan and still filter before scoring.
+Other
 filters, facets and pagination operate on those candidates. A selective size
 or date filter can still miss matches beyond that limit. Narrow the folder
 or location first.

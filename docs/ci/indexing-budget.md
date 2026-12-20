@@ -69,18 +69,21 @@ file resources should subscribe to FilesModified as well.
 Index and copy jobs sample pressure at startup and at safe batch boundaries,
 at most every two seconds. Discovery starts with one worker under pressure.
 The processing phase starts with batches of 250 instead of 1,000 and hashing
-uses up to 25 files instead of 100. Copy jobs yield between sources. A single
+uses up to 25 files instead of 100. Copy jobs yield between sources and groups of directory entries. A single
 large transfer can run without a boundary. Sleeping never holds the processing
 transaction. Each sleep checks cancellation every 100 ms.
 
 | Signal | Enter | Recover | Sleep per second of work |
 | --- | --- | --- | --- |
 | Persistent search | 150 ms | Five seconds without a slow query | 1 s |
-| Battery | Discharging | External power | 2 s |
+| Battery | Discharging | External power | 15 s, or 23 s during foreground activity |
 | Memory | Less than 1,024 MiB available | At least 2,048 MiB | 3 s |
 | Temperature | Within 5 °C of sensor critical limit | More than 12 °C below limit | 3 s |
 
-The largest delay wins. Work time is capped at five seconds per boundary.
+The largest delay wins. While discharging, only power status needs polling. Directory listings, location listings and persistent search requests signal
+activity for five seconds. Work time is capped at five seconds per boundary.
+No single delay exceeds 20 seconds. A battery wait checks for external
+power at least every two seconds between scheduler wakeups.
 These are initial budgets. They do not enforce a process memory ceiling.
 Power detection covers Linux system batteries, Windows AC status and macOS
 power source. Thermal monitoring requires a sensor with a reported critical
@@ -105,6 +108,8 @@ startup and RPC. Peak RSS uses VmHWM. Both precision and recall divide by ten
 because each page has ten slots and each query has ten relevant documents.
 
 ## Measurements on 2026-12-20
+
+The following traces and replays predate the revised battery policy. See [the follow-up measurements](job-search-replay.md) for the new policy.
 
 The [48 traces](indexing-phases.jsonl) use the notification limit before
 adaptive pacing. Each line contains phase counters, a 100 ms sampled peak

@@ -208,9 +208,13 @@ impl<'a> VectorRepository<'a> {
 		library: &'a Library,
 		scope: &SearchScope,
 		query: &str,
-		accepts: impl Fn(i32) -> bool + Send + Sync,
+		tags: &super::query::TagCandidates,
 	) -> Result<HashMap<i32, f32>> {
 		let db = library.db().conn();
+		let selective = tags.selective_ids();
+		if selective.as_ref().is_some_and(Vec::is_empty) {
+			return Ok(HashMap::new());
+		}
 		let query = query.to_owned();
 		let (model, needle) = tokio::task::spawn_blocking(move || {
 			let model = vocabulary();
@@ -264,12 +268,14 @@ impl<'a> VectorRepository<'a> {
 			let mut readable = None;
 			let mut cursor = 0;
 			loop {
-				let mut rows = repo.batch(loc.id, root_id, cursor, deep).await?;
+				let mut rows = repo
+					.batch(loc.id, root_id, cursor, deep, selective.as_deref())
+					.await?;
 				if rows.is_empty() {
 					break;
 				}
 				cursor = rows.last().unwrap().id;
-				rows.retain(|row| accepts(row.id));
+				rows.retain(|row| tags.accepts(row.id));
 				if rows.is_empty() {
 					continue;
 				}
@@ -328,8 +334,9 @@ impl<'a> VectorRepository<'a> {
 		root: i32,
 		cursor: i32,
 		deep: bool,
+		selective: Option<&[i32]>,
 	) -> Result<Vec<Source>> {
-		let sql = "
+		let mut sql = String::from("
 SELECT e.id,e.name,e.content_id,e.inode,coalesce(e.extension,'') AS ext,e.size,CAST(e.modified_at AS TEXT) AS modified,dp.path,
  CASE WHEN v.embedding IS NULL AND ? THEN substr(ci.text_content,1,16384) END AS extracted,v.embedding
 FROM entry_closure ec JOIN entries e ON e.id=ec.descendant_id
@@ -337,15 +344,22 @@ JOIN directory_paths dp ON dp.entry_id=e.parent_id
 LEFT JOIN search_vectors v ON v.entry_id=e.id AND v.location_id=? AND v.model=?
 LEFT JOIN content_identities ci ON ci.id=e.content_id
 WHERE ec.ancestor_id=? AND ec.descendant_id>? AND ec.depth>0 AND e.kind=0
-ORDER BY ec.descendant_id LIMIT ?";
-		let values = [
+");
+		let mut values: Vec<sea_orm::Value> = vec![
 			deep.into(),
 			location.into(),
 			self.version.clone().into(),
 			root.into(),
 			cursor.into(),
-			(BATCH as i64).into(),
 		];
+		if let Some(ids) = selective {
+			sql.push_str(" AND ec.descendant_id IN (");
+			sql.push_str(&vec!["?"; ids.len()].join(","));
+			sql.push(')');
+			values.extend(ids.iter().copied().map(sea_orm::Value::from));
+		}
+		sql.push_str(" ORDER BY ec.descendant_id LIMIT ?");
+		values.push((BATCH as i64).into());
 		let rows = self
 			.db
 			.query_all_raw(Statement::from_sql_and_values(
