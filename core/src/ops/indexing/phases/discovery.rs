@@ -42,7 +42,11 @@ pub async fn run_discovery_phase(
 	volume_backend: Option<&Arc<dyn crate::volume::VolumeBackend>>,
 	cloud_url_base: Option<String>,
 ) -> Result<(), JobError> {
-	let concurrency = state.discovery_concurrency;
+	let concurrency = if crate::infra::job::budget::pace(ctx).await? {
+		1
+	} else {
+		state.discovery_concurrency
+	};
 
 	if concurrency <= 1 {
 		return run_discovery_phase_sequential(

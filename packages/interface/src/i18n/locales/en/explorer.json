@@ -162,6 +162,19 @@
 		"groupItems": "Show in Groups"
 	},
 	"search": {
+		"availability": {
+			"checking": "Checking the folder index…",
+			"library": "Library search uses indexed files. Text coverage varies by location.",
+			"unindexed": "No index here. Search this folder by keyword in file names.",
+			"offline": "Offline location. Only indexed names and cached vectors are available.",
+			"partial": "The index may be incomplete. Some files may be missing.",
+			"names": "Indexed names only. File contents are not read.",
+			"deep": "Deep index. Search reuses cached vectors and may read uncached text files.",
+			"unknown": "Index unavailable. Try keywords in file names."
+		},
+		"cancel": "Cancel search",
+		"keywords": "Use keywords",
+		"optionalWords": "Topic matching works without the optional word vocabulary.",
 		"searchIn": "Search in:",
 		"thisFolder": "This Folder",
 		"location": "Location",

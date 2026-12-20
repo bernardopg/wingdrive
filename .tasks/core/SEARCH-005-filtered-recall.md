@@ -4,11 +4,11 @@ assignee: bernardopg
 parent: SEARCH-000
 tags: [vdfs, search]
 title: "Measure semantic recall beyond the candidate cap"
-status: To Do
+status: Done
 milestone: M5
 sprint: S07
 priority: Medium
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 4.7
 depends_on: [SEARCH-003, RES-002]
 ---
@@ -23,7 +23,7 @@ Start with [core/src/ops/search/repository.rs](../../core/src/ops/search/reposit
 
 ## Acceptance test
 
-- [ ] Publish recall at 10, precision at 10, missed filtered IDs, p50 and p95 on 10k and 100k entries. Verify model changes invalidate old vectors and report the scan cost.
+- [x] Publish recall at 10, precision at 10, missed filtered IDs, p50 and p95 on 10k and 100k entries. Verify model changes invalidate old vectors and report the scan cost.
 
 ## Delivery steps
 

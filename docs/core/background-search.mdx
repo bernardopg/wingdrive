@@ -117,13 +117,21 @@ A document named `opaque.txt` containing `pagamento boleto` can match
 `invoice`. The name does not need to contain any part of the query. Use Normal
 for keyword matches ranked by topic. In-memory folder search remains lexical.
 
+Open the Explorer search field to check the folder before typing. A shallow
+or content index covers names. A deep index can also use text. An unindexed
+folder uses keyword search. Choose Library to search other indexed locations.
+Press Escape in the field or choose Cancel search to abandon an in-flight
+request. Choose Use keywords to keep the query and change the ranking.
+
 The first semantic query builds vectors for files in scope, in batches of 256.
 It can take longer than a keyword lookup, especially on a hard disk. A background
 query sends one final page. Cancelling leaves completed batches available.
 Later queries scan the stored vectors and fill gaps left by changes to entries,
-extracted text, index mode or model. The scan is linear. The top 5,000 candidates
-go through the usual filters, facets and pagination. A selective filter can miss
-matches beyond that limit. Narrow the folder or location first.
+extracted text, index mode or model. The scan is linear. Semantic search applies tag
+inclusions and exclusions before keeping the best 5,000 candidates. Other
+filters, facets and pagination operate on those candidates. A selective size
+or date filter can still miss matches beyond that limit. Narrow the folder
+or location first.
 
 All indexed modes use the name and extension. Deep and Full also use up to
 16,384 characters of existing extracted text. Where that is absent, the daemon

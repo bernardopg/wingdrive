@@ -1,5 +1,6 @@
 import type {
 	ContentKind,
+	Location,
 	FileSearchInput,
 	SortDirection,
 	SortField,
@@ -194,4 +195,12 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 			offset: request.page * SEARCH_PAGE_SIZE
 		}
 	};
+}
+
+
+export function searchAvailability(location?: Pick<Location, 'index_mode' | 'is_available' | 'scan_state'>) {
+	if (!location || location.index_mode === 'None') return 'unindexed';
+	if (!location.is_available) return 'offline';
+	if (location.scan_state !== 'Completed') return 'partial';
+	return location.index_mode === 'Deep' ? 'deep' : 'names';
 }

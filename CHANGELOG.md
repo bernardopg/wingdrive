@@ -3,6 +3,22 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+Explorer explains which searches are available in a folder. Indexing uses less memory when many files share the same content.
+
+### Added
+
+- Explorer shows index availability before you type and offers a shortcut to keyword search (#739).
+
+### Fixed
+
+- Cancelling a search or changing libraries discards late results and filter counts. Semantic searches now find tagged files beyond the first 5,000 candidates (#739).
+
+### Performance
+
+- Deep scans avoid expanding long lists of duplicate paths. Background indexing and file copies slow down on battery power, under memory or thermal pressure, or after slow searches (#739).
+
 ## 3.16.1 — 2026-12-14
 
 This update refreshes the libraries and build tools used across WingDrive.

@@ -49,7 +49,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
 | M3 — Reliable clients and distribution | Now | 33 | 0 | 43 | 43% |
 | M4 — Verified file recovery and synchronization | Next | 8 | 0 | 9 | 47% |
-| M5 — Bounded indexing and useful search | Now | 52 | 0 | 12 | 81% |
+| M5 — Bounded indexing and useful search | Now | 56 | 0 | 8 | 88% |
 | M6 — Independent copies and storage policy | Next | 0 | 0 | 8 | 0% |
 | M7 — Recovery, privacy and controlled sharing | Next | 0 | 0 | 19 | 0% |
 | M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
@@ -63,7 +63,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
-| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 16/24 | 0 | 67% |
+| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 20/24 | 0 | 83% |
 | [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/8 | 0 | 25% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/6 | 0 | 17% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/9 | 0 | 11% |

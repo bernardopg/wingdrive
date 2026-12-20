@@ -4,11 +4,11 @@ assignee: bernardopg
 parent: RES-000
 tags: [vdfs, res]
 title: "Isolate deep indexing memory and I/O costs"
-status: To Do
+status: Done
 milestone: M5
 sprint: S07
 priority: High
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 6.5
 depends_on: [SEARCH-003]
 ---
@@ -23,7 +23,7 @@ Start with [core/benchmarks](../../core/benchmarks), [core/src/ops/indexing](../
 
 ## Acceptance test
 
-- [ ] Repeat with 1,000 and 10,000 files. Publish per-phase RSS, CPU, bytes read and elapsed time for shallow and deep runs. Include a no-model control, three repeats and memory after idle.
+- [x] Repeat with 1,000 and 10,000 files. Publish per-phase RSS, CPU, bytes read and elapsed time for shallow and deep runs. Include a no-model control, three repeats and memory after idle.
 
 ## Delivery steps
 

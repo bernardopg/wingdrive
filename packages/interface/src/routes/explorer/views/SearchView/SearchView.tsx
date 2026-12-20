@@ -45,8 +45,7 @@ export function SearchView() {
 		},
 		{
 			enabled:
-				sourceQuery.length >= MIN_SEARCH_LENGTH && hasSearchableWord(sourceQuery),
-			placeholderData: (previous) => previous
+				sourceQuery.length >= MIN_SEARCH_LENGTH && hasSearchableWord(sourceQuery)
 		}
 	);
 	const sourceHits = sourceQuery ? (sourceSearch.data?.hits ?? []) : [];

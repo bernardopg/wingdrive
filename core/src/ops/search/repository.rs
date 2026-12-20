@@ -208,6 +208,7 @@ impl<'a> VectorRepository<'a> {
 		library: &'a Library,
 		scope: &SearchScope,
 		query: &str,
+		accepts: impl Fn(i32) -> bool + Send + Sync,
 	) -> Result<HashMap<i32, f32>> {
 		let db = library.db().conn();
 		let query = query.to_owned();
@@ -268,6 +269,10 @@ impl<'a> VectorRepository<'a> {
 					break;
 				}
 				cursor = rows.last().unwrap().id;
+				rows.retain(|row| accepts(row.id));
+				if rows.is_empty() {
+					continue;
+				}
 				if let Some(folder) = folder {
 					rows.retain(|s| Path::new(&s.parent).starts_with(folder));
 				}

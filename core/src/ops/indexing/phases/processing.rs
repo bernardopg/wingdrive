@@ -244,7 +244,11 @@ pub async fn run_processing_phase(
 		all_entries.len()
 	));
 
-	let batch_size = 1000;
+	let batch_size = if crate::infra::job::budget::pace(ctx).await? {
+		250
+	} else {
+		1000
+	};
 	let mut sorted_batches: Vec<Vec<DirEntry>> = Vec::new();
 	let mut current_batch = Vec::with_capacity(batch_size);
 
@@ -272,7 +276,7 @@ pub async fn run_processing_phase(
 	// The batch stays in the checkpoint until its transaction commits, so an
 	// interruption mid-batch processes it again on resume instead of dropping it.
 	while let Some(batch) = state.entry_batches.last().cloned() {
-		ctx.check_interrupt().await?;
+		crate::infra::job::budget::pace(ctx).await?;
 
 		batch_number += 1;
 		let batch_size = batch.len();

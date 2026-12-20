@@ -1,10 +1,10 @@
+import { useSearchAvailability } from "./useSearchAvailability";
 import type {
 	DirectorySortBy,
 	File,
 	FileSearchInput,
 	FileSearchOutput,
 	VcsStatusOutput,
-	WingPath,
 } from "@wingdrive/ts-client";
 import { backgroundSearch, withDirectorySizes } from "@wingdrive/ts-client";
 import { useEffect, useMemo } from "react";
@@ -16,7 +16,6 @@ import {
 import { useExplorer } from "../context";
 import {
 	buildSearchInput,
-	findLocationRoot,
 	MIN_SEARCH_LENGTH,
 	SEARCH_PAGE_SIZE,
 } from "./searchQuery";
@@ -87,21 +86,10 @@ export function useExplorerFiles(): ExplorerFilesResult {
 
 	// Location scope searches under the root of the location being browsed.
 	const isLocationScope = isSearchMode && mode.type === "search" && mode.scope === "location";
-	const locationsQuery = useNormalizedQuery({
-		query: "locations.list",
-		input: null,
-		resourceType: "location",
-		enabled: isLocationScope,
-	});
-	const locationRoot = useMemo(
-		() =>
-			findLocationRoot(
-				currentPath,
-				(locationsQuery.data as { locations: { wing_path: WingPath }[] } | undefined)
-					?.locations ?? [],
-			),
-		[currentPath, locationsQuery.data],
-	);
+	const { root: locationRoot, ready, availability } = useSearchAvailability(currentPath, isSearchMode);
+	const keywordOnly = mode.type === "search" && mode.scope !== "library" &&
+		(mode.scope === "folder" || !!locationRoot) &&
+		(availability === "unindexed" || availability === "unknown");
 
 	const searchQueryInput = useMemo<FileSearchInput | null>(() => {
 		if (mode.type !== "search") return null;
@@ -113,13 +101,14 @@ export function useExplorerFiles(): ExplorerFilesResult {
 			sortBy,
 			sortDirection,
 			includeHidden: searchFilters.includeHidden ?? viewSettings.showHiddenFiles,
-			filters: searchFilters,
+			filters: keywordOnly ? { ...searchFilters, semantic: false, byTopic: false } : searchFilters,
 			page: searchPage,
 		});
 	}, [
 		mode,
 		currentPath,
 		locationRoot,
+		keywordOnly,
 		sortBy,
 		sortDirection,
 		viewSettings.showHiddenFiles,
@@ -213,7 +202,8 @@ export function useExplorerFiles(): ExplorerFilesResult {
 			isSearchMode &&
 			!!searchQueryInput &&
 			searchQueryInput.query.length >= MIN_SEARCH_LENGTH &&
-			(!isLocationScope || locationsQuery.isSuccess),
+			(!isLocationScope || ready || availability === "unknown") &&
+			(mode.scope !== "folder" || !searchFilters.semantic || availability !== "checking"),
 	});
 
 	// Recents query
@@ -434,7 +424,7 @@ export function useExplorerFiles(): ExplorerFilesResult {
 						: directoryQuery;
 	const error = useStickyError(
 		activeQuery,
-		`${source}:${JSON.stringify(currentPath ?? null)}:${searchParams.toString()}`,
+		`${source}:${JSON.stringify(currentPath ?? null)}:${searchParams.toString()}:${JSON.stringify(searchQueryInput)}`,
 	);
 
 	const searchOutput = isSearchMode
@@ -462,7 +452,7 @@ export function useExplorerFiles(): ExplorerFilesResult {
 		searchScopeFallback:
 			isSearchMode && mode.type === "search"
 				? (mode.scope === "folder" && !currentPath) ||
-					(mode.scope === "location" && locationsQuery.isSuccess && !locationRoot)
+					(mode.scope === "location" && (ready || availability === "unknown") && !locationRoot)
 				: false,
 	};
 }

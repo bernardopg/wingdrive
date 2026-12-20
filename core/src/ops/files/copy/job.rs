@@ -419,7 +419,7 @@ impl JobHandler for FileCopyJob {
 		// Process each source using the appropriate strategy
 		let sources = self.sources.paths.clone();
 		for (index, source) in sources.iter().enumerate() {
-			ctx.check_interrupt().await?;
+			crate::infra::job::budget::pace(&ctx).await?;
 
 			// One unresolvable source must not discard the items already copied,
 			// so it is reported as a failure and the batch continues.
