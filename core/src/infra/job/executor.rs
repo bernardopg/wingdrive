@@ -257,7 +257,17 @@ impl<J: JobHandler> JobExecutor<J> {
 		let metrics_ref = ctx.metrics.clone();
 
 		// Run the job
-		let result = self.job.run(ctx).await.map(|o| o.into());
+		let result = if matches!(
+			self.state.job_name.as_str(),
+			"indexer" | "file_copy" | "move_files"
+		) {
+			super::budget::CURRENT
+				.scope(super::budget::Budget::start().await, self.job.run(ctx))
+				.await
+		} else {
+			self.job.run(ctx).await
+		}
+		.map(|o| o.into());
 
 		// Store the final result in the handle for the manager to retrieve
 		*self.state.output.lock().await = Some(result.clone());

@@ -9,6 +9,7 @@ interface ExpandableSearchButtonProps {
 	onChange: (value: string) => void;
 	onClear: () => void;
 	placeholder?: string;
+	onExpandedChange?: (expanded: boolean) => void;
 }
 
 export function ExpandableSearchButton({
@@ -16,9 +17,11 @@ export function ExpandableSearchButton({
 	onChange,
 	onClear,
 	placeholder,
+	onExpandedChange,
 }: ExpandableSearchButtonProps) {
 	const { t } = useTranslation("explorer");
 	const [isExpanded, setIsExpanded] = useState(false);
+	useEffect(() => onExpandedChange?.(isExpanded), [isExpanded, onExpandedChange]);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 
@@ -113,6 +116,13 @@ export function ExpandableSearchButton({
 								onClear={onClear}
 							placeholder={placeholder ?? t("search.placeholder")}
 								className="w-64 @max-[540px]/toolbar:w-48"
+								onKeyDown={(event) => {
+									if (event.key === "Escape") {
+										event.stopPropagation();
+										onClear();
+										inputRef.current?.focus();
+									}
+								}}
 								onBlur={handleBlur}
 								autoFocus
 							/>

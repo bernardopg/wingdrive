@@ -1,3 +1,5 @@
+import {useWingDriveClient} from '../../contexts/WingDriveContext';
+import {useSearchAvailability} from './hooks/useSearchAvailability';
 import {
 	ArrowLeft,
 	ArrowRight,
@@ -119,17 +121,14 @@ export function ExplorerView() {
 	}, [tabIds]);
 
 	const [searchValue, setSearchValue] = useState('');
+	const [searchOpen, setSearchOpen] = useState(false);
+	const client = useWingDriveClient();
+	const {availability} = useSearchAvailability(currentPath, searchOpen);
+	const searchContext = JSON.stringify(currentPath);
 
 	// One pending search at a time: each keystroke replaces the timer, so a
 	// slow earlier query can never land after a newer one.
 	const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	useEffect(
-		() => () => {
-			if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-		},
-		[]
-	);
-
 	const handleSearchChange = useCallback(
 		(value: string) => {
 			setSearchValue(value);
@@ -137,6 +136,7 @@ export function ExplorerView() {
 			searchTimerRef.current = null;
 
 			if (value.length >= MIN_SEARCH_LENGTH) {
+				if (mode.type === 'search') enterSearchMode('');
 				searchTimerRef.current = setTimeout(() => {
 					searchTimerRef.current = null;
 					enterSearchMode(value);
@@ -154,6 +154,22 @@ export function ExplorerView() {
 		setSearchValue('');
 		exitSearchMode();
 	}, [exitSearchMode]);
+
+	useEffect(() => {
+		client.on('library-changed', handleSearchClear);
+		return () => client.off('library-changed', handleSearchClear);
+	}, [client, handleSearchClear]);
+
+	useEffect(() => {
+		if (searchTimerRef.current) {
+			clearTimeout(searchTimerRef.current);
+			searchTimerRef.current = null;
+			setSearchValue('');
+		}
+		return () => {
+			if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+		};
+	}, [searchContext]);
 
 	useEffect(() => {
 		if (mode.type !== 'search') {
@@ -281,6 +297,7 @@ export function ExplorerView() {
 								priority="high"
 							>
 								<ExpandableSearchButton
+									onExpandedChange={setSearchOpen}
 									placeholder={
 										currentPath
 											? t('search.inCurrentFolderPlaceholder')
@@ -396,7 +413,12 @@ export function ExplorerView() {
 					viewMode === 'size' ? 'bg-transparent' : 'bg-app/80'
 				)}
 			>
-				{mode.type === 'search' && <SearchToolbar />}
+				{searchOpen && mode.type === 'browse' && (
+					<div role="status" className="px-3 py-1 text-xs text-sidebar-ink-dull">
+						{t(`search.availability.${availability}`)}
+					</div>
+				)}
+				{mode.type === 'search' && <SearchToolbar onClear={handleSearchClear} />}
 				{/* Each listing view filters itself; size and knowledge views are visualizations. */}
 				{mode.type === 'browse' && viewMode !== 'size' && viewMode !== 'knowledge' && (
 					<FolderFilterBar

@@ -1,3 +1,4 @@
+import { useSearchAvailability } from "./hooks/useSearchAvailability";
 import { FunnelSimple, X } from "@phosphor-icons/react";
 import type { ContentKind } from "@wingdrive/ts-client";
 import clsx from "clsx";
@@ -19,9 +20,10 @@ function toggle<T>(list: readonly T[], value: T): T[] {
 	return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
-export function SearchToolbar() {
+export function SearchToolbar({ onClear }: { onClear: () => void }) {
 	const { t } = useTranslation("explorer");
 	const explorer = useExplorer();
+	const { availability } = useSearchAvailability(explorer.currentPath, true);
 	const { searchScopeFallback, totalFound, facets, searchPending } = useExplorerFiles();
 	const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -30,6 +32,8 @@ export function SearchToolbar() {
 	}
 
 	const { scope } = explorer.mode;
+	const status = scope === "library" || searchScopeFallback ? "library" : availability;
+	const keywordOnly = status === "unindexed" || status === "unknown";
 	const filters = explorer.searchFilters;
 	const activeKinds = filters.contentTypes ?? [];
 	const activeExtensions = filters.fileTypes ?? [];
@@ -133,7 +137,7 @@ export function SearchToolbar() {
 
 				<button
 					type="button"
-					onClick={explorer.exitSearchMode}
+					onClick={onClear}
 					className={clsx(
 						"flex items-center gap-1.5 px-2 py-1 rounded-md",
 						"text-xs font-medium text-sidebar-ink-dull",
@@ -141,10 +145,19 @@ export function SearchToolbar() {
 					)}
 				>
 					<X className="size-3.5" weight="bold" />
-					{t("search.clear")}
+					{t(searchPending ? "search.cancel" : "search.clear")}
 				</button>
 			</div>
 
+			<div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-xs text-sidebar-ink-dull">
+				<span role="status">{t(`search.availability.${status}`)}</span>
+				{!keywordOnly && filters.semantic && <span>{t("search.optionalWords")}</span>}
+				{(filters.semantic || filters.byTopic) && (
+					<button type="button" className="underline" onClick={() => update({ semantic: false, byTopic: false })}>
+						{t("search.keywords")}
+					</button>
+				)}
+			</div>
 			{filtersOpen && (
 				<div className="flex flex-col gap-1.5 px-4 pb-2">
 					<PillRow label={t("search.kind")}>
@@ -212,7 +225,7 @@ export function SearchToolbar() {
 						))}
 					</PillRow>
 
-					<PillRow label={t("search.ranking")}>
+					{!keywordOnly && <PillRow label={t("search.ranking")}>
 						<ScopeButton
 							active={!!filters.byTopic}
 							onClick={() => update({ byTopic: !filters.byTopic, semantic: false })}
@@ -225,7 +238,7 @@ export function SearchToolbar() {
 						>
 							{t("search.semantic")}
 						</ScopeButton>
-					</PillRow>
+					</PillRow>}
 
 					<PillRow label={t("search.hidden")}>
 						<ScopeButton

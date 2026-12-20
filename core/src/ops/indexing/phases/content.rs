@@ -66,9 +66,9 @@ pub async fn run_content_phase(
 	const CHUNK_SIZE: usize = 100;
 
 	while !state.entries_for_content.is_empty() {
-		ctx.check_interrupt().await?;
-
-		let chunk_size = CHUNK_SIZE.min(state.entries_for_content.len());
+		let limited = crate::infra::job::budget::pace(ctx).await?;
+		let chunk_size =
+			(if limited { 25 } else { CHUNK_SIZE }).min(state.entries_for_content.len());
 		// The chunk leaves the checkpoint only after it is linked and synced, so an
 		// interruption mid-chunk identifies it again on resume instead of skipping it.
 		let chunk: Vec<_> = state.entries_for_content[..chunk_size].to_vec();
@@ -125,6 +125,7 @@ pub async fn run_content_phase(
 		let mut mime_types_to_sync = Vec::new();
 		let mut content_identities_to_sync = Vec::new();
 		let mut entries_to_sync = Vec::new();
+		let mut changed_paths = Vec::new();
 
 		for (entry_id, path, hash_result) in hash_results {
 			ctx.check_interrupt().await?;
@@ -156,6 +157,7 @@ pub async fn run_content_phase(
 
 							content_identities_to_sync.push(result.content_identity);
 							entries_to_sync.push(result.entry);
+							changed_paths.push(path.to_path_buf());
 
 							success_count += 1;
 						}
@@ -290,6 +292,17 @@ pub async fn run_content_phase(
 		state.items_since_last_update += chunk_len as u64;
 
 		if !entries_to_sync.is_empty() {
+			// Expanding every alternate path for each duplicate makes a scan quadratic.
+			// The listing subscriber can refetch the changed paths instead.
+			if exceeds_path_budget(content_identities_to_sync.iter().map(|row| row.entry_count)) {
+				ctx.library()
+					.event_bus()
+					.emit(crate::infra::event::Event::FilesModified {
+						library_id: ctx.library().id(),
+						paths: changed_paths,
+					});
+				continue;
+			}
 			let entry_ids_for_events: Vec<uuid::Uuid> = entries_to_sync
 				.iter()
 				.filter_map(|entry_model| entry_model.uuid)
@@ -319,4 +332,21 @@ pub async fn run_content_phase(
 
 	state.phase = crate::ops::indexing::state::Phase::Complete;
 	Ok(())
+}
+
+fn exceeds_path_budget(counts: impl Iterator<Item = i32>) -> bool {
+	counts.map(|count| i64::from(count.max(1))).sum::<i64>() > 1024
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn duplicate_paths_trigger_listing_refresh_only_above_budget() {
+		assert!(!exceeds_path_budget(std::iter::repeat_n(1, 100)));
+		assert!(!exceeds_path_budget([512, 512].into_iter()));
+		assert!(exceeds_path_budget([512, 513].into_iter()));
+		assert!(exceeds_path_budget(1..=100));
+	}
 }

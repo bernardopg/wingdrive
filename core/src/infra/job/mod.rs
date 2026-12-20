@@ -2,6 +2,7 @@
 //!
 //! Provides a minimal-boilerplate job execution framework built on top of the task-system.
 
+pub(crate) mod budget;
 pub mod context;
 pub mod database;
 pub mod error;

@@ -111,10 +111,13 @@ impl FileSearchQuery {
 		match index_type {
 			crate::ops::search::IndexType::Persistent => {
 				let page = if matches!(self.input.mode, super::input::SearchMode::Semantic) {
+					// A common topic can fill the cap before the first tagged result.
+					let tags = self.tag_candidates(db.conn()).await?;
 					let hits = super::repository::VectorRepository::search(
 						&library,
 						&self.input.scope,
 						&self.input.query,
+						|id| tags.accepts(id),
 					)
 					.await
 					.map_err(|err| QueryError::Internal(err.to_string()))?;
@@ -129,6 +132,7 @@ impl FileSearchQuery {
 				} else {
 					self.search_page(db.conn(), preview).await?
 				};
+				crate::infra::job::budget::record_search(start_time.elapsed());
 				let execution_time = start_time.elapsed().as_millis() as u64;
 
 				Ok(FileSearchOutput::new_persistent(
@@ -260,14 +264,11 @@ impl FileSearchQuery {
 			return Ok(SearchPage::default());
 		}
 
-		// Apply tag filter on FTS results
-		if let Some(tag_filter) = &self.input.filters.tags {
-			let (include_ids, exclude_ids) = self.resolve_tag_filter(db, tag_filter).await?;
-			let include_set: Option<HashSet<i32>> = include_ids.map(|v| v.into_iter().collect());
-			let exclude_set: HashSet<i32> = exclude_ids.into_iter().collect();
-			fts_results.retain(|(id, _)| {
-				include_set.as_ref().map_or(true, |s| s.contains(id)) && !exclude_set.contains(id)
-			});
+		if self.input.filters.tags.is_some()
+			&& !matches!(self.input.mode, super::input::SearchMode::Semantic)
+		{
+			let tags = self.tag_candidates(db).await?;
+			fts_results.retain(|(id, _)| tags.accepts(*id));
 			if fts_results.is_empty() {
 				return Ok(SearchPage::default());
 			}
@@ -1808,6 +1809,17 @@ impl FileSearchQuery {
 		Ok(entry_ids.into_iter().collect())
 	}
 
+	async fn tag_candidates(&self, db: &DatabaseConnection) -> QueryResult<TagCandidates> {
+		let Some(filter) = &self.input.filters.tags else {
+			return Ok(TagCandidates::default());
+		};
+		let (include, exclude) = self.resolve_tag_filter(db, filter).await?;
+		Ok(TagCandidates {
+			include: include.map(|ids| ids.into_iter().collect()),
+			exclude: exclude.into_iter().collect(),
+		})
+	}
+
 	/// Resolve a TagFilter to (include_ids, exclude_ids) entry ID lists.
 	/// include_ids = None means no include constraint.
 	/// include_ids = Some(ids) means the entry must be in this set (AND logic across tags).
@@ -1847,3 +1859,15 @@ impl FileSearchQuery {
 }
 
 crate::register_library_query!(FileSearchQuery, "search.files");
+
+#[derive(Default)]
+struct TagCandidates {
+	include: Option<HashSet<i32>>,
+	exclude: HashSet<i32>,
+}
+
+impl TagCandidates {
+	fn accepts(&self, id: i32) -> bool {
+		self.include.as_ref().is_none_or(|ids| ids.contains(&id)) && !self.exclude.contains(&id)
+	}
+}

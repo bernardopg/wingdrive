@@ -3,6 +3,7 @@ import type {WingPath} from '@wingdrive/ts-client';
 import {
 	buildSearchInput,
 	findLocationRoot,
+	searchAvailability,
 	SEARCH_PAGE_SIZE,
 	searchSortField,
 	type SearchRequest
@@ -149,5 +150,19 @@ describe('findLocationRoot', () => {
 		expect(findLocationRoot(path('C:\\Users\\me'), windows)).toEqual(path('C:\\Users\\me'));
 		expect(findLocationRoot(path('C:\\Users\\meg'), windows)).toBeNull();
 		expect(findLocationRoot(path('D:\\games'), windows)).toEqual(path('D:\\'));
+	});
+});
+
+
+describe('search availability', () => {
+	it('distinguishes offline, missing, partial, names and deep text', () => {
+		const indexed = {index_mode: 'Deep', is_available: true, scan_state: 'Completed'} as const;
+		expect(searchAvailability(undefined)).toBe('unindexed');
+		expect(searchAvailability({...indexed, index_mode: 'None'})).toBe('unindexed');
+		expect(searchAvailability({...indexed, is_available: false})).toBe('offline');
+		expect(searchAvailability({...indexed, scan_state: 'Paused'})).toBe('partial');
+		expect(searchAvailability({...indexed, index_mode: 'Shallow'})).toBe('names');
+		expect(searchAvailability({...indexed, index_mode: 'Content'})).toBe('names');
+		expect(searchAvailability(indexed)).toBe('deep');
 	});
 });

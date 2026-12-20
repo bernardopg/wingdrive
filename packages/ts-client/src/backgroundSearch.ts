@@ -34,11 +34,14 @@ export async function backgroundSearch(
 			error instanceof Error &&
 			error.message.includes('Unknown method: ' + start)
 		) {
-			return client.execute<FileSearchInput, FileSearchOutput>(
+			signal.throwIfAborted();
+			const page = await client.execute<FileSearchInput, FileSearchOutput>(
 				WIRE_METHODS.libraryQueries['search.files'],
 				search,
 				libraryId
 			);
+			signal.throwIfAborted();
+			return page;
 		}
 		throw error;
 	}

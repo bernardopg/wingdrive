@@ -11,16 +11,24 @@ import statistics
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
-def benchmark(parent, count):
+@contextmanager
+def profile(parent, count, distinct=None):
     with (
         tempfile.TemporaryDirectory(dir=Path.cwd(), prefix=".wing-state-") as home,
         tempfile.TemporaryDirectory(dir=parent, prefix="wing-vectors-") as folder,
     ):
-        instance = "vec" + secrets.token_hex(6)
-        port = 6970 + sum(instance.encode()) % 1000
+        for _ in range(32):
+            instance = "vec" + secrets.token_hex(6 + secrets.randbelow(16))
+            port = 6970 + sum(instance.encode()) % 1000
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)) != 0:
+                    break
+        else:
+            raise RuntimeError("No free test instance port")
         state = Path(home) / "state"
         opts = ["--data-dir", str(state), "--instance", instance]
         env = dict(
@@ -45,11 +53,19 @@ def benchmark(parent, count):
                 return s.connect_ex(("127.0.0.1", port)) == 0
 
         def start():
+            if os.environ.get("WINGDRIVE_SEARCH_VECTORS"):
+                env["WINGDRIVE_SEARCH_VECTORS"] = os.environ["WINGDRIVE_SEARCH_VECTORS"]
             if online():
                 raise RuntimeError("Test instance port busy")
             with open(Path(home) / "daemon.log", "ab") as log:
                 proc = subprocess.Popen(
-                    ["target/debug/wing-daemon", *opts], env=env, stdout=log, stderr=log
+                    [
+                        os.environ.get("WING_BENCH_DAEMON", "target/debug/wing-daemon"),
+                        *opts,
+                    ],
+                    env=env,
+                    stdout=log,
+                    stderr=log,
                 )
             for _ in range(180):
                 if proc.poll() is not None:
@@ -71,22 +87,26 @@ def benchmark(parent, count):
                     proc.wait()
                     raise
 
-        def rss():
-            return int(
-                next(
-                    line.split()[1]
-                    for line in Path(f"/proc/{daemon.pid}/status")
-                    .read_text()
-                    .splitlines()
-                    if line.startswith("VmRSS:")
-                )
-            )
-
         root = Path(folder)
         for i in range(count):
             (root / f"opaque-{i:06}.txt").write_text(
-                "pagamento boleto" if i % 10 == 9 else "guitar"
+                ("pagamento boleto" if i % 10 == 9 else "guitar")
+                + (f" {i:06}" if distinct else (" 000000" if distinct is False else ""))
             )
+        yield root, state, cli, start, stop
+
+
+def benchmark(parent, count):
+    with profile(parent, count) as (root, state, cli, start, stop):
+
+        def rss():
+            return int(
+                Path(f"/proc/{daemon.pid}/status")
+                .read_text()
+                .split("VmRSS:")[1]
+                .split()[0]
+            )
+
         daemon = start()
         try:
             if not json.loads(cli("library", "list")):

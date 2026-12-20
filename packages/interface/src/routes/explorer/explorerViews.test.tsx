@@ -130,6 +130,43 @@ describe('size view', () => {
 });
 
 describe('search toolbar', () => {
+	test.each(['folder', 'library'])('ignores late files and facets after a %s change', async (change) => {
+		let finish!: (page: unknown) => void;
+		const cold = new Promise((resolve) => { finish = resolve; });
+		const daemon = library({
+			'action:search.start.input': {query_id: 'cold'},
+			'action:search.cancel.input': {},
+			'query:search.results': () => cold
+		});
+		const {view} = await explore({daemon});
+		await view.run(({explorer}) => explorer.enterSearchMode('beach', 'folder'));
+		await waitFor(() => daemon.callsTo('query:search.results').length > 0, 'cold receipt');
+		if (change === 'library') {
+			await act(async () => { await daemon.client.switchToLibrary('library-2'); });
+		} else {
+			await click(button('Cancel search'));
+			await waitFor(() => item(photos), 'folder listing');
+			await doubleClick(card(photos));
+			await waitFor(() => item(sunset), 'subfolder');
+		}
+		await waitFor(() => daemon.callsTo('action:search.cancel.input').length > 0, 'cancellation');
+		expect(daemon.callsTo('action:search.cancel.input')[0]).toEqual({query_id: 'cold'});
+		daemon.answer('action:search.start.input', {query_id: 'warm'});
+		daemon.answer('query:search.results', {phase: 'Complete', revision: 1, output: {
+			files: [notes], total_found: 1, facets: {file_types: {txt: 1}}
+		}});
+		await view.run(({explorer}) => explorer.enterSearchMode('notes', 'folder'));
+		await waitForText('1 result');
+		await act(async () => { finish({phase: 'Complete', revision: 2, output: {
+			files: [beach], total_found: 99, facets: {file_types: {jpg: 99}}
+		}}); });
+		await click(button('Filters'));
+		expect(document.body.textContent).toContain('notes.txt');
+		expect(document.body.textContent).not.toContain('beach.jpg');
+		expect(document.body.textContent).not.toContain('99 results');
+		expect(document.body.textContent).not.toContain('.jpg');
+	}, 15000);
+
 	test('updates the search scope and filter arguments through accessible controls', async () => {
 		const daemon = library({
 			'action:search.start.input': {query_id: 'search-1', job_id: 'job-1'},

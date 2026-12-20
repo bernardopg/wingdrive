@@ -162,6 +162,19 @@
 		"groupItems": "Mostrar em grupos"
 	},
 	"search": {
+		"availability": {
+			"checking": "Verificando o índice da pasta…",
+			"library": "A busca na biblioteca usa arquivos indexados. A cobertura de texto varia por local.",
+			"unindexed": "Pasta sem índice. Pesquise por palavras-chave nos nomes dos arquivos.",
+			"offline": "Local offline. Apenas nomes indexados e vetores em cache estão disponíveis.",
+			"partial": "O índice pode estar incompleto. Alguns arquivos podem não aparecer.",
+			"names": "Apenas nomes indexados. O conteúdo dos arquivos não é lido.",
+			"deep": "Índice profundo. A busca reutiliza vetores em cache e pode ler arquivos de texto ainda sem vetores.",
+			"unknown": "Índice indisponível. Tente palavras-chave nos nomes dos arquivos."
+		},
+		"cancel": "Cancelar busca",
+		"keywords": "Usar palavras-chave",
+		"optionalWords": "A busca por assunto funciona sem o vocabulário opcional.",
 		"searchIn": "Pesquisar em:",
 		"thisFolder": "Esta pasta",
 		"location": "Local",

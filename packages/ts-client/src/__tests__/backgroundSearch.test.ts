@@ -127,3 +127,18 @@ test('only an unknown start method falls back to direct search', async () => {
 	).rejects.toThrow('Denied');
 	expect(denied.requests.length).toBe(1);
 });
+
+test('a cancelled legacy query cannot publish late results', async () => {
+	const deferred = Promise.withResolvers<unknown>();
+	const {client, requests} = fixture(
+		new Error('Unknown method: action:search.start.input'),
+		deferred.promise
+	);
+	const controller = new AbortController();
+	const result = backgroundSearch(client, 'a', input, controller.signal, () => {});
+	await Bun.sleep(0);
+	expect(requests).toHaveLength(2);
+	controller.abort();
+	deferred.resolve({total_found: 2});
+	await expect(result).rejects.toThrow();
+});
