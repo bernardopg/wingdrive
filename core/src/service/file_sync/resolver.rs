@@ -150,7 +150,7 @@ impl SyncResolver {
 	}
 
 	/// Materialize each indexed path using the owning device's path separator.
-	async fn get_entries_recursive(&self, root_id: i32) -> Result<Vec<EntryWithPath>> {
+	pub(super) async fn get_entries_recursive(&self, root_id: i32) -> Result<Vec<EntryWithPath>> {
 		let root = PathResolver::get_directory_path(&*self.db, root_id).await?;
 		let mut pending = vec![(root_id, PathBuf::new(), root)];
 		let mut seen = HashSet::from([root_id]);

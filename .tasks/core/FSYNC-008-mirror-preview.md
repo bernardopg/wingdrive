@@ -4,11 +4,11 @@ assignee: bernardopg
 parent: FSYNC-000
 tags: [vdfs, fsync]
 title: "Bind mirror approval to a reviewed change set"
-status: To Do
+status: In Progress
 milestone: M4
 sprint: S08
 priority: High
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 4.4
 depends_on: [FSYNC-003]
 ---

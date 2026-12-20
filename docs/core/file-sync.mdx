@@ -9,53 +9,78 @@ sidebarTitle: File Sync
 
 The core implements **mirror** sync between two folders of the same device (`FileSyncService` in `core/src/service/file_sync/`). There is no RPC, CLI or UI for it yet (FSYNC-004).
 
-1. **Checks.** Each folder must sit in a location of this device whose last scan finished (`scan_state = completed`). A location of another device, one still scanning, or one whose scan failed refuses the sync with a reason, which the conduit also stores as its last error. A conduit with `use_index_rules = false` first scans both folders without the browsing rules.
-2. **Plan.** From the index: a file missing from the target, or with different content (content ID, else size and date), is copied; a folder missing from the target is copied whole; an item only in the target is deleted, topmost item only. A file on one side and a folder on the other is a `TypeMismatch` conflict and nothing at or below that path is touched. `.wing-undo-*` folders are skipped on both sides.
-3. **Copies.** One `FileCopyJob` per destination folder, overwriting. A replaced file goes to the folder's `.wing-undo-*` stash for seven days, like any copy.
-4. **Deletions.** One permanent `DeleteJob`, only after every copy succeeded. A failed job stops the sync: nothing is deleted, the generation records `failed:<reason>` and the conduit its error.
-5. **Verification.** Every copied item must exist at its destination with the source's size and every deleted item must be gone. The written folder is then indexed again and the plan computed again; it must be empty. The generation records `verified`, or `failed:` with what still differs.
+### Review a local mirror
 
-One sync runs per conduit at a time. Each finished sync records files and bytes copied, files deleted and errors on its generation, and adds them to the conduit's totals. The tests are `core/tests/file_sync_mirror_e2e_test.rs` (real files on two indexed locations) and `core/tests/file_sync_test.rs`.
+Call `preview_mirror(conduit_id)` and show `summary().operations` to the
+reviewer. Each relative path has a change, source bytes and previous bytes.
+The summary counts replacements, removals, conflicts, bytes to copy and bytes
+to retain. Removing a directory counts separately from removing its children.
 
-File Sync orchestrates content synchronization between locations by leveraging WingDrive's Virtual Distributed File System (VDFS) index. Unlike traditional sync tools that scan filesystems, File Sync operates entirely through index queries. This makes sync state resolution a simple database operation and ensures perfect consistency with your indexing rules.
+Preview reads the index and hashes regular files with BLAKE3. It never starts
+a scan. With index rules enabled, an unindexed path stays protected. A missing
+indexed item requires a rescan. With rules disabled, the preview walks both
+trees directly. Links, special files, nested volumes, undo directories and
+conflicting subtrees stay outside the write set. Ancestors containing protected
+items stay in place. Both roots must be distinct, local and non-overlapping.
+Full hashing costs time proportional to file contents.
 
-## Architecture
+Pass the original preview to `commit_mirror(preview, Cleanup::Keep)` to copy
+and replace files while preserving target-only paths. Only choose
+`Cleanup::RetainAndRemove` after reviewing removals separately. The service
+rechecks the conduit generation, locations, scan times, rules, index selection,
+volume and directory identities and both file manifests. Refresh a rejected
+preview and ask for approval again. The old `sync_now` entry point accepts
+bidirectional copies only.
 
-File Sync builds on WingDrive's core infrastructure. Each sync operation runs as a Job, providing state persistence and progress tracking. The system derives all sync decisions from the VDFS index, eliminating complex state management and ensuring files ignored during indexing remain excluded from sync.
+### Recover or undo
 
-### Index-Based Design
+The library stores a single pending intent under `mirror-journal/pending.json`.
+It contains paths and digests in local JSON. Keep it private with the library.
+A file lock serializes mirror writers in this library. The target holds staged
+and previous versions in `.wing-undo-mirror-<uuid>` on its own volume. Leave
+free space for the new files. Disabling cleanup still retains replaced files.
 
-The VDFS index serves as the single source of truth for File Sync. When you configure a sync relationship between two locations, the system:
+The service checks staged content before promotion, then checks the source and
+the published tree before moving target-only items into retention. It refreshes
+the target index and verifies the result before archiving the intent under the
+receipt UUID. No mirror step permanently deletes target-only files. Retained
+versions have no automatic expiry or purge in this release. Protect these
+directories when moving or backing up a library.
 
-1. Queries the index for entries at both locations
-2. Calculates differences based on content hashes and timestamps  
-3. Dispatches existing file operations (copy, delete) to reconcile state
-4. Updates sync history for conflict detection
+After a process exit call `recover_mirror(conduit_id, None)`. A pending intent
+blocks new previews and commits until recovery succeeds. To undo a finished
+mirror use `recover_mirror(conduit_id, Some(receipt.restore_id))`. Restore
+requires the expected post-run tree. A changed file, missing backup or
+different volume can block recovery. Preserve both versions, resolve the
+reported conflict, reconnect the original volume and retry. A second recovery
+without a pending intent returns false. Recovery checks relative paths and
+content digests. It does not promise preservation of every filesystem attribute.
 
-This approach transforms sync from a complex distributed systems problem into straightforward database queries.
+### Reproduce the checks
 
-### Core Principles
+```sh
+cargo test -p wing-core --test file_sync_mirror_e2e_test --test file_sync_test --test file_sync_simple_test -- --test-threads=1
+cargo test -p wing-core --lib service::file_sync::mirror::journal::tests
+```
 
-**Index as Truth**  
-If a file isn't indexed, it doesn't exist for sync purposes. This ensures consistency between what you see in WingDrive and what gets synchronized.
+The crash tests stop child processes at eight boundaries. A storage-full error
+is injected at the write boundary. The volume test swaps a directory under
+the same path. These fixtures do not simulate power loss or unplug hardware.
 
-**Push-Based Transfer**
-The device that has files pushes them to devices that need them. This works naturally with iOS background processing and simplifies the protocol.
+## Planned architecture
 
-**Library Sync First**
-File Sync requires a complete, up-to-date index via Library Sync before operating. This ensures all devices have the same view of what exists where.
+The following sections describe proposed clients, schedules and cross-device
+transfers. They do not authorize deletion through the local mirror service.
+A future client must present the reviewed operations and retain the same
+approval boundary. Remote transfer needs separate verification on both hosts.
 
-**Leverage Existing Jobs**
-File Sync orchestrates `FileCopyJob` and `DeleteJob` rather than implementing custom transfer logic. The existing job system already handles local vs remote routing, progress tracking, and error recovery.
+## Proposed sync modes
 
-## Sync Modes
+### Mirror mode
 
-File Sync offers four distinct modes, each designed for specific workflows. Configure these per-location through the sync settings panel.
-
-### Mirror Mode
-Creates an exact copy of your source at the destination. Changes flow one direction only. Perfect for backup scenarios where you want a read-only copy of important data.
-
-When you delete a file from the source, Mirror Mode removes it from the destination too. This keeps your backup lean and matches your working set exactly.
+A local mirror copies in one direction. The reviewer can keep target-only
+files or move them into recovery storage. Conflicts remain visible and
+unchanged until the reviewer resolves them and requests another preview.
 
 ### Bidirectional Mode  
 Keeps two locations identical across different devices. Changes made anywhere propagate everywhere. Ideal for working on the same projects from multiple computers.

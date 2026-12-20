@@ -1,24 +1,5 @@
-//! Folder sync between two indexed folders ("conduits").
-//!
-//! The service plans a sync from the index ([`resolver::SyncResolver`]) and
-//! hands the work to the file jobs: [`FileCopyJob`] for copies and
-//! [`DeleteJob`] for deletions. One sync runs per conduit at a time, in this
-//! order:
-//!
-//! 1. Copies, one job per destination folder, all running at once.
-//! 2. Deletions, only after every copy succeeded, so a failed copy never
-//!    leaves the target with less than it had.
-//! 3. Verification. Every copied item must exist at its destination with the
-//!    source's size and every deleted item must be gone. Then the folder that
-//!    was written is indexed again and, in mirror mode, the plan is computed
-//!    again: it must be empty. The generation records `verified` or
-//!    `failed:<what differs>`.
-//!
-//! Before planning, both folders must be on this device and their index up to
-//! date ([`endpoint::Endpoint::ensure_ready`]).
-//!
-//! A failed job ends the sync: the conduit records the error, the generation
-//! records `failed:<reason>`, and nothing after the failed step runs.
+//! # Folder sync
+//! One-way writes require a reviewed mirror. Bidirectional copies use file jobs.
 
 use crate::{
 	domain::addressing::{WingPath, WingPathBatch},
@@ -28,12 +9,9 @@ use crate::{
 	},
 	library::Library,
 	ops::{
-		files::{
-			copy::{
-				action::FileConflictResolution,
-				job::{CopyOptions, FileCopyJob},
-			},
-			delete::job::{DeleteJob, DeleteMode},
+		files::copy::{
+			action::FileConflictResolution,
+			job::{CopyOptions, FileCopyJob},
 		},
 		indexing::{IndexMode, IndexerJob, IndexerJobConfig},
 	},
@@ -48,6 +26,7 @@ use tracing::{error, info, warn};
 pub mod conduit;
 pub mod conflict;
 pub mod endpoint;
+pub mod mirror;
 pub mod resolver;
 
 use conduit::{ConduitManager, GenerationStats};
@@ -69,8 +48,7 @@ pub struct FileSyncService {
 pub struct JobBatch {
 	/// One copy job per destination folder.
 	pub copy_job_ids: Vec<JobId>,
-	/// Deletions start after the copies succeed, so a [`SyncHandle`] returned by
-	/// [`FileSyncService::sync_now`] never has one yet.
+	/// Retained for compatibility. Reviewed mirrors never queue permanent deletes.
 	pub delete_job_id: Option<JobId>,
 }
 
@@ -104,15 +82,16 @@ impl FileSyncService {
 	pub async fn preview_sync(&self, conduit_id: i32) -> Result<resolver::SyncOperations> {
 		let conduit = self.conduit_manager.get_conduit(conduit_id).await?;
 		self.endpoints(&conduit).await?;
-		self.resolver
-			.ensure_index_coverage(&self.library, &conduit)
-			.await?;
+		anyhow::ensure!(
+			conduit.use_index_rules,
+			"Use preview_mirror for a full disk preview"
+		);
 		self.resolver.calculate_operations(&conduit).await
 	}
 
-	/// Start a sync of `conduit_id` and return once its copy jobs are queued.
+	/// Queue bidirectional copy jobs. For one-way sync use [`Self::preview_mirror`].
 	///
-	/// The rest (deletions, verification, bookkeeping) runs in the background;
+	/// Verification and bookkeeping runs in the background;
 	/// [`Self::is_syncing`] turns false when it is over, and
 	/// [`Self::wait_for_sync`] waits for that.
 	pub async fn sync_now(&self, conduit_id: i32) -> Result<SyncHandle> {
@@ -161,10 +140,23 @@ impl FileSyncService {
 	) -> Result<(StartedSync, Option<Vec<DirectionPlan>>)> {
 		info!(conduit = conduit.id, "Calculating sync operations");
 		let (source, target) = self.endpoints(conduit).await?;
+		anyhow::ensure!(
+			sync_conduit::SyncMode::from_str(&conduit.sync_mode)
+				== Some(sync_conduit::SyncMode::Bidirectional),
+			"Use preview_mirror and commit_mirror for a one-way sync"
+		);
 		self.resolver
 			.ensure_index_coverage(&self.library, conduit)
 			.await?;
 		let operations = self.resolver.calculate_operations(conduit).await?;
+		anyhow::ensure!(
+			operations.source_to_target.to_delete.is_empty()
+				&& operations
+					.target_to_source
+					.as_ref()
+					.is_none_or(|ops| ops.to_delete.is_empty()),
+			"Deletion requires reviewed mirror approval"
+		);
 		for conflict in &operations.conflicts {
 			warn!(
 				conduit = conduit.id,
@@ -278,7 +270,7 @@ impl FileSyncService {
 		Ok((source, target))
 	}
 
-	/// Waits for the copies, runs the deletions, verifies and records the
+	/// Waits for the copies, verifies and records the
 	/// outcome. Always releases the conduit.
 	async fn finish_sync(
 		&self,
@@ -310,27 +302,6 @@ impl FileSyncService {
 			}
 		}
 
-		for plan in plans.iter().filter(|plan| !plan.deletes.is_empty()) {
-			let targets = plan
-				.deletes
-				.iter()
-				.map(|item| WingPath::local(item.full_path.clone()))
-				.collect();
-			let mut job = DeleteJob::new(WingPathBatch::new(targets), DeleteMode::Permanent);
-			job.confirm_permanent = true;
-			info!(
-				direction = plan.label,
-				items = plan.deletes.len(),
-				"Dispatching sync delete"
-			);
-			self.library
-				.jobs()
-				.dispatch(job)
-				.await?
-				.wait()
-				.await
-				.map_err(|e| anyhow::anyhow!("{}: delete failed: {e}", plan.label))?;
-		}
 		Ok(())
 	}
 
@@ -393,33 +364,35 @@ impl FileSyncService {
 		Ok(())
 	}
 
-	/// Index the folders the sync wrote to again, so the index matches the disk,
-	/// and count what a new plan would still do. Mirror and selective plans
-	/// must come back empty; a two-way plan reads changes from index times, so
-	/// it is not recomputed and counts as zero.
+	/// Refresh the index after publishing files or restoring retained versions.
+	async fn reindex_destination(&self, destination: &Endpoint) -> Result<()> {
+		let Some(location) = &destination.location else {
+			return Ok(());
+		};
+		let config = IndexerJobConfig::new(
+			location.uuid,
+			WingPath::local(destination.path.clone()),
+			index_mode(&location.index_mode),
+		);
+		self.library
+			.jobs()
+			.dispatch(IndexerJob::new(config))
+			.await?
+			.wait()
+			.await
+			.map_err(|e| {
+				anyhow::anyhow!("reindexing {} failed: {e}", destination.path.display())
+			})?;
+		Ok(())
+	}
+
 	async fn verify_with_index(
 		&self,
 		conduit: &sync_conduit::Model,
 		plans: &[DirectionPlan],
 	) -> Result<usize> {
 		for plan in plans {
-			let Some(location) = &plan.destination.location else {
-				continue;
-			};
-			let config = IndexerJobConfig::new(
-				location.uuid,
-				WingPath::local(plan.destination.path.clone()),
-				index_mode(&location.index_mode),
-			);
-			self.library
-				.jobs()
-				.dispatch(IndexerJob::new(config))
-				.await?
-				.wait()
-				.await
-				.map_err(|e| {
-					anyhow::anyhow!("reindexing {} failed: {e}", plan.destination.path.display())
-				})?;
+			self.reindex_destination(&plan.destination).await?;
 		}
 
 		if sync_conduit::SyncMode::from_str(&conduit.sync_mode)

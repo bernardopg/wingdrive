@@ -9,7 +9,7 @@ milestone: M3
 sprint: S13
 tags: [coverage, testing, ci, carryover, partial]
 related_tasks: [COV-00, COV-11, COV-12]
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 6.3
 depends_on: [COV-07, COV-08, COV-09, COV-11]
 ---
@@ -34,7 +34,7 @@ COV PRs merged with targeted tests, but full coverage targets remain unproven on
 
 ## Acceptance Criteria
 
-- [ ] Run full coverage collectors on merged main same SHA and publish artifacts.
+- [x] Run full coverage collectors on merged main same SHA and publish artifacts.
 - [ ] Core >=65%, Desktop >=100% (or explicitly re-scoped with approved task update), CLI >=75%, Interface >=60% evidenced.
 - [ ] Run 3 consecutive full-suite passes on same env/SHA with no flakiness/state leakage.
 - [ ] COV-11 ratchet enforced on PR scope without duplicating heavy builds.
@@ -65,3 +65,6 @@ COV PRs merged with targeted tests, but full coverage targets remain unproven on
 Coverage run 46778484523 on `main` at `a8cf40e` (2026-12-02): core 66.1%, CLI 78.2%, desktop 89.2%,
 interface 54.9%. Core and CLI meet their targets on this SHA; desktop and interface do not. Three
 consecutive passes and the PR-scope ratchet are not recorded yet.
+
+2026-12-20: All four collectors published results for merged SHA 0e53362f8.
+Desktop reached 91.7%. See docs/ci/m3-m4-audit.md for denominators and limits.

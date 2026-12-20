@@ -4,11 +4,11 @@ assignee: bernardopg
 parent: FSYNC-000
 tags: [vdfs, fsync]
 title: "Recover interrupted mirrors before allowing deletion"
-status: To Do
+status: In Progress
 milestone: M4
 sprint: S09
 priority: High
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 4.4
 depends_on: [FSYNC-008]
 ---

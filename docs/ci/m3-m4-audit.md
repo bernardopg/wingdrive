@@ -40,3 +40,28 @@ python3 -m unittest discover -s scripts/tests -p 'test_coverage*.py'
 
 Prioritize the two local safety gates before exposing writes. Keep scheduling
 separate until the reviewed manual path and interruption tests pass.
+
+## Evidence that changes the board
+
+The last ten scheduled CI runs on main each finished the Explorer smoke job
+successfully. The run IDs in chronological order are 48883928248, 49023697000,
+49155960943, 49408587673, 49689564425, 49839200320, 50043969528, 50283663608,
+50477676073 and 50615112732. The overall runs 50043969528 and 50477676073
+failed elsewhere. The [effective branch rules](https://api.github.com/repos/bernardopg/wingdrive/rules/branches/main)
+omitted Explorer smoke on December 20 even though .github/rulesets/main.json
+lists it. Keep TAURI-018 open until the effective rule and remaining failure
+reproduction are verified.
+
+The [published summary](https://github.com/bernardopg/wingdrive/blob/e10caa3a987ba9ba6c296d0de85abbdc938ef1a1/summary.json)
+for merged commit 0e53362f8 on December 20 at 12:16 UTC covers core
+68,544/86,643 (79.1%), desktop 6,561/7,153 (91.7%), CLI 7,049/7,423
+(95.0%) and interface 29,063/43,543 (66.7%). The ratchet passed with
+3,543/4,207 changed lines (84.2%). This is one merged revision, earlier
+than the audit baseline. Desktop still misses 592 lines against the task's
+100% goal. The configuration sets a 91.2% floor and a 95% target. Reconcile
+those values explicitly before closing COV-13. No thresholds changed here.
+
+Eight isolated Bun suites passed 29 tests on Linux. The pairing logic and
+panel contributed nine, admin retry five, undo store eleven and Wingbot
+context and client four. Those fixtures do not exercise a physical pairing
+session, Windows elevation or a live Wingbot service.
