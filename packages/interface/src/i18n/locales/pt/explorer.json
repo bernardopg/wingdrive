@@ -22,6 +22,7 @@
 		"verified": "Verificada",
 		"restored": "Restaurada",
 		"pending": "Pendente",
+		"cancelled": "Cancelada",
 		"failed": "Falhou",
 		"summary": "{{bytes}} B para copiar · Substituições {{replaced}} · Só no destino {{removed}} · Conflitos {{conflicts}}",
 		"excluded": "Protegido ou fora da seleção",

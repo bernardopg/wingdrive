@@ -28,7 +28,13 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 			</p>
 			{row.error && (
 				<p role="alert" className="break-words">
-					{t('mirror.failure')} {row.error}
+					{row.error === 'Mirror cancelled' ? (
+						t('mirror.cancelled')
+					) : (
+						<>
+							{t('mirror.failure')} {row.error}
+						</>
+					)}
 				</p>
 			)}
 			{running && (
@@ -196,13 +202,15 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 							<p>
 								{t('mirror.generation', {number: h.generation})}{' '}
 								· {new Date(h.started).toLocaleString()} ·{' '}
-								{h.status === 'verified'
-									? t('mirror.verified')
-									: h.status === 'restored'
-										? t('mirror.restored')
-										: h.status === 'unverified'
-											? t('mirror.pending')
-											: t('mirror.failed')}
+								{h.status === 'failed:Mirror cancelled'
+									? t('mirror.cancelled')
+									: h.status === 'verified'
+										? t('mirror.verified')
+										: h.status === 'restored'
+											? t('mirror.restored')
+											: h.status === 'unverified'
+												? t('mirror.pending')
+												: t('mirror.failed')}
 							</p>
 							<p>
 								{t('mirror.counts', {
