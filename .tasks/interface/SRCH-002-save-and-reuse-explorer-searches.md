@@ -1,7 +1,7 @@
 ---
 id: SRCH-002
 title: "Restore saved searches per library"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SRCH-000
 priority: Medium

@@ -1,7 +1,7 @@
 ---
 id: CORE-009
 title: "Keep manual collections stable across moves"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: CORE-000
 priority: Medium

@@ -49,7 +49,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
 | M3 — Reliable clients and distribution | Now | 33 | 0 | 43 | 43% |
 | M4 — Verified file recovery and synchronization | Next | 8 | 2 | 7 | 47% |
-| M5 — Bounded indexing and useful search | Now | 59 | 5 | 0 | 92% |
+| M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 0 | 0 | 8 | 0% |
 | M7 — Recovery, privacy and controlled sharing | Next | 0 | 0 | 19 | 0% |
 | M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
@@ -63,11 +63,11 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
-| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 23/24 | 1 | 96% |
+| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
 | [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 2/8 | 1 | 25% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 1/6 | 1 | 17% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/9 | 0 | 11% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 4/22 | 4 | 18% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 8/22 | 0 | 36% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/8 | 0 | 13% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 2/11 | 0 | 18% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 0/13 | 0 | 0% |
@@ -118,17 +118,17 @@ transfer and a zero-byte repeat. A changed plan, full disk or interrupted
 copy must preserve the destination. FSYNC-008 and FSYNC-009 gate the manual
 interface in FSYNC-004. Scheduling and unpaired discovery follow separately.
 
-## Now — M5: Bounded indexing and useful search
+## Done — M5: Bounded indexing and useful search
 
 INDEX-009, SEC-002 and SEARCH-001 through SEARCH-003 provide offline recovery,
 protected databases and background and semantic search. The first semantic
 request fills local vectors. Filters apply before the 5,000-candidate limit.
 See docs/ci/search-workspace.md for the Explorer and CLI replay.
 
-Exit when SRCH-004 explains fallback and cancellation, RES-002 and RES-001
-establish measurable resource budgets and SEARCH-005 quantifies losses against
-an exhaustive filtered reference. Report cold and warm p50 and p95, peak and
-idle memory, recall and indexing throughput. Preserve keyword-only operation.
+The final five tasks merged in #743 at d6464682c. The Explorer supports
+keyword-only search, saved scopes and optional history. See the
+[indexing budget](../docs/ci/indexing-budget.md) and
+[vector search results](../docs/ci/vector-search.md) for measurements.
 
 ## Next — M6: Independent copies and storage policy
 
