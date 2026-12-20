@@ -1,27 +1,11 @@
-import {afterEach, beforeEach, describe, expect, mock, test} from 'bun:test';
-import type {DirectoryListingInput, File, SearchStartInput} from '@wingdrive/ts-client';
-import {
-	act,
-	button,
-	captureMenus,
-	cleanup,
-	click,
-	byRole,
-	contextMenu,
-	doubleClick,
-	fakeDaemon,
-	fakeLayout,
-	fakePlatform,
-	fileFixture,
-	settle,
-	waitFor,
-	waitForText,
-	type Answer
-} from '../../__tests__/harness';
-import {laptopPath, mountExplorer} from '../../__tests__/explorerHarness';
-import {deviceFixture, locationFixture} from '../../__tests__/fixtures';
-import type {Platform} from '../../contexts/PlatformContext';
-import type {ViewMode} from './context';
+import type { DirectoryListingInput, File, SearchStartInput } from '@wingdrive/ts-client';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { laptopPath, mountExplorer } from '../../__tests__/explorerHarness';
+import { deviceFixture, locationFixture } from '../../__tests__/fixtures';
+import { act, button, byRole, captureMenus, cleanup, click, contextMenu, doubleClick, fakeDaemon, fakeLayout, fakePlatform, fileFixture, press, settle, type as typeText, waitFor, waitForText, type Answer } from '../../__tests__/harness';
+import type { Platform } from '../../contexts/PlatformContext';
+import type { ViewMode } from './context';
+
 
 const {ExplorerView} = await import('./ExplorerView');
 const {SizeView, SIZE_VIEW_LAYER_ID} = await import('./views/SizeView/SizeView');
@@ -356,4 +340,75 @@ describe('media view', () => {
 		expect(item(notes)).toBeNull();
 		expect(item(photos)).toBeNull();
 	});
+});
+
+test('the collection editor saves selected entry UUIDs without touching the file',async()=>{
+	const daemon=library({
+		'query:search.workspace':{library_id:'library-1',version:1,revision:0,recent:[],history_limit:0,saved:[],collections:[]},
+		'action:search.save_workspace.input':1
+	});
+	await explore({daemon});
+	await click(card(beach));
+	await click(button('Searches and collections'));
+	await waitForText('Save current search');
+	await typeText(document.querySelector('input[placeholder="New name"]')!,'Trips');
+	await click(button('Create collection with 1 item'));
+	await waitFor(()=>daemon.callsTo('action:search.save_workspace.input').length===1,'collection update');
+	expect(daemon.callsTo('action:search.save_workspace.input')[0]).toMatchObject({collections:[{name:'Trips',members:[beach.id]}]});
+});
+
+test('a missing saved scope cannot dispatch a library-wide search', async () => {
+	const daemon = library({
+		'query:search.workspace': {
+			library_id:'library-1',version:1,revision:1,recent:[],history_limit:0,collections:[],
+			saved:[{name:'Receipts',text:'invoice',root:laptopPath('/missing'),location_id:'removed',folder:true,sort_by:'name',direction:'Asc',filters:{},semantic:false,by_topic:false}]
+		}
+	});
+	await explore({daemon});
+	await click(button('Searches and collections'));
+	await waitForText('Receipts');
+	await click(button(/Receipts/));
+	await waitForText('Check the search');
+	expect(daemon.callsTo('action:search.start.input')).toHaveLength(0);
+});
+
+test('restoring a saved query pins its folder and uses its filters and ordering',async()=>{
+	const loc=locationFixture({is_available:true});
+	const daemon=library({
+		'query:locations.list':{locations:[loc]},
+		'query:search.workspace': {
+			library_id:'library-1',version:1,revision:1,recent:[],history_limit:0,collections:[],
+			saved:[{name:'Travel',text:'beach kind:image',root:loc.wing_path,location_id:loc.id,folder:true,sort_by:'size',direction:'Desc',filters:{file_types:['jpg']},semantic:false,by_topic:false}]
+		},
+		'action:search.start.input':{query_id:'restored'},
+		'query:search.results':{phase:'Complete',revision:1,output:{files:[beach],total_found:1,facets:{file_types:{jpg:1}}}}
+	});
+	await explore({daemon});
+	await click(button('Searches and collections'));
+	await waitForText('Travel');
+	await click(button(/Travel/));
+	await waitForText('1 result');
+	expect(daemon.callsTo('action:search.start.input').at(-1)).toMatchObject({
+		search:{query:'beach',scope:{Path:{path:loc.wing_path}},sort:{field:'Size',direction:'Desc'},filters:{file_types:['jpg'],content_types:['image']}}
+	});
+});
+
+test.each([0,5])('only Enter commits history with a retention limit of %i',async limit=>{
+	const daemon=library({
+		'query:search.workspace':{library_id:'library-1',version:1,revision:1,recent:[],history_limit:limit,saved:[],collections:[]},
+		'action:search.save_workspace.input':2,
+		'action:search.start.input':{query_id:'history'},
+		'query:search.results':{phase:'Complete',revision:1,output:{files:[],total_found:0,facets:{}}}
+	});
+	await explore({daemon});
+	await click(button('Search'));
+	const input=await waitFor(()=>document.querySelector<HTMLInputElement>('[data-search-open] input'),'search field');
+	await typeText(input,'marker');
+	expect(daemon.callsTo('action:search.save_workspace.input')).toHaveLength(0);
+	await press(input,'Enter');
+	await waitFor(()=>daemon.callsTo('query:search.workspace').length,'history preference');
+	await settle(3);
+	const writes=daemon.callsTo('action:search.save_workspace.input');
+	expect(writes).toHaveLength(limit?1:0);
+	if(limit)expect(writes[0]).toMatchObject({recent:['marker'],library_id:'library-1'});
 });

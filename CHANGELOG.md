@@ -8,12 +8,14 @@ version in the workspace manifests and the matching `v*` git tag.
 Explorer explains which searches are available in a folder. Indexing uses less memory when many files share the same content.
 
 ### Added
+- Search file names with AND, OR, NOT and quotes in Explorer. Save searches, opt into private history and group files in collections per library (#743).
 
 - Explorer shows index availability before you type and offers a shortcut to keyword search (#739).
 - Search the WingDrive blog by article text or topic and share filtered results. New bilingual guides explain indexing, search and file copy benchmarks (#742).
 - The local mirror service previews changes and retains previous versions for recovery. Removing target-only files requires separate approval (#744).
 
 ### Fixed
+- Explorer respects the selected sort order before paging and keeps filter-only searches inside the chosen folder (#743).
 
 - Cancelling a search or changing libraries discards late results and filter counts. Semantic searches now find tagged files beyond the first 5,000 candidates (#739).
 - Resuming a directory transfer reuses the original destination and verifies completed files before skipping them. Progress counts each published file once (#740).

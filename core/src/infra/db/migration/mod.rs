@@ -51,6 +51,7 @@ mod m20261122_000001_add_paused_by_reconnect_to_cloud_sync_pairs;
 mod m20261212_000001_location_services;
 mod m20261213_000001_repair_search_terms;
 mod m20261214_000001_search_vectors;
+mod m20261220_000001_search_workspace;
 
 pub struct Migrator;
 
@@ -107,6 +108,7 @@ impl MigratorTrait for Migrator {
 			Box::new(m20261212_000001_location_services::Migration),
 			Box::new(m20261213_000001_repair_search_terms::Migration),
 			Box::new(m20261214_000001_search_vectors::Migration),
+			Box::new(m20261220_000001_search_workspace::Migration),
 		]
 	}
 }

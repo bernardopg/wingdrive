@@ -15,7 +15,7 @@ import {
 } from "../../../contexts/WingDriveContext";
 import { useExplorer } from "../context";
 import {
-	buildSearchInput,
+	buildSearchInput, parseSearch,
 	MIN_SEARCH_LENGTH,
 	SEARCH_PAGE_SIZE,
 } from "./searchQuery";
@@ -86,27 +86,31 @@ export function useExplorerFiles(): ExplorerFilesResult {
 
 	// Location scope searches under the root of the location being browsed.
 	const isLocationScope = isSearchMode && mode.type === "search" && mode.scope === "location";
-	const { root: locationRoot, ready, availability } = useSearchAvailability(currentPath, isSearchMode);
+	const searchPath = mode.type === "search" ? mode.pinned ?? currentPath : currentPath;
+	const { root, ready, availability } = useSearchAvailability(searchPath, isSearchMode);
+	const locationRoot = mode.type === "search" ? mode.pinned ?? root : root;
 	const keywordOnly = mode.type === "search" && mode.scope !== "library" &&
 		(mode.scope === "folder" || !!locationRoot) &&
 		(availability === "unindexed" || availability === "unknown");
 
 	const searchQueryInput = useMemo<FileSearchInput | null>(() => {
 		if (mode.type !== "search") return null;
+		const filters = keywordOnly ? { ...searchFilters, semantic: false, byTopic: false } : searchFilters;
+		if ("error" in parseSearch(mode.query, filters)) return null;
 		return buildSearchInput({
 			query: mode.query,
 			scope: mode.scope,
-			currentPath,
+			currentPath: searchPath,
 			locationRoot,
 			sortBy,
 			sortDirection,
 			includeHidden: searchFilters.includeHidden ?? viewSettings.showHiddenFiles,
-			filters: keywordOnly ? { ...searchFilters, semantic: false, byTopic: false } : searchFilters,
+			filters,
 			page: searchPage,
 		});
 	}, [
 		mode,
-		currentPath,
+		searchPath,
 		locationRoot,
 		keywordOnly,
 		sortBy,
@@ -195,13 +199,13 @@ export function useExplorerFiles(): ExplorerFilesResult {
 			isSearchMode &&
 			mode.type === "search" &&
 			mode.scope === "folder" &&
-			currentPath
-				? currentPath
+			searchPath
+				? searchPath
 				: undefined,
 		enabled:
 			isSearchMode &&
 			!!searchQueryInput &&
-			searchQueryInput.query.length >= MIN_SEARCH_LENGTH &&
+			mode.query.length >= MIN_SEARCH_LENGTH &&
 			(!isLocationScope || ready || availability === "unknown") &&
 			(mode.scope !== "folder" || !searchFilters.semantic || availability !== "checking"),
 	});
@@ -451,7 +455,7 @@ export function useExplorerFiles(): ExplorerFilesResult {
 		page: isRecentsMode ? recentsPage : isSearchMode ? searchPage : undefined,
 		searchScopeFallback:
 			isSearchMode && mode.type === "search"
-				? (mode.scope === "folder" && !currentPath) ||
+				? (mode.scope === "folder" && !searchPath) ||
 					(mode.scope === "location" && (ready || availability === "unknown") && !locationRoot)
 				: false,
 	};

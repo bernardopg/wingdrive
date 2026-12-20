@@ -162,6 +162,36 @@
 		"groupItems": "Show in Groups"
 	},
 	"search": {
+		"libraryTools": {
+			"title": "Searches and collections",
+			"name": "New name",
+			"close": "Close",
+			"save": "Save current search",
+			"rename": "Rename",
+			"deleteSearch": "Delete search",
+			"deleteCollection": "Delete collection only",
+			"add": "Add selection",
+			"remove": "Remove from collection",
+			"missing": "Missing entry",
+			"unavailable": "Library or item unavailable",
+			"more": "Show more",
+			"reload": "Reload",
+			"repair": "Check the search and reopen its indexed folder. To repair the scope, save a new search from the correct folder.",
+			"writeError": "Could not save changes. Reload and try again.",
+			"history": "Keep searches confirmed with Enter",
+			"recent": "Recent searches",
+			"clear": "Clear history",
+			"off": "Off and clear",
+			"help": "Use AND, OR, NOT or \"exact phrase\". Try kind:image size:1MB.. date:2026-01-01..",
+			"create_one": "Create collection with {{count}} item",
+			"create_other": "Create collection with {{count}} items"
+		},
+		"operators": {
+			"syntax": "Check quotes, operators and file kinds. Use up to 32 terms.",
+			"conflict": "Remove the conflicting filter or repeated operator.",
+			"range": "Check the range. Use size:1KB..2MB or date:2026-01-01..",
+			"keyword": "Switch to keyword search for this expression."
+		},
 		"availability": {
 			"checking": "Checking the folder index…",
 			"library": "Library search uses indexed files. Text coverage varies by location.",

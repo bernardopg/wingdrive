@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 pub mod ephemeral_search;
+mod expression;
 pub mod facets;
 pub mod filters;
 pub mod input;
@@ -14,6 +15,7 @@ mod repository;
 mod semantic;
 pub mod sorting;
 mod vectors;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests;

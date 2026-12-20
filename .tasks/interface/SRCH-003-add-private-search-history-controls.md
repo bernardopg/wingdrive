@@ -1,13 +1,13 @@
 ---
 id: SRCH-003
 title: "Control private search history"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: SRCH-000
 priority: Medium
 milestone: M5
 tags: []
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 sprint: S11
 whitepaper: Section 4.7
 depends_on: [SRCH-004]
@@ -21,7 +21,7 @@ Prerequisites: [SRCH-004](../interface/SRCH-004-expose-optional-semantic-search-
 
 ## Acceptance test
 
-- [ ] Search for a unique marker with history disabled and inspect persisted history after restart. Clear one library without touching another.
+- [x] Search for a unique marker with history disabled and inspect persisted history after restart. Clear one library without touching another.
 
 ## Engineering notes and existing criteria
 
@@ -31,5 +31,5 @@ Offer recent queries without storing keystrokes in job history.
 
 ## Acceptance Criteria
 
-- [ ] Allow users to disable and clear history
-- [ ] Keep libraries separate and support keyboard selection
+- [x] Allow users to disable and clear history
+- [x] Keep libraries separate and support keyboard selection

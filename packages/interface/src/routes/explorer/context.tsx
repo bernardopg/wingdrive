@@ -83,7 +83,7 @@ export interface SearchFilters {
 
 export type ExplorerMode =
 	| {type: 'browse'}
-	| {type: 'search'; query: string; scope: SearchScope}
+	| {type: 'search'; query: string; scope: SearchScope; pinned?: WingPath}
 	| {type: 'recents'}
 	| {type: 'tag'; tagId: string}
 	| {type: 'filtered'; filters: ApiSearchFilters; label: string};
@@ -140,7 +140,7 @@ type UIAction =
 	| {type: 'SET_INSPECTOR_VISIBLE'; visible: boolean}
 	| {type: 'SET_QUICK_PREVIEW'; fileId: string | null}
 	| {type: 'SET_TAG_MODE'; active: boolean}
-	| {type: 'ENTER_SEARCH_MODE'; query: string; scope?: SearchScope}
+	| {type: 'ENTER_SEARCH_MODE'; query: string; scope?: SearchScope; pinned?: WingPath}
 	| {type: 'EXIT_SEARCH_MODE'}
 	| {type: 'ENTER_RECENTS_MODE'}
 	| {type: 'EXIT_RECENTS_MODE'}
@@ -201,6 +201,7 @@ function uiReducer(state: UIState, action: UIAction): UIState {
 				mode: {
 					type: 'search',
 					query: action.query,
+					pinned: action.pinned ?? (!action.scope && state.mode.type === 'search' ? state.mode.pinned : undefined),
 					scope:
 						action.scope ??
 						(state.mode.type === 'search' ? state.mode.scope : 'folder')
@@ -443,7 +444,7 @@ interface ExplorerContextValue {
 
 	mode: ExplorerMode;
 	/** Keeps the current scope when none is given and search is already open. */
-	enterSearchMode: (query: string, scope?: SearchScope) => void;
+	enterSearchMode: (query: string, scope?: SearchScope, pinned?: WingPath) => void;
 	exitSearchMode: () => void;
 	enterRecentsMode: () => void;
 	exitRecentsMode: () => void;
@@ -888,8 +889,8 @@ export function ExplorerProvider({
 	}, []);
 
 	const enterSearchMode = useCallback(
-		(query: string, scope?: SearchScope) => {
-			uiDispatch({type: 'ENTER_SEARCH_MODE', query, scope});
+		(query: string, scope?: SearchScope, pinned?: WingPath) => {
+			uiDispatch({type: 'ENTER_SEARCH_MODE', query, scope, pinned});
 		},
 		[]
 	);
