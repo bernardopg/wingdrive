@@ -389,6 +389,12 @@ async fn wait_for(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn onedrive_sign_in_rotation_custom_client_and_removal() -> TestResult {
+	// The service logs why a mount has no location and carries on. A scheduled run failed
+	// on that location once and its output did not say why, so a failure prints the logs.
+	let _ = tracing_subscriber::fmt()
+		.with_max_level(tracing::Level::WARN)
+		.with_test_writer()
+		.try_init();
 	let _env = ENV_LOCK.lock().await;
 	let (fake, base_url) = start_fake().await;
 	// Set before Core starts: the integration service reads the endpoints once.
