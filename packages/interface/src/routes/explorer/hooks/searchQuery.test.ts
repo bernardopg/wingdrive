@@ -1,13 +1,19 @@
+import type {
+	ExplorerSearchDefinition,
+	SearchWorkspace,
+	WingPath
+} from '@wingdrive/ts-client';
 import {describe, expect, it} from 'bun:test';
-import type {WingPath} from '@wingdrive/ts-client';
+import {locationFixture} from '../../../__tests__/fixtures';
 import {
 	buildSearchInput,
 	findLocationRoot,
-	searchAvailability,
 	SEARCH_PAGE_SIZE,
+	searchAvailability,
 	searchSortField,
 	type SearchRequest
 } from './searchQuery';
+import {addMembers, remember, restoreSettings} from './searchWorkspace';
 
 const path = (p: string, device_slug = 'vm'): WingPath => ({
 	Physical: {device_slug, path: p}
@@ -30,7 +36,10 @@ describe('buildSearchInput', () => {
 		const input = buildSearchInput({...base, filters: {byTopic: true}});
 		expect(input.mode).toBe('Normal');
 		expect(input.sort).toEqual({field: 'Relevance', direction: 'Desc'});
-		expect(buildSearchInput(base).sort).toEqual({field: 'Name', direction: 'Asc'});
+		expect(buildSearchInput(base).sort).toEqual({
+			field: 'Name',
+			direction: 'Asc'
+		});
 	});
 
 	it('keeps folder scope and ranks related files by similarity', () => {
@@ -59,10 +68,12 @@ describe('buildSearchInput', () => {
 	});
 
 	it('honors the sort direction', () => {
-		expect(buildSearchInput({...base, sortDirection: 'Desc'}).sort).toEqual({
-			field: 'Name',
-			direction: 'Desc'
-		});
+		expect(buildSearchInput({...base, sortDirection: 'Desc'}).sort).toEqual(
+			{
+				field: 'Name',
+				direction: 'Desc'
+			}
+		);
 	});
 
 	it('passes hidden files and content kinds through', () => {
@@ -87,7 +98,11 @@ describe('buildSearchInput', () => {
 		});
 		expect(filters.file_types).toEqual(['pdf']);
 		expect(filters.size_range).toEqual({min: 1024, max: 1024 ** 2 - 1});
-		expect(filters.date_range).toEqual({field: 'ModifiedAt', start: since, end: null});
+		expect(filters.date_range).toEqual({
+			field: 'ModifiedAt',
+			start: since,
+			end: null
+		});
 	});
 
 	it('sends no refinements when no pill is on', () => {
@@ -122,9 +137,9 @@ describe('findLocationRoot', () => {
 	];
 
 	it('picks the deepest containing location', () => {
-		expect(findLocationRoot(path('/home/me/photos/2026'), locations)).toEqual(
-			path('/home/me/photos')
-		);
+		expect(
+			findLocationRoot(path('/home/me/photos/2026'), locations)
+		).toEqual(path('/home/me/photos'));
 	});
 
 	it('matches whole path segments only', () => {
@@ -143,26 +158,153 @@ describe('findLocationRoot', () => {
 		);
 	});
 	it('matches Windows paths on whole segments', () => {
-		const windows = [{wing_path: path('C:\\Users\\me')}, {wing_path: path('D:\\')}];
+		const windows = [
+			{wing_path: path('C:\\Users\\me')},
+			{wing_path: path('D:\\')}
+		];
 		expect(findLocationRoot(path('C:\\Users\\me\\docs'), windows)).toEqual(
 			path('C:\\Users\\me')
 		);
-		expect(findLocationRoot(path('C:\\Users\\me'), windows)).toEqual(path('C:\\Users\\me'));
+		expect(findLocationRoot(path('C:\\Users\\me'), windows)).toEqual(
+			path('C:\\Users\\me')
+		);
 		expect(findLocationRoot(path('C:\\Users\\meg'), windows)).toBeNull();
-		expect(findLocationRoot(path('D:\\games'), windows)).toEqual(path('D:\\'));
+		expect(findLocationRoot(path('D:\\games'), windows)).toEqual(
+			path('D:\\')
+		);
 	});
 });
 
-
 describe('search availability', () => {
 	it('distinguishes offline, missing, partial, names and deep text', () => {
-		const indexed = {index_mode: 'Deep', is_available: true, scan_state: 'Completed'} as const;
+		const indexed = {
+			index_mode: 'Deep',
+			is_available: true,
+			scan_state: 'Completed'
+		} as const;
 		expect(searchAvailability(undefined)).toBe('unindexed');
-		expect(searchAvailability({...indexed, index_mode: 'None'})).toBe('unindexed');
-		expect(searchAvailability({...indexed, is_available: false})).toBe('offline');
-		expect(searchAvailability({...indexed, scan_state: 'Paused'})).toBe('partial');
-		expect(searchAvailability({...indexed, index_mode: 'Shallow'})).toBe('names');
-		expect(searchAvailability({...indexed, index_mode: 'Content'})).toBe('names');
+		expect(searchAvailability({...indexed, index_mode: 'None'})).toBe(
+			'unindexed'
+		);
+		expect(searchAvailability({...indexed, is_available: false})).toBe(
+			'offline'
+		);
+		expect(searchAvailability({...indexed, scan_state: 'Paused'})).toBe(
+			'partial'
+		);
+		expect(searchAvailability({...indexed, index_mode: 'Shallow'})).toBe(
+			'names'
+		);
+		expect(searchAvailability({...indexed, index_mode: 'Content'})).toBe(
+			'names'
+		);
 		expect(searchAvailability(indexed)).toBe('deep');
+	});
+});
+
+describe('operator filters', () => {
+	it('matches structured filters without changing paging or sort', () => {
+		const request = {...base, page: 2};
+		expect(
+			buildSearchInput({
+				...request,
+				query: 'report kind:image size:1KB..1048575'
+			})
+		).toEqual(
+			buildSearchInput({
+				...request,
+				filters: {contentTypes: ['image'], size: 'small'}
+			})
+		);
+		expect(
+			buildSearchInput({...request, query: 'date:2026-01-01..'}).filters
+				.date_range?.start
+		).toBe('2026-01-01T00:00:00.000Z');
+	});
+	it('keeps quoted operators and escaped quotes intact', () => {
+		const query = String.raw`"tax \"receipt\"" AND NOT old OR "kind:image"`;
+		expect(buildSearchInput({...base, query}).query).toBe(query);
+	});
+	it('rejects malformed ranges, conflicting pills and dangling operators', () => {
+		for (const query of [
+			'size:2MB..1KB',
+			'date:2025-02-29',
+			'kind:invalid',
+			'a OR',
+			'"bad',
+			'a AND OR b',
+			'NOT NOT b'
+		]) {
+			expect(() => buildSearchInput({...base, query})).toThrow();
+		}
+		expect(() =>
+			buildSearchInput({
+				...base,
+				query: 'kind:image',
+				filters: {contentTypes: ['video']}
+			})
+		).toThrow('conflict');
+	});
+});
+
+describe('private library state', () => {
+	const initial: SearchWorkspace = {
+		version: 1,
+		library_id: 'A',
+		revision: 0,
+		recent: [],
+		history_limit: 0,
+		saved: [],
+		collections: []
+	};
+	it('never records disabled history and caps the most recent distinct confirmations', () => {
+		expect(remember(initial, 'private-marker')).toBe(initial);
+		const first = remember({...initial, history_limit: 2}, 'receipt');
+		const second = remember(first, 'invoice');
+		expect(remember(second, 'receipt').recent).toEqual([
+			'receipt',
+			'invoice'
+		]);
+		expect(remember(second, 'third').recent).toEqual(['third', 'invoice']);
+		expect(initial.recent).toEqual([]);
+	});
+	it('requires the original location and device after a restart', () => {
+		const location = locationFixture({is_available: true});
+		const item: ExplorerSearchDefinition = {
+			name: 'Pictures',
+			folder: false,
+			root: location.wing_path,
+			location_id: location.id,
+			sort_by: 'size',
+			direction: 'Desc',
+			semantic: false,
+			by_topic: false,
+			text: 'trip',
+			filters: {file_types: ['jpg'], include_hidden: false}
+		};
+		expect(restoreSettings(item, [location])?.filters.fileTypes).toEqual([
+			'jpg'
+		]);
+		expect(restoreSettings(item, [])).toBeNull();
+		expect(
+			restoreSettings(item, [{...location, id: 'replaced'}])
+		).toBeNull();
+		expect(
+			restoreSettings(item, [{...location, is_available: false}])
+		).toBeNull();
+		expect(restoreSettings({...item, root: null}, [location])).toBeNull();
+		expect(
+			restoreSettings(
+				{...item, root: path('/home/user/Documents', 'other')},
+				[location]
+			)
+		).toBeNull();
+	});
+	it('deduplicates membership by entry ID and keeps missing members', () => {
+		expect(addMembers(['missing', 'moved'], ['moved', 'dir'])).toEqual([
+			'missing',
+			'moved',
+			'dir'
+		]);
 	});
 });

@@ -3,6 +3,7 @@
 //! This module provides search functionality for the in-memory ephemeral index,
 //! enabling search in unindexed locations and external drives.
 
+use super::input::{SortDirection, SortField, SortOptions};
 use crate::domain::{File, WingPath};
 use crate::filetype::FileTypeRegistry;
 use crate::infra::query::QueryError;
@@ -11,7 +12,6 @@ use crate::ops::indexing::ephemeral::EphemeralIndexCache;
 use crate::ops::indexing::state::EntryKind;
 use crate::ops::search::input::{DateField, PaginationOptions, SearchFilters};
 use crate::ops::search::output::{FileSearchResult, ScoreBreakdown, SearchFacets, SearchPage};
-use std::cmp::Ordering;
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -28,6 +28,7 @@ pub async fn search_ephemeral_index(
 	path_scope: &WingPath,
 	filters: &SearchFilters,
 	pagination: &PaginationOptions,
+	sort: &SortOptions,
 	cache: &EphemeralIndexCache,
 	file_type_registry: &FileTypeRegistry,
 	library_id: Uuid,
@@ -59,13 +60,18 @@ pub async fn search_ephemeral_index(
 			// `testcase.txt` but not `my_test_data.txt`). Ranking puts exact and
 			// prefix matches first.
 			let query_lower = query.to_lowercase();
-			let paths = index.find_containing(&query_lower);
-			tracing::debug!(
-				"Substring match for '{}': {} paths",
-				query_lower,
-				paths.len()
-			);
-
+			let paths = if let Some(expr) = super::expression::Expression::parse(query)? {
+				index
+					.find_containing("")
+					.into_iter()
+					.filter(|path| {
+						path.file_name()
+							.is_some_and(|n| expr.matches(&n.to_string_lossy()))
+					})
+					.collect()
+			} else {
+				index.find_containing(&query_lower)
+			};
 			tracing::debug!("Total paths before scope filter: {}", paths.len());
 			tracing::debug!("Scope path: {:?}", local_path);
 
@@ -133,7 +139,23 @@ pub async fn search_ephemeral_index(
 	}
 
 	// Total and facets cover every filtered match; only the page is cut.
-	results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
+	results.sort_by(|a, b| {
+		let order = match sort.field {
+			SortField::Name => a.file.name.cmp(&b.file.name),
+			SortField::Size => a.file.size.cmp(&b.file.size),
+			SortField::CreatedAt => a.file.created_at.cmp(&b.file.created_at),
+			SortField::ModifiedAt | SortField::IndexedAt => {
+				a.file.modified_at.cmp(&b.file.modified_at)
+			}
+			SortField::Relevance => a.score.total_cmp(&b.score),
+		};
+		let order = if matches!(sort.direction, SortDirection::Desc) {
+			order.reverse()
+		} else {
+			order
+		};
+		order.then_with(|| a.file.id.cmp(&b.file.id))
+	});
 	let total = results.len() as u64;
 	let facets = SearchFacets::from_results(&results);
 	let results = results

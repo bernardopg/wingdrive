@@ -2040,3 +2040,104 @@ async fn repository_background_search_and_pagination() -> anyhow::Result<()> {
 	}
 	anyhow::bail!("semantic search did not complete")
 }
+
+#[tokio::test]
+async fn workspace_keeps_private_state_and_rejects_stale_windows() -> anyhow::Result<()> {
+	use serde_json::json;
+	let harness = IndexingHarnessBuilder::new("search_workspace")
+		.disable_watcher()
+		.build()
+		.await?;
+	let read = "query:search.workspace";
+	let save = "action:search.save_workspace.input";
+	let mut state = rpc(&harness, read, json!(null)).await?;
+	assert_eq!(state["history_limit"], 0);
+	state["recent"] = json!(["never-store-this"]);
+	rpc(&harness, save, state.clone()).await?;
+	assert!(rpc(&harness, save, state).await.is_err());
+	let mut state = rpc(&harness, read, json!(null)).await?;
+	assert_eq!(state["recent"], json!([]));
+	state["history_limit"] = json!(1);
+	state["recent"] = json!(["latest", "earlier"]);
+	state["library_id"] = json!(uuid::Uuid::new_v4());
+	assert!(rpc(&harness, save, state.clone()).await.is_err());
+	state["library_id"] = json!(harness.library.id());
+	rpc(&harness, save, state).await?;
+	let mut state = rpc(&harness, read, json!(null)).await?;
+	assert_eq!(state["recent"], json!(["latest"]));
+	state["history_limit"] = json!(0);
+	rpc(&harness, save, state).await?;
+	assert_eq!(rpc(&harness, read, json!(null)).await?["recent"], json!([]));
+	harness.shutdown().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn filename_expression_matches_background_page() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("search_operators")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.create_test_location("reports").await?;
+	for name in [
+		"tax report.txt",
+		"tax report old.txt",
+		"tax.txt",
+		"invoice.txt",
+		"invoice.jpg",
+		"invoice2.txt",
+	] {
+		folder.write_file(name, "test").await?;
+	}
+	let location = folder.index("Reports", IndexMode::Shallow).await?;
+	let mut input = FileSearchInput::comprehensive(r#""tax report" AND NOT old OR invoice"#.into());
+	input.scope = SearchScope::Location {
+		location_id: location.uuid,
+	};
+	input.filters.file_types = Some(vec!["txt".into()]);
+	input.sort = SortOptions {
+		field: SortField::Name,
+		direction: SortDirection::Asc,
+	};
+	input.pagination = PaginationOptions {
+		offset: 1,
+		limit: 2,
+	};
+	let direct = execute_search(&harness, input.clone()).await?;
+	assert_eq!(direct.total_found, 3);
+	assert_eq!(direct.files.len(), 2);
+	assert_eq!(direct.files[0].name, "invoice2");
+	assert_eq!(direct.files[1].name, "tax report");
+	let receipt = rpc(
+		&harness,
+		"action:search.start.input",
+		serde_json::json!({"search":input}),
+	)
+	.await?;
+	tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			let snapshot = rpc(
+				&harness,
+				"query:search.results",
+				serde_json::json!({"query_id":receipt["query_id"]}),
+			)
+			.await?;
+			if !snapshot["output"].is_null() {
+				let expected = serde_json::to_value(&direct)?;
+				assert_eq!(snapshot["output"]["total_found"], expected["total_found"]);
+				assert_eq!(snapshot["output"]["facets"], expected["facets"]);
+				for i in 0..2 {
+					assert_eq!(
+						snapshot["output"]["files"][i]["id"],
+						expected["files"][i]["id"]
+					);
+				}
+				return Ok::<(), anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(30)).await;
+		}
+	})
+	.await??;
+	harness.shutdown().await?;
+	Ok(())
+}
