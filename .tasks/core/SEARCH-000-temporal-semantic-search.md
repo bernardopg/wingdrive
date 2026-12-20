@@ -1,14 +1,14 @@
 ---
 id: SEARCH-000
 title: "Make retrieval quality measurable"
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Medium
 tags: [epic, search, ai, fts]
 whitepaper: Section 4.7
 milestone: M5
 sprint: S07
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 depends_on: [SEARCH-003]
 ---
 
@@ -20,4 +20,4 @@ Prerequisites: [SEARCH-003](../core/SEARCH-003-unified-vector-repositories.md).
 
 ## Acceptance test
 
-- [ ] Replay a fixed query set through direct and background paths. Compare ordered IDs, filter counts and time to first and final page.
+- [x] Replay a fixed query set through direct and background paths. Compare ordered IDs, filter counts and time to first and final page.

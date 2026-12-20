@@ -280,6 +280,40 @@ The job system optimizes for throughput and resumability:
 For high-frequency operations, batch work into larger chunks. This reduces checkpoint overhead and improves performance.
 </Tip>
 
+### Local directory transfers
+
+The parent plans one source at a time. It resolves conflicts and creates
+directories before scheduling regular files. Within a directory, independent
+files share a two-writer limit with other directory transfers on the same
+volume. A FIFO semaphore covers each endpoint. Transfers acquire them in
+fingerprint order and acquire a shared volume only once. Unknown endpoints
+use one fallback pool. Unrelated known volumes have separate queues.
+
+The scheduler waits for each group before admitting more files. When a
+pressure signal is active, the next group contains one file. Parallel groups
+report each file once after publication. A single writer also reports byte
+progress. Each writer uses a unique temporary name and verifies the contents
+when requested before renaming. A failed writer stops new work and signals
+siblings at chunk boundaries. The parent drains the group before rollback.
+A failed directory never authorizes deleting its source. Already published
+files may remain in the destination. Other top-level sources retain their
+independent error handling.
+
+A directory checkpoint records the source and destination before creating
+the target. After a pause and restart, the job matches that pair against
+its inputs before interpreting the partially created folder as a drop
+target. It compares regular files byte for byte before skipping them.
+A changed file is copied again. Resuming can therefore read both copies
+of every completed file. The metadata update, undo record and move cleanup
+remain in the parent. Only the parent emits a terminal job event.
+
+The worker limit covers recursive local transfers. It does not cap remote
+transfers, standalone file copies, the total number of queued jobs or the
+size of the directory listing collected before writes. A transfer uses
+the volumes of its roots. A mount nested inside the tree does not acquire
+an additional permit. The checkpoint handles a cooperative pause and
+restart. It is not a transactional rollback after a power loss.
+
 ## Integration Points
 
 Jobs integrate with core WingDrive systems:

@@ -1,14 +1,14 @@
 ---
 id: RES-000
 title: "Keep interactive browsing responsive during background work"
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Medium
 tags: [epic, core, performance, mobile]
 whitepaper: Section 6.5
 milestone: M5
 sprint: S07
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 ---
 
 ## Outcome
@@ -17,7 +17,7 @@ Define budgets for memory, I/O and foreground latency on reference hardware. Sep
 
 ## Acceptance test
 
-- [ ] Replay the same browse and cancel flow with and without indexing. Publish latency distributions and document saturation behavior.
+- [x] Replay the same browse and cancel flow with and without indexing. Publish latency distributions and document saturation behavior.
 
 ## Engineering notes and existing criteria
 

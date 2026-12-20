@@ -1,14 +1,14 @@
 ---
 id: JOB-003
 title: "Bound parallel job execution"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: JOB-000
 priority: Medium
 tags: [jobs, task-system, performance, parallelism]
 whitepaper: Section 6.5
 design_doc: docs/core/jobs.mdx
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 milestone: M5
 sprint: S07
 depends_on: [RES-002]
@@ -22,7 +22,7 @@ Prerequisites: [RES-002](../core/RES-002-deep-scan-memory.md).
 
 ## Acceptance test
 
-- [ ] Run independent and dependent jobs under a fixed limit. Verify maximum concurrency, fairness and a single terminal event after cancellation and restart.
+- [x] Run independent and dependent jobs under a fixed limit. Verify maximum concurrency, fairness and a single terminal event after cancellation and restart.
 
 ## Delivery steps
 
@@ -32,8 +32,8 @@ Prerequisites: [RES-002](../core/RES-002-deep-scan-memory.md).
 
 ## Release evidence
 
-- [ ] Compare the final manifest with a serial reference after restart. No completed item runs twice.
-- [ ] A failed child prevents destructive cleanup. Verify a slow volume cannot monopolize unrelated work.
-- [ ] Publish raw samples and justify the default worker limit against RES-002.
+- [x] Compare the final manifest with a serial reference after restart. No completed item runs twice.
+- [x] A failed child prevents destructive cleanup. Verify a slow volume cannot monopolize unrelated work.
+- [x] Publish raw samples and justify the default worker limit against RES-002.
 
 [Earlier design and evidence](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/core/JOB-003-parallel-task-execution.md)

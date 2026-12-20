@@ -418,6 +418,8 @@ impl JobHandler for FileCopyJob {
 
 		// Process each source using the appropriate strategy
 		let sources = self.sources.paths.clone();
+		// Older checkpoints have no directory marker.
+		let directory = ctx.load_state::<(Vec<u8>, Vec<u8>)>().await.ok().flatten();
 		for (index, source) in sources.iter().enumerate() {
 			crate::infra::job::budget::pace(&ctx).await?;
 
@@ -467,7 +469,21 @@ impl JobHandler for FileCopyJob {
 			// `files::plan`, which the read-only preflight shares.
 			// A rename names its destination exactly. Treating an existing folder
 			// there as a drop target moved the item inside it.
-			let final_destination = if matches!(self.options.move_mode, Some(MoveMode::Rename)) {
+			// A new folder created by this job becomes an existing drop target
+			// after restart. Reuse only a target derived from this job's own input.
+			let resumed = |target: &WingPath| match (
+				directory.as_ref(),
+				resolved_source.as_local_path(),
+				target.as_local_path(),
+			) {
+				(Some(saved), Some(src), Some(dst)) => {
+					*saved == super::strategy::directory_marker(src, dst)
+				}
+				_ => false,
+			};
+			let final_destination = if resumed(&self.destination)
+				|| matches!(self.options.move_mode, Some(MoveMode::Rename))
+			{
 				self.destination.clone()
 			} else {
 				crate::ops::files::plan::final_destination(
@@ -569,21 +585,25 @@ impl JobHandler for FileCopyJob {
 
 			// Handle conflict resolution before copying, with the same decision the
 			// preflight plan reports (`files::plan::decide`).
-			let decision = match crate::ops::files::plan::decide(
-				&final_destination,
-				self.options.conflict_resolution,
-			)
-			.await
-			{
-				Ok(decision) => decision,
-				Err(e) => {
-					failed_copies.push(CopyError {
-						source: resolved_source.path().cloned().unwrap_or_default(),
-						destination: final_destination.path().cloned().unwrap_or_default(),
-						error: e.to_string(),
-					});
-					self.job_metadata.set_error(&resolved_source, e.to_string());
-					continue;
+			let decision = if resumed(&final_destination) {
+				crate::ops::files::plan::PlanDecision::Overwrite
+			} else {
+				match crate::ops::files::plan::decide(
+					&final_destination,
+					self.options.conflict_resolution,
+				)
+				.await
+				{
+					Ok(decision) => decision,
+					Err(e) => {
+						failed_copies.push(CopyError {
+							source: resolved_source.path().cloned().unwrap_or_default(),
+							destination: final_destination.path().cloned().unwrap_or_default(),
+							error: e.to_string(),
+						});
+						self.job_metadata.set_error(&resolved_source, e.to_string());
+						continue;
+					}
 				}
 			};
 			let may_replace = matches!(

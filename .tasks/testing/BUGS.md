@@ -1,4 +1,10 @@
 # Bugs encontrados na ampliação de cobertura
+
+## Directory restart on Linux, 2026-12-20
+
+- JOB-003. Copy a folder to a new destination, pause after the first files arrive, restart the daemon and resume. The old daemon treated its own partially written destination as a drop target, creating an extra nested folder. The first files also generated two completion callbacks.
+- Run `python3 scripts/tests/copy_lanes.py --recovery` with a disposable profile. Compare the exact destination layout, contents and the inodes of previously published entries. Check cancellation events separately from file progress.
+
 ## Desktop audit on Linux, 2026-12-13
 
 - DESK-101. On a disposable NTFS location, stop the daemon, rename a file and delete a second file. After recovery, FTS5 retained both obsolete terms. The old name returned the renamed file. Test with a populated external-content table and verify integrity after an upgrade and subsequent mutations.

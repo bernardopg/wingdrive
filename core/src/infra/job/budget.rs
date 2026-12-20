@@ -37,10 +37,10 @@ impl Pressure {
 	}
 
 	fn ratio(self, slow: bool) -> u32 {
-		if self.hot || self.memory {
+		if self.battery {
+			15
+		} else if self.hot || self.memory {
 			3
-		} else if self.battery {
-			2
 		} else if slow {
 			1
 		} else {
@@ -49,6 +49,16 @@ impl Pressure {
 	}
 
 	fn refresh(mut self) -> Self {
+		let battery = on_battery();
+		#[cfg(debug_assertions)]
+		let battery =
+			battery || std::env::var("WINGDRIVE_BENCH_PRESSURE").as_deref() == Ok("battery");
+		// No other signal can raise the battery delay. Avoid polling every sensor
+		// until external power returns, then sample before raising concurrency.
+		if battery {
+			self.battery = true;
+			return self;
+		}
 		let memory = sysinfo::System::new().ok().map(|mut system| {
 			system.refresh_memory();
 			system.available_memory() / 1024 / 1024
@@ -64,11 +74,10 @@ impl Pressure {
 					})
 					.reduce(f32::min)
 			});
-		self.update(memory, margin, on_battery());
+		self.update(memory, margin, battery);
 		// Exercise full daemon scheduling without draining the host battery.
 		#[cfg(debug_assertions)]
 		match std::env::var("WINGDRIVE_BENCH_PRESSURE").as_deref() {
-			Ok("battery") => self.battery = true,
 			Ok("memory") => self.memory = true,
 			Ok("thermal") => self.hot = true,
 			_ => {}
@@ -166,6 +175,17 @@ pub(crate) async fn pace(ctx: &JobContext<'_>) -> JobResult<bool> {
 		let slice = delay.min(Duration::from_millis(100));
 		tokio::time::sleep(slice).await;
 		ctx.check_interrupt().await?;
+		// Long waits must still respond to plugging the computer back in.
+		if budget.pressure.battery && budget.sampled.elapsed() >= Duration::from_secs(2) {
+			let previous = budget.pressure;
+			budget.pressure = tokio::task::spawn_blocking(move || previous.refresh())
+				.await
+				.unwrap_or(previous);
+			budget.sampled = Instant::now();
+			if !budget.pressure.battery {
+				break;
+			}
+		}
 		delay -= slice;
 	}
 	budget.last = Instant::now();
@@ -189,8 +209,9 @@ mod tests {
 		assert!(!p.memory && p.hot);
 		p.update(None, Some(10.), true);
 		assert!(p.hot);
+		assert_eq!(p.ratio(false), 15);
 		p.update(None, Some(13.), true);
-		assert_eq!(p.ratio(false), 2);
+		assert_eq!(p.ratio(false), 15);
 		p.update(None, None, false);
 		assert_eq!(p.ratio(false), 0);
 	}

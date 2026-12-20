@@ -44,6 +44,7 @@ use crate::{
 use anyhow::Result;
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::fs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::{debug, error, info};
@@ -897,7 +898,7 @@ async fn copy_single_file<'a>(
 	file_size: u64,
 	progress_callback: Option<&ProgressCallback<'a>>,
 ) -> Result<u64, std::io::Error> {
-	let result = copy_single_file_with_offset(
+	let result = publish_file(
 		source,
 		destination,
 		volume_info,
@@ -905,7 +906,7 @@ async fn copy_single_file<'a>(
 		verify_checksum,
 		file_size,
 		progress_callback,
-		0,
+		&AtomicBool::new(false),
 	)
 	.await?;
 
@@ -1002,8 +1003,8 @@ async fn copy_selected_link(
 	}
 }
 
-/// Copy a single file with streaming and progress tracking, with byte offset for cumulative progress
-async fn copy_single_file_with_offset<'a>(
+/// Publish only a complete, verified copy.
+async fn publish_file<'a>(
 	source: &Path,
 	destination: &Path,
 	volume_info: Option<(&crate::volume::Volume, &crate::volume::Volume)>,
@@ -1011,7 +1012,7 @@ async fn copy_single_file_with_offset<'a>(
 	verify_checksum: bool,
 	file_size: u64,
 	progress_callback: Option<&ProgressCallback<'a>>,
-	byte_offset: u64,
+	stop: &AtomicBool,
 ) -> Result<u64, std::io::Error> {
 	if let Some(parent) = destination.parent() {
 		fs::create_dir_all(parent).await?;
@@ -1026,10 +1027,11 @@ async fn copy_single_file_with_offset<'a>(
 		verify_checksum,
 		file_size,
 		progress_callback,
-		byte_offset,
+		stop,
 	)
 	.await;
 	let published = match written {
+		Ok(_) if stop.load(Ordering::Relaxed) => Err(interrupted()),
 		Ok(bytes) => fs::rename(&partial, destination).await.map(|()| bytes),
 		Err(error) => Err(error),
 	};
@@ -1048,7 +1050,7 @@ async fn write_file_contents<'a>(
 	verify_checksum: bool,
 	file_size: u64,
 	progress_callback: Option<&ProgressCallback<'a>>,
-	_byte_offset: u64,
+	stop: &AtomicBool,
 ) -> Result<u64, std::io::Error> {
 	let mut source_file = fs::File::open(source).await?;
 	let mut dest_file = fs::File::create(destination).await?;
@@ -1073,7 +1075,7 @@ async fn write_file_contents<'a>(
 	};
 
 	loop {
-		if let Err(_) = ctx.check_interrupt().await {
+		if stop.load(Ordering::Relaxed) || ctx.check_interrupt().await.is_err() {
 			// Clean up partial file so resume doesn't see corrupted data.
 			let _ = fs::remove_file(destination).await;
 			return Err(interrupted());
@@ -1114,14 +1116,6 @@ async fn write_file_contents<'a>(
 	dest_file.flush().await?;
 	dest_file.sync_all().await?;
 
-	if let Some(callback) = progress_callback {
-		callback(file_size, u64::MAX);
-		ctx.log(format!(
-			"Strategy final progress: {} / {} bytes (100%)",
-			total_copied, file_size
-		));
-	}
-
 	if let Some(source_hasher) = source_hasher {
 		let source_hash = source_hasher.finalize();
 		verify_written_file(destination, source_hash).await?;
@@ -1141,6 +1135,55 @@ async fn write_file_contents<'a>(
 	}
 
 	Ok(total_copied)
+}
+
+// Recheck both files on resume. A name, timestamp or sampled hash alone
+// cannot authorize skipping the write before a move deletes its source.
+async fn already_published(
+	source: &Path,
+	dest: &Path,
+	ctx: &JobContext<'_>,
+) -> std::io::Result<bool> {
+	let Ok(meta) = fs::symlink_metadata(dest).await else {
+		return Ok(false);
+	};
+	if !meta.is_file() || meta.len() != fs::metadata(source).await?.len() {
+		return Ok(false);
+	}
+	let mut left = fs::File::open(source).await?;
+	let mut right = fs::File::open(dest).await?;
+	let mut a = vec![0; 65536];
+	let mut b = vec![0; 65536];
+	loop {
+		ctx.check_interrupt().await.map_err(|_| interrupted())?;
+		let n = left.read(&mut a).await?;
+		if n == 0 {
+			return Ok(right.read(&mut b).await? == 0);
+		}
+		right.read_exact(&mut b[..n]).await?;
+		if a[..n] != b[..n] {
+			return Ok(false);
+		}
+	}
+}
+
+pub(super) fn directory_marker(source: &Path, destination: &Path) -> (Vec<u8>, Vec<u8>) {
+	(
+		source.as_os_str().as_encoded_bytes().to_vec(),
+		destination.as_os_str().as_encoded_bytes().to_vec(),
+	)
+}
+
+async fn ensure_directory(path: &Path) -> std::io::Result<()> {
+	if let Ok(meta) = fs::symlink_metadata(path).await {
+		if !meta.is_dir() {
+			return Err(std::io::Error::new(
+				std::io::ErrorKind::AlreadyExists,
+				"Directory destination is not a directory",
+			));
+		}
+	}
+	fs::create_dir_all(path).await
 }
 
 /// Copy file with streaming and progress tracking for cross-volume operations
@@ -1165,7 +1208,18 @@ async fn copy_file_streaming<'a>(
 
 	let metadata = fs::metadata(source).await?;
 	if metadata.is_dir() {
-		fs::create_dir_all(destination).await?;
+		let marker = directory_marker(source, destination);
+		let resume = ctx
+			.load_state::<(Vec<u8>, Vec<u8>)>()
+			.await
+			.ok()
+			.flatten()
+			.as_ref()
+			== Some(&marker);
+		ctx.save_state(&marker)
+			.await
+			.map_err(std::io::Error::other)?;
+		ensure_directory(destination).await?;
 		let mut total_size = 0u64;
 
 		// Collect all files first to avoid holding directory handles during copy.
@@ -1173,6 +1227,7 @@ async fn copy_file_streaming<'a>(
 		let mut stack = vec![(source.to_path_buf(), destination.to_path_buf())];
 
 		while let Some((src_path, dest_path)) = stack.pop() {
+			ctx.check_interrupt().await.map_err(|_| interrupted())?;
 			// Recreate links inside the folder: following them copied data from outside
 			// the selection, recursed into links to an ancestor and dropped dangling ones.
 			#[cfg(unix)]
@@ -1181,7 +1236,10 @@ async fn copy_file_streaming<'a>(
 				.file_type()
 				.is_symlink()
 			{
-				fs::symlink(fs::read_link(&src_path).await?, &dest_path).await?;
+				let target = fs::read_link(&src_path).await?;
+				if !resume || fs::read_link(&dest_path).await.ok().as_ref() != Some(&target) {
+					fs::symlink(target, &dest_path).await?;
+				}
 				continue;
 			}
 			let entry_type = fs::symlink_metadata(&src_path).await?.file_type();
@@ -1199,7 +1257,7 @@ async fn copy_file_streaming<'a>(
 			if src_path.is_file() {
 				files_to_copy.push((src_path, dest_path));
 			} else if src_path.is_dir() {
-				fs::create_dir_all(&dest_path).await?;
+				ensure_directory(&dest_path).await?;
 				let mut dir = fs::read_dir(&src_path).await?;
 				while let Some(entry) = dir.next_entry().await? {
 					let entry_src = entry.path();
@@ -1209,35 +1267,73 @@ async fn copy_file_streaming<'a>(
 			}
 		}
 
-		let mut cumulative_bytes = 0u64;
-		for (src_path, dest_path) in files_to_copy {
-			if let Err(_) = ctx.check_interrupt().await {
-				return Err(interrupted());
+		let keys = match volume_info {
+			Some((src, dst)) => vec![src.fingerprint.0.clone(), dst.fingerprint.0.clone()],
+			None => vec!["unclassified".into()],
+		};
+		let pools = super::lanes::pools(keys);
+		let mut pending = files_to_copy.as_slice();
+		while !pending.is_empty() {
+			let limited = crate::infra::job::budget::pace(ctx)
+				.await
+				.map_err(|_| interrupted())?;
+			let limit = if limited { 1 } else { super::lanes::workers() };
+			let (batch, rest) = pending.split_at(limit.min(pending.len()));
+			pending = rest;
+			let stop = AtomicBool::new(false);
+			let mut work = futures::stream::FuturesUnordered::new();
+			for (src, dst) in batch {
+				let pools = &pools;
+				let stop = &stop;
+				work.push(async move {
+					let mut permits = Vec::new();
+					for pool in pools {
+						let permit = pool.acquire();
+						tokio::pin!(permit);
+						loop {
+							tokio::select! {
+								result = &mut permit => {
+									permits.push(result.expect("volume pool stays open"));
+									break;
+								}
+								_ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+									if stop.load(Ordering::Relaxed) || ctx.check_interrupt().await.is_err() {return Err(interrupted());}
+								}
+							}
+						}
+					}
+					if stop.load(Ordering::Relaxed) || ctx.check_interrupt().await.is_err() {
+						return Err(interrupted());
+					}
+					let size = fs::metadata(src).await?.len();
+					if resume && already_published(src, dst, ctx).await? {
+						return Ok(size);
+					}
+					publish_file(src, dst, volume_info, ctx, verify_checksum, size,
+						if batch.len() == 1 { progress_callback } else { None }, stop).await
+				});
 			}
-
-			let file_metadata = fs::metadata(&src_path).await?;
-			let file_size = file_metadata.len();
-
-			let bytes_copied = copy_single_file_with_offset(
-				&src_path,
-				&dest_path,
-				volume_info,
-				ctx,
-				verify_checksum,
-				file_size,
-				progress_callback,
-				0,
-			)
-			.await?;
-			cumulative_bytes += bytes_copied;
-			total_size += bytes_copied;
-
-			// Signal file completion with u64::MAX so aggregator advances to next file.
-			if let Some(callback) = progress_callback {
-				callback(bytes_copied, u64::MAX);
+			// Drain every writer before rollback, so no late rename can undo it.
+			let mut failure = None;
+			while let Some(result) = futures::StreamExt::next(&mut work).await {
+				match result {
+					Ok(bytes) => {
+						total_size += bytes;
+						if let Some(callback) = progress_callback {
+							callback(bytes, u64::MAX);
+						}
+					}
+					Err(error) => {
+						stop.store(true, Ordering::Relaxed);
+						failure.get_or_insert(error);
+					}
+				}
+			}
+			if let Some(error) = failure {
+				return Err(error);
 			}
 		}
-
+		ctx.check_interrupt().await.map_err(|_| interrupted())?;
 		return Ok(total_size);
 	}
 
