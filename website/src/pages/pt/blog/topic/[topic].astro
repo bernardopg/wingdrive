@@ -1,0 +1,9 @@
+---
+import Blog from "../../../../views/Blog.astro";
+import { topics } from "../../../../lib/blog";
+
+export function getStaticPaths() {
+	return topics.map((topic) => ({ params: { topic }, props: { topic } }));
+}
+---
+<Blog lang="pt" topic={Astro.props.topic} />

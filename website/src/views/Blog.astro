@@ -1,53 +1,121 @@
 ---
 import Base from "../layouts/Base.astro";
+import BlogCover from "../components/BlogCover.astro";
 import Icon from "../components/Icon.astro";
 import { href, type Lang } from "../i18n/strings";
-import { dateLabel, labels, link, posts } from "../lib/blog";
+import { dateLabel, labels, link, posts, slug, topics, topicUrl, type Topic } from "../lib/blog";
 
-interface Props { lang: Lang }
-const { lang } = Astro.props;
-const entries = await posts(lang);
+interface Props { lang: Lang; topic?: Topic }
+const { lang, topic } = Astro.props;
+const entries = (await posts(lang)).filter(post => !topic || post.data.category === topic);
 const copy = labels[lang];
 ---
-<Base lang={lang} title="Blog" description={copy.lead}>
+<Base lang={lang} title={topic ? copy[topic] + " · Blog" : "Blog"} description={copy.lead}>
 	<section class="wrap journal">
 		<header>
 			<h1 class="h-xl">Blog</h1>
-			<p class="lead">{copy.lead}</p>
 			<a href={href(lang, "/blog/rss.xml")}>RSS <Icon name="arrow" size={16} /></a>
+			<label hidden id="search">
+				<Icon name="search" size={20} />
+				<input type="search" placeholder={copy.search} aria-label={copy.search} />
+			</label>
 		</header>
-		{entries.map((post) => (
-			<article>
-				<div class="meta">
-					<span class="eyebrow">{copy[post.data.category]}</span>
-					<time datetime={post.data.date}>{dateLabel(lang, post.data.date)}</time>
-				</div>
-				<div>
-					<h2><a href={link(lang, post)}>{post.data.title}</a></h2>
-					<p>{post.data.description}</p>
-				</div>
-				<span class="arrow" aria-hidden="true"><Icon name="arrow" size={22} /></span>
-			</article>
-		))}
+		<nav aria-label={copy.all}>
+			{[undefined, ...topics].map(key => (
+				<a href={topicUrl(lang, key)} aria-current={topic === key ? "page" : undefined}>{copy[key ?? "all"]}</a>
+			))}
+		</nav>
+		<div role="status" hidden data-empty={copy.empty} data-label={copy.results}>
+			<span></span>
+			<button>{copy.reset}</button>
+		</div>
+		<div class="stories">
+			{entries.map((post, i) => (
+				<article data-search={[slug(post), post.data.category, post.body].join(" ")}>
+					<BlogCover post={post} large={i === 0} />
+					<div>
+						<div class="meta">
+							<a href={topicUrl(lang, post.data.category)}>{copy[post.data.category]}</a>
+							<time datetime={post.data.date}>{dateLabel(lang, post.data.date)}</time>
+						</div>
+						<h2><a href={link(lang, post)}>{post.data.title}</a></h2>
+						<p>{post.data.description}</p>
+					</div>
+				</article>
+			))}
+		</div>
 	</section>
 </Base>
+<script>
+	const input = document.querySelector<HTMLInputElement>("#search input")!;
+	const resultStatus = document.querySelector<HTMLElement>(".journal [role=status]")!;
+	const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[-_]/g, " ");
+	const articles = Array.from(document.querySelectorAll<HTMLElement>(".stories article"), node =>
+		({ node, text: normalize(node.textContent + " " + node.dataset.search) }));
+	const url = new URL(location.href);
+	function filter() {
+		const query = input.value.trim();
+		const terms = normalize(query).split(/\s+/);
+		let count = 0;
+		for (const { node, text } of articles) {
+			node.hidden = !terms.every(term => text.includes(term));
+			if (!node.hidden) count++;
+		}
+		resultStatus.hidden = !query;
+		resultStatus.querySelector("span")!.textContent = count ? resultStatus.dataset.label + " · " + count : resultStatus.dataset.empty!;
+		if (query) url.searchParams.set("q", query);
+		else url.searchParams.delete("q");
+		for (const anchor of document.querySelectorAll<HTMLAnchorElement>(".journal nav a")) {
+			const target = new URL(anchor.href);
+			if (query) target.searchParams.set("q", query);
+			else target.searchParams.delete("q");
+			anchor.href = target.href;
+		}
+		if (url.href !== location.href) history.replaceState(null, "", url);
+	}
+	input.parentElement!.hidden = false;
+	input.value = url.searchParams.get("q") ?? "";
+	input.addEventListener("input", filter);
+	resultStatus.querySelector("button")!.addEventListener("click", () => {
+		input.value = "";
+		filter();
+		input.focus();
+	});
+	filter();
+</script>
 <style>
-	.journal { max-width: 1060px; padding-block: clamp(110px, 12vw, 160px) 90px; }
-	header, article { display: grid; grid-template-columns: 23% 1fr auto; gap: 30px; align-items: baseline; }
-	header { padding-bottom: 48px; align-items: center; }
-	header a, .arrow { display: inline-flex; align-items: center; gap: 6px; color: var(--lavender); font-family: var(--mono); }
-	article { position: relative; padding-block: 40px; border-top: 1px solid var(--line-strong); }
-	.meta { display: grid; gap: 12px; }
-	time { font-size: 14px; color: var(--muted); }
-	h2 { font-size: clamp(24px, 3vw, 36px); line-height: 1.14; text-wrap: balance; }
+	.journal { max-width: 1120px; padding-block: clamp(96px, 10vw, 136px) 96px; }
+	.journal [hidden] { display: none !important; }
+	header, label, nav, .meta, [role=status], header a { display: flex; align-items: center; gap: 12px; }
+	header { flex-wrap: wrap; gap: 24px; }
+	header a, .meta a, button { color: var(--lavender); }
+	label { margin-left: auto; padding: 0 16px; width: min(100%, 360px); border: 1px solid var(--line-strong); border-radius: 14px; color: var(--muted); background: #ffffff08; }
+	label:focus-within { outline: 2px solid var(--lavender); }
+	input { width: 100%; min-width: 0; height: 48px; font: inherit; font-size: 16px; background: transparent; border: 0; color: var(--text); outline: none; }
+	input::placeholder { color: var(--muted); }
+	nav { flex-wrap: wrap; gap: 4px 20px; margin: 20px 0 32px; border-bottom: 1px solid var(--line-strong); }
+	nav a { padding: 12px 0; color: var(--muted); border-bottom: 2px solid transparent; }
+	nav [aria-current] { color: var(--text); border-color: var(--lavender); }
+	[role=status] { justify-content: space-between; margin-bottom: 24px; }
+	button { font: inherit; border: none; background: none; cursor: pointer; min-height: 44px; }
+	.stories { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 52px 32px; }
+	article { position: relative; }
+	article:nth-child(1 of :not([hidden])) { grid-column: 1 / -1; display: grid; grid-template-columns: 1.25fr 1fr; gap: 36px; align-items: center; }
+	.meta { flex-wrap: wrap; font-size: 14px; color: var(--muted); margin: 20px 0 10px; }
+	.meta a { position: relative; z-index: 1; font-weight: 600; }
+	h2 { font-size: clamp(24px, 2.5vw, 32px); text-wrap: balance; line-height: 1.15; }
+	article:nth-child(1 of :not([hidden])) h2 { font-size: clamp(28px, 3vw, 42px); }
 	h2 a::after { content: ""; position: absolute; inset: 0; }
-	article:focus-within h2, article:hover h2, header a:hover { color: var(--lavender); text-decoration: underline; text-underline-offset: 5px; }
-	article p { margin-top: 14px; color: var(--muted); max-width: 60ch; }
-	.arrow { font-size: 24px; }
-	@media (max-width: 760px) {
-		header, article { grid-template-columns: 1fr auto; gap: 16px; padding-bottom: 28px; }
-		header p { grid-column: 1 / -1; grid-row: 2; }
-		article { padding-top: 28px; }
-		.meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; }
+	a:hover, button:hover { color: white; text-decoration: underline; }
+	p { margin-top: 12px; color: var(--muted); line-height: 1.55; }
+	@media (max-width: 820px) {
+		article:nth-child(1 of :not([hidden])) { display: block; }
+	}
+	@media (max-width: 640px) {
+		header { justify-content: space-between; gap: 16px; }
+		label { width: 100%; }
+		nav { margin: 10px 0 20px; font-size: 14px; gap: 0 16px; }
+		.stories { grid-template-columns: minmax(0,1fr); gap: 36px; }
+		.meta { margin-top: 14px; font-size: 13px; }
 	}
 </style>
