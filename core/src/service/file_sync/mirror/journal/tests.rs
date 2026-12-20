@@ -119,3 +119,46 @@ fn restore_refuses_external_edits_and_replays_once() -> Result<()> {
 	assert!(recover(dir.path(), j.conduit, Some(j.id)).is_err());
 	Ok(())
 }
+
+#[test]
+fn unresolved_recovery_keeps_the_intent_and_retained_versions() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let j = fixture(dir.path())?;
+	j.begin(dir.path())?;
+	let path = j.target.root.join("a.txt");
+	let error = j.apply(|phase, _| {
+		if phase == "before_cleanup" {
+			fs::write(&path, b"another writer")?;
+		}
+		Ok(())
+	});
+	assert!(error.is_err());
+	assert!(recover(dir.path(), j.conduit, None).is_err());
+	assert!(dir.path().join("pending.json").is_file());
+	assert_eq!(fs::read(&path)?, b"another writer");
+	assert_eq!(fs::read(j.target.root.join("extra/keep"))?, b"original");
+	fs::write(&path, b"new")?;
+	assert_eq!(recover(dir.path(), j.conduit, None)?, Some(42));
+	assert_eq!(fs::read(&path)?, b"old");
+	j.verify(&j.target.entries)
+}
+
+#[cfg(unix)]
+#[test]
+fn links_and_nested_undo_storage_protect_their_parent() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let mut j = fixture(dir.path())?;
+	let extra = j.target.root.join("extra");
+	std::os::unix::fs::symlink(&j.source.root, extra.join("link"))?;
+	fs::create_dir(extra.join(".wing-undo-local"))?;
+	j.target = Snapshot::read(&j.target.root)?;
+	j.summary = describe(&j.source.entries, &j.target.entries, None);
+	assert_eq!(j.summary.removals, 1);
+	j.begin(dir.path())?;
+	j.apply(|_, _| Ok(()))?;
+	assert!(extra.join("link").is_symlink());
+	assert!(extra.join(".wing-undo-local").is_dir());
+	assert_eq!(fs::read(j.source.root.join("a.txt"))?, b"new");
+	recover(dir.path(), j.conduit, None)?;
+	j.verify(&j.target.entries)
+}

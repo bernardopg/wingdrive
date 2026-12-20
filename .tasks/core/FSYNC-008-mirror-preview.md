@@ -30,3 +30,7 @@ Start with [core/src/service/file_sync](../../core/src/service/file_sync), [core
 1. Freeze the scan generation, volume identity and rules used to calculate the plan.
 2. Return typed operations with totals, conflicts and reasons for each exclusion.
 3. Test staleness at the commit boundary with a controllable filesystem fixture. Do not expose permanent cleanup here.
+
+## Evidence, 2026-12-20
+
+The reviewed mirror compares disk contents, roots, location scans, index selection and conduit settings. The integration fixture covers stale approvals. Awaiting CI. See docs/core/file-sync.mdx and #744.
