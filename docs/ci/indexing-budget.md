@@ -134,7 +134,7 @@ is the median of three runs. Scan time excludes startup and vector fill.
 
 ## Interactive replay
 
-All scans below finished. Each row is one replay with distinct files, no
+All [interactive replays](indexing-replays.jsonl) finished. Each row is one replay with distinct files, no
 vocabulary, and concurrent CLI searches. The baseline uses the notification
 limit alone. Normal uses live sensors. The other rows inject one signal in
 the debug daemon while retaining live pressure signals. CPU measures daemon
@@ -150,6 +150,11 @@ Search p95 includes CLI startup. The runs shared the host with other work.
 | 10k shallow | Baseline | 14.2 | 112.25 | 349 | 705.52 | 37.57 |
 | 10k shallow | Normal | 161.5 | 28.58 | 256 | 61.91 | 107.45 |
 | 10k shallow | Memory | 94.4 | 34.10 | 253 | 105.90 | 124.90 |
+
+Two further 10k runs measured 273 MiB and 55.40 ms p95 at 126.72 files/s
+with live sensors, then 266 MiB and 49.46 ms at 169.83 files/s under
+simulated memory pressure. The spread between repeats shows how strongly
+host conditions affect the results.
 
 Average CPU on simulated battery fell 74% against the adjacent normal run.
 A second pair under contention fell from 42.22% to 24.92% (41%). The target
