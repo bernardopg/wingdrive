@@ -57,6 +57,13 @@ def check(prefix, other):
         item = by_url[post.canonical]
         assert item.findtext("guid") == post.canonical
         assert post.schema["@type"] == "BlogPosting"
+        cover = f"/img/blog/{slug}-1200.webp"
+        assert post.schema["image"] == "https://wingdrive.org" + cover
+        for width in (600, 1200):
+            assert (Path("dist/img/blog") / f"{slug}-{width}.webp").is_file()
+        topic = next(link for link in post.links if link and link.startswith(f"{prefix}/blog/topic/"))
+        assert topic in index.links
+        assert local in Page(Path("dist") / topic.lstrip("/") / "index.html").links
         assert item.findtext("title") == post.schema["headline"]
         assert item.findtext("description") == post.schema["description"]
         assert parsedate_to_datetime(item.findtext("pubDate")).date() == date.fromisoformat(

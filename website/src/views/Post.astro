@@ -2,19 +2,21 @@
 import { render } from "astro:content";
 import Base from "../layouts/Base.astro";
 import { href, type Lang } from "../i18n/strings";
-import { dateLabel, labels, type Post } from "../lib/blog";
+import BlogCover from "../components/BlogCover.astro";
+import { cover, dateLabel, labels, topicUrl, type Post } from "../lib/blog";
 interface Props { lang: Lang; post: Post }
 const { lang, post } = Astro.props;
 const { Content } = await render(post);
 const { title, description, category, date } = post.data;
 ---
-<Base lang={lang} title={title} description={description} published={date}>
+<Base lang={lang} title={title} description={description} published={date} image={cover(post)}>
 	<article class="wrap post">
 		<header>
-			<a class="eyebrow" href={href(lang, "/blog/")}>Blog / {labels[lang][category]}</a>
+			<a class="eyebrow" href={topicUrl(lang, category)}>Blog / {labels[lang][category]}</a>
 			<h1 class="h-lg">{title}</h1>
 			<time datetime={date}>{dateLabel(lang, date)}</time>
 		</header>
+		<BlogCover post={post} large />
 		<div class="prose"><Content /></div>
 		<a class="back" href={href(lang, "/blog/")}>← {labels[lang].all}</a>
 	</article>
@@ -26,5 +28,6 @@ const { title, description, category, date } = post.data;
 	time { color: var(--muted); }
 	.back { display: inline-block; margin-top: 40px; color: var(--lavender); }
 	a:hover { text-decoration: underline; }
+	.prose { margin-top: 28px; }
 	.prose :global(table) { display: block; overflow-x: auto; }
 </style>

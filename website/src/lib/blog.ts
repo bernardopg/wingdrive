@@ -3,10 +3,12 @@ import { href, type Lang } from "../i18n/strings";
 
 export const labels = {
 	en: {
+		search: "Search articles", empty: "No articles found. Try another term.", reset: "Clear search", results: "Results",
 		lead: "How we build and test WingDrive, from the first measurement to each release.",
 		all: "All articles", benchmarks: "Benchmarks", tests: "Tests", engineering: "Engineering", releases: "Releases",
 	},
 	pt: {
+		search: "Buscar artigos", empty: "Nenhum artigo encontrado. Tente outro termo.", reset: "Limpar busca", results: "Resultados",
 		lead: "Como desenvolvemos e testamos o WingDrive, da primeira medição a cada lançamento.",
 		all: "Todos os artigos", benchmarks: "Benchmarks", tests: "Testes", engineering: "Engenharia", releases: "Lançamentos",
 	},
@@ -30,3 +32,8 @@ export async function posts(lang: Lang) {
 	}
 	return selected.sort((a, b) => b.data.date.localeCompare(a.data.date) || a.id.localeCompare(b.id));
 }
+
+export const topics = ["benchmarks", "engineering", "tests", "releases"] as const;
+export type Topic = typeof topics[number];
+export const topicUrl = (lang: Lang, topic?: Topic) => href(lang, topic ? "/blog/topic/" + topic + "/" : "/blog/");
+export const cover = (post: Post, width = 1200) => "/img/blog/" + slug(post) + "-" + width + ".webp";

@@ -12,7 +12,7 @@ import AdaptersHome from "../components/AdaptersHome.astro";
 import Arch from "../components/Arch.astro";
 import Platforms from "../components/Platforms.astro";
 import Cta from "../components/Cta.astro";
-import type { Lang } from "../i18n/strings";
+import { t, href, type Lang } from "../i18n/strings";
 
 interface Props {
 	lang: Lang;
@@ -27,6 +27,7 @@ const { lang } = Astro.props;
 	<Universe lang={lang} />
 	<Showcase lang={lang} />
 	<Features lang={lang} />
+	<div class="wrap research"><a href={href(lang, "/docs/benchmarks/")}>{t[lang].benchmarks} →</a></div>
 	<Why lang={lang} />
 	<Sync lang={lang} />
 	<Cloud lang={lang} />
@@ -35,3 +36,7 @@ const { lang } = Astro.props;
 	<Platforms lang={lang} />
 	<Cta lang={lang} />
 </Base>
+<style>
+	.research { text-align: center; color: var(--lavender); font-size: 18px; text-wrap: balance; }
+	.research a:hover { text-decoration: underline; }
+</style>

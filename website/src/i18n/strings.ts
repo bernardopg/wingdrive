@@ -26,6 +26,7 @@ export const AUR = "https://aur.archlinux.org/packages/wingdrive-bin/";
 export const DOCKER = "ghcr.io/bernardopg/wingdrive/server";
 
 const en = {
+	benchmarks: "How we measure indexing, search and file copies",
 	meta: {
 		title: "WingDrive — Every drive you own, in one fast file manager",
 		description:
@@ -449,6 +450,7 @@ const en = {
 export type Strings = typeof en;
 
 const pt: Strings = {
+	benchmarks: "Como medimos a indexação, a busca e a cópia de arquivos",
 	meta: {
 		title: "WingDrive — Todos os seus drives em um gerenciador de arquivos rápido",
 		description:
