@@ -1,13 +1,13 @@
 ---
 id: SRCH-000
 title: "Make search scope and ranking visible"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [search, interface, partial]
+tags: [search, interface]
 whitepaper: Section 4.7
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 milestone: M5
 sprint: S07
 ---
@@ -16,17 +16,17 @@ sprint: S07
 
 Keep filters and ranking stable while changing folders, queries and result pages.
 
-Resume from the evidence below. This work was partially complete in S10 and is queued for review. Recheck the remaining items on the current build.
+See docs/ci/search-workspace.md for the CLI and Explorer replay.
 
 ## Acceptance test
 
-- [ ] Replay the same search through the toolbar and CLI. Compare IDs, ordering and result counts after cancellation and restart.
+- [x] Replay the same search through the toolbar and CLI. Compare IDs, ordering and result counts after cancellation and restart.
 
 ## Engineering notes and existing criteria
 
 ## Description
 
-Current state: the Explorer top-bar search, debounce, backend query, and shared grid/list/media result rendering are implemented. Operators, saved searches, history and semantic mode remain open.
+Current state: the Explorer top-bar search, debounce, backend query, and shared grid/list/media result rendering are implemented. Keyword operators, saved searches, optional local history and semantic mode share this interface.
 
 Build the search interface with support for full-text search, filters, and semantic search. Displays results in grid/list views with highlighting.
 
@@ -53,10 +53,10 @@ Build the search interface with support for full-text search, filters, and seman
 - [x] Search bar in top bar
 - [x] Real-time results as you type (debounced)
 - [x] Filter panel with common filters
-- [ ] Search operators work correctly
-- [ ] Save searches for reuse
-- [ ] Search history dropdown
-- [ ] Semantic search option (if enabled)
+- [x] Search operators work correctly
+- [x] Save searches for reuse
+- [x] Search history dropdown
+- [x] Semantic search option (if enabled)
 - [x] Results in grid/list view
 - [x] Click result to open/preview
 - [x] Performance with 100k+ indexed files

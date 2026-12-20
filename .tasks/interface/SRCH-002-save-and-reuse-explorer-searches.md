@@ -1,13 +1,13 @@
 ---
 id: SRCH-002
 title: "Restore saved searches per library"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: SRCH-000
 priority: Medium
 milestone: M5
 tags: []
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 sprint: S11
 whitepaper: Section 4.7
 depends_on: [SRCH-001]
@@ -21,7 +21,7 @@ Prerequisites: [SRCH-001](../interface/SRCH-001-support-search-operators-in-expl
 
 ## Acceptance test
 
-- [ ] Restart, switch libraries and remove a saved root. A missing scope prompts repair without broadening the query.
+- [x] Restart, switch libraries and remove a saved root. A missing scope prompts repair without broadening the query.
 
 ## Engineering notes and existing criteria
 
@@ -31,5 +31,5 @@ Persist a search and its scope and filters within its library.
 
 ## Acceptance Criteria
 
-- [ ] Create, rename and remove a saved search
-- [ ] Restore a query after restart and explain unavailable scopes
+- [x] Create, rename and remove a saved search
+- [x] Restore a query after restart and explain unavailable scopes

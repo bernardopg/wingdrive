@@ -1,7 +1,7 @@
 import type {
 	ContentKind,
-	Location,
 	FileSearchInput,
+	Location,
 	SortDirection,
 	SortField,
 	WingPath
@@ -41,7 +41,13 @@ export const SEARCH_SIZE_PRESETS: {
 	min: number | null;
 	max: number | null;
 }[] = [
-	{preset: 'tiny', label: 'search.sizeTiny', facet: '< 1 KB', min: null, max: 1023},
+	{
+		preset: 'tiny',
+		label: 'search.sizeTiny',
+		facet: '< 1 KB',
+		min: null,
+		max: 1023
+	},
 	{
 		preset: 'small',
 		label: 'search.sizeSmall',
@@ -56,7 +62,13 @@ export const SEARCH_SIZE_PRESETS: {
 		min: 1024 ** 2,
 		max: 1024 ** 3 - 1
 	},
-	{preset: 'huge', label: 'search.sizeHuge', facet: '> 1 GB', min: 1024 ** 3, max: null}
+	{
+		preset: 'huge',
+		label: 'search.sizeHuge',
+		facet: '> 1 GB',
+		min: 1024 ** 3,
+		max: null
+	}
 ];
 
 /** Modified-date pills. Date facets are exclusive buckets, so a pill counts its bucket and every newer one. */
@@ -67,7 +79,12 @@ export const SEARCH_DATE_PRESETS: {
 	facets: string[];
 }[] = [
 	{preset: 'day', label: 'search.pastDay', days: 1, facets: ['Today']},
-	{preset: 'week', label: 'search.pastWeek', days: 7, facets: ['Today', 'This week']},
+	{
+		preset: 'week',
+		label: 'search.pastWeek',
+		days: 7,
+		facets: ['Today', 'This week']
+	},
 	{
 		preset: 'month',
 		label: 'search.pastMonth',
@@ -127,7 +144,8 @@ export function findLocationRoot(
 		const next = target.path.charAt(rootPath.length);
 		const inside =
 			rootPath === '' ||
-			(target.path.startsWith(rootPath) && (next === '' || next === '/' || next === '\\'));
+			(target.path.startsWith(rootPath) &&
+				(next === '' || next === '/' || next === '\\'));
 		if (inside && rootPath.length > bestLength) {
 			best = location.wing_path;
 			bestLength = rootPath.length;
@@ -154,6 +172,8 @@ export interface SearchRequest {
  * search under, and the scope bar says so.
  */
 export function buildSearchInput(request: SearchRequest): FileSearchInput {
+	const parsed = parseSearch(request.query, request.filters);
+	if ('error' in parsed) throw new Error(parsed.error);
 	const scopePath =
 		request.scope === 'folder'
 			? request.currentPath
@@ -165,7 +185,7 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 	const sizePreset = SEARCH_SIZE_PRESETS.find((p) => p.preset === size);
 
 	return {
-		query: request.query,
+		query: parsed.text,
 		scope: scopePath ? {Path: {path: scopePath}} : 'Library',
 		filters: {
 			file_types: fileTypes.length > 0 ? fileTypes : null,
@@ -173,7 +193,9 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 			date_range: modified
 				? {field: 'ModifiedAt', start: modified.since, end: null}
 				: null,
-			size_range: sizePreset ? {min: sizePreset.min, max: sizePreset.max} : null,
+			size_range: sizePreset
+				? {min: sizePreset.min, max: sizePreset.max}
+				: null,
 			locations: null,
 			content_types: contentTypes.length > 0 ? contentTypes : null,
 			favorite: null,
@@ -183,13 +205,21 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 			on_volumes: null,
 			not_on_volumes: null,
 			min_volume_count: null,
-			max_volume_count: null
+			max_volume_count: null,
+			...parsed.typed
 		},
-		mode: request.filters.semantic ? 'Semantic' : 'Normal',
-		sort: request.filters.byTopic || request.filters.semantic ? {field: 'Relevance', direction: 'Desc'} : {
-			field: searchSortField(request.sortBy),
-			direction: request.sortDirection
-		},
+		mode: !parsed.text
+			? 'Fast'
+			: request.filters.semantic
+				? 'Semantic'
+				: 'Normal',
+		sort:
+			request.filters.byTopic || request.filters.semantic
+				? {field: 'Relevance', direction: 'Desc'}
+				: {
+						field: searchSortField(request.sortBy),
+						direction: request.sortDirection
+					},
 		pagination: {
 			limit: SEARCH_PAGE_SIZE + 1,
 			offset: request.page * SEARCH_PAGE_SIZE
@@ -197,10 +227,125 @@ export function buildSearchInput(request: SearchRequest): FileSearchInput {
 	};
 }
 
-
-export function searchAvailability(location?: Pick<Location, 'index_mode' | 'is_available' | 'scan_state'>) {
+export function searchAvailability(
+	location?: Pick<Location, 'index_mode' | 'is_available' | 'scan_state'>
+) {
 	if (!location || location.index_mode === 'None') return 'unindexed';
 	if (!location.is_available) return 'offline';
 	if (location.scan_state !== 'Completed') return 'partial';
 	return location.index_mode === 'Deep' ? 'deep' : 'names';
+}
+
+type SyntaxErrorKey = 'syntax' | 'range' | 'conflict' | 'keyword';
+type Parsed =
+	| {error: SyntaxErrorKey}
+	| {
+			text: string;
+			typed: Partial<FileSearchInput['filters']>;
+			terms: string[];
+	  };
+
+function bytes(value: string) {
+	const match = /^(\d+)(b|kb|mb|gb)?$/i.exec(value);
+	if (!match) return NaN;
+	const n =
+		Number(match[1]) *
+		1024 ** ['b', 'kb', 'mb', 'gb'].indexOf(match[2]?.toLowerCase() ?? 'b');
+	return Number.isSafeInteger(n) ? n : NaN;
+}
+
+function day(value: string, end: boolean) {
+	if (!/^\d{4}-\d\d-\d\d$/.test(value)) return null;
+	const date = new Date(value);
+	if (!Number.isFinite(+date) || !date.toISOString().startsWith(value))
+		return null;
+	if (end) date.setUTCHours(23, 59, 59, 999);
+	return date.toISOString();
+}
+
+export function parseSearch(query: string, filters: SearchFilters): Parsed {
+	const tokens = query.match(/"(?:\\.|[^"\\])*"(?=\s|$)|\S+/g) ?? [];
+	const typed: Partial<FileSearchInput['filters']> = {};
+	const terms: string[] = [];
+	const words: string[] = [];
+	let needsTerm = true;
+	let negative = false;
+	let expression = false;
+	let count = 0;
+	for (const token of tokens) {
+		const [key, value] = token.split(/:(.*)/);
+		if (value !== undefined && ['kind', 'size', 'date'].includes(key)) {
+			if (negative || (needsTerm && words.length))
+				return {error: 'syntax'};
+			terms.push(token);
+			if (key === 'kind') {
+				const item = SEARCH_CONTENT_KINDS.find(
+					(item) => item.kind === value
+				);
+				if (!item) return {error: 'syntax'};
+				if (
+					typed.content_types ||
+					(filters.contentTypes?.length &&
+						!filters.contentTypes.includes(item.kind))
+				)
+					return {error: 'conflict'};
+				typed.content_types = [item.kind];
+			} else {
+				const parts = value.split('..');
+				if (parts.length > 2 || !parts.some(Boolean))
+					return {error: 'range'};
+				const [left, right = left] = parts;
+				if (key === 'size') {
+					if (typed.size_range || filters.size)
+						return {error: 'conflict'};
+					const min = left ? bytes(left) : null;
+					const max = right ? bytes(right) : null;
+					if (
+						Number.isNaN(min) ||
+						Number.isNaN(max) ||
+						(min !== null && max !== null && min > max)
+					)
+						return {error: 'range'};
+					typed.size_range = {min, max};
+				} else {
+					if (typed.date_range || filters.modified)
+						return {error: 'conflict'};
+					const start = day(left, false);
+					const end = day(right, true);
+					if (
+						(left && !start) ||
+						(right && !end) ||
+						(start && end && start > end)
+					)
+						return {error: 'range'};
+					typed.date_range = {field: 'ModifiedAt', start, end};
+				}
+			}
+			continue;
+		}
+		words.push(token);
+		if (token === 'OR' || token === 'AND') {
+			if (needsTerm) return {error: 'syntax'};
+			needsTerm = expression = true;
+		} else if (token === 'NOT') {
+			if (negative) return {error: 'syntax'};
+			needsTerm = negative = expression = true;
+		} else {
+			if (token.includes('"')) {
+				if (
+					!/^"(?:\\.|[^"\\])+"$/.test(token) ||
+					!token.slice(1, -1).trim()
+				)
+					return {error: 'syntax'};
+				expression = true;
+			}
+			count++;
+			negative = needsTerm = false;
+		}
+	}
+	if ((words.length && needsTerm) || (expression && count > 32))
+		return {error: 'syntax'};
+	if (filters.semantic && (expression || !words.length))
+		return {error: 'keyword'};
+	return {text: terms.length ? words.join(' ') : query, typed, terms};
 }

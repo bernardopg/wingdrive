@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useExplorer } from "./context";
 import type { SearchFilters, SearchScope } from "./context";
 import {
-	SEARCH_CONTENT_KINDS,
+	SEARCH_CONTENT_KINDS, parseSearch,
 	SEARCH_DATE_PRESETS,
 	SEARCH_SIZE_PRESETS,
 } from "./hooks/searchQuery";
@@ -23,7 +23,8 @@ function toggle<T>(list: readonly T[], value: T): T[] {
 export function SearchToolbar({ onClear }: { onClear: () => void }) {
 	const { t } = useTranslation("explorer");
 	const explorer = useExplorer();
-	const { availability } = useSearchAvailability(explorer.currentPath, true);
+	const pinned = explorer.mode.type === "search" ? explorer.mode.pinned : undefined;
+	const { availability } = useSearchAvailability(pinned ?? explorer.currentPath, true);
 	const { searchScopeFallback, totalFound, facets, searchPending } = useExplorerFiles();
 	const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -35,7 +36,8 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 	const status = scope === "library" || searchScopeFallback ? "library" : availability;
 	const keywordOnly = status === "unindexed" || status === "unknown";
 	const filters = explorer.searchFilters;
-	const activeKinds = filters.contentTypes ?? [];
+	const parsed = parseSearch(explorer.mode.query, keywordOnly ? {...filters, semantic:false} : filters);
+ const activeKinds = filters.contentTypes ?? [];
 	const activeExtensions = filters.fileTypes ?? [];
 	const hiddenOn = filters.includeHidden ?? explorer.viewSettings.showHiddenFiles;
 	const activeCount =
@@ -73,6 +75,8 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 	return (
 		<div className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-sidebar-line/30 bg-sidebar-box/10">
 			<div className="flex flex-wrap items-center gap-2 px-3 py-2">
+				{pinned && "Physical" in pinned && <code className="break-all text-xs">{pinned.Physical.path}</code>}
+				{"error" in parsed ? <span role="alert" className="text-xs text-red-400">{t(`search.operators.${parsed.error}`)}</span> : parsed.terms.map(term => <code className="text-xs" key={term}>{term}</code>)}
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="text-xs font-medium text-sidebar-ink-dull">
 						{t("search.searchIn")}

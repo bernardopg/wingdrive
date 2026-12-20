@@ -1,7 +1,7 @@
 ---
 id: CORE-009
 title: "Keep manual collections stable across moves"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: CORE-000
 priority: Medium
@@ -9,7 +9,7 @@ tags: [core, vdfs, collections, organization]
 whitepaper: Section 4.1
 milestone: M5
 sprint: S11
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 depends_on: [SRCH-002]
 ---
 
@@ -21,7 +21,7 @@ Prerequisites: [SRCH-002](../interface/SRCH-002-save-and-reuse-explorer-searches
 
 ## Acceptance test
 
-- [ ] Rename and move a member, then remove the collection. The file remains intact and membership never leaks to a second library.
+- [x] Rename and move a member, then remove the collection. The file remains intact and membership never leaks to a second library.
 
 ## Engineering notes and existing criteria
 
@@ -38,7 +38,7 @@ Implement the ability for users to save selections of files into persistent coll
 
 ## Acceptance Criteria
 
-- [ ] A user can create a new collection.
-- [ ] A user can add files and directories to a collection.
-- [ ] A user can view the contents of a collection.
-- [ ] A user can remove items from a collection.
+- [x] A user can create a new collection.
+- [x] A user can add files and directories to a collection.
+- [x] A user can view the contents of a collection.
+- [x] A user can remove items from a collection.

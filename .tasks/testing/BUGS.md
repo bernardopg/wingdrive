@@ -1,5 +1,9 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Filename order before pagination on Linux, 2026-12-20
+
+- SRCH-001. In a disposable deep index, request ascending names for `"ledger report" AND NOT old OR invoice`. Both the CLI and background response returned ledger report before invoice. The materializer honored relevance but kept candidate order for other fields. The workspace replay now checks expected names independently before comparing IDs.
+
 ## Directory restart on Linux, 2026-12-20
 
 - JOB-003. Copy a folder to a new destination, pause after the first files arrive, restart the daemon and resume. The old daemon treated its own partially written destination as a drop target, creating an extra nested folder. The first files also generated two completion callbacks.

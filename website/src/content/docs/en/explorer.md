@@ -60,6 +60,20 @@ The search bar looks across every indexed location. Refine results by **kind**, 
 <figcaption>Search with filters. Counts cover every match.</figcaption>
 </figure>
 
+### Combine terms and filters
+
+Try `"tax report" AND NOT old OR invoice`. The quotes keep spaces together. AND joins terms before OR, so this also finds invoices that do not contain “tax report”. Use uppercase operators. Inside quotes, type \" for a literal quote. Expressions match file names including extensions. Switch to keyword search before combining terms this way.
+
+Add `kind:image`, `size:1MB..5MB` or `date:2026-01-01..` to filter the entire expression. Dates use UTC modification time. Both limits are inclusive. A kilobyte is 1,024 bytes. Remove a conflicting filter before applying a range.
+
+### Searches and collections
+
+Open the bookmarks button next to Search. Enter a name to save the current search or create a collection from selected files and folders. To rename one, enter the new name and choose Rename. A saved search keeps its original sort, filters and indexed root. If that root is unavailable, reconnect it or save a replacement from another folder.
+
+A collection stores entry IDs. Open it to resolve current paths or remove an unavailable member. Deleting a collection leaves the files in place. These lists stay in the current library database on this device.
+
+Recent searches start disabled. Choose how many to retain, then press Enter in the search field to remember a query. Use the recent searches list with the arrow keys. Clearing it affects only the open library. Turning history off also clears it. Locked libraries must be opened before their lists are available.
+
 ## Tabs, dual pane and terminal
 
 - **Tabs**: Ctrl+T opens one, Ctrl+W closes it, Ctrl+Shift+T reopens the last.

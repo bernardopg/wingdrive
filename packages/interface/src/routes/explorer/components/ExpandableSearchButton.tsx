@@ -8,6 +8,7 @@ interface ExpandableSearchButtonProps {
 	value: string;
 	onChange: (value: string) => void;
 	onClear: () => void;
+ onSubmit?: () => void;
 	placeholder?: string;
 	onExpandedChange?: (expanded: boolean) => void;
 }
@@ -16,6 +17,7 @@ export function ExpandableSearchButton({
 	value,
 	onChange,
 	onClear,
+ onSubmit,
 	placeholder,
 	onExpandedChange,
 }: ExpandableSearchButtonProps) {
@@ -77,7 +79,7 @@ export function ExpandableSearchButton({
 	};
 
 	return (
-		<div ref={containerRef} data-search-open={isExpanded ? "" : undefined}>
+		<div onKeyDownCapture={(e)=>{if(e.key==='Enter' && !e.nativeEvent.isComposing && e.target===inputRef.current) onSubmit?.();}} ref={containerRef} data-search-open={isExpanded ? "" : undefined}>
 			<motion.div
 				animate={{
 					width: isExpanded ? 256 : 32, // w-64 = 256px, button = 32px

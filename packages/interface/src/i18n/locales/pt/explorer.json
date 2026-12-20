@@ -162,6 +162,36 @@
 		"groupItems": "Mostrar em grupos"
 	},
 	"search": {
+		"libraryTools": {
+			"title": "Buscas e coleções",
+			"name": "Novo nome",
+			"close": "Fechar",
+			"save": "Salvar busca atual",
+			"rename": "Renomear",
+			"deleteSearch": "Excluir busca",
+			"deleteCollection": "Excluir apenas a coleção",
+			"add": "Adicionar seleção",
+			"remove": "Remover da coleção",
+			"missing": "Item ausente",
+			"unavailable": "Biblioteca ou item indisponível",
+			"more": "Mostrar mais",
+			"reload": "Recarregar",
+			"repair": "Confira a busca e reabra a pasta indexada. Para corrigir o escopo, salve uma nova busca na pasta correta.",
+			"writeError": "Não foi possível salvar. Recarregue e tente de novo.",
+			"history": "Manter buscas confirmadas com Enter",
+			"recent": "Buscas recentes",
+			"clear": "Limpar histórico",
+			"off": "Desativar e limpar",
+			"help": "Use AND, OR, NOT ou \"frase exata\". Experimente kind:image size:1MB.. date:2026-01-01..",
+			"create_one": "Criar coleção com {{count}} item",
+			"create_other": "Criar coleção com {{count}} itens"
+		},
+		"operators": {
+			"syntax": "Confira as aspas, os operadores e os tipos de arquivo. Use até 32 termos.",
+			"conflict": "Remova o filtro conflitante ou o operador repetido.",
+			"range": "Confira o intervalo. Use size:1KB..2MB ou date:2026-01-01..",
+			"keyword": "Use a busca por palavras-chave para esta expressão."
+		},
 		"availability": {
 			"checking": "Verificando o índice da pasta…",
 			"library": "A busca na biblioteca usa arquivos indexados. A cobertura de texto varia por local.",

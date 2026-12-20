@@ -60,6 +60,20 @@ A barra de pesquisa busca em todas as localizações indexadas. Refine os result
 <figcaption>Pesquisa com filtros. As contagens cobrem todos os resultados.</figcaption>
 </figure>
 
+### Combine termos e filtros
+
+Experimente `"relatório fiscal" AND NOT antigo OR fatura`. As aspas preservam os espaços. O AND agrupa os termos antes do OR. Assim, a busca também encontra faturas sem “relatório fiscal” no nome. Use operadores em maiúsculas. Dentro das aspas, digite \" para incluir uma aspa literal. As expressões comparam nomes de arquivo com extensão. Use a busca por palavras-chave para combinar termos dessa forma.
+
+Acrescente `kind:image`, `size:1MB..5MB` ou `date:2026-01-01..` para filtrar toda a expressão. A data considera a última modificação em UTC. Os dois limites são inclusivos. Um quilobyte equivale a 1.024 bytes. Remova filtros conflitantes antes de aplicar um intervalo.
+
+### Buscas e coleções
+
+Abra o botão de marcadores ao lado da busca. Digite um nome para salvar a busca atual ou criar uma coleção com os arquivos e pastas selecionados. Para renomear, digite o novo nome e escolha Renomear. A busca salva preserva a ordenação, os filtros e a raiz indexada. Se a raiz estiver indisponível, reconecte a unidade ou salve outra busca na pasta desejada.
+
+A coleção guarda os identificadores dos itens. Abra a coleção para consultar os caminhos atuais ou remover um membro indisponível. Excluir a coleção mantém os arquivos intactos. Essas listas ficam no banco da biblioteca atual neste dispositivo.
+
+O histórico começa desativado. Escolha quantas buscas manter e pressione Enter no campo de busca para registrar uma consulta. Use as setas para navegar pelas buscas recentes. Limpar o histórico afeta só a biblioteca aberta. Desativá-lo também apaga a lista. Desbloqueie a biblioteca para consultar as listas.
+
 ## Abas, painel duplo e terminal
 
 - **Abas**: Ctrl+T abre uma, Ctrl+W fecha e Ctrl+Shift+T reabre a última.

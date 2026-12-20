@@ -1539,6 +1539,21 @@ export type EventSeverity =
 /**  Error condition */
 "error";
 
+export type ExplorerSearchDefinition = {
+	name: string,
+	text: string,
+	root?: WingPath | null,
+	location_id?: string | null,
+	folder: boolean,
+	sort_by: string,
+	direction: SortDirection,
+	filters: SearchFilters,
+	semantic: boolean,
+	by_topic: boolean,
+	size_preset?: string | null,
+	date_preset?: string | null,
+};
+
 /**  Statistics about what was exported */
 export type ExportStats = {
 	entries: number,
@@ -3189,6 +3204,11 @@ export type LoggingConfigOutput = {
 	main_filter: string,
 };
 
+export type ManualCollection = {
+	name: string,
+	members: string[],
+};
+
 /**  Input for media listing */
 export type MediaListingInput = {
 	/**  The directory path to list media for */
@@ -4159,6 +4179,22 @@ export type SearchTagsOutput = {
 	query: string,
 	/**  Applied filters */
 	filters: TagSearchFilters,
+};
+
+export type SearchWorkspace = {
+	library_id: string,
+	version: number,
+	revision: number,
+	saved: ExplorerSearchDefinition[],
+	collections: ManualCollection[],
+	history_limit: number,
+	recent: string[],
+};
+
+export type SearchWorkspaceQuery = null;
+
+export type SearchWorkspaceRevision = {
+	revision: number,
 };
 
 export type SerializablePairingState = "Idle" | "GeneratingCode" | "Broadcasting" | "Scanning" | "WaitingForConnection" | "Connecting" | "Authenticating" | "ExchangingKeys" | "AwaitingConfirmation" | "EstablishingSession" | "ChallengeReceived" | "ResponsePending" | "ResponseSent" | "Completed" | { Failed: {
@@ -5801,6 +5837,7 @@ export type LibraryAction =
   |  { type: 'metadata.set_favorite'; input: SetFavoriteInput; output: SetFavoriteOutput }
   |  { type: 'network.wingdrop.send'; input: WingdropSendInput; output: JobReceipt }
   |  { type: 'search.cancel'; input: SearchCancelInput; output: SearchCancelOutput }
+  |  { type: 'search.save_workspace'; input: SearchWorkspace; output: SearchWorkspaceRevision }
   |  { type: 'search.start'; input: SearchStartInput; output: SearchReceipt }
   |  { type: 'sources.create'; input: CreateSourceInput; output: CreateSourceOutput }
   |  { type: 'sources.delete'; input: DeleteSourceInput; output: DeleteSourceOutput }
@@ -5896,6 +5933,7 @@ export type LibraryQuery =
   |  { type: 'redundancy.summary'; input: RedundancySummaryInput; output: RedundancySummaryOutput }
   |  { type: 'search.files'; input: FileSearchInput; output: FileSearchOutput }
   |  { type: 'search.results'; input: SearchResultsInput; output: SearchSnapshot }
+  |  { type: 'search.workspace'; input: SearchWorkspaceQuery; output: SearchWorkspace }
   |  { type: 'sources.config'; input: GetSourceConfigInput; output: SourceConfig }
   |  { type: 'sources.get'; input: GetSourceInput; output: SourceInfo }
   |  { type: 'sources.get_item'; input: GetSourceItemInput; output: SourceItem }
@@ -6017,6 +6055,7 @@ export const WIRE_METHODS = {
     'metadata.set_favorite': 'action:metadata.set_favorite.input',
     'network.wingdrop.send': 'action:network.wingdrop.send.input',
     'search.cancel': 'action:search.cancel.input',
+    'search.save_workspace': 'action:search.save_workspace.input',
     'search.start': 'action:search.start.input',
     'sources.create': 'action:sources.create.input',
     'sources.delete': 'action:sources.delete.input',
@@ -6112,6 +6151,7 @@ export const WIRE_METHODS = {
     'redundancy.summary': 'query:redundancy.summary',
     'search.files': 'query:search.files',
     'search.results': 'query:search.results',
+    'search.workspace': 'query:search.workspace',
     'sources.config': 'query:sources.config',
     'sources.get': 'query:sources.get',
     'sources.get_item': 'query:sources.get_item',

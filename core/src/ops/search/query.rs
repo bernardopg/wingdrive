@@ -100,8 +100,7 @@ impl FileSearchQuery {
 		let index_type = self.determine_index_type(&context, db.conn()).await?;
 
 		tracing::info!(
-			"Search query: '{}', scope: {:?}, index: {:?}, mode: {:?}, limit: {}, offset: {}",
-			self.input.query,
+			"Search scope: {:?}, index: {:?}, mode: {:?}, limit: {}, offset: {}",
 			self.input.scope,
 			index_type,
 			self.input.mode,
@@ -226,7 +225,12 @@ impl FileSearchQuery {
 
 		// Use FTS5 for high-performance text search
 		let fts_query = self.build_fts5_query();
-		let mut fts_results = self.execute_fts5_search(db, &fts_query).await?;
+		let expression = super::expression::Expression::parse(&self.input.query)?;
+		let mut fts_results = if expression.is_some() {
+			Vec::new()
+		} else {
+			self.execute_fts5_search(db, &fts_query).await?
+		};
 
 		// Prefix matches can be displayed while SQLite scans for mid-word matches.
 		if let Some(publish) = preview {
@@ -249,7 +253,8 @@ impl FileSearchQuery {
 				}
 			}
 		}
-		self.append_substring_matches(db, &mut fts_results).await?;
+		self.append_substring_matches(db, &mut fts_results, expression.as_ref())
+			.await?;
 		self.materialize(db, &fts_query, fts_results, self.input.pagination.limit)
 			.await
 	}
@@ -296,7 +301,7 @@ impl FileSearchQuery {
 			&& context.is_none()
 			&& std::env::var_os("WINGDRIVE_SEARCH_VECTORS").is_some();
 		let mut names = Vec::new();
-		let rows = entry::Entity::find()
+		let mut matching_entries = entry::Entity::find()
 			.select_only()
 			.column(entry::Column::Id)
 			.column(entry::Column::Name)
@@ -306,11 +311,20 @@ impl FileSearchQuery {
 			.column(content_identity::Column::KindId)
 			.join(JoinType::LeftJoin, entry::Relation::ContentIdentity.def())
 			.filter(entry::Column::Id.is_in(fts_results.iter().map(|(id, _)| *id)))
-			.filter(self.structured_filters())
+			.filter(self.structured_filters());
+		let ordered = !matches!(self.input.sort.field, SortField::Relevance);
+		if ordered {
+			matching_entries = self.order_entries(matching_entries);
+		}
+		let rows = matching_entries
 			.into_tuple::<(i32, String, Option<String>, i64, DateTime<Utc>, Option<i32>)>()
 			.all(db)
 			.await?;
+		let mut positions = std::collections::HashMap::new();
 		for (id, name, extension, size, modified_at, kind_id) in rows {
+			if ordered {
+				positions.insert(id, positions.len());
+			}
 			let semantic = context.as_ref().map(|model| model.similarity(&name));
 			if use_vectors {
 				names.push((id, name));
@@ -369,7 +383,9 @@ impl FileSearchQuery {
 				Some((id, score))
 			})
 			.collect();
-		if ranked {
+		if ordered {
+			candidates.sort_unstable_by_key(|(id, _)| positions[id]);
+		} else if ranked {
 			candidates.sort_by(|(a, left), (b, right)| {
 				let order = left.final_score.total_cmp(&right.final_score);
 				let order = if matches!(self.input.sort.direction, SortDirection::Asc) {
@@ -989,6 +1005,22 @@ impl FileSearchQuery {
 		let mut query = entry::Entity::find().filter(entry::Column::VolumeId.is_not_null());
 
 		query = query.filter(self.structured_filters());
+		if let SearchScope::Path { path } = &self.input.scope {
+			let path = path
+				.path()
+				.ok_or_else(|| QueryError::Internal("Unsupported folder scope".into()))?;
+			query = query.filter(
+				entry::Column::ParentId.in_subquery(
+					sea_orm::sea_query::Query::select()
+						.column(directory_paths::Column::EntryId)
+						.from(directory_paths::Entity)
+						.cond_where(super::filters::directory_subtree_condition(
+							&path.to_string_lossy(),
+						))
+						.to_owned(),
+				),
+			);
+		}
 
 		if let Some(root) = self.location_scope_root(db).await? {
 			query = query.filter(
@@ -1016,21 +1048,8 @@ impl FileSearchQuery {
 		Ok(query)
 	}
 
-	/// Execute fast search without FTS (for empty queries like recents view)
-	async fn execute_fast_search_no_fts(
-		&self,
-		db: &DatabaseConnection,
-	) -> QueryResult<Vec<crate::ops::search::output::FileSearchResult>> {
+	fn order_entries(&self, mut query: Select<entry::Entity>) -> Select<entry::Entity> {
 		use crate::ops::search::sorting::SortBuilder;
-
-		tracing::info!(
-			"Executing fast search without FTS (empty query), sorting by {:?}",
-			self.input.sort.field
-		);
-
-		let mut query = self.no_fts_query(db).await?;
-
-		// Apply sorting
 		let sort_builder = SortBuilder::new().apply_sort(&self.input.sort);
 		for (column, order) in sort_builder.build() {
 			match column.as_str() {
@@ -1042,7 +1061,22 @@ impl FileSearchQuery {
 				_ => {}
 			}
 		}
-		query = query.order_by(entry::Column::Id, sea_orm::Order::Desc);
+		query.order_by(entry::Column::Id, sea_orm::Order::Desc)
+	}
+
+	/// Execute fast search without FTS (for empty queries like recents view)
+	async fn execute_fast_search_no_fts(
+		&self,
+		db: &DatabaseConnection,
+	) -> QueryResult<Vec<crate::ops::search::output::FileSearchResult>> {
+		tracing::info!(
+			"Executing fast search without FTS (empty query), sorting by {:?}",
+			self.input.sort.field
+		);
+
+		let mut query = self.no_fts_query(db).await?;
+
+		query = self.order_entries(query);
 
 		// Apply pagination
 		query = query
@@ -1274,11 +1308,6 @@ impl FileSearchQuery {
 				let path_str = path.path().unwrap().to_string_lossy();
 				let (exact, like_pattern) =
 					crate::ops::search::filters::directory_subtree_patterns(&path_str);
-				tracing::info!(
-					"Path scope FTS5: query='{}', LIKE pattern='{}'",
-					query,
-					like_pattern
-				);
 				vec![
 					query.into(),
 					exact.into(),
@@ -1320,6 +1349,7 @@ impl FileSearchQuery {
 		&self,
 		db: &DatabaseConnection,
 		results: &mut Vec<(i32, f64)>,
+		expression: Option<&super::expression::Expression>,
 	) -> QueryResult<()> {
 		use sea_orm::Statement;
 
@@ -1327,62 +1357,41 @@ impl FileSearchQuery {
 		if query.is_empty() || results.len() >= FTS_MATCH_CAP as usize {
 			return Ok(());
 		}
-		let mut pattern = String::with_capacity(query.len() + 2);
-		pattern.push('%');
-		for c in query.chars() {
-			if matches!(c, '%' | '_' | '\\') {
-				pattern.push('\\');
-			}
-			pattern.push(c);
-		}
-		pattern.push('%');
-
-		// SQLite's LIKE ignores ASCII case, as the ephemeral search does.
-		let name = "(e.name || CASE WHEN e.extension IS NULL OR e.extension = '' \
-			THEN '' ELSE '.' || e.extension END)";
-		let limit = (FTS_MATCH_CAP as usize - results.len()).to_string();
-		let (sql, params): (String, Vec<sea_orm::Value>) = match &self.input.scope {
-			SearchScope::Location { .. } => (
-				format!(
-					"SELECT e.id FROM entries e \
-					JOIN entry_closure ec ON ec.descendant_id = e.id \
-					WHERE {name} LIKE ? ESCAPE '\\' \
-					AND ec.ancestor_id = ? AND ec.depth > 0 LIMIT ?"
-				),
-				vec![
-					pattern.into(),
+		let name = "(e.name || CASE WHEN e.extension IS NULL OR e.extension = '' THEN '' ELSE '.' || e.extension END)";
+		let mut params = Vec::new();
+		let predicate = if let Some(expr) = expression {
+			expr.predicate(name, &mut params)
+		} else {
+			params.push(query.to_ascii_lowercase().into());
+			format!("instr(lower({name}), ?) > 0")
+		};
+		let (join, scope) = match &self.input.scope {
+			SearchScope::Location { .. } => {
+				params.push(
 					self.location_scope_root(db)
 						.await?
 						.unwrap_or(NO_ENTRY)
 						.into(),
-					limit.into(),
-				],
-			),
+				);
+				(
+					"JOIN entry_closure ec ON ec.descendant_id = e.id",
+					"AND ec.ancestor_id = ? AND ec.depth > 0",
+				)
+			}
 			SearchScope::Path { path } if path.path().is_some() => {
 				let path_str = path.path().unwrap().to_string_lossy();
 				let (exact, like_pattern) =
 					crate::ops::search::filters::directory_subtree_patterns(&path_str);
+				params.extend([sea_orm::Value::from(exact), like_pattern.into()]);
 				(
-					format!(
-						"SELECT e.id FROM entries e \
-						JOIN directory_paths dp ON dp.entry_id = e.parent_id \
-						WHERE {name} LIKE ? ESCAPE '\\' \
-						AND (dp.path = ? OR dp.path LIKE ? ESCAPE '\\') LIMIT ?"
-					),
-					vec![
-						pattern.into(),
-						exact.into(),
-						like_pattern.into(),
-						limit.into(),
-					],
+					"JOIN directory_paths dp ON dp.entry_id = e.parent_id",
+					"AND (dp.path = ? OR dp.path LIKE ? ESCAPE '\\')",
 				)
 			}
-			_ => (
-				format!("SELECT e.id FROM entries e WHERE {name} LIKE ? ESCAPE '\\' LIMIT ?"),
-				vec![pattern.into(), limit.into()],
-			),
+			_ => ("", ""),
 		};
-
+		params.push(((FTS_MATCH_CAP as usize - results.len()) as i64).into());
+		let sql = format!("SELECT e.id FROM entries e {join} WHERE {predicate} {scope} LIMIT ?");
 		let rows = db
 			.query_all_raw(Statement::from_sql_and_values(
 				db.get_database_backend(),
@@ -1718,6 +1727,7 @@ impl FileSearchQuery {
 			path,
 			&self.input.filters,
 			&self.input.pagination,
+			&self.input.sort,
 			cache,
 			context.file_type_registry(),
 			library.id(),

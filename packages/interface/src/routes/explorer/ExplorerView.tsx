@@ -1,46 +1,43 @@
-import {useWingDriveClient} from '../../contexts/WingDriveContext';
-import {useSearchAvailability} from './hooks/useSearchAvailability';
-import {
-	ArrowLeft,
-	ArrowRight,
-	Info,
-	SquareSplitHorizontal,
-	Tag as TagIcon,
-	TerminalWindow
-} from '@phosphor-icons/react';
-import {useQueryClient} from '@tanstack/react-query';
-import {CircleButton, CircleButtonGroup} from '@wingdrive/primitives';
+import { ArrowLeft, ArrowRight, Bookmarks, Info, SquareSplitHorizontal, Tag as TagIcon, TerminalWindow } from '@phosphor-icons/react';
+import { useQueryClient } from '@tanstack/react-query';
+import { CircleButton, CircleButtonGroup } from '@wingdrive/primitives';
+import type { SearchWorkspace, SearchWorkspaceRevision } from '@wingdrive/ts-client';
 import clsx from 'clsx';
-import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {useNavigate} from 'react-router';
-import {useTabManager} from '../../components/TabManager';
-import {TopBarItem, TopBarPortal} from '../../TopBar';
-import {ExpandableSearchButton} from './components/ExpandableSearchButton';
-import {ExplorerStatusBar} from './components/ExplorerStatusBar';
-import {FolderFilterBar} from './components/FolderFilterBar';
-import {PathBar} from './components/PathBar';
-import {VirtualPathBar} from './components/VirtualPathBar';
-import {useExplorer, type ViewMode} from './context';
-import {useExplorerFiles} from './hooks/useExplorerFiles';
-import {MIN_SEARCH_LENGTH, SEARCH_DEBOUNCE_MS} from './hooks/searchQuery';
-import {useExternalFileDrop} from './hooks/useExternalFileDrop';
-import {useTerminalPanel} from './hooks/useTerminalPanel';
-import {useVirtualListing} from './hooks/useVirtualListing';
-import {SearchToolbar} from './SearchToolbar';
-import {closeDockedTerminalsExcept} from './terminal/dockedTerminals';
-import {localFolder} from './terminal/terminalFolder';
-import {SortMenu, SortMenuPanel} from './SortMenu';
-import {ViewModeMenu, ViewModeMenuPanel} from './ViewModeMenu';
-import {ColumnView} from './views/ColumnView';
-import {EmptyView} from './views/EmptyView';
-import {GridView} from './views/GridView';
-import {KnowledgeView} from './views/KnowledgeView';
-import {ListView} from './views/ListView';
-import {MediaView} from './views/MediaView';
-import {SearchView} from './views/SearchView';
-import {SizeView} from './views/SizeView';
-import {ViewSettings, ViewSettingsPanel} from './ViewSettings';
-import {useTranslation} from '../../i18n';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useTabManager } from '../../components/TabManager';
+import { useWingDriveClient } from '../../contexts/WingDriveContext';
+import { useTranslation } from '../../i18n';
+import { TopBarItem, TopBarPortal } from '../../TopBar';
+import { ExpandableSearchButton } from './components/ExpandableSearchButton';
+import { ExplorerStatusBar } from './components/ExplorerStatusBar';
+import { FolderFilterBar } from './components/FolderFilterBar';
+import { PathBar } from './components/PathBar';
+import { VirtualPathBar } from './components/VirtualPathBar';
+import { useExplorer, type ViewMode } from './context';
+import { MIN_SEARCH_LENGTH, parseSearch, SEARCH_DEBOUNCE_MS } from './hooks/searchQuery';
+import { remember } from './hooks/searchWorkspace';
+import { useExplorerFiles } from './hooks/useExplorerFiles';
+import { useExternalFileDrop } from './hooks/useExternalFileDrop';
+import { useSearchAvailability } from './hooks/useSearchAvailability';
+import { useTerminalPanel } from './hooks/useTerminalPanel';
+import { useVirtualListing } from './hooks/useVirtualListing';
+import { SearchLibrary } from './SearchLibrary';
+import { SearchToolbar } from './SearchToolbar';
+import { SortMenu, SortMenuPanel } from './SortMenu';
+import { closeDockedTerminalsExcept } from './terminal/dockedTerminals';
+import { localFolder } from './terminal/terminalFolder';
+import { ViewModeMenu, ViewModeMenuPanel } from './ViewModeMenu';
+import { ColumnView } from './views/ColumnView';
+import { EmptyView } from './views/EmptyView';
+import { GridView } from './views/GridView';
+import { KnowledgeView } from './views/KnowledgeView';
+import { ListView } from './views/ListView';
+import { MediaView } from './views/MediaView';
+import { SearchView } from './views/SearchView';
+import { SizeView } from './views/SizeView';
+import { ViewSettings, ViewSettingsPanel } from './ViewSettings';
+
 
 // xterm.js loads only when a terminal opens.
 const TerminalPanel = lazy(() => import('./terminal/TerminalPanel'));
@@ -75,7 +72,8 @@ export function ExplorerView() {
 		columnStack,
 		operationalPath,
 		setFolderFilter,
-		unfilteredFileCount,
+		searchFilters,
+ unfilteredFileCount,
 		listedFiles
 	} = useExplorer();
 
@@ -120,6 +118,8 @@ export function ExplorerView() {
 		closeDockedTerminalsExcept(tabIds.split('\n'));
 	}, [tabIds]);
 
+	const [toolsOpen,setToolsOpen]=useState(false);
+	const [historyError,setHistoryError]=useState(false);
 	const [searchValue, setSearchValue] = useState('');
 	const [searchOpen, setSearchOpen] = useState(false);
 	const client = useWingDriveClient();
@@ -148,7 +148,43 @@ export function ExplorerView() {
 		[enterSearchMode, exitSearchMode, mode.type]
 	);
 
+	async function commitHistory() {
+		const id = client.getCurrentLibraryId();
+		if (
+			!id ||
+			searchValue.trim().length < MIN_SEARCH_LENGTH ||
+			'error' in parseSearch(searchValue, searchFilters)
+		)
+			return;
+		try {
+			const state = await client.execute<null, SearchWorkspace>(
+				'query:search.workspace',
+				null,
+				id
+			);
+			if (
+				state.library_id !== id ||
+				!state.history_limit ||
+				client.getCurrentLibraryId() !== id
+			)
+				return;
+			const updated = remember(state, searchValue);
+			await client.execute<SearchWorkspace, SearchWorkspaceRevision>(
+				'action:search.save_workspace.input',
+				updated,
+				id
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ['search.workspace', id]
+			});
+		} catch {
+			if (client.getCurrentLibraryId() === id) setHistoryError(true);
+		}
+	}
+
 	const handleSearchClear = useCallback(() => {
+		setToolsOpen(false);
+		setHistoryError(false);
 		if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
 		searchTimerRef.current = null;
 		setSearchValue('');
@@ -278,7 +314,7 @@ export function ExplorerView() {
 							{currentView && (
 								<TopBarItem
 									id="virtual-path-bar"
-								label={t('topBar.path')}
+									label={t('topBar.path')}
 									priority="high"
 								>
 									<VirtualPathBar
@@ -296,17 +332,28 @@ export function ExplorerView() {
 								label={t('topBar.search')}
 								priority="high"
 							>
-								<ExpandableSearchButton
-									onExpandedChange={setSearchOpen}
-									placeholder={
-										currentPath
-											? t('search.inCurrentFolderPlaceholder')
-											: t('search.placeholder')
-									}
-									value={searchValue}
-									onChange={handleSearchChange}
-									onClear={handleSearchClear}
-								/>
+								<div className="flex items-center gap-1">
+									<CircleButton
+										icon={Bookmarks}
+										active={toolsOpen}
+										title={t('search.libraryTools.title')}
+										onClick={() => setToolsOpen((v) => !v)}
+									/>
+									<ExpandableSearchButton
+										onSubmit={() => void commitHistory()}
+										onExpandedChange={setSearchOpen}
+										placeholder={
+											currentPath
+												? t(
+														'search.inCurrentFolderPlaceholder'
+													)
+												: t('search.placeholder')
+										}
+										value={searchValue}
+										onChange={handleSearchChange}
+										onClear={handleSearchClear}
+									/>
+								</div>
 							</TopBarItem>
 							<TopBarItem
 								id="tag-mode"
@@ -360,7 +407,11 @@ export function ExplorerView() {
 							{terminal.supported && (
 								<TopBarItem
 									id="terminal-toggle"
-									label={t(terminal.visible ? 'contextMenu.hideTerminalPanel' : 'contextMenu.showTerminalPanel')}
+									label={t(
+										terminal.visible
+											? 'contextMenu.hideTerminalPanel'
+											: 'contextMenu.showTerminalPanel'
+									)}
 									priority="normal"
 									onClick={terminal.toggle}
 								>
@@ -368,7 +419,11 @@ export function ExplorerView() {
 										icon={TerminalWindow}
 										onClick={terminal.toggle}
 										active={terminal.visible}
-										title={t(terminal.visible ? 'contextMenu.hideTerminalPanel' : 'contextMenu.showTerminalPanel')}
+										title={t(
+											terminal.visible
+												? 'contextMenu.hideTerminalPanel'
+												: 'contextMenu.showTerminalPanel'
+										)}
 									/>
 								</TopBarItem>
 							)}
@@ -413,19 +468,40 @@ export function ExplorerView() {
 					viewMode === 'size' ? 'bg-transparent' : 'bg-app/80'
 				)}
 			>
+				{historyError && (
+					<p role="alert">{t('search.libraryTools.writeError')}</p>
+				)}
+				{toolsOpen && (
+					<SearchLibrary
+						onClose={() => setToolsOpen(false)}
+						onRestore={(text) => {
+							if (searchTimerRef.current)
+								clearTimeout(searchTimerRef.current);
+							searchTimerRef.current = null;
+							setSearchValue(text);
+						}}
+					/>
+				)}
 				{searchOpen && mode.type === 'browse' && (
-					<div role="status" className="px-3 py-1 text-xs text-sidebar-ink-dull">
+					<div
+						role="status"
+						className="text-sidebar-ink-dull px-3 py-1 text-xs"
+					>
 						{t(`search.availability.${availability}`)}
 					</div>
 				)}
-				{mode.type === 'search' && <SearchToolbar onClear={handleSearchClear} />}
-				{/* Each listing view filters itself; size and knowledge views are visualizations. */}
-				{mode.type === 'browse' && viewMode !== 'size' && viewMode !== 'knowledge' && (
-					<FolderFilterBar
-						shown={listedFiles.length}
-						total={unfilteredFileCount ?? listedFiles.length}
-					/>
+				{mode.type === 'search' && (
+					<SearchToolbar onClear={handleSearchClear} />
 				)}
+				{/* Each listing view filters itself; size and knowledge views are visualizations. */}
+				{mode.type === 'browse' &&
+					viewMode !== 'size' &&
+					viewMode !== 'knowledge' && (
+						<FolderFilterBar
+							shown={listedFiles.length}
+							total={unfilteredFileCount ?? listedFiles.length}
+						/>
+					)}
 				<div
 					className={clsx(
 						'flex-1',
@@ -441,7 +517,9 @@ export function ExplorerView() {
 								role="alert"
 							>
 								<p>
-									{t('errors.couldNotOpenLocation', {error: listingError.message})}
+									{t('errors.couldNotOpenLocation', {
+										error: listingError.message
+									})}
 								</p>
 								<button
 									onClick={() =>
@@ -456,7 +534,7 @@ export function ExplorerView() {
 							</div>
 						) : showListingLoading ? (
 							<div
-								className="flex h-full items-center justify-center text-sm text-ink-dull"
+								className="text-ink-dull flex h-full items-center justify-center text-sm"
 								role="status"
 							>
 								{t('statusBar.loading')}
