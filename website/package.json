@@ -8,7 +8,7 @@
 		"build": "bun run sync && astro build",
 		"preview": "astro preview",
 		"check": "astro check",
-		"assets": "bun scripts/prep-images.mjs && bun scripts/hero-points.mjs && bun scripts/make-icons.mjs"
+		"assets": "bun scripts/prep-images.mjs && bun scripts/hero-points.mjs && bun scripts/make-icons.mjs && bun scripts/blog-covers.mjs"
 	},
 	"dependencies": {
 		"@astrojs/sitemap": "3.7.8",

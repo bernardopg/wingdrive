@@ -10,6 +10,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 ### Added
 
 - Explorer shows index availability before you type and offers a shortcut to keyword search (#739).
+- Search the WingDrive blog by article text or topic and share filtered results. New bilingual guides explain indexing, search and file copy benchmarks (#742).
 
 ### Fixed
 

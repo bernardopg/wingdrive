@@ -1,0 +1,11 @@
+---
+import { cover, type Post } from "../lib/blog";
+interface Props { post: Post; large?: boolean }
+const { post, large } = Astro.props;
+---
+<img src={cover(post)} srcset={cover(post, 600) + " 600w, " + cover(post) + " 1200w"}
+	sizes={large ? "(max-width: 860px) 100vw, 820px" : "(max-width: 640px) 100vw, 520px"}
+	width="1200" height="630" loading={large ? "eager" : "lazy"} alt="" />
+<style>
+	img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line-strong); }
+</style>
