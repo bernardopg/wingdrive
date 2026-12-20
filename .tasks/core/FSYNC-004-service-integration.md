@@ -1,13 +1,13 @@
 ---
 id: FSYNC-004
 title: "Expose reviewed local mirrors in RPC, CLI and Explorer"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: FSYNC-000
 priority: High
 tags: [api, integration, routes, events]
 design_doc: docs/core/file-sync.mdx
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 related_tasks: [FSYNC-003]
 milestone: M4
 sprint: S09

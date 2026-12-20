@@ -1,5 +1,9 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Mirror history after restore on Linux, 2026-12-20
+
+- FSYNC-004. Replace a three-byte file in Explorer and restore generation 1. Its history changed from one copy and three bytes to zero. Recovery completed an already finished generation with default statistics. The integration test now compares the recorded counts before and after restore.
+
 ## Filename order before pagination on Linux, 2026-12-20
 
 - SRCH-001. In a disposable deep index, request ascending names for `"ledger report" AND NOT old OR invoice`. Both the CLI and background response returned ledger report before invoice. The materializer honored relevance but kept candidate order for other fields. The workspace replay now checks expected names independently before comparing IDs.

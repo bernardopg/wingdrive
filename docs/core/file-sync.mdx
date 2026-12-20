@@ -7,7 +7,45 @@ sidebarTitle: File Sync
 
 ## What works today
 
-The core implements **mirror** sync between two folders of the same device (`FileSyncService` in `core/src/service/file_sync/`). There is no RPC, CLI or UI for it yet (FSYNC-004).
+The core implements **mirror** sync between two folders of the same device (`FileSyncService` in `core/src/service/file_sync/`).
+
+## Manual folder mirrors
+
+Use **Folder mirrors** in Explorer or `wing sync mirror` with the same open
+library. Enter two absolute paths that the local device has indexed. The arrow
+points from the source to the destination. To fetch one indexed file, keep
+using `wing sync fetch ENTRY DIRECTORY`.
+
+```sh
+wing sync mirror create /data/photos /backup/photos
+wing sync mirror status
+wing sync mirror plan PAIR_UUID
+wing sync mirror confirm PAIR_UUID PLAN_UUID
+wing sync mirror status
+```
+
+Replace the placeholders with the pair and plan IDs in the JSON response.
+Use `edit PAIR_UUID false` to include files outside the index selection or
+`edit PAIR_UUID true` to honor index rules again. The latter is the default.
+Review all operations first. Confirm keeps extra destination files unless you
+explicitly add `--remove-target-only`. This moves them to recovery storage.
+Only one plan is current per library. A new preview replaces it. A restart,
+cancellation or confirmation invalidates the old plan ID.
+
+Use `cancel PAIR_UUID PLAN_UUID` to discard a preview or request cancellation
+at a write checkpoint. A copy in progress may have to finish before rollback.
+The progress count measures promoted and retained items. Wait for the final
+history entry. A successful confirmation response only acknowledges dispatch.
+Use `recover PAIR_UUID` after interruption or `recover PAIR_UUID RECEIPT_UUID`
+to undo a completed run. Use `disable PAIR_UUID` and `enable PAIR_UUID` to
+pause and resume a pair. `remove PAIR_UUID` forgets its history and leaves
+both folders in place.
+
+The library action `action:sync.mirror.input` takes a MirrorRequest.
+The query `query:sync.mirrors` returns the same MirrorStatus including the
+last 30 attempts per pair. A custom `mirror.changed` event signals lifecycle
+changes. Requery after a missed event. The CLI and Explorer share a plan only
+when connected to the same daemon and library.
 
 ### Review a local mirror
 
@@ -66,6 +104,16 @@ cargo test -p wing-core --lib service::file_sync::mirror::journal::tests
 The crash tests stop child processes at eight boundaries. A storage-full error
 is injected at the write boundary. The volume test swaps a directory under
 the same path. These fixtures do not simulate power loss or unplug hardware.
+
+Run the CLI regression as an unprivileged Linux user. It starts a temporary
+daemon, checks that a restart expires the plan, cancels an active run and
+denies write access to a destination subfolder to check rollback.
+
+```sh
+cargo build -p wing-core -p wing-cli --bin wing-daemon --bin wing
+python3 scripts/tests/manual_mirror.py
+bun test packages/interface/src/routes/explorer/explorerViews.test.tsx
+```
 
 ## Planned architecture
 
