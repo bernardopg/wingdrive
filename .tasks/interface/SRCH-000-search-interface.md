@@ -1,7 +1,7 @@
 ---
 id: SRCH-000
 title: "Make search scope and ranking visible"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: UI-000
 priority: Medium

@@ -6,7 +6,10 @@
 
 mod helpers;
 
-use std::time::Duration;
+use wing_core::service::file_sync::{
+	conduit::ConduitUpdate,
+	mirror::{Change, Cleanup},
+};
 
 use anyhow::Result;
 use helpers::IndexingHarnessBuilder;
@@ -15,8 +18,6 @@ use wing_core::{
 	infra::db::entities::{sync_conduit::SyncMode, sync_generation},
 	location::IndexMode,
 };
-
-const SYNC_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn last_generation(
 	library: &wing_core::library::Library,
@@ -65,17 +66,13 @@ async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
 		)
 		.await?;
 
-	let handle = service.sync_now(conduit.id).await?;
-	assert!(!handle.source_to_target.copy_job_ids.is_empty());
-	assert!(
-		handle.source_to_target.delete_job_id.is_none(),
-		"deletions wait for the copies"
-	);
-	assert!(
-		service.wait_for_sync(conduit.id, SYNC_TIMEOUT).await,
-		"sync never finished"
-	);
-
+	let preview = service.preview_mirror(conduit.id).await?;
+	assert_eq!(preview.summary().replacements, 1);
+	assert_eq!(preview.summary().removals, 4);
+	let receipt = service
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await?;
+	assert_eq!(receipt.stats.files_deleted, 3);
 	let root = target.path();
 	assert_eq!(
 		tokio::fs::read_to_string(root.join("a.txt")).await?,
@@ -122,6 +119,9 @@ async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
 	);
 
 	// The service indexed the target again while verifying, so a new plan is empty.
+	let repeat = service.preview_mirror(conduit.id).await?;
+	assert_eq!(repeat.summary().bytes_to_copy, 0);
+	assert_eq!(repeat.summary().removals, 0);
 	let plan = service.preview_sync(conduit.id).await?;
 	assert!(
 		plan.source_to_target.to_copy.is_empty() && plan.source_to_target.to_delete.is_empty(),
@@ -138,11 +138,23 @@ async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
 			.collect::<Vec<_>>()
 	);
 
+	assert!(
+		service
+			.recover_mirror(conduit.id, Some(receipt.restore_id))
+			.await?
+	);
+	assert_eq!(tokio::fs::read(root.join("a.txt")).await?, b"old");
+	assert_eq!(
+		tokio::fs::read(root.join("old/x.txt")).await?,
+		b"remove me too"
+	);
+	assert!(!root.join("docs").exists());
+	assert!(!service.recover_mirror(conduit.id, None).await?);
 	harness.shutdown().await
 }
 
 #[tokio::test]
-async fn a_failed_copy_stops_the_sync_before_any_deletion() -> Result<()> {
+async fn a_missing_indexed_source_stops_preview_before_any_deletion() -> Result<()> {
 	let harness = IndexingHarnessBuilder::new("mirror_sync_failed_copy")
 		.disable_watcher()
 		.build()
@@ -158,7 +170,7 @@ async fn a_failed_copy_stops_the_sync_before_any_deletion() -> Result<()> {
 
 	let source_handle = source.index("Source", IndexMode::Deep).await?;
 	let target_handle = target.index("Target", IndexMode::Deep).await?;
-	// The index still lists the file, so the plan copies it and the copy fails.
+	// The index still lists the file. A stale source cannot authorize cleanup.
 	tokio::fs::remove_file(source.path().join("vanishes.txt")).await?;
 
 	let service = harness.library.file_sync_service().unwrap();
@@ -172,29 +184,18 @@ async fn a_failed_copy_stops_the_sync_before_any_deletion() -> Result<()> {
 		)
 		.await?;
 
-	service.sync_now(conduit.id).await?;
-	assert!(
-		service.wait_for_sync(conduit.id, SYNC_TIMEOUT).await,
-		"sync never finished"
+	let error = service.preview_mirror(conduit.id).await.unwrap_err();
+	assert!(error.to_string().contains("Rescan"), "{error}");
+	assert!(target.path().join("extra.txt").exists());
+	assert_eq!(
+		service
+			.conduit_manager()
+			.get_conduit(conduit.id)
+			.await?
+			.total_syncs,
+		0
 	);
-
-	assert!(
-		target.path().join("extra.txt").exists(),
-		"nothing is deleted after a failed copy"
-	);
-	let conduit = service.conduit_manager().get_conduit(conduit.id).await?;
-	assert!(
-		conduit.last_sync_error.is_some(),
-		"the conduit records the failure"
-	);
-	assert_eq!(conduit.total_syncs, 0);
-	let generation = last_generation(&harness.library, conduit.id).await?;
-	assert!(
-		generation.verification_status.starts_with("failed:"),
-		"status = {}",
-		generation.verification_status
-	);
-	assert_eq!(generation.errors_encountered, 1);
+	assert!(last_generation(&harness.library, conduit.id).await.is_err());
 
 	// The conduit is free again.
 	assert!(!service.is_syncing(conduit.id).await);
@@ -293,8 +294,8 @@ async fn sync_waits_for_the_index_and_refuses_other_devices() -> Result<()> {
 		row.device_id = Set(harness.device_db_id);
 	})
 	.await?;
-	service.sync_now(conduit.id).await?;
-	assert!(service.wait_for_sync(conduit.id, SYNC_TIMEOUT).await);
+	let preview = service.preview_mirror(conduit.id).await?;
+	service.commit_mirror(preview, Cleanup::Keep).await?;
 	assert_eq!(
 		tokio::fs::read_to_string(target.path().join("a.txt")).await?,
 		"a"
@@ -306,5 +307,131 @@ async fn sync_waits_for_the_index_and_refuses_other_devices() -> Result<()> {
 		"verified"
 	);
 
+	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn reviewed_mirror_rejects_stale_trees_roots_and_rules() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("reviewed_mirror")
+		.disable_watcher()
+		.build()
+		.await?;
+	harness.library.init_file_sync_service()?;
+	let source = harness.create_test_location("source").await?;
+	let target = harness.create_test_location("target").await?;
+	source.write_file("a", "new").await?;
+	target.write_file("a", "old").await?;
+	source.write_file("conflict", "file").await?;
+	target.write_file("conflict/child", "protected").await?;
+	target.write_file("only", "preserve").await?;
+	let a = source.index("Source", IndexMode::Deep).await?;
+	let b = target.index("Target", IndexMode::Deep).await?;
+	let service = harness.library.file_sync_service().unwrap();
+	let id = service
+		.conduit_manager()
+		.create_conduit(
+			a.entry_id.unwrap(),
+			b.entry_id.unwrap(),
+			SyncMode::Mirror,
+			"manual".into(),
+		)
+		.await?
+		.id;
+	let root = target.path();
+	let digest = |base: &std::path::Path| {
+		let mut files = std::collections::BTreeMap::new();
+		let mut dirs = vec![base.to_owned()];
+		while let Some(dir) = dirs.pop() {
+			for f in std::fs::read_dir(dir).unwrap() {
+				let path = f.unwrap().path();
+				if path.is_dir() {
+					dirs.push(path.clone());
+				}
+				files.insert(
+					path.strip_prefix(base).unwrap().to_owned(),
+					path.is_file()
+						.then(|| blake3::hash(&std::fs::read(&path).unwrap())),
+				);
+			}
+		}
+		files
+	};
+	tokio::fs::create_dir(root.join("outside")).await?;
+	tokio::fs::write(root.join("outside/private"), b"local").await?;
+	let before = (digest(source.path()), digest(root));
+	let preview = service.preview_mirror(id).await?;
+	assert_eq!(before, (digest(source.path()), digest(root)));
+	assert_eq!(preview.summary().conflicts, 1);
+	assert_eq!(preview.summary().removals, 1);
+	assert!(preview
+		.summary()
+		.operations
+		.iter()
+		.any(|o| o.path.ends_with("outside") && matches!(o.change, Change::Excluded(_))));
+	assert_eq!(preview.summary().bytes_to_copy, 3);
+	assert!(preview
+		.summary()
+		.operations
+		.iter()
+		.any(|o| o.path.ends_with("child") && matches!(o.change, Change::Excluded(_))));
+	tokio::fs::rename(root.join("only"), root.join("renamed")).await?;
+	assert!(service
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await
+		.is_err());
+	tokio::fs::rename(root.join("renamed"), root.join("only")).await?;
+	let preview = service.preview_mirror(id).await?;
+	let moved = root.with_file_name("detached");
+	tokio::fs::rename(root, &moved).await?;
+	tokio::fs::create_dir_all(root.join("conflict")).await?;
+	tokio::fs::create_dir(root.join("outside")).await?;
+	for path in ["a", "conflict/child", "only", "outside/private"] {
+		tokio::fs::copy(moved.join(path), root.join(path)).await?;
+	}
+	assert!(service
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await
+		.is_err());
+	assert_eq!(before.1, digest(root));
+	let preview = service.preview_mirror(id).await?;
+	service
+		.conduit_manager()
+		.update_conduit(
+			id,
+			ConduitUpdate {
+				use_index_rules: Some(false),
+				..Default::default()
+			},
+		)
+		.await?;
+	assert!(service
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await
+		.is_err());
+	let preview = service.preview_mirror(id).await?;
+	tokio::fs::write(source.path().join("a"), "NEW").await?;
+	assert!(service
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await
+		.is_err());
+	assert_eq!(before.1, digest(root));
+	assert!(service.sync_now(id).await.is_err());
+	let preview = service.preview_mirror(id).await?;
+	let duplicate = service.preview_mirror(id).await?;
+	service.commit_mirror(preview, Cleanup::Keep).await?;
+	assert!(service
+		.commit_mirror(duplicate, Cleanup::RetainAndRemove)
+		.await
+		.is_err());
+	assert_eq!(
+		tokio::fs::read(root.join("outside/private")).await?,
+		b"local"
+	);
+	assert_eq!(tokio::fs::read(root.join("only")).await?, b"preserve");
+	assert_eq!(tokio::fs::read(root.join("a")).await?, b"NEW");
+	assert_eq!(
+		tokio::fs::read(root.join("conflict/child")).await?,
+		b"protected"
+	);
 	harness.shutdown().await
 }

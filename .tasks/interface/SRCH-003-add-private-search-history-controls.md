@@ -1,7 +1,7 @@
 ---
 id: SRCH-003
 title: "Control private search history"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SRCH-000
 priority: Medium

@@ -12,6 +12,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 
 - Explorer shows index availability before you type and offers a shortcut to keyword search (#739).
 - Search the WingDrive blog by article text or topic and share filtered results. New bilingual guides explain indexing, search and file copy benchmarks (#742).
+- The local mirror service previews changes and retains previous versions for recovery. Removing target-only files requires separate approval (#744).
 
 ### Fixed
 - Explorer respects the selected sort order before paging and keeps filter-only searches inside the chosen folder (#743).

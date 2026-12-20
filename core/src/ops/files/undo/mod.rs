@@ -252,7 +252,7 @@ async fn rename_no_replace_io(source: &Path, destination: &Path) -> std::io::Res
 /// Linux refuses atomically, so an item that appears between the checks and
 /// the rename is never overwritten. Elsewhere, and on filesystems without
 /// that flag, a check right before the rename narrows the window.
-fn rename_no_replace_blocking(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_no_replace_blocking(source: &Path, destination: &Path) -> std::io::Result<()> {
 	#[cfg(target_os = "linux")]
 	{
 		use std::os::unix::ffi::OsStrExt;

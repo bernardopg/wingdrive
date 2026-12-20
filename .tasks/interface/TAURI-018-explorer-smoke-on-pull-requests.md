@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [tauri, explorer, testing, ci, playwright, partial]
 related_tasks: [CORE-021, TAURI-006, COV-08, COV-11]
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 6.4
 ---
 
@@ -54,7 +54,7 @@ smokes in `release.yml` and `windows-bundle.yml`.
 
 - [x] A pull request that breaks the Explorer listing fails this job (checked with a deliberate
       break on a throwaway branch: #565, 2026-11-28).
-- [ ] 10 scheduled runs in a row pass on `main` after CORE-021 is fixed.
+- [x] 10 scheduled runs in a row pass on `main` after CORE-021 is fixed.
 - [ ] The job is a required check on `main`.
 
 ## Progress
@@ -102,3 +102,6 @@ run passes.
 ## Sprint (2026-12-02)
 
 Carried over from S05, which ended on 2026-11-25, to S06.
+
+2026-12-20: The last ten scheduled Explorer smoke jobs passed. The effective
+main rules still omit Explorer smoke. See docs/ci/m3-m4-audit.md for run IDs.

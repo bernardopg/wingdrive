@@ -19,6 +19,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::fs;
 use uuid::Uuid;
+use wing_core::service::file_sync::mirror::Cleanup;
 use wing_core::{
 	infra::db::entities::{entry, sync_conduit},
 	Core,
@@ -326,23 +327,14 @@ async fn test_mirror_sync_empty_to_empty() {
 		.await
 		.unwrap();
 
-	// Trigger sync
-	let handle = file_sync.sync_now(conduit.id).await.unwrap();
-
-	println!("✓ Mirror sync completed for empty directories");
-	println!("  Generation: {}", handle.generation);
-	println!(
-		"  Copy jobs: {}",
-		handle.source_to_target.copy_job_ids.len()
-	);
-	println!(
-		"  Delete job: {:?}",
-		handle.source_to_target.delete_job_id.is_some()
-	);
-
-	// Verify no jobs were created (nothing to sync)
-	assert!(handle.source_to_target.copy_job_ids.is_empty());
-	assert!(handle.source_to_target.delete_job_id.is_none());
+	let preview = file_sync.preview_mirror(conduit.id).await.unwrap();
+	assert!(preview.summary().operations.is_empty());
+	let receipt = file_sync
+		.commit_mirror(preview, Cleanup::Keep)
+		.await
+		.unwrap();
+	assert_eq!(receipt.stats.files_copied, 0);
+	assert_eq!(receipt.stats.files_deleted, 0);
 }
 
 #[tokio::test]
@@ -377,30 +369,13 @@ async fn test_mirror_sync_with_files() {
 		.await
 		.unwrap();
 
-	// Trigger sync
-	let handle = file_sync.sync_now(conduit.id).await.unwrap();
-
-	println!("✓ Mirror sync started with files");
-	println!("  Source files: 2 (file1.txt, file2.txt)");
-	println!("  Target files: 0");
-	println!("  Generation: {}", handle.generation);
-	println!(
-		"  Copy jobs created: {}",
-		handle.source_to_target.copy_job_ids.len()
-	);
-
-	// Verify copy job was created
-	assert!(!handle.source_to_target.copy_job_ids.is_empty());
-
-	// The monitor marks the generation complete once it stops tracking the sync
-	let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
-	while file_sync.is_syncing(conduit.id).await {
-		assert!(
-			tokio::time::Instant::now() < deadline,
-			"sync never finished"
-		);
-		tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-	}
+	let preview = file_sync.preview_mirror(conduit.id).await.unwrap();
+	assert_eq!(preview.summary().bytes_to_copy, 300);
+	let receipt = file_sync
+		.commit_mirror(preview, Cleanup::Keep)
+		.await
+		.unwrap();
+	assert_eq!(receipt.stats.files_copied, 2);
 
 	// The files landed in the target
 	let target_dir = setup._temp_dir.path().join("target_dir");
@@ -466,27 +441,14 @@ async fn test_sync_resolver_calculates_operations() {
 		.await
 		.unwrap();
 
-	// Calculate operations
-	let handle = file_sync.sync_now(conduit.id).await.unwrap();
-
-	println!("✓ Sync resolver calculated operations");
-	println!("  Files in source: 2");
-	println!("  Files in target: 1");
-	println!("  Expected: Copy 2 files, Delete 1 file");
-	println!(
-		"  Copy jobs created: {}",
-		handle.source_to_target.copy_job_ids.len()
-	);
-
-	// Copies start at once; the deletion waits for them
-	assert!(!handle.source_to_target.copy_job_ids.is_empty());
-	assert!(handle.source_to_target.delete_job_id.is_none());
-	assert!(
-		file_sync
-			.wait_for_sync(conduit.id, std::time::Duration::from_secs(30))
-			.await
-	);
-
+	let preview = file_sync.preview_mirror(conduit.id).await.unwrap();
+	assert_eq!(preview.summary().removals, 1);
+	let receipt = file_sync
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await
+		.unwrap();
+	assert_eq!(receipt.stats.files_copied, 2);
+	assert_eq!(receipt.stats.files_deleted, 1);
 	let root = setup._temp_dir.path();
 	assert!(root.join("target/common.txt").exists());
 	assert!(root.join("target/source_only.txt").exists());
@@ -552,10 +514,11 @@ async fn test_cannot_sync_same_conduit_twice() {
 		.await
 		.unwrap();
 
-	// Start two syncs at once: only one may run
+	let a = file_sync.preview_mirror(conduit.id).await.unwrap();
+	let b = file_sync.preview_mirror(conduit.id).await.unwrap();
 	let (first, second) = tokio::join!(
-		file_sync.sync_now(conduit.id),
-		file_sync.sync_now(conduit.id)
+		file_sync.commit_mirror(a, Cleanup::Keep),
+		file_sync.commit_mirror(b, Cleanup::Keep)
 	);
 	let errors: Vec<String> = [first, second]
 		.into_iter()
@@ -595,14 +558,26 @@ async fn test_generation_tracking() {
 	assert_eq!(conduit.sync_generation, 0);
 
 	// First sync
-	let _handle1 = file_sync.sync_now(conduit.id).await.unwrap();
+	let _handle1 = file_sync
+		.commit_mirror(
+			file_sync.preview_mirror(conduit.id).await.unwrap(),
+			Cleanup::Keep,
+		)
+		.await
+		.unwrap();
 	tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
 
 	let conduit = conduit_manager.get_conduit(conduit.id).await.unwrap();
 	assert_eq!(conduit.sync_generation, 1);
 
 	// Second sync
-	let _handle2 = file_sync.sync_now(conduit.id).await.unwrap();
+	let _handle2 = file_sync
+		.commit_mirror(
+			file_sync.preview_mirror(conduit.id).await.unwrap(),
+			Cleanup::Keep,
+		)
+		.await
+		.unwrap();
 	tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
 
 	let conduit = conduit_manager.get_conduit(conduit.id).await.unwrap();

@@ -1,7 +1,7 @@
 ---
 id: SRCH-001
 title: "Parse search operators with clear errors"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: SRCH-000
 priority: Medium
