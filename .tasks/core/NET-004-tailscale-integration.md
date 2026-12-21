@@ -1,14 +1,14 @@
 ---
 id: NET-004
 title: "Verify private-network peer routing"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: NET-000
 priority: Medium
 tags: [networking, tailscale, p2p, discovery]
 milestone: M4
 sprint: S09
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 whitepaper: Section 4.5
 depends_on: [FSYNC-007]
 ---
