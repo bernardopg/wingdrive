@@ -673,6 +673,20 @@ impl JobHandler for FileCopyJob {
 
 			// What this item replaces is moved aside, not destroyed, so undo
 			// can bring it back. A folder written into a folder is a merge.
+			let receipt = match final_destination.as_local_path() {
+				Some(path) if self.options.verify_checksum && !is_move && !in_place => {
+					super::verified::begin(
+						&ctx,
+						index,
+						sources.len(),
+						&resolved_source,
+						path,
+						may_replace,
+					)
+					.await?
+				}
+				_ => None,
+			};
 			let mut merged = false;
 			let mut stash = None;
 			if may_replace && !in_place {
@@ -686,6 +700,10 @@ impl JobHandler for FileCopyJob {
 								Err(e) => {
 									let error =
 										format!("Could not set the existing file aside: {e}");
+									if let Some(row) = &receipt {
+										super::verified::settle(ctx.library(), row, false, false)
+											.await?;
+									}
 									failed_copies.push(CopyError {
 										source: resolved_source.path().cloned().unwrap_or_default(),
 										destination: dest_path.to_path_buf(),
@@ -712,6 +730,13 @@ impl JobHandler for FileCopyJob {
 				.await
 			{
 				Ok(bytes) => {
+					if let Some(row) = &receipt {
+						if !super::verified::settle(ctx.library(), row, true, false).await? {
+							return Err(JobError::execution(
+								"Destination could not be verified. Review both copies.",
+							));
+						}
+					}
 					// Mark source as complete (bytes/files already updated by callback)
 					progress_aggregator.complete_source();
 
@@ -833,6 +858,10 @@ impl JobHandler for FileCopyJob {
 						journal.unstash(kept).await;
 					}
 
+					if let Some(row) = &receipt {
+						super::verified::settle(ctx.library(), row, false, false).await?;
+					}
+
 					// A cancelled or paused job stops here. Counting the item as
 					// failed let the job carry on and finish as completed.
 					if super::strategy::is_interruption(&e) {
@@ -883,6 +912,12 @@ impl JobHandler for FileCopyJob {
 			if copied_count % 20 == 0 {
 				ctx.checkpoint().await?;
 			}
+		}
+
+		// Clients use the terminal job status as the receipt for a verified fetch.
+		if self.options.verify_checksum && copied_count == 0 && !failed_copies.is_empty() {
+			self.persist_job_state_to_db(&ctx).await?;
+			return Err(JobError::execution("No files could be copied and verified"));
 		}
 
 		// Phase 4: Complete

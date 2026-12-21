@@ -472,6 +472,19 @@ An initial catalog download records completion in `sync.db`. Reopening the libra
 
 For catalog recovery, rename an indexed file on A and edit shared metadata on both devices while disconnected. After reconnecting and restarting, check the resolved path and shared fields on both sides. Observe the sync event log for ten idle minutes. For receive failure testing, use synthetic files with known hashes and keep a distinct file at the destination. Interrupt the stream or exercise checksum rejection, then verify the previous bytes survived and the failed receive left no partial.
 
+### Replay a two-host fetch on Linux
+
+Build both executables on the sender. Choose a separate Linux host with a compatible CPU and runtime libraries, SSH key access, Python 3 and an executable temporary directory. Allow at least 1 GiB of temporary space on each host. The sender needs Python 3.11 or later.
+
+```sh
+cargo build --bin wing --bin wing-daemon
+python3 scripts/tests/two_host_fetch.py HOST_ALIAS
+```
+
+The replay copies the binaries to a private temporary directory on the receiver. It creates two isolated profiles, pairs them and joins a disposable library. It stops only those test daemons. After closing the sender, it reopens the receiver to test discovery from the persisted catalog without relying on a live connection. A recently disconnected peer can still appear online until the transport detects the disconnect.
+
+The replay distinguishes two identically named files, compares catalog metadata and SHA-256 digests, refuses an existing file with the wrong bytes and checks a rename without rescanning. It kills the sender after the receiver writes part of a 256 MiB file. The job must fail and remove the partial. A fresh request must succeed and a verified repeat must transfer zero bytes. The receiver publishes a verified pull without replacing a file that appeared after the initial conflict check.
+
 ### Portable volume identifiers
 
 A writable external volume can carry a `.wingdrive-volume-id` marker. Concurrent discovery publishes one marker atomically. Readers keep the original UUID once another host has created it. If the marker cannot be parsed, detection preserves it for recovery. The marker identifies the physical volume and does not by itself transfer catalog ownership or rebase its stored paths.

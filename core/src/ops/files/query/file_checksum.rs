@@ -74,7 +74,7 @@ impl LibraryQuery for FileChecksumQuery {
 	}
 }
 
-async fn remote_checksum(
+pub(crate) async fn remote_checksum(
 	context: &CoreContext,
 	peer: uuid::Uuid,
 	path: &Path,

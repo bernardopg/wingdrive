@@ -1464,3 +1464,8 @@ Encontrados ao rodar as correções num daemon isolado e no app Tauri de verdade
 - Causa: o gerenciador esperava 100 ms após o pedido em vez de aguardar o resultado da tarefa. O worker podia perder o cancelamento entre a leitura do sinal de cancelado e a publicação de que a tarefa estava rodando. A descoberta paralela também podia deixar subtarefas no runtime ao interromper o job.
 - Correção: coordenar a transição do worker com a sinalização de cancelamento, encerrar os workers da descoberta antes de devolver o erro de interrupção e aguardar o término real antes de apagar o registro do job.
 - Regressão: o teste exige a transição para `Cancelled` antes de remover a localização e verificar o banco.
+
+## Two-host fetch, 2026-12-20
+
+- FSYNC-007. Rename an indexed file while both peers are online. The source retained its entry UUID but the other catalog still used the previous name after a later insert arrived. Publish the committed watcher move through the same update path as file edits.
+- FSYNC-007. Kill the sender after the first 4 MiB of a verified 256 MiB pull. The receiver discarded the partial but reported the job as completed. A verified copy with failures and no successful files must fail.

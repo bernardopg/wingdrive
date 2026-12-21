@@ -11,6 +11,7 @@ pub mod output;
 pub mod routing;
 mod safety;
 pub mod strategy;
+pub(crate) mod verified;
 
 pub use job::{CopyError, CopyOptions, CopyProgress, FileCopyJob, MoveMode};
 pub use metadata::{CopyFileEntry, CopyFileStatus, CopyJobMetadata};

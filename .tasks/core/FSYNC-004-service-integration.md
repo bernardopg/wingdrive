@@ -1,7 +1,7 @@
 ---
 id: FSYNC-004
 title: "Expose reviewed local mirrors in RPC, CLI and Explorer"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: FSYNC-000
 priority: High

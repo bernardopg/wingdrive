@@ -1,7 +1,7 @@
 ---
 id: FSYNC-005
 title: "Bound scheduled sync and surface conflicts"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: FSYNC-000
 priority: Medium
