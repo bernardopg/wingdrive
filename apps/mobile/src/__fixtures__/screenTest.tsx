@@ -155,6 +155,7 @@ mock.module("@react-native-async-storage/async-storage", () => ({ default: async
 
 export const copyText = mock<(value: string) => void>();
 export const requestCamera = mock(async () => ({ granted: true }));
+let cameraUnavailable: (() => void) | undefined;
 let scanCode: ((result: { data: string }) => void) | undefined;
 
 mock.module("@react-native-clipboard/clipboard", () => ({ default: { setString: copyText } }));
@@ -163,10 +164,12 @@ mock.module("react-native-qrcode-svg", () => ({
 }));
 mock.module("expo-camera", () => ({
 	useCameraPermissions: () => [{ granted: false }, requestCamera],
-	CameraView: ({ onBarcodeScanned, children }: {
+	CameraView: ({ onBarcodeScanned, onMountError, children }: {
+		onMountError?: () => void;
 		onBarcodeScanned?: typeof scanCode;
 		children: ReactNode;
 	}) => {
+		cameraUnavailable = onMountError;
 		scanCode = onBarcodeScanned;
 		return <div>{children}</div>;
 	},
@@ -213,6 +216,12 @@ mock.module("react-native-reanimated", () => ({
 	interpolate: () => 0,
 	Extrapolation: { CLAMP: "clamp" },
 }));
+
+export function failCameraMount() {
+	const listener = cameraUnavailable;
+	if (!listener) throw new Error("No camera view mounted");
+	return act(async () => listener());
+}
 
 export function scanQR(...codes: string[]) {
 	const listener = scanCode;
@@ -303,6 +312,7 @@ export function registerScreen() {
 		alert.mockClear();
 		copyText.mockClear();
 		requestCamera.mockReset().mockResolvedValue({ granted: true });
+		cameraUnavailable = undefined;
 		scanCode = undefined;
 	});
 }

@@ -1,7 +1,7 @@
 ---
 id: MOB-005
 title: "Validate the effective release manifest"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: MOB-000
 priority: High

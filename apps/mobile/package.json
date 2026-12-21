@@ -3,6 +3,11 @@
 	"version": "3.16.1",
 	"private": true,
 	"main": "expo-router/entry",
+	"expo": {
+		"autolinking": {
+			"android": { "exclude": ["expo-camera"] }
+		}
+	},
 	"scripts": {
 		"start": "bunx expo start",
 		"android": "bunx expo run:android",

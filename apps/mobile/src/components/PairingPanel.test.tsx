@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { alert, copyText, requestCamera, scanQR, screen } from "../__fixtures__/screenTest";
+import { alert, copyText, failCameraMount, requestCamera, scanQR, screen } from "../__fixtures__/screenTest";
 import { registerScreenTest, mutate, mutations, queries, reset } from "../__fixtures__/screenClient";
 
 registerScreenTest();
@@ -49,6 +49,20 @@ describe("pairing panel", () => {
 		await screen.render(<PairingPanel isOpen initialMode="join" onClose={close} />);
 		expect(screen.text()).toContain("Failed to join");
 		expect(screen.text()).toContain("Pairing code expired");
+	});
+
+	test("keeps the manual pairing input when the camera cannot start", async () => {
+		await screen.render(<PairingPanel isOpen initialMode="join" onClose={close} />);
+		await screen.enter("brave-lion-sunset-river-eagle-mountain...", code);
+		await screen.enter("For cross-network pairing", "remote-node");
+		await screen.press("Scan QR Code");
+		await failCameraMount();
+		expect(screen.text()).not.toContain("Point camera at QR code");
+		expect(alert).toHaveBeenCalledWith("Camera Permission", "Camera unavailable. Enter the pairing code manually.");
+		expect(close).not.toHaveBeenCalled();
+		expect(mutate).not.toHaveBeenCalled();
+		await screen.press("Join");
+		expect(mutate).toHaveBeenCalledWith("network.pair.join", { code, node_id: "remote-node" }, undefined);
 	});
 
 	test("handles camera permission denial and accepts a valid scan after a malformed code", async () => {
