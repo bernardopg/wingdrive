@@ -191,6 +191,8 @@ pub enum RulerDecision {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct IndexerRuler {
+	#[serde(skip)]
+	custom: Option<Arc<(PathBuf, GlobSet)>>,
 	base: Arc<Vec<IndexerRule>>,
 	extra: Vec<IndexerRule>,
 }
@@ -198,6 +200,7 @@ pub struct IndexerRuler {
 impl Clone for IndexerRuler {
 	fn clone(&self) -> Self {
 		Self {
+			custom: self.custom.clone(),
 			base: Arc::clone(&self.base),
 			extra: Vec::new(),
 		}
@@ -208,6 +211,7 @@ impl IndexerRuler {
 	#[must_use]
 	pub fn new(rules: Vec<IndexerRule>) -> Self {
 		Self {
+			custom: None,
 			base: Arc::new(rules),
 			extra: Vec::new(),
 		}
@@ -218,6 +222,13 @@ impl IndexerRuler {
 		source: impl AsRef<Path> + Send,
 		metadata: &impl MetadataForIndexerRules,
 	) -> Result<RulerDecision, Error> {
+		if let Some(custom) = &self.custom {
+			if let Ok(relative) = source.as_ref().strip_prefix(&custom.0) {
+				if !relative.as_os_str().is_empty() && custom.1.is_match(relative) {
+					return Ok(RulerDecision::Reject);
+				}
+			}
+		}
 		let acceptance_per_rule_kind = self.apply_all(source, metadata).await?;
 		Ok(
 			if Self::reject_path(Path::new(""), metadata.is_dir(), &acceptance_per_rule_kind) {
@@ -692,7 +703,7 @@ pub static ONLY_IMAGES: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule
 	.expect("valid")],
 });
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct RuleToggles {
 	pub no_system_files: bool,
 	pub no_hidden: bool,
@@ -700,11 +711,15 @@ pub struct RuleToggles {
 	pub gitignore: bool,
 	pub only_images: bool,
 	pub no_dev_dirs: bool,
+	// Positional MessagePack checkpoints store the six original flags first.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub exclude_globs: Vec<String>,
 }
 
 impl From<crate::library::config::IndexerSettings> for RuleToggles {
 	fn from(settings: crate::library::config::IndexerSettings) -> Self {
 		Self {
+			exclude_globs: Vec::new(),
 			no_system_files: settings.no_system_files,
 			no_hidden: settings.no_hidden,
 			no_git: settings.no_git,
@@ -718,6 +733,7 @@ impl From<crate::library::config::IndexerSettings> for RuleToggles {
 impl Default for RuleToggles {
 	fn default() -> Self {
 		Self {
+			exclude_globs: Vec::new(),
 			no_system_files: true, // NO_SYSTEM_FILES.default = true
 			no_hidden: false,      // NO_HIDDEN.default = false
 			no_git: true,          // NO_GIT.default = true
@@ -739,6 +755,7 @@ impl RuleToggles {
 	/// indistinguishable from a missing one. `NEVER_INDEX` and `NO_UNDO_STASHES` still apply.
 	pub fn complete() -> Self {
 		Self {
+			exclude_globs: Vec::new(),
 			no_system_files: false,
 			no_hidden: false,
 			no_git: false,
@@ -825,6 +842,33 @@ impl GitIgnoreRules {
 	}
 }
 
+/// Bare patterns match a name at any depth. Paths are relative to the location.
+pub fn exclusions(patterns: &[String]) -> anyhow::Result<GlobSet> {
+	anyhow::ensure!(patterns.len() <= 64, "Too many patterns");
+	let mut builder = GlobSetBuilder::new();
+	for pattern in patterns {
+		anyhow::ensure!(
+			!pattern.trim().is_empty()
+				&& pattern.len() <= 256
+				&& !pattern.starts_with('/')
+				&& !pattern.contains('\\')
+				&& !pattern.split('/').any(|p| matches!(p, ".." | "." | "")),
+			"Invalid relative glob"
+		);
+		let glob = if pattern.contains('/') {
+			pattern.clone()
+		} else {
+			format!("**/{pattern}")
+		};
+		builder.add(
+			globset::GlobBuilder::new(&glob)
+				.literal_separator(true)
+				.build()?,
+		);
+	}
+	Ok(builder.build()?)
+}
+
 pub async fn build_default_ruler(
 	toggles: RuleToggles,
 	location_root: &Path,
@@ -862,7 +906,13 @@ pub async fn build_default_ruler(
 			base.push(rule);
 		}
 	}
-	IndexerRuler::new(base)
+	let mut ruler = IndexerRuler::new(base);
+	if !toggles.exclude_globs.is_empty() {
+		if let Ok(set) = exclusions(&toggles.exclude_globs) {
+			ruler.custom = Some(Arc::new((location_root.into(), set)));
+		}
+	}
+	ruler
 }
 
 #[cfg(test)]

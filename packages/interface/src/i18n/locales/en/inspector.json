@@ -1,4 +1,37 @@
 {
+	"scanReview": {
+		"title": "Scan history",
+		"error": "Could not load scan history.",
+		"remote": "Only the host device can verify access and show local scans.",
+		"readable": "This device can read the folder. Write access was not tested.",
+		"unavailable": "Could not verify the folder or read its contents.",
+		"empty": "No scans recorded yet.",
+		"files_zero": "0 files",
+		"files_one": "{{count}} file",
+		"files_other": "{{count}} files",
+		"newer": "Newer",
+		"older": "Older",
+		"patterns": "Custom exclusions",
+		"hint": "One pattern per line. Use *.tmp at any depth or cache/** relative to this folder. Clear the list to include files again.",
+		"preview": "Review changes",
+		"undo": "Discard edits",
+		"invalid": "Check the patterns and wait for any active scan to finish.",
+		"matches_zero": "No indexed items match",
+		"matches_one": "{{count}} indexed item matches",
+		"matches_other": "{{count}} indexed items match",
+		"indexOnly": "The scan removes matching items from the index and adds eligible files back. Files on disk stay intact.",
+		"apply": "Save and rescan",
+		"started": "Rules saved. Scan requested.",
+		"changed": "Could not apply the review. Refresh the location and review again.",
+		"state": {
+			"running": "Scanning",
+			"completed": "Completed",
+			"partial": "With errors",
+			"failed": "Failed",
+			"interrupted": "Interrupted",
+			"unknown": "Unknown"
+		}
+	},
 	"recovery": {
 		"globalOff": "Automatic recovery is disabled in Settings → Services.",
 		"title": "Services",

@@ -98,6 +98,10 @@ impl LibraryAction for LocationUpdateAction {
 		}
 
 		if let Some(ref job_policies) = self.input.job_policies {
+			if let Some(rules) = &job_policies.indexing {
+				crate::ops::indexing::rules::exclusions(&rules.exclude_globs)
+					.map_err(|e| ActionError::InvalidInput(e.to_string()))?;
+			}
 			let json_str = serde_json::to_string(job_policies).map_err(|e| {
 				ActionError::Internal(format!("Failed to serialize job policies: {}", e))
 			})?;

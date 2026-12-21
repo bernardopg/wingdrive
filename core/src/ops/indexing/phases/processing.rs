@@ -83,6 +83,7 @@ pub async fn run_processing_phase(
 	requested_mode: &IndexMode,
 	location_root_path: &Path,
 	volume_backend: Option<&Arc<dyn crate::volume::VolumeBackend>>,
+	reconcile_exclusions: bool,
 ) -> Result<(), JobError> {
 	let mode = requested_mode.inner_mode();
 	let recovery = requested_mode.uses_mtime_pruning();
@@ -106,7 +107,8 @@ pub async fn run_processing_phase(
 		));
 	}
 
-	if total_batches == 0 && !recovery {
+	// A rule can exclude every entry. The deletion sweep must still run after a complete walk.
+	if total_batches == 0 && !recovery && !reconcile_exclusions {
 		ctx.log("No batches to process - transitioning to Aggregation phase");
 		state.phase = crate::ops::indexing::state::Phase::Aggregation;
 		return Ok(());
@@ -752,10 +754,8 @@ pub async fn run_processing_phase(
 		}
 	}
 
-	if recovery && !state.errors.is_empty() {
-		return Err(JobError::execution(
-			"Incomplete recovery, skipping deletions",
-		));
+	if (recovery || reconcile_exclusions) && !state.errors.is_empty() {
+		return Err(JobError::execution("Incomplete scan, skipping deletions"));
 	}
 
 	// Handle deleted entries
@@ -770,7 +770,7 @@ pub async fn run_processing_phase(
 			state.seen_paths.iter().cloned().collect();
 		seen_paths.insert(location_root_path.to_path_buf());
 
-		if recovery {
+		if recovery || reconcile_exclusions {
 			crate::service::stale::check_root(ctx.library(), location_id, location_root_path)
 				.await
 				.map_err(|e| JobError::execution(e.to_string()))?;

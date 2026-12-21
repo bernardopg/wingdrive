@@ -733,14 +733,12 @@ async fn test_volume_speed_test() {
 		.expect("Failed to create library");
 	let library_id = library.id();
 
-	// Get first volume for testing
+	// Enumeration order can put the EFI partition or a removable drive first.
 	let test_volume = core
 		.volumes
-		.get_all_volumes()
+		.volume_for_path(&data_path)
 		.await
-		.first()
-		.cloned()
-		.expect("No volumes available");
+		.expect("The temporary library must have a backing volume");
 
 	let fingerprint = test_volume.fingerprint.clone();
 
@@ -763,26 +761,9 @@ async fn test_volume_speed_test() {
 		.dispatch_library(Some(library_id), speed_test_action)
 		.await;
 
-	match result {
-		Ok(output) => {
-			let read_speed_mbps = output.read_speed_mbps;
-			let write_speed_mbps = output.write_speed_mbps;
-			info!(
-				"Speed test completed: {:?} MB/s read, {:?} MB/s write",
-				read_speed_mbps, write_speed_mbps
-			);
-			if let Some(read_speed) = read_speed_mbps {
-				assert!(read_speed > 0, "Read speed should be positive");
-			}
-			if let Some(write_speed) = write_speed_mbps {
-				assert!(write_speed > 0, "Write speed should be positive");
-			}
-		}
-		Err(e) => {
-			// Speed test might fail on some volumes (e.g., read-only)
-			info!("Speed test failed (expected for some volumes): {:?}", e);
-		}
-	}
+	let output = result.expect("Speed test on the temporary library volume");
+	assert!(output.read_speed_mbps.is_some_and(|speed| speed > 0));
+	assert!(output.write_speed_mbps.is_some_and(|speed| speed > 0));
 
 	info!("Volume speed test completed");
 

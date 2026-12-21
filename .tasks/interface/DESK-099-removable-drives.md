@@ -1,14 +1,14 @@
 ---
 id: DESK-099
 title: "Validate hotplug and safe eject on desktop"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: DESK-000
 priority: High
 milestone: M3
 sprint: S11
 tags: [desktop, linux, volumes, udisks, sidebar, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 depends_on: [DESK-104]
 ---
@@ -23,7 +23,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Capture plug, mount, busy eject, safe eject and reconnect on Linux. Verify a single row, stable identity and no mount of a fixed system partition.
+- [x] Capture plug, mount, busy eject, safe eject and reconnect on Linux. Verify a single row, stable identity and no mount of a fixed system partition.
 
 ## Engineering notes and existing criteria
 
@@ -53,9 +53,9 @@ author on 2026-12-05). Three causes:
 
 ## Acceptance Criteria
 
-- [ ] A USB drive plugged in shows under Volumes within a few seconds, mounted, with automatic mounting on; with it off it shows dimmed below the volumes and a click mounts and opens it
-- [ ] The eject button unmounts the drive without a password and powers it off; the volume leaves the sidebar
-- [ ] A drive mounted by another automounter (udiskie) shows under Volumes as external and ejects the same way
+- [x] A USB drive plugged in shows under Volumes within a few seconds, mounted, with automatic mounting on; with it off it shows dimmed below the volumes and a click mounts and opens it
+- [x] The eject button unmounts the drive without a password and powers it off; the volume leaves the sidebar
+- [x] A drive mounted by another automounter (udiskie) shows under Volumes as external and ejects the same way
 - [x] Partitions that are not mounted (the Windows partition on the author's laptop) are listed by label or size, and EFI, reserved and recovery partitions are not
 - [x] Unit tests cover the `lsblk` parsing, the mountable filter, the power-off decision, the `udisksctl` output and the classification of `/run/media`; interface tests cover the list, mounting, the drive event and eject results
 
@@ -80,3 +80,28 @@ still not implemented (it says to use Explorer).
   `cargo test -p wing-cli volume` (27), `bun test` of `DrivesSection.test.tsx` (7),
   `settingsPages.test.tsx` (10), `NetworkSection.test.tsx` and `catalogParity.test.ts`; workspace
   clippy, interface typecheck.
+
+## Linux USB replay, 2026-12-21
+
+Used disposable daemon profiles and a real Seagate BUP Slim USB HDD with an
+EFI partition and one NTFS data volume. The kernel refused the first mount
+because the dirty flag was set. A read-only NTFS check passed, followed by
+`ntfsfix -d` on the test partition. No force mount or format was used.
+
+- `wing volume drives` listed one removable data partition. The EFI partition
+  stayed unmounted. `wing volume mount` and `wing volume list --all` returned
+  one visible external HDD and removed the unmounted row.
+- Holding a 1 MiB test file open made `wing volume eject` return target busy.
+  Its SHA-256 still matched. Removed the fixture, unmounted with UDisks and
+  mounted through udiskie. The same fingerprint remained.
+- `wing volume eject` unmounted and powered off without a password. The USB
+  device disappeared. Cycling only its host port brought it back with one
+  mounted volume and the same fingerprint. The privileged port cycle was
+  test setup. The application ran unprivileged.
+- To attribute the mount to WingDrive alone, a private lsblk wrapper hid the
+  disk and its partitions until an unmount, then exposed the real devices.
+  With auto-mount disabled there was no request for ten seconds. With it
+  enabled, the daemon issued one UDisks mount in about one second. Manual
+  mount and restart preserved the fingerprint and setting.
+- The seven DrivesSection tests cover the sidebar click, navigation and
+  failures separately. No production library or preference was changed.

@@ -481,6 +481,7 @@ impl IndexerJob {
 							&self.config.mode,
 							root_path,
 							volume_backend.as_ref(),
+							!self.config.rule_toggles.exclude_globs.is_empty(),
 						)
 						.await?;
 
@@ -843,7 +844,27 @@ impl JobHandler for IndexerJob {
 			}
 		}
 
+		let attempt = if let Some(id) = self
+			.config
+			.location_id
+			.filter(|_| !self.config.is_ephemeral() && !self.config.is_volume_indexing)
+		{
+			crate::ops::locations::history::begin(ctx.library_db(), id, ctx.id().to_string()).await
+		} else {
+			None
+		};
 		let result = self.run_job_phases(&ctx).await;
+		if let Some(row) = attempt {
+			let (status, files) = match &result {
+				Ok(out) if out.errors.is_empty() && out.stats.errors == 0 => {
+					("completed", Some(out.stats.files as i64))
+				}
+				Ok(out) => ("partial", Some(out.stats.files as i64)),
+				Err(e) if e.is_interrupted() => ("interrupted", None),
+				Err(_) => ("failed", None),
+			};
+			crate::ops::locations::history::finish(ctx.library_db(), row, status, files).await;
+		}
 
 		// Mark ephemeral indexing complete even on failure to prevent the indexing
 		// flag from being stuck forever. Without this, a failed ephemeral job would
@@ -1265,7 +1286,7 @@ mod tests {
 	fn complete_scan_is_ephemeral_without_rules() {
 		let path = WingPath::local("/project");
 		let config = IndexerJobConfig::complete_scan(path.clone(), IndexScope::Recursive);
-		let toggles = config.rule_toggles;
+		let toggles = &config.rule_toggles;
 
 		assert!(config.is_ephemeral());
 		assert_eq!(config.scope, IndexScope::Recursive);

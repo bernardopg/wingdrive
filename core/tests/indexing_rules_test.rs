@@ -31,6 +31,7 @@ async fn test_gitignore_basic() {
 	touch(&f_kept);
 
 	let toggles = RuleToggles {
+		exclude_globs: Vec::new(),
 		no_system_files: false,
 		no_hidden: false,
 		no_git: false,
@@ -145,6 +146,7 @@ async fn test_rule_toggles_basic() {
 
 	// 1) no_dev_dirs = true should reject node_modules directory
 	let toggles = RuleToggles {
+		exclude_globs: Vec::new(),
 		no_system_files: false,
 		no_hidden: false,
 		no_git: false,
@@ -168,6 +170,7 @@ async fn test_rule_toggles_basic() {
 
 	// 2) no_hidden = true should reject hidden files
 	let toggles = RuleToggles {
+		exclude_globs: Vec::new(),
 		no_system_files: false,
 		no_hidden: true,
 		no_git: false,
@@ -184,6 +187,7 @@ async fn test_rule_toggles_basic() {
 
 	// 3) only_images = true should accept images and reject non-images
 	let toggles = RuleToggles {
+		exclude_globs: Vec::new(),
 		no_system_files: false,
 		no_hidden: false,
 		no_git: false,
@@ -205,6 +209,7 @@ async fn test_rule_toggles_basic() {
 
 	// 4) no_system_files = true should reject platform-specific system files
 	let toggles = RuleToggles {
+		exclude_globs: Vec::new(),
 		no_system_files: true,
 		no_hidden: false,
 		no_git: false,
@@ -421,6 +426,7 @@ async fn git_exclude_rules_stay_inside_the_repository_and_respect_location_bound
 	touch(&kept);
 	let ruler = build_default_ruler(
 		RuleToggles {
+			exclude_globs: Vec::new(),
 			gitignore: true,
 			..RuleToggles::complete()
 		},
@@ -454,4 +460,50 @@ async fn git_exclude_rules_stay_inside_the_repository_and_respect_location_bound
 	assert!(GitIgnoreRules::get_rules_if_in_git_repo(&nested, &nested)
 		.await
 		.is_none());
+}
+
+#[tokio::test]
+async fn custom_exclusions_are_relative_and_survive_serialization() {
+	use wing_core::ops::indexing::rules::exclusions;
+	let tmp = TempDir::new().unwrap();
+	let root = tmp.path();
+	let options = RuleToggles {
+		exclude_globs: vec!["*.tmp".into(), "drafts/*.pdf".into(), "cache".into()],
+		..RuleToggles::complete()
+	};
+	let stored = serde_json::to_vec(&options).unwrap();
+	let ruler = build_default_ruler(serde_json::from_slice(&stored).unwrap(), root, root).await;
+	for (relative, expected) in [
+		("drafts/file.pdf", RulerDecision::Reject),
+		("drafts/final/book.pdf", RulerDecision::Accept),
+		("outside/drafts/file.pdf", RulerDecision::Accept),
+		("outside/note.tmp", RulerDecision::Reject),
+		("readme.txt", RulerDecision::Accept),
+	] {
+		let path = root.join(relative);
+		touch(&path);
+		assert_eq!(
+			ruler
+				.evaluate_path(&path, &std::fs::metadata(&path).unwrap())
+				.await
+				.unwrap(),
+			expected,
+			"{relative}"
+		);
+	}
+	for invalid in ["", "../private", "/outside", "[bad", "a//b"] {
+		assert!(exclusions(&[invalid.to_string()]).is_err(), "{invalid}");
+	}
+}
+
+#[test]
+fn checkpoints_keep_the_original_flag_positions() {
+	let legacy = rmp_serde::to_vec(&(true, false, true, false, false, true)).unwrap();
+	let mut rules: RuleToggles = rmp_serde::from_slice(&legacy).unwrap();
+	assert!(rules.exclude_globs.is_empty());
+	assert_eq!(rmp_serde::to_vec(&rules).unwrap(), legacy);
+	rules.exclude_globs.push("*.tmp".into());
+	let restored: RuleToggles = rmp_serde::from_slice(&rmp_serde::to_vec(&rules).unwrap()).unwrap();
+	assert_eq!(restored.exclude_globs, ["*.tmp"]);
+	assert!(restored.no_system_files && restored.no_git && restored.no_dev_dirs);
 }

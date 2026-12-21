@@ -85,7 +85,7 @@ impl EphemeralEventHandler {
 
 		let mut rx = fs_watcher.subscribe();
 		let context = self.context.clone();
-		let rule_toggles = self.rule_toggles;
+		let rule_toggles = self.rule_toggles.clone();
 		let is_running = self.is_running.clone();
 
 		tokio::spawn(async move {
@@ -94,7 +94,9 @@ impl EphemeralEventHandler {
 			while is_running.load(Ordering::SeqCst) {
 				match rx.recv().await {
 					Ok(event) => {
-						if let Err(e) = Self::handle_event(&context, &event, rule_toggles).await {
+						if let Err(e) =
+							Self::handle_event(&context, &event, rule_toggles.clone()).await
+						{
 							error!("Error handling ephemeral event: {}", e);
 						}
 					}

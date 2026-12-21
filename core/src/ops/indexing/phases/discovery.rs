@@ -133,6 +133,7 @@ async fn run_parallel_discovery(
 		let volume_backend = volume_backend.cloned();
 		let cloud_url_base = cloud_url_base.clone();
 
+		let rule_toggles = rule_toggles.clone();
 		let worker = tokio::spawn(async move {
 			discovery_worker_rayon(
 				worker_id,
@@ -333,7 +334,7 @@ async fn discovery_worker_rayon(
 			}
 		}
 
-		let dir_ruler = build_default_ruler(rule_toggles, &root_path, &dir_path).await;
+		let dir_ruler = build_default_ruler(rule_toggles.clone(), &root_path, &dir_path).await;
 
 		match read_directory(
 			&dir_path,
@@ -491,11 +492,13 @@ async fn run_discovery_phase_sequential(
 					"Directory disappeared or became a symlink during recovery",
 				));
 			}
-			if scan.prune(&dir_path, state).await? {
+			if !rule_toggles.exclude_globs.is_empty() {
+				scan.scanned += 1;
+			} else if scan.prune(&dir_path, state).await? {
 				continue;
 			}
 		}
-		let dir_ruler = build_default_ruler(rule_toggles, root_path, &dir_path).await;
+		let dir_ruler = build_default_ruler(rule_toggles.clone(), root_path, &dir_path).await;
 
 		let indexer_progress = IndexerProgress {
 			phase: IndexPhase::Discovery {

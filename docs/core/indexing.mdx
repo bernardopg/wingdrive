@@ -564,3 +564,20 @@ wingdrive-cli job info <job-id> --detailed
 - [Locations](/docs/core/locations) - Directory management
 - [Search](/docs/core/search) - Querying indexed data
 - [Performance](/docs/core/performance) - Optimization guide
+
+## Review exclusions for one location
+
+Open **Indexing** in the location inspector. Enter one glob per line under
+**Custom exclusions**. A name such as `*.tmp` matches at any depth.
+`reports/*.pdf` matches only direct children of `reports`. Use `cache/**` to
+skip its contents. Use forward slashes and paths relative to the location.
+
+Choose **Review changes** to count matching indexed items and see up to five
+examples. **Save and rescan** applies the rules to new events and rebuilds
+the file list. It leaves the files on disk. Remove a pattern and repeat the
+review to bring eligible files back. Review again if the match set changed.
+
+**Activity** shows ten local scan attempts per page, newest first. Failed
+and interrupted attempts have no file count. A completed empty scan has zero.
+History starts when this version first runs. **Devices** verifies the owner,
+mounted volume and directory listing access without creating a test file.

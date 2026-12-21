@@ -573,7 +573,7 @@ impl PersistentEventHandler {
 				meta.library_id,
 				meta.id,
 				final_batch,
-				meta.rule_toggles,
+				meta.rule_toggles.clone(),
 				&meta.root_path,
 				None, // volume_backend - TODO: resolve from context
 			)
