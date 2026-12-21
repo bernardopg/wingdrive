@@ -148,6 +148,16 @@ runs:
         save-cache: ${{ inputs.save-cache }}
         cache-key: ${{ inputs.cache-key }}
 
+    - name: Use Ubuntu repositories for hosted Linux dependencies
+      if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
+      shell: bash
+      run: |
+        # An unrelated vendor feed returning 403 otherwise blocks setup and Playwright.
+        if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+          printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' \
+            | sudo tee /etc/apt/apt.conf.d/98wingdrive-ubuntu > /dev/null
+        fi
+
     # The Ubuntu mirror is sometimes slow enough that downloading setup.sh's ~270 packages
     # took 38 minutes and the Explorer smoke hit its timeout before building anything.
     # Keep the downloaded .deb files in a cache so a slow mirror only costs `apt-get update`.
