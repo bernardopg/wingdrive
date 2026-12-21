@@ -117,6 +117,10 @@ impl ActionManager {
 
 		// Finalize audit log with result
 		let audit_result = match &result {
+			Ok(_) if action_kind == "files.copy" => Ok("Copy dispatched".to_string()),
+			Err(_) if action_kind == "files.copy" => {
+				Err(ActionError::Internal("Copy dispatch failed".into()))
+			}
 			Ok(_) => Ok("Action completed successfully".to_string()),
 			Err(e) => Err(ActionError::Internal(e.to_string())),
 		};

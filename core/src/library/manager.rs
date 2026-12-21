@@ -662,8 +662,10 @@ impl LibraryManager {
 			warn!("Sidecar manager not available during library open");
 		}
 
-		// Jobs are not auto-resumed, but rows the last process left running must
-		// not stay "running" forever.
+		// Reconcile verified destinations before the job manager schedules any automatic retries.
+		if let Err(e) = crate::ops::files::copy::verified::recover(&library).await {
+			warn!(error = %e, "Verified copy recovery needs review");
+		}
 		if let Err(e) = library.jobs.reconcile_interrupted_jobs().await {
 			warn!(
 				"Failed to reconcile interrupted jobs for library {}: {}",

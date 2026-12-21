@@ -4,7 +4,7 @@ assignee: bernardopg
 parent: FSYNC-000
 tags: [vdfs, fsync]
 title: "Bind mirror approval to a reviewed change set"
-status: In Progress
+status: Done
 milestone: M4
 sprint: S08
 priority: High
@@ -23,7 +23,7 @@ Start with [core/src/service/file_sync](../../core/src/service/file_sync), [core
 
 ## Acceptance test
 
-- [ ] Hash both trees before and after preview. Rename a target, replace the mount and change a rule between preview and commit. Each stale plan must refuse writes and request a new preview.
+- [x] Hash both trees before and after preview. Rename a target, replace the mount and change a rule between preview and commit. Each stale plan must refuse writes and request a new preview.
 
 ## Delivery steps
 

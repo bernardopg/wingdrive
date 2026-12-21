@@ -191,6 +191,23 @@ impl JobManager {
 			let Ok(job_id) = record.id.parse::<Uuid>().map(JobId) else {
 				continue;
 			};
+			if record.name == "file_copy" {
+				if let Some(status) =
+					crate::ops::files::copy::verified::interrupted(self.db.conn(), job_id).await?
+				{
+					if status == JobStatus::Completed {
+						self.db.update_status(job_id, status).await?;
+					} else {
+						self.db
+							.mark_failed(
+								job_id,
+								"Interrupted copy needs review. No writes were repeated.",
+							)
+							.await?;
+					}
+					continue;
+				}
+			}
 			match REGISTRY.resumable(&record.name) {
 				Some(true) if record.status == JobStatus::Paused.to_string() => {}
 				Some(true) => {

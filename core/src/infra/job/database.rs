@@ -133,6 +133,37 @@ pub mod checkpoint {
 	impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub mod verified_copy {
+	use super::*;
+
+	/// Only the local daemon needs the path to check an interrupted publication.
+	#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+	#[sea_orm(table_name = "verified_copy")]
+	pub struct Model {
+		#[sea_orm(primary_key, auto_increment = false)]
+		pub job_id: String,
+		#[sea_orm(primary_key, auto_increment = false)]
+		pub position: i64,
+		pub total: i64,
+		#[sea_orm(unique)]
+		pub operation: String,
+		pub actor: String,
+		pub revision: String,
+		pub replace: bool,
+		pub approved_at: DateTime<Utc>,
+		pub destination: Option<String>,
+		pub expected: String,
+		pub outcome: Option<String>,
+		pub finished_at: Option<DateTime<Utc>>,
+		pub published: bool,
+	}
+
+	#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+	pub enum Relation {}
+
+	impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod journal {
 	use super::*;
 
@@ -204,6 +235,11 @@ async fn create_tables(db: &DatabaseConnection) -> JobResult<()> {
 	let mut checkpoint_statement = schema.create_table_from_entity(checkpoint::Entity);
 	checkpoint_statement.if_not_exists();
 	db.execute_raw(db.get_database_backend().build(&checkpoint_statement))
+		.await?;
+
+	let mut receipts = schema.create_table_from_entity(verified_copy::Entity);
+	receipts.if_not_exists();
+	db.execute_raw(db.get_database_backend().build(&receipts))
 		.await?;
 
 	// Create the file journal table if not exists

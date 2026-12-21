@@ -183,6 +183,26 @@ A copy or move never leaves a damaged file behind and never loses the one it rep
 - **Modification times are kept** for files and folders when `preserve_timestamps` is on (the
   default). Links keep the time of their creation.
 
+## Verified copy history
+
+A successful `files.copy` dispatch means the daemon accepted the job. Check the job status for the transfer outcome. For a verified single file copied to a local destination, the job also records a `files.copy.verified` receipt per source, including files fetched from a peer. Directory trees, cloud transfers and moves keep their existing job and undo behavior. Mirror generations have [their own recovery journal](./file-sync.mdx).
+
+Before changing a destination, the daemon obtains the source SHA-256 and records a pending operation in the local jobs database. The job ID and source position identify the attempt. Its revision binds the selected source, destination, checksum and create or replace decision. A peer must answer a checksum request before a verified fetch can begin. This costs an extra read on the sender.
+
+The destination is checked after publication. A pending operation can finish once with one of these outcomes.
+
+- `verified` means the file matched the expected SHA-256 when the job ran.
+- `recovered` means the file matched when the library reopened after interruption.
+- `copy_failed` records a failed copy attempt.
+- `missing` means no file was found at the approved destination.
+- `ambiguous` means a different file, a link or an unreadable path needs review.
+
+Recovery reads the destination without changing it. It runs before automatic transfer resumption. An incomplete batch or uncertain item fails the interrupted job. Check the original and destination and approve a new request if needed. Recovery never repeats an overwrite.
+
+The shared receipt includes an operation UUID, device, plan revision, approval, times and outcome. The destination path stays in the private pending record and is cleared at settlement. The daemon retries publication with the same UUID after a restart. Published local receipts expire on library open after 30 days. Pending or unpublished receipts stay until resolved. Shared records follow the library audit log lifetime.
+
+On Linux run `python3 scripts/tests/verified_copy_recovery.py` with debug builds of the CLI and daemon. The replay kills a disposable daemon between publication and verification, checks the local receipt and library audit entry, and reopens the library twice.
+
 ## Undo
 
 Copy, move, rename and trash jobs journal what they changed, one record per item, in the library's
