@@ -854,11 +854,21 @@ export function ExplorerProvider({
 
 	// A compact window has space for one side panel. Keep wide-window preferences intact.
 	const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1150);
-	const [panel, setPanel] = useState<'sidebar' | 'inspector' | null>('sidebar');
+	const [panel, setPanel] = useState<'sidebar' | 'inspector' | null>(() =>
+		typeof window !== 'undefined' && window.innerWidth < 640 ? null : 'sidebar'
+	);
 	useEffect(() => {
+		const narrow = window.matchMedia('(max-width: 639px)');
+		const closePanels = () => {
+			if (narrow.matches) setPanel(null);
+		};
 		const resize = () => setCompact(window.innerWidth < 1150);
+		narrow.addEventListener('change', closePanels);
 		window.addEventListener('resize', resize);
-		return () => window.removeEventListener('resize', resize);
+		return () => {
+			narrow.removeEventListener('change', closePanels);
+			window.removeEventListener('resize', resize);
+		};
 	}, []);
 
 	const setSidebarVisible = useCallback((visible: boolean) => {

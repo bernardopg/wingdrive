@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowLineRight, Bookmarks, Info, SquareSplitHorizontal, Tag as TagIcon, TerminalWindow } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, FolderOpen, Bookmarks, Info, SquareSplitHorizontal, Tag as TagIcon, TerminalWindow } from '@phosphor-icons/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleButton, CircleButtonGroup } from '@wingdrive/primitives';
 import type { SearchWorkspace, SearchWorkspaceRevision } from '@wingdrive/ts-client';
@@ -120,6 +120,14 @@ export function ExplorerView() {
 	}, [tabIds]);
 
 	const [mirrorOpen,setMirrorOpen]=useState(false);
+	const openMirrors = () => {
+		setToolsOpen(false);
+		setMirrorOpen(true);
+	};
+	const openTools = () => {
+		setMirrorOpen(false);
+		setToolsOpen(true);
+	};
 	const [toolsOpen,setToolsOpen]=useState(false);
 	const [historyError,setHistoryError]=useState(false);
 	const [searchValue, setSearchValue] = useState('');
@@ -330,23 +338,27 @@ export function ExplorerView() {
 					right={
 						<>
 							<TopBarItem
+								id="folder-mirrors"
+								label={t('mirror.title')}
+								priority="normal"
+								onClick={openMirrors}
+							>
+								<CircleButton icon={FolderOpen} active={mirrorOpen} title={t('mirror.title')} onClick={openMirrors} />
+							</TopBarItem>
+							<TopBarItem
+								id="search-library"
+								label={t('search.libraryTools.title')}
+								priority="normal"
+								onClick={openTools}
+							>
+								<CircleButton icon={Bookmarks} active={toolsOpen} title={t('search.libraryTools.title')} onClick={openTools} />
+							</TopBarItem>
+							<TopBarItem
 								id="search"
 								label={t('topBar.search')}
 								priority="high"
 							>
 								<div className="flex items-center gap-1">
-									<CircleButton
-										icon={ArrowLineRight}
-										active={mirrorOpen}
-										title={t('mirror.title')}
-										onClick={() => {setToolsOpen(false);setMirrorOpen(v=>!v);}}
-									/>
-									<CircleButton
-										icon={Bookmarks}
-										active={toolsOpen}
-										title={t('search.libraryTools.title')}
-										onClick={() => {setMirrorOpen(false);setToolsOpen((v) => !v);}}
-									/>
 									<ExpandableSearchButton
 										onSubmit={() => void commitHistory()}
 										onExpandedChange={setSearchOpen}
@@ -451,7 +463,7 @@ export function ExplorerView() {
 							<TopBarItem
 								id="inspector-toggle"
 								label={t('topBar.inspector')}
-								priority="high"
+								priority="normal"
 								onClick={() =>
 									setInspectorVisible(!inspectorVisible)
 								}

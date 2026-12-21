@@ -1,5 +1,9 @@
 {
 	"mirror": {
+		"storage": "Área de recuperação",
+		"identifiers": "Caminhos e IDs",
+		"pairId": "Par",
+		"addPair": "Vincular pastas",
 		"total": "Transferências verificadas · {{bytes}} B no total",
 		"next": "A cada {{minutes}} min · Próxima verificação em {{date}}",
 		"paused": "Agendamento pausado",
@@ -17,7 +21,7 @@
 		"right": "Destino",
 		"backup": "Caminho de recuperação",
 		"directory": "Pasta",
-		"resolve": "Usar a origem nas substituições e guardar as versões anteriores",
+		"resolve": "Substituir arquivos e guardar as versões anteriores",
 		"progress": "{{bytes}} B preparados · {{seconds}} s",
 		"unknown": "Velocidade e tempo restante desconhecidos",
 		"rate": "{{rate}} B/s · Cerca de {{eta}} s para terminar a cópia",
@@ -229,6 +233,13 @@
 	},
 	"search": {
 		"libraryTools": {
+			"collectionName": "Nome da coleção",
+			"searchName": "Nome da busca",
+			"newCollection": "Criar coleção",
+			"saved": "Buscas salvas",
+			"collections": "Coleções",
+			"startHint": "Busque arquivos e volte aqui para salvar a busca e os filtros.",
+			"syntax": "Dicas de busca",
 			"title": "Buscas e coleções",
 			"name": "Novo nome",
 			"close": "Fechar",

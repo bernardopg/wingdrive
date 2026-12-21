@@ -1,5 +1,9 @@
 {
 	"mirror": {
+		"storage": "Recovery storage",
+		"identifiers": "Paths and IDs",
+		"pairId": "Pair",
+		"addPair": "Pair folders",
 		"total": "Verified transfers · {{bytes}} B in total",
 		"next": "Every {{minutes}} min · Next check {{date}}",
 		"paused": "Schedule paused",
@@ -17,7 +21,7 @@
 		"right": "Destination",
 		"backup": "Recovery path",
 		"directory": "Folder",
-		"resolve": "Use the source for replacements and retain the previous versions",
+		"resolve": "Replace files and keep the previous versions",
 		"progress": "{{bytes}} B staged · {{seconds}} s",
 		"unknown": "Speed and time remaining unknown",
 		"rate": "{{rate}} B/s · About {{eta}} s left to copy",
@@ -49,7 +53,7 @@
 		"summary": "{{bytes}} B to copy · Replacements {{replaced}} · Destination only {{removed}} · Type conflicts {{conflicts}}",
 		"excluded": "Protected or outside the selection",
 		"more": "Show more changes",
-		"retention": "Previous versions stay on the destination until removed manually (up to {{bytes}} B for this plan). Restore them from history. Conflicts stay untouched.",
+		"retention": "Keep up to {{bytes}} B on the destination for recovery. Restore from history or remove retained versions manually.",
 		"cleanup": "Also move destination-only items into recovery storage",
 		"apply": "Copy and keep extra files",
 		"applyRemove": "Copy and remove reviewed extras",
@@ -229,6 +233,13 @@
 	},
 	"search": {
 		"libraryTools": {
+			"collectionName": "Collection name",
+			"searchName": "Search name",
+			"newCollection": "Create collection",
+			"saved": "Saved searches",
+			"collections": "Collections",
+			"startHint": "Search for files, then return here to save your search and filters.",
+			"syntax": "Search tips",
 			"title": "Searches and collections",
 			"name": "New name",
 			"close": "Close",
