@@ -6,7 +6,7 @@ sidebarTitle: Windows Development
 This page records how to build and test WingDrive on Windows, and what still
 differs from Linux. The Windows installers ship since `v3.0.0`; Windows left beta in `v3.12.0`.
 The port's history is in `.tasks/interface/TAURI-016-windows-port.md` (Done).
-Open work: the manual regression matrix in `TAURI-012`, signing in `REL-001`
+Open work: the publisher signing in `REL-002`
 and Windows administrator retries in `TAURI-017`.
 
 ## Missing vendor debug symbols
@@ -149,6 +149,20 @@ message onto two lines, which made a dead process look alive and kept libraries
 locked for up to an hour. A Portuguese `ver` prints `versão` instead of `Version`.
 Call Win32 APIs instead of parsing tool output, and test parsers with translated
 samples.
+
+## Administrator retry verification
+
+Install NSIS and MSI separately. Keep wing-elevate.exe beside the packaged
+Visual C++ DLLs. Copying the helper alone to a clean Windows host can
+stall at startup. On signed builds, the installer and installed helper
+must both report a valid Authenticode signature and the same publisher.
+The updater key cannot establish that identity.
+
+From a standard user account, decline a copy into a protected directory.
+Check that the dialog shows cancellation and the target stays empty.
+Change the destination and require a new credential prompt. Accept it,
+compare the source and target SHA-256, and check that only one copy
+exists and wing-elevate has exited. See [the recorded run](../ci/desktop-audit.md).
 
 ## Known differences from Linux
 

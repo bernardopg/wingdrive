@@ -1,7 +1,7 @@
 ---
 id: TAURI-017
 title: "Verify elevated retries on Windows"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
@@ -21,7 +21,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Record success and cancellation from a standard Windows account. A changed destination requires new consent. Verify a single final copy and no persistent elevation.
+- [x] Record success and cancellation from a standard Windows account. A changed destination requires new consent. Verify a single final copy and no persistent elevation.
 
 ## Engineering notes and existing criteria
 
@@ -47,7 +47,7 @@ code as administrator, so paths must never pass through a shell.
 
 - [x] Copying into `C:\Program Files\<folder>` without rights shows "Retry as administrator", raises
       one UAC prompt and completes the copy
-- [ ] Declining the UAC prompt leaves the files untouched and shows a cancelled state, not an error
+- [x] Declining the UAC prompt leaves the files untouched and shows a cancelled state, not an error
 - [x] A file name with `&`, `|`, `"`, `%` or `^` is handled as data: test it in the helper's unit tests
 - [ ] The helper is signed with the release's Authenticode certificate (REL-001)
 
@@ -107,3 +107,12 @@ stay open until the button is checked in an installer built from `main`.
 ## Native readiness review on 2026-12-21
 
 The 3.16.1 installer binaries on Windows 11 offered Retry as administrator after error 5. Cancellation left the destination empty. Accepting a new prompt produced one matching file. No helper remained. The filtered administrator account does not establish standard-account behavior. The updated dialog test checks cancellation and repeat consent. See docs/ci/desktop-audit.md for the remaining installer and signing checks.
+
+## Standard account evidence on 2026-12-21
+
+See [the Windows run](../../docs/ci/desktop-audit.md#standard-account-retry-on-windows-11-2026-12-21).
+The standard account exercised native credential dismissal and fresh
+consent for a changed destination. The dialog regression checked the
+cancelled state separately. The 3.16.1 helper is unsigned. Both installer
+smokes now require the helper, run it and verify the publisher when
+Authenticode is enabled. REL-002 still needs a signed release.

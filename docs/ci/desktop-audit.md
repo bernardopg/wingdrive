@@ -229,3 +229,27 @@ The account used a filtered administrator token. Repeat with a standard
 account and a rebuilt installer to verify the credential prompt, changed
 destination and updated cancellation text. The publisher is unsigned
 pending REL-001.
+
+### Standard account retry on Windows 11, 2026-12-21
+
+The isolated Windows 11 VM ran the helper from the 3.16.1 NSIS package.
+The copy on the host and the one in the guest had SHA-256
+`50bf461729e5ecbb6ac6b684374797d78f167b3208e54ae2628d246379c36f12`.
+Get-AuthenticodeSignature reported NotSigned. The UAC dialog showed
+an unknown publisher.
+
+A temporary member of Users started the helper with the RunAs verb
+from the interactive session. Dismissing the first credential prompt
+left protected directory A empty. A probe without the bundled VC runtime
+stalled at startup and was stopped. After restoring the installer DLLs,
+changing the target to protected directory B required fresh credentials.
+The helper returned completed, A stayed empty and B contained one file.
+Both the source and copy had SHA-256
+`e5e37df8f7bb96ee9c0e5d8b436a544b19d336078a4a7dca1316cd814c746d09`.
+No helper remained. The temporary account, profile, scheduled task and
+test directories were removed.
+
+This exercised the packaged helper. FileOperationModal.test.tsx checks
+the cancellation text and retry separately, using a simulated platform.
+The 22 tests in that file and both adminRetry suites passed. Repeat the
+full Explorer flow on a signed build before claiming publisher trust.
