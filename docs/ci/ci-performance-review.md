@@ -351,7 +351,9 @@ the following when changing workflows.
 
 - Only Labeler and Auto-merge run on `pull_request_target`. Neither checks out pull request
   code, and both use pull request metadata only, so each carries a `zizmor: ignore` comment
-  with that reason. No workflow listens to `workflow_run`.
+  with that reason. `stack-merge.yml` uses `workflow_run` to resume a stack after CI.
+  Both merge workflows load only the helper at the trusted workflow revision. They never
+  execute code from a PR checkout, artifact or cache.
 - Two repository Actions policies (Settings, Actions, Policies) list the events that may start
   `labeler.yml` and `auto-merge.yml`. A run from any other event ends in `startup_failure` with
   "Event is not allowed to trigger Actions workflows". Update the policy before adding a
@@ -366,3 +368,20 @@ the following when changing workflows.
 - Check that setup actions only write trusted tool paths to the runner environment.
 - On the release path, pass each reusable workflow only the credentials it consumes.
   The Android signing and Play upload keys remain separate.
+
+## Merging a stack
+
+Mark the bottom PR ready once you want it merged. The owner, source repository,
+default base branch, draft flag and expected head SHA are checked again on GitHub.
+Standalone PRs use GitHub auto-merge. A stacked PR must target the default branch
+because GitHub includes all open layers below the requested PR in an asynchronous merge.
+Leave higher layers in draft until you want them to become eligible.
+
+When GitHub reports that a PR must use the asynchronous merge REST API, check
+`stack` in the pull request response using API version `2026-03-10`. The helper
+submits `PUT /repos/{owner}/{repo}/pulls/{number}/merge-async` only after the
+checks pass or skip and the branch is clean. It follows the receipt until GitHub
+reports a merge, queue entry or failure. A queued PR still needs to finish the queue.
+To retry after fixing a protection or review that changed without a CI run, set
+the PR to draft and mark it ready again. Add any new PR workflow name to the
+completion triggers in `stack-merge.yml` so it can resume a waiting stack.
