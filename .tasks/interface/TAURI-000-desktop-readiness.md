@@ -1,7 +1,7 @@
 ---
 id: TAURI-000
 title: "Close native desktop release gaps"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: UI-000
 priority: Medium
