@@ -1,5 +1,13 @@
 # Bugs encontrados na ampliação de cobertura
 
+## A rounded percentage masked a coverage regression, 2026-12-21
+
+On 8e837a836, check_component_floors in scripts/coverage-ratchet.py
+accepted 9,119 of 10,000 lines against 91.2% because it compared the
+rounded display value. The gate and report now compare the raw ratio.
+test_rounded_percentage_cannot_hide_a_regression rejects 91.19%.
+A separate stale-summary test rejects a different measured commit.
+
 ## Concurrent app settings writes, 2026-12-21
 
 - SETS-000. Five concurrent config.app.update actions reproduced a JSON parse failure with trailing characters. Serialize the read, modify and save sequence per core and atomically replace the file. The regression reopens the saved configuration after shutdown and verifies all five patches.
