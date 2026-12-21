@@ -429,7 +429,10 @@ for (const remove of [false, true]) {
 		await waitForText('shared-plan');
 		expect(document.body.textContent).toContain('old.txt');
 		expect(daemon.callsTo('action:sync.mirror.input')).toHaveLength(0);
-		if (remove) await click(document.querySelector<HTMLInputElement>('section[aria-label="Folder mirrors"] input[type=checkbox]')!);
+		const options = document.querySelectorAll<HTMLInputElement>('section[aria-label="Folder mirrors"] input[type=checkbox]');
+		expect(button('Copy and keep extra files').hasAttribute('disabled')).toBe(true);
+		await click(options[0]!);
+		if (remove) await click(options[1]!);
 		await click(button(remove ? 'Copy and remove reviewed extras' : 'Copy and keep extra files'));
 		await waitFor(() => daemon.callsTo('action:sync.mirror.input').length === 1, 'approval');
 		expect(daemon.callsTo('action:sync.mirror.input')[0]).toEqual({
@@ -458,5 +461,52 @@ test('mirror status reconstructs progress and targets the active plan for cancel
 	await waitFor(() => daemon.callsTo('action:sync.mirror.input').length === 1, 'cancel');
 	expect(daemon.callsTo('action:sync.mirror.input')[0]).toEqual({
 		library_id: 'library-1', command: {Cancel: {id: 'pair', plan: 'running-plan'}}
+	});
+});
+
+test('a verified mirror can opt into new-file scheduling without granting cleanup', async () => {
+	const state = {
+		library_id: 'library-1',
+		mirrors: [{
+			id: 'pair', source: '/a', target: '/b', generation: 1, enabled: true,
+			running: false, verified_bytes: 18, policy: {minutes: 0, conflicts: []},
+			history: [{generation: 1, status: 'verified', started: '2026-12-20T12:00:00Z',
+				copied: 1, removed: 0, bytes: 18, elapsed_ms: 500}]
+		}]
+	};
+	const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
+	await explore({daemon});
+	await click(button('Folder mirrors'));
+	await waitForText('Schedule new files');
+	expect(daemon.callsTo('action:sync.mirror.input')).toHaveLength(0);
+	await click(button('Save schedule'));
+	await waitFor(() => daemon.callsTo('action:sync.mirror.input').length === 1, 'schedule');
+	expect(daemon.callsTo('action:sync.mirror.input')[0]).toEqual({
+		library_id: 'library-1', command: {Schedule: {id: 'pair', minutes: 15}}
+	});
+});
+
+test('a conflict preview displays both digests and the unique retention path', async () => {
+	const state = {
+		library_id: 'library-1',
+		mirrors: [{
+			id: 'pair', source: '/a', target: '/b', generation: 1, enabled: true,
+			running: false, verified_bytes: 18, history: [], plan: 'current',
+			policy: {minutes: 15, conflicts: [{path: 'both.txt', source: 'abc123', target: 'def456', slot: 3}]},
+			summary: {bytes_to_copy: 4, bytes_to_retain: 7, replacements: 1, removals: 0, conflicts: 0,
+				operations: [{path: 'both.txt', change: 'Replace', previous_bytes: 7, bytes: 4}]}
+		}]
+	};
+	const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
+	await explore({daemon});
+	await click(button('Folder mirrors'));
+	await waitForText('abc123');
+	expect(document.body.textContent).toContain('def456');
+	expect(document.body.textContent).toContain('.wing-undo-mirror-current/old-3');
+	expect(button('Copy and keep extra files').hasAttribute('disabled')).toBe(true);
+	await click(button('Cancel'));
+	await waitFor(() => daemon.callsTo('action:sync.mirror.input').length === 1, 'discard preview');
+	expect(daemon.callsTo('action:sync.mirror.input')[0]).toEqual({
+		library_id: 'library-1', command: {Cancel: {id: 'pair', plan: 'current'}}
 	});
 });

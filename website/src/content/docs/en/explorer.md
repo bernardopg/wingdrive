@@ -126,3 +126,19 @@ Use **Generation history** to check completion or restore previous files.
 Cancel requests a stop at the next checkpoint. After an interruption, recover
 the pending mirror before starting another one. Unlinking folders leaves the
 files on disk and removes access to the pair’s history.
+
+### Schedule new files
+
+After a verified manual copy, open **Schedule new files**. Choose an interval
+from 1 to 1440 minutes. Leave the daemon running with the library open.
+Changes in the source can trigger an earlier check. After downtime, WingDrive
+checks once for missed intervals.
+
+Automatic copies keep destination-only files. A difference between two files
+stops the batch for review. Compare the two BLAKE3 digests, then approve the
+replacements or cancel to keep both versions in place. The preview shows
+where the previous file will be retained. Resolve file and folder type
+differences yourself and review again.
+
+Restoring a generation, changing the indexing rules or cancelling an active
+copy stops scheduling. Verify the folders before enabling it again.

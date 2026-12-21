@@ -47,6 +47,45 @@ last 30 attempts per pair. A custom `mirror.changed` event signals lifecycle
 changes. Requery after a missed event. The CLI and Explorer share a plan only
 when connected to the same daemon and library.
 
+## Schedule new files
+
+After verifying a manual run, use `wing sync mirror schedule PAIR_UUID 15`.
+Choose 1 to 1440 minutes. Set the interval to zero to stop. Disable the pair
+to pause it without forgetting its interval. The daemon must keep the library
+open. An overdue pair runs once and calculates its next deadline from the
+current time. Source events have a five-second quiet period and at least
+30 seconds between checks within a session. The interval bounds the wait
+during a burst. A missed event is harmless because the next check scans again.
+
+Each check validates both root identities and the local indexes. It defers
+offline roots. It skips the entire batch if any eligible path needs replacement
+or has a type conflict. An automatic run can only add new files and directories.
+It never reuses a manual token or moves destination-only items. The library
+runs one writer at a time. An open preview reserves its pair.
+
+Read `policy.conflicts` for relative paths and BLAKE3 identities. Treat any
+difference as a potential edit on both sides. Use a fresh manual plan to
+resolve file differences. Confirming that plan accepts all listed replacements.
+The previous version goes to `.wing-undo-mirror-PLAN_UUID/old-SLOT` on the
+destination. Use the receipt to restore it. Cancelling a preview preserves the
+queue. Review again to refresh it after changing files or fixing type conflicts.
+
+The library atomically replaces `mirror-policies.json` before dispatch. It
+keeps the latest operation ID, generation, approval mode, cleanup choice,
+outcome, interval, next Unix timestamp, pinned roots and conflict queue per
+pair. An interrupted run pauses scheduling. Check the journal and recover
+pending writes before retrying. Restore and index rule changes stop scheduling.
+Unlink drops the policy. The database keeps generation history separately.
+
+During a copy, `transferred` counts staged bytes for this attempt. The speed
+estimate needs at least a second and a completed file. Speed and remaining
+copy time are null without a sample. Only successful generations contribute to
+`verified_bytes`. A restore preserves the transfer statistics.
+
+Run `python3 scripts/tests/scheduled_mirror.py` after building the CLI and
+daemon. It changes deadlines only in a stopped temporary profile and kills
+only its own child daemon.
+
 ### Review a local mirror
 
 Call `preview_mirror(conduit_id)` and show `summary().operations` to the

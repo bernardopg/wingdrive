@@ -17,6 +17,11 @@ pub enum MirrorCmd {
 		source: PathBuf,
 		target: PathBuf,
 	},
+	/// Copy new items every 1 to 1440 minutes. Zero stops scheduling.
+	Schedule {
+		id: Uuid,
+		minutes: u32,
+	},
 	/// Choose whether to honor index rules
 	Edit {
 		id: Uuid,
@@ -60,6 +65,7 @@ pub(super) async fn run(ctx: &Context, command: MirrorCmd) -> Result<()> {
 	use MirrorCmd::*;
 	let request = match command {
 		Status => None,
+		Schedule { id, minutes } => Some(MirrorCommand::Schedule { id, minutes }),
 		Create { source, target } => Some(MirrorCommand::Create { source, target }),
 		Edit {
 			id,
