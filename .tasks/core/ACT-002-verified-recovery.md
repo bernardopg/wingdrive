@@ -4,11 +4,11 @@ assignee: bernardopg
 parent: ACT-000
 tags: [vdfs, act]
 title: "Record verified actions and recovery outcomes"
-status: In Progress
+status: Done
 milestone: M4
 sprint: S08
 priority: Medium
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 whitepaper: Section 4.4
 depends_on: [FSYNC-008]
 ---

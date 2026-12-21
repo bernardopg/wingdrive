@@ -1,7 +1,7 @@
 ---
 id: FSYNC-000
 title: "Deliver a verifiable manual sync workflow"
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Medium
 milestone: M4
@@ -10,7 +10,7 @@ tags: [sync, service, epic, index-driven, partial]
 whitepaper: Section 4.5
 design_doc: docs/core/file-sync.mdx
 documentation: docs/core/file-sync.mdx
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 depends_on: [FSYNC-003]
 ---
 
@@ -24,13 +24,13 @@ Resume from the evidence below. This work was partially complete in S07 and is q
 
 ## Acceptance test
 
-- [ ] Demonstrate offline discovery, verified receipt and a second empty plan. A conflict or disconnect preserves both originals and explains the next action.
+- [x] Demonstrate offline discovery, verified receipt and a second empty plan. A conflict or disconnect preserves both originals and explains the next action.
 
 ## Milestone checks
 
-- [ ] Verify single-entry receipt on separate hosts in FSYNC-007. Record metadata replication independently from byte transfer.
-- [ ] Prove a stale mirror preview cannot authorize mutations in FSYNC-008. Exercise recovery in FSYNC-009.
-- [ ] Deliver manual conduit management in FSYNC-004. Validate unattended triggers separately in FSYNC-005.
+- [x] Verify single-entry receipt on separate hosts in FSYNC-007. Record metadata replication independently from byte transfer.
+- [x] Prove a stale mirror preview cannot authorize mutations in FSYNC-008. Exercise recovery in FSYNC-009.
+- [x] Deliver manual conduit management in FSYNC-004. Validate unattended triggers separately in FSYNC-005.
 
 The [service design](../../docs/core/file-sync.mdx) separates current local mirror behavior from planned bidirectional and selective modes. A single-file fetch cannot establish that remote mirroring works.
 

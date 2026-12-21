@@ -1,7 +1,7 @@
 ---
 id: DESK-105
 title: "Finish scan history and location rule management"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: DESK-000
 priority: High

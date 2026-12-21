@@ -1,7 +1,7 @@
 ---
 id: NET-003
 title: "Receive from an unpaired nearby device with consent"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: NET-000
 priority: Medium
@@ -9,7 +9,7 @@ tags: [networking, wingdrop, sharing, p2p]
 whitepaper: Section 4.5
 milestone: M4
 sprint: S09
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 depends_on: [FSYNC-007]
 ---
 

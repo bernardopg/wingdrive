@@ -1,7 +1,7 @@
 ---
 id: DESK-099
 title: "Validate hotplug and safe eject on desktop"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: DESK-000
 priority: High

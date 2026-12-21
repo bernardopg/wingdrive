@@ -4,11 +4,11 @@ assignee: bernardopg
 parent: FSYNC-000
 tags: [vdfs, fsync]
 title: "Prove offline discovery and verified fetch across hosts"
-status: In Progress
+status: Done
 milestone: M4
 sprint: S08
 priority: High
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 whitepaper: Section 4.5
 depends_on: [FSYNC-006, INDEX-009, FILE-006]
 ---
