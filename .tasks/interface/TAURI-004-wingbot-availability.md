@@ -1,7 +1,7 @@
 ---
 id: TAURI-004
 title: "Explain Wingbot availability before use"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
