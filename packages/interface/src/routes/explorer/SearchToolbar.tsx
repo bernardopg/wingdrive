@@ -1,5 +1,5 @@
 import { useSearchAvailability } from "./hooks/useSearchAvailability";
-import { FunnelSimple, X } from "@phosphor-icons/react";
+import { FunnelSimple, X, Info } from "@phosphor-icons/react";
 import type { ContentKind } from "@wingdrive/ts-client";
 import clsx from "clsx";
 import { useState } from "react";
@@ -73,15 +73,15 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 		new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
 	return (
-		<div className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-sidebar-line/30 bg-sidebar-box/10">
-			<div className="flex flex-wrap items-center gap-2 px-3 py-2">
+		<div className="search-filters max-h-[45vh] shrink-0 overflow-y-auto border-b border-sidebar-line/30 bg-sidebar-box/10">
+			<div className="flex flex-wrap items-center gap-2 px-4 py-2">
 				{pinned && "Physical" in pinned && <code className="break-all text-xs">{pinned.Physical.path}</code>}
 				{"error" in parsed ? <span role="alert" className="text-xs text-red-400">{t(`search.operators.${parsed.error}`)}</span> : parsed.terms.map(term => <code className="text-xs" key={term}>{term}</code>)}
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="text-xs font-medium text-sidebar-ink-dull">
 						{t("search.searchIn")}
 					</span>
-					<div className="flex flex-wrap items-center gap-1 rounded-lg bg-sidebar-box/30 p-0.5">
+					<div className="scope-picker flex flex-wrap items-center gap-1 rounded-lg p-0.5">
 						<ScopeButton
 							active={scope === "folder"}
 							onClick={() => handleScopeChange("folder")}
@@ -113,7 +113,7 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 						"flex items-center gap-1.5 px-2 py-1 rounded-md",
 						"text-xs font-medium text-sidebar-ink",
 						"hover:bg-sidebar-selected/40 transition-colors",
-						activeCount > 0 && "bg-sidebar-selected/40",
+						(activeCount > 0 || filtersOpen) && "bg-accent/10 text-accent",
 					)}
 				>
 					<FunnelSimple className="size-3.5" weight="bold" />
@@ -153,8 +153,8 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 				</button>
 			</div>
 
-			<div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-xs text-sidebar-ink-dull">
-				<span role="status">{t(`search.availability.${status}`)}</span>
+			<div className="flex flex-wrap items-center gap-1.5 px-4 pb-2 text-xs text-sidebar-ink-dull">
+				<span role="status"><Info size={15} className="mr-1 inline" />{t(`search.availability.${status}`)}</span>
 				{!keywordOnly && filters.semantic && <span>{t("search.optionalWords")}</span>}
 				{(filters.semantic || filters.byTopic) && (
 					<button type="button" className="underline" onClick={() => update({ semantic: false, byTopic: false })}>
@@ -163,7 +163,7 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 				)}
 			</div>
 			{filtersOpen && (
-				<div className="flex flex-col gap-1.5 px-4 pb-2">
+				<div className="filter-options">
 					<PillRow label={t("search.kind")}>
 						{SEARCH_CONTENT_KINDS.map(({ kind, label }) => (
 							<ScopeButton
@@ -274,8 +274,8 @@ interface PillRowProps {
 
 function PillRow({ label, children }: PillRowProps) {
 	return (
-		<div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={label}>
-			<span className="w-20 shrink-0 text-xs font-medium text-sidebar-ink-dull">{label}</span>
+		<div className="filter-group" role="group" aria-label={label}>
+			<span className="filter-label">{label}</span>
 			{children}
 		</div>
 	);
@@ -295,14 +295,14 @@ function ScopeButton({ active, onClick, count, children }: ScopeButtonProps) {
 			aria-pressed={active}
 			onClick={onClick}
 			className={clsx(
-				"px-3 py-1 rounded-md text-xs font-medium transition-all",
+				"scope-choice rounded-md text-xs font-medium transition-colors",
 				active
 					? "bg-accent text-white shadow-sm"
 					: "text-sidebar-ink-dull hover:text-sidebar-ink hover:bg-sidebar-selected/30",
 			)}
 		>
 			{children}
-			{count !== undefined && <span className="ml-1.5 tabular-nums opacity-70">{count}</span>}
+			{count !== undefined && <span className="facet-count">{count}</span>}
 		</button>
 	);
 }

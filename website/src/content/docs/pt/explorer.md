@@ -127,3 +127,19 @@ O cancelamento solicita a parada no próximo ponto de verificação. Após uma
 interrupção, recupere o espelhamento pendente antes de iniciar outro.
 Desvincular as pastas mantém os arquivos no disco e remove o acesso ao
 histórico do par.
+
+### Agendar novos arquivos
+
+Após uma cópia manual verificada, abra **Agendar novos arquivos**. Escolha
+um intervalo de 1 a 1440 minutos. Mantenha o daemon em execução com a
+biblioteca aberta. Mudanças na origem podem antecipar a verificação.
+Se o daemon ficar desligado, o WingDrive faz uma única verificação ao voltar.
+
+A cópia automática mantém os arquivos exclusivos do destino. Se duas versões
+diferirem, o lote aguarda revisão. Compare os dois códigos BLAKE3 e aprove as
+substituições ou cancele para manter as duas versões no lugar. A prévia mostra
+onde a versão anterior será guardada. Se um caminho for arquivo de um lado e
+pasta do outro, resolva a diferença manualmente e revise outra vez.
+
+Restaurar uma geração, alterar as regras de indexação ou cancelar uma cópia
+em andamento interrompe o agendamento. Confira as pastas antes de reativá-lo.

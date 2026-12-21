@@ -1,3 +1,9 @@
+import {
+	Bookmarks,
+	ClockCounterClockwise,
+	FolderSimplePlus,
+	MagnifyingGlass
+} from '@phosphor-icons/react';
 import type {
 	ExplorerSearchDefinition,
 	File,
@@ -14,6 +20,7 @@ import {
 } from '../../contexts/WingDriveContext';
 import {useTranslation} from '../../i18n';
 import {useExplorer} from './context';
+import {ExplorerDialog} from './ExplorerDialog';
 import {findLocationRoot, parseSearch} from './hooks/searchQuery';
 import {addMembers, restoreSettings, sameRoot} from './hooks/searchWorkspace';
 import {useSelection} from './SelectionContext';
@@ -68,16 +75,11 @@ export function SearchLibrary(props: Props) {
 		{gcTime: 0, retry: false, refetchOnMount: 'always'}
 	);
 	return (
-		<section className="border-sidebar-line bg-sidebar-box/30 text-sidebar-ink max-h-[48vh] shrink-0 overflow-auto border-b p-3 text-sm">
-			<div className="flex items-center justify-between">
-				<strong>{t('search.libraryTools.title')}</strong>
-				<button onClick={props.onClose}>
-					{t('search.libraryTools.close')}
-				</button>
-			</div>
-			<p className="text-sidebar-ink-dull my-2 text-xs">
-				{t('search.libraryTools.help')}
-			</p>
+		<ExplorerDialog
+			title={t('search.libraryTools.title')}
+			icon={<Bookmarks size={21} weight="duotone" />}
+			close={props.onClose}
+		>
 			{state.isFetching ? (
 				'…'
 			) : !library ||
@@ -93,7 +95,7 @@ export function SearchLibrary(props: Props) {
 					refresh={() => void state.refetch()}
 				/>
 			)}
-		</section>
+		</ExplorerDialog>
 	);
 }
 
@@ -120,6 +122,7 @@ function Editor({
 	const locations = data?.locations ?? [];
 	const mutation = useLibraryMutation('search.save_workspace');
 	const [name, setName] = useState('');
+	const [collectionName, setCollectionName] = useState('');
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [expanded, setExpanded] = useState<number | null>(null);
@@ -263,10 +266,7 @@ function Editor({
 		});
 	const selected = selectedFiles.map((f) => f.id);
 	return (
-		<fieldset
-			disabled={mutation.isPending || busy}
-			className="[&_button]:border-sidebar-line/60 [&_button:enabled:hover]:bg-sidebar-selected/40 [&_select]:border-sidebar-line/60 min-w-0 space-y-3 [&_button]:max-w-full [&_button]:rounded-md [&_button]:border [&_button]:px-2 [&_button]:py-1 [&_button]:break-words [&_button:disabled]:opacity-50 [&_select]:rounded-md [&_select]:py-1"
-		>
+		<fieldset disabled={mutation.isPending || busy} className="space-y-3">
 			{error && (
 				<p role="alert">
 					{error}{' '}
@@ -275,128 +275,174 @@ function Editor({
 					</button>
 				</p>
 			)}
-			<div className="flex flex-wrap gap-2">
-				<input
-					className="bg-sidebar-box border-sidebar-line/60 max-w-full min-w-0 rounded-md px-2 py-1"
-					maxLength={100}
-					value={name}
-					onChange={(e) => setName(e.target.value)}
-					aria-label={t('search.libraryTools.name')}
-					placeholder={t('search.libraryTools.name')}
-				/>
-				<button
-					className="enabled:bg-accent enabled:text-white"
-					disabled={!label || mode.type !== 'search'}
-					onClick={saveSearch}
-				>
-					{t('search.libraryTools.save')}
-				</button>
-				<button
-					disabled={!label}
-					onClick={() =>
-						save({
-							collections: [
-								...state.collections,
-								{name: label, members: addMembers([], selected)}
-							]
-						})
-					}
-				>
-					{t('search.libraryTools.create', {count: selected.length})}
-				</button>
-			</div>
-			{state.saved.map((item, i) => (
-				<div key={i} className="flex flex-wrap gap-2">
-					<button
-						className="text-left font-medium"
-						onClick={() => void restore(item)}
+			<div className="space-y-2">
+				<h3 className="tool-heading">
+					<MagnifyingGlass size={17} />
+					{t('search.libraryTools.saved')}
+				</h3>
+				{mode.type === 'search' ? (
+					<form
+						className="save-line"
+						onSubmit={(e) => {
+							e.preventDefault();
+							if (label) saveSearch();
+						}}
 					>
-						{item.name} · {item.text}
-					</button>
-					<button
-						disabled={!label}
-						onClick={() =>
-							save({
-								saved: state.saved.map((s, j) =>
-									i === j ? {...s, name: label} : s
-								)
-							})
-						}
-					>
-						{t('search.libraryTools.rename')}
-					</button>
-					<button
-						onClick={() =>
-							save({saved: state.saved.filter((_, j) => i !== j)})
-						}
-					>
-						{t('search.libraryTools.deleteSearch')}
-					</button>
-				</div>
-			))}
-			{state.collections.map((item, i) => (
-				<details
-					key={i}
-					open={expanded === i}
-					onToggle={(event) => {
-						if (event.currentTarget.open) setExpanded(i);
-						else setExpanded((prev) => (prev === i ? null : prev));
-					}}
-				>
-					<summary className="cursor-pointer">
-						{item.name} ({item.members.length})
-					</summary>
-					<div className="my-2 flex flex-wrap gap-2">
-						<button
-							disabled={!selected.length}
-							onClick={() =>
-								collection(
-									i,
-									addMembers(item.members, selected)
-								)
-							}
-						>
-							{t('search.libraryTools.add')}
+						<input
+							aria-label={t('search.libraryTools.searchName')}
+							placeholder={t('search.libraryTools.searchName')}
+							value={name}
+							onChange={(e) => setName(e.target.value)}
+							maxLength={100}
+						/>
+						<button className="primary" disabled={!label}>
+							{t('search.libraryTools.save')}
 						</button>
+					</form>
+				) : (
+					!state.saved.length && (
+						<p className="subtle">
+							{t('search.libraryTools.startHint')}
+						</p>
+					)
+				)}
+
+				{state.saved.map((item, i) => (
+					<div key={i} className="flex flex-wrap gap-2">
 						<button
-							disabled={!label}
-							onClick={() =>
+							className="list-action"
+							onClick={() => void restore(item)}
+						>
+							<span>{item.name}</span>
+							<span className="subtle">{item.text}</span>
+						</button>
+						<Rename
+							value={item.name}
+							commit={(next) =>
 								save({
-									collections: state.collections.map(
-										(s, j) =>
-											i === j ? {...s, name: label} : s
+									saved: state.saved.map((s, j) =>
+										i === j ? {...s, name: next} : s
 									)
 								})
-							}
-						>
-							{t('search.libraryTools.rename')}
-						</button>
-						<button
-							onClick={() =>
-								save({
-									collections: state.collections.filter(
-										(_, j) => i !== j
-									)
-								})
-							}
-						>
-							{t('search.libraryTools.deleteCollection')}
-						</button>
-					</div>
-					{expanded === i && (
-						<Members
-							members={item.members}
-							remove={(id) =>
-								collection(
-									i,
-									item.members.filter((m) => m !== id)
-								)
 							}
 						/>
-					)}
-				</details>
-			))}
-			<div className="flex flex-wrap items-center gap-2">
+						<button
+							onClick={() =>
+								save({
+									saved: state.saved.filter((_, j) => i !== j)
+								})
+							}
+						>
+							{t('search.libraryTools.deleteSearch')}
+						</button>
+					</div>
+				))}
+			</div>
+			<div className="tool-row">
+				<h3 className="tool-heading">
+					<FolderSimplePlus size={18} />
+					{t('search.libraryTools.collections')}
+				</h3>
+				<form
+					className="save-line"
+					onSubmit={(e) => {
+						e.preventDefault();
+						if (collectionName.trim())
+							save({
+								collections: [
+									...state.collections,
+									{
+										name: collectionName.trim(),
+										members: addMembers([], selected)
+									}
+								]
+							});
+					}}
+				>
+					<input
+						maxLength={100}
+						value={collectionName}
+						onChange={(e) => setCollectionName(e.target.value)}
+						aria-label={t('search.libraryTools.collectionName')}
+						placeholder={t('search.libraryTools.collectionName')}
+					/>
+					<button
+						className={mode.type === 'search' ? '' : 'primary'}
+						disabled={!collectionName.trim()}
+					>
+						{selected.length
+							? t('search.libraryTools.create', {
+									count: selected.length
+								})
+							: t('search.libraryTools.newCollection')}
+					</button>
+				</form>
+				{state.collections.map((item, i) => (
+					<details
+						key={i}
+						open={expanded === i}
+						onToggle={(event) => {
+							if (event.currentTarget.open) setExpanded(i);
+							else
+								setExpanded((prev) =>
+									prev === i ? null : prev
+								);
+						}}
+					>
+						<summary className="cursor-pointer">
+							{item.name} ({item.members.length})
+						</summary>
+						<div className="my-2 flex flex-wrap gap-2">
+							<button
+								disabled={!selected.length}
+								onClick={() =>
+									collection(
+										i,
+										addMembers(item.members, selected)
+									)
+								}
+							>
+								{t('search.libraryTools.add')}
+							</button>
+							<Rename
+								value={item.name}
+								commit={(next) =>
+									save({
+										collections: state.collections.map(
+											(s, j) =>
+												i === j ? {...s, name: next} : s
+										)
+									})
+								}
+							/>
+							<button
+								onClick={() =>
+									save({
+										collections: state.collections.filter(
+											(_, j) => i !== j
+										)
+									})
+								}
+							>
+								{t('search.libraryTools.deleteCollection')}
+							</button>
+						</div>
+						{expanded === i && (
+							<Members
+								members={item.members}
+								remove={(id) =>
+									collection(
+										i,
+										item.members.filter((m) => m !== id)
+									)
+								}
+							/>
+						)}
+					</details>
+				))}
+			</div>
+			<div className="tool-row flex flex-wrap items-center gap-2">
+				<ClockCounterClockwise size={17} className="text-accent" />
 				<label>
 					{t('search.libraryTools.history')}{' '}
 					<select
@@ -450,7 +496,50 @@ function Editor({
 					</>
 				)}
 			</div>
+			<details className="subtle">
+				<summary>{t('search.libraryTools.syntax')}</summary>
+				<p>{t('search.libraryTools.help')}</p>
+			</details>
 		</fieldset>
+	);
+}
+
+function Rename({
+	value,
+	commit
+}: {
+	value: string;
+	commit: (name: string) => void;
+}) {
+	const {t} = useTranslation('explorer');
+	const [draft, setDraft] = useState<string | null>(null);
+	if (draft === null)
+		return (
+			<button onClick={() => setDraft(value)}>
+				{t('search.libraryTools.rename')}
+			</button>
+		);
+	return (
+		<form
+			className="save-line"
+			onSubmit={(e) => {
+				e.preventDefault();
+				if (draft.trim()) commit(draft.trim());
+			}}
+		>
+			<input
+				aria-label={t('search.libraryTools.name')}
+				value={draft}
+				onChange={(e) => setDraft(e.target.value)}
+				maxLength={100}
+			/>
+			<button disabled={!draft.trim() || draft.trim() === value}>
+				{t('search.libraryTools.rename')}
+			</button>
+			<button type="button" onClick={() => setDraft(null)}>
+				{t('search.cancel')}
+			</button>
+		</form>
 	);
 }
 

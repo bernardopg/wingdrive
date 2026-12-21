@@ -3302,12 +3302,16 @@ export type MirrorAttempt = {
 	removed: number,
 	bytes: number,
 	started: string,
+	elapsed_ms: number,
 	receipt?: string | null,
 };
 
 export type MirrorCommand = ({ Create: {
 	source: string,
 	target: string,
+} }) | ({ Schedule: {
+	id: string,
+	minutes: number,
 } }) | ({ Edit: {
 	id: string,
 	use_index_rules: boolean,
@@ -3329,6 +3333,24 @@ export type MirrorCommand = ({ Create: {
 	id: string,
 	receipt?: string | null,
 } });
+
+export type MirrorConflict = {
+	path: string,
+	source: string,
+	target: string,
+	slot?: number | null,
+};
+
+export type MirrorPolicy = {
+	minutes: number,
+	next_at: number,
+	conflicts: MirrorConflict[],
+	outcome: string,
+	operation?: string | null,
+	generation: number,
+	automatic: boolean,
+	cleanup_approved: boolean,
+};
 
 export type MirrorRequest = {
 	library_id: string,
@@ -3357,6 +3379,12 @@ export type MirrorView = {
 	error?: string | null,
 	recovery_required: boolean,
 	history: MirrorAttempt[],
+	policy: MirrorPolicy,
+	transferred: number,
+	elapsed_ms: number,
+	bytes_per_second?: number | null,
+	eta_seconds?: number | null,
+	verified_bytes: number,
 };
 
 /**  Information about a model */
