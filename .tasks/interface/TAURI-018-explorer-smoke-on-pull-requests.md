@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [tauri, explorer, testing, ci, playwright, partial]
 related_tasks: [CORE-021, TAURI-006, COV-08, COV-11]
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 ---
 
@@ -21,7 +21,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Record ten consecutive scheduled runs and the effective check names. Reproduce an unavailable tool download separately from a browser assertion failure.
+- [x] Record ten consecutive scheduled runs and the effective check names. Reproduce an unavailable tool download separately from a browser assertion failure.
 
 ## Engineering notes and existing criteria
 
@@ -55,7 +55,7 @@ smokes in `release.yml` and `windows-bundle.yml`.
 - [x] A pull request that breaks the Explorer listing fails this job (checked with a deliberate
       break on a throwaway branch: #565, 2026-11-28).
 - [x] 10 scheduled runs in a row pass on `main` after CORE-021 is fixed.
-- [ ] The job is a required check on `main`.
+- [x] The job is a required check on `main`.
 
 ## Progress
 
@@ -105,3 +105,7 @@ Carried over from S05, which ended on 2026-11-25, to S06.
 
 2026-12-20: The last ten scheduled Explorer smoke jobs passed. The effective
 main rules still omit Explorer smoke. See docs/ci/m3-m4-audit.md for run IDs.
+
+## Native readiness review on 2026-12-21
+
+The ten scheduled jobs through run 50805110078 passed. Local download and assertion probes failed separately. The live ruleset now requires Explorer smoke from GitHub Actions and retains all nine earlier checks. See docs/ci/m3-m4-audit.md.

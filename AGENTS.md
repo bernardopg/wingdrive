@@ -744,7 +744,8 @@ Rules for agents and contributors:
 - The desktop shell (`apps/tauri/src-tauri`, `wing-tauri-core`) must not depend on `wing-core`.
   Put anything it needs from the core in a small crate under `crates/`, as `wing-branding` does.
 - Required checks on `main`: `Detect Rust changes`, `Repository Metadata`, `TypeScript`,
-  `Rust Workspace`, `TypeScript (Windows)`, `Rust Workspace (Windows)` and `TruffleHog`, plus CodeQL
+  `Rust Workspace`, `TypeScript (Windows)`, `Rust Workspace (Windows)`, `TruffleHog`,
+  `Check server image`, `Check server image (arm64)` and `Explorer smoke`, plus CodeQL
   merge protection. A check skipped by its path filter counts as passed. The Windows Rust job takes
   about 25 minutes with the nightly cache and about 70 cold.
 - `auto-merge.yml` turns on auto-merge for the owner's non-draft pull requests, so a pull request
