@@ -888,6 +888,26 @@ fn apply_dark_titlebar<R: Runtime>(window: &WebviewWindow<R>) {
 	}
 }
 
+/// Keep the daemon and its jobs alive when the last Explorer disappears.
+#[tauri::command]
+pub fn close_explorers<R: Runtime>(window: WebviewWindow<R>) -> Result<(), String> {
+	if !(window.label() == "main" || window.label().starts_with("explorer-"))
+		|| !window.is_focused().unwrap_or(false)
+	{
+		return Ok(());
+	}
+	let windows = window.app_handle().webview_windows();
+	if let Some(main) = windows.get("main") {
+		main.hide().map_err(|e| e.to_string())?;
+	}
+	for (label, other) in windows {
+		if label.starts_with("explorer-") {
+			other.close().map_err(|e| e.to_string())?;
+		}
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

@@ -16,6 +16,7 @@ import {
 } from './contexts/WingDriveContext';
 import {useDaemonStatus} from './hooks/useDaemonStatus';
 import {useLiveFileEvents} from './hooks/useLiveFileEvents';
+import {useAppearanceSync} from './hooks/useAppearanceSync';
 import {useTheme} from './hooks/useTheme';
 import {explorerRoutes} from './router';import {WingdropOffers} from './components/Wingdrop/WingdropOffers';
 
@@ -26,6 +27,7 @@ interface ShellProps {
 
 function ThemeApplier() {
 	useTheme();
+	useAppearanceSync();
 	return null;
 }
 

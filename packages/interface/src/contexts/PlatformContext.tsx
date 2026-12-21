@@ -1,3 +1,5 @@
+import {ControlLabels} from '@wingdrive/primitives';
+import {useTranslation} from '../i18n';
 import type {DesktopNotificationRequest} from '../components/JobManager/jobNotification';
 import {createContext, PropsWithChildren, useContext} from 'react';
 
@@ -14,6 +16,9 @@ export type ExternalFileDropEvent =
  * This allows the interface to remain platform-agnostic while providing
  * platform-specific functionality like file pickers, native commands, etc.
  */
+type Appearance = {theme: string; language: string};
+export type AppearanceStatus = 'off' | 'pending' | 'active' | 'conflict' | 'unavailable';
+
 export type Platform = {
 	/** Platform discriminator */
 	platform: 'web' | 'tauri';
@@ -166,6 +171,13 @@ export type Platform = {
 	/** Listen for window events (Tauri only) */
 	onWindowEvent?(event: string, callback: () => void): Promise<() => void>;
 
+	syncAppearance?(publish: Appearance | null, title: string): Promise<Appearance | null>;
+	appearanceSync?(
+		action: 'enable' | 'disable' | 'status' | 'tick',
+		profile?: Appearance,
+		title?: string
+	): Promise<{status: AppearanceStatus; profile: Appearance | null}>;
+
 	/** Read desktop shell settings: tray background mode and start at login (Tauri only) */
 	getDesktopSettings?(): Promise<DesktopSettings>;
 
@@ -189,6 +201,8 @@ export type Platform = {
 
 	/** Get current window label (Tauri only) */
 	getCurrentWindowLabel?(): string;
+	dropTargetWritable?(path: string): Promise<boolean>;
+	closeExplorers?(): Promise<void>;
 
 	/** The file chooser request this window answers, or null when it ended (Linux Tauri only) */
 	getFilePickerRequest?(): Promise<FilePickerRequest | null>;
@@ -551,9 +565,24 @@ export function PlatformProvider({
 	platform,
 	children
 }: PropsWithChildren<{platform: Platform}>) {
+	const {t} = useTranslation('common');
 	return (
 		<PlatformContext.Provider value={platform}>
-			{children}
+			<ControlLabels.Provider value={{
+				close: t('controls.close'),
+				cancel: t('controls.cancel'),
+				closeTab: t('controls.closeTab'),
+				search: t('controls.search'),
+				clear: t('controls.clear'),
+				showPassword: t('controls.showPassword'),
+				hidePassword: t('controls.hidePassword'),
+				latest: t('controls.latest'),
+				decrease: t('controls.decrease'),
+				increase: t('controls.increase'),
+				value: t('controls.value'),
+			}}>
+				{children}
+			</ControlLabels.Provider>
 		</PlatformContext.Provider>
 	);
 }

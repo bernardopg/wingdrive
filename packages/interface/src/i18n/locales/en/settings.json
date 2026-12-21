@@ -107,6 +107,21 @@
 		}
 	},
 	"appearance": {
+		"portable": "Share appearance between devices",
+		"sharedHint": "Choose the same synced folder on each desktop. Automatic sync imports the existing theme and language or creates wingdrive-appearance.json. Publishing replaces that file.",
+		"enable": "Enable automatic sync",
+		"disable": "Stop automatic sync",
+		"auto": {
+			"pending": "Syncing…",
+			"active": "Sync active",
+			"conflict": "Changes conflict. Import or publish in the same folder to choose which version to keep.",
+			"unavailable": "Sync paused. Check the folder and file."
+		},
+		"publish": "Publish to folder",
+		"import": "Import from folder",
+		"failed": "Check the folder permissions and appearance file, then try again.",
+		"published": "Appearance published.",
+		"applied": "Appearance applied.",
 		"description": "Customize how WingDrive looks.",
 		"theme": "Theme",
 		"themes": {
@@ -141,6 +156,13 @@
 		"adaptive": "Follows the system light/dark setting"
 	},
 	"library": {
+		"manage": "Libraries on this device",
+		"createSecure": "Create or open an encrypted library",
+		"configureSync": "Set up sync",
+		"remove": "Delete another library",
+		"removeHint": "This permanently deletes the selected library directory and everything inside it. Files outside that directory stay in place. Type the library name to confirm.",
+		"choose": "Choose a library",
+		"confirmName": "Exact library name",
 		"description": "Configure settings for the current library.",
 		"autoTracking": "Auto-Tracking",
 		"systemVolumes": "System Volumes",
@@ -216,6 +238,12 @@
 		"wingdropChooseFailed": "Could not open the folder picker: {{error}}"
 	},
 	"privacy": {
+		"history": "Search history in this library",
+		"remember": "Remember searches",
+		"rememberHint": "Keep up to 20 recent searches. Turning this off clears the history and keeps saved searches.",
+		"clear": "Clear history",
+		"allowBot": "Enable Wingbot",
+		"botHint": "Allow the local Wingbot service to handle your messages and tasks.",
 		"description": "How WingDrive handles your data.",
 		"telemetry": "Telemetry",
 		"telemetryBody": "WingDrive does not collect usage data. When you connect an account or set up sync, you choose which files to send and which services can access them.",

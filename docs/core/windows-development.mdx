@@ -9,6 +9,15 @@ The port's history is in `.tasks/interface/TAURI-016-windows-port.md` (Done).
 Open work: the manual regression matrix in `TAURI-012`, signing in `REL-001`
 and Windows administrator retries in `TAURI-017`.
 
+## Missing vendor debug symbols
+
+The Microsoft CRT supplied to cargo-xwin references private PDBs. The desktop
+build script passes `/IGNORE:4099` to MSVC linkers, as the core does for
+vendored OpenSSL. Cargo applies the core flag only to its own targets.
+When changing desktop linking, rebuild WingDrive for Windows and check the
+linker output. This option covers all missing PDB warnings for this target.
+Keep debug information enabled when testing your own symbols.
+
 ## Set up a machine
 
 Clone outside OneDrive:

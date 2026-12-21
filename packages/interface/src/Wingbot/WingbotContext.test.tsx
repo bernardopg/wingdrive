@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, expect, mock, test} from 'bun:test';
-import {act, button, cleanup, click, fakePlatform, mount, settle, type, waitFor, waitForText} from '../__tests__/harness';
+import {act, button, cleanup, click, fakeDaemon, fakePlatform, mount, settle, type, waitFor, waitForText} from '../__tests__/harness';
 import type {apiClient as api, PortalConversationResponse, PortalConversationSummary} from '@wingbot/api-client';
 import type {useWingbotEventSource} from './useWingbotEventSource';
 import {useQuery} from '@tanstack/react-query';
@@ -67,7 +67,7 @@ function ConversationControls() {
 	);
 }
 
-function open(initialPath = '/wingbot/chat') {
+function open(initialPath = '/wingbot/chat',enabled=true, library:string|null='library-1') {
 	const content = <WingbotProvider><ConversationControls /></WingbotProvider>;
 	return mount(
 		<MemoryRouter initialEntries={[initialPath]}>
@@ -76,7 +76,7 @@ function open(initialPath = '/wingbot/chat') {
 				<Route path="/wingbot/chat/conversation/*" element={content} />
 			</Routes>
 		</MemoryRouter>,
-		{platform: fakePlatform({showWindow})}
+		{platform: fakePlatform({showWindow}),daemon:fakeDaemon({'query:config.app.get':{wingbot:{enabled,base_url:'http://127.0.0.1:19898'}}},library)}
 	);
 }
 
@@ -89,6 +89,7 @@ test('shows an unavailable notice without contacting Wingbot when the runtime is
 
 test('creates a conversation only when a nonblank message is sent and clears the draft', async () => {
 	const view = await open();
+	await waitForText('Archive notes');
 	const draft = view.host.querySelector('input')!;
 	await waitForText('Archive notes');
 	await type(draft, '  ');
@@ -141,3 +142,26 @@ test('keeps partial replies until the matching final event reaches the conversat
 	await act(async () => events.onReconnect?.());
 	await waitFor(() => list.mock.calls.length > listed, 'the history refresh after reconnect');
 }, 15_000);
+
+test('disabled Wingbot never contacts the service',async()=>{
+ await open(undefined,false);
+ await waitForText('Enable Wingbot');
+ expect(list).not.toHaveBeenCalled();
+ expect(send).not.toHaveBeenCalled();
+});
+test('an offline service exposes only recovery controls',async()=>{
+ list.mockRejectedValueOnce(new Error('offline'));
+ const view=await open();
+ await waitForText('Start the local Wingbot service');
+ expect(view.host.querySelector('input')).toBeNull();
+ expect(send).not.toHaveBeenCalled();
+ await click(button('Retry'));
+ await waitForText('Archive notes');
+});
+
+test('Wingbot waits for a library before checking the runtime', async()=>{
+ await open(undefined,true,null);
+ await waitForText('Open a library');
+ expect(list).not.toHaveBeenCalled();
+ expect(send).not.toHaveBeenCalled();
+});

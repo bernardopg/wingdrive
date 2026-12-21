@@ -44,6 +44,8 @@ pub struct CoreContext {
 	pub job_logs_dir: Option<PathBuf>,
 	// Data directory path (for reset and cleanup operations)
 	pub data_dir: PathBuf,
+	/// Serialize partial updates so independent settings pages cannot overwrite each other.
+	pub(crate) app_settings_write: Arc<std::sync::Mutex<()>>,
 	// Wingdrop offers and drops in flight
 	pub wingdrop: Arc<crate::service::wingdrop::WingdropState>,
 	// Connected third-party accounts, sign-in sessions and cloud editing sessions
@@ -85,6 +87,7 @@ impl CoreContext {
 				data_dir.clone(),
 			)),
 			data_dir,
+			app_settings_write: Arc::default(),
 			wingdrop: Arc::new(crate::service::wingdrop::WingdropState::new()),
 		}
 	}

@@ -78,7 +78,7 @@ export function useLibraryQuery<T extends LibraryQuery["type"]>(
 
 			// Client.execute() automatically adds library_id to the request
 			// as a sibling field (not inside payload)
-			return client.execute(wireMethod, query.input);
+			return client.execute(wireMethod, query.input, libraryId);
 		},
 		...options,
 		// After the spread, so `enabled: true` cannot run the query without a library.
@@ -115,7 +115,7 @@ export function useLibraryQueries<T extends LibraryQuery["type"]>(
 				if (!libraryId) {
 					throw new Error("No library selected. Use client.switchToLibrary() first.");
 				}
-				return client.execute(wireMethod, input);
+				return client.execute(wireMethod, input, libraryId);
 			},
 			...options,
 			enabled: !!libraryId && (options?.enabled ?? true),

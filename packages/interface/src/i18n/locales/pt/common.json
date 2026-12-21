@@ -1,4 +1,17 @@
 {
+	"controls": {
+		"close": "Fechar",
+		"cancel": "Cancelar",
+		"closeTab": "Fechar aba",
+		"search": "Buscar…",
+		"clear": "Limpar busca",
+		"showPassword": "Mostrar senha",
+		"hidePassword": "Ocultar senha",
+		"latest": "Ir para o mais recente",
+		"decrease": "Diminuir",
+		"increase": "Aumentar",
+		"value": "Valor"
+	},
 	"errorBoundary": {
 		"title": "Algo deu errado",
 		"message": "O aplicativo encontrou um erro. Tente reiniciá-lo.",
@@ -125,8 +138,13 @@
 			"emptyHint": "Crie uma para começar."
 		},
 		"unavailable": {
+			"library": "Abra uma biblioteca no WingDrive e tente novamente.",
 			"title": "Wingbot indisponível",
-			"description": "Esta versão não inclui o ambiente de execução do Wingbot. Nenhuma mensagem ou tarefa foi alterada."
+			"checking": "Verificando o Wingbot…",
+			"disabled": "Ative o Wingbot em Configurações → Privacidade e tente novamente.",
+			"offline": "Inicie o serviço local do Wingbot, confira o endereço e tente novamente.",
+			"retry": "Tentar novamente",
+			"description": "Esta versão não inclui o ambiente de execução do Wingbot. Nenhuma mensagem ou tarefa foi alterada. Instale uma versão com suporte ao Wingbot e reabra esta janela."
 		},
 		"workerLog": {
 			"worker": "Trabalhador: {{task}}",
@@ -285,6 +303,7 @@
 			"openCommandPalette": "Abrir paleta de comandos",
 			"openSettings": "Abrir configurações",
 			"newTab": "Nova aba",
+			"closeExplorers": "Fechar todas as janelas do Explorador",
 			"closeTab": "Fechar aba",
 			"nextTab": "Próxima aba",
 			"previousTab": "Aba anterior",

@@ -1,3 +1,4 @@
+import {useControlLabels} from "./ControlLabels";
 import {clsx} from "clsx";
 import {forwardRef, useState, useCallback, useEffect, useRef} from "react";
 import {Minus, Plus} from "@phosphor-icons/react";
@@ -35,11 +36,18 @@ const NumberStepper = forwardRef<HTMLDivElement, NumberStepperProps>(
 		},
 		ref,
 	) => {
+		const labels = useControlLabels();
+		const display = useRef<HTMLSpanElement>(null);
+		const restoreFocus = useRef(false);
 		const [editing, setEditing] = useState(false);
 		const [inputValue, setInputValue] = useState("");
 		const inputRef = useRef<HTMLInputElement>(null);
 
 		useEffect(() => {
+			if (!editing && restoreFocus.current) {
+				restoreFocus.current = false;
+				display.current?.focus();
+			}
 			if (editing && inputRef.current) {
 				inputRef.current.focus();
 				inputRef.current.select();
@@ -69,9 +77,15 @@ const NumberStepper = forwardRef<HTMLDivElement, NumberStepperProps>(
 			onChange(newValue);
 		};
 
+		const startEditing = () => {
+			if (disabled) return;
+			setInputValue(String(value));
+			setEditing(true);
+		};
+
 		const commitInput = () => {
 			const parsed = allowFloat ? parseFloat(inputValue) : parseInt(inputValue, 10);
-			if (!isNaN(parsed)) {
+			if (!disabled && Number.isFinite(parsed)) {
 				onChange(clampValue(parsed));
 			}
 			setEditing(false);
@@ -89,9 +103,10 @@ const NumberStepper = forwardRef<HTMLDivElement, NumberStepperProps>(
 						{description && <span className="text-xs text-ink-faint">{description}</span>}
 					</div>
 				)}
-				<div className="flex w-fit items-center bg-app-dark-box border border-app-line rounded-lg p-1 gap-2">
+				<div role="group" aria-label={label || labels.value} className="flex w-fit items-center bg-app-dark-box border border-app-line rounded-lg p-1 gap-2">
 					<button
 						type="button"
+						aria-label={labels.decrease}
 						onClick={handleDecrement}
 						disabled={disabled || value <= min}
 						className={clsx(
@@ -105,25 +120,49 @@ const NumberStepper = forwardRef<HTMLDivElement, NumberStepperProps>(
 					{editing ? (
 						<input
 							ref={inputRef}
+							aria-label={label || labels.value}
+							disabled={disabled}
 							type="text"
 							inputMode="decimal"
 							value={inputValue}
 							onChange={(e) => setInputValue(e.target.value)}
-							onBlur={commitInput}
+							onBlur={() => { if (!restoreFocus.current) commitInput(); }}
 							onKeyDown={(e) => {
+								if (e.key !== "Enter" && e.key !== "Escape") return;
+								e.preventDefault();
+								e.stopPropagation();
+								restoreFocus.current = true;
 								if (e.key === "Enter") commitInput();
-								if (e.key === "Escape") setEditing(false);
+								else setEditing(false);
 							}}
-							className="min-w-[3rem] w-[4rem] bg-transparent text-center text-sm font-medium text-ink outline-none"
+							className="min-w-[3rem] w-[4rem] rounded-md focus:ring-2 focus:ring-accent bg-transparent text-center text-sm font-medium text-ink outline-none"
 						/>
 					) : (
 						<span
-							className="min-w-[3rem] text-center text-sm font-medium text-ink cursor-text select-none"
-							onDoubleClick={() => {
-								if (!disabled) {
-									setInputValue(String(allowFloat ? value.toFixed(1) : value));
-									setEditing(true);
+							ref={display}
+							role="spinbutton"
+							tabIndex={disabled ? -1 : 0}
+							aria-label={label || labels.value}
+							aria-disabled={disabled}
+							aria-valuemin={min}
+							aria-valuemax={max}
+							aria-valuenow={value}
+							aria-valuetext={suffix ? `${value}${suffix}` : undefined}
+							className="min-w-[3rem] rounded-md text-center text-sm font-medium text-ink cursor-text select-none focus-visible:ring-2 focus-visible:ring-accent"
+							onDoubleClick={startEditing}
+							onKeyDown={(event) => {
+								if (disabled) return;
+								switch (event.key) {
+									case "ArrowUp": handleIncrement(); break;
+									case "ArrowDown": handleDecrement(); break;
+									case "Home": onChange(min); break;
+									case "End": if (max !== undefined) onChange(max); break;
+									case "Enter":
+									case " ": startEditing(); break;
+									default: return;
 								}
+								event.preventDefault();
+								event.stopPropagation();
 							}}
 						>
 							{allowFloat ? value.toFixed(1) : value}{suffix}
@@ -131,6 +170,7 @@ const NumberStepper = forwardRef<HTMLDivElement, NumberStepperProps>(
 					)}
 					<button
 						type="button"
+						aria-label={labels.increase}
 						onClick={handleIncrement}
 						disabled={disabled || (max !== undefined && value >= max)}
 						className={clsx(

@@ -1,3 +1,4 @@
+import { LibraryActions } from "./LibraryActions";
 import { useTranslation } from "../../i18n";
 import { LibraryGate, SettingsUnavailable, SettingsHeader, SettingsSection, SwitchRow, useLibraryConfig } from "../components";
 
@@ -9,7 +10,7 @@ export function LibrarySettings() {
   const { libraryId, config, isLoading, refetch, save, isSaving } = useLibraryConfig();
 
   if (!libraryId) {
-    return <LibraryGate title={t("sections.library")} />;
+    return <><LibraryGate title={t("sections.library")} /><LibraryActions active={null} /></>;
   }
 
   if (!config) return (
@@ -23,6 +24,7 @@ export function LibrarySettings() {
     <div className="space-y-6">
       <SettingsHeader title={t("sections.library")} description={t("library.description")} />
 
+      <LibraryActions key={libraryId} active={libraryId} />
       <SettingsSection title={t("library.autoTracking")}>
         <SwitchRow
           label={t("library.systemVolumes")}

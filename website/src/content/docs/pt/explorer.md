@@ -9,6 +9,11 @@ O Explorer é onde você passa o dia. Ele foi criado para ser rápido com o tecl
 
 ## Visualizações
 
+O Explorer lembra a visualização e o sentido da ordenação ao reabrir uma pasta.
+Na barra de abas, mova o foco com as setas esquerda e direita. Use Home e End
+para chegar à primeira e à última aba e Enter para escolher a aba. Shift+F10
+abre o menu de contexto quando o controle correspondente está em foco.
+
 | Visualização | Ideal para |
 |---|---|
 | **Grade** | Pastas mistas, com miniaturas e o Inspector ao lado |
@@ -113,6 +118,29 @@ No macOS, leia Ctrl como Cmd.
 | Painel duplo | F3 |
 | Terminal | F4 |
 | Nova janela | Ctrl+N |
+| Fechar todas as janelas do Explorador | Ctrl+Shift+W |
+
+## Preferências do desktop
+
+O tamanho da janela acompanha a escala da tela disponível. Fechar todas as
+janelas do Explorador mantém as tarefas em segundo plano. Em Configurações,
+Biblioteca permite criar ou abrir bibliotecas criptografadas e configurar a
+sincronização. Para excluir outra biblioteca, confira a pasta e digite o nome
+exato. Essa ação apaga todo o diretório da biblioteca.
+
+Em Privacidade, limpe as buscas recentes ou desative o histórico da biblioteca.
+As buscas salvas ficam disponíveis.
+
+Em Aparência, ative a sincronização automática e escolha a mesma pasta
+sincronizada nos dois computadores. Mantenha o WingDrive aberto. A cada dez
+segundos, ele consulta o tema e o idioma em `wingdrive-appearance.json`.
+Se o arquivo ainda não existir na configuração inicial, o aplicativo o cria.
+Use uma pasta já compartilhada pelo seu serviço de sincronização.
+
+Se os dois computadores alterarem a mesma opção de formas diferentes, a
+sincronização pausa. Importe dessa pasta para manter a versão compartilhada
+ou publique para manter a versão deste computador. Parar a sincronização
+preserva o arquivo. Contas, permissões e histórico ficam no dispositivo.
 
 ## Espelhamento de pastas
 

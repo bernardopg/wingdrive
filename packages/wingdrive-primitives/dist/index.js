@@ -4,6 +4,24 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// src/ControlLabels.ts
+import { createContext, useContext } from "react";
+var defaults = {
+  "close": "Close",
+  "cancel": "Cancel",
+  "closeTab": "Close tab",
+  "search": "Search...",
+  "clear": "Clear Search",
+  "showPassword": "Show Password",
+  "hidePassword": "Hide Password",
+  "latest": "Jump to latest",
+  "decrease": "Decrease",
+  "increase": "Increase",
+  "value": "Value"
+};
+var ControlLabels = createContext(defaults);
+var useControlLabels = () => useContext(ControlLabels);
+
 // src/Button.tsx
 import { cva, cx } from "class-variance-authority";
 import { forwardRef } from "react";
@@ -181,6 +199,7 @@ var Input = forwardRef2(
               /* @__PURE__ */ jsx2(
                 "input",
                 {
+                  "aria-invalid": error || void 0,
                   className: clsx(
                     "flex-1 truncate border-none bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint focus:!ring-0",
                     (right || icon && iconPosition === "right") && "pr-0",
@@ -189,7 +208,7 @@ var Input = forwardRef2(
                     props.inputElementClassName
                   ),
                   onKeyDown: (e) => {
-                    e.stopPropagation();
+                    if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
                   },
                   ref,
                   autoComplete: props.autoComplete || "off",
@@ -223,10 +242,11 @@ var TextArea = forwardRef2(
     return /* @__PURE__ */ jsx2(
       "textarea",
       {
+        "aria-invalid": error || void 0,
         ...props,
         ref,
         onKeyDown: (e) => {
-          e.stopPropagation();
+          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
         },
         className: clsx(
           "h-auto p-2",
@@ -251,6 +271,7 @@ function Label({ slug, children, className, ...props }) {
 }
 var PasswordInput = forwardRef2(
   (props, ref) => {
+    const labels = useControlLabels();
     const [showPassword, setShowPassword] = useState(false);
     const CurrentEyeIcon = showPassword ? EyeSlash : Eye;
     return /* @__PURE__ */ jsx2(
@@ -260,7 +281,7 @@ var PasswordInput = forwardRef2(
         type: showPassword ? "text" : "password",
         ref,
         onKeyDown: (e) => {
-          e.stopPropagation();
+          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
           props.onKeyDown?.(e);
         },
         right: /* @__PURE__ */ jsx2(
@@ -269,7 +290,7 @@ var PasswordInput = forwardRef2(
             tabIndex: 0,
             onClick: () => setShowPassword(!showPassword),
             size: "icon",
-            "aria-label": showPassword ? "Hide Password" : "Show Password",
+            "aria-label": showPassword ? labels.hidePassword : labels.showPassword,
             className: clsx(props.buttonClassnames),
             children: /* @__PURE__ */ jsx2(CurrentEyeIcon, { className: "!pointer-events-none size-4" })
           }
@@ -285,12 +306,12 @@ import { Check } from "@phosphor-icons/react";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { cva as cva3 } from "class-variance-authority";
 import clsx2 from "clsx";
-import { forwardRef as forwardRef3 } from "react";
+import { forwardRef as forwardRef3, useId } from "react";
 import { jsx as jsx3, jsxs as jsxs2 } from "react/jsx-runtime";
 var styles = cva3(
   [
     "form-check-input float-left mr-2 mt-1 size-4 appearance-none rounded-sm border border-gray-300 bg-white bg-contain bg-center bg-no-repeat align-top transition duration-200",
-    "checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus:outline-none"
+    "checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus-visible:ring-2 focus-visible:ring-accent"
   ],
   { variants: {} }
 );
@@ -309,26 +330,31 @@ CheckBox.displayName = "CheckBox";
 var RadixCheckbox = ({
   className,
   labelClassName,
+  label,
   ...props
-}) => /* @__PURE__ */ jsxs2("div", { className: clsx2("flex items-center", className), children: [
-  /* @__PURE__ */ jsx3(
-    CheckboxPrimitive.Root,
-    {
-      className: "flex size-[15px] shrink-0 items-center justify-center rounded-[4px] border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent",
-      id: props.name,
-      ...props,
-      children: /* @__PURE__ */ jsx3(CheckboxPrimitive.Indicator, { className: "text-white", children: /* @__PURE__ */ jsx3(Check, { weight: "bold", size: 12 }) })
-    }
-  ),
-  props.label && /* @__PURE__ */ jsx3(
-    "label",
-    {
-      className: clsx2("ml-2 text-sm font-medium", labelClassName),
-      htmlFor: props.name,
-      children: props.label
-    }
-  )
-] });
+}) => {
+  const generated = useId();
+  const id = props.id ?? generated;
+  return /* @__PURE__ */ jsxs2("div", { className: clsx2("flex items-center", className), children: [
+    /* @__PURE__ */ jsx3(
+      CheckboxPrimitive.Root,
+      {
+        className: "flex size-[15px] shrink-0 items-center justify-center rounded-[4px] focus-visible:ring-2 focus-visible:ring-accent border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent",
+        ...props,
+        id,
+        children: /* @__PURE__ */ jsx3(CheckboxPrimitive.Indicator, { className: "text-white", children: /* @__PURE__ */ jsx3(Check, { weight: "bold", size: 12 }) })
+      }
+    ),
+    label && /* @__PURE__ */ jsx3(
+      "label",
+      {
+        className: clsx2("ml-2 text-sm font-medium", labelClassName),
+        htmlFor: id,
+        children: label
+      }
+    )
+  ] });
+};
 var CheckboxRoot = CheckboxPrimitive.Root;
 var CheckboxIndicator = CheckboxPrimitive.Indicator;
 
@@ -411,7 +437,8 @@ var Slider = (props) => /* @__PURE__ */ jsxs3(
         SliderPrimitive.Thumb,
         {
           className: "z-50 block size-5 rounded-full bg-accent font-bold shadow-lg shadow-black/20 outline-none ring-accent/30 transition focus:ring-4",
-          "data-tip": "1.0"
+          "aria-label": props["aria-label"],
+          "aria-labelledby": props["aria-labelledby"]
         }
       )
     ]
@@ -421,7 +448,7 @@ var Slider = (props) => /* @__PURE__ */ jsxs3(
 // src/RadioGroup.tsx
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import clsx4 from "clsx";
-import { forwardRef as forwardRef5 } from "react";
+import { forwardRef as forwardRef5, useId as useId2 } from "react";
 import { jsx as jsx6, jsxs as jsxs4 } from "react/jsx-runtime";
 var Root5 = forwardRef5(
   ({ children, className, ...props }, ref) => {
@@ -430,6 +457,8 @@ var Root5 = forwardRef5(
 );
 Root5.displayName = "RadioGroupRoot";
 var Item2 = ({ children, ...props }) => {
+  const generated = useId2();
+  const id = props.id ?? generated;
   return /* @__PURE__ */ jsxs4(
     "div",
     {
@@ -441,7 +470,7 @@ var Item2 = ({ children, ...props }) => {
         /* @__PURE__ */ jsx6(
           RadioGroupPrimitive.Item,
           {
-            id: "radio" + props.value,
+            id,
             className: clsx4(
               "peer relative mr-1 mt-1 size-4 shrink-0 rounded-full border border-app-line",
               "radix-state-checked:bg-accent",
@@ -452,7 +481,7 @@ var Item2 = ({ children, ...props }) => {
             children: /* @__PURE__ */ jsx6(RadioGroupPrimitive.Indicator, { className: "leading-0 absolute inset-0 flex items-center justify-center", children: /* @__PURE__ */ jsx6("div", { className: "size-1.5 rounded-full bg-white" }) })
           }
         ),
-        /* @__PURE__ */ jsx6("label", { htmlFor: "radio" + props.value, children })
+        /* @__PURE__ */ jsx6("label", { htmlFor: id, children })
       ]
     }
   );
@@ -463,7 +492,7 @@ import * as RDialog from "@radix-ui/react-dialog";
 import { X } from "@phosphor-icons/react";
 import { animated as animated2, useTransition as useTransition2 } from "@react-spring/web";
 import clsx6 from "clsx";
-import { useEffect, useState as useState2 } from "react";
+import { useEffect, useRef, useState as useState2 } from "react";
 
 // src/Loader.tsx
 import clsx5 from "clsx";
@@ -690,6 +719,20 @@ function Dialog({
   invertButtonFocus,
   ...props
 }) {
+  const labels = useControlLabels();
+  const pending = useRef(false);
+  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+  const submit = async (event, secondary = false) => {
+    event.preventDefault();
+    if (pending.current || props.submitDisabled || props.loading || form.formState.isSubmitting) return;
+    pending.current = true;
+    try {
+      await (secondary ? onSubmitSecond : onSubmit)?.(event);
+      if (form.formState.isValid) dialog.onSubmit?.();
+    } finally {
+      pending.current = false;
+    }
+  };
   const transitions = useTransition2(dialog.state.open, {
     from: {
       opacity: 0,
@@ -708,7 +751,7 @@ function Dialog({
       variant: props.cancelDanger ? "colored" : "gray",
       onClick: typeof onCancelled === "function" ? onCancelled : void 0,
       className: clsx6(props.cancelDanger && "border-red-500 bg-red-500"),
-      children: props.cancelLabel || "Cancel"
+      children: props.cancelLabel || labels.cancel
     }
   ) });
   const closeButton = /* @__PURE__ */ jsx9(RDialog.Close, { asChild: true, children: /* @__PURE__ */ jsx9(
@@ -718,7 +761,7 @@ function Dialog({
       size: "sm",
       variant: "gray",
       onClick: typeof onCancelled === "function" ? onCancelled : void 0,
-      children: props.closeLabel || "Close"
+      children: props.closeLabel || labels.close
     }
   ) });
   const disableCheck = props.errorMessageException ? !form.formState.isValid && !form.formState.errors.root?.serverError?.message?.startsWith(
@@ -731,11 +774,7 @@ function Dialog({
       size: "sm",
       disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
       variant: props.ctaDanger ? "colored" : "accent",
-      onClick: async (e) => {
-        e.preventDefault();
-        await onSubmit?.(e);
-        dialog.onSubmit?.();
-      },
+      onClick: (event) => submit(event),
       children: props.ctaLabel
     }
   ) : /* @__PURE__ */ jsxs6("div", { className: "flex flex-row gap-x-2", children: [
@@ -747,11 +786,7 @@ function Dialog({
         disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
         variant: props.ctaDanger ? "colored" : "accent",
         className: clsx6(props.ctaDanger && "border-red-500 bg-red-500"),
-        onClick: async (e) => {
-          e.preventDefault();
-          await onSubmit?.(e);
-          dialog.onSubmit?.();
-        },
+        onClick: (event) => submit(event),
         children: props.ctaLabel
       }
     ),
@@ -762,11 +797,7 @@ function Dialog({
         size: "sm",
         disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
         variant: "accent",
-        onClick: async (e) => {
-          e.preventDefault();
-          await onSubmitSecond?.(e);
-          dialog.onSubmit?.();
-        },
+        onClick: (event) => submit(event, true),
         children: props.ctaSecondLabel
       }
     )
@@ -778,7 +809,7 @@ function Dialog({
         /* @__PURE__ */ jsx9(
           AnimatedDialogOverlay,
           {
-            className: "fixed inset-0 z-[102] m-px grid place-items-center overflow-y-auto rounded-xl bg-app/50",
+            className: "fixed inset-0 z-[102] m-px grid place-items-center overflow-y-auto rounded-xl bg-app/50 backdrop-blur-sm",
             style: {
               opacity: styles2.opacity
             }
@@ -789,20 +820,24 @@ function Dialog({
           {
             className: "!pointer-events-none fixed inset-0 z-[103] grid place-items-center overflow-y-auto",
             style: styles2,
+            onCloseAutoFocus: (event) => {
+              const target = opener.current;
+              if (target instanceof HTMLElement && target !== document.body && target.isConnected && !dialogManager.isAnyDialogOpen()) {
+                event.preventDefault();
+                target.focus({ preventScroll: true });
+              }
+            },
             onInteractOutside: (e) => props.ignoreClickOutside && e.preventDefault(),
             children: [
               /* @__PURE__ */ jsxs6(
                 Form,
                 {
                   form,
-                  onSubmit: async (e) => {
-                    e?.preventDefault();
-                    if (onSubmit) {
-                      await onSubmit(e);
-                    }
+                  onSubmit: async (event) => {
+                    if (event) await submit(event);
                   },
                   className: clsx6(
-                    "!pointer-events-auto my-8 min-w-[300px] max-w-[400px] rounded-xl",
+                    "!pointer-events-auto my-8 min-w-[min(300px,90vw)] max-w-[min(400px,94vw)] [overflow-wrap:anywhere] rounded-xl",
                     "border border-app-line bg-app-box text-ink shadow-app-shade",
                     props.formClassName
                   ),
@@ -819,7 +854,7 @@ function Dialog({
                       "div",
                       {
                         className: clsx6(
-                          "flex items-center justify-end space-x-2 border-t border-app-line bg-app-input/60 p-3"
+                          "flex flex-wrap items-center justify-end gap-2 border-t border-app-line bg-app-input/60 p-3"
                         ),
                         children: [
                           form.formState.isSubmitting && /* @__PURE__ */ jsx9(Loader, {}),
@@ -885,7 +920,7 @@ var DialogContent = ({
     RDialog.Content,
     {
       className: clsx6(
-        "fixed left-[50%] top-[50%] z-[100] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-app-line bg-app-dark-box p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg",
+        "fixed left-[50%] top-[50%] z-[100] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-app-line bg-app-dark-box p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-lg",
         className
       ),
       ...props,
@@ -893,7 +928,7 @@ var DialogContent = ({
         children,
         /* @__PURE__ */ jsxs6(RDialog.Close, { className: "absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-ink-dull", children: [
           /* @__PURE__ */ jsx9(X, { className: "size-4" }),
-          /* @__PURE__ */ jsx9("span", { className: "sr-only", children: "Close" })
+          /* @__PURE__ */ jsx9("span", { className: "sr-only", children: useControlLabels().close })
         ] })
       ]
     }
@@ -1042,16 +1077,24 @@ var Tooltip = ({ position = "bottom", ...props }) => {
     {
       disableHoverableContent: props.disableHoverableContent,
       children: [
-        /* @__PURE__ */ jsx11(TooltipPrimitive.Trigger, { asChild: true, children: props.asChild ? props.children : /* @__PURE__ */ jsx11("span", { className: props.className, children: props.children }) }),
+        /* @__PURE__ */ jsx11(TooltipPrimitive.Trigger, { asChild: true, children: props.asChild ? props.children : /* @__PURE__ */ jsx11(
+          "span",
+          {
+            tabIndex: typeof props.children === "string" ? 0 : void 0,
+            className: clsx8("rounded-sm focus-visible:ring-2 focus-visible:ring-accent", props.className),
+            children: props.children
+          }
+        ) }),
         /* @__PURE__ */ jsx11(TooltipPrimitive.Portal, { children: /* @__PURE__ */ jsxs7(
           TooltipPrimitive.Content,
           {
+            collisionPadding: 8,
             side: position,
             align: props.align,
             sideOffset: props.sideOffset,
             alignOffset: props.alignOffset,
             className: clsx8(
-              "TooltipContent z-[101] m-2 mt-1 flex max-w-[200px] select-text items-center gap-2 break-words rounded border border-app-line bg-app-box px-2 py-1 text-center text-xs text-ink",
+              "TooltipContent z-[110] flex max-w-[min(240px,90vw)] [overflow-wrap:anywhere] select-text items-center gap-2 break-words rounded border border-app-line bg-app-box px-2 py-1 text-center text-xs text-ink",
               props.tooltipClassName,
               !props.label && "hidden"
             ),
@@ -1097,7 +1140,7 @@ var Root11 = ({
 var Content6 = ({
   className,
   ...props
-}) => /* @__PURE__ */ jsx12(TabsPrimitive.Content, { className: clsx9("outline-none", className), ...props });
+}) => /* @__PURE__ */ jsx12(TabsPrimitive.Content, { className: clsx9("rounded-md focus-visible:ring-2 focus-visible:ring-accent", className), ...props });
 var List2 = ({
   className,
   ...props
@@ -1118,7 +1161,7 @@ var Trigger6 = ({
   TabsPrimitive.Trigger,
   {
     className: clsx9(
-      "rounded-full px-2 py-0.5 text-sm font-medium radix-state-active:bg-app-selected",
+      "focus-visible:ring-2 focus-visible:ring-accent rounded-full px-2 py-0.5 text-sm font-medium radix-state-active:bg-app-selected",
       className
     ),
     ...props
@@ -1287,9 +1330,9 @@ import * as RadixCM from "@radix-ui/react-context-menu";
 import { cva as cva6 } from "class-variance-authority";
 import clsx11 from "clsx";
 import {
-  createContext,
+  createContext as createContext2,
   Suspense,
-  useContext
+  useContext as useContext2
 } from "react";
 import { Fragment as Fragment3, jsx as jsx14, jsxs as jsxs9 } from "react/jsx-runtime";
 var contextMenuClassNames = clsx11(
@@ -1300,11 +1343,11 @@ var contextMenuClassNames = clsx11(
   "cursor-default select-none rounded-md",
   "animate-in fade-in"
 );
-var ContextMenuContext = createContext(null);
+var ContextMenuContext = createContext2(null);
 var useContextMenuContext = ({
   suspense
 } = {}) => {
-  const ctx = useContext(ContextMenuContext);
+  const ctx = useContext2(ContextMenuContext);
   if (suspense && ctx === null)
     throw new Error("ContextMenuContext.Provider not found!");
   return ctx;
@@ -1322,7 +1365,23 @@ var Root15 = ({
       RadixCM.Trigger,
       {
         asChild: true,
-        onContextMenu: (e) => disabled && e.preventDefault(),
+        disabled,
+        tabIndex: disabled ? void 0 : 0,
+        "aria-haspopup": "menu",
+        className: "rounded-md focus-visible:ring-2 focus-visible:ring-accent",
+        onKeyDown: (event) => {
+          if (disabled || event.defaultPrevented || event.target !== event.currentTarget) return;
+          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: bounds.left,
+            clientY: bounds.bottom
+          }));
+        },
         children: trigger
       }
     ),
@@ -1554,6 +1613,7 @@ var Item7 = ({
   ) : /* @__PURE__ */ jsx15(
     "button",
     {
+      type: "button",
       ...props,
       className: clsx12(itemStyles({ selected, active }), className),
       children: content
@@ -1594,7 +1654,7 @@ var Root16 = (props) => {
         "relative flex w-full justify-end text-left"
       ),
       children: [
-        /* @__PURE__ */ jsx15(Menu.Button, { role: "button", as: "div", className: "outline-none", children: props.button }),
+        /* @__PURE__ */ jsx15(Menu.Button, { as: Fragment4, children: props.button }),
         /* @__PURE__ */ jsx15(
           Transition,
           {
@@ -1897,7 +1957,7 @@ var SelectPill = forwardRef10(
     {
       ref,
       type: "button",
-      className: clsx14(selectPillStyles({ variant, size }), className),
+      className: clsx14("focus-visible:ring-2 focus-visible:ring-accent", selectPillStyles({ variant, size }), className),
       ...props,
       children: [
         /* @__PURE__ */ jsx17("span", { className: "flex flex-1 items-center gap-1.5 truncate text-left", children }),
@@ -1945,6 +2005,7 @@ var icons = {
 };
 var ToastComponent = forwardRef11(
   ({ closable = true, action, cancel, ...props }, ref) => {
+    const labels = useControlLabels();
     const message = typeof props.message === "function" ? props.message(props.id) : props.message;
     const title = isStructuredToastMessage(message) ? message.title : message;
     const body = isStructuredToastMessage(message) ? message.body : void 0;
@@ -2024,7 +2085,9 @@ var ToastComponent = forwardRef11(
           closable && /* @__PURE__ */ jsx18(
             "button",
             {
-              className: "relative transition-colors before:absolute before:-inset-2 before:content-[''] hover:text-ink",
+              type: "button",
+              "aria-label": labels.close,
+              className: "relative rounded-full focus-visible:ring-2 focus-visible:ring-accent transition-colors before:absolute before:-inset-2 before:content-[''] hover:text-ink",
               onClick: () => {
                 props.onDismiss?.(props.id);
                 props.onClose?.({
@@ -2366,7 +2429,8 @@ import clsx18 from "clsx";
 import { forwardRef as forwardRef12, useState as useState6 } from "react";
 import { jsx as jsx22, jsxs as jsxs15 } from "react/jsx-runtime";
 var SearchBar = forwardRef12(
-  ({ value, onChange, onClear, className, placeholder = "Search...", ...props }, ref) => {
+  ({ value, onChange, onClear, className, placeholder, ...props }, ref) => {
+    const labels = useControlLabels();
     const [internalValue, setInternalValue] = useState6("");
     const currentValue = value !== void 0 ? value : internalValue;
     const handleChange = (e) => {
@@ -2392,7 +2456,7 @@ var SearchBar = forwardRef12(
           "flex h-8 items-center gap-2 px-3",
           "rounded-full backdrop-blur-xl",
           "border border-app-line/30 bg-app-overlay/80 hover:bg-app-box",
-          "transition-colors focus-within:bg-sidebar-box/30",
+          "transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:bg-sidebar-box/30",
           className
         ),
         children: [
@@ -2410,7 +2474,8 @@ var SearchBar = forwardRef12(
               type: "text",
               value: currentValue,
               onChange: handleChange,
-              placeholder,
+              "aria-label": props["aria-labelledby"] ? void 0 : placeholder || labels.search,
+              placeholder: placeholder ?? labels.search,
               className: clsx18(
                 "min-w-0 flex-1 border-0 bg-transparent p-0 outline-none",
                 "text-xs font-medium text-sidebar-ink placeholder:text-sidebar-inkFaint",
@@ -2423,9 +2488,13 @@ var SearchBar = forwardRef12(
             "button",
             {
               type: "button",
-              onClick: handleClear,
-              "aria-label": "Clear Search",
-              className: "flex-shrink-0 rounded-full p-0.5 transition-colors hover:bg-sidebar-selected/40",
+              onClick: (event) => {
+                event.currentTarget.parentElement?.querySelector("input")?.focus();
+                handleClear();
+              },
+              "aria-label": labels.clear,
+              disabled: props.disabled || props.readOnly,
+              className: "focus-visible:ring-2 focus-visible:ring-accent flex-shrink-0 rounded-full p-0.5 transition-colors hover:bg-sidebar-selected/40",
               children: /* @__PURE__ */ jsx22(X3, { className: "size-3 text-sidebar-inkDull", weight: "bold" })
             }
           )
@@ -2467,7 +2536,7 @@ var circleButtonStyles = cva10(
     "backdrop-blur-xl transition-[background-color,border-color,color,transform]",
     "border border-app-line/50",
     "rounded-full",
-    "active:scale-95"
+    "focus-visible:ring-2 focus-visible:ring-accent active:scale-95"
   ],
   {
     variants: {
@@ -2504,6 +2573,7 @@ var CircleButton = forwardRef13(
     return /* @__PURE__ */ jsxs16(
       "button",
       {
+        type: "button",
         ref,
         className: clsx20(
           circleButtonStyles({
@@ -2565,6 +2635,32 @@ import clsx22 from "clsx";
 import { forwardRef as forwardRef14 } from "react";
 import { LayoutGroup, motion } from "framer-motion";
 import { jsx as jsx26, jsxs as jsxs18 } from "react/jsx-runtime";
+function moveFocus(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const tabs = Array.from(event.currentTarget.querySelectorAll("button[data-tab-target]:not([disabled])"));
+  const current = tabs.findIndex((tab) => tab === event.target);
+  if (current < 0) return;
+  let next;
+  switch (event.key) {
+    case "ArrowLeft":
+      next = (current + tabs.length - 1) % tabs.length;
+      break;
+    case "ArrowRight":
+      next = (current + 1) % tabs.length;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = tabs.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  tabs[next]?.focus();
+}
 var TabBar = forwardRef14(
   ({ layoutId = "tab-bar", trailing, className, children, ...props }, ref) => /* @__PURE__ */ jsxs18(
     "div",
@@ -2577,7 +2673,7 @@ var TabBar = forwardRef14(
       ),
       ...props,
       children: [
-        /* @__PURE__ */ jsx26(LayoutGroup, { id: layoutId, children: /* @__PURE__ */ jsx26("div", { className: "flex min-w-0 flex-1 items-center gap-1", children }) }),
+        /* @__PURE__ */ jsx26(LayoutGroup, { id: layoutId, children: /* @__PURE__ */ jsx26("div", { className: "flex min-w-0 flex-1 items-center gap-1", onKeyDown: moveFocus, children }) }),
         trailing
       ]
     }
@@ -2594,6 +2690,7 @@ var TabBarItem = forwardRef14(
     className,
     ...props
   }, ref) => {
+    const labels = useControlLabels();
     const showClose = closable ?? !!onClose;
     return /* @__PURE__ */ jsxs18(
       "div",
@@ -2607,8 +2704,11 @@ var TabBarItem = forwardRef14(
             "button",
             {
               ref,
+              type: "button",
+              "data-tab-target": "",
+              "aria-current": active || void 0,
               className: clsx22(
-                "relative flex w-full min-w-0 items-center justify-center rounded-full py-1.5 text-[13px]",
+                "focus-visible:ring-2 focus-visible:ring-accent relative flex w-full min-w-0 items-center justify-center rounded-full py-1.5 text-[13px]",
                 active ? "text-ink" : "text-ink-dull hover:text-ink hover:bg-app-hover/50"
               ),
               ...props,
@@ -2634,14 +2734,15 @@ var TabBarItem = forwardRef14(
             "button",
             {
               type: "button",
-              "aria-label": "Close tab",
+              "aria-label": labels.closeTab,
+              disabled: props.disabled,
               onClick: (e) => {
                 e.stopPropagation();
                 onClose?.();
               },
-              className: "z-10 flex cursor-pointer items-center justify-center rounded-full opacity-60 transition-[background-color,opacity] hover:bg-app-hover hover:opacity-100",
+              className: "z-10 flex cursor-pointer items-center justify-center rounded-full opacity-60 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent transition-[background-color,opacity] hover:bg-app-hover hover:opacity-100",
               style: { position: "absolute", left: 6, top: "50%", transform: "translateY(-50%)", width: 20, height: 20 },
-              title: "Close tab",
+              title: labels.closeTab,
               children: closeIcon ?? /* @__PURE__ */ jsx26(
                 "svg",
                 {
@@ -2668,11 +2769,11 @@ TabBarItem.displayName = "TabBarItem";
 import { ArrowCircleDown } from "@phosphor-icons/react";
 import { cva as cva11 } from "class-variance-authority";
 import clsx23 from "clsx";
-import { isValidElement as isValidElement3, useId } from "react";
+import { isValidElement as isValidElement3, useId as useId3 } from "react";
 import { Fragment as Fragment6, jsx as jsx27, jsxs as jsxs19 } from "react/jsx-runtime";
 var shinyButtonVariants = cva11(
   [
-    "noise with-rounded-2px-border-images inline-flex flex-row items-center justify-center gap-x-2 overflow-hidden",
+    "focus-visible:ring-2 focus-visible:ring-accent noise with-rounded-2px-border-images inline-flex flex-row items-center justify-center gap-x-2 overflow-hidden",
     "bg-gradient-to-b from-[#42B2FD] to-[#0078F0] [--border-image:linear-gradient(to_bottom,hsl(200_100%_77%/100%),hsl(200_0%_100%/5%)75%)]",
     "will-change-transform will-change-[box-shadow]",
     "transition-[box-shadow,filter,transform] duration-200 ease-out",
@@ -2705,7 +2806,7 @@ function ShinyButton({
   href,
   ...props
 }) {
-  const id = useId();
+  const id = useId3();
   const isIconComponent = typeof IconComponent === "function" || typeof IconComponent === "object" && IconComponent !== null && "$$typeof" in IconComponent && !isValidElement3(IconComponent);
   const iconSize = size === "small" ? 18 : 22;
   const IconAsComponent = IconComponent;
@@ -2770,6 +2871,7 @@ function ShinyButton({
   return /* @__PURE__ */ jsx27(
     "button",
     {
+      type: "button",
       ...props,
       className: classes,
       children: content
@@ -2794,8 +2896,9 @@ function ShinyToggle({
         "button",
         {
           type: "button",
+          "aria-pressed": value === option.value,
           onClick: () => onChange(option.value),
-          className: "relative px-3 py-1.5 text-sm font-medium transition-colors",
+          className: "focus-visible:ring-2 focus-visible:ring-accent relative rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
           children: [
             value === option.value && /* @__PURE__ */ jsx28(
               motion2.div,
@@ -2968,25 +3071,25 @@ var ScreenHeading = ScreenHeadingImpl;
 // src/Resizable.tsx
 import clsx26 from "clsx";
 import {
-  createContext as createContext2,
-  useContext as useContext2,
+  createContext as createContext3,
+  useContext as useContext3,
   useEffect as useEffect4,
-  useRef
+  useRef as useRef2
 } from "react";
 import {
   useResizable
 } from "react-resizable-layout";
 import { jsx as jsx31 } from "react/jsx-runtime";
-var ResizableContext = createContext2(null);
+var ResizableContext = createContext3(null);
 var useResizableContext = () => {
-  const context = useContext2(ResizableContext);
+  const context = useContext3(ResizableContext);
   if (!context)
     throw new Error("ResizableContext.Provider not found!");
   return context;
 };
 var Resizable = ({ axis = "x", ...props }) => {
   const resizable = useResizable({ axis, ...props });
-  const minSizeClientX = useRef(null);
+  const minSizeClientX = useRef2(null);
   useEffect4(() => {
     if (!props.onCollapseChange || !resizable.isDragging || !props.min)
       return;
@@ -3046,7 +3149,7 @@ var ResizableHandle = ({
     "div",
     {
       className: clsx26(
-        "w-2",
+        "relative w-2 rounded-full focus-visible:ring-2 focus-visible:ring-accent",
         "aria-[orientation=horizontal]:cursor-row-resize aria-[orientation=vertical]:cursor-col-resize",
         "after:absolute after:inset-y-0 after:left-0.5 after:w-0.5 after:bg-accent after:opacity-0 after:transition-opacity hover:after:opacity-100",
         resizable.isDragging && "after:opacity-100",
@@ -3154,11 +3257,13 @@ var WingItem = forwardRef16(
     return /* @__PURE__ */ jsxs22(
       "button",
       {
+        type: "button",
+        "aria-current": active || void 0,
         ref,
         onClick,
         onContextMenu,
         className: clsx27(
-          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors relative cursor-default",
+          "focus-visible:ring-2 focus-visible:ring-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors relative cursor-default",
           active ? "bg-sidebar-selected/30 text-sidebar-ink" : "text-sidebar-inkDull",
           className
         ),
@@ -3371,7 +3476,7 @@ var CollapsibleContentExp = CollapsibleContent2;
 
 // src/NumberStepper.tsx
 import { clsx as clsx32 } from "clsx";
-import { forwardRef as forwardRef20, useState as useState7, useCallback, useEffect as useEffect5, useRef as useRef2 } from "react";
+import { forwardRef as forwardRef20, useState as useState7, useCallback, useEffect as useEffect5, useRef as useRef3 } from "react";
 import { Minus, Plus } from "@phosphor-icons/react";
 import { jsx as jsx37, jsxs as jsxs25 } from "react/jsx-runtime";
 var NumberStepper = forwardRef20(
@@ -3389,10 +3494,17 @@ var NumberStepper = forwardRef20(
     description,
     suffix
   }, ref) => {
+    const labels = useControlLabels();
+    const display = useRef3(null);
+    const restoreFocus = useRef3(false);
     const [editing, setEditing] = useState7(false);
     const [inputValue, setInputValue] = useState7("");
-    const inputRef = useRef2(null);
+    const inputRef = useRef3(null);
     useEffect5(() => {
+      if (!editing && restoreFocus.current) {
+        restoreFocus.current = false;
+        display.current?.focus();
+      }
       if (editing && inputRef.current) {
         inputRef.current.focus();
         inputRef.current.select();
@@ -3414,9 +3526,14 @@ var NumberStepper = forwardRef20(
       const newValue = allowFloat ? clampValue(value + step) : clampValue(Math.ceil(value + step));
       onChange(newValue);
     };
+    const startEditing = () => {
+      if (disabled) return;
+      setInputValue(String(value));
+      setEditing(true);
+    };
     const commitInput = () => {
       const parsed = allowFloat ? parseFloat(inputValue) : parseInt(inputValue, 10);
-      if (!isNaN(parsed)) {
+      if (!disabled && Number.isFinite(parsed)) {
         onChange(clampValue(parsed));
       }
       setEditing(false);
@@ -3427,11 +3544,12 @@ var NumberStepper = forwardRef20(
         label && /* @__PURE__ */ jsx37("span", { className: "text-sm font-medium text-ink", children: label }),
         description && /* @__PURE__ */ jsx37("span", { className: "text-xs text-ink-faint", children: description })
       ] }),
-      /* @__PURE__ */ jsxs25("div", { className: "flex w-fit items-center bg-app-dark-box border border-app-line rounded-lg p-1 gap-2", children: [
+      /* @__PURE__ */ jsxs25("div", { role: "group", "aria-label": label || labels.value, className: "flex w-fit items-center bg-app-dark-box border border-app-line rounded-lg p-1 gap-2", children: [
         /* @__PURE__ */ jsx37(
           "button",
           {
             type: "button",
+            "aria-label": labels.decrease,
             onClick: handleDecrement,
             disabled: disabled || value <= min,
             className: clsx32(
@@ -3446,26 +3564,63 @@ var NumberStepper = forwardRef20(
           "input",
           {
             ref: inputRef,
+            "aria-label": label || labels.value,
+            disabled,
             type: "text",
             inputMode: "decimal",
             value: inputValue,
             onChange: (e) => setInputValue(e.target.value),
-            onBlur: commitInput,
-            onKeyDown: (e) => {
-              if (e.key === "Enter") commitInput();
-              if (e.key === "Escape") setEditing(false);
+            onBlur: () => {
+              if (!restoreFocus.current) commitInput();
             },
-            className: "min-w-[3rem] w-[4rem] bg-transparent text-center text-sm font-medium text-ink outline-none"
+            onKeyDown: (e) => {
+              if (e.key !== "Enter" && e.key !== "Escape") return;
+              e.preventDefault();
+              e.stopPropagation();
+              restoreFocus.current = true;
+              if (e.key === "Enter") commitInput();
+              else setEditing(false);
+            },
+            className: "min-w-[3rem] w-[4rem] rounded-md focus:ring-2 focus:ring-accent bg-transparent text-center text-sm font-medium text-ink outline-none"
           }
         ) : /* @__PURE__ */ jsxs25(
           "span",
           {
-            className: "min-w-[3rem] text-center text-sm font-medium text-ink cursor-text select-none",
-            onDoubleClick: () => {
-              if (!disabled) {
-                setInputValue(String(allowFloat ? value.toFixed(1) : value));
-                setEditing(true);
+            ref: display,
+            role: "spinbutton",
+            tabIndex: disabled ? -1 : 0,
+            "aria-label": label || labels.value,
+            "aria-disabled": disabled,
+            "aria-valuemin": min,
+            "aria-valuemax": max,
+            "aria-valuenow": value,
+            "aria-valuetext": suffix ? `${value}${suffix}` : void 0,
+            className: "min-w-[3rem] rounded-md text-center text-sm font-medium text-ink cursor-text select-none focus-visible:ring-2 focus-visible:ring-accent",
+            onDoubleClick: startEditing,
+            onKeyDown: (event) => {
+              if (disabled) return;
+              switch (event.key) {
+                case "ArrowUp":
+                  handleIncrement();
+                  break;
+                case "ArrowDown":
+                  handleDecrement();
+                  break;
+                case "Home":
+                  onChange(min);
+                  break;
+                case "End":
+                  if (max !== void 0) onChange(max);
+                  break;
+                case "Enter":
+                case " ":
+                  startEditing();
+                  break;
+                default:
+                  return;
               }
+              event.preventDefault();
+              event.stopPropagation();
             },
             children: [
               allowFloat ? value.toFixed(1) : value,
@@ -3477,6 +3632,7 @@ var NumberStepper = forwardRef20(
           "button",
           {
             type: "button",
+            "aria-label": labels.increase,
             onClick: handleIncrement,
             disabled: disabled || max !== void 0 && value >= max,
             className: clsx32(
@@ -3511,8 +3667,9 @@ var FilterButton = forwardRef21(
       {
         ref,
         type: "button",
+        "aria-pressed": active,
         className: clsx33(
-          "inline-flex items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+          "inline-flex items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:ring-accent transition-colors",
           active ? "bg-accent text-white" : "bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink",
           className
         ),
@@ -3530,7 +3687,7 @@ import { clsx as clsx34 } from "clsx";
 import { forwardRef as forwardRef22 } from "react";
 import { jsx as jsx39 } from "react/jsx-runtime";
 var optionListItemStyles = cva15(
-  ["w-full cursor-pointer text-left font-medium", "text-ink"],
+  ["focus-visible:ring-2 focus-visible:ring-accent w-full cursor-pointer text-left font-medium", "text-ink"],
   {
     variants: {
       size: {
@@ -3562,6 +3719,7 @@ var OptionListItem = forwardRef22(
       {
         ref,
         type,
+        "aria-pressed": selected ?? void 0,
         className: clsx34(
           optionListItemStyles({ size, selected: !!selected }),
           className
@@ -3585,7 +3743,7 @@ var SelectTriggerButton = forwardRef23(({ className, children, placeholder, ...p
       ref,
       type: "button",
       className: clsx35(
-        "flex h-9 min-w-[220px] items-center gap-2 rounded-full border border-app-line bg-app-box px-4 text-left text-sm font-medium text-ink-dull transition-colors",
+        "focus-visible:ring-2 focus-visible:ring-accent flex h-9 min-w-[220px] items-center gap-2 rounded-full border border-app-line bg-app-box px-4 text-left text-sm font-medium text-ink-dull transition-colors",
         "hover:bg-app-hover hover:text-ink",
         "disabled:cursor-not-allowed disabled:opacity-60",
         className
@@ -3617,7 +3775,7 @@ import clsx36 from "clsx";
 import {
   useEffect as useEffect6,
   useImperativeHandle,
-  useRef as useRef3
+  useRef as useRef4
 } from "react";
 import { jsx as jsx41 } from "react/jsx-runtime";
 function VirtualList({
@@ -3634,7 +3792,7 @@ function VirtualList({
   className,
   innerClassName
 }) {
-  const scrollRef = useRef3(null);
+  const scrollRef = useRef4(null);
   const virtualizer = useEndAnchoredVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
@@ -3658,7 +3816,7 @@ function VirtualList({
   );
   const range = virtualizer.range;
   const startIndex = range?.startIndex ?? -1;
-  const reachedStartRef = useRef3(false);
+  const reachedStartRef = useRef4(false);
   useEffect6(() => {
     if (!onReachStart) return;
     if (startIndex === 0 && items.length > 0) {
@@ -3707,8 +3865,9 @@ function JumpToEndButton({
   virtualizer,
   className,
   children,
-  "aria-label": ariaLabel = "Jump to latest"
+  "aria-label": ariaLabel
 }) {
+  const labels = useControlLabels();
   const [visible, setVisible] = useState8(false);
   useEffect7(() => {
     if (!virtualizer) return;
@@ -3725,14 +3884,14 @@ function JumpToEndButton({
     {
       type: "button",
       onClick: () => virtualizer.scrollToEnd({ behavior: "smooth" }),
-      "aria-label": ariaLabel,
+      "aria-label": ariaLabel ?? labels.latest,
       className: clsx37(
-        "absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-app-line bg-app-box px-3 py-1.5 text-xs text-ink shadow-md transition-opacity hover:bg-app-selected",
+        "absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-accent rounded-full border border-app-line bg-app-box px-3 py-1.5 text-xs text-ink shadow-md transition-opacity hover:bg-app-selected",
         className
       ),
       children: children ?? /* @__PURE__ */ jsxs27(Fragment7, { children: [
         /* @__PURE__ */ jsx42(ArrowDown, { weight: "bold", className: "h-3 w-3" }),
-        /* @__PURE__ */ jsx42("span", { children: "Jump to latest" })
+        /* @__PURE__ */ jsx42("span", { children: labels.latest })
       ] })
     }
   );
@@ -3759,6 +3918,7 @@ export {
   CollapsibleTriggerExp as CollapsibleTrigger,
   ContextMenu,
   ContextMenuDivItem,
+  ControlLabels,
   Dialog,
   DialogClose,
   DialogContent,

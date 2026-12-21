@@ -129,8 +129,8 @@ function App() {
 				platform
 					.getCurrentLibraryId()
 					.then((libraryId) => {
-						if (libraryId) {
-							wingdrive.setCurrentLibrary(libraryId, false); // Don't emit - already in sync
+						if (libraryId && !wingdrive.getCurrentLibraryId()) {
+							wingdrive.setCurrentLibrary(libraryId);
 						}
 					})
 					.catch(() => {

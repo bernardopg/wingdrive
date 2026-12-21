@@ -62,11 +62,13 @@ const viewPrefs = {
 	}
 };
 const sortPrefs = {
+	directions: {} as Record<string, string | null>,
 	saved: new Map<string, string>(),
 	getPreferences(key: string) {
 		return this.saved.get(key);
 	},
-	setPreferences(key: string, sort: string) {
+	setPreferences(key: string, sort: string, direction: string | null = null) {
+		this.directions[key] = direction;
 		this.saved.set(key, sort);
 	}
 };
@@ -135,6 +137,7 @@ const file = (id: string) => ({id}) as never;
 beforeEach(() => {
 	viewPrefs.saved.clear();
 	sortPrefs.saved.clear();
+	sortPrefs.directions = {};
 	restored.length = 0;
 	devices = [{id: 'd1', name: 'Laptop'}];
 	history = {history: ['/a'], historyIndex: 0};
@@ -420,4 +423,18 @@ describe('ExplorerProvider', () => {
 			console.error = errors;
 		}
 	});
+});
+
+it('restores the saved view and sort into the visible tab after reopening', async () => {
+	await mount();
+	await run(() => ctx.setViewMode('column'));
+	await run(() => ctx.setViewSettings({gridSize: 176, showHiddenFiles: true, columnWidth: 333}));
+	await run(() => ctx.setSortBy('size'));
+	await run(() => ctx.setSortBy('size'));
+	await act(async () => root!.unmount());
+	await mount();
+	expect(ctx.viewMode).toBe('column');
+	expect(ctx.viewSettings).toMatchObject({gridSize: 176, showHiddenFiles: true, columnWidth: 333});
+	expect(ctx.sortBy).toBe('size');
+	expect(ctx.sortDirection).toBe('Asc');
 });

@@ -288,9 +288,11 @@ impl Library {
 		F: FnOnce(&mut LibraryConfig),
 	{
 		let mut config = self.config.write().await;
-		f(&mut config);
-		config.updated_at = chrono::Utc::now();
-		config.save(&self.path.join("library.json")).await?;
+		let mut next = config.clone();
+		f(&mut next);
+		next.updated_at = chrono::Utc::now();
+		next.save(&self.path.join("library.json")).await?;
+		*config = next;
 
 		Ok(())
 	}

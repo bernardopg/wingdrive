@@ -2,6 +2,12 @@
 use std::process::Command;
 
 fn main() {
+	// The static Microsoft CRT references private PDBs absent from the Windows SDK.
+	// Keep the application's own debug symbols and all other linker diagnostics.
+	if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+		println!("cargo:rustc-link-arg=/IGNORE:4099");
+	}
+
 	// Compile .icon to Assets.car on macOS
 	#[cfg(target_os = "macos")]
 	{

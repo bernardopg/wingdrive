@@ -63,17 +63,21 @@ export const Tooltip = ({ position = "bottom", ...props }: TooltipProps) => {
 				{props.asChild ? (
 					props.children
 				) : (
-					<span className={props.className}>{props.children}</span>
+					<span
+						tabIndex={typeof props.children === "string" ? 0 : undefined}
+						className={clsx("rounded-sm focus-visible:ring-2 focus-visible:ring-accent", props.className)}
+					>{props.children}</span>
 				)}
 			</TooltipPrimitive.Trigger>
 			<TooltipPrimitive.Portal>
 				<TooltipPrimitive.Content
+					collisionPadding={8}
 					side={position}
 					align={props.align}
 					sideOffset={props.sideOffset}
 					alignOffset={props.alignOffset}
 					className={clsx(
-						"TooltipContent z-[101] m-2 mt-1 flex max-w-[200px] select-text items-center gap-2 break-words rounded border border-app-line bg-app-box px-2 py-1 text-center text-xs text-ink",
+						"TooltipContent z-[110] flex max-w-[min(240px,90vw)] [overflow-wrap:anywhere] select-text items-center gap-2 break-words rounded border border-app-line bg-app-box px-2 py-1 text-center text-xs text-ink",
 						props.tooltipClassName,
 						!props.label && "hidden",
 					)}

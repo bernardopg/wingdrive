@@ -5,7 +5,7 @@ import {forwardRef} from "react";
 export interface OptionListProps extends React.HTMLAttributes<HTMLDivElement> {}
 
 const optionListItemStyles = cva(
-	["w-full cursor-pointer text-left font-medium", "text-ink"],
+	["focus-visible:ring-2 focus-visible:ring-accent w-full cursor-pointer text-left font-medium", "text-ink"],
 	{
 		variants: {
 			size: {
@@ -46,6 +46,7 @@ const OptionListItem = forwardRef<HTMLButtonElement, OptionListItemProps>(
 			<button
 				ref={ref}
 				type={type}
+				aria-pressed={selected ?? undefined}
 				className={clsx(
 					optionListItemStyles({size, selected: !!selected}),
 					className,

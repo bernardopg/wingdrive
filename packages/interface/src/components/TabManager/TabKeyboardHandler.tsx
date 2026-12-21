@@ -22,6 +22,10 @@ export function TabKeyboardHandler() {
 		reopenTab();
 	});
 
+	useKeybind("global.closeExplorers", () => platform.closeExplorers?.(), {
+		enabled: !!platform.closeExplorers
+	});
+
 	// Close Tab (Cmd+W). On the last tab this closes the window instead, which
 	// is what every tabbed app does and what the intercepted native shortcut
 	// would otherwise have done.

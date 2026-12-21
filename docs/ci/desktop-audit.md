@@ -95,3 +95,83 @@ fixture and unmounted the drive.
 The focused runs passed 108 Bun tests, 22 Rust search tests (including
 location policy reload and rescan), nine Linux volume tests and one migration
 test. The workspace TypeScript check and focused Clippy check passed.
+
+## Native window checks, 2026-12-21
+
+Run the debug desktop host with a disposable daemon instance, profile and two
+folders. The screenshots use test files only. The Linux display runs separately
+from the user's session.
+
+- Weston Wayland at 1440 × 900 (1×) and 1040 × 720 (2×) reproduced a clipped
+  title area and content after a change of scale. The restored window fit at
+  both sizes after the fix. A compositor may choose its own position.
+  The disconnected monitor case uses a synthetic display list.
+- Weston GL reported Intel Iris Xe. Scrolling the Appearance page after
+  resizing Settings to 650 × 430 gave 262 requestAnimationFrame callbacks
+  in 4200 ms, 16 ms median, 17 ms p95, zero gaps above 25 ms. This measures
+  callback timing during one scroll, not compositor presentation or an FPS
+  guarantee. The two scale checks used Pixman.
+- With GTK on Xvfb, open two Explorer windows in the same library. Drag
+  Notes.txt to the second window. Confirm Copy once. One job completed and
+  both 11-byte files had the same SHA-256. Change the destination, repeat
+  the drag and press Escape. Both distinct contents survived. Removing write
+  permission on the destination blocked the preview. Ctrl+Shift+W closed
+  both views and kept the daemon alive.
+- Press F3 to split the window, then Tab to move focus. The device cards
+  used viewport breakpoints even inside a narrow pane. They now use the
+  pane width. Check the Windows controls and macOS traffic lights separately.
+
+## Windows 11 VM
+
+The debug Windows shell was cross-compiled with cargo-xwin. The VM ran it
+with a separate profile and its installed 3.14.0 daemon and runtime DLLs.
+This checks native UI interactions, not the installer or the new daemon.
+At 1280 × 800, F3 split the folder view and Tab displayed keyboard focus.
+Changing the Windows display scale from 100% to 125% hid the inspector
+and kept both panes accessible. Maximizing, restoring and returning to
+100% recovered both panes and the status bar. Ctrl+Shift+W hid the main
+window. The first launch at 100% put the status bar behind the taskbar,
+so placement now uses native inner and outer dimensions for decorations.
+A clean WebView2 profile confirmed that the rebuilt shell opened above the taskbar at 100%. No macOS run is included.
+
+## Shared controls
+
+Use a visible label with each field. Pass an error state to Input or TextArea
+so assistive technology can announce an invalid value. Tab moves between
+controls and Escape reaches the dialog. Keep a destructive action disabled
+until validation succeeds. While an async submit runs, a second click or
+Enter must not enqueue another request. When the dialog closes, restore focus
+to its opener if that element still exists and no other dialog took over.
+Use an accessible name on Slider and a unique label for each radio item.
+Run the Dialog, controls and overlays suites separately under Bun.
+
+
+## Automatic appearance sync
+
+On Linux, an isolated desktop instance under Weston applied Nord and Portuguese,
+then Light and English after a change to the shared file. The local baseline
+advanced after the daemon confirmed each change. The test used a local folder
+and simulated the other desktop's write. It did not measure cloud delivery.
+
+For future changes to shared controls, rebuild both wingdrive-primitives and
+wingdrive-ai with Bun and check the committed dist directories. Test library
+actions with the library ID as the third argument to execute.
+
+## Keyboard and persistence checks for PR #756
+
+On Linux, run the controls, overlays, Dialog, Toast and layout files separately
+with Bun. Use Tab to reach the numeric value. Arrow keys step, Home and End
+reach the limits, Enter or Space starts editing, Escape cancels and Enter
+commits. Both keys restore focus. Tab leaves the field. Clearing a search
+returns focus to its input. Tab buttons skip disabled targets and close
+buttons during arrow navigation. Icon actions use the common controls catalog.
+
+The native test fixture used the production components in a Linux WebKit
+window with 540 and 340 pixel content widths. Inspect light and Nord colors,
+label wrapping, visible focus and the disabled states. The fixture is separate
+from the Explorer layout. This check does not certify screen reader output.
+
+Run the Explorer context test after changing view preferences. A saved store
+alone cannot prove the visible tab uses the restored values. For daemon
+preferences, run the concurrent settings test after any change to the
+read, modify and save sequence. Verify the saved fields after shutdown.

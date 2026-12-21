@@ -49,7 +49,7 @@ export const SelectPill = forwardRef<HTMLButtonElement, SelectPillProps>(
 		<button
 			ref={ref}
 			type="button"
-			className={clsx(selectPillStyles({variant, size}), className)}
+			className={clsx("focus-visible:ring-2 focus-visible:ring-accent", selectPillStyles({variant, size}), className)}
 			{...props}
 		>
 			<span className="flex flex-1 items-center gap-1.5 truncate text-left">{children}</span>

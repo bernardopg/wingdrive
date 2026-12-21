@@ -292,13 +292,16 @@ describe('form controls', () => {
 						Two
 					</RadioItem>
 				</RadioRoot>
-				<Slider defaultValue={[30]} max={100} />
+				<Slider aria-label="Volume" defaultValue={[30]} max={100} />
 			</>,
 		);
 		fireEvent.click(screen.getAllByRole('radio')[0]!);
 		expect(onValueChange).toHaveBeenCalledWith('one');
 		expect(screen.getByText('Two').parentElement!.className).toContain('opacity-30');
-		expect(screen.getByRole('slider').getAttribute('aria-valuenow')).toBe('30');
+		const slider = screen.getByRole('slider',{name:'Volume'});
+		expect(slider.getAttribute('aria-valuenow')).toBe('30');
+		fireEvent.keyDown(slider,{key:'ArrowRight'});
+		expect(slider.getAttribute('aria-valuenow')).toBe('31');
 	});
 
 	it('changes the toggle group only to a new value', () => {
@@ -354,4 +357,21 @@ describe('Tabs and Collapsible', () => {
 		fireEvent.click(screen.getByText('More'));
 		expect(screen.getByText('Hidden').className).toContain('overflow-hidden');
 	});
+});
+
+it('opens a context menu with Shift+F10 and activates a command with Enter', async () => {
+	const copy = mock(() => {});
+	render(
+		<ContextMenu.Root trigger={<div>Document</div>}>
+			<ContextMenu.Item label="Copy" onClick={copy} />
+		</ContextMenu.Root>
+	);
+	const target = screen.getByText('Document');
+	expect(target.tabIndex).toBe(0);
+	target.focus();
+	fireEvent.keyDown(target, {key: 'F10', shiftKey: true});
+	const item = await screen.findByRole('menuitem', {name: 'Copy'});
+	item.focus();
+	fireEvent.keyDown(item, {key: 'Enter'});
+	expect(copy).toHaveBeenCalledTimes(1);
 });

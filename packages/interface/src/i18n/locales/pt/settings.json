@@ -107,6 +107,21 @@
 		}
 	},
 	"appearance": {
+		"portable": "Compartilhar aparência entre dispositivos",
+		"sharedHint": "Escolha a mesma pasta sincronizada em cada computador. A sincronização automática importa o tema e o idioma existentes ou cria wingdrive-appearance.json. Publicar substitui esse arquivo.",
+		"enable": "Ativar sincronização automática",
+		"disable": "Parar sincronização automática",
+		"auto": {
+			"pending": "Sincronizando…",
+			"active": "Sincronização ativa",
+			"conflict": "Há alterações em conflito. Importe ou publique na mesma pasta para escolher a versão que deseja manter.",
+			"unavailable": "Sincronização pausada. Verifique a pasta e o arquivo."
+		},
+		"publish": "Publicar na pasta",
+		"import": "Importar da pasta",
+		"failed": "Confira as permissões da pasta e o arquivo de aparência e tente novamente.",
+		"published": "Aparência publicada.",
+		"applied": "Aparência aplicada.",
 		"description": "Personalize a aparência do WingDrive.",
 		"theme": "Tema",
 		"themes": {
@@ -141,6 +156,13 @@
 		"adaptive": "Segue o modo claro/escuro do sistema"
 	},
 	"library": {
+		"manage": "Bibliotecas neste dispositivo",
+		"createSecure": "Criar ou abrir biblioteca criptografada",
+		"configureSync": "Configurar sincronização",
+		"remove": "Excluir outra biblioteca",
+		"removeHint": "Isso exclui permanentemente a pasta da biblioteca selecionada e todo o seu conteúdo. Os arquivos fora dessa pasta permanecem no lugar. Digite o nome da biblioteca para confirmar.",
+		"choose": "Escolha uma biblioteca",
+		"confirmName": "Nome exato da biblioteca",
 		"description": "Configure as opções da biblioteca atual.",
 		"autoTracking": "Rastreamento automático",
 		"systemVolumes": "Volumes do sistema",
@@ -216,6 +238,12 @@
 		"wingdropChooseFailed": "Não foi possível abrir o seletor de pastas: {{error}}"
 	},
 	"privacy": {
+		"history": "Histórico de busca nesta biblioteca",
+		"remember": "Lembrar buscas",
+		"rememberHint": "Guarde até 20 buscas recentes. Desativar limpa o histórico e mantém as buscas salvas.",
+		"clear": "Limpar histórico",
+		"allowBot": "Ativar Wingbot",
+		"botHint": "Permita que o serviço local do Wingbot processe suas mensagens e tarefas.",
 		"description": "Como o WingDrive usa seus dados.",
 		"telemetry": "Telemetria",
 		"telemetryBody": "O WingDrive não coleta dados de uso. Ao conectar uma conta ou configurar sincronização, você escolhe quais arquivos enviar e quais serviços podem acessá-los.",

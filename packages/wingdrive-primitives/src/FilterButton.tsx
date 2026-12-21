@@ -12,8 +12,9 @@ const FilterButton = forwardRef<HTMLButtonElement, FilterButtonProps>(
       <button
         ref={ref}
         type="button"
+        aria-pressed={active}
         className={clsx(
-          'inline-flex items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+          'inline-flex items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:ring-accent transition-colors',
           active
             ? 'bg-accent text-white'
             : 'bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink',

@@ -149,160 +149,15 @@ pub struct UpdateAppConfigAction {
 	input: UpdateAppConfigInput,
 }
 
-impl CoreAction for UpdateAppConfigAction {
-	type Input = UpdateAppConfigInput;
-	type Output = UpdateAppConfigOutput;
-
-	fn from_input(input: Self::Input) -> Result<Self, String> {
-		Ok(Self { input })
-	}
-
-	async fn validate(&self, _context: Arc<CoreContext>) -> Result<ValidationResult, ActionError> {
-		if let Some(ref destination) = self.input.wingdrop_destination {
-			let destination = destination.trim();
-			if !destination.is_empty() && !std::path::Path::new(destination).is_absolute() {
-				return Err(ActionError::Validation {
-					field: "wingdrop_destination".to_string(),
-					message: "The Wingdrop folder must be an absolute path".to_string(),
-				});
-			}
-		}
-
-		if let Some(peers) = &self.input.tailscale_peers {
-			if peers.len() > 64
-				|| peers.iter().any(|p| {
-					!p.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
-						ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
-					})
-				}) {
-				return Err(ActionError::Validation {
-					field: "tailscale_peers".into(),
-					message: "Specify up to 64 Tailscale IPv4 addresses in 100.64.0.0/10".into(),
-				});
-			}
-		}
-		// Validate log level
-		if let Some(ref level) = self.input.log_level {
-			let valid_levels = ["trace", "debug", "info", "warn", "error"];
-			if !valid_levels.contains(&level.to_lowercase().as_str()) {
-				return Err(ActionError::Validation {
-					field: "log_level".to_string(),
-					message: format!(
-						"Invalid log level '{}'. Must be one of: {}",
-						level,
-						valid_levels.join(", ")
-					),
-				});
-			}
-		}
-
-		// Validate theme
-		if let Some(ref theme) = self.input.theme {
-			// Keep in sync with THEME_GROUPS in packages/interface/src/Settings/pages/AppearanceSettings.tsx
-			let valid_themes = [
-				"system",
-				"light",
-				"dark",
-				"midnight",
-				"noir",
-				"slate",
-				"nord",
-				"mocha",
-				"t3-code",
-				"t3-chat",
-				"grove",
-				"ocean",
-				"ember",
-				"iris",
-				"catppuccin",
-				"gruvbox",
-				"solarized",
-				"rose-pine",
-				"dracula",
-				"tokyo-night",
-			];
-			if !valid_themes.contains(&theme.to_lowercase().as_str()) {
-				return Err(ActionError::Validation {
-					field: "theme".to_string(),
-					message: format!(
-						"Invalid theme '{}'. Must be one of: {}",
-						theme,
-						valid_themes.join(", ")
-					),
-				});
-			}
-		}
-
-		// Validate language (basic ISO 639-1 check)
-		if let Some(ref lang) = self.input.language {
-			if lang.len() != 2 || !lang.chars().all(|c| c.is_ascii_lowercase()) {
-				return Err(ActionError::Validation {
-					field: "language".to_string(),
-					message: "Language must be a 2-letter ISO 639-1 code (e.g., 'en', 'de')"
-						.to_string(),
-				});
-			}
-		}
-
-		if let Some(max_age) = self.input.proxy_pairing_vouch_signature_max_age {
-			if max_age == 0 {
-				return Err(ActionError::Validation {
-					field: "proxy_pairing_vouch_signature_max_age".to_string(),
-					message: "Signature max age must be greater than 0".to_string(),
-				});
-			}
-		}
-
-		if let Some(timeout) = self.input.proxy_pairing_vouch_response_timeout {
-			if timeout == 0 {
-				return Err(ActionError::Validation {
-					field: "proxy_pairing_vouch_response_timeout".to_string(),
-					message: "Response timeout must be greater than 0".to_string(),
-				});
-			}
-		}
-
-		if let Some(retry_limit) = self.input.proxy_pairing_vouch_queue_retry_limit {
-			if retry_limit == 0 {
-				return Err(ActionError::Validation {
-					field: "proxy_pairing_vouch_queue_retry_limit".to_string(),
-					message: "Retry limit must be greater than 0".to_string(),
-				});
-			}
-		}
-
-		if let Some(ref base_url) = self.input.wingbot_base_url {
-			// Check the value that is saved, after trailing slashes are trimmed.
-			if base_url.trim().trim_end_matches('/').is_empty() {
-				return Err(ActionError::Validation {
-					field: "wingbot_base_url".to_string(),
-					message: "Wingbot base URL cannot be empty".to_string(),
-				});
-			}
-		}
-
-		if let Some(ref agent_id) = self.input.wingbot_default_agent_id {
-			if agent_id.trim().is_empty() {
-				return Err(ActionError::Validation {
-					field: "wingbot_default_agent_id".to_string(),
-					message: "Default agent ID cannot be empty".to_string(),
-				});
-			}
-		}
-
-		if let Some(ref sender_name) = self.input.wingbot_default_sender_name {
-			if sender_name.trim().is_empty() {
-				return Err(ActionError::Validation {
-					field: "wingbot_default_sender_name".to_string(),
-					message: "Default sender name cannot be empty".to_string(),
-				});
-			}
-		}
-
-		Ok(ValidationResult::Success { metadata: None })
-	}
-
-	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
+impl UpdateAppConfigAction {
+	fn persist(
+		self,
+		context: &CoreContext,
+	) -> Result<(AppConfig, Vec<&'static str>, bool), ActionError> {
+		let _guard = context
+			.app_settings_write
+			.lock()
+			.map_err(|e| ActionError::Internal(e.to_string()))?;
 		let mut config = AppConfig::load_from(&context.data_dir)
 			.map_err(|e| ActionError::Internal(format!("Failed to load config: {}", e)))?;
 
@@ -543,6 +398,174 @@ impl CoreAction for UpdateAppConfigAction {
 			}
 		}
 
+		if !changes.is_empty() {
+			config
+				.save()
+				.map_err(|e| ActionError::Internal(format!("Failed to save config: {}", e)))?;
+		}
+		Ok((config, changes, requires_restart))
+	}
+}
+
+impl CoreAction for UpdateAppConfigAction {
+	type Input = UpdateAppConfigInput;
+	type Output = UpdateAppConfigOutput;
+
+	fn from_input(input: Self::Input) -> Result<Self, String> {
+		Ok(Self { input })
+	}
+
+	async fn validate(&self, _context: Arc<CoreContext>) -> Result<ValidationResult, ActionError> {
+		if let Some(ref destination) = self.input.wingdrop_destination {
+			let destination = destination.trim();
+			if !destination.is_empty() && !std::path::Path::new(destination).is_absolute() {
+				return Err(ActionError::Validation {
+					field: "wingdrop_destination".to_string(),
+					message: "The Wingdrop folder must be an absolute path".to_string(),
+				});
+			}
+		}
+
+		if let Some(peers) = &self.input.tailscale_peers {
+			if peers.len() > 64
+				|| peers.iter().any(|p| {
+					!p.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
+						ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
+					})
+				}) {
+				return Err(ActionError::Validation {
+					field: "tailscale_peers".into(),
+					message: "Specify up to 64 Tailscale IPv4 addresses in 100.64.0.0/10".into(),
+				});
+			}
+		}
+		// Validate log level
+		if let Some(ref level) = self.input.log_level {
+			let valid_levels = ["trace", "debug", "info", "warn", "error"];
+			if !valid_levels.contains(&level.to_lowercase().as_str()) {
+				return Err(ActionError::Validation {
+					field: "log_level".to_string(),
+					message: format!(
+						"Invalid log level '{}'. Must be one of: {}",
+						level,
+						valid_levels.join(", ")
+					),
+				});
+			}
+		}
+
+		// Validate theme
+		if let Some(ref theme) = self.input.theme {
+			// Keep in sync with THEME_GROUPS in packages/interface/src/Settings/pages/AppearanceSettings.tsx
+			let valid_themes = [
+				"system",
+				"light",
+				"dark",
+				"midnight",
+				"noir",
+				"slate",
+				"nord",
+				"mocha",
+				"t3-code",
+				"t3-chat",
+				"grove",
+				"ocean",
+				"ember",
+				"iris",
+				"catppuccin",
+				"gruvbox",
+				"solarized",
+				"rose-pine",
+				"dracula",
+				"tokyo-night",
+			];
+			if !valid_themes.contains(&theme.to_lowercase().as_str()) {
+				return Err(ActionError::Validation {
+					field: "theme".to_string(),
+					message: format!(
+						"Invalid theme '{}'. Must be one of: {}",
+						theme,
+						valid_themes.join(", ")
+					),
+				});
+			}
+		}
+
+		// Validate language (basic ISO 639-1 check)
+		if let Some(ref lang) = self.input.language {
+			if lang.len() != 2 || !lang.chars().all(|c| c.is_ascii_lowercase()) {
+				return Err(ActionError::Validation {
+					field: "language".to_string(),
+					message: "Language must be a 2-letter ISO 639-1 code (e.g., 'en', 'de')"
+						.to_string(),
+				});
+			}
+		}
+
+		if let Some(max_age) = self.input.proxy_pairing_vouch_signature_max_age {
+			if max_age == 0 {
+				return Err(ActionError::Validation {
+					field: "proxy_pairing_vouch_signature_max_age".to_string(),
+					message: "Signature max age must be greater than 0".to_string(),
+				});
+			}
+		}
+
+		if let Some(timeout) = self.input.proxy_pairing_vouch_response_timeout {
+			if timeout == 0 {
+				return Err(ActionError::Validation {
+					field: "proxy_pairing_vouch_response_timeout".to_string(),
+					message: "Response timeout must be greater than 0".to_string(),
+				});
+			}
+		}
+
+		if let Some(retry_limit) = self.input.proxy_pairing_vouch_queue_retry_limit {
+			if retry_limit == 0 {
+				return Err(ActionError::Validation {
+					field: "proxy_pairing_vouch_queue_retry_limit".to_string(),
+					message: "Retry limit must be greater than 0".to_string(),
+				});
+			}
+		}
+
+		if let Some(ref base_url) = self.input.wingbot_base_url {
+			// Check the value that is saved, after trailing slashes are trimmed.
+			if base_url.trim().trim_end_matches('/').is_empty() {
+				return Err(ActionError::Validation {
+					field: "wingbot_base_url".to_string(),
+					message: "Wingbot base URL cannot be empty".to_string(),
+				});
+			}
+		}
+
+		if let Some(ref agent_id) = self.input.wingbot_default_agent_id {
+			if agent_id.trim().is_empty() {
+				return Err(ActionError::Validation {
+					field: "wingbot_default_agent_id".to_string(),
+					message: "Default agent ID cannot be empty".to_string(),
+				});
+			}
+		}
+
+		if let Some(ref sender_name) = self.input.wingbot_default_sender_name {
+			if sender_name.trim().is_empty() {
+				return Err(ActionError::Validation {
+					field: "wingbot_default_sender_name".to_string(),
+					message: "Default sender name cannot be empty".to_string(),
+				});
+			}
+		}
+
+		Ok(ValidationResult::Success { metadata: None })
+	}
+
+	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
+		let writer = context.clone();
+		let (config, changes, requires_restart) =
+			tokio::task::spawn_blocking(move || self.persist(&writer))
+				.await
+				.map_err(|e| ActionError::Internal(e.to_string()))??;
 		if changes.is_empty() {
 			return Ok(UpdateAppConfigOutput {
 				success: true,
@@ -550,10 +573,6 @@ impl CoreAction for UpdateAppConfigAction {
 				requires_restart: false,
 			});
 		}
-
-		config
-			.save()
-			.map_err(|e| ActionError::Internal(format!("Failed to save config: {}", e)))?;
 
 		if let Some(networking) = context.get_networking().await {
 			let registry = networking.protocol_registry();

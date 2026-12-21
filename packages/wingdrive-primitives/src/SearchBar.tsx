@@ -1,5 +1,6 @@
 "use client";
 
+import {useControlLabels} from "./ControlLabels";
 import {MagnifyingGlass, X} from "@phosphor-icons/react";
 import clsx from "clsx";
 import {forwardRef, useState} from "react";
@@ -15,9 +16,10 @@ interface SearchBarProps extends Omit<
 
 export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 	(
-		{value, onChange, onClear, className, placeholder = "Search...", ...props},
+		{value, onChange, onClear, className, placeholder, ...props},
 		ref,
 	) => {
+		const labels = useControlLabels();
 		const [internalValue, setInternalValue] = useState("");
 		const currentValue = value !== undefined ? value : internalValue;
 
@@ -45,7 +47,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 					"flex h-8 items-center gap-2 px-3",
 					"rounded-full backdrop-blur-xl",
 					"border border-app-line/30 bg-app-overlay/80 hover:bg-app-box",
-					"transition-colors focus-within:bg-sidebar-box/30",
+					"transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:bg-sidebar-box/30",
 					className,
 				)}
 			>
@@ -58,7 +60,8 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 					type="text"
 					value={currentValue}
 					onChange={handleChange}
-					placeholder={placeholder}
+					aria-label={props["aria-labelledby"] ? undefined : placeholder || labels.search}
+					placeholder={placeholder ?? labels.search}
 					className={clsx(
 						"min-w-0 flex-1 border-0 bg-transparent p-0 outline-none",
 						"text-xs font-medium text-sidebar-ink placeholder:text-sidebar-inkFaint",
@@ -69,9 +72,13 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 				{currentValue && (
 					<button
 						type="button"
-						onClick={handleClear}
-						aria-label="Clear Search"
-						className="flex-shrink-0 rounded-full p-0.5 transition-colors hover:bg-sidebar-selected/40"
+						onClick={(event) => {
+							event.currentTarget.parentElement?.querySelector("input")?.focus();
+							handleClear();
+						}}
+						aria-label={labels.clear}
+						disabled={props.disabled || props.readOnly}
+						className="focus-visible:ring-2 focus-visible:ring-accent flex-shrink-0 rounded-full p-0.5 transition-colors hover:bg-sidebar-selected/40"
 					>
 						<X className="size-3 text-sidebar-inkDull" weight="bold" />
 					</button>

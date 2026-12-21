@@ -1,6 +1,7 @@
 import { Check, CircleHalf } from "@phosphor-icons/react";
 import clsx from "clsx";
-import { useId } from "react";
+import { usePlatform, type AppearanceStatus } from "../../contexts/PlatformContext";
+import { useEffect, useId, useState } from "react";
 import { applyTheme, themePreviewClass } from "../../hooks/useTheme";
 import { LANGUAGES, applyLanguage, useTranslation } from "../../i18n";
 import { SettingsUnavailable, SettingsHeader, SettingsRow, SettingsSection, inputClass, useAppConfig } from "../components";
@@ -18,9 +19,65 @@ const ADAPTIVE = new Set(["system", "t3-code", "t3-chat", "grove", "ocean", "emb
 export function AppearanceSettings() {
   const { t } = useTranslation();
   const { config, isLoading, isSaving, refetch, save } = useAppConfig();
+  const {syncAppearance, appearanceSync} = usePlatform();
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState("");
   const languageId = useId();
   const theme = config?.preferences?.theme || "system";
   const language = config?.preferences?.language || "en";
+
+  const [status, setStatus] = useState<AppearanceStatus>("off");
+  useEffect(() => {
+    if (!appearanceSync || busy) return;
+    let stopped = false;
+    const refresh = async () => {
+      try {
+        const result = await appearanceSync("status");
+        if (!stopped) setStatus(result.status);
+      } catch {
+        if (!stopped) setNotice(t("appearance.failed"));
+      }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [appearanceSync, busy, t]);
+
+  const toggleSync = async () => {
+    if (!appearanceSync || busy || isSaving) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = status === "off"
+        ? await appearanceSync("enable", {theme, language}, t("appearance.enable"))
+        : await appearanceSync("disable");
+      setStatus(result.status);
+    } catch {
+      setNotice(t("appearance.failed"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exchange = async (publish: boolean) => {
+    if (!syncAppearance || busy || isSaving) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const profile = await syncAppearance(publish ? {theme,language} : null,t(publish ? "appearance.publish" : "appearance.import"));
+      if (!profile) return;
+      if (!THEME_GROUPS.some(group=>group.themes.includes(profile.theme)) || !LANGUAGES.some(l=>l.id===profile.language)) {
+        setNotice(t("appearance.failed"));
+        return;
+      }
+      if (!publish && !await save({theme:profile.theme,language:profile.language})) return;
+      setNotice(t(publish ? "appearance.published" : "appearance.applied"));
+    } catch {
+      setNotice(t("appearance.failed"));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleThemeChange = async (themeId: string) => {
     if (themeId !== theme && await save({ theme: themeId })) applyTheme(themeId);
@@ -57,6 +114,26 @@ export function AppearanceSettings() {
           </select>
         </SettingsRow>
       </SettingsSection>
+
+      {syncAppearance && <SettingsSection title={t("appearance.portable")}>
+        <div className="space-y-2 p-4 text-sm">
+          <p className="text-ink-dull">{t("appearance.sharedHint")}</p>
+          {appearanceSync && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button className="rounded-md bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-50"
+                disabled={busy || isSaving} onClick={() => void toggleSync()}>
+                {t(status === "off" ? "appearance.enable" : "appearance.disable")}
+              </button>
+              {status !== "off" && <span className="text-ink" role="status">{t(`appearance.auto.${status}`)}</span>}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-4 text-accent">
+            <button disabled={busy || isSaving} onClick={()=>void exchange(true)}>{t("appearance.publish")}</button>
+            <button disabled={busy || isSaving} onClick={()=>void exchange(false)}>{t("appearance.import")}</button>
+          </div>
+          {notice && <p role="status">{notice}</p>}
+        </div>
+      </SettingsSection>}
 
       {THEME_GROUPS.map((group) => (
         <section key={group.id} className="space-y-2">

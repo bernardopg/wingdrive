@@ -1,4 +1,17 @@
 {
+	"controls": {
+		"close": "Close",
+		"cancel": "Cancel",
+		"closeTab": "Close tab",
+		"search": "Search...",
+		"clear": "Clear Search",
+		"showPassword": "Show Password",
+		"hidePassword": "Hide Password",
+		"latest": "Jump to latest",
+		"decrease": "Decrease",
+		"increase": "Increase",
+		"value": "Value"
+	},
 	"errorBoundary": {
 		"title": "Something went wrong",
 		"message": "The application encountered an error. Please try restarting.",
@@ -125,8 +138,13 @@
 			"emptyHint": "Create one to get started."
 		},
 		"unavailable": {
+			"library": "Open a library in WingDrive and retry.",
 			"title": "Wingbot unavailable",
-			"description": "This build does not include the Wingbot runtime. No messages or tasks were changed."
+			"checking": "Checking Wingbot…",
+			"disabled": "Enable Wingbot in Settings → Privacy, then retry.",
+			"offline": "Start the local Wingbot service and check its address, then retry.",
+			"retry": "Retry",
+			"description": "This build does not include the Wingbot runtime. No messages or tasks were changed. Install a build with Wingbot support and reopen this window."
 		},
 		"workerLog": {
 			"worker": "Worker: {{task}}",
@@ -285,6 +303,7 @@
 			"openCommandPalette": "Open Command Palette",
 			"openSettings": "Open Settings",
 			"newTab": "New Tab",
+			"closeExplorers": "Close All Explorer Windows",
 			"closeTab": "Close Tab",
 			"nextTab": "Next Tab",
 			"previousTab": "Previous Tab",

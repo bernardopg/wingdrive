@@ -70,8 +70,6 @@ export const platform: Platform = {
 					}),
 				unmountNetworkLocation: (path: string) =>
 					invoke<void>('unmount_network_location', {path}),
-				startFileDrag: (paths: string[]) =>
-					invoke<void>('start_file_drag', {paths}),
 				getFilePickerRequest: () =>
 					invoke<FilePickerRequest | null>('file_chooser_request'),
 				respondFilePicker: (selection: FilePickerSelection) =>
@@ -85,6 +83,8 @@ export const platform: Platform = {
 		: {}),
 	...(navigator.platform.startsWith('Linux') || navigator.platform.startsWith('Win')
 		? {
+				startFileDrag: (paths: string[]) =>
+					invoke<void>('start_file_drag', {paths}),
 				runAsAdmin: async (operation: AdminOperation) =>
 					await invoke<AdminRunOutcome>('run_as_admin', {operation})
 			}
@@ -341,6 +341,8 @@ export const platform: Platform = {
 		await invoke('set_tray_updates', {label});
 	},
 
+	appearanceSync: (action, profile, title) => invoke('appearance_sync', {action, profile, title}),
+	syncAppearance: (publish,title) => invoke<{theme:string;language:string}|null>("sync_appearance",{publish,title}),
 	async getDesktopSettings() {
 		return await invoke<DesktopSettings>('get_desktop_settings');
 	},
@@ -395,6 +397,8 @@ export const platform: Platform = {
 		return unlisten;
 	},
 
+	dropTargetWritable: (path) => invoke<boolean>('drop_target_writable', {path}),
+	closeExplorers: () => invoke<void>('close_explorers'),
 	getCurrentWindowLabel() {
 		const window = getCurrentWebviewWindow();
 		return window.label;
@@ -402,7 +406,7 @@ export const platform: Platform = {
 
 	async closeCurrentWindow() {
 		const window = getCurrentWebviewWindow();
-		await window.close();
+		if (await window.isFocused()) await window.close();
 	},
 
 	async getSelectedFileIds() {

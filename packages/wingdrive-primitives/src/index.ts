@@ -1,3 +1,4 @@
+export {ControlLabels} from "./ControlLabels";
 // @wingdrive/primitives
 // Faithful extraction of the original project's @wingdrive/primitives components.
 

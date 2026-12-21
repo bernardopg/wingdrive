@@ -74,6 +74,7 @@ describe('Input family', () => {
 		);
 		const input = screen.getByPlaceholderText('name') as HTMLInputElement;
 		expect(ref.current).toBe(input);
+		expect(input.getAttribute("aria-invalid")).toBe("true");
 		expect(input.getAttribute('autocomplete')).toBe('off');
 		expect(input.className).toContain('pl-0');
 		expect(input.className).toContain('!py-0');
@@ -506,4 +507,53 @@ describe('keys', () => {
 		expect(modifierSymbols.Meta.Windows).toBe('⊞ Win');
 		expect(keySymbols.Enter!.Other).toBe('↵');
 	});
+});
+
+it('allows keyboard-only numeric editing without submitting or closing the parent dialog', () => {
+	const onChange = mock((_: number) => {});
+	const outer = mock(() => {});
+	render(<div onKeyDown={outer}><NumberStepper label="Workers" value={4} min={1} max={8} onChange={onChange} /></div>);
+	const spin = () => screen.getByRole('spinbutton', {name: 'Workers'});
+	spin().focus();
+	for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter']) fireEvent.keyDown(spin(), {key});
+	expect(onChange.mock.calls).toEqual([[5], [3], [1], [8]]);
+	const input = screen.getByRole('textbox', {name: 'Workers'});
+	expect(document.activeElement).toBe(input);
+	fireEvent.change(input, {target: {value: '6'}});
+	fireEvent.keyDown(input, {key: 'Escape'});
+	expect(document.activeElement).toBe(spin());
+	expect(onChange.mock.calls).toHaveLength(4);
+	fireEvent.keyDown(spin(), {key: ' '});
+	fireEvent.change(screen.getByRole('textbox'), {target: {value: '7'}});
+	fireEvent.keyDown(screen.getByRole('textbox'), {key: 'Enter'});
+	expect(document.activeElement).toBe(spin());
+	expect(onChange.mock.calls.at(-1)).toEqual([7]);
+	expect(outer).not.toHaveBeenCalled();
+});
+
+it('returns focus to search and respects read-only controls', () => {
+	const {rerender} = render(<SearchBar value="item" placeholder="Filter" />);
+	const clear = screen.getByRole('button', {name: 'Clear Search'});
+	clear.focus();
+	fireEvent.click(clear);
+	expect(document.activeElement).toBe(screen.getByRole('textbox', {name: 'Filter'}));
+	rerender(<SearchBar readOnly value="item" />);
+	expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('moves tab focus without triggering close or disabled tabs', () => {
+	const close = mock(() => {});
+	render(<TabBar>
+		<TabBarItem label="One" active onClose={close} />
+		<TabBarItem label="Two" disabled />
+		<TabBarItem label="Three" />
+	</TabBar>);
+	const first = screen.getByRole('button', {name: 'One'});
+	const last = screen.getByRole('button', {name: 'Three'});
+	first.focus();
+	for (const [key, target] of [['ArrowRight', last], ['Home', first], ['ArrowLeft', last], ['ArrowRight', first], ['End', last]] as const) {
+		fireEvent.keyDown(document.activeElement!, {key});
+		expect(document.activeElement?.textContent).toBe(target.textContent);
+	}
+	expect(close).not.toHaveBeenCalled();
 });

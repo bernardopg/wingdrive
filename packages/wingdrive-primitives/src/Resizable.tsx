@@ -111,7 +111,7 @@ const ResizableHandle = ({
 	return (
 		<div
 			className={clsx(
-				"w-2",
+				"relative w-2 rounded-full focus-visible:ring-2 focus-visible:ring-accent",
 				"aria-[orientation=horizontal]:cursor-row-resize aria-[orientation=vertical]:cursor-col-resize",
 				"after:absolute after:inset-y-0 after:left-0.5 after:w-0.5 after:bg-accent after:opacity-0 after:transition-opacity hover:after:opacity-100",
 				resizable.isDragging && "after:opacity-100",

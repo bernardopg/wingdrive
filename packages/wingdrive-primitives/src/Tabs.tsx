@@ -14,7 +14,7 @@ export const Content = ({
 	className,
 	...props
 }: TabsPrimitive.TabsContentProps) => (
-	<TabsPrimitive.Content className={clsx("outline-none", className)} {...props} />
+	<TabsPrimitive.Content className={clsx("rounded-md focus-visible:ring-2 focus-visible:ring-accent", className)} {...props} />
 );
 
 export const List = ({
@@ -36,7 +36,7 @@ export const Trigger = ({
 }: TabsPrimitive.TabsTriggerProps) => (
 	<TabsPrimitive.Trigger
 		className={clsx(
-			"rounded-full px-2 py-0.5 text-sm font-medium radix-state-active:bg-app-selected",
+			"focus-visible:ring-2 focus-visible:ring-accent rounded-full px-2 py-0.5 text-sm font-medium radix-state-active:bg-app-selected",
 			className,
 		)}
 		{...props}

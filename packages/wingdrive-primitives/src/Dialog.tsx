@@ -1,10 +1,11 @@
 "use client";
 
+import {useControlLabels} from "./ControlLabels";
 import * as RDialog from "@radix-ui/react-dialog";
 import {X} from "@phosphor-icons/react";
 import {animated, useTransition} from "@react-spring/web";
 import clsx from "clsx";
-import {type ReactElement, type ReactNode, useEffect, useState} from "react";
+import {type ReactElement, type ReactNode, useEffect, useRef, useState} from "react";
 import {type FieldValues, type UseFormHandleSubmit} from "react-hook-form";
 
 import {Button} from "./Button";
@@ -213,6 +214,20 @@ export function Dialog<S extends FieldValues>({
 	invertButtonFocus,
 	...props
 }: DialogProps<S>) {
+	const labels = useControlLabels();
+	const pending = useRef(false);
+	const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+	const submit = async (event: React.BaseSyntheticEvent, secondary = false) => {
+		event.preventDefault();
+		if (pending.current || props.submitDisabled || props.loading || form.formState.isSubmitting) return;
+		pending.current = true;
+		try {
+			await (secondary ? onSubmitSecond : onSubmit)?.(event);
+			if (form.formState.isValid) dialog.onSubmit?.();
+		} finally {
+			pending.current = false;
+		}
+	};
 	const transitions = useTransition(dialog.state.open, {
 		from: {
 			opacity: 0,
@@ -234,7 +249,7 @@ export function Dialog<S extends FieldValues>({
 				onClick={typeof onCancelled === "function" ? onCancelled : undefined}
 				className={clsx(props.cancelDanger && "border-red-500 bg-red-500")}
 			>
-				{props.cancelLabel || "Cancel"}
+				{props.cancelLabel || labels.cancel}
 			</Button>
 		</RDialog.Close>
 	);
@@ -247,7 +262,7 @@ export function Dialog<S extends FieldValues>({
 				variant="gray"
 				onClick={typeof onCancelled === "function" ? onCancelled : undefined}
 			>
-				{props.closeLabel || "Close"}
+				{props.closeLabel || labels.close}
 			</Button>
 		</RDialog.Close>
 	);
@@ -268,11 +283,7 @@ export function Dialog<S extends FieldValues>({
 					form.formState.isSubmitting || props.submitDisabled || disableCheck
 				}
 				variant={props.ctaDanger ? "colored" : "accent"}
-				onClick={async (e: React.MouseEvent<HTMLElement>) => {
-					e.preventDefault();
-					await onSubmit?.(e);
-					dialog.onSubmit?.();
-				}}
+				onClick={(event: React.MouseEvent<HTMLButtonElement>) => submit(event)}
 			>
 				{props.ctaLabel}
 			</Button>
@@ -286,11 +297,7 @@ export function Dialog<S extends FieldValues>({
 					}
 					variant={props.ctaDanger ? "colored" : "accent"}
 					className={clsx(props.ctaDanger && "border-red-500 bg-red-500")}
-					onClick={async (e: React.MouseEvent<HTMLElement>) => {
-						e.preventDefault();
-						await onSubmit?.(e);
-						dialog.onSubmit?.();
-					}}
+					onClick={(event: React.MouseEvent<HTMLButtonElement>) => submit(event)}
 				>
 					{props.ctaLabel}
 				</Button>
@@ -301,11 +308,7 @@ export function Dialog<S extends FieldValues>({
 						form.formState.isSubmitting || props.submitDisabled || disableCheck
 					}
 					variant="accent"
-					onClick={async (e: React.MouseEvent<HTMLElement>) => {
-						e.preventDefault();
-						await onSubmitSecond?.(e);
-						dialog.onSubmit?.();
-					}}
+					onClick={(event: React.MouseEvent<HTMLButtonElement>) => submit(event, true)}
 				>
 					{props.ctaSecondLabel}
 				</Button>
@@ -322,7 +325,7 @@ export function Dialog<S extends FieldValues>({
 				show ? (
 					<RDialog.Portal forceMount>
 						<AnimatedDialogOverlay
-							className="fixed inset-0 z-[102] m-px grid place-items-center overflow-y-auto rounded-xl bg-app/50"
+							className="fixed inset-0 z-[102] m-px grid place-items-center overflow-y-auto rounded-xl bg-app/50 backdrop-blur-sm"
 							style={{
 								opacity: styles.opacity,
 							}}
@@ -331,20 +334,22 @@ export function Dialog<S extends FieldValues>({
 						<AnimatedDialogContent
 							className="!pointer-events-none fixed inset-0 z-[103] grid place-items-center overflow-y-auto"
 							style={styles}
+							onCloseAutoFocus={(event) => {
+								const target = opener.current;
+								if (target instanceof HTMLElement && target !== document.body && target.isConnected && !dialogManager.isAnyDialogOpen()) {
+									event.preventDefault();
+									target.focus({preventScroll: true});
+								}
+							}}
 							onInteractOutside={(e) =>
 								props.ignoreClickOutside && e.preventDefault()
 							}
 						>
 							<Form
 								form={form}
-								onSubmit={async (e) => {
-									e?.preventDefault();
-									if (onSubmit) {
-										await onSubmit(e);
-									}
-								}}
+								onSubmit={async (event) => { if (event) await submit(event); }}
 								className={clsx(
-									"!pointer-events-auto my-8 min-w-[300px] max-w-[400px] rounded-xl",
+									"!pointer-events-auto my-8 min-w-[min(300px,90vw)] max-w-[min(400px,94vw)] [overflow-wrap:anywhere] rounded-xl",
 									"border border-app-line bg-app-box text-ink shadow-app-shade",
 									props.formClassName,
 								)}
@@ -369,7 +374,7 @@ export function Dialog<S extends FieldValues>({
 										(submitButton || props.cancelBtn || onCancelled))) && (
 									<div
 										className={clsx(
-											"flex items-center justify-end space-x-2 border-t border-app-line bg-app-input/60 p-3",
+											"flex flex-wrap items-center justify-end gap-2 border-t border-app-line bg-app-input/60 p-3",
 										)}
 									>
 										{form.formState.isSubmitting && <Loader />}
@@ -440,7 +445,7 @@ export const DialogContent = ({
 		<DialogOverlay />
 		<RDialog.Content
 			className={clsx(
-				"fixed left-[50%] top-[50%] z-[100] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-app-line bg-app-dark-box p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg",
+				"fixed left-[50%] top-[50%] z-[100] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-app-line bg-app-dark-box p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-lg",
 				className,
 			)}
 			{...props}
@@ -448,7 +453,7 @@ export const DialogContent = ({
 			{children}
 			<RDialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-ink-dull">
 				<X className="size-4" />
-				<span className="sr-only">Close</span>
+				<span className="sr-only">{useControlLabels().close}</span>
 			</RDialog.Close>
 		</RDialog.Content>
 	</DialogPortal>

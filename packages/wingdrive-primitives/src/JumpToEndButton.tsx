@@ -1,5 +1,6 @@
 "use client";
 
+import {useControlLabels} from "./ControlLabels";
 import { ArrowDown } from "@phosphor-icons/react";
 import { type Virtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
@@ -22,8 +23,9 @@ export function JumpToEndButton<
 	virtualizer,
 	className,
 	children,
-	"aria-label": ariaLabel = "Jump to latest",
+	"aria-label": ariaLabel,
 }: JumpToEndButtonProps<TScrollElement, TItemElement>) {
+	const labels = useControlLabels();
 	const [visible, setVisible] = useState(false);
 
 	useEffect(() => {
@@ -43,16 +45,16 @@ export function JumpToEndButton<
 		<button
 			type="button"
 			onClick={() => virtualizer.scrollToEnd({ behavior: "smooth" })}
-			aria-label={ariaLabel}
+			aria-label={ariaLabel ?? labels.latest}
 			className={clsx(
-				"absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-app-line bg-app-box px-3 py-1.5 text-xs text-ink shadow-md transition-opacity hover:bg-app-selected",
+				"absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-accent rounded-full border border-app-line bg-app-box px-3 py-1.5 text-xs text-ink shadow-md transition-opacity hover:bg-app-selected",
 				className,
 			)}
 		>
 			{children ?? (
 				<>
 					<ArrowDown weight="bold" className="h-3 w-3" />
-					<span>Jump to latest</span>
+					<span>{labels.latest}</span>
 				</>
 			)}
 		</button>

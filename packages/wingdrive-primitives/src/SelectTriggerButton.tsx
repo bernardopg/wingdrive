@@ -15,7 +15,7 @@ const SelectTriggerButton = forwardRef<
 			ref={ref}
 			type="button"
 			className={clsx(
-				"flex h-9 min-w-[220px] items-center gap-2 rounded-full border border-app-line bg-app-box px-4 text-left text-sm font-medium text-ink-dull transition-colors",
+				"focus-visible:ring-2 focus-visible:ring-accent flex h-9 min-w-[220px] items-center gap-2 rounded-full border border-app-line bg-app-box px-4 text-left text-sm font-medium text-ink-dull transition-colors",
 				"hover:bg-app-hover hover:text-ink",
 				"disabled:cursor-not-allowed disabled:opacity-60",
 				className,

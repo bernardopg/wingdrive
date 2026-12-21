@@ -7,7 +7,7 @@ parent: DESK-000
 priority: Medium
 milestone: M3
 tags: []
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 sprint: S11
 whitepaper: Section 6.4
 depends_on: [DESK-103]
@@ -36,5 +36,9 @@ Run the same resize and keyboard flows on each native target and record frame ti
 ## Acceptance Criteria
 
 - [ ] Check split views, zoom, keyboard access and scaled displays on Wayland and Windows
-- [ ] Measure frame pacing outside software rendering
+- [x] Measure frame pacing outside software rendering
 - [ ] Verify cross-window drag and drop and geometry restoration under NAV-000
+
+## Verification on 2026-12-21
+
+The native Linux run and its limits are in docs/ci/desktop-audit.md. On Intel Iris Xe the 650 × 430 Settings scroll returned 262 animation callbacks in 4.2 seconds, with median 16 ms and p95 17 ms. Xvfb covered two-window drag and keyboard handling. The Windows 11 VM ran the new debug shell with the 3.14.0 daemon at 100% and 125%. F3, Tab, maximize, restore and Ctrl+Shift+W worked. See the audit for remaining platform checks.

@@ -88,7 +88,7 @@ export const Item = ({
 					{content}
 				</a>
 			) : (
-				<button
+				<button type="button"
 					{...(props as any)}
 					className={clsx(itemStyles({ selected, active }), className)}
 				>
@@ -137,7 +137,7 @@ export const Root = (props: PropsWithChildren<DropdownRootProps>) => {
 					"relative flex w-full justify-end text-left",
 				)}
 			>
-				<Menu.Button role="button" as="div" className="outline-none">
+				<Menu.Button as={Fragment}>
 					{props.button}
 				</Menu.Button>
 				<Transition

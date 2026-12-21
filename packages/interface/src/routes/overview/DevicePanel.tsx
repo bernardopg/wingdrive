@@ -29,7 +29,6 @@ import type {
 import {Tooltip, CircleButton} from '@wingdrive/primitives';
 import clsx from 'clsx';
 import {useEffect, useRef, useState} from 'react';
-import Masonry from 'react-masonry-css';
 import {JobCard} from '../../components/JobManager/components/JobCard';
 import {useJobsContext} from '../../components/JobManager/hooks/JobsContext';
 import {useTranslation} from '../../i18n';
@@ -214,19 +213,8 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 		{} as Record<string, JobListItem[]>
 	);
 
-	const breakpointColumns = {
-		default: 3,
-		1600: 2,
-		1000: 1
-	};
-
 	return (
-		<div className="">
-			<Masonry
-				breakpointCols={breakpointColumns}
-				className="-ml-4 flex w-auto"
-				columnClassName="pl-4 bg-clip-padding"
-			>
+		<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] items-start gap-x-4">
 				{devices.map((device) => {
 					const deviceVolumes = volumesByDevice[device.id] || [];
 					const deviceJobs = jobsByDevice[device.id] || [];
@@ -273,7 +261,6 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 						</div>
 					</div>
 				)}
-			</Masonry>
 		</div>
 	);
 }

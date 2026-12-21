@@ -9,6 +9,11 @@ The Explorer is where you spend your day. It is built to be fast with a keyboard
 
 ## Views
 
+Explorer remembers your view and sort direction when you reopen a folder.
+In the tab bar, use Left and Right to move focus, Home and End to reach the
+first and last tabs, and Enter to switch. Shift+F10 opens the context menu
+on a focused menu trigger.
+
 | View | Best for |
 |---|---|
 | **Grid** | Mixed folders, with thumbnails and the Inspector beside them |
@@ -113,6 +118,27 @@ On macOS, read Ctrl as Cmd.
 | Dual pane | F3 |
 | Terminal | F4 |
 | New window | Ctrl+N |
+| Close all Explorer windows | Ctrl+Shift+W |
+
+## Desktop preferences
+
+Window sizes follow the scale of the available display. Closing all Explorer
+windows keeps background jobs running. In Settings, Library opens creation,
+encrypted libraries and sync setup. To delete a different library, check the
+directory and type its exact name. This deletes the entire library directory.
+
+Privacy lets you clear recent searches or turn history off for this library.
+Saved searches remain available.
+
+In Appearance, enable automatic sync and choose the same synchronized folder
+on each desktop. Keep WingDrive open. It checks every ten seconds and uses
+the theme and language in `wingdrive-appearance.json`, creating it on first
+setup if absent. Use a folder already shared by your sync service.
+
+If both desktops change the same setting differently, sync pauses. Import
+from that folder to keep the shared version or publish to keep this desktop's
+version. Stopping sync leaves the file in place. Accounts, permissions and
+history stay local.
 
 ## Folder mirrors
 

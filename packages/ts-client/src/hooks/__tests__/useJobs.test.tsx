@@ -82,9 +82,9 @@ describe("useJobs", () => {
 			await new Promise<void>((resolve) => setTimeout(resolve, 0));
 		});
 
-		expect(execute).toHaveBeenCalledWith("action:jobs.pause.input", { job_id: "job-1" });
-		expect(execute).toHaveBeenCalledWith("action:jobs.resume.input", { job_id: "job-1" });
-		expect(execute).toHaveBeenCalledWith("action:jobs.cancel.input", { job_id: "job-1" });
+		expect(execute).toHaveBeenCalledWith("action:jobs.pause.input", { job_id: "job-1" }, "lib-1");
+		expect(execute).toHaveBeenCalledWith("action:jobs.resume.input", { job_id: "job-1" }, "lib-1");
+		expect(execute).toHaveBeenCalledWith("action:jobs.cancel.input", { job_id: "job-1" }, "lib-1");
 	});
 
 	it("reports rejected controls and unsuccessful responses to the caller", async () => {

@@ -372,7 +372,10 @@ impl AppConfig {
 
 		let config_path = self.data_dir.join("wingdrive.json");
 		let json = serde_json::to_string_pretty(self)?;
-		fs::write(&config_path, json)?;
+		let mut staging = tempfile::NamedTempFile::new_in(&self.data_dir)?;
+		std::io::Write::write_all(&mut staging, json.as_bytes())?;
+		staging.as_file().sync_all()?;
+		staging.persist(&config_path)?;
 		info!("Saved config to {:?}", config_path);
 		Ok(())
 	}

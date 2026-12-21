@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod admin;
+mod appearance;
 mod background;
 mod clipboard;
 mod drag;
@@ -2425,8 +2426,23 @@ fn setup_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::
 	Ok(())
 }
 
-/// Runs the action of a native menu item. File and clipboard items are
-/// forwarded to the frontend, which knows the current selection.
+/// Only the foreground window owns the selection for native menu actions.
+fn emit_focused<R: Runtime, T: serde::Serialize + Clone>(
+	app: &AppHandle<R>,
+	event: &str,
+	payload: T,
+) -> tauri::Result<()> {
+	let windows = app.webview_windows();
+	if let Some(window) = windows.values().find(|w| w.is_focused().unwrap_or(false)) {
+		return app.emit_to(window.label(), event, payload);
+	}
+	#[cfg(test)]
+	if windows.is_empty() {
+		return app.emit(event, payload);
+	}
+	Ok(())
+}
+
 fn handle_menu_event<R: Runtime>(app_handle: &AppHandle<R>, event_id: &str) {
 	match event_id {
 		"open-library" => {
@@ -2480,7 +2496,7 @@ fn handle_menu_event<R: Runtime>(app_handle: &AppHandle<R>, event_id: &str) {
 		}
 		// File menu actions - emit events to frontend
 		"duplicate" | "rename" | "delete" => {
-			if let Err(e) = app_handle.emit("menu-action", event_id) {
+			if let Err(e) = emit_focused(app_handle, "menu-action", event_id) {
 				tracing::error!("Failed to emit menu action: {}", e);
 			}
 		}
@@ -2488,7 +2504,7 @@ fn handle_menu_event<R: Runtime>(app_handle: &AppHandle<R>, event_id: &str) {
 		// Paste uses the native predefined menu item to avoid duplicate text pastes.
 		"cut" | "copy" => {
 			// Emit generic clipboard event - frontend will decide if it's a text or file operation
-			if let Err(e) = app_handle.emit("clipboard-action", event_id) {
+			if let Err(e) = emit_focused(app_handle, "clipboard-action", event_id) {
 				tracing::error!("Failed to emit clipboard action: {}", e);
 			}
 		}
@@ -2627,6 +2643,10 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 		clipboard::write_file_clipboard,
 		clipboard::read_file_clipboard,
 		file_drag::start_file_drag,
+		file_drag::drop_target_writable,
+		windows::close_explorers,
+		appearance::sync_appearance,
+		appearance::appearance_sync,
 		file_opening::get_apps_for_paths,
 		file_opening::open_path_default,
 		file_opening::open_path_with_app,
@@ -2978,6 +2998,9 @@ fn manage_app_state<R: Runtime>(
 	background::restore_autostart(&desktop_settings.get());
 	updates::spawn_startup_check(app.clone(), desktop_settings.get().check_for_updates);
 	app.manage(desktop_settings);
+	app.manage(appearance::SyncState::new(std::sync::Mutex::new(
+		appearance::AutoSync::new(&data_dir),
+	)));
 	#[cfg(target_os = "linux")]
 	app.manage(file_chooser::PortalStateFile(
 		data_dir.join("file-chooser-portal.json"),

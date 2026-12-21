@@ -61,8 +61,9 @@ parking_lot = "0.13"
 portable-pty = "0.9"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
-[dev-dependencies]
 tempfile = "3.27.0"
+
+[dev-dependencies]
 # Mock runtime for commands that take `tauri::State`.
 tauri = { version = "2.13.1", features = ["test"] }
 
@@ -72,6 +73,7 @@ file-opening-macos = { path = "../crates/file-opening-macos" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 file-clipboard-windows = { path = "../crates/file-clipboard-windows" }
+windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell_Common"] }
 file-opening-windows = { path = "../crates/file-opening-windows" }
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Toasts under the installer's AppUserModelID (notifications.rs).

@@ -1,0 +1,6 @@
+{
+	"identifier": "placement",
+	"description": "Restore desktop windows on available displays",
+	"windows": ["main", "explorer-*", "settings-*"],
+	"permissions": ["core:window:allow-set-position", "core:window:allow-set-size", "core:window:allow-maximize"]
+}

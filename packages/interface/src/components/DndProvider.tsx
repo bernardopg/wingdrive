@@ -38,6 +38,8 @@ import {
 	modifierKeysNow,
 	useModifierKeyTracker,
 } from "../hooks/useModifierKeys";
+import {offerDrop} from "../routes/explorer/hooks/windowDrop";
+import {useRefetchFileListings} from "../hooks/useRefetchFileListings";
 import { alreadyIn, guessDropOperation } from "./dropTarget";
 
 /**
@@ -166,6 +168,7 @@ export function DndProvider({ children }: { children: React.ReactNode }) {
 		[devicesData],
 	);
 	// One handoff per drag: the OS drag owns the pointer once it starts.
+	const refreshListings = useRefetchFileListings();
 	const handedOffRef = useRef(false);
 	const releaseScrollRef = useRef<() => void>(() => {});
 	const endDrag = () => {
@@ -198,6 +201,7 @@ export function DndProvider({ children }: { children: React.ReactNode }) {
 		const paths = externalDragPaths(data.file, data.selectedFiles ?? [], localSlug);
 		if (paths.length === 0) return;
 
+		const cancel = platform.getCurrentWindowLabel && offerDrop(paths, () => client.getCurrentLibraryId(), refreshListings);
 		handedOffRef.current = true;
 		// End the in-app drag first: under the OS drag grab the webview never
 		// sees the pointer go up. dnd-kit cancels on Escape at the document;
@@ -206,6 +210,7 @@ export function DndProvider({ children }: { children: React.ReactNode }) {
 			new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: false }),
 		);
 		platform.startFileDrag(paths).catch((error) => {
+			cancel?.();
 			toast.error({
 				title: t("dnd.dragOutFailed"),
 				body: String(error),
@@ -247,7 +252,7 @@ export function DndProvider({ children }: { children: React.ReactNode }) {
 
 		endDrag();
 
-		if (!over) return;
+		if (handedOffRef.current || !over) return;
 		// Switching tabs unmounts the source, so retain its data from drag start.
 		const dragData = activeItem ?? active.data.current;
 

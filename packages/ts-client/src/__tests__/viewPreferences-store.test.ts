@@ -66,3 +66,24 @@ describe("useViewPreferencesStore", () => {
 		expect(useViewPreferencesStore.getState().getPreferences("b")?.viewMode).toBe("column");
 	});
 });
+
+it("rehydrates each view and the sync opt-out without leaking settings between items", async () => {
+	const { useSyncPreferencesStore } = await import("../stores/syncPreferences");
+	const views = useViewPreferencesStore.getState();
+	views.setPreferences("first", { viewMode: "list" });
+	views.setPreferences("second", { viewMode: "media" });
+	useSyncPreferencesStore.getState().setAutoSwitchOnSync(false);
+
+	const storedViews = localStorage.getItem("wingdrive-view-preferences");
+	const storedSync = localStorage.getItem("wingdrive-sync-preferences");
+	if (!storedViews || !storedSync) throw new Error("Preferences were not persisted");
+	useViewPreferencesStore.setState({ preferences: {} });
+	useSyncPreferencesStore.setState({ autoSwitchOnSync: true });
+	localStorage.setItem("wingdrive-view-preferences", storedViews);
+	localStorage.setItem("wingdrive-sync-preferences", storedSync);
+	await useViewPreferencesStore.persist.rehydrate();
+	await useSyncPreferencesStore.persist.rehydrate();
+	expect(views.getPreferences("first")?.viewMode).toBe("list");
+	expect(views.getPreferences("second")?.viewMode).toBe("media");
+	expect(useSyncPreferencesStore.getState().autoSwitchOnSync).toBe(false);
+});

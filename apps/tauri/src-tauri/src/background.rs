@@ -92,12 +92,14 @@ impl DesktopSettingsState {
 	}
 
 	fn save(&self, settings: DesktopSettings) -> Result<(), String> {
-		if let Some(parent) = self.path.parent() {
-			std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-		}
-		let json = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
-		std::fs::write(&self.path, json).map_err(|e| e.to_string())?;
-		*self.settings.lock().unwrap() = settings;
+		let mut current = self.settings.lock().map_err(|e| e.to_string())?;
+		let parent = self.path.parent().ok_or("Missing settings directory")?;
+		std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+		let mut staging = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+		serde_json::to_writer_pretty(&mut staging, &settings).map_err(|e| e.to_string())?;
+		staging.as_file().sync_all().map_err(|e| e.to_string())?;
+		staging.persist(&self.path).map_err(|e| e.to_string())?;
+		*current = settings;
 		Ok(())
 	}
 }
@@ -342,8 +344,13 @@ pub fn set_desktop_settings(
 	state: tauri::State<'_, DesktopSettingsState>,
 	settings: DesktopSettings,
 ) -> Result<DesktopSettings, String> {
+	let previous = state.get();
 	apply_autostart(settings.start_at_login, settings.starts_hidden())?;
-	state.save(settings.clone())?;
+	if let Err(error) = state.save(settings.clone()) {
+		apply_autostart(previous.start_at_login, previous.starts_hidden())
+			.map_err(|rollback| format!("{error} ({rollback})"))?;
+		return Err(error);
+	}
 	Ok(settings)
 }
 

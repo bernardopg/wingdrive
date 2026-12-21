@@ -1,5 +1,9 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Concurrent app settings writes, 2026-12-21
+
+- SETS-000. Five concurrent config.app.update actions reproduced a JSON parse failure with trailing characters. Serialize the read, modify and save sequence per core and atomically replace the file. The regression reopens the saved configuration after shutdown and verifies all five patches.
+
 ## Copy action completion on Linux, 2026-12-20
 
 - In the Linux integration suite on 630251950, the dangling link existed before the nested file. The symlink test read `inner/file.txt` too early and failed with `NotFound`. Wait for the dispatched copy job before checking the entire tree.

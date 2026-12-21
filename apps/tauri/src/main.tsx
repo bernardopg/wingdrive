@@ -1,3 +1,4 @@
+import { installPlacement } from './placement';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { ErrorBoundary, explorerUrlForDirectory, i18n } from '@wingdrive/interface';
@@ -42,7 +43,7 @@ async function openLaunchFolder() {
 	}
 }
 
-void openLaunchFolder().then(() => {
+void Promise.all([openLaunchFolder(), installPlacement().catch(console.warn)]).then(() => {
 	ReactDOM.createRoot(document.getElementById('root')!).render(
 		<React.StrictMode>
 			<ErrorBoundary>
