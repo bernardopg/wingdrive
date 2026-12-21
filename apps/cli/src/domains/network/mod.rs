@@ -303,7 +303,13 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 				}
 			});
 		}
-		NetworkCmd::Nearby(cmd) => nearby::run(cmd).await?,
+		NetworkCmd::Nearby(cmd) => {
+			nearby::run(
+				cmd,
+				matches!(ctx.format, crate::context::OutputFormat::Json),
+			)
+			.await?
+		}
 		NetworkCmd::Wingdrop(cmd) => run_wingdrop(ctx, cmd).await?,
 	}
 	Ok(())

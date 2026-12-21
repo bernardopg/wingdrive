@@ -42,6 +42,7 @@
 		"unnamedTag": "Unnamed Tag"
 	},
 	"sidebar": {
+		"wingdrop": "Wingdrop · Send or receive files",
 		"reorderItem": "Reorder {{name}}",
 		"library": "Library",
 		"devices": "Devices",

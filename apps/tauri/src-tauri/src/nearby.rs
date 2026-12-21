@@ -1,0 +1,236 @@
+//! # Nearby Wingdrop
+//! Each transfer runs in the bundled CLI. Only the Wingdrop window can answer
+//! its prompt, and the native file picker controls the path passed to the CLI.
+
+use std::{net::Ipv4Addr, path::PathBuf, process::Stdio, sync::Mutex};
+
+use tauri::{ipc::Channel, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tokio::{
+	io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+	process::Command,
+	sync::mpsc,
+};
+
+#[derive(Default)]
+pub struct Nearby(Mutex<Option<mpsc::Sender<String>>>);
+
+impl Nearby {
+	pub fn close(&self) {
+		if let Ok(mut active) = self.0.lock() {
+			if let Some(sender) = active.take() {
+				let _ = sender.try_send("cancel".into());
+			}
+		}
+	}
+}
+
+fn check_window(label: &str) -> Result<(), String> {
+	if label == "wingdrop" {
+		Ok(())
+	} else {
+		Err("window".into())
+	}
+}
+
+#[tauri::command]
+pub async fn nearby_networks<R: Runtime>(
+	window: WebviewWindow<R>,
+) -> Result<Vec<(String, String)>, String> {
+	check_window(window.label())?;
+	tauri::async_runtime::spawn_blocking(|| {
+		let mut networks = netdev::get_interfaces();
+		networks.sort_by_key(|i| (!i.default, !i.is_physical()));
+		let mut result = Vec::new();
+		for iface in networks.iter().filter(|i| i.is_up()) {
+			for ip in iface.ipv4_addrs().into_iter().filter(Ipv4Addr::is_private) {
+				result.push((
+					ip.to_string(),
+					iface.friendly_name.as_ref().unwrap_or(&iface.name).clone(),
+				));
+			}
+		}
+		result
+	})
+	.await
+	.map_err(|_| "network".into())
+}
+
+#[tauri::command]
+pub fn nearby_answer<R: Runtime>(
+	window: WebviewWindow<R>,
+	state: State<'_, Nearby>,
+	answer: String,
+) -> Result<(), String> {
+	check_window(window.label())?;
+	let is_code = answer.len() == 16 && answer.bytes().all(|c| c.is_ascii_hexdigit());
+	if !is_code && !matches!(answer.as_str(), "cancel" | "decline") {
+		return Err("code".into());
+	}
+	state
+		.0
+		.lock()
+		.map_err(|_| "busy")?
+		.as_ref()
+		.ok_or("closed")?
+		.try_send(answer)
+		.map_err(|_| "closed".into())
+}
+
+fn binary() -> Result<PathBuf, String> {
+	let exe = std::env::current_exe().map_err(|_| "binary")?;
+	let dir = exe.parent().ok_or("binary")?;
+	let suffix = std::env::consts::EXE_SUFFIX;
+	let plain = dir.join(format!("wing{suffix}"));
+	let bundled = dir.join(format!("wing-{}{suffix}", env!("WING_TARGET_TRIPLE")));
+	let paths = if cfg!(debug_assertions) {
+		[plain, bundled]
+	} else {
+		[bundled, plain]
+	};
+	paths
+		.into_iter()
+		.find(|p| p.is_file())
+		.ok_or_else(|| "binary".into())
+}
+
+#[tauri::command]
+pub async fn nearby_start<R: Runtime>(
+	window: WebviewWindow<R>,
+	state: State<'_, Nearby>,
+	bind: Ipv4Addr,
+	invite: Option<String>,
+	title: String,
+	events: Channel<Vec<String>>,
+) -> Result<(), String> {
+	check_window(window.label())?;
+	if !bind.is_private() {
+		return Err("network".into());
+	}
+	if invite
+		.as_ref()
+		.is_some_and(|i| i.len() > 96 || i.starts_with('-'))
+	{
+		return Err("invite".into());
+	}
+	let (sender, rx) = mpsc::channel(2);
+	{
+		let mut active = state.0.lock().map_err(|_| "busy")?;
+		if active.is_some() {
+			return Err("busy".into());
+		}
+		*active = Some(sender.clone());
+	}
+	let result = transfer(window, bind, invite, title, events, rx).await;
+	let mut active = state.0.lock().map_err(|_| "busy")?;
+	if active.as_ref().is_some_and(|a| a.same_channel(&sender)) {
+		active.take();
+	}
+	result
+}
+
+async fn transfer<R: Runtime>(
+	window: WebviewWindow<R>,
+	bind: Ipv4Addr,
+	invite: Option<String>,
+	title: String,
+	events: Channel<Vec<String>>,
+	mut controls: mpsc::Receiver<String>,
+) -> Result<(), String> {
+	let sending = invite.is_some();
+	let chosen = tauri::async_runtime::spawn_blocking(move || {
+		let picker = window.dialog().file().set_title(title);
+		if sending {
+			picker.blocking_pick_file()
+		} else {
+			picker.blocking_save_file()
+		}
+	})
+	.await
+	.map_err(|_| "picker")?;
+	let Some(chosen) = chosen else {
+		return events
+			.send(vec!["cancelled".into()])
+			.map_err(|_| "closed".into());
+	};
+	let path = chosen.into_path().map_err(|_| "path")?;
+	if !path.is_absolute() {
+		return Err("path".into());
+	}
+	events
+		.send(vec!["file".into(), path.to_string_lossy().into_owned()])
+		.map_err(|_| "closed")?;
+	let mut cmd = Command::new(binary()?);
+	#[cfg(windows)]
+	cmd.creation_flags(0x08000000);
+	cmd.args(["--format", "json", "network", "nearby"]);
+	if let Some(invite) = invite {
+		cmd.arg("send")
+			.arg("--bind")
+			.arg(bind.to_string())
+			.arg("--")
+			.arg(invite)
+			.arg(path);
+	} else {
+		cmd.arg("receive")
+			.arg("--bind")
+			.arg(bind.to_string())
+			.arg("--output")
+			.arg(path);
+	}
+	let mut child = cmd
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::null())
+		.kill_on_drop(true)
+		.spawn()
+		.map_err(|_| "binary")?;
+	let mut input = child.stdin.take().ok_or("stdin")?;
+	let mut lines = BufReader::new(child.stdout.take().ok_or("stdout")?).lines();
+	let mut final_event = None;
+	loop {
+		tokio::select! {
+			Some(mut value) = controls.recv() => {
+				value.push('\n');
+				// A closed stdin can race the last status on stdout.
+				let _ = input.write_all(value.as_bytes()).await;
+			}
+			line = lines.next_line() => {
+				let Some(line) = line.map_err(|_| "read")? else { break };
+				let data: Vec<String> = serde_json::from_str(&line).map_err(|_| "protocol")?;
+				if data.len() == 1 {
+					final_event = Some(data);
+				} else {
+					events.send(data).map_err(|_| "closed")?;
+				}
+			}
+		}
+	}
+	child.wait().await.map_err(|_| "wait")?;
+	events
+		.send(final_event.ok_or("protocol")?)
+		.map_err(|_| "closed".into())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn only_wingdrop_controls_a_transfer() {
+		assert!(check_window("wingdrop").is_ok());
+		assert!(check_window("main").is_err());
+		assert!(check_window("wingdrop-other").is_err());
+	}
+
+	#[test]
+	fn closing_the_window_cancels_once_and_releases_the_session() {
+		let (sender, mut receiver) = mpsc::channel(2);
+		let state = Nearby(Mutex::new(Some(sender)));
+		state.close();
+		state.close();
+		assert_eq!(receiver.try_recv().unwrap(), "cancel");
+		assert!(receiver.is_closed());
+		assert!(state.0.lock().unwrap().is_none());
+	}
+}

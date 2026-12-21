@@ -67,21 +67,102 @@ async fn endpoint(ip: Ipv4Addr) -> Result<Endpoint> {
 		.await?)
 }
 
-pub async fn run(cmd: Nearby) -> Result<()> {
+// The desktop consumes one JSON array per line. Keep file names out of the control channel.
+fn event(fields: &[&str]) -> Result<()> {
+	let mut out = std::io::stdout().lock();
+	serde_json::to_writer(&mut out, fields)?;
+	out.write_all(b"\n")?;
+	out.flush()?;
+	Ok(())
+}
+
+struct Session {
+	desktop: bool,
+	answer: tokio::sync::oneshot::Receiver<String>,
+}
+
+impl Session {
+	fn new(desktop: bool) -> (Self, tokio::sync::oneshot::Receiver<()>) {
+		let (answer_tx, answer) = tokio::sync::oneshot::channel();
+		let (cancel_tx, cancel) = tokio::sync::oneshot::channel();
+		// A blocking stdin task in Tokio would keep the runtime alive after expiry.
+		if desktop {
+			std::thread::spawn(move || {
+				let mut answer = Some(answer_tx);
+				let mut line = String::new();
+				while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+					if line.trim() == "cancel" {
+						break;
+					}
+					if let Some(tx) = answer.take() {
+						let _ = tx.send(std::mem::take(&mut line));
+					} else {
+						break;
+					}
+				}
+				let _ = cancel_tx.send(());
+			});
+		}
+		(Self { desktop, answer }, cancel)
+	}
+
+	async fn confirm(&mut self, id: EndpointId) -> Result<bool> {
+		let value = if self.desktop {
+			(&mut self.answer).await?
+		} else {
+			let (tx, rx) = tokio::sync::oneshot::channel();
+			std::thread::spawn(move || {
+				let mut answer = String::new();
+				let _ = tx.send(std::io::stdin().read_line(&mut answer).map(|_| answer));
+			});
+			rx.await??
+		};
+		Ok(value.trim() == &id.to_string()[..16])
+	}
+
+	fn progress(&self, left: u64, total: u64) -> Result<()> {
+		if self.desktop {
+			event(&["progress", &(total - left).to_string(), &total.to_string()])?;
+		}
+		Ok(())
+	}
+}
+
+pub async fn run(cmd: Nearby, desktop: bool) -> Result<()> {
 	let ip = match &cmd {
 		Nearby::Receive { bind, .. } | Nearby::Send { bind, .. } => *bind,
 	};
 	let ep = endpoint(ip).await?;
-	let result = match cmd {
-		Nearby::Receive { output, ttl, .. } => receive(&ep, output, ttl).await,
-		Nearby::Send { invite, file, .. } => send(&ep, &invite, file).await,
+	let (mut session, cancel) = Session::new(desktop);
+	let transfer = async {
+		match cmd {
+			Nearby::Receive { output, ttl, .. } => receive(&ep, output, ttl, &mut session).await,
+			Nearby::Send { invite, file, .. } => send(&ep, &invite, file, &session).await,
+		}
+	};
+	let result = tokio::select! {
+		_ = cancel, if desktop => Err(anyhow::anyhow!("Cancelled")),
+		result = transfer => result,
 	};
 	// Flush QUIC close frames on expiry too, so the sender can retry immediately.
 	ep.close().await;
+	if desktop {
+		let status = match &result {
+			Ok(()) => "done",
+			Err(e) => match e.to_string().as_str() {
+				"Invitation expired" | "Invitation expired or unreachable" => "expired",
+				"Destination already exists" => "exists",
+				"Offer declined" => "declined",
+				"Cancelled" => "cancelled",
+				_ => "failed",
+			},
+		};
+		event(&[status])?;
+	}
 	result
 }
 
-async fn send(ep: &Endpoint, invite: &str, path: PathBuf) -> Result<()> {
+async fn send(ep: &Endpoint, invite: &str, path: PathBuf, session: &Session) -> Result<()> {
 	let addr = parse_invite(invite)?;
 	let mut file = tokio::fs::File::open(&path).await?;
 	let meta = file.metadata().await?;
@@ -91,7 +172,12 @@ async fn send(ep: &Endpoint, invite: &str, path: PathBuf) -> Result<()> {
 		.context("Missing filename")?
 		.to_string_lossy();
 	ensure!(name.len() <= 1024, "Filename too long");
-	println!("Sender code: {}", &ep.id().to_string()[..16]);
+	let key = ep.id().to_string();
+	if session.desktop {
+		event(&["code", &key[..16]])?;
+	} else {
+		println!("Sender code: {}", &key[..16]);
+	}
 	std::io::stdout().flush()?;
 	let conn = timeout(Duration::from_secs(10), ep.connect(addr, ALPN))
 		.await
@@ -107,12 +193,16 @@ async fn send(ep: &Endpoint, invite: &str, path: PathBuf) -> Result<()> {
 		let mut hash = blake3::Hasher::new();
 		let mut buf = vec![0; 65536];
 		let mut left = meta.len();
+		session.progress(left, left)?;
 		while left > 0 {
 			let len = left.min(buf.len() as u64) as usize;
 			file.read_exact(&mut buf[..len]).await?;
 			hash.update(&buf[..len]);
 			tx.write_all(&buf[..len]).await?;
 			left -= len as u64;
+			if left == 0 || (meta.len() - left) % (1024 * 1024) == 0 {
+				session.progress(left, meta.len())?;
+			}
 		}
 		tx.write_all(hash.finalize().as_bytes()).await?;
 		tx.finish()?;
@@ -121,21 +211,13 @@ async fn send(ep: &Endpoint, invite: &str, path: PathBuf) -> Result<()> {
 		Ok::<_, anyhow::Error>(())
 	})
 	.await??;
-	println!("File received and verified.");
+	if !session.desktop {
+		println!("File received and verified.");
+	}
 	Ok(())
 }
 
-async fn confirm(id: EndpointId) -> Result<bool> {
-	// A blocking stdin task in Tokio would keep the runtime alive after expiry.
-	let (tx, rx) = tokio::sync::oneshot::channel();
-	std::thread::spawn(move || {
-		let mut answer = String::new();
-		let _ = tx.send(std::io::stdin().read_line(&mut answer).map(|_| answer));
-	});
-	Ok(rx.await??.trim() == &id.to_string()[..16])
-}
-
-async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64) -> Result<()> {
+async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64, session: &mut Session) -> Result<()> {
 	ensure!(
 		!tokio::fs::try_exists(&output).await?,
 		"Destination already exists"
@@ -146,7 +228,11 @@ async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64) -> Result<()> {
 		.next()
 		.context("Missing LAN socket")?;
 	let deadline = Instant::now() + Duration::from_secs(ttl);
-	println!("Invitation: {}@{}", ep.id(), addr);
+	if session.desktop {
+		event(&["invite", &format!("{}@{}", ep.id(), addr), &ttl.to_string()])?;
+	} else {
+		println!("Invitation: {}@{}", ep.id(), addr);
+	}
 	std::io::stdout().flush()?;
 	let (conn, mut tx, mut rx, size) = timeout_at(deadline, async {
 		let incoming = ep.accept().await.context("Endpoint closed")?;
@@ -166,11 +252,15 @@ async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64) -> Result<()> {
 		let mut name = vec![0; len];
 		rx.read_exact(&mut name).await?;
 		let name = std::str::from_utf8(&name)?;
-		println!(
-			"Offered {name:?} ({size} bytes). Enter the sender’s 16-character code or decline:"
-		);
-		std::io::stdout().flush()?;
-		if !confirm(conn.remote_id()).await? {
+		if session.desktop {
+			event(&["offer", name, &size.to_string()])?;
+		} else {
+			println!(
+				"Offered {name:?} ({size} bytes). Enter the sender’s 16-character code or decline:"
+			);
+			std::io::stdout().flush()?;
+		}
+		if !session.confirm(conn.remote_id()).await? {
 			tx.write_all(&[0]).await?;
 			tx.finish()?;
 			let _ = tx.stopped().await;
@@ -194,12 +284,16 @@ async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64) -> Result<()> {
 		let mut hash = blake3::Hasher::new();
 		let mut buf = vec![0; 65536];
 		let mut left = size;
+		session.progress(left, left)?;
 		while left > 0 {
 			let len = left.min(buf.len() as u64) as usize;
 			rx.read_exact(&mut buf[..len]).await?;
 			hash.update(&buf[..len]);
 			file.write_all(&buf[..len]).await?;
 			left -= len as u64;
+			if left == 0 || (size - left) % (1024 * 1024) == 0 {
+				session.progress(left, size)?;
+			}
 		}
 		let digest = rx.read_to_end(32).await?;
 		ensure!(digest == hash.finalize().as_bytes(), "File digest mismatch");
@@ -214,7 +308,9 @@ async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64) -> Result<()> {
 	})
 	.await??;
 	drop(conn);
-	println!("File verified and saved.");
+	if !session.desktop {
+		println!("File verified and saved.");
+	}
 	Ok(())
 }
 

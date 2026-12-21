@@ -87,6 +87,16 @@ wing network wingdrop send <device-id> ./photo.jpg
 ```
 ### Enviar um arquivo sem emparelhar
 
+Abra o Wingdrop pelo ícone de avião de papel na barra lateral do aplicativo para computador. Conecte os dois computadores à mesma rede IPv4 privada e selecione essa rede em cada um.
+
+1. No destino, selecione **Receber** e escolha um nome e um local para o novo arquivo. Copie o convite e compartilhe em particular. Ele expira em 90 segundos.
+2. Na origem, selecione **Enviar**, cole o convite e escolha o arquivo. Informe a quem vai receber o código de 16 caracteres que aparece na tela.
+3. No destino, confira o nome e o tamanho do arquivo. Digite o código e selecione **Confirmar e salvar** ou recuse a oferta.
+
+Para dispositivos que você já pareou, use a aba **Pareados**.
+
+#### Pelo terminal
+
 No computador que recebe o arquivo, escolha um caminho que ainda não exista.
 Substitua os endereços de exemplo pelo IPv4 privado de cada computador na rede local.
 

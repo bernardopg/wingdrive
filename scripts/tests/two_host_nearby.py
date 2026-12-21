@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import select
 import shlex
@@ -16,6 +17,77 @@ def line(proc):
     value = proc.stdout.readline().strip()
     check(value, "unexpected EOF")
     return value
+
+
+def desktop(peer, remote, binary, local_ip, remote_ip, source):
+    """Hold stdin open like the Tauri session and check its structured events."""
+    common = ["--format", "json", "network", "nearby"]
+    dest = peer.root / "desktop"
+    receive = [
+        *peer.env,
+        str(remote),
+        *common,
+        "receive",
+        "--bind",
+        remote_ip,
+        "--output",
+        str(dest),
+    ]
+    with subprocess.Popen(
+        ["ssh", "-oBatchMode=yes", "--", peer.ssh, shlex.join(receive)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as receiver:
+        kind, invite, ttl = json.loads(line(receiver))
+        check(kind == "invite" and ttl == "90", "desktop invitation")
+        with subprocess.Popen(
+            [binary, *common, "send", "--bind", local_ip, "--", invite, source],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as sender:
+            kind, code = json.loads(line(sender))
+            check(kind == "code" and len(code) == 16, "desktop code")
+            size = str(source.stat().st_size)
+            check(
+                json.loads(line(receiver)) == ["offer", source.name, size],
+                "desktop offer",
+            )
+            check(not peer.run("test", "!", "-e", dest), "write before approval")
+            receiver.stdin.write(code + "\n")
+            receiver.stdin.flush()
+            for proc in (receiver, sender):
+                check(proc.wait(timeout=20) == 0, "desktop transfer failed")
+                events = [json.loads(row) for row in proc.stdout]
+                check(
+                    events[-2:] == [["progress", size, size], ["done"]],
+                    "desktop completion",
+                )
+    check(
+        peer.run("sha256sum", dest).split()[0]
+        == hashlib.sha256(source.read_bytes()).hexdigest(),
+        "desktop digest mismatch",
+    )
+    peer.run("rm", "--", dest)
+    with subprocess.Popen(
+        [binary, *common, "receive", "--bind", local_ip, "--output", dest],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as receiver:
+        check(json.loads(line(receiver))[0] == "invite", "cancel invitation")
+        receiver.stdin.write("cancel\n")
+        receiver.stdin.flush()
+        check(json.loads(line(receiver)) == ["cancelled"], "desktop cancellation")
+        check(receiver.wait(timeout=5) != 0, "receiver kept running")
+    print(
+        "desktop invitation, confirmation, digest, progress and cancellation ok",
+        flush=True,
+    )
 
 
 def run(peer, binary, local_ip, remote_ip):
@@ -38,6 +110,7 @@ def run(peer, binary, local_ip, remote_ip):
     ]
     send = [str(binary), "network", "nearby", "send", "--bind", local_ip]
     source = Path(__file__).resolve()
+    desktop(peer, remote, binary, local_ip, remote_ip, source)
     for decision in ("expire", "decline", "wrong", "collision", "accept"):
         cmd = [*receive, "--ttl", "2" if decision == "expire" else "20"]
         with subprocess.Popen(
