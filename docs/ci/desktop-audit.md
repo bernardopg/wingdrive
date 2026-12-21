@@ -200,7 +200,19 @@ The [drop preview](native/drop.webp) shows the earlier transfer check.
 Additional captures from the earlier desktop audit show [Wayland at 1×](native/wayland-1x.webp),
 [Windows at 100%](native/win-100.webp), [125%](native/win-125.webp),
 [keyboard focus](native/win-final-tab.webp) and [zoom](native/win-final-zoom.webp).
-The macOS VM remained at login. No macOS screenshot is included.
+
+## macOS window controls
+
+On macOS 26.7.3, both the app and daemon ran from the Intel 3.16.1 DMG
+with an isolated instance. The [native controls](native/mac-controls.webp)
+minimized the window, entered and left full screen and hid the window on
+close. Restoring from the Dock after minimization preserved the test folder.
+After closing the window, both processes stayed alive. Clicking the app
+icon in the Dock twice activated the menu bar but left Explorer hidden.
+
+Repeat the last step on the rebuilt app. With no visible windows, the
+Dock should restore the main window. With a visible Explorer, the app
+should leave that window in front. The release run predates this fix.
 
 ## Administrator retry on Windows 11
 

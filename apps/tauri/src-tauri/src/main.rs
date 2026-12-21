@@ -3247,8 +3247,16 @@ fn release_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
 	}
 }
 
-/// Stops the daemon this app started when the app exits.
+/// Restore a hidden Explorer on Dock activation and stop the owned daemon on exit.
 fn handle_run_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
+	#[cfg(target_os = "macos")]
+	if let tauri::RunEvent::Reopen {
+		has_visible_windows: false,
+		..
+	} = &event
+	{
+		launch::show_main_window(app);
+	}
 	if let tauri::RunEvent::Exit = event {
 		stop_owned_daemon(app);
 	}

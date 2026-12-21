@@ -46,7 +46,7 @@ Implement support for multiple windows, each with independent navigation state. 
 - [x] Cross-window drag and drop
 - [x] Windows share library state
 - [x] Close all windows command
-- [ ] Platform-specific window controls (traffic lights on macOS)
+- [x] Platform-specific window controls (traffic lights on macOS)
 
 ## Linux audit (2026-12-13)
 
@@ -54,4 +54,4 @@ Ctrl+N opened a second Explorer. Opening a subfolder there left the first window
 
 ## Native readiness review on 2026-12-21
 
-Two native Explorers showed the same rename. The surviving window kept Source and its independent selection after the other closed. The 16,000-file copy completed with zero differences. See docs/ci/desktop-audit.md for the drop, geometry and focus evidence. macOS controls remain open.
+Two native Explorers showed the same rename. The surviving window kept Source and its independent selection after the other closed. The 16,000-file copy completed with zero differences. See docs/ci/desktop-audit.md for the drop, geometry and focus evidence. The native macOS controls passed on 3.16.1. See the separate Dock reopen regression in the audit.
