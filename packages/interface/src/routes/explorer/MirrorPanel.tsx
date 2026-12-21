@@ -12,6 +12,9 @@ type Send = (command: MirrorCommand) => void;
 function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 	const {t} = useTranslation('explorer');
 	const {id, plan, summary, running} = row;
+	const [resolve, setResolve] = useState(false);
+	const [minutes, setMinutes] = useState(String(row.policy?.minutes || 15));
+	const conflicts = row.policy?.conflicts ?? [];
 	const [remove, setRemove] = useState(false);
 	const [limit, setLimit] = useState(50);
 	const [restore, setRestore] = useState<string>();
@@ -26,6 +29,131 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 			<p className="text-sidebar-ink-dull text-xs break-all">
 				{id} · {t('mirror.generation', {number: row.generation})}
 			</p>
+
+			{row.policy && (
+				<div className="space-y-2">
+					<p className="text-xs">
+						{t('mirror.total', {bytes: row.verified_bytes})}
+					</p>
+					{row.policy.minutes > 0 && (
+						<p>
+							{row.enabled
+								? t('mirror.next', {
+										minutes: row.policy.minutes,
+										date: new Date(
+											row.policy.next_at * 1000
+										).toLocaleString()
+									})
+								: t('mirror.paused')}
+						</p>
+					)}
+					{row.policy.outcome === 'deferred' && (
+						<p role="status">{t('mirror.deferred')}</p>
+					)}
+					{row.policy.outcome === 'interrupted' && (
+						<p role="alert">{t('mirror.interrupted')}</p>
+					)}
+					{!plan && !row.recovery_required && row.generation > 0 && (
+						<details>
+							<summary className="cursor-pointer">
+								{t('mirror.schedule')}
+							</summary>
+							<p className="my-2 text-xs">{t('mirror.safe')}</p>
+							<form
+								className="flex flex-wrap items-end gap-2"
+								onSubmit={(e) => {
+									e.preventDefault();
+									send({
+										Schedule: {id, minutes: Number(minutes)}
+									});
+								}}
+							>
+								<label>
+									{t('mirror.minutes')}{' '}
+									<input
+										className="bg-app w-20 rounded-md p-1"
+										type="number"
+										required
+										min={1}
+										max={1440}
+										value={minutes}
+										onChange={(e) =>
+											setMinutes(e.target.value)
+										}
+									/>
+								</label>
+								<button
+									disabled={
+										busy ||
+										!row.enabled ||
+										!row.history.some(
+											(h) =>
+												h.generation ===
+													row.generation &&
+												h.status === 'verified'
+										)
+									}
+								>
+									{t('mirror.saveSchedule')}
+								</button>
+								{row.policy.minutes > 0 && (
+									<button
+										disabled={busy}
+										type="button"
+										onClick={() =>
+											send({Schedule: {id, minutes: 0}})
+										}
+									>
+										{t('mirror.stopSchedule')}
+									</button>
+								)}
+							</form>
+						</details>
+					)}
+					{conflicts.length > 0 && (
+						<div className="border-sidebar-line space-y-1 rounded-md border p-2">
+							<strong>
+								{t('mirror.review', {count: conflicts.length})}
+							</strong>
+							<p className="text-xs">{t('mirror.protected')}</p>
+							<ul className="max-h-40 overflow-auto text-xs break-all">
+								{conflicts.map((c) => (
+									<li key={c.path} className="my-2">
+										<bdi className="font-medium">
+											{c.path}
+										</bdi>
+										<p>
+											{t('mirror.left')}{' '}
+											<code>
+												{c.source === 'directory'
+													? t('mirror.directory')
+													: c.source}
+											</code>
+										</p>
+										<p>
+											{t('mirror.right')}{' '}
+											<code>
+												{c.target === 'directory'
+													? t('mirror.directory')
+													: c.target}
+											</code>
+										</p>
+										{plan && c.slot != null && (
+											<p>
+												{t('mirror.backup')}{' '}
+												<code>
+													.wing-undo-mirror-{plan}
+													/old-{c.slot}
+												</code>
+											</p>
+										)}
+									</li>
+								))}
+							</ul>
+						</div>
+					)}
+				</div>
+			)}
 			{row.error && (
 				<p role="alert" className="break-words">
 					{row.error === 'Mirror cancelled' ? (
@@ -43,6 +171,19 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 						done: row.completed,
 						total: row.total
 					})}{' '}
+					<p className="text-xs">
+						{t('mirror.progress', {
+							bytes: row.transferred,
+							seconds: Math.floor(row.elapsed_ms / 1000)
+						})}{' '}
+						·{' '}
+						{row.bytes_per_second == null
+							? t('mirror.unknown')
+							: t('mirror.rate', {
+									rate: row.bytes_per_second,
+									eta: row.eta_seconds
+								})}
+					</p>
 					<progress
 						value={row.completed}
 						max={Math.max(1, row.total)}
@@ -155,6 +296,18 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 									bytes: summary.bytes_to_retain
 								})}
 							</p>
+							{summary.replacements > 0 && (
+								<label className="block">
+									<input
+										type="checkbox"
+										checked={resolve}
+										onChange={(e) =>
+											setResolve(e.target.checked)
+										}
+									/>{' '}
+									{t('mirror.resolve')}
+								</label>
+							)}
 							{summary.removals > 0 && (
 								<label className="block">
 									<input
@@ -170,7 +323,9 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 							<button
 								className="bg-accent mr-2 text-white"
 								disabled={
-									busy || limit < summary.operations.length
+									busy ||
+									(summary.replacements > 0 && !resolve) ||
+									limit < summary.operations.length
 								}
 								onClick={() =>
 									send({Confirm: {id, plan, remove}})
@@ -219,6 +374,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 									bytes: h.bytes
 								})}
 							</p>
+							<p>{t('mirror.elapsed', {ms: h.elapsed_ms})}</p>
 							{h.receipt &&
 								!plan &&
 								(restore === h.receipt ? (

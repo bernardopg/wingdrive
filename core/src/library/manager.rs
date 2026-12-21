@@ -778,6 +778,7 @@ impl LibraryManager {
 			path: path.to_path_buf(),
 		});
 
+		crate::ops::sync::mirror::start(&library).await;
 		let _ = library.recovery.library.set(Arc::downgrade(&library));
 		if let Err(error) = crate::service::Service::start(&library.recovery).await {
 			warn!(%error, "Failed to start offline recovery");

@@ -26,6 +26,29 @@ pub struct Preview {
 }
 
 impl Preview {
+	pub(crate) fn roots(&self) -> [(PathBuf, (u64, u64)); 2] {
+		[&self.source, &self.target].map(|s| (s.root.clone(), s.identity))
+	}
+	pub(crate) fn conflicts(&self) -> Vec<crate::ops::sync::mirror::MirrorConflict> {
+		let identity = |item: &Item| match item {
+			Item::File(_, hash) => hash.clone(),
+			Item::Directory => "directory".into(),
+			Item::Excluded(_) => "excluded".into(),
+		};
+		self.summary
+			.operations
+			.iter()
+			.enumerate()
+			.filter(|(_, op)| matches!(op.change, Change::Replace | Change::TypeConflict))
+			.map(|(i, op)| crate::ops::sync::mirror::MirrorConflict {
+				path: op.path.clone(),
+				source: identity(&self.source.entries[&op.path]),
+				target: identity(&self.target.entries[&op.path]),
+				slot: (op.change == Change::Replace).then_some(i as u32),
+			})
+			.collect()
+	}
+
 	pub fn summary(&self) -> &Summary {
 		&self.summary
 	}
@@ -236,7 +259,7 @@ impl FileSyncService {
 			..Default::default()
 		};
 		let row = manager.create_generation(id, generation).await?;
-		let restore_id = Uuid::new_v4();
+		let restore_id = progress.as_ref().map_or_else(Uuid::new_v4, |p| p.operation);
 		let conduit = preview.conduit.uuid;
 		let journal = Journal {
 			id: restore_id,
@@ -252,10 +275,14 @@ impl FileSyncService {
 			let tracker = progress.clone();
 			let journal = tokio::task::spawn_blocking(move || -> Result<_> {
 				journal.begin(&dir)?;
-				journal.apply(|phase, _| {
+				journal.apply(|phase, path| {
 					if let Some(p) = &progress {
 						use std::sync::atomic::Ordering;
 						p.check()?;
+						if phase == "staged" {
+							p.bytes
+								.fetch_add(std::fs::metadata(path)?.len(), Ordering::Relaxed);
+						}
 						if matches!(phase, "promoted" | "removed") {
 							p.completed.fetch_add(1, Ordering::Relaxed);
 						}
