@@ -1,13 +1,13 @@
 ---
 id: MOB-019
 title: "Reduce download size without dropping supported ABIs"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
 milestone: M3
 sprint: S14
-tags: [mobile, android, size, release]
+tags: [mobile, android, size, release, partial]
 related_tasks: [MOB-018, DIST-007]
 last_updated: 2026-12-21
 whitepaper: Section 6.4

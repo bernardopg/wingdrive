@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use wing_elevate::{run_request_file, AdminResponse, write_response};
+use wing_elevate::{run_request_file, write_response, AdminResponse};
 
 fn main() -> ExitCode {
 	let mut request: Option<PathBuf> = None;

@@ -353,7 +353,7 @@ impl Engine {
 		}
 
 		// Update status based on result
-		let now = chrono::Utc::now().to_rfc3339();
+		let now = wing_time::now_rfc3339();
 		if report.error.is_some() {
 			self.registry
 				.update_source_status(
@@ -675,11 +675,7 @@ impl Engine {
 			!= crate::schema::migration::schema_hash(&new_schema);
 
 		// Backup
-		let backup_name = format!(
-			"{}.bak.{}",
-			adapter_id,
-			chrono::Utc::now().format("%Y%m%d_%H%M%S")
-		);
+		let backup_name = format!("{}.bak.{}", adapter_id, wing_time::backup_suffix());
 		let backup_dir = self.config.data_dir.join("adapters").join(&backup_name);
 		std::fs::rename(&installed_dir, &backup_dir)?;
 

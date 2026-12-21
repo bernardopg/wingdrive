@@ -239,7 +239,7 @@ pub fn upsert_index_entry(index_path: &Path, entry: Value, registry: &str) -> Re
 	adapters.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
 	let sequence = index["sequence"].as_u64().unwrap_or(0) + 1;
 	index["sequence"] = json!(sequence);
-	index["generated_at"] = json!(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
+	index["generated_at"] = json!(wing_time::index_timestamp());
 	let mut bytes = serde_json::to_vec_pretty(&index)
 		.map_err(|e| Error::Store(format!("cannot write the index: {e}")))?;
 	bytes.push(b'\n');

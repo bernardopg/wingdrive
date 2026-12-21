@@ -1,13 +1,13 @@
 ---
 id: MOB-018
 title: "Pair Android devices without Play Services"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
 milestone: M3
 sprint: S14
-tags: [mobile, android, f-droid, dependencies]
+tags: [mobile, android, f-droid, dependencies, partial]
 related_tasks: [DIST-006, DIST-007, MOB-019]
 last_updated: 2026-12-21
 whitepaper: Section 6.4

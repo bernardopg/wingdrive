@@ -216,6 +216,73 @@ async fn transfer<R: Runtime>(
 mod tests {
 	use super::*;
 
+	#[tokio::test]
+	async fn nearby_commands_reject_foreign_windows_before_touching_the_session() {
+		use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+		let app = tauri::test::mock_app();
+		let window = |label: &str| {
+			WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+				.build()
+				.unwrap()
+		};
+		let main = window("main");
+		let wingdrop = window("wingdrop");
+		let (tx, mut rx) = mpsc::channel(2);
+		app.manage(Nearby(Mutex::new(Some(tx))));
+		let bind = Ipv4Addr::new(192, 168, 1, 2);
+		let start = |window, ip, invite| {
+			nearby_start(
+				window,
+				app.state(),
+				ip,
+				invite,
+				String::new(),
+				Channel::new(|_| Ok(())),
+			)
+		};
+
+		assert_eq!(nearby_networks(main.clone()).await.unwrap_err(), "window");
+		assert_eq!(
+			nearby_answer(main.clone(), app.state(), "cancel".into()).unwrap_err(),
+			"window"
+		);
+		assert_eq!(start(main, bind, None).await.unwrap_err(), "window");
+		assert_eq!(
+			start(wingdrop.clone(), Ipv4Addr::LOCALHOST, None)
+				.await
+				.unwrap_err(),
+			"network"
+		);
+		for invite in ["-option".to_owned(), "x".repeat(97)] {
+			assert_eq!(
+				start(wingdrop.clone(), bind, Some(invite))
+					.await
+					.unwrap_err(),
+				"invite"
+			);
+		}
+		assert_eq!(
+			start(wingdrop.clone(), bind, None).await.unwrap_err(),
+			"busy"
+		);
+		assert_eq!(
+			nearby_answer(wingdrop.clone(), app.state(), "invalid".into()).unwrap_err(),
+			"code"
+		);
+		assert!(matches!(
+			rx.try_recv(),
+			Err(mpsc::error::TryRecvError::Empty)
+		));
+		nearby_answer(wingdrop.clone(), app.state(), "decline".into()).unwrap();
+		assert_eq!(rx.try_recv().unwrap(), "decline");
+		app.state::<Nearby>().close();
+		assert_eq!(
+			nearby_answer(wingdrop, app.state(), "cancel".into()).unwrap_err(),
+			"closed"
+		);
+	}
+
 	#[test]
 	fn only_wingdrop_controls_a_transfer() {
 		assert!(check_window("wingdrop").is_ok());

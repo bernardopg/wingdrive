@@ -807,3 +807,37 @@ async fn undoing_a_rename_keeps_whatever_took_the_old_name() {
 	assert_eq!(undo(&harness, job).await, (1, vec![]));
 	assert_eq!(names(root).await, ["draft.txt"]);
 }
+
+#[tokio::test]
+async fn resumed_undo_skips_completed_rows_even_after_the_path_is_reused() {
+	let harness = harness("undo_resumed").await;
+	let location = harness.create_test_location("resume").await.unwrap();
+	let root = location.path();
+	let sources = [root.join("src/a.txt"), root.join("src/b.txt")];
+	for path in &sources {
+		write(path, "original").await;
+	}
+	fs::create_dir_all(root.join("dest")).await.unwrap();
+	let (job, _) = run(
+		&harness,
+		copy_job(&sources, &root.join("dest"), CopyOptions::default()),
+	)
+	.await;
+
+	// Recreate the durable checkpoint just before the next interrupt check.
+	let db = harness.library.jobs().database().conn();
+	let effects = journal::pending(db, job).await.unwrap();
+	assert_eq!(effects.len(), 2);
+	let completed = effects[0].1.subject();
+	fs::remove_file(completed).await.unwrap();
+	journal::mark_undone(db, effects[0].0).await.unwrap();
+	write(completed, "new work").await;
+
+	assert_eq!(undo(&harness, job).await, (1, vec![]));
+	assert_eq!(read(completed).await, "new work");
+	assert!(!effects[1].1.subject().exists());
+	assert_eq!(pending(&harness, job).await, 0);
+	for source in &sources {
+		assert_eq!(read(source).await, "original");
+	}
+}

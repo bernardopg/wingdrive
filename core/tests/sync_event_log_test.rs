@@ -703,3 +703,48 @@ async fn test_severity_filtering() -> anyhow::Result<()> {
 
 	Ok(())
 }
+
+#[tokio::test]
+async fn legacy_sync_timestamp_survives_sqlite_and_rpc() -> anyhow::Result<()> {
+	use wing_core::infra::sync::{PeerLog, SyncEventLog, SyncEventLogger};
+	use wing_core::ops::sync::get_event_log::GetSyncEventLogOutput;
+
+	let dir = tempfile::tempdir()?;
+	let library = Uuid::new_v4();
+	let device = Uuid::new_v4();
+	let peer = PeerLog::open(library, device, dir.path()).await?;
+	let logger = SyncEventLogger::new(library, device, Arc::new(peer.conn().clone()));
+	let mut event = SyncEventLog::new(device, SyncEventType::StateTransition, "transition");
+	event.timestamp = "2024-02-29T18:45:00.123400Z".parse()?;
+	logger.log(event).await?;
+	let row = peer
+		.conn()
+		.query_one_raw(Statement::from_string(
+			DatabaseBackend::Sqlite,
+			"SELECT timestamp FROM sync_event_log",
+		))
+		.await?
+		.unwrap();
+	assert_eq!(
+		row.try_get::<String>("", "timestamp")?,
+		"2024-02-29T18:45:00.123400+00:00"
+	);
+
+	// Older peers can express the same instant on the next calendar day.
+	peer.conn()
+		.execute_unprepared(
+			"UPDATE sync_event_log SET timestamp = '2024-03-01T00:15:00.123400+05:30'",
+		)
+		.await?;
+	let events = logger.query(SyncEventQuery::new(library)).await?;
+	assert_eq!(events.len(), 1);
+	let output = GetSyncEventLogOutput { events };
+	let json = serde_json::to_value(&output)?;
+	assert_eq!(
+		json["events"][0]["timestamp"],
+		"2024-02-29T18:45:00.123400Z"
+	);
+	let decoded: GetSyncEventLogOutput = serde_json::from_value(json)?;
+	assert_eq!(decoded.events[0].timestamp, output.events[0].timestamp);
+	Ok(())
+}

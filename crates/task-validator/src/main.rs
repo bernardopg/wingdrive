@@ -430,7 +430,7 @@ fn export_tasks(output_path: &str) -> Result<(), Box<dyn std::error::Error>> {
 	let export = TaskExport {
 		tasks,
 		categories: categories_vec,
-		generated_at: chrono::Utc::now().to_rfc3339(),
+		generated_at: wing_time::now_rfc3339(),
 	};
 
 	// Create output directory if it doesn't exist

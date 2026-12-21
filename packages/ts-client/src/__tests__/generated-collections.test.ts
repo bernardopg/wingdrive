@@ -47,6 +47,13 @@ describe('generated collection query types', () => {
 		'utf8'
 	);
 
+	it('keeps sync event timestamps typed as strings in query results', () => {
+		const event = generated.match(/export type SyncEventLog = \{([^}]*)\}/);
+		expect(event?.[1]).toMatch(/\btimestamp:\s*string,/);
+		const output = generated.match(/export type GetSyncEventLogOutput = \{([^}]*)\}/);
+		expect(output?.[1]).toMatch(/\bevents:\s*SyncEventLog\[\],/);
+	});
+
 	it('accepts zero, one, and multiple records', () => {
 		expect(zeroSources).toHaveLength(0);
 		expect(oneSource).toHaveLength(1);

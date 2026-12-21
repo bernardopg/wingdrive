@@ -89,7 +89,7 @@ impl Scenario for ContentIdentificationScenario {
 							.and_then(|h| hardware_hint_to_label(h))
 					})
 					.or_else(|| infer_hardware_label(&recipe.name)),
-					timestamp_utc: Some(chrono::Utc::now().to_rfc3339()),
+					timestamp_utc: Some(wing_time::now_rfc3339()),
 					host: collect_host_info(),
 				};
 				let durations = Durations {
