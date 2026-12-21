@@ -20,6 +20,9 @@ on:
       - ".github/workflows/mobile.yml"
       - ".github/actions/setup-rust/**"
       - "scripts/release/android_version.py"
+      - "scripts/release/android_artifacts.py"
+      - "scripts/release/VerifyBundle.java"
+      - "scripts/tests/test_android_artifacts.py"
   pull_request:
     paths:
       - "apps/mobile/**"
@@ -35,6 +38,9 @@ on:
       - ".github/workflows/mobile.yml"
       - ".github/actions/setup-rust/**"
       - "scripts/release/android_version.py"
+      - "scripts/release/android_artifacts.py"
+      - "scripts/release/VerifyBundle.java"
+      - "scripts/tests/test_android_artifacts.py"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -127,7 +133,7 @@ jobs:
             exit 0
           fi
           shared='^(\.github/workflows/mobile\.yml|scripts/release/android_version\.py)$'
-          gradle='^(apps/mobile/|packages/ts-client/|packages/assets/|bun\.lock$|package\.json$)'
+          gradle='^(scripts/(release/(android_artifacts\.py|VerifyBundle\.java)|tests/test_android_artifacts\.py)$|apps/mobile/|packages/ts-client/|packages/assets/|bun\.lock$|package\.json$)'
           rust='^(core/|crates/|apps/mobile/modules/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/actions/setup-rust/)'
           if grep -qE "$gradle|$shared" <<< "$changed"; then echo "gradle=true"; else echo "gradle=false"; fi >> "$GITHUB_OUTPUT"
           if grep -qE "$rust|$shared" <<< "$changed"; then echo "rust=true"; else echo "rust=false"; fi >> "$GITHUB_OUTPUT"
@@ -244,6 +250,12 @@ jobs:
         run: ./gradlew :wing-mobile-core:testDebugUnitTest assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
         working-directory: apps/mobile/android
 
+      - name: Test release checks and inspect merged and packaged permissions
+        run: |
+          python3 -m unittest scripts.tests.test_android_artifacts
+          python3 scripts/release/android_artifacts.py apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+            --merged apps/mobile/android/app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml
+
   release:
     name: Signed Android release
     if: ${{ inputs.release-tag }}
@@ -336,23 +348,19 @@ jobs:
           -Pwingdrive.versionName="$VERSION_NAME"
           -Pwingdrive.versionCode="$VERSION_CODE"
         working-directory: apps/mobile/android
-      - name: Check the version and signature
+      - name: Check release manifest, version, native library and signing identity
         env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
           SIGNED: ${{ steps.keystore.outputs.signed }}
         run: |
           apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
-          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort | tail -n 1)
-          "$aapt2" dump badging "$apk" | grep "versionCode='$VERSION_CODE'" >/dev/null
           unzip -l "$apk" | grep "lib/$ANDROID_ABI/libwing_mobile_core.so" >/dev/null
+          args=()
           if [ "$SIGNED" = "true" ]; then
-            apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -n 1)
-            certs=$("$apksigner" verify --print-certs "$apk")
-            if grep -q "CN=Android Debug" <<< "$certs"; then
-              echo "::error::The release APK is signed with the debug key."
-              exit 1
-            fi
+            args+=(--bundle apps/mobile/android/app/build/outputs/bundle/release/app-release.aab)
           fi
+          python3 scripts/release/android_artifacts.py "$apk" --version "$VERSION_NAME" --code "$VERSION_CODE" "${args[@]}"
       - name: Prepare release assets
         if: steps.keystore.outputs.signed == 'true'
         env:

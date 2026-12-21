@@ -1,5 +1,14 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Mobile startup overwrote a renamed device, 2026-12-21
+
+On Android 14 x86_64, rename the device in Settings, install a higher version
+with the same key and open the app. The model replaced the chosen name even
+though the library and its indexed file survived. Mobile startup passed the
+model to DeviceManager on every launch. The bridge now supplies the model
+only for a new configuration. See mobile_model_only_seeds_the_first_launch
+and the repeated installation in MOB-009.
+
 ## A delayed update overwrites an acknowledged edit, 2026-12-21
 
 On a35a364, Linux Rust (verify) returned Bob instead of Alice in
