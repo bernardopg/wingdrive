@@ -1,7 +1,7 @@
 ---
 id: NAV-002
 title: "Preview cross-window drops safely"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: NAV-000
 priority: Medium

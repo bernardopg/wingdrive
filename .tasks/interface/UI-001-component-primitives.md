@@ -1,11 +1,11 @@
 ---
 id: UI-001
 title: "Standardize keyboard and focus behavior of shared controls"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [ui, components, design-system, partial]
+tags: [ui, components, design-system]
 whitepaper: N/A
 last_updated: 2026-12-21
 milestone: M3
