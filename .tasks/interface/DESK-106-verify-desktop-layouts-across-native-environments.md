@@ -1,7 +1,7 @@
 ---
 id: DESK-106
 title: "Verify desktop layouts in native shells"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: DESK-000
 priority: Medium

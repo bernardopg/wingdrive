@@ -228,12 +228,16 @@ jobs:
           if ($unsigned) { throw "Installers not signed: $($unsigned.Name -join ', ')" }
       - name: Verify the NSIS installer
         shell: pwsh
+        env:
+          WINGDRIVE_REQUIRE_AUTHENTICODE: ${{ steps.authenticode.outputs.enabled }}
         run: |
           $installer = Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
           ./release-tooling/scripts/release/windows_smoke.ps1 -Kind nsis -Installer $installer.FullName -DaemonSmoke release-tooling/scripts/release/daemon_smoke.py
       - name: Verify the MSI installer
         if: ${{ !contains(inputs.release-tag, '-') }}
         shell: pwsh
+        env:
+          WINGDRIVE_REQUIRE_AUTHENTICODE: ${{ steps.authenticode.outputs.enabled }}
         run: |
           $installer = Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
           ./release-tooling/scripts/release/windows_smoke.ps1 -Kind msi -Installer $installer.FullName -DaemonSmoke release-tooling/scripts/release/daemon_smoke.py

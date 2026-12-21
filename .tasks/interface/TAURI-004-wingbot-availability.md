@@ -1,7 +1,7 @@
 ---
 id: TAURI-004
 title: "Explain Wingbot availability before use"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
@@ -26,7 +26,7 @@ Resume from the evidence below. This work was partially complete in S09 and is q
 
 ## Description
 
-The tracked fallback `@wingbot/api-client` returns empty data and successful no-op mutations when the private Wingbot repository is absent. The desktop UI must never report a successful chat, task update, cancellation, or deletion in that mode.
+The fallback must reject mutations and explain how to enable a compatible runtime.
 
 ## Acceptance Criteria
 
@@ -34,7 +34,7 @@ The tracked fallback `@wingbot/api-client` returns empty data and successful no-
 - [x] Wingbot entry point is hidden or shows an unavailable screen without it
 - [x] Fallback mutations reject with an actionable error
 - [x] Memories, Dream, and Schedule stay hidden until implemented
-- [ ] Real-runtime contract test covers conversations and tasks
+- [x] Real-runtime contract test covers conversations and tasks
 
 ## Validation
 
@@ -42,9 +42,12 @@ The tracked fallback `@wingbot/api-client` returns empty data and successful no-
 - Every fallback mutation rejects with the same actionable error; the focused Bun test covers all seven mutation methods.
 - Placeholder routes for Memories, Autonomy, and Schedule are no longer registered.
 - Typecheck and the production Vite build pass without the private repository.
-- The private `wingbot/packages/api-client` repository is absent on this system, so the real-runtime contract remains pending.
-- All criteria implementable without the private repository are complete (commit 6ccd013bb). The remaining contract test is blocked on access to `wingbot/packages/api-client`; reassign or unblock to finish.
 
-## Verification on 2026-12-21
+## Contract verification on 2026-12-21
 
-Six provider tests cover missing runtime, no library, disabled configuration, offline recovery and conversation flows. The fallback rejects all seven mutations. WINGBOT_LIVE=1 bun test apps/tauri/src/stubs/wingbot-live.test.js queries conversations and tasks only when the private client is present. This host skipped that test because the client is absent.
+The [live probe](../../docs/ci/wingbot-contract.md) passed against the
+upstream v0.5.0 Linux binary and real TypeScript client. With no provider
+the service returned 404 for conversations. A local provider address
+activated the main agent without a key. The isolated runner seeded a task
+and conversation, verified both lists, then removed the profile. Eight
+offline tests passed separately. No model generation was tested.

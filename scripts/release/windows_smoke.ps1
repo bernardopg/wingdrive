@@ -110,7 +110,7 @@ if ($Kind -eq 'nsis') {
 }
 
 try {
-    foreach ($expected in 'WingDrive.exe', 'wing-daemon.exe', 'wing.exe', 'avcodec-*.dll', 'libheif.dll', 'icons\128x128.png') {
+    foreach ($expected in 'WingDrive.exe', 'wing-daemon.exe', 'wing.exe', 'wing-elevate.exe', 'avcodec-*.dll', 'libheif.dll', 'icons\128x128.png') {
         if (-not (Test-Path -Path (Join-Path $installDir $expected))) {
             Get-ChildItem -LiteralPath $installDir | Select-Object -ExpandProperty Name | Write-Host
             throw "$expected is missing from the $Kind install"
@@ -122,6 +122,33 @@ try {
     # the programs starting here does not prove the bundle carries it.
     & python (Join-Path $PSScriptRoot 'windows_dlls.py') check $installDir
     if ($LASTEXITCODE -ne 0) { throw "The $Kind install lacks a Visual C++ runtime DLL" }
+
+    $helper = Join-Path $installDir 'wing-elevate.exe'
+    if ($env:WINGDRIVE_REQUIRE_AUTHENTICODE -eq 'true') {
+        $packageSignature = Get-AuthenticodeSignature -LiteralPath $installerPath
+        $helperSignature = Get-AuthenticodeSignature -LiteralPath $helper
+        if ($packageSignature.Status -ne 'Valid' -or $helperSignature.Status -ne 'Valid' -or
+            $packageSignature.SignerCertificate.Subject -ne $helperSignature.SignerCertificate.Subject) {
+            throw "The $Kind helper must have a valid signature from the installer publisher"
+        }
+    }
+
+    # Exercise the installed helper without an interactive UAC prompt on the runner.
+    $probe = New-Item -ItemType Directory -Path (Join-Path $workRoot ([guid]::NewGuid().ToString()))
+    try {
+        $request = Join-Path $probe.FullName 'request.json'
+        $response = Join-Path $probe.FullName 'response.json'
+        @{ operation = @{ type = 'create_folder'; parent = $probe.FullName; name = 'proof' } } |
+            ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $request -Encoding utf8NoBOM
+        & $helper --request $request --response $response
+        if ($LASTEXITCODE -ne 0 -or
+            (Get-Content -LiteralPath $response -Raw | ConvertFrom-Json).status.status -ne 'completed' -or
+            -not (Test-Path -LiteralPath (Join-Path $probe.FullName 'proof') -PathType Container)) {
+            throw "The $Kind administrator helper failed its local operation"
+        }
+    } finally {
+        Remove-Item -LiteralPath $probe.FullName -Recurse -Force
+    }
 
     & python $DaemonSmoke (Join-Path $installDir 'wing-daemon.exe')
     if ($LASTEXITCODE -ne 0) { throw 'The installed daemon failed its smoke test' }

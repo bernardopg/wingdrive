@@ -4,6 +4,8 @@
 > settings live under the `wingbot` key with `wingbot_*` fields; configs saved
 > before the rename under `spacebot` are still read.
 
+See the [live contract test](../../ci/wingbot-contract.md) for the compatible runtime revision, isolated setup and tested operations.
+
 ## Purpose
 
 Add first-class Wingbot support to WingDrive without collapsing the two products into one process model.
