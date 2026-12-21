@@ -1,5 +1,5 @@
 import {X} from '@phosphor-icons/react';
-import {useEffect, useRef, type ReactNode} from 'react';
+import {useLayoutEffect, useRef, type ReactNode} from 'react';
 import {useTranslation} from '../../i18n';
 import './explorerTools.css';
 
@@ -16,10 +16,16 @@ export function ExplorerDialog({
 }) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const {t} = useTranslation('explorer');
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const dialog = ref.current!;
+		// A menu item disappears when selected. Return focus to its trigger instead.
+		const menu = document.activeElement?.closest('[role="menu"]');
+		const trigger = document.getElementById(menu?.getAttribute('aria-labelledby') ?? '');
 		dialog.showModal();
-		return () => dialog.close();
+		return () => {
+			dialog.close();
+			if (trigger?.isConnected) trigger.focus();
+		};
 	}, []);
 	return (
 		<dialog

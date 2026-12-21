@@ -21,7 +21,11 @@ import {ExplorerDialog} from './ExplorerDialog';
 
 type Send = (command: MirrorCommand) => void;
 
-function Endpoint({path, label}: {path: string; label: string}) {
+function folderName(path: string) {
+	return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+
+function Endpoint({path, label, full}: {path: string; label: string; full: boolean}) {
 	return (
 		<div title={path}>
 			<Folder
@@ -31,8 +35,8 @@ function Endpoint({path, label}: {path: string; label: string}) {
 			/>
 			<div className="min-w-0">
 				<div className="subtle">{label}</div>
-				<div className="truncate text-sm font-semibold">
-					{path.split(/[\\/]/).filter(Boolean).pop() || path}
+				<div className={full ? 'break-all text-sm font-semibold' : 'truncate text-sm font-semibold'}>
+					{full ? path : folderName(path)}
 				</div>
 			</div>
 		</div>
@@ -44,6 +48,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 	const {id, plan, summary, running} = row;
 	const [resolve, setResolve] = useState(false);
 	const [minutes, setMinutes] = useState(String(row.policy?.minutes || 15));
+	const sameName = folderName(row.source) === folderName(row.target);
 	const conflicts = row.policy?.conflicts ?? [];
 	const [remove, setRemove] = useState(false);
 	const [limit, setLimit] = useState(50);
@@ -52,9 +57,9 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 	return (
 		<article className="space-y-3">
 			<div className="direction">
-				<Endpoint path={row.source} label={t('mirror.left')} />
+				<Endpoint full={sameName} path={row.source} label={t('mirror.left')} />
 				<ArrowRight size={19} className="text-sidebar-ink-dull" />
-				<Endpoint path={row.target} label={t('mirror.right')} />
+				<Endpoint full={sameName} path={row.target} label={t('mirror.right')} />
 			</div>
 			<details className="subtle break-all">
 				<summary>

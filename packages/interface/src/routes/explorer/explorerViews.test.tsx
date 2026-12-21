@@ -451,7 +451,7 @@ test('mirror status reconstructs progress and targets the active plan for cancel
 	const state = {
 		library_id: 'library-1',
 		mirrors: [{
-			id: 'pair', source: '/a', target: '/b', generation: 1, enabled: true,
+			id: 'pair', source: '/local/photos', target: '/backup/photos', generation: 1, enabled: true,
 			plan: 'running-plan', running: true, completed: 2, total: 5, history: []
 		}]
 	};
@@ -459,6 +459,9 @@ test('mirror status reconstructs progress and targets the active plan for cancel
 	await explore({daemon});
 	await openTool('Folder mirrors');
 	await waitForText('running-plan');
+	const endpoints = document.querySelector('.explorer-dialog .direction');
+	expect(endpoints?.textContent).toContain('/local/photos');
+	expect(endpoints?.textContent).toContain('/backup/photos');
 	const progress = document.querySelector('section[aria-label="Folder mirrors"] progress');
 	expect(progress?.getAttribute('value')).toBe('2');
 	expect(progress?.getAttribute('max')).toBe('5');

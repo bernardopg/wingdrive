@@ -154,7 +154,7 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 			</div>
 
 			<div className="flex flex-wrap items-center gap-1.5 px-4 pb-2 text-xs text-sidebar-ink-dull">
-				<Info size={15}/><span role="status">{t(`search.availability.${status}`)}</span>
+				<span role="status"><Info size={15} className="mr-1 inline" />{t(`search.availability.${status}`)}</span>
 				{!keywordOnly && filters.semantic && <span>{t("search.optionalWords")}</span>}
 				{(filters.semantic || filters.byTopic) && (
 					<button type="button" className="underline" onClick={() => update({ semantic: false, byTopic: false })}>
