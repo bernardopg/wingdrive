@@ -1,0 +1,255 @@
+.explorer-dialog {
+	--edge: color-mix(in srgb, currentColor 13%, transparent);
+	--muted: color-mix(in srgb, currentColor 72%, transparent);
+	--wash: color-mix(in srgb, currentColor 4%, transparent);
+	width: min(580px, 96vw);
+	max-width: none;
+	max-height: none;
+	margin: auto;
+	padding: 0;
+	border: 1px solid var(--edge);
+	border-radius: 18px;
+	box-shadow:
+		0 20px 70px #10172938,
+		0 3px 12px #1017290d;
+	font-size: 13px;
+	line-height: 1.45;
+	overflow: hidden;
+}
+.explorer-dialog::backdrop {
+	background: #10172945;
+	backdrop-filter: blur(2px);
+}
+.explorer-dialog > section {
+	display: flex;
+	flex-direction: column;
+	max-height: min(88dvh, 800px);
+}
+.explorer-dialog header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 16px 20px;
+	border-bottom: 1px solid var(--edge);
+}
+.explorer-dialog .tool-body {
+	padding: 18px 20px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+.explorer-dialog fieldset {
+	min-width: 0;
+}
+.explorer-dialog :is(button, select, input:not([type='checkbox'])) {
+	font: inherit;
+	color: inherit;
+	min-width: 0;
+	max-width: 100%;
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+	background: transparent;
+	padding: 7px 11px;
+}
+.explorer-dialog :is(input[type='text'], input:not([type])) {
+	display: block;
+	width: 100%;
+	background: var(--wash);
+}
+.explorer-dialog :is(button, summary, select) {
+	cursor: pointer;
+	font-weight: 500;
+}
+.explorer-dialog summary {
+	padding-block: 6px;
+}
+.explorer-dialog button {
+	overflow-wrap: anywhere;
+}
+.explorer-dialog :is(button:enabled, summary):hover {
+	background: var(--wash);
+}
+.explorer-dialog button:disabled {
+	opacity: 0.48;
+	cursor: default;
+}
+.explorer-dialog button.primary {
+	background: var(--color-accent);
+	color: white;
+	border-color: transparent;
+}
+.explorer-dialog button.primary:enabled:hover {
+	background: color-mix(in srgb, var(--color-accent) 88%, black);
+}
+.explorer-dialog button.dismiss {
+	border: none;
+	background: var(--wash);
+	border-radius: 50%;
+	padding: 7px;
+}
+.explorer-dialog :focus-visible,
+.search-filters button:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+.explorer-dialog input[type='checkbox'] {
+	accent-color: var(--color-accent);
+	vertical-align: middle;
+	margin-right: 4px;
+}
+.explorer-dialog [role='alert'] {
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: #f59e0b15;
+	overflow-wrap: anywhere;
+}
+.explorer-dialog .subtle {
+	color: var(--muted);
+	font-size: 12px;
+}
+.explorer-dialog .tool-row {
+	border-top: 1px solid var(--edge);
+	padding-top: 12px;
+	margin-top: 14px;
+}
+.explorer-dialog article + article {
+	border-top: 1px solid var(--edge);
+	padding-top: 18px;
+	margin-top: 18px;
+}
+.explorer-dialog .direction {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	align-items: center;
+	gap: 14px;
+	padding: 14px;
+	background: var(--wash);
+	border-radius: 12px;
+}
+.explorer-dialog .direction > div {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.explorer-dialog .review {
+	border: 1px solid #e3a23454;
+	background: #f59e0b0d;
+	border-radius: 10px;
+	padding: 3px 12px;
+}
+.explorer-dialog .review summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.explorer-dialog .review[open] summary svg:last-child {
+	transform: rotate(180deg);
+}
+.explorer-dialog .changes {
+	border: 1px solid var(--edge);
+	border-radius: 10px;
+	max-height: clamp(96px, 24vh, 222px);
+	overflow: auto;
+	scrollbar-width: thin;
+}
+.explorer-dialog .changes li {
+	padding: 7px 10px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	overflow-wrap: anywhere;
+}
+.explorer-dialog .changes li + li {
+	border-top: 1px solid var(--edge);
+}
+.explorer-dialog .changes li > span {
+	font-size: 12px;
+	text-align: right;
+}
+.explorer-dialog .changes li > bdi {
+	flex: 1;
+	min-width: 0;
+}
+.explorer-dialog .changes li > svg {
+	flex-shrink: 0;
+}
+.explorer-dialog .save-line {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.explorer-dialog .save-line input {
+	flex: 1 1 140px;
+}
+.explorer-dialog .tool-heading {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	font-weight: 600;
+	margin-bottom: 9px;
+}
+.explorer-dialog .tool-heading svg {
+	color: var(--color-accent);
+}
+.explorer-dialog .list-action {
+	flex: 1 1 160px;
+	border: none;
+	text-align: left;
+	padding-left: 0;
+}
+.explorer-dialog .list-action span {
+	display: block;
+}
+.explorer-dialog .actions {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+@media (max-width: 480px) {
+	.explorer-dialog header,
+	.explorer-dialog .tool-body {
+		padding: 12px;
+	}
+	.explorer-dialog .direction {
+		padding: 10px;
+		gap: 6px;
+	}
+	.explorer-dialog .direction > div {
+		gap: 5px;
+	}
+	.explorer-dialog .direction > div > svg {
+		width: 20px;
+	}
+	.explorer-dialog .changes li {
+		flex-wrap: wrap;
+	}
+}
+.search-filters {
+	container-type: inline-size;
+	--wash: color-mix(in srgb, currentColor 5%, transparent);
+	--edge: color-mix(in srgb, currentColor 11%, transparent);
+	scrollbar-width:thin;
+}
+.search-filters .scope-picker {background:var(--wash)}
+.search-filters .scope-choice {padding:5px 10px;cursor:pointer}
+.search-filters .filter-options {border-block-start:1px solid var(--edge);padding:6px 16px 12px}
+.search-filters .filter-group {display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:4px 0}
+.search-filters .filter-label {font-size:12px;font-weight:550;width:76px}
+.search-filters .filter-group .scope-choice {border-radius:8px;box-shadow:inset 0 0 0 1px var(--edge);overflow-wrap:anywhere}
+.search-filters .filter-group .scope-choice[aria-pressed=false]:hover {background:var(--wash)}
+.search-filters .facet-count {font-variant-numeric:tabular-nums;margin-left:7px;opacity:.75}
+@container(max-width:580px){
+	.search-filters .filter-label {width:100%}
+	.search-filters .scope-choice {padding:5px 7px}
+}
+@container toolbar (max-width: 490px) {
+	[data-path-item] {display:none}
+	:has(> div [data-search-open]) [data-explorer-nav] {display:none}
+}
+@container toolbar (max-width: 325px) {
+	[data-explorer-nav] {display:none}
+	[data-search-open] > div {max-width:max(82px,calc(100cqw - 134px))}
+}

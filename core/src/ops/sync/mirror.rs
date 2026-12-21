@@ -2,7 +2,10 @@
 //! Approvals live only in the open library. Both clients observe the same
 //! one-shot plan and can reconstruct completed attempts from the database.
 
+mod schedule;
 use anyhow::{ensure, Context, Result};
+pub(crate) use schedule::start;
+pub use schedule::{MirrorConflict, MirrorPolicy};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -37,6 +40,7 @@ use crate::{
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub enum MirrorCommand {
 	Create { source: PathBuf, target: PathBuf },
+	Schedule { id: Uuid, minutes: u32 },
 	Edit { id: Uuid, use_index_rules: bool },
 	Enable { id: Uuid, enabled: bool },
 	Remove { id: Uuid },
@@ -63,6 +67,7 @@ pub struct MirrorAttempt {
 	pub removed: i32,
 	pub bytes: i64,
 	pub started: String,
+	pub elapsed_ms: i64,
 	pub receipt: Option<Uuid>,
 }
 
@@ -82,6 +87,12 @@ pub struct MirrorView {
 	pub error: Option<String>,
 	pub recovery_required: bool,
 	pub history: Vec<MirrorAttempt>,
+	pub policy: MirrorPolicy,
+	pub transferred: u64,
+	pub elapsed_ms: u64,
+	pub bytes_per_second: Option<u64>,
+	pub eta_seconds: Option<u64>,
+	pub verified_bytes: i64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct MirrorStatus {
@@ -92,6 +103,8 @@ pub struct MirrorStatus {
 #[derive(Default)]
 pub(crate) struct Progress {
 	phase: AtomicU8,
+	pub operation: Uuid,
+	pub bytes: AtomicU64,
 	pub completed: AtomicU64,
 }
 
@@ -137,10 +150,13 @@ struct Run {
 	plan: Uuid,
 	total: u64,
 	progress: Arc<Progress>,
+	started: std::time::Instant,
+	bytes: u64,
 }
 #[derive(Default)]
 pub(crate) struct ManualMirrors {
 	state: Mutex<State>,
+	stop: tokio_util::sync::CancellationToken,
 }
 #[derive(Default)]
 struct State {
@@ -148,11 +164,13 @@ struct State {
 	run: Option<Run>,
 	error: Option<(Uuid, String)>,
 	closed: bool,
+	records: schedule::Records,
 	receipts: std::collections::HashMap<Uuid, (Uuid, i32)>,
 }
 
 impl ManualMirrors {
 	pub(crate) async fn shutdown(&self) {
+		self.stop.cancel();
 		loop {
 			{
 				let mut state = self.state.lock().await;
@@ -239,7 +257,8 @@ async fn operate(lib: Arc<Library>, command: MirrorCommand) -> Result<()> {
 			notify(&lib, row.uuid, "created");
 			return Ok(());
 		}
-		Edit { id, .. }
+		Schedule { id, .. }
+		| Edit { id, .. }
 		| Enable { id, .. }
 		| Remove { id }
 		| Plan { id }
@@ -269,50 +288,38 @@ async fn operate(lib: Arc<Library>, command: MirrorCommand) -> Result<()> {
 				"Approval expired"
 			);
 			let (_, _, preview) = state.plan.take().context("Plan expired")?;
-			let total = preview
-				.summary()
-				.operations
-				.iter()
-				.filter(|op| {
-					matches!(
-						op.change,
-						crate::service::file_sync::mirror::Change::Copy
-							| crate::service::file_sync::mirror::Change::Replace
-							| crate::service::file_sync::mirror::Change::CreateDirectory
-					) || remove && op.change == crate::service::file_sync::mirror::Change::Remove
-				})
-				.count() as u64;
-			let progress = Arc::new(Progress::default());
-			state.run = Some(Run {
-				id,
-				plan,
-				total,
-				progress: progress.clone(),
-			});
-			state.error = None;
-			let owner = lib.clone();
-			notify(&lib, id, "started");
-			tokio::spawn(async move {
-				let cleanup = if remove {
-					Cleanup::RetainAndRemove
-				} else {
-					Cleanup::Keep
-				};
-				let result = service
-					.commit_controlled(preview, cleanup, Some(progress))
-					.await;
-				let mut state = owner.manual_mirrors.state.lock().await;
-				state.run = None;
-				let phase = match result {
-					Ok(_) => "verified",
-					Err(e) => {
-						state.error = Some((id, format!("{e:#}")));
-						"failed"
-					}
-				};
-				notify(&owner, id, phase);
-			});
-			return Ok(());
+			return dispatch(&lib, &mut state, id, plan, preview, remove, false).await;
+		}
+		Schedule { minutes, .. } => {
+			let before = state.records.clone();
+			if minutes == 0 {
+				state.records.entry(id).or_default().pause();
+			} else {
+				ensure!(
+					row.sync_generation > 0 && row.enabled,
+					"Verify a manual generation first"
+				);
+				let latest = sync_generation::Entity::find()
+					.filter(sync_generation::Column::ConduitId.eq(key))
+					.filter(sync_generation::Column::Generation.eq(row.sync_generation))
+					.order_by_desc(sync_generation::Column::Id)
+					.one(lib.db().conn())
+					.await?;
+				ensure!(
+					latest.is_some_and(|g| g.verification_status == "verified"),
+					"Verify a manual generation first"
+				);
+				let preview = service.preview_mirror(key).await?;
+				state
+					.records
+					.entry(id)
+					.or_default()
+					.configure(minutes, &preview)?;
+			}
+			if let Err(error) = state.persist(&lib).await {
+				state.records = before;
+				return Err(error);
+			}
 		}
 		Plan { .. } => {
 			for entry in [row.source_entry_id, row.target_entry_id] {
@@ -325,6 +332,8 @@ async fn operate(lib: Arc<Library>, command: MirrorCommand) -> Result<()> {
 				);
 			}
 			let preview = service.preview_mirror(key).await?;
+			state.records.entry(id).or_default().view.conflicts = preview.conflicts();
+			state.persist(&lib).await?;
 			state.plan = Some((id, Uuid::new_v4(), preview));
 			state.error = None;
 			notify(&lib, id, "planned");
@@ -354,10 +363,114 @@ async fn operate(lib: Arc<Library>, command: MirrorCommand) -> Result<()> {
 		}
 		_ => unreachable!(),
 	}
+	match command {
+		Remove { .. } => {
+			state.records.remove(&id);
+		}
+		Edit { .. } | Recover { .. } => {
+			let record = state.records.entry(id).or_default();
+			record.pause();
+			if matches!(command, Recover { .. }) {
+				record.view.outcome = "restored".into();
+			}
+		}
+		_ => {}
+	}
+	state.persist(&lib).await?;
 	if state.plan.as_ref().is_some_and(|(c, _, _)| *c == id) {
 		state.plan = None;
 	}
 	notify(&lib, id, "changed");
+	Ok(())
+}
+
+async fn dispatch(
+	lib: &Arc<Library>,
+	state: &mut State,
+	id: Uuid,
+	plan: Uuid,
+	preview: Preview,
+	remove: bool,
+	automatic: bool,
+) -> Result<()> {
+	let total = preview
+		.summary()
+		.operations
+		.iter()
+		.filter(|op| {
+			matches!(
+				op.change,
+				crate::service::file_sync::mirror::Change::Copy
+					| crate::service::file_sync::mirror::Change::Replace
+					| crate::service::file_sync::mirror::Change::CreateDirectory
+			) || remove && op.change == crate::service::file_sync::mirror::Change::Remove
+		})
+		.count() as u64;
+	let progress = Arc::new(Progress {
+		operation: plan,
+		..Default::default()
+	});
+	let policy = &mut state.records.entry(id).or_default().view;
+	policy.operation = Some(plan);
+	policy.generation = preview.generation();
+	policy.automatic = automatic;
+	policy.cleanup_approved = remove;
+	policy.outcome = "running".into();
+	state.persist(lib).await?;
+	let service = FileSyncService::new(lib.clone());
+	state.run = Some(Run {
+		id,
+		plan,
+		total,
+		progress: progress.clone(),
+		started: std::time::Instant::now(),
+		bytes: preview.summary().bytes_to_copy,
+	});
+	state.error = None;
+	let owner = lib.clone();
+	notify(lib, id, "started");
+	tokio::spawn(async move {
+		let cleanup = if remove {
+			Cleanup::RetainAndRemove
+		} else {
+			Cleanup::Keep
+		};
+		let result = service
+			.commit_controlled(preview, cleanup, Some(progress))
+			.await;
+		let mut state = owner.manual_mirrors.state.lock().await;
+		state.run = None;
+		let phase = match result {
+			Ok(_) => {
+				state
+					.records
+					.entry(id)
+					.or_default()
+					.view
+					.conflicts
+					.retain(|c| c.slot.is_none());
+				"verified"
+			}
+			Err(e) => {
+				let cancelled = e.to_string() == "Mirror cancelled";
+				state.error = Some((id, format!("{e:#}")));
+				if cancelled {
+					"cancelled"
+				} else {
+					"failed"
+				}
+			}
+		};
+		let record = state.records.entry(id).or_default();
+		record.view.outcome = phase.into();
+		if phase != "verified" {
+			record.pause();
+		}
+		if let Err(error) = state.persist(&owner).await {
+			tracing::error!(%error,"Mirror outcome not persisted");
+		}
+		notify(&owner, id, phase);
+	});
 	Ok(())
 }
 
@@ -399,10 +512,31 @@ async fn status(lib: &Arc<Library>) -> Result<MirrorStatus> {
 				removed: g.files_deleted,
 				bytes: g.bytes_transferred,
 				started: g.started_at.to_rfc3339(),
+				elapsed_ms: (g.completed_at.unwrap_or_else(chrono::Utc::now) - g.started_at)
+					.num_milliseconds()
+					.max(0),
 				receipt: receipts.get(&(id, g.id)).copied(),
 			})
 			.collect();
+		let elapsed_ms = run.map_or(0, |r| r.started.elapsed().as_millis() as u64);
+		let transferred = run.map_or(0, |r| r.progress.bytes.load(Ordering::Relaxed));
+		let bytes_per_second = (elapsed_ms >= 1000 && transferred > 0)
+			.then(|| transferred.saturating_mul(1000) / elapsed_ms)
+			.filter(|n| *n > 0);
+		let eta_seconds = bytes_per_second
+			.zip(run)
+			.map(|(speed, r)| r.bytes.saturating_sub(transferred).div_ceil(speed));
 		mirrors.push(MirrorView {
+			policy: state
+				.records
+				.get(&id)
+				.map(|r| r.view.clone())
+				.unwrap_or_default(),
+			verified_bytes: row.bytes_transferred,
+			elapsed_ms,
+			transferred,
+			bytes_per_second,
+			eta_seconds,
 			id,
 			source,
 			target,
