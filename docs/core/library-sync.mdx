@@ -150,6 +150,10 @@ No version tracking needed. The owner's state is always authoritative.
 
 Shared resources sync through an ordered log. When you create a tag, the device inserts it locally, generates an HLC timestamp, appends to the sync log, and broadcasts a `SharedChange` message. Receiving devices apply changes in HLC order, then acknowledge receipt. Once all peers acknowledge, the entry is pruned from the log.
 
+When SQLite removes an acknowledged entry, it keeps the greatest HLC for that record in `pruned_record_clocks` in the same transaction. The table stores one UUID and clock per record, including deleted records. A delayed edit must beat both that clock and any newer entry in the log. Clocks removed before this change cannot be recovered from the log.
+
+To test this ordering, run `cargo test -p wing-core --test sync_backfill_race_test offline_updates`. The test replays the losing edit after both peers prune the winner and checks the tag on both devices.
+
 Batch operations work the same way but send a single `SharedChangeBatch` message containing multiple entries. This reduces network overhead during bulk imports while preserving HLC ordering for each individual record.
 
 For large datasets, the system uses HLC-based pagination. Each request includes the last seen HLC, and the peer responds with the next batch. This scales to millions of shared resources.

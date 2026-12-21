@@ -83,6 +83,24 @@ impl PeerLog {
 		.await
 		.map_err(|e| PeerLogError::QueryError(e.to_string()))?;
 
+		// Keep the conflict clock atomically with pruning, without retaining the payload.
+		for sql in [
+			"CREATE TABLE IF NOT EXISTS pruned_record_clocks (
+				record_uuid TEXT PRIMARY KEY, hlc TEXT NOT NULL
+			) WITHOUT ROWID",
+			"CREATE TRIGGER IF NOT EXISTS preserve_pruned_clock
+			AFTER DELETE ON shared_changes BEGIN
+				INSERT INTO pruned_record_clocks (record_uuid, hlc)
+				VALUES (OLD.record_uuid, OLD.hlc)
+				ON CONFLICT(record_uuid) DO UPDATE SET hlc = excluded.hlc
+				WHERE excluded.hlc > pruned_record_clocks.hlc;
+			END",
+		] {
+			conn.execute_raw(Statement::from_string(DbBackend::Sqlite, sql.to_owned()))
+				.await
+				.map_err(|e| PeerLogError::QueryError(e.to_string()))?;
+		}
+
 		// Indexes for efficient queries
 		conn.execute_raw(Statement::from_string(
 			DbBackend::Sqlite,
@@ -469,7 +487,9 @@ impl PeerLog {
 			.conn
 			.query_one_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
-				"SELECT hlc FROM shared_changes WHERE record_uuid = ? ORDER BY hlc DESC LIMIT 1",
+				"SELECT hlc FROM shared_changes WHERE record_uuid = ?1
+				UNION ALL SELECT hlc FROM pruned_record_clocks WHERE record_uuid = ?1
+				ORDER BY hlc DESC LIMIT 1",
 				vec![record_uuid.to_string().into()],
 			))
 			.await

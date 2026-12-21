@@ -1,5 +1,12 @@
 # Bugs encontrados na ampliação de cobertura
 
+## A delayed update overwrites an acknowledged edit, 2026-12-21
+
+On a35a364, Linux Rust (verify) returned Bob instead of Alice in
+offline_updates_to_the_same_tag_converge_on_the_later_hlc. Replaying the
+losing edit after both peers acknowledged and pruned the winner reproduced
+the failure locally. Pruning removed the only clock used for conflict checks.
+
 ## A rounded percentage masked a coverage regression, 2026-12-21
 
 On 8e837a836, check_component_floors in scripts/coverage-ratchet.py
