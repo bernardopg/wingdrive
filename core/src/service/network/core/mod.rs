@@ -2,7 +2,9 @@
 
 pub mod event_loop;
 pub mod reconnect;
+mod tailscale;
 
+use crate::config::app_config::NetworkTransport;
 use crate::device::DeviceManager;
 use crate::service::network::{
 	device::{DeviceInfo, DeviceRegistry},
@@ -15,6 +17,7 @@ use iroh::endpoint::{presets, Connection};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, Watcher};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use std::sync::Arc;
+use tailscale::TailscaleDiscovery;
 use tokio::sync::{broadcast, mpsc, RwLock};
 use uuid::Uuid;
 
@@ -86,6 +89,8 @@ pub enum NetworkEvent {
 
 /// Main networking service using Iroh
 pub struct NetworkingService {
+	pub(crate) transport: NetworkTransport,
+	pub(crate) tailscale_peers: Vec<String>,
 	/// Iroh endpoint for all networking
 	endpoint: Option<Endpoint>,
 
@@ -171,6 +176,8 @@ impl NetworkingService {
 
 		Ok(Self {
 			endpoint: None,
+			transport: NetworkTransport::Auto,
+			tailscale_peers: Vec::new(),
 			identity,
 			node_id,
 			discovery: None,
@@ -222,26 +229,21 @@ impl NetworkingService {
 		// Create Iroh endpoint with discovery and relay configuration
 		let secret_key = self.identity.to_iroh_secret_key()?;
 
+		let mode = self.transport;
+		let tail_addr = if mode == NetworkTransport::Tailscale {
+			let addr = TailscaleDiscovery::bind_address().await.map_err(|e| {
+				NetworkingError::Transport(format!(
+ "Tailscale unavailable ({e}). Start Tailscale or select auto and restart WingDrive."
+ ))
+			})?;
+			Some(addr)
+		} else {
+			None
+		};
 		self.logger
-			.info(&format!(
-				"Creating endpoint with mDNS + pkarr discovery for node {}",
-				self.node_id
-			))
+			.info(&format!("Creating {mode:?} endpoint for {}", self.node_id))
 			.await;
-
-		// Create endpoint with combined discovery:
-		// - mDNS for local network discovery
-		// - PkarrPublisher to publish our address to dns.iroh.link (enables remote discovery)
-		// - DnsDiscovery to resolve other nodes from dns.iroh.link
-		//
-		// mDNS is best-effort: on hosts where another service (e.g. avahi-daemon
-		// on most Linux boxes / TrueNAS) already owns UDP :5353, Iroh's own mDNS
-		// service can't bind and endpoint creation fails wholesale. Fall back to
-		// pkarr + DNS-only discovery in that case — remote pairing via node ID
-		// continues to work, we just lose local-network auto-discovery.
-		let build_endpoint = |with_mdns: bool| {
-			// `Minimal` only installs the TLS crypto provider Iroh requires;
-			// relay and address lookup stay explicit below so behaviour is unchanged.
+		let build_endpoint = |with_mdns: bool| -> Result<_> {
 			let mut builder = Endpoint::builder(presets::Minimal)
 				.secret_key(secret_key.clone())
 				.alpns(vec![
@@ -250,49 +252,51 @@ impl NetworkingService {
 					MESSAGING_ALPN.to_vec(),
 					SYNC_ALPN.to_vec(),
 					JOB_ACTIVITY_ALPN.to_vec(),
-				])
-				.relay_mode(iroh::RelayMode::Default)
-				.address_lookup(PkarrPublisher::n0_dns())
-				.address_lookup(DnsAddressLookup::n0_dns());
-			// Default IP transports already bind both address families on a random port,
-			// which is what the removed bind_addr_v4/v6 calls requested.
+				]);
+			if matches!(mode, NetworkTransport::Auto | NetworkTransport::RelayOnly) {
+				builder = builder
+					.relay_mode(RelayMode::Default)
+					.address_lookup(PkarrPublisher::n0_dns())
+					.address_lookup(DnsAddressLookup::n0_dns());
+			} else {
+				builder = builder.relay_mode(RelayMode::Disabled);
+			}
+			if mode == NetworkTransport::RelayOnly {
+				builder = builder.clear_ip_transports();
+			}
+			if let Some(addr) = tail_addr {
+				builder = builder
+					.clear_ip_transports()
+					.bind_addr_with_opts(
+						addr,
+						iroh::endpoint::BindOpts::default().set_prefix_len(10),
+					)
+					.map_err(|e| NetworkingError::Transport(e.to_string()))?
+					.address_lookup(TailscaleDiscovery(self.tailscale_peers.clone()));
+			}
 			if with_mdns {
 				builder = builder.address_lookup(MdnsAddressLookup::builder());
 			}
-			builder.bind()
+			Ok(builder.bind())
 		};
-
-		let endpoint = match build_endpoint(true).await {
-			Ok(ep) => {
+		let mdns = matches!(mode, NetworkTransport::Auto | NetworkTransport::LocalOnly);
+		let endpoint = match build_endpoint(mdns)?.await {
+			Ok(ep) => ep,
+			Err(e)
+				if mode == NetworkTransport::Auto
+					&& e.to_string().to_lowercase().contains("mdns") =>
+			{
 				self.logger
-					.info("Endpoint bound successfully with mDNS + pkarr discovery enabled")
+					.warn("mDNS unavailable, retrying with pkarr and DNS")
 					.await;
-				ep
+				build_endpoint(false)?
+					.await
+					.map_err(|e| NetworkingError::Transport(e.to_string()))?
 			}
 			Err(e) => {
-				let err_str = e.to_string().to_lowercase();
-				if err_str.contains("mdns") {
-					self.logger
-						.warn(&format!(
-							"mDNS discovery unavailable ({}); retrying with pkarr + DNS only. \
-							 Local-network auto-discovery is disabled on this host, but remote \
-							 pairing via node ID will still work.",
-							e
-						))
-						.await;
-					let ep = build_endpoint(false).await.map_err(|e| {
-						NetworkingError::Transport(format!("Failed to create endpoint: {}", e))
-					})?;
-					self.logger
-						.info("Endpoint bound successfully without mDNS (pkarr + DNS only)")
-						.await;
-					ep
-				} else {
-					return Err(NetworkingError::Transport(format!(
-						"Failed to create endpoint: {}",
-						e
-					)));
-				}
+				return Err(NetworkingError::Transport(format!(
+					"Failed to bind {mode:?} endpoint: {e}"
+				)))
 			}
 		};
 
@@ -1360,20 +1364,14 @@ impl NetworkingService {
 		))
 	}
 
-	/// Try to discover the initiator via pkarr/DNS (works across networks)
-	/// Pkarr discovery automatically resolves node_id to relay_url and direct addresses
-	async fn try_relay_discovery(
+	/// Resolve through the lookups enabled on this endpoint.
+	async fn try_endpoint_discovery(
 		&self,
 		pairing_code: &crate::service::network::protocol::pairing::PairingCode,
 	) -> Result<EndpointId> {
-		// Get the EndpointId from the pairing code
 		let node_id = pairing_code.node_id().ok_or_else(|| {
-			NetworkingError::ConnectionFailed(
-				"Pairing code missing EndpointId - cannot use pkarr discovery for remote pairing"
-					.to_string(),
-			)
+			NetworkingError::ConnectionFailed("Use a QR invitation with an endpoint ID".into())
 		})?;
-
 		let endpoint = self
 			.endpoint
 			.as_ref()
@@ -1381,76 +1379,23 @@ impl NetworkingService {
 				"Networking not started".to_string(),
 			))?;
 
-		self.logger
-			.info(&format!(
-				"[Pkarr] Attempting to discover and connect to initiator {} via pkarr/DNS",
-				node_id.fmt_short()
-			))
-			.await;
-
-		// Just provide the node_id - pkarr discovery will automatically:
-		// 1. Query dns.iroh.link/pkarr for the node's published address info
-		// 2. Get the relay_url and any direct addresses
-		// 3. Try to connect via the best available path
-		let node_addr = EndpointAddr::new(node_id);
-
-		self.logger
-			.debug("[Pkarr] Querying dns.iroh.link for node address...")
-			.await;
-
-		// Try to connect - pkarr discovery runs in the background
-		// 30 seconds to account for:
-		// - DNS/pkarr lookup time (can be slow on first query)
-		// - DHT propagation delays
-		// - Relay connection establishment
-		let timeout = tokio::time::Duration::from_secs(30);
-		match tokio::time::timeout(timeout, endpoint.connect(node_addr, PAIRING_ALPN)).await {
-			Ok(Ok(conn)) => {
-				self.logger
-					.info("[Pkarr] Successfully connected to initiator via relay!")
-					.await;
-
-				// Track the connection for the pairing protocol
-				{
-					let mut connections = self.active_connections.write().await;
-					connections.insert((node_id, PAIRING_ALPN.to_vec()), conn.clone());
-				}
-
-				// Spawn a task to watch for connection closure for instant reactivity
-				self.spawn_connection_watcher(conn, node_id).await;
-
-				Ok(node_id)
-			}
-			Ok(Err(e)) => {
-				self.logger
-					.error(&format!(
-						"[Pkarr] Connection failed: {}. This may indicate the initiator hasn't published to dns.iroh.link yet, or network issues.",
-						e
-					))
-					.await;
-				Err(NetworkingError::ConnectionFailed(format!(
-					"Failed to connect via pkarr discovery: {}",
-					e
-				)))
-			}
-			Err(_timeout) => {
-				self.logger
-					.error("[Pkarr] Connection timeout after 30 seconds. Possible causes:")
-					.await;
-				self.logger
-					.error("  - Initiator hasn't finished publishing to dns.iroh.link (needs ~5 seconds)")
-					.await;
-				self.logger
-					.error("  - Network blocking access to dns.iroh.link or relay servers")
-					.await;
-				self.logger
-					.error("  - Initiator is offline or unreachable")
-					.await;
-				Err(NetworkingError::ConnectionFailed(
-					"Pkarr discovery connection timeout - see logs for details".to_string(),
-				))
-			}
-		}
+		let conn = tokio::time::timeout(
+			tokio::time::Duration::from_secs(30),
+			endpoint.connect(EndpointAddr::new(node_id), PAIRING_ALPN),
+		)
+		.await
+		.map_err(|_| {
+			NetworkingError::ConnectionFailed(format!("{:?} discovery timed out", self.transport))
+		})?
+		.map_err(|e| {
+			NetworkingError::ConnectionFailed(format!("{:?} discovery failed: {e}", self.transport))
+		})?;
+		self.active_connections
+			.write()
+			.await
+			.insert((node_id, PAIRING_ALPN.to_vec()), conn.clone());
+		self.spawn_connection_watcher(conn, node_id).await;
+		Ok(node_id)
 	}
 
 	/// Start pairing as an initiator (generates pairing code)
@@ -1458,6 +1403,16 @@ impl NetworkingService {
 	/// # Parameters
 	/// * `force_relay` - If true, only use relay connections (no direct addresses). Useful for testing.
 	pub async fn start_pairing_as_initiator(&self, force_relay: bool) -> Result<(String, u32)> {
+		if force_relay
+			&& matches!(
+				self.transport,
+				NetworkTransport::LocalOnly | NetworkTransport::Tailscale
+			) {
+			return Err(NetworkingError::Protocol(
+				"Relays are disabled by the configured transport".into(),
+			));
+		}
+
 		// Get pairing handler from protocol registry
 		let registry = self.protocol_registry();
 		let pairing_handler =
@@ -1508,57 +1463,29 @@ impl NetworkingService {
 			)?;
 		}
 
-		// Publish pairing session via mDNS using user_data field
-		// The joiner will filter discovered nodes by this session_id
-		let endpoint = self.endpoint.as_ref().ok_or(NetworkingError::Protocol(
-			"Networking not started".to_string(),
-		))?;
-
-		let user_data = iroh::endpoint_info::UserData::try_from(session_id.to_string())
-			.map_err(|e| NetworkingError::Protocol(format!("Failed to create user data: {}", e)))?;
-
-		endpoint.set_user_data_for_address_lookup(Some(user_data));
-
-		self.logger
-			.info(&format!(
-				"Broadcasting pairing session {} via mDNS",
-				session_id
-			))
-			.await;
-
-		// Wait for mDNS re-advertisement to propagate
-		tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-
-		// Ensure relay connection is established before pkarr publishing
-		// In v0.95+, we wait for the endpoint to be online (has relay + direct addresses)
-		self.logger
-			.info("Waiting for endpoint to come online...")
-			.await;
-		endpoint.online().await;
-		let relay_url = endpoint
-			.addr()
-			.relay_urls()
-			.next()
-			.map(|u| u.to_string())
-			.unwrap_or_else(|| "unknown".to_string());
-		self.logger
-			.info(&format!("Endpoint online, relay: {}", relay_url))
-			.await;
-
-		// Give pkarr sufficient time to publish our node address to dns.iroh.link
-		// Pkarr publishing to DHT can take 3-10 seconds to propagate
-		self.logger
-			.info("Waiting for pkarr to publish node address to dns.iroh.link...")
-			.await;
-		tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-
-		self.logger
-			.info(&format!(
-				"Pairing session {} ready for cross-network discovery via pkarr",
-				session_id
-			))
-			.await;
-
+		let endpoint = self
+			.endpoint
+			.as_ref()
+			.ok_or(NetworkingError::Protocol("Networking not started".into()))?;
+		if matches!(
+			self.transport,
+			NetworkTransport::Auto | NetworkTransport::LocalOnly
+		) {
+			let user_data = iroh::endpoint_info::UserData::try_from(session_id.to_string())
+				.map_err(|e| {
+					NetworkingError::Protocol(format!("Failed to create user data: {e}"))
+				})?;
+			endpoint.set_user_data_for_address_lookup(Some(user_data));
+			tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+		}
+		if matches!(
+			self.transport,
+			NetworkTransport::Auto | NetworkTransport::RelayOnly
+		) {
+			endpoint.online().await;
+			// Allow the DNS publication to propagate before returning the invitation.
+			tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+		}
 		let expires_in = 300; // 5 minutes
 
 		Ok((pairing_code.to_string(), expires_in))
@@ -1587,6 +1514,16 @@ impl NetworkingService {
 		pairing_code: crate::service::network::protocol::pairing::PairingCode,
 		force_relay: bool,
 	) -> Result<()> {
+		if force_relay
+			&& matches!(
+				self.transport,
+				NetworkTransport::LocalOnly | NetworkTransport::Tailscale
+			) {
+			return Err(NetworkingError::Protocol(
+				"Relays are disabled by the configured transport".into(),
+			));
+		}
+
 		let session_id = pairing_code.session_id();
 
 		// Get pairing handler
@@ -1614,58 +1551,16 @@ impl NetworkingService {
 			.join_pairing_session(session_id, pairing_code_clone.clone())
 			.await?;
 
-		// Implement dual-path discovery: try mDNS first (fast for local), then relay (for remote)
-		// If force_relay is true, skip mDNS and only use relay
-		// If pairing code has no node_id (text-based), only use mDNS (local network only)
-		let has_node_id = pairing_code_clone.node_id().is_some();
-
-		if force_relay {
-			self.logger
-				.info("Force relay mode: skipping mDNS, using relay only")
-				.await;
-		} else if !has_node_id {
-			self.logger
-				.info("Text-based pairing code detected - using mDNS only (local network)")
-				.await;
-		} else {
-			self.logger
-				.info("Starting dual-path discovery: mDNS (local) + Relay (remote)")
-				.await;
-		}
-
-		let discovery_result = if force_relay {
-			// Force relay: only try relay discovery
-			match self.try_relay_discovery(&pairing_code_clone).await {
-				Ok(initiator) => {
-					self.logger
-						.info("Connected via relay (force relay mode)")
-						.await;
-					Ok(initiator)
-				}
-				Err(e) => {
-					self.logger
-						.error(&format!("Relay discovery failed: {}", e))
-						.await;
-					Err(e)
-				}
-			}
-		} else if !has_node_id {
-			// Text-based pairing code: only use mDNS (local network only)
-			match self.try_mdns_discovery(session_id, force_relay).await {
-				Ok(initiator) => {
-					self.logger.info("Connected via mDNS (local network)").await;
-					Ok(initiator)
-				}
-				Err(e) => {
-					self.logger
-						.warn(&format!("mDNS discovery failed: {}", e))
-						.await;
-					self.logger
-						.info("Text-based pairing codes only work on local networks. Use QR code for cross-network pairing.")
-						.await;
-					Err(e)
-				}
-			}
+		let discovery_result = if matches!(
+			self.transport,
+			NetworkTransport::Tailscale | NetworkTransport::RelayOnly
+		) || force_relay
+		{
+			self.try_endpoint_discovery(&pairing_code_clone).await
+		} else if self.transport == NetworkTransport::LocalOnly
+			|| pairing_code_clone.node_id().is_none()
+		{
+			self.try_mdns_discovery(session_id, false).await
 		} else {
 			// Normal mode with node_id: race mDNS and relay, but only fail if
 			// BOTH fail. `tokio::select!` resolves on the first completed branch
@@ -1696,7 +1591,7 @@ impl NetworkingService {
 				})
 				.boxed();
 			let relay_fut = self
-				.try_relay_discovery(&pairing_code_clone)
+				.try_endpoint_discovery(&pairing_code_clone)
 				.inspect(move |r| {
 					let logger = logger_relay.clone();
 					if let Err(e) = r {
@@ -1728,7 +1623,7 @@ impl NetworkingService {
 			}
 			Err(e) => {
 				self.logger
-					.error(&format!("Both mDNS and relay discovery failed: {}", e))
+					.error(&format!("Pairing discovery failed: {}", e))
 					.await;
 				self.logger
 					.info("Ensure both devices are on the same network or try again")

@@ -224,6 +224,7 @@ impl TestConfigBuilder {
 				recovery_enabled: true,
 				statistics_listener_enabled: self.statistics_listener_enabled,
 				auto_mount_removable: false,
+				..Default::default()
 			},
 			logging: crate::config::app_config::LoggingConfig::default(),
 			proxy_pairing: crate::config::app_config::ProxyPairingConfig::default(),

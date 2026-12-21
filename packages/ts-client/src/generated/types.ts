@@ -3494,6 +3494,9 @@ export type NetworkStopOutput = {
 	stopped: boolean,
 };
 
+/**  Restrict how the device advertises and reaches peers. */
+export type NetworkTransport = "auto" | "tailscale" | "local-only" | "relay-only";
+
 /**  Where WingDrive's own OAuth client comes from. */
 export type OAuthClientSource = 
 /**  Set in the daemon's environment. */
@@ -4341,6 +4344,8 @@ export type SerializablePairingState = "Idle" | "GeneratingCode" | "Broadcasting
 /**  Service configuration output */
 export type ServiceConfigOutput = {
 	networking_enabled: boolean,
+	network_transport?: NetworkTransport,
+	tailscale_peers?: string[],
 	volume_monitoring_enabled: boolean,
 	fs_watcher_enabled: boolean,
 	recovery_enabled?: boolean,
@@ -5096,6 +5101,8 @@ export type UpdateAppConfigInput = {
 	language?: string | null,
 	/**  Whether networking is enabled */
 	networking_enabled?: boolean | null,
+	network_transport?: NetworkTransport | null,
+	tailscale_peers?: string[] | null,
 	/**  Whether volume monitoring is enabled */
 	volume_monitoring_enabled?: boolean | null,
 	/**  Whether filesystem watcher is enabled */

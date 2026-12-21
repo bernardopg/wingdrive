@@ -42,7 +42,7 @@ impl CoreQuery for NetworkStatusQuery {
 			let connected = net.get_connected_devices().await.len();
 			let relay_url = net.get_relay_url().await;
 			Ok(NetworkStatus {
-				running: true,
+				running: net.get_node_addr().is_ok(),
 				node_id: Some(node_id),
 				addresses,
 				paired_devices: paired,

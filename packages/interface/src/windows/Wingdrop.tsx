@@ -1,11 +1,18 @@
-import {motion} from 'framer-motion';
-import {CheckCircle, PaperPlaneTilt, Spinner, Users, WarningCircle, X} from '@phosphor-icons/react';
-import {useMemo, useState} from 'react';
-import {CircleButton} from '@wingdrive/primitives';
+import {
+	CheckCircle,
+	DownloadSimple,
+	PaperPlaneTilt,
+	Spinner,
+	Users,
+	WarningCircle,
+	X
+} from '@phosphor-icons/react';
 import type {Device} from '@wingdrive/ts-client';
+import {useMemo, useState} from 'react';
 import {usePlatform} from '../contexts/PlatformContext';
-import {useWingdrop} from '../routes/explorer/hooks/useWingdrop';
 import {useTranslation} from '../i18n';
+import {useWingdrop} from '../routes/explorer/hooks/useWingdrop';
+import {NearbyTransfer} from './NearbyTransfer';
 
 interface WingdropProps {
 	onClose?: () => void;
@@ -28,34 +35,100 @@ function initials(name: string) {
 	);
 }
 
-/**
- * Wingdrop window: the paired devices, online first. Choosing an online
- * device opens a file picker and offers the chosen files to it.
- */
+type Mode = 'send' | 'receive' | 'paired';
+
 export function Wingdrop({onClose}: WingdropProps) {
+	const {t} = useTranslation('dialogs');
+	const {nearby} = usePlatform();
+	const [mode, setMode] = useState<Mode>(nearby ? 'send' : 'paired');
+	const [pairedMounted, setPairedMounted] = useState(!nearby);
+	const [busy, setBusy] = useState(false);
+	const tabs = [
+		{mode: 'send', icon: PaperPlaneTilt},
+		{mode: 'receive', icon: DownloadSimple},
+		{mode: 'paired', icon: Users}
+	] as const;
+	return (
+		<div className="bg-app text-ink flex h-full min-h-0 flex-col">
+			<header className="border-app-line flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
+				<h1 className="flex items-center gap-2 text-sm font-semibold">
+					<PaperPlaneTilt
+						weight="fill"
+						className="text-accent size-5"
+					/>
+					Wingdrop
+				</h1>
+				{onClose && (
+					<button
+						type="button"
+						className="text-ink-dull hover:bg-app-hover rounded-md p-1.5"
+						aria-label={t('common.close')}
+						onClick={onClose}
+					>
+						<X size={16} />
+					</button>
+				)}
+			</header>
+			<main className="min-h-0 flex-1 overflow-auto">
+				<div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center gap-2 px-4 py-2 sm:gap-5 sm:px-8 sm:py-5">
+					{nearby && (
+						<div
+							role="group"
+							aria-label={t('nearby.mode')}
+							className="bg-app-box border-app-line grid grid-cols-3 gap-1 rounded-xl border p-1"
+						>
+							{tabs.map(({mode: value, icon: Icon}) => (
+								<button
+									key={value}
+									type="button"
+									disabled={busy && mode !== value}
+									aria-pressed={mode === value}
+									onClick={() => {
+										if (value === 'paired')
+											setPairedMounted(true);
+										setMode(value);
+									}}
+									className={`flex items-center justify-center gap-2 rounded-lg px-1 py-2 text-sm font-medium disabled:opacity-50 ${mode === value ? 'bg-accent text-white shadow-sm' : 'text-ink-dull hover:bg-app-hover'}`}
+								>
+									<Icon
+										className="hidden size-4 sm:block"
+										weight="bold"
+									/>
+									{t(`nearby.${value}`)}
+								</button>
+							))}
+						</div>
+					)}
+					{nearby && mode !== 'paired' && (
+						<NearbyTransfer
+							key={mode}
+							mode={mode}
+							api={nearby}
+							onBusy={setBusy}
+						/>
+					)}
+					<div hidden={mode !== 'paired'}>
+						{pairedMounted && <PairedDevices />}
+					</div>
+				</div>
+			</main>
+		</div>
+	);
+}
+
+function PairedDevices() {
 	const {t} = useTranslation('dialogs');
 	const platform = usePlatform();
 	const {paired, sendPaths} = useWingdrop();
 	const [states, setStates] = useState<Record<string, SendState>>({});
 
 	const devices = useMemo(
-		() => [...paired].sort((a, b) => Number(b.is_connected) - Number(a.is_connected)),
+		() =>
+			[...paired].sort(
+				(a, b) => Number(b.is_connected) - Number(a.is_connected)
+			),
 		[paired]
 	);
-
-	// Generate star positions
-	const stars = useMemo(
-		() =>
-			Array.from({length: 50}, (_, i) => ({
-				id: i,
-				x: Math.random() * 100,
-				y: Math.random() * 100,
-				size: Math.random() * 2 + 1,
-				duration: Math.random() * 3 + 2
-			})),
-		[]
-	);
-	const sending = Object.values(states).some((s) => s.status === 'sending');
 
 	const choose = async (device: Device) => {
 		if (!device.is_connected || !platform.openFilePickerDialog) return;
@@ -64,7 +137,9 @@ export function Wingdrop({onClose}: WingdropProps) {
 			title: t('wingdrop.chooseFiles', {name: device.name}),
 			multiple: true
 		});
-		const files = (Array.isArray(picked) ? picked : picked ? [picked] : []).filter(Boolean);
+		const files = (
+			Array.isArray(picked) ? picked : picked ? [picked] : []
+		).filter(Boolean);
 		if (files.length === 0) return;
 		setStates((s) => ({...s, [device.id]: {status: 'sending'}}));
 		const outcome = await sendPaths(
@@ -85,113 +160,69 @@ export function Wingdrop({onClose}: WingdropProps) {
 	};
 
 	return (
-		<div className="border-app-line relative flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-black">
-			{/* Animated Stars Background */}
-			<div className="absolute inset-0">
-				{stars.map((star) => (
-					<motion.div
-						key={star.id}
-						className="absolute rounded-full bg-white"
-						style={{
-							left: `${star.x}%`,
-							top: `${star.y}%`,
-							width: star.size,
-							height: star.size
-						}}
-						animate={{opacity: [0.2, 1, 0.2], scale: [1, 1.2, 1]}}
-						transition={{
-							duration: star.duration / (sending ? 3 : 1),
-							repeat: Infinity,
-							ease: 'easeInOut'
-						}}
-					/>
-				))}
-			</div>
-
-			{/* Top Bar */}
-			<div className="border-app-line/30 bg-app/80 relative z-10 flex items-center justify-between border-b p-3 backdrop-blur-xl">
-				<CircleButton icon={X} onClick={onClose}>
-					{t('common.close')}
-				</CircleButton>
-				<CircleButton icon={Users}>
-					{t('wingdrop.deviceCount', {count: devices.length})}
-				</CircleButton>
-			</div>
-
-			{/* Content */}
-			<div className="relative z-10 flex flex-1 items-center justify-center p-8">
-				{devices.length === 0 ? (
-					<motion.div initial={{opacity: 0, y: 20}} animate={{opacity: 1, y: 0}} className="text-center">
-						<div className="mb-4 flex justify-center">
-							<div className="bg-sidebar-box/40 rounded-full p-6 backdrop-blur-lg">
-								<Users className="text-sidebar-ink-faint size-12" />
-							</div>
-						</div>
-						<h2 className="text-sidebar-ink mb-2 text-lg font-semibold">{t('wingdrop.noDevices')}</h2>
-						<p className="text-sidebar-ink-faint max-w-xs text-sm">{t('wingdrop.pairFirst')}</p>
-					</motion.div>
-				) : (
-					<div className="flex flex-col items-center gap-6">
-						<p className="text-sidebar-ink-dull text-sm">{t('wingdrop.pickDevice')}</p>
-						<div className="grid max-w-4xl grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
-							{devices.map((device, index) => {
-								const state = states[device.id];
-								return (
-									<motion.button
-										key={device.id}
-										type="button"
-										disabled={!device.is_connected || state?.status === 'sending'}
-										initial={{opacity: 0, scale: 0.8}}
-										animate={{opacity: 1, scale: 1}}
-										transition={{duration: 0.3, delay: index * 0.08, ease: [0.25, 1, 0.5, 1]}}
-										onClick={() => void choose(device)}
-										className="border-sidebar-line/30 bg-sidebar-box/40 hover:enabled:border-accent/50 hover:enabled:bg-sidebar-box/60 group relative flex w-40 flex-col items-center gap-3 rounded-xl border p-4 backdrop-blur-lg transition-all disabled:cursor-default disabled:opacity-60"
+		<div className="border-app-line bg-app-box rounded-xl border p-5">
+			{devices.length === 0 ? (
+				<div className="py-6 text-center">
+					<Users size={40} className="text-ink-faint mx-auto mb-3" />
+					<h2 className="font-semibold">{t('wingdrop.noDevices')}</h2>
+					<p className="text-ink-dull mx-auto mt-2 max-w-xs text-sm">
+						{t('wingdrop.pairFirst')}
+					</p>
+				</div>
+			) : (
+				<>
+					<p className="text-ink-dull mb-3 text-sm">
+						{t('wingdrop.pickDevice')}
+					</p>
+					{devices.map((device) => {
+						const state = states[device.id];
+						return (
+							<button
+								key={device.id}
+								type="button"
+								disabled={
+									!device.is_connected ||
+									state?.status === 'sending'
+								}
+								className="hover:enabled:bg-app-hover flex w-full items-center gap-3 rounded-lg p-2 text-left disabled:opacity-60"
+								onClick={() => void choose(device)}
+							>
+								<span className="text-accent bg-accent/10 flex size-10 shrink-0 items-center justify-center rounded-full font-semibold">
+									{state?.status === 'sending' ? (
+										<Spinner
+											className="animate-spin"
+											size={20}
+										/>
+									) : state?.status === 'completed' ? (
+										<CheckCircle size={22} />
+									) : state?.status === 'failed' ? (
+										<WarningCircle
+											size={22}
+											className="text-status-error"
+										/>
+									) : (
+										initials(device.name)
+									)}
+								</span>
+								<span className="min-w-0 flex-1">
+									<span className="block truncate text-sm font-medium">
+										{device.name}
+									</span>
+									<span
+										className="text-ink-dull block truncate text-xs"
+										title={caption(device)}
 									>
-										<div className="relative">
-											<div className="bg-accent/20 text-accent flex size-16 items-center justify-center rounded-full text-xl font-bold">
-												{state?.status === 'sending' ? (
-													<Spinner className="size-7 animate-spin" />
-												) : state?.status === 'completed' ? (
-													<CheckCircle className="size-8" weight="fill" />
-												) : state?.status === 'failed' ? (
-													<WarningCircle className="size-8 text-status-error" weight="fill" />
-												) : (
-													initials(device.name)
-												)}
-											</div>
-											<div
-												className={
-													device.is_connected
-														? 'border-sidebar-box absolute -bottom-1 -right-1 size-4 rounded-full border-2 bg-status-success'
-														: 'border-sidebar-box bg-sidebar-ink-faint absolute -bottom-1 -right-1 size-4 rounded-full border-2'
-												}
-											/>
-										</div>
-										<div className="w-full text-center">
-											<p className="text-sidebar-ink group-hover:group-enabled:text-accent truncate text-sm font-medium">
-												{device.name}
-											</p>
-											<p
-												className={
-													state?.status === 'failed'
-														? 'line-clamp-2 text-xs text-status-error'
-														: 'text-sidebar-ink-faint truncate text-xs'
-												}
-												title={caption(device)}
-											>
-												{caption(device)}
-											</p>
-										</div>
-										{device.is_connected && !state && (
-											<PaperPlaneTilt className="text-sidebar-ink-faint group-hover:text-accent absolute right-2 top-2 size-4" />
-										)}
-									</motion.button>
-								);
-							})}
-						</div>
-					</div>
-				)}
-			</div>
+										{caption(device)}
+									</span>
+								</span>
+								{device.is_connected && (
+									<PaperPlaneTilt className="text-ink-dull size-4" />
+								)}
+							</button>
+						);
+					})}
+				</>
+			)}
 		</div>
 	);
 }

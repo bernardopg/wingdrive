@@ -9,6 +9,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 
 ### Added
 - Review which files a location rule will hide before saving. Check local read access and browse past scans in the inspector (#754).
+- Send or receive a file from the desktop Wingdrop window without pairing. Share a temporary invitation on your local network and confirm the sender’s code before saving (#752).
 - Schedule copies of new files between indexed local folders. Review differing versions and their recovery paths before replacing files (#746).
 - Review changes between two indexed local folders in Explorer or the CLI, cancel a copy or restore previous files from generation history (#745).
 - Search file names with AND, OR, NOT and quotes in Explorer. Save searches, opt into private history and group files in collections per library (#743).
@@ -48,6 +49,8 @@ Explorer and the CLI can find related local files even when the filename lacks t
 
 ### Added
 
+- Choose how WingDrive finds peers in Services. Tailscale mode uses the private addresses you specify and stays offline if the VPN is unavailable (#750).
+- Send one file between nearby computers with `wing network nearby`. Confirm the sender with a one-time code without pairing or sharing a library (#750).
 - Choose Similar names and text in Explorer or use `wing search files invoice --mode semantic` to search indexed names and, with deep indexing, supported text. WingDrive reuses vectors stored in the library (SEARCH-003, #729).
 
 ## 3.15.0 — 2026-12-14

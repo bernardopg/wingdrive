@@ -25,6 +25,7 @@ tauri-plugin-single-instance = "2.5.5"
 
 # Core bridge
 wing-tauri-core = { path = "../wing-tauri-core" }
+netdev = "0.48.1"
 
 # File opening
 file-opening = { path = "../crates/file-opening" }

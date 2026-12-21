@@ -1,5 +1,6 @@
 import { toast } from "@wingdrive/primitives";
 import { useId, useState } from "react";
+import { useCoreQuery } from "../../contexts/WingDriveContext";
 import { usePlatform } from "../../contexts/PlatformContext";
 import { useTranslation } from "../../i18n";
 import {
@@ -21,6 +22,12 @@ export function ServicesSettings() {
   const pairing = config?.proxy_pairing;
   const wingdrop = config?.wingdrop;
   const platform = usePlatform();
+  const { data: network } = useCoreQuery({ type: "network.status", input: null });
+  const modeId = useId();
+  const peersId = useId();
+  const [peersDraft, setPeersDraft] = useState<string | null>(null);
+  const mode = services?.network_transport ?? "auto";
+  const modes = ["auto", "local-only", "tailscale", "relay-only"] as const;
   const folderId = useId();
   const [folderDraft, setFolderDraft] = useState<string | null>(null);
   const folder = folderDraft ?? wingdrop?.destination ?? "";
@@ -59,6 +66,35 @@ export function ServicesSettings() {
           disabled={!config || isSaving}
           onChange={(value) => save({ networking_enabled: value })}
         />
+        <SettingsRow label={t("services.transport")} hint={t(`services.transportHints.${mode}`)} controlId={modeId} stacked>
+          <select id={modeId} className={inputClass} value={mode} disabled={isSaving || services?.network_transport === undefined}
+            onChange={(event) => {
+              const value = modes.find((item) => item === event.target.value);
+              if (value) void save({ network_transport: value });
+            }}>
+            {modes.map((item) => <option key={item} value={item}>{t(`services.transports.${item}`)}</option>)}
+          </select>
+        </SettingsRow>
+        {mode === "tailscale" && services?.networking_enabled && network?.running === false && (
+          <Notice tone="warning">{t("services.transportOffline")}</Notice>
+        )}
+        {mode === "tailscale" && (
+          <SettingsRow label={t("services.peers")} hint={t("services.peersHint")} controlId={peersId} stacked>
+            <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
+              event.preventDefault();
+              if (peersDraft === null) return;
+              const peers = peersDraft.split(",").map((ip) => ip.trim()).filter(Boolean);
+              if (await save({ tailscale_peers: [...new Set(peers)] })) setPeersDraft(null);
+            }}>
+              <input id={peersId} className={`${inputClass} flex-1 basis-40`} disabled={isSaving} autoComplete="off"
+                value={peersDraft ?? services?.tailscale_peers?.join(", ") ?? ""}
+                onChange={(event) => setPeersDraft(event.target.value)} />
+              <button type="submit" className={`${buttonClass} bg-app-button text-ink hover:bg-app-hover`} disabled={isSaving || peersDraft === null}>
+                {t("saveChanges")}
+              </button>
+            </form>
+          </SettingsRow>
+        )}
         <SwitchRow
           label={t("services.volumeMonitoring")}
           hint={t("services.volumeMonitoringHint")}

@@ -17,9 +17,11 @@ name: Auto-merge
 
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout, metadata only
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, edited]
 
 permissions:
+  checks: read
+  statuses: read
   contents: write
   pull-requests: write
 
@@ -30,18 +32,22 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == github.event.repository.default_branch &&
       github.event.pull_request.user.login == github.repository_owner &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Enable auto-merge with a merge commit
+      - name: Load the merge helper from the trusted workflow revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ github.workflow_sha }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/release/auto_merge.py?ref=$REVISION" > "$RUNNER_TEMP/auto_merge.py"
+      - name: Merge an eligible pull request
         env:
           GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
           HAS_OWNER_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN != '' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if [ "$HAS_OWNER_TOKEN" != "true" ]; then
-            echo "::warning::AUTO_MERGE_TOKEN is not set; the merge will not trigger push workflows on main."
-          fi
-          gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$HEAD_SHA"
+          CHECK_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -I "$RUNNER_TEMP/auto_merge.py"

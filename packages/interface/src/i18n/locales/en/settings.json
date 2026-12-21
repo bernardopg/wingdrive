@@ -172,6 +172,22 @@
 		"description": "Configure daemon background services.",
 		"restartWarning": "Changes to service settings may require a daemon restart to take effect.",
 		"networking": "Networking",
+		"transport": "Network transport",
+		"transports": {
+			"auto": "Automatic",
+			"local-only": "Local discovery only",
+			"tailscale": "Tailscale",
+			"relay-only": "Relay only"
+		},
+		"transportOffline": "Networking is offline. Start Tailscale or select Automatic, then restart WingDrive.",
+		"transportHints": {
+			"auto": "Use local discovery, public DNS and relays.",
+			"local-only": "Discover devices with mDNS, without public DNS or relays.",
+			"tailscale": "Use only your tailnet. This requires the Tailscale CLI and UDP port 47691.",
+			"relay-only": "Use public discovery and relays without direct connections."
+		},
+		"peers": "Tailscale peers",
+		"peersHint": "Enter the other devices’ Tailscale IPv4 addresses, separated by commas. Pair with a QR invitation.",
 		"networkingHint": "Enable P2P networking and device pairing",
 		"volumeMonitoring": "Volume Monitoring",
 		"volumeMonitoringHint": "Monitor for connected and disconnected volumes",

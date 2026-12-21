@@ -1,0 +1,51 @@
+name: Resume stack merge
+# The auto-merge.yml policy allows only pull_request_target. Resume on the
+# default branch without downloading any artifacts or code from the run.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] trusted workflow revision only
+    types: [completed]
+    workflows:
+      - WingDrive CI
+      - CodeQL
+      - Dependencies
+      - Secret Scan
+      - WingDrive Server Image
+      - WingDrive Windows Bundles
+      - WingDrive Flatpak Bundle
+      - WingDrive macOS Bundle
+      - WingDrive Mobile
+      - WingDrive iOS
+      - Website
+
+permissions:
+  checks: read
+  statuses: read
+  contents: write
+  pull-requests: write
+
+jobs:
+  resume:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (!github.event.workflow_run.pull_requests[0] ||
+       contains(github.event.workflow_run.pull_requests.*.base.ref, github.event.repository.default_branch))
+    concurrency: stack-merge-${{ github.event.workflow_run.head_sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Load the merge helper from the trusted workflow revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ github.workflow_sha }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/release/auto_merge.py?ref=$REVISION" > "$RUNNER_TEMP/auto_merge.py"
+      - name: Merge an eligible pull request
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
+          HAS_OWNER_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN != '' }}
+          CHECK_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 -I "$RUNNER_TEMP/auto_merge.py"

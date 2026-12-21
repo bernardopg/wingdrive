@@ -7,7 +7,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({url: 'http://localhost/'});
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
-const mutation = {mutateAsync: async () => ({}), isPending: false};
+const mutation = {mutateAsync: mock(async (_patch: unknown) => ({success: true})), isPending: false};
 const appConfig = {
 	preferences: {theme: 'dark', language: 'en'},
 	job_logging: {enabled: true, include_debug: false},
@@ -29,7 +29,7 @@ const libraryConfig = {
 const actualContext = await import('../../contexts/WingDriveContext');
 mock.module('../../contexts/WingDriveContext', () => ({
 	...actualContext,
-	useCoreQuery: () => ({data: appConfig, refetch: () => {}}),
+	useCoreQuery: ({type}: {type: string}) => ({data: type === "network.status" ? {running: false} : appConfig, refetch: () => {}}),
 	useCoreMutation: () => mutation,
 	useLibraryQuery: () => ({data: configAvailable ? libraryConfig : undefined, refetch: () => {}, isLoading: false}),
 	useLibraryMutation: () => mutation,
@@ -88,6 +88,14 @@ describe('settings pages only offer settings with an effect', () => {
 			expect(html).toContain('Recover missed changes');
 			expect(html).toContain('Mount USB drives and SD cards as soon as they are plugged in');
 			expect(autoMountSwitch(html)).not.toContain('disabled');
+			expect(html).toContain('Network transport');
+			expect(html).not.toContain('Tailscale peers');
+			config.services = {...services, network_transport: 'tailscale', tailscale_peers: ['100.64.0.2']};
+			const tailnet = render(<ServicesSettings />);
+			expect(tailnet).toContain('Tailscale peers');
+			expect(tailnet).toContain('100.64.0.2');
+			expect(tailnet).toContain('Relay only');
+			expect(tailnet).toContain('Networking is offline');
 			config.services = {...services, recovery_enabled: undefined};
 			const legacy = render(<ServicesSettings />).split('Recover missed changes')[1];
 			expect(legacy.split('</button>')[0]).toContain('disabled');
@@ -109,6 +117,48 @@ describe('settings pages only offer settings with an effect', () => {
 			expect(html).not.toContain('role="switch"');
 		} finally {
 			configAvailable = true;
+		}
+	});
+
+	it('saves transport and peer changes independently in Portuguese', async () => {
+		const config = appConfig as Record<string, unknown>;
+		const host = document.createElement('div');
+		const root = createRoot(host);
+		const language = i18n.language;
+		const client = new QueryClient();
+		const show = async (mode: string) => {
+			config.services = {networking_enabled: true, network_transport: mode, tailscale_peers: []};
+			await act(async () => root.render(
+				<QueryClientProvider client={client}><ServicesSettings /></QueryClientProvider>
+			));
+		};
+		try {
+			await i18n.changeLanguage('pt');
+			await show('auto');
+			const select = host.querySelector('select')!;
+			expect(host.querySelector(`label[for="${select.id}"]`)?.textContent).toBe('Transporte de rede');
+			await act(async () => {
+				select.value = 'tailscale';
+				select.dispatchEvent(new window.Event('change', {bubbles: true}));
+			});
+			expect(mutation.mutateAsync).toHaveBeenLastCalledWith({network_transport: 'tailscale'});
+			await show('tailscale');
+			const form = host.querySelector('form')!;
+			const input = form.querySelector('input')!;
+			await act(async () => {
+				const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+				setter.call(input, '100.64.0.1, 100.64.0.1, 100.64.0.2');
+				input.dispatchEvent(new window.Event('input', {bubbles: true}));
+			});
+			await act(async () => {
+				form.dispatchEvent(new window.Event('submit', {bubbles: true, cancelable: true}));
+			});
+			expect(mutation.mutateAsync).toHaveBeenLastCalledWith({tailscale_peers: ['100.64.0.1', '100.64.0.2']});
+		} finally {
+			await act(async () => root.unmount());
+			await i18n.changeLanguage(language);
+			delete config.services;
+			mutation.mutateAsync.mockClear();
 		}
 	});
 

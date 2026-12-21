@@ -99,6 +99,10 @@ pub struct JobLoggingConfigOutput {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ServiceConfigOutput {
 	pub networking_enabled: bool,
+	#[serde(default)]
+	pub network_transport: crate::config::app_config::NetworkTransport,
+	#[serde(default)]
+	pub tailscale_peers: Vec<String>,
 	pub volume_monitoring_enabled: bool,
 	pub fs_watcher_enabled: bool,
 	// A daemon predating offline recovery cannot run it.
@@ -183,6 +187,8 @@ impl From<&AppConfig> for AppConfigOutput {
 			},
 			services: ServiceConfigOutput {
 				networking_enabled: config.services.networking_enabled,
+				network_transport: config.services.network_transport,
+				tailscale_peers: config.services.tailscale_peers.clone(),
 				volume_monitoring_enabled: config.services.volume_monitoring_enabled,
 				fs_watcher_enabled: config.services.fs_watcher_enabled,
 				recovery_enabled: config.services.recovery_enabled,

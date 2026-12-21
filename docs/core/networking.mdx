@@ -5,6 +5,66 @@ sidebarTitle: Networking
 
 WingDrive connects devices directly using Iroh, a peer-to-peer networking library built on QUIC. This enables secure communication between your devices without relying on cloud servers.
 
+## Choose a transport
+
+Open Settings, Services, Network transport on both devices. Restart each daemon after
+changing the mode or peer list. You keep the same device key and library.
+
+- `auto` (default) uses mDNS, public pkarr/DNS discovery and iroh relays.
+- `local-only` uses mDNS discovery without public publication or relays. It does
+  not firewall your interfaces. Use it on a trusted local network.
+- `relay-only` uses public discovery and relays with direct IP transports disabled.
+- `tailscale` binds UDP 47691 on your Tailscale IPv4 address. It skips mDNS, public
+  discovery and iroh relays. Only one such daemon can use this port per host.
+
+Install the Tailscale CLI in the daemon's PATH, sign in and allow UDP 47691 between
+the two hosts in your tailnet policy. Enter each other’s Tailscale IPv4 addresses
+under Tailscale peers, separated by commas. For example, on the first device run
+
+```sh
+wing settings set --network-transport tailscale --tailscale-peers 100.64.0.2
+wing restart
+wing network status
+```
+
+Use the QR invitation to pair. It carries the endpoint ID. The short words alone
+need mDNS. For each lookup WingDrive asks the local Tailscale service through
+`tailscale status --json` and tries configured online addresses. A candidate must
+authenticate with the invited or paired key. The list controls discovery, not
+incoming access. Tailscale can use its own relays.
+
+If Tailscale is unavailable, networking stays offline. Start Tailscale and restart
+WingDrive, or explicitly choose Automatic to allow public discovery. An interrupted
+fetch needs a retry. Run `python3 scripts/tests/two_host_fetch.py HOST --private`
+with an SSH host on both the LAN and tailnet to exercise the switch.
+
+## Nearby transfers without pairing
+
+Open Wingdrop from the paper plane in the desktop sidebar. Connect both computers to the same private IPv4 network and select it on each computer.
+
+1. On the receiving computer, select **Receive** and choose a new file name and location. Copy the invitation and share it privately. It expires in 90 seconds.
+2. On the sending computer, select **Send**, paste the invitation and choose a file. Tell the recipient the 16-character code shown on your screen.
+3. Check the file name and size on the receiving computer. Enter the sender’s code and select **Confirm and save**, or decline the offer.
+
+For devices you already paired, use the **Paired** tab.
+
+Run `wing network nearby receive --bind 192.168.1.20 --output ./photo.jpg` and share the
+printed invite directly with the sender. Run `wing network nearby send --bind
+192.168.1.10 "INVITE" ./photo.jpg` there. Use each computer's private LAN IPv4 address.
+Confirm the file name and byte count and enter the sender's 16-character code on
+the receiver. Any other answer declines. The receiver sets the destination path.
+
+The CLI creates an ephemeral QUIC endpoint with only the nearby protocol. It does
+not load daemon keys, join libraries or register devices. The invite identifies the
+receiver. The code identifies the sender's session key. Check both in person or over
+a trusted channel. The first connection consumes the invite. Approval expires after
+90 seconds (`--ttl` accepts 1 to 300 seconds). The transfer has a separate one-hour
+limit. A fresh invite is required after any failure.
+
+After approval, the receiver streams to a temporary file beside the chosen target,
+checks the byte count and BLAKE3 digest, then publishes without overwriting. Verify
+with `python3 scripts/tests/two_host_nearby.py HOST LOCAL_IPV4 REMOTE_IPV4`.
+
 ## Architecture
 
 The networking system manages all device-to-device communication through a single service that handles connections, protocols, and state management.

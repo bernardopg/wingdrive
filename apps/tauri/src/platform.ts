@@ -44,6 +44,16 @@ let _isDragging = false;
  */
 export const platform: Platform = {
 	platform: 'tauri',
+	nearby: {
+		networks: () => invoke('nearby_networks'),
+		start: (bind, invite, title, update) => {
+			const events = new Channel<string[]>();
+			events.onmessage = update;
+			return invoke<void>('nearby_start', {bind, invite, title, events});
+		},
+		answer: (answer) => invoke('nearby_answer', {answer}),
+		copy: (text) => invoke('plugin:clipboard-manager|write_text', {text})
+	},
 	resolveSymlink: (path) =>
 		invoke<[string, boolean]>('resolve_symlink', {path}),
 	...(navigator.platform.startsWith('Linux')

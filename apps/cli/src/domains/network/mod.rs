@@ -1,4 +1,5 @@
 mod args;
+pub mod nearby;
 pub mod sync;
 
 pub use args::PairCmd;
@@ -62,6 +63,9 @@ pub enum NetworkCmd {
 	/// Send files to a paired device, or answer offers from one
 	#[command(subcommand)]
 	Wingdrop(WingdropCmd),
+	/// Exchange one file on a private LAN without pairing or a daemon
+	#[command(subcommand)]
+	Nearby(nearby::Nearby),
 }
 
 pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
@@ -298,6 +302,13 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 					);
 				}
 			});
+		}
+		NetworkCmd::Nearby(cmd) => {
+			nearby::run(
+				cmd,
+				matches!(ctx.format, crate::context::OutputFormat::Json),
+			)
+			.await?
 		}
 		NetworkCmd::Wingdrop(cmd) => run_wingdrop(ctx, cmd).await?,
 	}

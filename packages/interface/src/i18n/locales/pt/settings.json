@@ -172,6 +172,22 @@
 		"description": "Configure os serviços em segundo plano do daemon.",
 		"restartWarning": "Alterações nos serviços podem exigir reiniciar o daemon para ter efeito.",
 		"networking": "Rede",
+		"transport": "Transporte de rede",
+		"transports": {
+			"auto": "Automático",
+			"local-only": "Somente descoberta local",
+			"tailscale": "Tailscale",
+			"relay-only": "Somente relay"
+		},
+		"transportOffline": "A rede está offline. Inicie o Tailscale ou selecione Automático e reinicie o WingDrive.",
+		"transportHints": {
+			"auto": "Usa descoberta local, DNS público e relays.",
+			"local-only": "Descobre dispositivos via mDNS, sem DNS público nem relays.",
+			"tailscale": "Usa apenas sua rede Tailscale. Requer a CLI do Tailscale e a porta UDP 47691.",
+			"relay-only": "Usa descoberta pública e relays sem conexões diretas."
+		},
+		"peers": "Dispositivos do Tailscale",
+		"peersHint": "Informe os endereços IPv4 do Tailscale dos outros dispositivos, separados por vírgulas. Para parear, use um convite por QR Code.",
 		"networkingHint": "Ativar rede P2P e pareamento de dispositivos",
 		"volumeMonitoring": "Monitoramento de volumes",
 		"volumeMonitoringHint": "Monitorar volumes conectados e desconectados",

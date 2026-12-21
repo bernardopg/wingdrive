@@ -16,6 +16,7 @@ mod files;
 mod gvfs;
 mod keybinds;
 mod launch;
+mod nearby;
 #[cfg(target_os = "linux")]
 mod network_discovery;
 // Off Windows only the tests use it.
@@ -2366,7 +2367,7 @@ fn setup_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::
 			.item(&PredefinedMenuItem::select_all(app, None)?)
 			.build()?;
 
-		// Wingdrop sends files to a paired device. The drag demo is a prototype
+		// Wingdrop supports paired and one-time transfers. The drag demo is a prototype
 		// that only debug builds show.
 		let view_menu = SubmenuBuilder::new(app, "View");
 		#[cfg(debug_assertions)]
@@ -2573,6 +2574,9 @@ async fn open_library_request(socket_addr: &str, path: &Path) -> Result<serde_js
 /// through it too, so a command the frontend uses cannot go missing here.
 fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 	builder.invoke_handler(tauri::generate_handler![
+		nearby::nearby_networks,
+		nearby::nearby_start,
+		nearby::nearby_answer,
 		app_ready,
 		launch::take_open_requests,
 		launch::take_initial_open_request,
@@ -2735,6 +2739,7 @@ fn main() {
 		.manage(launch::PendingOpenRequests::new(launch_options.requests))
 		.manage(launch::StartHidden(launch_options.hidden.into()))
 		.manage(terminal::TerminalSessions::default())
+		.manage(nearby::Nearby::default())
 		.manage(notifications::Notifier::default())
 		.plugin(tauri_plugin_clipboard_manager::init())
 		.plugin(tauri_plugin_dialog::init())
@@ -3205,6 +3210,11 @@ fn release_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
 			tracing::info!(window = %label_clone, "Released {} subscriptions", count);
 		}
 	});
+	if label == "wingdrop" {
+		if let Some(nearby) = app.try_state::<nearby::Nearby>() {
+			nearby.close();
+		}
+	}
 	let closed = app
 		.state::<terminal::TerminalSessions>()
 		.close_window(label);

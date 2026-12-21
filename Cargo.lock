@@ -13010,6 +13010,7 @@ name = "wing-cli"
 version = "3.16.1"
 dependencies = [
  "anyhow",
+ "blake3",
  "chrono",
  "clap",
  "comfy-table",
@@ -13017,6 +13018,7 @@ dependencies = [
  "dirs",
  "indicatif",
  "inquire",
+ "iroh",
  "portable-pty",
  "qr2term",
  "reqwest",
@@ -13384,6 +13386,7 @@ dependencies = [
  "gtk",
  "image",
  "libc",
+ "netdev",
  "parking_lot 0.13.0",
  "portable-pty",
  "serde",
