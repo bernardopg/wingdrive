@@ -116,6 +116,21 @@ const { chromium } = require('playwright');
     console.log('Grid');
     await page.goto(base + location);
     await page.getByText('item-00000.txt', {exact: true}).waitFor({timeout: 90000});
+    const tree = page.getByRole('tree', {name: 'Folders'});
+    const computer = tree.getByRole('treeitem', {name: 'Computer', exact: true});
+    await tree.locator('[role="treeitem"][aria-selected="true"]').waitFor();
+    await page.getByRole('button', {name: 'Collapse all folders', exact: true}).focus();
+    await page.keyboard.press('Tab');
+    assert(await computer.evaluate(row => document.activeElement === row), 'Tab did not enter the sidebar tree');
+    await page.keyboard.press('ArrowLeft');
+    await tree.locator('[role="treeitem"][aria-expanded="false"]').first().waitFor();
+    assert.equal(await tree.getByRole('treeitem').count(), 1, 'Sidebar root did not collapse');
+    await page.keyboard.press('ArrowRight');
+    await tree.locator('[role="treeitem"][aria-selected="true"]').waitFor();
+    await page.keyboard.press('ArrowRight');
+    assert(await computer.evaluate(row => document.activeElement.parentElement.closest('[role="treeitem"]') === row),
+      'Right arrow did not focus a child folder');
+    assert.equal(await selected.count(), 0, 'Sidebar keys moved Explorer selection');
     assert((await files.count()) < 300, 'Grid mounted all files');
     await page.getByText('item-00001.txt', {exact: true}).click();
     await page.getByText('item-00003.txt', {exact: true}).click({modifiers: ['Control']});
@@ -307,7 +322,7 @@ const { chromium } = require('playwright');
       memoryBeforeMB: memoryBefore/1048576, memoryAfterMB: memoryAfter/1048576,
       browserPssBeforeMB: browserMemoryBefore.total/1048576, browserPssAfterMB: browserMemoryAfter.total/1048576,
       rendererPssBeforeMB: browserMemoryBefore.renderer/1048576, rendererPssAfterMB: browserMemoryAfter.renderer/1048576,
-      assertions: 'file icons, selection, range, keyboard, 10k virtualization, multi-sort, resize, tab history/selection/scroll, cross-tab file move, close/reopen, missing location'};
+      assertions: 'sidebar keyboard focus, file icons, selection, range, keyboard, 10k virtualization, multi-sort, resize, tab history/selection/scroll, cross-tab file move, close/reopen, missing location'};
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report, null, 2));
     assert(Number.isFinite(switchBudget) && switchBudget > 0 && switchMedian < switchBudget,
