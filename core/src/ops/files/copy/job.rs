@@ -885,6 +885,12 @@ impl JobHandler for FileCopyJob {
 			}
 		}
 
+		// Clients use the terminal job status as the receipt for a verified fetch.
+		if self.options.verify_checksum && copied_count == 0 && !failed_copies.is_empty() {
+			self.persist_job_state_to_db(&ctx).await?;
+			return Err(JobError::execution("No files could be copied and verified"));
+		}
+
 		// Phase 4: Complete
 		let final_elapsed = progress_aggregator.speed_tracker.lock().unwrap().elapsed();
 		let final_strategy_metadata = progress_aggregator

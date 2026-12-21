@@ -825,7 +825,7 @@ async fn test_watcher_content_links_reach_the_peer() -> anyhow::Result<()> {
 
 	// The file grows: the update must apply on Bob, not wait for a dependency.
 	std::fs::write(&path, "only seen by the watcher, now longer")?;
-	let grown = dir_entry(path)?;
+	let grown = dir_entry(path.clone())?;
 	adapter.update(&entry, &grown).await?;
 	assert!(
 		eventually(Duration::from_secs(30), || async {
@@ -833,6 +833,28 @@ async fn test_watcher_content_links_reach_the_peer() -> anyhow::Result<()> {
 		})
 		.await,
 		"Bob kept the first size of watched.txt"
+	);
+	let original = named().one(bob).await?.unwrap();
+	let renamed = fixture.path().join("renamed.txt");
+	std::fs::rename(&path, &renamed)?;
+	adapter
+		.move_entry(&entry, &path, &renamed, fixture.path())
+		.await?;
+	assert!(
+		eventually(Duration::from_secs(30), || async {
+			entities::entry::Entity::find_by_id(original.id)
+				.one(bob)
+				.await
+				.ok()
+				.flatten()
+				.is_some_and(|row| {
+					row.name == "renamed"
+						&& row.uuid == original.uuid
+						&& row.content_id == original.content_id
+				})
+		})
+		.await,
+		"Bob must see the new name on the original entry"
 	);
 	Ok(())
 }

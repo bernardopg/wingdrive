@@ -89,14 +89,35 @@ impl StagedReceive {
 	///
 	/// Call this only after the size and hash have been verified: the rename
 	/// replaces whatever is at the destination.
-	pub(crate) async fn commit(mut self, destination: &Path) -> std::io::Result<()> {
+	pub(crate) async fn commit(self, destination: &Path) -> std::io::Result<()> {
+		self.publish(destination, true).await
+	}
+
+	/// A verified pull must preserve a file created after its conflict check.
+	pub(crate) async fn publish(
+		mut self,
+		destination: &Path,
+		replace: bool,
+	) -> std::io::Result<()> {
 		fs::OpenOptions::new()
 			.write(true)
 			.open(&self.partial)
 			.await?
 			.sync_all()
 			.await?;
-		rename_replace(&self.partial, destination).await?;
+		if replace {
+			rename_replace(&self.partial, destination).await?;
+		} else {
+			let path = self.partial.clone();
+			let target = destination.to_owned();
+			tokio::task::spawn_blocking(move || {
+				tempfile::TempPath::try_from_path(path)?
+					.persist_noclobber(target)
+					.map_err(|e| e.error)
+			})
+			.await
+			.map_err(std::io::Error::other)??;
+		}
 		self.settled = true;
 		if let Some(entry) = self.journal_entry.take() {
 			let _ = fs::remove_file(entry).await;
@@ -271,6 +292,24 @@ pub(crate) mod tests {
 		})
 		.await;
 		assert!(!destination.exists());
+	}
+
+	#[tokio::test]
+	async fn verified_pull_preserves_a_late_destination() {
+		let dir = tempfile::tempdir().unwrap();
+		let destination = dir.path().join("file.bin");
+		let staged = StagedReceive::create(&destination, None).await.unwrap();
+		fs::write(staged.path(), b"received").await.unwrap();
+		fs::write(&destination, b"local").await.unwrap();
+		assert_eq!(
+			staged
+				.publish(&destination, false)
+				.await
+				.unwrap_err()
+				.kind(),
+			std::io::ErrorKind::AlreadyExists
+		);
+		assert_eq!(fs::read(destination).await.unwrap(), b"local");
 	}
 
 	#[tokio::test]

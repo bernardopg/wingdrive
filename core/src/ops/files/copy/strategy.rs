@@ -706,7 +706,7 @@ impl RemoteTransferStrategy {
 
 		file.flush().await?;
 		drop(file);
-		staged.commit(&final_dest_path).await?;
+		staged.publish(&final_dest_path, !verify_checksum).await?;
 
 		info!(
 			"PULL transfer completed: {} bytes from device:{} to {}",

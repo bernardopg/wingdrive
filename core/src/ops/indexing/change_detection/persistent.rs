@@ -231,6 +231,17 @@ impl DatabaseAdapter {
 		Ok(())
 	}
 
+	async fn sync_updated_entry(&self, after: &entities::entry::Model) {
+		if let Some(library) = self.context.get_library(self.library_id).await {
+			if let Err(e) = library
+				.sync_model_with_db(after, crate::infra::sync::ChangeType::Update, &self.db)
+				.await
+			{
+				tracing::warn!(entry_id = after.id, error = %e, "Failed to sync updated entry");
+			}
+		}
+	}
+
 	/// Applies `sign` (1 or -1) times the entry's share of the folder totals above
 	/// it, counting it once among its parent's children. Errors are logged, not
 	/// returned: stale totals must not fail the change itself.
@@ -434,15 +445,8 @@ impl ChangeHandler for DatabaseAdapter {
 
 		// Peers hold the entry as it was when it was created: a file still being written
 		// when the watcher saw it kept its partial size on every other device.
-		if let (Some(after), Some(library)) =
-			(&after, self.context.get_library(self.library_id).await)
-		{
-			if let Err(e) = library
-				.sync_model_with_db(after, crate::infra::sync::ChangeType::Update, &self.db)
-				.await
-			{
-				tracing::warn!(entry_id = after.id, error = %e, "Failed to sync updated entry");
-			}
+		if let Some(after) = &after {
+			self.sync_updated_entry(after).await;
 		}
 
 		Ok(())
@@ -502,6 +506,7 @@ impl ChangeHandler for DatabaseAdapter {
 			.await?
 		{
 			self.shift_entry_totals(&after, 1).await;
+			self.sync_updated_entry(&after).await;
 		}
 
 		Ok(())
