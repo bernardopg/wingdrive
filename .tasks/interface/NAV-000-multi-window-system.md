@@ -1,7 +1,7 @@
 ---
 id: NAV-000
 title: "Keep independent windows consistent"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: UI-000
 priority: Medium

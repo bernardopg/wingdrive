@@ -1,7 +1,7 @@
 ---
 id: NAV-001
 title: "Restore window geometry on available monitors"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: NAV-000
 priority: Medium

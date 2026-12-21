@@ -1,7 +1,7 @@
 ---
 id: TAURI-004
 title: "Explain Wingbot availability before use"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
@@ -48,3 +48,13 @@ The tracked fallback `@wingbot/api-client` returns empty data and successful no-
 ## Verification on 2026-12-21
 
 Six provider tests cover missing runtime, no library, disabled configuration, offline recovery and conversation flows. The fallback rejects all seven mutations. WINGBOT_LIVE=1 bun test apps/tauri/src/stubs/wingbot-live.test.js queries conversations and tasks only when the private client is present. This host skipped that test because the client is absent.
+
+## Contract verification on 2026-12-21
+
+Eight isolated Bun tests passed across the fallback, live probe and provider.
+The opt-in run now fails explicitly when the client is missing. The probe
+requires a seeded conversation and task for main on 127.0.0.1:19898 and
+checks IDs and fields used by the UI without printing content. Run
+`WINGBOT_LIVE=1 bun test apps/tauri/src/stubs/wingbot-live.test.js`.
+The sibling client was absent and the service refused the connection.
+The live acceptance item remains open.

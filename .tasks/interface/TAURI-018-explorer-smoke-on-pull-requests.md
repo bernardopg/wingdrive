@@ -1,7 +1,7 @@
 ---
 id: TAURI-018
 title: "Prove reliable Explorer CI coverage"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium

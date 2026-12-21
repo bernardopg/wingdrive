@@ -1,7 +1,7 @@
 ---
 id: NAV-003
 title: "Route native commands to the active window"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: NAV-000
 priority: Medium

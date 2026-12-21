@@ -1,7 +1,7 @@
 ---
 id: COV-01
 title: "Inventory testable production lines by component"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: High
