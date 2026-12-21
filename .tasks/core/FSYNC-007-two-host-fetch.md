@@ -50,3 +50,15 @@ renamed007.txt 3123593d-6cd2-4c45-a893-6383143b2827 21 ba2059062f75157053aeb2a64
 interrupted transfer failed without publishing a file
 interrupt007.bin 91e16093-129c-4528-a9d7-6c0139d5d0cf 268435456 a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484 repeat 0
 ```
+
+The replay passed again with ACT-002 enabled on both hosts. The new library used a fresh pair of device identities. The same-name, stale destination and interrupted transfer checks all passed with the same digests.
+
+```text
+library 92bc6b3c-984f-4429-b943-c5ad462ce230 sender d03360c4-f6ae-4c8f-965b-49b365517ccb receiver 8d2c328c-0f1e-473c-9a34-71222ec1c6c5
+offline search retained both entries and refused the write
+probe007.txt c510cf9d-d8ec-464d-b029-e6f7069bafd2 21 ba2059062f75157053aeb2a642b1103fca9a7b01e7c40a88195295f6a36eb38e repeat 0
+preserved stale destination f17426cc08ea58a20d34a183b23836b7a999a9d69d8ac05d3cd541bedd41821c
+renamed007.txt c510cf9d-d8ec-464d-b029-e6f7069bafd2 21 ba2059062f75157053aeb2a642b1103fca9a7b01e7c40a88195295f6a36eb38e repeat 0
+interrupted transfer failed without publishing a file
+interrupt007.bin 5f4f32c5-b5c8-4284-bd60-65af2aad8710 268435456 a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484 repeat 0
+```
