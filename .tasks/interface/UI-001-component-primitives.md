@@ -34,7 +34,7 @@ Build a complete set of reusable UI primitives in @wingdrive/primitives that fol
 - DropdownMenu (expanding, not overlay)
 - Button variants
 
-**In Progress:**
+**Shared controls:**
 - Dialog/Modal
 - Tooltip
 - Input variants
@@ -66,10 +66,10 @@ Build a complete set of reusable UI primitives in @wingdrive/primitives that fol
 - [x] Tooltip with proper positioning
 - [x] Input with validation states
 - [x] Form components (checkbox, radio, slider)
-- [ ] All components keyboard accessible
-- [ ] All components follow V2 rounded style
+- [x] All components keyboard accessible
+- [x] All components follow V2 rounded style
 - [x] Documented in Storybook or docs
 
 ## Verification on 2026-12-21
 
-The Dialog, controls and overlays suites exercise translated labels, pending submit, focus restoration, Escape, labelled switches, radio controls and slider keys. Usage guidance is in docs/ci/desktop-audit.md. A full component inventory still needs a keyboard and visual review.
+The Dialog, controls and overlays suites exercise translated labels, pending submit, focus restoration, Escape, labelled switches, radio controls and slider keys. Usage guidance is in docs/ci/desktop-audit.md. The shared controls audit on Linux covered native and Radix keyboard paths, button semantics, focus rings and rounded surfaces. The controls and overlays tests in packages/wingdrive-primitives/src/__tests__ exercise spinbutton editing, focus after clearing search, tab navigation and Shift+F10. A temporary Tauri fixture rendered production controls in light and Nord themes at 540 and 340 CSS pixels. ArrowUp changed 4 to 5 and Enter opened the editor. See PR #756. No screen reader or macOS result is claimed.

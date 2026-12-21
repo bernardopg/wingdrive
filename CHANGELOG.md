@@ -23,6 +23,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 - Explorer groups search filters, separates saved searches from collections and shows the direction of a folder mirror before you approve changes (#748).
 
 ### Fixed
+- Explorer restores the saved view and sort direction when you reopen a folder. Concurrent settings changes no longer overwrite one another. Use the keyboard to edit numeric controls, open context menus and move between tabs (#756).
 - Concurrent volume speed tests use separate files and leave existing temporary folders intact (#754).
 - Verified file copies now check the destination after a restart. Interrupted peer transfers report failure and preserve files that appeared during the transfer (#749).
 - Renaming an indexed file updates its name on connected peers without waiting for another scan (#749).

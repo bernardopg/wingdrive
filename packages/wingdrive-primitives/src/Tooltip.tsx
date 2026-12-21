@@ -63,7 +63,10 @@ export const Tooltip = ({ position = "bottom", ...props }: TooltipProps) => {
 				{props.asChild ? (
 					props.children
 				) : (
-					<span className={props.className}>{props.children}</span>
+					<span
+						tabIndex={typeof props.children === "string" ? 0 : undefined}
+						className={clsx("rounded-sm focus-visible:ring-2 focus-visible:ring-accent", props.className)}
+					>{props.children}</span>
 				)}
 			</TooltipPrimitive.Trigger>
 			<TooltipPrimitive.Portal>

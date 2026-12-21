@@ -1,4 +1,17 @@
 {
+	"controls": {
+		"close": "Fechar",
+		"cancel": "Cancelar",
+		"closeTab": "Fechar aba",
+		"search": "Buscar…",
+		"clear": "Limpar busca",
+		"showPassword": "Mostrar senha",
+		"hidePassword": "Ocultar senha",
+		"latest": "Ir para o mais recente",
+		"decrease": "Diminuir",
+		"increase": "Aumentar",
+		"value": "Valor"
+	},
 	"errorBoundary": {
 		"title": "Algo deu errado",
 		"message": "O aplicativo encontrou um erro. Tente reiniciá-lo.",

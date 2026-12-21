@@ -1,4 +1,17 @@
 {
+	"controls": {
+		"close": "Close",
+		"cancel": "Cancel",
+		"closeTab": "Close tab",
+		"search": "Search...",
+		"clear": "Clear Search",
+		"showPassword": "Show Password",
+		"hidePassword": "Hide Password",
+		"latest": "Jump to latest",
+		"decrease": "Decrease",
+		"increase": "Increase",
+		"value": "Value"
+	},
 	"errorBoundary": {
 		"title": "Something went wrong",
 		"message": "The application encountered an error. Please try restarting.",

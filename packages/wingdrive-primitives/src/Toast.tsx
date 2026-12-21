@@ -1,5 +1,6 @@
 "use client";
 
+import {useControlLabels} from "./ControlLabels";
 import {
 	CheckCircle,
 	type Icon,
@@ -113,6 +114,7 @@ const icons: Record<ToastType, Icon> = {
 
 const ToastComponent = forwardRef<HTMLDivElement, ToastProps>(
 	({closable = true, action, cancel, ...props}, ref) => {
+		const labels = useControlLabels();
 		const message =
 			typeof props.message === "function"
 				? props.message(props.id)
@@ -210,7 +212,9 @@ const ToastComponent = forwardRef<HTMLDivElement, ToastProps>(
 
 				{closable && (
 					<button
-						className="relative transition-colors before:absolute before:-inset-2 before:content-[''] hover:text-ink"
+						type="button"
+						aria-label={labels.close}
+						className="relative rounded-full focus-visible:ring-2 focus-visible:ring-accent transition-colors before:absolute before:-inset-2 before:content-[''] hover:text-ink"
 						onClick={() => {
 							props.onDismiss?.(props.id);
 							props.onClose?.({

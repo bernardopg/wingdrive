@@ -9,6 +9,11 @@ The Explorer is where you spend your day. It is built to be fast with a keyboard
 
 ## Views
 
+Explorer remembers your view and sort direction when you reopen a folder.
+In the tab bar, use Left and Right to move focus, Home and End to reach the
+first and last tabs, and Enter to switch. Shift+F10 opens the context menu
+on a focused menu trigger.
+
 | View | Best for |
 |---|---|
 | **Grid** | Mixed folders, with thumbnails and the Inspector beside them |

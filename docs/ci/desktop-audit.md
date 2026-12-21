@@ -156,3 +156,22 @@ and simulated the other desktop's write. It did not measure cloud delivery.
 For future changes to shared controls, rebuild both wingdrive-primitives and
 wingdrive-ai with Bun and check the committed dist directories. Test library
 actions with the library ID as the third argument to execute.
+
+## Keyboard and persistence checks for PR #756
+
+On Linux, run the controls, overlays, Dialog, Toast and layout files separately
+with Bun. Use Tab to reach the numeric value. Arrow keys step, Home and End
+reach the limits, Enter or Space starts editing, Escape cancels and Enter
+commits. Both keys restore focus. Tab leaves the field. Clearing a search
+returns focus to its input. Tab buttons skip disabled targets and close
+buttons during arrow navigation. Icon actions use the common controls catalog.
+
+The native test fixture used the production components in a Linux WebKit
+window with 540 and 340 pixel content widths. Inspect light and Nord colors,
+label wrapping, visible focus and the disabled states. The fixture is separate
+from the Explorer layout. This check does not certify screen reader output.
+
+Run the Explorer context test after changing view preferences. A saved store
+alone cannot prove the visible tab uses the restored values. For daemon
+preferences, run the concurrent settings test after any change to the
+read, modify and save sequence. Verify the saved fields after shutdown.

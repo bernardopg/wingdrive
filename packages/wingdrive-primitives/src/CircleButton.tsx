@@ -10,7 +10,7 @@ export const circleButtonStyles = cva(
 		"backdrop-blur-xl transition-[background-color,border-color,color,transform]",
 		"border border-app-line/50",
 		"rounded-full",
-		"active:scale-95",
+		"focus-visible:ring-2 focus-visible:ring-accent active:scale-95",
 	],
 	{
 		variants: {
@@ -66,7 +66,7 @@ export const CircleButton = forwardRef<HTMLButtonElement, CircleButtonProps>(
 			(active && activeAccent ? "accent" : active ? "active" : "default");
 
 		return (
-			<button
+			<button type="button"
 				ref={ref}
 				className={clsx(
 					circleButtonStyles({

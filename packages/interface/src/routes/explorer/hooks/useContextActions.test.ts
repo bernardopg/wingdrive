@@ -1,7 +1,8 @@
 import {describe, expect, mock, test} from 'bun:test';
 import {Lightning} from '@phosphor-icons/react';
 
-mock.module('@wingdrive/primitives', () => ({toast: {error: () => {}}}));
+const primitives = await import('@wingdrive/primitives');
+mock.module('@wingdrive/primitives', () => ({...primitives, toast: {error: () => {}}}));
 
 const {contextActionMenus} = await import('./useContextActions');
 

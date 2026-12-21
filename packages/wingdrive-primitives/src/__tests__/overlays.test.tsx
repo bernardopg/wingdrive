@@ -358,3 +358,20 @@ describe('Tabs and Collapsible', () => {
 		expect(screen.getByText('Hidden').className).toContain('overflow-hidden');
 	});
 });
+
+it('opens a context menu with Shift+F10 and activates a command with Enter', async () => {
+	const copy = mock(() => {});
+	render(
+		<ContextMenu.Root trigger={<div>Document</div>}>
+			<ContextMenu.Item label="Copy" onClick={copy} />
+		</ContextMenu.Root>
+	);
+	const target = screen.getByText('Document');
+	expect(target.tabIndex).toBe(0);
+	target.focus();
+	fireEvent.keyDown(target, {key: 'F10', shiftKey: true});
+	const item = await screen.findByRole('menuitem', {name: 'Copy'});
+	item.focus();
+	fireEvent.keyDown(item, {key: 'Enter'});
+	expect(copy).toHaveBeenCalledTimes(1);
+});

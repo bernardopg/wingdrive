@@ -54,7 +54,20 @@ const Root = ({
 		<RadixCM.Root onOpenChange={onOpenChange}>
 			<RadixCM.Trigger
 				asChild
-				onContextMenu={(e) => disabled && e.preventDefault()}
+				disabled={disabled}
+				tabIndex={disabled ? undefined : 0}
+				aria-haspopup="menu"
+				className="rounded-md focus-visible:ring-2 focus-visible:ring-accent"
+				onKeyDown={(event) => {
+					if (disabled || event.defaultPrevented || event.target !== event.currentTarget) return;
+					if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+					event.preventDefault();
+					event.stopPropagation();
+					const bounds = event.currentTarget.getBoundingClientRect();
+					event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+						bubbles: true, cancelable: true, clientX: bounds.left, clientY: bounds.bottom,
+					}));
+				}}
 			>
 				{trigger}
 			</RadixCM.Trigger>

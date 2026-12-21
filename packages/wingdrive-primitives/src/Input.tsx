@@ -1,5 +1,6 @@
 "use client";
 
+import {useControlLabels} from "./ControlLabels";
 import {
 	Eye,
 	EyeSlash,
@@ -197,6 +198,7 @@ interface PasswordInputProps extends InputProps {
 
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
 	(props, ref) => {
+		const labels = useControlLabels();
 		const [showPassword, setShowPassword] = useState(false);
 
 		const CurrentEyeIcon = showPassword ? EyeSlash : Eye;
@@ -215,7 +217,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
 						tabIndex={0}
 						onClick={() => setShowPassword(!showPassword)}
 						size="icon"
-						aria-label={showPassword ? "Hide Password" : "Show Password"}
+						aria-label={showPassword ? labels.hidePassword : labels.showPassword}
 						className={clsx(props.buttonClassnames)}
 					>
 						<CurrentEyeIcon className="!pointer-events-none size-4" />

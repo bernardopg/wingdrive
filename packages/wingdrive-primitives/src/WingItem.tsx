@@ -40,12 +40,12 @@ export const WingItem = forwardRef<HTMLButtonElement, WingItemProps>(
 		const Icon = isImageUrl ? null : icon;
 
 		return (
-			<button
+			<button type="button" aria-current={active || undefined}
 				ref={ref}
 				onClick={onClick}
 				onContextMenu={onContextMenu}
 				className={clsx(
-					"flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors relative cursor-default",
+					"focus-visible:ring-2 focus-visible:ring-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors relative cursor-default",
 					active
 						? "bg-sidebar-selected/30 text-sidebar-ink"
 						: "text-sidebar-inkDull",

@@ -9,6 +9,11 @@ O Explorer é onde você passa o dia. Ele foi criado para ser rápido com o tecl
 
 ## Visualizações
 
+O Explorer lembra a visualização e o sentido da ordenação ao reabrir uma pasta.
+Na barra de abas, mova o foco com as setas esquerda e direita. Use Home e End
+para chegar à primeira e à última aba e Enter para escolher a aba. Shift+F10
+abre o menu de contexto quando o controle correspondente está em foco.
+
 | Visualização | Ideal para |
 |---|---|
 | **Grade** | Pastas mistas, com miniaturas e o Inspector ao lado |

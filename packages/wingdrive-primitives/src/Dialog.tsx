@@ -1,5 +1,6 @@
 "use client";
 
+import {useControlLabels} from "./ControlLabels";
 import * as RDialog from "@radix-ui/react-dialog";
 import {X} from "@phosphor-icons/react";
 import {animated, useTransition} from "@react-spring/web";
@@ -213,6 +214,7 @@ export function Dialog<S extends FieldValues>({
 	invertButtonFocus,
 	...props
 }: DialogProps<S>) {
+	const labels = useControlLabels();
 	const pending = useRef(false);
 	const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
 	const submit = async (event: React.BaseSyntheticEvent, secondary = false) => {
@@ -247,7 +249,7 @@ export function Dialog<S extends FieldValues>({
 				onClick={typeof onCancelled === "function" ? onCancelled : undefined}
 				className={clsx(props.cancelDanger && "border-red-500 bg-red-500")}
 			>
-				{props.cancelLabel || "Cancel"}
+				{props.cancelLabel || labels.cancel}
 			</Button>
 		</RDialog.Close>
 	);
@@ -260,7 +262,7 @@ export function Dialog<S extends FieldValues>({
 				variant="gray"
 				onClick={typeof onCancelled === "function" ? onCancelled : undefined}
 			>
-				{props.closeLabel || "Close"}
+				{props.closeLabel || labels.close}
 			</Button>
 		</RDialog.Close>
 	);
@@ -443,7 +445,7 @@ export const DialogContent = ({
 		<DialogOverlay />
 		<RDialog.Content
 			className={clsx(
-				"fixed left-[50%] top-[50%] z-[100] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-app-line bg-app-dark-box p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg",
+				"fixed left-[50%] top-[50%] z-[100] grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-app-line bg-app-dark-box p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-lg",
 				className,
 			)}
 			{...props}
@@ -451,7 +453,7 @@ export const DialogContent = ({
 			{children}
 			<RDialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-ink-dull">
 				<X className="size-4" />
-				<span className="sr-only">Close</span>
+				<span className="sr-only">{useControlLabels().close}</span>
 			</RDialog.Close>
 		</RDialog.Content>
 	</DialogPortal>

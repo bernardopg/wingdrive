@@ -28,8 +28,9 @@ export function ShinyToggle<T extends string>({
 				<button
 					key={option.value}
 					type="button"
+					aria-pressed={value === option.value}
 					onClick={() => onChange(option.value)}
-					className="relative px-3 py-1.5 text-sm font-medium transition-colors"
+					className="focus-visible:ring-2 focus-visible:ring-accent relative rounded-full px-3 py-1.5 text-sm font-medium transition-colors"
 				>
 					{value === option.value && (
 						<motion.div
