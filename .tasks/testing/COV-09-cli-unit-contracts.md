@@ -1,7 +1,7 @@
 ---
 id: COV-09
 title: "Verify CLI argument and output contracts"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium
