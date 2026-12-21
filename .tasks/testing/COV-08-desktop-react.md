@@ -1,14 +1,14 @@
 ---
 id: COV-08
 title: "Exercise Explorer and sidebar behavior through React"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: COV-00
 priority: Medium
 milestone: M3
 sprint: S13
 tags: [coverage, testing, desktop, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.3
 depends_on: [COV-01]
 ---
@@ -23,7 +23,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Check keyboard navigation, stale selections and error recovery. Publish the interface report against the 60% target.
+- [x] Check keyboard navigation, stale selections and error recovery. Publish the interface report against the 60% target.
 
 ## Engineering notes and existing criteria
 
@@ -39,15 +39,43 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 - [x] Cobrir seleção, expansão, navegação, busca, filtros e eventos que invalidam queries.
 - [x] Testar copiar/recortar/colar, confirmação de exclusão e erros no nível de hooks; restauração de foco segue coberta pelos testes existentes de seleção/foco, sem smoke novo.
-- [ ] Validar labels acessíveis e catálogos en/pt; executar testes com mocks isolados por processo. (Paridade en/pt coberta por `catalogParity.test.ts`; faltam asserções dedicadas de labels/ARIA e smoke isolado.)
+- [x] Validar labels acessíveis e catálogos en/pt; executar testes com mocks isolados por processo.
 
 ## Acceptance Criteria
 
 - [x] Interface packages/interface atinge pelo menos 60% das linhas instrumentadas.
-- [ ] Módulos alterados alcançam 80% e testes verificam interações visíveis, não somente snapshots.
-- [ ] Smoke de Explorer/sidebar usa web UI e daemon isolado; testes nativos ficam com COV-07.
+- [x] Módulos alterados alcançam 80% e testes verificam interações visíveis, não somente snapshots.
+- [x] Smoke de Explorer/sidebar usa web UI e daemon isolado; testes nativos ficam com COV-07.
 
 ## Evidence
+
+### 2026-12-21, #764, Linux x86_64 and Bun 1.4.5
+
+On 0ad1bf633, the sidebar folder tree had zero tab stops. ArrowLeft could
+not collapse Computer. The new FolderTree.test.tsx covers both locales,
+selection after navigation, arrow keys, Home, End, Space, Enter, pointer
+activation and a new tab. SelectionContext.test.tsx clears stale selection
+on library changes. The missing-directory alert survived a refetch and
+returned to Overview in scripts/release/explorer.cjs.
+
+scripts/coverage-frontend.sh and scripts/coverage-report.py measured
+31,320/46,147 interface lines before and 31,369/46,177 after (67.9%,
+target 60%). FolderTree.tsx rose from 209/231 to 258/261. The full
+frontend collector ran 162 isolated files plus mobile, with 1,312 passes,
+no failures and one private Wingbot skip. Both runs logged 23 React act
+warnings, five unsupported stylesheet loads and one missing canvas context
+in DOM fixtures, plus 19 simulated errors and four malformed JSON exceptions.
+The new tree suite produced no warnings.
+
+The web build used the isolated 3.16.1 Linux server and Chromium. An RPC-only
+proxy missed the move completion event. Forwarding /events as well restored
+the flow. With coverage running concurrently the tab median was 89.6 ms.
+The standalone smoke passed at 68.6 ms (75 ms budget, 100 switches, 15 tabs)
+with 10,003 items and 61 mounted grid rows. All six expected RPC errors
+were classified. The local server logged one new configuration, 13 closed
+task channels and a separate volume initialization failure from a disconnected
+FUSE mount (BUGS.md). The browser test passed without volume enumeration.
+The production web build warned about chunks larger than 500 kB.
 
 ### 2026-11-14, branch `fix/m2-close`
 

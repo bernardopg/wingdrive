@@ -114,3 +114,17 @@ The report step rejected a missing artifact and a stale revision before
 publication. The standalone tests also cover empty and truncated files,
 digest mismatches and unexpectedly small denominators. The floors remain
 unchanged. A new scheduled run is still required to verify publication.
+
+## Shared package pull request gate, 2026-12-21, #764
+
+On c5b1de995 the Linux PR commands ran the shared list once under Bun 1.4.5,
+checked each expected LCOV, merged tracked package sources and checked
+the revision and floors against 0ad1bf633. Interface covered 31,369/46,177,
+ts-client 1,799/1,926 and the remaining packages 6,919/6,921. The changed
+line check passed 32/32 against 80%. See scripts/ci-frontend-tests.txt
+for the common list used by Windows, Linux and scheduled coverage.
+
+All 72 Python tests passed, including fixtures for a missing shared report,
+an uncovered package, a below-floor result and rejection of a partial report
+by the full gate. The shared check does not measure Rust or mobile. The
+desktop target and complete main publication are still open.
