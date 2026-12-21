@@ -85,5 +85,28 @@ Wingdrop sends files to a paired device:
 ```bash
 wing network wingdrop send <device-id> ./photo.jpg
 ```
+### Send one file without pairing
 
-File sync between devices, public sharing links and Wingdrop to nearby unpaired devices are planned for milestone M4.
+On the receiver, choose an unused output path. Replace the example addresses with
+the private IPv4 address of each computer on your LAN.
+
+```bash
+wing network nearby receive --bind 192.168.1.20 --output ./photo.jpg
+```
+
+Share the invitation directly with the sender. On the sender, run
+
+```bash
+wing network nearby send --bind 192.168.1.10 "INVITATION" ./photo.jpg
+```
+
+Check the name and size, then enter the 16-character code from the sender’s screen
+on the receiver. Type `decline` to refuse. The invitation expires after 90 seconds.
+Each retry requires a new invitation. Neither computer joins a library.
+
+## Private networking
+
+In Settings, Services, choose Tailscale and enter the other devices’ Tailscale IPv4
+addresses on each device. Allow UDP 47691, restart WingDrive and pair by QR code.
+This mode disables public discovery and iroh relays. If Tailscale stops, restart it
+or explicitly switch to Automatic and restart WingDrive.

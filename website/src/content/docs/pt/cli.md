@@ -85,6 +85,9 @@ wing network pair generate
 wing network pair join "<12 words>"
 wing network devices
 wing network wingdrop send <device-id> ./file
+wing network nearby receive --bind 192.168.1.20 --output ./file
+wing network nearby send --bind 192.168.1.10 "<invite>" ./file
+wing settings set --network-transport tailscale --tailscale-peers 100.64.0.2
 wing network sync libraries "iPhone"      # bibliotecas de um dispositivo pareado
 wing network sync setup "iPhone"          # compartilha a biblioteca atual com ele
 wing devices rename "Desktop do escritório"

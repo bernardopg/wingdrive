@@ -1,14 +1,14 @@
 ---
 id: NET-004
 title: "Verify private-network peer routing"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: NET-000
 priority: Medium
 tags: [networking, tailscale, p2p, discovery]
 milestone: M4
 sprint: S09
-last_updated: 2026-12-14
+last_updated: 2026-12-20
 whitepaper: Section 4.5
 depends_on: [FSYNC-007]
 ---
@@ -21,7 +21,7 @@ Prerequisites: [FSYNC-007](../core/FSYNC-007-two-host-fetch.md).
 
 ## Acceptance test
 
-- [ ] Switch routes during a fetch. Verify one peer identity and one digest. Removing the route must surface offline state without silently publishing a service.
+- [x] Switch routes during a fetch. Verify one peer identity and one digest. Removing the route must surface offline state without silently publishing a service.
 
 ## Engineering notes and existing criteria
 
@@ -76,10 +76,33 @@ When two nodes are on the same Tailscale network, direct UDP connectivity alread
 
 ## Acceptance Criteria
 
-- [ ] A `network_transport` config option exists with `auto`, `tailscale`, `local-only`, and `relay-only` modes.
-- [ ] In `tailscale` mode, iroh relay servers are disabled and pkarr/DNS discovery is skipped.
-- [ ] A `TailscaleDiscovery` implementation queries the Tailscale local API for peers.
-- [ ] Two WingDrive nodes on the same tailnet can discover and connect to each other using Tailscale discovery without iroh relays.
-- [ ] The network settings UI exposes the transport mode option.
-- [ ] Pairing works correctly in tailscale mode (mDNS or Tailscale discovery path).
+- [x] A `network_transport` config option exists with `auto`, `tailscale`, `local-only`, and `relay-only` modes.
+- [x] In `tailscale` mode, iroh relay servers are disabled and pkarr/DNS discovery is skipped.
+- [x] A `TailscaleDiscovery` implementation queries the Tailscale local API for peers.
+- [x] Two WingDrive nodes on the same tailnet can discover and connect to each other using Tailscale discovery without iroh relays.
+- [x] The network settings UI exposes the transport mode option.
+- [x] Pairing works correctly in tailscale mode (mDNS or Tailscale discovery path).
 - [ ] Graceful fallback: if Tailscale is not running, warn the user and suggest switching to `auto` mode.
+
+## Verification, 2026-12-20
+
+Use Linux debug builds and `python3 scripts/tests/two_host_fetch.py HOST --private`
+on two physical hosts sharing a LAN and a tailnet. Use isolated profiles and enable
+volume detection so the indexer can attach its source location.
+
+At 460eccd47 the hosts paired from a QR invitation using only their configured
+Tailscale addresses on UDP 47691. Neither endpoint reported an iroh relay.
+The receiver kept both indexed entries while offline and refused the write.
+Stopping the source during a 256 MiB fetch left no partial file. Restarting in
+local-only mode preserved both endpoint IDs and the library ID. The retry copied
+268435456 bytes and a repeat copied zero. The same renamed file on both routes
+had SHA-256 ba2059062f75157053aeb2a642b1103fca9a7b01e7c40a88195295f6a36eb38e.
+
+A missing Tailscale client exposed a second networking startup attempt that
+terminated the daemon before local RPC started. Revision 5e6b43ee9 skips that retry.
+The replay hides the executable only from the test instance. It does not stop the
+host VPN. The transport changes on restart and an interrupted job requires a retry.
+
+The settings suite passed 11 tests, including Portuguese transport selection,
+peer deduplication and the offline warning. Inspected static renders at 390 and
+540 pixels. The two-host replay covers Linux IPv4, not other operating systems.
