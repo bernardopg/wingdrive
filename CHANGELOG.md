@@ -43,6 +43,8 @@ Explorer and the CLI can find related local files even when the filename lacks t
 
 ### Added
 
+- Choose how WingDrive finds peers in Services. Tailscale mode uses the private addresses you specify and stays offline if the VPN is unavailable (#750).
+- Send one file between nearby computers with `wing network nearby`. Confirm the sender with a one-time code without pairing or sharing a library (#750).
 - Choose Similar names and text in Explorer or use `wing search files invoice --mode semantic` to search indexed names and, with deep indexing, supported text. WingDrive reuses vectors stored in the library (SEARCH-003, #729).
 
 ## 3.15.0 — 2026-12-14

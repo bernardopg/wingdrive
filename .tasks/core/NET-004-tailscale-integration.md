@@ -82,7 +82,7 @@ When two nodes are on the same Tailscale network, direct UDP connectivity alread
 - [x] Two WingDrive nodes on the same tailnet can discover and connect to each other using Tailscale discovery without iroh relays.
 - [x] The network settings UI exposes the transport mode option.
 - [x] Pairing works correctly in tailscale mode (mDNS or Tailscale discovery path).
-- [ ] Graceful fallback: if Tailscale is not running, warn the user and suggest switching to `auto` mode.
+- [x] Graceful fallback: if Tailscale is not running, warn the user and suggest switching to `auto` mode.
 
 ## Verification, 2026-12-20
 
@@ -106,3 +106,8 @@ host VPN. The transport changes on restart and an interrupted job requires a ret
 The settings suite passed 11 tests, including Portuguese transport selection,
 peer deduplication and the offline warning. Inspected static renders at 390 and
 540 pixels. The two-host replay covers Linux IPv4, not other operating systems.
+
+The full replay passed again at 5e6b43ee9. With the Tailscale client hidden,
+local RPC still returned the saved transport and reported networking stopped,
+no addresses and no relay. The 256 MiB retry matched SHA-256
+a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484.
