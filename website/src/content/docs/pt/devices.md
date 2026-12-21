@@ -85,5 +85,28 @@ O Wingdrop envia arquivos para um dispositivo emparelhado:
 ```bash
 wing network wingdrop send <device-id> ./photo.jpg
 ```
+### Enviar um arquivo sem emparelhar
 
-A sincronização de arquivos entre dispositivos, os links públicos de compartilhamento e o Wingdrop para dispositivos próximos não emparelhados estão planejados para o marco M4.
+No computador que recebe o arquivo, escolha um caminho que ainda não exista.
+Substitua os endereços de exemplo pelo IPv4 privado de cada computador na rede local.
+
+```bash
+wing network nearby receive --bind 192.168.1.20 --output ./foto.jpg
+```
+
+Compartilhe o convite diretamente com quem envia o arquivo. Na origem, execute
+
+```bash
+wing network nearby send --bind 192.168.1.10 "CONVITE" ./foto.jpg
+```
+
+Confira o nome e o tamanho do arquivo. No destino, digite o código de 16 caracteres
+exibido na origem. Para recusar, digite `decline`. O convite expira em 90 segundos.
+Cada tentativa exige um novo convite. Nenhum computador ganha acesso à biblioteca.
+
+## Rede privada
+
+Em Configurações, Serviços, selecione Tailscale e informe em cada dispositivo os IPv4
+do Tailscale dos demais. Libere a porta UDP 47691, reinicie o WingDrive e emparelhe
+por QR Code. Esse modo desativa a descoberta pública e os relays do iroh. Se o Tailscale
+parar, inicie-o novamente ou escolha Automático e reinicie o WingDrive.

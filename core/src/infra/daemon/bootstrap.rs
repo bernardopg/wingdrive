@@ -40,8 +40,9 @@ pub async fn start_server_until(
 		.await
 		.map_err(|e| format!("Failed to create core: {}", e))?;
 
-	// Initialize networking if enabled
-	if enable_networking {
+	// Core already attempted the configured transport. Keep local RPC available
+	// when it failed so the user can change settings without editing files.
+	if enable_networking && core.services.networking().is_some() {
 		core.init_networking()
 			.await
 			.map_err(|e| format!("Failed to initialize networking: {}", e))?;
@@ -53,7 +54,10 @@ pub async fn start_server_until(
 	info!("Starting WingDrive daemon");
 	info!("Data directory: {:?}", data_dir);
 	info!("Socket address: {}", socket_addr);
-	info!("Networking enabled: {}", enable_networking);
+	info!(
+		"Networking running: {}",
+		core.services.networking().is_some()
+	);
 
 	let mut server = RpcServer::new(socket_addr, core.clone());
 

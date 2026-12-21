@@ -72,6 +72,7 @@ impl TestConfigBuilder {
 				recovery_enabled: false,
 				statistics_listener_enabled: false,
 				auto_mount_removable: false,
+				..Default::default()
 			},
 			proxy_pairing: wing_core::config::app_config::ProxyPairingConfig::default(),
 			wingbot: wing_core::config::app_config::WingbotConfig::default(),

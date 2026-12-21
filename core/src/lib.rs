@@ -341,6 +341,7 @@ impl Core {
 					device.clone(),
 					services.key_manager.clone(),
 					config.read().await.data_dir.clone(),
+					&service_config,
 				)
 				.await
 			{
@@ -354,7 +355,8 @@ impl Core {
 						}
 						Err(e) => {
 							error!("Failed to start networking service: {}", e);
-							// Continue without networking
+							// Never register a failed endpoint as an online sync or pairing service.
+							services.networking = None;
 						}
 					}
 
@@ -540,6 +542,7 @@ impl Core {
 					self.device.clone(),
 					self.services.key_manager.clone(),
 					data_dir,
+					&self.config.read().await.services,
 				)
 				.await?;
 
