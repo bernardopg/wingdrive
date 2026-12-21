@@ -195,3 +195,15 @@ fn library_action_preserves_nested_paths_and_unicode_names() {
 	);
 	assert_eq!(payload, input);
 }
+
+#[test]
+fn mobile_model_only_seeds_the_first_launch() {
+	let dir = std::env::temp_dir().join(format!("wing-mobile-{}", uuid::Uuid::new_v4()));
+	std::fs::create_dir(&dir).unwrap();
+	let model = Some("Android phone".to_owned());
+	assert_eq!(super::initial_device_name(&dir, model.clone()), model);
+	assert_eq!(super::initial_device_name(&dir, None), None);
+	std::fs::write(dir.join("device.json"), r#"{"name":"My phone"}"#).unwrap();
+	assert_eq!(super::initial_device_name(&dir, model), None);
+	std::fs::remove_dir_all(dir).unwrap();
+}

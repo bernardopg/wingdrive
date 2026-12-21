@@ -50,6 +50,30 @@ changing project code. This occurred while installing NDK `27.1.12297006` in
 
 Local builds use the `mobile-dev` Cargo profile (no LTO, 16 codegen units), which `just mobile-install-android` selects through `WING_ANDROID_PROFILE`. Release builds keep the `release` profile.
 
+### Verify Android artifacts
+
+The Gradle job checks the merged release manifest and the manifest inside the APK. Both must
+disable backup, omit debug mode, microphone recording and overlay access, and allow the camera
+on current devices. To repeat the release check, use JDK 17 and set `ANDROID_HOME` to the SDK
+with command-line tools and build tools installed.
+
+```bash
+python3 -m unittest scripts.tests.test_android_artifacts
+python3 scripts/release/android_artifacts.py WingDrive-3.16.1-android-arm64-v8a.apk \
+  --version 3.16.1 --code 3160199 --bundle WingDrive-3.16.1-android.aab
+```
+
+The optional `--bundle` flag enables signature checks for both files. The verifier compares
+the APK signer and each signed bundle payload entry with the public certificate from the
+3.16.0 and 3.16.1 GitHub releases. An unexpected fingerprint blocks publication. Check the
+keystore selection and the update path for existing installations before changing the pin.
+
+For an isolated upgrade test, build twice with `-Pwingdrive.applicationIdSuffix=.review`,
+one temporary key and increasing version codes. Create a named library, open the QR scanner
+and grant camera access. Install the second APK with `adb install -r` without clearing data.
+Check that the library still opens and that Android reports the new version code. Keep
+test keys outside the checkout and discard them after the test.
+
 ## Emulator or device
 
 Use the emulator for UI and logic work. It boots in seconds with KVM, and agents can drive it through the `mobile-mcp` server. The emulator sits behind NAT at `10.0.2.x`, so local network discovery and pairing with a desktop on the LAN do not work there. Its camera is a virtual scene, so test QR pairing on a device.
