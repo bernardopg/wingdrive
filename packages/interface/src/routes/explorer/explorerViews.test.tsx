@@ -60,6 +60,12 @@ async function explore(options: {daemon?: ReturnType<typeof library>; platform?:
 	return {view, daemon};
 }
 
+// The layout fixture gives each toolbar item the entire window width.
+async function openTool(name: string) {
+	await click(button('More'));
+	await click(byRole('menuitem', name));
+}
+
 const item = (file: File) => document.body.querySelector<HTMLElement>(`[data-file-id="${file.id}"]`)!;
 /** The grid puts its mouse handlers on the card inside the draggable wrapper. */
 const card = (file: File) => item(file).lastElementChild as HTMLElement;
@@ -349,9 +355,9 @@ test('the collection editor saves selected entry UUIDs without touching the file
 	});
 	await explore({daemon});
 	await click(card(beach));
-	await click(button('Searches and collections'));
-	await waitForText('Save current search');
-	await typeText(document.querySelector('input[placeholder="New name"]')!,'Trips');
+	await openTool('Searches and collections');
+	await waitForText('Create collection with 1 item');
+	await typeText(document.querySelector('input[aria-label="Collection name"]')!,'Trips');
 	await click(button('Create collection with 1 item'));
 	await waitFor(()=>daemon.callsTo('action:search.save_workspace.input').length===1,'collection update');
 	expect(daemon.callsTo('action:search.save_workspace.input')[0]).toMatchObject({collections:[{name:'Trips',members:[beach.id]}]});
@@ -365,7 +371,7 @@ test('a missing saved scope cannot dispatch a library-wide search', async () => 
 		}
 	});
 	await explore({daemon});
-	await click(button('Searches and collections'));
+	await openTool('Searches and collections');
 	await waitForText('Receipts');
 	await click(button(/Receipts/));
 	await waitForText('Check the search');
@@ -384,7 +390,7 @@ test('restoring a saved query pins its folder and uses its filters and ordering'
 		'query:search.results':{phase:'Complete',revision:1,output:{files:[beach],total_found:1,facets:{file_types:{jpg:1}}}}
 	});
 	await explore({daemon});
-	await click(button('Searches and collections'));
+	await openTool('Searches and collections');
 	await waitForText('Travel');
 	await click(button(/Travel/));
 	await waitForText('1 result');
@@ -425,7 +431,7 @@ for (const remove of [false, true]) {
 		};
 		const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
 		await explore({daemon});
-		await click(button('Folder mirrors'));
+		await openTool('Folder mirrors');
 		await waitForText('shared-plan');
 		expect(document.body.textContent).toContain('old.txt');
 		expect(daemon.callsTo('action:sync.mirror.input')).toHaveLength(0);
@@ -451,7 +457,7 @@ test('mirror status reconstructs progress and targets the active plan for cancel
 	};
 	const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
 	await explore({daemon});
-	await click(button('Folder mirrors'));
+	await openTool('Folder mirrors');
 	await waitForText('running-plan');
 	const progress = document.querySelector('section[aria-label="Folder mirrors"] progress');
 	expect(progress?.getAttribute('value')).toBe('2');
@@ -476,7 +482,7 @@ test('a verified mirror can opt into new-file scheduling without granting cleanu
 	};
 	const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
 	await explore({daemon});
-	await click(button('Folder mirrors'));
+	await openTool('Folder mirrors');
 	await waitForText('Schedule new files');
 	expect(daemon.callsTo('action:sync.mirror.input')).toHaveLength(0);
 	await click(button('Save schedule'));
@@ -499,7 +505,7 @@ test('a conflict preview displays both digests and the unique retention path', a
 	};
 	const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
 	await explore({daemon});
-	await click(button('Folder mirrors'));
+	await openTool('Folder mirrors');
 	await waitForText('abc123');
 	expect(document.body.textContent).toContain('def456');
 	expect(document.body.textContent).toContain('.wing-undo-mirror-current/old-3');

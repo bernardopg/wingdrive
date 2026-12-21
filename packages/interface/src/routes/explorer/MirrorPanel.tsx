@@ -1,3 +1,14 @@
+import {
+	ArrowRight,
+	CaretDown,
+	CheckCircle,
+	ClockCounterClockwise,
+	File,
+	Folder,
+	FolderOpen,
+	Plus,
+	Warning
+} from '@phosphor-icons/react';
 import type {MirrorCommand, MirrorView} from '@wingdrive/ts-client';
 import {useState} from 'react';
 import {
@@ -6,8 +17,27 @@ import {
 	useWingDriveClient
 } from '../../contexts/WingDriveContext';
 import {useTranslation} from '../../i18n';
+import {ExplorerDialog} from './ExplorerDialog';
 
 type Send = (command: MirrorCommand) => void;
+
+function Endpoint({path, label}: {path: string; label: string}) {
+	return (
+		<div title={path}>
+			<Folder
+				weight="duotone"
+				size={34}
+				className="text-accent shrink-0"
+			/>
+			<div className="min-w-0">
+				<div className="subtle">{label}</div>
+				<div className="truncate text-sm font-semibold">
+					{path.split(/[\\/]/).filter(Boolean).pop() || path}
+				</div>
+			</div>
+		</div>
+	);
+}
 
 function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 	const {t} = useTranslation('explorer');
@@ -20,21 +50,43 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 	const [restore, setRestore] = useState<string>();
 	const [forget, setForget] = useState(false);
 	return (
-		<article className="border-sidebar-line space-y-2 border-t py-3">
-			<div className="flex flex-wrap items-center gap-2 font-medium break-all">
-				<bdi>{row.source}</bdi>
-				<span aria-hidden>→</span>
-				<bdi>{row.target}</bdi>
+		<article className="space-y-3">
+			<div className="direction">
+				<Endpoint path={row.source} label={t('mirror.left')} />
+				<ArrowRight size={19} className="text-sidebar-ink-dull" />
+				<Endpoint path={row.target} label={t('mirror.right')} />
 			</div>
-			<p className="text-sidebar-ink-dull text-xs break-all">
-				{id} · {t('mirror.generation', {number: row.generation})}
-			</p>
-
+			<details className="subtle break-all">
+				<summary>
+					{t('mirror.generation', {number: row.generation})} ·{' '}
+					{t('mirror.identifiers')}
+				</summary>
+				<p>
+					{t('mirror.left')} <bdi>{row.source}</bdi>
+				</p>
+				<p>
+					{t('mirror.right')} <bdi>{row.target}</bdi>
+				</p>
+				<p>
+					{t('mirror.pairId')} <code>{id}</code>
+				</p>
+				{plan && (
+					<p>
+						{t('mirror.plan')} <code>{plan}</code>
+					</p>
+				)}
+			</details>
 			{row.policy && (
 				<div className="space-y-2">
-					<p className="text-xs">
-						{t('mirror.total', {bytes: row.verified_bytes})}
-					</p>
+					{!plan && (
+						<p className="subtle flex items-center gap-1.5">
+							<CheckCircle
+								size={15}
+								className="text-emerald-500"
+							/>
+							{t('mirror.total', {bytes: row.verified_bytes})}
+						</p>
+					)}
 					{row.policy.minutes > 0 && (
 						<p>
 							{row.enabled
@@ -111,10 +163,20 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 						</details>
 					)}
 					{conflicts.length > 0 && (
-						<div className="border-sidebar-line space-y-1 rounded-md border p-2">
-							<strong>
-								{t('mirror.review', {count: conflicts.length})}
-							</strong>
+						<details className="review">
+							<summary>
+								<Warning
+									size={17}
+									weight="fill"
+									className="text-amber-500"
+								/>
+								<strong>
+									{t('mirror.review', {
+										count: conflicts.length
+									})}
+								</strong>
+								<CaretDown size={14} className="ml-auto" />
+							</summary>
 							<p className="text-xs">{t('mirror.protected')}</p>
 							<ul className="max-h-40 overflow-auto text-xs break-all">
 								{conflicts.map((c) => (
@@ -150,7 +212,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 									</li>
 								))}
 							</ul>
-						</div>
+						</details>
 					)}
 				</div>
 			)}
@@ -204,6 +266,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 					className="flex flex-wrap items-center gap-2"
 				>
 					<button
+						className="primary"
 						disabled={!row.enabled}
 						onClick={() => send({Plan: {id}})}
 					>
@@ -249,10 +312,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 				</fieldset>
 			)}
 			{plan && (
-				<div className="space-y-2">
-					<p className="text-xs break-all">
-						{t('mirror.plan')} <code>{plan}</code>
-					</p>
+				<div className="space-y-3">
 					{summary && (
 						<>
 							<p>
@@ -263,25 +323,44 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 									conflicts: summary.conflicts
 								})}
 							</p>
-							<ul className="max-h-40 overflow-auto text-xs">
+							<ul className="changes">
 								{summary.operations
 									.slice(0, limit)
 									.map((op) => (
-										<li
-											key={op.path}
-											className="flex flex-wrap justify-between gap-2 py-1"
-										>
-											<bdi className="break-all">
-												{op.path}
+										<li key={op.path}>
+											<File
+												size={16}
+												className="text-sidebar-ink-dull"
+											/>
+											<bdi title={op.path}>
+												{typeof op.change !==
+													'string' &&
+												op.change.Excluded ===
+													'local undo storage'
+													? t('mirror.storage')
+													: op.path}
 											</bdi>
-											<span>
+											<span
+												className={
+													op.change === 'Replace'
+														? 'text-amber-600'
+														: op.change === 'Copy'
+															? 'text-accent'
+															: 'text-sidebar-ink-dull'
+												}
+											>
 												{typeof op.change === 'string'
 													? t(
 															`mirror.changes.${op.change}`
 														)
 													: t('mirror.excluded')}{' '}
-												· {op.previous_bytes} →{' '}
-												{op.bytes} B
+												{op.change === 'Replace'
+													? ` · ${op.previous_bytes} → ${op.bytes} B`
+													: op.change === 'Copy'
+														? ` · ${op.bytes} B`
+														: op.change === 'Remove'
+															? ` · ${op.previous_bytes} B`
+															: null}
 											</span>
 										</li>
 									))}
@@ -291,13 +370,13 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 									{t('mirror.more')}
 								</button>
 							)}
-							<p className="text-xs">
+							<p className="subtle">
 								{t('mirror.retention', {
 									bytes: summary.bytes_to_retain
 								})}
 							</p>
 							{summary.replacements > 0 && (
-								<label className="block">
+								<label className="flex items-start gap-1">
 									<input
 										type="checkbox"
 										checked={resolve}
@@ -309,7 +388,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 								</label>
 							)}
 							{summary.removals > 0 && (
-								<label className="block">
+								<label className="flex items-start gap-1">
 									<input
 										type="checkbox"
 										checked={remove}
@@ -321,7 +400,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 								</label>
 							)}
 							<button
-								className="bg-accent mr-2 text-white"
+								className="primary mr-2"
 								disabled={
 									busy ||
 									(summary.replacements > 0 && !resolve) ||
@@ -345,8 +424,12 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 				</div>
 			)}
 			{row.history.length > 0 && (
-				<details>
+				<details className="tool-row">
 					<summary className="cursor-pointer">
+						<ClockCounterClockwise
+							className="mr-1 inline"
+							size={16}
+						/>{' '}
 						{t('mirror.history')}
 					</summary>
 					{row.history.map((h) => (
@@ -450,17 +533,11 @@ export function MirrorPanel({
 	};
 	const busy = !!data?.mirrors.some((r) => r.running);
 	return (
-		<section
-			aria-label={t('mirror.title')}
-			className="border-sidebar-line bg-sidebar-box/30 text-sidebar-ink [&_button]:border-sidebar-line [&_input[type=text]]:bg-app max-h-[60vh] shrink-0 space-y-3 overflow-auto border-b p-4 text-sm [&_button]:rounded-md [&_button]:border [&_button]:px-2 [&_button]:py-1 [&_button:disabled]:opacity-50 [&_input[type=text]]:w-full [&_input[type=text]]:rounded-md [&_input[type=text]]:p-2"
+		<ExplorerDialog
+			title={t('mirror.title')}
+			icon={<FolderOpen size={21} />}
+			close={close}
 		>
-			<div className="flex justify-between">
-				<strong>{t('mirror.title')}</strong>
-				<button onClick={close}>
-					{t('search.libraryTools.close')}
-				</button>
-			</div>
-			<p className="text-sidebar-ink-dull text-xs">{t('mirror.help')}</p>
 			{action.error && (
 				<p role="alert" className="break-all">
 					{t('mirror.failure')} {action.error.message}
@@ -472,38 +549,6 @@ export function MirrorPanel({
 				'…'
 			) : (
 				<fieldset disabled={action.isPending} className="space-y-3">
-					<form
-						className="flex flex-wrap items-end gap-2"
-						onSubmit={(e) => {
-							e.preventDefault();
-							send({Create: {source, target}});
-						}}
-					>
-						<label className="min-w-0 flex-[1_1_14rem]">
-							{t('mirror.source')}
-							<input
-								type="text"
-								value={source}
-								required
-								onChange={(e) => setSource(e.target.value)}
-							/>
-						</label>
-						<label className="min-w-0 flex-[1_1_14rem]">
-							{t('mirror.target')}
-							<input
-								type="text"
-								value={target}
-								required
-								onChange={(e) => setTarget(e.target.value)}
-							/>
-						</label>
-						<button
-							disabled={busy || source === target}
-							type="submit"
-						>
-							{t('mirror.create')}
-						</button>
-					</form>
 					{data.mirrors.map((row) => (
 						<Pair
 							key={row.id + (row.plan ?? '')}
@@ -512,8 +557,52 @@ export function MirrorPanel({
 							send={send}
 						/>
 					))}
+					<details
+						key={data.mirrors.length}
+						open={data.mirrors.length === 0}
+						className={data.mirrors.length ? 'tool-row' : ''}
+					>
+						<summary>
+							<Plus size={15} className="mr-1 inline" />
+							{t('mirror.addPair')}
+						</summary>
+						<p className="subtle">{t('mirror.help')}</p>
+						<form
+							className="mt-3 grid gap-3"
+							onSubmit={(e) => {
+								e.preventDefault();
+								send({Create: {source, target}});
+							}}
+						>
+							<label className="min-w-0 flex-[1_1_14rem]">
+								{t('mirror.source')}
+								<input
+									type="text"
+									value={source}
+									required
+									onChange={(e) => setSource(e.target.value)}
+								/>
+							</label>
+							<label className="min-w-0 flex-[1_1_14rem]">
+								{t('mirror.target')}
+								<input
+									type="text"
+									value={target}
+									required
+									onChange={(e) => setTarget(e.target.value)}
+								/>
+							</label>
+							<button
+								disabled={busy || source === target}
+								className="primary justify-self-end"
+								type="submit"
+							>
+								{t('mirror.create')}
+							</button>
+						</form>
+					</details>
 				</fieldset>
 			)}
-		</section>
+		</ExplorerDialog>
 	);
 }
