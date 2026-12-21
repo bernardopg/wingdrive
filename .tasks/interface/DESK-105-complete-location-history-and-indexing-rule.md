@@ -51,3 +51,9 @@ The React tests exercise a zero-file result, a failed older page, editing
 after review and unavailable access. The 332 px inspector capture used
 simulated responses with the desktop stylesheet. The real daemon ran
 separately. Windows and macOS hardware were outside this check.
+
+The final replay passed all six groups. A rule matching every item now
+clears the indexed children and keeps the original files on disk. When
+a subdirectory was unreadable the scan preserved its indexed contents.
+All 11 indexing rule tests passed. Clippy passed with warnings denied
+for the core library. PR #754 includes the regression tests.
