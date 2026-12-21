@@ -207,6 +207,9 @@ fn commands_answer_the_webview_with_its_argument_names() {
 /// mock runtime never runs; the Xvfb clipboard test calls it.
 const REGISTERED: &[&str] = &[
 	"app_ready",
+	"nearby_networks",
+	"nearby_start",
+	"nearby_answer",
 	"take_open_requests",
 	"take_initial_open_request",
 	"get_desktop_settings",

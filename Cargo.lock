@@ -13386,6 +13386,7 @@ dependencies = [
  "gtk",
  "image",
  "libc",
+ "netdev",
  "parking_lot 0.13.0",
  "portable-pty",
  "serde",

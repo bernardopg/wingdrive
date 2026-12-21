@@ -18,6 +18,14 @@ export type Platform = {
 	/** Platform discriminator */
 	platform: 'web' | 'tauri';
 
+	/** The desktop owns the file dialog and the one-time CLI session. */
+	nearby?: {
+		networks(): Promise<[address: string, name: string][]>;
+		start(bind: string, invite: string | null, title: string, update: (fields: string[]) => void): Promise<void>;
+		answer(value: string): Promise<void>;
+		copy(text: string): Promise<void>;
+	};
+
 	/** Open native directory picker dialog (Tauri only) */
 	openDirectoryPickerDialog?(opts?: {
 		title?: string;

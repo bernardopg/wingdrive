@@ -43,8 +43,10 @@ function DaemonGate({children}: {children: ReactNode}) {
  */
 export function AuxiliaryWindow({
 	client,
-	children
+	children,
+	requireDaemon = true
 }: {
+	requireDaemon?: boolean;
 	client: WingDriveClient;
 	children: ReactNode;
 }) {
@@ -57,7 +59,7 @@ export function AuxiliaryWindow({
 					<WindowEffects />
 					<ErrorBoundary>
 						<WebContextMenuProvider>
-							{platform.platform === 'tauri' ? (
+							{requireDaemon && platform.platform === 'tauri' ? (
 								<DaemonGate>
 									<JobsProvider>{children}</JobsProvider>
 								</DaemonGate>

@@ -13,6 +13,7 @@ import {
 	GearSix,
 	ListBullets,
 	Palette,
+	PaperPlaneTilt,
 	Trash,
 } from '@phosphor-icons/react';
 import {useSidebarStore} from '@wingdrive/ts-client';
@@ -563,8 +564,15 @@ export const WingsSidebar = memo(function WingsSidebar({
 					</div>
 
 					{/* Sync Monitor, Job Manager, Customize & Settings (pinned to bottom) */}
-					<div className="grid grid-cols-5 items-center justify-items-center">
+					<div className={clsx('grid items-center justify-items-center', platform.nearby ? 'grid-cols-6' : 'grid-cols-5')}>
 						<SyncButton />
+						{platform.nearby && (
+							<CircleButton
+								icon={PaperPlaneTilt}
+								title={t('sidebar.wingdrop')}
+								onClick={() => void platform.showWindow?.({type: 'Wingdrop'})}
+							/>
+						)}
 							<JobsButton
 								activeJobCount={activeJobCount}
 								hasRunningJobs={hasRunningJobs}

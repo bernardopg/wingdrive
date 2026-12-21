@@ -284,6 +284,7 @@ jobs:
           bun test packages/interface/src/routes/explorer/File/thumbnailVariant.test.ts
           bun test packages/interface/src/components/QuickPreview/quickPreview.test.tsx
           bun test packages/interface/src/windows/VoiceOverlay.test.tsx
+          bun test packages/interface/src/windows/Wingdrop.test.tsx
           bun test packages/interface/src/components/overlays/daemonOverlay.test.tsx
           bun test packages/interface/src/components/modals/fileDialogs.test.tsx
           bun test packages/interface/src/components/modals/DuplicatesModal.test.tsx

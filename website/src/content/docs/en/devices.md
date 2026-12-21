@@ -87,6 +87,16 @@ wing network wingdrop send <device-id> ./photo.jpg
 ```
 ### Send one file without pairing
 
+Open Wingdrop from the paper plane in the desktop sidebar. Connect both computers to the same private IPv4 network and select it on each computer.
+
+1. On the receiving computer, select **Receive** and choose a new file name and location. Copy the invitation and share it privately. It expires in 90 seconds.
+2. On the sending computer, select **Send**, paste the invitation and choose a file. Tell the recipient the 16-character code shown on your screen.
+3. Check the file name and size on the receiving computer. Enter the sender’s code and select **Confirm and save**, or decline the offer.
+
+For devices you already paired, use the **Paired** tab.
+
+#### From the command line
+
 On the receiver, choose an unused output path. Replace the example addresses with
 the private IPv4 address of each computer on your LAN.
 

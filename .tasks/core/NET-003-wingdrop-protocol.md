@@ -36,3 +36,16 @@ The first expiry run left the sender waiting for an idle timeout. Closing the
 ephemeral endpoint on every exit fixed it. The CLI needs a private IPv4 address
 and a trusted channel to compare the invitation and sender code. This test
 does not cover mobile or permanent pairing.
+
+## Desktop interface
+
+Open Wingdrop from the desktop sidebar. Send and Receive use the bundled CLI
+with a temporary endpoint. Paired devices remain available on a separate tab.
+The native picker controls the source or destination path.
+
+Run `bun test packages/interface/src/windows/Wingdrop.test.tsx` for invitation
+validation, approval, decline, expiry, progress, window cleanup and paired mode.
+The two-host script also exercises the desktop JSON protocol. On two Linux hosts
+it verified that no file existed before approval, the final digest matched,
+both endpoints reported completion and cancellation stopped the receiver.
+These checks exercise the React component and the transport separately.

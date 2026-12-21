@@ -292,7 +292,7 @@ function App() {
 	if (route === "/wingdrop") {
 		return (
 			<PlatformProvider platform={platform}>
-				<AuxiliaryWindow client={client}>
+				<AuxiliaryWindow client={client} requireDaemon={false}>
 					<WingdropWindow />
 				</AuxiliaryWindow>
 			</PlatformProvider>

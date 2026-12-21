@@ -42,6 +42,7 @@
 		"unnamedTag": "Etiqueta sem nome"
 	},
 	"sidebar": {
+		"wingdrop": "Wingdrop · Enviar ou receber arquivos",
 		"reorderItem": "Reordenar {{name}}",
 		"library": "Biblioteca",
 		"devices": "Dispositivos",
