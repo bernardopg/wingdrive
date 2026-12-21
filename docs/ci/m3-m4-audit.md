@@ -43,14 +43,23 @@ separate until the reviewed manual path and interruption tests pass.
 
 ## Evidence that changes the board
 
-The last ten scheduled CI runs on main each finished the Explorer smoke job
-successfully. The run IDs in chronological order are 48883928248, 49023697000,
-49155960943, 49408587673, 49689564425, 49839200320, 50043969528, 50283663608,
-50477676073 and 50615112732. The overall runs 50043969528 and 50477676073
-failed elsewhere. The [effective branch rules](https://api.github.com/repos/bernardopg/wingdrive/rules/branches/main)
-omitted Explorer smoke on December 20 even though .github/rulesets/main.json
-lists it. Keep TAURI-018 open until the effective rule and remaining failure
-reproduction are verified.
+The ten scheduled Explorer smoke jobs through December 21 passed. In order,
+the run IDs were 49023697000, 49155960943, 49408587673, 49689564425,
+49839200320, 50043969528, 50283663608, 50477676073, 50615112732 and
+50805110078. Runs 50043969528 and 50477676073 failed in other jobs.
+
+On December 21 the [effective branch rules](https://api.github.com/repos/bernardopg/wingdrive/rules/branches/main)
+matched the ten required check names in AGENTS.md. Explorer smoke was the
+only addition to the live ruleset. The GitHub Actions integration ID is 15368.
+
+To isolate setup failure, use an empty PLAYWRIGHT_BROWSERS_PATH and set
+PLAYWRIGHT_DOWNLOAD_HOST to http://127.0.0.1:1 for the Chromium install.
+Playwright 1.66.0 exited 1 with ECONNREFUSED before launching a browser.
+In a separate local run, Chromium rendered a main element containing
+“Explorer”. A strict assertion expecting “Missing” exited 1 with
+ERR_ASSERTION. This second probe tests the failure category. For the
+full Explorer regression against wing-server see TAURI-018. CI labels
+setup and smoke execution separately and fails the job in either case.
 
 The [published summary](https://github.com/bernardopg/wingdrive/blob/e10caa3a987ba9ba6c296d0de85abbdc938ef1a1/summary.json)
 for merged commit 0e53362f8 on December 20 at 12:16 UTC covers core

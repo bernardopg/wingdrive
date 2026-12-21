@@ -192,8 +192,23 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 				}
 			: null;
 	const retryAsAdmin = async () => {
-		if (!adminTransfer) return;
-		if (await adminRetry.runAsAdmin(adminTransfer)) {
+		if (!adminTransfer || (phase.type !== 'outcome' && phase.type !== 'error')) return;
+		const cancelled = () => {
+			const previous = phase.type === 'outcome' ? phase.outcome : null;
+			const message = phase.type === 'error' ? phase.message : phase.outcome.message;
+			setPhase({
+				type: 'outcome',
+				outcome: {
+					status: 'cancelled',
+					message: t('common:admin.cancelled'),
+					details: previous?.details.length ? previous.details : [message],
+					done: previous?.done ?? 0,
+					failed: previous?.failed ?? 0,
+					skipped: previous?.skipped ?? 0
+				}
+			});
+		};
+		if (await adminRetry.runAsAdmin(adminTransfer, cancelled)) {
 			dialogManager.setState(props.id, {open: false});
 			props.onComplete?.();
 		}
@@ -414,7 +429,7 @@ ctaLabel={t("common.close")}
 							{t("fileOperation.failureDetailsHint")}
 						</p>
 					)}
-					{adminRetryButton(outcome.details)}
+					{adminRetryButton([outcome.message, ...outcome.details])}
 				</div>
 			</Dialog>
 		);

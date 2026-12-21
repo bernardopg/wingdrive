@@ -260,6 +260,7 @@ const REGISTERED: &[&str] = &[
 	"start_file_drag",
 	"drop_target_writable",
 	"close_explorers",
+	"close_focused_explorer",
 	"sync_appearance",
 	"appearance_sync",
 	"get_apps_for_paths",

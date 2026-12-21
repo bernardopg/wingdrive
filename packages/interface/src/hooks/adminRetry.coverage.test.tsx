@@ -7,6 +7,7 @@ if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 
 let outcome: AdminRunOutcome = {status: 'completed'};
 let failure = false;
+const requests = mock((_operation: AdminOperation) => {});
 const refresh = mock(() => {});
 const errors = mock((..._args: unknown[]) => {});
 const success = mock((..._args: unknown[]) => {});
@@ -15,6 +16,7 @@ const realPrimitives = await import('@wingdrive/primitives');
 mock.module('@wingdrive/primitives', () => ({...realPrimitives, toast: {...realPrimitives.toast, error: errors, success, info}}));
 const realPlatform = await import('../contexts/PlatformContext');
 mock.module('../contexts/PlatformContext', () => ({...realPlatform, usePlatform: () => ({runAsAdmin: async (_operation: AdminOperation) => {
+	requests(_operation);
 	if (failure) throw new Error('failed');
 	return outcome;
 }})}));
@@ -34,6 +36,20 @@ async function renderRetry() {
 const operation: AdminOperation = {type: 'delete', paths: ['/synthetic/file']};
 
 describe('administrator retry', () => {
+	it('requires a fresh request after a pending transfer finishes', async () => {
+		requests.mockClear();
+		outcome = {status: 'completed'};
+		const result = await renderRetry();
+		const transfer: AdminOperation = {type: 'transfer', sources: ['/a'], destination: '/b', move_files: false};
+		const changed = {...transfer, destination: '/c'};
+		const run = result.current.runAsAdmin;
+		expect(await Promise.all([run(transfer), run(transfer), run(changed)])).toEqual([true, false, false]);
+		expect(requests.mock.calls).toEqual([[transfer]]);
+		expect(await run(changed)).toBe(true);
+		expect(requests.mock.calls).toEqual([[transfer], [changed]]);
+		result.cleanup();
+	});
+
 	it('reports cancellation without refreshing', async () => {
 		refresh.mockClear(); info.mockClear();
 		outcome = {status: 'cancelled'};

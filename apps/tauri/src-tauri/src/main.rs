@@ -2645,6 +2645,7 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 		file_drag::start_file_drag,
 		file_drag::drop_target_writable,
 		windows::close_explorers,
+		windows::close_focused_explorer,
 		appearance::sync_appearance,
 		appearance::appearance_sync,
 		file_opening::get_apps_for_paths,

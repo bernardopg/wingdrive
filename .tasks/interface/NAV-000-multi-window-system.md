@@ -7,7 +7,7 @@ parent: UI-000
 priority: Medium
 tags: [navigation, windows, architecture, partial]
 whitepaper: Section 6.4
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 milestone: M3
 sprint: S11
 ---
@@ -20,7 +20,7 @@ Resume from the evidence below. This work was partially complete in S10 and is q
 
 ## Acceptance test
 
-- [ ] Navigate in two windows, rename a shared file and close one. The other retains its own path, selection and active jobs.
+- [x] Navigate in two windows, rename a shared file and close one. The other retains its own path, selection and active jobs.
 
 ## Engineering notes and existing criteria
 
@@ -42,12 +42,16 @@ Implement support for multiple windows, each with independent navigation state. 
 
 - [x] Open new Explorer window from menu (DESK-015, #217; runtime check in S04)
 - [x] Each window has independent navigation
-- [ ] Window position/size persists
-- [ ] Cross-window drag and drop
+- [x] Window position/size persists
+- [x] Cross-window drag and drop
 - [x] Windows share library state
-- [ ] Close all windows command
+- [x] Close all windows command
 - [ ] Platform-specific window controls (traffic lights on macOS)
 
 ## Linux audit (2026-12-13)
 
 Ctrl+N opened a second Explorer. Opening a subfolder there left the first window at the root.
+
+## Native readiness review on 2026-12-21
+
+Two native Explorers showed the same rename. The surviving window kept Source and its independent selection after the other closed. The 16,000-file copy completed with zero differences. See docs/ci/desktop-audit.md for the drop, geometry and focus evidence. macOS controls remain open.

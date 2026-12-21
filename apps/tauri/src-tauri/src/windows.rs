@@ -888,12 +888,23 @@ fn apply_dark_titlebar<R: Runtime>(window: &WebviewWindow<R>) {
 	}
 }
 
+fn focused_explorer(label: &str, focused: bool) -> bool {
+	focused && (label == "main" || label.starts_with("explorer-"))
+}
+
+/// Check the invoking window on the UI thread so a delayed shortcut cannot close a background window.
+#[tauri::command]
+pub fn close_focused_explorer<R: Runtime>(window: WebviewWindow<R>) -> Result<(), String> {
+	if focused_explorer(window.label(), window.is_focused().unwrap_or(false)) {
+		window.close().map_err(|e| e.to_string())?;
+	}
+	Ok(())
+}
+
 /// Keep the daemon and its jobs alive when the last Explorer disappears.
 #[tauri::command]
 pub fn close_explorers<R: Runtime>(window: WebviewWindow<R>) -> Result<(), String> {
-	if !(window.label() == "main" || window.label().starts_with("explorer-"))
-		|| !window.is_focused().unwrap_or(false)
-	{
+	if !focused_explorer(window.label(), window.is_focused().unwrap_or(false)) {
 		return Ok(());
 	}
 	let windows = window.app_handle().webview_windows();
@@ -911,6 +922,15 @@ pub fn close_explorers<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn only_the_active_explorer_accepts_close_shortcuts() {
+		for label in ["main", "explorer-42"] {
+			assert!(focused_explorer(label, true));
+			assert!(!focused_explorer(label, false));
+		}
+		assert!(!focused_explorer("settings-42", true));
+	}
 
 	#[test]
 	fn a_window_taller_than_the_work_area_shrinks_to_it() {

@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [tauri, windows, permissions, file-operations, partial]
 related_tasks: [DESK-033, TAURI-016]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 ---
 
@@ -45,10 +45,9 @@ code as administrator, so paths must never pass through a shell.
 
 ## Acceptance Criteria
 
-- [ ] Copying into `C:\Program Files\<folder>` without rights shows "Retry as administrator", raises
-      one UAC prompt and completes the copy (implemented, not verified on Windows in this session)
+- [x] Copying into `C:\Program Files\<folder>` without rights shows "Retry as administrator", raises
+      one UAC prompt and completes the copy
 - [ ] Declining the UAC prompt leaves the files untouched and shows a cancelled state, not an error
-      (implemented: `ERROR_CANCELLED` maps to `AdminRunOutcome::Cancelled`, frontend shows info toast; not verified on Windows)
 - [x] A file name with `&`, `|`, `"`, `%` or `^` is handled as data: test it in the helper's unit tests
 - [ ] The helper is signed with the release's Authenticode certificate (REL-001)
 
@@ -104,3 +103,7 @@ untouched, and accepting completes a copy and a delete in a protected folder. Th
 never offered the action: a copy into `C:\Program Files` failed with "Access is denied. (os error
 5)", which `isPermissionError` did not know. #646 fixes that. The two acceptance criteria above
 stay open until the button is checked in an installer built from `main`.
+
+## Native readiness review on 2026-12-21
+
+The 3.16.1 installer binaries on Windows 11 offered Retry as administrator after error 5. Cancellation left the destination empty. Accepting a new prompt produced one matching file. No helper remained. The filtered administrator account does not establish standard-account behavior. The updated dialog test checks cancellation and repeat consent. See docs/ci/desktop-audit.md for the remaining installer and signing checks.

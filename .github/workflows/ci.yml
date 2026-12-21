@@ -449,6 +449,7 @@ jobs:
 
       - name: Install Chromium for Playwright
         run: |
+          trap 'echo "::error title=Explorer browser setup::Playwright or Chromium installation failed before the smoke ran."' ERR
           npm install --prefix /tmp/wingdrive-playwright playwright@1.66.0
           /tmp/wingdrive-playwright/node_modules/.bin/playwright install --with-deps chromium
 
@@ -471,7 +472,7 @@ jobs:
             echo "::group::Explorer smoke run $run of $SMOKE_RUNS"
             # A run takes about 30 seconds; one that hangs fails alone instead of taking the job's hour.
             WINGDRIVE_TEST_OUTPUT="$WINGDRIVE_TEST_OUTPUT/run-$run" timeout --kill-after=15 300 node scripts/release/explorer.cjs \
-              || { failed=$((failed + 1)); echo "::error::Explorer smoke run $run failed"; }
+              || { failed=$((failed + 1)); echo "::error title=Explorer smoke execution::Run $run failed. Inspect the trace and server log."; }
             echo "::endgroup::"
           done
           echo "Explorer smoke: $((SMOKE_RUNS - failed)) of $SMOKE_RUNS runs passed" | tee -a "$GITHUB_STEP_SUMMARY"
