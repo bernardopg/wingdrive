@@ -10,6 +10,8 @@ use anyhow::{ensure, Context, Result};
 use journal::Journal;
 pub use plan::{Change, Operation, Summary};
 use plan::{Item, Snapshot};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::{collections::BTreeSet, path::PathBuf};
 use uuid::Uuid;
 
@@ -46,6 +48,55 @@ pub struct Receipt {
 }
 
 impl FileSyncService {
+	pub(crate) async fn mirror_receipts(
+		&self,
+		cache: &mut HashMap<Uuid, (Uuid, i32)>,
+	) -> Result<(Option<Uuid>, std::collections::HashMap<(Uuid, i32), Uuid>)> {
+		let dir = self.mirror_dir();
+		// Completed receipts are immutable. Avoid parsing entire tree manifests on each poll.
+		let known = std::mem::take(cache);
+		let (pending, receipts) = tokio::task::spawn_blocking(move || -> Result<_> {
+			#[derive(serde::Deserialize)]
+			struct Header {
+				id: Uuid,
+				conduit: Uuid,
+				generation: i32,
+			}
+			let mut pending = None;
+			let mut receipts = std::collections::HashMap::new();
+			if dir.try_exists()? {
+				for entry in std::fs::read_dir(dir)? {
+					let path = entry?.path();
+					if path.extension().is_none_or(|e| e != "json") {
+						continue;
+					}
+					if let Some(id) = path
+						.file_stem()
+						.and_then(|n| n.to_str())
+						.and_then(|n| Uuid::parse_str(n).ok())
+					{
+						if let Some(key) = known.get(&id) {
+							receipts.insert(*key, id);
+							continue;
+						}
+					}
+					let Ok(file) = std::fs::File::open(&path) else {
+						continue;
+					};
+					let h: Header = serde_json::from_reader(std::io::BufReader::new(file))?;
+					if path.ends_with("pending.json") {
+						pending = Some(h.conduit);
+					} else {
+						receipts.insert((h.conduit, h.generation), h.id);
+					}
+				}
+			}
+			Ok((pending, receipts))
+		})
+		.await??;
+		cache.extend(receipts.iter().map(|(key, id)| (*id, *key)));
+		Ok((pending, receipts))
+	}
 	fn mirror_dir(&self) -> PathBuf {
 		self.library.path().join("mirror-journal")
 	}
@@ -122,6 +173,14 @@ impl FileSyncService {
 
 	/// Cancellation of a caller must not release the lock during promotion.
 	pub async fn commit_mirror(&self, preview: Preview, cleanup: Cleanup) -> Result<Receipt> {
+		self.commit_controlled(preview, cleanup, None).await
+	}
+	pub(crate) async fn commit_controlled(
+		&self,
+		preview: Preview,
+		cleanup: Cleanup,
+		progress: Option<Arc<crate::ops::sync::mirror::Progress>>,
+	) -> Result<Receipt> {
 		let service = self.clone();
 		tokio::spawn(async move {
 			let id = preview.conduit.id;
@@ -130,14 +189,19 @@ impl FileSyncService {
 				ensure!(!active.contains_key(&id), "Sync already in progress");
 				active.insert(id, preview.generation());
 			}
-			let result = service.commit_reviewed(preview, cleanup).await;
+			let result = service.commit_reviewed(preview, cleanup, progress).await;
 			service.active_syncs.write().await.remove(&id);
 			result
 		})
 		.await?
 	}
 
-	async fn commit_reviewed(&self, preview: Preview, cleanup: Cleanup) -> Result<Receipt> {
+	async fn commit_reviewed(
+		&self,
+		preview: Preview,
+		cleanup: Cleanup,
+		progress: Option<Arc<crate::ops::sync::mirror::Progress>>,
+	) -> Result<Receipt> {
 		let dir = self.mirror_dir();
 		let _lock = tokio::task::spawn_blocking(move || journal::lock(&dir)).await??;
 		let id = preview.conduit.id;
@@ -185,13 +249,26 @@ impl FileSyncService {
 		};
 		let dir = self.mirror_dir();
 		let result: Result<()> = async {
+			let tracker = progress.clone();
 			let journal = tokio::task::spawn_blocking(move || -> Result<_> {
 				journal.begin(&dir)?;
-				journal.apply(|_, _| Ok(()))?;
+				journal.apply(|phase, _| {
+					if let Some(p) = &progress {
+						use std::sync::atomic::Ordering;
+						p.check()?;
+						if matches!(phase, "promoted" | "removed") {
+							p.completed.fetch_add(1, Ordering::Relaxed);
+						}
+					}
+					Ok(())
+				})?;
 				Ok(journal)
 			})
 			.await??;
 			self.refresh_mirror(id).await?;
+			if let Some(p) = tracker {
+				p.seal()?;
+			}
 			manager
 				.complete_generation_with_stats(row.id, stats)
 				.await?;
@@ -264,7 +341,9 @@ impl FileSyncService {
 		let Some(row) = generation else {
 			return Ok(false);
 		};
-		self.conduit_manager.complete_generation(row).await?;
+		if restore.is_none() {
+			self.conduit_manager.complete_generation(row).await?;
+		}
 		self.conduit_manager
 			.update_verification_status(row, "restored")
 			.await?;

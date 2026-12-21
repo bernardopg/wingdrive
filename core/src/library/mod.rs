@@ -69,6 +69,7 @@ pub struct Library {
 	sync_service: OnceCell<Arc<crate::service::sync::SyncService>>,
 
 	/// File sync service for cross-location file synchronization (initialized after library creation)
+	pub(crate) manual_mirrors: crate::ops::sync::mirror::ManualMirrors,
 	file_sync_service: OnceCell<Arc<crate::service::file_sync::FileSyncService>>,
 
 	/// Source manager for archive data (emails, notes, etc.) - initialized lazily
@@ -507,6 +508,7 @@ impl Library {
 
 	/// Shutdown the library, gracefully stopping all jobs
 	pub async fn shutdown(&self) -> Result<()> {
+		self.manual_mirrors.shutdown().await;
 		if let Err(error) = crate::service::Service::stop(&self.recovery).await {
 			tracing::warn!(%error, "Could not close recovery session");
 		}

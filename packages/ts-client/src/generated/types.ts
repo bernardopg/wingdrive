@@ -297,6 +297,8 @@ export type AudioMediaData = {
 	copyright?: string | null,
 };
 
+export type Change = "CreateDirectory" | "Copy" | "Replace" | "Remove" | "TypeConflict" | { Excluded: string };
+
 /**  Uploads pending changes and removes the local copy. */
 export type CloudEditCloseInput = {
 	id: string,
@@ -3293,6 +3295,70 @@ export type MicrosoftSetClientInput = {
 	client_id?: string | null,
 };
 
+export type MirrorAttempt = {
+	generation: number,
+	status: string,
+	copied: number,
+	removed: number,
+	bytes: number,
+	started: string,
+	receipt?: string | null,
+};
+
+export type MirrorCommand = ({ Create: {
+	source: string,
+	target: string,
+} }) | ({ Edit: {
+	id: string,
+	use_index_rules: boolean,
+} }) | ({ Enable: {
+	id: string,
+	enabled: boolean,
+} }) | ({ Remove: {
+	id: string,
+} }) | ({ Plan: {
+	id: string,
+} }) | ({ Confirm: {
+	id: string,
+	plan: string,
+	remove: boolean,
+} }) | ({ Cancel: {
+	id: string,
+	plan: string,
+} }) | ({ Recover: {
+	id: string,
+	receipt?: string | null,
+} });
+
+export type MirrorRequest = {
+	library_id: string,
+	command: MirrorCommand,
+};
+
+export type MirrorStatus = {
+	library_id: string,
+	mirrors: MirrorView[],
+};
+
+export type MirrorStatusQuery = null;
+
+export type MirrorView = {
+	id: string,
+	source: string,
+	target: string,
+	enabled: boolean,
+	use_index_rules: boolean,
+	generation: number,
+	plan?: string | null,
+	summary?: Summary | null,
+	running: boolean,
+	completed: number,
+	total: number,
+	error?: string | null,
+	recovery_required: boolean,
+	history: MirrorAttempt[],
+};
+
 /**  Information about a model */
 export type ModelInfo = {
 	/**  Unique model identifier */
@@ -3439,6 +3505,13 @@ export type OneDriveMountOutput = {
 
 /**  Operating system types */
 export type OperatingSystem = "MacOS" | "Windows" | "Linux" | "IOs" | "Android" | "Other";
+
+export type Operation = {
+	path: string,
+	change: Change,
+	bytes: number,
+	previous_bytes: number,
+};
 
 /**  Operation metrics snapshot */
 export type OperationSnapshot = {
@@ -4483,6 +4556,15 @@ export type SuggestedLocationsOutput = {
 };
 
 export type SuggestedLocationsQueryInput = null;
+
+export type Summary = {
+	operations: Operation[],
+	bytes_to_copy: number,
+	bytes_to_retain: number,
+	replacements: number,
+	removals: number,
+	conflicts: number,
+};
 
 /**  Sync activity types for detailed sync monitoring */
 export type SyncActivityType = { type: "BroadcastSent"; data: {
@@ -5843,6 +5925,7 @@ export type LibraryAction =
   |  { type: 'sources.delete'; input: DeleteSourceInput; output: DeleteSourceOutput }
   |  { type: 'sources.sync'; input: SyncSourceInput; output: JobReceipt }
   |  { type: 'sources.update'; input: UpdateSourceInput; output: UpdateSourceOutput }
+  |  { type: 'sync.mirror'; input: MirrorRequest; output: MirrorStatus }
   |  { type: 'tags.apply'; input: ApplyTagsInput; output: ApplyTagsOutput }
   |  { type: 'tags.create'; input: CreateTagInput; output: CreateTagOutput }
   |  { type: 'tags.delete'; input: DeleteTagInput; output: DeleteTagOutput }
@@ -5943,6 +6026,7 @@ export type LibraryQuery =
   |  { type: 'sync.activity'; input: GetSyncActivityInput; output: GetSyncActivityOutput }
   |  { type: 'sync.eventLog'; input: GetSyncEventLogInput; output: GetSyncEventLogOutput }
   |  { type: 'sync.metrics'; input: GetSyncMetricsInput; output: GetSyncMetricsOutput }
+  |  { type: 'sync.mirrors'; input: MirrorStatusQuery; output: MirrorStatus }
   |  { type: 'sync.partners'; input: GetSyncPartnersInput; output: GetSyncPartnersOutput }
   |  { type: 'tags.ancestors'; input: GetTagAncestorsInput; output: GetTagAncestorsOutput }
   |  { type: 'tags.by_id'; input: GetTagByIdInput; output: GetTagByIdOutput }
@@ -6061,6 +6145,7 @@ export const WIRE_METHODS = {
     'sources.delete': 'action:sources.delete.input',
     'sources.sync': 'action:sources.sync.input',
     'sources.update': 'action:sources.update.input',
+    'sync.mirror': 'action:sync.mirror.input',
     'tags.apply': 'action:tags.apply.input',
     'tags.create': 'action:tags.create.input',
     'tags.delete': 'action:tags.delete.input',
@@ -6161,6 +6246,7 @@ export const WIRE_METHODS = {
     'sync.activity': 'query:sync.activity',
     'sync.eventLog': 'query:sync.eventLog',
     'sync.metrics': 'query:sync.metrics',
+    'sync.mirrors': 'query:sync.mirrors',
     'sync.partners': 'query:sync.partners',
     'tags.ancestors': 'query:tags.ancestors',
     'tags.by_id': 'query:tags.by_id',

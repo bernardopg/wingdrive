@@ -19,6 +19,9 @@ use wing_core::{
 	location::IndexMode,
 };
 
+// Each harness changes the process-wide device UUID used to validate local roots.
+static MIRROR_DEVICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn last_generation(
 	library: &wing_core::library::Library,
 	conduit_id: i32,
@@ -33,6 +36,7 @@ async fn last_generation(
 
 #[tokio::test]
 async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	let harness = IndexingHarnessBuilder::new("mirror_sync_e2e")
 		.disable_watcher()
 		.build()
@@ -143,6 +147,9 @@ async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
 			.recover_mirror(conduit.id, Some(receipt.restore_id))
 			.await?
 	);
+	let restored = last_generation(&harness.library, conduit.id).await?;
+	assert_eq!(restored.files_copied, generation.files_copied);
+	assert_eq!(restored.bytes_transferred, generation.bytes_transferred);
 	assert_eq!(tokio::fs::read(root.join("a.txt")).await?, b"old");
 	assert_eq!(
 		tokio::fs::read(root.join("old/x.txt")).await?,
@@ -155,6 +162,7 @@ async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
 
 #[tokio::test]
 async fn a_missing_indexed_source_stops_preview_before_any_deletion() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	let harness = IndexingHarnessBuilder::new("mirror_sync_failed_copy")
 		.disable_watcher()
 		.build()
@@ -223,6 +231,7 @@ async fn set_location(
 
 #[tokio::test]
 async fn sync_waits_for_the_index_and_refuses_other_devices() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	use sea_orm::Set;
 	let harness = IndexingHarnessBuilder::new("mirror_sync_endpoint_checks")
 		.disable_watcher()
@@ -312,6 +321,7 @@ async fn sync_waits_for_the_index_and_refuses_other_devices() -> Result<()> {
 
 #[tokio::test]
 async fn reviewed_mirror_rejects_stale_trees_roots_and_rules() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	let harness = IndexingHarnessBuilder::new("reviewed_mirror")
 		.disable_watcher()
 		.build()
@@ -434,4 +444,92 @@ async fn reviewed_mirror_rejects_stale_trees_roots_and_rules() -> Result<()> {
 		b"protected"
 	);
 	harness.shutdown().await
+}
+
+#[tokio::test]
+async fn manual_rpc_approvals_are_single_use_and_shared() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
+	use serde_json::json;
+	use wing_core::infra::{daemon::rpc::RpcServer, event::Event};
+	let h = IndexingHarnessBuilder::new("manual_rpc")
+		.disable_watcher()
+		.build()
+		.await?;
+	let a = h.create_test_location("source").await?;
+	let b = h.create_test_location("target").await?;
+	a.write_file("sent.txt", "contents").await?;
+	b.write_file("keep.txt", "keep").await?;
+	a.index("Source", IndexMode::Deep).await?;
+	b.index("Target", IndexMode::Deep).await?;
+	let library = h.library.id();
+	let mut events = h.library.event_bus().subscribe();
+	let send = |command| {
+		RpcServer::execute_json_operation(
+			"action:sync.mirror.input",
+			Some(library),
+			json!({"library_id":library,"command":command}),
+			&h.core,
+		)
+	};
+	let read = || {
+		RpcServer::execute_json_operation("query:sync.mirrors", Some(library), json!(null), &h.core)
+	};
+	assert!(
+		send(json!({"Create":{"source":a.path(),"target":a.path()}}))
+			.await
+			.is_err()
+	);
+	let state = send(json!({"Create":{"source":a.path(),"target":b.path()}}))
+		.await
+		.map_err(anyhow::Error::msg)?;
+	let id = &state["mirrors"][0]["id"];
+	let request = json!({"Plan":{"id":id}});
+	let state = send(request.clone()).await.map_err(anyhow::Error::msg)?;
+	let plan = &state["mirrors"][0]["plan"];
+	assert!(plan.is_string());
+	assert_eq!(
+		read().await.map_err(anyhow::Error::msg)?["mirrors"][0]["plan"],
+		*plan
+	);
+	send(json!({"Cancel":{"id":id,"plan":plan}}))
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert!(send(json!({"Confirm":{"id":id,"plan":plan,"remove":true}}))
+		.await
+		.is_err());
+	let state = send(request.clone()).await.map_err(anyhow::Error::msg)?;
+	let confirm = json!({"Confirm":{"id":id,"plan":state["mirrors"][0]["plan"],"remove":true}});
+	send(confirm.clone()).await.map_err(anyhow::Error::msg)?;
+	tokio::time::timeout(std::time::Duration::from_secs(60), async {
+		loop {
+			let s = read().await.unwrap();
+			let row = &s["mirrors"][0];
+			if row["running"] == false {
+				assert_eq!(row["generation"], 1, "{row}");
+				assert_eq!(row["history"][0]["status"], "verified");
+				assert!(row["history"][0]["receipt"].is_string());
+				break;
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+		}
+	})
+	.await?;
+	assert!(send(confirm).await.is_err());
+	let repeat = send(request).await.map_err(anyhow::Error::msg)?;
+	assert_eq!(repeat["mirrors"][0]["summary"]["bytes_to_copy"], 0);
+	assert_eq!(repeat["mirrors"][0]["summary"]["removals"], 0);
+	let mut phases = Vec::new();
+	while let Ok(event) = events.try_recv() {
+		if let Event::Custom { event_type, data } = event {
+			if event_type == "mirror.changed" {
+				phases.push(data["phase"].clone());
+			}
+		}
+	}
+	assert!(phases.contains(&json!("verified")));
+	send(json!({"Remove":{"id":id}}))
+		.await
+		.map_err(anyhow::Error::msg)?;
+	assert!(a.path().join("sent.txt").exists() && b.path().join("sent.txt").exists());
+	h.shutdown().await
 }

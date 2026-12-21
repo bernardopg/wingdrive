@@ -624,7 +624,8 @@ impl LibraryManager {
 			event_bus: self.event_bus.clone(),
 			sync_events,
 			transaction_manager,
-			sync_service: OnceCell::new(),      // Initialized later
+			sync_service: OnceCell::new(), // Initialized later
+			manual_mirrors: Default::default(),
 			file_sync_service: OnceCell::new(), // Initialized later
 			source_manager: tokio::sync::OnceCell::new(), // Initialized lazily
 			device_cache: Arc::new(std::sync::RwLock::new(device_cache)),

@@ -234,17 +234,15 @@ async fn copy_action_queues_a_folder_with_a_dangling_link() {
 			.unwrap()
 	};
 
-	let copy = destination.join("source");
-	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-	while fs::symlink_metadata(copy.join("dangling")).await.is_err() {
-		assert!(
-			std::time::Instant::now() < deadline,
-			"job {} never copied the folder",
-			receipt.id
-		);
-		tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+	// A link can appear before sibling files. Finished jobs leave the running registry.
+	if let Some(handle) = harness.library.jobs().get_job(receipt.id).await {
+		let output = tokio::time::timeout(std::time::Duration::from_secs(30), handle.wait())
+			.await
+			.expect("copy job timed out")
+			.expect("copy job failed");
+		assert_no_failures(&output);
 	}
-	assert_links_preserved(&copy).await;
+	assert_links_preserved(&destination.join("source")).await;
 	harness.shutdown().await.unwrap();
 }
 

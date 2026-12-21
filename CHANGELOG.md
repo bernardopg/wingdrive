@@ -8,6 +8,7 @@ version in the workspace manifests and the matching `v*` git tag.
 Explorer explains which searches are available in a folder. Indexing uses less memory when many files share the same content.
 
 ### Added
+- Review changes between two indexed local folders in Explorer or the CLI, cancel a copy or restore previous files from generation history (#745).
 - Search file names with AND, OR, NOT and quotes in Explorer. Save searches, opt into private history and group files in collections per library (#743).
 
 - Explorer shows index availability before you type and offers a shortcut to keyword search (#739).

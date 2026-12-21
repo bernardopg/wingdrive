@@ -113,3 +113,16 @@ On macOS, read Ctrl as Cmd.
 | Dual pane | F3 |
 | Terminal | F4 |
 | New window | Ctrl+N |
+
+## Folder mirrors
+
+Open **Folder mirrors** and pair two indexed folders on this device. The arrow
+points to the destination. Review the paths and conflicts before copying.
+By default, extra files stay in the destination. If you choose to remove them,
+WingDrive keeps them with previous versions on that volume. Leave space for
+the copies and retained versions.
+
+Use **Generation history** to check completion or restore previous files.
+Cancel requests a stop at the next checkpoint. After an interruption, recover
+the pending mirror before starting another one. Unlinking folders leaves the
+files on disk and removes access to the pair’s history.
