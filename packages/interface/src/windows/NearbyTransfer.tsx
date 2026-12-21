@@ -76,10 +76,10 @@ function Invitation({text, copy}: {text: string; copy: Nearby['copy']}) {
 		};
 	}, [text]);
 	return (
-		<div className="flex flex-col items-center gap-4 sm:flex-row">
+		<div className="flex flex-col items-center gap-4 min-[520px]:flex-row">
 			{qr && (
 				<img
-					className="size-36 shrink-0 rounded-lg"
+					className="size-28 shrink-0 rounded-lg sm:size-36"
 					src={qr}
 					alt={t('nearby.qr')}
 				/>
@@ -244,7 +244,7 @@ export function NearbyTransfer({mode, api, onBusy}: Props) {
 	};
 	const Icon = sending ? PaperPlaneTilt : DownloadSimple;
 	return (
-		<section className="space-y-4">
+		<section className="space-y-2 sm:space-y-4">
 			{phase === 'idle' ? (
 				<>
 					<div className="space-y-1">
@@ -354,7 +354,7 @@ export function NearbyTransfer({mode, api, onBusy}: Props) {
 					</p>
 				</>
 			) : (
-				<div className="bg-app-box border-app-line space-y-4 rounded-xl border p-5">
+				<div className="bg-app-box border-app-line space-y-2 rounded-xl border p-3 sm:space-y-4 sm:p-5">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<h2
 							role="status"
@@ -393,7 +393,7 @@ export function NearbyTransfer({mode, api, onBusy}: Props) {
 					)}
 					{phase === 'offer' && (
 						<form
-							className="space-y-4"
+							className="space-y-2 sm:space-y-4"
 							onSubmit={(e) => {
 								e.preventDefault();
 								if (validCode && remaining && !answering)

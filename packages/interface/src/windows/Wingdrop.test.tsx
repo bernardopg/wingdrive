@@ -169,3 +169,18 @@ it('keeps the existing paired panel accessible in Portuguese', async () => {
 	expect(node.textContent).toContain(i18n.t('dialogs:wingdrop.noDevices'));
 	expect(start).not.toHaveBeenCalled();
 });
+
+it('does not offer to overwrite an existing destination', async () => {
+	await click('Receive');
+	await click('Choose destination and create invitation');
+	await end('exists');
+	expect(node.textContent).toContain(
+		'This file already exists. Choose another name.'
+	);
+	expect(node.textContent).not.toContain(invitation);
+	expect(answer).not.toHaveBeenCalled();
+	await click('Start over');
+	expect(
+		button('Choose destination and create invitation').disabled
+	).toBeFalse();
+});

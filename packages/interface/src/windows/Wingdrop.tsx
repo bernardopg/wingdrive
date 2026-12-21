@@ -70,7 +70,7 @@ export function Wingdrop({onClose}: WingdropProps) {
 				)}
 			</header>
 			<main className="min-h-0 flex-1 overflow-auto">
-				<div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center gap-5 px-4 py-5 sm:px-8">
+				<div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center gap-2 px-4 py-2 sm:gap-5 sm:px-8 sm:py-5">
 					{nearby && (
 						<div
 							role="group"
