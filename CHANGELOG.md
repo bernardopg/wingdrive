@@ -20,6 +20,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 - The local mirror service previews changes and retains previous versions for recovery. Removing target-only files requires separate approval (#744).
 
 ### Changed
+- Download a smaller Android APK and scan pairing codes locally without Google Play Services (#767).
 - Explorer groups search filters, separates saved searches from collections and shows the direction of a folder mirror before you approve changes (#748).
 
 ### Fixed

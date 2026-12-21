@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -47,6 +48,51 @@ def check_signer(output):
         raise ValueError("APK signing identity changed or is ambiguous")
 
 
+def check_pairing_camera(path):
+    # Metro can resolve the iOS fallback even if Android autolinking excluded Expo Camera.
+    with zipfile.ZipFile(path) as apk:
+        bundle = apk.read("assets/index.android.bundle")
+    if b"ExpoCamera" in bundle or b"PairingCamera" not in bundle:
+        raise ValueError("Android bundle must load PairingCamera instead of ExpoCamera")
+
+
+def apk_sizes(path):
+    """Count stored APK bytes separately from the size of unpacked native libraries."""
+    sizes = {}
+    with zipfile.ZipFile(path) as apk:
+        for entry in apk.infolist():
+            name = entry.filename
+            if name.startswith("lib/") and name.endswith(".so"):
+                abi = name.split("/")[1]
+                group = (
+                    "Rust core"
+                    if name.endswith("/libwing_mobile_core.so")
+                    else "Other native"
+                )
+                group += f" ({abi})"
+            elif name == "assets/index.android.bundle":
+                group = "Hermes"
+            elif name.endswith(".dex"):
+                group = "DEX"
+            elif name.startswith("res/") or name == "resources.arsc":
+                group = "Resources"
+            else:
+                group = "Other"
+            packed, raw = sizes.get(group, (0, 0))
+            sizes[group] = (packed + entry.compress_size, raw + entry.file_size)
+    overhead = path.stat().st_size - sum(packed for packed, _ in sizes.values())
+    sizes["ZIP headers, alignment and signing"] = (overhead, overhead)
+    return sizes
+
+
+def size_report(path):
+    rows = ["| APK component | APK bytes | Unpacked bytes |", "|---|---:|---:|"]
+    for group, (packed, raw) in sorted(apk_sizes(path).items()):
+        rows.append(f"| {group} | {packed:,} | {raw:,} |")
+    rows.append(f"| Total APK | {path.stat().st_size:,} | |")
+    return "\n".join(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
@@ -56,13 +102,21 @@ def main():
     parser.add_argument(
         "--bundle", type=Path, help="require the stable signer on both artifacts"
     )
+    parser.add_argument("--check-camera", action="store_true")
     args = parser.parse_args()
+    if args.check_camera:
+        check_pairing_camera(args.apk)
     sdk = Path(os.environ["ANDROID_HOME"])
     analyzer = sdk / "cmdline-tools/latest/bin/apkanalyzer"
     if args.merged:
         check_manifest(ET.parse(args.merged).getroot(), "com.wingdrive.app")
     xml = subprocess.check_output([analyzer, "manifest", "print", args.apk])
     check_manifest(ET.fromstring(xml), "com.wingdrive.app", args.version, args.code)
+    report = size_report(args.apk)
+    print(report)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as output:
+            print(report, file=output)
     if args.bundle:
         signer = max(
             (sdk / "build-tools").glob("*/apksigner"),

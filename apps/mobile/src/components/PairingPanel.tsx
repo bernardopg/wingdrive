@@ -2,7 +2,7 @@ import { LocalizedText as Text } from "../i18n/LocalizedText";
 import React, { useState, useEffect } from "react";
 import { View, Modal, Pressable, TextInput, ScrollView, ActivityIndicator, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { CameraView, useCameraPermissions } from "./PairingCamera";
 import QRCode from "react-native-qrcode-svg";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { useCoreAction, useCoreQuery } from "../client";
@@ -107,7 +107,7 @@ export function PairingPanel({
       if (!result.granted) {
         Alert.alert(
           t("Camera Permission"),
-          "Camera access is required to scan QR codes",
+          t("Camera access is required to scan QR codes"),
         );
         return;
       }
@@ -557,6 +557,7 @@ function ScannerMode({
   onScan: (data: string) => boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation("common");
   const accepted = React.useRef(false);
 
   const handleBarCodeScanned = ({ data }: { data: string }) => {
@@ -572,11 +573,15 @@ function ScannerMode({
           barcodeTypes: ["qr"],
         }}
         onBarcodeScanned={handleBarCodeScanned}
+        onMountError={() => {
+          onClose();
+          Alert.alert(t("Camera Permission"), t("Camera unavailable. Enter the pairing code manually."));
+        }}
       >
         <View className="flex-1 items-center justify-center">
           <View className="w-64 h-64 border-2 border-accent rounded-lg" />
           <Text className="text-white text-center mt-4 px-6">
-            Point camera at QR code
+            {t("Point camera at QR code")}
           </Text>
         </View>
       </CameraView>

@@ -1,7 +1,7 @@
 ---
 id: COV-08
 title: "Exercise Explorer and sidebar behavior through React"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: COV-00
 priority: Medium

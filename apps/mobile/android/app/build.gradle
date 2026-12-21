@@ -210,3 +210,16 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// Check resolved transitive dependencies, including those added by Expo autolinking.
+tasks.register("verifyReleaseServices") {
+    def components = configurations.releaseRuntimeClasspath.incoming.resolutionResult.allComponents
+    doLast {
+        def blocked = components.collect { it.moduleVersion }.findAll {
+            it?.group in ["com.google.android.gms", "com.google.mlkit", "com.google.firebase"]
+        }
+        if (blocked) {
+            throw new GradleException("Unexpected Google services in releaseRuntimeClasspath: ${blocked.join(', ')}")
+        }
+    }
+}

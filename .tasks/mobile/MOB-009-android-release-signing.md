@@ -1,7 +1,7 @@
 ---
 id: MOB-009
 title: "Verify stable upgrades with the existing Android signer"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: MOB-000
 priority: High

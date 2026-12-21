@@ -1,7 +1,7 @@
 ---
 id: MOB-018
 title: "Pair Android devices without Play Services"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: DIST-000
 priority: Medium
@@ -9,7 +9,7 @@ milestone: M3
 sprint: S14
 tags: [mobile, android, f-droid, dependencies]
 related_tasks: [DIST-006, DIST-007, MOB-019]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 ---
 
@@ -25,21 +25,37 @@ Provide a local QR decoding path and a manual fallback when camera access is una
 
 ## Description
 
-`apps/mobile/src/components/PairingPanel.tsx` scans the pairing QR code with `CameraView` from
-`expo-camera`. On Android, `expo-camera` 58 adds `com.google.android.gms:play-services-code-scanner`,
-`com.google.mlkit:barcode-scanning` and `play-services-mlkit-document-scanner` unless the Gradle
-properties `expo.camera.barcode-scanner-enabled` and `expo.camera.document-scanner-enabled` are
-false. F-Droid rejects Play Services and IzzyOnDroid flags proprietary libraries, so the APK must
-not contain them. The document scanner is never used.
+Android previously included the Play Services code scanner, ML Kit barcode
+scanning and a document scanner through Expo Camera. The app only reads QR
+invitations. Excluding Expo Camera from Android autolinking removes the whole
+dependency, including its document scanner, across native builds and prebuild.
+iOS still uses Expo Camera.
 
 ## Implementation Steps
 
-- [ ] Set `expo.camera.document-scanner-enabled=false` in `apps/mobile/android/gradle.properties` (and the Expo config plugin, so prebuild keeps it)
-- [ ] Replace the ML Kit barcode path with a FLOSS decoder (zxing-cpp or ZXing on CameraX frames) in all builds, then set `expo.camera.barcode-scanner-enabled=false`
-- [ ] Check that the Gradle dependency tree of `:app:releaseRuntimeClasspath` has no `com.google.android.gms`, `com.google.mlkit` or `com.google.firebase`
-- [ ] Add that check to the Android CI job so the dependencies do not come back
+- [x] Remove the unused Android document scanner in native builds and after Expo prebuild.
+- [x] Replace the Android ML Kit barcode path with ZXing on CameraX frames in all builds.
+- [x] Check that the Gradle dependency tree of `:app:releaseRuntimeClasspath` has no `com.google.android.gms`, `com.google.mlkit` or `com.google.firebase`
+- [x] Add that check to the Android CI job so the dependencies do not come back
 
 ## Acceptance Criteria
 
 - [ ] Pairing by QR code works on a phone without Google Play Services (emulator image without Google APIs)
-- [ ] `./gradlew :app:dependencies` lists no Play Services, ML Kit or Firebase artifact
+- [x] `./gradlew :app:dependencies` lists no Play Services, ML Kit or Firebase artifact
+
+## Evidence 2026-12-21
+
+Expo autolinking on Android resolved PairingCameraModule and excluded expo-camera.
+The release runtime dependency check passed. The five Kotlin tests include a
+real QR encoded into a padded camera frame with a short final row. All ten
+pairing logic and panel tests passed, including a denied camera request, camera
+startup failure with preserved manual input, duplicate scans and a daemon error
+for an expired invitation. The QR payload carries no expiry field. The remote
+session determines whether the invitation is still valid.
+
+On Android 16 AOSP x86_64 (default image without Google APIs), the release
+variant with application ID suffix .review opened My Library and Network.
+Denying camera access returned to the manual form. Retrying with a one-time
+grant opened CameraX. The emulator supplied its checkerboard instead of the
+test invitation, so end-to-end pairing remains open. The captured preview
+segments measured 7 to 9 fps in sim-fps. This does not establish 60 fps.

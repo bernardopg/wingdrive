@@ -50,6 +50,27 @@ changing project code. This occurred while installing NDK `27.1.12297006` in
 
 Local builds use the `mobile-dev` Cargo profile (no LTO, 16 codegen units), which `just mobile-install-android` selects through `WING_ANDROID_PROFILE`. Release builds keep the `release` profile.
 
+### Android pairing and release size
+
+Android uses CameraX and ZXing to read pairing codes locally. The camera view
+reads the luminance plane and releases each frame after decoding. The pairing
+panel forwards the full JSON invitation to the core. If permission is denied
+or a camera is unavailable, enter the words manually. iOS keeps Expo Camera.
+Android excludes that module through Expo autolinking in `apps/mobile/package.json`.
+
+Run `./gradlew :app:verifyReleaseServices :wing-mobile-core:testDebugUnitTest`
+in `apps/mobile/android`. The first task checks resolved release dependencies
+for Google Play Services, ML Kit and Firebase. The decoder test uses a padded
+camera frame with a short final row. The Android workflow runs both checks.
+
+The release APK compresses native libraries and the Hermes bundle. Android
+extracts native libraries on installation, so a smaller APK can take more
+disk space on the device. The artifact check reports packed and unpacked
+bytes by architecture in the Actions summary. Neither measures app data or
+installed size. R8 retains the Kotlin entry points and callbacks used by JNI.
+Use the matching release run's `android-r8-<version>` mapping for Java and
+Kotlin stack traces. Actions keeps it for 30 days. It contains no Rust symbols.
+
 ### Verify Android artifacts
 
 The Gradle job checks the merged release manifest and the manifest inside the APK. Both must

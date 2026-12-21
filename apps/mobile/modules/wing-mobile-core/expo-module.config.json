@@ -10,7 +10,8 @@
   },
   "android": {
     "modules": [
-      "com.wingdrive.core.WingMobileCoreModule"
+      "com.wingdrive.core.WingMobileCoreModule",
+      "com.wingdrive.core.PairingCameraModule"
     ]
   }
 }

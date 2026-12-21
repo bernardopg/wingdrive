@@ -12,3 +12,8 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+
+# JNI looks up the module and promise callbacks by name.
+-keep class com.wingdrive.core.WingMobileCoreModule { *; }
+-keep class com.wingdrive.core.WingMobileCoreModule$Companion { *; }
+-keep class com.wingdrive.core.WingCorePromise { *; }

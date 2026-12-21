@@ -10,7 +10,9 @@ from pathlib import Path
 from scripts.release.android_artifacts import (
     ANDROID,
     SIGNER,
+    apk_sizes,
     check_manifest,
+    check_pairing_camera,
     check_signer,
 )
 
@@ -24,6 +26,46 @@ class AndroidArtifacts(unittest.TestCase):
             '<uses-permission android:name="android.permission.CAMERA"/>'
             '<application android:allowBackup="false"/></manifest>'
         )
+
+    def test_android_camera_bundle(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "test.apk"
+            for bundle in [
+                b"ExpoCamera",
+                b"PairingCamera ExpoCamera",
+                b"",
+                b"PairingCamera",
+            ]:
+                with zipfile.ZipFile(path, "w") as apk:
+                    apk.writestr("assets/index.android.bundle", bundle)
+                if bundle == b"PairingCamera":
+                    check_pairing_camera(path)
+                else:
+                    with self.assertRaisesRegex(ValueError, "PairingCamera"):
+                        check_pairing_camera(path)
+
+    def test_apk_size_preserves_abis_and_compression(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "test.apk"
+            with zipfile.ZipFile(path, "w") as apk:
+                apk.writestr(
+                    "lib/arm64-v8a/libwing_mobile_core.so",
+                    b"a" * 4096,
+                    zipfile.ZIP_DEFLATED,
+                )
+                apk.writestr("lib/x86_64/libother.so", b"abcd")
+                apk.writestr("assets/index.android.bundle", b"js")
+                apk.writestr("classes2.dex", b"dex")
+                apk.writestr("res/test", b"r")
+            sizes = apk_sizes(path)
+            packed, raw = sizes["Rust core (arm64-v8a)"]
+            self.assertLess(packed, raw)
+            self.assertEqual(raw, 4096)
+            self.assertEqual(sizes["Other native (x86_64)"], (4, 4))
+            self.assertEqual(sizes["Hermes"], (2, 2))
+            self.assertEqual(sizes["DEX"], (3, 3))
+            self.assertEqual(sizes["Resources"], (1, 1))
+            self.assertEqual(sum(row[0] for row in sizes.values()), path.stat().st_size)
 
     def test_release(self):
         check_manifest(self.root, self.package, "3.16.1", "3160199")

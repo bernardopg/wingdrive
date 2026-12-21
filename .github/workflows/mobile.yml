@@ -247,13 +247,13 @@ jobs:
       - name: Test the Android bridge and assemble the release APK
         env:
           WING_SKIP_RUST: "1"
-        run: ./gradlew :wing-mobile-core:testDebugUnitTest assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
+        run: ./gradlew :wing-mobile-core:testDebugUnitTest :app:verifyReleaseServices assembleRelease -PreactNativeArchitectures="$ANDROID_ABI" --stacktrace
         working-directory: apps/mobile/android
 
       - name: Test release checks and inspect merged and packaged permissions
         run: |
           python3 -m unittest scripts.tests.test_android_artifacts
-          python3 scripts/release/android_artifacts.py apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+          python3 scripts/release/android_artifacts.py --check-camera apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
             --merged apps/mobile/android/app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml
 
   release:
@@ -343,7 +343,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: >
-          ./gradlew assembleRelease bundleRelease
+          ./gradlew :app:verifyReleaseServices assembleRelease bundleRelease
           -PreactNativeArchitectures="$ANDROID_ABI"
           -Pwingdrive.versionName="$VERSION_NAME"
           -Pwingdrive.versionCode="$VERSION_CODE"
@@ -360,7 +360,14 @@ jobs:
           if [ "$SIGNED" = "true" ]; then
             args+=(--bundle apps/mobile/android/app/build/outputs/bundle/release/app-release.aab)
           fi
-          python3 scripts/release/android_artifacts.py "$apk" --version "$VERSION_NAME" --code "$VERSION_CODE" "${args[@]}"
+          python3 scripts/release/android_artifacts.py --check-camera "$apk" --version "$VERSION_NAME" --code "$VERSION_CODE" "${args[@]}"
+      - name: Retain the release R8 mapping for crash reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-r8-${{ steps.version.outputs.name }}
+          path: apps/mobile/android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 30
       - name: Prepare release assets
         if: steps.keystore.outputs.signed == 'true'
         env:

@@ -1,5 +1,13 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Android camera module missing at startup, 2026-12-21
+
+The first local MOB-018 release build exited on Android 16 AOSP at startup
+with `Cannot find native module 'ExpoCamera'`. Gradle excluded Expo Camera
+but Metro resolved PairingCamera.ts before PairingCamera.android.tsx.
+Using the same .tsx extension for both makes Metro select the Android view.
+The APK check inspects the packaged Hermes bundle to catch this mismatch.
+
 ## Mobile startup overwrote a renamed device, 2026-12-21
 
 On Android 14 x86_64, rename the device in Settings, install a higher version

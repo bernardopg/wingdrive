@@ -32,6 +32,7 @@
       },
       "allowBackup": false,
       "permissions": [
+        "android.permission.CAMERA",
         "android.permission.MANAGE_EXTERNAL_STORAGE"
       ],
       "blockedPermissions": [
@@ -47,6 +48,10 @@
             "deploymentTarget": "18.0"
           },
           "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "enableBundleCompression": true,
+            "useLegacyPackaging": true,
             "minSdkVersion": 24,
             "compileSdkVersion": 37,
             "targetSdkVersion": 36,
