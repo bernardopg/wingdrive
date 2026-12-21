@@ -46,6 +46,10 @@ class ArtifactTests(unittest.TestCase):
 			validate(self.root, "frontend", "abc", tests, write=True)
 		(self.root / "1").mkdir()
 		(self.root / "1/lcov.info").write_text(lcov)
+		validate(self.root, "shared", "abc", tests, write=True)
+		validate(self.root, "shared", "abc", tests)
+		with self.assertRaisesRegex(ValueError, "another.test.ts"):
+			validate(self.root, "shared", "abc", tests + ["another.test.ts"], write=True)
 		with self.assertRaisesRegex(ValueError, "mobile"):
 			validate(self.root, "frontend", "abc", tests, write=True)
 		(self.root / "mobile").mkdir()

@@ -168,6 +168,12 @@ class ExclusionTest(unittest.TestCase):
 
 
 class UntestedFrontendTest(unittest.TestCase):
+	def test_shared_scope_estimates_unimported_packages_but_not_mobile(self):
+		lines = {}
+		added = report.add_untested_frontend(lines, has_frontend=True, shared_only=True)
+		self.assertTrue(any(path.startswith("packages/interface/") for path in added))
+		self.assertTrue(all(path.startswith("packages/") for path in added))
+
 	def test_untested_files_are_added_only_with_frontend_reports(self):
 		lines = {}
 		self.assertEqual(report.add_untested_frontend(lines, has_frontend=False), [])

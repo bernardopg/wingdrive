@@ -146,6 +146,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The PR merge commit and its parents suffice for the changed-line diff.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup Bun
@@ -167,168 +169,20 @@ jobs:
         run: bun run typecheck
 
       - name: Test critical frontend behavior
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          bun test packages/interface/src/routes/explorer/hooks/resolveExternalDrop.test.ts
-          bun test packages/interface/src/Settings/pages/UpdatesSection.test.tsx
-          bun test packages/interface/src/Settings/pages/AdapterUpdatesSection.test.tsx
-          bun test packages/interface/src/components/AdapterUpdates/AdapterUpdateNotifier.test.tsx
-          bun test packages/interface/src/components/Sources/SourceSyncWatcher.test.tsx
-          bun test packages/interface/src/hooks/useEvent.test.tsx
-          bun test packages/interface/src/components/AdapterUpdates/adapterUpdateNotification.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/useCreateFolder.test.ts
-          bun test packages/interface/src/components/TabManager/TabView.test.tsx
-          bun test packages/ts-client/src/__tests__/generated-collections.test.ts
-          bun test packages/ts-client/src/__tests__/backgroundSearch.test.ts
-          bun test packages/interface/src/routes/explorer/fileCapabilities.test.ts
-          bun test packages/interface/src/components/TabManager/remapSelectionIds.test.ts
-          bun test packages/interface/src/components/TabManager/restoreTabState.test.ts
-          bun test packages/ts-client/tests/uuid-reconciliation.test.ts
-          bun test packages/interface/src/routes/explorer/views/effectiveViewMode.test.ts
-          bun test packages/interface/src/hooks/fileOperationOutcome.test.ts
-          bun test packages/interface/src/Settings/pages/settingsPages.test.tsx
-          bun test packages/interface/src/Settings/pages/scopedSettings.test.tsx
-          bun test packages/interface/src/Settings/pages/GeneralSettings.test.tsx
-          bun test packages/interface/src/Settings/pages/integrationsSettings.test.tsx
-          bun test packages/interface/src/routes/explorer/hooks/searchQuery.test.ts
-          bun test packages/ts-client/src/__tests__/tauri-transport.test.ts
-          bun test packages/ts-client/src/__tests__/sidebar-store.test.ts
-          bun test packages/ts-client/src/__tests__/syncPreferences-store.test.ts
-          bun test packages/ts-client/src/__tests__/transport.test.ts
-          bun test packages/ts-client/src/__tests__/daemon-errors.test.ts
-          bun test packages/ts-client/src/__tests__/viewPreferences-store.test.ts
-          bun test packages/ts-client/src/event-filter.test.ts
-          bun test packages/ts-client/src/hooks/__tests__/useJobs.test.tsx
-          bun test packages/ts-client/src/hooks/__tests__/useSearchFiles.test.tsx
-          bun test packages/ts-client/src/subscriptionManager.test.ts
-          bun test apps/tauri/src/lib/rendering.test.js
-          bun test apps/tauri/src/geometry.test.js
-          bun test packages/interface/src/routes/explorer/hooks/windowDrop.test.ts
-          bun test packages/interface/src/routes/explorer/FileContextMenuProvider.test.tsx
-          bun test packages/interface/src/components/TabManager/tabRouter.test.ts
-          bun test packages/interface/src/hooks/undoStore.test.ts
-          bun test packages/interface/src/hooks/undoStore.coverage.test.ts
-          bun test packages/interface/src/stores/volumeIndexingStore.test.ts
-          bun test packages/interface/src/components/Inspector/variants/permissionMode.coverage.test.ts
-          bun test packages/interface/src/routes/explorer/components/pathInput.coverage.test.ts
-          bun test packages/interface/src/hooks/journalUndo.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/copyMoveDestination.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/selectionPattern.test.ts
-          bun test packages/interface/src/components/Inspector/variants/checksum.test.ts
-          bun test packages/interface/src/components/FilePicker/filePicker.test.ts
-          bun test packages/interface/src/components/FilePicker/FilePickerBar.test.tsx
-          bun test packages/interface/src/routes/explorer/components/statusBar.test.ts
-          bun test packages/interface/src/routes/explorer/views/ListView/useTable.test.tsx
-          bun test packages/interface/src/routes/explorer/components/vcsStatus.test.ts
-          bun test packages/interface/src/routes/explorer/views/grouping.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/useContextActions.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/usePasteFiles.test.tsx
-          bun test packages/interface/src/routes/explorer/hooks/useDeleteFiles.test.tsx
-          bun test packages/interface/src/i18n/catalogParity.test.ts
-          bun test packages/interface/src/components/WingsSidebar/FolderTree/folderTreePaths.test.ts
-          bun test packages/interface/src/components/WingsSidebar/NetworkSection.test.tsx
-          bun test packages/interface/src/components/WingsSidebar/DrivesSection.test.tsx
-          bun test packages/interface/src/components/WingsSidebar/reorderItems.test.ts
-          bun test packages/interface/src/routes/explorer/views/ListView/listExpansion.test.ts
-          bun test packages/interface/src/hooks/adminRetry.test.ts
-          bun test packages/interface/src/hooks/adminRetry.coverage.test.tsx
-          bun test packages/interface/src/components/QuickPreview/pdfBinaryData.test.ts
-          bun test packages/interface/src/components/QuickPreview/PdfViewer.test.tsx
-          bun test packages/interface/src/components/QuickPreview/MeshViewer.test.tsx
-          bun test packages/interface/src/routes/explorer/OpenFileProvider.test.tsx
-          bun test packages/interface/src/routes/explorer/terminal/terminalFolder.test.ts
-          bun test packages/interface/src/routes/explorer/terminal/dockedTerminals.test.ts
-          bun test packages/interface/src/routes/explorer/terminal/TerminalPanel.test.tsx
-          bun test packages/interface/src/hooks/normalizedQuerySubscription.test.tsx
-          bun test packages/interface/src/components/JobManager/jobNotification.test.ts
-          bun test packages/interface/src/routes/explorer/SelectionContext.test.tsx
-          bun test packages/interface/src/components/TabManager/TabManagerContext.test.tsx
-          bun test packages/interface/src/routes/explorer/context.test.tsx
-          bun test packages/interface/src/util/keybinds/platform.test.ts
-          bun test packages/interface/src/util/keybinds/listener.test.ts
-          bun test packages/interface/src/hooks/useClipboard.test.tsx
-          bun test packages/interface/src/hooks/useTheme.test.tsx
-          bun test packages/interface/src/routes/explorer/explorerUtils.test.ts
-          bun test packages/interface/src/hooks/useWaitForJob.test.tsx
-          bun test packages/interface/src/hooks/useUndo.test.tsx
-          bun test packages/interface/src/components/Sources/sourceSearch.test.ts
-          bun test apps/tauri/src/stubs/wingbot-api-client.test.js
-          bun test apps/tauri/src/stubs/wingbot-live.test.js
-          bun test packages/interface/src/components/dropTarget.test.ts
-          bun test packages/interface/src/components/DndProvider.test.tsx
-          bun test packages/interface/src/components/Inspector/variants/permissionMode.test.ts
-          bun test packages/interface/src/components/modals/batchRename.test.ts
-          bun test packages/interface/src/components/modals/compareFolders.test.ts
-          bun test packages/interface/src/components/modals/CompareFoldersModal.test.tsx
-          bun test packages/interface/src/components/WingsSidebar/hooks/wingItemUtils.test.ts
-          bun test packages/interface/src/hooks/useDaemonStatus.test.ts
-          bun test packages/interface/src/hooks/useModifierKeys.test.ts
-          bun test packages/interface/src/routes/explorer/components/pathInput.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/archiveName.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/externalDragPaths.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/folderFilter.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/useCreateEntry.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/useGooglePhotosUpload.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/useStickyError.test.tsx
-          bun test packages/interface/src/routes/explorer/views/ColumnView/columnPaths.test.ts
-          bun test packages/interface/src/routes/explorer/wingPathParam.test.ts
-          bun test packages/interface/src/routes/sources/Adapters.test.tsx
-          bun test packages/interface/src/Wingbot/legacyPath.test.ts
-          bun test packages/interface/src/Wingbot/WingbotContext.test.tsx
-          bun test packages/interface/src/components/Inspector/variants/FileInspector.test.tsx
-          bun test packages/interface/src/components/Inspector/variants/ScanHistory.test.tsx
-          bun test packages/interface/src/components/JobManager/types.test.ts
-          bun test packages/interface/src/routes/explorer/hooks/useFileContextMenu.test.tsx
-          bun test packages/interface/src/routes/trash/trash.test.tsx
-          bun test packages/interface/src/routes/overview/overview.test.tsx
-          bun test packages/interface/src/components/modals/modals.test.tsx
-          bun test packages/interface/src/components/modals/FileOperationModal.test.tsx
-          bun test packages/interface/src/routes/explorer/explorerViews.test.tsx
-          bun test packages/interface/src/routes/explorer/ViewSettings.test.tsx
-          bun test packages/interface/src/app.test.tsx
-          bun test packages/interface/src/routes/explorer/components/AddStorageModal.test.tsx
-          bun test packages/interface/src/routes/explorer/File/thumbnailVariant.test.ts
-          bun test packages/interface/src/components/QuickPreview/quickPreview.test.tsx
-          bun test packages/interface/src/windows/VoiceOverlay.test.tsx
-          bun test packages/interface/src/windows/Wingdrop.test.tsx
-          bun test packages/interface/src/components/overlays/daemonOverlay.test.tsx
-          bun test packages/interface/src/components/modals/fileDialogs.test.tsx
-          bun test packages/interface/src/components/modals/DuplicatesModal.test.tsx
-          bun test packages/ts-client/src/describeDaemonError.test.ts
-          bun test packages/ts-client/src/deviceIcons.test.ts
-          bun test packages/ts-client/src/fileUtils.test.ts
-          bun test packages/ts-client/src/hooks/__tests__/useClient.test.tsx
-          bun test packages/ts-client/src/hooks/__tests__/useMutation.test.tsx
-          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.coalesce.test.ts
-          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.filtered.test.ts
-          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.helpers.test.ts
-          bun test packages/ts-client/src/hooks/__tests__/useNormalizedQuery.test.tsx
-          bun test packages/ts-client/src/hooks/__tests__/useQuery.test.tsx
-          bun test packages/ts-client/src/stores/sortPreferences.test.ts
-          bun test packages/ts-client/src/__tests__/client.test.ts
-          bun test packages/ts-client/src/__tests__/event-filter.test.ts
-          bun test packages/ts-client/src/__tests__/http-transport.test.ts
-          bun test packages/ts-client/src/__tests__/subscriptionManager.test.ts
-          bun test packages/ts-client/src/__tests__/syncPreferences.test.ts
-          bun test packages/ts-client/src/__tests__/tcp-transport.test.ts
-          bun test packages/ts-client/src/__tests__/viewPreferences.test.ts
-          bun test packages/ts-client/src/virtualFiles.test.ts
-          bun test packages/ts-client/src/volumeIcons.test.ts
-          bun test packages/assets/__tests__/assets.test.tsx
-          bun test packages/ts-client/src/hooks/__tests__/useLibraryQuery.enabled.test.tsx
-          bun test packages/ts-client/src/__tests__/client-factories.test.ts
-          bun test packages/ts-client/src/__tests__/unix-transport.test.ts
-          bun test packages/wingdrive-ai/src/__tests__/components.test.tsx
-          bun test packages/wingdrive-ai/src/__tests__/ToolCall.test.tsx
-          bun test packages/wingdrive-ai/src/__tests__/types.test.ts
-          bun test packages/wingdrive-primitives/src/__tests__/controls.test.tsx
-          bun test packages/wingdrive-primitives/src/__tests__/Dialog.test.tsx
-          bun test packages/wingdrive-primitives/src/__tests__/layout.test.tsx
-          bun test packages/wingdrive-primitives/src/__tests__/overlays.test.tsx
-          bun test packages/wingdrive-primitives/src/__tests__/Toast.test.tsx
-          bun test packages/interface/src/TopBar/useOverflowCalculation.test.ts
-          bun test packages/interface/src/routes/explorer/File/Thumb.test.tsx
-          bun test packages/interface/src/routes/explorer/components/pathBarWidth.test.ts
-          bun test packages/interface/src/routes/explorer/components/physicalPath.test.ts
+          if [ -z "$BASE_SHA" ]; then
+            scripts/ci-frontend-tests.sh
+            exit 0
+          fi
+          scripts/coverage-frontend.sh coverage/shared --shared-only
+          python3 scripts/coverage-artifacts.py record shared coverage/shared "$GITHUB_SHA"
+          python3 scripts/coverage-report.py coverage/pr --shared-only coverage/shared/*/lcov.info
+          python3 scripts/coverage-ratchet.py check --shared-only --expected-commit "$GITHUB_SHA" \
+            --floors scripts/coverage-floors.json --summary coverage/pr/summary.json \
+            --lcov coverage/pr/merged.lcov --diff-base "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
           # packages/ts-client/tests/integration needs a live daemon: typescript_bridge_test in the Rust job runs it.
 
   linux:

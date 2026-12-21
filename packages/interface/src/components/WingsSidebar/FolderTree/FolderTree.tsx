@@ -153,13 +153,14 @@ export function FolderTree({sortableAttributes, sortableListeners}: {
 			/>
 			{!isCollapsed && (
 				<div role="tree" aria-label={t('folderTree.title')} className="space-y-0.5">
-					{roots.map((root) => (
+					{roots.map((root, index) => (
 						<FolderNode
 							key={root.path}
 							path={root.path}
 							label={root.label}
 							icon={root.icon}
 							depth={0}
+							entry={index === 0}
 							expanded={expanded}
 							onToggle={toggle}
 							registerVisible={registerVisible}
@@ -180,6 +181,7 @@ interface FolderNodeProps {
 	label: string;
 	icon?: Icon;
 	depth: number;
+	entry?: boolean;
 	expanded: Set<string>;
 	onToggle: (path: string) => void;
 	/** Records the folder as on screen until the returned cleanup runs. */
@@ -207,6 +209,7 @@ function FolderNode({
 	label,
 	icon,
 	depth,
+	entry = false,
 	expanded,
 	onToggle,
 	registerVisible,
@@ -255,7 +258,38 @@ function FolderNode({
 	const url = explorerUrlForDirectory(path);
 
 	return (
-		<div role="treeitem" aria-expanded={isLeaf ? undefined : isOpen} aria-selected={isCurrent}>
+		<div
+			role="treeitem"
+			aria-label={label}
+			aria-expanded={isLeaf ? undefined : isOpen}
+			aria-selected={isCurrent}
+			tabIndex={entry ? 0 : -1}
+			className="outline-none focus-visible:[&>div:first-child]:inset-ring-2 focus-visible:[&>div:first-child]:inset-ring-accent"
+			onKeyDown={(event) => {
+				const item = event.currentTarget;
+				if (event.target !== item || event.altKey || event.metaKey || event.ctrlKey) return;
+				const tree = item.closest('[role="tree"]');
+				if (!tree) return;
+				const key = event.key;
+				if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' '].includes(key)) return;
+				event.preventDefault();
+				event.stopPropagation();
+				if (key === 'Enter' || key === ' ') {
+					navigate(url);
+				} else if (key === 'ArrowRight') {
+					if (!isOpen) onToggle(path);
+					else item.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
+				} else if (key === 'ArrowLeft') {
+					if (isOpen && !isLeaf) onToggle(path);
+					else item.parentElement?.closest<HTMLElement>('[role="treeitem"]')?.focus();
+				} else {
+					const rows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]'));
+					const next = rows.indexOf(item) + (key === 'ArrowDown' ? 1 : -1);
+					const index = key === 'Home' ? 0 : key === 'End' ? rows.length - 1 : next;
+					rows[index]?.focus();
+				}
+			}}
+		>
 			<div
 				className={clsx(
 					'group flex w-full cursor-default items-center gap-1 rounded-md py-1 pr-2 text-sm font-medium',

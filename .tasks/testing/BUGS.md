@@ -16,6 +16,24 @@ offline_updates_to_the_same_tag_converge_on_the_later_hlc. Replaying the
 losing edit after both peers acknowledged and pruned the winner reproduced
 the failure locally. Pruning removed the only clock used for conflict checks.
 
+## A disconnected Linux mount hides healthy volumes, 2026-12-21
+
+The isolated 3.16.1 server reported a volume manager initialization error.
+With a disconnected FUSE mount, LC_ALL=C df -h -T lists valid filesystems
+but returns 1. On 0ad1bf633, detect_volumes in core/src/volume/platform/linux.rs
+discards stdout on any nonzero status. Track partial results separately from
+the sidebar keyboard fix. No external mount was changed.
+
+## Sidebar folders were unreachable by keyboard, 2026-12-21
+
+On 0ad1bf633, Chromium with the web client and an isolated Linux server
+reported zero tab stops inside FolderTree. The tree items were plain divs,
+and the disclosure buttons had tabIndex -1. Focusing Computer and pressing
+ArrowLeft left the root expanded. Keyboard users could not navigate folders.
+The first root now accepts Tab and tree items handle keyboard traversal and
+activation. FolderTree.test.tsx and scripts/release/explorer.cjs reproduce
+the interaction with React and the browser respectively.
+
 ## A rounded percentage masked a coverage regression, 2026-12-21
 
 On 8e837a836, check_component_floors in scripts/coverage-ratchet.py

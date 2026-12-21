@@ -309,13 +309,13 @@ def frontend_sources():
 	)
 
 
-def add_untested_frontend(lines, has_frontend):
+def add_untested_frontend(lines, has_frontend, shared_only=False):
 	"""Add frontend files no test imported as uncovered. Returns the added paths."""
 	if not has_frontend:
 		return []
 	added = []
 	for rel in frontend_sources():
-		if rel in lines:
+		if rel in lines or (shared_only and not rel.startswith("packages/")):
 			continue
 		try:
 			numbers = estimate_ts_lines((ROOT / rel).read_text(errors="replace"))
@@ -391,7 +391,7 @@ def source_inventory(lines, estimated, tracked, tests, integration=None):
 
 def write_inventory(out, lines, estimated, commit):
 	tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
-	tests = set(re.findall(r"^\s*bun test (\S+)", (ROOT / ".github/workflows/ci.yml").read_text(), re.M))
+	tests = set((ROOT / "scripts/ci-frontend-tests.txt").read_text().splitlines())
 	integration = integration_targets((ROOT / "scripts/ci-rust.sh").read_text())
 	rows = source_inventory(lines, set(estimated), tracked, tests, integration)
 	ranked = sorted(rows, key=lambda row: (-row["missed"], row["path"]))
@@ -558,12 +558,17 @@ def main():
 	require_complete = "--require-complete" in args
 	if require_complete:
 		args.remove("--require-complete")
+	shared_only = "--shared-only" in args
+	if shared_only:
+		args.remove("--shared-only")
 	out, *reports = args
 	out = Path(out)
 	(out / "badges").mkdir(parents=True, exist_ok=True)
 	lines = drop_rust_test_code(merge(reports))
 	has_frontend = any(Path(rel).suffix not in RUST for rel in lines)
-	estimated = add_untested_frontend(lines, has_frontend)
+	if shared_only:
+		lines = {path: hits for path, hits in lines.items() if path.startswith("packages/")}
+	estimated = add_untested_frontend(lines, has_frontend, shared_only)
 	write_inventory(out, lines, estimated, os.environ.get("GITHUB_SHA", ""))
 	floors = load_floors(floors_path)
 

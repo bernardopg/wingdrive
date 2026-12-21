@@ -25,7 +25,7 @@ scope_of() {
 	local changed
 	changed=$(scripts/ci-changed-files.sh "$1")
 	printf '%s\n' "$changed" | scripts/ci-scope.sh
-	if grep -qE '^(packages/|apps/(web/|tauri/|mobile/)|apps/.*\.[cm]?[jt]sx?$|bun\.lock$|package\.json$|scripts/ci-frontend-tests\.sh$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+	if grep -qE '^(packages/|apps/(web/|tauri/|mobile/)|apps/.*\.[cm]?[jt]sx?$|bun\.lock$|package\.json$|scripts/ci-frontend-tests\.(sh|txt)$|scripts/coverage-(frontend\.sh|artifacts\.py|report\.py|ratchet\.py|floors\.json)$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
 		echo "ts=true"
 	else
 		echo "ts=false"

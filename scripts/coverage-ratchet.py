@@ -271,6 +271,12 @@ def cmd_check(args: argparse.Namespace) -> int:
 	errors: list[str] = []
 	try:
 		floors = load_floors(args.floors)
+		if args.shared_only:
+			shared = ("interface", "ts-client", "packages")
+			for cid in shared:
+				if cid not in floors["components"]:
+					raise ValueError(f"Missing shared floor for {cid}")
+			floors["components"] = {cid: floors["components"][cid] for cid in shared}
 		summary = load_summary(args.summary)
 		if args.expected_commit and summary.get("commit") != args.expected_commit:
 			raise ValueError(f"Stale summary: expected {args.expected_commit}, got {summary.get('commit')}")
@@ -354,6 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
 	check.add_argument("--lcov", action="append", default=[])
 	check.add_argument("--diff-base")
 	check.add_argument("--expected-commit")
+	check.add_argument("--shared-only", action="store_true")
 	check.add_argument("--changed-lines-min-percent", type=float)
 	check.add_argument("--json-out")
 	check.add_argument("--repo-root", default=str(ROOT))
