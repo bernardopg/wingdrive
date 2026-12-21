@@ -1,5 +1,6 @@
 mod args;
 mod fetch;
+mod mirror;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -20,6 +21,9 @@ use self::args::*;
 
 #[derive(Subcommand, Debug)]
 pub enum SyncCmd {
+	/// Review and run one-way local folder mirrors
+	#[command(subcommand)]
+	Mirror(mirror::MirrorCmd),
 	/// Preview or fetch one indexed file into an existing local directory
 	Fetch {
 		entry: uuid::Uuid,
@@ -44,6 +48,7 @@ pub enum SyncCmd {
 
 pub async fn run(ctx: &Context, cmd: SyncCmd) -> Result<()> {
 	match cmd {
+		SyncCmd::Mirror(cmd) => mirror::run(ctx, cmd).await?,
 		SyncCmd::Fetch {
 			entry,
 			directory,

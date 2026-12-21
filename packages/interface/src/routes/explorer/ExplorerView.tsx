@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Bookmarks, Info, SquareSplitHorizontal, Tag as TagIcon, TerminalWindow } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, ArrowLineRight, Bookmarks, Info, SquareSplitHorizontal, Tag as TagIcon, TerminalWindow } from '@phosphor-icons/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleButton, CircleButtonGroup } from '@wingdrive/primitives';
 import type { SearchWorkspace, SearchWorkspaceRevision } from '@wingdrive/ts-client';
@@ -22,6 +22,7 @@ import { useExternalFileDrop } from './hooks/useExternalFileDrop';
 import { useSearchAvailability } from './hooks/useSearchAvailability';
 import { useTerminalPanel } from './hooks/useTerminalPanel';
 import { useVirtualListing } from './hooks/useVirtualListing';
+import { MirrorPanel } from './MirrorPanel';
 import { SearchLibrary } from './SearchLibrary';
 import { SearchToolbar } from './SearchToolbar';
 import { SortMenu, SortMenuPanel } from './SortMenu';
@@ -118,6 +119,7 @@ export function ExplorerView() {
 		closeDockedTerminalsExcept(tabIds.split('\n'));
 	}, [tabIds]);
 
+	const [mirrorOpen,setMirrorOpen]=useState(false);
 	const [toolsOpen,setToolsOpen]=useState(false);
 	const [historyError,setHistoryError]=useState(false);
 	const [searchValue, setSearchValue] = useState('');
@@ -334,10 +336,16 @@ export function ExplorerView() {
 							>
 								<div className="flex items-center gap-1">
 									<CircleButton
+										icon={ArrowLineRight}
+										active={mirrorOpen}
+										title={t('mirror.title')}
+										onClick={() => {setToolsOpen(false);setMirrorOpen(v=>!v);}}
+									/>
+									<CircleButton
 										icon={Bookmarks}
 										active={toolsOpen}
 										title={t('search.libraryTools.title')}
-										onClick={() => setToolsOpen((v) => !v)}
+										onClick={() => {setMirrorOpen(false);setToolsOpen((v) => !v);}}
 									/>
 									<ExpandableSearchButton
 										onSubmit={() => void commitHistory()}
@@ -471,6 +479,7 @@ export function ExplorerView() {
 				{historyError && (
 					<p role="alert">{t('search.libraryTools.writeError')}</p>
 				)}
+				{mirrorOpen && <MirrorPanel key={client.getCurrentLibraryId()} folder={terminalFolder ?? undefined} close={()=>setMirrorOpen(false)}/> }
 				{toolsOpen && (
 					<SearchLibrary
 						onClose={() => setToolsOpen(false)}

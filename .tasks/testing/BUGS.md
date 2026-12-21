@@ -1,5 +1,17 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Copy action completion on Linux, 2026-12-20
+
+- In the Linux integration suite on 630251950, the dangling link existed before the nested file. The symlink test read `inner/file.txt` too early and failed with `NotFound`. Wait for the dispatched copy job before checking the entire tree.
+
+## Parallel mirror test isolation on Linux, 2026-12-20
+
+- FSYNC-004. With two test threads, opening a second temporary core changed the process-wide device UUID while the first validated its source. Both the GitHub Linux job and a local replay reported a foreign device for a local folder. Hold one async guard across each fixture lifetime.
+
+## Mirror history after restore on Linux, 2026-12-20
+
+- FSYNC-004. Replace a three-byte file in Explorer and restore generation 1. Its history changed from one copy and three bytes to zero. Recovery completed an already finished generation with default statistics. The integration test now compares the recorded counts before and after restore.
+
 ## Filename order before pagination on Linux, 2026-12-20
 
 - SRCH-001. In a disposable deep index, request ascending names for `"ledger report" AND NOT old OR invoice`. Both the CLI and background response returned ledger report before invoice. The materializer honored relevance but kept candidate order for other fields. The workspace replay now checks expected names independently before comparing IDs.

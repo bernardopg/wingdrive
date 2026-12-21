@@ -412,3 +412,51 @@ test.each([0,5])('only Enter commits history with a retention limit of %i',async
 	expect(writes).toHaveLength(limit?1:0);
 	if(limit)expect(writes[0]).toMatchObject({recent:['marker'],library_id:'library-1'});
 });
+for (const remove of [false, true]) {
+	test(`mirror approval keeps the daemon plan and requires opt-in for removal (${remove})`, async () => {
+		const state = {
+			library_id: 'library-1',
+			mirrors: [{
+				id: 'pair', source: '/a', target: '/b', generation: 3, enabled: true,
+				plan: 'shared-plan', running: false, history: [],
+				summary: {bytes_to_copy: 5, bytes_to_retain: 3, replacements: 1, removals: 1, conflicts: 0,
+					operations: [{path: 'old.txt', change: 'Remove', previous_bytes: 3, bytes: 0}]}
+			}]
+		};
+		const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
+		await explore({daemon});
+		await click(button('Folder mirrors'));
+		await waitForText('shared-plan');
+		expect(document.body.textContent).toContain('old.txt');
+		expect(daemon.callsTo('action:sync.mirror.input')).toHaveLength(0);
+		if (remove) await click(document.querySelector<HTMLInputElement>('section[aria-label="Folder mirrors"] input[type=checkbox]')!);
+		await click(button(remove ? 'Copy and remove reviewed extras' : 'Copy and keep extra files'));
+		await waitFor(() => daemon.callsTo('action:sync.mirror.input').length === 1, 'approval');
+		expect(daemon.callsTo('action:sync.mirror.input')[0]).toEqual({
+			library_id: 'library-1', command: {Confirm: {id: 'pair', plan: 'shared-plan', remove}}
+		});
+	});
+}
+
+test('mirror status reconstructs progress and targets the active plan for cancellation', async () => {
+	const state = {
+		library_id: 'library-1',
+		mirrors: [{
+			id: 'pair', source: '/a', target: '/b', generation: 1, enabled: true,
+			plan: 'running-plan', running: true, completed: 2, total: 5, history: []
+		}]
+	};
+	const daemon = library({'query:sync.mirrors': state, 'action:sync.mirror.input': state});
+	await explore({daemon});
+	await click(button('Folder mirrors'));
+	await waitForText('running-plan');
+	const progress = document.querySelector('section[aria-label="Folder mirrors"] progress');
+	expect(progress?.getAttribute('value')).toBe('2');
+	expect(progress?.getAttribute('max')).toBe('5');
+	expect(document.body.textContent).not.toContain('Copy and keep extra files');
+	await click(button('Cancel'));
+	await waitFor(() => daemon.callsTo('action:sync.mirror.input').length === 1, 'cancel');
+	expect(daemon.callsTo('action:sync.mirror.input')[0]).toEqual({
+		library_id: 'library-1', command: {Cancel: {id: 'pair', plan: 'running-plan'}}
+	});
+});

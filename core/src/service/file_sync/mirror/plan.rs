@@ -10,7 +10,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum Change {
 	CreateDirectory,
 	Copy,
@@ -20,7 +20,7 @@ pub enum Change {
 	Excluded(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct Operation {
 	pub path: PathBuf,
 	pub change: Change,
@@ -28,7 +28,7 @@ pub struct Operation {
 	pub previous_bytes: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct Summary {
 	pub operations: Vec<Operation>,
 	pub bytes_to_copy: u64,

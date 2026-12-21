@@ -113,3 +113,17 @@ No macOS, leia Ctrl como Cmd.
 | Painel duplo | F3 |
 | Terminal | F4 |
 | Nova janela | Ctrl+N |
+
+## Espelhamento de pastas
+
+Abra **Espelhamento de pastas** e vincule duas pastas indexadas neste dispositivo.
+A seta aponta para o destino. Revise os caminhos e os conflitos antes de copiar.
+Por padrão, os arquivos extras ficam no destino. Se decidir removê-los, o
+WingDrive guarda esses arquivos junto com as versões anteriores no mesmo
+volume. Reserve espaço para as cópias e as versões guardadas.
+
+Use **Histórico de gerações** para conferir a conclusão ou restaurar arquivos.
+O cancelamento solicita a parada no próximo ponto de verificação. Após uma
+interrupção, recupere o espelhamento pendente antes de iniciar outro.
+Desvincular as pastas mantém os arquivos no disco e remove o acesso ao
+histórico do par.
