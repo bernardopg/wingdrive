@@ -181,6 +181,7 @@ var Input = forwardRef2(
               /* @__PURE__ */ jsx2(
                 "input",
                 {
+                  "aria-invalid": error || void 0,
                   className: clsx(
                     "flex-1 truncate border-none bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint focus:!ring-0",
                     (right || icon && iconPosition === "right") && "pr-0",
@@ -189,7 +190,7 @@ var Input = forwardRef2(
                     props.inputElementClassName
                   ),
                   onKeyDown: (e) => {
-                    e.stopPropagation();
+                    if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
                   },
                   ref,
                   autoComplete: props.autoComplete || "off",
@@ -223,10 +224,11 @@ var TextArea = forwardRef2(
     return /* @__PURE__ */ jsx2(
       "textarea",
       {
+        "aria-invalid": error || void 0,
         ...props,
         ref,
         onKeyDown: (e) => {
-          e.stopPropagation();
+          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
         },
         className: clsx(
           "h-auto p-2",
@@ -260,7 +262,7 @@ var PasswordInput = forwardRef2(
         type: showPassword ? "text" : "password",
         ref,
         onKeyDown: (e) => {
-          e.stopPropagation();
+          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
           props.onKeyDown?.(e);
         },
         right: /* @__PURE__ */ jsx2(
@@ -285,12 +287,12 @@ import { Check } from "@phosphor-icons/react";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { cva as cva3 } from "class-variance-authority";
 import clsx2 from "clsx";
-import { forwardRef as forwardRef3 } from "react";
+import { forwardRef as forwardRef3, useId } from "react";
 import { jsx as jsx3, jsxs as jsxs2 } from "react/jsx-runtime";
 var styles = cva3(
   [
     "form-check-input float-left mr-2 mt-1 size-4 appearance-none rounded-sm border border-gray-300 bg-white bg-contain bg-center bg-no-repeat align-top transition duration-200",
-    "checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus:outline-none"
+    "checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus-visible:ring-2 focus-visible:ring-accent"
   ],
   { variants: {} }
 );
@@ -309,26 +311,31 @@ CheckBox.displayName = "CheckBox";
 var RadixCheckbox = ({
   className,
   labelClassName,
+  label,
   ...props
-}) => /* @__PURE__ */ jsxs2("div", { className: clsx2("flex items-center", className), children: [
-  /* @__PURE__ */ jsx3(
-    CheckboxPrimitive.Root,
-    {
-      className: "flex size-[15px] shrink-0 items-center justify-center rounded-[4px] border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent",
-      id: props.name,
-      ...props,
-      children: /* @__PURE__ */ jsx3(CheckboxPrimitive.Indicator, { className: "text-white", children: /* @__PURE__ */ jsx3(Check, { weight: "bold", size: 12 }) })
-    }
-  ),
-  props.label && /* @__PURE__ */ jsx3(
-    "label",
-    {
-      className: clsx2("ml-2 text-sm font-medium", labelClassName),
-      htmlFor: props.name,
-      children: props.label
-    }
-  )
-] });
+}) => {
+  const generated = useId();
+  const id = props.id ?? generated;
+  return /* @__PURE__ */ jsxs2("div", { className: clsx2("flex items-center", className), children: [
+    /* @__PURE__ */ jsx3(
+      CheckboxPrimitive.Root,
+      {
+        className: "flex size-[15px] shrink-0 items-center justify-center rounded-[4px] focus-visible:ring-2 focus-visible:ring-accent border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent",
+        ...props,
+        id,
+        children: /* @__PURE__ */ jsx3(CheckboxPrimitive.Indicator, { className: "text-white", children: /* @__PURE__ */ jsx3(Check, { weight: "bold", size: 12 }) })
+      }
+    ),
+    label && /* @__PURE__ */ jsx3(
+      "label",
+      {
+        className: clsx2("ml-2 text-sm font-medium", labelClassName),
+        htmlFor: id,
+        children: label
+      }
+    )
+  ] });
+};
 var CheckboxRoot = CheckboxPrimitive.Root;
 var CheckboxIndicator = CheckboxPrimitive.Indicator;
 
@@ -411,7 +418,8 @@ var Slider = (props) => /* @__PURE__ */ jsxs3(
         SliderPrimitive.Thumb,
         {
           className: "z-50 block size-5 rounded-full bg-accent font-bold shadow-lg shadow-black/20 outline-none ring-accent/30 transition focus:ring-4",
-          "data-tip": "1.0"
+          "aria-label": props["aria-label"],
+          "aria-labelledby": props["aria-labelledby"]
         }
       )
     ]
@@ -421,7 +429,7 @@ var Slider = (props) => /* @__PURE__ */ jsxs3(
 // src/RadioGroup.tsx
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import clsx4 from "clsx";
-import { forwardRef as forwardRef5 } from "react";
+import { forwardRef as forwardRef5, useId as useId2 } from "react";
 import { jsx as jsx6, jsxs as jsxs4 } from "react/jsx-runtime";
 var Root5 = forwardRef5(
   ({ children, className, ...props }, ref) => {
@@ -430,6 +438,8 @@ var Root5 = forwardRef5(
 );
 Root5.displayName = "RadioGroupRoot";
 var Item2 = ({ children, ...props }) => {
+  const generated = useId2();
+  const id = props.id ?? generated;
   return /* @__PURE__ */ jsxs4(
     "div",
     {
@@ -441,7 +451,7 @@ var Item2 = ({ children, ...props }) => {
         /* @__PURE__ */ jsx6(
           RadioGroupPrimitive.Item,
           {
-            id: "radio" + props.value,
+            id,
             className: clsx4(
               "peer relative mr-1 mt-1 size-4 shrink-0 rounded-full border border-app-line",
               "radix-state-checked:bg-accent",
@@ -452,7 +462,7 @@ var Item2 = ({ children, ...props }) => {
             children: /* @__PURE__ */ jsx6(RadioGroupPrimitive.Indicator, { className: "leading-0 absolute inset-0 flex items-center justify-center", children: /* @__PURE__ */ jsx6("div", { className: "size-1.5 rounded-full bg-white" }) })
           }
         ),
-        /* @__PURE__ */ jsx6("label", { htmlFor: "radio" + props.value, children })
+        /* @__PURE__ */ jsx6("label", { htmlFor: id, children })
       ]
     }
   );
@@ -463,7 +473,7 @@ import * as RDialog from "@radix-ui/react-dialog";
 import { X } from "@phosphor-icons/react";
 import { animated as animated2, useTransition as useTransition2 } from "@react-spring/web";
 import clsx6 from "clsx";
-import { useEffect, useState as useState2 } from "react";
+import { useEffect, useRef, useState as useState2 } from "react";
 
 // src/Loader.tsx
 import clsx5 from "clsx";
@@ -690,6 +700,19 @@ function Dialog({
   invertButtonFocus,
   ...props
 }) {
+  const pending = useRef(false);
+  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+  const submit = async (event, secondary = false) => {
+    event.preventDefault();
+    if (pending.current || props.submitDisabled || props.loading || form.formState.isSubmitting) return;
+    pending.current = true;
+    try {
+      await (secondary ? onSubmitSecond : onSubmit)?.(event);
+      if (form.formState.isValid) dialog.onSubmit?.();
+    } finally {
+      pending.current = false;
+    }
+  };
   const transitions = useTransition2(dialog.state.open, {
     from: {
       opacity: 0,
@@ -731,11 +754,7 @@ function Dialog({
       size: "sm",
       disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
       variant: props.ctaDanger ? "colored" : "accent",
-      onClick: async (e) => {
-        e.preventDefault();
-        await onSubmit?.(e);
-        dialog.onSubmit?.();
-      },
+      onClick: (event) => submit(event),
       children: props.ctaLabel
     }
   ) : /* @__PURE__ */ jsxs6("div", { className: "flex flex-row gap-x-2", children: [
@@ -747,11 +766,7 @@ function Dialog({
         disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
         variant: props.ctaDanger ? "colored" : "accent",
         className: clsx6(props.ctaDanger && "border-red-500 bg-red-500"),
-        onClick: async (e) => {
-          e.preventDefault();
-          await onSubmit?.(e);
-          dialog.onSubmit?.();
-        },
+        onClick: (event) => submit(event),
         children: props.ctaLabel
       }
     ),
@@ -762,11 +777,7 @@ function Dialog({
         size: "sm",
         disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
         variant: "accent",
-        onClick: async (e) => {
-          e.preventDefault();
-          await onSubmitSecond?.(e);
-          dialog.onSubmit?.();
-        },
+        onClick: (event) => submit(event, true),
         children: props.ctaSecondLabel
       }
     )
@@ -778,7 +789,7 @@ function Dialog({
         /* @__PURE__ */ jsx9(
           AnimatedDialogOverlay,
           {
-            className: "fixed inset-0 z-[102] m-px grid place-items-center overflow-y-auto rounded-xl bg-app/50",
+            className: "fixed inset-0 z-[102] m-px grid place-items-center overflow-y-auto rounded-xl bg-app/50 backdrop-blur-sm",
             style: {
               opacity: styles2.opacity
             }
@@ -789,20 +800,24 @@ function Dialog({
           {
             className: "!pointer-events-none fixed inset-0 z-[103] grid place-items-center overflow-y-auto",
             style: styles2,
+            onCloseAutoFocus: (event) => {
+              const target = opener.current;
+              if (target instanceof HTMLElement && target !== document.body && target.isConnected && !dialogManager.isAnyDialogOpen()) {
+                event.preventDefault();
+                target.focus({ preventScroll: true });
+              }
+            },
             onInteractOutside: (e) => props.ignoreClickOutside && e.preventDefault(),
             children: [
               /* @__PURE__ */ jsxs6(
                 Form,
                 {
                   form,
-                  onSubmit: async (e) => {
-                    e?.preventDefault();
-                    if (onSubmit) {
-                      await onSubmit(e);
-                    }
+                  onSubmit: async (event) => {
+                    if (event) await submit(event);
                   },
                   className: clsx6(
-                    "!pointer-events-auto my-8 min-w-[300px] max-w-[400px] rounded-xl",
+                    "!pointer-events-auto my-8 min-w-[min(300px,90vw)] max-w-[min(400px,94vw)] [overflow-wrap:anywhere] rounded-xl",
                     "border border-app-line bg-app-box text-ink shadow-app-shade",
                     props.formClassName
                   ),
@@ -819,7 +834,7 @@ function Dialog({
                       "div",
                       {
                         className: clsx6(
-                          "flex items-center justify-end space-x-2 border-t border-app-line bg-app-input/60 p-3"
+                          "flex flex-wrap items-center justify-end gap-2 border-t border-app-line bg-app-input/60 p-3"
                         ),
                         children: [
                           form.formState.isSubmitting && /* @__PURE__ */ jsx9(Loader, {}),
@@ -1046,12 +1061,13 @@ var Tooltip = ({ position = "bottom", ...props }) => {
         /* @__PURE__ */ jsx11(TooltipPrimitive.Portal, { children: /* @__PURE__ */ jsxs7(
           TooltipPrimitive.Content,
           {
+            collisionPadding: 8,
             side: position,
             align: props.align,
             sideOffset: props.sideOffset,
             alignOffset: props.alignOffset,
             className: clsx8(
-              "TooltipContent z-[101] m-2 mt-1 flex max-w-[200px] select-text items-center gap-2 break-words rounded border border-app-line bg-app-box px-2 py-1 text-center text-xs text-ink",
+              "TooltipContent z-[110] flex max-w-[min(240px,90vw)] [overflow-wrap:anywhere] select-text items-center gap-2 break-words rounded border border-app-line bg-app-box px-2 py-1 text-center text-xs text-ink",
               props.tooltipClassName,
               !props.label && "hidden"
             ),
@@ -2668,7 +2684,7 @@ TabBarItem.displayName = "TabBarItem";
 import { ArrowCircleDown } from "@phosphor-icons/react";
 import { cva as cva11 } from "class-variance-authority";
 import clsx23 from "clsx";
-import { isValidElement as isValidElement3, useId } from "react";
+import { isValidElement as isValidElement3, useId as useId3 } from "react";
 import { Fragment as Fragment6, jsx as jsx27, jsxs as jsxs19 } from "react/jsx-runtime";
 var shinyButtonVariants = cva11(
   [
@@ -2705,7 +2721,7 @@ function ShinyButton({
   href,
   ...props
 }) {
-  const id = useId();
+  const id = useId3();
   const isIconComponent = typeof IconComponent === "function" || typeof IconComponent === "object" && IconComponent !== null && "$$typeof" in IconComponent && !isValidElement3(IconComponent);
   const iconSize = size === "small" ? 18 : 22;
   const IconAsComponent = IconComponent;
@@ -2971,7 +2987,7 @@ import {
   createContext as createContext2,
   useContext as useContext2,
   useEffect as useEffect4,
-  useRef
+  useRef as useRef2
 } from "react";
 import {
   useResizable
@@ -2986,7 +3002,7 @@ var useResizableContext = () => {
 };
 var Resizable = ({ axis = "x", ...props }) => {
   const resizable = useResizable({ axis, ...props });
-  const minSizeClientX = useRef(null);
+  const minSizeClientX = useRef2(null);
   useEffect4(() => {
     if (!props.onCollapseChange || !resizable.isDragging || !props.min)
       return;
@@ -3371,7 +3387,7 @@ var CollapsibleContentExp = CollapsibleContent2;
 
 // src/NumberStepper.tsx
 import { clsx as clsx32 } from "clsx";
-import { forwardRef as forwardRef20, useState as useState7, useCallback, useEffect as useEffect5, useRef as useRef2 } from "react";
+import { forwardRef as forwardRef20, useState as useState7, useCallback, useEffect as useEffect5, useRef as useRef3 } from "react";
 import { Minus, Plus } from "@phosphor-icons/react";
 import { jsx as jsx37, jsxs as jsxs25 } from "react/jsx-runtime";
 var NumberStepper = forwardRef20(
@@ -3391,7 +3407,7 @@ var NumberStepper = forwardRef20(
   }, ref) => {
     const [editing, setEditing] = useState7(false);
     const [inputValue, setInputValue] = useState7("");
-    const inputRef = useRef2(null);
+    const inputRef = useRef3(null);
     useEffect5(() => {
       if (editing && inputRef.current) {
         inputRef.current.focus();
@@ -3617,7 +3633,7 @@ import clsx36 from "clsx";
 import {
   useEffect as useEffect6,
   useImperativeHandle,
-  useRef as useRef3
+  useRef as useRef4
 } from "react";
 import { jsx as jsx41 } from "react/jsx-runtime";
 function VirtualList({
@@ -3634,7 +3650,7 @@ function VirtualList({
   className,
   innerClassName
 }) {
-  const scrollRef = useRef3(null);
+  const scrollRef = useRef4(null);
   const virtualizer = useEndAnchoredVirtualizer({
     count: items.length,
     getScrollElement: () => scrollRef.current,
@@ -3658,7 +3674,7 @@ function VirtualList({
   );
   const range = virtualizer.range;
   const startIndex = range?.startIndex ?? -1;
-  const reachedStartRef = useRef3(false);
+  const reachedStartRef = useRef4(false);
   useEffect6(() => {
     if (!onReachStart) return;
     if (startIndex === 0 && items.length > 0) {

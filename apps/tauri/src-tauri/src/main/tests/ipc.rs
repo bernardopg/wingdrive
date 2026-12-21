@@ -261,6 +261,7 @@ const REGISTERED: &[&str] = &[
 	"drop_target_writable",
 	"close_explorers",
 	"sync_appearance",
+	"appearance_sync",
 	"get_apps_for_paths",
 	"open_path_default",
 	"open_path_with_app",

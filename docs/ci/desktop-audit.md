@@ -144,3 +144,15 @@ Enter must not enqueue another request. When the dialog closes, restore focus
 to its opener if that element still exists and no other dialog took over.
 Use an accessible name on Slider and a unique label for each radio item.
 Run the Dialog, controls and overlays suites separately under Bun.
+
+
+## Automatic appearance sync
+
+On Linux, an isolated desktop instance under Weston applied Nord and Portuguese,
+then Light and English after a change to the shared file. The local baseline
+advanced after the daemon confirmed each change. The test used a local folder
+and simulated the other desktop's write. It did not measure cloud delivery.
+
+For future changes to shared controls, rebuild both wingdrive-primitives and
+wingdrive-ai with Bun and check the committed dist directories. Test library
+actions with the library ID as the third argument to execute.

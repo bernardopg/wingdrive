@@ -123,9 +123,17 @@ encrypted libraries and sync setup. To delete a different library, check the
 directory and type its exact name. This deletes the entire library directory.
 
 Privacy lets you clear recent searches or turn history off for this library.
-Saved searches remain available. In Appearance, publish the theme and language
-to a synced folder and import them from that folder on another desktop. This
-is a manual transfer. It excludes account details, permissions and history.
+Saved searches remain available.
+
+In Appearance, enable automatic sync and choose the same synchronized folder
+on each desktop. Keep WingDrive open. It checks every ten seconds and uses
+the theme and language in `wingdrive-appearance.json`, creating it on first
+setup if absent. Use a folder already shared by your sync service.
+
+If both desktops change the same setting differently, sync pauses. Import
+from that folder to keep the shared version or publish to keep this desktop's
+version. Stopping sync leaves the file in place. Accounts, permissions and
+history stay local.
 
 ## Folder mirrors
 

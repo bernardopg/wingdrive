@@ -4,6 +4,7 @@ import {
 	cleanup,
 	click,
 	fakeDaemon,
+	fakePlatform,
 	mount,
 	waitFor,
 	waitForText
@@ -95,4 +96,45 @@ test('library removal requires an exact inactive name and excludes the current l
 	expect(daemon.callsTo('action:libraries.delete.input')).toEqual([
 		{library_id: 'other', delete_data: true}
 	]);
+});
+
+const {useAppearanceSync} = await import('../../hooks/useAppearanceSync');
+function Owner() {
+	useAppearanceSync();
+	return null;
+}
+
+test('main applies only portable fields with Settings closed', async () => {
+	const daemon = fakeDaemon({
+		'query:config.app.get': {preferences: {theme: 'dark', language: 'en'}},
+		'action:config.app.update.input': {success: true}
+	});
+	const platform = fakePlatform({
+		getCurrentWindowLabel: () => 'main',
+		appearanceSync: async (action) => ({
+			status: 'pending',
+			profile: action === 'tick' ? {theme: 'light', language: 'pt', terminal_command: 'unsafe'} : null
+		})
+	});
+	await mount(<Owner />, {platform, daemon});
+	const writes = () => daemon.callsTo('action:config.app.update.input');
+	await waitFor(() => writes().length === 1, 'remote change');
+	expect(writes()).toEqual([{theme: 'light', language: 'pt'}]);
+});
+
+test('a local edit during remote I/O prevents applying a stale profile', async () => {
+	let edited = false;
+	const daemon = fakeDaemon({
+		'query:config.app.get': () => ({preferences: {theme: edited ? 'slate' : 'dark', language: 'en'}})
+	});
+	const platform = fakePlatform({
+		getCurrentWindowLabel: () => 'main',
+		appearanceSync: async (action) => {
+			if (action === 'tick') edited = true;
+			return {status: 'pending', profile: {theme: 'light', language: 'pt'}};
+		}
+	});
+	await mount(<Owner />, {platform, daemon});
+	await waitFor(() => daemon.callsTo('query:config.app.get').length >= 2, 'recheck');
+	expect(daemon.callsTo('action:config.app.update.input')).toEqual([]);
 });

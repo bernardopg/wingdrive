@@ -63,7 +63,7 @@ Build comprehensive settings pages for configuring libraries, appearance, sync, 
       (Settings > Advanced: the debug job log switch (`AdvancedSettings.tsx`); the daemon log level
       comes from `RUST_LOG`)
 - [ ] All settings persist correctly
-- [ ] Settings sync across devices
+- [x] Settings sync across devices
 
 ## State (2026-12-02)
 
@@ -74,4 +74,4 @@ across devices do not exist.
 
 ## Verification on 2026-12-21
 
-The core test failed_settings_write_preserves_each_library_after_reopen forced a failed rename and reopened two separate libraries with their original settings. Component tests cover library switching, history retention and typed confirmation before deleting an inactive library. Appearance transfer uses explicit publication and import in a shared folder. Automatic device replication is still open.
+The core test failed_settings_write_preserves_each_library_after_reopen forced a failed rename and reopened two separate libraries with their original settings. Component tests cover library switching, history retention and typed confirmation before deleting an inactive library. Two isolated profiles shared a theme and language through a folder, merged independent edits and stopped on conflicting changes. A restart retained the common version. A running Linux desktop switched from Nord in Portuguese to Light in English after the shared file changed. This covers portable preferences only. Device paths, secrets, history and library policies stay local. The remaining persistence audit covers other settings.

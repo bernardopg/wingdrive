@@ -81,7 +81,7 @@ interface RadixCheckboxProps extends ComponentProps<typeof CheckboxPrimitive.Roo
     label?: string;
     labelClassName?: string;
 }
-declare const RadixCheckbox: ({ className, labelClassName, ...props }: RadixCheckboxProps) => react.JSX.Element;
+declare const RadixCheckbox: ({ className, labelClassName, label, ...props }: RadixCheckboxProps) => react.JSX.Element;
 declare const CheckboxRoot: react.ForwardRefExoticComponent<CheckboxPrimitive.CheckboxProps & react.RefAttributes<HTMLButtonElement>>;
 declare const CheckboxIndicator: react.ForwardRefExoticComponent<CheckboxPrimitive.CheckboxIndicatorProps & react.RefAttributes<HTMLSpanElement>>;
 

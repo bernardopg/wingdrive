@@ -341,6 +341,7 @@ export const platform: Platform = {
 		await invoke('set_tray_updates', {label});
 	},
 
+	appearanceSync: (action, profile, title) => invoke('appearance_sync', {action, profile, title}),
 	syncAppearance: (publish,title) => invoke<{theme:string;language:string}|null>("sync_appearance",{publish,title}),
 	async getDesktopSettings() {
 		return await invoke<DesktopSettings>('get_desktop_settings');

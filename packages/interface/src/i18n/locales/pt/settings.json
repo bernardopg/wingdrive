@@ -108,7 +108,15 @@
 	},
 	"appearance": {
 		"portable": "Compartilhar aparência entre dispositivos",
-		"sharedHint": "Use a mesma pasta sincronizada nos dois dispositivos. Publicar substitui wingdrive-appearance.json. Importar aplica apenas o tema e o idioma.",
+		"sharedHint": "Escolha a mesma pasta sincronizada em cada computador. A sincronização automática importa o tema e o idioma existentes ou cria wingdrive-appearance.json. Publicar substitui esse arquivo.",
+		"enable": "Ativar sincronização automática",
+		"disable": "Parar sincronização automática",
+		"auto": {
+			"pending": "Sincronizando…",
+			"active": "Sincronização ativa",
+			"conflict": "Há alterações em conflito. Importe ou publique na mesma pasta para escolher a versão que deseja manter.",
+			"unavailable": "Sincronização pausada. Verifique a pasta e o arquivo."
+		},
 		"publish": "Publicar na pasta",
 		"import": "Importar da pasta",
 		"failed": "Confira as permissões da pasta e o arquivo de aparência e tente novamente.",

@@ -2646,6 +2646,7 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 		file_drag::drop_target_writable,
 		windows::close_explorers,
 		appearance::sync_appearance,
+		appearance::appearance_sync,
 		file_opening::get_apps_for_paths,
 		file_opening::open_path_default,
 		file_opening::open_path_with_app,
@@ -2997,6 +2998,9 @@ fn manage_app_state<R: Runtime>(
 	background::restore_autostart(&desktop_settings.get());
 	updates::spawn_startup_check(app.clone(), desktop_settings.get().check_for_updates);
 	app.manage(desktop_settings);
+	app.manage(appearance::SyncState::new(std::sync::Mutex::new(
+		appearance::AutoSync::new(&data_dir),
+	)));
 	#[cfg(target_os = "linux")]
 	app.manage(file_chooser::PortalStateFile(
 		data_dir.join("file-chooser-portal.json"),

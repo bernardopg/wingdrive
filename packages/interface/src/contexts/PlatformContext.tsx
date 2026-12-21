@@ -14,6 +14,9 @@ export type ExternalFileDropEvent =
  * This allows the interface to remain platform-agnostic while providing
  * platform-specific functionality like file pickers, native commands, etc.
  */
+type Appearance = {theme: string; language: string};
+export type AppearanceStatus = 'off' | 'pending' | 'active' | 'conflict' | 'unavailable';
+
 export type Platform = {
 	/** Platform discriminator */
 	platform: 'web' | 'tauri';
@@ -166,8 +169,14 @@ export type Platform = {
 	/** Listen for window events (Tauri only) */
 	onWindowEvent?(event: string, callback: () => void): Promise<() => void>;
 
+	syncAppearance?(publish: Appearance | null, title: string): Promise<Appearance | null>;
+	appearanceSync?(
+		action: 'enable' | 'disable' | 'status' | 'tick',
+		profile?: Appearance,
+		title?: string
+	): Promise<{status: AppearanceStatus; profile: Appearance | null}>;
+
 	/** Read desktop shell settings: tray background mode and start at login (Tauri only) */
-	syncAppearance?(publish: {theme:string;language:string} | null, title:string): Promise<{theme:string;language:string} | null>;
 	getDesktopSettings?(): Promise<DesktopSettings>;
 
 	/** Save desktop shell settings and apply the login autostart entry (Tauri only) */

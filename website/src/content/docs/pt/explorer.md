@@ -124,9 +124,18 @@ sincronização. Para excluir outra biblioteca, confira a pasta e digite o nome
 exato. Essa ação apaga todo o diretório da biblioteca.
 
 Em Privacidade, limpe as buscas recentes ou desative o histórico da biblioteca.
-As buscas salvas ficam disponíveis. Em Aparência, publique o tema e o idioma
-em uma pasta sincronizada e importe os dois dessa pasta no outro computador.
-A transferência é manual e exclui contas, permissões e histórico.
+As buscas salvas ficam disponíveis.
+
+Em Aparência, ative a sincronização automática e escolha a mesma pasta
+sincronizada nos dois computadores. Mantenha o WingDrive aberto. A cada dez
+segundos, ele consulta o tema e o idioma em `wingdrive-appearance.json`.
+Se o arquivo ainda não existir na configuração inicial, o aplicativo o cria.
+Use uma pasta já compartilhada pelo seu serviço de sincronização.
+
+Se os dois computadores alterarem a mesma opção de formas diferentes, a
+sincronização pausa. Importe dessa pasta para manter a versão compartilhada
+ou publique para manter a versão deste computador. Parar a sincronização
+preserva o arquivo. Contas, permissões e histórico ficam no dispositivo.
 
 ## Espelhamento de pastas
 
