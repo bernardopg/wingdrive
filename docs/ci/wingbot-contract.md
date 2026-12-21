@@ -7,16 +7,16 @@ pull requests. The [Discord workflow](../../.github/workflows/discord.yml)
 posts notifications through webhooks. Neither notification path provides
 the desktop API. Keep their credentials out of the desktop build.
 
-The desktop client originated in the separate
-[companion project](https://github.com/spacedriveapp/spacebot/tree/v0.5.0/packages/api-client).
+The desktop client originated in the Spacebot companion project's
+`packages/api-client` directory.
 Commit c74f31037 renamed the alias and sibling path. You can verify the
 contract without creating a service or publishing a fork.
 
 ## Repeat the Linux x86-64 check
 
-Use Bun, Python 3 and a trusted checkout of the upstream v0.5.0 tag.
-Download the x86_64 GNU Linux archive from the
-[release](https://github.com/spacedriveapp/spacebot/releases/tag/v0.5.0).
+Use Bun, Python 3 and a trusted checkout of Spacebot v0.5.0
+(commit `21868af22c31c02b93f159c9bd0cdbba7ad551f8`). Obtain
+`spacebot-v0.5.0-x86_64-unknown-linux-gnu.tar.gz` from the matching release.
 The tested archive has SHA-256
 `fbfbc2f06bbaa2c64e1aa659aed0fd174e25deae0b467540527326e958232216`.
 Verify the archive before extracting it. From the WingDrive root run

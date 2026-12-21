@@ -34,7 +34,7 @@ def main():
             '[llm]\nollama_base_url = "http://127.0.0.1:1"\n'
             '[[agents]]\nid = "main"\ndefault = true\n'
         )
-        env = {"HOME": home, "PATH": os.environ["PATH"], "SPACEBOT_DIR": home}
+        env = {"HOME": home, "PATH": os.environ["PATH"]}
         with subprocess.Popen(
             [args.binary.resolve(), "-c", config, "start", "-f"], cwd=home, env=env
         ) as server:
