@@ -704,7 +704,7 @@ Rules for agents and contributors:
 - Pipe `just ci-local` through `tail` only after saving its exit code: `just ci-local | tail` reports
   `tail`'s status, so a failed run looks green.
 - After a stacked pull request merges into its base branch, merge `origin/main` into the base.
-  `.github/workflows/ci.yml` usually conflicts on the `bun test` list; keep both sides.
+  `scripts/ci-frontend-tests.txt` may conflict on the shared test list; keep both sides.
 - When CI fails, read the failed step log. For code failures, reproduce with the smallest matching
   command, fix the cause, verify the fix and push. Rerun only the affected job for a runner, network
   or tool download failure. See [Android CI and releases](docs/core/mobile-development.mdx#ci-and-releases)

@@ -34,13 +34,19 @@ hand.
   integration tests of the server and shared crates, and the Linux GTK clipboard test. Install
   `Xvfb` before collecting Linux coverage. The clipboard test starts its own X display.
   Doctests are outside the reported scope.
-- **Frontend:** `scripts/coverage-frontend.sh` runs every `bun test` file from the CI workflow with
+- **Frontend:** `scripts/coverage-frontend.sh` runs every file in `scripts/ci-frontend-tests.txt` with
   `--coverage`, one process per file, and includes the mobile workflow’s `bun test ./src` suite.
   The mobile suite measures JavaScript and TypeScript executed by Bun. Android device and JNI execution are outside that measurement.
 - **Report:** `scripts/coverage-report.py` merges the lcov files. A line counts as covered when any
   test ran it. Test files, benchmarks, generated code and dependencies are left out. It writes the
   badges (branch [`badges`](https://github.com/bernardopg/wingdrive/tree/badges)), the HTML report
   (GitHub Pages) and the table on each workflow run page.
+
+On pull requests that run TypeScript CI, the Linux job collects LCOV during its existing test
+pass. It checks the interface, TypeScript client and other packages against their versioned
+floors, including tracked source files no test imports. At least 80% of changed instrumented
+lines in these packages must be covered. Windows continues to run the same suite list without
+instrumentation. The scheduled workflow keeps the full Rust and mobile checks.
 
 The percentages count production lines only:
 

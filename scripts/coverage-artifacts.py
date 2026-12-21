@@ -16,7 +16,7 @@ NO_LCOV = {
 
 
 def suites():
-	return re.findall(r"^\s*bun test (\S+)", (ROOT / ".github/workflows/ci.yml").read_text(), re.M)
+	return (ROOT / "scripts/ci-frontend-tests.txt").read_text().splitlines()
 
 
 def manifest(folder, collector, commit, tests):
@@ -28,7 +28,8 @@ def manifest(folder, collector, commit, tests):
 		if not tests:
 			raise ValueError("frontend has no scheduled test files")
 		expected = {f"{i}/lcov.info": test for i, test in enumerate(tests, 1)}
-		expected["mobile/lcov.info"] = "mobile"
+		if collector == "frontend":
+			expected["mobile/lcov.info"] = "mobile"
 	if paths.keys() - expected.keys():
 		raise ValueError(f"{collector} has unexpected reports: {sorted(paths.keys() - expected.keys())}")
 	hashes = {}
@@ -64,7 +65,7 @@ def validate(folder, collector, commit, tests, write=False):
 if __name__ == "__main__":
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("mode", choices=["record", "verify"])
-	parser.add_argument("collector", choices=["rust", "frontend"])
+	parser.add_argument("collector", choices=["rust", "frontend", "shared"])
 	parser.add_argument("folder", type=Path)
 	parser.add_argument("commit")
 	args = parser.parse_args()

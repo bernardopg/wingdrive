@@ -252,6 +252,22 @@ class CliTest(unittest.TestCase):
 			report = json.loads(out.read_text())
 			self.assertTrue(report["ok"])
 
+	def test_shared_gate_checks_every_shared_floor_and_leaves_full_gate_intact(self):
+		with tempfile.TemporaryDirectory() as td:
+			td = Path(td)
+			ids = ("interface", "ts-client", "packages")
+			floors = write_json(td / "floors.json", floors_with({
+				cid: {"min_percent": 80, "min_lines": 10} for cid in (*ids, "mobile", "core")
+			}))
+			rows = [dict(id=cid, lines=10, covered=8, percent=80) for cid in ids]
+			summary = write_json(td / "summary.json", summary_with(rows))
+			args = ["check", "--floors", str(floors), "--summary", str(summary)]
+			self.assertEqual(ratchet.main([*args, "--shared-only"]), 0)
+			self.assertEqual(ratchet.main(args), 1)
+			rows[0]["covered"] = 7
+			write_json(summary, summary_with(rows))
+			self.assertEqual(ratchet.main([*args, "--shared-only"]), 1)
+
 	def test_stale_summary_fails_even_when_the_floor_passes(self):
 		with tempfile.TemporaryDirectory() as td:
 			td = Path(td)

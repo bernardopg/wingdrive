@@ -12,10 +12,13 @@ rm -rf "$out"
 mkdir -p "$out"
 
 i=0
-while read -r _ _ file; do
+while read -r file; do
 	i=$((i + 1))
 	bun test --coverage --coverage-reporter=lcov --coverage-dir="$out/$i" "$file"
-done < <(grep -oE 'bun test [^ ]+' .github/workflows/ci.yml)
+done < scripts/ci-frontend-tests.txt
+if [[ "${2:-}" == --shared-only ]]; then
+	exit 0
+fi
 mobile_out="$(realpath "$out")/mobile"
 (cd apps/mobile && bun test --coverage --coverage-reporter=lcov --coverage-dir="$mobile_out" ./src)
 # Bun writes paths relative to the directory that ran the suite.
