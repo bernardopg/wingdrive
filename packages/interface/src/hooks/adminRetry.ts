@@ -1,5 +1,5 @@
 import {toast} from '@wingdrive/primitives';
-import {useCallback} from 'react';
+import {useCallback, useRef} from 'react';
 
 import {usePlatform, type AdminOperation} from '../contexts/PlatformContext';
 import {useTranslation} from '../i18n';
@@ -31,13 +31,17 @@ export function useAdminRetry() {
 	const platform = usePlatform();
 	const refetchListings = useRefetchFileListings();
 
+	// Repeated clicks while the OS prompt is open must not start another helper.
+	const pending = useRef(false);
 	const runAsAdmin = useCallback(
-		async (operation: AdminOperation) => {
-			if (!platform.runAsAdmin) return false;
+		async (operation: AdminOperation, onCancelled?: () => void) => {
+			if (!platform.runAsAdmin || pending.current) return false;
+			pending.current = true;
 			try {
 				const outcome = await platform.runAsAdmin(operation);
 				if (outcome.status === 'cancelled') {
-					toast.info(t('admin.cancelled'));
+					if (onCancelled) onCancelled();
+					else toast.info(t('admin.cancelled'));
 					return false;
 				}
 				refetchListings();
@@ -53,6 +57,8 @@ export function useAdminRetry() {
 			} catch (error) {
 				toast.error(t('admin.failed', {error: String(error)}));
 				return false;
+			} finally {
+				pending.current = false;
 			}
 		},
 		[platform, refetchListings, t]

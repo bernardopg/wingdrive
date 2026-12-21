@@ -175,3 +175,57 @@ Run the Explorer context test after changing view preferences. A saved store
 alone cannot prove the visible tab uses the restored values. For daemon
 preferences, run the concurrent settings test after any change to the
 read, modify and save sequence. Verify the saved fields after shutdown.
+
+## Display changes and focus on December 21
+
+The isolated GTK session used two [Weston outputs at 1×](native/dual-1x.webp).
+After maximizing Explorer, stop the session and replace both virtual outputs
+with [one 1040 × 720 output at 2×](native/single-2x.webp). The temporary
+diagnostic overlay lists monitor names and scale factors followed by the
+native and stored maximize flags. Both flags stayed true. The title bar
+and bottom controls remained reachable. The compositor chose the position.
+This exercised virtual output removal. Physical unplugging remains untested.
+The [Wayland zoom check](native/wayland-zoom.webp) used a temporary 125%
+WebKit zoom on the 2× output. The split view check injected F3 and Tab
+into the WebView. X11 covered native keyboard delivery. The headless
+compositor had no hardware keyboard seat.
+
+In [two X11 windows](native/newpair758.webp), select separate files in the
+same folder and rename one. Start a 16,000-file copy with checksum verification.
+Alternate focus 28 times and press Ctrl+W in the second window. The
+[surviving Explorer](native/newsingle758.webp) kept its folder and selection.
+The running copy reached 100%. A recursive comparison found no differences.
+The [drop preview](native/drop.webp) shows the earlier transfer check.
+
+Additional captures from the earlier desktop audit show [Wayland at 1×](native/wayland-1x.webp),
+[Windows at 100%](native/win-100.webp), [125%](native/win-125.webp),
+[keyboard focus](native/win-final-tab.webp) and [zoom](native/win-final-zoom.webp).
+
+## macOS window controls
+
+On macOS 26.7.3, both the app and daemon ran from the Intel 3.16.1 DMG
+with an isolated instance. The [native controls](native/mac-controls.webp)
+minimized the window, entered and left full screen and hid the window on
+close. Restoring from the Dock after minimization preserved the test folder.
+After closing the window, both processes stayed alive. Clicking the app
+icon in the Dock twice activated the menu bar but left Explorer hidden.
+
+Repeat the last step on the rebuilt app. With no visible windows, the
+Dock should restore the main window. With a visible Explorer, the app
+should leave that window in front. The release run predates this fix.
+
+## Administrator retry on Windows 11
+
+Run the binaries extracted from the 3.16.1 x64 installer without elevating
+Explorer. Paste proof.txt into a disposable folder under Program Files.
+[Access denied](native/denied758.webp) offers Retry as administrator.
+Declining [the UAC prompt](native/uac758.webp) left the folder empty.
+The original failure remained visible in 3.16.1. The dialog regression test
+now verifies cancellation, an explicit retry and no completion callback.
+Accepting a new prompt produced one eight-byte file with the source SHA-256.
+No wing-elevate process remained after either attempt.
+
+The account used a filtered administrator token. Repeat with a standard
+account and a rebuilt installer to verify the credential prompt, changed
+destination and updated cancellation text. The publisher is unsigned
+pending REL-001.

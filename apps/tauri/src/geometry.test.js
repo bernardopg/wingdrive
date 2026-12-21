@@ -39,3 +39,20 @@ test('missing screen and invalid bounds', () => {
 	).toMatchObject({x: -1600, y: 40, width: 1600});
 	expect(restoreBounds({...saved, width: NaN}, [], display)).toBeNull();
 });
+
+test('a disconnected screen reporting an empty work area cannot trap the title bar', () => {
+	const gone = {
+		...display,
+		workArea: {...display.workArea, size: new PhysicalSize(0, 0)}
+	};
+	const remaining = {...display, name: 'primary', scaleFactor: 1.25};
+	expect(restoreBounds(saved, [gone, remaining], gone)).toEqual({
+		x: -1587,
+		y: 65,
+		width: 750,
+		height: 500,
+		maximized: true
+	});
+	expect(restoreBounds(saved, [gone], gone)).toBeNull();
+	expect(restoreBounds(saved, [], {...display, scaleFactor: 0})).toBeNull();
+});

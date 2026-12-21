@@ -5,6 +5,7 @@ import {
 	cleanup,
 	click,
 	fakeDaemon,
+	fakePlatform,
 	fileFixture,
 	mount,
 	openDialog,
@@ -51,14 +52,14 @@ function copier(ending: JobEvent | null = completed, extra: Record<string, Answe
 	return daemon;
 }
 
-async function open(daemon: FakeDaemon, options: Partial<Parameters<typeof openOperation>[0]> = {}) {
+async function open(daemon: FakeDaemon, options: Partial<Parameters<typeof openOperation>[0]> = {}, platform = fakePlatform()) {
 	await mount(
 		<TooltipProvider>
 			<Opener />
 			<Dialogs />
 			<Toaster />
 		</TooltipProvider>,
-		{daemon}
+		{daemon, platform}
 	);
 	await openDialog(() =>
 		openOperation({operation: 'copy', sources: [source], destination: backup, ...options})
@@ -127,6 +128,21 @@ describe('the form', () => {
 });
 
 describe('how it ends', () => {
+	test('declining UAC shows cancellation in the dialog and allows another explicit retry', async () => {
+		const done = mock(() => {});
+		const daemon = copier(job_id => ({JobFailed: {job_id, error: 'Access denied (os error 5)'}}));
+		const local = (path: string) => ({Physical: {device_slug: 'local', path}});
+		await open(daemon, {
+			sources: [local('/file')], destination: local('/protected'), onComplete: done
+		}, fakePlatform({runAsAdmin: async () => ({status: 'cancelled'})}));
+		await click(button('Copy'));
+		await waitForText('Retry as administrator');
+		await click(button('Retry as administrator'));
+		await waitForText('Administrator action was cancelled');
+		expect(button('Retry as administrator')).toBeTruthy();
+		expect(done).not.toHaveBeenCalled();
+	});
+
 	test('a failed job stays open with the reason, and does not report completion', async () => {
 		const done = mock(() => {});
 		const daemon = copier(job_id => ({JobFailed: {job_id, error: 'disk full'}}));

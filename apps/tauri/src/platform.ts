@@ -404,10 +404,7 @@ export const platform: Platform = {
 		return window.label;
 	},
 
-	async closeCurrentWindow() {
-		const window = getCurrentWebviewWindow();
-		if (await window.isFocused()) await window.close();
-	},
+	closeCurrentWindow: () => invoke<void>('close_focused_explorer'),
 
 	async getSelectedFileIds() {
 		return await invoke<string[]>('get_selected_file_ids');

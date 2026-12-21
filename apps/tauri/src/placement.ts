@@ -6,7 +6,7 @@ import {
 	PhysicalSize,
 	primaryMonitor
 } from '@tauri-apps/api/window';
-import {restoreBounds, type Placement} from './geometry';
+import {restoreBounds, usableMonitor, type Placement} from './geometry';
 
 export async function installPlacement() {
 	const win = getCurrentWindow();
@@ -14,13 +14,24 @@ export async function installPlacement() {
 	const key = 'wingdrive.placement.v1.' + win.label;
 	let last: Placement | undefined;
 	try {
-		const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-		const fallback = (await primaryMonitor()) ?? (await currentMonitor());
+		let saved: Placement | undefined;
+		try {
+			saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+		} catch {
+			// A corrupt preference must not prevent fitting the initial window.
+		}
+		const monitors = await availableMonitors();
+		const preferred = (await primaryMonitor()) ?? (await currentMonitor());
+		const fallback =
+			preferred && usableMonitor(preferred)
+				? preferred
+				: monitors.find(usableMonitor);
+		if (!fallback) throw new Error('No usable work area');
 		const outer = await win.outerSize();
 		const inner = await win.innerSize();
 		const frameWidth = Math.max(0, outer.width - inner.width);
 		const frameHeight = Math.max(0, outer.height - inner.height);
-		const initial = fallback && {
+		const initial = {
 			display: fallback.name,
 			originX: fallback.position.x,
 			originY: fallback.position.y,
@@ -31,18 +42,14 @@ export async function installPlacement() {
 			maximized: false
 		};
 		const oversized =
-			fallback &&
-			(outer.width > fallback.workArea.size.width ||
-				outer.height > fallback.workArea.size.height);
+			outer.width > fallback.workArea.size.width ||
+			outer.height > fallback.workArea.size.height;
+		const restored = saved && restoreBounds(saved, monitors, fallback);
 		const bounds =
-			fallback &&
-			restoreBounds(
-				saved ?? (oversized ? initial : null),
-				await availableMonitors(),
-				fallback
-			);
+			restored ??
+			(oversized ? restoreBounds(initial, monitors, fallback) : null);
 		if (bounds) {
-			last = saved;
+			last = restored ? saved : undefined;
 			await win.setSize(
 				new PhysicalSize(
 					Math.max(1, bounds.width - frameWidth),
@@ -78,6 +85,7 @@ export async function installPlacement() {
 		if (
 			generation !== revision ||
 			!monitor ||
+			!usableMonitor(monitor) ||
 			minimized ||
 			fullscreen ||
 			!size.width ||
@@ -96,6 +104,14 @@ export async function installPlacement() {
 				height: size.height / scale,
 				maximized
 			};
+		} else {
+			// A maximized window can move to another display without a normal resize.
+			last = {
+				...last,
+				display: monitor.name,
+				originX: monitor.position.x,
+				originY: monitor.position.y
+			};
 		}
 		localStorage.setItem(key, JSON.stringify({...last, maximized}));
 	}
@@ -107,6 +123,10 @@ export async function installPlacement() {
 			150
 		);
 	}
-	await Promise.all([win.onMoved(schedule), win.onResized(schedule)]);
+	await Promise.all([
+		win.onMoved(schedule),
+		win.onResized(schedule),
+		win.onScaleChanged(schedule)
+	]);
 	schedule();
 }
