@@ -58,6 +58,11 @@ struct JsonRpcError {
 	message: String,
 }
 
+// The mobile OS supplies a default model name. Passing it again overwrites a user rename.
+fn initial_device_name(data_dir: &std::path::Path, name: Option<String>) -> Option<String> {
+	name.filter(|_| !data_dir.join("device.json").exists())
+}
+
 /// Initialize the embedded core with full WingDrive functionality
 ///
 /// # Safety
@@ -109,7 +114,7 @@ pub unsafe extern "C" fn initialize_core(
 		return -1;
 	}
 
-	// Initialize core
+	let device_name_opt = initial_device_name(&data_path, device_name_opt);
 	let core = rt.block_on(async { Core::new_with_config(data_path, None, device_name_opt).await });
 
 	let mut core = match core {
