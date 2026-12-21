@@ -1,11 +1,11 @@
 ---
 id: SETS-000
 title: "Make preferences durable and scoped"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: UI-000
 priority: Medium
-tags: [epic, settings, interface, partial]
+tags: [epic, settings, interface]
 whitepaper: Section 6.4
 last_updated: 2026-12-21
 milestone: M3
