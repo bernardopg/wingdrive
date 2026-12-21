@@ -24,6 +24,15 @@ It never uses `~/.wingdrive` or the legacy `~/.spacedrive` directory. Keep
 production WingDrive closed only when you need to avoid network discovery or
 other shared external services. Its local data and daemon port remain separate.
 
+## Linux CI dependencies
+
+If Linux Rust exits with code 100 before Clippy, inspect the repository
+named by `apt-get update`. The hosted Ubuntu runner includes vendor feeds.
+A 403 from packages.microsoft.com stopped the setup step in two runs.
+The setup-system action uses the runner's Ubuntu sources for that job
+when the Ubuntu source file exists. Security updates and APT signature
+checks remain enabled. Local and self-hosted machines keep their sources.
+
 ## Windows
 
 Run `.\scripts\setup.ps1` once, then `bun install`. The script asks for

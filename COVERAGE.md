@@ -76,6 +76,40 @@ CLI and shared interface, with tasks, dependencies and evidence requirements.
 For any coverage change, follow the [WingDrive test coverage skill](.agents/skills/wingdrive-test-coverage/SKILL.md).
 Record diagnostics and fixes in the owning task, the bug log and Headroom when you confirm a defect.
 
+## Check the evidence
+
+Each collector records its revision and SHA-256 file digests. The report job
+checks those values after downloading the artifacts. A collector must supply
+one Rust LCOV file or a report per scheduled Bun suite plus mobile. The
+generated collection and translation catalog tests read text or JSON. The
+private Wingbot test can skip. These three named suites may produce no LCOV.
+An unexpected, empty, truncated, modified or missing required report blocks
+publication. A failed collector can still leave a partial job summary.
+
+A complete run must meet the minimum denominator for every configured
+component before it replaces Pages or badges. The percentage check uses
+covered and measured lines before rounding. A complete measurement below
+a percentage floor still publishes and fails the coverage gate.
+
+Open `inventory.json` beside the published report for each source path,
+component, runner, status and raw counts. `gaps.md` lists up to 20 files per
+component by missed lines, with ties ordered by path. Use the raw collector
+files to rebuild the inventory. The published merged LCOV already includes
+estimated zeroes and cannot identify which files Bun omitted.
+
+- Zero hits means a collector measured lines and executed none.
+- Missing from Bun means a tracked source had no record. Its executable
+  lines are estimated. A declaration-only file can have no such lines.
+- Absent from LLVM means no production record survived. This includes
+  platform code, disabled features and modules with no executable lines.
+  LCOV alone cannot prove why the compiler omitted a file.
+- Exclusions follow the paths above. Test files outside the collector can
+  still run in the daemon bridge or board suite. Runner registration does
+  not establish that a conditional test executed.
+
+The [December 21 inventory](docs/ci/coverage-inventory.md) records the
+baseline and a separate local replay.
+
 ## Run it locally
 
 ```bash

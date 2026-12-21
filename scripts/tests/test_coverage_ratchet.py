@@ -67,6 +67,11 @@ class FloorsTest(unittest.TestCase):
 
 
 class ComponentFloorTest(unittest.TestCase):
+	def test_rounded_percentage_cannot_hide_a_regression(self):
+		summary = summary_with([dict(id="desktop", lines=10000, covered=9119, percent=91.2)])
+		errors = ratchet.check_component_floors(summary, floors_with({"desktop": {"min_percent": 91.2}}))
+		self.assertIn("9119/10000", errors[0])
+
 	def test_passes_at_boundary(self):
 		summary = summary_with([
 			{"id": "core", "title": "Core", "files": 1, "lines": 1000, "covered": 650, "percent": 65.0},
@@ -228,7 +233,7 @@ class ChangedLinesTest(unittest.TestCase):
 				errors, details = ratchet.check_changed_production_lines([lcov], "HEAD~1", 80.0, repo_root=repo)
 			finally:
 				ratchet.ROOT = old_root
-			self.assertTrue(any("below floor" in e for e in errors))
+			self.assertTrue(any("below floor" in e and "1/2" in e for e in errors))
 			self.assertEqual(details["percent"], 50.0)
 			self.assertTrue(any("core/src/lib.rs:2" in e for e in errors))
 
@@ -246,6 +251,17 @@ class CliTest(unittest.TestCase):
 			self.assertEqual(code, 0)
 			report = json.loads(out.read_text())
 			self.assertTrue(report["ok"])
+
+	def test_stale_summary_fails_even_when_the_floor_passes(self):
+		with tempfile.TemporaryDirectory() as td:
+			td = Path(td)
+			floors = write_json(td / "floors.json", floors_with({"cli": {"min_percent": 75}}))
+			summary = write_json(td / "summary.json", summary_with([dict(id="cli", lines=10, covered=10, percent=100)]))
+			out = td / "out.json"
+			code = ratchet.main(["check", "--floors", str(floors), "--summary", str(summary),
+				"--expected-commit", "def456", "--json-out", str(out)])
+			self.assertEqual(code, 1)
+			self.assertIn("expected def456, got abc123", json.loads(out.read_text())["errors"][0])
 
 	def test_check_command_fails_missing_summary(self):
 		with tempfile.TemporaryDirectory() as td:

@@ -71,13 +71,16 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run tests with coverage
-        run: scripts/coverage-frontend.sh coverage/frontend
+        run: |
+          scripts/coverage-frontend.sh coverage/frontend
+          python3 scripts/coverage-artifacts.py record frontend coverage/frontend "$GITHUB_SHA"
 
       - name: Upload report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-frontend
           path: coverage/frontend
+          if-no-files-found: error
           retention-days: 7
 
   rust:
@@ -148,13 +151,16 @@ jobs:
       - name: Run tests with coverage
         env:
           WING_PARALLEL_TESTS: '1'
-        run: scripts/coverage-rust.sh coverage/rust/rust.lcov
+        run: |
+          scripts/coverage-rust.sh coverage/rust/rust.lcov
+          python3 scripts/coverage-artifacts.py record rust coverage/rust "$GITHUB_SHA"
 
       - name: Upload report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-rust
           path: coverage/rust
+          if-no-files-found: error
           retention-days: 7
 
   report:
@@ -188,8 +194,22 @@ jobs:
           RUST_RESULT: ${{ needs.rust.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
         run: |
-          mapfile -t reports < <(find coverage -name '*.lcov' -o -name lcov.info)
-          python3 scripts/coverage-report.py --floors scripts/coverage-floors.json site "${reports[@]}"
+          reports=()
+          for collector in rust frontend; do
+            if [[ "$collector" == rust && "$RUST_RESULT" != success ]] ||
+               [[ "$collector" == frontend && "$FRONTEND_RESULT" != success ]]; then
+              continue
+            fi
+            folder="coverage/coverage-$collector"
+            python3 scripts/coverage-artifacts.py verify "$collector" "$folder" "$GITHUB_SHA"
+            mapfile -t files < <(find "$folder" -type f \( -name '*.lcov' -o -name lcov.info \))
+            reports+=("${files[@]}")
+          done
+          options=()
+          if [[ "$RUST_RESULT" == success && "$FRONTEND_RESULT" == success ]]; then
+            options+=(--require-complete)
+          fi
+          python3 scripts/coverage-report.py "${options[@]}" --floors scripts/coverage-floors.json site "${reports[@]}"
           {
             echo "## Coverage"
             echo
@@ -213,7 +233,7 @@ jobs:
           # merged.lcov has the same scope as the summary: no Rust test code, and
           # frontend files that no test imports counted as uncovered.
           args=(check --floors scripts/coverage-floors.json --summary site/summary.json --json-out site/ratchet.json
-            --lcov site/merged.lcov)
+            --expected-commit "$GITHUB_SHA" --lcov site/merged.lcov)
           if [ -n "${BASE_SHA:-}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             args+=(--diff-base "${BASE_SHA}")
           fi

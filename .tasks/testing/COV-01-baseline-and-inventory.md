@@ -1,14 +1,14 @@
 ---
 id: COV-01
 title: "Inventory testable production lines by component"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
 sprint: S13
 tags: [coverage, testing, ci, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.3
 ---
 
@@ -20,7 +20,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Compare the source inventory with the emitted reports and list every missing module, intentional exclusion and responsible test target.
+- [x] Compare the source inventory with the emitted reports and list every missing module, intentional exclusion and responsible test target.
 
 ## Engineering notes and existing criteria
 
@@ -35,14 +35,14 @@ DEV-006. Escopo, metas e ordem em [README.md](README.md).
 ## Implementation Steps
 
 - [x] Fixar SHA, comando, ambiente e contagens cobertas/instrumentadas do relatório de referência.
-- [ ] Inventariar arquivos e testes ausentes de cada runner, incluindo os não instrumentados.
-- [ ] Registrar os 20 arquivos prioritários de core, desktop e CLI e repetir a medição no branch.
+- [x] Inventariar arquivos e testes ausentes de cada runner, incluindo os não instrumentados.
+- [x] Registrar os 20 arquivos prioritários de core, desktop e CLI e repetir a medição no branch.
 
 ## Acceptance Criteria
 
 - [x] Baseline reproduzível com LCOV e summary.json vinculados ao mesmo SHA.
-- [ ] Inventário diferencia código não executado, não compilado e não importado.
-- [ ] Nenhuma melhora declarada apenas pela quantidade de testes.
+- [x] Inventário diferencia código não executado, não compilado e não importado.
+- [x] Nenhuma melhora declarada apenas pela quantidade de testes.
 
 ## Evidence
 
@@ -92,3 +92,14 @@ Moved to M3 with the rest of the coverage epic, since its open criteria are modu
 not M2 work.
 
 The baseline criterion is met: LCOV and `summary.json` come from the same SHA.
+
+## Inventory replay on 2026-12-21
+
+The [inventory and ranked gaps](../../docs/ci/coverage-inventory.md)
+cover run 50811992818 on 8e837a836. The report now exports inventory.json
+and gaps.md alongside merged.lcov. The ranking uses raw missed lines.
+Replaying the original Rust and frontend inputs reproduced the published
+summary. A second run used the branch's updated Bun collector with the
+original Rust input. The separate Linux SQLCipher tests do not change the
+reported Rust baseline. LLVM absence alone does not prove a module was
+compiled out. The inventory preserves this uncertainty.

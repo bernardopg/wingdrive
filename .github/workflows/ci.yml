@@ -325,6 +325,10 @@ jobs:
           bun test packages/wingdrive-primitives/src/__tests__/layout.test.tsx
           bun test packages/wingdrive-primitives/src/__tests__/overlays.test.tsx
           bun test packages/wingdrive-primitives/src/__tests__/Toast.test.tsx
+          bun test packages/interface/src/TopBar/useOverflowCalculation.test.ts
+          bun test packages/interface/src/routes/explorer/File/Thumb.test.tsx
+          bun test packages/interface/src/routes/explorer/components/pathBarWidth.test.ts
+          bun test packages/interface/src/routes/explorer/components/physicalPath.test.ts
           # packages/ts-client/tests/integration needs a live daemon: typescript_bridge_test in the Rust job runs it.
 
   linux:

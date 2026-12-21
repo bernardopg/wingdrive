@@ -7,6 +7,8 @@ Writes to <out-dir>:
   badges/<id>.json   shields.io endpoint for the whole project, each language
                      (rust, frontend) and each component in COMPONENTS
   summary.json       the same numbers, with the commit and the time
+  inventory.json     tracked source and test status by runner
+  gaps.md            the largest measured gaps per component
   summary.md         a Markdown table for the workflow summary
   merged.lcov        every report merged, paths relative to the repository
 
@@ -325,6 +327,86 @@ def add_untested_frontend(lines, has_frontend):
 	return added
 
 
+def integration_targets(script):
+	"""Linux runs both core arrays and the explicit Cargo integration targets."""
+	script = re.sub(r"#.*", "", script)
+	targets = set(re.findall(r"--test ([A-Za-z0-9_-]+)", script))
+	for block in re.findall(r"core_(?:contract|filesystem)_tests=\(([^)]*)\)", script):
+		targets.update(block.split())
+	return targets
+
+
+def source_inventory(lines, estimated, tracked, tests, integration=None):
+	"""Keep missing sources visible without inventing executable Rust lines."""
+	rust = [p for p in tracked if p.endswith(".rs") and not is_excluded(p) and component_of(p)]
+	test_modules = rust_test_scope(rust)
+	rows = []
+	for path in sorted(set(tracked) | set(lines)):
+		if not path.endswith((".rs", ".ts", ".tsx", ".js", ".jsx")):
+			continue
+		component = component_of(path)
+		is_rust = path.endswith(".rs")
+		target = "cargo llvm-cov" if is_rust else "bun test"
+		integration_test = re.fullmatch(r"(core|apps/cli)/tests/([^/]+)\.rs", path)
+		if integration_test:
+			target = "cargo test --test " + integration_test[2]
+		elif is_rust:
+			target = {"core": "wing-core", "cli": "wing-cli", "desktop": "wingdrive and desktop crates",
+				"server": "wing-server"}.get(component, "cargo llvm-cov")
+		elif path.startswith("packages/ts-client/tests/integration/"):
+			target = "typescript_bridge_test"
+		elif path.startswith("tools/board/"):
+			target = "board tests"
+		elif path.startswith("apps/mobile/src/"):
+			target = "bun test ./src (mobile)"
+		elif path in tests:
+			target = f"bun test {path}"
+		if integration_test and integration is not None and integration_test[2] not in integration:
+			state = "test outside collector"
+		elif path in estimated:
+			state = "missing from Bun, estimated"
+		elif is_excluded(path) or test_modules.get(path, False) is None:
+			state = "excluded"
+			if not is_rust and re.search(r"\.(test|spec)\.", path):
+				if path not in tests and not path.startswith("apps/mobile/src/"):
+					state = "test outside collector"
+		elif path in lines:
+			state = "covered" if any(lines[path].values()) else "zero hits"
+			if not lines[path]:
+				state = "no measured lines"
+		elif not component:
+			state = "outside components"
+		elif is_rust:
+			state = "absent from LLVM"
+		elif path.endswith(".d.ts") or (path.startswith(FRONTEND_ROOTS) and path.endswith(FRONTEND_EXT)):
+			state = "no estimated executable lines"
+		else:
+			state = "outside frontend discovery"
+		counts = lines.get(path, {})
+		covered = sum(h > 0 for h in counts.values())
+		rows.append(dict(path=path, component=component, target=target, status=state,
+			covered=covered, lines=len(counts), missed=len(counts) - covered))
+	return rows
+
+
+def write_inventory(out, lines, estimated, commit):
+	tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+	tests = set(re.findall(r"^\s*bun test (\S+)", (ROOT / ".github/workflows/ci.yml").read_text(), re.M))
+	integration = integration_targets((ROOT / "scripts/ci-rust.sh").read_text())
+	rows = source_inventory(lines, set(estimated), tracked, tests, integration)
+	ranked = sorted(rows, key=lambda row: (-row["missed"], row["path"]))
+	top = {cid: [row for row in ranked if row["component"] == cid and row["missed"]][:20]
+		for cid, _, _ in COMPONENTS}
+	(out / "inventory.json").write_text(json.dumps({"commit": commit, "files": rows, "top": top}, indent=2) + "\n")
+	md = ["# Largest measured coverage gaps", "", f"Revision `{commit}`", ""]
+	for cid, title, _ in COMPONENTS:
+		md += [f"## {title}", "", "| File | Covered / measured | Missed |", "|---|---:|---:|"]
+		for row in top[cid]:
+			md.append(f"| `{row['path']}` | {row['covered']} / {row['lines']} | {row['missed']} |")
+		md.append("")
+	(out / "gaps.md").write_text("\n".join(md))
+
+
 def merge(paths):
 	lines: dict[str, dict[int, int]] = {}
 	for path in paths:
@@ -395,7 +477,7 @@ td.p{{width:160px}}code{{font-size:12px}}
 </style></head><body><main>
 <h1>WingDrive coverage</h1>
 <div class="meta">Commit <code>{commit}</code> · {generated} · line coverage of the tests CI runs ·
-<a href="https://github.com/bernardopg/wingdrive/blob/main/COVERAGE.md">how it is measured</a></div>
+<a href="https://github.com/bernardopg/wingdrive/blob/main/COVERAGE.md">how it is measured</a> · <a href="inventory.json">source inventory</a> · <a href="gaps.md">largest gaps</a></div>
 <div class="cards">{cards}</div>
 <input id="q" placeholder="Filter files">
 <table id="t"><thead><tr><th>File</th><th>Component</th><th class="n">Covered</th><th class="n">Lines</th><th>Coverage</th></tr></thead>
@@ -452,6 +534,20 @@ def floor_status(percent, floors_cfg):
 	return "ok" if percent + 1e-9 >= min_percent else "below"
 
 
+def validate_components(components, floors):
+	"""A truncated denominator is a collector failure, not a percentage regression."""
+	if not floors:
+		raise ValueError("Complete coverage requires component floors")
+	by_id = {c["id"]: c for c in components}
+	for cid, config in floors.items():
+		entry = by_id.get(cid)
+		if entry is None:
+			raise ValueError(f"Missing component {cid}")
+		minimum = max(1, config.get("min_lines", 0))
+		if entry["lines"] < minimum:
+			raise ValueError(f"Incomplete {cid}: {entry['covered']}/{entry['lines']} lines, minimum {minimum}")
+
+
 def main():
 	args = sys.argv[1:]
 	floors_path = None
@@ -459,12 +555,16 @@ def main():
 		i = args.index("--floors")
 		floors_path = args[i + 1]
 		args = args[:i] + args[i + 2:]
+	require_complete = "--require-complete" in args
+	if require_complete:
+		args.remove("--require-complete")
 	out, *reports = args
 	out = Path(out)
 	(out / "badges").mkdir(parents=True, exist_ok=True)
 	lines = drop_rust_test_code(merge(reports))
 	has_frontend = any(Path(rel).suffix not in RUST for rel in lines)
-	add_untested_frontend(lines, has_frontend)
+	estimated = add_untested_frontend(lines, has_frontend)
+	write_inventory(out, lines, estimated, os.environ.get("GITHUB_SHA", ""))
 	floors = load_floors(floors_path)
 
 	groups = {"total": lines, "rust": {}, "frontend": {}}
@@ -479,7 +579,7 @@ def main():
 	for cid, title, _ in COMPONENTS:
 		s = stats(per_component[cid])
 		cfg = floors.get(cid)
-		status = floor_status(s["percent"], cfg)
+		status = floor_status(100 * s["covered"] / s["lines"] if s["lines"] else None, cfg)
 		entry = {"id": cid, "title": title, **s}
 		if cfg:
 			entry["floor_percent"] = float(cfg.get("min_percent", 0))
@@ -487,6 +587,9 @@ def main():
 			entry["min_lines"] = int(cfg.get("min_lines", 0))
 			entry["floor_status"] = status
 		components.append(entry)
+
+	if require_complete:
+		validate_components(components, floors)
 
 	summary = {
 		"commit": os.environ.get("GITHUB_SHA", ""),

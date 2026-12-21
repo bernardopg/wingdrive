@@ -1,14 +1,14 @@
 ---
 id: COV-11
 title: "Enforce per-component coverage floors"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: COV-00
 priority: High
 milestone: M3
 sprint: S13
 tags: [coverage, testing, ci, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.3
 depends_on: [COV-01]
 ---
@@ -23,7 +23,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Replay missing, stale and below-floor fixtures. Verify failure identifies the component and includes the numerator and denominator.
+- [x] Replay missing, stale and below-floor fixtures. Verify failure identifies the component and includes the numerator and denominator.
 
 ## Engineering notes and existing criteria
 
@@ -104,3 +104,13 @@ bump and JavaScript lockfiles, so there was nothing to measure, and every compon
 floor. `check_changed_production_lines` now passes such a diff and records
 `"skipped": "no instrumented production lines changed"` in `ratchet.json`; the unit test that
 expected a failure now expects the skip.
+
+## Publication and floor checks on 2026-12-21
+
+The [replay](../../docs/ci/coverage-inventory.md) reproduced the desktop,
+CLI and changed-line regressions on 8e837a836. Comparing rounded percentages
+let 9,119/10,000 lines pass a 91.2% minimum. The gate now uses raw counts.
+The report step rejected a missing artifact and a stale revision before
+publication. The standalone tests also cover empty and truncated files,
+digest mismatches and unexpectedly small denominators. The floors remain
+unchanged. A new scheduled run is still required to verify publication.

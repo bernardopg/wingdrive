@@ -27,7 +27,7 @@ use uuid::Uuid;
 use wing_core::{
 	infra::{
 		db::entities,
-		sync::{ChangeType, NetworkTransport, SharedChangeEntry, SystemTimeSource, HLC},
+		sync::{ChangeType, NetworkTransport, PeerLog, SharedChangeEntry, SystemTimeSource, HLC},
 	},
 	library::Library,
 	service::{sync::state::DeviceSyncState, Service},
@@ -768,6 +768,19 @@ async fn offline_updates_to_the_same_tag_converge_on_the_later_hlc() -> anyhow::
 	assert_ne!(hlc_a, hlc_b);
 	let winner = if hlc_a > hlc_b { "Alice" } else { "Bob" };
 
+	let losing_peer = if hlc_a < hlc_b {
+		sync_a.peer_sync()
+	} else {
+		sync_b.peer_sync()
+	};
+	let delayed = losing_peer
+		.peer_log()
+		.get_since(None, None)
+		.await?
+		.into_iter()
+		.find(|entry| entry.hlc == hlc_a.min(hlc_b))
+		.unwrap();
+
 	harness
 		.transport_alice
 		.unblock_device(harness.device_alice_id)
@@ -801,6 +814,64 @@ async fn offline_updates_to_the_same_tag_converge_on_the_later_hlc() -> anyhow::
 			.unwrap();
 		assert_eq!(after.display_name.as_deref(), Some(winner));
 	}
+
+	// Reproduce an old delivery arriving after the winning payload was acknowledged.
+	for (library, sync, remote) in [
+		(alice, sync_a.peer_sync(), harness.device_bob_id),
+		(bob, sync_b.peer_sync(), harness.device_alice_id),
+	] {
+		let log = sync.peer_log();
+		log.record_ack(remote, hlc_a.max(hlc_b)).await?;
+		log.prune_acked().await?;
+		assert!(!log
+			.get_since(None, None)
+			.await?
+			.iter()
+			.any(|e| e.record_uuid == tag.uuid));
+		sync.on_shared_change_received(delayed.clone()).await?;
+		let after = entities::tag::Entity::find()
+			.filter(entities::tag::Column::Uuid.eq(tag.uuid))
+			.one(library.db().conn())
+			.await?
+			.unwrap();
+		assert_eq!(after.display_name.as_deref(), Some(winner));
+	}
 	harness.shutdown().await?;
 	Ok(())
+}
+
+#[tokio::test]
+async fn pruned_clock_survives_reopen_and_out_of_order_delivery() {
+	let temp = tempfile::tempdir().unwrap();
+	let (library, device) = (Uuid::new_v4(), Uuid::new_v4());
+	let log = PeerLog::open(library, device, temp.path()).await.unwrap();
+	let remote = Uuid::new_v4();
+	let record = Uuid::new_v4();
+	let old = HLC::generate(None, device, &SystemTimeSource);
+	let winner = HLC::generate(Some(old), device, &SystemTimeSource);
+	let next = HLC::generate(Some(winner), device, &SystemTimeSource);
+	let change = |hlc| SharedChangeEntry {
+		hlc,
+		model_type: "tag".to_string(),
+		record_uuid: record,
+		change_type: ChangeType::Update,
+		data: serde_json::json!({}),
+	};
+	log.record_ack(remote, winner).await.unwrap();
+	for hlc in [winner, old] {
+		log.append(change(hlc)).await.unwrap();
+		assert_eq!(log.prune_acked().await.unwrap(), 1);
+	}
+	drop(log);
+	let log = PeerLog::open(library, device, temp.path()).await.unwrap();
+	assert_eq!(log.count().await.unwrap(), 0);
+	assert_eq!(
+		log.get_latest_hlc_for_record(record).await.unwrap(),
+		Some(winner)
+	);
+	log.append(change(next)).await.unwrap();
+	assert_eq!(
+		log.get_latest_hlc_for_record(record).await.unwrap(),
+		Some(next)
+	);
 }

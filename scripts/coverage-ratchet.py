@@ -131,7 +131,7 @@ def check_component_floors(summary: dict, floors: dict) -> list[str]:
 		lines = comp.get("lines")
 		covered = comp.get("covered")
 		percent = comp.get("percent")
-		if not isinstance(lines, int) or not isinstance(covered, int):
+		if type(lines) is not int or type(covered) is not int:
 			errors.append(f"Component {cid} has incomplete line counts in summary")
 			continue
 		if lines <= 0 or percent is None:
@@ -140,15 +140,18 @@ def check_component_floors(summary: dict, floors: dict) -> list[str]:
 		if not isinstance(percent, (int, float)):
 			errors.append(f"Component {cid} has invalid percent in summary: {percent!r}")
 			continue
+		if not 0 <= covered <= lines:
+			errors.append(f"Component {cid} has impossible counts: {covered}/{lines}")
+			continue
 		min_lines = int(cfg.get("min_lines", 0))
 		if lines < min_lines:
 			errors.append(
-				f"Component {cid} denominator unexpectedly smaller: {lines} < min_lines {min_lines}"
+				f"Component {cid} denominator unexpectedly smaller: {lines} < min_lines {min_lines} ({covered}/{lines})"
 			)
 		min_percent = float(cfg["min_percent"])
-		if float(percent) + 1e-9 < min_percent:
+		if 100 * covered < min_percent * lines - 1e-9:
 			errors.append(
-				f"Component {cid} regressed below floor: {percent:.1f}% < {min_percent:.1f}%"
+				f"Component {cid} regressed below floor: {100 * covered / lines:.4f}% < {min_percent:g}% ({covered}/{lines})"
 			)
 	return errors
 
@@ -257,7 +260,7 @@ def check_changed_production_lines(
 		return errors, details
 	if percent + 1e-9 < min_percent:
 		errors.append(
-			f"Changed production line coverage below floor: {percent:.1f}% < {min_percent:.1f}%"
+			f"Changed production line coverage below floor: {percent:.4f}% < {min_percent:g}% ({covered}/{considered})"
 		)
 		if uncovered:
 			errors.append("Uncovered changed lines (first 20): " + ", ".join(uncovered))
@@ -269,6 +272,8 @@ def cmd_check(args: argparse.Namespace) -> int:
 	try:
 		floors = load_floors(args.floors)
 		summary = load_summary(args.summary)
+		if args.expected_commit and summary.get("commit") != args.expected_commit:
+			raise ValueError(f"Stale summary: expected {args.expected_commit}, got {summary.get('commit')}")
 	except (FileNotFoundError, ValueError) as exc:
 		print(f"Coverage ratchet FAILED: {exc}", file=sys.stderr)
 		report = {"ok": False, "errors": [str(exc)], "checked_components": [], "changed_lines": None}
@@ -348,6 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
 	check.add_argument("--summary", required=True)
 	check.add_argument("--lcov", action="append", default=[])
 	check.add_argument("--diff-base")
+	check.add_argument("--expected-commit")
 	check.add_argument("--changed-lines-min-percent", type=float)
 	check.add_argument("--json-out")
 	check.add_argument("--repo-root", default=str(ROOT))

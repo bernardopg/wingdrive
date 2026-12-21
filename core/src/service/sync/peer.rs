@@ -2470,10 +2470,10 @@ impl PeerSync {
 		);
 
 		// HLC conflict resolution: check if we already have a more recent change for this record
-		if let Ok(Some(existing_hlc)) = self
+		if let Some(existing_hlc) = self
 			.peer_log
 			.get_latest_hlc_for_record(entry.record_uuid)
-			.await
+			.await?
 		{
 			if entry.hlc <= existing_hlc {
 				debug!(

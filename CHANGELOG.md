@@ -23,6 +23,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 - Explorer groups search filters, separates saved searches from collections and shows the direction of a folder mirror before you approve changes (#748).
 
 ### Fixed
+- Delayed sync messages can no longer overwrite a newer tag edit after devices acknowledge it and remove it from the sync log (#760).
 - Explorer keeps windows reachable after display changes and checks focus before closing a window. On macOS, clicking the Dock icon restores the hidden Explorer when no window is visible. Administrator retries show cancellation in the transfer dialog and ignore repeated clicks while the prompt is open (#759).
 - Explorer restores the saved view and sort direction when you reopen a folder. Concurrent settings changes no longer overwrite one another. Use the keyboard to edit numeric controls, open context menus and move between tabs (#756).
 - Concurrent volume speed tests use separate files and leave existing temporary folders intact (#754).
