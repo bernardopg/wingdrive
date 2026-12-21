@@ -186,7 +186,7 @@ def configure_tailnet(host, peer):
             "networking_enabled": True,
             "network_transport": "tailscale",
             "tailscale_peers": [ip],
-            "volume_monitoring_enabled": False,
+            "volume_monitoring_enabled": True,
             "fs_watcher_enabled": True,
             "auto_mount_removable": False,
         },
