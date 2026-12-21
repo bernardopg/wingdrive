@@ -113,6 +113,19 @@ On macOS, read Ctrl as Cmd.
 | Dual pane | F3 |
 | Terminal | F4 |
 | New window | Ctrl+N |
+| Close all Explorer windows | Ctrl+Shift+W |
+
+## Desktop preferences
+
+Window sizes follow the scale of the available display. Closing all Explorer
+windows keeps background jobs running. In Settings, Library opens creation,
+encrypted libraries and sync setup. To delete a different library, check the
+directory and type its exact name. This deletes the entire library directory.
+
+Privacy lets you clear recent searches or turn history off for this library.
+Saved searches remain available. In Appearance, publish the theme and language
+to a synced folder and import them from that folder on another desktop. This
+is a manual transfer. It excludes account details, permissions and history.
 
 ## Folder mirrors
 

@@ -148,6 +148,25 @@ describe('Dialog', () => {
 		});
 	}
 
+	it('blocks a second submit and restores focus after Escape', async () => {
+		const opener = document.createElement('button');
+		document.body.append(opener);
+		opener.focus();
+		let release!: () => void;
+		const submit = mock(() => new Promise<void>((resolve) => {release = resolve;}));
+		const label = 'Confirmar as alterações de todas as pastas selecionadas';
+		open({ctaLabel: label, onSubmit: submit, cancelBtn: true});
+		await clickWhenEnabled(label);
+		const cta = screen.getByText(label).closest('button')!;
+		fireEvent.submit(cta.closest('form')!);
+		expect(submit).toHaveBeenCalledTimes(1);
+		await act(async () => release());
+		fireEvent.keyDown(cta, {key:'Escape', code:'Escape'});
+		await waitFor(() => expect(dialogManager.isAnyDialogOpen()).toBe(false));
+		await waitFor(() => expect(document.activeElement === opener).toBe(true), {timeout: 3000});
+		opener.remove();
+	});
+
 	it('runs both submit handlers with two call-to-action buttons', async () => {
 		const first = mock(async () => {});
 		const second = mock(async () => {});

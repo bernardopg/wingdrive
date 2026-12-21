@@ -167,6 +167,7 @@ export type Platform = {
 	onWindowEvent?(event: string, callback: () => void): Promise<() => void>;
 
 	/** Read desktop shell settings: tray background mode and start at login (Tauri only) */
+	syncAppearance?(publish: {theme:string;language:string} | null, title:string): Promise<{theme:string;language:string} | null>;
 	getDesktopSettings?(): Promise<DesktopSettings>;
 
 	/** Save desktop shell settings and apply the login autostart entry (Tauri only) */
@@ -189,6 +190,8 @@ export type Platform = {
 
 	/** Get current window label (Tauri only) */
 	getCurrentWindowLabel?(): string;
+	dropTargetWritable?(path: string): Promise<boolean>;
+	closeExplorers?(): Promise<void>;
 
 	/** The file chooser request this window answers, or null when it ended (Linux Tauri only) */
 	getFilePickerRequest?(): Promise<FilePickerRequest | null>;

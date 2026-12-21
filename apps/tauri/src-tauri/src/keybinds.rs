@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 /// Keybind registration state
 /// This tracks registered keybinds for potential use in native menus
@@ -84,7 +84,11 @@ pub async fn get_registered_keybinds(
 /// This can be called from Rust (e.g., from native menu actions) to trigger keybind handlers
 #[allow(dead_code)]
 pub fn emit_keybind_triggered(app: &AppHandle, id: &str) {
-	if let Err(e) = app.emit("keybind-triggered", KeybindEvent { id: id.to_string() }) {
+	if let Err(e) = crate::emit_focused(
+		app,
+		"keybind-triggered",
+		KeybindEvent { id: id.to_string() },
+	) {
 		tracing::error!("Failed to emit keybind-triggered event: {}", e);
 	}
 }

@@ -7,7 +7,7 @@ parent: UI-000
 priority: Medium
 tags: [ui, components, design-system, partial]
 whitepaper: N/A
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 milestone: M3
 sprint: S11
 ---
@@ -20,7 +20,7 @@ Resume from the evidence below. This work was partially complete in S09 and is q
 
 ## Acceptance test
 
-- [ ] Test tab order, Escape, focus restoration and double submission using the production components with long translations.
+- [x] Test tab order, Escape, focus restoration and double submission using the production components with long translations.
 
 ## Engineering notes and existing criteria
 
@@ -62,10 +62,14 @@ Build a complete set of reusable UI primitives in @wingdrive/primitives that fol
 
 - [x] DropdownMenu with expanding animation
 - [x] Button with variants (primary, secondary, danger)
-- [ ] Dialog with backdrop blur
-- [ ] Tooltip with proper positioning
-- [ ] Input with validation states
-- [ ] Form components (checkbox, radio, slider)
+- [x] Dialog with backdrop blur
+- [x] Tooltip with proper positioning
+- [x] Input with validation states
+- [x] Form components (checkbox, radio, slider)
 - [ ] All components keyboard accessible
 - [ ] All components follow V2 rounded style
-- [ ] Documented in Storybook or docs
+- [x] Documented in Storybook or docs
+
+## Verification on 2026-12-21
+
+The Dialog, controls and overlays suites exercise translated labels, pending submit, focus restoration, Escape, labelled switches, radio controls and slider keys. Usage guidance is in docs/ci/desktop-audit.md. A full component inventory still needs a keyboard and visual review.

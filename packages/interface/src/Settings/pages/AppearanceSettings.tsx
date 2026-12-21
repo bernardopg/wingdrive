@@ -1,6 +1,7 @@
 import { Check, CircleHalf } from "@phosphor-icons/react";
 import clsx from "clsx";
-import { useId } from "react";
+import { usePlatform } from "../../contexts/PlatformContext";
+import { useId, useState } from "react";
 import { applyTheme, themePreviewClass } from "../../hooks/useTheme";
 import { LANGUAGES, applyLanguage, useTranslation } from "../../i18n";
 import { SettingsUnavailable, SettingsHeader, SettingsRow, SettingsSection, inputClass, useAppConfig } from "../components";
@@ -18,9 +19,32 @@ const ADAPTIVE = new Set(["system", "t3-code", "t3-chat", "grove", "ocean", "emb
 export function AppearanceSettings() {
   const { t } = useTranslation();
   const { config, isLoading, isSaving, refetch, save } = useAppConfig();
+  const {syncAppearance} = usePlatform();
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState("");
   const languageId = useId();
   const theme = config?.preferences?.theme || "system";
   const language = config?.preferences?.language || "en";
+
+  const exchange = async (publish: boolean) => {
+    if (!syncAppearance || busy || isSaving) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const profile = await syncAppearance(publish ? {theme,language} : null,t(publish ? "appearance.publish" : "appearance.import"));
+      if (!profile) return;
+      if (!THEME_GROUPS.some(group=>group.themes.includes(profile.theme)) || !LANGUAGES.some(l=>l.id===profile.language)) {
+        setNotice(t("appearance.failed"));
+        return;
+      }
+      if (!publish && !await save({theme:profile.theme,language:profile.language})) return;
+      setNotice(t(publish ? "appearance.published" : "appearance.applied"));
+    } catch {
+      setNotice(t("appearance.failed"));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleThemeChange = async (themeId: string) => {
     if (themeId !== theme && await save({ theme: themeId })) applyTheme(themeId);
@@ -57,6 +81,17 @@ export function AppearanceSettings() {
           </select>
         </SettingsRow>
       </SettingsSection>
+
+      {syncAppearance && <SettingsSection title={t("appearance.portable")}>
+        <div className="space-y-2 p-4 text-sm">
+          <p className="text-ink-dull">{t("appearance.sharedHint")}</p>
+          <div className="flex flex-wrap gap-4 text-accent">
+            <button disabled={busy || isSaving} onClick={()=>void exchange(true)}>{t("appearance.publish")}</button>
+            <button disabled={busy || isSaving} onClick={()=>void exchange(false)}>{t("appearance.import")}</button>
+          </div>
+          {notice && <p role="status">{notice}</p>}
+        </div>
+      </SettingsSection>}
 
       {THEME_GROUPS.map((group) => (
         <section key={group.id} className="space-y-2">

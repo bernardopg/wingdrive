@@ -1,3 +1,4 @@
+import {useActiveLibraryId} from "../hooks/useActiveLibraryId";
 import { useQueryClient } from "@tanstack/react-query";
 import type { UpdateAppConfigInput, UpdateLibraryConfigInput } from "@wingdrive/ts-client";
 import { toast } from "@wingdrive/primitives";
@@ -199,12 +200,13 @@ export function useAppConfig() {
 /** Library config for the current library, saved per change like {@link useAppConfig}. */
 export function useLibraryConfig() {
   const client = useWingDriveClient();
-  const libraryId = client.getCurrentLibraryId();
+  const libraryId = useActiveLibraryId();
   const query = useLibraryQuery({ type: "config.library.get", input: null }, { enabled: !!libraryId });
   const mutation = useLibraryMutation("config.library.update");
 
   const [refreshing, setRefreshing] = useState(false);
   const save = async (patch: UpdateLibraryConfigInput) => {
+    if (!libraryId || libraryId !== client.getCurrentLibraryId()) return;
     setRefreshing(true);
     try {
       const result = await mutation.mutateAsync(patch);

@@ -2,8 +2,8 @@
 //!
 //! Starts an OS drag carrying `text/uri-list`, so browsers, chat apps, editors
 //! and other file managers receive the files. The in-app drag (dnd-kit) hands
-//! over to this when the pointer leaves the window. The target is limited to
-//! other apps: drops back into WingDrive go through its own drag and drop.
+//! over to this when the pointer leaves the window. The target can be
+//! another application or an independent Explorer window.
 
 #[cfg(target_os = "linux")]
 use gtk::{gdk, glib::SignalHandlerId, prelude::*, TargetEntry, TargetFlags, TargetList};
@@ -24,11 +24,68 @@ pub async fn start_file_drag<R: tauri::Runtime>(
 		drag_on_main_thread(window, paths, begin_gtk_drag).await
 	}
 
-	#[cfg(not(target_os = "linux"))]
+	#[cfg(windows)]
+	{
+		let (tx, rx) = tokio::sync::oneshot::channel();
+		let source = window.clone();
+		window
+			.run_on_main_thread(move || {
+				let result = source
+					.hwnd()
+					.map_err(|err| err.to_string())
+					.and_then(|hwnd| windows_drag(hwnd.0, paths).map_err(|err| err.to_string()));
+				let _ = tx.send(result);
+			})
+			.map_err(|err| err.to_string())?;
+		rx.await.map_err(|err| err.to_string())?
+	}
+
+	#[cfg(not(any(target_os = "linux", windows)))]
 	{
 		let _ = window;
 		Err("Dragging files to other apps is not available on this platform yet".to_string())
 	}
+}
+
+/// Run on the WebView's OLE thread. Only the confirmed WingDrive job may delete sources.
+#[cfg(windows)]
+fn windows_drag(hwnd: *mut std::ffi::c_void, paths: Vec<String>) -> ::windows::core::Result<()> {
+	use ::windows::{
+		core::{Error, HSTRING},
+		Win32::{
+			Foundation::{E_INVALIDARG, HWND},
+			System::{Com::IDataObject, Ole::DROPEFFECT_COPY},
+			UI::Shell::{
+				Common::ITEMIDLIST, ILFree, SHCreateDataObject, SHDoDragDrop, SHParseDisplayName,
+			},
+		},
+	};
+
+	struct Item(*mut ITEMIDLIST);
+	impl Drop for Item {
+		fn drop(&mut self) {
+			// SHParseDisplayName transfers ownership of the absolute identifier.
+			unsafe { ILFree(Some(self.0)) };
+		}
+	}
+
+	let mut items = Vec::new();
+	for path in paths {
+		if !std::path::Path::new(&path).is_absolute() || path.contains('\0') {
+			return Err(Error::from_hresult(E_INVALIDARG));
+		}
+		let mut item = std::ptr::null_mut();
+		// The wide name remains valid until the shell has parsed it.
+		unsafe { SHParseDisplayName(&HSTRING::from(path.as_str()), None, &mut item, 0, None)? };
+		items.push(Item(item));
+	}
+	let ids: Vec<_> = items.iter().map(|i| i.0.cast_const()).collect();
+	// A null parent means each PIDL is absolute. The items outlive the modal drag loop.
+	unsafe {
+		let data: IDataObject = SHCreateDataObject(None, Some(&ids), None)?;
+		SHDoDragDrop(Some(HWND(hwnd)), &data, None, DROPEFFECT_COPY)?;
+	}
+	Ok(())
 }
 
 /// Hands the drag to `begin` on the main thread, which owns the GTK window.
@@ -80,7 +137,7 @@ fn drag_from(
 	uris: Vec<String>,
 	icon: &str,
 ) -> Result<gdk::DragContext, String> {
-	let targets = TargetList::new(&[TargetEntry::new("text/uri-list", TargetFlags::OTHER_APP, 0)]);
+	let targets = TargetList::new(&[TargetEntry::new("text/uri-list", TargetFlags::empty(), 0)]);
 
 	// Both handlers go when the drag ends, dropped or cancelled.
 	let handlers: Rc<RefCell<Vec<SignalHandlerId>>> = Rc::default();
@@ -112,6 +169,31 @@ fn drag_from(
 			Err("GTK refused to start the drag".to_string())
 		}
 	}
+}
+
+/// Check the destination without creating a probe file before the user approves.
+#[tauri::command]
+pub async fn drop_target_writable(path: std::path::PathBuf) -> bool {
+	tokio::task::spawn_blocking(move || {
+		if !path.is_absolute() || !path.is_dir() {
+			return false;
+		}
+		#[cfg(unix)]
+		{
+			use std::os::unix::ffi::OsStrExt;
+			let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+				return false;
+			};
+			// The CString is alive for the call. The copy job still checks the actual write.
+			unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+		}
+		#[cfg(not(unix))]
+		{
+			path.metadata().is_ok_and(|m| !m.permissions().readonly())
+		}
+	})
+	.await
+	.unwrap_or(false)
 }
 
 #[cfg(all(test, target_os = "linux"))]

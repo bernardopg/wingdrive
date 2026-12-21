@@ -33,7 +33,7 @@ mock.module('../../contexts/WingDriveContext', () => ({
 	useCoreMutation: () => mutation,
 	useLibraryQuery: () => ({data: configAvailable ? libraryConfig : undefined, refetch: () => {}, isLoading: false}),
 	useLibraryMutation: () => mutation,
-	useWingDriveClient: () => ({getCurrentLibraryId: () => 'library'})
+	useWingDriveClient: () => ({getCurrentLibraryId: () => 'library', on: () => {}, off: () => {}})
 }));
 
 mock.module('../../contexts/PlatformContext', () => ({

@@ -98,7 +98,7 @@ export function ExplorerView() {
 		return currentPath;
 	}, [viewMode, columnStack, currentPath]);
 	// Drops land where New Folder and Paste write, never in a view without a folder.
-	useExternalFileDrop(operationalPath);
+
 
 	const terminal = useTerminalPanel();
 	const localSlug = useMemo(
@@ -106,6 +106,7 @@ export function ExplorerView() {
 		[devices]
 	);
 	// The shell follows the folder New Folder writes into; other views leave it where it is.
+	useExternalFileDrop(operationalPath, localSlug);
 	const terminalFolder = localFolder(operationalPath, localSlug);
 	// `cd` typed in the shell takes the Explorer along.
 	const followShell = useCallback(

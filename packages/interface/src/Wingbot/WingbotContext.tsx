@@ -1,5 +1,5 @@
 import {ChatCircleDots, Checks} from '@phosphor-icons/react';
-import {WingDriveLogo} from '@wingdrive/assets/images';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
 	apiClient,
 	getEventsUrl,
@@ -11,8 +11,8 @@ import {
 	type PortalConversationSummary,
 	type TypingStateEvent
 } from '@wingbot/api-client';
+import {WingDriveLogo} from '@wingdrive/assets/images';
 import {usePopover} from '@wingdrive/primitives';
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
 	createContext,
 	useCallback,
@@ -24,6 +24,8 @@ import {
 } from 'react';
 import {useNavigate, useParams} from 'react-router';
 import {usePlatform} from '../contexts/PlatformContext';
+import {useCoreQuery} from '../contexts/WingDriveContext';
+import {useActiveLibraryId} from '../hooks/useActiveLibraryId';
 import {useTranslation} from '../i18n';
 import {useWingbotEventSource} from './useWingbotEventSource';
 
@@ -34,7 +36,11 @@ export const primaryItems = [
 
 export const projects = [
 	{name: 'WingDrive', detail: 'Main workspace', ball: WingDriveLogo},
-	{name: 'Wingbot Runtime', detail: 'Remote control plane', ball: WingDriveLogo},
+	{
+		name: 'Wingbot Runtime',
+		detail: 'Remote control plane',
+		ball: WingDriveLogo
+	},
 	{name: 'Hosted Platform', detail: 'Deploy and observe', ball: WingDriveLogo}
 ];
 
@@ -152,7 +158,76 @@ export function WingbotProvider({children}: WingbotProviderProps) {
 		);
 	}
 
-	return <AvailableWingbotProvider>{children}</AvailableWingbotProvider>;
+	return <ConfiguredWingbot>{children}</ConfiguredWingbot>;
+}
+
+function ConfiguredWingbot({children}: WingbotProviderProps) {
+	const {t} = useTranslation('common');
+	const config = useCoreQuery(
+		{type: 'config.app.get', input: null},
+		{retry: false, refetchOnMount: 'always', refetchOnWindowFocus: true}
+	);
+	const library = useActiveLibraryId();
+	const bot = config.data?.wingbot;
+	const url = bot?.base_url;
+	const enabled =
+		!!library &&
+		!!bot?.enabled &&
+		!config.isError &&
+		(config.isFetchedAfterMount || !config.isFetching);
+	const service = useQuery({
+		queryKey: ['wingbot', 'availability', url, library],
+		enabled,
+		gcTime: 0,
+		retry: false,
+		queryFn: async () => {
+			if (
+				!url ||
+				!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?\/?$/.test(
+					url
+				)
+			)
+				throw new Error('Expected local Wingbot endpoint');
+			setServerUrl(url);
+			await apiClient.listPortalConversations('main', false, 1);
+			return true;
+		}
+	});
+	if (enabled && service.isSuccess)
+		return (
+			<AvailableWingbotProvider key={JSON.stringify([url, library])}>
+				{children}
+			</AvailableWingbotProvider>
+		);
+	const checking = config.isFetching || service.isFetching;
+	return (
+		<div
+			role="status"
+			className="bg-app-box text-ink m-auto max-w-md space-y-3 rounded-2xl p-6"
+		>
+			<p>
+				{t(
+					checking
+						? 'wingbot.unavailable.checking'
+						: !library
+							? 'wingbot.unavailable.library'
+							: bot && !bot.enabled
+								? 'wingbot.unavailable.disabled'
+								: 'wingbot.unavailable.offline'
+				)}
+			</p>
+			<button
+				className="text-accent"
+				disabled={checking}
+				onClick={() => {
+					if (enabled) void service.refetch();
+					else void config.refetch();
+				}}
+			>
+				{t('wingbot.unavailable.retry')}
+			</button>
+		</div>
+	);
 }
 
 function AvailableWingbotProvider({children}: WingbotProviderProps) {
@@ -160,10 +235,6 @@ function AvailableWingbotProvider({children}: WingbotProviderProps) {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const params = useParams();
-
-	useEffect(() => {
-		setServerUrl('http://127.0.0.1:19898');
-	}, []);
 
 	useEffect(() => {
 		if (platform.applyMacOSStyling) {
@@ -359,7 +430,11 @@ function AvailableWingbotProvider({children}: WingbotProviderProps) {
 				}
 				setIsTyping(false);
 				setStreamingAssistantText('');
-				const timelineKey = ['wingbot', 'channel-timeline', conversationId];
+				const timelineKey = [
+					'wingbot',
+					'channel-timeline',
+					conversationId
+				];
 				// Without a loaded timeline there is nothing to append to; refetch so
 				// the reply is not lost along with the cleared stream.
 				if (!queryClient.getQueryData(timelineKey)) {

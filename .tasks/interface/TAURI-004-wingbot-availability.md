@@ -8,7 +8,7 @@ priority: Medium
 milestone: M3
 sprint: S11
 tags: [tauri, wingbot, integration, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 ---
 
@@ -20,7 +20,7 @@ Resume from the evidence below. This work was partially complete in S09 and is q
 
 ## Acceptance test
 
-- [ ] Test missing runtime, disabled setting and enabled service. An unavailable action explains how to recover without sending content.
+- [x] Test missing runtime, disabled setting and enabled service. An unavailable action explains how to recover without sending content.
 
 ## Engineering notes and existing criteria
 
@@ -44,3 +44,7 @@ The tracked fallback `@wingbot/api-client` returns empty data and successful no-
 - Typecheck and the production Vite build pass without the private repository.
 - The private `wingbot/packages/api-client` repository is absent on this system, so the real-runtime contract remains pending.
 - All criteria implementable without the private repository are complete (commit 6ccd013bb). The remaining contract test is blocked on access to `wingbot/packages/api-client`; reassign or unblock to finish.
+
+## Verification on 2026-12-21
+
+Six provider tests cover missing runtime, no library, disabled configuration, offline recovery and conversation flows. The fallback rejects all seven mutations. WINGBOT_LIVE=1 bun test apps/tauri/src/stubs/wingbot-live.test.js queries conversations and tasks only when the private client is present. This host skipped that test because the client is absent.

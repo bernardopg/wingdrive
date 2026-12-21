@@ -74,6 +74,7 @@ describe('Input family', () => {
 		);
 		const input = screen.getByPlaceholderText('name') as HTMLInputElement;
 		expect(ref.current).toBe(input);
+		expect(input.getAttribute("aria-invalid")).toBe("true");
 		expect(input.getAttribute('autocomplete')).toBe('off');
 		expect(input.className).toContain('pl-0');
 		expect(input.className).toContain('!py-0');

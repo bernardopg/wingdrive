@@ -112,6 +112,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
 				)}
 
 				<input
+					aria-invalid={error || undefined}
 					className={clsx(
 						"flex-1 truncate border-none bg-transparent px-3 text-sm outline-none placeholder:text-ink-faint focus:!ring-0",
 						(right || (icon && iconPosition === "right")) && "pr-0",
@@ -120,7 +121,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
 						props.inputElementClassName,
 					)}
 					onKeyDown={(e) => {
-						e.stopPropagation();
+						if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
 					}}
 					ref={ref}
 					autoComplete={props.autoComplete || "off"}
@@ -155,10 +156,11 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextareaProps>(
 	({ size, variant, error, ...props }, ref) => {
 		return (
 			<textarea
+				aria-invalid={error || undefined}
 				{...props}
 				ref={ref}
 				onKeyDown={(e) => {
-					e.stopPropagation();
+					if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
 				}}
 				className={clsx(
 					"h-auto p-2",
@@ -205,7 +207,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
 				type={showPassword ? "text" : "password"}
 				ref={ref}
 				onKeyDown={(e) => {
-					e.stopPropagation();
+					if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
 					props.onKeyDown?.(e);
 				}}
 				right={

@@ -7,7 +7,7 @@ parent: UI-000
 priority: Medium
 tags: [epic, settings, interface, partial]
 whitepaper: Section 6.4
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 milestone: M3
 sprint: S11
 ---
@@ -20,7 +20,7 @@ Resume from the evidence below. This work was partially complete in S10 and is q
 
 ## Acceptance test
 
-- [ ] Change settings across two libraries and restart. A failed write restores the last saved value without changing the other library.
+- [x] Change settings across two libraries and restart. A failed write restores the last saved value without changing the other library.
 
 ## Engineering notes and existing criteria
 
@@ -55,10 +55,10 @@ Build comprehensive settings pages for configuring libraries, appearance, sync, 
 - [x] General settings (language, updates)
       (Settings > General has the updates section (`UpdatesSection.tsx`); the language is in
       Settings > Appearance (`AppearanceSettings.tsx`))
-- [ ] Library management (create, delete, encrypt)
+- [x] Library management (create, delete, encrypt)
 - [x] Appearance settings (theme, colors): 12 themes in `AppearanceSettings.tsx` (#201)
-- [ ] Sync configuration UI
-- [ ] Privacy controls
+- [x] Sync configuration UI
+- [x] Privacy controls
 - [x] Advanced/debug options
       (Settings > Advanced: the debug job log switch (`AdvancedSettings.tsx`); the daemon log level
       comes from `RUST_LOG`)
@@ -71,3 +71,7 @@ Settings has General, Appearance, Library, Indexer, Services, Integrations, Priv
 About. Privacy states that WingDrive ships no telemetry instead of offering switches, so "Privacy
 controls" stays open as written. Library encryption, a sync configuration page and settings sync
 across devices do not exist.
+
+## Verification on 2026-12-21
+
+The core test failed_settings_write_preserves_each_library_after_reopen forced a failed rename and reopened two separate libraries with their original settings. Component tests cover library switching, history retention and typed confirmation before deleting an inactive library. Appearance transfer uses explicit publication and import in a shared folder. Automatic device replication is still open.

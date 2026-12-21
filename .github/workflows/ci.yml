@@ -186,6 +186,7 @@ jobs:
           bun test packages/interface/src/routes/explorer/views/effectiveViewMode.test.ts
           bun test packages/interface/src/hooks/fileOperationOutcome.test.ts
           bun test packages/interface/src/Settings/pages/settingsPages.test.tsx
+          bun test packages/interface/src/Settings/pages/scopedSettings.test.tsx
           bun test packages/interface/src/Settings/pages/GeneralSettings.test.tsx
           bun test packages/interface/src/Settings/pages/integrationsSettings.test.tsx
           bun test packages/interface/src/routes/explorer/hooks/searchQuery.test.ts
@@ -200,6 +201,8 @@ jobs:
           bun test packages/ts-client/src/hooks/__tests__/useSearchFiles.test.tsx
           bun test packages/ts-client/src/subscriptionManager.test.ts
           bun test apps/tauri/src/lib/rendering.test.js
+          bun test apps/tauri/src/geometry.test.js
+          bun test packages/interface/src/routes/explorer/hooks/windowDrop.test.ts
           bun test packages/interface/src/routes/explorer/FileContextMenuProvider.test.tsx
           bun test packages/interface/src/components/TabManager/tabRouter.test.ts
           bun test packages/interface/src/hooks/undoStore.test.ts
@@ -249,6 +252,7 @@ jobs:
           bun test packages/interface/src/hooks/useUndo.test.tsx
           bun test packages/interface/src/components/Sources/sourceSearch.test.ts
           bun test apps/tauri/src/stubs/wingbot-api-client.test.js
+          bun test apps/tauri/src/stubs/wingbot-live.test.js
           bun test packages/interface/src/components/dropTarget.test.ts
           bun test packages/interface/src/components/DndProvider.test.tsx
           bun test packages/interface/src/components/Inspector/variants/permissionMode.test.ts

@@ -210,3 +210,31 @@ describe('paste that only asks on a name clash', () => {
 		expect(sent(daemon)).toEqual([]);
 	});
 });
+
+test('a drop rechecks the source once even when Enter repeats', async () => {
+	const daemon = copier();
+	let release!: () => void;
+	const validateDrop = mock(() => new Promise<void>(resolve => {release = resolve;}));
+	const onSettled = mock(() => {});
+	await open(daemon, {validateDrop, onSettled});
+	await press(window, 'Enter');
+	await press(window, 'Enter');
+	expect(validateDrop).toHaveBeenCalledTimes(1);
+	expect(sent(daemon)).toHaveLength(0);
+	release();
+	await waitFor(() => onSettled.mock.calls.length === 1, 'drop to settle');
+	expect(sent(daemon)).toHaveLength(1);
+	expect(sent(daemon)[0]).toMatchObject({verify_checksum: true, overwrite: false});
+});
+
+test('closing a drop preview while permission is checked never queues the move', async () => {
+	const daemon = copier();
+	let release!: () => void;
+	const onSettled = mock(() => {});
+	await open(daemon, {operation: 'move', validateDrop: () => new Promise<void>(resolve => {release = resolve;}), onSettled});
+	await press(window, 'Enter');
+	await click(button('Close'));
+	release();
+	await waitFor(() => onSettled.mock.calls.length === 1, 'validation to return');
+	expect(sent(daemon)).toHaveLength(0);
+});

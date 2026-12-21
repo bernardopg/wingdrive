@@ -40,6 +40,8 @@ interface FileOperationDialogProps {
 	sources: WingPath[];
 	destination: WingPath;
 	onComplete?: () => void;
+	validateDrop?: () => Promise<void>;
+	onSettled?: () => void;
 	/** Start right away when no source name already exists at the destination. */
 	confirmOnlyOnConflict?: boolean;
 }
@@ -203,6 +205,7 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 			</Button>
 		) : null;
 
+	const submitting = useRef(false);
 	const submitRef = useRef<(() => Promise<void>) | null>(null);
 	const autoStarted = useRef(false);
 	useEffect(() => {
@@ -234,7 +237,11 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 	}
 
 	const handleSubmit = async () => {
+		if (submitting.current) return;
+		submitting.current = true;
 		try {
+			await props.validateDrop?.();
+			if (props.validateDrop && !dialogManager.getState(props.id)?.open) return;
 			autoStarted.current = true;
 			setPhase({type: 'executing'});
 			// Execute with the user's chosen operation and conflict resolution
@@ -245,7 +252,7 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 					sources: {paths: props.sources},
 					destination: props.destination,
 					overwrite: conflictResolution === 'Overwrite',
-					verify_checksum: false,
+					verify_checksum: !!props.validateDrop,
 					preserve_timestamps: true,
 					move_files: operation === 'move',
 					copy_method: 'Auto',
@@ -276,6 +283,9 @@ function FileOperationDialog(props: FileOperationDialogProps) {
 				message:
 					error instanceof Error ? error.message : 'Operation failed'
 			});
+		} finally {
+			submitting.current = false;
+			props.onSettled?.();
 		}
 	};
 	submitRef.current = handleSubmit;

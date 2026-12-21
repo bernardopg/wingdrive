@@ -292,13 +292,16 @@ describe('form controls', () => {
 						Two
 					</RadioItem>
 				</RadioRoot>
-				<Slider defaultValue={[30]} max={100} />
+				<Slider aria-label="Volume" defaultValue={[30]} max={100} />
 			</>,
 		);
 		fireEvent.click(screen.getAllByRole('radio')[0]!);
 		expect(onValueChange).toHaveBeenCalledWith('one');
 		expect(screen.getByText('Two').parentElement!.className).toContain('opacity-30');
-		expect(screen.getByRole('slider').getAttribute('aria-valuenow')).toBe('30');
+		const slider = screen.getByRole('slider',{name:'Volume'});
+		expect(slider.getAttribute('aria-valuenow')).toBe('30');
+		fireEvent.keyDown(slider,{key:'ArrowRight'});
+		expect(slider.getAttribute('aria-valuenow')).toBe('31');
 	});
 
 	it('changes the toggle group only to a new value', () => {

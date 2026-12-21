@@ -422,6 +422,7 @@
 		"tags": "Etiquetas"
 	},
 	"externalDrop": {
+		"unavailable": "Confira se as duas janelas estão abertas na mesma biblioteca e se você pode gravar no destino.",
 		"title": "Não é possível importar aqui",
 		"noFiles": "Nenhum arquivo compatível foi solto.",
 		"noDestination": "Abra uma pasta local antes de soltar arquivos.",

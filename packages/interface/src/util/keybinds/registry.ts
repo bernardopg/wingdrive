@@ -425,6 +425,13 @@ export const globalKeybinds = {
 		preventDefault: true
 	}),
 
+	closeExplorers: defineKeybind({
+		id: 'global.closeExplorers',
+		label: 'Close All Explorer Windows',
+		combo: {modifiers: ['Cmd', 'Shift'], key: 'w'},
+		scope: 'global',
+		preventDefault: true
+	}),
 	closeTab: defineKeybind({
 		id: 'global.closeTab',
 		label: 'Close Tab',

@@ -84,16 +84,19 @@ export function useLibraryMutation<T extends LibraryAction["type"]>(
 	const client = useWingDriveClient();
 	const wireMethod = WIRE_METHODS.libraryActions[type];  // ← Auto-generated!
 
+	const libraryId = client.getCurrentLibraryId();
 	return useMutation({
 		mutationFn: (input) => {
-			const libraryId = client.getCurrentLibraryId();
 			if (!libraryId) {
 				throw new Error("No library selected. Use client.switchToLibrary() first.");
 			}
 
 			// Client.execute() automatically adds library_id to the request
 			// as a sibling field (not inside payload)
-			return client.execute(wireMethod, input);
+			if (libraryId !== client.getCurrentLibraryId()) {
+				throw new Error("Library changed before submission.");
+			}
+			return client.execute(wireMethod, input, libraryId);
 		},
 		...options,
 	}) as UseMutationResult<

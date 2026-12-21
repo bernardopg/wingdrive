@@ -1,13 +1,13 @@
 ---
 id: NAV-001
 title: "Restore window geometry on available monitors"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: NAV-000
 priority: Medium
 milestone: M3
 tags: []
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 sprint: S11
 whitepaper: Section 6.4
 ---
@@ -28,5 +28,9 @@ Persist window placement separately from tab navigation.
 
 ## Acceptance Criteria
 
-- [ ] Restore size and position after restart
-- [ ] Fit a restored window to the available display after disconnecting a monitor
+- [x] Restore size and position after restart
+- [x] Fit a restored window to the available display after disconnecting a monitor
+
+## Verification on 2026-12-21
+
+The native host persists normal bounds and maximize state per window. Restarted Weston with a different scale and verified the title bar and controls at 1440 × 900 and 1040 × 720. geometry.test.js covers a missing screen, negative origins, offsets and corrupt dimensions. Physical monitor removal remains unverified.

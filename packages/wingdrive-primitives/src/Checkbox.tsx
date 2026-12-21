@@ -4,12 +4,12 @@ import { Check } from "@phosphor-icons/react";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { cva, type VariantProps } from "class-variance-authority";
 import clsx from "clsx";
-import { type ComponentProps, forwardRef } from "react";
+import { type ComponentProps, forwardRef, useId } from "react";
 
 const styles = cva(
 	[
 		"form-check-input float-left mr-2 mt-1 size-4 appearance-none rounded-sm border border-gray-300 bg-white bg-contain bg-center bg-no-repeat align-top transition duration-200",
-		"checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus:outline-none",
+		"checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus-visible:ring-2 focus-visible:ring-accent",
 	],
 	{ variants: {} },
 );
@@ -40,28 +40,33 @@ export interface RadixCheckboxProps
 export const RadixCheckbox = ({
 	className,
 	labelClassName,
+	label,
 	...props
-}: RadixCheckboxProps) => (
+}: RadixCheckboxProps) => {
+	const generated = useId();
+	const id=props.id ?? generated;
+	return (
 	<div className={clsx("flex items-center", className)}>
 		<CheckboxPrimitive.Root
-			className="flex size-[15px] shrink-0 items-center justify-center rounded-[4px] border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent"
-			id={props.name}
+			className="flex size-[15px] shrink-0 items-center justify-center rounded-[4px] focus-visible:ring-2 focus-visible:ring-accent border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent"
 			{...props}
+			id={id}
 		>
 			<CheckboxPrimitive.Indicator className="text-white">
 				<Check weight="bold" size={12} />
 			</CheckboxPrimitive.Indicator>
 		</CheckboxPrimitive.Root>
-		{props.label && (
+		{label && (
 			<label
 				className={clsx("ml-2 text-sm font-medium", labelClassName)}
-				htmlFor={props.name}
+				htmlFor={id}
 			>
-				{props.label}
+				{label}
 			</label>
 		)}
 	</div>
 );
+};
 
 export const CheckboxRoot = CheckboxPrimitive.Root;
 export const CheckboxIndicator = CheckboxPrimitive.Indicator;

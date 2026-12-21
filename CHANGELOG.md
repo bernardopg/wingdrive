@@ -8,6 +8,7 @@ version in the workspace manifests and the matching `v*` git tag.
 Explorer explains which searches are available in a folder. Indexing uses less memory when many files share the same content.
 
 ### Added
+- Restore desktop windows on available displays, review transfers between Explorer windows and close them together with Ctrl+Shift+W. Manage libraries, search history and shared appearance in Settings (#756).
 - Review which files a location rule will hide before saving. Check local read access and browse past scans in the inspector (#754).
 - Send or receive a file from the desktop Wingdrop window without pairing. Share a temporary invitation on your local network and confirm the sender’s code before saving (#752).
 - Schedule copies of new files between indexed local folders. Review differing versions and their recovery paths before replacing files (#746).

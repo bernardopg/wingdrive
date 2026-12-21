@@ -68,6 +68,7 @@ export async function initializeKeybindHandler(): Promise<void> {
 
 	// Listen for keybind events from Rust
 	eventUnlisten = await listen<KeybindEvent>('keybind-triggered', async (event) => {
+		if (!document.hasFocus()) return;
 		const handler = keybindHandlers.get(event.payload.id);
 		if (handler) {
 			try {
@@ -80,6 +81,7 @@ export async function initializeKeybindHandler(): Promise<void> {
 
 	// Listen for clipboard actions from native menu
 	clipboardUnlisten = await listen<string>('clipboard-action', async (event) => {
+		if (!document.hasFocus()) return;
 		const action = event.payload as 'copy' | 'cut' | 'paste';
 		console.log(`[Clipboard] Received clipboard-action event:`, action);
 

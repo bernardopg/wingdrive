@@ -2,7 +2,7 @@
 
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import clsx from "clsx";
-import { forwardRef } from "react";
+import { forwardRef, useId } from "react";
 
 export type RootProps = RadioGroupPrimitive.RadioGroupProps;
 
@@ -21,6 +21,8 @@ Root.displayName = "RadioGroupRoot";
 export type ItemProps = RadioGroupPrimitive.RadioGroupItemProps;
 
 export const Item = ({ children, ...props }: ItemProps) => {
+	const generated=useId();
+	const id=props.id ?? generated;
 	return (
 		<div
 			className={clsx(
@@ -29,7 +31,7 @@ export const Item = ({ children, ...props }: ItemProps) => {
 			)}
 		>
 			<RadioGroupPrimitive.Item
-				id={"radio" + props.value}
+				id={id}
 				className={clsx(
 					"peer relative mr-1 mt-1 size-4 shrink-0 rounded-full border border-app-line",
 					"radix-state-checked:bg-accent",
@@ -42,7 +44,7 @@ export const Item = ({ children, ...props }: ItemProps) => {
 					<div className="size-1.5 rounded-full bg-white" />
 				</RadioGroupPrimitive.Indicator>
 			</RadioGroupPrimitive.Item>
-			<label htmlFor={"radio" + props.value}>{children}</label>
+			<label htmlFor={id}>{children}</label>
 		</div>
 	);
 };

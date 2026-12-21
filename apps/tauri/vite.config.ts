@@ -9,7 +9,7 @@ const wingbot = path.resolve(
 	import.meta.dirname,
 	'../../../wingbot/packages'
 );
-const hasWingbot = fs.existsSync(wingbot);
+const hasWingbot = fs.existsSync(path.join(wingbot, 'api-client/src/index.ts'));
 
 export default defineConfig(() => ({
 	define: {

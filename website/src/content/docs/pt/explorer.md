@@ -113,6 +113,20 @@ No macOS, leia Ctrl como Cmd.
 | Painel duplo | F3 |
 | Terminal | F4 |
 | Nova janela | Ctrl+N |
+| Fechar todas as janelas do Explorador | Ctrl+Shift+W |
+
+## Preferências do desktop
+
+O tamanho da janela acompanha a escala da tela disponível. Fechar todas as
+janelas do Explorador mantém as tarefas em segundo plano. Em Configurações,
+Biblioteca permite criar ou abrir bibliotecas criptografadas e configurar a
+sincronização. Para excluir outra biblioteca, confira a pasta e digite o nome
+exato. Essa ação apaga todo o diretório da biblioteca.
+
+Em Privacidade, limpe as buscas recentes ou desative o histórico da biblioteca.
+As buscas salvas ficam disponíveis. Em Aparência, publique o tema e o idioma
+em uma pasta sincronizada e importe os dois dessa pasta no outro computador.
+A transferência é manual e exclui contas, permissões e histórico.
 
 ## Espelhamento de pastas
 

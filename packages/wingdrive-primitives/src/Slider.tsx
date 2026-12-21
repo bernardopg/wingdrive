@@ -16,7 +16,8 @@ export const Slider = (props: SliderPrimitive.SliderProps) => (
 		</SliderPrimitive.Track>
 		<SliderPrimitive.Thumb
 			className="z-50 block size-5 rounded-full bg-accent font-bold shadow-lg shadow-black/20 outline-none ring-accent/30 transition focus:ring-4"
-			data-tip="1.0"
+			aria-label={props["aria-label"]}
+			aria-labelledby={props["aria-labelledby"]}
 		/>
 	</SliderPrimitive.Root>
 );

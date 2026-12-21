@@ -475,3 +475,46 @@ async fn stopping_the_watcher_inside_its_debounce_reopens_nothing() {
 	}
 	core.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn failed_settings_write_preserves_each_library_after_reopen() {
+	let dir = TempDir::new().unwrap();
+	let core = Core::new(dir.path().to_path_buf()).await.unwrap();
+	let mut libraries = Vec::new();
+	for (name, quality) in [("First", 80), ("Second", 90)] {
+		let library = core
+			.libraries
+			.create_library(name, None, core.context.clone())
+			.await
+			.unwrap();
+		library
+			.update_config(|config| config.settings.thumbnail_quality = quality)
+			.await
+			.unwrap();
+		libraries.push((library, quality));
+	}
+	for (library, quality) in libraries {
+		let path = library.path().to_path_buf();
+		if quality == 80 {
+			let config = path.join("library.json");
+			let backup = path.join("original.json");
+			std::fs::rename(&config, &backup).unwrap();
+			std::fs::create_dir(&config).unwrap();
+			assert!(library
+				.update_config(|c| c.settings.thumbnail_quality = 10)
+				.await
+				.is_err());
+			std::fs::remove_dir(&config).unwrap();
+			std::fs::rename(&backup, &config).unwrap();
+		}
+		assert_eq!(library.config().await.settings.thumbnail_quality, quality);
+		core.libraries.close_library(library.id()).await.unwrap();
+		drop(library);
+		let reopened = core
+			.libraries
+			.open_library(&path, core.context.clone())
+			.await
+			.unwrap();
+		assert_eq!(reopened.config().await.settings.thumbnail_quality, quality);
+	}
+}

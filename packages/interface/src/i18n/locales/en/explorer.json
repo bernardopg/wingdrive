@@ -422,6 +422,7 @@
 		"tags": "Tags"
 	},
 	"externalDrop": {
+		"unavailable": "Check that both windows are open in the same library and that you can write to the destination.",
 		"title": "Cannot Import Here",
 		"noFiles": "No importable files were dropped.",
 		"noDestination": "Open a physical folder before dropping files.",
