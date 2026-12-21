@@ -120,8 +120,6 @@ function targetsEqual(
 }
 
 interface UIState {
-	viewMode: ViewMode;
-	sortBy: SortBy;
 	viewSettings: ViewSettings;
 	sidebarVisible: boolean;
 	inspectorVisible: boolean;
@@ -133,8 +131,6 @@ interface UIState {
 }
 
 type UIAction =
-	| {type: 'SET_VIEW_MODE'; mode: ViewMode}
-	| {type: 'SET_SORT_BY'; sort: SortBy}
 	| {type: 'SET_VIEW_SETTINGS'; settings: Partial<ViewSettings>}
 	| {type: 'SET_SIDEBAR_VISIBLE'; visible: boolean}
 	| {type: 'SET_INSPECTOR_VISIBLE'; visible: boolean}
@@ -149,12 +145,7 @@ type UIAction =
 	| {type: 'ENTER_TAG_MODE'; tagId: string}
 	| {type: 'EXIT_TAG_MODE'}
 	| {type: 'SET_SEARCH_FILTERS'; filters: SearchFilters}
-	| {type: 'SET_SEARCH_PAGE'; page: number}
-	| {
-			type: 'LOAD_PREFERENCES';
-			viewMode: ViewMode;
-			viewSettings?: Partial<ViewSettings>;
-	  };
+	| {type: 'SET_SEARCH_PAGE'; page: number};
 
 const defaultViewSettings: ViewSettings = {
 	gridSize: 120,
@@ -170,12 +161,6 @@ const defaultViewSettings: ViewSettings = {
 
 function uiReducer(state: UIState, action: UIAction): UIState {
 	switch (action.type) {
-		case 'SET_VIEW_MODE':
-			return {...state, viewMode: action.mode};
-
-		case 'SET_SORT_BY':
-			return {...state, sortBy: action.sort};
-
 		case 'SET_VIEW_SETTINGS':
 			return {
 				...state,
@@ -267,23 +252,12 @@ function uiReducer(state: UIState, action: UIAction): UIState {
 		case 'SET_SEARCH_PAGE':
 			return {...state, searchPage: Math.max(0, action.page)};
 
-		case 'LOAD_PREFERENCES':
-			return {
-				...state,
-				viewMode: action.viewMode,
-				viewSettings: action.viewSettings
-					? {...state.viewSettings, ...action.viewSettings}
-					: state.viewSettings
-			};
-
 		default:
 			return state;
 	}
 }
 
 const initialUIState: UIState = {
-	viewMode: 'grid',
-	sortBy: 'name',
 	viewSettings: defaultViewSettings,
 	sidebarVisible: true,
 	inspectorVisible: true,
@@ -694,27 +668,6 @@ export function ExplorerProvider({
 
 	const pathKey = getPathKey(currentTarget);
 
-	useEffect(() => {
-		const savedSort = sortPrefs.getPreferences(pathKey);
-		if (savedSort) {
-			uiDispatch({type: 'SET_SORT_BY', sort: savedSort as SortBy});
-		}
-	}, [pathKey, sortPrefs]);
-
-	// "datetaken" only applies to media view; fall back to "modified" elsewhere.
-	useEffect(() => {
-		if (uiState.viewMode === 'media' && uiState.sortBy === 'type') {
-			uiDispatch({type: 'SET_SORT_BY', sort: 'datetaken'});
-			sortPrefs.setPreferences(pathKey, 'datetaken');
-		} else if (
-			uiState.viewMode !== 'media' &&
-			uiState.sortBy === 'datetaken'
-		) {
-			uiDispatch({type: 'SET_SORT_BY', sort: 'modified'});
-			sortPrefs.setPreferences(pathKey, 'modified');
-		}
-	}, [uiState.viewMode, uiState.sortBy, pathKey, sortPrefs]);
-
 	const navigateToPath = useCallback(
 		(path: WingPath) => {
 			const target: NavigationTarget = {type: 'path', path};
@@ -800,7 +753,7 @@ export function ExplorerProvider({
 				sortBy: sort as TabSortBy,
 				sortDirection: sort === sortByValue ? flip : null
 			});
-			sortPrefs.setPreferences(pathKey, sort);
+			sortPrefs.setPreferences(pathKey, sort, sort === sortByValue ? flip : null);
 		},
 		[
 			activeTabId,
@@ -947,16 +900,50 @@ export function ExplorerProvider({
 	const loadPreferencesForWingItem = useCallback(
 		(id: string) => {
 			const prefs = viewPrefs.getPreferences(id);
-			if (prefs) {
-				uiDispatch({
-					type: 'LOAD_PREFERENCES',
-					viewMode: prefs.viewMode,
-					viewSettings: prefs.viewSettings
-				});
-			}
+			if (!prefs) return;
+			const settings = prefs.viewSettings;
+			const mode = effectiveViewMode(prefs.viewMode, import.meta.env.DEV);
+			updateExplorerState(activeTabId, {
+				viewMode: mode as TabViewMode,
+				gridSize: settings.gridSize ?? tabState.gridSize,
+				gapSize: settings.gapSize ?? tabState.gapSize,
+				foldersFirst: settings.foldersFirst ?? tabState.foldersFirst,
+				groupItems: settings.groupItems ?? tabState.groupItems,
+				showHiddenFiles: settings.showHiddenFiles ?? tabState.showHiddenFiles
+			});
+			uiDispatch({type: 'SET_VIEW_SETTINGS', settings});
 		},
-		[viewPrefs]
+		[viewPrefs, activeTabId, tabState, updateExplorerState]
 	);
+
+	// Restore once on entry. Replaying the store on every edit resets a tab's sort direction.
+	const restoredRoutes = useRef(new Map<string, string>());
+	useEffect(() => {
+		const route = JSON.stringify([wingKey, pathKey]);
+		if (restoredRoutes.current.get(activeTabId) === route) return;
+		for (const id of restoredRoutes.current.keys()) {
+			if (!tabs.some(tab => tab.id === id)) restoredRoutes.current.delete(id);
+		}
+		restoredRoutes.current.set(activeTabId, route);
+		loadPreferencesForWingItem(wingKey);
+		const saved = sortPrefs.getPreferences(pathKey);
+		if (saved && ['name', 'modified', 'size', 'type', 'created', 'datetaken'].includes(saved)) {
+			const direction = sortPrefs.directions[pathKey];
+			updateExplorerState(activeTabId, {
+				sortBy: saved,
+				sortDirection: direction === 'Asc' || direction === 'Desc' ? direction : null
+			});
+		}
+	}, [activeTabId, tabs, wingKey, pathKey, loadPreferencesForWingItem, sortPrefs, updateExplorerState]);
+
+	useEffect(() => {
+		const media = viewMode === 'media';
+		if ((media && sortByValue === 'type') || (!media && sortByValue === 'datetaken')) {
+			const sort = media ? 'datetaken' : 'modified';
+			updateExplorerState(activeTabId, {sortBy: sort, sortDirection: null});
+			sortPrefs.setPreferences(pathKey, sort);
+		}
+	}, [activeTabId, viewMode, sortByValue, pathKey, sortPrefs, updateExplorerState]);
 
 	const value = useMemo<ExplorerContextValue>(
 		() => ({

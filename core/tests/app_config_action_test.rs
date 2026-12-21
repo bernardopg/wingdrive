@@ -138,3 +138,56 @@ async fn same_value_in_another_case_is_not_a_change() {
 	assert_eq!(saved(&harness).log_level, "warn");
 	harness.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
+	let harness = IndexingHarnessBuilder::new("settings_concurrency")
+		.build()
+		.await
+		.unwrap();
+	let dir = harness.core.context.data_dir.clone();
+	let patches = [
+		json!({"language":"pt","theme":"nord"}),
+		json!({"adapter_updates_check":false,"adapter_updates_notify":false,"adapter_updates_auto_install":true}),
+		json!({"wingdrop_enabled":true,"wingdrop_auto_accept":true,"wingdrop_destination":dir}),
+		json!({"job_logging_include_debug":true,"wingbot_enabled":true}),
+		json!({"fs_watcher_enabled":false,"networking_enabled":false,"volume_monitoring_enabled":false,
+			"statistics_listener_enabled":false,"recovery_enabled":false,"auto_mount_removable":true,
+			"proxy_pairing_auto_accept_vouched":true,"proxy_pairing_auto_vouch_to_all":true,
+			"tailscale_peers":["100.70.0.1"]}),
+	];
+	let start = std::sync::Arc::new(tokio::sync::Barrier::new(patches.len()));
+	let mut tasks = tokio::task::JoinSet::new();
+	for patch in patches {
+		let start = start.clone();
+		let context = harness.core.context.clone();
+		tasks.spawn(async move {
+			let write = action(patch);
+			write.validate(context.clone()).await.unwrap();
+			start.wait().await;
+			assert!(write.execute(context).await.unwrap().success);
+		});
+	}
+	while let Some(result) = tasks.join_next().await {
+		result.unwrap();
+	}
+	harness.core.shutdown().await.unwrap();
+	let config = AppConfig::load_from(&dir).unwrap();
+	assert_eq!(config.preferences.theme, "nord");
+	assert_eq!(config.preferences.language, "pt");
+	assert!(
+		!config.adapter_updates.check
+			&& !config.adapter_updates.notify
+			&& config.adapter_updates.auto_install
+	);
+	assert!(config.wingdrop.enabled && config.wingdrop.auto_accept);
+	assert_eq!(config.wingdrop.destination, Some(dir));
+	assert!(config.job_logging.include_debug && config.wingbot.enabled);
+	assert!(!config.services.fs_watcher_enabled && !config.services.networking_enabled);
+	assert!(
+		!config.services.volume_monitoring_enabled && !config.services.statistics_listener_enabled
+	);
+	assert!(!config.services.recovery_enabled && config.services.auto_mount_removable);
+	assert!(config.proxy_pairing.auto_accept_vouched && config.proxy_pairing.auto_vouch_to_all);
+	assert_eq!(config.services.tailscale_peers, ["100.70.0.1"]);
+}

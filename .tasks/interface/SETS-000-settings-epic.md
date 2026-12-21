@@ -62,16 +62,9 @@ Build comprehensive settings pages for configuring libraries, appearance, sync, 
 - [x] Advanced/debug options
       (Settings > Advanced: the debug job log switch (`AdvancedSettings.tsx`); the daemon log level
       comes from `RUST_LOG`)
-- [ ] All settings persist correctly
+- [x] All settings persist correctly
 - [x] Settings sync across devices
-
-## State (2026-12-02)
-
-Settings has General, Appearance, Library, Indexer, Services, Integrations, Privacy, Advanced and
-About. Privacy states that WingDrive ships no telemetry instead of offering switches, so "Privacy
-controls" stays open as written. Library encryption, a sync configuration page and settings sync
-across devices do not exist.
 
 ## Verification on 2026-12-21
 
-The core test failed_settings_write_preserves_each_library_after_reopen forced a failed rename and reopened two separate libraries with their original settings. Component tests cover library switching, history retention and typed confirmation before deleting an inactive library. Two isolated profiles shared a theme and language through a folder, merged independent edits and stopped on conflicting changes. A restart retained the common version. A running Linux desktop switched from Nord in Portuguese to Light in English after the shared file changed. This covers portable preferences only. Device paths, secrets, history and library policies stay local. The remaining persistence audit covers other settings.
+The core test failed_settings_write_preserves_each_library_after_reopen forced a failed rename and reopened two separate libraries with their original settings. Component tests cover library switching, history retention and typed confirmation before deleting an inactive library. Two isolated profiles shared a theme and language through a folder, merged independent edits and stopped on conflicting changes. A restart retained the common version. A running Linux desktop switched from Nord in Portuguese to Light in English after the shared file changed. This covers portable preferences only. Device paths, secrets, history and library policies stay local. On Linux, five concurrent app updates initially produced invalid JSON. After serializing updates and replacing the file atomically, the regression in core/tests/app_config_action_test.rs reopened all five patches after shutdown. Run cargo test -p wing-core --test app_config_action_test --test config_persistence_test. The desktop background suite covers login, tray, updates, terminal and write failures. The viewPreferences-store test rehydrates two views and sync opt-out. The Explorer context test first reopened a column view as a grid. It now restores the view, dimensions, hidden files, sort field and direction in the active tab. See PR #756. Live account authorization and cloud delivery are outside this persistence test.

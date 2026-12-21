@@ -8,6 +8,9 @@ interface ViewSettings {
 	calculateFolderSizes: boolean;
 	showHiddenFiles: boolean;
 	columnWidth: number;
+	foldersFirst?: boolean;
+	groupItems?: boolean;
+	sizeViewItemLimit?: number;
 }
 
 interface WingItemViewPreferences {
