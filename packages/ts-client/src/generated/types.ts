@@ -204,6 +204,12 @@ export type AppConfigOutput = {
 	adapter_updates?: AdapterUpdatesConfigOutput,
 };
 
+export type ApplyExclusionsInput = {
+	location_id: string,
+	patterns: string[],
+	token: string,
+};
+
 export type ApplyTagsInput = {
 	/**  What to tag: content identities or specific entries */
 	targets: TagTargets,
@@ -1540,6 +1546,12 @@ export type EventSeverity =
 "warning" | 
 /**  Error condition */
 "error";
+
+export type ExclusionReview = {
+	matches: number,
+	examples: string[],
+	token: string,
+};
 
 export type ExplorerSearchDefinition = {
 	name: string,
@@ -4110,12 +4122,36 @@ export type RiskLevel =
 "high";
 
 export type RuleToggles = {
+	exclude_globs?: string[],
 	no_system_files: boolean,
 	no_hidden: boolean,
 	no_git: boolean,
 	gitignore: boolean,
 	only_images: boolean,
 	no_dev_dirs: boolean,
+};
+
+export type ScanAttempt = {
+	id: number,
+	job: string,
+	started: number,
+	finished?: number | null,
+	status: string,
+	files?: number | null,
+};
+
+export type ScanHistoryInput = {
+	location_id: string,
+	before?: number | null,
+	patterns?: string[] | null,
+};
+
+export type ScanHistoryPage = {
+	scans: ScanAttempt[],
+	next?: number | null,
+	local: boolean,
+	readable: boolean,
+	review?: ExclusionReview | null,
 };
 
 /**  Current scanning state of a location */
@@ -5928,6 +5964,7 @@ export type LibraryAction =
   |  { type: 'libraries.export'; input: LibraryExportInput; output: LibraryExportOutput }
   |  { type: 'libraries.rename'; input: LibraryRenameInput; output: LibraryRenameOutput }
   |  { type: 'locations.add'; input: LocationAddInput; output: LocationAddOutput }
+  |  { type: 'locations.applyExclusions'; input: ApplyExclusionsInput; output: LocationRescanOutput }
   |  { type: 'locations.enable_indexing'; input: EnableIndexingInput; output: EnableIndexingOutput }
   |  { type: 'locations.export'; input: LocationExportInput; output: LocationExportOutput }
   |  { type: 'locations.import'; input: LocationImportInput; output: LocationImportOutput }
@@ -6039,6 +6076,7 @@ export type LibraryQuery =
   |  { type: 'libraries.info'; input: LibraryInfoQueryInput; output: Library }
   |  { type: 'locations.getServiceSettings'; input: LocationServicesInput; output: RecoveryStatus }
   |  { type: 'locations.list'; input: LocationsListQueryInput; output: LocationsListOutput }
+  |  { type: 'locations.scanHistory'; input: ScanHistoryInput; output: ScanHistoryPage }
   |  { type: 'locations.suggested'; input: SuggestedLocationsQueryInput; output: SuggestedLocationsOutput }
   |  { type: 'locations.validate_path'; input: ValidateLocationPathInput; output: ValidateLocationPathOutput }
   |  { type: 'redundancy.summary'; input: RedundancySummaryInput; output: RedundancySummaryOutput }
@@ -6148,6 +6186,7 @@ export const WIRE_METHODS = {
     'libraries.export': 'action:libraries.export.input',
     'libraries.rename': 'action:libraries.rename.input',
     'locations.add': 'action:locations.add.input',
+    'locations.applyExclusions': 'action:locations.applyExclusions.input',
     'locations.enable_indexing': 'action:locations.enable_indexing.input',
     'locations.export': 'action:locations.export.input',
     'locations.import': 'action:locations.import.input',
@@ -6259,6 +6298,7 @@ export const WIRE_METHODS = {
     'libraries.info': 'query:libraries.info',
     'locations.getServiceSettings': 'query:locations.getServiceSettings',
     'locations.list': 'query:locations.list',
+    'locations.scanHistory': 'query:locations.scanHistory',
     'locations.suggested': 'query:locations.suggested',
     'locations.validate_path': 'query:locations.validate_path',
     'redundancy.summary': 'query:redundancy.summary',

@@ -1,4 +1,37 @@
 {
+	"scanReview": {
+		"title": "Histórico de varreduras",
+		"error": "Não foi possível carregar o histórico.",
+		"remote": "Só o dispositivo de origem pode verificar o acesso e mostrar as varreduras locais.",
+		"readable": "Este dispositivo pode ler a pasta. A permissão de escrita não foi testada.",
+		"unavailable": "Não foi possível verificar a pasta ou ler seu conteúdo.",
+		"empty": "Nenhuma varredura registrada.",
+		"files_zero": "0 arquivos",
+		"files_one": "{{count}} arquivo",
+		"files_other": "{{count}} arquivos",
+		"newer": "Mais recentes",
+		"older": "Mais antigas",
+		"patterns": "Exclusões personalizadas",
+		"hint": "Um padrão por linha. Use *.tmp em qualquer nível ou cache/** a partir desta pasta. Limpe a lista para incluir os arquivos novamente.",
+		"preview": "Revisar alterações",
+		"undo": "Descartar alterações",
+		"invalid": "Confira os padrões e aguarde o fim de qualquer varredura em andamento.",
+		"matches_zero": "Nenhum item do índice corresponde aos padrões",
+		"matches_one": "{{count}} item do índice corresponde aos padrões",
+		"matches_other": "{{count}} itens do índice correspondem aos padrões",
+		"indexOnly": "A varredura remove os itens correspondentes do índice e inclui novamente os arquivos permitidos. Os arquivos no disco ficam intactos.",
+		"apply": "Salvar e verificar novamente",
+		"started": "Regras salvas. Varredura solicitada.",
+		"changed": "Não foi possível aplicar a revisão. Atualize o local e revise novamente.",
+		"state": {
+			"running": "Em andamento",
+			"completed": "Concluída",
+			"partial": "Com erros",
+			"failed": "Falhou",
+			"interrupted": "Interrompida",
+			"unknown": "Desconhecida"
+		}
+	},
 	"recovery": {
 		"globalOff": "Recuperação automática desativada em Configurações → Serviços.",
 		"title": "Serviços",

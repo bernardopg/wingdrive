@@ -3,6 +3,7 @@
 pub mod add;
 pub mod enable_indexing;
 pub mod export;
+pub mod history;
 pub mod import;
 pub mod list;
 pub mod remove;

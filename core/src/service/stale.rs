@@ -84,7 +84,7 @@ pub(crate) async fn local(library: &Library, id: Uuid) -> Result<location::Model
 		.context("Location is not on this device")
 }
 
-async fn root(library: &Library, loc: &location::Model) -> Result<PathBuf> {
+pub(crate) async fn root(library: &Library, loc: &location::Model) -> Result<PathBuf> {
 	let path =
 		PathResolver::get_full_path(library.db().conn(), loc.entry_id.context("No root entry")?)
 			.await?;
@@ -537,6 +537,7 @@ impl Service for StaleDetectionService {
 		let weak = self.library.get().context("Library unavailable")?.clone();
 		let library = weak.upgrade().context("Library closed")?;
 		let db = library.db().conn();
+		db.execute_unprepared("UPDATE location_scans SET finished=unixepoch(),status='interrupted' WHERE finished IS NULL").await?;
 		// Persist the session boundary before manual jobs can be submitted.
 		db.execute_unprepared("UPDATE stale_detection_runs SET finished=unixepoch(),status='interrupted' WHERE finished IS NULL").await?;
 		db.execute_raw(sql("UPDATE location_watcher_state SET

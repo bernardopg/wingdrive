@@ -16,6 +16,7 @@ const toasts: Array<[string, string]> = [];
 const handlers: Record<string, (event: unknown) => void> = {};
 
 mock.module('../../contexts/WingDriveContext', () => ({
+	useLibraryQuery: () => ({data: undefined}),
 	useCoreQuery: ({type}: {type: string}) =>
 		type === 'volumes.drives' ? {data: {drives, auto_mount_removable: true}, refetch} : {data: undefined},
 	useCoreMutation: (type: string) => ({

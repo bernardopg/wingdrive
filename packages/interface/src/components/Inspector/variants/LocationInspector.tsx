@@ -18,6 +18,7 @@ import {
 	FolderOpen,
 	ArrowsClockwise,
 } from "@phosphor-icons/react";
+import { ScanHistory, LocationAccess, Exclusions } from "./ScanHistory";
 import { LocationServices } from "./LocationServices";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -82,7 +83,7 @@ const { t } = useTranslation("inspector");
 				</TabContent>
 
 				<TabContent id="activity" activeTab={activeTab}>
-					<ActivityTab location={location} />
+					<ActivityTab key={location.id} location={location} />
 				</TabContent>
 
 				<TabContent id="devices" activeTab={activeTab}>
@@ -246,6 +247,8 @@ function IndexingTab({location}: {location: Location}) {
 	const {data} = useLibraryQuery({type: 'config.library.get', input: null});
 	const policies = location.job_policies;
 	const effective = policies?.indexing ?? data?.indexer;
+	const patterns = policies?.indexing?.exclude_globs ?? [];
+	const current = patterns.join('\n');
 	const save = async (
 		mode: Location['index_mode'],
 		indexing = policies?.indexing
@@ -321,12 +324,19 @@ function IndexingTab({location}: {location: Location}) {
 					{policies?.indexing && (
 						<button
 							className="text-accent py-2 text-xs"
-							onClick={() => void save(location.index_mode, null)}
+							disabled={!data}
+							onClick={() => void save(
+								location.index_mode,
+								patterns.length && data
+									? {...data.indexer, exclude_globs: patterns}
+									: null
+							)}
 						>
 							{t('inspector.location.resetRules')}
 						</button>
 					)}
 				</Section>
+				<Exclusions key={location.id + current} id={location.id} current={current} />
 			</fieldset>
 		</div>
 	);
@@ -502,10 +512,13 @@ function ActivityTab({location}: {location: Location}) {
 		</div>
 	);
 	return (
-		<dl className="space-y-4 overflow-y-auto p-3 text-xs">
-			{location.last_scan_at && event(t('inspector.location.lastScan'), location.last_scan_at)}
-			{event(t('inspector.location.locationAdded'), location.created_at)}
-		</dl>
+		<div className="space-y-4 overflow-y-auto p-3 text-xs">
+			<ScanHistory id={location.id} />
+			<dl className="space-y-4 border-t border-app-line pt-3">
+				{location.last_scan_at && event(t('inspector.location.lastScan'), location.last_scan_at)}
+				{event(t('inspector.location.locationAdded'), location.created_at)}
+			</dl>
+		</div>
 	);
 }
 
@@ -520,9 +533,7 @@ function DevicesTab({location}: {location: Location}) {
 					value={path.Physical.device_slug}
 				/>
 			)}
-			<p className="text-sidebar-ink-dull">
-				{t('inspector.location.accessUnknown')}
-			</p>
+			<LocationAccess id={location.id}/>
 		</div>
 	);
 }

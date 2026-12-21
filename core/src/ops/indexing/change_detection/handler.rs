@@ -385,7 +385,7 @@ pub async fn handle_create<H: ChangeHandler>(
 
 	if should_filter_path(
 		path,
-		config.rule_toggles,
+		config.rule_toggles.clone(),
 		config.location_root,
 		config.volume_backend,
 	)
@@ -497,7 +497,7 @@ pub async fn handle_modify<H: ChangeHandler>(
 
 	if should_filter_path(
 		path,
-		config.rule_toggles,
+		config.rule_toggles.clone(),
 		config.location_root,
 		config.volume_backend,
 	)
@@ -618,7 +618,7 @@ pub async fn handle_rename<H: ChangeHandler>(
 
 	if should_filter_path(
 		to,
-		config.rule_toggles,
+		config.rule_toggles.clone(),
 		config.location_root,
 		config.volume_backend,
 	)
@@ -682,9 +682,11 @@ mod tests {
 		std::fs::create_dir_all(&source).unwrap();
 		let toggles = RuleToggles::default();
 
-		assert!(should_filter_path(&built, toggles, root.path(), None)
-			.await
-			.unwrap());
+		assert!(
+			should_filter_path(&built, toggles.clone(), root.path(), None)
+				.await
+				.unwrap()
+		);
 		assert!(!should_filter_path(&source, toggles, root.path(), None)
 			.await
 			.unwrap());

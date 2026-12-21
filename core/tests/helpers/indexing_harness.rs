@@ -268,6 +268,7 @@ impl IndexingHarness {
 				library_id: self.library.id(),
 				root_path: path.to_path_buf(),
 				rule_toggles: RuleToggles {
+					exclude_globs: Vec::new(),
 					no_system_files: idx_cfg.no_system_files,
 					no_hidden: idx_cfg.no_hidden,
 					no_git: idx_cfg.no_git,

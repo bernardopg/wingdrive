@@ -56,9 +56,11 @@ supported switches. An override stores a snapshot for this location. Reset
 returns to inherited rules. Changing settings does not start a destructive
 cleanup of existing entries. Run a new scan to apply depth changes.
 
-Activity reads the location creation and last scan timestamps. Devices shows
-the host identifier for physical paths. Access by other devices is unknown.
-DESK-105 covers a full history, permissions and custom patterns.
+DESK-105 adds local job history, owner and directory access checks and a
+review of custom patterns before rescan. Run `python3 scripts/tests/location_review.py`
+with the debug CLI and daemon. It creates a disposable library, changes a
+pattern, checks live events and restarts the daemon before removing the rule.
+The historical timestamps remain visible below the job list.
 
 ## Explorer and drives (DESK-103 and DESK-104)
 
