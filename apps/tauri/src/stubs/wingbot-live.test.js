@@ -1,12 +1,11 @@
 import {existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import {resolve} from 'node:path';
 import {expect, test} from 'bun:test';
 
-const entry = fileURLToPath(
-	new URL(
-		'../../../../../wingbot/packages/api-client/src/index.ts',
-		import.meta.url
-	)
+const entry = resolve(
+	process.env.WINGBOT_TEST_ROOT ||
+		resolve(import.meta.dir, '../../../../../wingbot'),
+	'packages/api-client/src/index.ts'
 );
 
 // Report the failing field without printing private conversation or task data.
@@ -78,10 +77,13 @@ test.skipIf(process.env.WINGBOT_LIVE !== '1')(
 	async () => {
 		if (!existsSync(entry))
 			throw new Error(
-				'Missing private Wingbot client in ../wingbot/packages/api-client'
+				'Missing Wingbot client. Set WINGBOT_TEST_ROOT to the runtime checkout.'
 			);
 		const {apiClient, setServerUrl} = await import(entry);
-		setServerUrl('http://127.0.0.1:19898');
+		const port = Number(process.env.WINGBOT_TEST_PORT ?? 19898);
+		if (!Number.isInteger(port) || port < 1 || port > 65535)
+			throw new Error('Invalid Wingbot test port');
+		setServerUrl(`http://127.0.0.1:${port}`);
 		checkLists(
 			await apiClient.listPortalConversations('main', false, 10),
 			await apiClient.listTasks('main', 10)

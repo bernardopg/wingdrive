@@ -1,13 +1,13 @@
 ---
 id: TAURI-017
 title: "Verify elevated retries on Windows"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: TAURI-000
 priority: Medium
 milestone: M3
 sprint: S11
-tags: [tauri, windows, permissions, file-operations, partial]
+tags: [tauri, windows, permissions, file-operations, partial, blocked]
 related_tasks: [DESK-033, TAURI-016]
 last_updated: 2026-12-21
 whitepaper: Section 6.4
@@ -49,7 +49,7 @@ code as administrator, so paths must never pass through a shell.
       one UAC prompt and completes the copy
 - [x] Declining the UAC prompt leaves the files untouched and shows a cancelled state, not an error
 - [x] A file name with `&`, `|`, `"`, `%` or `^` is handled as data: test it in the helper's unit tests
-- [ ] The helper is signed with the release's Authenticode certificate (REL-001)
+- [ ] The helper is signed with the release's Authenticode certificate (REL-002)
 
 ## Notes
 
