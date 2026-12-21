@@ -35,7 +35,8 @@ serde_json  = "1"
 tokio       = { version = "1", features = ["full"] }
 uuid        = { version = "1", features = ["serde", "v4"] }
 
-[dev-dependencies]
+blake3 = "1.8"
+iroh = "1.7"
 tempfile = "3.27"
 
 [target.'cfg(unix)'.dev-dependencies]

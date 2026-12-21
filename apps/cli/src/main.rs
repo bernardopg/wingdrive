@@ -269,6 +269,10 @@ enum Commands {
 #[tokio::main]
 async fn main() -> Result<()> {
 	let cli = Cli::parse();
+	// Keep temporary transfers independent of device keys, daemon state and libraries.
+	if let Commands::Network(NetworkCmd::Nearby(cmd)) = cli.command {
+		return network::nearby::run(cmd).await;
+	}
 	// Only resolve the default when needed: it creates the production directory.
 	let data_dir = match cli.data_dir {
 		Some(data_dir) => data_dir,
