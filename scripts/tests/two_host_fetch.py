@@ -104,7 +104,7 @@ class Host:
             else:
                 shutil.copy2(binaries / name, self.root / name)
 
-    def start(self):
+    def start(self, *, offline=False):
         port = 6970 + sum(self.instance.encode()) % 1000
         self.run(
             "python3",
@@ -128,7 +128,7 @@ class Host:
 
         def ready():
             try:
-                return self.cli("network", "status")["running"]
+                return self.cli("network", "status")["running"] != offline
             except RuntimeError:
                 return False
 
@@ -173,7 +173,44 @@ if alive():
         self.run("rm", "-rf", "--", self.root)
 
 
-def replay(a, b):
+def configure_tailnet(host, peer):
+    ip = peer.run("tailscale", "ip", "-4").strip()
+    state = host.root / "state" / "instances" / host.instance
+    config = {
+        "version": 7,
+        "data_dir": str(state),
+        "log_level": "info",
+        "telemetry_enabled": False,
+        "preferences": {"theme": "system", "language": "en"},
+        "services": {
+            "networking_enabled": True,
+            "network_transport": "tailscale",
+            "tailscale_peers": [ip],
+            "volume_monitoring_enabled": False,
+            "fs_watcher_enabled": True,
+            "auto_mount_removable": False,
+        },
+    }
+    host.run("mkdir", "-p", state)
+    host.run("tee", state / "wingdrive.json", stdin=json.dumps(config))
+
+
+def private_identity(host, mode):
+    status = host.cli("network", "status")
+    check(not status.get("relay_url"), "unexpected public relay")
+    check(
+        host.cli("settings", "show")["services"]["network_transport"] == mode,
+        "wrong mode",
+    )
+    if mode == "tailscale":
+        expected = host.run("tailscale", "ip", "-4").strip() + ":47691"
+        check(status["addresses"] == [expected], "unexpected Tailscale bind")
+    return status["node_id"]
+
+
+def replay(a, b, private=False):
+    if private:
+        identities = [private_identity(h, "tailscale") for h in (a, b)]
     library = a.cli("library", "create", "Proof")["library_id"]
     local = b.cli("library", "info")["id"]
     invite = a.cli("network", "pair", "generate")
@@ -289,10 +326,14 @@ def replay(a, b):
     until(lambda: files().get(str(path), {}).get("id") == entry)
     verify(path, dest, entry)
 
+    renamed_entry = entry
     large = source / "interrupt007.bin"
     with large.open("wb") as stream:
         stream.truncate(256 * 1024**2)
     entry = until(lambda: files().get(str(large), {}).get("id"))
+    if private:
+        for host in (a, b):
+            host.cli("settings", "set", "--network-transport", "local-only")
     receipt = fetch(entry, broken, "--apply")
     b.run(
         "python3",
@@ -313,15 +354,47 @@ else:
     wait(receipt, "failed")
     until(lambda: not b.run("ls", "-A", broken))
     print("interrupted transfer failed without publishing a file", flush=True)
+    if private:
+        b.stop()
+        b.start()
+        check(not fetch(entry, broken)["peer_online"], "removed route still online")
     a.start()
+    if private:
+        check(
+            identities == [private_identity(h, "local-only") for h in (a, b)],
+            "identity changed",
+        )
+        check(b.cli("library", "info")["id"] == library, "library changed")
+        print("same library and endpoints after Tailscale to mDNS switch", flush=True)
     until(lambda: fetch(entry, broken)["peer_online"])
     verify(large, broken, entry)
+    if private:
+        verify(path, broken, renamed_entry)
+        check(digest(dest / path.name) == digest(broken / path.name), "routes disagree")
+        a.cli("settings", "set", "--network-transport", "tailscale")
+        a.stop()
+        # Simulate a missing LocalAPI client without affecting the host's VPN.
+        a.env.append("PATH=/nonexistent")
+        a.start(offline=True)
+        status = a.cli("network", "status")
+        check(
+            not status["addresses"] and not status.get("relay_url"),
+            "unexpected fallback",
+        )
+        check(
+            a.cli("settings", "show")["services"]["network_transport"] == "tailscale",
+            "transport reset",
+        )
+        print("missing Tailscale stayed offline", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("peer", help="SSH host alias for the receiver")
     parser.add_argument("--bin", type=Path, default=Path("target/debug"))
+    parser.add_argument(
+        "--private", action="store_true", help="Start on Tailscale, retry over mDNS"
+    )
     args = parser.parse_args()
     sender = Host()
     try:
@@ -330,10 +403,13 @@ if __name__ == "__main__":
             check(
                 sender.run("hostname") != receiver.run("hostname"), "expected two hosts"
             )
+            if args.private:
+                configure_tailnet(sender, receiver)
+                configure_tailnet(receiver, sender)
             for host in (sender, receiver):
                 host.install(args.bin)
                 host.start()
-            replay(sender, receiver)
+            replay(sender, receiver, args.private)
         finally:
             receiver.close()
     finally:

@@ -180,16 +180,21 @@ impl Services {
 		device_manager: std::sync::Arc<crate::device::DeviceManager>,
 		key_manager: std::sync::Arc<crate::crypto::key_manager::KeyManager>,
 		data_dir: impl AsRef<std::path::Path>,
+		config: &crate::config::ServiceConfig,
 	) -> Result<()> {
 		use crate::service::network::{utils::logging::ConsoleLogger, NetworkingService};
 
 		info!("Initializing networking service");
 		let logger = std::sync::Arc::new(ConsoleLogger);
-		let networking_service =
+		let mut networking_service =
 			NetworkingService::new(device_manager, key_manager, data_dir, logger)
 				.await
 				.map_err(|e| anyhow::anyhow!("Failed to create networking service: {}", e))?;
 
+		networking_service.transport = config.network_transport;
+		networking_service
+			.tailscale_peers
+			.clone_from(&config.tailscale_peers);
 		self.networking = Some(Arc::new(networking_service));
 		Ok(())
 	}

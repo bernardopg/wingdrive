@@ -39,6 +39,12 @@ pub struct SettingsSetArgs {
 	/// Run networking (pairing, sync, Wingdrop)
 	#[arg(long)]
 	pub networking: Option<bool>,
+	/// Restrict discovery and routing after restart
+	#[arg(long, value_parser = ["auto", "tailscale", "local-only", "relay-only"])]
+	pub network_transport: Option<String>,
+	/// Comma-separated Tailscale IPv4 peers, or an empty string to clear
+	#[arg(long)]
+	pub tailscale_peers: Option<String>,
 	/// Watch for volumes being connected and removed
 	#[arg(long)]
 	pub volume_monitoring: Option<bool>,
@@ -115,6 +121,18 @@ impl SettingsSetArgs {
 			theme: self.theme.clone(),
 			language: self.language.clone(),
 			networking_enabled: self.networking,
+			network_transport: self
+				.network_transport
+				.as_ref()
+				.map(|s| serde_json::from_value(serde_json::json!(s)))
+				.transpose()?,
+			tailscale_peers: self.tailscale_peers.as_ref().map(|s| {
+				s.split(',')
+					.map(str::trim)
+					.filter(|s| !s.is_empty())
+					.map(String::from)
+					.collect()
+			}),
 			volume_monitoring_enabled: self.volume_monitoring,
 			fs_watcher_enabled: self.fs_watcher,
 			recovery_enabled: self.recovery,
@@ -180,6 +198,8 @@ fn print_settings(o: &AppConfigOutput) {
 	println!("log-level: {}", o.log_level);
 	println!("telemetry: {}", o.telemetry_enabled);
 	println!("networking: {}", o.services.networking_enabled);
+	println!("network_transport: {:?}", o.services.network_transport);
+	println!("tailscale_peers: {}", o.services.tailscale_peers.join(", "));
 	println!(
 		"volume-monitoring: {}",
 		o.services.volume_monitoring_enabled
@@ -251,6 +271,35 @@ mod tests {
 		assert_eq!(input.theme.as_deref(), Some("dark"));
 		assert_eq!(input.networking_enabled, Some(false));
 		assert!(input.language.is_none() && input.wingbot_auth_token.is_none());
+	}
+
+	#[test]
+	fn transport_flags_match_the_config_and_clear_the_peer_list() {
+		for value in ["auto", "tailscale", "local-only", "relay-only"] {
+			let input = parse(&["--network-transport", value])
+				.unwrap()
+				.to_input()
+				.unwrap();
+			assert_eq!(
+				serde_json::to_value(input.network_transport).unwrap(),
+				value
+			);
+			assert!(input.tailscale_peers.is_none());
+		}
+		assert!(parse(&["--network-transport", "public"]).is_err());
+		let peers = |value: &str| {
+			parse(&["--tailscale-peers", value])
+				.unwrap()
+				.to_input()
+				.unwrap()
+				.tailscale_peers
+				.unwrap()
+		};
+		assert_eq!(
+			peers("100.64.0.1, 100.64.0.2"),
+			["100.64.0.1", "100.64.0.2"]
+		);
+		assert!(peers("").is_empty());
 	}
 
 	#[test]

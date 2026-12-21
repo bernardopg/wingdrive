@@ -35,6 +35,10 @@ pub struct UpdateAppConfigInput {
 	/// Whether networking is enabled
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub networking_enabled: Option<bool>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub network_transport: Option<crate::config::app_config::NetworkTransport>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tailscale_peers: Option<Vec<String>>,
 
 	/// Whether volume monitoring is enabled
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +168,19 @@ impl CoreAction for UpdateAppConfigAction {
 			}
 		}
 
+		if let Some(peers) = &self.input.tailscale_peers {
+			if peers.len() > 64
+				|| peers.iter().any(|p| {
+					!p.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
+						ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])
+					})
+				}) {
+				return Err(ActionError::Validation {
+					field: "tailscale_peers".into(),
+					message: "Specify up to 64 Tailscale IPv4 addresses in 100.64.0.0/10".into(),
+				});
+			}
+		}
 		// Validate log level
 		if let Some(ref level) = self.input.log_level {
 			let valid_levels = ["trace", "debug", "info", "warn", "error"];
@@ -323,6 +340,20 @@ impl CoreAction for UpdateAppConfigAction {
 			}
 		}
 
+		if let Some(mode) = self.input.network_transport {
+			if config.services.network_transport != mode {
+				config.services.network_transport = mode;
+				changes.push("network_transport");
+				requires_restart = true;
+			}
+		}
+		if let Some(peers) = self.input.tailscale_peers {
+			if config.services.tailscale_peers != peers {
+				config.services.tailscale_peers = peers;
+				changes.push("tailscale_peers");
+				requires_restart = true;
+			}
+		}
 		if let Some(networking_enabled) = self.input.networking_enabled {
 			if config.services.networking_enabled != networking_enabled {
 				config.services.networking_enabled = networking_enabled;

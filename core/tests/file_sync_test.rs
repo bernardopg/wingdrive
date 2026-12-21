@@ -67,6 +67,7 @@ impl FileSyncTestSetup {
 				recovery_enabled: false,
 				statistics_listener_enabled: false,
 				auto_mount_removable: false,
+				..Default::default()
 			},
 			logging: wing_core::config::LoggingConfig::default(),
 			proxy_pairing: wing_core::config::ProxyPairingConfig::default(),

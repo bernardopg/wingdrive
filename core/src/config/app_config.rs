@@ -131,11 +131,26 @@ impl Default for WingbotConfig {
 	}
 }
 
+/// Restrict how the device advertises and reaches peers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum NetworkTransport {
+	#[default]
+	Auto,
+	Tailscale,
+	LocalOnly,
+	RelayOnly,
+}
+
 /// Configuration for core services
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceConfig {
 	/// Whether networking is enabled
 	pub networking_enabled: bool,
+	#[serde(default)]
+	pub network_transport: crate::config::app_config::NetworkTransport,
+	#[serde(default)]
+	pub tailscale_peers: Vec<String>,
 
 	/// Whether volume monitoring is enabled
 	pub volume_monitoring_enabled: bool,
@@ -163,6 +178,8 @@ impl Default for ServiceConfig {
 	fn default() -> Self {
 		Self {
 			networking_enabled: true,
+			network_transport: NetworkTransport::Auto,
+			tailscale_peers: Vec::new(),
 			volume_monitoring_enabled: true,
 			fs_watcher_enabled: true,
 			recovery_enabled: true,
@@ -326,11 +343,8 @@ impl AppConfig {
 
 	/// Load or create configuration
 	pub fn load_or_create(data_dir: &PathBuf) -> Result<Self> {
-		Self::load_from(data_dir).or_else(|_| {
-			let config = Self::default_with_dir(data_dir.clone());
-			config.save()?;
-			Ok(config)
-		})
+		// load_from creates missing files. Resetting an unreadable one could publish a private endpoint.
+		Self::load_from(data_dir)
 	}
 
 	/// Create default configuration with specific data directory
@@ -497,6 +511,19 @@ mod tests {
 
 		let mode = std::fs::metadata(&data_dir).unwrap().permissions().mode() & 0o777;
 		assert_eq!(mode, 0o700);
+	}
+
+	#[test]
+	fn invalid_transport_never_resets_to_public_discovery() {
+		let root = tempfile::tempdir().unwrap();
+		let dir = root.path().to_path_buf();
+		let path = dir.join("wingdrive.json");
+		let mut json = serde_json::to_value(AppConfig::default_with_dir(dir.clone())).unwrap();
+		json["services"]["network_transport"] = "tailcale".into();
+		let bytes = serde_json::to_vec(&json).unwrap();
+		std::fs::write(&path, &bytes).unwrap();
+		assert!(AppConfig::load_or_create(&dir).is_err());
+		assert_eq!(std::fs::read(path).unwrap(), bytes);
 	}
 
 	#[test]
