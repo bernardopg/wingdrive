@@ -21,8 +21,10 @@ the failure locally. Pruning removed the only clock used for conflict checks.
 The isolated 3.16.1 server reported a volume manager initialization error.
 With a disconnected FUSE mount, LC_ALL=C df -h -T lists valid filesystems
 but returns 1. On 0ad1bf633, detect_volumes in core/src/volume/platform/linux.rs
-discards stdout on any nonzero status. Track partial results separately from
-the sidebar keyboard fix. No external mount was changed.
+discarded stdout on any nonzero status. The detector now accepts exit 1
+only when at least one row survives parsing and filtering. The regression
+test covers a disconnected mount, a signal, filtered rows and empty output.
+No external mount was changed.
 
 ## Sidebar folders were unreachable by keyboard, 2026-12-21
 

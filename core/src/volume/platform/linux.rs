@@ -7,7 +7,7 @@ use crate::volume::{
 	utils,
 };
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 use tokio::task;
 use tracing::debug;
 use uuid::Uuid;
@@ -29,8 +29,6 @@ pub async fn detect_volumes(
 ) -> VolumeResult<Vec<Volume>> {
 	let config = config.clone(); // Clone to move into async block
 	task::spawn_blocking(move || {
-		let mut volumes = Vec::new();
-
 		// Use df to get mounted filesystems
 		// The C locale keeps "1.5G" from turning into the localized "1,5G".
 		let output = Command::new("df")
@@ -39,23 +37,40 @@ pub async fn detect_volumes(
 			.output()
 			.map_err(|e| VolumeError::platform(format!("Failed to run df: {}", e)))?;
 
-		if !output.status.success() {
-			return Err(VolumeError::platform("df command failed"));
-		}
-
-		let df_text = String::from_utf8_lossy(&output.stdout);
-
-		for line in df_text.lines().skip(1) {
-			// Skip header
-			if let Some(volume) = parse_df_line(line, device_id, &config)? {
-				volumes.push(volume);
-			}
-		}
-
-		Ok(volumes)
+		parse_df_output(&output, device_id, &config)
 	})
 	.await
 	.map_err(|e| VolumeError::platform(format!("Task join error: {}", e)))?
+}
+
+fn parse_df_output(
+	output: &Output,
+	device_id: Uuid,
+	config: &VolumeDetectionConfig,
+) -> VolumeResult<Vec<Volume>> {
+	// GNU df exits 1 when a disconnected mount fails, even after listing healthy volumes.
+	let partial = output.status.code() == Some(1);
+	let failure = || VolumeError::platform(format!("df command failed ({})", output.status));
+	if !output.status.success() && !partial {
+		return Err(failure());
+	}
+	let mut volumes = Vec::new();
+	for line in String::from_utf8_lossy(&output.stdout).lines().skip(1) {
+		if let Some(volume) = parse_df_line(line, device_id, config)? {
+			volumes.push(volume);
+		}
+	}
+	if partial {
+		// An empty scan would make the manager remove every known local volume.
+		if volumes.is_empty() {
+			return Err(failure());
+		}
+		debug!(
+			count = volumes.len(),
+			"Using partial df output after a mount failed"
+		);
+	}
+	Ok(volumes)
 }
 
 /// Parse a single df output line into a Volume
@@ -471,6 +486,31 @@ mod tests {
 
 	fn df(line: &str, config: &VolumeDetectionConfig) -> Option<Volume> {
 		parse_df_line(line, Uuid::new_v4(), config).unwrap()
+	}
+
+	#[test]
+	fn disconnected_mount_keeps_healthy_volumes_but_total_failure_is_not_an_empty_scan() {
+		use std::os::unix::process::ExitStatusExt;
+		let mut output = Output {
+			status: std::process::ExitStatus::from_raw(1 << 8),
+			stdout: b"Filesystem Type Size Used Avail Use% Mounted on\n/dev/sda1 ext4 40G 10G 30G 25% /\n/dev/sdb1 ext4 10G 1G 9G 10% /mnt/My Data\n".to_vec(),
+			stderr: b"df: /tmp/disconnected: Transport endpoint is not connected".to_vec(),
+		};
+		let id = Uuid::new_v4();
+		let read = |output: &Output| parse_df_output(output, id, &config(false, false));
+		let found = read(&output).unwrap();
+		assert_eq!(found.len(), 2);
+		assert_eq!(found[0].mount_point, Path::new("/"));
+		assert_eq!(found[1].mount_point, Path::new("/mnt/My Data"));
+		output.status = std::process::ExitStatus::from_raw(9);
+		assert!(read(&output).is_err());
+		output.status = std::process::ExitStatus::from_raw(1 << 8);
+		output.stdout = b"header\ntmpfs tmpfs 16G 1G 15G 7% /run/user/1000\n".to_vec();
+		assert!(read(&output).is_err());
+		output.stdout.clear();
+		assert!(read(&output).is_err());
+		output.status = std::process::ExitStatus::from_raw(0);
+		assert!(read(&output).unwrap().is_empty());
 	}
 
 	#[test]
