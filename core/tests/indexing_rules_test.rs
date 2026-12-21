@@ -495,3 +495,15 @@ async fn custom_exclusions_are_relative_and_survive_serialization() {
 		assert!(exclusions(&[invalid.to_string()]).is_err(), "{invalid}");
 	}
 }
+
+#[test]
+fn checkpoints_keep_the_original_flag_positions() {
+	let legacy = rmp_serde::to_vec(&(true, false, true, false, false, true)).unwrap();
+	let mut rules: RuleToggles = rmp_serde::from_slice(&legacy).unwrap();
+	assert!(rules.exclude_globs.is_empty());
+	assert_eq!(rmp_serde::to_vec(&rules).unwrap(), legacy);
+	rules.exclude_globs.push("*.tmp".into());
+	let restored: RuleToggles = rmp_serde::from_slice(&rmp_serde::to_vec(&rules).unwrap()).unwrap();
+	assert_eq!(restored.exclude_globs, ["*.tmp"]);
+	assert!(restored.no_system_files && restored.no_git && restored.no_dev_dirs);
+}

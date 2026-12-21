@@ -705,14 +705,15 @@ pub static ONLY_IMAGES: Lazy<SystemIndexerRule> = Lazy::new(|| SystemIndexerRule
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct RuleToggles {
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub exclude_globs: Vec<String>,
 	pub no_system_files: bool,
 	pub no_hidden: bool,
 	pub no_git: bool,
 	pub gitignore: bool,
 	pub only_images: bool,
 	pub no_dev_dirs: bool,
+	// Positional MessagePack checkpoints store the six original flags first.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub exclude_globs: Vec<String>,
 }
 
 impl From<crate::library::config::IndexerSettings> for RuleToggles {

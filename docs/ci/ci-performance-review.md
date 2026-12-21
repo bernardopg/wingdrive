@@ -385,3 +385,15 @@ reports a merge, queue entry or failure. A queued PR still needs to finish the q
 To retry after fixing a protection or review that changed without a CI run, set
 the PR to draft and mark it ready again. Add any new PR workflow name to the
 completion triggers in `stack-merge.yml` so it can resume a waiting stack.
+
+### Diagnose Linux verification failures
+
+The runner prints each test binary and its exit code. Search the full log
+for `(exit 101)` even if the last binary passed. The Rust Workspace gate
+reports the upstream failure again.
+
+For reconnect tests, restoring the mock transport only permits traffic.
+Run the peer watermark exchange and verify offline records before sending
+new changes. For volume benchmarks, select the volume backing the temporary
+library. Mount enumeration can return EFI first. Give each measurement its
+own temporary file so parallel runners cannot truncate one another's data.

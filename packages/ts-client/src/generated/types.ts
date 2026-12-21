@@ -4125,13 +4125,13 @@ export type RiskLevel =
 "high";
 
 export type RuleToggles = {
-	exclude_globs?: string[],
 	no_system_files: boolean,
 	no_hidden: boolean,
 	no_git: boolean,
 	gitignore: boolean,
 	only_images: boolean,
 	no_dev_dirs: boolean,
+	exclude_globs?: string[],
 };
 
 export type ScanAttempt = {

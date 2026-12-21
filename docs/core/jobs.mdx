@@ -411,3 +411,15 @@ Never block the job executor thread. Use `tokio::task::spawn_blocking` for CPU-i
 </Danger>
 
 The job system provides the foundation for reliable background processing in WingDrive. Its resumable design ensures operations complete despite interruptions, while the progress system keeps users informed of ongoing work.
+
+## Test checkpoint compatibility
+
+The job manager writes compact MessagePack structs as arrays. Keep existing
+fields in order. Append new fields with a deserialization default. Omitting
+a field in the middle shifts every value that follows it. A resume error
+such as `invalid type: boolean, expected a sequence` can indicate this shift.
+
+Exercise the actual checkpoint format with `rmp_serde::to_vec` and a fixture
+from the previous layout. Run `cargo test --test job_resumption_integration_test`
+to check resumption after interruptions. A JSON round trip alone cannot
+detect positional changes.

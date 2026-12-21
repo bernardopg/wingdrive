@@ -52,8 +52,21 @@ async fn disconnect_then_reconnect_converges_after_backlog() -> anyhow::Result<(
 		.unblock_device(harness.device_alice_id)
 		.await;
 
-	// Dropped messages are not replayed by MockTransport; create fresh changes
-	// after reconnect so the test verifies convergence after connectivity returns.
+	// Unblocking the mock transport does not emit the production reconnect event.
+	harness
+		.library_bob
+		.sync_service()
+		.ok_or_else(|| anyhow::anyhow!("Bob has no sync service"))?
+		.peer_sync()
+		.exchange_watermarks_and_catchup(harness.device_alice_id)
+		.await?;
+	harness.wait_for_sync(Duration::from_secs(60)).await?;
+	let offline_count = entities::entry::Entity::find()
+		.filter(entities::entry::Column::Name.starts_with("offline-"))
+		.count(harness.library_bob.db().conn())
+		.await?;
+	assert_eq!(offline_count, 12);
+
 	let online = tempfile::tempdir()?;
 	for i in 0..8 {
 		std::fs::write(
