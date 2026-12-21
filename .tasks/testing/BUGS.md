@@ -1,5 +1,9 @@
 # Bugs encontrados na ampliação de cobertura
 
+## Copy action completion on Linux, 2026-12-20
+
+- In the Linux integration suite on 630251950, the dangling link existed before the nested file. The symlink test read `inner/file.txt` too early and failed with `NotFound`. Wait for the dispatched copy job before checking the entire tree.
+
 ## Parallel mirror test isolation on Linux, 2026-12-20
 
 - FSYNC-004. With two test threads, opening a second temporary core changed the process-wide device UUID while the first validated its source. Both the GitHub Linux job and a local replay reported a foreign device for a local folder. Hold one async guard across each fixture lifetime.

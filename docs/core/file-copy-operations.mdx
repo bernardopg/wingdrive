@@ -127,6 +127,8 @@ wing file delete ~/Downloads/old --dry-run
 
 ## Progress Tracking
 
+When testing a copy action, use the receipt ID to wait for the running job before checking the destination tree. Entries can appear in any order. If the job has already left the running registry, check the destination directly.
+
 The job system uses a `ProgressAggregator` that tracks overall progress across multiple files. Strategies call a progress callback with current bytes copied and total file size. The aggregator accumulates this across files to compute job-level progress.
 
 When a file completes, strategies signal completion by passing `u64::MAX` as the signal value. The aggregator increments the completed file count and updates the bytes offset for the next file.
