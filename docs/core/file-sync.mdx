@@ -101,6 +101,12 @@ cargo test -p wing-core --test file_sync_mirror_e2e_test --test file_sync_test -
 cargo test -p wing-core --lib service::file_sync::mirror::journal::tests
 ```
 
+The mirror integration tests share a process-wide device UUID. Acquire
+`MIRROR_DEVICE` before building a harness and hold it through shutdown.
+Parallel harnesses can change the UUID while another test validates a root
+and report that a local source belongs to another device. Keep the runtime
+device check intact. Reproduce this race with two test threads.
+
 The crash tests stop child processes at eight boundaries. A storage-full error
 is injected at the write boundary. The volume test swaps a directory under
 the same path. These fixtures do not simulate power loss or unplug hardware.

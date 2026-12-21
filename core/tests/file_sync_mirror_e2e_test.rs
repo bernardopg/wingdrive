@@ -19,6 +19,9 @@ use wing_core::{
 	location::IndexMode,
 };
 
+// Each harness changes the process-wide device UUID used to validate local roots.
+static MIRROR_DEVICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn last_generation(
 	library: &wing_core::library::Library,
 	conduit_id: i32,
@@ -33,6 +36,7 @@ async fn last_generation(
 
 #[tokio::test]
 async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	let harness = IndexingHarnessBuilder::new("mirror_sync_e2e")
 		.disable_watcher()
 		.build()
@@ -158,6 +162,7 @@ async fn mirror_sync_makes_the_target_match_the_source() -> Result<()> {
 
 #[tokio::test]
 async fn a_missing_indexed_source_stops_preview_before_any_deletion() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	let harness = IndexingHarnessBuilder::new("mirror_sync_failed_copy")
 		.disable_watcher()
 		.build()
@@ -226,6 +231,7 @@ async fn set_location(
 
 #[tokio::test]
 async fn sync_waits_for_the_index_and_refuses_other_devices() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	use sea_orm::Set;
 	let harness = IndexingHarnessBuilder::new("mirror_sync_endpoint_checks")
 		.disable_watcher()
@@ -315,6 +321,7 @@ async fn sync_waits_for_the_index_and_refuses_other_devices() -> Result<()> {
 
 #[tokio::test]
 async fn reviewed_mirror_rejects_stale_trees_roots_and_rules() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	let harness = IndexingHarnessBuilder::new("reviewed_mirror")
 		.disable_watcher()
 		.build()
@@ -441,6 +448,7 @@ async fn reviewed_mirror_rejects_stale_trees_roots_and_rules() -> Result<()> {
 
 #[tokio::test]
 async fn manual_rpc_approvals_are_single_use_and_shared() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
 	use serde_json::json;
 	use wing_core::infra::{daemon::rpc::RpcServer, event::Event};
 	let h = IndexingHarnessBuilder::new("manual_rpc")
