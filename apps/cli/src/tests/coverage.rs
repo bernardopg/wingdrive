@@ -1,6 +1,6 @@
 use super::*;
-use clap::error::ErrorKind;
 use crate::domains::network::PairCmd;
+use clap::error::ErrorKind;
 
 macro_rules! bytes_case {
 	($name:ident, $input:expr, $expected:expr) => {
@@ -527,5 +527,52 @@ fn integrations_and_redundancy_commands_parse() {
 			assert_eq!(args.volume_b.to_string(), b);
 		}
 		other => panic!("expected redundancy compare, got {other:?}"),
+	}
+}
+
+#[test]
+fn every_domain_and_alias_routes_help_and_rejects_unknown_options() {
+	use clap::CommandFactory;
+	let command = Cli::command();
+	for domain in command.get_subcommands() {
+		for name in std::iter::once(domain.get_name()).chain(domain.get_all_aliases()) {
+			let help = Cli::try_parse_from(["wing", name, "--help"]).unwrap_err();
+			assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}: {help}");
+			assert!(help
+				.to_string()
+				.contains(&format!("wing {}", domain.get_name())));
+			let invalid = Cli::try_parse_from(["wing", name, "--unknown-wing-option"]).unwrap_err();
+			assert_eq!(
+				invalid.kind(),
+				ErrorKind::UnknownArgument,
+				"{name}: {invalid}"
+			);
+			assert_eq!(invalid.exit_code(), 2);
+		}
+	}
+}
+
+#[test]
+fn nearby_receiver_rejects_invalid_addresses_and_out_of_range_lifetimes() {
+	for (bind, ttl) in [
+		("not-an-ip", "1"),
+		("192.168.1.2", "0"),
+		("192.168.1.2", "301"),
+	] {
+		let error = Cli::try_parse_from([
+			"wing", "network", "nearby", "receive", "--bind", bind, "--output", "new", "--ttl", ttl,
+		])
+		.unwrap_err();
+		assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
+	}
+}
+
+#[test]
+fn pairing_confirmation_requires_a_session_uuid() {
+	for session in ["", "invalid-session"] {
+		let error =
+			Cli::try_parse_from(["wing", "network", "pair", "confirm", session, "--reject"])
+				.unwrap_err();
+		assert_eq!(error.kind(), ErrorKind::ValueValidation, "{error}");
 	}
 }

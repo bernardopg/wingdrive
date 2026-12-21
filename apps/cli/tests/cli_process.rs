@@ -1,5 +1,7 @@
 use std::process::{Command, Output};
 
+use wing_core::infra::daemon::types::{DaemonError, DaemonResponse};
+
 fn run(args: &[&str]) -> Output {
 	Command::new(env!("CARGO_BIN_EXE_wing"))
 		.args(args)
@@ -73,6 +75,21 @@ fn json_rpc_fixture(
 	tempfile::TempDir,
 	std::thread::JoinHandle<Vec<serde_json::Value>>,
 ) {
+	rpc_fixture(
+		expected_methods,
+		responses.into_iter().map(DaemonResponse::JsonOk).collect(),
+	)
+}
+
+fn rpc_fixture(
+	expected_methods: &[&str],
+	responses: Vec<DaemonResponse>,
+) -> (
+	String,
+	tempfile::TempDir,
+	std::thread::JoinHandle<Vec<serde_json::Value>>,
+) {
+	assert_eq!(expected_methods.len(), responses.len());
 	use std::io::{Read, Write};
 	use std::net::TcpListener;
 	use std::time::{Duration, Instant};
@@ -122,7 +139,6 @@ fn json_rpc_fixture(
 			};
 			assert_eq!(got_method, method);
 			payloads.push(payload);
-			let response = wing_core::infra::daemon::types::DaemonResponse::JsonOk(response);
 			stream
 				.write_all(&serde_json::to_vec(&response).unwrap())
 				.unwrap();
@@ -166,6 +182,50 @@ fn library_list_json_is_valid_and_instance_reaches_isolated_rpc() {
 	assert!(value.is_array());
 	assert_eq!(value[0]["name"], "fixture");
 	assert_eq!(value[0]["id"], "550e8400-e29b-41d4-a716-446655440000");
+}
+
+#[test]
+fn json_pairing_decisions_distinguish_rejection_from_a_failed_request() {
+	use serde_json::{json, Value};
+	let session = "550e8400-e29b-41d4-a716-446655440001";
+	for accepted in [true, false] {
+		let result = json!({"success": true, "error": null});
+		let (instance, dir, server) = json_rpc_fixture(
+			&[
+				"query:libraries.list",
+				"action:network.pair.confirmProxy.input",
+			],
+			vec![
+				json!([{"id": "550e8400-e29b-41d4-a716-446655440000", "name": "fixture", "path": "fixture", "stats": null}]),
+				result.clone(),
+			],
+		);
+		let mut args = vec![
+			"--data-dir",
+			dir.path().to_str().unwrap(),
+			"--instance",
+			&instance,
+			"--format",
+			"json",
+			"network",
+			"pair",
+			"confirm",
+			session,
+		];
+		if !accepted {
+			args.push("--reject");
+		}
+		let out = run(&args);
+		let requests = server.join().unwrap();
+		assert_eq!(out.status.code(), Some(0), "{out:?}");
+		assert!(out.stderr.is_empty(), "{out:?}");
+		assert_eq!(
+			serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+			result
+		);
+		assert_eq!(requests[1]["session_id"], session);
+		assert_eq!(requests[1]["accepted"], accepted);
+	}
 }
 
 #[test]
@@ -226,77 +286,42 @@ fn tag_search_json_output_is_structurally_valid() {
 
 #[test]
 fn json_error_preserves_daemon_context_on_stderr() {
-	use std::io::{Read, Write};
-	use std::net::TcpListener;
-	use std::time::{Duration, Instant};
-
-	let (instance, listener) = (0..1000)
-		.find_map(|n| {
-			let instance = format!("cli_json_err_{n}");
-			let port = 6970 + instance.bytes().map(u16::from).sum::<u16>() % 1000;
-			TcpListener::bind(("127.0.0.1", port))
-				.ok()
-				.map(|listener| (instance, listener))
-		})
-		.expect("no available test instance port");
-	listener.set_nonblocking(true).unwrap();
-	let server = std::thread::spawn(move || {
-		let deadline = Instant::now() + Duration::from_secs(15);
-		let responses = [
-			wing_core::infra::daemon::types::DaemonResponse::JsonOk(serde_json::json!([
-				{"id": "550e8400-e29b-41d4-a716-446655440000", "name": "fixture", "path": "fixture", "stats": null}
-			])),
-			wing_core::infra::daemon::types::DaemonResponse::Error(
-				wing_core::infra::daemon::types::DaemonError::ValidationError(
-					"duplicate tag: report".into(),
-				),
-			),
-		];
-		for response in responses {
-			let mut stream = loop {
-				match listener.accept() {
-					Ok((stream, _)) => break stream,
-					Err(error)
-						if error.kind() == std::io::ErrorKind::WouldBlock
-							&& Instant::now() < deadline =>
-					{
-						std::thread::sleep(Duration::from_millis(10));
-					}
-					Err(error) => panic!("mock RPC accept failed: {error}"),
-				}
-			};
-			stream
-				.set_read_timeout(Some(Duration::from_secs(5)))
-				.unwrap();
-			let mut request = Vec::new();
-			stream.read_to_end(&mut request).unwrap();
-			stream
-				.write_all(&serde_json::to_vec(&response).unwrap())
-				.unwrap();
-		}
-	});
-	let dir = tempfile::tempdir().unwrap();
-	let out = run(&[
-		"--data-dir",
-		dir.path().to_str().unwrap(),
-		"--instance",
-		&instance,
-		"--format",
-		"json",
-		"tag",
-		"create",
-		"report",
-	]);
-	server.join().unwrap();
-	assert_eq!(out.status.code(), Some(1));
-	let stderr = String::from_utf8_lossy(&out.stderr);
-	assert!(stderr.contains("duplicate tag: report"), "{stderr}");
-	// stdout should not contain a fake JSON success payload
-	let stdout = String::from_utf8_lossy(&out.stdout);
-	assert!(
-		!stdout.contains("\"canonical_name\""),
-		"unexpected stdout: {stdout}"
-	);
+	for (denial, expected) in [
+		(
+			DaemonError::ValidationError("duplicate tag: report".into()),
+			"duplicate tag: report",
+		),
+		(
+			DaemonError::SecurityError("permission denied for tag".into()),
+			"permission denied for tag",
+		),
+	] {
+		let (instance, dir, server) = rpc_fixture(
+			&["query:libraries.list", "action:tags.create.input"],
+			vec![
+				DaemonResponse::JsonOk(serde_json::json!([
+					{"id": "550e8400-e29b-41d4-a716-446655440000", "name": "fixture", "path": "fixture", "stats": null}
+				])),
+				DaemonResponse::Error(denial),
+			],
+		);
+		let out = run(&[
+			"--data-dir",
+			dir.path().to_str().unwrap(),
+			"--instance",
+			&instance,
+			"--format",
+			"json",
+			"tag",
+			"create",
+			"report",
+		]);
+		server.join().unwrap();
+		assert_eq!(out.status.code(), Some(1));
+		let stderr = String::from_utf8_lossy(&out.stderr);
+		assert!(stderr.contains(expected), "{stderr}");
+		assert!(out.stdout.is_empty(), "unexpected stdout: {out:?}");
+	}
 }
 
 #[test]
@@ -649,4 +674,35 @@ mod adapter_validate {
 			stderr(&output)
 		);
 	}
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nearby_json_controls_two_isolated_processes() {
+	// Some container runtimes disallow user namespaces. Never bind a real LAN as a fallback.
+	if !Command::new("unshare")
+		.args(["-Urn", "true"])
+		.status()
+		.is_ok_and(|status| status.success())
+	{
+		eprintln!("Skipping Wingdrop process test because user namespaces are unavailable");
+		return;
+	}
+	let dir = tempfile::tempdir().unwrap();
+	let output = Command::new("timeout")
+		.current_dir(dir.path())
+		.args([
+			"45",
+			"unshare",
+			"-Urn",
+			"sh",
+			"-ec",
+			r#"ip link set lo up && ip addr add 10.12.0.1/32 dev lo && exec python3 -I "$1" "$2""#,
+			"nearby",
+			concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/nearby.py"),
+			env!("CARGO_BIN_EXE_wing"),
+		])
+		.output()
+		.unwrap();
+	assert!(output.status.success(), "{output:?}");
 }

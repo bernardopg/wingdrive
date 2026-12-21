@@ -1317,3 +1317,136 @@ async fn new_commands_print_json_when_asked() {
 	)
 	.await;
 }
+
+#[tokio::test]
+async fn mirror_commands_keep_the_reviewed_plan_and_require_explicit_removal() {
+	let status = json!({"library_id": LIBRARY, "mirrors": []});
+	ok_json(
+		&["wing", "sync", "mirror", "status"],
+		vec![success("query:sync.mirrors", lib(), status.clone())],
+	)
+	.await;
+	for (args, expected) in [
+		(
+			vec!["create", "source", "target"],
+			json!({"Create":{"source":"source","target":"target"}}),
+		),
+		(
+			vec!["schedule", TAG, "0"],
+			json!({"Schedule":{"id":TAG,"minutes":0}}),
+		),
+		(
+			vec!["schedule", TAG, "1440"],
+			json!({"Schedule":{"id":TAG,"minutes":1440}}),
+		),
+		(
+			vec!["edit", TAG, "false"],
+			json!({"Edit":{"id":TAG,"use_index_rules":false}}),
+		),
+		(
+			vec!["enable", TAG],
+			json!({"Enable":{"id":TAG,"enabled":true}}),
+		),
+		(
+			vec!["disable", TAG],
+			json!({"Enable":{"id":TAG,"enabled":false}}),
+		),
+		(vec!["remove", TAG], json!({"Remove":{"id":TAG}})),
+		(vec!["plan", TAG], json!({"Plan":{"id":TAG}})),
+		(
+			vec!["confirm", TAG, DEVICE],
+			json!({"Confirm":{"id":TAG,"plan":DEVICE,"remove":false}}),
+		),
+		(
+			vec!["confirm", TAG, DEVICE, "--remove-target-only"],
+			json!({"Confirm":{"id":TAG,"plan":DEVICE,"remove":true}}),
+		),
+		(
+			vec!["cancel", TAG, DEVICE],
+			json!({"Cancel":{"id":TAG,"plan":DEVICE}}),
+		),
+		(
+			vec!["recover", TAG],
+			json!({"Recover":{"id":TAG,"receipt":null}}),
+		),
+		(
+			vec!["recover", TAG, DEVICE],
+			json!({"Recover":{"id":TAG,"receipt":DEVICE}}),
+		),
+	] {
+		let mut argv = vec!["wing", "sync", "mirror"];
+		argv.extend(args);
+		let requests = ok_json(
+			&argv,
+			vec![success("action:sync.mirror.input", lib(), status.clone())],
+		)
+		.await;
+		assert_eq!(
+			requests[1],
+			json!({"library_id":LIBRARY,"command":expected}),
+			"{argv:?}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn background_search_waits_for_the_next_revision_and_stops_on_terminal_states() {
+	let start = ok(
+		&[
+			"wing",
+			"search",
+			"files",
+			"report",
+			"--background",
+			"--limit",
+			"7",
+		],
+		vec![success(
+			"action:search.start.input",
+			lib(),
+			json!({"query_id":TAG,"job_id":DEVICE}),
+		)],
+	)
+	.await;
+	assert_eq!(start[1]["search"]["pagination"]["limit"], 7);
+	for phase in ["Complete", "Cancelled", "Failed"] {
+		let message = (phase == "Failed").then_some("index unavailable");
+		let (result, requests) = run(
+			&["wing", "search", "results", TAG, "--wait"],
+			OutputFormat::Human,
+			vec![
+				listing(),
+				success(
+					"query:search.results",
+					lib(),
+					json!({"phase":"Running","revision":4,"output":null,"error":null}),
+				),
+				success(
+					"query:search.results",
+					lib(),
+					json!({"phase":phase,"revision":5,"output":null,"error":message}),
+				),
+			],
+		)
+		.await;
+		assert_eq!(requests[1], json!({"query_id":TAG,"after":null}));
+		assert_eq!(requests[2], json!({"query_id":TAG,"after":4}));
+		if phase == "Failed" {
+			assert_eq!(result.unwrap_err().to_string(), "Search failed");
+		} else {
+			result.unwrap();
+		}
+	}
+	for cancelled in [true, false] {
+		let requests = ok(
+			&["wing", "search", "cancel", TAG],
+			vec![success(
+				"action:search.cancel.input",
+				lib(),
+				json!({"cancelled":cancelled}),
+			)],
+		)
+		.await;
+		assert_eq!(requests[1], json!({"query_id":TAG}));
+	}
+}

@@ -1,7 +1,7 @@
 ---
 id: COV-11
 title: "Enforce per-component coverage floors"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: COV-00
 priority: High

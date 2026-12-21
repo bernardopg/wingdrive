@@ -23,6 +23,7 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 - Explorer groups search filters, separates saved searches from collections and shows the direction of a folder mirror before you approve changes (#748).
 
 ### Fixed
+- Keep healthy Linux volumes visible when a disconnected mount causes a partial filesystem scan (#766).
 
 - Keep the device name you chose in mobile Settings when you reopen or update WingDrive (#763).
 - Delayed sync messages can no longer overwrite a newer tag edit after devices acknowledge it and remove it from the sync log (#760).

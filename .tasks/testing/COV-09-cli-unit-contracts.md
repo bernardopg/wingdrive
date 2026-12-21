@@ -1,14 +1,14 @@
 ---
 id: COV-09
 title: "Verify CLI argument and output contracts"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: COV-00
 priority: Medium
 milestone: M3
 sprint: S13
 tags: [coverage, testing, cli, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.3
 depends_on: [COV-01]
 ---
@@ -19,11 +19,11 @@ Cover aliases, invalid combinations, isolated settings and machine-readable resp
 
 Prerequisites: [COV-01](../testing/COV-01-baseline-and-inventory.md).
 
-Resume from the evidence below. This work was partially complete in S06 and is queued for review. Recheck the remaining items on the current build.
+Review the current CLI contracts and the production coverage report below.
 
 ## Acceptance test
 
-- [ ] Check exit code, stderr and parseable JSON for success and denial. Publish the CLI report against the 75% target.
+- [x] Check exit code, stderr and parseable JSON for success and denial. Publish the CLI report against the 75% target.
 
 ## Engineering notes and existing criteria
 
@@ -37,18 +37,38 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 
 ## Implementation Steps
 
-- [ ] Expandir a suíte inicial para todos os domínios Clap, aliases, flags e valores inválidos.
-  Feito para busca, arquivos, indexação, jobs, tags, volumes, locations, rede, redundância,
-  eventos, sync e logs. Faltam `cloud setup` (0%), `daemon` e `confirm`.
+- [x] Expandir a suíte inicial para todos os domínios Clap, aliases, flags e valores inválidos.
+  A matriz percorre os comandos e aliases registrados no Clap. Os testes de domínio
+  incluem `cloud setup` com terminal isolado, comandos do daemon e confirmação de pareamento.
 - [x] Cobrir seleção de biblioteca, migração de configuração, erros e saída human/JSON.
 - [x] Testar resolução de caminhos e conversão de args para os inputs reais do core.
 
 ## Acceptance Criteria
 
 - [x] CLI atinge pelo menos 25% na primeira etapa; parsing/configuração selecionados atingem 85%.
-- [x] JSON é validado estruturalmente e erros preservam contexto útil. Os erros estão cobertos;
-  a saída JSON roda em dois testes, mas o stdout não é capturado nem validado.
+- [x] JSON é validado estruturalmente e erros preservam contexto útil.
 - [x] Fixtures temporárias e todos os testes de wing-cli executados pelo gate local e CI.
+
+## Evidence 2026-12-21
+
+The [Linux coverage run](https://github.com/bernardopg/wingdrive/actions/runs/50811992818)
+on 8e837a836 covered 7,069 of 7,696 CLI production lines (91.9%). Replaying
+`python3 scripts/coverage-cli-production.py merged.lcov` on the archived report
+reproduced that figure. The CLI sources match faafeeb3b. This exceeds the 75%
+contract target and leaves the separate 95% goal open. The report predates
+the additional tests in this change.
+
+On Linux, rustc linked the current CLI sources against cached dependencies.
+All 769 unit tests and 15 process tests passed. The Wingdrop test used
+two real CLI processes in an isolated network namespace. It checked cancellation,
+expiry, rejection, a 131,328-byte transfer and an existing destination.
+The test skips hosts that cannot create user namespaces. The RPC cases check
+search revisions and require explicit approval for target-only mirror deletions.
+
+The process tests use temporary data directories and a loopback RPC server.
+Both accepting and rejecting a pairing must send the chosen decision, exit
+successfully and print one JSON result. Validation and permission failures
+must exit with code 1, preserve the daemon message on stderr and leave stdout empty.
 
 ## Evidence 2026-11-11
 
