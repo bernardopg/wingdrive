@@ -59,10 +59,17 @@ fn spawn_script(path: &Path) -> std::process::Child {
 
 /// Answers every connection's first line with `Pong`, as the daemon does.
 async fn ponging_daemon() -> String {
+	pong_when_ready(|| true).await
+}
+
+async fn pong_when_ready(ready: impl Fn() -> bool + Send + 'static) -> String {
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap().to_string();
 	tokio::spawn(async move {
 		while let Ok((stream, _)) = listener.accept().await {
+			if !ready() {
+				continue;
+			}
 			tokio::spawn(async move {
 				let (reader, mut writer) = stream.into_split();
 				let mut line = String::new();
@@ -351,24 +358,8 @@ fn the_first_ready_main_window_stays_hidden_after_a_hidden_launch() {
 /// `ponging_daemon`: a daemon that comes up after the app first looked for one
 /// and takes longer than a second, as a cold start does.
 async fn late_daemon() -> String {
-	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let address = listener.local_addr().unwrap().to_string();
 	let ready_at = Instant::now() + Duration::from_millis(1200);
-	tokio::spawn(async move {
-		while let Ok((stream, _)) = listener.accept().await {
-			if Instant::now() < ready_at {
-				continue;
-			}
-			tokio::spawn(async move {
-				let (reader, mut writer) = stream.into_split();
-				let mut line = String::new();
-				if BufReader::new(reader).read_line(&mut line).await.is_ok() {
-					let _ = writer.write_all(b"\"Pong\"\n").await;
-				}
-			});
-		}
-	});
-	address
+	pong_when_ready(move || Instant::now() >= ready_at).await
 }
 
 fn launch(
@@ -528,4 +519,70 @@ async fn installing_the_service_stops_the_daemon_this_app_started() {
 	assert!(process.lock().await.is_none());
 	assert!(state.read().await.daemon_process.is_none());
 	assert_eq!(starting.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bundled_daemon_commands_hand_off_to_a_private_service() {
+	use tauri::Manager;
+
+	// The desktop locates its sidecar relative to current_exe. Keep both the
+	// sidecar and the service manager private to a single test process.
+	let exe = std::env::current_exe().unwrap();
+	if exe.file_name().unwrap() != "wing-service-test" {
+		let dir = tempfile::tempdir().unwrap();
+		let runner = dir.path().join("wing-service-test");
+		std::fs::copy(&exe, &runner).unwrap();
+		script(
+			dir.path(),
+			"wing-daemon",
+			r#": > "$HOME/ready"
+exec /bin/sleep 30"#,
+		);
+		script(dir.path(), "systemctl", r#"echo "$*" >> "$HOME/calls""#);
+		let result = std::process::Command::new(runner)
+			.env("PATH", dir.path())
+			.env("HOME", dir.path())
+			.arg("--exact")
+			.arg("command_tests::daemon::bundled_daemon_commands_hand_off_to_a_private_service")
+			.status()
+			.unwrap();
+		assert!(result.success());
+		let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+		assert_eq!(
+			calls.lines().collect::<Vec<_>>(),
+			[
+				"--user daemon-reload",
+				"--user enable wingdrive-daemon.service",
+				"--user start wingdrive-daemon.service",
+			]
+		);
+		return;
+	}
+
+	let home = exe.parent().unwrap();
+	assert_eq!(std::env::var_os("HOME").unwrap(), home);
+	assert_eq!(std::env::var_os("PATH").unwrap(), home);
+	let marker = home.join("ready");
+	let address = pong_when_ready(move || marker.exists()).await;
+	let state = super::daemon_state(&address, None, None);
+	state.write().await.base_data_dir = home.to_owned();
+	state.write().await.data_dir = home.to_owned();
+	let app = super::app_with_daemon(state.clone());
+	let mut pool = super::app_state();
+	pool.connection_pool = Arc::new(crate::DaemonConnectionPool::new(address));
+	app.manage(pool);
+	crate::start_daemon_process(app.handle().clone(), app.state())
+		.await
+		.unwrap();
+	let child = state.read().await.daemon_process.clone().unwrap();
+	assert!(state.read().await.started_by_us);
+	crate::install_daemon_service(app.handle().clone(), app.state(), app.state())
+		.await
+		.unwrap();
+	assert!(child.lock().await.is_none());
+	assert!(!state.read().await.started_by_us);
+	assert!(home
+		.join(".config/systemd/user/wingdrive-daemon.service")
+		.is_file());
 }

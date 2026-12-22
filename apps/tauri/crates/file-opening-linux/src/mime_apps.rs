@@ -404,7 +404,7 @@ mod tests {
 		};
 		write(
 			&root.path().join("system/mime/globs2"),
-			"50:text/markdown:*.md\n10:application/x-genesis-rom:*.md\n50:application/x-compressed-tar:*.tar.gz\n50:application/gzip:*.gz\n50:text/x-makefile:Makefile:cs\n",
+			"bad\ninvalid:text/wrong:*.md\n90:text/wrong:*?.md\n50:text/markdown:*.md\n10:application/x-genesis-rom:*.md\n50:application/x-compressed-tar:*.tar.gz\n50:application/gzip:*.gz\n50:text/x-makefile:Makefile:cs\n",
 		);
 		assert_eq!(
 			glob_mime(&dirs, "README.MD").as_deref(),
@@ -470,8 +470,14 @@ mod tests {
 			"[Default Applications]\ntext/x-python=hex.desktop\n",
 		);
 
+		write(&system.join("mime/aliases"), "text/python text/x-python\n");
+		write(
+			&system.join("applications/notes.desktop"),
+			&app("Notes", "text/plain;"),
+		);
+		write(&system.join("applications/mimeapps.list"), "invalid\n[Other]\ntext/x-python=editor.desktop\n[Added Associations]\ntext/x-python=notes.desktop;notes.desktop;\n");
 		let entries = load_entries(&dirs);
-		let lineage = mime_lineage(&dirs, "text/x-python");
+		let lineage = mime_lineage(&dirs, "text/python");
 		assert_eq!(
 			lineage,
 			vec!["text/x-python", "text/plain", "application/octet-stream"]
@@ -482,7 +488,12 @@ mod tests {
 			.collect();
 		assert_eq!(
 			ids,
-			vec!["hex.desktop", "kde-viewer.desktop", "zed.desktop"]
+			vec![
+				"hex.desktop",
+				"kde-viewer.desktop",
+				"notes.desktop",
+				"zed.desktop"
+			]
 		);
 	}
 }

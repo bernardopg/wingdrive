@@ -116,32 +116,8 @@ pub async fn nearby_start<R: Runtime>(
 	{
 		return Err("invite".into());
 	}
-	let (sender, rx) = mpsc::channel(2);
-	{
-		let mut active = state.0.lock().map_err(|_| "busy")?;
-		if active.is_some() {
-			return Err("busy".into());
-		}
-		*active = Some(sender.clone());
-	}
-	let result = transfer(window, bind, invite, title, events, rx).await;
-	let mut active = state.0.lock().map_err(|_| "busy")?;
-	if active.as_ref().is_some_and(|a| a.same_channel(&sender)) {
-		active.take();
-	}
-	result
-}
-
-async fn transfer<R: Runtime>(
-	window: WebviewWindow<R>,
-	bind: Ipv4Addr,
-	invite: Option<String>,
-	title: String,
-	events: Channel<Vec<String>>,
-	controls: mpsc::Receiver<String>,
-) -> Result<(), String> {
 	let sending = invite.is_some();
-	let chosen = tauri::async_runtime::spawn_blocking(move || {
+	start_session(&state, bind, invite, events, move || {
 		let picker = window.dialog().file().set_title(title);
 		if sending {
 			picker.blocking_pick_file()
@@ -150,7 +126,41 @@ async fn transfer<R: Runtime>(
 		}
 	})
 	.await
-	.map_err(|_| "picker")?;
+}
+
+async fn start_session(
+	state: &Nearby,
+	bind: Ipv4Addr,
+	invite: Option<String>,
+	events: Channel<Vec<String>>,
+	pick: impl FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send + 'static,
+) -> Result<(), String> {
+	let (sender, rx) = mpsc::channel(2);
+	{
+		let mut active = state.0.lock().map_err(|_| "busy")?;
+		if active.is_some() {
+			return Err("busy".into());
+		}
+		*active = Some(sender.clone());
+	}
+	let result = transfer(bind, invite, events, rx, pick).await;
+	let mut active = state.0.lock().map_err(|_| "busy")?;
+	if active.as_ref().is_some_and(|a| a.same_channel(&sender)) {
+		active.take();
+	}
+	result
+}
+
+async fn transfer(
+	bind: Ipv4Addr,
+	invite: Option<String>,
+	events: Channel<Vec<String>>,
+	controls: mpsc::Receiver<String>,
+	pick: impl FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send + 'static,
+) -> Result<(), String> {
+	let chosen = tauri::async_runtime::spawn_blocking(pick)
+		.await
+		.map_err(|_| "picker")?;
 	let Some(chosen) = chosen else {
 		return events
 			.send(vec!["cancelled".into()])
@@ -384,6 +394,56 @@ mod tests {
 			nearby_answer(wingdrop, app.state(), "cancel".into()).unwrap_err(),
 			"closed"
 		);
+	}
+
+	#[tokio::test]
+	async fn picker_outcomes_release_the_session_and_notify_the_window() {
+		use tauri::ipc::InvokeResponseBody;
+		use tauri_plugin_dialog::FilePath;
+		let state = Nearby::default();
+		let bind = Ipv4Addr::new(10, 0, 0, 1);
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let events = Channel::new(move |body| {
+			let InvokeResponseBody::Json(json) = body else {
+				panic!("expected JSON")
+			};
+			tx.send(serde_json::from_str::<Vec<String>>(&json).unwrap())
+				.unwrap();
+			Ok(())
+		});
+		start_session(&state, bind, None, events.clone(), || None)
+			.await
+			.unwrap();
+		assert_eq!(rx.try_recv().unwrap(), ["cancelled"]);
+		let error = start_session(&state, bind, Some("invite".into()), events.clone(), || {
+			Some(FilePath::Path("relative".into()))
+		})
+		.await
+		.unwrap_err();
+		assert_eq!(error, "path");
+		assert!(rx.try_recv().is_err());
+
+		let closed = Channel::new(|_| Err(tauri::Error::AssetNotFound("window".into())));
+		let path = std::env::temp_dir().join("transfer");
+		let error = start_session(&state, bind, None, closed, move || {
+			Some(FilePath::Path(path))
+		})
+		.await
+		.unwrap_err();
+		assert_eq!(error, "closed");
+		assert!(state.0.lock().unwrap().is_none());
+	}
+
+	#[tokio::test]
+	async fn wingdrop_lists_only_private_ipv4_addresses() {
+		let app = tauri::test::mock_app();
+		let window =
+			tauri::WebviewWindowBuilder::new(&app, "wingdrop", tauri::WebviewUrl::default())
+				.build()
+				.unwrap();
+		for (ip, _) in nearby_networks(window).await.unwrap() {
+			assert!(ip.parse::<Ipv4Addr>().unwrap().is_private());
+		}
 	}
 
 	#[test]
