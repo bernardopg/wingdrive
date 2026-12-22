@@ -105,6 +105,8 @@ describe("transfer rows", () => {
 		expect(row({})).toMatchObject({
 			active: true, fraction: null, detail: { key: "Waiting for {{name}} to accept" },
 		});
+		expect(row({ generic_progress: sending(0, 0, 0) }))
+			.toMatchObject({ fraction: 0, bytes: null, detail: null });
 		expect(row({ generic_progress: sending(0.4, 40, 100) }))
 			.toMatchObject({ fraction: 0.4, bytes: { done: 40, total: 100 }, detail: null });
 	});

@@ -125,6 +125,12 @@ describe('a Wingdrop that waits for an answer', () => {
 		expect(getJobSubtext(drop({}))).toBe('Waiting for the other device to accept…');
 	});
 
+	test('acceptance ends the wait before the first byte', () => {
+		const preparing = drop({current_phase: 'Sending', status_message: 'Preparing transfer'});
+		expect(isAwaitingAcceptance(preparing)).toBe(false);
+		expect(getJobSubtext(preparing)).toBe('Sending…');
+	});
+
 	test('sends once the files move', () => {
 		const sending = drop({progress: 0.4, current_phase: 'Sending', status_message: 'photo.jpg to Phone'});
 		expect(isAwaitingAcceptance(sending)).toBe(false);
