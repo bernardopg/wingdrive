@@ -42,6 +42,8 @@ describe('useQuery hooks', () => {
 		const calls: any[] = [];
 		const client = {
 			current: null as string | null,
+			on: () => {},
+			off: () => {},
 			getCurrentLibraryId() {
 				return this.current;
 			},
