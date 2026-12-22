@@ -1,14 +1,14 @@
 ---
 id: CORE-024
 title: "Review date and time dependency maintenance"
-status: To Do
+status: In Progress
 assignee: bernardopg
 priority: Medium
 milestone: M3
 sprint: S13
 tags: [core, dependencies, security, database, sync]
 related_tasks: [SEC-008, LSYNC-000]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 parent: CORE-000
 whitepaper: Section 6.3
 ---
@@ -19,7 +19,7 @@ Verify the current maintenance evidence before proposing a migration. Inventory 
 
 ## Acceptance test
 
-- [ ] Round-trip preexisting timestamps, offsets, leap days and DST transitions. Publish the compatibility decision even if no replacement is justified.
+- [x] Round-trip preexisting timestamps, offsets, leap days and DST transitions. Publish the compatibility decision even if no replacement is justified.
 
 ## Engineering notes and existing criteria
 
@@ -150,7 +150,7 @@ wire format byte-compatible:
 
 ## Acceptance Criteria
 
-- [ ] Check chronotope/chrono#1768 and RustSec for a maintained successor; record the decision
+- [x] Check chronotope/chrono#1768 and RustSec for a maintained successor; record the decision
       between B, C and D in this file
 - [ ] Format tests pin the database text, the RPC and sync JSON and the generated types before
       any migration step
@@ -168,3 +168,49 @@ wire format byte-compatible:
 - `cargo-deny` is not a required check, so its failures do not block merges. A red `cargo-deny` on
   every pull request still hides real findings, which is why #425 ignores the two IDs instead of
   leaving the job red.
+
+## Compatibility decision, 2026-12-21
+
+Choose C. The [maintainer discussion](https://github.com/chronotope/chrono/issues/1768)
+closed without naming a successor. [RustSec 0543](https://github.com/RustSec/advisory-db/blob/main/crates/chrono/RUSTSEC-2026-0543.md)
+still lists no patched version. SeaORM 2.0.4 supports `with-time`. Using
+`time` 0.3.55, already locked, lets us move UTC writers first without a
+second date library at the SQL boundary. Reconsider B if maintainership
+changes. D would need conversions at that boundary.
+
+The first three callers are task-validator, wing-bench and wing-archive.
+The workspace tree on 9f3c95186 had nine direct chrono consumers and no
+humantime or pdfium-render edge to chrono. The earlier inventory is
+historical. Remove the obsolete humantime exception. Keep 0543 while
+core, CLI, SDK, FFmpeg, media metadata, log-analyzer and their dependency
+graph still use chrono. The photos extension is outside the workspace.
+
+| Boundary | Contract |
+|---|---|
+| Task exports, benchmark reports, source status, adapter lock | UTC RFC 3339 with +00:00 and 0, 3, 6 or 9 fractional digits |
+| Adapter index and backup | Whole seconds with Z in the index and YYYYMMDD_HHMMSS in filenames |
+| sync.db sync_event_log.timestamp | TEXT with numeric UTC offset. Read RFC 3339 offsets as instants. Preserve microseconds. |
+| sync.eventLog | JSON UTC string ending in Z. Generated TypeScript SyncEventLog.timestamp stays a string. |
+| Explorer group headers and source cards | Format dates at display time using uiLocale(). Keep localized text out of storage. |
+
+Run `cargo test --locked -p wing-time` for leap day, an offset crossing
+midnight and both US DST transitions. The repeated 01:30 carries distinct
+offsets. No timezone inference is required. The sync logger test uses a
+temporary peer database. Syntax and precision checks do not prove that
+two releases can exchange a library. Keep that gate before migrating
+SeaORM, SDK and RPC types. The current change leaves those types intact.
+
+### Local validation on Linux
+
+The wing-time, task-validator and wing-archive test run passed 61 tests
+including doctests. The sync_event_log_test integration case passed
+against a temporary SQLite file, and all four generated collection tests
+passed with Bun 1.4.5. The generated check covers TypeScript only. Other
+entity columns and Swift remain outside this fixture.
+
+`cargo deny check advisories` passed without warnings after removing the
+unused 0542 and 2023-0071 exceptions. `cargo audit --no-fetch` passed
+with six warnings. Five concern maintenance of chrono, paste, zbus_names,
+zvariant and zvariant_derive. The other concerns memmap2 0.6.2 through
+shared-buffer 0.1.4 and Wasmer 7.1.0. Keep the warning visible pending
+the Wasmer compatibility work documented in S04.

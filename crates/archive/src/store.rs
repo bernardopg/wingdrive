@@ -471,7 +471,7 @@ impl Store {
 				.get("commit")
 				.and_then(|c| c.as_str())
 				.map(str::to_owned),
-			installed_at: chrono::Utc::now().to_rfc3339(),
+			installed_at: wing_time::now_rfc3339(),
 			registry: adapter.registry.clone(),
 		};
 		let mut lockfile = self.read_lockfile()?;

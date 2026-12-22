@@ -1,14 +1,14 @@
 ---
 id: COV-07
 title: "Measure desktop shell, IPC and undo behavior"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: COV-00
 priority: Medium
 milestone: M3
 sprint: S13
 tags: [coverage, testing, desktop, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.3
 depends_on: [COV-01]
 ---
@@ -23,7 +23,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [ ] Exercise denied IPC, interrupted undo and unavailable daemon startup. Publish uncovered production lines against the 100% target.
+- [x] Exercise denied IPC, interrupted undo and unavailable daemon startup. Publish uncovered production lines against the 100% target.
 
 ## Engineering notes and existing criteria
 
@@ -569,3 +569,32 @@ The 100% criterion stays open.
 Coverage run 47088594187 (`main` at `2dcd3aab9`, 2026-12-03) measures the desktop component at 91.7% (6,540 / 7,131), up from 90.2% before PR #665. The
 100% criterion stays open; the remaining lines and their reasons are listed in the round of
 2026-12-03 above. The floor is now 91.2%.
+
+## Desktop failure paths, 2026-12-21
+
+The [Linux line inventory](../../docs/ci/desktop-uncovered.md) lists all
+830 misses in the filtered replay of 8e837a836. That revision reached
+6,771/7,601, below the 91.2% floor. No threshold changed.
+
+On Arch Linux x86_64 with Rust 1.100.1,
+`cargo test --locked -j1 -p wingdrive --bin WingDrive -- nearby::tests daemon::startup_`
+passed five tests. Tauri's mock runtime exercised the actual command
+handlers. The main window could neither start nor answer a transfer, and
+rejected input left the live control channel empty. The two startup tests
+used local listeners and child processes. They cover a late service and
+a missing binary with no responding daemon. Neither a live transfer nor
+a production daemon was needed.
+
+The file undo integration fixture reconstructs the checkpoint between
+two journal entries. It reuses the first path before dispatching undo
+again. This tests recovery at the interrupt boundary, without killing a
+process during filesystem writes. The test belongs to the core collector.
+A new full report is still required for the desktop target.
+
+The focused file_undo_test case passed twice. The final invocation
+selected it and the sync timestamp case with `cargo test --locked -j1 -p
+wing-core --test sync_event_log_test --test file_undo_test --
+legacy_sync_timestamp_survives_sqlite_and_rpc resumed_undo_skips_completed_rows`.
+Both passed without warnings. The initial core unit build ended with
+signal 15 before running tests. The timestamp test now uses the public
+logger in the existing integration suite.

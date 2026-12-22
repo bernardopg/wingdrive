@@ -14,7 +14,7 @@ blake3  = { workspace = true }
 toml    = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-chrono  = { workspace = true }
+wing-time = { path = "../time" }
 serde_json = { workspace = true }
 
 # Archive-specific dependencies - workspace versions
