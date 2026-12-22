@@ -144,3 +144,9 @@ cases passed after fixing stale binary selection (BUGS.md). They include
 two CLI processes in a private network namespace and cancellation of a
 mirror preview against a real daemon. These are test results only.
 Measure the resulting line counts with the full workflow.
+
+The isolated Bun suites also passed 52 cases for search, mirror review
+and shared controls. Their individual LCOV reports covered 412/472 lines
+in SearchLibrary, 369/518 in MirrorPanel, 150/150 in NumberStepper and
+107/107 in TabBar. These counts describe the focused runs. Only the
+combined report measures the component gates.
