@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+if ! snapctl is-connected removable-media; then
+    echo 'For removable drives run sudo snap connect wingdrive:removable-media' >&2
+fi
+exec "$@"

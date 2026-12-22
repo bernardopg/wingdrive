@@ -40,3 +40,10 @@ SmartScreen still warns; REL-002 improves both.
 
 - [ ] `winget install WingDrive.WingDrive` installs the latest stable release
 - [ ] A stable tag opens the winget-pkgs pull request without manual steps
+
+## 2026-12-21
+
+The [three manifests](https://github.com/bernardopg/winget-pkgs/tree/wingdrive-3.16.1/manifests/w/WingDrive/WingDrive/3.16.1)
+passed Microsoft JSON schema 1.10.0 validation. The release installer
+matched SHA256SUMS and 7-Zip identified NSIS. Windows installation,
+upgrade, CLA status and acceptance remain unverified.

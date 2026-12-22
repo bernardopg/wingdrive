@@ -9,7 +9,7 @@ milestone: M3
 sprint: S12
 tags: [linux, snap, distribution]
 related_tasks: [DIST-008]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 ---
 
@@ -33,10 +33,18 @@ priority than Flathub, which most other distributions use.
 ## Implementation Steps
 
 - [ ] Register the snap name `wingdrive`
-- [ ] Write `snap/snapcraft.yaml` that repackages the `.deb` (core24, gnome extension), plugs `home`, `removable-media`, `network`, `network-bind`
-- [ ] Detect missing `removable-media` with `snapctl is-connected` and tell the user to run `snap connect wingdrive:removable-media`
+- [x] Write `snap/snapcraft.yaml` that repackages the `.deb` (core24, gnome extension), plugs `home`, `removable-media`, `network`, `network-bind`
+- [x] Detect missing `removable-media` with `snapctl is-connected` and tell the user to run `snap connect wingdrive:removable-media`
 - [ ] Publish to the edge channel from the release workflow with `SNAPCRAFT_STORE_CREDENTIALS`, stable by hand
 
 ## Acceptance Criteria
 
 - [ ] `snap install wingdrive` installs the app and the daemon starts
+
+## 2026-12-21
+
+The candidate uses core24 with GNOME, a checked Debian input and a
+removable-media connection hint. Store uploads require explicit
+activation and credentials. The local machine has no snapd. Confirm
+file access before and after disconnecting removable-media in Ubuntu
+before enabling publishing.

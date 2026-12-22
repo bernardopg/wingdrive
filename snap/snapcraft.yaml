@@ -1,0 +1,31 @@
+name: wingdrive
+base: core24
+version: '3.16.1'
+summary: Browse, organize and sync files across devices
+description: |
+  WingDrive indexes folders and lets you search and transfer files.
+  For removable drives run sudo snap connect wingdrive:removable-media.
+grade: stable
+confinement: strict
+license: Apache-2.0
+platforms:
+  amd64:
+apps:
+  wingdrive:
+    command: usr/bin/WingDrive
+    command-chain: [bin/check-media]
+    extensions: [gnome]
+    desktop: usr/share/applications/WingDrive.desktop
+    plugs: [home, removable-media, network, network-bind]
+  wing:
+    command: usr/bin/wing
+    command-chain: [bin/check-media]
+    plugs: [home, removable-media, network, network-bind]
+parts:
+  desktop:
+    plugin: nil
+    stage-packages: [libheif1, libxdo3, libayatana-appindicator3-1, libwebkit2gtk-4.1-0]
+    override-build: |
+      dpkg-deb --extract "$CRAFT_PROJECT_DIR/WingDrive.deb" "$CRAFT_PART_INSTALL"
+      install -Dm755 "$CRAFT_PROJECT_DIR/snap/local/check-media" "$CRAFT_PART_INSTALL/bin/check-media"
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/256x256/apps/WingDrive.png|;s|^Exec=[^ ]*|Exec=wingdrive|' "$CRAFT_PART_INSTALL/usr/share/applications/WingDrive.desktop"

@@ -46,3 +46,12 @@ not change.
 - [ ] `flatpak install flathub org.wingdrive.WingDrive` installs and starts the app and daemon
 - [ ] The app shows as verified on flathub.org
 - [ ] A new release reaches Flathub through the bot PR
+
+## 2026-12-21
+
+The [submission branch](https://github.com/bernardopg/flathub/tree/wingdrive)
+built from the verified 3.16.1 package for GNOME 51. AppStream validation,
+a local user installation, library resolution, CLI version, isolated daemon
+status and shutdown passed. The existing standalone bundle keeps its ID
+until migration of user data is verified. The candidate was uninstalled.
+Upstream approval, GUI file access and domain verification remain pending.

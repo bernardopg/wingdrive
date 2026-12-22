@@ -97,6 +97,13 @@ Self-updating starts with 3.4.0. If you run an older AppImage or Windows install
 
 ## macOS (preview)
 
+Homebrew selects the correct image for your Mac. Install the preview with the first command and use the second for later updates.
+
+```sh
+brew install --cask bernardopg/wingdrive/wingdrive
+brew upgrade --cask wingdrive
+```
+
 Download `WingDrive-*-aarch64.dmg` for Macs with Apple silicon or `WingDrive-*-x86_64.dmg` for Macs with Intel processors, open it and drag WingDrive to Applications. The app is signed ad hoc and not notarized yet, so clear the quarantine once before the first launch:
 
 ```bash

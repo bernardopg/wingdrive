@@ -97,6 +97,13 @@ A atualização automática começa na 3.4.0. Se você usa um AppImage ou instal
 
 ## macOS (prévia)
 
+O Homebrew seleciona a imagem para o seu Mac. Instale a prévia com o primeiro comando e use o segundo nas próximas atualizações.
+
+```sh
+brew install --cask bernardopg/wingdrive/wingdrive
+brew upgrade --cask wingdrive
+```
+
 Baixe o `WingDrive-*-aarch64.dmg` para Macs com Apple silicon ou o `WingDrive-*-x86_64.dmg` para Macs com processador Intel, abra o arquivo e arraste o WingDrive para Aplicativos. O app tem assinatura ad hoc e ainda não é notarizado, então remova a quarentena uma vez antes de abrir:
 
 ```bash
