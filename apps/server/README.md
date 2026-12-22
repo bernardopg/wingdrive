@@ -1,6 +1,6 @@
 # WingDrive Server
 
-HTTP server for WingDrive with embedded daemon (RPC only, no web UI).
+WingDrive with an embedded daemon, HTTP API and web client.
 
 ## Overview
 
@@ -131,6 +131,25 @@ $DATA_DIR/
 ```
 
 **Docker volumes:** Mounted at `/data` inside the container.
+
+### WingDrop on a headless server
+
+The container sets the XDG downloads directory to `/data/Wingdrop`. Keep the named volume mounted
+at `/data` across upgrades. An explicit destination takes precedence. If you set a different folder,
+bind-mount it and grant the container user write access before accepting a file. Check the resolved
+destination on existing installations. Older images can default to a path outside the volume.
+
+```sh
+docker compose exec wingdrive wing --format json settings show | jq .wingdrop
+docker compose exec wingdrive wing settings set --wingdrop-destination /data/Wingdrop
+docker compose exec wingdrive wing network wingdrop pending
+docker compose exec wingdrive wing network wingdrop accept <drop-id>
+```
+
+Confirm the expected sender, file names and size before accepting. Check the final files on the
+mounted volume. Pairing alone does not enable automatic acceptance by default. Use
+`wing network wingdrop peers` on the server to review per-device permissions. Keep the server
+authenticated, even on a private network.
 
 ## TrueNAS Setup
 

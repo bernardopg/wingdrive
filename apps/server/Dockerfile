@@ -106,7 +106,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked --mount=type=cache,t
 # Create non-root user
 RUN usermod -l wingdrive -d /home/wingdrive -m ubuntu && \
 	groupmod -n wingdrive ubuntu && \
-	install -d -o wingdrive -g wingdrive /data
+	install -d -o wingdrive -g wingdrive /data /home/wingdrive/.config
+
+# Keep the default WingDrop inbox on the persistent volume. An explicit destination wins.
+RUN printf '%s\n' 'XDG_DOWNLOAD_DIR="/data/Wingdrop"' > /home/wingdrive/.config/user-dirs.dirs
 
 # Copy the server and the CLI, as the release archives ship them:
 # `docker exec <container> wing --data-dir /data status`
