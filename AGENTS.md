@@ -951,9 +951,16 @@ Never iterate with release APKs. Use the debug dev client and Metro: `just mobil
 `just mobile-install-android`, `just dev-mobile`. Full loop in `docs/core/mobile-development.mdx`
 and the agent skill `.agents/skills/wingdrive-mobile-dev/SKILL.md`.
 
-iOS Simulator on Linux: `just mobile-ios-sim-core`, then `x86sim dev run apps/mobile`
-(`docs/core/mobile-development.mdx`, "iOS Simulator on Linux"). A macOS VM is needed only to test
-macOS itself.
+iOS on Linux goes through x86Sim (`docs/core/mobile-development.mdx`, section "iOS"). Do not start a
+macOS VM or write your own build commands for it; a macOS VM is needed only to test macOS itself.
+
+- Simulator: `just mobile-ios-sim-core`, then `x86sim dev run apps/mobile`.
+- Physical iPhone: `just mobile-ios-ipa` writes an unsigned `.ipa` to `target/ios-ipa/`. Add
+  `--no-core` when no Rust changed. If a step fails, fix `scripts/mobile-ios-ipa.sh` in the same pull
+  request, so the next build works for everyone.
+- Published `.ipa` files come only from the `WingDrive iOS` workflow. Never release a Linux build.
+- Installing on someone's iPhone replaces their app and uses their Apple ID: ask first. Do not open
+  the app on the phone unless they asked for it.
 
 ### Checking UI Changes at Runtime
 
