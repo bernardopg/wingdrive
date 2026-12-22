@@ -8,6 +8,8 @@
 
 use time::OffsetDateTime;
 
+pub mod timestamp;
+
 /// UTC with the numeric offset used in reports, source status and adapter locks.
 pub fn now_rfc3339() -> String {
 	report_timestamp(OffsetDateTime::now_utc())

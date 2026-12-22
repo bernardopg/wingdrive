@@ -1,6 +1,6 @@
 use wingdrive_sdk::{action, action_execute};
 
-use chrono::Utc;
+use crate::PhotoTimestamp;
 use uuid::Uuid;
 use wingdrive_sdk::prelude::*;
 
@@ -22,7 +22,7 @@ pub async fn create_album(
 				name: name.clone(),
 				photo_ids: photo_ids.clone(),
 				cover_photo_id: photo_ids.first().cloned(),
-				created_at: Utc::now(),
+				created_at: PhotoTimestamp(time::OffsetDateTime::now_utc()),
 				album_type: AlbumType::Manual,
 			})?,
 		}],

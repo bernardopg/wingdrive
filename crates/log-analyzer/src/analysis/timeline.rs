@@ -11,9 +11,9 @@ use crate::types::{LogGroup, ParsedLog};
 /// Timeline view of log activity.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Timeline {
-	#[serde(with = "crate::timestamp")]
+	#[serde(with = "wing_time::timestamp")]
 	pub start: OffsetDateTime,
-	#[serde(with = "crate::timestamp")]
+	#[serde(with = "wing_time::timestamp")]
 	pub end: OffsetDateTime,
 	pub buckets: Vec<TimelineBucket>,
 }
@@ -21,7 +21,7 @@ pub struct Timeline {
 /// Time bucket with event counts.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TimelineBucket {
-	#[serde(with = "crate::timestamp")]
+	#[serde(with = "wing_time::timestamp")]
 	pub timestamp: OffsetDateTime,
 	pub count: usize,
 	pub template_counts: HashMap<u64, usize>,

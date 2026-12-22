@@ -565,3 +565,15 @@ fn from_path_reads_a_file_and_reports_a_missing_one() {
 		"{err}"
 	);
 }
+
+#[test]
+fn offset_colon_and_leap_day_keep_the_local_calendar_date() {
+	let a: MediaDate = serde_json::from_str("\"2024-02-29 23:45:00 -03:30\"").unwrap();
+	let b: MediaDate = serde_json::from_str("\"2024-03-01 03:15:00 +0000\"").unwrap();
+	assert_eq!(a.unix_timestamp(), b.unix_timestamp());
+	assert_eq!(
+		serde_json::to_value(a).unwrap(),
+		"2024-02-29 23:45:00 -0330"
+	);
+	assert!(serde_json::from_str::<MediaDate>("\"2023-02-29 00:00:00\"").is_err());
+}

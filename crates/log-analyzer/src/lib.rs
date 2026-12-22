@@ -162,4 +162,12 @@ impl LogAnalyzer {
 		output::generate_phase_summary(self, phase_duration_secs)
 	}
 }
-mod timestamp;
+#[test]
+fn round_trip_legacy_timeline() {
+	use crate::analysis::Timeline;
+	let data = r#"{"start":"2024-03-01T01:00:00.120+02:00","end":"2024-03-01T00:00:00.000001Z","buckets":[]}"#;
+	let timeline: Timeline = serde_json::from_str(data).unwrap();
+	let result = serde_json::to_value(timeline).unwrap();
+	assert_eq!(result["start"], "2024-02-29T23:00:00.120Z");
+	assert_eq!(result["end"], "2024-03-01T00:00:00.000001Z");
+}

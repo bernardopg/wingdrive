@@ -224,3 +224,20 @@ The database still uses the numeric UTC offset from wing-time.
 The two crates passed 27 unit tests and two doctests. Clippy passed
 for all log analyzer targets and features with warnings denied.
 The ORM, wire types, CLI, SDK and media paths still need migration.
+
+### Media, SDK and extension migration, 2026-12-21
+
+The EXIF reader preserves the supplied offset and treats a missing
+offset as a naive date. FFmpeg accepts RFC 2822 and RFC 3339. The
+database conversion still uses chrono in wing-core. The log analyzer
+and media metadata now share the wire timestamp serializer. Both
+extension lockfiles dropped chrono. The SDK duration parameter uses
+time::Duration. The remaining direct dependencies are wing-core and
+wing-cli.
+
+The five workspace crates passed 52 tests with one ignored. Clippy
+passed on all targets and features for these crates with warnings
+denied. The Photos extension round trip passed separately. Standalone
+extension checks reported existing unused code in the test extension,
+Photos config and clustering. Cross-version Linux checks in
+docs/ci/m3-m4-audit.md predate the media conversion.

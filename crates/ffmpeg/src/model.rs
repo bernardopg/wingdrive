@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 
 #[derive(Debug)]
 pub struct FFmpegMediaData {
@@ -31,8 +31,8 @@ pub struct FFmpegMetadata {
 	pub comment: Option<String>,
 	pub composer: Option<String>,
 	pub copyright: Option<String>,
-	pub creation_time: Option<DateTime<Utc>>,
-	pub date: Option<DateTime<Utc>>,
+	pub creation_time: Option<OffsetDateTime>,
+	pub date: Option<OffsetDateTime>,
 	pub disc: Option<u32>,
 	pub encoder: Option<String>,
 	pub encoded_by: Option<String>,

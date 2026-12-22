@@ -13210,12 +13210,12 @@ dependencies = [
 name = "wing-ffmpeg"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "ffmpeg-sys-next",
  "image",
  "libc",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "webp",
@@ -13257,15 +13257,16 @@ dependencies = [
 name = "wing-media-metadata"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "image",
  "kamadak-exif",
  "serde",
  "serde_json",
  "specta",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "wing-ffmpeg",
+ "wing-time",
  "wing-utils",
 ]
 
@@ -13368,6 +13369,7 @@ dependencies = [
 name = "wing-time"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "time",
 ]
 
@@ -13430,10 +13432,10 @@ dependencies = [
 name = "wingdrive-sdk"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "uuid",
  "wingdrive-sdk-macros",

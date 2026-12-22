@@ -41,7 +41,7 @@ pub fn infer_variable_type(values: &[&str]) -> VariableType {
 	// Check for timestamp (ISO 8601 or similar)
 	if values
 		.iter()
-		.all(|v| crate::timestamp::parse(v).is_ok() || v.contains("T") && v.contains(':'))
+		.all(|v| wing_time::timestamp::parse(v).is_ok() || v.contains("T") && v.contains(':'))
 	{
 		return VariableType::Timestamp;
 	}

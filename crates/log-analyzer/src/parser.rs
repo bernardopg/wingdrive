@@ -53,7 +53,7 @@ pub fn parse_line(line: &str) -> Option<ParsedLog> {
 	let captures = re.captures(line)?;
 
 	let timestamp_str = captures.get(1)?.as_str();
-	let timestamp = crate::timestamp::parse(timestamp_str).ok()?;
+	let timestamp = wing_time::timestamp::parse(timestamp_str).ok()?;
 
 	let level_str = captures.get(2)?.as_str();
 	let level = level_str.parse::<LogLevel>().ok()?;

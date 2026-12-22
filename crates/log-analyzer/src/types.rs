@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 /// Parsed log line with extracted components.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedLog {
-	#[serde(with = "crate::timestamp")]
+	#[serde(with = "wing_time::timestamp")]
 	pub timestamp: OffsetDateTime,
 	pub level: LogLevel,
 	pub thread_id: Option<String>,
@@ -68,9 +68,9 @@ pub struct Template {
 	pub regex_pattern: String,
 	pub example: String,
 	pub total_count: usize,
-	#[serde(default, with = "crate::timestamp::optional")]
+	#[serde(default, with = "wing_time::timestamp::optional")]
 	pub first_seen: Option<OffsetDateTime>,
-	#[serde(default, with = "crate::timestamp::optional")]
+	#[serde(default, with = "wing_time::timestamp::optional")]
 	pub last_seen: Option<OffsetDateTime>,
 }
 
@@ -113,9 +113,9 @@ impl VariableType {
 pub struct LogGroup {
 	pub template_id: u64,
 	pub count: usize,
-	#[serde(with = "crate::timestamp")]
+	#[serde(with = "wing_time::timestamp")]
 	pub start_time: OffsetDateTime,
-	#[serde(with = "crate::timestamp")]
+	#[serde(with = "wing_time::timestamp")]
 	pub end_time: OffsetDateTime,
 	pub duration_ms: i64,
 	pub variable_stats: HashMap<String, VariableStat>,

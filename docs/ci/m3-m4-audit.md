@@ -74,3 +74,33 @@ Eight isolated Bun suites passed 29 tests on Linux. The pairing logic and
 panel contributed nine, admin retry five, undo store eleven and Wingbot
 context and client four. Those fixtures do not exercise a physical pairing
 session, Windows elevation or a live Wingbot service.
+
+## Release upgrade checks, 2026-12-21
+
+On Linux x86_64, the published 3.16.1 binaries from the Debian package
+and local development binaries ran with temporary data directories and
+named instances. Both report 3.16.1. The tests exercised the following
+upgrade paths before the media timestamp conversion.
+
+- Created a library with the released daemon and renamed a file from
+  the CLI. Stopped it, started the development daemon against the same
+  directory and verified the library ID and the outstanding rename.
+  Undo restored the original name and content. The Tauri development
+  app rendered Overview under Xvfb with four local volumes. The CLI
+  still listed the migrated library. The desktop session had no systemd
+  user bus or accessibility service.
+- Paired two separate daemon processes using a generated pairing payload.
+  The development peer joined a library on 3.16.1. It found a tag
+  created before joining and a second created afterwards. The older
+  peer found the new peer's tag with the same ID. This used one Linux
+  host and separate databases.
+- Created a library with 3.16.1 and indexed two local folders after
+  upgrading. The released daemon could not add the temporary location
+  on this host. The newer daemon indexed both folders, replaced a test
+  file after plan confirmation and verified 12 bytes. After a restart,
+  recovery using the generation receipt restored the previous target
+  content and left the source intact.
+
+Repeat these checks on the signed release candidates where available.
+The local mirror test covers receipt recovery after completion. It does
+not cover power loss during copy or a remote mirror.

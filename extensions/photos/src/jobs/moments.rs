@@ -54,7 +54,7 @@ async fn generate_moment_title(ctx: &JobContext, group: &MomentGroup) -> JobResu
 		.render_with(&MomentPrompt {
 			location: group.place_name.clone(),
 			scenes: group.common_scenes.clone(),
-			date: group.start_date.format("%B %Y").to_string(),
+			date: format!("{} {:04}", group.start_date.0.month(), group.start_date.0.year()),
 		})?
 		.generate_text()
 		.await?;

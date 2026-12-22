@@ -10,6 +10,11 @@
 //!
 //! This demonstrates the full VDFS SDK specification.
 
+/// Preserve the timestamp representation inside optional fields and date ranges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct PhotoTimestamp(#[serde(with = "wing_time::timestamp")] pub time::OffsetDateTime);
+
 mod actions;
 mod agent;
 mod config;
@@ -46,4 +51,14 @@ use wingdrive_sdk::extension;
 )]
 pub struct Photos {
 	config: PhotosConfig,
+}
+
+#[test]
+fn photo_ranges_keep_utc_precision_across_midnight() {
+	let values: (PhotoTimestamp, PhotoTimestamp) = serde_json::from_str(
+		r#"["2024-03-01T00:15:00.120+01:00","2024-03-01T00:00:00Z"]"#,
+	).unwrap();
+	assert_eq!(values.0.0.month().to_string(), "February");
+	assert_eq!(serde_json::to_string(&values).unwrap(),
+		r#"["2024-02-29T23:15:00.120Z","2024-03-01T00:00:00Z"]"#);
 }
