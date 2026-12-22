@@ -16,7 +16,7 @@ rust-version.workspace = true
 wing-utils = { path = "../utils" }
 
 # Workspace dependencies
-chrono    = { workspace = true, features = ["serde"] }
+time = { version = "0.3.55", features = ["parsing"] }
 image     = { workspace = true }
 libc      = { workspace = true }
 thiserror = { workspace = true }

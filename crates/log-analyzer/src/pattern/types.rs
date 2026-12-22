@@ -39,9 +39,10 @@ pub fn infer_variable_type(values: &[&str]) -> VariableType {
 	}
 
 	// Check for timestamp (ISO 8601 or similar)
-	if values.iter().all(|v| {
-		chrono::DateTime::parse_from_rfc3339(v).is_ok() || v.contains("T") && v.contains(':')
-	}) {
+	if values
+		.iter()
+		.all(|v| wing_time::timestamp::parse(v).is_ok() || v.contains("T") && v.contains(':'))
+	{
 		return VariableType::Timestamp;
 	}
 

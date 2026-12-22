@@ -124,14 +124,14 @@ pub fn calculate_compression(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use chrono::Utc;
+	use time::OffsetDateTime;
 
 	fn create_test_group(template_id: u64) -> LogGroup {
 		LogGroup {
 			template_id,
 			count: 1,
-			start_time: Utc::now(),
-			end_time: Utc::now(),
+			start_time: OffsetDateTime::now_utc(),
+			end_time: OffsetDateTime::now_utc(),
 			duration_ms: 0,
 			variable_stats: Default::default(),
 			sample_indices: vec![],

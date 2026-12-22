@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::PhotoTimestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use wingdrive_sdk::prelude::*;
@@ -30,7 +30,7 @@ pub enum PhotoEvent {
 	MomentCreated {
 		moment_id: MomentId,
 		photo_count: usize,
-		date_range: (DateTime<Utc>, DateTime<Utc>),
+		date_range: (PhotoTimestamp, PhotoTimestamp),
 	},
 }
 

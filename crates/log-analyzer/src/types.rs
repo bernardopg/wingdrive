@@ -2,13 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// Parsed log line with extracted components.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedLog {
-	pub timestamp: DateTime<Utc>,
+	#[serde(with = "wing_time::timestamp")]
+	pub timestamp: OffsetDateTime,
 	pub level: LogLevel,
 	pub thread_id: Option<String>,
 	pub module: String,
@@ -67,8 +68,10 @@ pub struct Template {
 	pub regex_pattern: String,
 	pub example: String,
 	pub total_count: usize,
-	pub first_seen: Option<DateTime<Utc>>,
-	pub last_seen: Option<DateTime<Utc>>,
+	#[serde(default, with = "wing_time::timestamp::optional")]
+	pub first_seen: Option<OffsetDateTime>,
+	#[serde(default, with = "wing_time::timestamp::optional")]
+	pub last_seen: Option<OffsetDateTime>,
 }
 
 /// Variable in a template.
@@ -110,8 +113,10 @@ impl VariableType {
 pub struct LogGroup {
 	pub template_id: u64,
 	pub count: usize,
-	pub start_time: DateTime<Utc>,
-	pub end_time: DateTime<Utc>,
+	#[serde(with = "wing_time::timestamp")]
+	pub start_time: OffsetDateTime,
+	#[serde(with = "wing_time::timestamp")]
+	pub end_time: OffsetDateTime,
 	pub duration_ms: i64,
 	pub variable_stats: HashMap<String, VariableStat>,
 	pub sample_indices: Vec<usize>,

@@ -1,6 +1,6 @@
 use wingdrive_sdk::model;
 
-use chrono::{DateTime, Utc};
+use crate::PhotoTimestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -17,10 +17,10 @@ pub struct Moment {
 	pub title: String,
 
 	#[sync(shared)]
-	pub start_date: DateTime<Utc>,
+	pub start_date: PhotoTimestamp,
 
 	#[sync(shared)]
-	pub end_date: DateTime<Utc>,
+	pub end_date: PhotoTimestamp,
 
 	#[sync(shared)]
 	pub location: Option<PlaceId>,
@@ -32,13 +32,13 @@ pub struct Moment {
 	pub photo_count: usize,
 }
 
-pub type DateRange = (DateTime<Utc>, DateTime<Utc>);
+pub type DateRange = (PhotoTimestamp, PhotoTimestamp);
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct MomentGroup {
 	pub photo_ids: Vec<Uuid>,
-	pub start_date: DateTime<Utc>,
-	pub end_date: DateTime<Utc>,
+	pub start_date: PhotoTimestamp,
+	pub end_date: PhotoTimestamp,
 	pub place_id: Option<PlaceId>,
 	pub place_name: Option<String>,
 	pub common_scenes: Vec<String>,

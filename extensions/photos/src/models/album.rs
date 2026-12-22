@@ -1,6 +1,6 @@
 use wingdrive_sdk::model;
 
-use chrono::{DateTime, Utc};
+use crate::PhotoTimestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ pub struct Album {
 	pub cover_photo_id: Option<Uuid>,
 
 	#[sync(shared)]
-	pub created_at: DateTime<Utc>,
+	pub created_at: PhotoTimestamp,
 
 	#[custom_field]
 	pub album_type: AlbumType,

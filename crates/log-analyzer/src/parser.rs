@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
 use regex::Regex;
 
 use crate::types::{LogLevel, ParsedLog};
@@ -54,9 +53,7 @@ pub fn parse_line(line: &str) -> Option<ParsedLog> {
 	let captures = re.captures(line)?;
 
 	let timestamp_str = captures.get(1)?.as_str();
-	let timestamp = DateTime::parse_from_rfc3339(timestamp_str)
-		.ok()?
-		.with_timezone(&chrono::Utc);
+	let timestamp = wing_time::timestamp::parse(timestamp_str).ok()?;
 
 	let level_str = captures.get(2)?.as_str();
 	let level = level_str.parse::<LogLevel>().ok()?;

@@ -2,7 +2,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	// Emit build timestamp manually
 	println!(
 		"cargo:rustc-env=BUILD_TIMESTAMP={}",
-		chrono::Utc::now().to_rfc3339()
+		wing_time::now_rfc3339()
 	);
 
 	// Watch for changes in ops and event modules to trigger client regeneration

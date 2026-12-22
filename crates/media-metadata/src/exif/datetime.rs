@@ -2,14 +2,26 @@ use super::{
 	consts::{OFFSET_TAGS, TIME_TAGS},
 	ExifReader,
 };
-use chrono::{DateTime, FixedOffset, NaiveDateTime};
 use serde::{
 	de::{self, Visitor},
 	Deserialize, Deserializer,
 };
+use time::{
+	format_description::BorrowedFormatItem, macros::format_description, OffsetDateTime,
+	PrimitiveDateTime,
+};
 
-pub const UTC_FORMAT_STR: &str = "%F %T %z";
-pub const NAIVE_FORMAT_STR: &str = "%F %T";
+const NAIVE_FORMAT_STR: &[BorrowedFormatItem<'_>] =
+	format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+const UTC_FORMAT_STR: &[BorrowedFormatItem<'_>] = format_description!(
+	"[year]-[month]-[day] [hour]:[minute]:[second] [offset_hour sign:mandatory][offset_minute]"
+);
+
+fn parse_offset(value: &str) -> Result<OffsetDateTime, time::error::Parse> {
+	OffsetDateTime::parse(value, UTC_FORMAT_STR).or_else(|_| {
+        OffsetDateTime::parse(value, format_description!("[year]-[month]-[day] [hour]:[minute]:[second] [offset_hour sign:mandatory]:[offset_minute]"))
+    })
+}
 
 /// Media date representation.
 ///
@@ -19,8 +31,8 @@ pub const NAIVE_FORMAT_STR: &str = "%F %T";
 // Serialized by hand as a formatted date string (see the `Serialize` impl).
 #[specta(type = String)]
 pub enum MediaDate {
-	Naive(NaiveDateTime),
-	Utc(DateTime<FixedOffset>),
+	Naive(PrimitiveDateTime),
+	Utc(OffsetDateTime),
 }
 
 impl MediaDate {
@@ -37,11 +49,9 @@ impl MediaDate {
 				let offset = reader.get_tag::<String>(offset_tag);
 
 				if let (Some(t), Some(o)) = (time.clone(), offset) {
-					DateTime::parse_from_str(&(format!("{t} {o}")), UTC_FORMAT_STR)
-						.ok()
-						.map(Self::Utc)
+					parse_offset(&format!("{t} {o}")).ok().map(Self::Utc)
 				} else if let Some(t) = time {
-					NaiveDateTime::parse_from_str(&t, NAIVE_FORMAT_STR)
+					PrimitiveDateTime::parse(&t, NAIVE_FORMAT_STR)
 						.map_or(None, |x| Some(Self::Naive(x)))
 				} else {
 					None
@@ -60,8 +70,8 @@ impl MediaDate {
 	#[must_use]
 	pub const fn unix_timestamp(&self) -> i64 {
 		match self {
-			Self::Utc(t) => t.timestamp(),
-			Self::Naive(t) => t.and_utc().timestamp(),
+			Self::Utc(t) => t.unix_timestamp(),
+			Self::Naive(t) => t.assume_utc().unix_timestamp(),
 		}
 	}
 }
@@ -72,8 +82,14 @@ impl serde::Serialize for MediaDate {
 		S: serde::Serializer,
 	{
 		match self {
-			Self::Utc(t) => serializer.serialize_str(&t.format(UTC_FORMAT_STR).to_string()),
-			Self::Naive(t) => serializer.serialize_str(&t.format(NAIVE_FORMAT_STR).to_string()),
+			Self::Utc(t) => serializer.serialize_str(
+				&t.format(UTC_FORMAT_STR)
+					.map_err(serde::ser::Error::custom)?,
+			),
+			Self::Naive(t) => serializer.serialize_str(
+				&t.format(NAIVE_FORMAT_STR)
+					.map_err(serde::ser::Error::custom)?,
+			),
 		}
 	}
 }
@@ -91,9 +107,9 @@ impl Visitor<'_> for MediaDateVisitor {
 	where
 		E: de::Error,
 	{
-		DateTime::parse_from_str(v, UTC_FORMAT_STR).map_or_else(
+		parse_offset(v).map_or_else(
 			|_| {
-				NaiveDateTime::parse_from_str(v, NAIVE_FORMAT_STR).map_or_else(
+				PrimitiveDateTime::parse(v, NAIVE_FORMAT_STR).map_or_else(
 					|_| Err(E::custom("unable to parse utc or naive from str")),
 					|time| Ok(Self::Value::Naive(time)),
 				)

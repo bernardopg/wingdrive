@@ -1,6 +1,7 @@
 //! Media metadata extraction utilities
 
 use crate::infra::db::entities::{audio_media_data, image_media_data, video_media_data};
+#[cfg(feature = "ffmpeg")]
 use chrono::{DateTime, Utc};
 use sea_orm::ActiveValue::Set;
 use std::path::Path;
@@ -28,11 +29,9 @@ pub async fn extract_image_metadata_with_blurhash(
 		.await?
 		.ok_or("No EXIF data found")?;
 
-	// Convert MediaDate to DateTime<Utc>
-	let date_taken = exif.date_taken.map(|d| match d {
-		wing_media_metadata::exif::MediaDate::Utc(dt) => dt.with_timezone(&chrono::Utc),
-		wing_media_metadata::exif::MediaDate::Naive(dt) => dt.and_utc(),
-	});
+	let date_taken = exif
+		.date_taken
+		.and_then(|d| chrono::DateTime::<chrono::Utc>::from_timestamp(d.unix_timestamp(), 0));
 
 	// Extract GPS coordinates from location data
 	let (latitude, longitude) = exif
@@ -50,7 +49,7 @@ pub async fn extract_image_metadata_with_blurhash(
 		width: Set(exif.resolution.width as i32),
 		height: Set(exif.resolution.height as i32),
 		blurhash: Set(blurhash),
-		date_taken: Set(date_taken.map(Into::into)),
+		date_taken: Set(date_taken),
 		latitude: Set(latitude),
 		longitude: Set(longitude),
 		camera_make: Set(exif.camera_data.device_make),
@@ -137,6 +136,10 @@ pub async fn extract_video_metadata_with_blurhash(
 		metadata.metadata.custom.keys().collect::<Vec<_>>()
 	);
 
+	let creation_time = metadata
+		.metadata
+		.creation_time
+		.and_then(|t| DateTime::<Utc>::from_timestamp(t.unix_timestamp(), t.nanosecond()));
 	let date_captured = metadata
 		.metadata
 		.custom
@@ -165,7 +168,7 @@ pub async fn extract_video_metadata_with_blurhash(
 				"No Apple QuickTime date found, using creation_time: {:?}",
 				metadata.metadata.creation_time
 			);
-			metadata.metadata.creation_time
+			creation_time
 		});
 
 	// Get video codec info
@@ -237,7 +240,7 @@ pub async fn extract_video_metadata_with_blurhash(
 		title: Set(metadata.metadata.title),
 		artist: Set(metadata.metadata.artist),
 		album: Set(metadata.metadata.album),
-		creation_time: Set(metadata.metadata.creation_time),
+		creation_time: Set(creation_time),
 		date_captured: Set(date_captured),
 		created_at: Set(chrono::Utc::now().into()),
 		updated_at: Set(chrono::Utc::now().into()),

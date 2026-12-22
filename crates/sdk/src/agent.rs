@@ -184,7 +184,7 @@ impl<T: Clone> TemporalQuery<T> {
 		self
 	}
 
-	pub fn since(self, _duration: chrono::Duration) -> Self {
+	pub fn since(self, _duration: time::Duration) -> Self {
 		self
 	}
 
