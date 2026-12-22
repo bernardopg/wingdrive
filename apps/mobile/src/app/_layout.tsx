@@ -3,6 +3,7 @@ import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { WingDriveProvider } from '../client';
+import { WingdropGate } from '../components/wingdrop/WingdropGate';
 import { AppResetContext } from '../contexts';
 import '../global.css';
 // Side-effect import: with inlineRequires, a named import of i18n would only run on first use, after
@@ -38,6 +39,7 @@ export default function RootLayout() {
                 }}
               />
             </Stack>
+            <WingdropGate />
           </WingDriveProvider>
         </AppResetContext.Provider>
       </SafeAreaProvider>

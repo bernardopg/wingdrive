@@ -3,6 +3,8 @@ import React, {useState} from 'react';
 import { View, FlatList, Pressable } from "react-native";
 import {useJobs, type ExtendedJobListItem} from '../hooks/useJobs';
 import { QueryError } from "./QueryError";
+import { ProgressBar } from "./primitive";
+import { useTranslation } from "react-i18next";
 
 import { filterJobs, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs } from "./jobLogic";
 
@@ -14,6 +16,7 @@ interface JobCardProps {
 }
 
 function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
+	const { t } = useTranslation("common");
 	const isRunning = job.status === 'running';
 	const isPaused = job.status === 'paused';
 	const canControl = isRunning || isPaused;
@@ -66,12 +69,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 
 			{/* Progress Bar */}
 			{job.progress !== null && job.progress !== undefined && (
-				<View className="bg-app-darkBox h-1.5 rounded-full overflow-hidden">
-					<View
-						className="bg-accent h-full rounded-full"
-						style={{width: `${job.progress}%`}}
-					/>
-				</View>
+				<ProgressBar fraction={job.progress} label={t(getJobDisplayName(job))} />
 			)}
 		</View>
 	);

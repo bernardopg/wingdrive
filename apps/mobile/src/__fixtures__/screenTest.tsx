@@ -15,10 +15,17 @@ interface NativeProps {
 	children?: ReactNode;
 	className?: string;
 	testID?: string;
+	accessibilityLabel?: string;
 }
 
-export function View({ children, className, testID }: NativeProps) {
-	return <div className={className} data-testid={testID}>{children}</div>;
+export function View({ children, className, testID, accessibilityLabel, accessibilityValue }: NativeProps & {
+	accessibilityValue?: { now: number };
+}) {
+	return (
+		<div className={className} data-testid={testID} aria-label={accessibilityLabel} aria-valuenow={accessibilityValue?.now}>
+			{children}
+		</div>
+	);
 }
 
 export function Text({ children, className }: NativeProps) {
@@ -30,7 +37,6 @@ function Pressable({ children, className, disabled, onPress, onLongPress, access
 	disabled?: boolean;
 	onPress?: (event: MouseEvent) => void;
 	onLongPress?: () => void;
-	accessibilityLabel?: string;
 }) {
 	return (
 		<div
@@ -104,7 +110,8 @@ function FlatList<T>({ data, keyExtractor, renderItem, ListEmptyComponent, onRef
 function ScrollView({ children, refreshControl }: NativeProps & { refreshControl?: ReactNode }) {
 	return <div>{refreshControl}{children}</div>;
 }
-const platform = { OS: "android", Version: 35, select: (options: { android?: unknown; default?: unknown }) => options.android ?? options.default };
+export const announce = mock<(message: string) => void>();
+export const platform = { OS: "android", Version: 35, select: (options: { android?: unknown; default?: unknown }) => options.android ?? options.default };
 
 mock.module("react-native", () => ({
 	View,
@@ -114,11 +121,25 @@ mock.module("react-native", () => ({
 	TextInput,
 	ScrollView,
 	FlatList,
-	RefreshControl: ({ onRefresh }: { onRefresh: () => void }) => <button onClick={onRefresh}>Refresh</button>,
+	RefreshControl: ({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) =>
+		<button aria-busy={refreshing} onClick={onRefresh}>Refresh</button>,
 	Image: () => null,
 	ActivityIndicator: () => <span role="progressbar" />,
-	Switch: ({ value, onValueChange }: { value: boolean; onValueChange: (value: boolean) => void }) =>
-		<input type="checkbox" role="switch" checked={value} onChange={(event) => onValueChange(event.target.checked)} />,
+	Switch: ({ value, disabled, accessibilityLabel, onValueChange }: {
+		value: boolean;
+		disabled?: boolean;
+		accessibilityLabel?: string;
+		onValueChange: (value: boolean) => void;
+	}) =>
+		<input
+			type="checkbox"
+			role="switch"
+			aria-label={accessibilityLabel}
+			disabled={disabled}
+			checked={value}
+			onChange={(event) => onValueChange(event.target.checked)}
+		/>,
+	AccessibilityInfo: { announceForAccessibility: announce },
 	AppState: {
 		addEventListener: (_event: string, listener: (state: AppStateStatus) => void) => {
 			appStateListeners.add(listener);
@@ -188,6 +209,9 @@ mock.module("expo-router", () => ({
 	useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
 	useIsFocused: () => true,
 }));
+mock.module("react-native-screens", () => ({
+	FullWindowOverlay: ({ children }: NativeProps) => <div role="dialog">{children}</div>,
+}));
 mock.module("expo-blur", () => ({ BlurView: View }));
 mock.module("expo-image", () => ({
 	Image: ({ source }: { source?: { uri: string } }) => <img src={source?.uri} />,
@@ -196,9 +220,10 @@ mock.module("@callstack/liquid-glass", () => ({ isLiquidGlassSupported: false, L
 mock.module("@react-native-community/slider", () => ({ default: () => null }));
 mock.module("@dev-plugins/react-query", () => ({ useReactQueryDevTools: () => {} }));
 const iconNames = [
-	"ArrowLeft", "ArrowSquareOut", "ArrowsLeftRight", "CaretDown", "CaretRight", "Clock", "Copy", "FolderPlus",
-	"Folders", "FunnelSimple", "HardDrive", "Heart", "List", "MagnifyingGlass", "MapPin", "PencilSimple",
-	"ShareNetwork", "Tag", "Trash", "X",
+	"ArrowLeft", "ArrowSquareOut", "ArrowsLeftRight", "CaretDown", "CaretRight", "CheckCircle", "Clock", "Copy",
+	"DeviceMobile", "DotsThreeVertical", "FolderOpen", "FolderPlus", "Folders", "FunnelSimple", "HardDrive", "Heart",
+	"Info", "LinkBreak", "List", "MagnifyingGlass", "MapPin", "MinusCircle", "PaperPlaneTilt", "PencilSimple",
+	"ShareNetwork", "Tag", "Trash", "Warning", "WarningOctagon", "X",
 ];
 mock.module("phosphor-react-native", () => ({
 	...Object.fromEntries(iconNames.map((name) => [name, () => null])),
@@ -278,6 +303,16 @@ export const screen = {
 		if (!control) throw new Error(`Switch not found: ${label}`);
 		await act(async () => control.click());
 	},
+	switch(label: string) {
+		const control = container?.querySelector<HTMLInputElement>(`[role="switch"][aria-label="${label}"]`);
+		if (!control) throw new Error(`Switch not found: ${label}`);
+		return control;
+	},
+	/** Severities on screen, in order: `status-ok`, `status-offline`, `status-warning` or `status-error`. */
+	statuses() {
+		return [...(container?.querySelectorAll<HTMLElement>('[data-testid^="status-"]') ?? [])]
+			.map((node) => ({ severity: node.dataset.testid?.slice("status-".length), label: node.getAttribute("aria-label") }));
+	},
 	async confirmAlert(label: string) {
 		const action = alert.mock.lastCall?.[2]?.find((button) => button.text === label)?.onPress;
 		if (!action) throw new Error(`Alert action not found: ${label}`);
@@ -310,6 +345,8 @@ export function registerScreen() {
 		appStateListeners.clear();
 		screenQueryClient.clear();
 		alert.mockClear();
+		announce.mockClear();
+		platform.OS = "android";
 		copyText.mockClear();
 		requestCamera.mockReset().mockResolvedValue({ granted: true });
 		cameraUnavailable = undefined;

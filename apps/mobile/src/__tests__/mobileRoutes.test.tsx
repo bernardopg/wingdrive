@@ -14,7 +14,7 @@ const { default: Trash } = await import("../app/(drawer)/trash");
 
 const now = "2026-11-29T00:00:00Z";
 const copying: ExtendedJobListItem = {
-	id: "copy", name: "copy", status: "running", progress: 39, device_id: "phone",
+	id: "copy", name: "copy", status: "running", progress: 0.39, device_id: "phone",
 	action_type: null, action_context: null, created_at: now, started_at: now, completed_at: null,
 };
 const trashed: TrashEntry = {
@@ -101,6 +101,8 @@ describe("Mobile jobs route", () => {
 		jobsData.activeJobCount = 2;
 		await screen.render(<Jobs />);
 		expect(screen.text()).toContain("2 active jobs");
+		// The core reports progress from 0 to 1.
+		expect(document.querySelector('[aria-label="Copy"]')?.getAttribute("aria-valuenow")).toBe("39");
 		expect(screen.text()).not.toContain("Finished scan");
 		await screen.press("Pause");
 		expect(jobControls.pause).toHaveBeenCalledWith(copying.id);

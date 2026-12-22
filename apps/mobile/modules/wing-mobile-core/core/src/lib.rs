@@ -12,7 +12,7 @@ use std::{
 
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
-use tokio::runtime::Runtime;
+use tokio::{runtime::Runtime, sync::broadcast::error::RecvError};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -250,7 +250,17 @@ pub extern "C" fn spawn_core_event_listener(
 	let mut event_subscriber = core.events.subscribe();
 
 	runtime.spawn(async move {
-		while let Ok(event) = event_subscriber.recv().await {
+		loop {
+			let event = match event_subscriber.recv().await {
+				Ok(event) => event,
+				// A slow callback only misses events. Leaving the loop here would silence the app
+				// until it restarts.
+				Err(RecvError::Lagged(missed)) => {
+					warn!("Event listener fell behind and missed {} events", missed);
+					continue;
+				}
+				Err(RecvError::Closed) => break,
+			};
 			let event_json = match serde_json::to_string(&event) {
 				Ok(json) => json,
 				Err(e) => {
@@ -287,7 +297,12 @@ pub extern "C" fn spawn_core_log_listener(
 
 	// Never log from inside this loop: LogEventLayer would feed the message back into it.
 	runtime.spawn(async move {
-		while let Ok(log) = log_subscriber.recv().await {
+		loop {
+			let log = match log_subscriber.recv().await {
+				Ok(log) => log,
+				Err(RecvError::Lagged(_)) => continue,
+				Err(RecvError::Closed) => break,
+			};
 			let log_json = match serde_json::to_string(&log) {
 				Ok(json) => json,
 				Err(_) => continue,

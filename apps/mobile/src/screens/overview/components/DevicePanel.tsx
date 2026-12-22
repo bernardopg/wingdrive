@@ -1,6 +1,7 @@
 import { LocalizedText as Text } from "../../../i18n/LocalizedText";
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useRouter } from "expo-router";
 import { View, Image, ScrollView, Pressable, Modal } from "react-native";
 import DatabaseIcon from "@wingdrive/assets/icons/Database.webp";
 import DriveAmazonS3Icon from "@wingdrive/assets/icons/Drive-AmazonS3.webp";
@@ -19,6 +20,9 @@ import type {
 } from "@wingdrive/ts-client";
 import { getDeviceIcon } from "@wingdrive/ts-client";
 import { useNormalizedQuery, useLibraryAction, useWingDriveClient } from "../../../client";
+import { StatusIndicator } from "../../../components/StatusIndicator";
+import { DEVICE_STATUS_REFRESH_MS } from "../../browse/components/DevicesGroup";
+import { deviceHref } from "../../network/usePeerActions";
 import { useVolumeIndexingStore } from "../../../stores";
 import { imageSource } from "../../../utils/imageSource";
 import { fileSystemLabel, volumeTypeLabel } from "./volumeLabels";
@@ -68,6 +72,7 @@ export function DevicePanel({ onLocationSelect }: DevicePanelProps = {}) {
 		query: "devices.list",
 		input: { include_offline: true, include_details: false },
 		resourceType: "device",
+		refetchInterval: DEVICE_STATUS_REFRESH_MS,
 	});
 
 	// Fetch all locations
@@ -182,7 +187,10 @@ function DeviceCard({
 	selectedLocationId,
 	onLocationSelect,
 }: DeviceCardProps) {
+	const { t } = useTranslation("common");
+	const router = useRouter();
 	const deviceName = device?.name || "Unknown Device";
+	const online = device?.is_current || device?.is_online;
 	const deviceIconSrc = device ? getDeviceIcon(device) : null;
 
 	const cpuInfo = device?.cpu_model
@@ -199,7 +207,14 @@ function DeviceCard({
 	return (
 		<View className="border border-app-line/30 mb-6 rounded-xl overflow-hidden">
 			{/* Device Header */}
-			<View className="border-b border-app-line/30 px-6 py-4">
+			<Pressable
+				accessibilityRole="button"
+				accessibilityLabel={`${deviceName}, ${t(online ? "Online" : "Offline")}`}
+				accessibilityHint={t("Opens the device details")}
+				disabled={!device}
+				onPress={() => device && router.push(deviceHref(device.id))}
+				className="border-b border-app-line/30 px-6 py-4 active:opacity-70"
+			>
 				<View className="flex-row items-center gap-4">
 					{/* Left: Device icon and name */}
 					<View className="flex-1 flex-row items-center gap-3">
@@ -221,10 +236,20 @@ function DeviceCard({
 									<ConnectionBadge method={device.connection_method} />
 								)}
 							</View>
-							<Text className="text-ink-dull text-sm">
-								{volumes.length} {volumes.length === 1 ? "volume" : "volumes"}
-								{device?.is_online === false && " • Offline"}
-							</Text>
+							<View className="flex-row items-center gap-1.5">
+								{device && (
+									<StatusIndicator
+										severity={online ? "ok" : "offline"}
+										label={t(online ? "Online" : "Offline")}
+										iconOnly
+										size={14}
+									/>
+								)}
+								<Text className="text-ink-dull text-sm">
+									{volumes.length} {volumes.length === 1 ? "volume" : "volumes"}
+									{device && !online && " • Offline"}
+								</Text>
+							</View>
 						</View>
 					</View>
 
@@ -254,7 +279,7 @@ function DeviceCard({
 						</View>
 					</View>
 				</View>
-			</View>
+			</Pressable>
 
 			{/* Active Jobs Section */}
 			{activeJobs.length > 0 && (

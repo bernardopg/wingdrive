@@ -4,10 +4,11 @@ import { act } from "react";
 import { beforeEach, mock } from "bun:test";
 import { registerScreen } from "./screenTest";
 import { registerNativeModule } from "./nativeModule";
+import { resetFileSystem } from "./fileSystem";
 import type { UseJobsOptions, UseJobsReturn, UseSearchFilesOptions, UseSearchFilesReturn } from "@wingdrive/ts-client";
 import type { Event } from "@wingdrive/ts-client/generated/types";
 
-export const queries = new Map<string, { data?: unknown; isLoading?: boolean; isPending?: boolean; isError?: boolean; isSuccess?: boolean; error?: Error }>();
+export const queries = new Map<string, { data?: unknown; isLoading?: boolean; isPending?: boolean; isError?: boolean; isSuccess?: boolean; isRefetching?: boolean; error?: Error }>();
 export const mutations = new Map<string, {
 	data?: unknown;
 	error?: Error;
@@ -19,7 +20,7 @@ export const mutations = new Map<string, {
 export const mutate = mock<(method: string, input: unknown, callbacks?: unknown) => void>();
 export const mutateAsync = mock(async (_method: string, _input: unknown): Promise<unknown> => ({}));
 export const reset = mock<(method: string) => void>();
-export const refetch = mock<() => void>();
+export const refetch = mock<() => void | Promise<void>>();
 export const query = mock((method: string, _input: unknown, _options?: unknown) => ({
 	...queries.get(method),
 	refetch,
@@ -122,6 +123,7 @@ export function registerScreenTest() {
 	registerScreen();
 	registerNativeModule();
 	beforeEach(() => {
+		resetFileSystem();
 		queries.clear();
 		actionCallbacks.clear();
 		currentLibraryId = null;

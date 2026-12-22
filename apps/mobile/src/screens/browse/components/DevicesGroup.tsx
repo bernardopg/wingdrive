@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { useNormalizedQuery } from "../../../client";
 import { getDeviceIcon } from "@wingdrive/ts-client";
 import { SettingsGroup, SettingsLink } from "../../../components/primitive";
+import { deviceHref } from "../../network/usePeerActions";
 import { imageSource } from "../../../utils/imageSource";
 
 /**
@@ -51,6 +52,7 @@ export function DevicesGroup() {
 									? "Online"
 									: "Offline"
 						}
+						onLongPress={() => router.push(deviceHref(device.id))}
 						onPress={() => {
 							router.push({
 								pathname: "/explorer",

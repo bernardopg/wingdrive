@@ -1,6 +1,7 @@
 import { LocalizedText as Text } from "../../i18n/LocalizedText";
 import React, { useEffect, useState } from "react";
-import { ScrollView, Alert, Linking } from "react-native";
+import { ScrollView, Alert, Linking, Platform } from "react-native";
+import { WingMobileCore } from "wing-mobile-core";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -18,8 +19,11 @@ import type { LanguageChoice } from "../../i18n/language";
 import { usePreferencesStore } from "../../stores/preferences";
 import { backgroundSyncHints } from "../../hooks/backgroundSync";
 import { useBackgroundSync } from "../../hooks/useBackgroundSync";
-import { SettingsGroup, SettingsLink, SettingsOption, SettingsToggle } from "../../components/primitive";
+import { SettingsGroup, SettingsLink, SettingsOption, SettingsRow, SettingsToggle } from "../../components/primitive";
 import { RenameDialog } from "../../components/RenameDialog";
+
+/** Public folder that other Android apps can read. The default folder is private to WingDrive. */
+const ANDROID_DOWNLOADS = "/storage/emulated/0/Download";
 
 const REPOSITORY_URL = "https://github.com/bernardopg/wingdrive";
 
@@ -80,6 +84,40 @@ export function SettingsScreen() {
 		updateLibrary.mutate(input, {
 			onError: (error) => Alert.alert(t("Error"), error.message),
 		});
+
+	const chooseAutoAccept = (value: boolean) => {
+		if (!value) {
+			setAppConfig({ wingdrop_auto_accept: false });
+			return;
+		}
+		Alert.alert(
+			t("Accept files automatically?"),
+			t("Files from every paired device, also ones you pair later, are saved on this phone without asking."),
+			[
+				{ text: t("Cancel"), style: "cancel" },
+				{ text: t("Turn on"), onPress: () => setAppConfig({ wingdrop_auto_accept: true }) },
+			],
+		);
+	};
+
+	const chooseDownloads = (value: boolean) => {
+		if (!value) {
+			setAppConfig({ wingdrop_destination: "" });
+			return;
+		}
+		if (WingMobileCore.hasAllFilesAccess()) {
+			setAppConfig({ wingdrop_destination: ANDROID_DOWNLOADS });
+			return;
+		}
+		Alert.alert(
+			t("Allow access to files"),
+			t("WingDrive needs All files access to save files in Downloads."),
+			[
+				{ text: t("Cancel"), style: "cancel" },
+				{ text: t("Open settings"), onPress: () => void WingMobileCore.openAllFilesAccessSettings() },
+			],
+		);
+	};
 
 	const chooseLanguage = () => {
 		const pick = (next: LanguageChoice) => {
@@ -246,6 +284,47 @@ export function SettingsScreen() {
 					]}
 				</SettingsGroup>
 			)}
+
+			<SettingsGroup
+				header="Wingdrop"
+				footer="Choose single devices to trust in each device's details, on the Network tab."
+			>
+				{[
+					<SettingsToggle
+						key="enabled"
+						label="Receive files with Wingdrop"
+						description="Paired devices can offer files to this phone"
+						value={config?.wingdrop.enabled ?? false}
+						disabled={!config}
+						onValueChange={(value) => setAppConfig({ wingdrop_enabled: value })}
+					/>,
+					<SettingsToggle
+						key="everyone"
+						label="Accept from every paired device"
+						description="Save files without asking, whoever sends them"
+						value={config?.wingdrop.auto_accept ?? false}
+						disabled={!config?.wingdrop.enabled}
+						onValueChange={chooseAutoAccept}
+					/>,
+					...(Platform.OS === "android"
+						? [
+								<SettingsToggle
+									key="downloads"
+									label="Save in Downloads"
+									description="Other apps can open the received files there"
+									value={config?.wingdrop.destination === ANDROID_DOWNLOADS}
+									disabled={!config}
+									onValueChange={chooseDownloads}
+								/>,
+							]
+						: []),
+					<SettingsRow
+						key="folder"
+						label="Received files"
+						description={config?.wingdrop.effective_destination ?? "…"}
+					/>,
+				]}
+			</SettingsGroup>
 
 			<SettingsGroup header="Services" footer="Changes apply the next time the app starts.">
 				<SettingsToggle

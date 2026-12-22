@@ -1,7 +1,7 @@
 import { act } from "react";
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import type { Device, Event, Location, Volume } from "@wingdrive/ts-client";
-import { screen } from "../../../__fixtures__/screenTest";
+import { router, screen } from "../../../__fixtures__/screenTest";
 import { registerScreenTest,
 	mutateAsync, queries, queryNormalized, subscribeFiltered, unsubscribe,
 } from "../../../__fixtures__/screenClient";
@@ -10,6 +10,7 @@ import { useVolumeIndexingStore } from "../../../stores/volumeIndexingStore";
 registerScreenTest();
 
 const { DevicePanel } = await import("./DevicePanel");
+const { DEVICE_STATUS_REFRESH_MS } = await import("../../browse/components/DevicesGroup");
 
 const phone = {
 	id: "phone",
@@ -67,6 +68,7 @@ describe("device storage panel", () => {
 			query: "devices.list",
 			input: { include_offline: true, include_details: false },
 			resourceType: "device",
+			refetchInterval: DEVICE_STATUS_REFRESH_MS,
 		});
 
 		queries.clear();
@@ -93,6 +95,17 @@ describe("device storage panel", () => {
 		expect(select).toHaveBeenLastCalledWith(camera);
 		await screen.press("Camera roll");
 		expect(select).toHaveBeenLastCalledWith(null);
+	});
+
+	test("the header says whether the device is online and opens its details", async () => {
+		storage();
+		await screen.render(<DevicePanel />);
+		expect(screen.statuses()).toEqual([{ severity: "offline", label: "Offline" }]);
+		await screen.press("Test phone, Offline");
+		expect(router.push).toHaveBeenCalledWith({ pathname: "/device", params: { id: phone.id } });
+		queries.set("devices.list", { data: [{ ...phone, is_online: true }] });
+		await screen.render(<DevicePanel />);
+		expect(screen.statuses()).toEqual([{ severity: "ok", label: "Online" }]);
 	});
 
 	test("issues track and untrack mutations and closes the menu after each success", async () => {

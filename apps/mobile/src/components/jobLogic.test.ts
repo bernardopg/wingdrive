@@ -16,6 +16,7 @@ describe("job labels", () => {
 	test("gives index and thumbnail jobs specific names and humanizes unknown job names", () => {
 		expect(getJobDisplayName({ name: "indexer", action_context: null })).toBe("Indexing");
 		expect(getJobDisplayName({ name: "thumbnail_generation", action_context: null })).toBe("Generating Thumbnails");
+		expect(getJobDisplayName({ name: "wingdrop_send", action_context: null })).toBe("Sending with Wingdrop");
 		expect(getJobDisplayName({ name: "volume_speed_test", action_context: null })).toBe("Volume Speed Test");
 	});
 
