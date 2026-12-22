@@ -28,10 +28,10 @@ Prerequisites: [NET-005](../core/NET-005-wingdrop-paired-devices.md).
 
 ## Current state
 
-`apps/mobile` in 3.17.0 has no reference to Wingdrop. The core embedded in the app already answers the protocol, so drops
-to a phone wait five minutes and expire.
-
-An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked.
+Version 3.17.0 had no mobile prompt. In PR #776, the app subscribes at the navigator, refreshes offers on resume and
+supports the file picker, Explorer and device actions. The physical Android check covered a prompt, deferral, review,
+acceptance, refusal, sending and a round trip with matching bytes. See NET-017 for builds and remaining directions.
+A second arrival exposed a stale directory listing. The reproducer is in `.tasks/testing/BUGS.md`.
 
 ## Technical design
 

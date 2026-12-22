@@ -43,8 +43,14 @@ Prerequisites: [NET-009](NET-009-repair-pairings-that-only-one-device-remembers.
 | iPhone to server | Not tested | Pending |
 | iPhone to Android | Not tested | Pending |
 
-The 3.17.0 column is the report of the coordinating session. It must be repeated with the fixtures, because the old runs
-did not use the harness.
+### Mixed versions, 2026-12-22
+
+Android build `5930a9d5b` (APK SHA-256 `bbc42f49592e914fb717d6f8db23fb97324e77c9d5a2282f8e6918393ae13fde`)
+exchanged four distinct 1,048,593-byte fixtures with the 3.17.0 Linux desktop and server. All four SHA-256 comparisons passed.
+The phone received both files with manual approval. The server offer was deferred and reopened. Each received file was
+exported through Explorer to the desktop for comparison. The server file needed an app restart to appear in Explorer.
+Both sends from Android used the document picker. The server accepted via the CLI and the desktop used its existing
+global preference. This run tests compatibility and does not close the single-build matrix.
 
 ## Technical design
 

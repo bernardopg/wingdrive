@@ -545,6 +545,19 @@ impl FileTransferProtocolHandler {
 		});
 		if landed.is_err() {
 			let _ = tokio::task::spawn_blocking(move || state.discard_file(&grant)).await;
+		} else if let Some(context) = &self.core_context {
+			// A sandboxed inbox may have no filesystem watcher. A folder drop also adds
+			// its top-level directory to the inbox.
+			if let Some(inbox) = grant.destination.parent() {
+				for parent in grant
+					.path
+					.ancestors()
+					.skip(1)
+					.take_while(|p| p.starts_with(inbox))
+				{
+					context.ephemeral_cache().invalidate_path(parent);
+				}
+			}
 		}
 		landed
 	}

@@ -122,6 +122,24 @@ describe("Wingdrop offers", () => {
 });
 
 describe("Wingdrop recovery", () => {
+	test("refreshes a previously opened inbox once for each new completion, including a missed event", async () => {
+		const refreshes = watchRefreshes();
+		const directories = { queryKey: ["query:files.directory_listing"] };
+		try {
+			await show(drop("a", "completed"));
+			refreshes.mockClear();
+			await show(drop("a", "completed"), drop("b", "receiving"));
+			expect(refreshes).not.toHaveBeenCalledWith(directories);
+			await show(drop("a", "completed"), drop("b", "completed"));
+			expect(refreshes).toHaveBeenCalledWith(directories);
+			refreshes.mockClear();
+			await show(drop("b", "completed"), drop("a", "completed"));
+			expect(refreshes).not.toHaveBeenCalledWith(directories);
+		} finally {
+			refreshes.mockRestore();
+		}
+	});
+
 	test("reads offers again after subscribing, on events and when the app returns", async () => {
 		const refreshes = watchRefreshes();
 		try {

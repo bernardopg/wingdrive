@@ -21,18 +21,19 @@ Prerequisites: [NET-005](NET-005-wingdrop-paired-devices.md).
 
 ## Acceptance test
 
-- [ ] With two paired senders and one trusted, only the trusted one skips the prompt. Revoking returns it to the prompt for the next offer.
+- [x] With two paired senders and one trusted, only the trusted one skips the prompt. Revoking returns it to the prompt for the next offer.
 - [ ] A grant survives a restart and does not survive unpairing, pairing again or a changed node identity. An unreadable grant store trusts nobody.
 - [ ] A profile that had the global `auto_accept` on does not trust any device silently after the upgrade, and the user is told what changed.
 - [ ] A trusted sender cannot write outside the reserved paths, exceed the offered size or count, or read, list or delete files.
 
 ## Current state
 
-`WingdropConfig` in `core/src/config/app_config.rs` has one `auto_accept` switch for every paired device, applied in
-`handle_wingdrop_message`. It is off by default. There is no choice per device.
+PR #776 stores encrypted grants on the receiver, tied to the keys of the pairing. A sender cannot grant itself permission.
+The older global setting still takes precedence. Migrating existing installations and removing the global switch remain open.
 
-An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked. It adds `core/src/service/wingdrop/trust.rs`, which stores grants encrypted with the device key, bound to the
-pairing, and never synced.
+On 2026-12-22, Android build `5930a9d5b` accepted a desktop file without prompting after the user-facing confirmation.
+The server still prompted. After revocation the next desktop offer prompted too. Both manual refusals stopped the sends.
+The phone was left on manual approval.
 
 ## Technical design
 

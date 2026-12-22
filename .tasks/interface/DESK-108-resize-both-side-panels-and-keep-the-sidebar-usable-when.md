@@ -25,10 +25,8 @@ The user drags the edge of the left sidebar and of the right Inspector, as in th
 
 ## Current state
 
-At 3.17.0 the sidebar is `w-[220px] min-w-[176px] max-w-[300px]`, the shell reserves fixed widths, and the Inspector is
-280 px. Neither edge can be dragged. The bottom row holds more buttons than fit comfortably.
-
-An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked.
+PR #776 adds draggable panels, width limits and an overflow menu for the lower sidebar. Tests cover keyboard
+resizing, the stored widths and access to the toolbar. Keep native window and frame timing checks separate.
 
 ## Technical design
 

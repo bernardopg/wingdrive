@@ -28,10 +28,9 @@ Prerequisites: [NET-010](../core/NET-010-trust-chosen-devices-to-send-without-a-
 
 ## Current state
 
-In 3.17.0 the row shows a green or grey dot, a short tap does nothing and a long press unpairs. The screen folder
-`apps/mobile/src/screens/device` exists and should be checked for reuse before adding another screen.
-
-An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked. It holds a status indicator and an actions sheet only.
+In PR #776 a tap on a network row opens DeviceScreen. It displays connection status, actions, alerts, transfer results,
+information and a local WingDrop permission. On the Moto G7 the tap, send action, trust confirmation and revocation
+worked in Portuguese. Both phones still need the full accessibility pass.
 
 ## Technical design
 

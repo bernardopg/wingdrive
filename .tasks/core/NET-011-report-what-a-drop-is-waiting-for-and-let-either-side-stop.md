@@ -28,11 +28,9 @@ Prerequisites: [NET-005](NET-005-wingdrop-paired-devices.md).
 
 ## Current state
 
-`core/src/ops/network/wingdrop/job.rs` reports progress `0.0` with "Waiting for {receiver} to accept" for up to five
-minutes, and clients render it as 0%. `network.wingdrop.cancel` covers incoming drops only. `network.wingdrop.pending`
-lists unanswered offers, not active or ended ones.
-
-An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked.
+PR #776 adds `network.wingdrop.incoming`, per-drop progress and recent outcomes. The sender reports acceptance even
+before the first byte. On 2026-12-22 Android build `5930a9d5b` showed that the server was waiting for approval and completed
+the send after CLI acceptance. The desktop and phone component tests also distinguish waiting from sending.
 
 ## Technical design
 

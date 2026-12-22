@@ -28,11 +28,9 @@ Prerequisites: [NET-010](../core/NET-010-trust-chosen-devices-to-send-without-a-
 
 ## Current state
 
-`WingdropOffers.tsx` shows the prompt in desktop and web, and closing it declines the offer. The Wingdrop window sends to
-paired devices and runs the unpaired flow of [NET-003](../core/NET-003-wingdrop-protocol.md). The settings page has the global switch that [NET-010](../core/NET-010-trust-chosen-devices-to-send-without-a-prompt.md) removes. There is no
-list of drops being received.
-
-An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked.
+PR #776 adds incoming transfers and device permissions to the shared interface. The Escape test closes a prompt,
+opens it again from Review and verifies that only an explicit decline rejects the offer. Check native notifications and
+two simultaneous clients separately.
 
 ## Technical design
 

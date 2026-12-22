@@ -106,9 +106,13 @@ export function WingdropGate() {
 	const previousDrops = useRef<WingdropIncoming[] | undefined>(undefined);
 	useEffect(() => {
 		if (!drops) return;
+		const completed = new Set(previousDrops.current?.filter((drop) => drop.state === "completed").map((drop) => drop.offer.id));
+		if (drops.some((drop) => drop.state === "completed" && !completed.has(drop.offer.id))) {
+			void queryClient.invalidateQueries({ queryKey: ["query:files.directory_listing"] });
+		}
 		useWingdropStore.getState().notify(incomingNotices(previousDrops.current, drops));
 		previousDrops.current = drops;
-	}, [drops]);
+	}, [drops, queryClient]);
 
 	// Says how each send ended, once, and removes the copies it was made from.
 	const reported = useRef(new Set<string>());

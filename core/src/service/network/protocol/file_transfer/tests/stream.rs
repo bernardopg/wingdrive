@@ -166,15 +166,22 @@ async fn an_accepted_drop_limits_its_sender_even_inside_a_location() {
 	};
 
 	let (first, path) = accept("a.txt");
+	let cache = context.ephemeral_cache();
+	cache.mark_indexing_complete(&inbox, crate::ops::indexing::IndexScope::Current);
 	// The inbox is a library location too, which alone would allow the rest.
 	handler.set_allowed_paths(vec![inbox.clone()]);
 	let error = error_text(push(&handler, phone, &path, b"1234", 4).await);
 	assert!(error.contains("larger than offered"), "{error}");
+	assert!(cache.is_indexed(&inbox));
 	assert!(matches!(
 		push(&handler, phone, &path, b"123", 3).await,
 		Some(FileTransferMessage::TransferFinalAck { .. })
 	));
 	assert_eq!(std::fs::read(&path).unwrap(), b"123");
+	assert!(
+		!cache.is_indexed(&inbox),
+		"Show must rescan a previously opened inbox"
+	);
 	let error = error_text(push(&handler, phone, &path, b"456", 3).await);
 	assert!(error.contains("already received"), "{error}");
 	assert_eq!(drops.finish(first, device_id, &[]).unwrap(), [path.clone()]);

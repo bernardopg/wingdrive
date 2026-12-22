@@ -24,9 +24,9 @@ The Network tab stays still while it keeps itself current. The spinner appears o
 
 ## Current state
 
-`apps/mobile/src/screens/network/NetworkScreen.tsx` polls two queries every 5 s and passes
-`status.isRefetching || devices.isRefetching` to `RefreshControl`, so every automatic refresh shows the spinner. This matches
-the reported flicker on both phones. It was found by reading the code and not confirmed on a device.
+Version 3.17.0 bound RefreshControl to background status and device reads. PR #776 separates a manual pull
+from those reads. The component tests cover automatic reads, failed reads and a manual pull. The physical time and
+frame checks are separate acceptance criteria.
 
 ## Technical design
 
