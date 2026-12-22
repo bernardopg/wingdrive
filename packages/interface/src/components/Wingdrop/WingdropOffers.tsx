@@ -162,28 +162,31 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 	const answer = async (accept: boolean) => {
 		if (answered.current || settled.has(offer.id)) return false;
 		answered.current = true;
-		settled.add(offer.id);
 		try {
 			await respond.mutateAsync({drop_id: offer.id, accept});
+			settled.add(offer.id);
 			return true;
 		} catch (error) {
+			answered.current = false;
 			toast.error(t('wingdrop.answerFailed', {error: error instanceof Error ? error.message : String(error)}));
 			return false;
 		}
 	};
 
-	// Closing the prompt any other way (Escape, clicking outside) declines it.
-	useEffect(
-		() => {
-			closers.set(offer.id, () => dialogManager.setState(props.id, {open: false}));
-			return () => {
-				closers.delete(offer.id);
-				void answer(false);
-			};
-		},
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[]
-	);
+	useEffect(() => {
+		closers.set(offer.id, () => dialogManager.setState(props.id, {open: false}));
+		return () => {
+			closers.delete(offer.id);
+		};
+	}, [offer.id, props.id]);
+
+	// Escape and outside clicks close the dialog. Effect cleanup can also be a StrictMode replay.
+	const wasOpen = useRef(dialog.state.open);
+	useEffect(() => {
+		const closed = wasOpen.current && !dialog.state.open;
+		wasOpen.current = dialog.state.open;
+		if (closed) void answer(false);
+	});
 
 	const shownItems = offer.items.slice(0, 5);
 	// Only a paired device this daemon can trust, and that is not trusted yet.
@@ -198,9 +201,9 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 			ctaLabel={t('wingdrop.accept')}
 			closeLabel={t('wingdrop.decline')}
 			onSubmit={form.handleSubmit(async () => {
-				const accepted = await answer(true);
+				if (!(await answer(true))) return;
 				dialogManager.setState(props.id, {open: false});
-				if (accepted && trust) await save(offer.from_device_id, offer.from_device_name, true);
+				if (trust) await save(offer.from_device_id, offer.from_device_name, true);
 			})}
 			onCancelled={() => void answer(false)}
 			formClassName="!min-w-[380px] !max-w-[420px]"

@@ -7,6 +7,7 @@ import {
 	click,
 	fakeDaemon,
 	mount,
+	press,
 	run,
 	settle,
 	waitFor,
@@ -14,6 +15,7 @@ import {
 	type Answer
 } from '../../__tests__/harness';
 import {afterEach, describe, expect, test} from 'bun:test';
+import {StrictMode} from 'react';
 import type {WingdropIncoming, WingdropOffer, WingdropPeer} from '@wingdrive/ts-client';
 
 const {Dialogs, Toaster} = await import('@wingdrive/primitives');
@@ -138,6 +140,49 @@ describe('TrustedDevices', () => {
 });
 
 describe('WingdropOffers', () => {
+	test('keeps a failed acceptance open for another answer', async () => {
+		const daemon = daemonWith([], {
+			[RESPOND]: (input: unknown) => {
+				if ((input as {accept: boolean}).accept) throw new Error('Disk full');
+				return {destinations: []};
+			}
+		});
+		await mount(page(<WingdropOffers />), {daemon});
+		const received = offer();
+		await run(() => daemon.emit({WingdropOffered: {offer: received}}));
+		await waitForText('Phone wants to send you files');
+		await click(button('Accept'));
+		await waitForText('Disk full');
+		await click(button('Decline'));
+		await waitFor(() => daemon.callsTo(RESPOND).length === 2, 'decline after a failed accept');
+		expect(daemon.callsTo(RESPOND)[1]).toEqual({drop_id: received.id, accept: false});
+	});
+
+	test('Escape declines exactly once', async () => {
+		const daemon = daemonWith([]);
+		await mount(page(<WingdropOffers />), {daemon});
+		const received = offer();
+		await run(() => daemon.emit({WingdropOffered: {offer: received}}));
+		await waitForText('Phone wants to send you files');
+		await press(document.activeElement ?? document.body, 'Escape', {code: 'Escape'});
+		await waitFor(() => daemon.callsTo(RESPOND).length, 'decline');
+		await settle();
+		expect(daemon.callsTo(RESPOND)).toEqual([{drop_id: received.id, accept: false}]);
+	});
+
+	test('StrictMode effect replay never answers for the user', async () => {
+		const daemon = daemonWith([]);
+		await mount(<StrictMode>{page(<WingdropOffers />)}</StrictMode>, {daemon});
+		const received = offer();
+		await run(() => daemon.emit({WingdropOffered: {offer: received}}));
+		await waitForText('Phone wants to send you files');
+		await settle();
+		expect(daemon.callsTo(RESPOND)).toEqual([]);
+		await click(button('Decline'));
+		await waitFor(() => daemon.callsTo(RESPOND).length, 'decline');
+		expect(daemon.callsTo(RESPOND)).toEqual([{drop_id: received.id, accept: false}]);
+	});
+
 	test('asks about an offer and can trust its sender', async () => {
 		const daemon = daemonWith([peer()]);
 		await mount(page(<WingdropOffers />), {daemon});
