@@ -14,7 +14,7 @@ compiler's suggested one-line fix (`extern crate proc_macro;` ->
 
 ## CORE-024 timestamp dependencies
 
-The library sources below match the registry archives. The local manifests omit
+The library sources below come from the registry archives. The local manifests omit
 test and example targets and their development dependencies. Each directory
 contains the upstream MIT license. Retire each patch when the corresponding
 upstream release stops enabling chrono implicitly.
@@ -25,6 +25,9 @@ upstream release stops enabling chrono implicitly.
 - [specta-swift 0.0.7](https://github.com/specta-rs/specta/tree/f88ad11c78748e47dd1c66289139f84e8964702a/specta-swift)
   enables chrono04 on Specta. The exporter uses the string representation
   supplied by WingDrive for UTC instants and needs only derive and uuid1.
+  In src/swift.rs, convert_enum_case maps hyphens to underscores before
+  converting the Swift identifier. This preserves the wire value. Verify
+  that NetworkTransport emits `case localOnly = "local-only"` when updating.
 
 Check both edges with `cargo tree --workspace --locked -i chrono` on Linux.
 Check platform-specific dependencies separately with `--target all`.

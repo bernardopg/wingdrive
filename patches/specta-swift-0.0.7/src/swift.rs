@@ -490,6 +490,9 @@ impl NamingConvention {
 
     /// Convert a string to the appropriate naming convention for enum cases.
     pub fn convert_enum_case(&self, name: &str) -> String {
+        // Serde kebab-case values keep their raw spelling on the wire.
+        let normalized = name.replace('-', "_");
+        let name = normalized.as_str();
         let converted = match self {
             Self::PascalCase => self.to_camel_case(name), // Enum cases should be camelCase
             Self::CamelCase => self.to_camel_case(name),
