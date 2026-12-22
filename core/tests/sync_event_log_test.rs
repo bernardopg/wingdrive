@@ -36,10 +36,7 @@ impl EventLogTestHarness {
 
 		// Create snapshot directory
 		let timestamp = wing_core::timestamp::Timestamp::now().format("%Y%m%d_%H%M%S");
-		let snapshot_dir = test_data_alice
-			.path()
-			.join("snapshots")
-			.join(timestamp.to_string());
+		let snapshot_dir = test_data_alice.path().join("snapshots").join(timestamp);
 		fs::create_dir_all(&snapshot_dir).await?;
 
 		// Initialize tracing
