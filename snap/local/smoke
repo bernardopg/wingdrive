@@ -4,18 +4,20 @@ set -euo pipefail
 # Exercise the installed revision on an ephemeral Ubuntu runner.
 home_file=$(mktemp "$HOME/wingdrive-home.XXXXXX")
 hidden_file=$(mktemp "$HOME/.wingdrive-hidden.XXXXXX")
-media_file=$(sudo mktemp /media/wingdrive-usb.XXXXXX)
+media_dir=$(sudo mktemp -d /media/wingdrive-usb.XXXXXX)
+media_file=$media_dir/probe.txt
 wing=(snap run wingdrive.wing --instance snapcheck)
-cleanup() {
+trap '
     "${wing[@]}" stop || true
     rm -f "$home_file" "$hidden_file"
     sudo rm -f "$media_file"
-}
-trap 'cleanup' EXIT
+    sudo rmdir "$media_dir"
+' EXIT
+sudo chown "$(id -u):$(id -g)" "$media_dir"
 printf 'ordinary\n' > "$home_file"
 printf 'private\n' > "$hidden_file"
-printf 'external\n' | sudo tee "$media_file" >/dev/null
-sudo chmod 644 "$media_file"
+printf 'external\n' > "$media_file"
+test "$(cat "$media_file")" = external
 
 read_confined() {
     snap run --shell wingdrive.wing -c "cat \"\$1\"" wing "$1"
