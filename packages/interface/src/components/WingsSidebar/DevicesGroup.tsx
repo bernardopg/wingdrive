@@ -1,12 +1,13 @@
-import { WifiHigh, WifiSlashIcon, Trash } from "@phosphor-icons/react";
-import { useNormalizedQuery, getDeviceIcon, useCoreMutation } from "../../contexts/WingDriveContext";
+import { WifiHigh, WifiSlashIcon } from "@phosphor-icons/react";
+import { useNormalizedQuery, getDeviceIcon } from "../../contexts/WingDriveContext";
 import { targetToUrl, useExplorer } from "../../routes/explorer/context";
 import { WingItem } from "./WingItem";
 import { SortableDynamicList } from "./SortableDynamicList";
 import { GroupHeader } from "./GroupHeader";
 import type { ListLibraryDevicesInput, Device } from "@wingdrive/ts-client";
 import { useTranslation } from "../../i18n";
-import { useWebContextMenuController } from "../../contexts/WebContextMenuContext";
+import { DeviceMenuButton } from "../Devices/DeviceMenuButton";
+import { useDeviceActions } from "../Devices/useDeviceActions";
 
 interface DevicesGroupProps {
 	groupId: string;
@@ -24,7 +25,6 @@ export function DevicesGroup({
 	sortableListeners,
 }: DevicesGroupProps) {
 const { t } = useTranslation("navigation");
-	const webMenu = useWebContextMenuController();
 	const { navigateToView, loadPreferencesForWingItem } = useExplorer();
 
 	// Use normalized query for automatic updates when device events are emitted
@@ -41,56 +41,7 @@ const { t } = useTranslation("navigation");
 		resourceType: "device",
 	});
 
-	// Mutation for unpairing devices
-	const revokeDevice = useCoreMutation("network.device.revoke");
-
-	// Handler for device context menu
-	const handleDeviceContextMenu = (device: Device) => async (e: React.MouseEvent) => {
-		e.preventDefault();
-		e.stopPropagation();
-
-		// Only show context menu for non-current devices
-		if (device.is_current) return;
-
-		// Create context menu items for this device
-		const items = [
-			{
-				icon: Trash,
-                label: t("devices.unpair"),
-				onClick: async () => {
-					await revokeDevice.mutateAsync({
-						device_id: device.id,
-						remove_from_library: false, // Keep device in library
-					});
-				},
-				variant: "default" as const,
-			},
-			{
-				icon: Trash,
-                label: t("devices.remove"),
-				onClick: async () => {
-					await revokeDevice.mutateAsync({
-						device_id: device.id,
-						remove_from_library: true, // Remove from library too
-					});
-				},
-				variant: "danger" as const,
-			},
-		];
-
-		// Show platform-appropriate context menu
-		const wingdrive =
-			(window as any).__WINGDRIVE__;
-		if (wingdrive?.showContextMenu) {
-			// Tauri native menu
-			await wingdrive.showContextMenu(items, {
-				x: e.clientX,
-				y: e.clientY,
-			});
-		} else {
-			webMenu?.show(items, e.clientX, e.clientY);
-		}
-	};
+	const actions = useDeviceActions();
 
 	return (
 		<div>
@@ -133,7 +84,7 @@ const { t } = useTranslation("navigation");
 										navigateToView("device", device.id);
 									}}
 									tabRoute={targetToUrl({ type: "view", view: "device", id: device.id })}
-									onContextMenu={handleDeviceContextMenu(device)}
+									onContextMenu={actions.onContextMenu(device)}
 									allowInsertion={false}
 									isLastItem={index === devices.length - 1}
 									className="text-sidebar-ink-dull"
@@ -156,6 +107,15 @@ const { t } = useTranslation("navigation");
 													/>
 												)}
 										</div>
+									}
+									rightAction={
+										!device.is_current && (
+											<DeviceMenuButton
+												name={device.name}
+												onClick={actions.onMenuButton(device)}
+												className="text-sidebar-ink-faint hover:text-sidebar-ink hover:bg-sidebar-selected/20"
+											/>
+										)
 									}
 								/>
 							);

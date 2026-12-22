@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { useCoreQuery } from "../../contexts/WingDriveContext";
 import { usePlatform } from "../../contexts/PlatformContext";
 import { useTranslation } from "../../i18n";
+import { TrustedDevices } from "../../components/Wingdrop/TrustedDevices";
 import {
   Notice,
   SettingsUnavailable, SettingsHeader,
@@ -164,6 +165,9 @@ export function ServicesSettings() {
           disabled={!config || isSaving || wingdrop?.enabled === false}
           onChange={(value) => save({ wingdrop_auto_accept: value })}
         />
+        {wingdrop?.enabled && wingdrop.auto_accept && (
+          <div className="px-3 py-3 sm:px-4"><Notice tone="warning">{t("services.wingdropAutoAcceptWarning")}</Notice></div>
+        )}
         <SettingsRow label={t("services.wingdropFolder")} hint={t("services.wingdropFolderHint")} controlId={folderId} stacked>
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void saveFolder(folder); }}>
             <input
@@ -189,6 +193,10 @@ export function ServicesSettings() {
             </button>
           </form>
         </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title={t("services.wingdropTrust")} description={t("services.wingdropTrustDescription")}>
+        <TrustedDevices />
       </SettingsSection>
     </div>
   );

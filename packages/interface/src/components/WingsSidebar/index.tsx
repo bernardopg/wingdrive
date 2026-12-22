@@ -40,6 +40,7 @@ import {useSyncCount} from '../SyncMonitor/hooks/useSyncCount';
 import {useSyncMonitor} from '../SyncMonitor/hooks/useSyncMonitor';
 import {AddGroupButton} from './AddGroupButton';
 import {useWingLayout, useWings} from './hooks/useWings';
+import {SidebarToolbar, type ToolbarAction} from './SidebarToolbar';
 import {WingCustomizationPanel} from './WingCustomizationPanel';
 import {FolderTree} from './FolderTree/FolderTree';
 import {sidebarSections} from './reorderItems';
@@ -485,8 +486,50 @@ export const WingsSidebar = memo(function WingsSidebar({
 	const {data: layoutData} = useWingLayout(currentWing?.id ?? null);
 	const layout = layoutData as { wing_items: WingItemType[]; groups: Array<{ group: WingGroupType; items: WingItemType[] }> } | undefined;
 
+	const openSettings = () => {
+		if (!platform.showWindow) {
+			window.open('/settings/general', '_blank');
+			return;
+		}
+		platform
+			.showWindow({type: 'Settings', page: 'general'})
+			.catch((err) => console.error('Failed to open settings:', err));
+	};
+	// Most important first: a narrow sidebar moves the last ones to a menu.
+	const toolbar: ToolbarAction[] = [
+		{id: 'sync', control: <SyncButton />},
+		...(platform.nearby
+			? [
+					{
+						id: 'wingdrop',
+						icon: PaperPlaneTilt,
+						label: t('sidebar.wingdrop'),
+						onSelect: () => void platform.showWindow?.({type: 'Wingdrop'})
+					}
+				]
+			: []),
+		{
+			id: 'jobs',
+			control: (
+				<JobsButton
+					activeJobCount={activeJobCount}
+					hasRunningJobs={hasRunningJobs}
+					jobs={jobs}
+					pause={pause}
+					resume={resume}
+					cancel={cancel}
+					getSpeedHistory={getSpeedHistory}
+					navigate={navigate}
+				/>
+			)
+		},
+		{id: 'settings', icon: GearSix, label: t('sidebar.settings'), onSelect: openSettings},
+		{id: 'trash', icon: Trash, label: t('sidebar.trash'), onSelect: () => navigate('/trash')},
+		{id: 'customize', icon: Palette, label: t('sidebar.customize'), onSelect: () => setCustomizePanelOpen(true)}
+	];
+
 	return (
-		<div className="flex h-full w-[220px] min-w-[176px] max-w-[300px] flex-col bg-transparent p-2">
+		<div className="flex h-full w-full flex-col bg-transparent p-2">
 			<div
 				className={clsx(
 					'flex h-full flex-col overflow-hidden rounded-2xl',
@@ -563,58 +606,7 @@ export const WingsSidebar = memo(function WingsSidebar({
 						)}
 					</div>
 
-					{/* Sync Monitor, Job Manager, Customize & Settings (pinned to bottom) */}
-					<div className={clsx('grid items-center justify-items-center', platform.nearby ? 'grid-cols-6' : 'grid-cols-5')}>
-						<SyncButton />
-						{platform.nearby && (
-							<CircleButton
-								icon={PaperPlaneTilt}
-								title={t('sidebar.wingdrop')}
-								onClick={() => void platform.showWindow?.({type: 'Wingdrop'})}
-							/>
-						)}
-							<JobsButton
-								activeJobCount={activeJobCount}
-								hasRunningJobs={hasRunningJobs}
-								jobs={jobs}
-								pause={pause}
-								resume={resume}
-								cancel={cancel}
-								getSpeedHistory={getSpeedHistory}
-								navigate={navigate}
-							/>
-							<CircleButton
-								icon={Palette}
-								title={t('sidebar.customize')}
-								onClick={() => setCustomizePanelOpen(true)}
-							/>
-						<CircleButton
-							icon={Trash}
-							title={t('sidebar.trash')}
-							onClick={() => navigate('/trash')}
-						/>
-						<CircleButton
-							icon={GearSix}
-							title={t('sidebar.settings')}
-							onClick={() => {
-								if (platform.showWindow) {
-									platform
-										.showWindow({
-											type: 'Settings',
-											page: 'general'
-										})
-										.catch((err) =>
-											console.error(
-												'Failed to open settings:',
-												err
-											)
-										);
-								} else {
-									window.open('/settings/general', '_blank');
-								}
-							}}
-						/>
-					</div>
+					<SidebarToolbar actions={toolbar} />
 				</nav>
 			</div>
 

@@ -1,18 +1,12 @@
-import {GlobalRegistrator} from '@happy-dom/global-registrator';
+import {fakeDaemon} from '../__tests__/harness';
 import {afterEach, beforeEach, expect, it, mock} from 'bun:test';
 import {act} from 'react';
 import type {Root} from 'react-dom/client';
 import {PlatformProvider, type Platform} from '../contexts/PlatformContext';
 import {i18n} from '../i18n';
 
-if (!GlobalRegistrator.isRegistered)
-	GlobalRegistrator.register({url: 'http://localhost/'});
-(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT =
-	true;
-mock.module('../routes/explorer/hooks/useWingdrop', () => ({
-	useWingdrop: () => ({paired: []})
-}));
 const {createRoot} = await import('react-dom/client');
+const {WingDriveProvider} = await import('@wingdrive/ts-client/hooks');
 const {Wingdrop} = await import('./Wingdrop');
 const {validInvitation} = await import('./NearbyTransfer');
 const invitation = 'a'.repeat(64) + '@192.168.1.2:3245';
@@ -75,6 +69,7 @@ beforeEach(async () => {
 	root = createRoot(node);
 	await act(async () =>
 		root.render(
+			<WingDriveProvider client={fakeDaemon({'query:devices.list': []}).client}>
 			<PlatformProvider
 				platform={{
 					platform: 'tauri',
@@ -86,6 +81,7 @@ beforeEach(async () => {
 			>
 				<Wingdrop />
 			</PlatformProvider>
+			</WingDriveProvider>
 		)
 	);
 });

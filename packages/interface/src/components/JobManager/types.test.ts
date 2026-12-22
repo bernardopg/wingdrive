@@ -1,6 +1,9 @@
-import {describe, expect, test} from 'bun:test';
+import {beforeAll, describe, expect, test} from 'bun:test';
 
-import {getJobDisplayName, getJobSubtext, type JobListItem} from './types';
+import {i18n} from '../../i18n';
+import {getJobDisplayName, getJobSubtext, getStatusBadge, isAwaitingAcceptance, type JobListItem} from './types';
+
+beforeAll(() => i18n.changeLanguage('en'));
 
 function job(name: string, actionType?: string, actionInput: unknown = null): JobListItem {
 	return {
@@ -105,4 +108,30 @@ test('indexer cards use translated phases instead of daemon messages', () => {
 			status_message: 'Processing entries (batch 3/8)'
 		})
 	).toBe('Processing entries');
+});
+
+describe('a Wingdrop that waits for an answer', () => {
+	const drop = (overrides: Partial<JobListItem>) =>
+		({...job('wingdrop_send'), status: 'running', progress: 0, ...overrides}) as JobListItem;
+
+	test('is waiting, not at 0%', () => {
+		const waiting = drop({current_phase: 'Waiting', status_message: 'Waiting for Phone to accept'});
+		expect(isAwaitingAcceptance(waiting)).toBe(true);
+		expect(getJobSubtext(waiting)).toBe('Waiting for Phone to accept…');
+		expect(getStatusBadge(waiting)).toBe('Waiting');
+	});
+
+	test('still waits in a reloaded list, which has no phase', () => {
+		expect(getJobSubtext(drop({}))).toBe('Waiting for the other device to accept…');
+	});
+
+	test('sends once the files move', () => {
+		const sending = drop({progress: 0.4, current_phase: 'Sending', status_message: 'photo.jpg to Phone'});
+		expect(isAwaitingAcceptance(sending)).toBe(false);
+		expect(getJobSubtext(sending)).toBe('Sending photo.jpg to Phone');
+	});
+
+	test('another job at zero is not waiting', () => {
+		expect(isAwaitingAcceptance({...drop({}), name: 'file_copy'})).toBe(false);
+	});
 });

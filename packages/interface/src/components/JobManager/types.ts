@@ -18,6 +18,32 @@ export const CARD_HEIGHT = 72; // px
 export const STATUS_DOT_SIZE = 8; // px
 export const PROGRESS_BAR_HEIGHT = 12; // px
 
+/** The job that offers files to a paired device and then sends them. */
+export const WINGDROP_SEND = "wingdrop_send";
+
+/**
+ * Whether a Wingdrop still waits for the other device to accept. Its progress is zero for
+ * up to five minutes then, which is no sign of a stuck transfer. A reloaded job list has no
+ * phase until the next progress report, so zero alone counts as well.
+ */
+export function isAwaitingAcceptance(job: Pick<JobListItem, "name" | "status" | "progress" | "current_phase">): boolean {
+  if (job.name !== WINGDROP_SEND || job.status !== "running") return false;
+  return job.current_phase ? job.current_phase === "Waiting" : !job.progress;
+}
+
+/** The core words these messages in English: "Waiting for X to accept", "photo.jpg to X". */
+function wingdropMessage(job: JobListItem): string | undefined {
+  if (job.name !== WINGDROP_SEND) return;
+  if (isAwaitingAcceptance(job)) {
+    const name = job.status_message?.match(/^Waiting for (.+) to accept$/)?.[1];
+    return name
+      ? i18n.t("dialogs:wingdrop.waitingFor", { name })
+      : i18n.t("dialogs:wingdrop.waitingForDevice");
+  }
+  const [, file, name] = job.status_message?.match(/^(.+) to (.+)$/) ?? [];
+  return file && name ? i18n.t("dialogs:jobs.wingdropSending", { file, name }) : i18n.t("dialogs:wingdrop.sending");
+}
+
 /**
  * Name of a job that carries no action context: jobs started by the daemon itself, and jobs
  * recorded before their action passed one.
@@ -32,6 +58,8 @@ function getJobFallbackName(name: string): string {
       return i18n.t("dialogs:jobs.copyingFiles");
     case "delete_files":
       return i18n.t("dialogs:jobs.deletingFiles");
+    case WINGDROP_SEND:
+      return i18n.t("dialogs:jobs.wingdropSend");
     default:
       return name
         .split("_")
@@ -145,6 +173,8 @@ export function getJobSubtext(job: JobListItem): string {
     case "running": {
       const phase = indexingPhase(job);
       if (phase) return phase;
+      const wingdrop = wingdropMessage(job);
+      if (wingdrop) return wingdrop;
       if (job.status_message) return job.status_message;
       if (job.current_phase) return job.current_phase;
       if (job.current_path) {
@@ -174,6 +204,7 @@ export function getJobSubtext(job: JobListItem): string {
  * Gets the status badge text (shown on the right side)
  */
 export function getStatusBadge(job: JobListItem): string {
+  if (isAwaitingAcceptance(job)) return i18n.t("dialogs:jobs.waiting");
   switch (job.status) {
     case "running":
       return `${Math.round((job.progress ?? 0) * 100)}%`;

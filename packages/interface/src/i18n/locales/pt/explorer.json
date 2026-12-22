@@ -197,7 +197,8 @@
 		"sendWithWingdrop": "Enviar com Wingdrop",
 		"uploadToGooglePhotos": "Enviar para o Google Fotos",
 		"openInBrowser": "Abrir no navegador",
-		"uploadFiles": "Enviar arquivos para cá…"
+		"uploadFiles": "Enviar arquivos para cá…",
+		"wingdropOffline": "{{name}} (desconectado)"
 	},
 	"sort": {
 		"dateTaken": "Data da captura",
@@ -601,7 +602,13 @@
 		"failed": "Falha no Wingdrop: {{error}}",
 		"sendCancelled": "Wingdrop cancelado",
 		"sent_one": "{{count}} item enviado para {{name}}",
-		"sent_other": "{{count}} itens enviados para {{name}}"
+		"sent_other": "{{count}} itens enviados para {{name}}",
+		"offering": "Oferecendo arquivos a {{name}}…",
+		"sending_one": "Enviando {{count}} item para {{name}}…",
+		"sending_other": "Enviando {{count}} itens para {{name}}…",
+		"cancel": "Cancelar",
+		"cancelFailed": "Não foi possível cancelar a transferência",
+		"stillRunning": "A transferência para {{name}} ainda está em andamento. Acompanhe na lista de tarefas."
 	},
 	"filterBar": {
 		"placeholder": "Filtrar esta pasta",

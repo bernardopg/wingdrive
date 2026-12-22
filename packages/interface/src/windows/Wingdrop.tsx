@@ -1,5 +1,6 @@
 import {
 	CheckCircle,
+	HourglassMedium,
 	DownloadSimple,
 	PaperPlaneTilt,
 	Spinner,
@@ -11,18 +12,25 @@ import type {Device} from '@wingdrive/ts-client';
 import {useMemo, useState} from 'react';
 import {usePlatform} from '../contexts/PlatformContext';
 import {useTranslation} from '../i18n';
-import {useWingdrop} from '../routes/explorer/hooks/useWingdrop';
+import {IncomingDrops} from '../components/Wingdrop/IncomingDrops';
+import {TrustedDevices} from '../components/Wingdrop/TrustedDevices';
+import {
+	useWingdrop,
+	type WingdropOutcome,
+	type WingdropStage
+} from '../routes/explorer/hooks/useWingdrop';
 import {NearbyTransfer} from './NearbyTransfer';
 
 interface WingdropProps {
 	onClose?: () => void;
 }
 
-type SendState =
-	| {status: 'sending'}
-	| {status: 'completed'}
-	| {status: 'cancelled'}
-	| {status: 'failed'; error: string};
+type SendState = {status: 'offering'} | WingdropStage | WingdropOutcome;
+
+/** Whether the drop has not ended, so the device takes no other one from here. */
+function isActive(state: SendState | undefined) {
+	return state?.status === 'offering' || state?.status === 'waiting' || state?.status === 'sending';
+}
 
 function initials(name: string) {
 	return (
@@ -119,7 +127,7 @@ export function Wingdrop({onClose}: WingdropProps) {
 function PairedDevices() {
 	const {t} = useTranslation('dialogs');
 	const platform = usePlatform();
-	const {paired, sendPaths} = useWingdrop();
+	const {paired, sendPaths, cancelSend} = useWingdrop();
 	const [states, setStates] = useState<Record<string, SendState>>({});
 
 	const devices = useMemo(
@@ -130,9 +138,12 @@ function PairedDevices() {
 		[paired]
 	);
 
+	const update = (id: string, state: SendState) =>
+		setStates((states) => ({...states, [id]: state}));
+
 	const choose = async (device: Device) => {
 		if (!device.is_connected || !platform.openFilePickerDialog) return;
-		if (states[device.id]?.status === 'sending') return;
+		if (isActive(states[device.id])) return;
 		const picked = await platform.openFilePickerDialog({
 			title: t('wingdrop.chooseFiles', {name: device.name}),
 			multiple: true
@@ -141,88 +152,154 @@ function PairedDevices() {
 			Array.isArray(picked) ? picked : picked ? [picked] : []
 		).filter(Boolean);
 		if (files.length === 0) return;
-		setStates((s) => ({...s, [device.id]: {status: 'sending'}}));
+		update(device.id, {status: 'offering'});
 		const outcome = await sendPaths(
 			device,
 			// The daemon resolves the `local` slug to this device.
-			files.map((path) => ({Physical: {device_slug: 'local', path}}))
+			files.map((path) => ({Physical: {device_slug: 'local', path}})),
+			(stage) => update(device.id, stage)
 		);
-		setStates((s) => ({...s, [device.id]: outcome}));
-	};
-
-	const caption = (device: Device) => {
-		const state = states[device.id];
-		if (state?.status === 'sending') return t('wingdrop.sending');
-		if (state?.status === 'completed') return t('wingdrop.delivered');
-		if (state?.status === 'cancelled') return t('wingdrop.notDelivered');
-		if (state?.status === 'failed') return state.error;
-		return t(device.is_connected ? 'wingdrop.online' : 'wingdrop.offline');
+		update(device.id, outcome);
 	};
 
 	return (
-		<div className="border-app-line bg-app-box rounded-xl border p-5">
-			{devices.length === 0 ? (
-				<div className="py-6 text-center">
-					<Users size={40} className="text-ink-faint mx-auto mb-3" />
-					<h2 className="font-semibold">{t('wingdrop.noDevices')}</h2>
-					<p className="text-ink-dull mx-auto mt-2 max-w-xs text-sm">
-						{t('wingdrop.pairFirst')}
-					</p>
-				</div>
-			) : (
-				<>
-					<p className="text-ink-dull mb-3 text-sm">
-						{t('wingdrop.pickDevice')}
-					</p>
-					{devices.map((device) => {
-						const state = states[device.id];
-						return (
-							<button
-								key={device.id}
-								type="button"
-								disabled={
-									!device.is_connected ||
-									state?.status === 'sending'
-								}
-								className="hover:enabled:bg-app-hover flex w-full items-center gap-3 rounded-lg p-2 text-left disabled:opacity-60"
-								onClick={() => void choose(device)}
-							>
-								<span className="text-accent bg-accent/10 flex size-10 shrink-0 items-center justify-center rounded-full font-semibold">
-									{state?.status === 'sending' ? (
-										<Spinner
-											className="animate-spin"
-											size={20}
-										/>
-									) : state?.status === 'completed' ? (
-										<CheckCircle size={22} />
-									) : state?.status === 'failed' ? (
-										<WarningCircle
-											size={22}
-											className="text-status-error"
-										/>
-									) : (
-										initials(device.name)
-									)}
-								</span>
-								<span className="min-w-0 flex-1">
-									<span className="block truncate text-sm font-medium">
-										{device.name}
-									</span>
-									<span
-										className="text-ink-dull block truncate text-xs"
-										title={caption(device)}
-									>
-										{caption(device)}
-									</span>
-								</span>
-								{device.is_connected && (
-									<PaperPlaneTilt className="text-ink-dull size-4" />
-								)}
-							</button>
-						);
-					})}
-				</>
+		<div className="space-y-3">
+			<IncomingDrops />
+			<div className="border-app-line bg-app-box rounded-xl border p-5">
+				{devices.length === 0 ? (
+					<div className="py-6 text-center">
+						<Users size={40} className="text-ink-faint mx-auto mb-3" />
+						<h2 className="font-semibold">{t('wingdrop.noDevices')}</h2>
+						<p className="text-ink-dull mx-auto mt-2 max-w-xs text-sm">
+							{t('wingdrop.pairFirst')}
+						</p>
+					</div>
+				) : (
+					<>
+						<p className="text-ink-dull mb-3 text-sm">
+							{t('wingdrop.pickDevice')}
+						</p>
+						<ul className="space-y-1">
+							{devices.map((device) => (
+								<SendTarget
+									key={device.id}
+									device={device}
+									state={states[device.id]}
+									onChoose={() => void choose(device)}
+									onCancel={(jobId) => void cancelSend(jobId)}
+								/>
+							))}
+						</ul>
+					</>
+				)}
+			</div>
+			{devices.length > 0 && (
+				<section aria-labelledby="wingdrop-trust" className="border-app-line bg-app-box rounded-xl border">
+					<div className="border-app-line border-b px-4 py-3">
+						<h2 id="wingdrop-trust" className="text-sm font-semibold">{t('wingdrop.trust.title')}</h2>
+						<p className="text-ink-dull mt-0.5 text-xs">{t('wingdrop.trust.description')}</p>
+					</div>
+					<TrustedDevices />
+				</section>
 			)}
 		</div>
+	);
+}
+
+function SendTarget({
+	device,
+	state,
+	onChoose,
+	onCancel
+}: {
+	device: Device;
+	state?: SendState;
+	onChoose: () => void;
+	onCancel: (jobId: string) => void;
+}) {
+	const {t} = useTranslation('dialogs');
+	const active = isActive(state);
+	const percent = state?.status === 'sending' ? Math.round(state.fraction * 100) : 0;
+	const caption = () => {
+		switch (state?.status) {
+			case 'offering':
+				return t('wingdrop.offering');
+			case 'waiting':
+				return t('wingdrop.waitingFor', {name: device.name});
+			case 'sending':
+				return t('wingdrop.sendingPercent', {percent});
+			case 'completed':
+				return t('wingdrop.delivered');
+			case 'cancelled':
+				return t('wingdrop.notDelivered');
+			case 'unknown':
+				return t('wingdrop.stillRunning');
+			case 'failed':
+				return state.error;
+			default:
+				return t(device.is_connected ? 'wingdrop.online' : 'wingdrop.offline');
+		}
+	};
+
+	return (
+		<li className="flex items-center gap-2">
+			<button
+				type="button"
+				disabled={!device.is_connected || active}
+				className={`hover:enabled:bg-app-hover focus-visible:ring-accent flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left outline-none focus-visible:ring-2 ${active ? '' : 'disabled:opacity-60'}`}
+				onClick={onChoose}
+			>
+				<span className="text-accent bg-accent/10 flex size-10 shrink-0 items-center justify-center rounded-full font-semibold">
+					{state?.status === 'waiting' ? (
+						<HourglassMedium size={20} />
+					) : active ? (
+						<Spinner className="animate-spin" size={20} />
+					) : state?.status === 'completed' ? (
+						<CheckCircle size={22} />
+					) : state?.status === 'failed' ? (
+						<WarningCircle size={22} className="text-status-error" />
+					) : (
+						initials(device.name)
+					)}
+				</span>
+				<span className="min-w-0 flex-1">
+					<span className="block truncate text-sm font-medium">
+						{device.name}
+					</span>
+					{/* An error is read in full; every other state fits one line. */}
+					<span
+						role="status"
+						className={`block text-xs ${state?.status === 'failed' ? 'text-status-error [overflow-wrap:anywhere]' : 'text-ink-dull truncate'}`}
+					>
+						{caption()}
+					</span>
+					{state?.status === 'sending' && (
+						<span
+							role="progressbar"
+							aria-label={t('wingdrop.sendingTo', {name: device.name})}
+							aria-valuemin={0}
+							aria-valuemax={100}
+							aria-valuenow={percent}
+							className="bg-app-line/50 mt-1.5 block h-1 overflow-hidden rounded-full"
+						>
+							<span className="bg-accent block h-full" style={{width: `${percent}%`}} />
+						</span>
+					)}
+				</span>
+				{device.is_connected && !active && (
+					<PaperPlaneTilt className="text-ink-dull size-4 shrink-0" />
+				)}
+			</button>
+			{(state?.status === 'waiting' || state?.status === 'sending') && (
+				<button
+					type="button"
+					aria-label={t('wingdrop.cancelSend', {name: device.name})}
+					className="border-app-line hover:bg-app-hover shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
+					onClick={() => onCancel(state.jobId)}
+				>
+					{t('common.cancel')}
+				</button>
+			)}
+		</li>
 	);
 }

@@ -6,6 +6,7 @@ import {
   Database,
   Sparkle,
   CheckCircle,
+  PaperPlaneTilt,
 } from "@phosphor-icons/react";
 import { motion, AnimatePresence } from "framer-motion";
 import type { JobListItem } from "../types";
@@ -50,6 +51,9 @@ function getJobIcon(jobName: string) {
   }
   if (jobName.includes("copy") || jobName.includes("move")) {
     return Files;
+  }
+  if (jobName === "wingdrop_send") {
+    return PaperPlaneTilt;
   }
   if (jobName.includes("delete")) {
     return FolderOpen;

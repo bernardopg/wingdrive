@@ -1,0 +1,220 @@
+/** Receiving with Wingdrop: the prompt, trusted devices and files on their way in. */
+import {
+	allByRole,
+	button,
+	byRole,
+	cleanup,
+	click,
+	fakeDaemon,
+	mount,
+	run,
+	settle,
+	waitFor,
+	waitForText,
+	type Answer
+} from '../../__tests__/harness';
+import {afterEach, describe, expect, test} from 'bun:test';
+import type {WingdropIncoming, WingdropOffer, WingdropPeer} from '@wingdrive/ts-client';
+
+const {Dialogs, Toaster} = await import('@wingdrive/primitives');
+const {WingdropOffers} = await import('./WingdropOffers');
+const {TrustedDevices} = await import('./TrustedDevices');
+const {IncomingDrops} = await import('./IncomingDrops');
+
+const PEERS = 'query:network.wingdrop.peers';
+const TRUST = 'action:network.wingdrop.trust.input';
+const RESPOND = 'action:network.wingdrop.respond.input';
+
+afterEach(cleanup);
+
+const peer = (overrides: Partial<WingdropPeer> = {}): WingdropPeer => ({
+	device_id: 'phone',
+	device_name: 'Phone',
+	is_connected: true,
+	auto_accept: false,
+	auto_accept_since: null,
+	...overrides
+});
+let nextOffer = 0;
+const offer = (overrides: Partial<WingdropOffer> = {}): WingdropOffer => ({
+	id: `offer-${++nextOffer}`,
+	from_device_id: 'phone',
+	from_device_name: 'Phone',
+	items: [{name: 'photo.jpg', size: 2048, is_dir: false} as WingdropOffer['items'][number]],
+	total_bytes: 2048,
+	file_count: 1,
+	expires_at: '2026-12-22T00:00:00Z',
+	auto_accepted: false,
+	...overrides
+});
+const config = (wingdrop: object = {}) => ({
+	wingdrop: {enabled: true, auto_accept: false, destination: null, effective_destination: '/home/user/Downloads', ...wingdrop}
+});
+
+/** A daemon with one paired phone that keeps the switch it is given. */
+function daemonWith(peers: WingdropPeer[], answers: Record<string, Answer> = {}) {
+	let current = peers;
+	return fakeDaemon({
+		[PEERS]: () => current,
+		[TRUST]: (input: unknown) => {
+			const {device_id, auto_accept} = input as {device_id: string; auto_accept: boolean};
+			current = current.map((item) => (item.device_id === device_id ? {...item, auto_accept} : item));
+			return current.find((item) => item.device_id === device_id);
+		},
+		[RESPOND]: {destinations: []},
+		'query:network.wingdrop.pending': [],
+		'query:config.app.get': config(),
+		...answers
+	});
+}
+
+const page = (child: React.ReactNode) => (
+	<>
+		{child}
+		<Dialogs />
+		<Toaster />
+	</>
+);
+const trustSwitch = () => byRole('switch', 'Accept files from Phone automatically');
+
+describe('TrustedDevices', () => {
+	test('asks before it trusts a device, and does nothing when you cancel', async () => {
+		const daemon = daemonWith([peer()]);
+		await mount(page(<TrustedDevices />), {daemon});
+		await waitForText('Asks you each time');
+		await click(trustSwitch());
+		await waitForText('Its files are saved in /home/user/Downloads without asking');
+		await click(button('Cancel'));
+		expect(daemon.callsTo(TRUST)).toEqual([]);
+		expect(trustSwitch().getAttribute('aria-checked')).toBe('false');
+	});
+
+	test('trusts a device once you confirm', async () => {
+		const daemon = daemonWith([peer()]);
+		await mount(page(<TrustedDevices />), {daemon});
+		await waitForText('Asks you each time');
+		await click(trustSwitch());
+		await click(await waitFor(() => allByRole('button', 'Accept automatically')[0]));
+		await waitForText('Accepted automatically');
+		expect(daemon.callsTo(TRUST)).toEqual([{device_id: 'phone', auto_accept: true}]);
+		expect(trustSwitch().getAttribute('aria-checked')).toBe('true');
+	});
+
+	test('revokes at once, also while the global switch accepts everything', async () => {
+		const daemon = daemonWith([peer({auto_accept: true})], {'query:config.app.get': config({auto_accept: true})});
+		await mount(page(<TrustedDevices />), {daemon});
+		await waitForText('so files are saved without asking whatever you choose here');
+		await click(trustSwitch());
+		await waitForText('Asks you each time');
+		expect(daemon.callsTo(TRUST)).toEqual([{device_id: 'phone', auto_accept: false}]);
+		expect((trustSwitch() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	test('keeps the switch and shows the error when the daemon refuses', async () => {
+		const daemon = daemonWith([peer({auto_accept: true})], {
+			[TRUST]: () => {
+				throw new Error('storage failure');
+			}
+		});
+		await mount(page(<TrustedDevices />), {daemon});
+		await waitForText('Accepted automatically');
+		await click(trustSwitch());
+		await waitForText('Could not change this for Phone: storage failure');
+		expect(trustSwitch().getAttribute('aria-checked')).toBe('true');
+	});
+
+	test('says so when the devices cannot be read', async () => {
+		const daemon = daemonWith([], {
+			[PEERS]: () => {
+				throw new Error('networking not running');
+			}
+		});
+		await mount(page(<TrustedDevices />), {daemon});
+		await waitForText('Could not load the devices: networking not running');
+		daemon.answer(PEERS, [peer()]);
+		await click(button('Try again'));
+		await waitForText('Asks you each time');
+	});
+});
+
+describe('WingdropOffers', () => {
+	test('asks about an offer and can trust its sender', async () => {
+		const daemon = daemonWith([peer()]);
+		await mount(page(<WingdropOffers />), {daemon});
+		const received = offer();
+		await run(() => daemon.emit({WingdropOffered: {offer: received}}));
+		await waitForText('Phone wants to send you files');
+		const always = await waitFor(() => allByRole('checkbox')[0]);
+		await click(always);
+		await waitForText('Anyone who can use that device can send you files');
+		await click(button('Accept'));
+		await waitFor(() => daemon.callsTo(TRUST).length, 'trust');
+		expect(daemon.callsTo(RESPOND)).toEqual([{drop_id: received.id, accept: true}]);
+		expect(daemon.callsTo(TRUST)).toEqual([{device_id: 'phone', auto_accept: true}]);
+	});
+
+	test('accepting without the checkbox trusts nobody', async () => {
+		const daemon = daemonWith([peer()]);
+		await mount(page(<WingdropOffers />), {daemon});
+		await run(() => daemon.emit({WingdropOffered: {offer: offer()}}));
+		await waitForText('Phone wants to send you files');
+		await click(button('Accept'));
+		await waitFor(() => daemon.callsTo(RESPOND).length, 'answer');
+		await settle();
+		expect(daemon.callsTo(TRUST)).toEqual([]);
+	});
+
+	test('an offer accepted on arrival shows a toast and no prompt', async () => {
+		const daemon = daemonWith([peer({auto_accept: true})]);
+		await mount(page(<WingdropOffers />), {daemon});
+		const received = offer({auto_accepted: true});
+		await run(() => daemon.emit({WingdropOffered: {offer: received}}));
+		await waitForText('Receiving 1 file from Phone, accepted automatically');
+		await run(() => daemon.emit({WingdropUpdated: {drop_id: received.id, status: {status: 'accepted'}}}));
+		expect(allByRole('dialog')).toEqual([]);
+		expect(daemon.callsTo(RESPOND)).toEqual([]);
+		await run(() =>
+			daemon.emit({WingdropUpdated: {drop_id: received.id, status: {status: 'completed', paths: ['/tmp/photo.jpg']}}})
+		);
+		await waitForText('Received 1 file from Phone');
+	});
+});
+
+describe('IncomingDrops', () => {
+	const incoming = (overrides: Partial<WingdropIncoming>): WingdropIncoming => ({
+		offer: offer(),
+		state: 'receiving',
+		reason: null,
+		destinations: [],
+		received_files: 0,
+		received_bytes: 512,
+		...overrides
+	});
+
+	test('shows progress and stops a drop', async () => {
+		const drop = incoming({});
+		const daemon = fakeDaemon({
+			'query:network.wingdrop.incoming': [drop],
+			'action:network.wingdrop.cancel.input': {cancelled: true}
+		});
+		await mount(<IncomingDrops />, {daemon});
+		const bar = await waitFor(() => allByRole('progressbar', 'Receiving from Phone')[0]);
+		expect(bar.getAttribute('aria-valuenow')).toBe('25');
+		await click(button('Stop'));
+		expect(daemon.callsTo('action:network.wingdrop.cancel.input')).toEqual([{drop_id: drop.offer.id}]);
+	});
+
+	test('says why a drop ended', async () => {
+		const daemon = fakeDaemon({
+			'query:network.wingdrop.incoming': [incoming({state: 'cancelled', reason: 'The sending device stopped responding'})]
+		});
+		await mount(<IncomingDrops />, {daemon});
+		await waitForText('Stopped: the other device stopped responding');
+		expect(allByRole('progressbar')).toEqual([]);
+	});
+
+	test('takes no room without drops', async () => {
+		const view = await mount(<IncomingDrops />, {daemon: fakeDaemon({'query:network.wingdrop.incoming': []})});
+		expect(view.host.textContent).toBe('');
+	});
+});

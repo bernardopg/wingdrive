@@ -5,7 +5,7 @@ import {CircleButton} from '@wingdrive/primitives';
 import type {Location} from '@wingdrive/ts-client';
 import clsx from 'clsx';
 import {AnimatePresence, motion} from 'framer-motion';
-import {useEffect, useMemo} from 'react';
+import {useEffect, useId, useMemo, useRef} from 'react';
 import {Outlet, useLocation, useParams} from 'react-router';
 import {FilePickerBar} from './components/FilePicker/FilePickerBar';
 import {isFilePickerWindow} from './components/FilePicker/filePicker';
@@ -16,6 +16,8 @@ import {
 	QuickPreviewController,
 	QuickPreviewSyncer
 } from './components/QuickPreview';
+import {PanelResizer} from './components/SidePanels/PanelResizer';
+import {PanelWidthsContext, usePanelLayout} from './components/SidePanels/usePanelLayout';
 import {WingsSidebar} from './components/WingsSidebar';
 import {
 	TabBar,
@@ -35,11 +37,6 @@ import {SelectionProvider} from './routes/explorer/SelectionContext';
 import {TagAssignmentMode} from './routes/explorer/TagAssignmentMode';
 import {TopBar, TopBarItem, TopBarPortal, TopBarProvider} from './TopBar';
 import {useTranslation} from './i18n';
-
-/* Shared chrome metrics. The TopBar, floating tab bar and quick preview all
-   offset themselves by these, and previously drifted 4px apart. */
-const SIDEBAR_WIDTH = 220;
-const INSPECTOR_WIDTH = 280;
 
 function ShellLayoutContent() {
 	const location = useLocation();
@@ -68,6 +65,14 @@ function ShellLayoutContent() {
 	const sidebarVisible = sidebarSetting && !(pane.split && pane.pane === 'secondary');
 	const inspectorVisible = inspectorSetting && !(pane.split && pane.pane === 'primary');
 	const showTabBar = !(pane.split && pane.pane === 'secondary');
+
+	// The TopBar, floating tab bar, size view and quick preview all offset
+	// themselves by these widths, so they come from one place.
+	const showInspector = inspectorVisible && !isOverview && !isKnowledgeView;
+	const shellRef = useRef<HTMLDivElement>(null);
+	const panels = usePanelLayout(shellRef, sidebarVisible, showInspector);
+	const {sidebar: sidebarWidth, inspector: inspectorWidth} = panels.drawn;
+	const panelId = useId();
 
 	// Fetch locations to get current location info
 	const locationsQuery = useNormalizedQuery<null, {locations: Location[]}>({
@@ -160,6 +165,7 @@ function ShellLayoutContent() {
 
 	return (
 		<div
+			ref={shellRef}
 			className={clsx(
 				'text-sidebar-ink bg-app relative flex h-screen select-none flex-col overflow-hidden border border-transparent',
 				platform.platform === 'tauri' && 'rounded-[10px]',
@@ -202,12 +208,8 @@ function ShellLayoutContent() {
 				/>
 			)}
 			<TopBar
-				sidebarWidth={sidebarVisible ? SIDEBAR_WIDTH : 0}
-				inspectorWidth={
-					inspectorVisible && !isOverview && !isKnowledgeView
-						? INSPECTOR_WIDTH
-						: 0
-				}
+				sidebarWidth={sidebarWidth}
+				inspectorWidth={inspectorWidth}
 				isPreviewActive={isPreviewActive || isSizeViewActive}
 			/>
 
@@ -217,12 +219,9 @@ function ShellLayoutContent() {
 					className="pointer-events-none absolute left-0 right-0 z-[45] [&>*]:pointer-events-auto"
 					style={{
 						top: 48, // TopBar height
-						paddingLeft: sidebarVisible ? SIDEBAR_WIDTH : 0,
-						paddingRight:
-							inspectorVisible && !isOverview && !isKnowledgeView
-								? INSPECTOR_WIDTH
-								: 0,
-						transition: 'padding 0.3s ease-out'
+						paddingLeft: sidebarWidth,
+						paddingRight: inspectorWidth,
+						transition: panels.drawn.resizing ? undefined : 'padding 0.3s ease-out'
 					}}
 				>
 					{showTabBar && <TabBar />}
@@ -234,9 +233,10 @@ function ShellLayoutContent() {
 				<AnimatePresence initial={false} mode="popLayout">
 					{sidebarVisible && (
 						<motion.div
-							initial={{x: -SIDEBAR_WIDTH, width: 0}}
-							animate={{x: 0, width: SIDEBAR_WIDTH}}
-							exit={{x: -SIDEBAR_WIDTH, width: 0}}
+							// `auto` follows the panel's own width at once while it is resized.
+							initial={{x: -sidebarWidth, width: 0}}
+							animate={{x: 0, width: 'auto'}}
+							exit={{x: -sidebarWidth, width: 0}}
 							transition={{
 								duration: 0.3,
 								ease: [0.25, 1, 0.5, 1]
@@ -245,10 +245,20 @@ function ShellLayoutContent() {
 							// Sidebar clicks act on the focused pane and must not refocus.
 							data-pane-neutral
 						>
-							<WingsSidebar
-								isPreviewActive={
-									isPreviewActive || isSizeViewActive
-								}
+							<div id={`${panelId}-sidebar`} className="h-full" style={{width: sidebarWidth}}>
+								<WingsSidebar
+									isPreviewActive={
+										isPreviewActive || isSizeViewActive
+									}
+								/>
+							</div>
+							<PanelResizer
+								panel="sidebar"
+								controls={`${panelId}-sidebar`}
+								width={sidebarWidth}
+								max={panels.max.sidebar}
+								onDrag={(width) => panels.drag('sidebar', width)}
+								onResize={(width) => panels.resize('sidebar', width)}
 							/>
 						</motion.div>
 					)}
@@ -274,7 +284,9 @@ function ShellLayoutContent() {
 						data-pane={pane.pane}
 						data-pane-focused={pane.focused}
 					>
-						<Outlet />
+						<PanelWidthsContext.Provider value={panels.drawn}>
+							<Outlet />
+						</PanelWidthsContext.Provider>
 
 						{/* Tag Assignment Mode - positioned at bottom of main content area */}
 						<TagAssignmentMode
@@ -292,10 +304,10 @@ function ShellLayoutContent() {
 
 				<AnimatePresence initial={false}>
 					{/* Hide inspector on Overview screen and Knowledge view (has its own) */}
-					{inspectorVisible && !isOverview && !isKnowledgeView && (
+					{showInspector && (
 						<motion.div
 							initial={{width: 0}}
-							animate={{width: INSPECTOR_WIDTH}}
+							animate={{width: 'auto'}}
 							exit={{width: 0}}
 							transition={{
 								duration: 0.3,
@@ -303,8 +315,19 @@ function ShellLayoutContent() {
 							}}
 							className="relative z-[65] overflow-hidden"
 						>
-							<div className="flex h-full w-[280px] min-w-[280px] flex-col bg-transparent p-2">
-								{/* w-[280px] must match INSPECTOR_WIDTH */}
+							<PanelResizer
+								panel="inspector"
+								controls={`${panelId}-inspector`}
+								width={inspectorWidth}
+								max={panels.max.inspector}
+								onDrag={(width) => panels.drag('inspector', width)}
+								onResize={(width) => panels.resize('inspector', width)}
+							/>
+							<div
+								id={`${panelId}-inspector`}
+								className="flex h-full flex-col bg-transparent p-2"
+								style={{width: inspectorWidth}}
+							>
 								<Inspector
 									currentLocation={currentLocation}
 									onPopOut={handlePopOutInspector}
@@ -327,12 +350,8 @@ function ShellLayoutContent() {
 
 			{/* Quick Preview - isolated component to prevent frame rerenders on selection change */}
 			<QuickPreviewController
-				sidebarWidth={sidebarVisible ? SIDEBAR_WIDTH : 0}
-				inspectorWidth={
-					inspectorVisible && !isOverview && !isKnowledgeView
-						? INSPECTOR_WIDTH
-						: 0
-				}
+				sidebarWidth={sidebarWidth}
+				inspectorWidth={inspectorWidth}
 			/>
 		</div>
 	);

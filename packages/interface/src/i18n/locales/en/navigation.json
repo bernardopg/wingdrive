@@ -52,7 +52,8 @@
 		"volumes": "Volumes",
 		"trash": "Trash",
 		"settings": "Settings",
-		"customize": "Customize"
+		"customize": "Customize",
+		"toolbar": "Library tools"
 	},
 	"groups": {
 		"title": "Groups",
@@ -143,7 +144,22 @@
 			"offlineDescription": "Device is currently offline",
 			"thisDevice": "This device",
 			"thisDeviceDescription": "This is your current device"
-		}
+		},
+		"actions": "Actions for {{name}}",
+		"sendFiles": "Send files with Wingdrop…",
+		"sendFilesOffline": "Send files with Wingdrop (offline)",
+		"chooseFiles": "Choose files to send to {{name}}",
+		"pickFailed": "Could not open the file picker: {{error}}",
+		"acceptAutomatically": "Accept its files automatically…",
+		"askBeforeAccepting": "Ask before accepting its files",
+		"unpairTitle": "Unpair {{name}}?",
+		"unpairBody": "This device and {{name}} stop connecting to each other. {{name}} stays listed in your library. To connect again, pair them once more.",
+		"removeTitle": "Remove {{name}} completely?",
+		"removeBody": "This ends the pairing and removes {{name}} from your library. Files stored on {{name}} are not deleted.",
+		"unpaired": "{{name}} is no longer paired",
+		"removed": "{{name}} was removed",
+		"peerNotTold": "{{name}} could not be told, so it may still list this device as paired. Unpair there too.",
+		"revokeFailed": "Could not remove {{name}}: {{error}}"
 	},
 	"volumes": {
 		"loading": "Loading volumes...",
@@ -471,5 +487,11 @@
 			"none": "Not enforced on this system: the list is what the registry reviewed, and the adapter could reach more. Install adapters you trust.",
 			"unavailable": "Adapters run isolated with bubblewrap, which is missing or blocked here. Install the bubblewrap package to use adapters."
 		}
+	},
+	"panels": {
+		"resizeSidebar": "Resize sidebar",
+		"resizeInspector": "Resize inspector",
+		"width": "{{width}} pixels",
+		"resizeHint": "Drag to resize · double-click to reset"
 	}
 }
