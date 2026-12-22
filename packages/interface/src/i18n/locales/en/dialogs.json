@@ -536,6 +536,7 @@
 		"cancelSend": "Cancel sending to {{name}}",
 		"stillRunning": "Still running. Follow it in the job list.",
 		"otherDevice": "The other device",
+		"review": "Review",
 		"incoming": "Received files",
 		"receivedOf": "{{done}} of {{total}}",
 		"receivingFrom": "Receiving from {{name}}",

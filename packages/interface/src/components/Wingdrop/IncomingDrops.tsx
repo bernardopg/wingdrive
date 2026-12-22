@@ -7,6 +7,7 @@ import {useCoreMutation, useCoreQuery} from '../../contexts/WingDriveContext';
 import {useEvent} from '../../hooks/useEvent';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
+import {reviewOffer} from './WingdropOffers';
 import {cancelReason} from './wingdropErrors';
 
 /** Ended drops shown below the ones still arriving. */
@@ -28,11 +29,12 @@ export function IncomingDrops() {
 	);
 	useEvent(['WingdropOffered', 'WingdropUpdated'], () => void refetch());
 
+	const pending = data?.filter((drop) => drop.state === 'pending') ?? [];
 	const receiving = data?.filter((drop) => drop.state === 'receiving') ?? [];
 	const ended = (data ?? [])
 		.filter((drop) => drop.state === 'completed' || drop.state === 'cancelled' || drop.state === 'expired')
 		.slice(0, RECENT);
-	if (receiving.length + ended.length === 0) return null;
+	if (pending.length + receiving.length + ended.length === 0) return null;
 
 	const stop = async (drop: WingdropIncoming) => {
 		try {
@@ -48,7 +50,7 @@ export function IncomingDrops() {
 		if (drop.state === 'receiving') {
 			return t('wingdrop.receivedOf', {done: formatBytes(Number(drop.received_bytes)), total: formatBytes(total)});
 		}
-		if (drop.state === 'completed') return t('wingdrop.summary', {count, size: formatBytes(total)});
+		if (drop.state === 'pending' || drop.state === 'completed') return t('wingdrop.summary', {count, size: formatBytes(total)});
 		if (drop.state === 'expired') return t('wingdrop.notAnswered');
 		const reason = cancelReason(drop.reason);
 		return reason ? t('wingdrop.stoppedReason', {reason}) : t('wingdrop.stopped');
@@ -58,9 +60,9 @@ export function IncomingDrops() {
 		<section className="border-app-line bg-app-box rounded-xl border p-4" aria-label={t('wingdrop.incoming')}>
 			<h2 className="text-ink-dull mb-2 text-xs font-semibold">{t('wingdrop.incoming')}</h2>
 			<ul className="space-y-3">
-				{[...receiving, ...ended].map((drop) => {
+				{[...pending, ...receiving, ...ended].map((drop) => {
 					const active = drop.state === 'receiving';
-					const Icon = active ? DownloadSimple : drop.state === 'completed' ? CheckCircle : XCircle;
+					const Icon = active || drop.state === 'pending' ? DownloadSimple : drop.state === 'completed' ? CheckCircle : XCircle;
 					const total = Number(drop.offer.total_bytes);
 					const percent = total > 0 ? Math.min(100, Math.round((Number(drop.received_bytes) / total) * 100)) : 0;
 					const [first] = drop.destinations;
@@ -83,7 +85,15 @@ export function IncomingDrops() {
 									</div>
 								)}
 							</div>
-							{active ? (
+							{drop.state === 'pending' ? (
+								<button
+									type="button"
+									onClick={() => reviewOffer(drop.offer)}
+									className="border-app-line hover:bg-app-hover rounded-lg border px-3 py-1.5 text-xs font-medium"
+								>
+									{t('wingdrop.review')}
+								</button>
+							) : active ? (
 								<button
 									type="button"
 									disabled={cancel.isPending}

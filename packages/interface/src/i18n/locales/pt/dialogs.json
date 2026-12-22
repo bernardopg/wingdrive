@@ -536,6 +536,7 @@
 		"cancelSend": "Cancelar envio para {{name}}",
 		"stillRunning": "Ainda em andamento. Acompanhe na lista de tarefas.",
 		"otherDevice": "O outro dispositivo",
+		"review": "Revisar",
 		"incoming": "Arquivos recebidos",
 		"receivedOf": "{{done}} de {{total}}",
 		"receivingFrom": "Recebendo de {{name}}",

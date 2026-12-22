@@ -13,8 +13,19 @@ import {cancelReason} from './wingdropErrors';
 
 /** Drops answered or ended elsewhere; their prompt closes without declining. */
 const settled = new Set<string>();
+function markSettled(id: string) {
+	settled.add(id);
+	if (settled.size > 256) settled.delete(settled.values().next().value!);
+}
 /** Closes the open prompt of a drop. */
 const closers = new Map<string, () => void>();
+
+export function reviewOffer(offer: WingdropOffer) {
+	if (settled.has(offer.id) || closers.has(offer.id) || offer.auto_accepted) return;
+	void dialogManager.create((props: UseDialogProps) => (
+		<WingdropOfferDialog {...props} offer={offer} />
+	));
+}
 
 /**
  * Shows a prompt for every Wingdrop offer this device receives, and one toast
@@ -25,7 +36,11 @@ export function WingdropOffers() {
 	const {t} = useTranslation('dialogs');
 	const client = useWingDriveClient();
 	const platform = usePlatform();
-	const pending = useCoreQuery({type: 'network.wingdrop.pending', input: null});
+	const [poll, setPoll] = useState(false);
+	const pending = useCoreQuery(
+		{type: 'network.wingdrop.pending', input: null},
+		{refetchInterval: poll ? 5000 : false, refetchOnWindowFocus: 'always'}
+	);
 	const shown = useRef(new Set<string>());
 	const known = useRef(new Map<string, WingdropOffer>());
 
@@ -54,13 +69,12 @@ export function WingdropOffers() {
 	};
 
 	const open = (offer: WingdropOffer) => {
+		if (settled.has(offer.id)) return;
 		known.current.set(offer.id, offer);
 		if (offer.auto_accepted) return showReceiving(offer);
 		if (shown.current.has(offer.id)) return;
 		shown.current.add(offer.id);
-		void dialogManager.create((props: UseDialogProps) => (
-			<WingdropOfferDialog {...props} offer={offer} />
-		));
+		reviewOffer(offer);
 	};
 
 	// Offers that arrived before this window opened.
@@ -75,7 +89,7 @@ export function WingdropOffers() {
 		let cancelled = false;
 
 		const close = (dropId: string) => {
-			settled.add(dropId);
+			markSettled(dropId);
 			closers.get(dropId)?.();
 		};
 
@@ -89,6 +103,10 @@ export function WingdropOffers() {
 			const {drop_id, status} = event.WingdropUpdated;
 			const offer = known.current.get(drop_id);
 			const from = offer?.from_device_name ?? '';
+			if (status.status !== 'accepted') {
+				known.current.delete(drop_id);
+				shown.current.delete(drop_id);
+			}
 			switch (status.status) {
 				case 'accepted':
 					close(drop_id);
@@ -113,6 +131,7 @@ export function WingdropOffers() {
 					break;
 				}
 				case 'completed': {
+					close(drop_id);
 					const [first] = status.paths;
 					toast.success(
 						t('wingdrop.received', {count: offer?.file_count ?? status.paths.length, name: from}),
@@ -137,7 +156,14 @@ export function WingdropOffers() {
 			.subscribeFiltered({event_types: ['WingdropOffered', 'WingdropUpdated']}, handle)
 			.then((unsub) => {
 				if (cancelled) unsub();
-				else unsubscribe = unsub;
+				else {
+					unsubscribe = unsub;
+					setPoll(false);
+					void pending.refetch();
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setPoll(true);
 			});
 		return () => {
 			cancelled = true;
@@ -164,7 +190,7 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 		answered.current = true;
 		try {
 			await respond.mutateAsync({drop_id: offer.id, accept});
-			settled.add(offer.id);
+			markSettled(offer.id);
 			return true;
 		} catch (error) {
 			answered.current = false;
@@ -179,14 +205,6 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 			closers.delete(offer.id);
 		};
 	}, [offer.id, props.id]);
-
-	// Escape and outside clicks close the dialog. Effect cleanup can also be a StrictMode replay.
-	const wasOpen = useRef(dialog.state.open);
-	useEffect(() => {
-		const closed = wasOpen.current && !dialog.state.open;
-		wasOpen.current = dialog.state.open;
-		if (closed) void answer(false);
-	});
 
 	const shownItems = offer.items.slice(0, 5);
 	// Only a paired device this daemon can trust, and that is not trusted yet.

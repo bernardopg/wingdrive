@@ -158,15 +158,23 @@ describe('WingdropOffers', () => {
 		expect(daemon.callsTo(RESPOND)[1]).toEqual({drop_id: received.id, accept: false});
 	});
 
-	test('Escape declines exactly once', async () => {
-		const daemon = daemonWith([]);
-		await mount(page(<WingdropOffers />), {daemon});
+	test('Escape leaves the offer available for review and only Decline rejects it', async () => {
 		const received = offer();
-		await run(() => daemon.emit({WingdropOffered: {offer: received}}));
+		const daemon = daemonWith([], {
+			'query:network.wingdrop.pending': [received],
+			'query:network.wingdrop.incoming': [{
+				offer: received, state: 'pending', destinations: [], received_bytes: 0, received_files: 0
+			}]
+		});
+		await mount(page(<><WingdropOffers /><IncomingDrops /></>), {daemon});
 		await waitForText('Phone wants to send you files');
 		await press(document.activeElement ?? document.body, 'Escape', {code: 'Escape'});
+		await waitFor(() => !allByRole('dialog').length, 'offer dismissed');
+		expect(daemon.callsTo(RESPOND)).toEqual([]);
+		await click(button('Review'));
+		await waitForText('Phone wants to send you files');
+		await click(button('Decline'));
 		await waitFor(() => daemon.callsTo(RESPOND).length, 'decline');
-		await settle();
 		expect(daemon.callsTo(RESPOND)).toEqual([{drop_id: received.id, accept: false}]);
 	});
 
