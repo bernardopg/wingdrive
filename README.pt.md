@@ -38,24 +38,23 @@
 </p>
 
 <p align="center">
-  <img src="docs/public/WingGridView.webp" alt="WingDrive em grade com o Inspector, tema escuro" width="900"/>
+  <a href="https://wingdrive.org/pt/#film"><img src="website/public/img/releases/317-preview.webp" alt="Prévia de um pôster no Explorer" width="900"/></a><br/>
+  <strong>Encontre o original. Confira a cópia.</strong><br/>
+  <a href="website/public/video/wingdrive-317-pt.mp4">Ver demonstração · MP4</a> · <a href="media-kit/">Media kit</a>
 </p>
 
-<p align="center">
-  <a href="https://wingdrive.org/#film"><img src="media-kit/social/readme-film-poster.png" alt="Assista ao filme de 35 segundos do WingDrive" width="720"/></a><br/>
-  <sub>Assista ao filme de 35 segundos · <a href="website/public/video/wingdrive-film.mp4">MP4</a> · <a href="media-kit/">Media kit</a></sub>
-</p>
+O WingDrive reúne pastas locais, discos externos e volumes de nuvem em uma biblioteca. O índice guarda informações sobre os arquivos e mantém os originais no lugar. Você pode pesquisar e organizar arquivos locais sem uma conta do WingDrive.
 
-O WingDrive é um gerenciador de arquivos desktop para Linux com um daemon que indexa suas pastas,
-discos externos e volumes de nuvem numa biblioteca só. Os arquivos ficam onde estão; o índice deixa
-tudo rápido de navegar, buscar e reconhecer entre os seus aparelhos. Sem conta, sem telemetria, sem
-servidor central.
+## Novidades da versão 3.17.0
 
-> **Alpha.** Linux, Windows e Android são suportados, e o Linux também como gerenciador de arquivos padrão.
-> No Android, o Explorer copia, move, renomeia e manda para a lixeira
-> arquivos locais, e o app pode continuar sincronizando com os dispositivos pareados em segundo plano.
-> O macOS sai como `.dmg` de prévia para Apple silicon e Intel, assinado ad hoc e ainda sem
-> notarização, e o iPhone como `.ipa` de prévia, que o SideStore ou o AltStore assinam no telefone. A milestone M3 trata das releases desktop para Windows e macOS.
+- **Busca.** Alterne entre pasta e biblioteca. Filtre por tipo, salve uma consulta ou agrupe arquivos em uma coleção.
+- **Espelhamento.** Compare duas pastas indexadas no mesmo computador. Revise substituições, agende novos arquivos e guarde o recibo para recuperar versões anteriores.
+- **Wingdrop.** Envie um arquivo pela rede local privada com um convite de uso único. Para sincronizar a biblioteca continuamente, use o pareamento.
+- **Android.** Leia o QR de pareamento sem os serviços do Google Play. O teste de atualização no Moto G7 preservou as duas pastas e os 9.716 arquivos indexados.
+
+[Artigo](https://wingdrive.org/pt/blog/wingdrive-3-17-0/) · [Guia técnico em inglês](docs/releases/3.17.0.md) · [Histórico](CHANGELOG.md)
+
+> **Alpha.** Linux, Windows e Android são suportados. macOS e iPhone estão em prévia. Veja abaixo as condições de assinatura e instalação.
 
 ## Instalação
 
@@ -64,7 +63,7 @@ servidor central.
 | Arch Linux e derivados | `yay -S wingdrive-bin` (estável), ou `yay -S wingdrive-nightly` para todo release, inclusive alpha, beta e rc |
 | Qualquer Linux (x86_64) | AppImage, `.deb` ou pacote Flatpak em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | Windows 10 e 11 (x64) | `.exe` ou `.msi` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). O SmartScreen pode avisar quando a versão sai sem assinatura Authenticode |
-| macOS (Apple silicon ou Intel), prévia | `.dmg` em [Releases](https://github.com/bernardopg/wingdrive/releases/latest). Ainda sem notarização: rode `xattr -dr com.apple.quarantine /Applications/WingDrive.app` uma vez depois de copiar o app |
+| macOS (Apple silicon ou Intel), prévia | `brew install --cask bernardopg/wingdrive/wingdrive` ou [DMG](https://github.com/bernardopg/wingdrive/releases/latest). A Apple ainda não notarizou o aplicativo. O Gatekeeper pode bloquear a abertura. |
 | Android (ARM64) | APK em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | iPhone (iOS 18 ou mais novo), prévia | `.ipa` sem assinatura em [Releases](https://github.com/bernardopg/wingdrive/releases/latest), assinado no telefone pelo [SideStore](https://sidestore.io) ou AltStore com um Apple ID gratuito ([guia](https://wingdrive.org/pt/docs/installation/)) |
 | Servidor sem interface | `docker run -d -p 8080:8080 -v wingdrive-data:/data ghcr.io/bernardopg/wingdrive/server`, ou o arquivo `wing-server` para Linux x86_64 em [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
@@ -195,8 +194,8 @@ tokens do próprio WingDrive.
 | **M1** · feito | Um gerenciador de arquivos desktop confiável no Linux, a partir de um bundle de produção |
 | **M2** · feito | Integração como gerenciador de arquivos padrão no Linux e Explorer com painel duplo (F3). Falta o acompanhamento de cobertura do desktop |
 | **M3** · agora | Instalação, atualização, assinatura e testes nativos por plataforma |
-| **M5** · agora | Busca incremental e semântica com limites claros de memória, latência e qualidade |
-| **M4** · a seguir | Encontrar um arquivo offline, reconectar e recuperar uma cópia verificada |
+| **M4** · feito | Recuperação verificada de arquivos, espelhamento e sincronização |
+| **M5** · feito | Indexação com limites de recursos e busca incremental e semântica |
 | **M6** · a seguir | Identificar cópias independentes e proteger o último exemplar antes de mover dados |
 | **M7** · a seguir | Restaurar bibliotecas protegidas e limitar ou revogar o acesso de convidados |
 | **M8** · depois | Validar provedores de armazenamento e a atualização das fontes importadas |

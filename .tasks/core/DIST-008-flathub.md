@@ -62,3 +62,19 @@ caused volume detection to fail with the original permissions.
 Before resubmission, review the [source build and AI requirements](https://docs.flathub.org/docs/for-app-authors/requirements).
 The experimental Debian repack and AI-assisted manifest are unsuitable
 for submission. Domain verification remains pending.
+
+## 2026-12-22
+
+The local 3.16.1 experiment passed both Flatpak Builder lint modes
+(manifest and repository) after a clean rebuild with screenshot mirroring.
+AppStream generated relative URLs under a shared media base. The linter
+expected absolute URLs. Composing with `--no-partial-urls` and keeping
+cached icons under `share/app-info/icons/flatpak` resolved the errors.
+The exported repository included the screenshots/x86_64 ref. This checks
+the local catalog only. The old submission remains closed.
+
+The 3.17.0 frontend built in a network namespace without external connectivity.
+A separate frozen Bun install for @wingdrive/tauri resolved 1,393 packages
+from the local cache with lifecycle scripts disabled. A clean SDK build
+still needs reproducible dependency sources, a human-authored manifest,
+a review of static permissions and a fresh installation test.

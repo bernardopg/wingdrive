@@ -3,9 +3,15 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.17.0 — 2026-12-22
 
-Explorer explains which searches are available in a folder. Indexing uses less memory when many files share the same content.
+Find a file across your library, compare two folders before copying, or send one file over your local network. Android can now scan pairing codes on devices without Google Play Services.
+
+### Highlights
+
+- Expand a folder search to the entire library, filter the results and save a query for later (#739, #743, #748).
+- Preview a one-way folder mirror, inspect conflicts and use the receipt to restore previous files (#744, #745, #746).
+- Transfer one file through Wingdrop without adding a permanent peer (#750, #752).
 
 ### Added
 
@@ -45,6 +51,18 @@ Explorer explains which searches are available in a folder. Indexing uses less m
 
 - Deep scans avoid expanding long lists of duplicate paths. Background indexing and file copies slow down on battery power, under memory or thermal pressure, or after slow searches (#739).
 - Directory transfers share a limit of two writers per volume. Battery pacing now takes priority when the device is also hot. Searches with selective tags load fewer vectors (#740).
+
+### Security
+
+- Update parse5 and plist in Bun workspaces to address the two dependency alerts tracked by code scanning (#770).
+
+### Internal
+
+- Verify coverage artifacts and compare exact line counts before publishing. Exercise daemon handoff, Wingdrop, file associations, search and mirror recovery in regression tests (#735, #760, #771, #774).
+- Limit redundant workflow runs, handle stacked pull requests and remove the Windows linker warning for missing debug symbols (#736, #737, #753).
+- Document local iOS testing, verify the desktop helper contracts and refresh the Windows bindings (#734, #757, #758, #761, #762).
+- Test peer connection tracking, desktop recovery and UTC serialization across restart boundaries (#738, #755, #768).
+- Build a confined Snap candidate and test its daemon and removable storage permissions on Ubuntu (#772).
 
 ## 3.16.1 — 2026-12-14
 

@@ -24,7 +24,6 @@ import {
 	Vector3,
 	WebGLRenderer,
 	BoxGeometry,
-	CylinderGeometry,
 	EdgesGeometry,
 	LineSegments,
 } from "three";
