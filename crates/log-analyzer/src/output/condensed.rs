@@ -77,17 +77,14 @@ fn render_sequence(
 	let first_group = &groups[first_idx];
 	let last_group = &groups[last_idx];
 
-	let duration_ms = last_group
-		.end_time
-		.signed_duration_since(first_group.start_time)
-		.num_milliseconds();
+	let duration_ms = (last_group.end_time - first_group.start_time).whole_milliseconds();
 
 	// Sequence header
 	output.push_str(&format!(
 		"\n[{}× SEQUENCE] {} → {} ({} steps, {}ms total)\n",
 		seq.repetitions,
-		first_group.start_time.format("%H:%M:%S%.3f"),
-		last_group.end_time.format("%H:%M:%S%.3f"),
+		super::millis(first_group.start_time),
+		super::millis(last_group.end_time),
 		seq.template_sequence.len(),
 		duration_ms
 	));
@@ -127,15 +124,12 @@ fn render_group(
 
 	if group.count > 1 {
 		// Multiple instances - show as collapsed
-		let duration_ms = group
-			.end_time
-			.signed_duration_since(group.start_time)
-			.num_milliseconds();
+		let duration_ms = (group.end_time - group.start_time).whole_milliseconds();
 
 		output.push_str(&format!(
 			"[{}×] {} {:?} {}: {} ({}ms)\n",
 			group.count,
-			group.start_time.format("%H:%M:%S%.3f"),
+			super::millis(group.start_time),
 			template.level,
 			template.module,
 			template.example,
@@ -145,7 +139,7 @@ fn render_group(
 		// Single instance - show as-is
 		output.push_str(&format!(
 			"{} {:?} {}: {}\n",
-			group.start_time.format("%H:%M:%S%.3f"),
+			super::millis(group.start_time),
 			template.level,
 			template.module,
 			template.example

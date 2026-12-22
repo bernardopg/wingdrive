@@ -195,7 +195,7 @@ fn main() -> Result<()> {
 
 			// Show top templates
 			let mut sorted_templates: Vec<_> = analyzer.templates().iter().collect();
-			sorted_templates.sort_by(|a, b| b.total_count.cmp(&a.total_count));
+			sorted_templates.sort_by_key(|a| std::cmp::Reverse(a.total_count));
 
 			println!("\n┌─ Top Templates by Frequency ─────────────────────┐");
 			for (i, template) in sorted_templates.iter().take(5).enumerate() {

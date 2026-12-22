@@ -10,8 +10,8 @@ pub enum Error {
 	#[cfg(not(feature = "ffmpeg"))]
 	#[error("ffmpeg not available")]
 	NoFFmpeg,
-	#[error("there was an error while parsing time with chrono: {0}")]
-	Chrono(#[from] chrono::ParseError),
+	#[error("could not parse the media timestamp: {0}")]
+	Time(#[from] time::error::Parse),
 	#[error("there was an error while converting between types")]
 	Conversion,
 	#[error("there was an error while parsing the location of an image")]

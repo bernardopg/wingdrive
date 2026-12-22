@@ -2,11 +2,22 @@ use crate::{error::Error, model::FFmpegMetadata, utils::check_error};
 
 use std::{ffi::CStr, ptr};
 
-use chrono::DateTime;
+use time::{
+	format_description::well_known::{Rfc2822, Rfc3339},
+	OffsetDateTime, UtcOffset,
+};
+
 use ffmpeg_sys_next::{
 	av_dict_free, av_dict_get, av_dict_iterate, av_dict_set, AVDictionary, AVDictionaryEntry,
 	AV_DICT_MATCH_CASE,
 };
+
+fn parse_date(value: &str) -> Option<OffsetDateTime> {
+	OffsetDateTime::parse(value, &Rfc2822)
+		.or_else(|_| OffsetDateTime::parse(value, &Rfc3339))
+		.ok()
+		.and_then(|t| t.checked_to_offset(UtcOffset::UTC))
+}
 
 #[derive(Debug)]
 pub struct FFmpegDictionary {
@@ -125,17 +136,13 @@ impl From<&FFmpegDictionary> for FFmpegMetadata {
 					"composer" => media_metadata.composer = Some(value),
 					"copyright" => media_metadata.copyright = Some(value),
 					"creation_time" => {
-						if let Ok(creation_time) = DateTime::parse_from_rfc2822(&value) {
-							media_metadata.creation_time = Some(creation_time.into());
-						} else if let Ok(creation_time) = DateTime::parse_from_rfc3339(&value) {
-							media_metadata.creation_time = Some(creation_time.into());
+						if let Some(t) = parse_date(&value) {
+							media_metadata.creation_time = Some(t);
 						}
 					}
 					"date" => {
-						if let Ok(date) = DateTime::parse_from_rfc2822(&value) {
-							media_metadata.date = Some(date.into());
-						} else if let Ok(date) = DateTime::parse_from_rfc3339(&value) {
-							media_metadata.date = Some(date.into());
+						if let Some(t) = parse_date(&value) {
+							media_metadata.date = Some(t);
 						}
 					}
 					"disc" => {
@@ -178,4 +185,19 @@ impl From<FFmpegDictionary> for FFmpegMetadata {
 	fn from(dict: FFmpegDictionary) -> Self {
 		(&dict).into()
 	}
+}
+
+#[test]
+fn media_dates_preserve_instants_and_subseconds() {
+	let a = parse_date("Thu, 29 Feb 2024 23:00:00 +0000").unwrap();
+	let b = parse_date("2024-03-01T01:00:00+02:00").unwrap();
+	assert_eq!(a, b);
+	assert_eq!(b.offset(), UtcOffset::UTC);
+	assert_eq!(
+		parse_date("2024-02-29T23:00:00.123456789Z")
+			.unwrap()
+			.nanosecond(),
+		123_456_789
+	);
+	assert!(parse_date("2023-02-29T12:00:00Z").is_none());
 }

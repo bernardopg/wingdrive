@@ -1,6 +1,6 @@
 use wingdrive_sdk::model;
 
-use chrono::{DateTime, Utc};
+use crate::PhotoTimestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use wingdrive_sdk::prelude::*;
@@ -43,7 +43,7 @@ pub struct Photo {
 	pub has_faces: bool,
 
 	#[computed]
-	pub taken_at: Option<DateTime<Utc>>,
+	pub taken_at: Option<PhotoTimestamp>,
 }
 
 impl Photo {
@@ -74,7 +74,7 @@ pub struct ExifData {
 	pub aperture: Option<f32>,
 	pub iso: Option<u32>,
 	pub shutter_speed: Option<String>,
-	pub taken_at: Option<DateTime<Utc>>,
+	pub taken_at: Option<PhotoTimestamp>,
 	pub gps: Option<GpsCoordinates>,
 	pub orientation: Option<u8>,
 }

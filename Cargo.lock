@@ -5536,16 +5536,17 @@ name = "log-analyzer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "tracing-subscriber",
  "uuid",
+ "wing-time",
 ]
 
 [[package]]
@@ -8760,7 +8761,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
 dependencies = [
  "bitflags 2.13.2",
- "chrono",
  "fallible-iterator",
  "fallible-streaming-iterator",
  "hashlink 0.12.3",
@@ -13150,6 +13150,7 @@ dependencies = [
  "wing-media-metadata",
  "wing-share-protocol",
  "wing-task-system",
+ "wing-time",
  "xz2",
  "zeroize",
  "zip",
@@ -13210,12 +13211,12 @@ dependencies = [
 name = "wing-ffmpeg"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "ffmpeg-sys-next",
  "image",
  "libc",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "webp",
@@ -13257,15 +13258,16 @@ dependencies = [
 name = "wing-media-metadata"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "image",
  "kamadak-exif",
  "serde",
  "serde_json",
  "specta",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "wing-ffmpeg",
+ "wing-time",
  "wing-utils",
 ]
 
@@ -13368,6 +13370,7 @@ dependencies = [
 name = "wing-time"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "time",
 ]
 
@@ -13430,10 +13433,10 @@ dependencies = [
 name = "wingdrive-sdk"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "uuid",
  "wingdrive-sdk-macros",

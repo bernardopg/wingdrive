@@ -25,16 +25,16 @@ pub fn generate_phase_summary(analyzer: &LogAnalyzer, phase_duration_secs: u64) 
 	let end_time = groups.last().unwrap().end_time;
 
 	// Create phases
-	let total_duration = end_time.signed_duration_since(start_time).num_seconds() as u64;
+	let total_duration = (end_time - start_time).whole_seconds() as u64;
 	let num_phases = (total_duration / phase_duration_secs) + 1;
 
 	let templates = analyzer.templates();
 
 	for phase_idx in 0..num_phases {
 		let phase_start =
-			start_time + chrono::Duration::seconds((phase_idx * phase_duration_secs) as i64);
+			start_time + time::Duration::seconds((phase_idx * phase_duration_secs) as i64);
 		let phase_end =
-			start_time + chrono::Duration::seconds(((phase_idx + 1) * phase_duration_secs) as i64);
+			start_time + time::Duration::seconds(((phase_idx + 1) * phase_duration_secs) as i64);
 
 		// Collect template counts in this phase
 		let mut template_counts: HashMap<u64, usize> = HashMap::new();
@@ -63,11 +63,11 @@ pub fn generate_phase_summary(analyzer: &LogAnalyzer, phase_duration_secs: u64) 
 		}
 
 		// Render phase header with stats
-		let duration = (phase_end - phase_start).num_seconds();
+		let duration = (phase_end - phase_start).whole_seconds();
 		output.push_str(&format!(
 			"\n## {} → {} ({}s, {} events",
-			phase_start.format("%H:%M:%S"),
-			phase_end.format("%H:%M:%S"),
+			super::clock(phase_start),
+			super::clock(phase_end),
 			duration,
 			total_events
 		));

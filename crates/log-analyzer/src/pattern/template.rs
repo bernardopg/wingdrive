@@ -191,11 +191,11 @@ fn build_regex_pattern(tokens: &[crate::types::Token], variable_positions: &[usi
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use chrono::Utc;
+	use time::OffsetDateTime;
 
 	fn create_test_log(message: &str) -> ParsedLog {
 		ParsedLog {
-			timestamp: Utc::now(),
+			timestamp: OffsetDateTime::now_utc(),
 			level: LogLevel::Debug,
 			thread_id: None,
 			module: "test::module".to_string(),
