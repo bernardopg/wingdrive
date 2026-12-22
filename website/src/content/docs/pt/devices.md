@@ -90,6 +90,8 @@ wing network wingdrop send <device-id> ./photo.jpg
 
 Mantenha o WingDrive aberto no celular que vai receber os arquivos. O envio do conteúdo só começa após a aceitação. Confira o remetente, a quantidade de arquivos e o tamanho. Aceite ou recuse em até cinco minutos. Se perder o aviso, volte ao aplicativo e confira as transferências recebidas. Depois que a oferta expirar, inicie outro envio.
 
+No computador e na web, pressione Esc para fechar o aviso sem recusar o envio. Em Arquivos recebidos, selecione **Revisar** antes de a oferta expirar.
+
 Em um servidor sem interface gráfica, liste as ofertas e aceite somente o ID correspondente.
 
 ```bash
@@ -107,6 +109,8 @@ wing network wingdrop peers
 wing network wingdrop trust <id-do-dispositivo>
 wing network wingdrop untrust <id-do-dispositivo>
 ```
+
+Confira a opção `wingdrop-auto-accept` com `wing settings show`. Se estiver ativa, todos os dispositivos emparelhados podem enviar sem confirmação, mesmo depois de `untrust`. Para exigir a autorização individual, execute `wing settings set --wingdrop-auto-accept false`.
 
 A revogação vale para as próximas ofertas. Cancele separadamente as transferências em andamento. Um novo emparelhamento exige nova autorização. Os convites avulsos pela rede local continuam exigindo confirmação.
 

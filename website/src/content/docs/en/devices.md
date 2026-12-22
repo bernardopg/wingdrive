@@ -90,6 +90,8 @@ wing network wingdrop send <device-id> ./photo.jpg
 
 Keep WingDrive open on the receiving phone. The sender waits for your answer before sending file contents. Check the name, file count and size. Accept or decline within five minutes. If you miss the prompt, bring the app to the foreground and check incoming transfers. After expiry, start a new offer.
 
+On desktop and web, press Esc to dismiss the prompt without declining. Select **Review** in Received files before the offer expires.
+
 For a headless receiver, list the offers and accept only the matching ID.
 
 ```bash
@@ -107,6 +109,8 @@ wing network wingdrop peers
 wing network wingdrop trust <device-id>
 wing network wingdrop untrust <device-id>
 ```
+
+Check `wingdrop-auto-accept` with `wing settings show`. If enabled, every paired device can send without a prompt, even after `untrust`. Run `wing settings set --wingdrop-auto-accept false` to use individual permissions.
 
 Revocation applies to future offers. Cancel an active transfer separately. Pairing a device again requires a new grant. One-time LAN invitations still require confirmation.
 
