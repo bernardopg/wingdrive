@@ -47,5 +47,5 @@ pairing, and never synced.
 - [ ] Define and test the migration of `auto_accept: true`
 - [ ] Bind grants to the pairing and clear them on unpair and repair
 - [ ] Limit concurrent offers, items and bytes per device, trusted or not
-- [ ] Regenerate the TypeScript and Swift types
-- [ ] Expose the switch in desktop, web, mobile and CLI through the same operations
+- [x] Regenerate the TypeScript and Swift types
+- [x] Expose the switch in desktop, web, mobile and CLI through the same operations

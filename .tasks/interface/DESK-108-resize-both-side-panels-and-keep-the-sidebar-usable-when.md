@@ -40,7 +40,7 @@ An uncommitted change for this task was present in the shared checkout on 2026-1
 ## Implementation steps
 
 - [ ] Land the panel store, the resizer and the layout hook with unit tests of the limits
-- [ ] Rework the sidebar bottom row for narrow and wide states
+- [x] Rework the sidebar bottom row for narrow and wide states
 - [ ] Check macOS title bar controls and the Tauri overlay titlebar at the minimum width
 - [ ] Capture both hosts at the four widths, in light and dark themes
 

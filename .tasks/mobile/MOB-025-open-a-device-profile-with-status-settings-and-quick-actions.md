@@ -42,8 +42,8 @@ Disable an action with its reason when it does not apply. Do not hide it. Deskto
 
 ## Implementation steps
 
-- [ ] Map the existing device screen and decide what to reuse
-- [ ] Add severity and actions to the row
+- [x] Map the existing device screen and decide what to reuse
+- [x] Add severity and actions to the row
 - [ ] Build the profile from the core output, with no severity logic in the client
 - [ ] Handle offline devices, removed devices and deep links to an unknown device
 - [ ] Test both languages, large text and screen readers on both phones

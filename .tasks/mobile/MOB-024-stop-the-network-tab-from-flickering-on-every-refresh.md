@@ -38,7 +38,7 @@ the reported flicker on both phones. It was found by reading the code and not co
 ## Implementation steps
 
 - [ ] Record the current behaviour on both phones as the baseline
-- [ ] Fix the spinner condition and add a test that a background fetch does not set it
+- [x] Fix the spinner condition and add a test that a background fetch does not set it
 - [ ] Check that unchanged data does not render the rows again
 - [ ] Fix the same pattern in the other mobile screens and list them here
 - [ ] Record again on both phones

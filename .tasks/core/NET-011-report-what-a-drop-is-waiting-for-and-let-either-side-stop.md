@@ -44,7 +44,7 @@ An uncommitted change for this task was present in the shared checkout on 2026-1
 
 ## Implementation steps
 
-- [ ] Add the receiver states, received files and bytes, and a query for current and recent drops
+- [x] Add the receiver states, received files and bytes, and a query for current and recent drops
 - [ ] Add the sender phase and typed failure reasons to the job output
 - [ ] Let the sender cancel through the job and tell the receiver, including when it disconnects
 - [ ] Compare the received set with the offer before reporting success

@@ -22,7 +22,7 @@ Prerequisites: [NET-010](../core/NET-010-trust-chosen-devices-to-send-without-a-
 ## Acceptance test
 
 - [ ] In Tauri and in the browser, send, accept, decline, cancel and trust with keyboard only, and again with the pointer.
-- [ ] Closing the prompt does not decline without saying so. The offer stays reachable until its deadline.
+- [x] Closing the prompt does not decline without saying so. The offer stays reachable until its deadline.
 - [ ] An offer that arrives with the window hidden posts a native notification in Tauri. The browser shows it when the page is open, and the limit is stated.
 - [ ] With two clients open, answering in one closes the prompt in the other.
 
