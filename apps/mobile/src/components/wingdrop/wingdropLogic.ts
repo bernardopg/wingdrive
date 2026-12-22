@@ -1,6 +1,10 @@
 import type { ExtendedJobListItem, WingdropIncoming } from "@wingdrive/ts-client";
 import type { Severity } from "../StatusIndicator";
 
+export function lastSegment(path: string): string {
+	return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+}
+
 /** Job that sends a drop to a paired device. */
 export const SEND_JOB = "wingdrop_send";
 

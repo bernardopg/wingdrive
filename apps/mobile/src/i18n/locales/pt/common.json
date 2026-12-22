@@ -343,7 +343,7 @@
 	"and {{count}} more items": "e mais {{count}} itens",
 	"Accept files automatically": "Aceitar arquivos automaticamente",
 	"Accept files automatically?": "Aceitar arquivos automaticamente?",
-	"Files from {{name}} are saved on this phone without asking.": "Os arquivos de {{name}} são salvos neste celular sem perguntar.",
+	"Anyone using {{name}} can save files in {{folder}} without asking. Turn this off in the device profile to require approval again.": "Qualquer pessoa que usar {{name}} poderá salvar arquivos em {{folder}} sem pedir sua autorização. Desative esta opção no perfil do dispositivo para voltar a aprovar cada envio.",
 	"Files from every paired device, also ones you pair later, are saved on this phone without asking.": "Os arquivos de todos os dispositivos pareados, inclusive os que você parear depois, são salvos neste celular sem perguntar.",
 	"Turn on": "Ativar",
 	"Save files from this device without asking": "Salvar os arquivos deste dispositivo sem perguntar",

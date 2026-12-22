@@ -29,7 +29,7 @@ function trust(fields: Partial<WingdropPeer> = {}) {
 }
 
 function config(wingdrop: { enabled: boolean; auto_accept: boolean }) {
-	queries.set("config.app.get", { data: { services: { networking_enabled: true }, wingdrop } });
+	queries.set("config.app.get", { data: { services: { networking_enabled: true }, wingdrop: { ...wingdrop, effective_destination: "/private/Downloads" } } });
 }
 
 function connected(isConnected: boolean) {
@@ -106,13 +106,19 @@ describe("Device details", () => {
 });
 
 describe("Automatic receiving", () => {
+	test("keeps the switch disabled until it knows the receiving policy", async () => {
+		queries.set("config.app.get", { data: undefined });
+		await show();
+		expect(screen.switch(SWITCH).disabled).toBe(true);
+	});
+
 	test("is off by default and turns on only after the person confirms", async () => {
 		await show();
 		expect(screen.switch(SWITCH).checked).toBe(false);
 		await screen.toggle(SWITCH);
 		expect(mutateAsync).not.toHaveBeenCalled();
 		expect(alert.mock.lastCall?.slice(0, 2)).toEqual([
-			"Accept files automatically?", "Files from Desk are saved on this phone without asking.",
+			"Accept files automatically?", "Anyone using Desk can save files in Downloads without asking. Turn this off in the device profile to require approval again.",
 		]);
 		expect(screen.switch(SWITCH).checked).toBe(false);
 		await screen.confirmAlert("Turn on");

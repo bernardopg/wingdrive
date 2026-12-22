@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { WingdropConfigOutput, WingdropPeer } from "@wingdrive/ts-client";
 import { useCoreAction } from "../../client";
 import { SettingsToggle } from "../primitive";
+import { lastSegment } from "./wingdropLogic";
 import { PEERS_QUERY_KEY } from "./useWingdropIncoming";
 
 /**
@@ -16,7 +17,7 @@ export function TrustToggle({
 	...row
 }: {
 	peer: WingdropPeer;
-	config: Pick<WingdropConfigOutput, "enabled" | "auto_accept"> | undefined;
+	config: Pick<WingdropConfigOutput, "enabled" | "auto_accept" | "effective_destination"> | undefined;
 	isFirst?: boolean;
 	isLast?: boolean;
 }) {
@@ -35,13 +36,17 @@ export function TrustToggle({
 	};
 
 	const onValueChange = (value: boolean) => {
+		if (!config?.enabled || config.auto_accept || isPending) return;
 		if (!value) {
 			void change(false);
 			return;
 		}
 		Alert.alert(
 			t("Accept files automatically?"),
-			t("Files from {{name}} are saved on this phone without asking.", { name: peer.device_name }),
+			t(
+				"Anyone using {{name}} can save files in {{folder}} without asking. Turn this off in the device profile to require approval again.",
+				{ name: peer.device_name, folder: lastSegment(config.effective_destination) },
+			),
 			[
 				{ text: t("Cancel"), style: "cancel" },
 				{ text: t("Turn on"), onPress: () => void change(true) },
@@ -63,7 +68,7 @@ export function TrustToggle({
 						: "Save files from this device without asking"
 			}
 			value={!disabled && (everyone || peer.auto_accept)}
-			disabled={disabled || everyone || isPending}
+			disabled={!config || disabled || everyone || isPending}
 			onValueChange={onValueChange}
 		/>
 	);

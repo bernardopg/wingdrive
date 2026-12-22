@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { WingdropOffer } from "@wingdrive/ts-client";
 import { PaperPlaneTilt } from "phosphor-react-native";
 import { formatBytes } from "../../utils/formatBytes";
-import { filesMessage } from "./wingdropLogic";
+import { filesMessage, lastSegment } from "./wingdropLogic";
 
 const SHOWN_ITEMS = 5;
 
@@ -109,10 +109,6 @@ export function WingdropOfferSheet({
 			</View>
 		</View>
 	);
-}
-
-function lastSegment(path: string): string {
-	return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
 /** Time left to answer. The offer ends on its own after it. */

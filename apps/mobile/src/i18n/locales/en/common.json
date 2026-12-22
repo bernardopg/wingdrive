@@ -343,7 +343,7 @@
 	"and {{count}} more items": "and {{count}} more items",
 	"Accept files automatically": "Accept files automatically",
 	"Accept files automatically?": "Accept files automatically?",
-	"Files from {{name}} are saved on this phone without asking.": "Files from {{name}} are saved on this phone without asking.",
+	"Anyone using {{name}} can save files in {{folder}} without asking. Turn this off in the device profile to require approval again.": "Anyone using {{name}} can save files in {{folder}} without asking. Turn this off in the device profile to require approval again.",
 	"Files from every paired device, also ones you pair later, are saved on this phone without asking.": "Files from every paired device, also ones you pair later, are saved on this phone without asking.",
 	"Turn on": "Turn on",
 	"Save files from this device without asking": "Save files from this device without asking",
