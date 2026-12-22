@@ -39,8 +39,8 @@ pub fn generate_markdown_report(
 	if !logs.is_empty() {
 		report.push_str(&format!(
 			"- **Time range:** {} to {}\n",
-			logs.first().unwrap().timestamp.format("%Y-%m-%d %H:%M:%S"),
-			logs.last().unwrap().timestamp.format("%Y-%m-%d %H:%M:%S")
+			super::date_time(logs.first().unwrap().timestamp),
+			super::date_time(logs.last().unwrap().timestamp)
 		));
 	}
 
@@ -87,8 +87,8 @@ pub fn generate_markdown_report(
 		report.push_str(&format!("- **Duration:** {}ms\n", group.duration_ms));
 		report.push_str(&format!(
 			"- **Time range:** {} to {}\n",
-			group.start_time.format("%H:%M:%S%.3f"),
-			group.end_time.format("%H:%M:%S%.3f")
+			super::millis(group.start_time),
+			super::millis(group.end_time)
 		));
 
 		if let Some(template) = template {

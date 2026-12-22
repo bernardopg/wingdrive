@@ -214,3 +214,13 @@ with six warnings. Five concern maintenance of chrono, paste, zbus_names,
 zvariant and zvariant_derive. The other concerns memmap2 0.6.2 through
 shared-buffer 0.1.4 and Wasmer 7.1.0. Keep the warning visible pending
 the Wasmer compatibility work documented in S04.
+
+### Log analyzer migration, 2026-12-21
+
+The log analyzer uses time directly and no longer enables rusqlite's
+chrono feature. The legacy timeline test reads an offset crossing into
+February 29 and preserves three and six fractional digits in JSON.
+The database still uses the numeric UTC offset from wing-time.
+The two crates passed 27 unit tests and two doctests. Clippy passed
+for all log analyzer targets and features with warnings denied.
+The ORM, wire types, CLI, SDK and media paths still need migration.

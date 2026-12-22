@@ -71,8 +71,8 @@ fn match_template(log: &ParsedLog, templates: &[Template], regexes: &HashMap<u64
 struct InProgressGroup {
 	template_id: u64,
 	indices: Vec<usize>,
-	start_time: chrono::DateTime<chrono::Utc>,
-	end_time: chrono::DateTime<chrono::Utc>,
+	start_time: time::OffsetDateTime,
+	end_time: time::OffsetDateTime,
 	variable_values: HashMap<String, HashSet<String>>,
 }
 
@@ -105,7 +105,7 @@ impl InProgressGroup {
 	}
 
 	fn finalize(self) -> LogGroup {
-		let duration_ms = (self.end_time - self.start_time).num_milliseconds();
+		let duration_ms = (self.end_time - self.start_time).whole_milliseconds() as i64;
 
 		let variable_stats = self
 			.variable_values
@@ -176,11 +176,11 @@ fn extract_variables(
 mod tests {
 	use super::*;
 	use crate::types::{LogLevel, Variable, VariableType};
-	use chrono::Utc;
+	use time::OffsetDateTime;
 
 	fn create_test_log(message: &str, offset_secs: i64) -> ParsedLog {
 		ParsedLog {
-			timestamp: Utc::now() + chrono::Duration::seconds(offset_secs),
+			timestamp: OffsetDateTime::now_utc() + time::Duration::seconds(offset_secs),
 			level: LogLevel::Debug,
 			thread_id: None,
 			module: "test::module".to_string(),

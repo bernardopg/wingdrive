@@ -5536,16 +5536,17 @@ name = "log-analyzer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "tracing-subscriber",
  "uuid",
+ "wing-time",
 ]
 
 [[package]]
@@ -8760,7 +8761,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
 dependencies = [
  "bitflags 2.13.2",
- "chrono",
  "fallible-iterator",
  "fallible-streaming-iterator",
  "hashlink 0.12.3",

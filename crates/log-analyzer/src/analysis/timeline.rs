@@ -3,23 +3,26 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::types::{LogGroup, ParsedLog};
 
 /// Timeline view of log activity.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Timeline {
-	pub start: DateTime<Utc>,
-	pub end: DateTime<Utc>,
+	#[serde(with = "crate::timestamp")]
+	pub start: OffsetDateTime,
+	#[serde(with = "crate::timestamp")]
+	pub end: OffsetDateTime,
 	pub buckets: Vec<TimelineBucket>,
 }
 
 /// Time bucket with event counts.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TimelineBucket {
-	pub timestamp: DateTime<Utc>,
+	#[serde(with = "crate::timestamp")]
+	pub timestamp: OffsetDateTime,
 	pub count: usize,
 	pub template_counts: HashMap<u64, usize>,
 }
@@ -35,7 +38,7 @@ pub fn generate_timeline(logs: &[ParsedLog], _groups: &[LogGroup]) -> Result<Tim
 
 	// Create buckets (1 second intervals)
 	let mut buckets = Vec::new();
-	let total_duration = (end - start).num_seconds();
+	let total_duration = (end - start).whole_seconds();
 	let bucket_size = if total_duration > 300 {
 		// > 5 minutes, use 5-second buckets
 		5
@@ -49,7 +52,7 @@ pub fn generate_timeline(logs: &[ParsedLog], _groups: &[LogGroup]) -> Result<Tim
 
 	let mut current = start;
 	while current <= end {
-		let bucket_end = current + chrono::Duration::seconds(bucket_size);
+		let bucket_end = current + time::Duration::seconds(bucket_size);
 
 		let logs_in_bucket: Vec<_> = logs
 			.iter()
@@ -86,7 +89,7 @@ mod tests {
 
 	fn create_test_log(offset_secs: i64) -> ParsedLog {
 		ParsedLog {
-			timestamp: Utc::now() + chrono::Duration::seconds(offset_secs),
+			timestamp: OffsetDateTime::now_utc() + time::Duration::seconds(offset_secs),
 			level: LogLevel::Debug,
 			thread_id: None,
 			module: "test".to_string(),

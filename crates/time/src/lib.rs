@@ -13,7 +13,8 @@ pub fn now_rfc3339() -> String {
 	report_timestamp(OffsetDateTime::now_utc())
 }
 
-fn report_timestamp(instant: OffsetDateTime) -> String {
+/// Format a stored instant with the same precision as new reports.
+pub fn report_timestamp(instant: OffsetDateTime) -> String {
 	let utc = instant.to_offset(time::UtcOffset::UTC);
 	let (hour, minute, second, nanos) = utc.to_hms_nano();
 	// Existing writers use the shortest exact group of three fractional digits.
