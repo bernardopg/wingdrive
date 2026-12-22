@@ -38,24 +38,23 @@
 </p>
 
 <p align="center">
-  <img src="docs/public/WingGridView.webp" alt="WingDrive grid view with the Inspector, dark theme" width="900"/>
+  <a href="https://wingdrive.org/#film"><img src="website/public/img/releases/317-preview.webp" alt="A poster open in Explorer Quick Preview" width="900"/></a><br/>
+  <strong>Find the original. Check the copy.</strong><br/>
+  <a href="website/public/video/wingdrive-317-en.mp4">Watch the demo · MP4</a> · <a href="media-kit/">Media kit</a>
 </p>
 
-<p align="center">
-  <a href="https://wingdrive.org/#film"><img src="media-kit/social/readme-film-poster.png" alt="Watch the 35-second WingDrive film" width="720"/></a><br/>
-  <sub>Watch the 35-second film · <a href="website/public/video/wingdrive-film.mp4">MP4</a> · <a href="media-kit/">Media kit</a></sub>
-</p>
+WingDrive brings folders, external drives and cloud volumes into one library. The index records file information while your originals stay in place. You can search and organize local files without a WingDrive account.
 
-WingDrive is a desktop file manager for Linux with a daemon that indexes your folders, external
-drives and cloud volumes into one library. Files stay where they are; the index makes them fast to
-browse, search and recognize across your own devices. No account, no telemetry, no central server.
+## What’s new in 3.17.0
 
-> **Alpha.** Linux, Windows and Android are supported, and Linux also as the default file manager.
-> On Android, the Explorer copies, moves, renames and trashes
-> local files, and the app can keep syncing with your paired devices in the background.
-> macOS ships as a preview `.dmg` for Apple silicon and Intel, signed ad hoc and not notarized yet, and the
-> iPhone as a preview `.ipa` that SideStore or AltStore sign on the phone.
-> Milestone M3 focuses on desktop releases for Windows and macOS.
+- **Search.** Switch from a folder to the full library. Filter by kind, save a query or group a selection in a collection.
+- **Folder mirrors.** Compare two indexed folders on one computer. Review replacements, schedule new files and keep the receipt to recover earlier versions.
+- **Wingdrop.** Send one file over a private LAN with a single-use invitation. Pair devices for ongoing library sync.
+- **Android.** Scan pairing codes without Google Play Services. Our Moto G7 upgrade rehearsal preserved two locations and 9,716 indexed files.
+
+[Release story](https://wingdrive.org/blog/wingdrive-3-17-0/) · [Technical guide](docs/releases/3.17.0.md) · [Changelog](CHANGELOG.md)
+
+> **Alpha.** Linux, Windows and Android are supported. macOS and iPhone are previews. See the installation and signing notes below.
 
 ## Install
 
@@ -191,8 +190,8 @@ and no network unless it declares hosts, and it never sees WingDrive's own token
 | **M1** · done | A reliable desktop file manager on Linux, from a production bundle |
 | **M2** · done | Default file manager integration on Linux and dual-pane Explorer (F3). Desktop coverage follow-up remains open |
 | **M3** · now | Installation, upgrades, signing and native tests per platform |
-| **M5** · now | Incremental and semantic search with measured memory, latency and retrieval quality |
-| **M4** · next | Find an offline file, reconnect and recover a verified copy |
+| **M4** · done | Verified file recovery, folder mirrors and synchronization |
+| **M5** · done | Resource limits for indexing, incremental and semantic search |
 | **M6** · next | Count independent copies and protect the last copy before moving data |
 | **M7** · next | Restore protected libraries and enforce guest scope and revocation |
 | **M8** · later | Verify storage providers and the freshness of imported sources |

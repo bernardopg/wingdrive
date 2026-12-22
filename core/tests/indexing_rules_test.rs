@@ -77,8 +77,8 @@ async fn test_conflict_precedence_and_children_rules() {
 		name: "conflict".to_string(),
 		default: true,
 		rules: vec![accept, reject],
-		date_created: chrono::Utc::now(),
-		date_modified: chrono::Utc::now(),
+		date_created: wing_core::timestamp::Timestamp::now(),
+		date_modified: wing_core::timestamp::Timestamp::now(),
 	};
 	let ruler = IndexerRuler::new(vec![rule]);
 
@@ -101,8 +101,8 @@ async fn test_conflict_precedence_and_children_rules() {
 		name: "child_reject".to_string(),
 		default: true,
 		rules: vec![child_reject],
-		date_created: chrono::Utc::now(),
-		date_modified: chrono::Utc::now(),
+		date_created: wing_core::timestamp::Timestamp::now(),
+		date_modified: wing_core::timestamp::Timestamp::now(),
 	};
 	let ruler_children = IndexerRuler::new(vec![rule_children]);
 	// Discovery callers also consume the aggregated rule results directly.
@@ -241,7 +241,7 @@ async fn test_rule_toggles_basic() {
 }
 
 fn custom_rule(rules: Vec<RulePerKind>) -> IndexerRule {
-	let timestamp = chrono::DateTime::from_timestamp(0, 0).unwrap();
+	let timestamp = wing_core::timestamp::Timestamp::from_timestamp(0, 0).unwrap();
 	IndexerRule {
 		id: None,
 		name: "contract".into(),

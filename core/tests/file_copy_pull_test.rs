@@ -527,7 +527,10 @@ async fn bob_pull_receiver_scenario() {
 		if all_verified {
 			std::fs::write(
 				"/tmp/wingdrive-pull-test/bob_pull_success.txt",
-				format!("success:{}", chrono::Utc::now().timestamp()),
+				format!(
+					"success:{}",
+					wing_core::timestamp::Timestamp::now().timestamp()
+				),
 			)
 			.unwrap();
 			std::fs::write("/tmp/wingdrive-pull-test/bob_success.txt", "success").unwrap();

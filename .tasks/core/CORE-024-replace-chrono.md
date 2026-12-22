@@ -1,14 +1,14 @@
 ---
 id: CORE-024
 title: "Review date and time dependency maintenance"
-status: In Progress
+status: Done
 assignee: bernardopg
 priority: Medium
 milestone: M3
 sprint: S13
 tags: [core, dependencies, security, database, sync]
 related_tasks: [SEC-008, LSYNC-000]
-last_updated: 2026-12-21
+last_updated: 2026-12-22
 parent: CORE-000
 whitepaper: Section 6.3
 ---
@@ -152,14 +152,14 @@ wire format byte-compatible:
 
 - [x] Check chronotope/chrono#1768 and RustSec for a maintained successor; record the decision
       between B, C and D in this file
-- [ ] Format tests pin the database text, the RPC and sync JSON and the generated types before
+- [x] Format tests pin the database text, the RPC and sync JSON and the generated types before
       any migration step
-- [ ] No workspace crate depends on `chrono` or `humantime` directly
-- [ ] A library written by the release before the migration opens, reads its dates and syncs with
+- [x] No workspace crate depends on `chrono` or `humantime` directly
+- [x] A library written by the release before the migration opens, reads its dates and syncs with
       a device on the new release, both ways
-- [ ] `cargo tree -i chrono` lists only `pdfium-render`, or nothing, with an upstream issue linked
+- [x] `cargo tree -i chrono` lists only `pdfium-render`, or nothing, with an upstream issue linked
       here for `pdfium-render`
-- [ ] The two ignore entries are gone from `deny.toml`, or narrowed to `pdfium-render` with a reason
+- [x] The two ignore entries are gone from `deny.toml`, or narrowed to `pdfium-render` with a reason
 
 ## Notes
 
@@ -241,3 +241,23 @@ denied. The Photos extension round trip passed separately. Standalone
 extension checks reported existing unused code in the test extension,
 Photos config and clustering. Cross-version Linux checks in
 docs/ci/m3-m4-audit.md predate the media conversion.
+
+### Final migration and compatibility, 2026-12-22
+
+The core and CLI now use the shared UTC value in core/src/timestamp.rs.
+It keeps SQLite's timestamp column type and numeric offset text, UTC
+JSON strings and Specta's string contract. Local display and archive
+conversion use Jiff. The test for ZIP entries uses a fixed POSIX zone
+to exercise a missing hour and a repeated hour on any host.
+
+On Linux, 1,169 core tests passed with two ignored and all 769 CLI
+tests passed with FFmpeg and HEIF enabled. The TypeScript generator
+left the tracked client unchanged. The Swift generator exported 123
+actions and 84 queries. The Swift toolchain was unavailable for a
+native build. The two-version test is in docs/ci/m3-m4-audit.md.
+
+Both `cargo tree --workspace --locked --target all -i chrono` and the
+normal Linux tree returned no active edge. The lockfile still records
+optional packages. See patches/README.md for the four upstream packages
+and the conditions for retiring each patch. Neither unmaintained crate
+is exempted in deny.toml.

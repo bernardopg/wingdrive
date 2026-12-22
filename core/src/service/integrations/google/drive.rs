@@ -167,8 +167,8 @@ impl DriveNode {
 
 fn parse_time(value: Option<&str>) -> Option<SystemTime> {
 	value
-		.and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-		.map(|t| SystemTime::from(t.with_timezone(&chrono::Utc)))
+		.and_then(|v| crate::timestamp::Timestamp::parse_from_rfc3339(v).ok())
+		.map(|t| SystemTime::from(t))
 }
 
 fn split_extension(name: &str) -> (&str, &str) {

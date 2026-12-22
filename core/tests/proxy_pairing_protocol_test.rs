@@ -3,7 +3,6 @@
 //! These tests focus on the protocol-level functionality without requiring
 //! full Core instances.
 
-use chrono::Utc;
 use uuid::Uuid;
 use wing_core::service::network::device::{DeviceInfo, PairingType, SessionKeys};
 use wing_core::service::network::protocol::pairing::{
@@ -21,7 +20,7 @@ fn test_vouching_session_creation() {
 		vouchee_device_id,
 		vouchee_device_name: "Test Device".to_string(),
 		voucher_device_id,
-		created_at: Utc::now(),
+		created_at: wing_core::timestamp::Timestamp::now(),
 		state: VouchingSessionState::Pending,
 		vouches: vec![],
 	};
@@ -42,7 +41,7 @@ fn test_vouch_state_lifecycle() {
 		device_id,
 		device_name: "Target Device".to_string(),
 		status: VouchStatus::Selected,
-		updated_at: Utc::now(),
+		updated_at: wing_core::timestamp::Timestamp::now(),
 		reason: None,
 	};
 
@@ -50,17 +49,17 @@ fn test_vouch_state_lifecycle() {
 
 	// Move to Queued (offline device)
 	vouch.status = VouchStatus::Queued;
-	vouch.updated_at = Utc::now();
+	vouch.updated_at = wing_core::timestamp::Timestamp::now();
 	assert!(matches!(vouch.status, VouchStatus::Queued));
 
 	// Move to Waiting (vouch sent)
 	vouch.status = VouchStatus::Waiting;
-	vouch.updated_at = Utc::now();
+	vouch.updated_at = wing_core::timestamp::Timestamp::now();
 	assert!(matches!(vouch.status, VouchStatus::Waiting));
 
 	// Final state: Accepted
 	vouch.status = VouchStatus::Accepted;
-	vouch.updated_at = Utc::now();
+	vouch.updated_at = wing_core::timestamp::Timestamp::now();
 	assert!(matches!(vouch.status, VouchStatus::Accepted));
 	assert_eq!(vouch.reason, None);
 }
@@ -73,7 +72,7 @@ fn test_vouch_rejection_with_reason() {
 		device_id,
 		device_name: "Target Device".to_string(),
 		status: VouchStatus::Rejected,
-		updated_at: Utc::now(),
+		updated_at: wing_core::timestamp::Timestamp::now(),
 		reason: Some("User rejected proxy pairing".to_string()),
 	};
 
@@ -99,28 +98,28 @@ fn test_vouching_session_with_multiple_vouches() {
 		vouchee_device_id,
 		vouchee_device_name: "New Device".to_string(),
 		voucher_device_id,
-		created_at: Utc::now(),
+		created_at: wing_core::timestamp::Timestamp::now(),
 		state: VouchingSessionState::InProgress,
 		vouches: vec![
 			VouchState {
 				device_id: device1,
 				device_name: "Device 1".to_string(),
 				status: VouchStatus::Accepted,
-				updated_at: Utc::now(),
+				updated_at: wing_core::timestamp::Timestamp::now(),
 				reason: None,
 			},
 			VouchState {
 				device_id: device2,
 				device_name: "Device 2".to_string(),
 				status: VouchStatus::Waiting,
-				updated_at: Utc::now(),
+				updated_at: wing_core::timestamp::Timestamp::now(),
 				reason: None,
 			},
 			VouchState {
 				device_id: device3,
 				device_name: "Device 3".to_string(),
 				status: VouchStatus::Queued,
-				updated_at: Utc::now(),
+				updated_at: wing_core::timestamp::Timestamp::now(),
 				reason: None,
 			},
 		],
@@ -183,10 +182,10 @@ fn test_vouch_payload_structure() {
 			node_id: "test_node_id".to_string(),
 			public_key_hash: "abcdef1234567890".to_string(),
 		},
-		last_seen: Utc::now(),
+		last_seen: wing_core::timestamp::Timestamp::now(),
 	};
 
-	let timestamp = Utc::now();
+	let timestamp = wing_core::timestamp::Timestamp::now();
 
 	let payload = VouchPayload {
 		vouchee_device_id,
@@ -226,7 +225,7 @@ fn test_vouching_session_state_transitions() {
 		vouchee_device_id: Uuid::new_v4(),
 		vouchee_device_name: "Test Device".to_string(),
 		voucher_device_id: Uuid::new_v4(),
-		created_at: Utc::now(),
+		created_at: wing_core::timestamp::Timestamp::now(),
 		state: VouchingSessionState::Pending,
 		vouches: vec![],
 	};
@@ -286,16 +285,19 @@ fn test_vouching_session_cleanup_timing() {
 		vouchee_device_id: Uuid::new_v4(),
 		vouchee_device_name: "Test Device".to_string(),
 		voucher_device_id: Uuid::new_v4(),
-		created_at: Utc::now(),
+		created_at: wing_core::timestamp::Timestamp::now(),
 		state: VouchingSessionState::Completed,
 		vouches: vec![],
 	};
 
 	// Sessions should be cleaned up 1 hour after completion
 	// This test just verifies the structure supports timing-based cleanup
-	let cleanup_delay = chrono::Duration::hours(1);
+	let cleanup_delay = ::time::Duration::hours(1);
 	let cleanup_time = session.created_at + cleanup_delay;
 
 	assert!(cleanup_time > session.created_at);
-	assert!(cleanup_time > Utc::now() || session.created_at < Utc::now() - cleanup_delay);
+	assert!(
+		cleanup_time > wing_core::timestamp::Timestamp::now()
+			|| session.created_at < wing_core::timestamp::Timestamp::now() - cleanup_delay
+	);
 }

@@ -87,7 +87,7 @@ impl LibraryAction for EnableIndexingAction {
 		// Update the location's index mode
 		let mut active: entities::location::ActiveModel = location.clone().into();
 		active.index_mode = Set(index_mode.to_string());
-		active.updated_at = Set(chrono::Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		let updated_location = active.update(db).await.map_err(ActionError::SeaOrm)?;
 

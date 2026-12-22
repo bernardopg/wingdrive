@@ -7,7 +7,7 @@ use crate::{
 		LibraryAction,
 	},
 };
-use chrono::Utc;
+
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
 
@@ -66,7 +66,7 @@ impl LibraryAction for WingUpdateAction {
 			active_model.color = Set(color);
 		}
 
-		active_model.updated_at = Set(Utc::now().into());
+		active_model.updated_at = Set(crate::timestamp::Timestamp::now().into());
 
 		let result = active_model.update(db).await.map_err(ActionError::SeaOrm)?;
 

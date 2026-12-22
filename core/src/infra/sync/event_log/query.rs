@@ -1,6 +1,5 @@
 //! Sync event log query types
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -15,7 +14,7 @@ pub struct SyncEventQuery {
 
 	/// Time range filter (start, end)
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub time_range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+	pub time_range: Option<(crate::timestamp::Timestamp, crate::timestamp::Timestamp)>,
 
 	/// Filter by event types
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -68,7 +67,11 @@ impl SyncEventQuery {
 	}
 
 	/// Builder: set time range
-	pub fn with_time_range(mut self, start: DateTime<Utc>, end: DateTime<Utc>) -> Self {
+	pub fn with_time_range(
+		mut self,
+		start: crate::timestamp::Timestamp,
+		end: crate::timestamp::Timestamp,
+	) -> Self {
 		self.time_range = Some((start, end));
 		self
 	}
@@ -136,7 +139,11 @@ impl QueryBuilder {
 		}
 	}
 
-	pub fn add_time_range(&mut self, start: DateTime<Utc>, end: DateTime<Utc>) {
+	pub fn add_time_range(
+		&mut self,
+		start: crate::timestamp::Timestamp,
+		end: crate::timestamp::Timestamp,
+	) {
 		self.where_clauses
 			.push("timestamp >= ? AND timestamp <= ?".to_string());
 		self.params.push(start.to_rfc3339());

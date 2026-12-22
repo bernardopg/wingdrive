@@ -531,7 +531,7 @@ async fn log_subscribers_get_only_matching_lines() -> TestResult {
 	let line =
 		|level: &str, target: &str, job: Option<&str>, library: Option<Uuid>, message: &str| {
 			LogMessage {
-				timestamp: chrono::Utc::now(),
+				timestamp: wing_core::timestamp::Timestamp::now(),
 				level: level.into(),
 				target: target.into(),
 				message: message.into(),

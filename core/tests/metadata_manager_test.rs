@@ -14,7 +14,7 @@ mod helpers;
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
-use chrono::Utc;
+
 use helpers::{IndexingHarness, IndexingHarnessBuilder};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::json;
@@ -378,7 +378,7 @@ async fn notes_and_favorites_create_metadata_once() -> Result<()> {
 	let metadata = manager.get_or_create_metadata(entry_uuid).await?;
 	assert_eq!(metadata.notes.as_deref(), Some("follow up"));
 	assert!(!metadata.favorite);
-	assert!(metadata.updated_at <= Utc::now());
+	assert!(metadata.updated_at <= wing_core::timestamp::Timestamp::now());
 
 	manager.update_notes(entry_uuid, None).await?;
 	let metadata = manager

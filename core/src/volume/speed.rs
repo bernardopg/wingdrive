@@ -281,7 +281,7 @@ mod tests {
 		let device_id = uuid::Uuid::new_v4();
 		let mount_path = temp_dir.path().to_path_buf();
 		let fingerprint = VolumeFingerprint::from_primary_volume(&mount_path, device_id);
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		let volume = Volume {
 			id: uuid::Uuid::new_v4(),

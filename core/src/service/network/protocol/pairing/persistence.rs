@@ -17,7 +17,7 @@ struct SerializablePairingSession {
 	pub remote_device_id: Option<Uuid>,
 	pub remote_public_key: Option<Vec<u8>>,
 	pub shared_secret: Option<Vec<u8>>,
-	pub created_at: chrono::DateTime<chrono::Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 /// Serializable version of PairingState
@@ -92,7 +92,7 @@ impl From<SerializablePairingSession> for PairingSession {
 #[derive(Debug, Serialize, Deserialize)]
 struct PersistedPairingSessions {
 	sessions: HashMap<Uuid, SerializablePairingSession>,
-	last_saved: chrono::DateTime<chrono::Utc>,
+	last_saved: crate::timestamp::Timestamp,
 }
 
 /// Session persistence manager
@@ -142,7 +142,7 @@ impl PairingPersistence {
 
 		let persisted = PersistedPairingSessions {
 			sessions: serializable_sessions,
-			last_saved: chrono::Utc::now(),
+			last_saved: crate::timestamp::Timestamp::now(),
 		};
 
 		// Write to temporary file first, then rename for atomic operation
@@ -197,8 +197,8 @@ impl PairingPersistence {
 		};
 
 		// Filter out expired sessions (older than 1 hour)
-		let now = chrono::Utc::now();
-		let max_age = chrono::Duration::hours(1);
+		let now = crate::timestamp::Timestamp::now();
+		let max_age = ::time::Duration::hours(1);
 
 		let sessions: HashMap<Uuid, PairingSession> = persisted
 			.sessions
@@ -268,7 +268,7 @@ mod tests {
 			remote_device_info: None,
 			remote_public_key: None,
 			shared_secret: Some(vec![1, 2, 3, 4]),
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		};
 		sessions.insert(session_id, session);
 
@@ -312,7 +312,7 @@ mod tests {
 				remote_device_info: None,
 				remote_public_key: None,
 				shared_secret: None,
-				created_at: chrono::Utc::now(),
+				created_at: crate::timestamp::Timestamp::now(),
 			},
 		);
 

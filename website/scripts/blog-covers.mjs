@@ -46,3 +46,27 @@ for (const [slug,[color,light,icon]] of Object.entries(covers)) {
 		await sharp(Buffer.from(svg)).resize(width).webp({quality:88}).toFile(`${dir}/${slug}-${width}.webp`);
 	}
 }
+
+// The release cover pairs the real Explorer grid with the print shown in Quick Preview.
+const art = await sharp("public/img/releases/317-grid.webp")
+	.extract({ left: 228, top: 90, width: 750, height: 425 })
+	.resize(800).png().toBuffer();
+const print = await sharp("public/img/releases/317-preview.webp")
+	.extract({ left: 547, top: 58, width: 560, height: 704 })
+	.resize(357, 448, {fit:"cover"}).rotate(9, {background:"#00000000"}).png().toBuffer();
+const tile = await sharp("public/icon-192.png").resize(110).png().toBuffer();
+const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+<defs><linearGradient id="night" x2="1" y2="1"><stop stop-color="#141124"/><stop offset=".55" stop-color="#38237d"/><stop offset="1" stop-color="#255eb0"/></linearGradient></defs>
+<rect width="1200" height="630" fill="url(#night)"/>
+<text x="200" y="140" font-family="sans-serif" font-size="62" font-weight="bold" fill="white">WingDrive</text>
+<text x="566" y="140" font-family="sans-serif" font-size="51" fill="#c4b5fd">3.17</text>
+<rect x="55" y="210" width="840" height="500" rx="32" fill="#fff"/>
+</svg>`);
+const releaseArt = await sharp(plate).composite([
+	{ input: tile, left: 62, top: 52 },
+	{ input: art, left: 75, top: 222 },
+	{ input: print, left: 745, top: 73 },
+]).png().toBuffer();
+for (const width of [600, 1200]) {
+	await sharp(releaseArt).resize(width).webp({ quality: 92 }).toFile(`${dir}/wingdrive-3-17-0-${width}.webp`);
+}

@@ -1,5 +1,3 @@
-use chrono::{DateTime, Utc};
-
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -26,7 +24,7 @@ pub struct DeviceInfo {
 	pub slug: String,
 	pub os: String,
 	pub hardware_model: Option<String>,
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -49,8 +47,8 @@ pub struct PairedDeviceInfo {
 	pub name: String,
 	pub os: String,
 	pub is_online: bool,
-	pub last_seen: DateTime<Utc>,
-	pub paired_at: DateTime<Utc>,
+	pub last_seen: crate::timestamp::Timestamp,
+	pub paired_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

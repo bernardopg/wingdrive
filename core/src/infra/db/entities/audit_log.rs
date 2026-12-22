@@ -28,8 +28,8 @@ pub struct Model {
 	#[sea_orm(indexed, nullable)]
 	pub job_id: Option<String>,
 
-	pub created_at: DateTimeUtc,
-	pub completed_at: Option<DateTimeUtc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub completed_at: Option<crate::timestamp::Timestamp>,
 
 	pub error_message: Option<String>,
 
@@ -56,7 +56,7 @@ impl ActiveModelBehavior for ActiveModel {
 	fn new() -> Self {
 		Self {
 			uuid: Set(Uuid::new_v4().to_string()),
-			created_at: Set(chrono::Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 			version: Set(1),
 			..ActiveModelTrait::default()
 		}
@@ -97,11 +97,11 @@ impl crate::infra::sync::Syncable for Model {
 	/// Returns ALL audit logs across all devices for unified audit trail
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -163,7 +163,7 @@ impl crate::infra::sync::Syncable for Model {
 					targets: Set(super::sync_field(data, "targets")?),
 					status: Set(super::sync_field(data, "status")?),
 					job_id: Set(None), // Excluded from sync (local-only)
-					created_at: Set(chrono::Utc::now().into()),
+					created_at: Set(crate::timestamp::Timestamp::now().into()),
 					completed_at: Set(super::sync_field(data, "completed_at")?),
 					error_message: Set(super::sync_field(data, "error_message")?),
 					result_payload: Set(super::sync_field(data, "result_payload")?),

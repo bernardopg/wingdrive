@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -44,7 +43,7 @@ pub struct Model {
 	pub bandwidth_limit_mbps: Option<i32>,
 
 	/// Timestamp of last successful sync completion
-	pub last_sync_completed_at: Option<DateTime<Utc>>,
+	pub last_sync_completed_at: Option<crate::timestamp::Timestamp>,
 
 	/// Current sync generation number (increments on each sync)
 	pub sync_generation: i64,
@@ -61,8 +60,8 @@ pub struct Model {
 	/// Total bytes transferred
 	pub bytes_transferred: i64,
 
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -16,7 +16,7 @@ pub struct RequestMetadata {
 	pub request_id: Uuid,
 
 	/// When the request was initiated
-	pub timestamp: chrono::DateTime<chrono::Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 
 	/// Source application making the request
 	pub source: RequestSource,
@@ -36,7 +36,7 @@ impl RequestMetadata {
 	pub fn cli_request() -> Self {
 		Self {
 			request_id: Uuid::new_v4(),
-			timestamp: chrono::Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			source: RequestSource::Cli,
 			client_ip: None,
 			user_agent: Some("WingDrive CLI".to_string()),
@@ -48,7 +48,7 @@ impl RequestMetadata {
 	pub fn swift_request() -> Self {
 		Self {
 			request_id: Uuid::new_v4(),
-			timestamp: chrono::Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			source: RequestSource::Swift,
 			client_ip: None,
 			user_agent: Some("WingDrive macOS".to_string()),
@@ -60,7 +60,7 @@ impl RequestMetadata {
 	pub fn internal_request() -> Self {
 		Self {
 			request_id: Uuid::new_v4(),
-			timestamp: chrono::Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			source: RequestSource::Internal,
 			client_ip: None,
 			user_agent: None,
@@ -93,7 +93,7 @@ mod tests {
 		for request in [&cli, &swift, &internal] {
 			assert_eq!(request.client_ip, None);
 			assert!(request.metadata.is_empty());
-			assert!(request.timestamp <= chrono::Utc::now());
+			assert!(request.timestamp <= crate::timestamp::Timestamp::now());
 		}
 		assert_ne!(cli.request_id, swift.request_id);
 		assert_ne!(swift.request_id, internal.request_id);

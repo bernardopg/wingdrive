@@ -243,7 +243,7 @@ mod tests {
 			os_version: "iOS".into(),
 			app_version: "3".into(),
 			is_connected: true,
-			last_seen: chrono::Utc::now(),
+			last_seen: wing_core::timestamp::Timestamp::now(),
 		}
 	}
 

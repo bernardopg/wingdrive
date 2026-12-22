@@ -1,6 +1,5 @@
 //! Input types for get_sync_event_log query
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -11,11 +10,11 @@ use crate::infra::sync::{EventCategory, EventSeverity, SyncEventType};
 pub struct GetSyncEventLogInput {
 	/// Time range filter (start)
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub start_time: Option<DateTime<Utc>>,
+	pub start_time: Option<crate::timestamp::Timestamp>,
 
 	/// Time range filter (end)
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub end_time: Option<DateTime<Utc>>,
+	pub end_time: Option<crate::timestamp::Timestamp>,
 
 	/// Filter by event types
 	#[serde(skip_serializing_if = "Option::is_none")]

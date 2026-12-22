@@ -4,7 +4,6 @@ pub mod connection;
 pub mod persistence;
 pub mod registry;
 
-use chrono::{DateTime, Utc};
 use iroh::{EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -31,7 +30,7 @@ pub struct DeviceInfo {
 	pub os_version: String,
 	pub app_version: String,
 	pub network_fingerprint: crate::service::network::utils::identity::NetworkFingerprint,
-	pub last_seen: DateTime<Utc>,
+	pub last_seen: crate::timestamp::Timestamp,
 }
 
 /// Type of device
@@ -57,33 +56,33 @@ pub enum DeviceState {
 	Discovered {
 		node_id: EndpointId,
 		node_addr: EndpointAddr,
-		discovered_at: DateTime<Utc>,
+		discovered_at: crate::timestamp::Timestamp,
 	},
 	/// Device currently in pairing process
 	Pairing {
 		node_id: EndpointId,
 		session_id: Uuid,
 		node_addr: EndpointAddr,
-		started_at: DateTime<Utc>,
+		started_at: crate::timestamp::Timestamp,
 	},
 	/// Device successfully paired but not currently connected
 	Paired {
 		info: DeviceInfo,
 		session_keys: SessionKeys,
-		paired_at: DateTime<Utc>,
+		paired_at: crate::timestamp::Timestamp,
 	},
 	/// Device currently connected and active
 	Connected {
 		info: DeviceInfo,
 		connection: ConnectionInfo,
 		session_keys: SessionKeys,
-		connected_at: DateTime<Utc>,
+		connected_at: crate::timestamp::Timestamp,
 	},
 	/// Device was connected but is now disconnected
 	Disconnected {
 		info: DeviceInfo,
 		session_keys: SessionKeys,
-		last_seen: DateTime<Utc>,
+		last_seen: crate::timestamp::Timestamp,
 		reason: DisconnectionReason,
 	},
 }
@@ -105,8 +104,8 @@ pub struct SessionKeys {
 	pub shared_secret: Vec<u8>,
 	pub send_key: Vec<u8>,
 	pub receive_key: Vec<u8>,
-	pub created_at: DateTime<Utc>,
-	pub expires_at: Option<DateTime<Utc>>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub expires_at: Option<crate::timestamp::Timestamp>,
 }
 
 impl SessionKeys {
@@ -135,7 +134,7 @@ impl SessionKeys {
 			shared_secret,
 			send_key: send_key.to_vec(),
 			receive_key: receive_key.to_vec(),
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			expires_at: None, // Disabled: paired devices don't expire (can re-enable for key rotation)
 		}
 	}
@@ -150,7 +149,7 @@ impl SessionKeys {
 	/// Check if keys are expired
 	pub fn is_expired(&self) -> bool {
 		if let Some(expires_at) = self.expires_at {
-			Utc::now() > expires_at
+			crate::timestamp::Timestamp::now() > expires_at
 		} else {
 			false
 		}

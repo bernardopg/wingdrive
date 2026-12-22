@@ -18,7 +18,7 @@ use crate::{
 	service::network::protocol::sync::messages::{StateRecord, SyncMessage},
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{oneshot, Mutex};
@@ -130,7 +130,7 @@ impl BackfillManager {
 	pub async fn start_backfill(&self, available_peers: Vec<PeerInfo>) -> Result<BackfillOutcome> {
 		// Generate session ID for correlation
 		let session_id = Uuid::new_v4();
-		let start_time = Utc::now();
+		let start_time = crate::timestamp::Timestamp::now();
 
 		// Counts the session as active until this function returns, on success or not.
 		let session = self.metrics.begin_backfill_session();
@@ -314,9 +314,9 @@ impl BackfillManager {
 		if let Some(event_logger) = self.metrics.event_logger().read().await.as_ref() {
 			use crate::infra::sync::{SyncEventLog, SyncEventType};
 
-			let duration_ms = Utc::now()
+			let duration_ms = crate::timestamp::Timestamp::now()
 				.signed_duration_since(start_time)
-				.num_milliseconds()
+				.whole_milliseconds()
 				.max(0) as u64;
 
 			let event = SyncEventLog::new(
@@ -343,7 +343,7 @@ impl BackfillManager {
 	pub async fn catch_up_from_peer(
 		&self,
 		peer: Uuid,
-		state_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		state_watermark: Option<crate::timestamp::Timestamp>,
 		shared_watermark: Option<String>,
 	) -> Result<()> {
 		// No state watermark means nothing device-owned came from this peer yet (a
@@ -358,14 +358,14 @@ impl BackfillManager {
 		};
 
 		// Check watermark age - force full sync if too old (tombstones may be pruned)
-		let watermark_age = chrono::Utc::now() - watermark;
+		let watermark_age = crate::timestamp::Timestamp::now() - watermark;
 
 		let threshold_days = self.config.retention.force_full_sync_threshold_days;
 		let effective_state_watermark =
-			if watermark_age > chrono::Duration::days(threshold_days as i64) {
+			if watermark_age > ::time::Duration::days(threshold_days as i64) {
 				warn!(
 				"State watermark is {} days old (> {} days), forcing full sync to ensure consistency",
-				watermark_age.num_days(),
+				watermark_age.whole_days(),
 				threshold_days
 			);
 
@@ -379,14 +379,14 @@ impl BackfillManager {
 						SyncEventType::SyncError,
 						format!(
 							"Watermark too old: {} days (threshold: {} days), forcing full sync",
-							watermark_age.num_days(),
+							watermark_age.whole_days(),
 							threshold_days
 						),
 					)
 					.with_peer(peer)
 					.with_severity(EventSeverity::Warning)
 					.with_details(json!({
-						"watermark_age_days": watermark_age.num_days(),
+						"watermark_age_days": watermark_age.whole_days(),
 						"threshold_days": threshold_days,
 						"action": "force_full_sync",
 					}));
@@ -436,9 +436,9 @@ impl BackfillManager {
 	/// True when this peer's device-owned data was never reconciled in full, or
 	/// the last time is older than `reconcile_interval_days`.
 	async fn reconciliation_due(&self, peer: Uuid) -> bool {
-		let interval = chrono::Duration::days(self.config.retention.reconcile_interval_days as i64);
+		let interval = ::time::Duration::days(self.config.retention.reconcile_interval_days as i64);
 		match self.peer_sync.get_reconciled_at(peer).await {
-			Ok(Some(at)) => chrono::Utc::now() - at >= interval,
+			Ok(Some(at)) => crate::timestamp::Timestamp::now() - at >= interval,
 			Ok(None) => true,
 			Err(error) => {
 				warn!(peer = %peer, %error, "Could not read reconciliation time; reconciling");
@@ -455,7 +455,7 @@ impl BackfillManager {
 	async fn catch_up_since(
 		&self,
 		peer: Uuid,
-		effective_state_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		effective_state_watermark: Option<crate::timestamp::Timestamp>,
 		shared_watermark: Option<String>,
 		reconcile: bool,
 	) -> Result<()> {
@@ -496,7 +496,7 @@ impl BackfillManager {
 
 		if reconcile {
 			self.peer_sync
-				.set_reconciled_at(peer, chrono::Utc::now())
+				.set_reconciled_at(peer, crate::timestamp::Timestamp::now())
 				.await?;
 		}
 
@@ -578,7 +578,7 @@ impl BackfillManager {
 	async fn backfill_device_owned_state(
 		&self,
 		primary_peer: Uuid,
-		_since_watermark: Option<chrono::DateTime<chrono::Utc>>, // Deprecated: use per-resource watermarks
+		_since_watermark: Option<crate::timestamp::Timestamp>, // Deprecated: use per-resource watermarks
 		reconcile: bool,
 	) -> Result<Option<String>> {
 		debug!("Backfilling device-owned state with per-resource watermarks");
@@ -681,13 +681,13 @@ impl BackfillManager {
 		owner: Uuid,
 		model_types: Vec<String>,
 		checkpoint: Option<BackfillCheckpoint>,
-		since_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		since_watermark: Option<crate::timestamp::Timestamp>,
 		reconcile: bool,
-	) -> Result<(BackfillCheckpoint, Option<chrono::DateTime<chrono::Utc>>)> {
+	) -> Result<(BackfillCheckpoint, Option<crate::timestamp::Timestamp>)> {
 		let mut current_checkpoint = checkpoint.unwrap_or_else(|| BackfillCheckpoint::start(peer));
 		// Track max timestamp from ONLY received records (not initialized to watermark)
 		// Initializing to since_watermark caused bug where watermark advanced even when no data received
-		let mut max_timestamp: Option<chrono::DateTime<chrono::Utc>> = None;
+		let mut max_timestamp: Option<crate::timestamp::Timestamp> = None;
 
 		for model_type in model_types {
 			if current_checkpoint.completed_models.contains(&model_type) {
@@ -705,7 +705,7 @@ impl BackfillManager {
 			let reconcile_model = reconcile
 				&& since_watermark.is_none()
 				&& RECONCILED_MODELS.contains(&model_type.as_str());
-			let pass_started = chrono::Utc::now();
+			let pass_started = crate::timestamp::Timestamp::now();
 			let mut received_uuids: std::collections::HashSet<Uuid> =
 				std::collections::HashSet::new();
 
@@ -807,7 +807,7 @@ impl BackfillManager {
 									.iter()
 									.find(|r| Some(r.uuid) == record_uuid)
 									.map(|r| r.timestamp)
-									.unwrap_or_else(chrono::Utc::now);
+									.unwrap_or_else(crate::timestamp::Timestamp::now);
 
 								if let Some(uuid) = record_uuid {
 									tracing::debug!(
@@ -872,7 +872,7 @@ impl BackfillManager {
 											.iter()
 											.find(|r| Some(r.uuid) == record_uuid)
 											.map(|r| r.timestamp)
-											.unwrap_or_else(chrono::Utc::now);
+											.unwrap_or_else(crate::timestamp::Timestamp::now);
 
 										if let Some(uuid) = record_uuid {
 											tracing::debug!(
@@ -935,7 +935,7 @@ impl BackfillManager {
 									.iter()
 									.find(|r| Some(r.uuid) == record_uuid)
 									.map(|r| r.timestamp)
-									.unwrap_or_else(chrono::Utc::now);
+									.unwrap_or_else(crate::timestamp::Timestamp::now);
 
 								if let Some(uuid) = record_uuid {
 									tracing::debug!(
@@ -1106,10 +1106,10 @@ impl BackfillManager {
 		peer: Uuid,
 		model_type: &str,
 		received: &std::collections::HashSet<Uuid>,
-		pass_started: chrono::DateTime<chrono::Utc>,
+		pass_started: crate::timestamp::Timestamp,
 	) -> Result<usize> {
 		let batch_size = self.config.batching.backfill_batch_size;
-		let mut cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)> = None;
+		let mut cursor: Option<(crate::timestamp::Timestamp, Uuid)> = None;
 		let mut stale = Vec::new();
 		loop {
 			let local = self
@@ -1683,7 +1683,7 @@ impl BackfillManager {
 		owner: Uuid,
 		model_types: Vec<String>,
 		checkpoint: Option<String>,
-		since: Option<DateTime<Utc>>,
+		since: Option<crate::timestamp::Timestamp>,
 		batch_size: usize,
 	) -> Result<SyncMessage> {
 		// Create and send request

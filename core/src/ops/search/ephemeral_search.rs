@@ -213,8 +213,6 @@ fn passes_ephemeral_filters(
 
 	// Date filter
 	if let Some(ref range) = filters.date_range {
-		use chrono::{DateTime, Utc};
-
 		let system_time_opt = match range.field {
 			DateField::ModifiedAt => metadata.modified,
 			DateField::CreatedAt => metadata.created,
@@ -223,7 +221,7 @@ fn passes_ephemeral_filters(
 		};
 
 		if let Some(system_time) = system_time_opt {
-			let date = DateTime::<Utc>::from(system_time);
+			let date = crate::timestamp::Timestamp::from(system_time);
 
 			if let Some(start) = range.start {
 				if date < start {

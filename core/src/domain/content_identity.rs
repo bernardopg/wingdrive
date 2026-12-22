@@ -3,7 +3,6 @@
 //! This module contains domain types used by the content identification system.
 //! The actual ContentIdentity persistence is handled by database entities.
 
-use chrono::{DateTime, Utc};
 use int_enum::IntEnum;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -24,8 +23,8 @@ pub struct ContentIdentity {
 	pub text_content: Option<String>,
 	pub total_size: i64,
 	pub entry_count: i32,
-	pub first_seen_at: DateTime<Utc>,
-	pub last_verified_at: DateTime<Utc>,
+	pub first_seen_at: crate::timestamp::Timestamp,
+	pub last_verified_at: crate::timestamp::Timestamp,
 }
 
 /// Type of content

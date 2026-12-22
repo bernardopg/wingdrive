@@ -28,7 +28,7 @@ async fn cloud_removal_leaves_local_volumes_tracked() -> anyhow::Result<()> {
 		("fixture-legacy-s3", "Network", "s3://fixture-bucket"),
 		("fixture-lan", "Network", "smb://fixture/share"),
 	] {
-		let now = chrono::Utc::now();
+		let now = wing_core::timestamp::Timestamp::now();
 		let volume = entities::volume::ActiveModel {
 			uuid: Set(Uuid::new_v4()),
 			device_id: Set(device_id),

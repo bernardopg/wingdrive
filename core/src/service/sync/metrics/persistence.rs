@@ -2,7 +2,7 @@
 
 use crate::service::sync::metrics::snapshot::SyncMetricsSnapshot;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use serde_json;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ pub async fn store_metrics_snapshot(
 pub async fn get_metrics_snapshots(
 	db: &Arc<DatabaseConnection>,
 	library_id: Uuid,
-	since: Option<DateTime<Utc>>,
+	since: Option<crate::timestamp::Timestamp>,
 	limit: Option<u32>,
 ) -> Result<Vec<SyncMetricsSnapshot>> {
 	// TODO: Implement database retrieval
@@ -52,7 +52,7 @@ pub async fn get_metrics_snapshots(
 pub async fn cleanup_old_metrics(
 	db: &Arc<DatabaseConnection>,
 	library_id: Uuid,
-	older_than: DateTime<Utc>,
+	older_than: crate::timestamp::Timestamp,
 ) -> Result<usize> {
 	// TODO: Implement cleanup
 	// For now, return 0
@@ -80,12 +80,17 @@ mod tests {
 		store_metrics_snapshot(&db, library_id, snapshot)
 			.await
 			.unwrap();
-		let stored = get_metrics_snapshots(&db, library_id, Some(Utc::now()), Some(10))
-			.await
-			.unwrap();
+		let stored = get_metrics_snapshots(
+			&db,
+			library_id,
+			Some(crate::timestamp::Timestamp::now()),
+			Some(10),
+		)
+		.await
+		.unwrap();
 		assert!(stored.is_empty());
 		assert_eq!(
-			cleanup_old_metrics(&db, library_id, Utc::now())
+			cleanup_old_metrics(&db, library_id, crate::timestamp::Timestamp::now())
 				.await
 				.unwrap(),
 			0

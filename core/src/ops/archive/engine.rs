@@ -364,27 +364,35 @@ pub fn list(archive: &Path, format: ArchiveFormat) -> Result<Vec<Member>, Archiv
 }
 
 fn zip_time(time: zip::DateTime) -> Option<SystemTime> {
-	let naive = chrono::NaiveDate::from_ymd_opt(
-		time.year().into(),
-		time.month().into(),
-		time.day().into(),
-	)?
-	.and_hms_opt(
-		time.hour().into(),
-		time.minute().into(),
-		time.second().into(),
-	)?;
-	// Zip stores wall-clock time without a zone; tools read it as local time.
-	Some(naive.and_local_timezone(chrono::Local).earliest()?.into())
+	zip_time_in(time, &jiff::tz::TimeZone::system())
+}
+
+fn zip_time_in(time: zip::DateTime, zone: &jiff::tz::TimeZone) -> Option<SystemTime> {
+	let date = jiff::civil::DateTime::new(
+		time.year().try_into().ok()?,
+		time.month() as i8,
+		time.day() as i8,
+		time.hour() as i8,
+		time.minute() as i8,
+		time.second() as i8,
+		0,
+	)
+	.ok()?;
+	// ZIP stores local time. Reject missing times and choose the first occurrence in a fold.
+	let local = zone.to_ambiguous_timestamp(date);
+	if matches!(local.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+		return None;
+	}
+	local.earlier().ok()?.try_into().ok()
 }
 
 /// A file's modification time as zip's local wall-clock time; zip cannot
 /// store dates before 1980, so those fall back to its earliest date.
 fn zip_mtime(meta: &std::fs::Metadata) -> zip::DateTime {
-	use chrono::{Datelike, Timelike};
 	meta.modified()
 		.ok()
-		.map(chrono::DateTime::<chrono::Local>::from)
+		.and_then(|instant| jiff::Timestamp::try_from(instant).ok())
+		.map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()))
 		.and_then(|t| {
 			zip::DateTime::from_date_and_time(
 				u16::try_from(t.year()).ok()?,
@@ -941,6 +949,17 @@ fn compress_zip<W: Write + io::Seek>(
 #[cfg(all(test, unix))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn zip_clock_rejects_spring_gap_and_uses_first_fall_occurrence() {
+		let zone = jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+		let gap = zip::DateTime::from_date_and_time(2026, 3, 8, 2, 30, 0).unwrap();
+		assert_eq!(zip_time_in(gap, &zone), None);
+		let repeated = zip::DateTime::from_date_and_time(2026, 11, 1, 1, 30, 0).unwrap();
+		let first =
+			crate::timestamp::Timestamp::parse_from_rfc3339("2026-11-01T05:30:00Z").unwrap();
+		assert_eq!(zip_time_in(repeated, &zone), Some(first.into()));
+	}
 
 	fn tree(root: &Path) -> Vec<PathBuf> {
 		let mut sources = Vec::new();

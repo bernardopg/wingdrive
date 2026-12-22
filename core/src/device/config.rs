@@ -1,6 +1,5 @@
 //! Device configuration persistence
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,7 +25,7 @@ pub struct DeviceConfig {
 	pub library_slug_overrides: HashMap<Uuid, String>,
 
 	/// When this device was first initialized
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// Hardware model (if detectable)
 	pub hardware_model: Option<String>,
@@ -102,7 +101,7 @@ impl DeviceConfig {
 			name,
 			slug,
 			library_slug_overrides: HashMap::new(),
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			hardware_model: None,
 			os,
 			os_version: None,

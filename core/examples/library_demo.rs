@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 			swap_total_bytes: Set(None),
 			network_addresses: Set(serde_json::json!([])),
 			is_online: Set(true),
-			last_seen_at: Set(chrono::Utc::now()),
+			last_seen_at: Set(wing_core::timestamp::Timestamp::now()),
 			capabilities: Set(serde_json::json!({
 				"indexing": true,
 				"p2p": true,
@@ -118,8 +118,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 			aggregate_size: Set(0),
 			child_count: Set(0),
 			file_count: Set(0),
-			created_at: Set(chrono::Utc::now()),
-			modified_at: Set(chrono::Utc::now()),
+			created_at: Set(wing_core::timestamp::Timestamp::now()),
+			modified_at: Set(wing_core::timestamp::Timestamp::now()),
 			accessed_at: Set(None),
 			indexed_at: Set(None),
 			permissions: Set(None),
@@ -143,8 +143,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 			total_byte_size: Set(0),
 			volume_id: Set(None),
 			job_policies: Set(None),
-			created_at: Set(chrono::Utc::now()),
-			updated_at: Set(chrono::Utc::now()),
+			created_at: Set(wing_core::timestamp::Timestamp::now()),
+			updated_at: Set(wing_core::timestamp::Timestamp::now()),
 		};
 		location.insert(db.conn()).await?;
 		println!("   ✓ Location added");

@@ -14,7 +14,7 @@ No record meets every remaining criterion from this evidence alone.
 | NAV-000, NAV-001, NAV-002, NAV-003 | apps/tauri/src-tauri/src/windows.rs and apps/tauri/src/App.tsx implement native windows | Exercise monitor loss, conflict and cancellation on cross-window drops, focus routing and rename propagation. |
 | SETS-000, UI-000, UI-001 | Shared controls and settings already exist under packages/interface/src | Verify two-library persistence, rollback on failed saves, keyboard focus, retries and duplicate submission. |
 | TAURI-000, TAURI-004, TAURI-017, TAURI-018 | Wingbot stub tests, adminRetry.coverage.test.tsx and the Explorer smoke in ci.yml exist | Need release recovery matrix, unavailable runtime behavior, standard Windows account retry and cancellation, ten scheduled runs and effective protection evidence. |
-| CORE-024, SEC-009 | core/Cargo.toml still uses chrono. ios.yml builds an unsigned app. codeql.yml lacks Swift analysis | Test timestamp compatibility and record the dependency decision. Restore Swift analysis and verify its upload. |
+| CORE-024, SEC-009 | CORE-024 passed the two-version checks below. ios.yml builds an unsigned app. codeql.yml lacks Swift analysis | Restore Swift analysis and verify its upload. |
 | MOB-000, MOB-005, MOB-009, MOB-010 | app.json and the main Android manifest disable backup. ios.yml and release.yml build packages | Inspect the packaged manifest, compare consecutive Android upgrades on a populated library and repeat iOS simulator and provisioned launches. Publish results per channel. |
 | MOB-018, MOB-019 | PairingPanel.tsx and pairingLogic.test.ts cover the invitation UI | Verify offline scanning without Google services, expiry, size by ABI and upgrade compatibility. |
 | DIST-000, DIST-008, DIST-009, DIST-011, DIST-012 | packaging/flatpak and flatpak-bundle.yml build a bundle. release.yml produces platform artifacts | Validate Flathub isolation, winget install and removal, both Homebrew architectures and Snap confinement. Record one upgrade path per platform. |
@@ -104,6 +104,24 @@ upgrade paths before the media timestamp conversion.
 Repeat these checks on the signed release candidates where available.
 The local mirror test covers receipt recovery after completion. It does
 not cover power loss during copy or a remote mirror.
+
+### Timestamp migration, 2026-12-22
+
+On Linux x86_64, a 3.16.1 daemon from the published Debian package
+created a library and recorded a file rename. The migrated 3.17.0
+development daemon opened that data directory, reported the same
+library UUID, read the history and undid the rename. The file returned
+to its original name with its original contents. Wait for a successful
+status response before starting the test. A fixed three-second delay
+was too short for one fresh library.
+
+A second test paired the two versions on the same host, each using an
+isolated directory and a named daemon. The new peer joined LegacyPeer
+and found beforejoin from the initial snapshot and postjoin from the
+next incremental change. The old peer found returntrip created on the
+new peer. All three UUIDs matched their original values. This tests
+backfill and incremental updates in both directions on Linux. Other
+platforms require their own runtime checks.
 
 ### Android in-place upgrade
 

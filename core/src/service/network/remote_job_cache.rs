@@ -2,7 +2,7 @@
 
 use crate::infra::job::{generic_progress::GenericProgress, output::JobOutput, types::JobStatus};
 use crate::service::network::protocol::job_activity::RemoteJobEvent;
-use chrono::{DateTime, Duration, Utc};
+use ::time::Duration;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ pub struct RemoteJobCache {
 	jobs: Arc<RwLock<HashMap<Uuid, HashMap<String, RemoteJobState>>>>,
 
 	/// Last update timestamp per device
-	last_update: Arc<RwLock<HashMap<Uuid, DateTime<Utc>>>>,
+	last_update: Arc<RwLock<HashMap<Uuid, crate::timestamp::Timestamp>>>,
 }
 
 /// State of a job running on a remote device
@@ -31,8 +31,8 @@ pub struct RemoteJobState {
 	pub progress: Option<f64>,
 	pub message: Option<String>,
 	pub generic_progress: Option<GenericProgress>,
-	pub started_at: Option<DateTime<Utc>>,
-	pub completed_at: Option<DateTime<Utc>>,
+	pub started_at: Option<crate::timestamp::Timestamp>,
+	pub completed_at: Option<crate::timestamp::Timestamp>,
 	pub error: Option<String>,
 }
 
@@ -182,7 +182,10 @@ impl RemoteJobCache {
 			}
 		}
 
-		self.last_update.write().await.insert(device_id, Utc::now());
+		self.last_update
+			.write()
+			.await
+			.insert(device_id, crate::timestamp::Timestamp::now());
 	}
 
 	/// Get all active jobs for a device
@@ -217,7 +220,7 @@ impl RemoteJobCache {
 
 	/// Clean up completed jobs older than threshold
 	pub async fn cleanup_old_jobs(&self, max_age: Duration) {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let mut jobs = self.jobs.write().await;
 
 		for device_jobs in jobs.values_mut() {
@@ -225,7 +228,7 @@ impl RemoteJobCache {
 				if job.status.is_terminal() {
 					if let Some(completed_at) = job.completed_at {
 						let age = now.signed_duration_since(completed_at);
-						return age.num_seconds() < max_age.num_seconds();
+						return age.whole_seconds() < max_age.whole_seconds();
 					}
 				}
 				true
@@ -250,8 +253,8 @@ impl Default for RemoteJobCache {
 mod tests {
 	use super::*;
 
-	fn now() -> DateTime<Utc> {
-		Utc::now()
+	fn now() -> crate::timestamp::Timestamp {
+		crate::timestamp::Timestamp::now()
 	}
 
 	async fn send(cache: &RemoteJobCache, device: Uuid, library: Uuid, event: RemoteJobEvent) {

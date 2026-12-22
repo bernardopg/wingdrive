@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -24,7 +23,7 @@ pub struct Document {
 	pub relevance_score: f32,
 
 	/// When document was added to memory
-	pub added_at: DateTime<Utc>,
+	pub added_at: crate::timestamp::Timestamp,
 
 	/// Who added it
 	pub added_by: String,
@@ -84,7 +83,7 @@ pub struct Fact {
 	pub source_document_id: Option<i32>,
 
 	/// When fact was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// Whether fact has been verified by user
 	pub verified: bool,
@@ -153,7 +152,7 @@ pub struct ConversationMessage {
 	pub role: MessageRole,
 	pub content: String,
 	pub tokens: Option<usize>,
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 	pub metadata: Option<serde_json::Value>,
 }
 
@@ -172,7 +171,7 @@ pub struct AuditEntry {
 	pub action: String,
 	pub actor: String,
 	pub details: Option<serde_json::Value>,
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 }
 
 #[cfg(test)]

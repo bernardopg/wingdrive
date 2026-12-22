@@ -9,7 +9,7 @@ use super::{
 	progress::Progress,
 	types::{JobId, JobMetrics, JobStatus},
 };
-use chrono::{DateTime, Utc};
+
 use sea_orm::{
 	entity::prelude::*,
 	sea_query::{Expr, Query},
@@ -44,10 +44,10 @@ pub mod jobs {
 		pub parent_job_id: Option<String>,
 
 		// Timestamps
-		pub created_at: DateTime<Utc>,
-		pub started_at: Option<DateTime<Utc>>,
-		pub completed_at: Option<DateTime<Utc>>,
-		pub paused_at: Option<DateTime<Utc>>,
+		pub created_at: crate::timestamp::Timestamp,
+		pub started_at: Option<crate::timestamp::Timestamp>,
+		pub completed_at: Option<crate::timestamp::Timestamp>,
+		pub paused_at: Option<crate::timestamp::Timestamp>,
 
 		// Error tracking
 		pub error_message: Option<String>,
@@ -81,9 +81,9 @@ pub mod jobs {
 		pub status: String,
 		pub progress_data: Option<Vec<u8>>,
 		pub parent_job_id: Option<String>,
-		pub created_at: DateTime<Utc>,
-		pub started_at: Option<DateTime<Utc>>,
-		pub completed_at: Option<DateTime<Utc>>,
+		pub created_at: crate::timestamp::Timestamp,
+		pub started_at: Option<crate::timestamp::Timestamp>,
+		pub completed_at: Option<crate::timestamp::Timestamp>,
 		pub error_message: Option<String>,
 		pub action_context: Option<Vec<u8>>,
 		pub action_type: Option<String>,
@@ -101,8 +101,8 @@ pub mod history {
 		pub id: String,
 		pub name: String,
 		pub status: String,
-		pub started_at: DateTime<Utc>,
-		pub completed_at: DateTime<Utc>,
+		pub started_at: crate::timestamp::Timestamp,
+		pub completed_at: crate::timestamp::Timestamp,
 		pub duration_ms: i64,
 		pub output: Option<Vec<u8>>,
 		pub metrics: Option<Vec<u8>>,
@@ -124,7 +124,7 @@ pub mod checkpoint {
 		#[sea_orm(primary_key, auto_increment = false)]
 		pub job_id: String,
 		pub checkpoint_data: Vec<u8>,
-		pub created_at: DateTime<Utc>,
+		pub created_at: crate::timestamp::Timestamp,
 	}
 
 	#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -150,11 +150,11 @@ pub mod verified_copy {
 		pub actor: String,
 		pub revision: String,
 		pub replace: bool,
-		pub approved_at: DateTime<Utc>,
+		pub approved_at: crate::timestamp::Timestamp,
 		pub destination: Option<String>,
 		pub expected: String,
 		pub outcome: Option<String>,
-		pub finished_at: Option<DateTime<Utc>>,
+		pub finished_at: Option<crate::timestamp::Timestamp>,
 		pub published: bool,
 	}
 
@@ -181,8 +181,8 @@ pub mod journal {
 		pub seq: i32,
 		pub operation: String,
 		pub effect: String,
-		pub created_at: DateTime<Utc>,
-		pub undone_at: Option<DateTime<Utc>>,
+		pub created_at: crate::timestamp::Timestamp,
+		pub undone_at: Option<crate::timestamp::Timestamp>,
 	}
 
 	#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -293,13 +293,13 @@ impl JobDb {
 		// Update timestamps based on status
 		match status {
 			JobStatus::Running => {
-				job.started_at = Set(Some(Utc::now()));
+				job.started_at = Set(Some(crate::timestamp::Timestamp::now()));
 			}
 			JobStatus::Paused => {
-				job.paused_at = Set(Some(Utc::now()));
+				job.paused_at = Set(Some(crate::timestamp::Timestamp::now()));
 			}
 			JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled => {
-				job.completed_at = Set(Some(Utc::now()));
+				job.completed_at = Set(Some(crate::timestamp::Timestamp::now()));
 			}
 			_ => {}
 		}
@@ -314,7 +314,7 @@ impl JobDb {
 			id: Set(id.to_string()),
 			status: Set(JobStatus::Failed.to_string()),
 			error_message: Set(Some(reason.to_string())),
-			completed_at: Set(Some(Utc::now())),
+			completed_at: Set(Some(crate::timestamp::Timestamp::now())),
 			..Default::default()
 		};
 		job.update(&self.conn).await?;
@@ -360,7 +360,7 @@ impl JobDb {
 		}
 
 		// Update timestamps based on status
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		match status {
 			JobStatus::Running => {
 				update = update.col_expr(jobs::Column::StartedAt, Expr::value(now));
@@ -387,7 +387,7 @@ impl JobDb {
 	}
 
 	/// Clean up old job history
-	pub async fn cleanup_history(&self, older_than: DateTime<Utc>) -> JobResult<u64> {
+	pub async fn cleanup_history(&self, older_than: crate::timestamp::Timestamp) -> JobResult<u64> {
 		let result = history::Entity::delete_many()
 			.filter(history::Column::CompletedAt.lt(older_than))
 			.exec(&self.conn)

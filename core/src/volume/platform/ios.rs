@@ -166,7 +166,7 @@ pub async fn detect_volumes(
 	// Generate stable UUID from fingerprint for consistent volume identification
 	let volume_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, fingerprint.0.as_bytes());
 
-	let now = chrono::Utc::now();
+	let now = crate::timestamp::Timestamp::now();
 
 	let volume = Volume {
 		id: volume_id,

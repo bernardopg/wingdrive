@@ -6,7 +6,7 @@ use crate::{
 	infra::query::{CoreQuery, QueryError, QueryResult},
 	service::Service,
 };
-use chrono::Utc;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 

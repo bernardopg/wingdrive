@@ -43,7 +43,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::sync::Mutex;
@@ -155,7 +154,7 @@ pub struct IntegrationAccountInfo {
 	pub services: Vec<GoogleService>,
 	/// Whose OAuth client the account signed in with.
 	pub mode: ConnectionMode,
-	pub connected_at: DateTime<Utc>,
+	pub connected_at: crate::timestamp::Timestamp,
 	pub drive: Option<DriveMountInfo>,
 	/// How much of Google Drive the account granted; `None` for Microsoft and
 	/// for Google accounts without Drive.
@@ -601,7 +600,7 @@ impl IntegrationService {
 			connected_at: previous
 				.as_ref()
 				.map(|p| p.connected_at)
-				.unwrap_or_else(Utc::now),
+				.unwrap_or_else(crate::timestamp::Timestamp::now),
 			drive_fingerprint: previous.as_ref().and_then(|p| p.drive_fingerprint.clone()),
 			mode: Some(mode),
 			needs_reconnect: false,
@@ -1178,7 +1177,7 @@ impl IntegrationService {
 			let mut active: cloud_sync_pair::ActiveModel = pair.into();
 			active.enabled = Set(false);
 			active.paused_by_reconnect = Set(true);
-			active.updated_at = Set(Utc::now());
+			active.updated_at = Set(crate::timestamp::Timestamp::now());
 			active
 				.update(library.db().conn())
 				.await
@@ -1209,7 +1208,7 @@ impl IntegrationService {
 			let mut active: cloud_sync_pair::ActiveModel = pair.into();
 			active.enabled = Set(true);
 			active.paused_by_reconnect = Set(false);
-			active.updated_at = Set(Utc::now());
+			active.updated_at = Set(crate::timestamp::Timestamp::now());
 			active
 				.update(library.db().conn())
 				.await
@@ -1445,7 +1444,7 @@ impl IntegrationService {
 			connected_at: previous
 				.as_ref()
 				.map(|p| p.connected_at)
-				.unwrap_or_else(Utc::now),
+				.unwrap_or_else(crate::timestamp::Timestamp::now),
 			mode,
 			drive_fingerprint: previous.as_ref().and_then(|p| p.drive_fingerprint.clone()),
 		};
@@ -1673,7 +1672,7 @@ impl CloudMount {
 		device_id: Uuid,
 		capacity: Option<(u64, u64)>,
 	) -> Volume {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let mount_point = PathBuf::from(format!("{}://{}", self.service.scheme(), self.email));
 		let name = self.name();
 		let (total, available) = capacity.unwrap_or((0, 0));
@@ -1767,7 +1766,7 @@ mod tests {
 				client_secret: "secret".into(),
 			},
 			refresh_token: "rt".into(),
-			connected_at: Utc::now(),
+			connected_at: crate::timestamp::Timestamp::now(),
 			drive_fingerprint: None,
 			mode: Some(ConnectionMode::App),
 			needs_reconnect: false,
@@ -1830,7 +1829,7 @@ mod tests {
 				client_id: "app".into(),
 			},
 			refresh_token: "rt".into(),
-			connected_at: Utc::now(),
+			connected_at: crate::timestamp::Timestamp::now(),
 			mode: ConnectionMode::App,
 			drive_fingerprint: None,
 		});

@@ -426,7 +426,7 @@ async fn cloud_sync_update_preserves_null_and_clears_zero_interval() -> anyhow::
 		.build()
 		.await?;
 	let id = Uuid::new_v4();
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	cloud_sync_pair::ActiveModel {
 		uuid: Set(id),
 		name: Set("Backup".into()),

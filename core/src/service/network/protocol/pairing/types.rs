@@ -4,7 +4,7 @@ use crate::service::network::{
 	device::{DeviceInfo, SessionKeys},
 	utils::identity::NetworkFingerprint,
 };
-use chrono::{DateTime, Utc};
+
 use iroh::{EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ pub struct PairingCode {
 	session_id: Uuid,
 
 	/// Expiration timestamp
-	expires_at: DateTime<Utc>,
+	expires_at: crate::timestamp::Timestamp,
 
 	/// Initiator's EndpointId for remote discovery via pkarr (optional - enables relay path)
 	node_id: Option<EndpointId>,
@@ -59,7 +59,7 @@ impl PairingCode {
 			secret,
 			words,
 			session_id,
-			expires_at: Utc::now() + chrono::Duration::minutes(5),
+			expires_at: crate::timestamp::Timestamp::now() + ::time::Duration::minutes(5),
 			node_id: None,
 		})
 	}
@@ -151,7 +151,7 @@ impl PairingCode {
 			secret,
 			words: words.clone(),
 			session_id,
-			expires_at: Utc::now() + chrono::Duration::minutes(5),
+			expires_at: crate::timestamp::Timestamp::now() + ::time::Duration::minutes(5),
 			node_id: None,
 		})
 	}
@@ -189,7 +189,7 @@ impl PairingCode {
 
 	/// Check if the code has expired
 	pub fn is_expired(&self) -> bool {
-		Utc::now() > self.expires_at
+		crate::timestamp::Timestamp::now() > self.expires_at
 	}
 
 	/// Encode bytes to BIP39 words using proper mnemonic generation
@@ -306,7 +306,7 @@ pub struct PairingSession {
 	pub remote_device_info: Option<DeviceInfo>,
 	pub remote_public_key: Option<Vec<u8>>,
 	pub shared_secret: Option<Vec<u8>>,
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 impl std::fmt::Display for PairingSession {
@@ -419,9 +419,9 @@ pub struct PairingAdvertisement {
 	/// Device information of the initiator
 	pub device_info: DeviceInfo,
 	/// When this advertisement expires
-	pub expires_at: DateTime<Utc>,
+	pub expires_at: crate::timestamp::Timestamp,
 	/// When this advertisement was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 /// Serializable representation of EndpointAddr
@@ -561,7 +561,7 @@ mod tests {
 	#[test]
 	fn a_code_expires_after_its_deadline() {
 		let mut code = PairingCode::generate().unwrap();
-		code.expires_at = Utc::now() - chrono::Duration::seconds(1);
+		code.expires_at = crate::timestamp::Timestamp::now() - ::time::Duration::seconds(1);
 		assert!(code.is_expired());
 	}
 
@@ -606,7 +606,7 @@ mod tests {
 			remote_device_info: None,
 			remote_public_key: None,
 			shared_secret: Some(vec![1; 32]),
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		};
 		let shown = session.to_string();
 		assert!(shown.contains(&id.to_string()));
@@ -635,10 +635,10 @@ mod tests {
 					node_id: node.to_string(),
 					public_key_hash: "hash".to_string(),
 				},
-				last_seen: Utc::now(),
+				last_seen: crate::timestamp::Timestamp::now(),
 			},
-			expires_at: Utc::now(),
-			created_at: Utc::now(),
+			expires_at: crate::timestamp::Timestamp::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		};
 
 		let good = advertisement(node.to_string(), node.to_string());

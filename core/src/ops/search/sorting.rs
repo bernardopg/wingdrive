@@ -117,16 +117,16 @@ impl RelevanceCalculator {
 	}
 
 	/// Calculate recency boost based on modification time
-	pub fn calculate_recency_boost(&self, modified_at: chrono::DateTime<chrono::Utc>) -> f32 {
-		let now = chrono::Utc::now();
+	pub fn calculate_recency_boost(&self, modified_at: crate::timestamp::Timestamp) -> f32 {
+		let now = crate::timestamp::Timestamp::now();
 		let diff = now - modified_at;
 
 		// Boost decreases over time
-		if diff.num_days() < 1 {
+		if diff.whole_days() < 1 {
 			0.2 // Recent files get 20% boost
-		} else if diff.num_days() < 7 {
+		} else if diff.whole_days() < 7 {
 			0.1 // This week gets 10% boost
-		} else if diff.num_days() < 30 {
+		} else if diff.whole_days() < 30 {
 			0.05 // This month gets 5% boost
 		} else {
 			0.0 // Older files get no boost
@@ -143,7 +143,7 @@ impl RelevanceCalculator {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use chrono::{Duration, Utc};
+	use ::time::Duration;
 
 	#[test]
 	fn sort_options_map_to_columns_and_directions() {
@@ -213,7 +213,7 @@ mod tests {
 	#[test]
 	fn recency_boost_shrinks_with_age() {
 		let calc = RelevanceCalculator::new("x".into());
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		assert_eq!(calc.calculate_recency_boost(now), 0.2);
 		assert_eq!(calc.calculate_recency_boost(now - Duration::days(3)), 0.1);
 		assert_eq!(calc.calculate_recency_boost(now - Duration::days(20)), 0.05);

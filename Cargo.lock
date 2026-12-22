@@ -1489,10 +1489,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -6111,13 +6109,10 @@ dependencies = [
 [[package]]
 name = "netwatch"
 version = "0.20.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3e277344dc7e07c1e91ed254bf5cbc944feb2ab523caa9a7067de21ac6a0c18"
 dependencies = [
  "atomic-waker",
  "bytes",
  "cfg_aliases 0.2.2",
- "chrono",
  "derive_more",
  "ipnet",
  "js-sys",
@@ -8097,14 +8092,12 @@ checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 [[package]]
 name = "rars"
 version = "0.13.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "463f90a07f4283c4e186dd001ff4b6f93a544538fd52903746a9ac3237624e18"
 dependencies = [
  "aho-corasick",
  "blake2s_simd",
- "chrono",
  "crc32fast",
  "getrandom 0.4.4",
+ "jiff",
  "libc",
  "memchr",
  "memmap2 0.9.12",
@@ -9167,8 +9160,6 @@ dependencies = [
 [[package]]
 name = "sea-orm-migration"
 version = "2.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07970137dbbed6daf56a2429db349abfb68ed1c79206957c30d4a0e9ea808c08"
 dependencies = [
  "async-trait",
  "sea-orm",
@@ -9184,7 +9175,6 @@ version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "546040c653a705e60ec65ecd3191a809603734bebbc225775916dea9ae409b31"
 dependencies = [
- "chrono",
  "ordered-float",
  "rust_decimal",
  "sea-query-derive",
@@ -9877,7 +9867,6 @@ version = "2.0.0-rc.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5773a351e1d62c132d5038dc941320d588febbb94c19047d606b2f8c228723"
 dependencies = [
- "chrono",
  "rustc_version",
  "serde_json",
  "specta-macros",
@@ -9907,8 +9896,6 @@ dependencies = [
 [[package]]
 name = "specta-swift"
 version = "0.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbeb82575ee609a71af54ddbf4e3511544599fb5ac2da4963e6c96eda5131d1c"
 dependencies = [
  "serde",
  "specta",
@@ -10013,7 +10000,6 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cfg-if",
- "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -10091,7 +10077,6 @@ dependencies = [
  "bitflags 2.13.2",
  "byteorder",
  "bytes",
- "chrono",
  "crc",
  "digest 0.11.3",
  "dotenvy",
@@ -10122,7 +10107,6 @@ dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
  "byteorder",
- "chrono",
  "crc",
  "dotenvy",
  "etcetera",
@@ -10158,7 +10142,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
  "atoi 2.0.0",
- "chrono",
  "flume",
  "form_urlencoded",
  "futures-channel",
@@ -13007,11 +12990,10 @@ dependencies = [
 
 [[package]]
 name = "wing-cli"
-version = "3.16.1"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "blake3",
- "chrono",
  "clap",
  "comfy-table",
  "crossterm 0.29.0",
@@ -13026,6 +13008,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "uuid",
  "wing-archive",
@@ -13046,7 +13029,7 @@ dependencies = [
 
 [[package]]
 name = "wing-core"
-version = "3.16.1"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -13061,7 +13044,6 @@ dependencies = [
  "bytes",
  "bzip2",
  "chacha20poly1305",
- "chrono",
  "clap",
  "dirs",
  "ed25519-dalek",
@@ -13081,6 +13063,7 @@ dependencies = [
  "inventory",
  "iroh",
  "iroh-mdns-address-lookup",
+ "jiff",
  "job-derive",
  "keyring",
  "libc",
@@ -13126,6 +13109,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
@@ -13273,7 +13257,7 @@ dependencies = [
 
 [[package]]
 name = "wing-mobile-core"
-version = "3.16.1"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "jni 0.22.4",
@@ -13291,7 +13275,7 @@ dependencies = [
 
 [[package]]
 name = "wing-server"
-version = "3.16.1"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -13358,7 +13342,7 @@ dependencies = [
 
 [[package]]
 name = "wing-tauri-core"
-version = "3.16.1"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -13384,7 +13368,7 @@ dependencies = [
 
 [[package]]
 name = "wingdrive"
-version = "3.16.1"
+version = "3.17.0"
 dependencies = [
  "axum",
  "blake3",
@@ -13509,7 +13493,6 @@ version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c81b85c57a57500e56669586496bf2abd5cf082b9d32995251185d105208b64"
 dependencies = [
- "chrono",
  "futures",
  "log",
  "serde",

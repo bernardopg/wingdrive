@@ -1,5 +1,5 @@
 use crate::infra::sync::{ChangeType, SharedChangeEntry, Syncable};
-use chrono::{DateTime, Utc};
+
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveValue::NotSet, Set};
 use serde::{Deserialize, Serialize};
@@ -18,9 +18,9 @@ pub struct Model {
 
 	pub description: Option<String>,
 
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -119,11 +119,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -182,8 +182,8 @@ impl Syncable for Model {
 							.unwrap_or(serde_json::Value::Null),
 					)
 					.unwrap()),
-					created_at: Set(chrono::Utc::now()),
-					updated_at: Set(chrono::Utc::now()),
+					created_at: Set(crate::timestamp::Timestamp::now()),
+					updated_at: Set(crate::timestamp::Timestamp::now()),
 				};
 
 				Entity::insert(active)

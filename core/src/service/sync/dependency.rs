@@ -158,7 +158,6 @@ pub fn extract_missing_dependency_uuid(error: &str) -> Option<Uuid> {
 mod tests {
 	use super::*;
 	use crate::service::sync::state::StateChangeMessage;
-	use chrono::Utc;
 
 	#[test]
 	fn test_extract_uuid_from_parent_id_error() {
@@ -212,7 +211,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 
 		// Add dependency
@@ -249,7 +248,7 @@ mod tests {
 				record_uuid: Uuid::new_v4(),
 				device_id: Uuid::new_v4(),
 				data: serde_json::json!({}),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			};
 			tracker
 				.add_dependency(parent_uuid, BufferedUpdate::StateChange(child))
@@ -281,7 +280,7 @@ mod tests {
 					record_uuid: Uuid::new_v4(),
 					device_id: Uuid::new_v4(),
 					data: serde_json::json!({}),
-					timestamp: Utc::now(),
+					timestamp: crate::timestamp::Timestamp::now(),
 				}),
 			)
 			.await;
@@ -295,7 +294,7 @@ mod tests {
 					record_uuid: Uuid::new_v4(),
 					device_id: Uuid::new_v4(),
 					data: serde_json::json!({}),
-					timestamp: Utc::now(),
+					timestamp: crate::timestamp::Timestamp::now(),
 				}),
 			)
 			.await;

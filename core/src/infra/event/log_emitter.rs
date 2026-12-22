@@ -2,7 +2,6 @@
 //!
 //! This is separate from the main event bus to avoid polluting it with high-volume log events.
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::{Arc, OnceLock};
@@ -14,7 +13,7 @@ use uuid::Uuid;
 /// A log message event (separate from main Event enum)
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct LogMessage {
-	pub timestamp: chrono::DateTime<chrono::Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 	pub level: String,
 	pub target: String,
 	pub message: String,
@@ -104,7 +103,7 @@ where
 
 		// Create log message
 		let log_message = LogMessage {
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			level: event.metadata().level().to_string(),
 			target: event.metadata().target().to_string(),
 			message: visitor.message,

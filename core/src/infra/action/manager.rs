@@ -169,7 +169,7 @@ impl ActionManager {
 			targets: Set("{}".to_string()), // TODO: Add targets_summary to ActionTrait
 			status: Set(audit_log::ActionStatus::InProgress),
 			job_id: Set(None),
-			created_at: Set(chrono::Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 			completed_at: Set(None),
 			error_message: Set(None),
 			result_payload: Set(None),
@@ -201,11 +201,11 @@ impl ActionManager {
 		match result {
 			Ok(_) => {
 				entry.status = audit_log::ActionStatus::Completed;
-				entry.completed_at = Some(chrono::Utc::now());
+				entry.completed_at = Some(crate::timestamp::Timestamp::now());
 			}
 			Err(error) => {
 				entry.status = audit_log::ActionStatus::Failed;
-				entry.completed_at = Some(chrono::Utc::now());
+				entry.completed_at = Some(crate::timestamp::Timestamp::now());
 				entry.error_message = Some(error.to_string());
 			}
 		}
@@ -217,14 +217,14 @@ impl ActionManager {
 		match result {
 			Ok(output) => {
 				active_model.status = Set(audit_log::ActionStatus::Completed);
-				active_model.completed_at = Set(Some(chrono::Utc::now()));
+				active_model.completed_at = Set(Some(crate::timestamp::Timestamp::now()));
 				active_model.result_payload = Set(Some(output.clone()));
 				// Increment version for sync conflict resolution
 				active_model.version = Set(active_model.version.clone().unwrap() + 1);
 			}
 			Err(error) => {
 				active_model.status = Set(audit_log::ActionStatus::Failed);
-				active_model.completed_at = Set(Some(chrono::Utc::now()));
+				active_model.completed_at = Set(Some(crate::timestamp::Timestamp::now()));
 				active_model.error_message = Set(Some(error.to_string()));
 				// Increment version for sync conflict resolution
 				active_model.version = Set(active_model.version.clone().unwrap() + 1);

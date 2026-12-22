@@ -1,7 +1,7 @@
 //! Input for file search operations
 
 use crate::domain::{ContentKind, WingPath};
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -94,8 +94,8 @@ pub struct TagFilter {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct DateRangeFilter {
 	pub field: DateField,
-	pub start: Option<DateTime<Utc>>,
-	pub end: Option<DateTime<Utc>>,
+	pub start: Option<crate::timestamp::Timestamp>,
+	pub end: Option<crate::timestamp::Timestamp>,
 }
 
 /// Time-based fields that can be filtered

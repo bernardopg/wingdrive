@@ -269,7 +269,7 @@ pub fn read_or_create_dotfile_sync(
 	}
 	let wingdrive_id = WingDriveVolumeId {
 		id: Uuid::new_v4(),
-		created: chrono::Utc::now(),
+		created: crate::timestamp::Timestamp::now(),
 		device_name: None,
 		volume_name: mount_point
 			.file_name()

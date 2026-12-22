@@ -10,6 +10,17 @@ export default defineConfig({
 		locales: ["en", "pt"],
 		routing: { prefixDefaultLocale: false },
 	},
+	vite: {
+		build: {
+			rolldownOptions: {
+				output: {
+					codeSplitting: {
+						groups: [{ name: "three-core", test: /three[\/]build[\/]three\.core\.js$/ }],
+					},
+				},
+			},
+		},
+	},
 	integrations: [
 		sitemap({
 			i18n: { defaultLocale: "en", locales: { en: "en", pt: "pt-BR" } },

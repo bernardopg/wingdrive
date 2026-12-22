@@ -4,7 +4,6 @@
 //! maintains independent sync progress per peer. This prevents the watermark advancing for one
 //! resource type from filtering out other resource types with earlier timestamps.
 
-use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -90,7 +89,7 @@ impl ResourceWatermarkStore {
 		conn: &C,
 		peer_device_uuid: Uuid,
 		resource_type: &str,
-	) -> Result<Option<DateTime<Utc>>, WatermarkError> {
+	) -> Result<Option<crate::timestamp::Timestamp>, WatermarkError> {
 		let result = conn
 			.query_one_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
@@ -113,9 +112,8 @@ impl ResourceWatermarkStore {
 					.try_get("", "last_watermark")
 					.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
 
-				let dt = DateTime::parse_from_rfc3339(&watermark_str)
-					.map_err(|e| WatermarkError::ParseError(e.to_string()))?
-					.with_timezone(&Utc);
+				let dt = crate::timestamp::Timestamp::parse_from_rfc3339(&watermark_str)
+					.map_err(|e| WatermarkError::ParseError(e.to_string()))?;
 
 				Ok(Some(dt))
 			}
@@ -129,7 +127,7 @@ impl ResourceWatermarkStore {
 		conn: &C,
 		peer_device_uuid: Uuid,
 		resource_type: &str,
-		watermark: DateTime<Utc>,
+		watermark: crate::timestamp::Timestamp,
 	) -> Result<(), WatermarkError> {
 		// Prevent self-watermarks - device should never track watermarks for its own data
 		if peer_device_uuid == self.device_uuid {
@@ -169,7 +167,7 @@ impl ResourceWatermarkStore {
 				peer_device_uuid.to_string().into(),
 				resource_type.into(),
 				watermark.to_rfc3339().into(),
-				Utc::now().to_rfc3339().into(),
+				crate::timestamp::Timestamp::now().to_rfc3339().into(),
 			],
 		))
 		.await
@@ -183,7 +181,7 @@ impl ResourceWatermarkStore {
 		&self,
 		conn: &C,
 		peer_device_uuid: Uuid,
-	) -> Result<Vec<(String, DateTime<Utc>)>, WatermarkError> {
+	) -> Result<Vec<(String, crate::timestamp::Timestamp)>, WatermarkError> {
 		let rows = conn
 			.query_all_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
@@ -210,9 +208,8 @@ impl ResourceWatermarkStore {
 				.try_get("", "last_watermark")
 				.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
 
-			let dt = DateTime::parse_from_rfc3339(&watermark_str)
-				.map_err(|e| WatermarkError::ParseError(e.to_string()))?
-				.with_timezone(&Utc);
+			let dt = crate::timestamp::Timestamp::parse_from_rfc3339(&watermark_str)
+				.map_err(|e| WatermarkError::ParseError(e.to_string()))?;
 
 			results.push((resource_type, dt));
 		}
@@ -227,7 +224,7 @@ impl ResourceWatermarkStore {
 	pub async fn get_max_watermark<C: ConnectionTrait>(
 		&self,
 		conn: &C,
-	) -> Result<Option<DateTime<Utc>>, WatermarkError> {
+	) -> Result<Option<crate::timestamp::Timestamp>, WatermarkError> {
 		let result = conn
 			.query_one_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
@@ -245,9 +242,8 @@ impl ResourceWatermarkStore {
 				let watermark_str: Option<String> = row.try_get("", "max_watermark").ok();
 
 				if let Some(wm_str) = watermark_str {
-					let dt = DateTime::parse_from_rfc3339(&wm_str)
-						.map_err(|e| WatermarkError::ParseError(e.to_string()))?
-						.with_timezone(&Utc);
+					let dt = crate::timestamp::Timestamp::parse_from_rfc3339(&wm_str)
+						.map_err(|e| WatermarkError::ParseError(e.to_string()))?;
 
 					Ok(Some(dt))
 				} else {
@@ -263,7 +259,7 @@ impl ResourceWatermarkStore {
 		&self,
 		conn: &C,
 		peer_device_uuid: Uuid,
-	) -> Result<Option<DateTime<Utc>>, WatermarkError> {
+	) -> Result<Option<crate::timestamp::Timestamp>, WatermarkError> {
 		let row = conn
 			.query_one_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
@@ -285,9 +281,8 @@ impl ResourceWatermarkStore {
 		let value: String = row
 			.try_get("", "reconciled_at")
 			.map_err(|e| WatermarkError::QueryError(e.to_string()))?;
-		let reconciled_at = DateTime::parse_from_rfc3339(&value)
-			.map_err(|e| WatermarkError::ParseError(e.to_string()))?
-			.with_timezone(&Utc);
+		let reconciled_at = crate::timestamp::Timestamp::parse_from_rfc3339(&value)
+			.map_err(|e| WatermarkError::ParseError(e.to_string()))?;
 		Ok(Some(reconciled_at))
 	}
 
@@ -296,7 +291,7 @@ impl ResourceWatermarkStore {
 		&self,
 		conn: &C,
 		peer_device_uuid: Uuid,
-		at: DateTime<Utc>,
+		at: crate::timestamp::Timestamp,
 	) -> Result<(), WatermarkError> {
 		conn.execute_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
@@ -393,7 +388,7 @@ mod tests {
 		let store = ResourceWatermarkStore::new(device_uuid);
 
 		// Insert initial watermark
-		let timestamp1 = Utc::now();
+		let timestamp1 = crate::timestamp::Timestamp::now();
 		store
 			.upsert(&conn, peer_uuid, "location", timestamp1)
 			.await
@@ -405,7 +400,7 @@ mod tests {
 		assert_eq!(retrieved.unwrap().timestamp(), timestamp1.timestamp());
 
 		// Update with newer timestamp
-		let timestamp2 = timestamp1 + chrono::Duration::seconds(10);
+		let timestamp2 = timestamp1 + ::time::Duration::seconds(10);
 		store
 			.upsert(&conn, peer_uuid, "location", timestamp2)
 			.await
@@ -416,7 +411,7 @@ mod tests {
 		assert_eq!(retrieved.unwrap().timestamp(), timestamp2.timestamp());
 
 		// Attempt update with older timestamp (should be ignored)
-		let timestamp0 = timestamp1 - chrono::Duration::seconds(10);
+		let timestamp0 = timestamp1 - ::time::Duration::seconds(10);
 		store
 			.upsert(&conn, peer_uuid, "location", timestamp0)
 			.await
@@ -435,7 +430,7 @@ mod tests {
 		let peer_uuid = Uuid::new_v4();
 		let store = ResourceWatermarkStore::new(device_uuid);
 
-		let base_time = Utc::now();
+		let base_time = crate::timestamp::Timestamp::now();
 
 		// Store different watermarks for different resource types
 		store
@@ -448,7 +443,7 @@ mod tests {
 				&conn,
 				peer_uuid,
 				"entry",
-				base_time + chrono::Duration::seconds(100),
+				base_time + ::time::Duration::seconds(100),
 			)
 			.await
 			.unwrap();
@@ -458,7 +453,7 @@ mod tests {
 				&conn,
 				peer_uuid,
 				"volume",
-				base_time + chrono::Duration::seconds(200),
+				base_time + ::time::Duration::seconds(200),
 			)
 			.await
 			.unwrap();
@@ -489,7 +484,7 @@ mod tests {
 		let peer_uuid = Uuid::new_v4();
 		let store = ResourceWatermarkStore::new(device_uuid);
 
-		let base_time = Utc::now();
+		let base_time = crate::timestamp::Timestamp::now();
 
 		// Store multiple resource types
 		store

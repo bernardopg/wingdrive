@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use ::time::Duration;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -15,7 +15,11 @@ use wing_core::infra::{
 
 use super::{create_library, shared_change};
 
-async fn set_media_updated_at<M: Syncable>(db: &DatabaseConnection, uuid: Uuid, at: DateTime<Utc>) {
+async fn set_media_updated_at<M: Syncable>(
+	db: &DatabaseConnection,
+	uuid: Uuid,
+	at: wing_core::timestamp::Timestamp,
+) {
 	let result = db
 		.execute_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
@@ -35,7 +39,7 @@ async fn assert_media_sync_round_trip<M: Syncable>(mut payload: Value, nullable_
 	let first = Uuid::from_u128(2);
 	let second = Uuid::from_u128(3);
 	let later = Uuid::from_u128(4);
-	let cutoff = DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let cutoff = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 	let next_day = cutoff + Duration::days(1);
 	for (uuid, updated_at) in [
 		(later, next_day),

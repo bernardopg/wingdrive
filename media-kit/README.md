@@ -60,7 +60,16 @@ All three are open fonts (SIL OFL) on Google Fonts and Fontsource.
 | `social/youtube-banner-2560x1440.png` | 2560 × 1440 | YouTube channel art (content inside the 1546 × 423 safe area) |
 | `social/vertical-poster-1080x1920.png` | 1080 × 1920 | Shorts cover, stories |
 
-## Videos
+## WingDrive 3.17.0
+
+The desktop walkthrough shows a local test library with 88 original sample files. The camera stays on the Explorer window while the captions describe the active scope, image filter, rename and undo. Both MP4s use H.264 at 1920 × 1080 and 30 fps. They are silent and have captions outside the app window. The interface is in English.
+
+- [English](../website/public/video/wingdrive-317-en.mp4) and [Brazilian Portuguese](../website/public/video/wingdrive-317-pt.mp4)
+- Vertical edits, 1080 × 1920 at 30 fps, [English](../website/public/video/wingdrive-317-short-en.mp4) and [Brazilian Portuguese](../website/public/video/wingdrive-317-short-pt.mp4)
+- [Grid](../website/public/img/releases/317-grid.webp), [Quick Preview](../website/public/img/releases/317-preview.webp), [filtered results](../website/public/img/releases/317-search.webp) and [file kinds](../website/public/img/releases/317-kinds.webp)
+- [Release cover](../website/public/img/blog/wingdrive-3-17-0-1200.webp). Run `bun scripts/blog-covers.mjs` from `website` to rebuild both sizes from the grid and preview.
+
+## Earlier videos
 
 | Cut | Format | Download |
 | --- | --- | --- |

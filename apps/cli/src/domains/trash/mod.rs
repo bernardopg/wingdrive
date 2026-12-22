@@ -66,9 +66,10 @@ pub async fn run(ctx: &Context, cmd: TrashCmd) -> Result<()> {
 					println!("The trash is empty");
 				}
 				for item in &o.items {
-					let deleted = chrono::DateTime::from_timestamp(item.deleted_at, 0)
-						.map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-						.unwrap_or_default();
+					let deleted =
+						wing_core::timestamp::Timestamp::from_timestamp(item.deleted_at, 0)
+							.map(|d| d.format("%Y-%m-%d %H:%M"))
+							.unwrap_or_default();
 					println!(
 						"{}  {}{}  {}  (from {})",
 						item.id,

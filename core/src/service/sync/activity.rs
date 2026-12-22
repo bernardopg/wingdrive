@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use tokio::sync::RwLock;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -69,7 +68,7 @@ impl SyncActivityAggregator {
 				library_id: self.library_id,
 				previous_state: format!("{:?}", previous.state.current_state),
 				new_state: format!("{:?}", current.state.current_state),
-				timestamp: Utc::now().to_rfc3339(),
+				timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 			});
 		}
 
@@ -104,7 +103,7 @@ impl SyncActivityAggregator {
 					},
 					model_type: None,
 					count: delta_received,
-					timestamp: Utc::now().to_rfc3339(),
+					timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 				});
 			}
 		}
@@ -131,7 +130,7 @@ impl SyncActivityAggregator {
 					},
 					model_type: None,
 					count: delta_broadcasts,
-					timestamp: Utc::now().to_rfc3339(),
+					timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 				});
 			}
 		}
@@ -157,7 +156,7 @@ impl SyncActivityAggregator {
 					},
 					model_type: None,
 					count: delta_applied,
-					timestamp: Utc::now().to_rfc3339(),
+					timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 				});
 			}
 		}
@@ -178,7 +177,7 @@ impl SyncActivityAggregator {
 						activity_type: SyncActivityType::BackfillStarted,
 						model_type: None,
 						count: 0,
-						timestamp: Utc::now().to_rfc3339(),
+						timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 					});
 				}
 			}
@@ -207,7 +206,7 @@ impl SyncActivityAggregator {
 						},
 						model_type: None,
 						count: total_entries,
-						timestamp: Utc::now().to_rfc3339(),
+						timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 					});
 				}
 			}
@@ -225,7 +224,7 @@ impl SyncActivityAggregator {
 						activity_type: SyncActivityType::CatchUpStarted,
 						model_type: None,
 						count: 0,
-						timestamp: Utc::now().to_rfc3339(),
+						timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 					});
 				}
 			}
@@ -243,7 +242,7 @@ impl SyncActivityAggregator {
 						activity_type: SyncActivityType::CatchUpCompleted,
 						model_type: None,
 						count: 0,
-						timestamp: Utc::now().to_rfc3339(),
+						timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 					});
 				}
 			}
@@ -270,7 +269,7 @@ impl SyncActivityAggregator {
 					peer_device_id: *peer_id,
 					peer_name: peer_metrics.device_name.clone(),
 					connected: peer_metrics.is_online,
-					timestamp: Utc::now().to_rfc3339(),
+					timestamp: crate::timestamp::Timestamp::now().to_rfc3339(),
 				});
 			}
 		}
@@ -325,7 +324,7 @@ mod tests {
 				device_id: id,
 				device_name: "Bob".to_string(),
 				entries_received: received,
-				last_seen: Utc::now(),
+				last_seen: crate::timestamp::Timestamp::now(),
 				is_online: online,
 			},
 		);
@@ -492,11 +491,11 @@ mod tests {
 		let previous = blank().await;
 		let mut current = previous.clone();
 		let mut old = ErrorEvent::new("network".into(), "old failure".into());
-		old.timestamp = previous.state.state_entered_at - chrono::Duration::seconds(5);
+		old.timestamp = previous.state.state_entered_at - ::time::Duration::seconds(5);
 		current.errors.recent_errors.push(old);
 		for n in 0..7 {
 			let mut error = ErrorEvent::new("apply".into(), format!("failure {n}"));
-			error.timestamp = previous.state.state_entered_at + chrono::Duration::seconds(1);
+			error.timestamp = previous.state.state_entered_at + ::time::Duration::seconds(1);
 			error.device_id = Some(bob);
 			current.errors.recent_errors.push(error);
 		}

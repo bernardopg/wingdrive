@@ -13,7 +13,7 @@ use crate::{
 	},
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+
 use iroh::{endpoint::Connection, Endpoint, EndpointId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,12 +65,12 @@ pub enum RemoteJobEvent {
 	JobQueued {
 		job_id: String,
 		job_type: String,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobStarted {
 		job_id: String,
 		job_type: String,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobProgress {
 		job_id: String,
@@ -78,32 +78,32 @@ pub enum RemoteJobEvent {
 		progress: f64,
 		message: Option<String>,
 		generic_progress: Option<GenericProgress>,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobCompleted {
 		job_id: String,
 		job_type: String,
 		output: JobOutput,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobFailed {
 		job_id: String,
 		job_type: String,
 		error: String,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobCancelled {
 		job_id: String,
 		job_type: String,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobPaused {
 		job_id: String,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	JobResumed {
 		job_id: String,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 }
 
@@ -115,7 +115,7 @@ struct Subscription {
 	node_id: EndpointId,
 	event_tx: tokio::sync::mpsc::UnboundedSender<JobActivityMessage>,
 	library_filter: Option<Uuid>,
-	last_activity: DateTime<Utc>,
+	last_activity: crate::timestamp::Timestamp,
 }
 
 /// Progress throttle to limit network traffic
@@ -289,14 +289,14 @@ impl JobActivityProtocolHandler {
 			} => Some(RemoteJobEvent::JobQueued {
 				job_id: job_id.clone(),
 				job_type: job_type.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			Event::JobStarted {
 				job_id, job_type, ..
 			} => Some(RemoteJobEvent::JobStarted {
 				job_id: job_id.clone(),
 				job_type: job_type.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			Event::JobProgress {
 				job_id,
@@ -317,7 +317,7 @@ impl JobActivityProtocolHandler {
 					progress: *progress,
 					message: message.clone(),
 					generic_progress: generic_progress.clone(),
-					timestamp: Utc::now(),
+					timestamp: crate::timestamp::Timestamp::now(),
 				})
 			}
 			Event::JobCompleted {
@@ -329,7 +329,7 @@ impl JobActivityProtocolHandler {
 				job_id: job_id.clone(),
 				job_type: job_type.clone(),
 				output: output.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			Event::JobFailed {
 				job_id,
@@ -340,22 +340,22 @@ impl JobActivityProtocolHandler {
 				job_id: job_id.clone(),
 				job_type: job_type.clone(),
 				error: error.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			Event::JobCancelled {
 				job_id, job_type, ..
 			} => Some(RemoteJobEvent::JobCancelled {
 				job_id: job_id.clone(),
 				job_type: job_type.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			Event::JobPaused { job_id, .. } => Some(RemoteJobEvent::JobPaused {
 				job_id: job_id.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			Event::JobResumed { job_id, .. } => Some(RemoteJobEvent::JobResumed {
 				job_id: job_id.clone(),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			}),
 			_ => None,
 		}
@@ -477,7 +477,7 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 			node_id: remote_node_id,
 			event_tx,
 			library_filter,
-			last_activity: Utc::now(),
+			last_activity: crate::timestamp::Timestamp::now(),
 		};
 
 		self.subscriptions
@@ -552,7 +552,7 @@ mod tests {
 					total_bytes: 7,
 					errors: vec![],
 				},
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			},
 		};
 

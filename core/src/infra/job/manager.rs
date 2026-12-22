@@ -20,7 +20,7 @@ use crate::{
 	library::Library,
 };
 use async_trait::async_trait;
-use chrono::Utc;
+
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, QuerySelect};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::{broadcast, mpsc, watch, Mutex, RwLock};
@@ -358,7 +358,7 @@ impl JobManager {
 				progress_type: Set(None),
 				progress_data: Set(None),
 				parent_job_id: Set(None),
-				created_at: Set(Utc::now()),
+				created_at: Set(crate::timestamp::Timestamp::now()),
 				started_at: Set(None),
 				completed_at: Set(None),
 				paused_at: Set(None),
@@ -800,7 +800,7 @@ impl JobManager {
 				progress_type: Set(None),
 				progress_data: Set(None),
 				parent_job_id: Set(None),
-				created_at: Set(Utc::now()),
+				created_at: Set(crate::timestamp::Timestamp::now()),
 				started_at: Set(None),
 				completed_at: Set(None),
 				paused_at: Set(None),
@@ -1244,8 +1244,8 @@ impl JobManager {
 					device_id,
 					status,
 					progress: shown_progress(status, progress_percentage),
-					created_at: chrono::Utc::now(), // Running jobs use current time as fallback
-					started_at: Some(chrono::Utc::now()), // Running jobs have started
+					created_at: crate::timestamp::Timestamp::now(), // Running jobs use current time as fallback
+					started_at: Some(crate::timestamp::Timestamp::now()), // Running jobs have started
 					completed_at: None,
 					error_message: None,
 					parent_job_id: None,
@@ -1362,8 +1362,8 @@ impl JobManager {
 				device_id,
 				status: current_status,
 				progress: shown_progress(current_status, progress_percentage),
-				created_at: chrono::Utc::now(), // Running jobs use current time as fallback
-				started_at: Some(chrono::Utc::now()), // Running jobs have started
+				created_at: crate::timestamp::Timestamp::now(), // Running jobs use current time as fallback
+				started_at: Some(crate::timestamp::Timestamp::now()), // Running jobs have started
 				completed_at: None,
 				error_message,
 				parent_job_id: None,
@@ -1496,11 +1496,11 @@ impl JobManager {
 				device_id,
 				status,
 				progress: shown_progress(status, progress),
-				created_at: chrono::Utc::now(), // Running jobs use current time as fallback
-				started_at: Some(chrono::Utc::now()), // Running jobs have started
-				completed_at: None,             // Running jobs aren't completed yet
-				error_message: None,            // TODO: Get from handle if failed
-				parent_job_id: None,            // TODO: Get from DB if needed
+				created_at: crate::timestamp::Timestamp::now(), // Running jobs use current time as fallback
+				started_at: Some(crate::timestamp::Timestamp::now()), // Running jobs have started
+				completed_at: None,                             // Running jobs aren't completed yet
+				error_message: None,                            // TODO: Get from handle if failed
+				parent_job_id: None,                            // TODO: Get from DB if needed
 				action_type: None,
 				action_context: None,
 			}));
@@ -2030,7 +2030,7 @@ impl JobManager {
 			let mut job_model = database::jobs::ActiveModel {
 				id: Set(job_id.to_string()),
 				status: Set(JobStatus::Paused.to_string()),
-				paused_at: Set(Some(Utc::now())),
+				paused_at: Set(Some(crate::timestamp::Timestamp::now())),
 				..Default::default()
 			};
 			job_model.update(self.db.conn()).await?;
@@ -2711,7 +2711,7 @@ impl CheckpointHandler for DbCheckpointHandler {
 		let checkpoint = checkpoint::ActiveModel {
 			job_id: Set(job_id.to_string()),
 			checkpoint_data: Set(data.unwrap_or_default()),
-			created_at: Set(Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 		};
 
 		// Insert or update

@@ -290,7 +290,7 @@ impl Library {
 		let mut config = self.config.write().await;
 		let mut next = config.clone();
 		f(&mut next);
-		next.updated_at = chrono::Utc::now();
+		next.updated_at = crate::timestamp::Timestamp::now();
 		next.save(&self.path.join("library.json")).await?;
 		*config = next;
 
@@ -655,7 +655,7 @@ impl Library {
 	{
 		self.update_config(|config| {
 			f(&mut config.statistics);
-			config.statistics.updated_at = chrono::Utc::now();
+			config.statistics.updated_at = crate::timestamp::Timestamp::now();
 		})
 		.await
 	}
@@ -804,7 +804,7 @@ impl Library {
 		);
 
 		let mut stats = Self::calculate_all_statistics_static(&db, &path).await?;
-		stats.updated_at = chrono::Utc::now();
+		stats.updated_at = crate::timestamp::Timestamp::now();
 
 		if let Err(e) = Self::refresh_location_totals(&db, &event_bus).await {
 			warn!(library_id = %library_id, error = %e, "Failed to refresh location totals");
@@ -979,7 +979,7 @@ impl Library {
 			sidecar_size,
 			browsed_file_count,
 			last_indexed: None, // Will be preserved from existing config
-			updated_at: chrono::Utc::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 		})
 	}
 

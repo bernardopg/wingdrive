@@ -672,7 +672,7 @@ async fn offline_recovery_applies_independent_worker_deadlines_and_disable() -> 
 			DbBackend::Sqlite,
 			"UPDATE locations SET last_scan_at=? WHERE id IN (?,?)",
 			[
-				(chrono::Utc::now() - chrono::Duration::seconds(120)).into(),
+				(wing_core::timestamp::Timestamp::now() - ::time::Duration::seconds(120)).into(),
 				a.db_id.into(),
 				b.db_id.into(),
 			],

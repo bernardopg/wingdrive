@@ -8,7 +8,7 @@ use crate::crypto::key_manager::KeyManager;
 use crate::device::DeviceManager;
 use crate::infra::event::EventBus;
 use crate::service::network::{utils::logging::NetworkLogger, NetworkingError, Result};
-use chrono::{DateTime, Utc};
+
 use iroh::{EndpointAddr, EndpointId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -111,7 +111,7 @@ impl DeviceRegistry {
 		if !update.apply_to(info) {
 			return Ok(false);
 		}
-		info.last_seen = Utc::now();
+		info.last_seen = crate::timestamp::Timestamp::now();
 		let info = info.clone();
 
 		if slug_changed {
@@ -226,7 +226,7 @@ impl DeviceRegistry {
 					let mut active_model: crate::infra::db::entities::device::ActiveModel =
 						model.into();
 					active_model.is_online = Set(is_online);
-					active_model.last_seen_at = Set(chrono::Utc::now());
+					active_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
 
 					if let Err(e) = active_model.update(db).await {
 						tracing::warn!(
@@ -401,7 +401,7 @@ impl DeviceRegistry {
 		let state = DeviceState::Discovered {
 			node_id,
 			node_addr,
-			discovered_at: Utc::now(),
+			discovered_at: crate::timestamp::Timestamp::now(),
 		};
 
 		self.devices.insert(device_id, state);
@@ -420,7 +420,7 @@ impl DeviceRegistry {
 			node_id,
 			session_id,
 			node_addr,
-			started_at: Utc::now(),
+			started_at: crate::timestamp::Timestamp::now(),
 		};
 
 		self.devices.insert(device_id, state);
@@ -446,7 +446,7 @@ impl DeviceRegistry {
 		relay_url: Option<String>,
 		pairing_type: super::PairingType,
 		vouched_by: Option<Uuid>,
-		vouched_at: Option<DateTime<Utc>>,
+		vouched_at: Option<crate::timestamp::Timestamp>,
 	) -> Result<()> {
 		// Parse node ID from network fingerprint
 		let node_id = info
@@ -469,7 +469,7 @@ impl DeviceRegistry {
 		let state = DeviceState::Paired {
 			info: info.clone(),
 			session_keys: session_keys.clone(),
-			paired_at: Utc::now(),
+			paired_at: crate::timestamp::Timestamp::now(),
 		};
 
 		self.devices.insert(device_id, state);
@@ -571,7 +571,7 @@ impl DeviceRegistry {
 			info: info.clone(),
 			connection,
 			session_keys,
-			connected_at: Utc::now(),
+			connected_at: crate::timestamp::Timestamp::now(),
 		};
 
 		self.devices.insert(device_id, state);
@@ -628,7 +628,7 @@ impl DeviceRegistry {
 		let state = DeviceState::Disconnected {
 			info: info.clone(),
 			session_keys,
-			last_seen: Utc::now(),
+			last_seen: crate::timestamp::Timestamp::now(),
 			reason,
 		};
 
@@ -829,7 +829,7 @@ impl DeviceRegistry {
 				let state = DeviceState::Connected {
 					info: info.clone(),
 					session_keys,
-					connected_at: Utc::now(),
+					connected_at: crate::timestamp::Timestamp::now(),
 					connection: ConnectionInfo {
 						latency_ms: latency.map(|d| d.as_millis() as u32),
 						rx_bytes: 0,
@@ -875,7 +875,7 @@ impl DeviceRegistry {
 				let state = DeviceState::Paired {
 					info: info.clone(),
 					session_keys,
-					paired_at: Utc::now(),
+					paired_at: crate::timestamp::Timestamp::now(),
 				};
 				self.devices.insert(device_id, state);
 
@@ -954,13 +954,13 @@ impl DeviceRegistry {
 				node_id: "placeholder".to_string(), // Will be filled in by caller
 				public_key_hash: "placeholder".to_string(),
 			},
-			last_seen: Utc::now(),
+			last_seen: crate::timestamp::Timestamp::now(),
 		})
 	}
 
 	/// Clean up expired sessions and old disconnected devices
 	pub fn cleanup_expired(&mut self) {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let mut to_remove = Vec::new();
 		let mut session_mappings_to_remove = Vec::new();
 
@@ -972,7 +972,7 @@ impl DeviceRegistry {
 					..
 				} => {
 					// Remove pairing sessions older than 10 minutes
-					if now.signed_duration_since(*started_at).num_minutes() > 10 {
+					if now.signed_duration_since(*started_at).whole_minutes() > 10 {
 						to_remove.push(*device_id);
 						session_mappings_to_remove.push(*session_id);
 					}
@@ -980,7 +980,7 @@ impl DeviceRegistry {
 				DeviceState::Paired { paired_at, .. } => {
 					// Remove session mappings for paired devices older than 1 hour
 					// (pairing completed successfully, no need to keep session mapping)
-					if now.signed_duration_since(*paired_at).num_hours() > 1 {
+					if now.signed_duration_since(*paired_at).whole_hours() > 1 {
 						// Find session ID to remove
 						for (session_id, &dev_id) in &self.session_to_device {
 							if dev_id == *device_id {
@@ -1000,7 +1000,7 @@ impl DeviceRegistry {
 				}
 				DeviceState::Disconnected { last_seen, .. } => {
 					// Remove disconnected devices older than 7 days
-					if now.signed_duration_since(*last_seen).num_days() > 7 {
+					if now.signed_duration_since(*last_seen).whole_days() > 7 {
 						to_remove.push(*device_id);
 					}
 				}
@@ -1043,7 +1043,7 @@ impl DeviceRegistry {
 					let state = DeviceState::Connected {
 						info: info.clone(),
 						session_keys: session_keys.clone(),
-						connected_at: Utc::now(),
+						connected_at: crate::timestamp::Timestamp::now(),
 						connection: ConnectionInfo {
 							latency_ms: None,
 							rx_bytes: 0,
@@ -1074,7 +1074,7 @@ impl DeviceRegistry {
 					let state = DeviceState::Connected {
 						info: info.clone(),
 						session_keys: session_keys.clone(),
-						connected_at: Utc::now(),
+						connected_at: crate::timestamp::Timestamp::now(),
 						connection: ConnectionInfo {
 							latency_ms: None,
 							rx_bytes: 0,
@@ -1156,7 +1156,7 @@ pub(crate) mod tests {
 				node_id: node_id.to_string(),
 				public_key_hash: "hash".to_string(),
 			},
-			last_seen: Utc::now(),
+			last_seen: crate::timestamp::Timestamp::now(),
 		};
 		registry
 			.complete_pairing(
@@ -1429,7 +1429,7 @@ pub(crate) mod tests {
 
 		// Cleanup drops stale pairings and week-old disconnections, keeping the rest.
 		if let Some(DeviceState::Pairing { started_at, .. }) = registry.devices.get_mut(&pairing) {
-			*started_at = Utc::now() - chrono::Duration::minutes(11);
+			*started_at = crate::timestamp::Timestamp::now() - ::time::Duration::minutes(11);
 		}
 		registry.cleanup_expired();
 		assert!(registry.get_device_state(pairing).is_none());
@@ -1437,7 +1437,7 @@ pub(crate) mod tests {
 		assert!(registry.get_device_state(phone).is_some());
 		if let Some(DeviceState::Disconnected { last_seen, .. }) = registry.devices.get_mut(&phone)
 		{
-			*last_seen = Utc::now() - chrono::Duration::days(8);
+			*last_seen = crate::timestamp::Timestamp::now() - ::time::Duration::days(8);
 		}
 		registry.cleanup_expired();
 		assert!(registry.get_device_state(phone).is_none());

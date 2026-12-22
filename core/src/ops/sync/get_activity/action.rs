@@ -87,7 +87,7 @@ impl LibraryQuery for GetSyncActivity {
 					is_online,
 					last_seen: device_metrics
 						.map(|m| m.last_seen)
-						.unwrap_or_else(|| chrono::Utc::now()),
+						.unwrap_or_else(|| crate::timestamp::Timestamp::now()),
 					entries_received: device_metrics.map(|m| m.entries_received).unwrap_or(0),
 					bytes_received: device_metrics
 						.map(|_| snapshot.data_volume.bytes_received)

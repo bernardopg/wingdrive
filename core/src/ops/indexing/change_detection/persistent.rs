@@ -182,7 +182,7 @@ impl DatabaseAdapter {
 			return Ok(());
 		}
 
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		if bytes != 0 || files != 0 {
 			// Bump indexed_at so sync picks up the new totals, as aggregation does.
 			entities::entry::Entity::update_many()

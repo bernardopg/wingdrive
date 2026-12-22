@@ -16,15 +16,15 @@ const TICK: Duration = Duration::from_secs(60);
 /// Whether a pair with `interval_minutes` that last ran at `last_run` is due.
 pub fn is_due(
 	interval_minutes: Option<i32>,
-	last_run: Option<chrono::DateTime<chrono::Utc>>,
-	now: chrono::DateTime<chrono::Utc>,
+	last_run: Option<crate::timestamp::Timestamp>,
+	now: crate::timestamp::Timestamp,
 ) -> bool {
 	let Some(minutes) = interval_minutes.filter(|m| *m > 0) else {
 		return false;
 	};
 	match last_run {
 		None => true,
-		Some(last) => now - last >= chrono::Duration::minutes(minutes as i64),
+		Some(last) => now - last >= ::time::Duration::minutes(minutes as i64),
 	}
 }
 
@@ -52,7 +52,7 @@ pub fn spawn(context: Arc<CoreContext>) {
 						continue;
 					}
 				};
-				let now = chrono::Utc::now();
+				let now = crate::timestamp::Timestamp::now();
 				for pair in pairs {
 					if super::is_running(pair.uuid)
 						|| !is_due(pair.interval_minutes, pair.last_run_at, now)
@@ -76,18 +76,18 @@ mod tests {
 
 	#[test]
 	fn due_only_with_an_interval_that_elapsed() {
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		assert!(!is_due(None, None, now));
 		assert!(!is_due(Some(0), None, now));
 		assert!(is_due(Some(15), None, now));
 		assert!(!is_due(
 			Some(15),
-			Some(now - chrono::Duration::minutes(10)),
+			Some(now - ::time::Duration::minutes(10)),
 			now
 		));
 		assert!(is_due(
 			Some(15),
-			Some(now - chrono::Duration::minutes(15)),
+			Some(now - ::time::Duration::minutes(15)),
 			now
 		));
 	}

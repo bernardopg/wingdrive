@@ -19,7 +19,7 @@ use std::{
 	sync::atomic::{AtomicI32, Ordering},
 };
 
-use chrono::{DateTime, Duration, Utc};
+use ::time::Duration;
 use sea_orm::{
 	ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
 	QueryOrder, QuerySelect,
@@ -241,7 +241,11 @@ impl Journal {
 		let db = ctx.library().jobs().database().conn().clone();
 
 		// Old stashes go when new work starts, so no timer is needed.
-		let expired = purge_expired(&db, Utc::now() - Duration::days(RETENTION_DAYS)).await;
+		let expired = purge_expired(
+			&db,
+			crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS),
+		)
+		.await;
 		if expired > 0 {
 			ctx.log(format!("Removed {expired} expired undo records"));
 		}
@@ -252,7 +256,11 @@ impl Journal {
 	/// creating a folder. Its fresh id takes the place of a job id in
 	/// `files.undo` and `files.undo_history`.
 	pub async fn standalone(db: &DatabaseConnection, operation: &'static str) -> Self {
-		purge_expired(db, Utc::now() - Duration::days(RETENTION_DAYS)).await;
+		purge_expired(
+			db,
+			crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS),
+		)
+		.await;
 		Self::start(db.clone(), Uuid::new_v4(), operation).await
 	}
 
@@ -296,7 +304,7 @@ impl Journal {
 			seq: Set(self.next_seq.fetch_add(1, Ordering::SeqCst)),
 			operation: Set(self.operation.to_string()),
 			effect: Set(encoded),
-			created_at: Set(Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 			undone_at: Set(None),
 			..Default::default()
 		};
@@ -420,7 +428,7 @@ pub async fn pending(db: &DatabaseConnection, job_id: Uuid) -> Result<Vec<(i32, 
 pub async fn mark_undone(db: &DatabaseConnection, row: i32) -> Result<(), String> {
 	journal::ActiveModel {
 		id: Set(row),
-		undone_at: Set(Some(Utc::now())),
+		undone_at: Set(Some(crate::timestamp::Timestamp::now())),
 		..Default::default()
 	}
 	.update(db)
@@ -434,7 +442,7 @@ pub async fn mark_undone(db: &DatabaseConnection, row: i32) -> Result<(), String
 pub struct Operation {
 	pub job_id: Uuid,
 	pub operation: String,
-	pub started_at: DateTime<Utc>,
+	pub started_at: crate::timestamp::Timestamp,
 	/// Effects recorded, and how many of them undo can still reverse.
 	pub effects: u32,
 	pub pending: u32,
@@ -488,7 +496,7 @@ pub async fn history(db: &DatabaseConnection, limit: usize) -> Result<Vec<Operat
 
 /// Removes journal rows older than `cutoff`, and the stashed files of the
 /// ones that were never undone. Returns how many rows went.
-pub async fn purge_expired(db: &DatabaseConnection, cutoff: DateTime<Utc>) -> u64 {
+pub async fn purge_expired(db: &DatabaseConnection, cutoff: crate::timestamp::Timestamp) -> u64 {
 	let Ok(rows) = journal::Entity::find()
 		.filter(journal::Column::CreatedAt.lt(cutoff))
 		.all(db)

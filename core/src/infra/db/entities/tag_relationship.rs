@@ -16,12 +16,12 @@ pub struct Model {
 	pub child_tag_id: i32,
 	pub relationship_type: String, // RelationshipType enum as string
 	pub strength: f32,
-	pub created_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
 
 	// Sync fields
 	pub uuid: Uuid,
 	pub version: i64,
-	pub updated_at: DateTimeUtc,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -52,7 +52,7 @@ impl ActiveModelBehavior for ActiveModel {
 		Self {
 			relationship_type: Set("parent_child".to_owned()),
 			strength: Set(1.0),
-			created_at: Set(chrono::Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 			..ActiveModelTrait::default()
 		}
 	}
@@ -130,11 +130,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -255,8 +255,8 @@ impl Syncable for Model {
 					strength: Set(strength),
 					uuid: Set(uuid),
 					version: Set(version),
-					created_at: Set(chrono::Utc::now()),
-					updated_at: Set(chrono::Utc::now()),
+					created_at: Set(crate::timestamp::Timestamp::now()),
+					updated_at: Set(crate::timestamp::Timestamp::now()),
 				};
 
 				Entity::insert(active)

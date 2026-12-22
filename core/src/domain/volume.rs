@@ -4,7 +4,7 @@
 //! with database tracking and user preferences. Supports local, network, and cloud volumes.
 
 use crate::domain::resource::Identifiable;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::fmt;
@@ -186,7 +186,7 @@ pub struct PathMapping {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WingDriveVolumeId {
 	pub id: Uuid,
-	pub created: DateTime<Utc>,
+	pub created: crate::timestamp::Timestamp,
 	pub device_name: Option<String>,
 	pub volume_name: String,
 	pub device_id: Uuid,
@@ -211,14 +211,14 @@ pub struct TrackedVolume {
 	pub device_id: Uuid,
 	pub fingerprint: VolumeFingerprint,
 	pub display_name: Option<String>,
-	pub tracked_at: DateTime<Utc>,
-	pub last_seen_at: DateTime<Utc>,
+	pub tracked_at: crate::timestamp::Timestamp,
+	pub last_seen_at: crate::timestamp::Timestamp,
 	pub is_online: bool,
 	pub total_capacity: Option<u64>,
 	pub available_capacity: Option<u64>,
 	pub read_speed_mbps: Option<u32>,
 	pub write_speed_mbps: Option<u32>,
-	pub last_speed_test_at: Option<DateTime<Utc>>,
+	pub last_speed_test_at: Option<crate::timestamp::Timestamp>,
 	pub file_system: Option<String>,
 	pub mount_point: Option<String>,
 	pub is_removable: Option<bool>,
@@ -230,7 +230,7 @@ pub struct TrackedVolume {
 	/// Ephemeral indexing statistics
 	pub total_files: Option<u64>,
 	pub total_directories: Option<u64>,
-	pub last_stats_update: Option<DateTime<Utc>>,
+	pub last_stats_update: Option<crate::timestamp::Timestamp>,
 }
 
 /// Events emitted by the Volume Manager when volume state changes
@@ -387,14 +387,14 @@ pub struct Volume {
 	pub write_speed_mbps: Option<u64>,
 
 	/// Timestamps
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
-	pub last_seen_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
+	pub last_seen_at: crate::timestamp::Timestamp,
 
 	/// Statistics
 	pub total_files: Option<u64>,
 	pub total_directories: Option<u64>,
-	pub last_stats_update: Option<DateTime<Utc>>,
+	pub last_stats_update: Option<crate::timestamp::Timestamp>,
 
 	/// User preferences
 	pub display_name: Option<String>,
@@ -667,7 +667,7 @@ impl Volume {
 		name: String,
 		mount_point: PathBuf,
 	) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		Self {
 			id: Uuid::new_v4(),
 			library_id: None,
@@ -715,14 +715,14 @@ impl Volume {
 	pub fn track(&mut self, library_id: Option<Uuid>) {
 		self.is_tracked = true;
 		self.library_id = library_id;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark volume as untracked
 	pub fn untrack(&mut self) {
 		self.is_tracked = false;
 		self.library_id = None;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Set display preferences
@@ -735,34 +735,34 @@ impl Volume {
 		self.display_name = display_name;
 		self.color = color;
 		self.icon = icon;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark as favorite
 	pub fn set_favorite(&mut self, is_favorite: bool) {
 		self.is_favorite = is_favorite;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Update statistics
 	pub fn update_statistics(&mut self, total_files: u64, total_directories: u64) {
 		self.total_files = Some(total_files);
 		self.total_directories = Some(total_directories);
-		self.last_stats_update = Some(Utc::now());
-		self.updated_at = Utc::now();
+		self.last_stats_update = Some(crate::timestamp::Timestamp::now());
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Set error state
 	pub fn set_error(&mut self, error: String) {
 		self.error_message = Some(error);
 		self.is_mounted = false;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Clear error state
 	pub fn clear_error(&mut self) {
 		self.error_message = None;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Get display name (fallback to name)
@@ -819,7 +819,7 @@ impl Volume {
 	}
 
 	/// Field alias: last_updated -> updated_at
-	pub fn last_updated(&self) -> DateTime<Utc> {
+	pub fn last_updated(&self) -> crate::timestamp::Timestamp {
 		self.updated_at
 	}
 
@@ -830,7 +830,7 @@ impl Volume {
 		self.read_speed_mbps = info.read_speed_mbps;
 		self.write_speed_mbps = info.write_speed_mbps;
 		self.error_message = info.error_status;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Check if this volume supports fast copy operations (CoW)
@@ -1283,8 +1283,8 @@ mod tests {
 				device_id: Uuid::from_u128(8),
 				fingerprint: VolumeFingerprint::from_hex("abc"),
 				display_name: None,
-				tracked_at: Utc::now(),
-				last_seen_at: Utc::now(),
+				tracked_at: crate::timestamp::Timestamp::now(),
+				last_seen_at: crate::timestamp::Timestamp::now(),
 				is_online: false,
 				total_capacity: Some(1000),
 				available_capacity: None,
@@ -1351,7 +1351,7 @@ mod tests {
 		assert_eq!(volume.total_bytes_available(), 50);
 		assert_eq!(volume.uuid(), volume.id);
 		assert!(!volume.read_only());
-		assert!(volume.last_updated() <= Utc::now());
+		assert!(volume.last_updated() <= crate::timestamp::Timestamp::now());
 
 		volume.update_info(VolumeInfo {
 			is_mounted: true,

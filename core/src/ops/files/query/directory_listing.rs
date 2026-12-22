@@ -530,13 +530,13 @@ impl DirectoryListingQuery {
 			let entry_aggregate_size: i64 = row.try_get("", "entry_aggregate_size").unwrap_or(0);
 			let entry_child_count: i32 = row.try_get("", "entry_child_count").unwrap_or(0);
 			let entry_file_count: i32 = row.try_get("", "entry_file_count").unwrap_or(0);
-			let entry_created_at: chrono::DateTime<chrono::Utc> = row
+			let entry_created_at: crate::timestamp::Timestamp = row
 				.try_get("", "entry_created_at")
-				.unwrap_or_else(|_| chrono::Utc::now());
-			let entry_modified_at: chrono::DateTime<chrono::Utc> = row
+				.unwrap_or_else(|_| crate::timestamp::Timestamp::now());
+			let entry_modified_at: crate::timestamp::Timestamp = row
 				.try_get("", "entry_modified_at")
-				.unwrap_or_else(|_| chrono::Utc::now());
-			let entry_accessed_at: Option<chrono::DateTime<chrono::Utc>> =
+				.unwrap_or_else(|_| crate::timestamp::Timestamp::now());
+			let entry_accessed_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "entry_accessed_at").ok();
 
 			// Content identity data
@@ -547,9 +547,9 @@ impl DirectoryListingQuery {
 			let text_content: Option<String> = row.try_get("", "text_content").ok();
 			let total_size: Option<i64> = row.try_get("", "total_size").ok();
 			let entry_count: Option<i32> = row.try_get("", "entry_count").ok();
-			let first_seen_at: Option<chrono::DateTime<chrono::Utc>> =
+			let first_seen_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "first_seen_at").ok();
-			let last_verified_at: Option<chrono::DateTime<chrono::Utc>> =
+			let last_verified_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "last_verified_at").ok();
 
 			// Content kind data

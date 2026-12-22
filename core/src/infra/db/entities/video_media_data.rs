@@ -31,10 +31,10 @@ pub struct Model {
 	pub title: Option<String>,
 	pub artist: Option<String>,
 	pub album: Option<String>,
-	pub creation_time: Option<DateTimeUtc>,
-	pub date_captured: Option<DateTimeUtc>,
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub creation_time: Option<crate::timestamp::Timestamp>,
+	pub date_captured: Option<crate::timestamp::Timestamp>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -73,11 +73,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 		let mut query = Entity::find();
@@ -176,8 +176,8 @@ impl Syncable for Model {
 					album: Set(super::sync_field(data, "album")?),
 					creation_time: Set(super::sync_field(data, "creation_time")?),
 					date_captured: Set(super::sync_field(data, "date_captured")?),
-					created_at: Set(chrono::Utc::now().into()),
-					updated_at: Set(chrono::Utc::now().into()),
+					created_at: Set(crate::timestamp::Timestamp::now().into()),
+					updated_at: Set(crate::timestamp::Timestamp::now().into()),
 				};
 
 				Entity::insert(active)

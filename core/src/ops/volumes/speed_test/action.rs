@@ -80,7 +80,7 @@ impl LibraryAction for VolumeSpeedTestAction {
 			})?;
 
 		// Update volume timestamps to match what was saved to database
-		volume.updated_at = chrono::Utc::now();
+		volume.updated_at = crate::timestamp::Timestamp::now();
 
 		// Log the volume data before emitting to verify it has speeds
 		tracing::info!(

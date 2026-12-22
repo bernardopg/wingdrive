@@ -607,7 +607,7 @@ async fn test_ephemeral_search_date_filter() -> anyhow::Result<()> {
 	tokio::time::sleep(Duration::from_millis(500)).await;
 
 	// Search with date filter (files from last hour)
-	let one_hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
+	let one_hour_ago = wing_core::timestamp::Timestamp::now() - ::time::Duration::hours(1);
 
 	let date_search = FileSearchInput {
 		query: String::new(), // Empty query lists the whole scope, so only the filters narrow it
@@ -1359,8 +1359,8 @@ async fn test_invalid_search_input_is_refused() -> anyhow::Result<()> {
 	let mut input = base();
 	input.filters.date_range = Some(DateRangeFilter {
 		field: DateField::ModifiedAt,
-		start: Some(chrono::Utc::now()),
-		end: Some(chrono::Utc::now() - chrono::Duration::days(1)),
+		start: Some(wing_core::timestamp::Timestamp::now()),
+		end: Some(wing_core::timestamp::Timestamp::now() - ::time::Duration::days(1)),
 	});
 	cases.push((input, "start must be before end"));
 	let mut input = base();
@@ -1556,8 +1556,8 @@ async fn test_redundancy_and_date_filters_narrow_persistent_results() -> anyhow:
 			SearchFilters {
 				date_range: Some(DateRangeFilter {
 					field: DateField::IndexedAt,
-					start: Some(chrono::Utc::now() - chrono::Duration::days(1)),
-					end: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+					start: Some(wing_core::timestamp::Timestamp::now() - ::time::Duration::days(1)),
+					end: Some(wing_core::timestamp::Timestamp::now() + ::time::Duration::days(1)),
 				}),
 				..Default::default()
 			},
@@ -1567,7 +1567,7 @@ async fn test_redundancy_and_date_filters_narrow_persistent_results() -> anyhow:
 			SearchFilters {
 				date_range: Some(DateRangeFilter {
 					field: DateField::CreatedAt,
-					start: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+					start: Some(wing_core::timestamp::Timestamp::now() + ::time::Duration::days(1)),
 					end: None,
 				}),
 				..Default::default()
@@ -1579,7 +1579,9 @@ async fn test_redundancy_and_date_filters_narrow_persistent_results() -> anyhow:
 				date_range: Some(DateRangeFilter {
 					field: DateField::AccessedAt,
 					start: None,
-					end: Some(chrono::Utc::now() - chrono::Duration::days(365 * 100)),
+					end: Some(
+						wing_core::timestamp::Timestamp::now() - ::time::Duration::days(365 * 100),
+					),
 				}),
 				..Default::default()
 			},

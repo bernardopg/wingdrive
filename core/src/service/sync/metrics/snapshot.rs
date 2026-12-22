@@ -2,7 +2,7 @@
 
 use crate::service::sync::metrics::types::*;
 use crate::service::sync::state::DeviceSyncState;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct SyncMetricsSnapshot {
 	/// When this snapshot was taken
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 
 	/// State metrics
 	pub state: SyncStateSnapshot,
@@ -35,7 +35,7 @@ pub struct SyncMetricsSnapshot {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 pub struct SyncStateSnapshot {
 	pub current_state: DeviceSyncState,
-	pub state_entered_at: DateTime<Utc>,
+	pub state_entered_at: crate::timestamp::Timestamp,
 	pub uptime_seconds: u64,
 	pub state_history: Vec<StateTransition>,
 	pub total_time_in_state: Vec<StateDuration>,
@@ -94,8 +94,8 @@ pub struct DataVolumeSnapshot {
 	pub entries_by_device: HashMap<Uuid, DeviceMetricsSnapshot>,
 	pub bytes_sent: u64,
 	pub bytes_received: u64,
-	pub last_sync_per_peer: HashMap<Uuid, DateTime<Utc>>,
-	pub last_sync_per_model: HashMap<String, DateTime<Utc>>,
+	pub last_sync_per_peer: HashMap<Uuid, crate::timestamp::Timestamp>,
+	pub last_sync_per_model: HashMap<String, crate::timestamp::Timestamp>,
 }
 
 /// Device metrics snapshot
@@ -104,7 +104,7 @@ pub struct DeviceMetricsSnapshot {
 	pub device_id: Uuid,
 	pub device_name: String,
 	pub entries_received: u64,
-	pub last_seen: DateTime<Utc>,
+	pub last_seen: crate::timestamp::Timestamp,
 	pub is_online: bool,
 }
 
@@ -114,7 +114,7 @@ pub struct PerformanceSnapshot {
 	pub broadcast_latency: LatencySnapshot,
 	pub apply_latency: LatencySnapshot,
 	pub backfill_request_latency: LatencySnapshot,
-	pub state_watermark: DateTime<Utc>,
+	pub state_watermark: crate::timestamp::Timestamp,
 	pub shared_watermark: String,
 	pub watermark_lag_ms: HashMap<Uuid, u64>,
 	pub hlc_physical_drift_ms: i64,
@@ -148,14 +148,14 @@ pub struct ErrorSnapshot {
 impl SyncMetricsSnapshot {
 	/// Create a snapshot from current metrics
 	pub async fn from_metrics(metrics: &Arc<SyncMetrics>) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// State snapshot
 		let current_state = *metrics.state.current_state.read().await;
 		let state_entered_at = *metrics.state.state_entered_at.read().await;
 		let uptime_seconds = now
 			.signed_duration_since(state_entered_at)
-			.num_seconds()
+			.whole_seconds()
 			.max(0) as u64;
 
 		let state_history = metrics.state.state_history.read().await.clone().into();
@@ -281,14 +281,14 @@ impl SyncMetricsSnapshot {
 						entries_received: device_metrics
 							.entries_received
 							.load(std::sync::atomic::Ordering::Relaxed),
-						last_seen: DateTime::from_timestamp(
+						last_seen: crate::timestamp::Timestamp::from_timestamp(
 							device_metrics
 								.last_seen
 								.load(std::sync::atomic::Ordering::Relaxed)
 								as i64,
 							0,
 						)
-						.unwrap_or_else(|| Utc::now()),
+						.unwrap_or_else(|| crate::timestamp::Timestamp::now()),
 						is_online: device_metrics
 							.is_online
 							.load(std::sync::atomic::Ordering::Relaxed),
@@ -316,14 +316,14 @@ impl SyncMetricsSnapshot {
 		};
 
 		// Performance snapshot
-		let state_watermark = DateTime::from_timestamp(
+		let state_watermark = crate::timestamp::Timestamp::from_timestamp(
 			metrics
 				.performance
 				.state_watermark
 				.load(std::sync::atomic::Ordering::Relaxed) as i64,
 			0,
 		)
-		.unwrap_or_else(|| Utc::now());
+		.unwrap_or_else(|| crate::timestamp::Timestamp::now());
 
 		let shared_watermark = metrics.performance.shared_watermark.read().await.clone();
 		let watermark_lag_ms = metrics
@@ -409,7 +409,7 @@ impl SyncMetricsSnapshot {
 	}
 
 	/// Filter snapshot to only include data since a specific time
-	pub fn filter_since(&mut self, since: DateTime<Utc>) {
+	pub fn filter_since(&mut self, since: crate::timestamp::Timestamp) {
 		// Filter state history
 		self.state
 			.state_history
@@ -560,13 +560,13 @@ mod tests {
 		assert_eq!(by_model.errors.recent_errors[0].message, "other tag");
 
 		let mut recent = full.clone();
-		recent.filter_since(Utc::now() + chrono::Duration::seconds(60));
+		recent.filter_since(crate::timestamp::Timestamp::now() + ::time::Duration::seconds(60));
 		assert!(recent.state.state_history.is_empty());
 		assert!(recent.errors.recent_errors.is_empty());
 		assert_eq!(recent.errors.total_errors, 2);
 
 		let mut all = full;
-		all.filter_since(Utc::now() - chrono::Duration::hours(1));
+		all.filter_since(crate::timestamp::Timestamp::now() - ::time::Duration::hours(1));
 		assert_eq!(all.state.state_history.len(), 1);
 		assert_eq!(all.errors.recent_errors.len(), 2);
 	}

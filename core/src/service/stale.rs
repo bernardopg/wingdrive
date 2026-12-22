@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Result};
-use chrono::Utc;
+
 use sea_orm::{
 	ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, FromQueryResult,
 	QueryFilter, Statement, Value,
@@ -149,8 +149,8 @@ async fn load_status(db: &DatabaseConnection, loc: &location::Model) -> Result<R
 		.chain(loc.last_scan_at.map(|v| v.timestamp()))
 		.max()
 		.unwrap_or(loc.created_at.timestamp());
-	state.needs_confirmation =
-		loc.total_file_count >= 1_000_000 || Utc::now().timestamp() - last > 30 * 86400;
+	state.needs_confirmation = loc.total_file_count >= 1_000_000
+		|| crate::timestamp::Timestamp::now().timestamp() - last > 30 * 86400;
 	Ok(state)
 }
 
@@ -253,7 +253,7 @@ async fn detect_stale(
 		ensure!(
 			state
 				.due(
-					Utc::now().timestamp(),
+					crate::timestamp::Timestamp::now().timestamp(),
 					loc.last_scan_at.unwrap_or(loc.created_at).timestamp()
 				)
 				.is_some()
@@ -459,7 +459,7 @@ impl ServiceCoordinator {
 			}
 			return Ok(30);
 		}
-		let now = Utc::now().timestamp();
+		let now = crate::timestamp::Timestamp::now().timestamp();
 		let baseline = loc.last_scan_at.unwrap_or(loc.created_at).timestamp();
 		if let Some(trigger) = state.due(now, baseline) {
 			if automatic_enabled(library).await? {

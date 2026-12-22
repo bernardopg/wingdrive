@@ -46,13 +46,13 @@ pub struct MessagingProtocolHandler {
 pub enum Message {
 	/// Ping message for connection testing
 	Ping {
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 		payload: Option<Vec<u8>>,
 	},
 	/// Pong response
 	Pong {
-		timestamp: chrono::DateTime<chrono::Utc>,
-		original_timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
+		original_timestamp: crate::timestamp::Timestamp,
 	},
 	/// Generic data message
 	Data {
@@ -69,7 +69,7 @@ pub enum Message {
 	/// Graceful disconnect notification
 	Goodbye {
 		reason: String,
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 	/// Library-related message
 	Library(LibraryMessage),
@@ -116,11 +116,11 @@ impl MessagingProtocolHandler {
 	async fn handle_ping(
 		&self,
 		_from_device: Uuid,
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 		_payload: Option<Vec<u8>>,
 	) -> Result<Vec<u8>> {
 		let response = Message::Pong {
-			timestamp: chrono::Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			original_timestamp: timestamp,
 		};
 
@@ -130,13 +130,13 @@ impl MessagingProtocolHandler {
 	async fn handle_pong(
 		&self,
 		_from_device: Uuid,
-		_timestamp: chrono::DateTime<chrono::Utc>,
-		original_timestamp: chrono::DateTime<chrono::Utc>,
+		_timestamp: crate::timestamp::Timestamp,
+		original_timestamp: crate::timestamp::Timestamp,
 	) -> Result<Vec<u8>> {
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let rtt = now.signed_duration_since(original_timestamp);
 
-		tracing::debug!(rtt_ms = rtt.num_milliseconds(), "Ping round trip");
+		tracing::debug!(rtt_ms = rtt.whole_milliseconds(), "Ping round trip");
 
 		// Return empty response for pong
 		Ok(Vec::new())
@@ -296,7 +296,7 @@ impl MessagingProtocolHandler {
 
 				// Register device in each library
 				use crate::infra::db::entities;
-				use chrono::Utc;
+
 				use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 
 				let mut success = true;
@@ -337,8 +337,8 @@ impl MessagingProtocolHandler {
 							device_model.boot_disk_capacity_bytes = Set(boot_disk_capacity_bytes);
 							device_model.swap_total_bytes = Set(swap_total_bytes);
 							device_model.is_online = Set(false);
-							device_model.last_seen_at = Set(Utc::now());
-							device_model.updated_at = Set(Utc::now());
+							device_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
+							device_model.updated_at = Set(crate::timestamp::Timestamp::now());
 
 							if let Err(e) = device_model.update(db.conn()).await {
 								success = false;
@@ -402,15 +402,15 @@ impl MessagingProtocolHandler {
 								swap_total_bytes: Set(swap_total_bytes),
 								network_addresses: Set(serde_json::json!([])),
 								is_online: Set(false),
-								last_seen_at: Set(Utc::now()),
+								last_seen_at: Set(crate::timestamp::Timestamp::now()),
 								capabilities: Set(serde_json::json!({
 									"indexing": true,
 									"p2p": true,
 									"volume_detection": true
 								})),
-								created_at: Set(Utc::now()),
+								created_at: Set(crate::timestamp::Timestamp::now()),
 								sync_enabled: Set(true),
-								updated_at: Set(Utc::now()),
+								updated_at: Set(crate::timestamp::Timestamp::now()),
 							};
 
 							if let Err(e) = device_model.insert(db.conn()).await {
@@ -1006,7 +1006,7 @@ impl ProtocolHandler for MessagingProtocolHandler {
 					let response = match &message {
 						Message::Ping { timestamp, payload } => {
 							let pong = Message::Pong {
-								timestamp: chrono::Utc::now(),
+								timestamp: crate::timestamp::Timestamp::now(),
 								original_timestamp: *timestamp,
 							};
 							serde_json::to_vec(&pong).unwrap_or_default()
@@ -1310,7 +1310,7 @@ mod tests {
 						node_id: node_id.to_string(),
 						public_key_hash: "hash".to_string(),
 					},
-					last_seen: chrono::Utc::now(),
+					last_seen: crate::timestamp::Timestamp::now(),
 				},
 				SessionKeys::from_shared_secret(vec![7; 32]),
 				None,
@@ -1515,7 +1515,7 @@ mod tests {
 	async fn basic_messages_get_their_replies_over_a_stream() {
 		let peer = handler_with_paired_device().await;
 		let stranger = iroh::SecretKey::generate().public();
-		let sent_at = chrono::Utc::now();
+		let sent_at = crate::timestamp::Timestamp::now();
 
 		let reply = exchange(
 			&peer.handler,
@@ -1657,7 +1657,7 @@ mod tests {
 		let peer = handler_with_paired_device().await;
 		let handler = &peer.handler;
 		let from = peer.device_id;
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let request = |message: &Message| serde_json::to_vec(message).unwrap();
 
 		let pong: Message = serde_json::from_slice(

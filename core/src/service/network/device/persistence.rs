@@ -3,7 +3,7 @@
 use super::{DeviceInfo, SessionKeys};
 use crate::crypto::key_manager::KeyManager;
 use crate::service::network::{NetworkingError, Result};
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,8 +28,8 @@ impl Default for PairingType {
 pub struct PersistedPairedDevice {
 	pub device_info: DeviceInfo,
 	pub session_keys: SessionKeys,
-	pub paired_at: DateTime<Utc>,
-	pub last_connected_at: Option<DateTime<Utc>>,
+	pub paired_at: crate::timestamp::Timestamp,
+	pub last_connected_at: Option<crate::timestamp::Timestamp>,
 	pub connection_attempts: u32,
 	pub trust_level: TrustLevel,
 	/// Cached relay URL for reconnection optimization (discovered via pkarr or connection)
@@ -40,7 +40,7 @@ pub struct PersistedPairedDevice {
 	#[serde(default)]
 	pub vouched_by: Option<Uuid>,
 	#[serde(default)]
-	pub vouched_at: Option<DateTime<Utc>>,
+	pub vouched_at: Option<crate::timestamp::Timestamp>,
 }
 
 /// Trust level for persistent connections
@@ -186,14 +186,14 @@ impl DevicePersistence {
 		relay_url: Option<String>,
 		pairing_type: PairingType,
 		vouched_by: Option<Uuid>,
-		vouched_at: Option<DateTime<Utc>>,
+		vouched_at: Option<crate::timestamp::Timestamp>,
 	) -> Result<()> {
 		let mut devices = self.load_paired_devices().await?;
 
 		let paired_device = PersistedPairedDevice {
 			device_info,
 			session_keys,
-			paired_at: Utc::now(),
+			paired_at: crate::timestamp::Timestamp::now(),
 			last_connected_at: None,
 			connection_attempts: 0,
 			trust_level: TrustLevel::Trusted,
@@ -220,7 +220,7 @@ impl DevicePersistence {
 
 		if let Some(device) = devices.get_mut(&device_id) {
 			if connected {
-				device.last_connected_at = Some(Utc::now());
+				device.last_connected_at = Some(crate::timestamp::Timestamp::now());
 				device.connection_attempts = 0; // Reset on successful connection
 
 				// Restore trust to Trusted on successful connection
@@ -421,7 +421,7 @@ mod tests {
 				node_id: "test_node_id".to_string(),
 				public_key_hash: "test_hash".to_string(),
 			},
-			last_seen: Utc::now(),
+			last_seen: crate::timestamp::Timestamp::now(),
 		}
 	}
 

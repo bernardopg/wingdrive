@@ -188,7 +188,7 @@ impl LocationManager {
 			}
 		};
 
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let entry_model = entities::entry::ActiveModel {
 			uuid: Set(Some(Uuid::new_v4())),
 			name: Set(directory_name.clone()),
@@ -249,8 +249,8 @@ impl LocationManager {
 			total_file_count: Set(0),
 			total_byte_size: Set(0),
 			job_policies: Set(job_policies), // Save configured policies
-			created_at: Set(chrono::Utc::now()),
-			updated_at: Set(chrono::Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
 		};
 
 		let location_record = location_model.insert(&txn).await?;
@@ -492,9 +492,9 @@ impl LocationManager {
 		active_location.scan_state = Set(scan_state.to_string());
 		active_location.error_message = Set(error_message);
 		if scan_state == "completed" {
-			active_location.last_scan_at = Set(Some(chrono::Utc::now()));
+			active_location.last_scan_at = Set(Some(crate::timestamp::Timestamp::now()));
 		}
-		active_location.updated_at = Set(chrono::Utc::now());
+		active_location.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		active_location.update(library.db().conn()).await?;
 		super::emit_location_changed(library, location_id).await;
@@ -520,7 +520,7 @@ impl LocationManager {
 		let mut active_location: entities::location::ActiveModel = location.into();
 		active_location.total_file_count = Set(file_count as i64);
 		active_location.total_byte_size = Set(total_size);
-		active_location.updated_at = Set(chrono::Utc::now());
+		active_location.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		active_location.update(library.db().conn()).await?;
 		super::emit_location_changed(library, location_id).await;
@@ -631,7 +631,7 @@ impl LocationManager {
 			model_type: Set("location".to_string()),
 			record_uuid: Set(location_id),
 			device_id: Set(location.device_id),
-			deleted_at: Set(chrono::Utc::now().into()),
+			deleted_at: Set(crate::timestamp::Timestamp::now().into()),
 		};
 
 		use sea_orm::sea_query::OnConflict;

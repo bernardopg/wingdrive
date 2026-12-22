@@ -187,7 +187,7 @@ impl LibraryAction for CloudSyncCreateAction {
 			.remote
 			.as_cloud()
 			.ok_or_else(|| ActionError::InvalidInput("Not a cloud path".to_string()))?;
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let model = cloud_sync_pair::ActiveModel {
 			id: sea_orm::ActiveValue::NotSet,
 			uuid: Set(Uuid::new_v4()),
@@ -281,7 +281,7 @@ impl LibraryAction for CloudSyncUpdateAction {
 		if let Some(enabled) = self.input.enabled {
 			active.enabled = Set(enabled);
 		}
-		active.updated_at = Set(chrono::Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 		let model = active
 			.update(library.db().conn())
 			.await

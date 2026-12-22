@@ -1,6 +1,5 @@
 //! Input for getting sync metrics
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -8,7 +7,7 @@ use uuid::Uuid;
 #[derive(Debug, Serialize, Deserialize, Type)]
 pub struct GetSyncMetricsInput {
 	/// Filter metrics since this time
-	pub since: Option<DateTime<Utc>>,
+	pub since: Option<crate::timestamp::Timestamp>,
 
 	/// Filter metrics for specific peer device
 	pub peer_id: Option<Uuid>,

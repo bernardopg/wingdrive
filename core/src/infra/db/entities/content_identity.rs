@@ -21,8 +21,8 @@ pub struct Model {
 	pub image_media_data_id: Option<i32>,
 	pub video_media_data_id: Option<i32>,
 	pub audio_media_data_id: Option<i32>,
-	pub first_seen_at: DateTimeUtc,
-	pub last_verified_at: DateTimeUtc,
+	pub first_seen_at: crate::timestamp::Timestamp,
+	pub last_verified_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -211,11 +211,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 		let mut query = Entity::find().filter(Column::Uuid.is_not_null());
@@ -246,7 +246,7 @@ impl Syncable for Model {
 
 		let results = query.all(db).await?;
 
-		let mut sync_results: Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)> =
+		let mut sync_results: Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)> =
 			Vec::with_capacity(results.len());
 		for content in results {
 			let uuid = match content.uuid {
@@ -395,8 +395,8 @@ impl Syncable for Model {
 					image_media_data_id: Set(None),
 					video_media_data_id: Set(None),
 					audio_media_data_id: Set(None),
-					first_seen_at: Set(chrono::Utc::now().into()),
-					last_verified_at: Set(chrono::Utc::now().into()),
+					first_seen_at: Set(crate::timestamp::Timestamp::now().into()),
+					last_verified_at: Set(crate::timestamp::Timestamp::now().into()),
 				};
 
 				Entity::insert(active)

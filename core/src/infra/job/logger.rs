@@ -55,7 +55,7 @@ impl FileJobLogger {
 
 		let formatted = format!(
 			"[{}] {} {}: {}",
-			chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+			jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f"),
 			level,
 			self.job_id,
 			message

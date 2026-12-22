@@ -21,8 +21,8 @@ pub struct Model {
 	pub favorite: bool,
 	pub hidden: bool,
 	pub custom_data: Json, // Arbitrary JSON data
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -168,11 +168,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -239,8 +239,8 @@ impl Syncable for Model {
 						"custom_data",
 						serde_json::json!({}),
 					)?),
-					created_at: Set(chrono::Utc::now().into()),
-					updated_at: Set(chrono::Utc::now().into()),
+					created_at: Set(crate::timestamp::Timestamp::now().into()),
+					updated_at: Set(crate::timestamp::Timestamp::now().into()),
 				};
 
 				Entity::insert(active)

@@ -3,7 +3,6 @@
 //! This module provides the infrastructure to track which action spawned each job,
 //! enabling rich contextual metadata throughout the job lifecycle.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -14,7 +13,7 @@ pub struct ActionContext {
 	pub action_type: String,
 
 	/// When the action was initiated
-	pub initiated_at: DateTime<Utc>,
+	pub initiated_at: crate::timestamp::Timestamp,
 
 	/// User/session that triggered the action (if available)
 	pub initiated_by: Option<String>,
@@ -35,7 +34,7 @@ impl ActionContext {
 	) -> Self {
 		Self {
 			action_type: action_type.into(),
-			initiated_at: Utc::now(),
+			initiated_at: crate::timestamp::Timestamp::now(),
 			initiated_by: None,
 			action_input,
 			context,
@@ -49,7 +48,7 @@ impl ActionContext {
 	}
 
 	/// Set a custom initiation timestamp
-	pub fn with_initiated_at(mut self, initiated_at: DateTime<Utc>) -> Self {
+	pub fn with_initiated_at(mut self, initiated_at: crate::timestamp::Timestamp) -> Self {
 		self.initiated_at = initiated_at;
 		self
 	}

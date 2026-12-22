@@ -6,7 +6,7 @@ use crate::{
 	infra::query::{CoreQuery, QueryError, QueryResult},
 	service::network::device::DeviceState,
 };
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
@@ -92,7 +92,11 @@ impl CoreQuery for ListPairedDevicesQuery {
 					os_version: info.os_version.clone(),
 					app_version: info.app_version.clone(),
 					is_connected: is_actually_connected,
-					last_seen: last_seen_at(&state, is_actually_connected, Utc::now()),
+					last_seen: last_seen_at(
+						&state,
+						is_actually_connected,
+						crate::timestamp::Timestamp::now(),
+					),
 				});
 			}
 		}
@@ -109,7 +113,11 @@ impl CoreQuery for ListPairedDevicesQuery {
 
 /// When the device was last seen. A connected device is seen now, and a disconnected
 /// one when it dropped; the stored timestamp only records the last pairing or connect.
-fn last_seen_at(state: &DeviceState, is_connected: bool, now: DateTime<Utc>) -> DateTime<Utc> {
+fn last_seen_at(
+	state: &DeviceState,
+	is_connected: bool,
+	now: crate::timestamp::Timestamp,
+) -> crate::timestamp::Timestamp {
 	if is_connected {
 		return now;
 	}
@@ -129,10 +137,10 @@ mod tests {
 		device::{DeviceInfo, DeviceType, DisconnectionReason, SessionKeys},
 		utils::identity::NetworkFingerprint,
 	};
-	use chrono::Duration;
+	use ::time::Duration;
 	use uuid::Uuid;
 
-	fn info(last_seen: DateTime<Utc>) -> DeviceInfo {
+	fn info(last_seen: crate::timestamp::Timestamp) -> DeviceInfo {
 		DeviceInfo {
 			device_id: Uuid::new_v4(),
 			device_name: "phone".to_string(),
@@ -150,7 +158,7 @@ mod tests {
 
 	#[test]
 	fn a_connected_device_is_seen_now() {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let paired = now - Duration::days(2);
 		let state = DeviceState::Paired {
 			info: info(paired),
@@ -164,7 +172,7 @@ mod tests {
 
 	#[test]
 	fn a_disconnected_device_was_seen_when_it_dropped() {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let connected = now - Duration::days(2);
 		let dropped = now - Duration::minutes(5);
 		let state = DeviceState::Disconnected {

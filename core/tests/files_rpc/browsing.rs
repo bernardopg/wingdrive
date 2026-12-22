@@ -185,7 +185,7 @@ async fn directory_and_media_listings_keep_video_metadata_and_favorite_state() -
 		.unwrap();
 	let entry_uuid = entry.uuid.unwrap();
 	let video_uuid = Uuid::new_v4();
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	let video = video_media_data::ActiveModel {
 		uuid: Set(video_uuid),
 		width: Set(1280),
@@ -268,7 +268,7 @@ async fn directory_and_alternate_instances_resolve_the_correct_tags_per_entry() 
 		.unwrap()
 		.uuid
 		.unwrap();
-	let timestamp = chrono::Utc::now();
+	let timestamp = wing_core::timestamp::Timestamp::now();
 	sidecar::ActiveModel {
 		uuid: Set(Uuid::new_v4()),
 		content_uuid: Set(content_id),

@@ -108,7 +108,7 @@ impl LibraryAction for LocationUpdateAction {
 			active.job_policies = Set(Some(json_str));
 		}
 
-		active.updated_at = Set(chrono::Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		// Execute update
 		let updated_location = active.update(db).await.map_err(ActionError::SeaOrm)?;

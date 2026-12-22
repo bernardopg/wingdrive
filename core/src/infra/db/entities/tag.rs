@@ -43,8 +43,8 @@ pub struct Model {
 	pub composition_rules: Option<Json>, // Vec<CompositionRule> as JSON
 
 	// Metadata
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 	pub created_by_device: Option<Uuid>,
 }
 
@@ -102,8 +102,8 @@ impl ActiveModelBehavior for ActiveModel {
 			privacy_level: Set("normal".to_owned()),
 			search_weight: Set(100),
 			is_organizational_anchor: Set(false),
-			created_at: Set(chrono::Utc::now()),
-			updated_at: Set(chrono::Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
 			..ActiveModelTrait::default()
 		}
 	}
@@ -259,11 +259,11 @@ impl Syncable for Model {
 	/// Used when a new device joins and needs the full current state.
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -345,8 +345,8 @@ impl Syncable for Model {
 					search_weight: Set(super::sync_field(data, "search_weight")?),
 					attributes: Set(super::sync_field(data, "attributes")?),
 					composition_rules: Set(super::sync_field(data, "composition_rules")?),
-					created_at: Set(chrono::Utc::now().into()), // Local timestamp
-					updated_at: Set(chrono::Utc::now().into()), // Local timestamp
+					created_at: Set(crate::timestamp::Timestamp::now().into()), // Local timestamp
+					updated_at: Set(crate::timestamp::Timestamp::now().into()), // Local timestamp
 					created_by_device: Set(super::sync_field(data, "created_by_device")?),
 				};
 
@@ -474,8 +474,8 @@ mod tests {
 			search_weight: 100,
 			attributes: None,
 			composition_rules: None,
-			created_at: chrono::Utc::now().into(),
-			updated_at: chrono::Utc::now().into(),
+			created_at: crate::timestamp::Timestamp::now().into(),
+			updated_at: crate::timestamp::Timestamp::now().into(),
 			created_by_device: Some(Uuid::new_v4()),
 		};
 
@@ -538,8 +538,8 @@ mod tests {
 			search_weight: 100,
 			attributes: None,
 			composition_rules: None,
-			created_at: chrono::Utc::now().into(),
-			updated_at: chrono::Utc::now().into(),
+			created_at: crate::timestamp::Timestamp::now().into(),
+			updated_at: crate::timestamp::Timestamp::now().into(),
 			created_by_device: None,
 		};
 

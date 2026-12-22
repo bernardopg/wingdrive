@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+
 use once_cell::sync::OnceCell;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use tokio::sync::{Mutex, RwLock};
@@ -62,26 +62,27 @@ const CATCH_UP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60
 #[derive(Debug, Clone)]
 struct CatchUpRetryState {
 	consecutive_failures: u32,
-	last_attempt: DateTime<Utc>,
-	next_retry_after: DateTime<Utc>,
+	last_attempt: crate::timestamp::Timestamp,
+	next_retry_after: crate::timestamp::Timestamp,
 }
 
 impl CatchUpRetryState {
 	fn new() -> Self {
 		Self {
 			consecutive_failures: 0,
-			last_attempt: Utc::now(),
-			next_retry_after: Utc::now(),
+			last_attempt: crate::timestamp::Timestamp::now(),
+			next_retry_after: crate::timestamp::Timestamp::now(),
 		}
 	}
 
 	fn record_failure(&mut self) {
 		self.consecutive_failures += 1;
-		self.last_attempt = Utc::now();
+		self.last_attempt = crate::timestamp::Timestamp::now();
 
 		// Exponential backoff: 10s, 20s, 40s, 80s, 160s (capped at 5 min)
 		let backoff_secs = std::cmp::min(10 * (2_u64.pow(self.consecutive_failures)), 300);
-		self.next_retry_after = Utc::now() + chrono::Duration::seconds(backoff_secs as i64);
+		self.next_retry_after =
+			crate::timestamp::Timestamp::now() + ::time::Duration::seconds(backoff_secs as i64);
 
 		warn!(
 			failures = self.consecutive_failures,
@@ -98,11 +99,11 @@ impl CatchUpRetryState {
 			);
 		}
 		self.consecutive_failures = 0;
-		self.next_retry_after = Utc::now();
+		self.next_retry_after = crate::timestamp::Timestamp::now();
 	}
 
 	fn should_retry(&self) -> bool {
-		Utc::now() >= self.next_retry_after
+		crate::timestamp::Timestamp::now() >= self.next_retry_after
 	}
 
 	fn should_escalate(&self) -> bool {
@@ -508,19 +509,19 @@ impl SyncService {
 												.min()
 												.unwrap();
 
-											let time_since_sync = chrono::Utc::now().signed_duration_since(oldest_watermark);
+											let time_since_sync = crate::timestamp::Timestamp::now().signed_duration_since(oldest_watermark);
 
-											if time_since_sync.num_seconds() > 60 {
+											if time_since_sync.whole_seconds() > 60 {
 												debug!(
 													peer = %partner_id,
-													time_since_sync_secs = time_since_sync.num_seconds(),
+													time_since_sync_secs = time_since_sync.whole_seconds(),
 													"Peer watermarks stale, needs catch-up"
 												);
 												true
 											} else {
 												debug!(
 													peer = %partner_id,
-													time_since_sync_secs = time_since_sync.num_seconds(),
+													time_since_sync_secs = time_since_sync.whole_seconds(),
 													"Peer watermarks up to date"
 												);
 												false
@@ -697,7 +698,7 @@ impl SyncService {
 			}
 
 			// Prune old sync events (7-day retention)
-			let cutoff = chrono::Utc::now() - chrono::Duration::days(7);
+			let cutoff = crate::timestamp::Timestamp::now() - ::time::Duration::days(7);
 			match event_logger.cleanup_old_events(cutoff).await {
 				Ok(deleted) if deleted > 0 => {
 					debug!(deleted, "Pruned old sync events");
@@ -749,8 +750,8 @@ impl SyncService {
 
 		// Use time-based pruning with max retention limit
 		// This prevents one offline device from blocking pruning forever
-		let max_retention = chrono::Utc::now()
-			- chrono::Duration::days(config.retention.tombstone_max_retention_days as i64);
+		let max_retention = crate::timestamp::Timestamp::now()
+			- ::time::Duration::days(config.retention.tombstone_max_retention_days as i64);
 
 		// Prune tombstones older than max retention
 		let result = entities::device_state_tombstone::Entity::delete_many()
@@ -933,7 +934,7 @@ mod tests {
 		assert!(!state.should_retry(), "a failure starts a backoff");
 		let first_wait = state.next_retry_after - state.last_attempt;
 		assert!(
-			(19..=21).contains(&first_wait.num_seconds()),
+			(19..=21).contains(&first_wait.whole_seconds()),
 			"{first_wait}"
 		);
 
@@ -943,7 +944,7 @@ mod tests {
 		assert!(state.should_escalate());
 		// The backoff is capped at five minutes.
 		let wait = state.next_retry_after - state.last_attempt;
-		assert!((299..=301).contains(&wait.num_seconds()), "{wait}");
+		assert!((299..=301).contains(&wait.whole_seconds()), "{wait}");
 
 		state.record_success();
 		assert_eq!(state.consecutive_failures, 0);

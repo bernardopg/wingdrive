@@ -218,7 +218,7 @@ fn content_kind_ids_and_names_match_the_database_lookup_table() {
 
 #[test]
 fn database_rows_become_domain_content_identities() {
-	let at = chrono::DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let at = crate::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 	let row = content_identity::Model {
 		id: 4,
 		uuid: Some(Uuid::from_u128(9)),

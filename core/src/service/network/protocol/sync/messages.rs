@@ -5,7 +5,7 @@
 //! - Log-based messages with HLC for shared resources
 
 use crate::infra::sync::{SharedChangeEntry, HLC};
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ pub enum SyncMessage {
 		record_uuid: Uuid,
 		device_id: Uuid, // Owner device
 		data: serde_json::Value,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 
 	/// Broadcast batch of state changes (efficiency)
@@ -34,10 +34,10 @@ pub enum SyncMessage {
 	/// Request state from peer
 	StateRequest {
 		library_id: Uuid,
-		model_types: Vec<String>,     // e.g., ["location", "entry"]
-		device_id: Option<Uuid>,      // Specific device or all
-		since: Option<DateTime<Utc>>, // Incremental sync
-		checkpoint: Option<String>,   // For resumability
+		model_types: Vec<String>, // e.g., ["location", "entry"]
+		device_id: Option<Uuid>,  // Specific device or all
+		since: Option<crate::timestamp::Timestamp>, // Incremental sync
+		checkpoint: Option<String>, // For resumability
 		batch_size: usize,
 	},
 
@@ -94,16 +94,16 @@ pub enum SyncMessage {
 	Heartbeat {
 		library_id: Uuid,
 		device_id: Uuid,
-		timestamp: DateTime<Utc>,
-		state_watermark: Option<DateTime<Utc>>, // Last state sync
-		shared_watermark: Option<HLC>,          // Last shared change
+		timestamp: crate::timestamp::Timestamp,
+		state_watermark: Option<crate::timestamp::Timestamp>, // Last state sync
+		shared_watermark: Option<HLC>,                        // Last shared change
 	},
 
 	/// Request peer's watermarks for reconnection sync
 	WatermarkExchangeRequest {
 		library_id: Uuid,
 		device_id: Uuid, // Requesting device
-		my_state_watermark: Option<DateTime<Utc>>,
+		my_state_watermark: Option<crate::timestamp::Timestamp>,
 		my_shared_watermark: Option<HLC>,
 	},
 
@@ -111,7 +111,7 @@ pub enum SyncMessage {
 	WatermarkExchangeResponse {
 		library_id: Uuid,
 		device_id: Uuid, // Responding device
-		state_watermark: Option<DateTime<Utc>>,
+		state_watermark: Option<crate::timestamp::Timestamp>,
 		shared_watermark: Option<HLC>,
 		needs_state_catchup: bool,  // If true, peer needs our state
 		needs_shared_catchup: bool, // If true, peer needs our shared changes
@@ -121,7 +121,7 @@ pub enum SyncMessage {
 	EventLogRequest {
 		library_id: Uuid,
 		requesting_device: Uuid,
-		since: Option<DateTime<Utc>>,
+		since: Option<crate::timestamp::Timestamp>,
 		event_types: Option<Vec<String>>,
 		correlation_id: Option<Uuid>,
 		limit: u32,
@@ -143,7 +143,7 @@ pub enum SyncMessage {
 pub struct StateRecord {
 	pub uuid: Uuid,
 	pub data: serde_json::Value,
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 }
 
 impl SyncMessage {
@@ -206,7 +206,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 
 		assert_eq!(msg.library_id(), library_id);
@@ -233,7 +233,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 		assert!(!change.is_request());
 		assert!(change.is_notification());

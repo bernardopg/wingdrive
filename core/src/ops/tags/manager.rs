@@ -10,7 +10,7 @@ use crate::domain::tag::{
 };
 use crate::infra::db::entities::*;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use sea_orm::DatabaseConnection;
 use sea_orm::ExprTrait;
 use sea_orm::{
@@ -145,7 +145,7 @@ impl TagManager {
 		}
 
 		let tag_uuid = Uuid::new_v4();
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// Build ActiveModel with all provided fields
 		let active_model = tag::ActiveModel {
@@ -338,7 +338,7 @@ impl TagManager {
 				tag.search_weight.into(),
 				attributes_json.into(),
 				composition_rules_json.into(),
-				chrono::Utc::now().into(),
+				crate::timestamp::Timestamp::now().into(),
 				existing_model.id.into(),
 			],
 		);
@@ -567,10 +567,10 @@ impl TagManager {
 			child_tag_id: Set(child_model.id),
 			relationship_type: Set(relationship_type.as_str().to_string()),
 			strength: Set(strength),
-			created_at: Set(Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 			uuid: Set(Uuid::new_v4()),
 			version: Set(1),
-			updated_at: Set(Utc::now()),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
 		};
 
 		relationship
@@ -697,7 +697,7 @@ impl TagManager {
                     tags_involved: vec![tag1_id, tag2_id],
                     confidence: (count as f32) / 100.0,
                     suggestion: format!("Consider creating a relationship between tags that frequently appear together"),
-                    discovered_at: Utc::now(),
+                    discovered_at: crate::timestamp::Timestamp::now(),
                 });
 			}
 		}
@@ -1107,7 +1107,7 @@ impl TagUsageAnalyzer {
 				// Update existing pattern
 				let mut active_pattern: tag_usage_pattern::ActiveModel = pattern.into();
 				active_pattern.occurrence_count = Set(active_pattern.occurrence_count.unwrap() + 1);
-				active_pattern.last_used_together = Set(Utc::now());
+				active_pattern.last_used_together = Set(crate::timestamp::Timestamp::now());
 
 				active_pattern
 					.update(db)
@@ -1121,7 +1121,7 @@ impl TagUsageAnalyzer {
 					tag_id: Set(tag1_db_id),
 					co_occurrence_tag_id: Set(tag2_db_id),
 					occurrence_count: Set(1),
-					last_used_together: Set(Utc::now()),
+					last_used_together: Set(crate::timestamp::Timestamp::now()),
 				};
 
 				new_pattern

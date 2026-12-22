@@ -1,7 +1,7 @@
 //! Output types for library discovery
 
 use crate::library::config::LibraryStatistics;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ pub struct RemoteLibraryInfo {
 	pub description: Option<String>,
 
 	/// When the library was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// Statistics about the library
 	pub statistics: LibraryStatistics,

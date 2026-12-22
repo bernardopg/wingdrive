@@ -235,7 +235,7 @@ impl IndexVolumeAction {
 		use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 
 		let db = library.db().conn();
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// Update volume stats
 		let update_result = entities::volume::Entity::update_many()

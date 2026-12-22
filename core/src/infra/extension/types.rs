@@ -1,6 +1,5 @@
 //! Types for the WASM plugin system
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -98,7 +97,7 @@ impl Default for ManifestPermissions {
 pub struct LoadedPlugin {
 	pub id: String,
 	pub manifest: ExtensionManifest,
-	pub loaded_at: DateTime<Utc>,
+	pub loaded_at: crate::timestamp::Timestamp,
 }
 
 /// Alias for consistency with other code

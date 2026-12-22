@@ -1,6 +1,5 @@
 //! Closure-table queries over a small entry tree.
 
-use chrono::DateTime;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use tempfile::TempDir;
 
@@ -18,7 +17,7 @@ async fn insert(
 	parent: Option<i32>,
 	size: i64,
 ) -> entry::Model {
-	let at = DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let at = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 	entry::ActiveModel {
 		id: Set(id),
 		uuid: Set(Some(uuid::Uuid::from_u128(id as u128))),

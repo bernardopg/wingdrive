@@ -88,7 +88,7 @@ const en = {
 	},
 	film: {
 		eyebrow: "Watch",
-		title: "WingDrive in 35 seconds.",
+		title: "From a folder to the entire library.",
 		full: "Full tour",
 		shorts: "Vertical cut",
 	},
@@ -511,7 +511,7 @@ const pt: Strings = {
 	},
 	film: {
 		eyebrow: "Assista",
-		title: "O WingDrive em 35 segundos.",
+		title: "De uma pasta à biblioteca inteira.",
 		full: "Tour completo",
 		shorts: "Versão vertical",
 	},

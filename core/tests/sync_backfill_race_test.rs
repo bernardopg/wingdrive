@@ -604,7 +604,7 @@ async fn test_changes_buffered_during_catch_up_are_applied() -> anyhow::Result<(
 		.await;
 
 	let tag_uuid = Uuid::new_v4();
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	peer_sync
 		.on_shared_change_received(SharedChangeEntry {
 			hlc: HLC::now(peer, &SystemTimeSource),
@@ -749,7 +749,7 @@ async fn offline_updates_to_the_same_tag_converge_on_the_later_hlc() -> anyhow::
 	for (library, tag, name) in [(alice, tag.clone(), "Alice"), (bob, bob_tag, "Bob")] {
 		let mut active: entities::tag::ActiveModel = tag.into();
 		active.display_name = Set(Some(name.to_owned()));
-		active.updated_at = Set(chrono::Utc::now());
+		active.updated_at = Set(wing_core::timestamp::Timestamp::now());
 		let updated = active.update(library.db().conn()).await?;
 		library.sync_model(&updated, ChangeType::Update).await?;
 	}

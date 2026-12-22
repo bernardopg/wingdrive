@@ -89,7 +89,7 @@ use crate::{
 	service::network::protocol::sync::messages::SyncMessage,
 };
 use anyhow::Result;
-use chrono::Utc;
+
 use sea_orm::DatabaseConnection;
 use std::sync::{
 	atomic::{AtomicBool, Ordering},
@@ -128,7 +128,7 @@ pub struct PeerSync {
 
 	/// Last real-time broadcast activity (for catch-up lock mechanism)
 	/// When real-time broadcasts are active, catch-up is skipped to prevent duplication
-	last_realtime_activity: Arc<RwLock<Option<chrono::DateTime<chrono::Utc>>>>,
+	last_realtime_activity: Arc<RwLock<Option<crate::timestamp::Timestamp>>>,
 
 	/// HLC generator for this device
 	hlc_generator: Arc<tokio::sync::Mutex<HLCGenerator>>,
@@ -268,8 +268,8 @@ impl PeerSync {
 	/// Used to prevent catch-up from overlapping with active real-time sync.
 	pub async fn is_realtime_active(&self) -> bool {
 		if let Some(last_activity) = *self.last_realtime_activity.read().await {
-			let elapsed = chrono::Utc::now().signed_duration_since(last_activity);
-			elapsed.num_seconds() < 60
+			let elapsed = crate::timestamp::Timestamp::now().signed_duration_since(last_activity);
+			elapsed.whole_seconds() < 60
 		} else {
 			false
 		}
@@ -277,7 +277,7 @@ impl PeerSync {
 
 	/// Update real-time activity timestamp (called after successful broadcast)
 	async fn mark_realtime_activity(&self) {
-		*self.last_realtime_activity.write().await = Some(chrono::Utc::now());
+		*self.last_realtime_activity.write().await = Some(crate::timestamp::Timestamp::now());
 	}
 
 	/// Get per-resource watermark for a specific peer and resource type
@@ -288,7 +288,7 @@ impl PeerSync {
 		&self,
 		peer_device_id: Uuid,
 		resource_type: &str,
-	) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+	) -> Result<Option<crate::timestamp::Timestamp>> {
 		self.watermark_store
 			.get(self.peer_log.conn(), peer_device_id, resource_type)
 			.await
@@ -299,7 +299,7 @@ impl PeerSync {
 	pub async fn get_reconciled_at(
 		&self,
 		peer_device_id: Uuid,
-	) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+	) -> Result<Option<crate::timestamp::Timestamp>> {
 		self.watermark_store
 			.get_reconciled_at(self.peer_log.conn(), peer_device_id)
 			.await
@@ -310,7 +310,7 @@ impl PeerSync {
 	pub async fn set_reconciled_at(
 		&self,
 		peer_device_id: Uuid,
-		at: chrono::DateTime<chrono::Utc>,
+		at: crate::timestamp::Timestamp,
 	) -> Result<()> {
 		self.watermark_store
 			.set_reconciled_at(self.peer_log.conn(), peer_device_id, at)
@@ -325,7 +325,7 @@ impl PeerSync {
 		&self,
 		peer_device_id: Uuid,
 		resource_type: &str,
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	) -> Result<()> {
 		self.watermark_store
 			.upsert(
@@ -351,7 +351,7 @@ impl PeerSync {
 	pub async fn get_all_watermarks_for_peer(
 		&self,
 		peer_device_id: Uuid,
-	) -> Result<Vec<(String, chrono::DateTime<chrono::Utc>)>> {
+	) -> Result<Vec<(String, crate::timestamp::Timestamp)>> {
 		self.watermark_store
 			.get_all_for_peer(self.peer_log.conn(), peer_device_id)
 			.await
@@ -365,7 +365,7 @@ impl PeerSync {
 	async fn query_device_watermarks(
 		device_id: Uuid,
 		peer_log: &Arc<crate::infra::sync::PeerLog>,
-	) -> (Option<chrono::DateTime<chrono::Utc>>, Option<HLC>) {
+	) -> (Option<crate::timestamp::Timestamp>, Option<HLC>) {
 		// Get max state watermark by aggregating across all resources
 		let state_watermark = match crate::infra::sync::ResourceWatermarkStore::new(device_id)
 			.get_max_watermark(peer_log.conn())
@@ -407,7 +407,7 @@ impl PeerSync {
 	/// Returns (state_watermark, shared_watermark) aggregated from sync.db.
 	/// State watermark: Maximum timestamp across all per-resource watermarks.
 	/// Shared watermark (HLC): Maximum HLC received from any peer.
-	pub async fn get_watermarks(&self) -> (Option<chrono::DateTime<chrono::Utc>>, Option<HLC>) {
+	pub async fn get_watermarks(&self) -> (Option<crate::timestamp::Timestamp>, Option<HLC>) {
 		Self::query_device_watermarks(self.device_id, &self.peer_log).await
 	}
 
@@ -524,7 +524,7 @@ impl PeerSync {
 	pub async fn on_watermark_exchange_response(
 		&self,
 		peer_id: Uuid,
-		peer_state_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		peer_state_watermark: Option<crate::timestamp::Timestamp>,
 		peer_shared_watermark: Option<HLC>,
 		needs_state_catchup: bool,
 		needs_shared_catchup: bool,
@@ -669,7 +669,7 @@ impl PeerSync {
 	async fn update_peer_watermarks(
 		&self,
 		peer_id: Uuid,
-		_state_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		_state_watermark: Option<crate::timestamp::Timestamp>,
 		_shared_watermark: Option<HLC>,
 	) -> Result<()> {
 		use crate::infra::db::entities;
@@ -679,7 +679,7 @@ impl PeerSync {
 		entities::device::Entity::update_many()
 			.col_expr(
 				entities::device::Column::UpdatedAt,
-				sea_orm::sea_query::Expr::value(Utc::now()),
+				sea_orm::sea_query::Expr::value(crate::timestamp::Timestamp::now()),
 			)
 			.filter(entities::device::Column::Uuid.eq(peer_id))
 			.exec(self.db.as_ref())
@@ -1161,7 +1161,7 @@ impl PeerSync {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 		// Update devices table: set is_online=true, last_seen_at=now
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		entities::device::Entity::update_many()
 			.col_expr(
@@ -1193,7 +1193,7 @@ impl PeerSync {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 		// Update devices table: set is_online=false, last_seen_at=now
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		entities::device::Entity::update_many()
 			.col_expr(
@@ -1273,7 +1273,7 @@ impl PeerSync {
 		retry_queue: &Arc<RetryQueue>,
 		db: &Arc<sea_orm::DatabaseConnection>,
 		config: &Arc<crate::infra::sync::SyncConfig>,
-		last_realtime_activity: &Arc<RwLock<Option<chrono::DateTime<chrono::Utc>>>>,
+		last_realtime_activity: &Arc<RwLock<Option<crate::timestamp::Timestamp>>>,
 		metrics: &Arc<super::metrics::SyncMetricsCollector>,
 	) {
 		if batch.is_empty() {
@@ -1337,9 +1337,8 @@ impl PeerSync {
 			let timestamp = change_data
 				.get("timestamp")
 				.and_then(|v| v.as_str())
-				.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-				.map(|dt| dt.with_timezone(&chrono::Utc))
-				.unwrap_or_else(Utc::now);
+				.and_then(|s| crate::timestamp::Timestamp::parse_from_rfc3339(s).ok())
+				.unwrap_or_else(crate::timestamp::Timestamp::now);
 
 			// Add to grouped batch
 			grouped
@@ -1484,7 +1483,7 @@ impl PeerSync {
 		}
 
 		// Update real-time activity timestamp
-		*last_realtime_activity.write().await = Some(chrono::Utc::now());
+		*last_realtime_activity.write().await = Some(crate::timestamp::Timestamp::now());
 
 		info!(
 			batch_size = batch_size,
@@ -1502,7 +1501,7 @@ impl PeerSync {
 		retry_queue: &Arc<RetryQueue>,
 		db: &Arc<sea_orm::DatabaseConnection>,
 		config: &Arc<crate::infra::sync::SyncConfig>,
-		last_realtime_activity: &Arc<RwLock<Option<chrono::DateTime<chrono::Utc>>>>,
+		last_realtime_activity: &Arc<RwLock<Option<crate::timestamp::Timestamp>>>,
 		metrics: &Arc<super::metrics::SyncMetricsCollector>,
 	) -> Result<()> {
 		let model_type: String = data
@@ -1531,9 +1530,8 @@ impl PeerSync {
 		let timestamp = data
 			.get("timestamp")
 			.and_then(|v| v.as_str())
-			.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-			.map(|dt| dt.with_timezone(&chrono::Utc))
-			.unwrap_or_else(Utc::now);
+			.and_then(|s| crate::timestamp::Timestamp::parse_from_rfc3339(s).ok())
+			.unwrap_or_else(crate::timestamp::Timestamp::now);
 
 		let change = StateChangeMessage {
 			model_type,
@@ -1562,7 +1560,7 @@ impl PeerSync {
 			record_uuid: change.record_uuid,
 			device_id: change.device_id,
 			data: change.data.clone(),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 
 		// Get all connected sync partners (library-scoped)
@@ -1674,7 +1672,7 @@ impl PeerSync {
 
 		// Mark real-time activity if any broadcasts succeeded (lock mechanism)
 		if success_count > 0 {
-			*last_realtime_activity.write().await = Some(chrono::Utc::now());
+			*last_realtime_activity.write().await = Some(crate::timestamp::Timestamp::now());
 		}
 
 		// Record metrics
@@ -1899,7 +1897,7 @@ impl PeerSync {
 			record_uuid: change.record_uuid,
 			device_id: change.device_id,
 			data: change.data.clone(),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 
 		// Get all connected sync partners
@@ -2778,8 +2776,8 @@ impl PeerSync {
 		&self,
 		model_types: Vec<String>,
 		device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 	) -> Result<Vec<crate::service::network::protocol::sync::messages::StateRecord>> {
 		use crate::service::network::protocol::sync::messages::StateRecord;
@@ -2850,7 +2848,7 @@ impl PeerSync {
 		&self,
 		model_type: &str,
 		device_id: Option<Uuid>,
-		since: chrono::DateTime<chrono::Utc>,
+		since: crate::timestamp::Timestamp,
 	) -> Result<Vec<Uuid>> {
 		use crate::infra::db::entities::device_state_tombstone;
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};

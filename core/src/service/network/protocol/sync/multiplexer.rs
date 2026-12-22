@@ -14,7 +14,7 @@ use crate::service::{
 	sync::{peer::PeerSync, BackfillManager},
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
@@ -32,7 +32,7 @@ pub struct SyncMultiplexer {
 	/// on. A member that deleted its copy still sits in the other members'
 	/// device table, so every catch-up they run would otherwise log an error
 	/// here; one warning per connection is enough.
-	absent_library_warned: Mutex<HashMap<(Uuid, Uuid), Option<DateTime<Utc>>>>,
+	absent_library_warned: Mutex<HashMap<(Uuid, Uuid), Option<crate::timestamp::Timestamp>>>,
 }
 
 impl SyncMultiplexer {

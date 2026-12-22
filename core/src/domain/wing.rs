@@ -6,7 +6,7 @@
 
 use crate::domain::addressing::WingPath;
 use crate::domain::resource::Identifiable;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -44,14 +44,14 @@ pub struct Wing {
 	pub order: i32,
 
 	/// Timestamps
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 impl Wing {
 	/// Create a new wing
 	pub fn new(name: String, icon: String, color: String) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		Self {
 			id: Uuid::new_v4(),
 			name,
@@ -141,7 +141,7 @@ pub struct WingGroup {
 	pub order: i32,
 
 	/// Timestamp
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 impl WingGroup {
@@ -154,7 +154,7 @@ impl WingGroup {
 			group_type,
 			is_collapsed: false,
 			order: 0,
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		}
 	}
 
@@ -276,7 +276,7 @@ pub struct WingItem {
 	pub order: i32,
 
 	/// Timestamp
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// Resolved file data for Path items (populated by get_layout query)
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -292,7 +292,7 @@ impl WingItem {
 			group_id: Some(group_id),
 			item_type,
 			order: 0,
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			resolved_file: None,
 		}
 	}
@@ -305,7 +305,7 @@ impl WingItem {
 			group_id: None,
 			item_type,
 			order: 0,
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			resolved_file: None,
 		}
 	}

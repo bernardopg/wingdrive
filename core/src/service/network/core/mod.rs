@@ -774,7 +774,7 @@ impl NetworkingService {
 
 					// Send ping message using existing connection
 					let ping_msg = crate::service::network::protocol::messaging::Message::Ping {
-						timestamp: chrono::Utc::now(),
+						timestamp: crate::timestamp::Timestamp::now(),
 						payload: None,
 					};
 
@@ -927,7 +927,7 @@ impl NetworkingService {
 		for (device_id, node_id) in connected_devices {
 			let goodbye_msg = crate::service::network::protocol::messaging::Message::Goodbye {
 				reason: "Daemon shutting down".to_string(),
-				timestamp: chrono::Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			};
 
 			if let Ok(goodbye_data) = serde_json::to_vec(&goodbye_msg) {
@@ -1660,7 +1660,7 @@ impl NetworkingService {
 					os_version: std::env::consts::OS.to_string(),
 					app_version: env!("CARGO_PKG_VERSION").to_string(),
 					network_fingerprint: self.identity().network_fingerprint(),
-					last_seen: chrono::Utc::now(),
+					last_seen: crate::timestamp::Timestamp::now(),
 				}
 			})
 		};
@@ -1828,7 +1828,7 @@ impl NetworkingService {
 								os_version: std::env::consts::OS.to_string(),
 								app_version: env!("CARGO_PKG_VERSION").to_string(),
 								network_fingerprint: self.identity().network_fingerprint(),
-								last_seen: chrono::Utc::now(),
+								last_seen: crate::timestamp::Timestamp::now(),
 							}
 						})
 					};

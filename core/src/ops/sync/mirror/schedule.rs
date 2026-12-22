@@ -3,7 +3,7 @@
 //! extras always requires a fresh preview and a human decision.
 
 use super::*;
-use chrono::Utc;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -62,7 +62,7 @@ impl Record {
 		self.roots = Some(preview.roots());
 		self.view.minutes = minutes;
 		self.view.conflicts = preview.conflicts();
-		self.advance(Utc::now().timestamp());
+		self.advance(crate::timestamp::Timestamp::now().timestamp());
 		Ok(())
 	}
 }
@@ -123,7 +123,7 @@ pub(crate) async fn start(lib: &Arc<Library>) {
 				_ = stop.cancelled() => break,
 				_ = tick.tick() => {
 					let Some(lib) = owner.upgrade() else { break };
-					if let Err(error) = drive(lib, Utc::now().timestamp()).await {
+					if let Err(error) = drive(lib, crate::timestamp::Timestamp::now().timestamp()).await {
 						tracing::warn!(%error, "Scheduled mirror deferred");
 					}
 				}
@@ -137,7 +137,7 @@ pub(crate) async fn start(lib: &Arc<Library>) {
 					if paths.is_empty() { continue }
 					let Some(lib) = owner.upgrade() else { break };
 					let Ok(mut state) = lib.manual_mirrors.state.try_lock() else { continue };
-					debounce(&mut state, &paths, Utc::now().timestamp());
+					debounce(&mut state, &paths, crate::timestamp::Timestamp::now().timestamp());
 				}
 			}
 		}

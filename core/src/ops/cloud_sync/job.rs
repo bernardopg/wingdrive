@@ -109,7 +109,7 @@ impl CloudSyncJob {
 		};
 
 		let mut active: cloud_sync_pair::ActiveModel = pair.clone().into();
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		active.last_run_at = Set(Some(now));
 		active.updated_at = Set(now);
 		let result = match outcome {

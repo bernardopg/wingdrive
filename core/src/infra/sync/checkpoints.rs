@@ -4,7 +4,6 @@
 //! saved state instead of restarting from scratch. Checkpoints are stored in sync.db
 //! per peer and per resource type.
 
-use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -57,7 +56,7 @@ impl BackfillCheckpointStore {
 		conn: &C,
 		checkpoint: BackfillCheckpoint,
 	) -> Result<(), CheckpointError> {
-		let now = Utc::now().to_rfc3339();
+		let now = crate::timestamp::Timestamp::now().to_rfc3339();
 
 		conn.execute_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
@@ -141,8 +140,7 @@ impl BackfillCheckpointStore {
 
 				let last_watermark = last_watermark
 					.map(|s| {
-						DateTime::parse_from_rfc3339(&s)
-							.map(|dt| dt.with_timezone(&Utc))
+						crate::timestamp::Timestamp::parse_from_rfc3339(&s)
 							.map_err(|e| CheckpointError::ParseError(e.to_string()))
 					})
 					.transpose()?;
@@ -154,9 +152,8 @@ impl BackfillCheckpointStore {
 				let started_at_str: String = row
 					.try_get("", "started_at")
 					.map_err(|e| CheckpointError::QueryError(e.to_string()))?;
-				let started_at = DateTime::parse_from_rfc3339(&started_at_str)
-					.map_err(|e| CheckpointError::ParseError(e.to_string()))?
-					.with_timezone(&Utc);
+				let started_at = crate::timestamp::Timestamp::parse_from_rfc3339(&started_at_str)
+					.map_err(|e| CheckpointError::ParseError(e.to_string()))?;
 
 				Ok(Some(BackfillCheckpoint {
 					device_uuid,
@@ -268,8 +265,7 @@ impl BackfillCheckpointStore {
 
 			let last_watermark = last_watermark
 				.map(|s| {
-					DateTime::parse_from_rfc3339(&s)
-						.map(|dt| dt.with_timezone(&Utc))
+					crate::timestamp::Timestamp::parse_from_rfc3339(&s)
 						.map_err(|e| CheckpointError::ParseError(e.to_string()))
 				})
 				.transpose()?;
@@ -281,9 +277,8 @@ impl BackfillCheckpointStore {
 			let started_at_str: String = row
 				.try_get("", "started_at")
 				.map_err(|e| CheckpointError::QueryError(e.to_string()))?;
-			let started_at = DateTime::parse_from_rfc3339(&started_at_str)
-				.map_err(|e| CheckpointError::ParseError(e.to_string()))?
-				.with_timezone(&Utc);
+			let started_at = crate::timestamp::Timestamp::parse_from_rfc3339(&started_at_str)
+				.map_err(|e| CheckpointError::ParseError(e.to_string()))?;
 
 			checkpoints.push(BackfillCheckpoint {
 				device_uuid,
@@ -307,9 +302,9 @@ pub struct BackfillCheckpoint {
 	pub peer_device_uuid: Uuid,
 	pub resource_type: String,
 	pub resume_token: Option<String>,
-	pub last_watermark: Option<DateTime<Utc>>,
+	pub last_watermark: Option<crate::timestamp::Timestamp>,
 	pub records_synced: usize,
-	pub started_at: DateTime<Utc>,
+	pub started_at: crate::timestamp::Timestamp,
 }
 
 /// Checkpoint errors
@@ -352,9 +347,9 @@ mod tests {
 			peer_device_uuid: peer_uuid,
 			resource_type: "location".to_string(),
 			resume_token: Some("token123".to_string()),
-			last_watermark: Some(Utc::now()),
+			last_watermark: Some(crate::timestamp::Timestamp::now()),
 			records_synced: 500,
-			started_at: Utc::now(),
+			started_at: crate::timestamp::Timestamp::now(),
 		};
 
 		// Save checkpoint
@@ -389,9 +384,9 @@ mod tests {
 			peer_device_uuid: peer_uuid,
 			resource_type: "entry".to_string(),
 			resume_token: Some("token1".to_string()),
-			last_watermark: Some(Utc::now()),
+			last_watermark: Some(crate::timestamp::Timestamp::now()),
 			records_synced: 100,
-			started_at: Utc::now(),
+			started_at: crate::timestamp::Timestamp::now(),
 		};
 
 		BackfillCheckpointStore::save(&conn, checkpoint1)
@@ -404,9 +399,11 @@ mod tests {
 			peer_device_uuid: peer_uuid,
 			resource_type: "entry".to_string(),
 			resume_token: Some("token2".to_string()),
-			last_watermark: Some(Utc::now() + chrono::Duration::seconds(10)),
+			last_watermark: Some(
+				crate::timestamp::Timestamp::now() + ::time::Duration::seconds(10),
+			),
 			records_synced: 250,
-			started_at: Utc::now(),
+			started_at: crate::timestamp::Timestamp::now(),
 		};
 
 		BackfillCheckpointStore::save(&conn, checkpoint2)
@@ -437,7 +434,7 @@ mod tests {
 			resume_token: None,
 			last_watermark: None,
 			records_synced: 0,
-			started_at: Utc::now(),
+			started_at: crate::timestamp::Timestamp::now(),
 		};
 
 		BackfillCheckpointStore::save(&conn, checkpoint)
@@ -478,7 +475,7 @@ mod tests {
 				resume_token: None,
 				last_watermark: None,
 				records_synced: 0,
-				started_at: Utc::now(),
+				started_at: crate::timestamp::Timestamp::now(),
 			};
 			BackfillCheckpointStore::save(&conn, checkpoint)
 				.await

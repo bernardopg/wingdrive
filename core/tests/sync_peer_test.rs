@@ -137,7 +137,7 @@ async fn broadcast_state_change_reaches_bob_and_waits_during_backfill() -> Resul
 	// Send the same entry again under a new name, newer than anything Bob has.
 	let mut change = last_entry_change(&harness, uuid).await?;
 	change.data["name"] = serde_json::json!("broadcast-renamed");
-	change.timestamp = chrono::Utc::now();
+	change.timestamp = wing_core::timestamp::Timestamp::now();
 
 	let alice_sync = harness
 		.library_alice
@@ -188,7 +188,7 @@ async fn broadcast_state_change_reaches_bob_and_waits_during_backfill() -> Resul
 		.len();
 	let mut buffered = change.clone();
 	buffered.data["name"] = serde_json::json!("broadcast-buffered");
-	buffered.timestamp = chrono::Utc::now();
+	buffered.timestamp = wing_core::timestamp::Timestamp::now();
 	peer.broadcast_state_change(buffered).await?;
 
 	assert_eq!(
@@ -408,7 +408,7 @@ async fn shared_log_answers_requests_and_applies_batches_in_clock_order() -> Res
 	} = alice_log
 		.handle_event_log_request(
 			harness.device_bob_id,
-			Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+			Some(wing_core::timestamp::Timestamp::now() - ::time::Duration::hours(1)),
 			Some(vec!["state_transition".into(), "not_an_event".into()]),
 			None,
 			50,
@@ -652,7 +652,7 @@ async fn broadcasts_skip_unreachable_and_failing_partners() -> Result<()> {
 		record_uuid: record,
 		device_id: harness.device_bob_id,
 		data: serde_json::json!({ "uuid": record }),
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 	})
 	.await?;
 	assert!(transport.sent_to(online).iter().any(|m| matches!(
@@ -673,7 +673,7 @@ async fn broadcasts_skip_unreachable_and_failing_partners() -> Result<()> {
 		record_uuid: Uuid::new_v4(),
 		device_id: harness.device_bob_id,
 		data: serde_json::json!({}),
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 	};
 	peer.broadcast_state_change(change.clone()).await?;
 	peer.broadcast_shared_change(
@@ -728,7 +728,7 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 	// Without a backfill manager the state catch-up is skipped instead of failing.
 	peer.on_watermark_exchange_response(
 		alice,
-		Some(chrono::Utc::now()),
+		Some(wing_core::timestamp::Timestamp::now()),
 		Some(peer_clock),
 		true,
 		true,
@@ -747,10 +747,10 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 	}
 
 	// Once our watermarks are ahead, nothing is requested.
-	let later = chrono::Utc::now() + chrono::Duration::hours(1);
+	let later = wing_core::timestamp::Timestamp::now() + ::time::Duration::hours(1);
 	peer.update_resource_watermark(alice, "location", later)
 		.await?;
-	peer.update_resource_watermark(alice, "entry", later - chrono::Duration::minutes(5))
+	peer.update_resource_watermark(alice, "entry", later - ::time::Duration::minutes(5))
 		.await?;
 	peer.set_initial_watermarks(alice, None, Some(peer_clock))
 		.await?;
@@ -772,7 +772,7 @@ async fn watermark_responses_request_what_this_device_is_missing() -> Result<()>
 
 	peer.on_watermark_exchange_response(
 		alice,
-		Some(chrono::Utc::now()),
+		Some(wing_core::timestamp::Timestamp::now()),
 		Some(peer_clock),
 		false,
 		false,
@@ -820,7 +820,7 @@ async fn applying_changes_buffers_deletes_and_reports_failures() -> Result<()> {
 		record_uuid: Uuid::new_v4(),
 		device_id: alice,
 		data: serde_json::json!({}),
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 	};
 	let error = peer
 		.on_state_change_received(unknown.clone())
@@ -844,7 +844,7 @@ async fn applying_changes_buffers_deletes_and_reports_failures() -> Result<()> {
 		record_uuid: gone,
 		device_id: alice,
 		data: wing_core::infra::sync::deletion_state(gone),
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 	})
 	.await?;
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -935,7 +935,7 @@ async fn heartbeat_reply(handler: &SyncProtocolHandler, from: Uuid) -> Result<Uu
 			SyncMessage::Heartbeat {
 				library_id: handler.library_id(),
 				device_id: from,
-				timestamp: chrono::Utc::now(),
+				timestamp: wing_core::timestamp::Timestamp::now(),
 				state_watermark: None,
 				shared_watermark: None,
 			},
@@ -1083,7 +1083,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				record_uuid: Uuid::new_v4(),
 				device_id: alice,
 				data: serde_json::json!({}),
-				timestamp: chrono::Utc::now(),
+				timestamp: wing_core::timestamp::Timestamp::now(),
 			},
 		)
 		.await
@@ -1152,7 +1152,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			alice,
 			state_request(
 				Some("not-a-checkpoint".into()),
-				Some(chrono::Utc::now() - chrono::Duration::days(1)),
+				Some(wing_core::timestamp::Timestamp::now() - ::time::Duration::days(1)),
 				1000,
 			),
 		)
@@ -1170,7 +1170,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				library_id,
 				model_types: vec![],
 				device_id: None,
-				since: Some(chrono::Utc::now()),
+				since: Some(wing_core::timestamp::Timestamp::now()),
 				checkpoint: None,
 				batch_size: 10,
 			},
@@ -1380,7 +1380,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 	assert_eq!(device_id, bob);
 	assert_eq!(needs_state_catchup, state_watermark.is_some());
 	assert_eq!(needs_shared_catchup, shared_watermark.is_some());
-	let far_future = chrono::Utc::now() + chrono::Duration::days(365);
+	let far_future = wing_core::timestamp::Timestamp::now() + ::time::Duration::days(365);
 	let future_clock = wing_core::infra::sync::HLC {
 		timestamp: far_future.timestamp_millis() as u64,
 		counter: 0,
@@ -1425,7 +1425,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 	let heartbeat = serde_json::to_vec(&SyncMessage::Heartbeat {
 		library_id,
 		device_id: alice,
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 		state_watermark: None,
 		shared_watermark: None,
 	})?;
@@ -1468,7 +1468,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 					node_id: node.to_string(),
 					public_key_hash: "hash".into(),
 				},
-				last_seen: chrono::Utc::now(),
+				last_seen: wing_core::timestamp::Timestamp::now(),
 			},
 			SessionKeys::from_shared_secret(vec![9; 32]),
 			None,
@@ -1730,7 +1730,7 @@ async fn backfill_and_catch_up_through_the_peer_handler() -> Result<()> {
 	// Catch-ups: from the start, after a recent watermark, and after one so old it
 	// forces a full comparison. Each asks Alice again and changes nothing.
 	backfill.catch_up_from_peer(alice, None, None).await?;
-	let recent = chrono::Utc::now() - chrono::Duration::minutes(1);
+	let recent = wing_core::timestamp::Timestamp::now() - ::time::Duration::minutes(1);
 	let (_, shared) = peer.get_watermarks().await;
 	backfill
 		.catch_up_from_peer(alice, Some(recent), shared.map(|hlc| hlc.to_string()))
@@ -1738,7 +1738,7 @@ async fn backfill_and_catch_up_through_the_peer_handler() -> Result<()> {
 	backfill
 		.catch_up_from_peer(
 			alice,
-			Some(chrono::Utc::now() - chrono::Duration::days(3650)),
+			Some(wing_core::timestamp::Timestamp::now() - ::time::Duration::days(3650)),
 			Some("not a clock".into()),
 		)
 		.await?;

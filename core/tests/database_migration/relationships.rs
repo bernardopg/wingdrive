@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::{DateTime, Duration, Utc};
+use ::time::Duration;
 use sea_orm::{
 	ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, ModelTrait, QueryFilter, Set,
 };
@@ -20,7 +20,7 @@ use wing_core::infra::{
 use super::{create_library, shared_change};
 
 async fn insert_entry(db: &DatabaseConnection, uuid: Option<Uuid>, name: &str) -> entry::Model {
-	let at = DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let at = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 	entry::ActiveModel {
 		uuid: Set(uuid),
 		name: Set(name.to_owned()),
@@ -154,12 +154,14 @@ async fn collection_membership_backfill_maps_foreign_keys_and_apply_preserves_lo
 		rows["collection_entry"],
 		[(link_uuid, payload, link.updated_at)]
 	);
-	assert!(
-		query_all_shared_models(Some(Utc::now() + Duration::days(1)), 10, conn.clone())
-			.await
-			.unwrap()
-			.is_empty()
-	);
+	assert!(query_all_shared_models(
+		Some(wing_core::timestamp::Timestamp::now() + Duration::days(1)),
+		10,
+		conn.clone()
+	)
+	.await
+	.unwrap()
+	.is_empty());
 
 	apply_shared_change(
 		shared_change::<collection_entry::Model>(link_uuid, ChangeType::Delete, Value::Null),
@@ -201,7 +203,7 @@ async fn collection_backfill_skips_membership_without_a_portable_entry_id() {
 	let entry = insert_entry(&conn, None, "legacy.txt").await;
 	let stable_entry_uuid = Uuid::from_u128(11);
 	let stable_entry = insert_entry(&conn, Some(stable_entry_uuid), "portable.txt").await;
-	let at = DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let at = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 	let unportable_link = Uuid::from_u128(12);
 	let portable_link = Uuid::from_u128(13);
 	for (uuid, entry_id) in [
@@ -243,7 +245,7 @@ async fn tag_relationship_backfill_and_rebuild_preserve_hierarchy() {
 	let dir = TempDir::new().unwrap();
 	let db = create_library(&dir).await;
 	let conn = Arc::new(db.conn().clone());
-	let at = DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+	let at = wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 	let mut tags = Vec::new();
 	for (id, name) in [(20, "project"), (21, "proposal"), (22, "figures")] {
 		tags.push(

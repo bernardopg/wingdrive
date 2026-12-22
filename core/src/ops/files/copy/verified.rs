@@ -6,7 +6,6 @@
 
 use std::path::Path;
 
-use chrono::Utc;
 use sea_orm::{
 	sea_query::Expr, ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
 	Set,
@@ -80,7 +79,7 @@ pub(super) async fn begin(
 			.to_string()),
 		revision: Set(blake3::hash(&revision).to_hex().to_string()),
 		replace: Set(replace),
-		approved_at: Set(Utc::now()),
+		approved_at: Set(crate::timestamp::Timestamp::now()),
 		destination: Set(Some(path.to_owned())),
 		expected: Set(expected),
 		outcome: Set(None),
@@ -170,7 +169,10 @@ pub(super) async fn settle(
 		.filter(receipt::Column::Operation.eq(&row.operation))
 		.filter(receipt::Column::Outcome.is_null())
 		.col_expr(receipt::Column::Outcome, Expr::value(outcome))
-		.col_expr(receipt::Column::FinishedAt, Expr::value(Utc::now()))
+		.col_expr(
+			receipt::Column::FinishedAt,
+			Expr::value(crate::timestamp::Timestamp::now()),
+		)
 		.col_expr(receipt::Column::Destination, Expr::value(None::<String>))
 		.exec(db)
 		.await?;
@@ -203,7 +205,10 @@ pub(crate) async fn recover(library: &Library) -> JobResult {
 	// Never expire unconfirmed work or receipts that still need publication.
 	receipt::Entity::delete_many()
 		.filter(receipt::Column::Published.eq(true))
-		.filter(receipt::Column::FinishedAt.lt(Utc::now() - chrono::Duration::days(30)))
+		.filter(
+			receipt::Column::FinishedAt
+				.lt(crate::timestamp::Timestamp::now() - ::time::Duration::days(30)),
+		)
 		.exec(db)
 		.await?;
 	Ok(())
@@ -251,11 +256,11 @@ mod tests {
 				actor: Set(Uuid::nil().to_string()),
 				revision: Set("test".into()),
 				replace: Set(true),
-				approved_at: Set(Utc::now()),
+				approved_at: Set(crate::timestamp::Timestamp::now()),
 				destination: Set(None),
 				expected: Set("test".into()),
 				outcome: Set(Some(RECOVERED.into())),
-				finished_at: Set(Some(Utc::now())),
+				finished_at: Set(Some(crate::timestamp::Timestamp::now())),
 				published: Set(true),
 			}
 			.insert(&db)

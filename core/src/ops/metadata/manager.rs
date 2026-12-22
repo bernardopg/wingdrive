@@ -11,7 +11,7 @@ use crate::domain::{
 use crate::infra::db::entities::*;
 use crate::ops::tags::manager::TagManager;
 use anyhow::Result;
-use chrono::Utc;
+
 use sea_orm::DatabaseConnection;
 use sea_orm::ExprTrait;
 use sea_orm::{
@@ -79,8 +79,8 @@ impl UserMetadataManager {
 			favorite: Set(false),
 			hidden: Set(false),
 			custom_data: Set(serde_json::json!({})),
-			created_at: Set(Utc::now()),
-			updated_at: Set(Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
 		};
 
 		new_metadata
@@ -117,8 +117,8 @@ impl UserMetadataManager {
 			favorite: Set(false),
 			hidden: Set(false),
 			custom_data: Set(serde_json::json!({})),
-			created_at: Set(Utc::now()),
-			updated_at: Set(Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
 		};
 
 		new_metadata
@@ -285,7 +285,7 @@ impl UserMetadataManager {
 					)
 				};
 
-				let now = Utc::now();
+				let now = crate::timestamp::Timestamp::now();
 				let new_model = user_metadata_tag::ActiveModel {
 					id: NotSet,
 					user_metadata_id: Set(metadata_db_id),
@@ -503,7 +503,7 @@ impl UserMetadataManager {
 
 		let mut active_model: user_metadata::ActiveModel = metadata_model.into();
 		active_model.notes = Set(notes);
-		active_model.updated_at = Set(Utc::now());
+		active_model.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		active_model
 			.update(&*db)
@@ -535,7 +535,7 @@ impl UserMetadataManager {
 
 		let mut active_model: user_metadata::ActiveModel = metadata_model.into();
 		active_model.favorite = Set(is_favorite);
-		active_model.updated_at = Set(Utc::now());
+		active_model.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		let updated = active_model
 			.update(&*db)
@@ -562,7 +562,7 @@ impl UserMetadataManager {
 			confidence: confidence.unwrap_or(1.0),
 			source,
 			instance_attributes: HashMap::new(),
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			device_uuid,
 		};
 

@@ -226,13 +226,10 @@ pub async fn run(ctx: &Context, cmd: FileCmd) -> Result<()> {
 				table.load_style(UTF8_BORDERS_ONLY);
 				table.set_header(vec!["Job", "Operation", "When", "Undoable", "Example"]);
 				for operation in &output.operations {
-					let when = chrono::DateTime::from_timestamp(operation.started_at, 0)
-						.map(|time| {
-							time.with_timezone(&chrono::Local)
-								.format("%Y-%m-%d %H:%M")
-								.to_string()
-						})
-						.unwrap_or_default();
+					let when =
+						wing_core::timestamp::Timestamp::from_timestamp(operation.started_at, 0)
+							.map(|time| time.local().strftime("%Y-%m-%d %H:%M").to_string())
+							.unwrap_or_default();
 					table.add_row(vec![
 						operation.job_id.to_string(),
 						operation.operation.clone(),
@@ -311,7 +308,7 @@ pub async fn run(ctx: &Context, cmd: FileCmd) -> Result<()> {
 							name,
 							file_type.to_string(),
 							size_str,
-							file.modified_at.format("%Y-%m-%d %H:%M:%S").to_string(),
+							file.modified_at.format("%Y-%m-%d %H:%M:%S"),
 						]);
 					}
 

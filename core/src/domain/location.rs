@@ -5,7 +5,7 @@
 
 use crate::domain::addressing::WingPath;
 use crate::domain::resource::Identifiable;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::time::Duration;
@@ -41,9 +41,9 @@ pub struct Location {
 	pub scan_state: ScanState,
 
 	/// Timestamps
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
-	pub last_scan_at: Option<DateTime<Utc>>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
+	pub last_scan_at: Option<crate::timestamp::Timestamp>,
 
 	/// Whether this location is currently available
 	pub is_available: bool,
@@ -113,7 +113,7 @@ pub enum ScanState {
 impl Location {
 	/// Create a new location
 	pub fn new(library_id: Uuid, name: String, wing_path: WingPath, index_mode: IndexMode) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		Self {
 			id: Uuid::new_v4(),
 			library_id,
@@ -153,8 +153,8 @@ impl Location {
 
 		match (self.scan_interval, self.last_scan_at) {
 			(Some(interval), Some(last_scan)) => {
-				let next_scan = last_scan + chrono::Duration::from_std(interval).unwrap();
-				Utc::now() >= next_scan
+				let next_scan = last_scan + ::time::Duration::try_from(interval).unwrap();
+				crate::timestamp::Timestamp::now() >= next_scan
 			}
 			(Some(_), None) => true, // Never scanned but has interval
 			(None, _) => false,      // Manual scan only
@@ -166,7 +166,7 @@ impl Location {
 		self.scan_state = ScanState::Scanning {
 			progress: progress.min(100),
 		};
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark scan as completed
@@ -175,14 +175,14 @@ impl Location {
 		self.file_count = file_count;
 		self.directory_count = directory_count;
 		self.total_size = total_size;
-		self.last_scan_at = Some(Utc::now());
-		self.updated_at = Utc::now();
+		self.last_scan_at = Some(crate::timestamp::Timestamp::now());
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark scan as failed
 	pub fn fail_scan(&mut self) {
 		self.scan_state = ScanState::Failed;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Check if a path should be ignored
@@ -669,7 +669,8 @@ mod tests {
 			(12, 3, 4096)
 		);
 		assert!(!location.needs_scan(), "scanned a moment ago");
-		location.last_scan_at = Some(Utc::now() - chrono::Duration::hours(2));
+		location.last_scan_at =
+			Some(crate::timestamp::Timestamp::now() - ::time::Duration::hours(2));
 		assert!(location.needs_scan());
 		location.is_available = false;
 		assert!(
@@ -703,7 +704,7 @@ mod tests {
 
 	#[test]
 	fn database_rows_map_their_mode_state_and_policies() {
-		let at = chrono::DateTime::from_timestamp(1_750_000_000, 0).unwrap();
+		let at = crate::timestamp::Timestamp::from_timestamp(1_750_000_000, 0).unwrap();
 		let mut row = crate::infra::db::entities::location::Model {
 			id: 1,
 			uuid: Uuid::from_u128(9),

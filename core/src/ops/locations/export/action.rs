@@ -93,7 +93,7 @@ impl LibraryAction for LocationExportAction {
 		));
 		sql_output.push_str(&format!(
 			"-- Exported: {}\n",
-			chrono::Utc::now().to_rfc3339()
+			crate::timestamp::Timestamp::now().to_rfc3339()
 		));
 		sql_output.push_str(&format!("-- Entry count: {}\n", entry_ids.len()));
 		sql_output.push_str("\n-- Foreign keys disabled during import\n");
@@ -803,11 +803,11 @@ fn sql_f64_opt(f: Option<f64>) -> String {
 	}
 }
 
-fn sql_datetime(dt: sea_orm::prelude::DateTimeUtc) -> String {
-	sql_string(dt.format("%Y-%m-%d %H:%M:%S").to_string())
+fn sql_datetime(dt: crate::timestamp::Timestamp) -> String {
+	sql_string(dt.format("%Y-%m-%d %H:%M:%S"))
 }
 
-fn sql_datetime_opt(dt: Option<sea_orm::prelude::DateTimeUtc>) -> String {
+fn sql_datetime_opt(dt: Option<crate::timestamp::Timestamp>) -> String {
 	match dt {
 		Some(dt) => sql_datetime(dt),
 		None => "NULL".to_string(),

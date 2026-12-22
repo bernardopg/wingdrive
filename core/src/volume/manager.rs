@@ -428,7 +428,7 @@ impl VolumeManager {
 
 						match backend_result {
 							Ok(backend) => {
-								let now = chrono::Utc::now();
+								let now = crate::timestamp::Timestamp::now();
 
 								let volume = Volume {
 									id: db_volume.uuid,
@@ -1090,7 +1090,7 @@ impl VolumeManager {
 			if tracked_volume.is_online != is_currently_detected {
 				let mut active_model: entities::volume::ActiveModel = tracked_volume.into();
 				active_model.is_online = Set(is_currently_detected);
-				active_model.last_seen_at = Set(chrono::Utc::now());
+				active_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
 
 				active_model
 					.update(db)
@@ -1581,8 +1581,8 @@ impl VolumeManager {
 			device_id: Set(volume.device_id), // Use Uuid directly
 			fingerprint: Set(fingerprint.0.clone()),
 			display_name: Set(final_display_name.clone()),
-			tracked_at: Set(chrono::Utc::now()),
-			last_seen_at: Set(chrono::Utc::now()),
+			tracked_at: Set(crate::timestamp::Timestamp::now()),
+			last_seen_at: Set(crate::timestamp::Timestamp::now()),
 			is_online: Set(volume.is_mounted),
 			total_capacity: Set(Some(volume.total_capacity as i64)),
 			available_capacity: Set(Some(volume.available_space as i64)),
@@ -1704,8 +1704,8 @@ impl VolumeManager {
 			device_id: Set(volume.device_id),
 			fingerprint: Set(volume.fingerprint.0.clone()),
 			display_name: Set(volume.display_name.clone().or(Some(volume.name.clone()))),
-			tracked_at: Set(chrono::Utc::now()),
-			last_seen_at: Set(chrono::Utc::now()),
+			tracked_at: Set(crate::timestamp::Timestamp::now()),
+			last_seen_at: Set(crate::timestamp::Timestamp::now()),
 			is_online: Set(volume.is_mounted),
 			total_capacity: Set(Some(volume.total_capacity as i64)),
 			available_capacity: Set(Some(volume.available_space as i64)),
@@ -1834,7 +1834,7 @@ impl VolumeManager {
 			model_type: sea_orm::Set("volume".to_string()),
 			record_uuid: sea_orm::Set(volume.uuid),
 			device_id: sea_orm::Set(device.id),
-			deleted_at: sea_orm::Set(chrono::Utc::now()),
+			deleted_at: sea_orm::Set(crate::timestamp::Timestamp::now()),
 		};
 
 		entities::device_state_tombstone::Entity::insert(tombstone)
@@ -1952,7 +1952,7 @@ impl VolumeManager {
 			.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?
 			.into();
 
-		active_model.last_seen_at = Set(chrono::Utc::now());
+		active_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
 		active_model.is_online = Set(volume.is_mounted);
 		active_model.total_capacity = Set(Some(volume.total_capacity as i64));
 		active_model.available_capacity = Set(Some(volume.available_space as i64));
@@ -2145,7 +2145,7 @@ impl VolumeManager {
 					.ok_or_else(|| VolumeError::NotFound(fingerprint.to_string()))?;
 
 				// Update the tracked volume record with speed test results
-				let now = chrono::Utc::now();
+				let now = crate::timestamp::Timestamp::now();
 
 				let update_result = entities::volume::Entity::update_many()
 					.filter(entities::volume::Column::DeviceId.eq(volume.device_id))

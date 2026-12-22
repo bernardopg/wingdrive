@@ -1,6 +1,5 @@
 //! Media data domain types for image, video, and audio metadata
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -14,7 +13,7 @@ pub struct ImageMediaData {
 	pub width: u32,
 	pub height: u32,
 	pub blurhash: Option<String>,
-	pub date_taken: Option<DateTime<Utc>>,
+	pub date_taken: Option<crate::timestamp::Timestamp>,
 	pub latitude: Option<f64>,
 	pub longitude: Option<f64>,
 	pub camera_make: Option<String>,
@@ -57,8 +56,8 @@ pub struct VideoMediaData {
 	pub title: Option<String>,
 	pub artist: Option<String>,
 	pub album: Option<String>,
-	pub creation_time: Option<DateTime<Utc>>,
-	pub date_captured: Option<DateTime<Utc>>,
+	pub creation_time: Option<crate::timestamp::Timestamp>,
+	pub date_captured: Option<crate::timestamp::Timestamp>,
 }
 
 /// Audio metadata extracted from FFmpeg
@@ -180,8 +179,8 @@ impl VideoMediaData {
 mod tests {
 	use super::*;
 
-	fn at(seconds: i64) -> DateTime<Utc> {
-		DateTime::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
+	fn at(seconds: i64) -> crate::timestamp::Timestamp {
+		crate::timestamp::Timestamp::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
 	}
 
 	#[test]

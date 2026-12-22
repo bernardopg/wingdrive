@@ -104,7 +104,7 @@ impl FileSyncTestSetup {
 		parent_id: Option<i32>,
 		size: i64,
 	) -> anyhow::Result<entry::Model> {
-		let now = chrono::Utc::now();
+		let now = wing_core::timestamp::Timestamp::now();
 
 		let entry = entry::ActiveModel {
 			uuid: Set(Some(Uuid::new_v4())),

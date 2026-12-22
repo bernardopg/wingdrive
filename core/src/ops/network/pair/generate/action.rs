@@ -1,6 +1,6 @@
 use super::{input::PairGenerateInput, output::PairGenerateOutput};
 use crate::infra::action::{error::ActionError, CoreAction};
-use chrono::Utc;
+
 use std::sync::Arc;
 
 pub struct PairGenerateAction {}
@@ -40,7 +40,8 @@ impl CoreAction for PairGenerateAction {
 		Ok(PairGenerateOutput {
 			code,
 			session_id,
-			expires_at: Utc::now() + chrono::Duration::seconds(expires_in as i64),
+			expires_at: crate::timestamp::Timestamp::now()
+				+ ::time::Duration::seconds(expires_in as i64),
 			qr_json,
 			node_id,
 		})

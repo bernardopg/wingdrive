@@ -218,9 +218,7 @@ impl SyncProtocolHandler {
 				let cursor = checkpoint.as_ref().and_then(|chk| {
 					let parts: Vec<&str> = chk.split('|').collect();
 					if parts.len() == 2 {
-						let ts = chrono::DateTime::parse_from_rfc3339(parts[0])
-							.ok()?
-							.with_timezone(&chrono::Utc);
+						let ts = crate::timestamp::Timestamp::parse_from_rfc3339(parts[0]).ok()?;
 						let uuid = Uuid::parse_str(parts[1]).ok()?;
 						Some((ts, uuid))
 					} else {
@@ -422,7 +420,7 @@ impl SyncProtocolHandler {
 				Ok(Some(SyncMessage::Heartbeat {
 					library_id: self.library_id,
 					device_id: peer_sync.device_id(),
-					timestamp: chrono::Utc::now(),
+					timestamp: crate::timestamp::Timestamp::now(),
 					state_watermark: our_state_watermark,
 					shared_watermark: our_shared_watermark,
 				}))

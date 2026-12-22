@@ -1,6 +1,6 @@
 //! Targeted job lifecycle coverage: cancel, terminal persistence, and history cleanup.
 
-use chrono::{Duration as ChronoDuration, Utc};
+use ::time::Duration as SignedDuration;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -126,15 +126,15 @@ async fn cleanup_history_removes_only_old_terminal_rows(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 	let temp_dir = TempDir::new()?;
 	let db = JobDb::new(init_database(&temp_dir.path().join("jobs.db")).await?);
-	let now = Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 
 	let old_id = JobId::new().to_string();
 	history::ActiveModel {
 		id: Set(old_id.clone()),
 		name: Set("old_job".to_string()),
 		status: Set(JobStatus::Completed.to_string()),
-		started_at: Set(now - ChronoDuration::hours(2)),
-		completed_at: Set(now - ChronoDuration::hours(2)),
+		started_at: Set(now - SignedDuration::hours(2)),
+		completed_at: Set(now - SignedDuration::hours(2)),
 		duration_ms: Set(100),
 		output: Set(None),
 		metrics: Set(None),
@@ -147,8 +147,8 @@ async fn cleanup_history_removes_only_old_terminal_rows(
 		id: Set(new_id.clone()),
 		name: Set("new_job".to_string()),
 		status: Set(JobStatus::Failed.to_string()),
-		started_at: Set(now - ChronoDuration::minutes(5)),
-		completed_at: Set(now - ChronoDuration::minutes(5)),
+		started_at: Set(now - SignedDuration::minutes(5)),
+		completed_at: Set(now - SignedDuration::minutes(5)),
 		duration_ms: Set(200),
 		output: Set(None),
 		metrics: Set(None),
@@ -156,7 +156,7 @@ async fn cleanup_history_removes_only_old_terminal_rows(
 	.insert(db.conn())
 	.await?;
 
-	let removed = db.cleanup_history(now - ChronoDuration::hours(1)).await?;
+	let removed = db.cleanup_history(now - SignedDuration::hours(1)).await?;
 	assert_eq!(removed, 1);
 	assert!(history::Entity::find_by_id(old_id)
 		.one(db.conn())
@@ -187,8 +187,8 @@ async fn terminal_job_rejects_resume_and_reports_info(
 		state: Set(Vec::new()),
 		status: Set(JobStatus::Completed.to_string()),
 		priority: Set(0),
-		created_at: Set(Utc::now()),
-		completed_at: Set(Some(Utc::now())),
+		created_at: Set(wing_core::timestamp::Timestamp::now()),
+		completed_at: Set(Some(wing_core::timestamp::Timestamp::now())),
 		..Default::default()
 	}
 	.insert(db.conn())

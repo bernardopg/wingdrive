@@ -29,8 +29,8 @@ use uuid::Uuid;
 ///     pub uuid: Uuid,           // Sync identifier (synced)
 ///     pub name: String,
 ///     pub version: i64,         // For conflict resolution
-///     pub created_at: DateTime<Utc>,  // Not synced (platform-specific)
-///     pub updated_at: DateTime<Utc>,  // Not synced (platform-specific)
+///     pub created_at: crate::timestamp::Timestamp,  // Not synced (platform-specific)
+///     pub updated_at: crate::timestamp::Timestamp,  // Not synced (platform-specific)
 /// }
 ///
 /// impl Syncable for Model {
@@ -163,13 +163,13 @@ pub trait Syncable: Serialize + Clone {
 	/// Vector of (uuid, json_data, timestamp) tuples
 	fn query_for_sync(
 		device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
 	) -> impl std::future::Future<
 		Output = Result<
-			Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>,
+			Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>,
 			sea_orm::DbErr,
 		>,
 	> + Send
@@ -550,8 +550,8 @@ mod tests {
 
 		let rows = PlainModel::query_for_sync(
 			Some(uuid),
-			Some(chrono::Utc::now()),
-			Some((chrono::Utc::now(), uuid)),
+			Some(crate::timestamp::Timestamp::now()),
+			Some((crate::timestamp::Timestamp::now(), uuid)),
 			10,
 			conn,
 		)

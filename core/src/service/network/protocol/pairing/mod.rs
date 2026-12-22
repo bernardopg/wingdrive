@@ -112,7 +112,7 @@ struct PendingProxyConfirmation {
 	vouchee_device_info: DeviceInfo,
 	vouchee_public_key: Vec<u8>,
 	proxied_session_keys: SessionKeys,
-	created_at: chrono::DateTime<chrono::Utc>,
+	created_at: crate::timestamp::Timestamp,
 }
 
 impl PairingProtocolHandler {
@@ -309,7 +309,7 @@ impl PairingProtocolHandler {
 			remote_device_info: None,
 			remote_public_key: None,
 			shared_secret: None,
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		};
 
 		self.active_sessions
@@ -372,7 +372,7 @@ impl PairingProtocolHandler {
 			remote_device_info: None,
 			remote_public_key: None,
 			shared_secret: None,
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		};
 
 		// Insert the session
@@ -428,7 +428,7 @@ impl PairingProtocolHandler {
 
 		// Update network fingerprint with current identity
 		device_info.network_fingerprint = self.identity.network_fingerprint();
-		device_info.last_seen = chrono::Utc::now();
+		device_info.last_seen = crate::timestamp::Timestamp::now();
 
 		Ok(device_info)
 	}
@@ -452,8 +452,8 @@ impl PairingProtocolHandler {
 
 	/// Clean up expired pairing sessions
 	pub async fn cleanup_expired_sessions(&self) -> Result<usize> {
-		let now = chrono::Utc::now();
-		let timeout_duration = chrono::Duration::minutes(10); // 10 minute timeout
+		let now = crate::timestamp::Timestamp::now();
+		let timeout_duration = ::time::Duration::minutes(10); // 10 minute timeout
 
 		let mut sessions = self.active_sessions.write().await;
 		let mut pairing_codes = self.pairing_codes.write().await;
@@ -577,8 +577,9 @@ impl PairingProtocolHandler {
 
 				// Optional: Add logic to time out sessions stuck in scanning for too long
 				PairingState::Scanning => {
-					let age = chrono::Utc::now().signed_duration_since(session.created_at);
-					if age > chrono::Duration::minutes(5) {
+					let age = crate::timestamp::Timestamp::now()
+						.signed_duration_since(session.created_at);
+					if age > ::time::Duration::minutes(5) {
 						// 5 minute timeout for scanning
 						self.log_warn(&format!(
 							"State Machine: Session {} timed out while scanning, marking as failed",
@@ -624,7 +625,7 @@ impl PairingProtocolHandler {
 		session_id: Uuid,
 		vouchee_device_info: &DeviceInfo,
 		vouchee_public_key: &[u8],
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	) -> VouchPayload {
 		VouchPayload {
 			vouchee_device_id: vouchee_device_info.device_id,
@@ -763,13 +764,13 @@ impl PairingProtocolHandler {
 			{
 				entry.status = status;
 				entry.reason = reason;
-				entry.updated_at = chrono::Utc::now();
+				entry.updated_at = crate::timestamp::Timestamp::now();
 			} else {
 				session.vouches.push(VouchState {
 					device_id,
 					device_name: "Unknown device".to_string(),
 					status,
-					updated_at: chrono::Utc::now(),
+					updated_at: crate::timestamp::Timestamp::now(),
 					reason,
 				});
 			}
@@ -937,7 +938,7 @@ impl PairingProtocolHandler {
 			vouchee_device_id: vouchee_device_info.device_id,
 			vouchee_device_name: vouchee_device_info.device_name.clone(),
 			voucher_device_id,
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			state: VouchingSessionState::Pending,
 			vouches: Vec::new(),
 		};
@@ -1029,7 +1030,7 @@ impl PairingProtocolHandler {
 			None => self.generate_shared_secret(session_id).await?,
 		};
 
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let initial_vouches = {
 			let registry = self.device_registry.read().await;
 			target_device_ids
@@ -1134,7 +1135,7 @@ impl PairingProtocolHandler {
 				continue;
 			};
 
-			let timestamp = chrono::Utc::now();
+			let timestamp = crate::timestamp::Timestamp::now();
 			let payload = self.build_vouch_payload(
 				session_id,
 				&vouchee_device_info,
@@ -1165,7 +1166,7 @@ impl PairingProtocolHandler {
 				voucher_signature: signature.clone(),
 				proxied_session_keys: receiver_keys.clone(),
 				created_at: timestamp,
-				expires_at: timestamp + chrono::Duration::days(7),
+				expires_at: timestamp + ::time::Duration::days(7),
 				status: VouchQueueStatus::Queued,
 				retry_count: 0,
 				last_attempt_at: None,
@@ -1218,7 +1219,7 @@ impl PairingProtocolHandler {
 							target_device_id,
 							VouchQueueStatus::Waiting,
 							1,
-							Some(chrono::Utc::now()),
+							Some(crate::timestamp::Timestamp::now()),
 						)
 						.await?;
 				}
@@ -1268,7 +1269,7 @@ impl PairingProtocolHandler {
 						None,
 						crate::service::network::device::PairingType::Proxied,
 						Some(pending.voucher_device_id),
-						Some(chrono::Utc::now()),
+						Some(crate::timestamp::Timestamp::now()),
 					)
 					.await?;
 			}
@@ -1304,7 +1305,7 @@ impl PairingProtocolHandler {
 		vouchee_public_key: Vec<u8>,
 		voucher_device_id: Uuid,
 		voucher_signature: Vec<u8>,
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 		proxied_session_keys: SessionKeys,
 		remote_node_id: EndpointId,
 	) -> Result<()> {
@@ -1367,8 +1368,8 @@ impl PairingProtocolHandler {
 			return Ok(());
 		}
 
-		let max_age = chrono::Duration::seconds(proxy_config.vouch_signature_max_age as i64);
-		if chrono::Utc::now().signed_duration_since(timestamp) > max_age {
+		let max_age = ::time::Duration::seconds(proxy_config.vouch_signature_max_age as i64);
+		if crate::timestamp::Timestamp::now().signed_duration_since(timestamp) > max_age {
 			self.send_proxy_pairing_rejection(
 				remote_node_id,
 				session_id,
@@ -1456,7 +1457,7 @@ impl PairingProtocolHandler {
 						None,
 						crate::service::network::device::PairingType::Proxied,
 						Some(voucher_device_id),
-						Some(chrono::Utc::now()),
+						Some(crate::timestamp::Timestamp::now()),
 					)
 					.await?;
 			}
@@ -1480,7 +1481,7 @@ impl PairingProtocolHandler {
 			vouchee_device_info: vouchee_device_info.clone(),
 			vouchee_public_key: vouchee_public_key.clone(),
 			proxied_session_keys,
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		};
 
 		{
@@ -1490,8 +1491,8 @@ impl PairingProtocolHandler {
 
 		let event_bus = { self.event_bus.read().await.clone() };
 		if let Some(event_bus) = event_bus {
-			let expires_at = (chrono::Utc::now()
-				+ chrono::Duration::seconds(proxy_config.vouch_response_timeout as i64))
+			let expires_at = (crate::timestamp::Timestamp::now()
+				+ ::time::Duration::seconds(proxy_config.vouch_response_timeout as i64))
 			.to_rfc3339();
 			event_bus.emit(Event::ProxyPairingConfirmationRequired {
 				session_id,
@@ -1616,7 +1617,7 @@ impl PairingProtocolHandler {
 					None,
 					crate::service::network::device::PairingType::Proxied,
 					Some(voucher_device_id),
-					Some(chrono::Utc::now()),
+					Some(crate::timestamp::Timestamp::now()),
 				)
 				.await?;
 		}
@@ -1646,7 +1647,7 @@ impl PairingProtocolHandler {
 
 		let config: ProxyPairingConfig = { self.proxy_config.read().await.clone() };
 		let entries = queue.list_entries().await?;
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		for entry in entries {
 			if self.get_vouching_session(entry.session_id).await.is_none() {
@@ -1686,7 +1687,7 @@ impl PairingProtocolHandler {
 
 			if matches!(entry.status, VouchQueueStatus::Waiting) {
 				if let Some(last_attempt_at) = entry.last_attempt_at {
-					let timeout = chrono::Duration::seconds(config.vouch_response_timeout as i64);
+					let timeout = ::time::Duration::seconds(config.vouch_response_timeout as i64);
 					if now.signed_duration_since(last_attempt_at) > timeout {
 						queue
 							.remove_entry(entry.session_id, entry.target_device_id)
@@ -1730,7 +1731,7 @@ impl PairingProtocolHandler {
 				continue;
 			};
 
-			let timestamp = chrono::Utc::now();
+			let timestamp = crate::timestamp::Timestamp::now();
 			let payload = self.build_vouch_payload(
 				entry.session_id,
 				&entry.vouchee_device_info,

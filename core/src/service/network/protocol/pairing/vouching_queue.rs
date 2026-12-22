@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -42,11 +41,11 @@ pub struct VouchingQueueEntry {
 	pub vouchee_public_key: Vec<u8>,
 	pub voucher_signature: Vec<u8>,
 	pub proxied_session_keys: SessionKeys,
-	pub created_at: DateTime<Utc>,
-	pub expires_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub expires_at: crate::timestamp::Timestamp,
 	pub status: VouchQueueStatus,
 	pub retry_count: u32,
-	pub last_attempt_at: Option<DateTime<Utc>>,
+	pub last_attempt_at: Option<crate::timestamp::Timestamp>,
 }
 
 pub struct VouchingQueue {
@@ -268,17 +267,14 @@ impl VouchingQueue {
 				vouchee_public_key,
 				voucher_signature,
 				proxied_session_keys: Self::deserialize(&proxied_session_keys)?,
-				created_at: DateTime::parse_from_rfc3339(&created_at)
-					.map_err(|e| NetworkingError::Protocol(format!("Invalid created_at: {}", e)))?
-					.with_timezone(&Utc),
-				expires_at: DateTime::parse_from_rfc3339(&expires_at)
-					.map_err(|e| NetworkingError::Protocol(format!("Invalid expires_at: {}", e)))?
-					.with_timezone(&Utc),
+				created_at: crate::timestamp::Timestamp::parse_from_rfc3339(&created_at)
+					.map_err(|e| NetworkingError::Protocol(format!("Invalid created_at: {}", e)))?,
+				expires_at: crate::timestamp::Timestamp::parse_from_rfc3339(&expires_at)
+					.map_err(|e| NetworkingError::Protocol(format!("Invalid expires_at: {}", e)))?,
 				status: VouchQueueStatus::from_str(&status),
 				retry_count: retry_count as u32,
 				last_attempt_at: last_attempt_at
-					.and_then(|ts| DateTime::parse_from_rfc3339(&ts).ok())
-					.map(|ts| ts.with_timezone(&Utc)),
+					.and_then(|ts| crate::timestamp::Timestamp::parse_from_rfc3339(&ts).ok()),
 			};
 
 			entries.push(entry);
@@ -293,7 +289,7 @@ impl VouchingQueue {
 		target_device_id: Uuid,
 		status: VouchQueueStatus,
 		retry_count: u32,
-		last_attempt_at: Option<DateTime<Utc>>,
+		last_attempt_at: Option<crate::timestamp::Timestamp>,
 	) -> Result<()> {
 		self.conn
 			.execute_raw(Statement::from_sql_and_values(
@@ -336,7 +332,7 @@ impl VouchingQueue {
 		Ok(())
 	}
 
-	pub async fn remove_expired(&self, now: DateTime<Utc>) -> Result<u64> {
+	pub async fn remove_expired(&self, now: crate::timestamp::Timestamp) -> Result<u64> {
 		let result = self
 			.conn
 			.execute_raw(Statement::from_sql_and_values(
@@ -358,7 +354,7 @@ mod tests {
 	use super::*;
 	use crate::service::network::{device::DeviceType, utils::identity::NetworkFingerprint};
 
-	fn entry(target: Uuid, expires_in: chrono::Duration) -> VouchingQueueEntry {
+	fn entry(target: Uuid, expires_in: ::time::Duration) -> VouchingQueueEntry {
 		let vouchee = Uuid::new_v4();
 		VouchingQueueEntry {
 			session_id: Uuid::new_v4(),
@@ -376,13 +372,13 @@ mod tests {
 					node_id: "node".to_string(),
 					public_key_hash: "hash".to_string(),
 				},
-				last_seen: Utc::now(),
+				last_seen: crate::timestamp::Timestamp::now(),
 			},
 			vouchee_public_key: vec![1, 2, 3],
 			voucher_signature: vec![9, 8, 7, 6],
 			proxied_session_keys: SessionKeys::from_shared_secret(vec![5; 32]),
-			created_at: Utc::now(),
-			expires_at: Utc::now() + expires_in,
+			created_at: crate::timestamp::Timestamp::now(),
+			expires_at: crate::timestamp::Timestamp::now() + expires_in,
 			status: VouchQueueStatus::Queued,
 			retry_count: 0,
 			last_attempt_at: None,
@@ -393,7 +389,7 @@ mod tests {
 	async fn queued_vouches_survive_a_reopen_and_track_their_retries() {
 		let dir = tempfile::tempdir().unwrap();
 		let target = Uuid::new_v4();
-		let queued = entry(target, chrono::Duration::hours(1));
+		let queued = entry(target, ::time::Duration::hours(1));
 		{
 			let queue = VouchingQueue::open(dir.path()).await.unwrap();
 			queue.upsert_entry(&queued).await.unwrap();
@@ -425,7 +421,7 @@ mod tests {
 		assert_eq!(stored.retry_count, 0);
 		assert!(stored.last_attempt_at.is_none());
 
-		let attempt = Utc::now();
+		let attempt = crate::timestamp::Timestamp::now();
 		queue
 			.update_status(
 				queued.session_id,
@@ -452,16 +448,28 @@ mod tests {
 	async fn expired_vouches_are_removed_and_live_ones_kept() {
 		let dir = tempfile::tempdir().unwrap();
 		let queue = VouchingQueue::open(dir.path()).await.unwrap();
-		let live = entry(Uuid::new_v4(), chrono::Duration::hours(1));
-		let expired = entry(Uuid::new_v4(), -chrono::Duration::minutes(1));
+		let live = entry(Uuid::new_v4(), ::time::Duration::hours(1));
+		let expired = entry(Uuid::new_v4(), -::time::Duration::minutes(1));
 		queue.upsert_entry(&live).await.unwrap();
 		queue.upsert_entry(&expired).await.unwrap();
 
-		assert_eq!(queue.remove_expired(Utc::now()).await.unwrap(), 1);
+		assert_eq!(
+			queue
+				.remove_expired(crate::timestamp::Timestamp::now())
+				.await
+				.unwrap(),
+			1
+		);
 		let left = queue.list_entries().await.unwrap();
 		assert_eq!(left.len(), 1);
 		assert_eq!(left[0].session_id, live.session_id);
-		assert_eq!(queue.remove_expired(Utc::now()).await.unwrap(), 0);
+		assert_eq!(
+			queue
+				.remove_expired(crate::timestamp::Timestamp::now())
+				.await
+				.unwrap(),
+			0
+		);
 	}
 
 	#[tokio::test]

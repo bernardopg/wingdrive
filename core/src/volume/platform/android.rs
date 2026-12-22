@@ -99,7 +99,7 @@ fn volume(
 	available_space: u64,
 ) -> Volume {
 	let fingerprint = VolumeFingerprint::from_primary_volume(&mount_point, device_id);
-	let now = chrono::Utc::now();
+	let now = crate::timestamp::Timestamp::now();
 	Volume {
 		id: Uuid::new_v5(&Uuid::NAMESPACE_OID, fingerprint.0.as_bytes()),
 		fingerprint,

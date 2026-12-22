@@ -3,7 +3,7 @@
 //! Handles automatic retry of failed message sends with exponential backoff.
 
 use crate::service::network::protocol::sync::messages::SyncMessage;
-use chrono::{DateTime, Duration, Utc};
+use ::time::Duration;
 use std::collections::VecDeque;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ struct RetryEntry {
 	attempts: u32,
 
 	/// Next retry time
-	next_retry: DateTime<Utc>,
+	next_retry: crate::timestamp::Timestamp,
 }
 
 /// A due message taken out of the queue by [`RetryQueue::get_ready`].
@@ -67,7 +67,7 @@ impl RetryQueue {
 			target_device,
 			message,
 			attempts: 0,
-			next_retry: Utc::now() + Duration::seconds(INITIAL_DELAY_SECS),
+			next_retry: crate::timestamp::Timestamp::now() + Duration::seconds(INITIAL_DELAY_SECS),
 		};
 
 		self.queue.write().await.push_back(entry);
@@ -79,7 +79,7 @@ impl RetryQueue {
 	/// message out only on success would keep a delivered message in the queue: it used to be
 	/// re-sent with backoff until it hit the retry limit.
 	pub async fn get_ready(&self) -> Vec<RetryItem> {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let mut queue = self.queue.write().await;
 		let mut ready = Vec::new();
 		let mut i = 0;
@@ -118,7 +118,7 @@ impl RetryQueue {
 			target_device: item.target_device,
 			message: item.message,
 			attempts,
-			next_retry: Utc::now() + Duration::seconds(delay_secs),
+			next_retry: crate::timestamp::Timestamp::now() + Duration::seconds(delay_secs),
 		});
 	}
 
@@ -172,7 +172,7 @@ mod tests {
 
 		{
 			let mut q = queue.queue.write().await;
-			q[0].next_retry = Utc::now() - Duration::seconds(1);
+			q[0].next_retry = crate::timestamp::Timestamp::now() - Duration::seconds(1);
 		}
 
 		let mut ready = queue.get_ready().await;
@@ -195,9 +195,9 @@ mod tests {
 		let q = queue.queue.read().await;
 		assert_eq!(q.len(), 1);
 		assert_eq!(q[0].attempts, 1);
-		let delay = q[0].next_retry - Utc::now();
-		assert!(delay.num_seconds() >= 8, "delay too small: {delay:?}");
-		assert!(delay.num_seconds() <= 11, "delay too large: {delay:?}");
+		let delay = q[0].next_retry - crate::timestamp::Timestamp::now();
+		assert!(delay.whole_seconds() >= 8, "delay too small: {delay:?}");
+		assert!(delay.whole_seconds() <= 11, "delay too large: {delay:?}");
 	}
 
 	#[tokio::test]
@@ -209,7 +209,7 @@ mod tests {
 		for expected in 1..MAX_RETRIES {
 			{
 				let mut q = queue.queue.write().await;
-				q[0].next_retry = Utc::now() - Duration::seconds(1);
+				q[0].next_retry = crate::timestamp::Timestamp::now() - Duration::seconds(1);
 			}
 			let mut ready = queue.get_ready().await;
 			assert_eq!(ready.len(), 1, "attempt {expected} should be ready");
@@ -219,7 +219,7 @@ mod tests {
 
 		{
 			let mut q = queue.queue.write().await;
-			q[0].next_retry = Utc::now() - Duration::seconds(1);
+			q[0].next_retry = crate::timestamp::Timestamp::now() - Duration::seconds(1);
 		}
 		let mut ready = queue.get_ready().await;
 		assert_eq!(ready.len(), 1);
@@ -240,8 +240,8 @@ mod tests {
 
 		{
 			let mut q = queue.queue.write().await;
-			q[0].next_retry = Utc::now() - Duration::seconds(1);
-			q[1].next_retry = Utc::now() + Duration::hours(1);
+			q[0].next_retry = crate::timestamp::Timestamp::now() - Duration::seconds(1);
+			q[1].next_retry = crate::timestamp::Timestamp::now() + Duration::hours(1);
 		}
 
 		let ready = queue.get_ready().await;

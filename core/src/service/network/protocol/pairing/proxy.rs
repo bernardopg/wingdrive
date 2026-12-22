@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -10,7 +9,7 @@ pub struct VouchPayload {
 	pub vouchee_device_id: Uuid,
 	pub vouchee_public_key: Vec<u8>,
 	pub vouchee_device_info: DeviceInfo,
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 	pub session_id: Uuid,
 }
 
@@ -33,7 +32,7 @@ pub struct VouchingSession {
 	pub vouchee_device_id: Uuid,
 	pub vouchee_device_name: String,
 	pub voucher_device_id: Uuid,
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 	pub state: VouchingSessionState,
 	pub vouches: Vec<VouchState>,
 }
@@ -50,7 +49,7 @@ pub struct VouchState {
 	pub device_id: Uuid,
 	pub device_name: String,
 	pub status: VouchStatus,
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 	pub reason: Option<String>,
 }
 

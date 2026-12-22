@@ -4,7 +4,6 @@ use std::{
 	sync::Arc,
 };
 
-use chrono::{DateTime, Utc};
 use futures_concurrency::future::TryJoin;
 use gix_ignore::{glob::pattern::Case, Search};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -164,8 +163,8 @@ pub struct IndexerRule {
 	pub name: String,
 	pub default: bool,
 	pub rules: Vec<RulePerKind>,
-	pub date_created: DateTime<Utc>,
-	pub date_modified: DateTime<Utc>,
+	pub date_created: crate::timestamp::Timestamp,
+	pub date_modified: crate::timestamp::Timestamp,
 }
 
 impl IndexerRule {
@@ -527,8 +526,8 @@ impl From<SystemIndexerRule> for IndexerRule {
 			name: rule.name.to_string(),
 			default: rule.default,
 			rules: rule.rules,
-			date_created: Utc::now(),
-			date_modified: Utc::now(),
+			date_created: crate::timestamp::Timestamp::now(),
+			date_modified: crate::timestamp::Timestamp::now(),
 		}
 	}
 }
@@ -540,8 +539,8 @@ impl From<&SystemIndexerRule> for IndexerRule {
 			name: rule.name.to_string(),
 			default: rule.default,
 			rules: rule.rules.clone(),
-			date_created: Utc::now(),
-			date_modified: Utc::now(),
+			date_created: crate::timestamp::Timestamp::now(),
+			date_modified: crate::timestamp::Timestamp::now(),
 		}
 	}
 }
@@ -900,8 +899,8 @@ pub async fn build_default_ruler(
 				name: "Gitignore".to_string(),
 				default: true,
 				rules: vec![gi.rules],
-				date_created: Utc::now(),
-				date_modified: Utc::now(),
+				date_created: crate::timestamp::Timestamp::now(),
+				date_modified: crate::timestamp::Timestamp::now(),
 			};
 			base.push(rule);
 		}

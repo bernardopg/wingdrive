@@ -10,7 +10,7 @@ async fn insert_volume(
 	device_id: Uuid,
 	fingerprint: &str,
 ) -> anyhow::Result<()> {
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	entities::volume::ActiveModel {
 		uuid: Set(Uuid::new_v4()),
 		device_id: Set(device_id),

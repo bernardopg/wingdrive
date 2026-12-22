@@ -3,7 +3,6 @@
 //! This module provides the infrastructure to track which session/user initiated each query,
 //! enabling rich contextual metadata throughout the query lifecycle.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Context information about the query execution
@@ -13,7 +12,7 @@ pub struct QueryContext {
 	pub query_type: String,
 
 	/// When the query was initiated
-	pub initiated_at: DateTime<Utc>,
+	pub initiated_at: crate::timestamp::Timestamp,
 
 	/// User/session that triggered the query (if available)
 	pub initiated_by: Option<String>,
@@ -40,7 +39,7 @@ impl QueryContext {
 	) -> Self {
 		Self {
 			query_type: query_type.into(),
-			initiated_at: Utc::now(),
+			initiated_at: crate::timestamp::Timestamp::now(),
 			initiated_by: None,
 			query_input,
 			context,
@@ -56,7 +55,7 @@ impl QueryContext {
 	}
 
 	/// Set a custom initiation timestamp
-	pub fn with_initiated_at(mut self, initiated_at: DateTime<Utc>) -> Self {
+	pub fn with_initiated_at(mut self, initiated_at: crate::timestamp::Timestamp) -> Self {
 		self.initiated_at = initiated_at;
 		self
 	}

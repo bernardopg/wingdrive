@@ -121,7 +121,7 @@ impl<J: JobHandler> JobExecutor<J> {
 	/// Update job status in the database
 	async fn update_job_status_in_db(&self, status: super::types::JobStatus) -> JobResult<()> {
 		use super::database;
-		use chrono::Utc;
+
 		use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
 		let mut job = database::jobs::ActiveModel {
@@ -133,15 +133,15 @@ impl<J: JobHandler> JobExecutor<J> {
 		// Update timestamps based on status
 		match status {
 			super::types::JobStatus::Running => {
-				job.started_at = Set(Some(Utc::now()));
+				job.started_at = Set(Some(crate::timestamp::Timestamp::now()));
 			}
 			super::types::JobStatus::Paused => {
-				job.paused_at = Set(Some(Utc::now()));
+				job.paused_at = Set(Some(crate::timestamp::Timestamp::now()));
 			}
 			super::types::JobStatus::Completed
 			| super::types::JobStatus::Failed
 			| super::types::JobStatus::Cancelled => {
-				job.completed_at = Set(Some(Utc::now()));
+				job.completed_at = Set(Some(crate::timestamp::Timestamp::now()));
 			}
 			_ => {}
 		}

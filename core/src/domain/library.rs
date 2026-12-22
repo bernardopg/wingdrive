@@ -5,7 +5,7 @@
 
 use crate::domain::resource::Identifiable;
 use crate::library::config::{LibrarySettings, LibraryStatistics};
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::PathBuf;
@@ -30,10 +30,10 @@ pub struct Library {
 	pub path: PathBuf,
 
 	/// When the library was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// When the library was last modified
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 
 	/// Library-specific settings
 	pub settings: LibrarySettings,

@@ -14,7 +14,7 @@ pub struct Model {
 	pub model_type: String, // "location", "entry", "volume"
 	pub record_uuid: Uuid,  // UUID of deleted record (root only for cascading)
 	pub device_id: i32,
-	pub deleted_at: DateTimeUtc,
+	pub deleted_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

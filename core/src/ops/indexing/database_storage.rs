@@ -401,14 +401,14 @@ impl DatabaseStorage {
 
 		let modified_at = entry
 			.modified
-			.map(chrono::DateTime::<chrono::Utc>::from)
-			.unwrap_or_else(chrono::Utc::now);
+			.map(crate::timestamp::Timestamp::from)
+			.unwrap_or_else(crate::timestamp::Timestamp::now);
 		// The file's birth time; filesystems without one fall back to the modification
 		// time, which is never later than the real creation.
 		let created_at = entry
 			.created
 			.and_then(|t| {
-				chrono::DateTime::from_timestamp(
+				crate::timestamp::Timestamp::from_timestamp(
 					t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64,
 					0,
 				)
@@ -435,7 +435,7 @@ impl DatabaseStorage {
 			.parent()
 			.and_then(|parent_path| state.entry_id_cache.get(parent_path).copied());
 
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		tracing::debug!(
 			"Creating entry: name={}, path={}, inode={:?}, parent_id={:?}",
 			name,
@@ -634,7 +634,7 @@ impl DatabaseStorage {
 			entry_active.modified_at = Set(modified.into());
 		}
 		if let Some(timestamp) = entry.created.and_then(|created| {
-			chrono::DateTime::from_timestamp(
+			crate::timestamp::Timestamp::from_timestamp(
 				created
 					.duration_since(std::time::UNIX_EPOCH)
 					.ok()?
@@ -652,7 +652,7 @@ impl DatabaseStorage {
 		// Update indexed_at so incremental sync picks up this change.
 		// The watermark-based query filters on indexed_at, so skipping this would
 		// cause modified entries to be ignored on subsequent scans.
-		entry_active.indexed_at = Set(Some(chrono::Utc::now()));
+		entry_active.indexed_at = Set(Some(crate::timestamp::Timestamp::now()));
 
 		entry_active
 			.update(db)
@@ -734,7 +734,7 @@ impl DatabaseStorage {
 		entry_active.name = Set(name_string);
 		entry_active.extension = Set(extension);
 		// A rename can preserve filesystem mtime, while offline peers replay by indexed_at.
-		entry_active.indexed_at = Set(Some(chrono::Utc::now()));
+		entry_active.indexed_at = Set(Some(crate::timestamp::Timestamp::now()));
 
 		entry_active
 			.update(txn)
@@ -846,7 +846,7 @@ impl DatabaseStorage {
 		let insert = Entity::insert(ActiveModel {
 			uuid: Set(entities::mime_type::Model::deterministic_uuid(mime)),
 			mime_type: Set(mime.to_owned()),
-			created_at: Set(chrono::Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
 			..Default::default()
 		})
 		.on_conflict_do_nothing_on([Column::MimeType])
@@ -899,7 +899,7 @@ impl DatabaseStorage {
 		{
 			let mut existing_active: entities::content_identity::ActiveModel = existing.into();
 			existing_active.entry_count = Set(existing_active.entry_count.unwrap() + 1);
-			existing_active.last_verified_at = Set(chrono::Utc::now());
+			existing_active.last_verified_at = Set(crate::timestamp::Timestamp::now());
 
 			let updated = existing_active.update(db).await.map_err(|e| {
 				JobError::execution(format!("Failed to update content identity: {}", e))
@@ -962,8 +962,8 @@ impl DatabaseStorage {
 				text_content: Set(None),
 				total_size: Set(file_size),
 				entry_count: Set(1),
-				first_seen_at: Set(chrono::Utc::now()),
-				last_verified_at: Set(chrono::Utc::now()),
+				first_seen_at: Set(crate::timestamp::Timestamp::now()),
+				last_verified_at: Set(crate::timestamp::Timestamp::now()),
 				..Default::default()
 			};
 
@@ -984,7 +984,7 @@ impl DatabaseStorage {
 						let mut existing_active: entities::content_identity::ActiveModel =
 							existing.clone().into();
 						existing_active.entry_count = Set(existing.entry_count + 1);
-						existing_active.last_verified_at = Set(chrono::Utc::now());
+						existing_active.last_verified_at = Set(crate::timestamp::Timestamp::now());
 
 						let updated = existing_active.update(db).await.map_err(|e| {
 							JobError::execution(format!("Failed to update content identity: {}", e))
@@ -1047,7 +1047,7 @@ impl DatabaseStorage {
 
 		// An offline rename can include an edit or reuse a deleted file's inode.
 		if let Some(file) = discovered.filter(|file| is_file && file.kind == EntryKind::File) {
-			let modified = file.modified.map(chrono::DateTime::<chrono::Utc>::from);
+			let modified = file.modified.map(crate::timestamp::Timestamp::from);
 			if *entry_active.size.as_ref() != file.size as i64
 				|| modified.is_some_and(|time| time != *entry_active.modified_at.as_ref())
 			{
@@ -1109,7 +1109,7 @@ impl DatabaseStorage {
 		entry_active.name = Set(name);
 		entry_active.extension = Set(extension);
 		// A rename can preserve filesystem mtime, while offline peers replay by indexed_at.
-		entry_active.indexed_at = Set(Some(chrono::Utc::now()));
+		entry_active.indexed_at = Set(Some(crate::timestamp::Timestamp::now()));
 
 		entry_active
 			.update(txn)
@@ -1178,7 +1178,7 @@ impl DatabaseStorage {
 
 			if let Ok(modified) = metadata.modified() {
 				if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-					entry_active.modified_at = Set(chrono::DateTime::from_timestamp(
+					entry_active.modified_at = Set(crate::timestamp::Timestamp::from_timestamp(
 						duration.as_secs() as i64,
 						duration.subsec_nanos(),
 					)
@@ -1186,7 +1186,7 @@ impl DatabaseStorage {
 				}
 			}
 			if let Some(timestamp) = metadata.created().ok().and_then(|created| {
-				chrono::DateTime::from_timestamp(
+				crate::timestamp::Timestamp::from_timestamp(
 					created
 						.duration_since(std::time::UNIX_EPOCH)
 						.ok()?
@@ -1203,7 +1203,7 @@ impl DatabaseStorage {
 		}
 
 		// Update indexed_at so incremental sync picks up this change.
-		entry_active.indexed_at = Set(Some(chrono::Utc::now()));
+		entry_active.indexed_at = Set(Some(crate::timestamp::Timestamp::now()));
 
 		entry_active
 			.update(txn)
