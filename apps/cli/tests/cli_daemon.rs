@@ -807,3 +807,22 @@ fn mirror_review_cancellation_and_configuration_preserve_both_roots() {
 	assert_eq!(fs::read(source.join("note.txt")).unwrap(), b"source");
 	assert_eq!(fs::read(target.join("note.txt")).unwrap(), b"target");
 }
+
+#[test]
+fn background_search_survives_client_exit_and_rejects_late_cancellation() {
+	let daemon = Daemon::start();
+	create_library(&daemon, "background-search");
+	let receipt = strict_json(&daemon, &["search", "files", "absent.txt", "--background"]);
+	let id = receipt["query_id"].as_str().unwrap();
+	let result = strict_json(&daemon, &["search", "results", id, "--wait"]);
+	assert_eq!(result["phase"], "Complete", "{result}");
+	assert_eq!(result["output"]["files"], serde_json::json!([]));
+	let text = assert_success(&daemon.run(&["search", "results", id]));
+	assert!(text.contains(id) && text.contains("Complete"), "{text}");
+	let text = assert_success(&daemon.run(&["search", "cancel", id]));
+	assert!(text.contains("no longer active"), "{text}");
+	assert_eq!(
+		strict_json(&daemon, &["search", "cancel", id])["cancelled"],
+		false
+	);
+}
