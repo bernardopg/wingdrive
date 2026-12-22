@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Exercise the installed revision on an ephemeral Ubuntu runner.
+home_file=$(mktemp "$HOME/wingdrive-home.XXXXXX")
+hidden_file=$(mktemp "$HOME/.wingdrive-hidden.XXXXXX")
+media_file=$(sudo mktemp /media/wingdrive-usb.XXXXXX)
+wing=(snap run wingdrive.wing --instance snapcheck)
+cleanup() {
+    "${wing[@]}" stop || true
+    rm -f "$home_file" "$hidden_file"
+    sudo rm -f "$media_file"
+}
+trap 'cleanup' EXIT
+printf 'ordinary\n' > "$home_file"
+printf 'private\n' > "$hidden_file"
+printf 'external\n' | sudo tee "$media_file" >/dev/null
+sudo chmod 644 "$media_file"
+
+read_confined() {
+    snap run --shell wingdrive.wing -c "cat \"\$1\"" wing "$1"
+}
+expect_denied() {
+    if read_confined "$1" > /dev/null; then
+        echo "Unexpected access to $1" >&2
+        exit 1
+    fi
+}
+
+test "$(read_confined "$home_file")" = ordinary
+expect_denied "$hidden_file"
+sudo snap connect wingdrive:removable-media
+test "$(read_confined "$media_file")" = external
+sudo snap disconnect wingdrive:removable-media
+expect_denied "$media_file"
+snap run wingdrive.wing --version 2>&1 | grep -F 'snap connect wingdrive:removable-media'
+
+"${wing[@]}" start --foreground > "$RUNNER_TEMP/wingdrive-daemon.log" 2>&1 &
+daemon=$!
+for _ in {1..30}; do
+    if "${wing[@]}" status > "$RUNNER_TEMP/wingdrive-status" 2>&1 && grep -q Version "$RUNNER_TEMP/wingdrive-status"; then
+        exit 0
+    fi
+    kill -0 "$daemon" || break
+    sleep 1
+done
+tail -50 "$RUNNER_TEMP/wingdrive-daemon.log" >&2
+exit 1

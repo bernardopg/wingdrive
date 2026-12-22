@@ -48,3 +48,9 @@ removable-media connection hint. Store uploads require explicit
 activation and credentials. The local machine has no snapd. Confirm
 file access before and after disconnecting removable-media in Ubuntu
 before enabling publishing.
+
+The [Ubuntu run](https://github.com/bernardopg/wingdrive/actions/runs/50944301967)
+built the 3.16.1 candidate, installed it under strict confinement and
+ran the CLI version check. The follow-up exercises a visible file, a
+hidden file, a removable media path before and after disconnection and
+a named daemon. Store registration and promotion remain separate.
