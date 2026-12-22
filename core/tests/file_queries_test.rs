@@ -506,3 +506,61 @@ async fn paths_resolve_through_dotted_folders_and_sibling_locations() -> anyhow:
 
 	harness.shutdown().await
 }
+
+#[tokio::test]
+async fn scan_review_is_scoped_to_the_location_and_approved_patterns() -> anyhow::Result<()> {
+	use wing_core::ops::locations::history::{
+		ApplyExclusions, ApplyExclusionsInput, History, ScanHistoryInput,
+	};
+	let harness = IndexingHarnessBuilder::new("review_patterns")
+		.disable_watcher()
+		.build()
+		.await?;
+	let root = harness.temp_path().join("review");
+	let hidden = write(&root, "cache/report.txt", b"local");
+	let visible = write(&root, "keep/report.txt", b"visible");
+	let location = harness
+		.add_and_index_location(&root, "Review", IndexMode::Deep)
+		.await?;
+	let query = |location_id, patterns| {
+		History::from_input(ScanHistoryInput {
+			location_id,
+			before: None,
+			patterns: Some(patterns),
+		})
+		.unwrap()
+	};
+	let patterns = vec!["cache".to_string()];
+	let missing = run(&harness, query(Uuid::new_v4(), patterns.clone())).await?;
+	assert!(!missing.local && !missing.readable && missing.review.is_none());
+	assert!(
+		run(&harness, query(location.uuid, vec!["../escape".into()]))
+			.await
+			.is_err()
+	);
+	let page = run(&harness, query(location.uuid, patterns.clone())).await?;
+	assert!(page.local && page.readable);
+	let review = page.review.unwrap();
+	assert!(review.matches >= 1);
+	assert!(review
+		.examples
+		.iter()
+		.all(|item| Path::new(item).starts_with("cache")));
+	assert!(review.examples.iter().any(|item| root.join(item) == hidden));
+	let apply = |patterns| {
+		ApplyExclusions::from_input(ApplyExclusionsInput {
+			location_id: location.uuid,
+			patterns,
+			token: review.token.clone(),
+		})
+		.unwrap()
+		.execute(harness.library.clone(), harness.core.context.clone())
+	};
+	let error = apply(vec!["keep".into()]).await.unwrap_err();
+	assert!(error.to_string().contains("Review expired"), "{error}");
+	let refreshed = run(&harness, query(location.uuid, patterns)).await?;
+	assert_eq!(refreshed.review.unwrap().token, review.token);
+	assert_eq!(std::fs::read(hidden)?, b"local");
+	assert_eq!(std::fs::read(visible)?, b"visible");
+	Ok(())
+}

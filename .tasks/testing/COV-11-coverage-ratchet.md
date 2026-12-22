@@ -128,3 +128,19 @@ All 72 Python tests passed, including fixtures for a missing shared report,
 an uncovered package, a below-floor result and rejection of a partial report
 by the full gate. The shared check does not measure Rust or mobile. The
 desktop target and complete main publication are still open.
+
+## Release verification, 2026-12-21
+
+Run 50811992818 measured desktop 6,771/7,601, CLI 7,069/7,696 and
+changed lines 4,819/6,605. The filtered report missed 146 lines in the
+desktop Wingdrop bridge, 162 in location history and 29 in CLI mirrors.
+Keep all floors and the full changed-line range.
+
+On Linux x86_64 with Rust 1.100.1, nine focused Tauri tests passed,
+including child process protocol errors and preference synchronization.
+The file_queries_test review case rejected a changed set of exclusion
+patterns and preserved the files. All 23 cli_daemon and cli_process
+cases passed after fixing stale binary selection (BUGS.md). They include
+two CLI processes in a private network namespace and cancellation of a
+mirror preview against a real daemon. These are test results only.
+Measure the resulting line counts with the full workflow.

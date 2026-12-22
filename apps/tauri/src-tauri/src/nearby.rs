@@ -79,7 +79,10 @@ pub fn nearby_answer<R: Runtime>(
 
 fn binary() -> Result<PathBuf, String> {
 	let exe = std::env::current_exe().map_err(|_| "binary")?;
-	let dir = exe.parent().ok_or("binary")?;
+	binary_in(exe.parent().ok_or("binary")?)
+}
+
+fn binary_in(dir: &std::path::Path) -> Result<PathBuf, String> {
 	let suffix = std::env::consts::EXE_SUFFIX;
 	let plain = dir.join(format!("wing{suffix}"));
 	let bundled = dir.join(format!("wing-{}{suffix}", env!("WING_TARGET_TRIPLE")));
@@ -135,7 +138,7 @@ async fn transfer<R: Runtime>(
 	invite: Option<String>,
 	title: String,
 	events: Channel<Vec<String>>,
-	mut controls: mpsc::Receiver<String>,
+	controls: mpsc::Receiver<String>,
 ) -> Result<(), String> {
 	let sending = invite.is_some();
 	let chosen = tauri::async_runtime::spawn_blocking(move || {
@@ -160,7 +163,25 @@ async fn transfer<R: Runtime>(
 	events
 		.send(vec!["file".into(), path.to_string_lossy().into_owned()])
 		.map_err(|_| "closed")?;
-	let mut cmd = Command::new(binary()?);
+	run_cli(
+		Command::new(binary()?),
+		bind,
+		invite,
+		path,
+		events,
+		controls,
+	)
+	.await
+}
+
+async fn run_cli(
+	mut cmd: Command,
+	bind: Ipv4Addr,
+	invite: Option<String>,
+	path: PathBuf,
+	events: Channel<Vec<String>>,
+	mut controls: mpsc::Receiver<String>,
+) -> Result<(), String> {
 	#[cfg(windows)]
 	cmd.creation_flags(0x08000000);
 	cmd.args(["--format", "json", "network", "nearby"]);
@@ -215,6 +236,88 @@ async fn transfer<R: Runtime>(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn bundled_cli_is_used_when_plain_binary_is_missing() {
+		let dir = tempfile::tempdir().unwrap();
+		assert_eq!(binary_in(dir.path()).unwrap_err(), "binary");
+		let bundled = dir.path().join(format!(
+			"wing-{}{}",
+			env!("WING_TARGET_TRIPLE"),
+			std::env::consts::EXE_SUFFIX
+		));
+		std::fs::write(&bundled, []).unwrap();
+		assert_eq!(binary_in(dir.path()).unwrap(), bundled);
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn cli_bridge_forwards_answers_and_reports_protocol_errors() {
+		use tauri::ipc::InvokeResponseBody;
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("a file");
+		let bind = Ipv4Addr::new(10, 0, 0, 1);
+		for invite in [None, Some("invitation".to_string())] {
+			let mut cmd = Command::new("sh");
+			cmd.env("FILE", &path)
+				.arg("-ec")
+				.arg(
+					r#"
+				test "$1 $2 $3 $4" = "--format json network nearby"
+				test "$6 $7" = "--bind 10.0.0.1"
+				if [ "$5" = send ]; then
+					test "$8 $9" = "-- invitation"
+					test "${10}" = "$FILE"
+				else
+					test "$5 $8" = "receive --output"
+					test "$9" = "$FILE"
+				fi
+				echo '["progress","1","2"]'
+				read -r answer
+				test "$answer" = decline
+				echo '["declined"]'
+			"#,
+				)
+				.arg("wing");
+			let (tx, mut rx) = mpsc::unbounded_channel();
+			let events = Channel::new(move |body| {
+				let InvokeResponseBody::Json(json) = body else {
+					panic!("expected JSON")
+				};
+				tx.send(serde_json::from_str::<Vec<String>>(&json).unwrap())
+					.unwrap();
+				Ok(())
+			});
+			let (control, controls) = mpsc::channel(1);
+			control.try_send("decline".into()).unwrap();
+			tokio::time::timeout(
+				std::time::Duration::from_secs(10),
+				run_cli(cmd, bind, invite, path.clone(), events, controls),
+			)
+			.await
+			.unwrap()
+			.unwrap();
+			assert_eq!(rx.try_recv().unwrap(), ["progress", "1", "2"]);
+			assert_eq!(rx.try_recv().unwrap(), ["declined"]);
+		}
+		for script in ["echo invalid", "exit 1"] {
+			let mut cmd = Command::new("sh");
+			cmd.args(["-c", script]);
+			assert_eq!(
+				run_cli(
+					cmd,
+					bind,
+					None,
+					path.clone(),
+					Channel::new(|_| Ok(())),
+					mpsc::channel(1).1
+				)
+				.await
+				.unwrap_err(),
+				"protocol"
+			);
+		}
+	}
 
 	#[tokio::test]
 	async fn nearby_commands_reject_foreign_windows_before_touching_the_session() {
