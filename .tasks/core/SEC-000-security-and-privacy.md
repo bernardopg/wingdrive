@@ -6,8 +6,8 @@ assignee: bernardopg
 priority: Medium
 tags: [security, epic, partial]
 milestone: M7
-sprint: S08
-last_updated: 2026-12-14
+sprint: S10
+last_updated: 2026-12-22
 whitepaper: Section 7
 ---
 
@@ -29,7 +29,16 @@ Architectural components designed to ensure user data remains private and secure
 
 ## Child Tasks
 
-- [ ] `SEC-001`: Implement at-rest encryption for Library databases using SQLCipher.
-- [ ] `SEC-002`: Implement a cryptographically chained Audit Log.
-- [ ] `SEC-003`: Implement Role-Based Access Control (RBAC).
-- [ ] `SEC-004`: Implement Certificate Pinning for cloud storage providers.
+- [x] [SEC-002](SEC-002-database-encryption.md): SQLCipher for at-rest library encryption
+- [x] [SEC-005](SEC-005-secure-credential-vault.md): Secure credential vault
+- [x] [SEC-008](SEC-008-repository-security-gates.md): CodeQL setup, secret scanning and repository rulesets
+- [ ] [SEC-004](SEC-004-rbac-system.md): Enforce library roles at operation boundaries
+- [ ] [SEC-006](SEC-006-certificate-pinning.md): Certificate rotation and recovery for managed endpoints
+- [ ] [SEC-007](SEC-007-per-library-encryption-policies-for-public-sharing.md): Which protected libraries may share content
+- [ ] [SEC-011](SEC-011-protected-restore.md): Restore a protected library on a clean profile
+
+## Planning review, 2026-12-22
+
+Moved from S08 to S10 with SEC-011. The child list named tasks that no longer match their IDs, so it now follows the task files.
+The audit log of the old list has no task of its own. ACT-002 covers recovery receipts, not a chained log. The trust boundary
+of Wingdrop is defined in [NET-010](NET-010-trust-chosen-devices-to-send-without-a-prompt.md).

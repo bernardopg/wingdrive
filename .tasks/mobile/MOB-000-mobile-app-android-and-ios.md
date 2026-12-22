@@ -7,7 +7,7 @@ priority: Medium
 milestone: M3
 sprint: S14
 tags: [epic, mobile, android, ios, partial]
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 whitepaper: Section 6.4
 ---
 
@@ -80,3 +80,8 @@ it shippable on Google Play, 8 to 10 make it a daily file manager.
 
 - [ ] All children Done
 - [ ] One day of real use on a phone paired with the desktop without a crash
+
+## Planning review, 2026-12-22
+
+Wingdrop on phones is planned in MOB-022 to MOB-027 under M10 and does not wait for this epic. The record of launch, pairing,
+offline browsing and upgrade per device family stays here.

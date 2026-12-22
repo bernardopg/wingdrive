@@ -8,7 +8,7 @@ tags: [epic, core, file-ops, partial]
 whitepaper: Section 4.4
 milestone: M8
 sprint: S16
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 ---
 
 ## Outcome
@@ -31,7 +31,13 @@ Encompasses all core file manipulation tasks, including copying, moving, deletin
 
 - **FILE-001**: File Copy Job - Done
 - **FILE-002**: File Deletion Job - Done
-- **FILE-003**: Cloud Volume File Operations - Done
+- **FILE-003**: Cloud Volume File Operations - To Do
 - **FILE-004**: Rename and Folders - Done
 - **FILE-005**: Bidirectional Remote Copy - Done
-- **FILE-006**: Path Intersection & Smart Diff - To Do
+- **FILE-006**: Path Intersection & Smart Diff - Done
+- **FILE-007**: File Operation Preflight - Done
+- **FILE-008**: File Operation Journal and Undo - Done
+
+## Planning review, 2026-12-22
+
+The child list contradicted the front matter of FILE-003 and FILE-006 and omitted two children. It now follows the task files.

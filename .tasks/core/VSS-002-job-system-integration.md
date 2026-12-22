@@ -7,7 +7,7 @@ parent: CORE-008
 priority: Medium
 tags: [vss, jobs, generation, indexing]
 whitepaper: Section 4.1
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 related_tasks: [CORE-008, JOB-000]
 milestone: M9
 sprint: S18
@@ -30,7 +30,7 @@ Prerequisites: [VSS-001](../core/VSS-001-wingpath-integration.md).
 
 Implement automatic sidecar generation by integrating with the job system. This completes the "generate once, use everywhere" workflow for derivative data.
 
-Currently, `SidecarManager::enqueue_generation()` creates pending records but never dispatches actual generation jobs (TODO at `core/src/service/sidecar_manager.rs:273`).
+Currently, `SidecarManager::enqueue_generation()` creates pending records but never dispatches actual generation jobs (TODO at `core/src/service/sidecar_manager.rs`, in `enqueue_generation`).
 
 See `workbench/core/storage/VIRTUAL_SIDECAR_SYSTEM_V2.md` Section "Generation Pipeline" for complete specification.
 
@@ -244,3 +244,7 @@ Estimated: 1 week focused work
 ## Dependencies
 
 Requires VSS-001 (WingPath integration) to be complete for full testing, but can be developed in parallel.
+
+## Planning review, 2026-12-22
+
+The dispatch TODO is still present at `dc579357f` (line 334). The line number was removed from the text above because it moves.

@@ -3,11 +3,11 @@ id: RED-000
 title: "Reconcile redundancy counts with real copies"
 status: To Do
 assignee: bernardopg
-priority: Medium
+priority: High
 tags: [epic, core, interface, redundancy, deduplication, volumes, locations]
 related_tasks: [CORE-003, VOL-000, SEARCH-000]
 whitepaper: Section 4.2 (Content Identity)
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 milestone: M6
 sprint: S10
 ---
@@ -35,3 +35,7 @@ content ID alone cannot establish independent physical storage or current readab
 - [ ] Measure latency at 100k entries and document the indexes used. Define the input for RED-001 and keep unverified copies out of the protected count.
 
 [Earlier design and evidence](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/core/RED-000-redundancy-awareness.md)
+
+## Planning review, 2026-12-22
+
+Raised to High because RED-001, which is High and in the same sprint, depends on it.

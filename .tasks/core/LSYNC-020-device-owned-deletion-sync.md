@@ -7,7 +7,7 @@ priority: High
 milestone: M0
 parent: LSYNC-000
 tags: [sync, core, bug-fix, vdfs]
-last_updated: 2025-12-02
+last_updated: 2026-12-22
 related_tasks: []
 ---
 
@@ -1211,11 +1211,11 @@ SyncRetentionPolicy {
 
 ## References
 
-- [Library Sync Documentation](/docs/core/library-sync.mdx)
-- [Location Manager](/core/src/location/manager.rs)
-- [Indexing Responder](/core/src/ops/indexing/responder.rs)
-- [Sync Protocol Handler](/core/src/service/sync/protocol_handler.rs)
-- [Backfill Manager](/core/src/service/sync/backfill.rs)
+- [Library Sync Documentation](../../docs/core/library-sync.mdx)
+- [Location Manager](../../core/src/location/manager.rs)
+- [Indexing Responder](../../core/src/ops/indexing/responder.rs)
+- [Sync Protocol Handler](../../core/src/service/sync/protocol_handler.rs)
+- [Backfill Manager](../../core/src/service/sync/backfill.rs)
 - Related discussion: Device-owned deletion sync design (this conversation)
 
 ---

@@ -1,0 +1,54 @@
+---
+id: MOB-022
+title: "Send, accept and decline drops on Android and iOS"
+status: In Progress
+assignee: bernardopg
+parent: NET-008
+priority: High
+milestone: M10
+sprint: S08
+tags: [mobile, android, ios, wingdrop]
+last_updated: 2026-12-22
+whitepaper: Section 6.4
+depends_on: [NET-005]
+---
+
+## Outcome
+
+The phone shows an offer from any screen and lets the user accept, decline or choose the folder. It also sends files from the Explorer and the system picker.
+
+Prerequisites: [NET-005](../core/NET-005-wingdrop-paired-devices.md).
+
+## Acceptance test
+
+- [ ] On a physical Android phone and a physical iPhone, accept one drop and decline another. The accepted file opens from the system Files app and the declined one writes nothing.
+- [ ] Send one photo, one document and several files from each phone to a computer, with matching digests.
+- [ ] An offer that arrives on any screen appears within 2 s while the app is open. Several offers queue, and closing the sheet does not decline by accident.
+- [ ] Portuguese, English, large text, screen reader labels and the back gesture work on the offer and progress sheets.
+
+## Current state
+
+`apps/mobile` in 3.17.0 has no reference to Wingdrop. The core embedded in the app already answers the protocol, so drops
+to a phone wait five minutes and expire.
+
+An uncommitted change for this task was present in the shared checkout on 2026-12-22. It has no review, test record or merge yet, so nothing here is checked.
+
+## Technical design
+
+- Mount the offer sheet once at the root layout, fed by the drop query of [NET-011](../core/NET-011-report-what-a-drop-is-waiting-for-and-let-either-side-stop.md) and refreshed by events.
+- Destination: on Android, a folder the user can reach (Downloads by default) under the permissions the app has. On iOS, the
+  app's Documents folder, which `UIFileSharingEnabled` already exposes in Files. `destination_root` relies on `dirs`, whose
+  answer on both platforms must be checked first.
+- Copy picked files to a staging folder when the picker gives temporary access, check free space first and delete the copy at
+  every ending, including the next start after a crash.
+- The sheet shows device, file count, total size, first names, destination and time left. Trust is offered with its warning
+  ([NET-010](../core/NET-010-trust-chosen-devices-to-send-without-a-prompt.md)) and is never preselected.
+
+## Implementation steps
+
+- [ ] Check and fix the default destination on both platforms in the core or the native bridge
+- [ ] Build the offer, progress and result sheets with the states of [NET-011](../core/NET-011-report-what-a-drop-is-waiting-for-and-let-either-side-stop.md)
+- [ ] Add send from the file actions, the device row and the document and photo pickers
+- [ ] Handle denied permissions, low space and files that vanish from the picker
+- [ ] Add logic and component tests, then run on both phones
+- [ ] Record the flow on both phones and check for dropped frames

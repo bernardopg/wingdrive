@@ -8,7 +8,7 @@ priority: Medium
 tags: [sharing, networking, protocol, iroh]
 milestone: M7
 sprint: S15
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 whitepaper: Section 5.6
 depends_on: [SHARE-006, SHARE-007]
 ---
@@ -31,7 +31,7 @@ New ALPN and protocol handler in core to serve unauthenticated share visitors ov
 
 ## Implementation Steps
 
-1. Register ALPN `sd/share/1` on the Iroh endpoint
+1. Register ALPN `wingdrive/share/1` on the Iroh endpoint
 2. Handler `core/src/service/network/protocol/share.rs`:
    - Handshake: client sends `{token, optional password_proof}`
    - Server validates token against `PublicShare`, checks `revoked_at` / `expires_at`, validates password proof against challenge nonce
@@ -50,3 +50,7 @@ New ALPN and protocol handler in core to serve unauthenticated share visitors ov
 - [ ] Token, password, expiry, and revocation gates are all enforced server-side
 - [ ] Path traversal attacks are rejected (covered by tests)
 - [ ] Range requests work for files of any size
+
+## Planning review, 2026-12-22
+
+Corrected the ALPN to the constant in `crates/share-protocol/src/lib.rs`.

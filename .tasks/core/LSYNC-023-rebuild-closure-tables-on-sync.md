@@ -7,7 +7,7 @@ priority: High
 milestone: M0
 parent: LSYNC-000
 tags: [sync, database, bug, closure-table]
-last_updated: 2025-10-23
+last_updated: 2026-12-22
 related_tasks: [LSYNC-010, INDEX-003, CORE-004]
 ---
 
@@ -350,7 +350,7 @@ async fn test_entry_closure_rebuilt_during_sync() {
 - [Entry Entity](../../core/src/infra/db/entities/entry.rs)
 - [Backfill Manager](../../core/src/service/sync/backfill.rs)
 - [CORE-004](./CORE-004-closure-table.md) - Closure table architecture
-- [INDEX-003](./INDEX-003-watcher-device-ownership-violation.md) - Depends on closure table
+- [INDEX-003](./INDEX-003-database-architecture.md) - Depends on closure table
 
 ## Reconciliation (DEV-008, 2026-11-22)
 

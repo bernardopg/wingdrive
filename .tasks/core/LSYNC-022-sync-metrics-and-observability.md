@@ -7,7 +7,7 @@ priority: High
 milestone: M0
 parent: LSYNC-000
 tags: [sync, metrics, observability, monitoring]
-last_updated: 2025-12-02
+last_updated: 2026-12-22
 related_tasks: [LSYNC-010, LSYNC-021]
 ---
 
@@ -518,7 +518,7 @@ async fn test_sync_metrics_tracking() {
 ## References
 
 - [Indexer Metrics](../../core/src/ops/indexing/metrics.rs) - Similar pattern
-- [Watcher Metrics](../../core/src/service/watcher/metrics.rs) - Atomic counter examples
+- Watcher Metrics (`core/src/service/watcher/metrics.rs`, since removed) - Atomic counter examples
 - [LSYNC-010](./LSYNC-010-sync-service.md) - Sync service architecture
 - [LSYNC-021](./LSYNC-021-unified-sync-config.md) - Configuration system
 

@@ -1,6 +1,6 @@
 ---
 name: wingdrive-mobile-dev
-description: Fast develop, run and debug loop for the WingDrive mobile app (apps/mobile, Expo + embedded Rust core) on the Android emulator, a USB Android device, or iOS. Use when building, installing, running, testing, screenshotting or debugging the mobile app, when an APK rebuild feels slow, when the app crashes on launch, or when reading logcat for WingDriveCore panics.
+description: Fast develop, run and debug loop for the WingDrive mobile app (apps/mobile, Expo + embedded Rust core) on Android, iOS and physical devices, including WebDriverAgent, UxPlay and WingDrop testing. Use when building, installing, running, testing, screenshotting or debugging the mobile app, when an APK rebuild feels slow, when the app crashes on launch, or when reading logcat for WingDriveCore panics.
 ---
 
 # WingDrive mobile dev loop
@@ -19,19 +19,16 @@ Full reference: `docs/core/mobile-development.mdx`.
 - Need real performance, LAN pairing or the camera: use a USB device, and a release build only for
   the final check.
 
+## Select a device
+
+Read the [device lab](references/device-lab.md) for T3 Device panel, Android and iOS simulators, macOS hosts, authorized physical iPhone control through WebDriverAgent, UxPlay mirroring, and private signing refresh. In T3 use the bound AgentDevice command for UI operations. Check the shipping build separately from Metro.
+
 ## Android loop
 
-Run from the repo root, in this order:
-
-1. `adb devices`. If no emulator runs, start one in the background: `just mobile-emulator`
-   (AVD `wingdrive-api36`, x86_64). Wait for `adb shell getprop sys.boot_completed` to print `1`.
-2. If the dev client is not installed or native code changed: `just mobile-install-android`
-   (emulator, x86_64) or `just mobile-install-android arm64-v8a` (USB device). The first Rust
-   build for a new ABI takes long; later builds are incremental.
-   With several devices attached, set `ANDROID_SERIAL` (from `adb devices`) so Gradle installs on one.
-3. Start Metro in the background: `just dev-mobile`. For a USB device also run
-   `adb reverse tcp:8081 tcp:8081`.
-4. Launch: `adb shell monkey -p com.wingdrive.app -c android.intent.category.LAUNCHER 1`.
+1. Select the target in T3. Export ANDROID_SERIAL for installs and logs.
+2. On a development device use `just mobile-install-android x86_64` for the emulator or `just mobile-install-android arm64-v8a` for a matching handset. Never replace a signed release with a debug build on a phone that has user data.
+3. Start `just dev-mobile`. For USB forward Metro using `adb -s "$ANDROID_SERIAL" reverse tcp:8081 tcp:8081`.
+4. Open the installed bundle through the bound device session.
 
 The ABI passed to Gradle must match the `.so` that `build.sh` produced (`WING_ANDROID_ABIS`).
 A mismatch crashes at launch with `UnsatisfiedLinkError`.
@@ -40,23 +37,16 @@ A mismatch crashes at launch with `UnsatisfiedLinkError`.
 
 - JS errors and `console.log`: the Metro terminal output.
 - Native and crash logs: `adb logcat -d -s WingDriveCore WingMobileCore ReactNativeJS AndroidRuntime`.
-  Clear first with `adb logcat -c` to see only the current run.
+  Limit output to the test interval and selected serial.
 - Rust panics at the JNI boundary log under the `WingDriveCore` tag.
 - `FATAL EXCEPTION ... JavascriptException` is a JS error. Read the `ReactNativeJS` lines above it.
-- If a `mobile-mcp` MCP server is available, use it to screenshot, read the accessibility tree,
-  tap and type. Otherwise use `adb exec-out screencap -p > shot.png` and `adb shell input tap X Y`.
-
 ## Multi-device testing
 
 1. Start a disposable desktop daemon: `wing --data-dir /tmp/wd-desk --instance mobilepair start`.
 2. On the phone or emulator open the Network tab, tap Generate Code, then Generate Pairing Code.
-3. Read the code: `adb exec-out uiautomator dump /dev/tty` shows the words; for the emulator (NAT)
-   decode the QR with `adb exec-out screencap -p > s.png && zbarimg --raw s.png` to get `node_id`.
-4. `wing --data-dir /tmp/wd-desk --instance mobilepair network pair join "<words>" [--node-id <id>]`.
-5. Check `wing ... network devices` and the phone's Network tab.
-
-Never inject text with `adb shell input text` into a field inside a React Native `Modal`: the keys
-reach the activity and can open the dev menu or system settings. Never toggle system settings.
+3. Keep the QR and pairing words private. Join from the verified target with `wing ... network pair join` and check both device lists. A one-sided record can cause an Unknown device rejection.
+4. Check all ordered pairs of the ThinkPad, server, Android and iPhone. Send uniquely named fixtures, verify the receiver's bytes and SHA-256, then remove only those fixtures. Distinguish queued, waiting for consent, accepted, moving bytes, completed, declined, cancelled, expired and unreachable. A zero percent sender alone cannot identify the failure.
+5. Test manual approval first. Exercise trusted receipt only with permission for that peer. Verify revocation, app foreground recovery, stale offers, disk errors and duplicate names. Avoid writing credentials or pairing tokens to test reports.
 
 ## Gotchas
 
@@ -72,15 +62,4 @@ reach the activity and can open the dev menu or system settings. Never toggle sy
 On a Mac, build the dev client with `just dev-mobile-ios`; it can load JS from Metro on any
 machine.
 
-On Linux, the iOS Simulator needs x86Sim (`command -v x86sim`). With it:
-
-```bash
-just mobile-ios-sim-core                     # the embedded core for aarch64-apple-ios-sim
-x86sim dev run apps/mobile --phone <device>  # build, install, launch; starts Metro
-x86sim --phone <device> open 'exp+wingdrive://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081'
-```
-
-A machine may wrap these in its own commands (the owner's has `ios-sim` and `wing-ios-run`): use
-them when the machine's instructions name them. Details and failures:
-`docs/core/mobile-development.mdx`, "iOS Simulator on Linux". Without x86Sim, say that iOS cannot
-be built locally rather than trying.
+On Linux use the simulators skill to check availability. The embedded simulator core is built by `just mobile-ios-sim-core`. The physical iPhone needs a device IPA. Verify artifact origin, app ID, signing and installed version before testing. See the device lab for the authorized USB workflow.

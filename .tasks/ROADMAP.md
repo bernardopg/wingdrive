@@ -1,6 +1,6 @@
 # WingDrive roadmap
 
-Updated 2026-12-14. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
+Updated 2026-12-22. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
 
 A user should be able to find a file while its disk is away, see how many
 independent copies exist, reconnect the source and recover a verified copy.
@@ -8,11 +8,13 @@ The user decides when data moves. A failed or incomplete scan must never authori
 
 ## Decisions for the next release cycles
 
-1. Measure the cost of deep indexing and explain search availability. [RES-002](core/RES-002-deep-scan-memory.md) comes first because the [Linux measurements](../docs/ci/vector-search.md) found 1.55 to 1.67 GiB resident after a small deep scan. That is whole-process memory. The cause remains open.
-2. Prove the two-host path in [FSYNC-007](core/FSYNC-007-two-host-fetch.md). Require a [read-only plan](core/FSYNC-008-mirror-preview.md) and [recovery](core/FSYNC-009-recoverable-mirror.md) before exposing folder mutation.
-3. Show the risk of losing a last copy. Verify [protection on a second volume](core/RED-001-verified-second-copy.md) before recommending storage tiers.
-4. Keep supported packages installable throughout. A broken upgrade or data-loss reproducer interrupts the queue. Publisher credentials and store review can proceed independently.
+1. Finish Wingdrop between paired devices before other feature work. In 3.17.0 a phone cannot answer an offer, so four of the six directions tried failed. [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md) holds the plan and [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md) the evidence that closes it.
+2. Keep consent explicit. By default, each device asks until its owner trusts one paired sender in [NET-010](core/NET-010-trust-chosen-devices-to-send-without-a-prompt.md). The existing global override still accepts every paired sender. Replace it with explicit migration before closing the milestone. No remote message can grant trust.
+3. Show the risk of losing a last copy next. Verify [protection on a second volume](core/RED-001-verified-second-copy.md) before recommending storage tiers, and prove [SEC-011](core/SEC-011-protected-restore.md) in the same window.
+4. Keep supported packages installable throughout. A broken upgrade or data-loss reproducer interrupts the queue, Wingdrop included. Publisher credentials and store review can proceed independently.
 5. Expand access to guests, cloud providers and extensions only after the relevant failure and authorization tests pass.
+
+The earlier decisions on indexing cost and the two-host path are complete: RES-002, FSYNC-007, FSYNC-008 and FSYNC-009 are Done.
 
 ## Sprint calendar
 
@@ -24,13 +26,13 @@ Completed work stays in its recorded sprint even when delivered early.
 | Window | Dates | Scope | Review outcome |
 |---|---|---|---|
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | M5 | Find a document without blocking the desktop or hiding the limits of its index. |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | M4, M7 | Recover a file from a peer and inspect a local mirror without writing to either root. |
-| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | M4 | Let a user approve, stop and recover one manual mirror. |
-| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | M6 | Distinguish a second path from a verified independent copy. |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | M3, M5 | Keep removable drives and indexing decisions understandable in Explorer. |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | M10, M3 | Send a file from a computer to each phone and back, with a clear answer. |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | M10 | Prove Wingdrop in twelve directions, with interruption, a headless server and a trusted sender. |
+| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | M6, M7 | Distinguish a second path from a verified independent copy and restore a protected library. |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | M10, M3 | Close what the Wingdrop matrix found and make shared desktop controls predictable. |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | M3 | Make a desktop update verifiable from download through first launch. |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | M3 | Make a missing or stale coverage report fail visibly. |
-| [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | M3 | Protect Android data and signing continuity through a real upgrade. |
+| [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | M3 | Pair and rebuild the mobile apps without proprietary services or manual steps. |
 | [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | M7 | Persist the owner policy and revocation record before exposing guest reads. |
 | [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | M8 | Give each connected account an explicit set of supported actions. |
 | [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | M8 | Verify remote paths and overwrite behavior on two open storage protocols. |
@@ -47,13 +49,14 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Now | 51 | 1 | 24 | 67% |
+| M3 — Reliable clients and distribution | Next | 51 | 0 | 27 | 65% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 0 | 0 | 8 | 0% |
 | M7 — Recovery, privacy and controlled sharing | Next | 0 | 0 | 19 | 0% |
 | M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
 | M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 15 | 0% |
+| M10 — Wingdrop between all paired devices | Now | 0 | 2 | 16 | 0% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -64,12 +67,12 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
 | **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 6/8 | 0 | 75% |
-| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 6/6 | 0 | 100% |
-| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/9 | 0 | 11% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 20/22 | 0 | 91% |
-| [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/8 | 0 | 13% |
-| [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 1 | 55% |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 6/17 | 2 | 35% |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 6/15 | 0 | 40% |
+| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/11 | 0 | 9% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 20/21 | 0 | 95% |
+| [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
+| [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
 | [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | 0/17 | 0 | 0% |
 | [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | 0/13 | 0 | 0% |
@@ -94,7 +97,19 @@ Folder handling, dual panes, the tray and default file manager integration were
 accepted in S03 through S05. Current removable media and coverage follow-ups
 belong to M3. Historical [release notes](../CHANGELOG.md) retain version details.
 
-## Now — M3: Reliable clients and distribution
+## Now — M10: Wingdrop between all paired devices
+
+The paired protocol works between two Linux hosts. Version 3.17.0 has no Wingdrop screen on phones, one consent switch
+for every device, no recovery after a restart and a pairing that one side can forget. The plan is [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md). S08 covers
+identity, consent, visible state and both phones. S09 covers interruption, headless use, history, the command line and
+speed.
+
+Exit when [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md) records all twelve directions between a Linux desktop, a Linux server, an Android phone and an
+iPhone on one published version, prompted and trusted, with matching digests and the listed failure cases. A
+simulator, a local build or the reverse direction does not count. Receiving on an iPhone with the app closed is
+outside this milestone.
+
+## Next — M3: Reliable clients and distribution
 
 Linux and Windows have signed updates. Android builds already ship. macOS and
 iOS remain previews. Separate updater verification from installer signatures,
@@ -102,8 +117,8 @@ notarization, store review and real-device upgrades.
 
 Exit when a fresh install, in-place upgrade and recovery preserve the same
 library on each claimed platform. Require per-channel evidence, native keyboard
-and scaling checks and a reproducible coverage report. Start with DESK-099,
-DESK-105, REL-002 and DIST-009. Evaluate Flathub and Android signing continuity
+and scaling checks and a reproducible coverage report. Start with REL-002
+and DIST-009. DESK-099 and DESK-105 are Done. Evaluate Flathub and Android signing continuity
 independently of access to paid accounts.
 
 ## Done — M4: Verified file recovery and synchronization
@@ -180,7 +195,7 @@ Store packaging and coverage are delivery requirements of this project.
 | 4.2 Identity and redundancy | [Summary](../core/src/ops/redundancy/summary) | RED-001 independent verified copy |
 | 4.3 Indexing | [Index verification](../core/tests/index_verify_test.rs) | INDEX-008 overlap and RES-002 resource trace |
 | 4.4 Transactional actions | [Local mirror tests](../core/tests/file_sync_mirror_e2e_test.rs) | FSYNC-008 stale preview, FSYNC-009 recovery, ACT-002 durable history |
-| 4.5 Library sync and networking | [Peer tests](../core/tests/sync_peer_test.rs) | FSYNC-007 two hosts, NET-003 temporary consent |
+| 4.5 Library sync and networking | [Peer tests](../core/tests/sync_peer_test.rs) | NET-017 twelve directions, NET-013 resume after a network change |
 | 4.6 Local intelligence | [Word vectors](../core/src/ops/search/vectors.rs) | AI-002 licensed corpus and AI-001 reversible advice |
 | 4.7 Temporal and semantic search | [Search results](../docs/ci/vector-search-results.json) | SEARCH-005 filtered recall, SRCH-004 fallback |
 | 4.8–4.9 Storage tiers and classification | [Volume identity](../core/tests/volume_fingerprint_stability_test.rs) | VOL-001 intent, VOL-002 detection, VOL-006 preview |
@@ -193,6 +208,7 @@ Store packaging and coverage are delivery requirements of this project.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | Wingdrop becomes M10 and the first priority, in S08 and S09, with 17 child tasks under NET-008. DESK-108 and DEV-009 run beside it in M3. SEC-011 and SEC-000 move to S10 and TAURI-017 to S12. Review of all tasks against the code, CI and 3.17.0 in [AUDIT.md](AUDIT.md) |
 | 2026-12-14 | SEARCH-003 merged in #729. Version 3.15.0 shipped offline recovery, protected libraries and background search. Replanned remaining capabilities by evidence and dependency. |
 | 2026-12-09 | Release `v3.14.0`: cloud transfers survive outages and restarts, failed deletes fail, cloud folders show Loading (#709), OneDrive through Graph (#707), Intel macOS disk image and macOS fixes (#703), job names (#704), Media view without an index (#702), every dependency at its latest release (#698, #710) |
 | 2026-12-05 | Release `v3.13.1` (#687): removable drives on Linux (#686), adapter updates, lock and restore, extra registries and author kit (#676 to #678, #680), smart copy (#681), offline-device relay (#679), fixes #682 to #685 |

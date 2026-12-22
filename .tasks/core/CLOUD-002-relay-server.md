@@ -9,7 +9,7 @@ tags: [cloud, networking, relay, sharing]
 whitepaper: Section 5.3
 milestone: M7
 sprint: S15
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 depends_on: [CLOUD-001]
 ---
 
@@ -27,7 +27,7 @@ Prerequisites: [CLOUD-001](../core/CLOUD-001-design-cloud-core-infra.md).
 
 ## Description
 
-Implement the relay server functionality that enables asynchronous communication between WingDrive peers. This is critical for features like shareable links and asynchronous Spacedrop transfers, where peers may not be online at the same time.
+Implement the relay server functionality that enables asynchronous communication between WingDrive peers. This is critical for features like shareable links and asynchronous Wingdrop transfers, where peers may not be online at the same time.
 
 ## Implementation Steps
 
@@ -41,3 +41,7 @@ Implement the relay server functionality that enables asynchronous communication
 - [ ] The relay server can be deployed and run as a standalone service.
 - [ ] Two peers can communicate asynchronously through the relay server.
 - [ ] The system gracefully falls back to using the relay when direct connection fails.
+
+## Planning review, 2026-12-22
+
+Corrected the product name. Wingdrop (M10) needs both devices online and does not depend on this task.

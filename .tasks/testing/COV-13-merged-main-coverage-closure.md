@@ -9,7 +9,7 @@ milestone: M3
 sprint: S13
 tags: [coverage, testing, ci, carryover, partial]
 related_tasks: [COV-00, COV-11, COV-12]
-last_updated: 2026-12-20
+last_updated: 2026-12-22
 whitepaper: Section 6.3
 depends_on: [COV-07, COV-08, COV-09, COV-11]
 ---
@@ -35,7 +35,7 @@ COV PRs merged with targeted tests, but full coverage targets remain unproven on
 ## Acceptance Criteria
 
 - [x] Run full coverage collectors on merged main same SHA and publish artifacts.
-- [ ] Core >=65%, Desktop >=100% (or explicitly re-scoped with approved task update), CLI >=75%, Interface >=60% evidenced.
+- [ ] Core >=65%, Desktop >=95%, CLI >=75%, Interface >=60% evidenced.
 - [ ] Run 3 consecutive full-suite passes on same env/SHA with no flakiness/state leakage.
 - [ ] COV-11 ratchet enforced on PR scope without duplicating heavy builds.
 
@@ -48,8 +48,8 @@ COV PRs merged with targeted tests, but full coverage targets remain unproven on
 
 ## Blockers / Notes
 
-- Core >=65%, Desktop >=100%, CLI >=75% same-SHA full evidence depends on completed GHA coverage run artifacts/report.
-- Desktop 100% remains an aggressive target (prior local ~90.2%); re-scope requires explicit approved task update if kept.
+- Core >=65%, Desktop >=95%, CLI >=75% same-SHA full evidence depends on completed GHA coverage run artifacts/report.
+- Desktop was re-scoped from 100% to a 95% target with a 92% floor by the owner on 2026-12-22.
 - COV-11 ratchet: `scripts/coverage-ratchet.py` exists in CI workflow; PR-scope enforcement validated by CI, not duplicated locally.
 
 ## Evidence (2026-11-27)
