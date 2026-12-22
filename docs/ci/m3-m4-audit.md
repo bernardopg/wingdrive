@@ -104,3 +104,22 @@ upgrade paths before the media timestamp conversion.
 Repeat these checks on the signed release candidates where available.
 The local mirror test covers receipt recovery after completion. It does
 not cover power loss during copy or a remote mirror.
+
+### Android in-place upgrade
+
+On a Moto G7 running LineageOS 22.2 and Android 15, the package manager
+listed no Google Play Services. The original WingDrive 3.14.0 and the
+local ARM64 QA build used the same signing certificate. The QA build
+used ThinLTO with a single build job because full LTO exceeded the
+available memory. Its version code 3160198 allows the published 3160199
+build to replace it. The manifest and camera artifact checks passed.
+The APK measured 52,461,351 bytes.
+
+An in-place installation preserved the original installation date and
+both test locations, WingDriveTest and WingDriveCorpus. Overview showed
+9,716 indexed files. Network listed three paired devices. After granting
+one-time camera access, Android reported an active rear camera client
+for WingDrive. A live scan of a temporary Linux daemon's pairing QR succeeded.
+The daemon recorded one encrypted peer and the phone listed four
+instead of three. Removing the temporary pairing on the phone
+restored the three original entries. No library was shared.
