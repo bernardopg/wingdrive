@@ -8,7 +8,7 @@ priority: Medium
 milestone: M3
 sprint: S14
 tags: [mobile, ios]
-last_updated: 2026-12-15
+last_updated: 2026-12-22
 whitepaper: Section 6.4
 ---
 
@@ -40,6 +40,14 @@ needs an `eas-build-pre-install` hook that installs `rustup` and `aarch64-apple-
 - [x] Steps recorded in `docs/core/mobile-development.mdx`
       (section "iOS": the dev client with `just dev-mobile-ios` on a Mac, EAS with the pre-install
       hook, and the `WingDrive iOS` workflow)
+
+## State (2026-12-22)
+
+`just mobile-ios-ipa` builds the Release app for a physical iPhone on the Linux workstation through
+x86Sim 0.18.0 with the SDK of Xcode 27.3 and no change to tracked sources. The run on this branch took 13
+minutes with the core already built. A free Apple ID signed the 3.17.0 `.ipa`, and it installed over
+the published 3.17.0 on an iPhone. The app was not opened there, so the provisioned device launch
+stays open, as does a clean simulator launch of the dev client with the Xcode 27 SDK.
 
 ## State (2026-12-15)
 

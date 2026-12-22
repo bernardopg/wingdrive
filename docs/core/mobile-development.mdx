@@ -127,6 +127,31 @@ The `WingDrive iOS` workflow (`.github/workflows/ios.yml`) builds a Release `.ip
 - The core is a static library, so it does not carry its native dependencies. The workflow saves the list that `rustc --print native-static-libs` prints next to the library, and `WingMobileCore.podspec` links it.
 - The app needs iOS 18 and the newest Xcode on the image; Expo SDK 58 does not compile with Xcode 26.3.
 
+The `.ipa` that users get always comes from this workflow. To try a change on your own iPhone before that, build it on Linux (next section).
+
+### Unsigned build for a device on Linux
+
+With x86Sim set up (see "iOS Simulator on Linux"), one recipe builds the same Release app without a Mac:
+
+```bash
+x86sim dev setup swift-frontend              # once
+x86sim dev setup cocoapods                   # once
+x86sim dev setup metal                       # once
+just mobile-ios-ipa                          # core, pods, app: target/ios-ipa/WingDrive-<v>-ios-unsigned.ipa
+just mobile-ios-ipa --no-core                # after a change that touches no Rust
+```
+
+- The first run takes about 50 minutes on a 12-thread laptop: 35 for the core, 11 to 13 for the app. A later run with `--no-core` takes 6 to 8, even with no change, because `pod install` regenerates code that the pods compile.
+- This is a development aid, like the simulator: Apple's license allows Xcode and its SDKs only on Apple-branded computers. Never publish this `.ipa` or attach it to a release.
+- The recipe calls `x86sim tool xcbuild`. Its other stand-in, `x86sim tool xcodebuild`, cannot load Expo's macro plugin.
+- Expo scans every package for native modules and gives up after 5 seconds, which fails the build with `scan-modules timed out`. The recipe raises that limit in the checkout's `node_modules`.
+- Expo removes the dev launcher's local network keys from Release builds with `PlistBuddy`, which Linux lacks. The recipe removes them from the packaged `Info.plist`.
+- Never delete only the built `.app`: the next build leaves the pods' resource bundles out of it. The recipe checks for them. To start over, delete `apps/mobile/ios/build/linux-device`.
+- `pod install` rewrites `project.pbxproj` and `Info.plist` under `apps/mobile/ios`. The recipe restores both, unless they had uncommitted changes before the run.
+- Do not boot a simulator while the app compiles: x86Sim refuses a boot above a load of 24.
+
+### Sign and install the .ipa
+
 Without an Apple Developer Program membership, a free Apple ID signs the `.ipa` for 7 days, with at most 3 sideloaded apps on the device. From Linux:
 
 1. Turn on Developer Mode: `idevicedevmodectl reveal` (libimobiledevice) shows the switch in Settings > Privacy & Security.

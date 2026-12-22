@@ -337,6 +337,10 @@ DerivedData/
 __pycache__/
 *.pyc
 *.ipa
+# x86Sim builds on Linux (scripts/mobile-ios-ipa.sh)
+/apps/mobile/ios/.ninja_*
+/apps/mobile/ios/Podfile.lock
+/apps/mobile/ios/WingDrive/PrivacyInfo.xcprivacy
 *.dSYM.zip
 *.dSYM
 

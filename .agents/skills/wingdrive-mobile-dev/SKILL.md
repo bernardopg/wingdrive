@@ -62,4 +62,4 @@ A mismatch crashes at launch with `UnsatisfiedLinkError`.
 On a Mac, build the dev client with `just dev-mobile-ios`; it can load JS from Metro on any
 machine.
 
-On Linux use the simulators skill to check availability. The embedded simulator core is built by `just mobile-ios-sim-core`. The physical iPhone needs a device IPA. Verify artifact origin, app ID, signing and installed version before testing. See the device lab for the authorized USB workflow.
+On Linux use the simulators skill to check availability. The embedded simulator core is built by `just mobile-ios-sim-core`. The physical iPhone needs a device IPA: `just mobile-ios-ipa` builds an unsigned one on Linux (`docs/core/mobile-development.mdx`, "Unsigned build for a device on Linux"); published ones come only from the `WingDrive iOS` workflow. Verify artifact origin, app ID, signing and installed version before testing. See the device lab for the authorized USB workflow.

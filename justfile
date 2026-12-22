@@ -45,6 +45,11 @@ mobile-install-android abi="x86_64":
 mobile-ios-sim-core *args:
 	scripts/mobile-ios-sim-core.sh {{args}}
 
+# Build an unsigned .ipa for a physical iPhone on Linux, into target/ios-ipa/
+# (docs/core/mobile-development.mdx, "Unsigned build for a device on Linux"). --no-core skips Rust.
+mobile-ios-ipa *args:
+	scripts/mobile-ios-ipa.sh {{args}}
+
 # Build the standard test corpus (docs/core/test-corpus.mdx). profile: small, standard or large.
 test-corpus profile="standard":
 	python3 scripts/test-corpus/corpus.py build test-corpus/WingDriveCorpus --profile {{profile}}

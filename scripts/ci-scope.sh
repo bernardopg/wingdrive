@@ -29,7 +29,7 @@ changed=$(cat)
 rust_files=$(printf '%s\n' "$changed" \
 	| grep -vE '^(\.tasks/|docs/|\.claude/|packages/|apps/web/|apps/tauri/(src|public)/|apps/tauri/[^/]+$|scripts/release/|website/)' \
 	| grep -vE '^\.github/(workflows/(website|coverage|crowdin|discord|labeler|auto-merge|stack-merge|trufflehog|codeql)\.yml|dependabot\.yml)$' \
-	| grep -vE '^(justfile$|scripts/mobile-ios-sim-core\.sh$|scripts/coverage-|scripts/tests/)' \
+	| grep -vE '^(justfile$|scripts/mobile-ios-(sim-core|ipa)\.sh$|scripts/coverage-|scripts/tests/)' \
 	| grep -vE '^apps/mobile/' \
 	| grep -vE '\.(md|mdx)$|^(LICENSE|bun\.lock|package\.json)$' \
 	| grep -v '^$' || true)
