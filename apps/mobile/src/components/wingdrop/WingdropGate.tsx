@@ -1,0 +1,185 @@
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { AppState, Modal, Platform } from "react-native";
+import { FullWindowOverlay } from "react-native-screens";
+import { useRouter } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
+import type { WingdropIncoming } from "@wingdrive/ts-client";
+import type { Event } from "@wingdrive/ts-client/generated/types";
+import { useCoreAction, useCoreQuery, useWingDriveClient } from "../../client";
+import { useJobs } from "../../hooks/useJobs";
+import { useWingdropStore } from "../../stores/wingdrop";
+import { discardAllStages, discardStage } from "./pickedFiles";
+import { INCOMING_QUERY_KEY, PEERS_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
+import { incomingNotices, offerToPrompt, SEND_JOB, sendNotice, sendResult } from "./wingdropLogic";
+import { WingdropNotice } from "./WingdropNotice";
+import { WingdropOfferSheet } from "./WingdropOfferSheet";
+
+/** Above every screen. On iOS a second `Modal` cannot open over one that is already presented. */
+function Overlay({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+	if (Platform.OS === "ios") return <FullWindowOverlay>{children}</FullWindowOverlay>;
+	return (
+		<Modal transparent animationType="fade" onRequestClose={onBack}>
+			{children}
+		</Modal>
+	);
+}
+
+const EVENT_TYPES = [
+	"WingdropOffered",
+	"WingdropUpdated",
+	"WingdropTrustChanged",
+	"JobCompleted",
+	"JobFailed",
+	"JobCancelled",
+];
+
+/**
+ * Receives Wingdrop on every screen: asks about offers, says how drops ended and removes the copies
+ * made for sends. Mounted once, next to the navigator.
+ *
+ * The core's list of received drops is the only source of what is pending. Events just say when to
+ * read it again, and so does returning to the app, because events sent while it was suspended are lost.
+ */
+export function WingdropGate() {
+	const router = useRouter();
+	const client = useWingDriveClient();
+	const queryClient = useQueryClient();
+	const { data: drops } = useWingdropIncoming();
+	const { data: config } = useCoreQuery("config.app.get", null);
+	const { mutateAsync: respond } = useCoreAction("network.wingdrop.respond");
+	const { jobs, isLoading: jobsLoading, error: jobsError } = useJobs();
+	const snoozed = useWingdropStore((state) => state.snoozed);
+	const sent = useWingdropStore((state) => state.sent);
+	const results = useWingdropStore((state) => state.results);
+	const notice = useWingdropStore((state) => state.notices[0]);
+
+	const refresh = useCallback(
+		() => queryClient.invalidateQueries({ queryKey: INCOMING_QUERY_KEY }),
+		[queryClient],
+	);
+
+	useEffect(() => () => useWingdropStore.getState().reset(), []);
+
+	useEffect(() => {
+		const subscription = AppState.addEventListener("change", (state) => {
+			if (state === "active") void refresh();
+		});
+		return () => subscription.remove();
+	}, [refresh]);
+
+	useEffect(() => {
+		let unsubscribe: (() => void) | undefined;
+		let cancelled = false;
+		const handle = (event: Event) => {
+			if (typeof event !== "object") return;
+			const { endSend } = useWingdropStore.getState();
+			if ("WingdropOffered" in event || "WingdropUpdated" in event) {
+				void refresh();
+			} else if ("WingdropTrustChanged" in event) {
+				void queryClient.invalidateQueries({ queryKey: PEERS_QUERY_KEY });
+			} else if ("JobCompleted" in event && event.JobCompleted.job_type === SEND_JOB) {
+				endSend(event.JobCompleted.job_id, { status: "completed" });
+			} else if ("JobFailed" in event && event.JobFailed.job_type === SEND_JOB) {
+				endSend(event.JobFailed.job_id, { status: "failed", error: event.JobFailed.error });
+			} else if ("JobCancelled" in event && event.JobCancelled.job_type === SEND_JOB) {
+				endSend(event.JobCancelled.job_id, { status: "cancelled" });
+			}
+		};
+		const subscribe = async () => {
+			try {
+				const unsub = await client.subscribeFiltered({ event_types: EVENT_TYPES }, handle);
+				if (cancelled) unsub();
+				else unsubscribe = unsub;
+			} catch {
+				// Polling and foreground refresh still cover a missing event stream.
+			}
+			// An offer can arrive between the first read and the subscription.
+			if (!cancelled) void refresh();
+		};
+		void subscribe();
+		return () => {
+			cancelled = true;
+			unsubscribe?.();
+		};
+	}, [client, queryClient, refresh]);
+
+	const previousDrops = useRef<WingdropIncoming[] | undefined>(undefined);
+	useEffect(() => {
+		if (!drops) return;
+		const completed = new Set(previousDrops.current?.filter((drop) => drop.state === "completed").map((drop) => drop.offer.id));
+		if (drops.some((drop) => drop.state === "completed" && !completed.has(drop.offer.id))) {
+			void queryClient.invalidateQueries({ queryKey: ["query:files.directory_listing"] });
+		}
+		useWingdropStore.getState().notify(incomingNotices(previousDrops.current, drops));
+		previousDrops.current = drops;
+	}, [drops, queryClient]);
+
+	// Says how each send ended, once, and removes the copies it was made from.
+	const reported = useRef(new Set<string>());
+	useEffect(() => {
+		for (const [jobId, drop] of Object.entries(sent)) {
+			if (reported.current.has(jobId)) continue;
+			const result = sendResult(jobs.find((job) => job.id === jobId), results[jobId]);
+			if (!result) continue;
+			reported.current.add(jobId);
+			const store = useWingdropStore.getState();
+			if (!results[jobId]) store.endSend(jobId, result);
+			if (drop.stage) {
+				discardStage(drop.stage);
+				store.clearStage(jobId);
+			}
+			const ended = sendNotice(jobId, drop, result);
+			if (ended) store.notify([ended]);
+		}
+	}, [jobs, results, sent]);
+
+	// The background service can keep a send alive after the interface restarts.
+	const swept = useRef(false);
+	useEffect(() => {
+		if (swept.current || jobsLoading || jobsError) return;
+		swept.current = true;
+		const sending = jobs.some(
+			(job) => job.name === SEND_JOB && !["completed", "failed", "cancelled"].includes(job.status),
+		);
+		if (!sending && Object.keys(useWingdropStore.getState().sent).length === 0) discardAllStages();
+	}, [jobs, jobsError, jobsLoading]);
+
+	const prompt = offerToPrompt(drops, snoozed);
+	const answer = async (dropId: string, accept: boolean) => {
+		try {
+			await respond({ drop_id: dropId, accept });
+		} finally {
+			// Awaited, so the sheet stays until the list no longer has the offer waiting.
+			await refresh();
+		}
+	};
+	const dismissNotice = useCallback(() => {
+		if (notice) useWingdropStore.getState().dismissNotice(notice.id);
+	}, [notice]);
+
+	return (
+		<>
+			{notice && (
+				<WingdropNotice
+					notice={notice}
+					onDismiss={dismissNotice}
+					onOpen={() => {
+						dismissNotice();
+						router.navigate("/network");
+					}}
+				/>
+			)}
+			{prompt && (
+				<Overlay onBack={() => useWingdropStore.getState().snooze(prompt.offer.id)}>
+					<WingdropOfferSheet
+						key={prompt.offer.id}
+						offer={prompt.offer}
+						destination={config?.wingdrop.effective_destination}
+						onAnswer={(accept) => answer(prompt.offer.id, accept)}
+						onLater={() => useWingdropStore.getState().snooze(prompt.offer.id)}
+					/>
+				</Overlay>
+			)}
+		</>
+	);
+}

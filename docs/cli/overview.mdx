@@ -375,6 +375,10 @@ wing devices rename --slug office
 wing network wingdrop send <device-id> ./report.pdf ~/Pictures/trip
 wing network wingdrop pending
 wing network wingdrop accept <drop-id>
+wing network wingdrop incoming                          # Waiting, arriving and recently ended
+wing network wingdrop peers                             # Which devices have permission to skip the prompt
+wing network wingdrop trust <device-id>                 # Let this device skip the prompt
+wing network wingdrop untrust <device-id>
 
 # Remove paired device (the other device, if online, drops the pairing too)
 wing network revoke <device-id>

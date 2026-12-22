@@ -2,6 +2,7 @@ import { Pause, Play, X, CaretDown } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import type { JobRenderer, JobRendererProps } from "./index";
 import { getJobDisplayName, getJobSubtext } from "../types";
+import { useWingdropFailure } from "../hooks/useWingdropFailure";
 import { useTranslation } from "../../../i18n";
 
 /**
@@ -23,7 +24,8 @@ function GenericCardContent({
 }: JobRendererProps) {
 	const { t } = useTranslation("dialogs");
 	const displayName = getJobDisplayName(job);
-	const subtext = getJobSubtext(job);
+	const failure = useWingdropFailure(job);
+	const subtext = failure ?? getJobSubtext(job);
 
 	return (
 		<>
@@ -81,7 +83,8 @@ function GenericCardContent({
 			{/* Row 2: Subtext */}
 			<div className="min-h-0">
 				<span
-					className="text-[10px] text-ink-dull max-w-[200px] truncate block"
+					className="text-[10px] text-ink-dull truncate block"
+					title={subtext}
 					style={{ opacity: 0.7 }}
 				>
 					{subtext}

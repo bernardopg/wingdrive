@@ -50,6 +50,24 @@ function setup(libraryId: string | null) {
 }
 
 describe('useLibraryQuery enabled', () => {
+	it('starts already mounted job queries on the first selection and clears them on logout', async () => {
+		const {client, transport, wrapper} = setup(null);
+		const {result} = renderHook(() => ({
+			list: useLibraryQuery({type: 'jobs.list', input: {status: null}}),
+			group: useLibraryQueries('jobs.list', [{status: 'running'}]),
+		}), {wrapper});
+		expect(transport.requests).toHaveLength(0);
+		act(() => client.setCurrentLibrary('first'));
+		await waitFor(() => expect(result.current.list.isSuccess && result.current.group[0].isSuccess).toBe(true));
+		expect(transport.requests).toHaveLength(2);
+		act(() => client.setCurrentLibrary('second', false));
+		await waitFor(() => expect(transport.requests).toHaveLength(4));
+		expect(transport.requests[3]).toMatchObject({Query: {library_id: 'second'}});
+		act(() => client.clearCurrentLibrary());
+		expect(result.current.list.data).toBeUndefined();
+		expect(result.current.group[0].data).toBeUndefined();
+	});
+
 	it('stays idle without a library even when the caller passes enabled: true', async () => {
 		const {transport, wrapper} = setup(null);
 		const {result} = renderHook(() => useLibraryQuery({type: 'jobs.list', input: {status: null}}, {enabled: true}), {

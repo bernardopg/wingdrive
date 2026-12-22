@@ -28,8 +28,10 @@ import type {
 } from '@wingdrive/ts-client';
 import {Tooltip, CircleButton} from '@wingdrive/primitives';
 import clsx from 'clsx';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState, type MouseEventHandler} from 'react';
 import {JobCard} from '../../components/JobManager/components/JobCard';
+import {DeviceMenuButton} from '../../components/Devices/DeviceMenuButton';
+import {useDeviceActions} from '../../components/Devices/useDeviceActions';
 import {useJobsContext} from '../../components/JobManager/hooks/JobsContext';
 import {useTranslation} from '../../i18n';
 import {
@@ -86,6 +88,7 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 	const [selectedLocationId, setSelectedLocationId] = useState<string | null>(
 		null
 	);
+	const actions = useDeviceActions();
 
 	// Fetch all volumes using normalized cache
 	const {data: volumesData, isLoading: volumesLoading} = useNormalizedQuery<
@@ -232,6 +235,7 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 						<DeviceCard
 							key={device.id}
 							device={device}
+							onMenu={device.is_current ? undefined : actions.onMenuButton(device)}
 							volumes={deviceVolumes}
 							jobs={deviceJobs}
 							locations={deviceLocations}
@@ -338,6 +342,8 @@ function ConnectionBadge({method, online, current, icon: customIcon, color: cust
 }
 
 interface DeviceCardProps {
+	/** Opens the device's menu; absent for this device. */
+	onMenu?: MouseEventHandler<HTMLElement>;
 	device?: DeviceWithConnection;
 	volumes: Volume[];
 	jobs: JobListItem[];
@@ -350,6 +356,7 @@ interface DeviceCardProps {
 
 function DeviceCard({
 	device,
+	onMenu,
 	volumes,
 	jobs,
 	locations,
@@ -470,6 +477,13 @@ function DeviceCard({
 							)}
 						</div>
 					</div>
+					{onMenu && (
+						<DeviceMenuButton
+							name={deviceName}
+							onClick={onMenu}
+							className="text-ink-dull hover:bg-app-hover hover:text-ink"
+						/>
+					)}
 				</div>
 			</div>
 

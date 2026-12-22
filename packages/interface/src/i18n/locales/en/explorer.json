@@ -197,7 +197,8 @@
 		"sendWithWingdrop": "Send with Wingdrop",
 		"uploadToGooglePhotos": "Upload to Google Photos",
 		"openInBrowser": "Open in Browser",
-		"uploadFiles": "Upload Files Here…"
+		"uploadFiles": "Upload Files Here…",
+		"wingdropOffline": "{{name}} (offline)"
 	},
 	"sort": {
 		"dateTaken": "Date Taken",
@@ -601,7 +602,13 @@
 		"failed": "Wingdrop failed: {{error}}",
 		"sendCancelled": "Wingdrop cancelled",
 		"sent_one": "Sent {{count}} item to {{name}}",
-		"sent_other": "Sent {{count}} items to {{name}}"
+		"sent_other": "Sent {{count}} items to {{name}}",
+		"offering": "Offering files to {{name}}…",
+		"sending_one": "Sending {{count}} item to {{name}}…",
+		"sending_other": "Sending {{count}} items to {{name}}…",
+		"cancel": "Cancel",
+		"cancelFailed": "Could not cancel the transfer",
+		"stillRunning": "The transfer to {{name}} is still running. Follow it in the job list."
 	},
 	"filterBar": {
 		"placeholder": "Filter this folder",

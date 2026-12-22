@@ -52,7 +52,8 @@
 		"volumes": "Volumes",
 		"trash": "Lixeira",
 		"settings": "Configurações",
-		"customize": "Personalizar"
+		"customize": "Personalizar",
+		"toolbar": "Ferramentas da biblioteca"
 	},
 	"groups": {
 		"title": "Grupos",
@@ -143,7 +144,22 @@
 			"offlineDescription": "O dispositivo está desconectado",
 			"thisDevice": "Este dispositivo",
 			"thisDeviceDescription": "Este é seu dispositivo atual"
-		}
+		},
+		"actions": "Ações de {{name}}",
+		"sendFiles": "Enviar arquivos com Wingdrop…",
+		"sendFilesOffline": "Enviar arquivos com Wingdrop (desconectado)",
+		"chooseFiles": "Escolha os arquivos para enviar a {{name}}",
+		"pickFailed": "Não foi possível abrir o seletor de arquivos: {{error}}",
+		"acceptAutomatically": "Aceitar os arquivos dele automaticamente…",
+		"askBeforeAccepting": "Perguntar antes de aceitar os arquivos dele",
+		"unpairTitle": "Desparear {{name}}?",
+		"unpairBody": "Este dispositivo e {{name}} deixam de se conectar. {{name}} continua na lista da biblioteca. Para conectar de novo, pareie os dois outra vez.",
+		"removeTitle": "Remover {{name}} completamente?",
+		"removeBody": "Isso encerra o pareamento e remove {{name}} da sua biblioteca. Os arquivos guardados em {{name}} não são excluídos.",
+		"unpaired": "{{name}} não está mais pareado",
+		"removed": "{{name}} foi removido",
+		"peerNotTold": "Não foi possível avisar {{name}}, que ainda pode mostrar este dispositivo como pareado. Despareie lá também.",
+		"revokeFailed": "Não foi possível remover {{name}}: {{error}}"
 	},
 	"volumes": {
 		"loading": "Carregando volumes...",
@@ -471,5 +487,11 @@
 			"none": "Não aplicado neste sistema: a lista é o que o registro revisou, e o adaptador poderia alcançar mais. Instale adaptadores em que você confia.",
 			"unavailable": "Os adaptadores rodam isolados com o bubblewrap, que falta ou está bloqueado aqui. Instale o pacote bubblewrap para usar adaptadores."
 		}
+	},
+	"panels": {
+		"resizeSidebar": "Redimensionar barra lateral",
+		"resizeInspector": "Redimensionar painel de detalhes",
+		"width": "{{width}} pixels",
+		"resizeHint": "Arraste para redimensionar · clique duas vezes para restaurar"
 	}
 }

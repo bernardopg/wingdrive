@@ -1,14 +1,14 @@
 ---
 id: COV-07
 title: "Measure desktop shell, IPC and undo behavior"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: COV-00
 priority: Medium
 milestone: M3
 sprint: S13
 tags: [coverage, testing, desktop, partial]
-last_updated: 2026-12-21
+last_updated: 2026-12-22
 whitepaper: Section 6.3
 depends_on: [COV-01]
 ---
@@ -23,7 +23,7 @@ Resume from the evidence below. This work was partially complete in S06 and is q
 
 ## Acceptance test
 
-- [x] Exercise denied IPC, interrupted undo and unavailable daemon startup. Publish uncovered production lines against the 100% target.
+- [x] Exercise denied IPC, interrupted undo and unavailable daemon startup. Publish uncovered production lines against the 95% target.
 
 ## Engineering notes and existing criteria
 
@@ -44,14 +44,14 @@ COV-02. Escopo, metas e ordem em [README.md](README.md).
 ## Acceptance Criteria
 
 - [x] Desktop apps/tauri atingiu as metas intermediárias de 60% e 75%.
-- [ ] Desktop apps/tauri atinge 100% de linhas instrumentadas na medição completa.
+- [ ] Desktop apps/tauri atinge 95% de linhas instrumentadas na medição completa.
 - [x] Undo nunca sobrescreve dados criados depois da operação original.
 - [x] Testes sem display rodam no CI; evidência Tauri/Linux cobre integrações reais e M3 registra macOS/Windows pendentes.
 
 ## Reabertura da meta de cobertura
 
-O trabalho de 13 de novembro cumpriu a meta anterior do shell desktop. A meta vigente de 100%
-continua aberta. O relatório Linux tem 8.035/8.910 linhas cobertas (90,2%). A validação COV-12
+O trabalho de 13 de novembro cumpriu a meta anterior do shell desktop. A meta de 100% daquela data
+ficou aberta e foi substituída em 2026-12-22 por 95%, com piso de 92%. O relatório Linux tem 8.035/8.910 linhas cobertas (90,2%). A validação COV-12
 registra o SHA, a coleta e as 875 linhas que faltam na medição.
 
 ## GTK clipboard coverage 2026-11-19
@@ -524,8 +524,8 @@ uncovered here. CI reported 8,035 / 8,910 (90.2%) on a different scope.
 | `src-tauri/src/notifications.rs` | 20 | 18 |
 | `src-tauri/src/gvfs.rs` | 19 | 12 |
 | `src-tauri/src/file_chooser/portal.rs` | 16 | 4 |
-| `crates/file-opening-linux/src/lib.rs` | 16 | 9 |
-| `crates/file-opening-linux/src/desktop_entry.rs` | 12 | 4 |
+| `apps/tauri/crates/file-opening-linux/src/lib.rs` | 16 | 9 |
+| `apps/tauri/crates/file-opening-linux/src/desktop_entry.rs` | 12 | 4 |
 | `src-tauri/src/files.rs` | 14 | 11 |
 | `src-tauri/src/network_discovery.rs` | 10 | 6 |
 
@@ -598,3 +598,10 @@ legacy_sync_timestamp_survives_sqlite_and_rpc resumed_undo_skips_completed_rows`
 Both passed without warnings. The initial core unit build ended with
 signal 15 before running tests. The timestamp test now uses the public
 logger in the existing integration suite.
+
+## Planning review, 2026-12-22
+
+[Coverage run 51063379316](https://github.com/bernardopg/wingdrive/actions/runs/51063379316) on `main` at `dc579357f` (3.17.0)
+passed the ratchet: core 79.2%, desktop 92.1% (7,042/7,649), CLI 95.2%, server 91.7%, mobile 85.2%.
+Owner decision of 2026-12-22: the desktop floor is 92% and its target is 95%. This replaces the earlier 100% target. The criterion stays open: 95% of 7,649 lines is 7,267, so 225 more
+lines need coverage. Parked as To Do so the two active slots go to Wingdrop. All other items are checked.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { screen } from "../../../__fixtures__/screenTest";
+import { router, screen } from "../../../__fixtures__/screenTest";
 import { registerScreenTest, queries, queryNormalized } from "../../../__fixtures__/screenClient";
 
 registerScreenTest();
@@ -22,5 +22,15 @@ describe("Browse devices", () => {
 		expect(queryNormalized).toHaveBeenCalledWith(expect.objectContaining({
 			query: "devices.list", refetchInterval: DEVICE_STATUS_REFRESH_MS,
 		}));
+	});
+	test("a tap browses the device and a long press opens its details", async () => {
+		queries.set("devices.list", { data: [{ id: "desk", name: "Desk", is_connected: true }] });
+		await screen.render(<DevicesGroup />);
+		await screen.press("Desk");
+		expect(router.push).toHaveBeenLastCalledWith({
+			pathname: "/explorer", params: { type: "view", view: "device", id: "desk" },
+		});
+		await screen.longPress("Desk");
+		expect(router.push).toHaveBeenLastCalledWith({ pathname: "/device", params: { id: "desk" } });
 	});
 });

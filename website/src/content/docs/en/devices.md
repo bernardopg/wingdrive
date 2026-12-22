@@ -85,6 +85,35 @@ Wingdrop sends files to a paired device:
 ```bash
 wing network wingdrop send <device-id> ./photo.jpg
 ```
+
+### Receive from a paired device
+
+Keep WingDrive open on the receiving phone. The sender waits for your answer before sending file contents. Check the name, file count and size. Accept or decline within five minutes. If you miss the prompt, bring the app to the foreground and check incoming transfers. After expiry, start a new offer.
+
+On desktop and web, press Esc to dismiss the prompt without declining. Select **Review** in Received files before the offer expires.
+
+For a headless receiver, list the offers and accept only the matching ID.
+
+```bash
+wing network wingdrop pending
+wing network wingdrop accept <drop-id>
+wing network wingdrop incoming
+```
+
+### Trust one sender
+
+On the **receiving** device, enable automatic acceptance only for devices you control. Anyone using that sender can then save files without a prompt. Leave global automatic acceptance off if you want other senders to ask. Check the current policy, grant permission, or revoke it with the corresponding command.
+
+```bash
+wing network wingdrop peers
+wing network wingdrop trust <device-id>
+wing network wingdrop untrust <device-id>
+```
+
+Check `wingdrop-auto-accept` with `wing settings show`. If enabled, every paired device can send without a prompt, even after `untrust`. Run `wing settings set --wingdrop-auto-accept false` to use individual permissions.
+
+Revocation applies to future offers. Cancel an active transfer separately. Pairing a device again requires a new grant. One-time LAN invitations still require confirmation.
+
 ### Send one file without pairing
 
 Open Wingdrop from the paper plane in the desktop sidebar. Connect both computers to the same private IPv4 network and select it on each computer.

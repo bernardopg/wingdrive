@@ -12,3 +12,4 @@ export { SettingsToggle } from "./SettingsToggle";
 export { SettingsOption } from "./SettingsOption";
 export { SettingsSlider } from "./SettingsSlider";
 export { SettingsList } from "./SettingsList";
+export { ProgressBar } from "./ProgressBar";

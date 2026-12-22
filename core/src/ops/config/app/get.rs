@@ -217,6 +217,7 @@ impl From<&AppConfig> for AppConfigOutput {
 				destination: config.wingdrop.destination.clone(),
 				effective_destination: crate::service::wingdrop::destination_root(
 					config.wingdrop.destination.as_deref(),
+					&config.data_dir,
 				),
 			},
 		}

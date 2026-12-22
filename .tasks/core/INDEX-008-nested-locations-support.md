@@ -5,7 +5,7 @@ status: To Do
 assignee: bernardopg
 priority: Medium
 tags: [indexing, locations, architecture, sync]
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 parent: INDEX-000
 related_tasks: [CORE-001, LSYNC-010, LOC-000]
 milestone: M6
@@ -463,7 +463,7 @@ if let Some(parent_location) = find_parent_location(&path, db).await? {
 **Files**:
 
 - `core/src/service/watcher/mod.rs`
-- `core/src/service/watcher/worker.rs`
+- `core/src/service/watcher/service.rs`
 
 **Tasks**:
 
@@ -476,7 +476,7 @@ if let Some(parent_location) = find_parent_location(&path, db).await? {
 
 **Files**:
 
-- `core/src/ops/locations/delete/action.rs` (or manager)
+- `core/src/ops/locations/remove/action.rs` (or manager)
 
 **Tasks**:
 
@@ -855,8 +855,8 @@ Photos (/Users/jamespine/Pictures)
 
 - `core/src/location/manager.rs`
 - `core/src/service/watcher/mod.rs`
-- `core/src/service/watcher/worker.rs`
-- `core/src/ops/locations/delete/action.rs`
+- `core/src/service/watcher/service.rs`
+- `core/src/ops/locations/remove/action.rs`
 
 **New files**:
 
@@ -869,3 +869,7 @@ Photos (/Users/jamespine/Pictures)
 - **Dynamic nesting**: Auto-detect and suggest nested locations
 - **Cross-device virtual views**: Read-only "nested" views of remote device locations
 - **Location templates**: Predefined nesting structures for common use cases
+
+## Planning review, 2026-12-22
+
+Corrected two source paths that moved. No code for nested locations was found in `core/src/location` or `core/src/ops/locations`.

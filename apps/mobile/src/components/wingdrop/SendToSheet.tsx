@@ -1,0 +1,28 @@
+import { DeviceMobile } from "phosphor-react-native";
+import { useTranslation } from "react-i18next";
+import { useCoreQuery } from "../../client";
+import { ActionsSheet } from "../ActionsSheet";
+import { localFile, useWingdropSend } from "./useWingdropSend";
+
+/** Asks which connected device gets a file or folder of this phone. */
+export function SendToSheet({ path, name, onClose }: { path: string; name: string; onClose: () => void }) {
+	const { t } = useTranslation("common");
+	const { send } = useWingdropSend();
+	const { data, error } = useCoreQuery("network.devices.list", { connectedOnly: true }, { refetchInterval: 5000 });
+	const devices = [...(data?.devices ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+	const empty = data ? "No paired device is connected" : error ? error.message : "Loading";
+
+	return (
+		<ActionsSheet
+			title={t("Send {{name}} to", { name })}
+			note={devices.length === 0 ? empty : undefined}
+			actions={devices.map((device) => ({
+				key: device.id,
+				label: device.name,
+				icon: <DeviceMobile size={22} color="hsl(235, 10%, 55%)" weight="bold" />,
+				onPress: () => void send(device, [localFile(path)]),
+			}))}
+			onClose={onClose}
+		/>
+	);
+}

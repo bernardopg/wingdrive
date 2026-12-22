@@ -10,9 +10,11 @@ use super::job::WingdropSendJob;
 use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
 use crate::infra::action::{error::ActionError, CoreAction, LibraryAction, ValidationResult};
+use crate::infra::event::Event;
 use crate::infra::job::handle::JobReceipt;
-use crate::infra::query::{CoreQuery, QueryResult};
-use crate::service::wingdrop::{self, WingdropMessage, WingdropOffer, WingdropStatus};
+use crate::infra::query::{CoreQuery, QueryError, QueryResult};
+use crate::service::network::{device::PairedPeer, NetworkingService};
+use crate::service::wingdrop::{self, WingdropIncoming, WingdropOffer, WingdropStatus};
 
 /// Input for sending files to a paired device
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -128,51 +130,47 @@ impl CoreAction for WingdropRespondAction {
 
 	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
 		let drop_id = self.input.drop_id;
-		let state = &context.wingdrop;
-		let (sender, destinations, status) = if self.input.accept {
-			let root = crate::config::AppConfig::load_from(&context.data_dir)
-				.ok()
-				.and_then(|config| config.wingdrop.destination);
-			let root = wingdrop::destination_root(root.as_deref());
-			let (sender, paths) = state
-				.accept(drop_id, &root)
-				.map_err(|e| ActionError::Internal(e.to_string()))?;
-			let paths: Vec<String> = paths
-				.iter()
-				.map(|p| p.to_string_lossy().into_owned())
-				.collect();
-			(sender, paths, WingdropStatus::Accepted)
-		} else {
+		let state = context.wingdrop.clone();
+		if !self.input.accept {
 			let sender = state
 				.decline(drop_id)
 				.map_err(|e| ActionError::Internal(e.to_string()))?;
-			(sender, Vec::new(), WingdropStatus::Declined)
-		};
-
-		if let Err(error) = wingdrop::send_decision(
-			&context,
-			sender,
-			drop_id,
-			self.input.accept,
-			destinations.clone(),
-		)
-		.await
-		{
-			// The sender cannot be told, so nothing will arrive; free what was reserved.
-			state.cancel_incoming(drop_id, None);
-			wingdrop::emit_status(
-				&context.events,
-				drop_id,
-				WingdropStatus::Cancelled {
-					reason: Some(error.clone()),
-				},
-			);
-			return Err(ActionError::Internal(format!(
-				"Could not reach the sending device: {error}"
-			)));
+			wingdrop::emit_status(&context.events, drop_id, WingdropStatus::Declined);
+			// Declined here whether the sender hears it or not; its offer
+			// expires on its side too.
+			tokio::spawn(async move {
+				if let Err(error) =
+					wingdrop::send_decision(&context, sender, drop_id, false, Vec::new()).await
+				{
+					tracing::warn!(%drop_id, %error, "Could not tell the sender a Wingdrop was declined");
+				}
+			});
+			return Ok(WingdropRespondOutput {
+				destinations: Vec::new(),
+			});
 		}
-		wingdrop::emit_status(&context.events, drop_id, status);
-		Ok(WingdropRespondOutput { destinations })
+
+		let config = crate::config::AppConfig::load_from(&context.data_dir)
+			.map_err(|e| ActionError::Internal(format!("Could not read the settings: {e}")))?;
+		let root =
+			wingdrop::destination_root(config.wingdrop.destination.as_deref(), &context.data_dir);
+		let (sender, paths) = tokio::task::spawn_blocking(move || state.accept(drop_id, &root))
+			.await
+			.map_err(|e| ActionError::Internal(e.to_string()))?
+			.map_err(|e| ActionError::Internal(e.to_string()))?;
+		// Before the sender knows, as a small drop completes right after.
+		wingdrop::emit_status(&context.events, drop_id, WingdropStatus::Accepted);
+		wingdrop::confirm_accepted(&context, sender, drop_id, &paths, &[])
+			.await
+			.map_err(|e| {
+				ActionError::Internal(format!("Could not answer the sending device: {e}"))
+			})?;
+		Ok(WingdropRespondOutput {
+			destinations: paths
+				.iter()
+				.map(|p| p.to_string_lossy().into_owned())
+				.collect(),
+		})
 	}
 
 	fn action_kind(&self) -> &'static str {
@@ -208,27 +206,12 @@ impl CoreAction for WingdropCancelAction {
 		let Some(sender) = context.wingdrop.incoming_sender(drop_id) else {
 			return Ok(WingdropCancelOutput { cancelled: false });
 		};
-		context.wingdrop.cancel_incoming(drop_id, None);
 		let reason = Some("Cancelled by the receiving device".to_string());
-		// Best effort: the sender also stops when its next file is refused.
-		if let Err(error) = wingdrop::send_message(
-			&context,
-			sender,
-			WingdropMessage::Cancelled {
-				drop_id,
-				reason: reason.clone(),
-			},
-		)
-		.await
-		{
-			tracing::warn!(%drop_id, %error, "Could not tell the sender a Wingdrop was cancelled");
+		let cancelled = wingdrop::cancel(&context, drop_id, reason.clone()).await;
+		if cancelled {
+			wingdrop::notify_cancelled(&context, sender, drop_id, reason);
 		}
-		wingdrop::emit_status(
-			&context.events,
-			drop_id,
-			WingdropStatus::Cancelled { reason },
-		);
-		Ok(WingdropCancelOutput { cancelled: true })
+		Ok(WingdropCancelOutput { cancelled })
 	}
 
 	fn action_kind(&self) -> &'static str {
@@ -260,7 +243,179 @@ impl CoreQuery for WingdropPendingQuery {
 	}
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropIncomingInput;
+
+/// Drops waiting or arriving, then the last ones that ended, newest first.
+/// For clients that were not listening when the events were sent.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropIncomingQuery;
+
+impl CoreQuery for WingdropIncomingQuery {
+	type Input = WingdropIncomingInput;
+	type Output = Vec<WingdropIncoming>;
+
+	fn from_input(_input: Self::Input) -> QueryResult<Self> {
+		Ok(Self)
+	}
+
+	async fn execute(
+		self,
+		context: Arc<CoreContext>,
+		_session: crate::infra::api::SessionContext,
+	) -> QueryResult<Self::Output> {
+		Ok(context.wingdrop.incoming_drops())
+	}
+}
+
+/// A paired device and whether its offers skip the prompt
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct WingdropPeer {
+	pub device_id: Uuid,
+	pub device_name: String,
+	pub is_connected: bool,
+	/// Whether offers of this device are accepted without asking. The
+	/// `wingdrop_auto_accept` setting covers every device regardless.
+	pub auto_accept: bool,
+	pub auto_accept_since: Option<crate::timestamp::Timestamp>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropPeersInput;
+
+/// Every paired device, by name
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropPeersQuery;
+
+impl CoreQuery for WingdropPeersQuery {
+	type Input = WingdropPeersInput;
+	type Output = Vec<WingdropPeer>;
+
+	fn from_input(_input: Self::Input) -> QueryResult<Self> {
+		Ok(Self)
+	}
+
+	async fn execute(
+		self,
+		context: Arc<CoreContext>,
+		_session: crate::infra::api::SessionContext,
+	) -> QueryResult<Self::Output> {
+		let Some(networking) = context.get_networking().await else {
+			return Ok(Vec::new());
+		};
+		let paired = networking.device_registry().read().await.paired_peers();
+		let mut peers = Vec::with_capacity(paired.len());
+		for peer in paired {
+			let auto_accept_since = context
+				.wingdrop
+				.trust
+				.read(&context.key_manager)
+				.await
+				.map_err(|e| QueryError::Internal(format!("Could not read the trust list: {e}")))?
+				.since(&peer);
+			peers.push(describe_peer(&networking, peer, auto_accept_since).await);
+		}
+		Ok(peers)
+	}
+}
+
+async fn describe_peer(
+	networking: &NetworkingService,
+	peer: PairedPeer,
+	auto_accept_since: Option<crate::timestamp::Timestamp>,
+) -> WingdropPeer {
+	let is_connected = match networking.endpoint() {
+		Some(endpoint) => {
+			networking
+				.device_registry()
+				.read()
+				.await
+				.is_node_connected(endpoint, peer.device_id)
+				.await
+		}
+		None => false,
+	};
+	WingdropPeer {
+		device_id: peer.device_id,
+		device_name: peer.device_name,
+		is_connected,
+		auto_accept: auto_accept_since.is_some(),
+		auto_accept_since,
+	}
+}
+
+/// Input for choosing whether a device has to ask
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropTrustInput {
+	/// A paired device
+	pub device_id: Uuid,
+	/// `true` saves everything it sends without asking
+	pub auto_accept: bool,
+}
+
+/// Lets a paired device send files without a prompt, or makes it ask again.
+/// The choice belongs to this device and ends with the pairing.
+pub struct WingdropTrustAction {
+	input: WingdropTrustInput,
+}
+
+impl CoreAction for WingdropTrustAction {
+	type Input = WingdropTrustInput;
+	type Output = WingdropPeer;
+
+	fn from_input(input: Self::Input) -> Result<Self, String> {
+		Ok(Self { input })
+	}
+
+	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
+		let WingdropTrustInput {
+			device_id,
+			auto_accept,
+		} = self.input;
+		let networking = context
+			.get_networking()
+			.await
+			.ok_or_else(|| ActionError::Internal("Networking is not running".to_string()))?;
+		let find = || async {
+			networking
+				.device_registry()
+				.read()
+				.await
+				.paired_peer(device_id)
+		};
+		let not_paired = || ActionError::Validation {
+			field: "device_id".to_string(),
+			message: "This device is not paired".to_string(),
+		};
+		let peer = find().await.ok_or_else(not_paired)?;
+		let since = context
+			.wingdrop
+			.trust
+			.set(&context.key_manager, &peer, auto_accept)
+			.await
+			.map_err(|e| ActionError::Internal(format!("Could not store the choice: {e}")))?;
+		if find().await.is_none() {
+			// Unpaired meanwhile, maybe after its grant was looked for.
+			wingdrop::forget_device(&context, device_id).await;
+			return Err(not_paired());
+		}
+		tracing::info!(%device_id, auto_accept, "Changed whether a device may skip the Wingdrop prompt");
+		context.events.emit(Event::WingdropTrustChanged {
+			device_id,
+			auto_accept,
+		});
+		Ok(describe_peer(&networking, peer, since).await)
+	}
+
+	fn action_kind(&self) -> &'static str {
+		"network.wingdrop.trust"
+	}
+}
+
 crate::register_library_action!(WingdropSendAction, "network.wingdrop.send");
 crate::register_core_action!(WingdropRespondAction, "network.wingdrop.respond");
 crate::register_core_action!(WingdropCancelAction, "network.wingdrop.cancel");
 crate::register_core_query!(WingdropPendingQuery, "network.wingdrop.pending");
+crate::register_core_query!(WingdropIncomingQuery, "network.wingdrop.incoming");
+crate::register_core_query!(WingdropPeersQuery, "network.wingdrop.peers");
+crate::register_core_action!(WingdropTrustAction, "network.wingdrop.trust");

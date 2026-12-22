@@ -1,11 +1,12 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import type { Device, Location, WingPath } from "@wingdrive/ts-client";
+import type { Device, File, Location, WingPath } from "@wingdrive/ts-client";
 import { alert, router, screen, screenQueryClient, setRouteParams } from "../../__fixtures__/screenTest";
-import { registerScreenTest, jobsHook, mutate, queries, queryNormalized, refetch, settleAction } from "../../__fixtures__/screenClient";
+import { registerScreenTest, jobsHook, mutate, mutateAsync, queries, queryNormalized, refetch, settleAction } from "../../__fixtures__/screenClient";
 import { nativeModule } from "../../__fixtures__/nativeModule";
 import { file, physical } from "../../__fixtures__/files";
 import { useFileClipboard } from "../../stores/fileClipboard";
+import { useWingdropStore } from "../../stores/wingdrop";
 
 registerScreenTest();
 
@@ -111,6 +112,26 @@ describe("Explorer screen", () => {
 		await screen.longPress("remote.pdf");
 		expect(nativeModule.openFile).toHaveBeenCalledTimes(1);
 		expect(screen.text()).not.toContain("Move to Trash");
+	});
+
+	test("sends a folder of this phone to a connected device, never something stored elsewhere", async () => {
+		queries.set("network.devices.list", { data: { devices: [desktop], total: 1, connected: 1 } });
+		mutateAsync.mockResolvedValueOnce({ id: "job" });
+		await showFolder(documents);
+		await screen.longPress("Albums");
+		await screen.press("Send with Wingdrop");
+		expect(screen.text()).toContain("Send Albums to");
+		await screen.press("Workstation");
+		expect(mutateAsync).toHaveBeenCalledWith("network.wingdrop.send", {
+			device_id: desktop.id, paths: [{ Physical: { device_slug: "local", path: "/Documents/Albums" } }],
+		});
+		useWingdropStore.getState().reset();
+
+		const zipped = file({ archive: { archive_path: "/Documents/a.zip", inner_path: "a.txt" } } as unknown as Partial<File>);
+		queries.set("files.directory_listing", { data: { files: [zipped] } });
+		await showFolder(documents);
+		await screen.longPress("report.pdf");
+		expect(screen.text()).not.toContain("Send with Wingdrop");
 	});
 
 	test("renames with the extension intact and creates a folder at the current path", async () => {

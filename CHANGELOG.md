@@ -3,6 +3,26 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+WingDrop shows when a transfer needs approval. You can let a specific paired device send files without a prompt and revoke that permission later.
+
+### Added
+
+- Review incoming transfers and manage trusted senders on mobile, desktop, web and the command line (#776).
+- Open a device profile from Network to check alerts, send files and change how you receive them (#776).
+- Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
+
+### Fixed
+
+- Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
+- Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).
+- Keep incoming files on the persistent data volume in new Docker deployments (#776).
+
+### Security
+
+- Check the pairing before processing file transfers and restrict each WingDrop sender to the names, sizes and file counts you approved (#776).
+
 ## 3.17.0 — 2026-12-22
 
 Find a file across your library, compare two folders before copying, or send one file over your local network. Android can now scan pairing codes on devices without Google Play Services.

@@ -80,7 +80,7 @@ export function JobsScreen() {
 						<div className="flex-shrink-0 w-24 text-right">
 							{t("ui.time")}
 						</div>
-						<div className="flex-shrink-0 w-20 text-right">
+						<div className="flex-shrink-0 w-24 text-right">
 							{t("ui.status")}
 						</div>
 					</div>

@@ -1491,6 +1491,11 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	drop_id: string,
 	status: WingdropStatus,
 } }) | 
+/**  Offers of a paired device are now accepted without asking, or no longer */
+({ WingdropTrustChanged: {
+	device_id: string,
+	auto_accept: boolean,
+} }) | 
 /**  A connected account changed: reconnected, disconnected, or needs reconnection. */
 ({ IntegrationAccountChanged: {
 	library_id: string,
@@ -5839,6 +5844,28 @@ export type WingdropConfigOutput = {
 	effective_destination: string,
 };
 
+/**  A drop this device receives or received, for clients that missed events. */
+export type WingdropIncoming = {
+	/**  A drop that ended keeps its first 100 items; the totals stay whole */
+	offer: WingdropOffer,
+	state: WingdropIncomingState,
+	/**  Why the drop was cancelled */
+	reason?: string | null,
+	/**  Where the items land, in offer order; empty until accepted */
+	destinations: string[],
+	/**  Files completely received and verified */
+	received_files: number,
+	/**  Bytes received so far, of `offer.total_bytes` */
+	received_bytes: number,
+};
+
+export type WingdropIncomingInput = null;
+
+/**  Where a drop this device receives stands. */
+export type WingdropIncomingState = 
+/**  Waiting for an answer on this device */
+"pending" | "receiving" | "completed" | "declined" | "expired" | "cancelled";
+
 /**  A top-level file or folder in an offer. */
 export type WingdropItem = {
 	/**  Name only, never a path */
@@ -5859,7 +5886,27 @@ export type WingdropOffer = {
 	total_bytes: number,
 	file_count: number,
 	expires_at: string,
+	/**
+	 *  Whether this device accepted the offer on arrival, so there is nothing
+	 *  to ask. Set by the receiver, whatever the sender claims.
+	 */
+	auto_accepted?: boolean,
 };
+
+/**  A paired device and whether its offers skip the prompt */
+export type WingdropPeer = {
+	device_id: string,
+	device_name: string,
+	is_connected: boolean,
+	/**
+	 *  Whether offers of this device are accepted without asking. The
+	 *  `wingdrop_auto_accept` setting covers every device regardless.
+	 */
+	auto_accept: boolean,
+	auto_accept_since?: string | null,
+};
+
+export type WingdropPeersInput = null;
 
 export type WingdropPendingInput = null;
 
@@ -5884,6 +5931,14 @@ export type WingdropSendInput = {
 
 /**  What became of a drop, as clients see it. */
 export type WingdropStatus = { status: "accepted" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; reason?: string | null } | { status: "completed"; paths: string[] };
+
+/**  Input for choosing whether a device has to ask */
+export type WingdropTrustInput = {
+	/**  A paired device */
+	device_id: string,
+	/**  `true` saves everything it sends without asking */
+	auto_accept: boolean,
+};
 
 export type WingsListOutput = {
 	wings: Wing[],
@@ -5920,6 +5975,7 @@ export type CoreAction =
   |  { type: 'network.sync_setup'; input: LibrarySyncSetupInput; output: LibrarySyncSetupOutput }
   |  { type: 'network.wingdrop.cancel'; input: WingdropCancelInput; output: WingdropCancelOutput }
   |  { type: 'network.wingdrop.respond'; input: WingdropRespondInput; output: WingdropRespondOutput }
+  |  { type: 'network.wingdrop.trust'; input: WingdropTrustInput; output: WingdropPeer }
   |  { type: 'services.updateConfig'; input: UpdateServicesInput; output: UpdateAppConfigOutput }
   |  { type: 'trash.purge'; input: TrashPurgeInput; output: TrashPurgeOutput }
   |  { type: 'trash.restore'; input: TrashRestoreInput; output: TrashRestoreOutput }
@@ -6040,6 +6096,8 @@ export type CoreQuery =
   |  { type: 'network.pair.vouching_session'; input: VouchingSessionInput; output: VouchingSessionOutput }
   |  { type: 'network.status'; input: NetworkStatusQueryInput; output: NetworkStatus }
   |  { type: 'network.sync_setup.discover'; input: DiscoverRemoteLibrariesInput; output: DiscoverRemoteLibrariesOutput }
+  |  { type: 'network.wingdrop.incoming'; input: WingdropIncomingInput; output: WingdropIncoming[] }
+  |  { type: 'network.wingdrop.peers'; input: WingdropPeersInput; output: WingdropPeer[] }
   |  { type: 'network.wingdrop.pending'; input: WingdropPendingInput; output: WingdropOffer[] }
   |  { type: 'services.getConfig'; input: GetServicesInput; output: ServiceConfigOutput }
   |  { type: 'trash.list'; input: TrashListInput; output: TrashListOutput }
@@ -6142,6 +6200,7 @@ export const WIRE_METHODS = {
     'network.sync_setup': 'action:network.sync_setup.input',
     'network.wingdrop.cancel': 'action:network.wingdrop.cancel.input',
     'network.wingdrop.respond': 'action:network.wingdrop.respond.input',
+    'network.wingdrop.trust': 'action:network.wingdrop.trust.input',
     'services.updateConfig': 'action:services.updateConfig.input',
     'trash.purge': 'action:trash.purge.input',
     'trash.restore': 'action:trash.restore.input',
@@ -6262,6 +6321,8 @@ export const WIRE_METHODS = {
     'network.pair.vouching_session': 'query:network.pair.vouching_session',
     'network.status': 'query:network.status',
     'network.sync_setup.discover': 'query:network.sync_setup.discover',
+    'network.wingdrop.incoming': 'query:network.wingdrop.incoming',
+    'network.wingdrop.peers': 'query:network.wingdrop.peers',
     'network.wingdrop.pending': 'query:network.wingdrop.pending',
     'services.getConfig': 'query:services.getConfig',
     'trash.list': 'query:trash.list',

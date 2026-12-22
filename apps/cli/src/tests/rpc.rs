@@ -1833,6 +1833,82 @@ async fn wingdrop_pending_handles_no_offers() {
 }
 
 #[tokio::test]
+async fn wingdrop_trust_and_untrust_change_one_device() {
+	for (command, auto_accept, since) in [
+		("trust", true, json!("2026-12-22T10:00:00Z")),
+		("untrust", false, json!(null)),
+	] {
+		let peer = json!({
+			"device_id": TAG, "device_name": "Phone", "is_connected": true,
+			"auto_accept": auto_accept, "auto_accept_since": since,
+		});
+		let (result, req) = run(
+			&["wing", "network", "wingdrop", command, TAG],
+			OutputFormat::Human,
+			vec![
+				listing(),
+				success("action:network.wingdrop.trust.input", None, peer.clone()),
+			],
+		)
+		.await;
+		result.unwrap();
+		assert_eq!(
+			req[1],
+			json!({"device_id": TAG, "auto_accept": auto_accept})
+		);
+
+		let (result, _) = run(
+			&["wing", "network", "wingdrop", "peers"],
+			OutputFormat::Human,
+			vec![
+				listing(),
+				success("query:network.wingdrop.peers", None, json!([peer])),
+			],
+		)
+		.await;
+		result.unwrap();
+	}
+}
+
+#[tokio::test]
+async fn wingdrop_incoming_lists_every_state() {
+	let drops: Vec<_> = [
+		"pending",
+		"receiving",
+		"completed",
+		"declined",
+		"expired",
+		"cancelled",
+	]
+	.iter()
+	.map(|state| {
+		json!({
+			"offer": {
+				"id": TAG, "from_device_id": TAG, "from_device_name": "Phone",
+				"items": [{"name": "a.txt", "is_dir": false, "size": 3, "file_count": 1}],
+				"total_bytes": 3, "file_count": 1,
+				"expires_at": "2026-12-22T10:00:00Z", "auto_accepted": false,
+			},
+			"state": state, "reason": null, "destinations": ["/inbox/a.txt"],
+			"received_files": 0, "received_bytes": 1,
+		})
+	})
+	.collect();
+	for output in [json!(drops), json!([])] {
+		let (result, _) = run(
+			&["wing", "network", "wingdrop", "incoming"],
+			OutputFormat::Human,
+			vec![
+				listing(),
+				success("query:network.wingdrop.incoming", None, output),
+			],
+		)
+		.await;
+		result.unwrap();
+	}
+}
+
+#[tokio::test]
 async fn wingdrop_cancel_forwards_drop_id() {
 	let (result, req) = run(
 		&["wing", "network", "wingdrop", "cancel", TAG],

@@ -6,7 +6,7 @@ assignee: bernardopg
 parent: CORE-008
 priority: Medium
 tags: [core, vdfs, sidecars, ephemeral, thumbnails]
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 related_tasks: [CORE-008, VSS-001, VSS-002, INDEX-000]
 milestone: M9
 sprint: S18
@@ -389,7 +389,7 @@ useEvent('resource', (event) => {
 
 #### 4.2 Thumbnail URL Building
 
-Location: `packages/interface/src/ServerContext.tsx`
+Location: `packages/interface/src/contexts/ServerContext.tsx`
 
 ```typescript
 buildSidecarUrl = (identifier: string, kind: string, variant: string, format: string) => {
@@ -404,7 +404,7 @@ buildSidecarUrl = (identifier: string, kind: string, variant: string, format: st
 
 #### 4.3 File Inspector
 
-Location: `packages/interface/src/components/Inspector/FileInspector.tsx`
+Location: `packages/interface/src/components/Inspector/variants/FileInspector.tsx`
 
 Show ephemeral sidecars for transparency:
 
@@ -604,7 +604,7 @@ impl EphemeralSidecarCache {
 
 #### 7.1 Event Types
 
-Location: `core/src/infra/event/types.rs`
+Location: `core/src/infra/event/mod.rs`
 
 ```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -875,15 +875,15 @@ Negligible compared to the `EphemeralIndex` itself (~50 bytes per entry = 500 KB
 - `core/src/ops/media/thumbnail/ephemeral_job.rs` (new)
 - `core/src/ops/actions/ephemeral_thumbnails.rs` (new)
 - `core/src/ops/queries/ephemeral.rs` (modified)
-- `core/src/infra/event/types.rs` (modified)
+- `core/src/infra/event/mod.rs` (modified)
 
 **HTTP Server:**
 - `apps/tauri/src-tauri/src/server.rs` (modified)
 
 **Frontend:**
 - `packages/interface/src/components/Explorer/VirtualGrid.tsx` (modified)
-- `packages/interface/src/components/Inspector/FileInspector.tsx` (modified)
-- `packages/interface/src/ServerContext.tsx` (minimal changes)
+- `packages/interface/src/components/Inspector/variants/FileInspector.tsx` (modified)
+- `packages/interface/src/contexts/ServerContext.tsx` (minimal changes)
 
 **Tests:**
 - `core/tests/ephemeral_sidecars.rs` (new)
@@ -949,8 +949,8 @@ pub struct EphemeralThumbnailConfig {
 
 ## Related Documentation
 
-- [CORE-008: Virtual Sidecar System](/Users/jamespine/Projects/wingdrive/.tasks/core/CORE-008-virtual-sidecar-system.md)
-- [INDEX-000: Indexing & File Management](/Users/jamespine/Projects/wingdrive/.tasks/core/INDEX-000-indexing-file-management.md)
+- [CORE-008: Virtual Sidecar System](./CORE-008-virtual-sidecar-system.md)
+- [INDEX-000: Indexing & File Management](./INDEX-000-indexing-file-management.md)
 - Whitepaper: Section 4.1.5 (Virtual Sidecars)
 - Workbench: `workbench/core/storage/VIRTUAL_SIDECAR_SYSTEM_V2.md`
 
@@ -961,3 +961,8 @@ pub struct EphemeralThumbnailConfig {
 - The HTTP endpoint automatically distinguishes managed vs ephemeral by trying both paths
 - This system is completely orthogonal to the managed sidecar system (VSS) - they can coexist without conflicts
 - Ephemeral sidecars are a **caching layer**, not persistent storage - they can be deleted without data loss
+
+## Planning review, 2026-12-22
+
+Corrected two links to a path on another machine and three moved source paths. `Explorer/VirtualGrid.tsx` no longer exists, so choose the
+current grid view when this starts. The other missing files are proposals of this design.

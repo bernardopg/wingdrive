@@ -1479,7 +1479,9 @@ async fn stream_file_data<'a>(
 
 	ctx.log("TransferRequest sent, now sending file chunks".to_string());
 
-	let mut file = tokio::fs::File::open(file_path).await?;
+	// The receiver agreed to `total_size` bytes; a file that is still growing
+	// is sent as it was when measured.
+	let mut file = tokio::fs::File::open(file_path).await?.take(total_size);
 
 	let chunk_size = 64 * 1024u64; // 64KB chunks
 	let total_chunks = (total_size + chunk_size - 1) / chunk_size;
@@ -1496,7 +1498,15 @@ async fn stream_file_data<'a>(
 	loop {
 		ctx.check_interrupt().await?;
 
-		let bytes_read = file.read(&mut buffer).await?;
+		// The receiver places a chunk by its index, so only the last may be short.
+		let mut bytes_read = 0;
+		while bytes_read < buffer.len() {
+			let read = file.read(&mut buffer[bytes_read..]).await?;
+			if read == 0 {
+				break;
+			}
+			bytes_read += read;
+		}
 		if bytes_read == 0 {
 			break;
 		}
@@ -1558,6 +1568,13 @@ async fn stream_file_data<'a>(
 		tokio::task::yield_now().await;
 	}
 
+	if bytes_transferred != total_size {
+		return Err(anyhow::anyhow!(
+			"{} changed while it was being sent",
+			file_path.display()
+		));
+	}
+
 	ctx.log(format!(
 		"All {} chunks sent, sending completion message",
 		chunk_index
@@ -1601,6 +1618,12 @@ async fn stream_file_data<'a>(
 	let mut len_buf = [0u8; 4];
 	recv_stream.read_exact(&mut len_buf).await?;
 	let msg_len = u32::from_be_bytes(len_buf) as usize;
+	if msg_len > crate::service::network::protocol::file_transfer::MAX_FRAME_SIZE {
+		return Err(anyhow::anyhow!(
+			"Response of {} bytes is too large",
+			msg_len
+		));
+	}
 
 	let mut msg_buf = vec![0u8; msg_len];
 	recv_stream.read_exact(&mut msg_buf).await?;

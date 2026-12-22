@@ -24,6 +24,7 @@ services:
 
     volumes:
       # Libraries, settings and thumbnails.
+      # Keep this volume across upgrades. It also holds the default WingDrop inbox.
       - wingdrive-data:/data
       # Folders to index. Add a location for /media in the web UI afterwards.
       # Mount read-only (:ro) when WingDrive should never change the files.

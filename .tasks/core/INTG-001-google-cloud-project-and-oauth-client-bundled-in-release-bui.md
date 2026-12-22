@@ -4,11 +4,11 @@ title: "Verify release OAuth client configuration"
 status: To Do
 assignee: bernardopg
 parent: INTG-000
-priority: Medium
+priority: High
 milestone: M8
 sprint: S16
 tags: [integrations, google, oauth, release, ci, blocked]
-last_updated: 2026-12-14
+last_updated: 2026-12-22
 related_tasks: [CLOUD-004, REL-001]
 whitepaper: Section 4.10
 ---
@@ -124,3 +124,7 @@ The three criteria were checked on 2026-11-28 (S06 log), but the commit that rec
 only `last_updated`; the boxes are checked now. The status stays To Do: the packaging steps are
 paused, as DEV-008 recorded on 2026-11-22. The AUR `wingdrive-nightly` source build, the server
 image, Flatpak and mobile do not get the client, and no CI check reads the client source.
+
+## Planning review, 2026-12-22
+
+Raised to High because INTG-004, which is High and in the same sprint, depends on it.

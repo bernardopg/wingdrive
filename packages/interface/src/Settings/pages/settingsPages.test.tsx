@@ -29,11 +29,19 @@ const libraryConfig = {
 const actualContext = await import('../../contexts/WingDriveContext');
 mock.module('../../contexts/WingDriveContext', () => ({
 	...actualContext,
-	useCoreQuery: ({type}: {type: string}) => ({data: type === "network.status" ? {running: false} : appConfig, refetch: () => {}}),
+	useCoreQuery: ({type}: {type: string}) => ({
+		data: type === 'network.status' ? {running: false} : type === 'network.wingdrop.peers' ? [] : appConfig,
+		refetch: () => {}
+	}),
 	useCoreMutation: () => mutation,
 	useLibraryQuery: () => ({data: configAvailable ? libraryConfig : undefined, refetch: () => {}, isLoading: false}),
 	useLibraryMutation: () => mutation,
-	useWingDriveClient: () => ({getCurrentLibraryId: () => 'library', on: () => {}, off: () => {}})
+	useWingDriveClient: () => ({
+		getCurrentLibraryId: () => 'library',
+		on: () => {},
+		off: () => {},
+		subscribeFiltered: async () => () => {}
+	})
 }));
 
 mock.module('../../contexts/PlatformContext', () => ({

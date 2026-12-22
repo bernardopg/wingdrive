@@ -69,6 +69,8 @@ for merged commit 0e53362f8 on December 20 at 12:16 UTC covers core
 than the audit baseline. Desktop still misses 592 lines against the task's
 100% goal. The configuration sets a 91.2% floor and a 95% target. Reconcile
 those values explicitly before closing COV-13. No thresholds changed here.
+On December 22 the owner set a 92% floor and a 95% target and dropped the
+100% goal.
 
 Eight isolated Bun suites passed 29 tests on Linux. The pairing logic and
 panel contributed nine, admin retry five, undo store eleven and Wingbot

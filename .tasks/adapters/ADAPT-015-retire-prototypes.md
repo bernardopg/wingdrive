@@ -8,8 +8,8 @@ priority: Medium
 milestone: M5
 sprint: S07
 tags: [adapters, cleanup]
-depends_on: [ADAPT-010, ADAPT-012, ADAPT-013, ADAPT-014]
-last_updated: 2026-11-28
+depends_on: [ADAPT-010, ADAPT-012, ADAPT-014]
+last_updated: 2026-12-22
 ---
 
 ## Description
@@ -28,3 +28,8 @@ nothing half-built reaches users.
 ## Acceptance Criteria
 
 - [x] `adapters/` gone from the main repository; every prototype reachable in its own repository (`drafts/<id>/` in the registry)
+
+## Planning review, 2026-12-22
+
+Removed ADAPT-013 from the prerequisites. The Thunderbird prototype moved to the registry drafts, so finishing that adapter was
+not needed to retire this folder.

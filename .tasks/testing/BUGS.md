@@ -1,5 +1,16 @@
 # Bugs encontrados na ampliação de cobertura
 
+## WingDrop showed the previous inbox contents on Android, 2026-12-22
+
+On the physical Moto G7, receive a file, select Show, return to Network and
+receive another file from a second paired device. Both transfers completed
+but Show still listed only the first file. Reopening the app exposed the second
+file and both exports matched their original SHA-256 digests. Publishing a
+file left the ephemeral scan marked complete and the mobile query still
+held the old listing. Invalidate the scan on publication and refresh the
+Explorer query when the incoming list gains a completed transfer, including
+when the app missed the event while suspended.
+
 ## Android camera module missing at startup, 2026-12-21
 
 The first local MOB-018 release build exited on Android 16 AOSP at startup

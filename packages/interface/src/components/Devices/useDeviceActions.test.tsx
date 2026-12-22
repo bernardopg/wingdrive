@@ -1,0 +1,132 @@
+import {
+	allByRole,
+	button,
+	captureMenus,
+	cleanup,
+	click,
+	fakeDaemon,
+	fakePlatform,
+	mount,
+	waitFor,
+	waitForText,
+	type Answer
+} from '../../__tests__/harness';
+import {deviceFixture} from '../../__tests__/fixtures';
+import {afterEach, describe, expect, test} from 'bun:test';
+import type {Device} from '@wingdrive/ts-client';
+
+const {Dialogs, Toaster} = await import('@wingdrive/primitives');
+const {DeviceMenuButton} = await import('./DeviceMenuButton');
+const {useDeviceActions} = await import('./useDeviceActions');
+
+const REVOKE = 'action:network.device.revoke.input';
+const SEND = 'action:network.wingdrop.send.input';
+
+afterEach(cleanup);
+
+function Row({device}: {device: Device}) {
+	const actions = useDeviceActions();
+	return (
+		<>
+			<DeviceMenuButton name={device.name} onClick={actions.onMenuButton(device)} />
+			<Dialogs />
+			<Toaster />
+		</>
+	);
+}
+
+async function openMenu(overrides: Partial<Device> = {}, answers: Record<string, Answer> = {}, autoAccept = false) {
+	const device = deviceFixture({
+		id: 'phone',
+		name: 'Phone',
+		is_current: false,
+		is_paired: true,
+		is_connected: true,
+		...overrides
+	});
+	const daemon = fakeDaemon({
+		'query:devices.list': [device],
+		'query:network.wingdrop.peers': [
+			{device_id: 'phone', device_name: 'Phone', is_connected: true, auto_accept: autoAccept, auto_accept_since: null}
+		],
+		'query:config.app.get': {wingdrop: {enabled: true, auto_accept: false}},
+		'action:network.wingdrop.trust.input': {},
+		[REVOKE]: {revoked: true, peer_notified: true},
+		[SEND]: {id: 'job-1'},
+		...answers
+	});
+	const menus = captureMenus();
+	await mount(<Row device={device} />, {
+		daemon,
+		platform: fakePlatform({openFilePickerDialog: async () => ['/home/user/a.pdf', '/home/user/b.pdf']})
+	});
+	await click(button('Actions for Phone'));
+	return {daemon, menus};
+}
+
+describe('device actions', () => {
+	test('offers what a connected paired device can do', async () => {
+		const {menus} = await openMenu();
+		expect(menus.labels()).toEqual([
+			'Send files with Wingdrop…',
+			'Accept its files automatically…',
+			'---',
+			'Unpair Device',
+			'Remove Device Completely'
+		]);
+	});
+
+	test('sends the picked files', async () => {
+		const {daemon, menus} = await openMenu();
+		await menus.choose('Send files with Wingdrop…');
+		await waitFor(() => daemon.callsTo(SEND).length, 'the offer');
+		expect(daemon.callsTo(SEND)).toEqual([
+			{
+				device_id: 'phone',
+				paths: ['/home/user/a.pdf', '/home/user/b.pdf'].map((path) => ({Physical: {device_slug: 'local', path}}))
+			}
+		]);
+		await waitForText('Waiting for Phone to accept…');
+	});
+
+	test('disables sending to a device that is offline', async () => {
+		const {menus} = await openMenu({is_connected: false});
+		expect(menus.item('Send files with Wingdrop (offline)').disabled).toBe(true);
+	});
+
+	test('a device that is only in the library can be removed, nothing else', async () => {
+		const {menus} = await openMenu({is_paired: false}, {'query:network.wingdrop.peers': []});
+		expect(menus.labels()).toEqual(['Remove Device Completely']);
+	});
+
+	test('revokes trust without a question', async () => {
+		const {daemon, menus} = await openMenu({}, {}, true);
+		await menus.choose('Ask before accepting its files');
+		expect(daemon.callsTo('action:network.wingdrop.trust.input')).toEqual([{device_id: 'phone', auto_accept: false}]);
+	});
+
+	test('unpairs only after a confirmation', async () => {
+		const {daemon, menus} = await openMenu({}, {[REVOKE]: {revoked: true, peer_notified: false}});
+		await menus.choose('Unpair Device');
+		await waitForText('Unpair Phone?');
+		await click(button('Cancel'));
+		expect(daemon.callsTo(REVOKE)).toEqual([]);
+
+		await menus.choose('Unpair Device');
+		await click(await waitFor(() => allByRole('button', 'Unpair Device')[0]));
+		await waitForText('Phone could not be told');
+		expect(daemon.callsTo(REVOKE)).toEqual([{device_id: 'phone', remove_from_library: false}]);
+	});
+
+	test('shows why a device could not be removed', async () => {
+		const {daemon, menus} = await openMenu({}, {
+			[REVOKE]: () => {
+				throw new Error('database is locked');
+			}
+		});
+		await menus.choose('Remove Device Completely');
+		await click(await waitFor(() => allByRole('button', 'Remove Device Completely')[0]));
+		await waitForText('Could not remove Phone: database is locked');
+		expect(daemon.callsTo(REVOKE)).toEqual([{device_id: 'phone', remove_from_library: true}]);
+	});
+});

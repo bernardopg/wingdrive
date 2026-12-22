@@ -9,6 +9,7 @@ import {CircleButton, CircleButtonGroup} from '@wingdrive/primitives';
 import * as d3 from 'd3';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import {usePanelWidths} from '../../../../components/SidePanels/usePanelLayout';
 import {useNormalizedQuery} from '../../../../contexts/WingDriveContext';
 import {useExplorer} from '../../context';
 import {Thumb} from '../../File/Thumb';
@@ -315,8 +316,6 @@ export function SizeView() {
 		sortDirection,
 		navigateToPath,
 		viewSettings,
-		sidebarVisible,
-		inspectorVisible,
 		activeTabId,
 		sizeViewTransform,
 		setSizeViewTransform,
@@ -330,9 +329,8 @@ export function SizeView() {
 
 	const {selectedFiles, selectFile} = useSelection();
 
-	// Calculate sidebar and inspector widths
-	const sidebarWidth = sidebarVisible ? 220 : 0;
-	const inspectorWidth = inspectorVisible ? 280 : 0;
+	// The view draws in a layer behind the side panels, so it keeps clear of them itself.
+	const {sidebar: sidebarWidth, inspector: inspectorWidth, resizing} = usePanelWidths();
 
 	// Find portal target (re-lookup when tab changes to ensure it's always found)
 	const portalTarget = useMemo(
@@ -1057,7 +1055,7 @@ export function SizeView() {
 					paddingLeft: sidebarWidth,
 					paddingRight: inspectorWidth,
 					paddingTop: 56, // TopBar height
-					transition: 'padding 0.3s ease-out'
+					transition: resizing ? undefined : 'padding 0.3s ease-out'
 				}}
 			>
 				<svg
@@ -1097,7 +1095,7 @@ export function SizeView() {
 
 				{/* Floating footer controls */}
 				<div
-					className="bg-app-box/95 border-app-line absolute bottom-4 flex items-center gap-2 rounded-lg border p-1.5 shadow-lg backdrop-blur-lg transition-all duration-300"
+					className="bg-app-box/95 border-app-line absolute bottom-4 flex items-center gap-2 rounded-lg border p-1.5 shadow-lg backdrop-blur-lg"
 					style={{ right: `${inspectorWidth + 16}px` }}
 				>
 					<CircleButtonGroup>

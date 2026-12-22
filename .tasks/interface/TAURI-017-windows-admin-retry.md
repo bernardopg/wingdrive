@@ -6,11 +6,12 @@ assignee: bernardopg
 parent: TAURI-000
 priority: Medium
 milestone: M3
-sprint: S11
+sprint: S12
 tags: [tauri, windows, permissions, file-operations, partial, blocked]
 related_tasks: [DESK-033, TAURI-016]
-last_updated: 2026-12-21
+last_updated: 2026-12-22
 whitepaper: Section 6.4
+depends_on: [REL-002]
 ---
 
 ## Outcome
@@ -116,3 +117,7 @@ consent for a changed destination. The dialog regression checked the
 cancelled state separately. The 3.16.1 helper is unsigned. Both installer
 smokes now require the helper, run it and verify the publisher when
 Authenticode is enabled. REL-002 still needs a signed release.
+
+## Planning review, 2026-12-22
+
+Moved from S11 to S12. The Authenticode check needs REL-002, now recorded as a prerequisite.

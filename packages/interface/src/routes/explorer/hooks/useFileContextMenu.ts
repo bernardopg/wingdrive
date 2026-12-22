@@ -477,12 +477,15 @@ export function useFileContextMenu({
 			icon: PaperPlaneTilt,
 			label: t('contextMenu.sendWithWingdrop'),
 			condition: () =>
-				wingdrop.targets.length > 0 &&
+				wingdrop.paired.length > 0 &&
 				targetFiles.length > 0 &&
 				targetFiles.every((f) => 'Physical' in f.wing_path && f.is_local && !f.archive),
-			submenu: wingdrop.targets.map((device) => ({
-				label: device.name,
-				onClick: () => void wingdrop.sendTo(device, targetFiles)
+			submenu: wingdrop.paired.map((device) => ({
+				label: device.is_connected
+					? device.name
+					: t('contextMenu.wingdropOffline', {name: device.name}),
+				disabled: !device.is_connected,
+				onClick: () => void wingdrop.sendTo(device, targetFiles.map((f) => f.wing_path))
 			}))
 		},
 		{

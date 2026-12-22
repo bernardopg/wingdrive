@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { Event, JobOutput } from "@wingdrive/ts-client";
+import type { Event, GenericProgress, JobOutput } from "@wingdrive/ts-client";
 import { useWingDriveClient } from "../contexts/WingDriveContext";
 
 /**
@@ -22,6 +22,14 @@ export type JobResult =
 	| { status: "timeout" };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** Where the job is before it ends. */
+export interface JobUpdate {
+	jobId: string;
+	/** Absent until the job reports progress for the first time. */
+	progress?: number | null;
+	generic?: GenericProgress | null;
+}
 
 type TerminalEvent = { jobId: string; result: JobResult };
 
@@ -54,6 +62,9 @@ function terminalEvent(event: Event): TerminalEvent | null {
  * or trash) finish within milliseconds, and subscribing after the receipt
  * arrived missed their event, so callers sat on the timeout. Events that
  * arrive before the receipt are buffered and matched once the id is known.
+ *
+ * `onUpdate` receives the job id once the daemon accepts the job, then each
+ * progress report.
  */
 export function useWaitForJob() {
 	const client = useWingDriveClient();
@@ -62,17 +73,31 @@ export function useWaitForJob() {
 		async <R extends { id: string }>(
 			dispatch: () => Promise<R>,
 			timeoutMs = DEFAULT_TIMEOUT_MS,
+			onUpdate?: (update: JobUpdate) => void,
 		): Promise<{ receipt: R; result: JobResult }> => {
 			const seen = new Map<string, JobResult>();
 			let jobId: string | null = null;
+			const early = new Map<string, JobUpdate>();
 			let settle: ((result: JobResult) => void) | null = null;
 
 			const unsubscribe = await client
 				.subscribeFiltered(
 					{
-						event_types: ["JobCompleted", "JobFailed", "JobCancelled"],
+						event_types: [
+							"JobCompleted",
+							"JobFailed",
+							"JobCancelled",
+							...(onUpdate ? ["JobProgress"] : []),
+						],
 					},
 					(event: Event) => {
+						if (onUpdate && event && typeof event === "object" && "JobProgress" in event) {
+							const { job_id, progress, generic_progress } = event.JobProgress;
+							const update = { jobId: job_id, progress, generic: generic_progress };
+							if (jobId === null) early.set(job_id, update);
+							else if (job_id === jobId) onUpdate(update);
+							return;
+						}
 						const terminal = terminalEvent(event);
 						if (!terminal) return;
 						if (jobId === null) {
@@ -87,8 +112,9 @@ export function useWaitForJob() {
 			try {
 				const receipt = await dispatch();
 				jobId = receipt.id;
-				const early = seen.get(receipt.id);
-				if (early) return { receipt, result: early };
+				const ended = seen.get(receipt.id);
+				if (ended) return { receipt, result: ended };
+				onUpdate?.(early.get(receipt.id) ?? { jobId: receipt.id });
 				if (!unsubscribe) return { receipt, result: { status: "timeout" } };
 
 				const result = await new Promise<JobResult>((resolve) => {

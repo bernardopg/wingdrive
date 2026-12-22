@@ -5,6 +5,7 @@ import { formatBytes } from "../utils/formatBytes";
 export function getJobDisplayName(job: Pick<ExtendedJobListItem, "name" | "action_context">): string {
 	if (job.name === "indexer") return "Indexing";
 	if (job.name === "thumbnail_generation") return "Generating Thumbnails";
+	if (job.name === "wingdrop_send") return "Sending with Wingdrop";
 
 	if (job.action_context?.action_type) {
 		const actionType = job.action_context.action_type;

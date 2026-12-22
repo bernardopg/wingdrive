@@ -8,7 +8,7 @@ priority: High
 milestone: M3
 sprint: S13
 tags: [coverage, testing, ci, partial]
-last_updated: 2026-12-21
+last_updated: 2026-12-22
 whitepaper: Section 6.3
 depends_on: [COV-01]
 ---
@@ -43,7 +43,7 @@ COV-01, COV-05, COV-07, COV-08, COV-10. Escopo, metas e ordem em [README.md](REA
 
 ## Acceptance Criteria
 
-- [ ] Pisos finais: core 65%, desktop 100%, CLI 75%, interface 60%; linhas de produção alteradas pelo menos 80%.
+- [ ] Pisos finais: core 65%, desktop 92% (meta 95%), CLI 75%, interface 60%; linhas de produção alteradas pelo menos 80%.
 - [x] Gate testa limites, ausência de dados e diferenças de paths com LCOV sintético.
 - [ ] PR executa escopo necessário sem duplicar builds; main publica relatório completo e status por componente.
 
@@ -150,3 +150,8 @@ and shared controls. Their individual LCOV reports covered 412/472 lines
 in SearchLibrary, 369/518 in MirrorPanel, 150/150 in NumberStepper and
 107/107 in TabBar. These counts describe the focused runs. Only the
 combined report measures the component gates.
+
+## Coverage target, 2026-12-22
+
+Owner decision of 2026-12-22: the desktop floor is 92% and its target is 95%. This replaces the earlier 100% target. The floor in `scripts/coverage-floors.json` went from 91.2% to 92.0%.
+The older 100% figures above are kept as history. The final floors criterion needs a full run with the new floor before it is checked.

@@ -12,7 +12,7 @@ use crate::context::CoreContext;
 use crate::infra::job::{generic_progress::GenericProgress, prelude::*};
 use crate::ops::files::copy::strategy::push_file_to_device;
 use crate::service::wingdrop::{
-	self, WingdropDecision, WingdropItem, WingdropMessage, WingdropOffer, OFFER_TTL,
+	self, SendError, WingdropDecision, WingdropItem, WingdropMessage, WingdropOffer, OFFER_TTL,
 };
 
 /// Sends `sources` to the paired device `device_id` once it accepts them.
@@ -43,6 +43,28 @@ struct PlannedItem {
 	/// (file on this device, path inside the item; empty for a single file)
 	files: Vec<(PathBuf, PathBuf)>,
 	empty_dirs: Vec<PathBuf>,
+}
+
+/// A path inside an item as every system reads it.
+fn portable(relative: &Path) -> String {
+	relative
+		.components()
+		.map(|part| part.as_os_str().to_string_lossy())
+		.collect::<Vec<_>>()
+		.join("/")
+}
+
+/// Where a file goes on the receiver, which may run another system: joining
+/// with this system's separator would only be right by luck.
+fn target_path(destination: &str, relative: &Path) -> String {
+	if relative.as_os_str().is_empty() {
+		return destination.to_string();
+	}
+	format!(
+		"{}/{}",
+		destination.trim_end_matches('/'),
+		portable(relative)
+	)
 }
 
 /// Walks the sources without following links; links and special files are
@@ -121,17 +143,11 @@ impl Drop for CancelOnDrop {
 		if !self.armed {
 			return;
 		}
-		let (context, device_id, drop_id) = (self.context.clone(), self.device_id, self.drop_id);
 		let reason = self
 			.reason
 			.take()
 			.or_else(|| Some("Cancelled by the sending device".to_string()));
-		tokio::spawn(async move {
-			let message = WingdropMessage::Cancelled { drop_id, reason };
-			if let Err(error) = wingdrop::send_message(&context, device_id, message).await {
-				tracing::warn!(%drop_id, %error, "Could not tell the receiver a Wingdrop stopped");
-			}
-		});
+		wingdrop::notify_cancelled(&self.context, self.device_id, self.drop_id, reason);
 	}
 }
 
@@ -188,19 +204,30 @@ impl JobHandler for WingdropSendJob {
 			total_bytes,
 			items,
 			expires_at: crate::timestamp::Timestamp::now(),
+			auto_accepted: false,
 		};
 		ctx.log(format!(
 			"Offering {} items ({}) to {receiver}",
 			offer.items.len(),
 			human_bytes(total_bytes)
 		));
-		if let Err(reason) =
-			wingdrop::send_message(&context, self.device_id, WingdropMessage::Offer(offer)).await
+		match wingdrop::send_message(&context, self.device_id, WingdropMessage::Offer(offer)).await
 		{
-			guard.armed = false;
-			return Err(JobError::execution(format!(
-				"{receiver} refused the offer: {reason}"
-			)));
+			Ok(_) => {}
+			Err(SendError::Rejected(reason)) => {
+				guard.armed = false;
+				return Err(JobError::execution(format!(
+					"{receiver} refused the offer: {reason}"
+				)));
+			}
+			// The offer may have arrived without its reply, so the guard still
+			// withdraws it.
+			Err(SendError::Unreachable(reason)) => {
+				guard.reason = Some("The connection was lost".to_string());
+				return Err(JobError::execution(format!(
+					"Could not reach {receiver}. Check that it is on and WingDrive is open there ({reason})"
+				)));
+			}
 		}
 
 		ctx.progress(Progress::Generic(GenericProgress::new(
@@ -251,6 +278,9 @@ impl JobHandler for WingdropSendJob {
 			));
 		}
 
+		ctx.progress(Progress::Generic(
+			GenericProgress::new(0.0, "Sending", "Preparing transfer").with_bytes(0, total_bytes),
+		));
 		let started = Instant::now();
 		let done = Arc::new(AtomicU64::new(0));
 		let mut sent_files = 0u64;
@@ -264,11 +294,7 @@ impl JobHandler for WingdropSendJob {
 				}
 				ctx.check_interrupt().await?;
 
-				let target = if relative.as_os_str().is_empty() {
-					PathBuf::from(destination)
-				} else {
-					Path::new(destination).join(relative)
-				};
+				let target = target_path(destination, relative);
 				let before = done.load(Ordering::Relaxed);
 				let label = local
 					.file_name()
@@ -301,13 +327,7 @@ impl JobHandler for WingdropSendJob {
 				};
 				let report: crate::ops::files::copy::strategy::ProgressCallback<'_> =
 					Box::new(report);
-				let push = push_file_to_device(
-					&ctx,
-					local,
-					self.device_id,
-					target.to_string_lossy().into_owned(),
-					Some(&report),
-				);
+				let push = push_file_to_device(&ctx, local, self.device_id, target, Some(&report));
 				// The receiver's cancel arrives as a message; stop mid-file then
 				// instead of streaming the rest into refused writes.
 				let stopped = async {
@@ -349,7 +369,7 @@ impl JobHandler for WingdropSendJob {
 			.flat_map(|(index, item)| {
 				item.empty_dirs
 					.iter()
-					.map(move |dir| (index, dir.to_string_lossy().into_owned()))
+					.map(move |dir| (index, portable(dir)))
 			})
 			.collect();
 		match wingdrop::send_message(
@@ -363,10 +383,18 @@ impl JobHandler for WingdropSendJob {
 		.await
 		{
 			Ok(_) => guard.armed = false,
-			Err(error) => {
+			Err(SendError::Rejected(reason)) => {
 				guard.armed = false;
 				return Err(JobError::execution(format!(
-					"The files arrived, but {receiver} could not confirm: {error}"
+					"{receiver} did not keep the files: {reason}"
+				)));
+			}
+			// Every file was verified there; only the end of the drop is
+			// unconfirmed. Withdrawing it would delete them.
+			Err(SendError::Unreachable(reason)) => {
+				guard.armed = false;
+				return Err(JobError::execution(format!(
+					"The files were sent, but {receiver} did not confirm the drop: {reason}"
 				)));
 			}
 		}
@@ -383,6 +411,20 @@ impl JobHandler for WingdropSendJob {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn paths_for_the_receiver_use_one_separator() {
+		let inner: PathBuf = ["2024", "jan", "a.jpg"].iter().collect();
+		assert_eq!(portable(&inner), "2024/jan/a.jpg");
+		assert_eq!(
+			target_path("/home/me/photos", &inner),
+			"/home/me/photos/2024/jan/a.jpg"
+		);
+		assert_eq!(
+			target_path("C:\\Users\\me\\a.txt", Path::new("")),
+			"C:\\Users\\me\\a.txt"
+		);
+	}
 
 	#[test]
 	fn plans_files_folders_and_empty_folders() {

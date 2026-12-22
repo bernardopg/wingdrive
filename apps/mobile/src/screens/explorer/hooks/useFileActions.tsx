@@ -10,6 +10,7 @@ import {
 	ArrowSquareOut,
 	ArrowsLeftRight,
 	Copy,
+	PaperPlaneTilt,
 	PencilSimple,
 	ShareNetwork,
 	Tag,
@@ -17,6 +18,7 @@ import {
 } from "phosphor-react-native";
 import { useLibraryAction, useNormalizedQuery } from "../../../client";
 import { RenameDialog } from "../../../components/RenameDialog";
+import { SendToSheet } from "../../../components/wingdrop/SendToSheet";
 import { useFileClipboard, type ClipboardMode } from "../../../stores/fileClipboard";
 import { FileActionsSheet, type FileAction } from "../components/FileActionsSheet";
 import { FileMetadataSheet } from "../components/FileMetadataSheet";
@@ -40,6 +42,7 @@ export function useFileActions() {
 	const [selected, setSelected] = useState<File | null>(null);
 	const [metadataFile, setMetadataFile] = useState<File | null>(null);
 	const [prompt, setPrompt] = useState<Prompt | null>(null);
+	const [sending, setSending] = useState<{ path: string; name: string } | null>(null);
 
 	const { data: devices } = useNormalizedQuery({
 		query: "devices.list",
@@ -175,6 +178,11 @@ export function useFileActions() {
 				]);
 			actions.push(
 				{
+					label: "Send with Wingdrop",
+					icon: <PaperPlaneTilt size={22} color={ICON} weight="bold" />,
+					onPress: () => setSending({ path, name: fileDisplayName(file) }),
+				},
+				{
 					label: "Copy",
 					icon: <Copy size={22} color={ICON} weight="bold" />,
 					onPress: () => hold("copy"),
@@ -248,6 +256,7 @@ export function useFileActions() {
 					onClose={() => setSelected(null)}
 				/>
 			)}
+			{sending && <SendToSheet {...sending} onClose={() => setSending(null)} />}
 			{prompt?.kind === "rename" && (
 				<RenameDialog
 					title={t("Rename")}

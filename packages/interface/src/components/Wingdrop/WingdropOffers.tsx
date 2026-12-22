@@ -1,38 +1,80 @@
 import {PaperPlaneTilt} from '@phosphor-icons/react';
-import {Dialog, dialogManager, toast, useDialog, type UseDialogProps} from '@wingdrive/primitives';
+import {Dialog, dialogManager, RadixCheckbox, toast, useDialog, type UseDialogProps} from '@wingdrive/primitives';
 import type {Event, WingdropOffer} from '@wingdrive/ts-client';
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useForm} from 'react-hook-form';
 
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useCoreMutation, useCoreQuery, useWingDriveClient} from '../../contexts/WingDriveContext';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
+import {TrustWarning, useWingdropTrust} from './useWingdropTrust';
+import {cancelReason} from './wingdropErrors';
 
 /** Drops answered or ended elsewhere; their prompt closes without declining. */
 const settled = new Set<string>();
+function markSettled(id: string) {
+	settled.add(id);
+	if (settled.size > 256) settled.delete(settled.values().next().value!);
+}
 /** Closes the open prompt of a drop. */
 const closers = new Map<string, () => void>();
 
+export function reviewOffer(offer: WingdropOffer) {
+	if (settled.has(offer.id) || closers.has(offer.id) || offer.auto_accepted) return;
+	void dialogManager.create((props: UseDialogProps) => (
+		<WingdropOfferDialog {...props} offer={offer} />
+	));
+}
+
 /**
- * Shows a prompt for every Wingdrop offer this device receives, and a toast
- * when an accepted drop finishes. Mounted once, next to the app shell.
+ * Shows a prompt for every Wingdrop offer this device receives, and one toast
+ * per accepted drop that follows it to its end. Offers from a device you trust
+ * arrive accepted and only show the toast. Mounted once, next to the app shell.
  */
 export function WingdropOffers() {
 	const {t} = useTranslation('dialogs');
 	const client = useWingDriveClient();
 	const platform = usePlatform();
-	const pending = useCoreQuery({type: 'network.wingdrop.pending', input: null});
+	const [poll, setPoll] = useState(false);
+	const pending = useCoreQuery(
+		{type: 'network.wingdrop.pending', input: null},
+		{refetchInterval: poll ? 5000 : false, refetchOnWindowFocus: 'always'}
+	);
 	const shown = useRef(new Set<string>());
 	const known = useRef(new Map<string, WingdropOffer>());
 
+	const cancel = useCoreMutation('network.wingdrop.cancel');
+	const toastId = (dropId: string) => `wingdrop-${dropId}`;
+
+	const stop = async (dropId: string) => {
+		try {
+			await cancel.mutateAsync({drop_id: dropId});
+		} catch (error) {
+			toast.error(t('wingdrop.stopFailed', {error: error instanceof Error ? error.message : String(error)}));
+		}
+	};
+	const showReceiving = (offer: WingdropOffer) => {
+		toast.info(
+			t(offer.auto_accepted ? 'wingdrop.receivingTrusted' : 'wingdrop.receiving', {
+				count: Number(offer.file_count),
+				name: offer.from_device_name
+			}),
+			{
+				id: toastId(offer.id),
+				duration: 8000,
+				action: {label: t('wingdrop.stop'), onClick: () => void stop(offer.id)}
+			}
+		);
+	};
+
 	const open = (offer: WingdropOffer) => {
+		if (settled.has(offer.id)) return;
 		known.current.set(offer.id, offer);
+		if (offer.auto_accepted) return showReceiving(offer);
 		if (shown.current.has(offer.id)) return;
 		shown.current.add(offer.id);
-		void dialogManager.create((props: UseDialogProps) => (
-			<WingdropOfferDialog {...props} offer={offer} />
-		));
+		reviewOffer(offer);
 	};
 
 	// Offers that arrived before this window opened.
@@ -47,7 +89,7 @@ export function WingdropOffers() {
 		let cancelled = false;
 
 		const close = (dropId: string) => {
-			settled.add(dropId);
+			markSettled(dropId);
 			closers.get(dropId)?.();
 		};
 
@@ -61,9 +103,14 @@ export function WingdropOffers() {
 			const {drop_id, status} = event.WingdropUpdated;
 			const offer = known.current.get(drop_id);
 			const from = offer?.from_device_name ?? '';
+			if (status.status !== 'accepted') {
+				known.current.delete(drop_id);
+				shown.current.delete(drop_id);
+			}
 			switch (status.status) {
 				case 'accepted':
 					close(drop_id);
+					if (offer && !offer.auto_accepted) showReceiving(offer);
 					break;
 				case 'declined':
 					close(drop_id);
@@ -72,22 +119,33 @@ export function WingdropOffers() {
 					close(drop_id);
 					toast.info(t('wingdrop.expired', {name: from}));
 					break;
-				case 'cancelled':
+				case 'cancelled': {
 					close(drop_id);
-					toast.info(t('wingdrop.cancelled', {name: from}));
+					const reason = cancelReason(status.reason);
+					toast.info(
+						reason
+							? t('wingdrop.cancelledReason', {name: from, reason})
+							: t('wingdrop.cancelled', {name: from}),
+						{id: toastId(drop_id), duration: 6000}
+					);
 					break;
+				}
 				case 'completed': {
+					close(drop_id);
 					const [first] = status.paths;
 					toast.success(
 						t('wingdrop.received', {count: offer?.file_count ?? status.paths.length, name: from}),
-						first && platform.revealFile
-							? {
-									action: {
-										label: t('wingdrop.showInFolder'),
-										onClick: () => void platform.revealFile?.(first)
-									}
-								}
-							: undefined
+						{
+							id: toastId(drop_id),
+							duration: 8000,
+							action:
+								first && platform.revealFile
+									? {
+											label: t('wingdrop.showInFolder'),
+											onClick: () => void platform.revealFile?.(first)
+										}
+									: undefined
+						}
 					);
 					break;
 				}
@@ -98,7 +156,14 @@ export function WingdropOffers() {
 			.subscribeFiltered({event_types: ['WingdropOffered', 'WingdropUpdated']}, handle)
 			.then((unsub) => {
 				if (cancelled) unsub();
-				else unsubscribe = unsub;
+				else {
+					unsubscribe = unsub;
+					setPoll(false);
+					void pending.refetch();
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setPoll(true);
 			});
 		return () => {
 			cancelled = true;
@@ -116,33 +181,35 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 	const form = useForm();
 	const respond = useCoreMutation('network.wingdrop.respond');
 	const answered = useRef(false);
+	const {peers, acceptsAll, save} = useWingdropTrust();
+	const [trust, setTrust] = useState(false);
 	const {offer} = props;
 
 	const answer = async (accept: boolean) => {
-		if (answered.current || settled.has(offer.id)) return;
+		if (answered.current || settled.has(offer.id)) return false;
 		answered.current = true;
-		settled.add(offer.id);
 		try {
 			await respond.mutateAsync({drop_id: offer.id, accept});
+			markSettled(offer.id);
+			return true;
 		} catch (error) {
+			answered.current = false;
 			toast.error(t('wingdrop.answerFailed', {error: error instanceof Error ? error.message : String(error)}));
+			return false;
 		}
 	};
 
-	// Closing the prompt any other way (Escape, clicking outside) declines it.
-	useEffect(
-		() => {
-			closers.set(offer.id, () => dialogManager.setState(props.id, {open: false}));
-			return () => {
-				closers.delete(offer.id);
-				void answer(false);
-			};
-		},
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[]
-	);
+	useEffect(() => {
+		closers.set(offer.id, () => dialogManager.setState(props.id, {open: false}));
+		return () => {
+			closers.delete(offer.id);
+		};
+	}, [offer.id, props.id]);
 
 	const shownItems = offer.items.slice(0, 5);
+	// Only a paired device this daemon can trust, and that is not trusted yet.
+	const canTrust =
+		!acceptsAll && !!peers?.some((peer) => peer.device_id === offer.from_device_id && !peer.auto_accept);
 	return (
 		<Dialog
 			dialog={dialog}
@@ -152,8 +219,9 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 			ctaLabel={t('wingdrop.accept')}
 			closeLabel={t('wingdrop.decline')}
 			onSubmit={form.handleSubmit(async () => {
-				await answer(true);
+				if (!(await answer(true))) return;
 				dialogManager.setState(props.id, {open: false});
+				if (trust) await save(offer.from_device_id, offer.from_device_name, true);
 			})}
 			onCancelled={() => void answer(false)}
 			formClassName="!min-w-[380px] !max-w-[420px]"
@@ -181,6 +249,20 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 						</li>
 					)}
 				</ul>
+				{canTrust && (
+					<div>
+						<RadixCheckbox
+							checked={trust}
+							onCheckedChange={(checked) => setTrust(checked === true)}
+							label={t('wingdrop.trust.always', {name: offer.from_device_name})}
+						/>
+						{trust && (
+							<div role="alert" className="text-ink-dull mt-2 text-xs leading-relaxed">
+								<TrustWarning />
+							</div>
+						)}
+					</div>
+				)}
 			</div>
 		</Dialog>
 	);

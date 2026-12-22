@@ -85,6 +85,35 @@ O Wingdrop envia arquivos para um dispositivo emparelhado:
 ```bash
 wing network wingdrop send <device-id> ./photo.jpg
 ```
+
+### Receber de um dispositivo emparelhado
+
+Mantenha o WingDrive aberto no celular que vai receber os arquivos. O envio do conteúdo só começa após a aceitação. Confira o remetente, a quantidade de arquivos e o tamanho. Aceite ou recuse em até cinco minutos. Se perder o aviso, volte ao aplicativo e confira as transferências recebidas. Depois que a oferta expirar, inicie outro envio.
+
+No computador e na web, pressione Esc para fechar o aviso sem recusar o envio. Em Arquivos recebidos, selecione **Revisar** antes de a oferta expirar.
+
+Em um servidor sem interface gráfica, liste as ofertas e aceite somente o ID correspondente.
+
+```bash
+wing network wingdrop pending
+wing network wingdrop accept <id-da-oferta>
+wing network wingdrop incoming
+```
+
+### Confiar em um remetente
+
+No dispositivo que **recebe** os arquivos, habilite a aceitação automática apenas para aparelhos sob seu controle. Quem usar o aparelho autorizado poderá salvar arquivos sem confirmação. Deixe a aceitação automática global desativada para que os demais dispositivos continuem pedindo permissão. Use o comando correspondente para consultar a política, conceder permissão ou revogá-la.
+
+```bash
+wing network wingdrop peers
+wing network wingdrop trust <id-do-dispositivo>
+wing network wingdrop untrust <id-do-dispositivo>
+```
+
+Confira a opção `wingdrop-auto-accept` com `wing settings show`. Se estiver ativa, todos os dispositivos emparelhados podem enviar sem confirmação, mesmo depois de `untrust`. Para exigir a autorização individual, execute `wing settings set --wingdrop-auto-accept false`.
+
+A revogação vale para as próximas ofertas. Cancele separadamente as transferências em andamento. Um novo emparelhamento exige nova autorização. Os convites avulsos pela rede local continuam exigindo confirmação.
+
 ### Enviar um arquivo sem emparelhar
 
 Abra o Wingdrop pelo ícone de avião de papel na barra lateral do aplicativo para computador. Conecte os dois computadores à mesma rede IPv4 privada e selecione essa rede em cada um.

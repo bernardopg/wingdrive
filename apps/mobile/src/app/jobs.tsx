@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { QueryError } from "../components/QueryError";
 import { GlassButton } from "../components/GlassButton";
+import { ProgressBar } from "../components/primitive";
 import { useJobs, type ExtendedJobListItem } from "../hooks/useJobs";
 import { X } from "phosphor-react-native";
 import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs, type JobFilter } from "../components/jobLogic";
@@ -71,10 +72,11 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 
 			{/* Progress Bar */}
 			{job.progress !== null && job.progress !== undefined && (isRunning || isPaused) && (
-				<View className="bg-app-darkBox h-2 rounded-full overflow-hidden mb-3">
-					<View
-						className={`h-full rounded-full ${isPaused ? "bg-yellow-500" : "bg-accent"}`}
-						style={{ width: `${Math.min(100, Math.max(0, job.progress))}%` }}
+				<View className="mb-3">
+					<ProgressBar
+						fraction={job.progress}
+						label={t(getJobDisplayName(job))}
+						className={isPaused ? "bg-yellow-500" : undefined}
 					/>
 				</View>
 			)}

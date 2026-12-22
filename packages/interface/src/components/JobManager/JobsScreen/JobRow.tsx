@@ -2,7 +2,8 @@ import { Pause, Play, X } from "@phosphor-icons/react";
 import { useState } from "react";
 import clsx from "clsx";
 import type { JobListItem } from "../types";
-import { getJobDisplayName, indexingPhase, formatDuration, timeAgo } from "../types";
+import { WINGDROP_SEND, getJobDisplayName, getJobSubtext, indexingPhase, isAwaitingAcceptance, formatDuration, timeAgo } from "../types";
+import { useWingdropFailure } from "../hooks/useWingdropFailure";
 import { JobStatusIndicator } from "../components/JobStatusIndicator";
 import { useTranslation } from "../../../i18n";
 
@@ -45,8 +46,13 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 
 	// Get phase and message
 	const localized = indexingPhase(job);
- const phase = localized ?? job.current_phase;
-	const message = localized ? null : job.status_message;
+	const isWingdrop = job.name === WINGDROP_SEND;
+	const awaiting = isAwaitingAcceptance(job);
+	const failure = useWingdropFailure(job);
+	const phase = isWingdrop ? null : (localized ?? job.current_phase);
+	const message =
+		failure ??
+		(isWingdrop && job.status === "running" ? getJobSubtext(job) : localized ? null : job.status_message);
 
 	// Calculate duration - prefer started_at for accuracy, fallback to created_at
 	const startTime = job.started_at || job.created_at;
@@ -86,7 +92,7 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 						)}
 					</div>
 					{message && (
-						<p className="text-xs text-ink-dull truncate">
+						<p className="text-xs text-ink-dull truncate" title={message}>
 							{message}
 						</p>
 					)}
@@ -94,7 +100,10 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 
 				{/* Progress / Duration column */}
 				<div className="flex-shrink-0 w-32">
-					{job.status === "running" || job.status === "paused" ? (
+					{awaiting ? (
+						// Nothing moves until the other device accepts.
+						<span className="text-xs text-ink-dull">—</span>
+					) : job.status === "running" || job.status === "paused" ? (
 						// Show progress bar for active jobs
 						<div className="flex items-center gap-2">
 							<div className="flex-1 h-1.5 bg-app-line/30 rounded-full overflow-hidden">
@@ -115,7 +124,7 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 					) : job.status === "queued" ? (
 						// Show waiting status for queued jobs
 						<span className="text-xs text-ink-dull">
-							Waiting...
+							{t("jobs.waitingToStart")}
 						</span>
 					) : (
 						// Show dash for failed/cancelled jobs
@@ -137,10 +146,10 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 				</div>
 
 				{/* Status */}
-				<div className="flex-shrink-0 w-20 text-right">
+				<div className="flex-shrink-0 w-24 text-right">
 					<span
 						className={clsx(
-							"inline-flex items-center px-2 py-1 rounded-md text-xs font-medium",
+							"inline-flex items-center px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap",
 							job.status === "running" &&
 								"bg-accent/10 text-accent",
 							job.status === "completed" &&
@@ -153,7 +162,7 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 								"bg-app-line/20 text-ink-dull",
 						)}
 					>
-						{job.status}
+						{t(awaiting ? "jobs.waiting" : `jobs.${job.status}`)}
 					</span>
 				</div>
 			</div>

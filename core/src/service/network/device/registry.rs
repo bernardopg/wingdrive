@@ -1,8 +1,8 @@
 //! Device registry for centralized state management
 
 use super::{
-	ConnectionInfo, DeviceInfo, DevicePersistence, DeviceState, PersistedPairedDevice, SessionKeys,
-	TrustLevel,
+	ConnectionInfo, DeviceInfo, DevicePersistence, DeviceState, PairedPeer, PersistedPairedDevice,
+	SessionKeys, TrustLevel,
 };
 use crate::crypto::key_manager::KeyManager;
 use crate::device::DeviceManager;
@@ -457,6 +457,11 @@ impl DeviceRegistry {
 				NetworkingError::Protocol(format!("Invalid node ID in network fingerprint: {}", e))
 			})?;
 
+		// A device that was reinstalled pairs again from a new node. Its old
+		// node must stop speaking for it, and must not be the one dialed.
+		self.node_to_device
+			.retain(|known, id| *id != device_id || *known == node_id);
+
 		// Add node-to-device mapping so device can be found for messaging
 		self.node_to_device.insert(node_id, device_id);
 		self.logger
@@ -665,6 +670,31 @@ impl DeviceRegistry {
 	/// Get device ID by peer ID
 	pub fn get_device_by_node(&self, node_id: EndpointId) -> Option<Uuid> {
 		self.node_to_device.get(&node_id).copied()
+	}
+
+	/// The paired device that owns `node_id`.
+	///
+	/// `get_device_by_node` also knows devices that were only discovered or
+	/// that are still pairing, so it cannot decide what a peer may do.
+	pub fn paired_peer_by_node(&self, node_id: EndpointId) -> Option<PairedPeer> {
+		self.paired_peer(self.get_device_by_node(node_id)?)
+			.filter(|peer| peer.node_id == node_id)
+	}
+
+	/// The device `device_id`, if it is paired.
+	pub fn paired_peer(&self, device_id: Uuid) -> Option<PairedPeer> {
+		PairedPeer::from_state(device_id, self.devices.get(&device_id)?)
+	}
+
+	/// Every paired device, by name.
+	pub fn paired_peers(&self) -> Vec<PairedPeer> {
+		let mut peers: Vec<_> = self
+			.devices
+			.iter()
+			.filter_map(|(id, state)| PairedPeer::from_state(*id, state))
+			.collect();
+		peers.sort_by_cached_key(|peer| (peer.device_name.to_lowercase(), peer.device_id));
+		peers
 	}
 
 	/// Get device ID by session ID
@@ -1349,6 +1379,51 @@ pub(crate) mod tests {
 			.is_none());
 		// A second removal finds nothing, and says so.
 		assert!(!registry.forget_paired_device(device_id).await.unwrap());
+	}
+
+	#[tokio::test]
+	async fn only_a_finished_pairing_makes_a_peer_and_a_new_one_replaces_it() {
+		let (mut registry, _dir) = test_registry();
+		let seen_node = iroh::SecretKey::generate().public();
+		registry.add_discovered_node(Uuid::new_v4(), seen_node, EndpointAddr::new(seen_node));
+		let pairing_node = iroh::SecretKey::generate().public();
+		registry
+			.start_pairing(
+				Uuid::new_v4(),
+				pairing_node,
+				Uuid::new_v4(),
+				EndpointAddr::new(pairing_node),
+			)
+			.unwrap();
+		assert!(registry.paired_peer_by_node(seen_node).is_none());
+		assert!(registry.paired_peer_by_node(pairing_node).is_none());
+		assert!(registry.paired_peers().is_empty());
+
+		let (phone, old_node) = pair_stale_phone(&mut registry).await;
+		let first = registry.paired_peer_by_node(old_node).unwrap();
+		assert_eq!(first.device_id, phone);
+		assert_eq!(registry.paired_peers(), [first.clone()]);
+
+		// The same device, reinstalled.
+		let new_node = iroh::SecretKey::generate().public();
+		let mut info = stored_info(&registry, phone);
+		info.network_fingerprint.node_id = new_node.to_string();
+		registry
+			.complete_pairing(
+				phone,
+				info,
+				SessionKeys::from_shared_secret(vec![8; 32]),
+				None,
+				crate::service::network::device::PairingType::Direct,
+				None,
+				None,
+			)
+			.await
+			.unwrap();
+		assert!(registry.paired_peer_by_node(old_node).is_none());
+		assert_eq!(registry.get_node_by_device(phone), Some(new_node));
+		let second = registry.paired_peer_by_node(new_node).unwrap();
+		assert_ne!(second.pairing_id, first.pairing_id);
 	}
 
 	#[tokio::test]

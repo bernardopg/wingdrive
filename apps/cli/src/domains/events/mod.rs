@@ -515,6 +515,14 @@ fn summarize_event(event: &Event) -> String {
 		Event::WingdropUpdated { drop_id, status } => {
 			format!("Wingdrop {}: {:?}", drop_id, status)
 		}
+		Event::WingdropTrustChanged {
+			device_id,
+			auto_accept,
+		} => format!(
+			"Wingdrop permission of device {} {}",
+			device_id,
+			if *auto_accept { "granted" } else { "removed" }
+		),
 		Event::AdapterUpdatesAvailable { updates, installed } => {
 			let list = |items: &[wing_core::ops::adapters::store::AdapterUpdateNotice]| {
 				items

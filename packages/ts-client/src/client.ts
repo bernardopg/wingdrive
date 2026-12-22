@@ -111,7 +111,10 @@ export class WingDriveClient extends SimpleEventEmitter {
 	 * @param emitEvent - Whether to emit library-changed event (default: true). Set to false when already triggered by external event.
 	 */
 	setCurrentLibrary(libraryId: string, emitEvent: boolean = true): void {
-		this.currentLibraryId = libraryId;
+		if (this.currentLibraryId !== libraryId) {
+			this.currentLibraryId = libraryId;
+			this.emit("library-selection");
+		}
 
 		// Emit a library-changed event that hooks can listen to (unless already triggered externally)
 		if (emitEvent) {
@@ -123,7 +126,9 @@ export class WingDriveClient extends SimpleEventEmitter {
 	 * Clear the currently active library
 	 */
 	clearCurrentLibrary(): void {
+		if (this.currentLibraryId === null) return;
 		this.currentLibraryId = null;
+		this.emit("library-selection");
 	}
 
 	/**

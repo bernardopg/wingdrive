@@ -9,7 +9,7 @@ A DEV-006 já entrega runners, LCOV, badges e publicação; este plano amplia os
 | Componente | Referência publicada | Meta final |
 |---|---:|---:|
 | Core (`core/`) | 52,4% (47.789/91.258) | 65% |
-| Desktop (`apps/tauri/`) | 88,7% (7.892/8.896) | 100% |
+| Desktop (`apps/tauri/`) | 88,7% (7.892/8.896) | 95% (piso de 92%) |
 | CLI (`apps/cli/`) | 65,6% (4.715/7.192) | 75% |
 | Interface (`packages/interface/`) | Medida separadamente | 60% |
 | Server (`apps/server/`), [COV-14](COV-14-server.md) | 61,1% (250/409) | 75% |

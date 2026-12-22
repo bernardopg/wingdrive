@@ -1,8 +1,19 @@
 // @ts-nocheck
+import { useCallback, useSyncExternalStore } from "react";
 import { useQueries, useQuery, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { useWingDriveClient } from "./useClient";
 import type { CoreQuery, LibraryQuery } from "../generated/types";
 import { WIRE_METHODS } from "../generated/types";
+
+// Selection can happen after the initial render, including a silent restore from another window.
+function useSelectedLibrary(client: ReturnType<typeof useWingDriveClient>) {
+	const subscribe = useCallback((notify: () => void) => {
+		client.on("library-selection", notify);
+		return () => client.off("library-selection", notify);
+	}, [client]);
+	const snapshot = () => client.getCurrentLibraryId();
+	return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
 
 /**
  * Type-safe hook for core-scoped queries
@@ -67,7 +78,7 @@ export function useLibraryQuery<T extends LibraryQuery["type"]>(
 ): UseQueryResult<Extract<LibraryQuery, { type: T }>["output"]> {
 	const client = useWingDriveClient();
 	const wireMethod = WIRE_METHODS.libraryQueries[query.type];  // ← Auto-generated!
-	const libraryId = client.getCurrentLibraryId();
+	const libraryId = useSelectedLibrary(client);
 
 	return useQuery({
 		queryKey: [query.type, libraryId, query.input],
@@ -106,7 +117,7 @@ export function useLibraryQueries<T extends LibraryQuery["type"]>(
 ): UseQueryResult<Extract<LibraryQuery, { type: T }>["output"]>[] {
 	const client = useWingDriveClient();
 	const wireMethod = WIRE_METHODS.libraryQueries[type];
-	const libraryId = client.getCurrentLibraryId();
+	const libraryId = useSelectedLibrary(client);
 
 	return useQueries({
 		queries: inputs.map((input) => ({

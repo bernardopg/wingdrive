@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Versioned coverage floors per component. Floors never decrease automatically; raise them manually when coverage improves. Each floor sits 0.5 points under the measured value it was set from, because a few timing-dependent lines change between runs. min_lines guards against unexpectedly smaller denominators. Re-baselined on 2026-11-29 when the report stopped counting Rust test code and started counting frontend files that no test imports.",
+  "description": "Versioned coverage floors per component. Floors never decrease automatically; raise them manually when coverage improves. Each floor sits 0.5 points under the measured value it was set from, because a few timing-dependent lines change between runs; the desktop floor is an exception, set to 92 by the owner on 2026-12-22. min_lines guards against unexpectedly smaller denominators. Re-baselined on 2026-11-29 when the report stopped counting Rust test code and started counting frontend files that no test imports.",
   "source_summary": {
     "commit": "188efa15706a025601047fae8408403db51ac923",
     "generated": "2026-12-03T23:46Z",
@@ -13,7 +13,7 @@
       "min_lines": 81031
     },
     "desktop": {
-      "min_percent": 91.2,
+      "min_percent": 92.0,
       "target_percent": 95.0,
       "min_lines": 6649
     },

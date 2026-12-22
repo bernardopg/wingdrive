@@ -9,16 +9,21 @@
 //! the one it claims. The files then travel through the file transfer
 //! protocol, which only writes inside library locations; an accepted drop
 //! grants its sender write access to exactly the paths the receiver chose
-//! for it, and only until the drop ends.
+//! for it, for no more bytes and files than it offered, and only until the
+//! drop ends.
 //!
 //! 1. Sender → `Offer` (names, sizes) → receiver replies `OfferReceived`.
 //! 2. Receiver → `Decision`: declined, or accepted with one destination per
 //!    item, reserved on disk under free names so nothing is overwritten.
+//!    A device the user trusts (see [`trust`]) is accepted on arrival, under
+//!    the same rules.
 //! 3. Sender pushes every file to its destination, then sends `Finished`
 //!    with the empty folders to create; `Cancelled` from either side stops
-//!    the drop and the receiver removes what it reserved.
+//!    the drop and the receiver removes what the drop wrote.
 
-use std::collections::HashMap;
+pub mod trust;
+
+use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,11 +39,41 @@ use crate::infra::event::{Event, EventBus};
 /// How long an offer waits for an answer before it expires on both sides.
 pub const OFFER_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// An accepted drop with no transfer activity for this long is abandoned.
+/// An accepted drop that receives no data for this long is abandoned.
 const ACCEPTED_IDLE_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// Give Finished a chance to supply the empty directory list before sealing verified files.
+const FINISH_GRACE: Duration = Duration::from_secs(60);
+
+/// How often unanswered offers and idle drops are looked for while there are any.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Most items one offer may list, so a peer cannot fill memory or the screen.
 const MAX_ITEMS: usize = 10_000;
+
+/// Most files one offer may announce; each one is tracked until the drop ends.
+const MAX_FILES: u64 = 1_000_000;
+
+/// Most empty folders created for one drop.
+const MAX_EMPTY_DIRS: usize = 100_000;
+
+/// Longest item name, the limit of the common filesystems.
+const MAX_NAME_BYTES: usize = 255;
+
+/// Most drops of one device, and of all devices, waiting or receiving at once.
+const MAX_INCOMING_PER_DEVICE: usize = 64;
+const MAX_INCOMING: usize = 256;
+
+/// Most items all tracked drops may list together.
+const MAX_INCOMING_ITEMS: usize = 5 * MAX_ITEMS;
+
+/// How many ended drops are remembered, and how many items each keeps.
+const MAX_ENDED: usize = 50;
+const MAX_ENDED_ITEMS: usize = 100;
+
+/// How long, and for how many paths, writes of a cancelled drop stay refused.
+const REVOKED_TTL: Duration = Duration::from_secs(60 * 60);
+const MAX_REVOKED: usize = 2 * MAX_ITEMS;
 
 /// A top-level file or folder in an offer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -62,6 +97,10 @@ pub struct WingdropOffer {
 	pub total_bytes: u64,
 	pub file_count: u64,
 	pub expires_at: crate::timestamp::Timestamp,
+	/// Whether this device accepted the offer on arrival, so there is nothing
+	/// to ask. Set by the receiver, whatever the sender claims.
+	#[serde(default)]
+	pub auto_accepted: bool,
 }
 
 /// What became of a drop, as clients see it.
@@ -73,6 +112,35 @@ pub enum WingdropStatus {
 	Expired,
 	Cancelled { reason: Option<String> },
 	Completed { paths: Vec<String> },
+}
+
+/// Where a drop this device receives stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WingdropIncomingState {
+	/// Waiting for an answer on this device
+	Pending,
+	Receiving,
+	Completed,
+	Declined,
+	Expired,
+	Cancelled,
+}
+
+/// A drop this device receives or received, for clients that missed events.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct WingdropIncoming {
+	/// A drop that ended keeps its first 100 items; the totals stay whole
+	pub offer: WingdropOffer,
+	pub state: WingdropIncomingState,
+	/// Why the drop was cancelled
+	pub reason: Option<String>,
+	/// Where the items land, in offer order; empty until accepted
+	pub destinations: Vec<String>,
+	/// Files completely received and verified
+	pub received_files: u64,
+	/// Bytes received so far, of `offer.total_bytes`
+	pub received_bytes: u64,
 }
 
 /// Messages exchanged inside `messaging::Message::Wingdrop`.
@@ -117,16 +185,106 @@ pub enum WingdropDecision {
 #[derive(Debug)]
 enum IncomingStatus {
 	Pending,
-	Accepted {
-		destinations: Vec<PathBuf>,
-		last_activity: Instant,
-	},
+	/// Destinations are being reserved on disk
+	Accepting,
+	Accepted(Receiving),
+}
+
+/// What an accepted drop has written so far.
+#[derive(Debug)]
+struct Receiving {
+	destinations: Vec<PathBuf>,
+	last_activity: Instant,
+	/// One per offered item
+	items: Vec<ReceivedItem>,
+}
+
+#[derive(Debug, Default)]
+struct ReceivedItem {
+	/// Declared sizes of the files in `files`, never above the offered size
+	claimed_bytes: u64,
+	files: HashMap<PathBuf, ReceivedFile>,
+}
+
+#[derive(Debug)]
+struct ReceivedFile {
+	size: u64,
+	received: u64,
+	/// Verified and at its destination
+	landed: bool,
+}
+
+enum EndReason {
+	Explicit,
+	Unpaired,
+	Idle,
+}
+
+impl Receiving {
+	fn complete(&self, offer: &WingdropOffer) -> bool {
+		offer.items.iter().zip(&self.items).all(|(item, got)| {
+			got.files.len() as u64 == item.file_count && got.files.values().all(|file| file.landed)
+		})
+	}
+
+	fn received_files(&self) -> u64 {
+		self.items
+			.iter()
+			.map(|item| item.files.values().filter(|file| file.landed).count() as u64)
+			.sum()
+	}
+
+	fn received_bytes(&self) -> u64 {
+		self.items
+			.iter()
+			.flat_map(|item| item.files.values())
+			.map(|file| file.received)
+			.sum()
+	}
+
+	/// The item `path` belongs to: the file itself, or anything in a folder.
+	fn item_of(&self, offered: &[WingdropItem], path: &Path) -> Option<usize> {
+		self.destinations
+			.iter()
+			.zip(offered)
+			.position(|(destination, item)| {
+				if item.is_dir {
+					path != destination.as_path() && path.starts_with(destination)
+				} else {
+					path == destination.as_path()
+				}
+			})
+	}
 }
 
 #[derive(Debug)]
 struct Incoming {
 	offer: WingdropOffer,
 	status: IncomingStatus,
+}
+
+impl Incoming {
+	fn view(&self) -> WingdropIncoming {
+		let (state, destinations, received_files, received_bytes) = match &self.status {
+			IncomingStatus::Pending | IncomingStatus::Accepting => {
+				(WingdropIncomingState::Pending, Vec::new(), 0, 0)
+			}
+			IncomingStatus::Accepted(receiving) => (
+				WingdropIncomingState::Receiving,
+				path_strings(&receiving.destinations),
+				receiving.received_files(),
+				receiving.received_bytes(),
+			),
+		};
+		WingdropIncoming {
+			offer: self.offer.clone(),
+			state,
+			reason: None,
+			destinations,
+			received_files,
+			received_bytes,
+		}
+	}
 }
 
 struct Outgoing {
@@ -139,17 +297,19 @@ struct Outgoing {
 /// Drops this device is sending or receiving.
 #[derive(Default)]
 pub struct WingdropState {
+	/// Devices whose offers are accepted without asking
+	pub trust: trust::WingdropTrust,
 	incoming: Mutex<HashMap<Uuid, Incoming>>,
+	/// The last drops that ended, newest first
+	ended: Mutex<VecDeque<WingdropIncoming>>,
 	outgoing: Mutex<HashMap<Uuid, Outgoing>>,
-	/// Destinations of cancelled drops, so chunks still on the way are
-	/// refused instead of recreating what the cancel removed
-	revoked: Mutex<Vec<(PathBuf, Instant)>>,
+	/// Destinations of cancelled drops, by sender, so a file it still pushes
+	/// there is refused even when the folder is also a library location
+	revoked: Mutex<VecDeque<(Uuid, PathBuf, Instant)>>,
+	sweeping: AtomicBool,
 }
 
-/// How long refused destinations are remembered after a cancel.
-const REVOKED_TTL: Duration = Duration::from_secs(60 * 60);
-
-/// Why an offer or a decision was refused.
+/// Why an offer, a decision or a file was refused.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum WingdropError {
 	#[error("This drop no longer exists")]
@@ -158,30 +318,121 @@ pub enum WingdropError {
 	AlreadyAnswered,
 	#[error("Invalid offer: {0}")]
 	InvalidOffer(String),
+	#[error("Too many Wingdrops are waiting on this device")]
+	TooManyDrops,
 	#[error("Could not prepare the destination: {0}")]
 	Destination(String),
+	#[error("The sender finished before every offered file arrived")]
+	Incomplete,
+	#[error("This file is not part of the accepted offer: {0}")]
+	NotOffered(String),
 }
 
-/// A name that is one plain path component, safe to join to a folder.
+/// Leave to write one file of an accepted drop.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WriteGrant {
+	pub drop_id: Uuid,
+	/// The item the file belongs to: the file itself, or its folder
+	pub destination: PathBuf,
+	/// Where the file goes, with the separators of this device
+	pub path: PathBuf,
+}
+
+/// A drop that ended without anyone asking for it.
+#[derive(Debug, PartialEq)]
+pub struct Swept {
+	pub drop_id: Uuid,
+	pub device_id: Uuid,
+	pub status: WingdropStatus,
+}
+
+/// A name that is one plain path component, safe to join to a folder and to
+/// show in a prompt.
 fn safe_name(name: &str) -> bool {
 	let mut components = Path::new(name).components();
 	matches!(components.next(), Some(Component::Normal(_)))
 		&& components.next().is_none()
 		&& !name.contains(['/', '\\'])
+		&& !name.chars().any(char::is_control)
+		&& storable(name)
 }
 
-/// A relative path made only of plain components.
+/// Whether this system stores a file under exactly this one-component name.
+fn storable(name: &str) -> bool {
+	name.len() <= MAX_NAME_BYTES && (!cfg!(windows) || valid_on_windows(name))
+}
+
+/// Whether Windows would store `name` as given. It opens a device for `CON`,
+/// an alternate stream for `a:b`, and drops trailing dots and spaces, any of
+/// which could make a new name reach an existing file.
+fn valid_on_windows(name: &str) -> bool {
+	let stem = name.split('.').next().unwrap_or(name).trim_end();
+	let numbered = |prefix: &str| {
+		stem.len() > 3
+			&& stem
+				.get(..3)
+				.is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+			&& matches!(
+				&stem[3..],
+				"1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+			)
+	};
+	!name.chars().any(char::is_control)
+		&& !name.contains(['<', '>', ':', '"', '|', '?', '*'])
+		&& !name.ends_with(['.', ' '])
+		&& !["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+			.iter()
+			.any(|device| stem.eq_ignore_ascii_case(device))
+		&& !numbered("COM")
+		&& !numbered("LPT")
+}
+
+/// A relative path made only of safe names. Either separator is taken, as the
+/// sender may run another system.
 pub fn safe_relative(path: &str) -> Option<PathBuf> {
-	let path = Path::new(path);
 	let mut out = PathBuf::new();
-	for component in path.components() {
-		match component {
-			Component::Normal(part) => out.push(part),
-			Component::CurDir => {}
+	for part in path.split(['/', '\\']) {
+		match part {
+			"" | "." if !out.as_os_str().is_empty() => {}
+			part if safe_name(part) => out.push(part),
 			_ => return None,
 		}
 	}
 	(!out.as_os_str().is_empty()).then_some(out)
+}
+
+fn path_strings(paths: &[PathBuf]) -> Vec<String> {
+	paths
+		.iter()
+		.map(|path| path.to_string_lossy().into_owned())
+		.collect()
+}
+
+/// Refuses `path` when it, or a folder between it and `destination`, is a
+/// link or anything else a drop does not create. The peer cannot make links,
+/// but a local program could, and following one would leave the destination.
+fn check_no_links(destination: &Path, path: &Path) -> Result<(), WingdropError> {
+	let refuse = |at: &Path| {
+		Err(WingdropError::Destination(format!(
+			"{} was changed while receiving",
+			at.display()
+		)))
+	};
+	let folders = path
+		.ancestors()
+		.skip(1)
+		.take_while(|folder| folder.starts_with(destination));
+	for folder in folders {
+		match std::fs::symlink_metadata(folder) {
+			Ok(meta) if meta.is_dir() => {}
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound && folder != destination => {}
+			_ => return refuse(folder),
+		}
+	}
+	match std::fs::symlink_metadata(path) {
+		Ok(meta) if !meta.is_file() => refuse(path),
+		_ => Ok(()),
+	}
 }
 
 impl WingdropState {
@@ -199,22 +450,40 @@ impl WingdropState {
 		from_device_id: Uuid,
 		from_device_name: String,
 	) -> Result<WingdropOffer, WingdropError> {
+		let invalid = |reason: &str| Err(WingdropError::InvalidOffer(reason.into()));
 		if offer.items.is_empty() {
-			return Err(WingdropError::InvalidOffer("no items".into()));
+			return invalid("no items");
 		}
 		if offer.items.len() > MAX_ITEMS {
-			return Err(WingdropError::InvalidOffer("too many items".into()));
+			return invalid("too many items");
 		}
-		if let Some(item) = offer.items.iter().find(|item| !safe_name(&item.name)) {
-			return Err(WingdropError::InvalidOffer(format!(
-				"unsafe name {:?}",
-				item.name
-			)));
+		let (mut total_bytes, mut file_count) = (0u64, 0u64);
+		for item in &mut offer.items {
+			if !safe_name(&item.name) {
+				return Err(WingdropError::InvalidOffer(format!(
+					"unsafe name {:?}",
+					item.name.chars().take(80).collect::<String>()
+				)));
+			}
+			if !item.is_dir {
+				item.file_count = 1;
+			}
+			let (Some(bytes), Some(files)) = (
+				total_bytes.checked_add(item.size),
+				file_count.checked_add(item.file_count),
+			) else {
+				return invalid("too large");
+			};
+			(total_bytes, file_count) = (bytes, files);
+		}
+		if file_count > MAX_FILES {
+			return invalid("too many files");
 		}
 		offer.from_device_id = from_device_id;
 		offer.from_device_name = from_device_name;
-		offer.total_bytes = offer.items.iter().map(|item| item.size).sum();
-		offer.file_count = offer.items.iter().map(|item| item.file_count).sum();
+		offer.total_bytes = total_bytes;
+		offer.file_count = file_count;
+		offer.auto_accepted = false;
 		offer.expires_at = crate::timestamp::Timestamp::now()
 			+ ::time::Duration::try_from(OFFER_TTL).unwrap_or_default();
 
@@ -224,8 +493,19 @@ impl WingdropState {
 			return if existing.offer.from_device_id == from_device_id {
 				Ok(existing.offer.clone())
 			} else {
-				Err(WingdropError::InvalidOffer("duplicate drop id".into()))
+				invalid("duplicate drop id")
 			};
+		}
+		let from_device = incoming
+			.values()
+			.filter(|drop| drop.offer.from_device_id == from_device_id)
+			.count();
+		let items: usize = incoming.values().map(|drop| drop.offer.items.len()).sum();
+		if from_device >= MAX_INCOMING_PER_DEVICE
+			|| incoming.len() >= MAX_INCOMING
+			|| items + offer.items.len() > MAX_INCOMING_ITEMS
+		{
+			return Err(WingdropError::TooManyDrops);
 		}
 		incoming.insert(
 			offer.id,
@@ -235,6 +515,17 @@ impl WingdropState {
 			},
 		);
 		Ok(offer)
+	}
+
+	/// Whether `device_id` already offered this drop, answered or not.
+	fn is_known(&self, drop_id: Uuid, device_id: Uuid) -> bool {
+		self.incoming_sender(drop_id) == Some(device_id)
+			|| self
+				.ended
+				.lock()
+				.unwrap()
+				.iter()
+				.any(|drop| drop.offer.id == drop_id && drop.offer.from_device_id == device_id)
 	}
 
 	/// Offers waiting for an answer, oldest first.
@@ -253,43 +544,112 @@ impl WingdropState {
 		offers
 	}
 
+	/// Every drop waiting or receiving, then the last ones that ended, each
+	/// group newest first.
+	pub fn incoming_drops(&self) -> Vec<WingdropIncoming> {
+		let mut drops: Vec<_> = self
+			.incoming
+			.lock()
+			.unwrap()
+			.values()
+			.map(Incoming::view)
+			.collect();
+		drops.sort_by_key(|drop| std::cmp::Reverse(drop.offer.expires_at));
+		drops.extend(self.ended.lock().unwrap().iter().cloned());
+		drops
+	}
+
+	/// Remembers how a drop ended.
+	fn end(
+		&self,
+		mut drop: WingdropIncoming,
+		state: WingdropIncomingState,
+		reason: Option<String>,
+	) {
+		drop.state = state;
+		drop.reason = reason;
+		drop.offer.items.truncate(MAX_ENDED_ITEMS);
+		drop.destinations.truncate(MAX_ENDED_ITEMS);
+		let mut ended = self.ended.lock().unwrap();
+		ended.push_front(drop);
+		ended.truncate(MAX_ENDED);
+	}
+
 	/// Accepts a pending offer: reserves a free name under `root` for every
 	/// item (an empty file or folder, so two drops never pick the same name)
 	/// and grants the sender write access there. Returns the sender and the
-	/// reserved paths, in item order.
+	/// reserved paths, in item order. A failure leaves the offer pending.
+	///
+	/// Touches the disk once per item, so call it from a blocking thread.
 	pub fn accept(
 		&self,
 		drop_id: Uuid,
 		root: &Path,
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
-		let mut incoming = self.incoming.lock().unwrap();
-		let drop = incoming
-			.get_mut(&drop_id)
-			.ok_or(WingdropError::UnknownDrop)?;
-		if !matches!(drop.status, IncomingStatus::Pending) {
-			return Err(WingdropError::AlreadyAnswered);
-		}
-		if drop.offer.expires_at <= crate::timestamp::Timestamp::now() {
-			return Err(WingdropError::UnknownDrop);
-		}
-		std::fs::create_dir_all(root).map_err(|e| WingdropError::Destination(e.to_string()))?;
-
-		let mut destinations = Vec::with_capacity(drop.offer.items.len());
-		for item in &drop.offer.items {
-			let reserved = reserve(root, &item.name, item.is_dir);
-			match reserved {
-				Ok(path) => destinations.push(path),
-				Err(e) => {
-					remove_reserved(&destinations);
-					return Err(WingdropError::Destination(e.to_string()));
-				}
+		let (sender, items, required_bytes) = {
+			let mut incoming = self.incoming.lock().unwrap();
+			// Other drops still have to write what they have not sent yet.
+			let outstanding: u64 = incoming
+				.values()
+				.filter_map(|drop| match &drop.status {
+					IncomingStatus::Accepted(receiving) => Some(
+						drop.offer
+							.total_bytes
+							.saturating_sub(receiving.received_bytes()),
+					),
+					_ => None,
+				})
+				.fold(0, u64::saturating_add);
+			let drop = incoming
+				.get_mut(&drop_id)
+				.ok_or(WingdropError::UnknownDrop)?;
+			if !matches!(drop.status, IncomingStatus::Pending) {
+				return Err(WingdropError::AlreadyAnswered);
 			}
-		}
-		drop.status = IncomingStatus::Accepted {
-			destinations: destinations.clone(),
-			last_activity: Instant::now(),
+			if drop.offer.expires_at <= crate::timestamp::Timestamp::now() {
+				return Err(WingdropError::UnknownDrop);
+			}
+			drop.status = IncomingStatus::Accepting;
+			(
+				drop.offer.from_device_id,
+				drop.offer.items.clone(),
+				drop.offer.total_bytes.saturating_add(outstanding),
+			)
 		};
-		Ok((drop.offer.from_device_id, destinations))
+
+		// The lock is free meanwhile: a slow disk must not stop other drops.
+		let reserved = reserve_all(root, &items, required_bytes);
+
+		let mut incoming = self.incoming.lock().unwrap();
+		let drop = incoming.get_mut(&drop_id);
+		let destinations = match (reserved, drop) {
+			(Ok(destinations), Some(drop)) => {
+				drop.status = IncomingStatus::Accepted(Receiving {
+					destinations: destinations.clone(),
+					last_activity: Instant::now(),
+					items: items.iter().map(|_| ReceivedItem::default()).collect(),
+				});
+				destinations
+			}
+			(Ok(destinations), None) => {
+				// Cancelled while reserving.
+				std::mem::drop(incoming);
+				remove_reserved(&destinations, &[]);
+				return Err(WingdropError::UnknownDrop);
+			}
+			(Err(error), drop) => {
+				if let Some(drop) = drop {
+					drop.status = IncomingStatus::Pending;
+				}
+				return Err(error);
+			}
+		};
+		// A name freed by an earlier cancel belongs to this drop now.
+		self.revoked
+			.lock()
+			.unwrap()
+			.retain(|(_, path, _)| !destinations.contains(path));
+		Ok((sender, destinations))
 	}
 
 	/// Declines a pending offer. Returns its sender.
@@ -297,8 +657,10 @@ impl WingdropState {
 		let mut incoming = self.incoming.lock().unwrap();
 		match incoming.get(&drop_id) {
 			Some(drop) if matches!(drop.status, IncomingStatus::Pending) => {
-				let from = drop.offer.from_device_id;
+				let (from, view) = (drop.offer.from_device_id, drop.view());
 				incoming.remove(&drop_id);
+				std::mem::drop(incoming);
+				self.end(view, WingdropIncomingState::Declined, None);
 				Ok(from)
 			}
 			Some(_) => Err(WingdropError::AlreadyAnswered),
@@ -306,40 +668,136 @@ impl WingdropState {
 		}
 	}
 
-	/// Whether `device_id` may write `path` as part of an accepted drop.
-	/// A write counts as activity and keeps the drop alive.
-	pub fn allows_write(&self, device_id: Uuid, path: &Path) -> bool {
-		let mut incoming = self.incoming.lock().unwrap();
-		for drop in incoming.values_mut() {
-			if drop.offer.from_device_id != device_id {
-				continue;
+	/// Lets `device_id` write one file of `size` bytes at `path` when an
+	/// accepted drop covers it. `None` means the path belongs to no drop of
+	/// that device, and other rules decide.
+	///
+	/// The files of an item together may not exceed what the offer announced
+	/// for it, in number or in bytes: that is what the user agreed to.
+	pub fn begin_file(
+		&self,
+		device_id: Uuid,
+		path: &Path,
+		size: u64,
+	) -> Option<Result<WriteGrant, WingdropError>> {
+		// Windows senders older than 3.18 join everything below the folder with
+		// backslashes, which are plain characters here.
+		let converted = (cfg!(not(windows)))
+			.then(|| path.to_str())
+			.flatten()
+			.filter(|text| text.contains('\\'))
+			.map(|text| PathBuf::from(text.replace('\\', "/")));
+		let candidates = std::iter::once(path.to_path_buf()).chain(converted);
+
+		let granted = {
+			let mut incoming = self.incoming.lock().unwrap();
+			candidates
+				.into_iter()
+				.find_map(|path| grant_file(&mut incoming, device_id, path, size))?
+		};
+		// Not under the lock: the disk may be slow.
+		Some(granted.and_then(|grant| {
+			check_no_links(&grant.destination, &grant.path)?;
+			Ok(grant)
+		}))
+	}
+
+	/// Counts bytes that arrived for a granted file. They keep the drop alive,
+	/// however long one file takes. Fails once the drop ended.
+	pub fn record_bytes(&self, grant: &WriteGrant, bytes: u64) -> Result<(), WingdropError> {
+		self.with_file(grant, |receiving, index| {
+			receiving.last_activity = Instant::now();
+			if let Some(file) = receiving.items[index].files.get_mut(&grant.path) {
+				file.received = file.received.saturating_add(bytes).min(file.size);
 			}
-			if let IncomingStatus::Accepted {
-				destinations,
-				last_activity,
-			} = &mut drop.status
-			{
-				let inside = destinations
-					.iter()
-					.zip(&drop.offer.items)
-					.any(|(dest, item)| {
-						if item.is_dir {
-							path.starts_with(dest) && path != dest.as_path()
-						} else {
-							path == dest.as_path()
-						}
-					});
-				if inside && last_activity.elapsed() < ACCEPTED_IDLE_TTL {
-					*last_activity = Instant::now();
-					return true;
-				}
+			Ok(())
+		})
+	}
+
+	/// Takes the destination of a verified file right before it moves there.
+	///
+	/// A file of a folder is claimed by creating it, which fails when
+	/// anything is already there. A top-level file was claimed when the drop
+	/// was accepted, and must still be the empty file made then.
+	pub fn claim_destination(&self, grant: &WriteGrant) -> Result<(), WingdropError> {
+		self.with_file(grant, |_, _| Ok(()))?;
+		let failed = |e: std::io::Error| {
+			WingdropError::Destination(format!("{}: {e}", grant.path.display()))
+		};
+		check_no_links(&grant.destination, &grant.path)?;
+		if grant.path == grant.destination {
+			let untouched = std::fs::symlink_metadata(&grant.path)
+				.map_err(failed)?
+				.len()
+				== 0;
+			if !untouched {
+				return Err(failed(std::io::ErrorKind::AlreadyExists.into()));
+			}
+			return Ok(());
+		}
+		std::fs::OpenOptions::new()
+			.write(true)
+			.create_new(true)
+			.open(&grant.path)
+			.map(|_| ())
+			.map_err(failed)
+	}
+
+	/// Records that a granted file is at its destination. Fails when the drop
+	/// ended meanwhile, and then the file must not stay.
+	pub fn file_landed(&self, grant: &WriteGrant) -> Result<(), WingdropError> {
+		self.with_file(grant, |receiving, index| {
+			receiving.last_activity = Instant::now();
+			if let Some(file) = receiving.items[index].files.get_mut(&grant.path) {
+				file.landed = true;
+				file.received = file.size;
+			}
+			Ok(())
+		})
+	}
+
+	/// Removes what a granted file left at its destination when it could not
+	/// land there.
+	pub fn discard_file(&self, grant: &WriteGrant) {
+		let active = self.with_file(grant, |_, _| Ok(())).is_ok();
+		if active && grant.path == grant.destination {
+			// Still reserved for another attempt.
+			return;
+		}
+		let _ = std::fs::remove_file(&grant.path);
+		if active {
+			return;
+		}
+		// The cancel could not remove these folders while the file was there.
+		let folders = grant.path.ancestors().skip(1);
+		for folder in folders.take_while(|folder| folder.starts_with(&grant.destination)) {
+			if std::fs::remove_dir(folder).is_err() {
+				break;
 			}
 		}
-		false
+	}
+
+	fn with_file<T>(
+		&self,
+		grant: &WriteGrant,
+		act: impl FnOnce(&mut Receiving, usize) -> Result<T, WingdropError>,
+	) -> Result<T, WingdropError> {
+		let mut incoming = self.incoming.lock().unwrap();
+		let drop = incoming
+			.get_mut(&grant.drop_id)
+			.ok_or(WingdropError::UnknownDrop)?;
+		let IncomingStatus::Accepted(receiving) = &mut drop.status else {
+			return Err(WingdropError::UnknownDrop);
+		};
+		let index = receiving
+			.item_of(&drop.offer.items, &grant.path)
+			.ok_or(WingdropError::UnknownDrop)?;
+		act(receiving, index)
 	}
 
 	/// Ends an accepted drop sent by `device_id`, creating its empty folders.
-	/// Returns the paths that now hold the drop.
+	/// Returns the paths that now hold the drop. A drop that misses files
+	/// stays open and fails with `Incomplete`.
 	pub fn finish(
 		&self,
 		drop_id: Uuid,
@@ -347,61 +805,191 @@ impl WingdropState {
 		empty_dirs: &[(usize, String)],
 	) -> Result<Vec<PathBuf>, WingdropError> {
 		let mut incoming = self.incoming.lock().unwrap();
-		let destinations = match incoming.get(&drop_id) {
-			Some(Incoming {
-				offer,
-				status: IncomingStatus::Accepted { destinations, .. },
-			}) if offer.from_device_id == device_id => destinations.clone(),
+		let (destinations, view) = match incoming.get(&drop_id) {
+			Some(
+				drop @ Incoming {
+					offer,
+					status: IncomingStatus::Accepted(receiving),
+				},
+			) if offer.from_device_id == device_id => {
+				if !receiving.complete(offer) {
+					return Err(WingdropError::Incomplete);
+				}
+				(receiving.destinations.clone(), drop.view())
+			}
 			_ => return Err(WingdropError::UnknownDrop),
 		};
 		incoming.remove(&drop_id);
-		drop(incoming);
+		std::mem::drop(incoming);
+		self.end(view, WingdropIncomingState::Completed, None);
 
-		for (index, relative) in empty_dirs {
+		for (index, relative) in empty_dirs.iter().take(MAX_EMPTY_DIRS) {
 			if let (Some(root), Some(relative)) =
 				(destinations.get(*index), safe_relative(relative))
 			{
-				if root.is_dir() {
-					let _ = std::fs::create_dir_all(root.join(relative));
+				let folder = root.join(relative);
+				// The placeholder child makes the check cover `folder` too.
+				if root.is_dir() && check_no_links(root, &folder.join("_")).is_ok() {
+					let _ = std::fs::create_dir_all(&folder);
 				}
 			}
 		}
 		Ok(destinations)
 	}
 
-	/// Drops an offer or an accepted drop of `device_id` and removes what was
-	/// reserved for it. Returns whether there was one.
-	pub fn cancel_incoming(&self, drop_id: Uuid, device_id: Option<Uuid>) -> bool {
-		let mut incoming = self.incoming.lock().unwrap();
-		let owned = incoming
-			.get(&drop_id)
-			.is_some_and(|drop| device_id.is_none_or(|id| drop.offer.from_device_id == id));
-		if !owned {
-			return false;
+	/// Whether files of an accepted drop are arriving or have arrived, which
+	/// proves the sender knows it was accepted.
+	fn is_under_way(&self, drop_id: Uuid) -> bool {
+		if let Some(drop) = self.incoming.lock().unwrap().get(&drop_id) {
+			return matches!(&drop.status, IncomingStatus::Accepted(receiving)
+				if receiving.items.iter().any(|item| !item.files.is_empty()));
 		}
-		if let Some(Incoming {
-			status: IncomingStatus::Accepted { destinations, .. },
-			..
-		}) = incoming.remove(&drop_id)
-		{
-			// Refuse further writes before removing, so nothing comes back.
-			let mut revoked = self.revoked.lock().unwrap();
-			revoked.retain(|(_, at)| at.elapsed() < REVOKED_TTL);
-			revoked.extend(destinations.iter().map(|d| (d.clone(), Instant::now())));
-			drop(revoked);
-			remove_reserved(&destinations);
-		}
-		true
+		self.ended
+			.lock()
+			.unwrap()
+			.iter()
+			.any(|drop| drop.offer.id == drop_id && drop.state == WingdropIncomingState::Completed)
 	}
 
-	/// Whether `path` belongs to a drop that was cancelled; its transfers
-	/// must stop writing.
-	pub fn is_revoked(&self, path: &Path) -> bool {
+	/// Whether `device_id` completed this drop, so repeating its last message
+	/// is not an error.
+	fn is_completed(&self, drop_id: Uuid, device_id: Uuid) -> bool {
+		self.ended.lock().unwrap().iter().any(|drop| {
+			drop.offer.id == drop_id
+				&& drop.offer.from_device_id == device_id
+				&& drop.state == WingdropIncomingState::Completed
+		})
+	}
+
+	/// Drops an offer or an accepted drop of `device_id` and removes what it
+	/// wrote. Returns whether there was one.
+	pub fn cancel_incoming(
+		&self,
+		drop_id: Uuid,
+		device_id: Option<Uuid>,
+		reason: Option<String>,
+	) -> bool {
+		self.end_incoming(drop_id, device_id, reason, EndReason::Explicit)
+			.is_some()
+	}
+
+	/// Recheck activity and completion under the same lock that retires the grant.
+	fn end_incoming(
+		&self,
+		drop_id: Uuid,
+		device_id: Option<Uuid>,
+		reason: Option<String>,
+		cause: EndReason,
+	) -> Option<WingdropStatus> {
+		let mut incoming = self.incoming.lock().unwrap();
+		let drop = incoming.get(&drop_id)?;
+		if device_id.is_some_and(|id| drop.offer.from_device_id != id) {
+			return None;
+		}
+		if !matches!(cause, EndReason::Explicit) {
+			if let IncomingStatus::Accepted(receiving) = &drop.status {
+				let elapsed = receiving.last_activity.elapsed();
+				if matches!(cause, EndReason::Idle) && elapsed < FINISH_GRACE {
+					return None;
+				}
+				// An empty directory alone has no transfer acknowledgement.
+				if drop.offer.file_count > 0 && receiving.complete(&drop.offer) {
+					let completed = incoming.remove(&drop_id)?;
+					let view = completed.view();
+					let IncomingStatus::Accepted(files) = completed.status else {
+						unreachable!()
+					};
+					let paths = path_strings(&files.destinations);
+					self.end(view, WingdropIncomingState::Completed, None);
+					return Some(WingdropStatus::Completed { paths });
+				}
+				if matches!(cause, EndReason::Idle) && elapsed < ACCEPTED_IDLE_TTL {
+					return None;
+				}
+			} else if matches!(cause, EndReason::Idle) {
+				return None;
+			}
+		}
+		let cancelled = incoming.remove(&drop_id)?;
+		// Refused before removing, so nothing comes back.
+		if let IncomingStatus::Accepted(receiving) = &cancelled.status {
+			let now = Instant::now();
+			let mut revoked = self.revoked.lock().unwrap();
+			revoked.retain(|(_, _, at)| at.elapsed() < REVOKED_TTL);
+			revoked.extend(
+				receiving
+					.destinations
+					.iter()
+					.map(|path| (cancelled.offer.from_device_id, path.clone(), now)),
+			);
+			let excess = revoked.len().saturating_sub(MAX_REVOKED);
+			revoked.drain(..excess);
+		}
+		std::mem::drop(incoming);
+		self.end(
+			cancelled.view(),
+			WingdropIncomingState::Cancelled,
+			reason.clone(),
+		);
+		if let IncomingStatus::Accepted(receiving) = cancelled.status {
+			remove_reserved(&receiving.destinations, &receiving.items);
+		}
+		Some(WingdropStatus::Cancelled { reason })
+	}
+
+	/// Whether `path` belonged to a drop of `device_id` that was cancelled.
+	pub fn is_revoked(&self, device_id: Uuid, path: &Path) -> bool {
 		self.revoked
 			.lock()
 			.unwrap()
 			.iter()
-			.any(|(dest, at)| at.elapsed() < REVOKED_TTL && path.starts_with(dest))
+			.any(|(sender, dest, at)| {
+				*sender == device_id && at.elapsed() < REVOKED_TTL && path.starts_with(dest)
+			})
+	}
+
+	/// Ends every drop from or to a device that is no longer paired. Returns
+	/// the incoming ones.
+	pub fn cancel_device(&self, device_id: Uuid, reason: &str) -> Vec<Swept> {
+		let incoming: Vec<Uuid> = self
+			.incoming
+			.lock()
+			.unwrap()
+			.iter()
+			.filter(|(_, drop)| drop.offer.from_device_id == device_id)
+			.map(|(id, _)| *id)
+			.collect();
+		let outgoing: Vec<Uuid> = self
+			.outgoing
+			.lock()
+			.unwrap()
+			.iter()
+			.filter(|(_, drop)| drop.device_id == device_id)
+			.map(|(id, _)| *id)
+			.collect();
+		for drop_id in outgoing {
+			self.resolve_outgoing(
+				drop_id,
+				device_id,
+				WingdropDecision::Cancelled(Some(reason.to_string())),
+			);
+		}
+		incoming
+			.into_iter()
+			.filter_map(|drop_id| {
+				let status = self.end_incoming(
+					drop_id,
+					Some(device_id),
+					Some(reason.to_string()),
+					EndReason::Unpaired,
+				)?;
+				Some(Swept {
+					drop_id,
+					device_id,
+					status,
+				})
+			})
+			.collect()
 	}
 
 	/// The sender of an incoming drop.
@@ -413,21 +1001,65 @@ impl WingdropState {
 			.map(|drop| drop.offer.from_device_id)
 	}
 
-	/// Removes offers nobody answered in time. Returns them.
-	pub fn expire_pending(&self) -> Vec<WingdropOffer> {
+	/// Ends offers nobody answered in time and accepted drops that stopped
+	/// receiving data. Returns them.
+	pub fn sweep(&self) -> Vec<Swept> {
 		let now = crate::timestamp::Timestamp::now();
-		let mut incoming = self.incoming.lock().unwrap();
-		let expired: Vec<Uuid> = incoming
-			.iter()
-			.filter(|(_, drop)| {
-				matches!(drop.status, IncomingStatus::Pending) && drop.offer.expires_at <= now
+		let (mut expired, mut idle) = (Vec::new(), Vec::new());
+		{
+			let mut incoming = self.incoming.lock().unwrap();
+			for (id, drop) in incoming.iter() {
+				match &drop.status {
+					IncomingStatus::Pending if drop.offer.expires_at <= now => expired.push(*id),
+					IncomingStatus::Accepted(receiving)
+						if receiving.last_activity.elapsed() >= FINISH_GRACE =>
+					{
+						idle.push((*id, drop.offer.from_device_id))
+					}
+					_ => {}
+				}
+			}
+			expired
+				.into_iter()
+				.filter_map(|id| incoming.remove(&id))
+				.map(|drop| (drop.offer.from_device_id, drop.view()))
+				.collect::<Vec<_>>()
+		}
+		.into_iter()
+		.map(|(device_id, view)| {
+			let drop_id = view.offer.id;
+			self.end(view, WingdropIncomingState::Expired, None);
+			Swept {
+				drop_id,
+				device_id,
+				status: WingdropStatus::Expired,
+			}
+		})
+		.chain(idle.into_iter().filter_map(|(drop_id, device_id)| {
+			let reason = Some("The sending device stopped responding".to_string());
+			let status = self.end_incoming(drop_id, Some(device_id), reason, EndReason::Idle)?;
+			Some(Swept {
+				drop_id,
+				device_id,
+				status,
 			})
-			.map(|(id, _)| *id)
-			.collect();
-		expired
-			.into_iter()
-			.filter_map(|id| incoming.remove(&id).map(|drop| drop.offer))
-			.collect()
+		}))
+		.collect()
+	}
+
+	/// Claims the sweeping task; `false` when it already runs.
+	fn start_sweeping(&self) -> bool {
+		!self.sweeping.swap(true, Ordering::SeqCst)
+	}
+
+	/// Gives the sweeping task up when there is nothing left to watch. Decided
+	/// under the lock, so an offer arriving now starts a new one.
+	fn stop_sweeping_if_idle(&self) -> bool {
+		let incoming = self.incoming.lock().unwrap();
+		if incoming.is_empty() {
+			self.sweeping.store(false, Ordering::SeqCst);
+		}
+		incoming.is_empty()
 	}
 
 	// ---- sending ----
@@ -484,9 +1116,12 @@ impl WingdropState {
 	// ---- messages ----
 
 	/// Handles a message from the authenticated peer `from_device`; the
-	/// result is the reply to send back.
+	/// result is the reply to send back. `auto_accept` is the folder for
+	/// offers of a peer that needs no answer.
+	///
+	/// Touches the disk, so call it from a blocking thread.
 	pub fn handle_message(
-		self: &Arc<Self>,
+		&self,
 		from_device: Uuid,
 		from_name: String,
 		message: WingdropMessage,
@@ -496,36 +1131,22 @@ impl WingdropState {
 		match message {
 			WingdropMessage::Offer(offer) => {
 				let drop_id = offer.id;
-				let repeated = self.incoming_sender(drop_id) == Some(from_device);
+				// A retried request, even for a drop answered in between.
+				if self.is_known(drop_id, from_device) {
+					return (WingdropMessage::OfferReceived { drop_id }, None);
+				}
 				match self.receive_offer(offer, from_device, from_name) {
-					Ok(_) if repeated => (WingdropMessage::OfferReceived { drop_id }, None),
-					Ok(offer) => {
-						events.emit(Event::WingdropOffered {
-							offer: offer.clone(),
-						});
-						let auto = auto_accept.and_then(|root| match self.accept(drop_id, &root) {
-							Ok((device_id, destinations)) => {
-								emit_status(events, drop_id, WingdropStatus::Accepted);
-								Some(AutoAccepted {
-									device_id,
-									drop_id,
-									destinations,
-								})
-							}
-							Err(error) => {
-								tracing::warn!(%drop_id, %error, "Could not auto-accept a Wingdrop offer");
-								None
-							}
-						});
+					Ok(mut offer) => {
+						let auto =
+							auto_accept.and_then(|root| self.accept_on_arrival(drop_id, &root));
+						offer.auto_accepted = auto.is_some();
+						events.emit(Event::WingdropOffered { offer });
+						if auto.is_some() {
+							emit_status(events, drop_id, WingdropStatus::Accepted);
+						}
 						(WingdropMessage::OfferReceived { drop_id }, auto)
 					}
-					Err(error) => (
-						WingdropMessage::Rejected {
-							drop_id,
-							reason: error.to_string(),
-						},
-						None,
-					),
+					Err(error) => (rejected(drop_id, error), None),
 				}
 			}
 			WingdropMessage::Decision {
@@ -538,8 +1159,12 @@ impl WingdropState {
 				} else {
 					WingdropDecision::Declined
 				};
-				self.resolve_outgoing(drop_id, from_device, decision);
-				(WingdropMessage::Ack { drop_id }, None)
+				// The receiver frees what it reserved when nothing will come.
+				if self.resolve_outgoing(drop_id, from_device, decision) || !accepted {
+					(WingdropMessage::Ack { drop_id }, None)
+				} else {
+					(rejected(drop_id, WingdropError::UnknownDrop), None)
+				}
 			}
 			WingdropMessage::Finished {
 				drop_id,
@@ -550,21 +1175,26 @@ impl WingdropState {
 						events,
 						drop_id,
 						WingdropStatus::Completed {
-							paths: paths
-								.iter()
-								.map(|p| p.to_string_lossy().into_owned())
-								.collect(),
+							paths: path_strings(&paths),
 						},
 					);
 					(WingdropMessage::Ack { drop_id }, None)
 				}
-				// Already finished (a retried request) or never accepted: nothing to do.
-				Err(_) => (WingdropMessage::Ack { drop_id }, None),
+				Err(_) if self.is_completed(drop_id, from_device) => {
+					(WingdropMessage::Ack { drop_id }, None)
+				}
+				Err(error) => {
+					let reason = Some(error.to_string());
+					if self.cancel_incoming(drop_id, Some(from_device), reason.clone()) {
+						emit_status(events, drop_id, WingdropStatus::Cancelled { reason });
+					}
+					(rejected(drop_id, error), None)
+				}
 			},
 			WingdropMessage::Cancelled { drop_id, reason } => {
 				// Either an incoming drop its sender stopped, or an outgoing one
 				// the receiver stopped.
-				if self.cancel_incoming(drop_id, Some(from_device)) {
+				if self.cancel_incoming(drop_id, Some(from_device), reason.clone()) {
 					emit_status(
 						events,
 						drop_id,
@@ -581,6 +1211,115 @@ impl WingdropState {
 			| WingdropMessage::Rejected { drop_id, .. } => (WingdropMessage::Ack { drop_id }, None),
 		}
 	}
+
+	/// Accepts an offer nobody has to answer. When that fails, on a full disk
+	/// for example, the offer stays pending and the user is asked.
+	fn accept_on_arrival(&self, drop_id: Uuid, root: &Path) -> Option<AutoAccepted> {
+		match self.accept(drop_id, root) {
+			Ok((device_id, destinations)) => {
+				if let Some(drop) = self.incoming.lock().unwrap().get_mut(&drop_id) {
+					drop.offer.auto_accepted = true;
+				}
+				Some(AutoAccepted {
+					device_id,
+					drop_id,
+					destinations,
+				})
+			}
+			Err(error) => {
+				tracing::warn!(%drop_id, %error, "Could not auto-accept a Wingdrop offer");
+				None
+			}
+		}
+	}
+}
+
+fn rejected(drop_id: Uuid, error: WingdropError) -> WingdropMessage {
+	WingdropMessage::Rejected {
+		drop_id,
+		reason: error.to_string(),
+	}
+}
+
+/// Finds the accepted drop of `device_id` that covers `path` and counts the
+/// file against its item.
+fn grant_file(
+	incoming: &mut HashMap<Uuid, Incoming>,
+	device_id: Uuid,
+	path: PathBuf,
+	size: u64,
+) -> Option<Result<WriteGrant, WingdropError>> {
+	incoming
+		.iter_mut()
+		.filter(|(_, drop)| drop.offer.from_device_id == device_id)
+		.find_map(|(drop_id, drop)| {
+			let IncomingStatus::Accepted(receiving) = &mut drop.status else {
+				return None;
+			};
+			let index = receiving.item_of(&drop.offer.items, &path)?;
+			let claimed = claim_file(receiving, &drop.offer.items[index], index, &path, size);
+			Some(claimed.map(|()| WriteGrant {
+				drop_id: *drop_id,
+				destination: receiving.destinations[index].clone(),
+				path: path.clone(),
+			}))
+		})
+}
+
+/// Checks a file against the item it belongs to and starts tracking it.
+fn claim_file(
+	receiving: &mut Receiving,
+	item: &WingdropItem,
+	index: usize,
+	path: &Path,
+	size: u64,
+) -> Result<(), WingdropError> {
+	let refuse = |why: &str| {
+		Err(WingdropError::NotOffered(format!(
+			"{} {why}",
+			path.display()
+		)))
+	};
+	let destination = &receiving.destinations[index];
+	if item.is_dir {
+		let inner = path.strip_prefix(destination).ok();
+		let safe = inner.is_some_and(|inner| {
+			inner.components().all(
+				|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(storable)),
+			)
+		});
+		if !safe {
+			return refuse("has an unsafe name");
+		}
+	}
+
+	let received = &mut receiving.items[index];
+	let (mut claimed, mut count) = (received.claimed_bytes, received.files.len() as u64);
+	if let Some(earlier) = received.files.get(path) {
+		if earlier.landed {
+			return refuse("was already received");
+		}
+		// A new attempt at a file that did not arrive.
+		claimed -= earlier.size;
+		count -= 1;
+	}
+	if count >= item.file_count {
+		return refuse("is one more file than offered");
+	}
+	match claimed.checked_add(size) {
+		Some(total) if total <= item.size => received.claimed_bytes = total,
+		_ => return refuse("is larger than offered"),
+	}
+	received.files.insert(
+		path.to_path_buf(),
+		ReceivedFile {
+			size,
+			received: 0,
+			landed: false,
+		},
+	);
+	receiving.last_activity = Instant::now();
+	Ok(())
 }
 
 /// An offer accepted on arrival; its decision still has to reach the sender.
@@ -591,21 +1330,31 @@ pub struct AutoAccepted {
 	pub destinations: Vec<PathBuf>,
 }
 
+/// Why a message had no useful reply.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SendError {
+	/// The peer answered, and refused
+	#[error("{0}")]
+	Rejected(String),
+	/// No answer; the peer may or may not have the message
+	#[error("could not reach the device: {0}")]
+	Unreachable(String),
+}
+
 /// Sends `message` to the paired device `device_id` and returns its reply.
-/// A `Rejected` reply becomes an error carrying the peer's reason.
 pub async fn send_message(
 	context: &crate::context::CoreContext,
 	device_id: Uuid,
 	message: WingdropMessage,
-) -> Result<WingdropMessage, String> {
+) -> Result<WingdropMessage, SendError> {
 	let networking = context
 		.get_networking()
 		.await
-		.ok_or_else(|| "Networking is not running".to_string())?;
+		.ok_or_else(|| SendError::Unreachable("networking is not running".to_string()))?;
 	match networking.send_wingdrop(device_id, message).await {
-		Ok(WingdropMessage::Rejected { reason, .. }) => Err(reason),
+		Ok(WingdropMessage::Rejected { reason, .. }) => Err(SendError::Rejected(reason)),
 		Ok(reply) => Ok(reply),
-		Err(error) => Err(error.to_string()),
+		Err(error) => Err(SendError::Unreachable(error.to_string())),
 	}
 }
 
@@ -627,6 +1376,42 @@ pub async fn device_name(context: &crate::context::CoreContext, device_id: Uuid)
 	device_id.to_string()
 }
 
+/// Tells the sender where the items of an accepted drop go, trying again after
+/// each of `retries` while it cannot be reached. A drop its sender never hears
+/// about is cancelled, which frees what was reserved for it.
+pub async fn confirm_accepted(
+	context: &crate::context::CoreContext,
+	device_id: Uuid,
+	drop_id: Uuid,
+	destinations: &[PathBuf],
+	retries: &[Duration],
+) -> Result<(), SendError> {
+	let destinations = path_strings(destinations);
+	let mut retries = retries.iter();
+	loop {
+		let sent = send_decision(context, device_id, drop_id, true, destinations.clone()).await;
+		let Err(error) = sent else {
+			return Ok(());
+		};
+		// Only the reply was lost.
+		if context.wingdrop.is_under_way(drop_id) {
+			return Ok(());
+		}
+		let gone = context.wingdrop.incoming_sender(drop_id).is_none();
+		match (&error, retries.next()) {
+			(SendError::Unreachable(reason), Some(wait)) if !gone => {
+				tracing::debug!(%drop_id, %reason, "Retrying a Wingdrop decision");
+				tokio::time::sleep(*wait).await;
+			}
+			_ => {
+				let reason = Some(format!("Could not answer the sending device: {error}"));
+				cancel(context, drop_id, reason).await;
+				return Err(error);
+			}
+		}
+	}
+}
+
 /// Tells the sender of `drop_id` whether it was accepted, and where to.
 pub async fn send_decision(
 	context: &crate::context::CoreContext,
@@ -634,7 +1419,7 @@ pub async fn send_decision(
 	drop_id: Uuid,
 	accepted: bool,
 	destinations: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), SendError> {
 	send_message(
 		context,
 		device_id,
@@ -652,13 +1437,149 @@ pub fn emit_status(events: &EventBus, drop_id: Uuid, status: WingdropStatus) {
 	events.emit(Event::WingdropUpdated { drop_id, status });
 }
 
-/// Folder that receives drops: the configured one, else Downloads, else home.
-pub fn destination_root(configured: Option<&Path>) -> PathBuf {
-	configured
-		.map(Path::to_path_buf)
-		.or_else(dirs::download_dir)
-		.or_else(dirs::home_dir)
-		.unwrap_or_else(std::env::temp_dir)
+/// Ends what this device shares with one that is no longer paired: its drops,
+/// and its leave to skip the prompt.
+pub async fn forget_device(context: &crate::context::CoreContext, device_id: Uuid) {
+	// First, as this waits for an offer being accepted under that trust, which
+	// the cancelling below then finds.
+	match context
+		.wingdrop
+		.trust
+		.forget(&context.key_manager, device_id)
+		.await
+	{
+		Ok(true) => context.events.emit(Event::WingdropTrustChanged {
+			device_id,
+			auto_accept: false,
+		}),
+		Ok(false) => {}
+		// The grant names the pairing that just ended, so it covers nothing.
+		Err(error) => {
+			tracing::warn!(%device_id, %error, "Could not remove the Wingdrop trust of an unpaired device")
+		}
+	}
+	const REASON: &str = "The devices are no longer paired";
+	let state = context.wingdrop.clone();
+	let cancelled = tokio::task::spawn_blocking(move || state.cancel_device(device_id, REASON))
+		.await
+		.unwrap_or_default();
+	for drop in cancelled {
+		emit_status(&context.events, drop.drop_id, drop.status);
+	}
+}
+
+/// Cancels a drop this device receives and tells its clients. Returns whether
+/// there was one; the sender is not told.
+pub async fn cancel(
+	context: &crate::context::CoreContext,
+	drop_id: Uuid,
+	reason: Option<String>,
+) -> bool {
+	let (state, why) = (context.wingdrop.clone(), reason.clone());
+	let cancelled = tokio::task::spawn_blocking(move || state.cancel_incoming(drop_id, None, why))
+		.await
+		.unwrap_or(false);
+	if cancelled {
+		emit_status(
+			&context.events,
+			drop_id,
+			WingdropStatus::Cancelled { reason },
+		);
+	}
+	cancelled
+}
+
+/// Watches the drops being received until there are none, ending the ones
+/// that expire or stall. Starts at most one task.
+pub fn spawn_sweeper(context: &Arc<crate::context::CoreContext>) {
+	if !context.wingdrop.start_sweeping() {
+		return;
+	}
+	let context = Arc::downgrade(context);
+	tokio::spawn(async move {
+		loop {
+			tokio::time::sleep(SWEEP_INTERVAL).await;
+			// Gone with the core.
+			let Some(context) = context.upgrade() else {
+				return;
+			};
+			let state = context.wingdrop.clone();
+			let swept = tokio::task::spawn_blocking(move || state.sweep())
+				.await
+				.unwrap_or_default();
+			for drop in swept {
+				if let WingdropStatus::Cancelled { reason } = &drop.status {
+					notify_cancelled(&context, drop.device_id, drop.drop_id, reason.clone());
+				}
+				emit_status(&context.events, drop.drop_id, drop.status);
+			}
+			if context.wingdrop.stop_sweeping_if_idle() {
+				return;
+			}
+		}
+	});
+}
+
+/// Tells a peer a drop stopped, without waiting. Best effort: the sender also
+/// stops when its next file is refused.
+pub fn notify_cancelled(
+	context: &Arc<crate::context::CoreContext>,
+	device_id: Uuid,
+	drop_id: Uuid,
+	reason: Option<String>,
+) {
+	let context = context.clone();
+	tokio::spawn(async move {
+		let message = WingdropMessage::Cancelled { drop_id, reason };
+		if let Err(error) = send_message(&context, device_id, message).await {
+			tracing::warn!(%drop_id, %error, "Could not tell the peer a Wingdrop stopped");
+		}
+	});
+}
+
+/// Folder that receives drops: the configured one, else the system's default.
+///
+/// Mobile apps may only write inside their container, so the default there is
+/// a folder next to the core's data. Elsewhere it is Downloads. The bare home
+/// folder is never the default: programs run files with well-known names
+/// there, and a new `.profile` would not even overwrite anything.
+pub fn destination_root(configured: Option<&Path>, data_dir: &Path) -> PathBuf {
+	if let Some(configured) = configured {
+		return configured.to_path_buf();
+	}
+	if cfg!(any(target_os = "ios", target_os = "android")) {
+		return data_dir.join("Wingdrop");
+	}
+	default_root(dirs::download_dir(), dirs::home_dir(), data_dir)
+}
+
+fn default_root(downloads: Option<PathBuf>, home: Option<PathBuf>, data_dir: &Path) -> PathBuf {
+	downloads
+		// `xdg-user-dirs` points a disabled folder at the home folder.
+		.filter(|downloads| Some(downloads) != home.as_ref())
+		.unwrap_or_else(|| home.as_deref().unwrap_or(data_dir).join("Wingdrop"))
+}
+
+/// Reserves every item under `root`, or nothing.
+fn reserve_all(
+	root: &Path,
+	items: &[WingdropItem],
+	required_bytes: u64,
+) -> Result<Vec<PathBuf>, WingdropError> {
+	std::fs::create_dir_all(root).map_err(|e| WingdropError::Destination(e.to_string()))?;
+	crate::infra::fs::free_space::ensure_space_for(root, required_bytes)
+		.map_err(|e| WingdropError::Destination(e.to_string()))?;
+	let mut destinations = Vec::with_capacity(items.len());
+	for item in items {
+		match reserve(root, &item.name, item.is_dir) {
+			Ok(path) => destinations.push(path),
+			Err(e) => {
+				remove_reserved(&destinations, &[]);
+				return Err(WingdropError::Destination(e.to_string()));
+			}
+		}
+	}
+	Ok(destinations)
 }
 
 /// Creates an empty file or folder under a free variant of `name` and returns
@@ -684,24 +1605,104 @@ fn reserve(root: &Path, name: &str, is_dir: bool) -> std::io::Result<PathBuf> {
 	Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-fn remove_reserved(paths: &[PathBuf]) {
-	for path in paths {
-		let result = if path.is_dir() {
-			std::fs::remove_dir_all(path)
-		} else {
-			std::fs::remove_file(path)
-		};
-		if let Err(error) = result {
+/// Removes what a drop wrote: files it completed, the empty files it
+/// reserved, and the folders this leaves empty. Anything else in those
+/// folders was put there by someone else and stays.
+fn remove_reserved(destinations: &[PathBuf], items: &[ReceivedItem]) {
+	let remove_file = |path: &Path| {
+		if let Err(error) = std::fs::remove_file(path) {
 			if error.kind() != std::io::ErrorKind::NotFound {
 				tracing::warn!(path = %path.display(), %error, "Could not remove a cancelled Wingdrop item");
 			}
 		}
+	};
+	for (index, destination) in destinations.iter().enumerate() {
+		let landed = items
+			.get(index)
+			.into_iter()
+			.flat_map(|item| &item.files)
+			.filter(|(_, file)| file.landed);
+		for (path, _) in landed {
+			if check_no_links(destination, path).is_ok() {
+				remove_file(path);
+			}
+		}
+		match std::fs::symlink_metadata(destination) {
+			Ok(meta) if meta.is_dir() => remove_empty_dirs(destination),
+			Ok(meta) if meta.is_file() && meta.len() == 0 => remove_file(destination),
+			_ => {}
+		}
+	}
+}
+
+/// Removes `root` and every folder below it that holds nothing but folders
+/// and partials of transfers. Links are left alone, like any other file.
+fn remove_empty_dirs(root: &Path) {
+	let mut folders = vec![root.to_path_buf()];
+	let mut next = 0;
+	while next < folders.len() {
+		let entries = std::fs::read_dir(&folders[next]);
+		next += 1;
+		for entry in entries.into_iter().flatten().flatten() {
+			match entry.file_type() {
+				Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+				Ok(kind) if kind.is_file() => {
+					let path = entry.path();
+					if crate::service::network::protocol::staged_receive::is_staging_name(&path) {
+						let _ = std::fs::remove_file(path);
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	// Parents come before their children, so this empties from the inside.
+	for folder in folders.iter().rev() {
+		let _ = std::fs::remove_dir(folder);
 	}
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
+
+	/// A core context without networking that receives into `<dir>/inbox`. Its
+	/// own data goes to `<dir>/core`, as a caller may keep a key store in `dir`.
+	pub(crate) fn context_receiving_in(dir: &Path) -> Arc<crate::context::CoreContext> {
+		let data = dir.join("core");
+		std::fs::create_dir_all(&data).unwrap();
+		let keys = Arc::new(
+			crate::crypto::key_manager::KeyManager::new_with_fallback(
+				data.clone(),
+				Some(data.join("device_key")),
+			)
+			.unwrap(),
+		);
+		let events = Arc::new(EventBus::default());
+		let devices = crate::device::DeviceManager::init(&data, keys.clone(), None);
+		let volumes = crate::volume::VolumeManager::new(
+			Uuid::new_v4(),
+			crate::volume::VolumeDetectionConfig::default(),
+			events.clone(),
+		);
+		let mut config = crate::config::AppConfig::default_with_dir(data.clone());
+		config.wingdrop.destination = Some(dir.join("inbox"));
+		config.save().unwrap();
+		Arc::new(crate::context::CoreContext::new(
+			events,
+			Arc::new(devices.unwrap()),
+			None,
+			Arc::new(volumes),
+			keys,
+			data,
+		))
+	}
+
+	pub(crate) fn offer_of(name: &str, size: u64) -> WingdropOffer {
+		let mut file = item(name, false);
+		file.size = size;
+		offer(vec![file])
+	}
 
 	fn offer(items: Vec<WingdropItem>) -> WingdropOffer {
 		WingdropOffer {
@@ -712,6 +1713,7 @@ mod tests {
 			total_bytes: 0,
 			file_count: 0,
 			expires_at: crate::timestamp::Timestamp::now(),
+			auto_accepted: true,
 		}
 	}
 
@@ -724,6 +1726,68 @@ mod tests {
 		}
 	}
 
+	fn folder(name: &str, size: u64, file_count: u64) -> WingdropItem {
+		WingdropItem {
+			name: name.into(),
+			is_dir: true,
+			size,
+			file_count,
+		}
+	}
+
+	/// A drop of `items` accepted under `root`.
+	fn accepted(
+		state: &WingdropState,
+		sender: Uuid,
+		items: Vec<WingdropItem>,
+		root: &Path,
+	) -> (Uuid, Vec<PathBuf>) {
+		let offer = state
+			.receive_offer(offer(items), sender, "laptop".into())
+			.unwrap();
+		let (_, destinations) = state.accept(offer.id, root).unwrap();
+		(offer.id, destinations)
+	}
+
+	/// Receives one file the way the transfer protocol does.
+	fn receive(
+		state: &WingdropState,
+		sender: Uuid,
+		path: &Path,
+		content: &str,
+	) -> Result<(), WingdropError> {
+		let size = content.len() as u64;
+		let grant = state
+			.begin_file(sender, path, size)
+			.expect("the path belongs to a drop")?;
+		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+		state.record_bytes(&grant, size)?;
+		state.claim_destination(&grant)?;
+		std::fs::write(&grant.path, content).unwrap();
+		state.file_landed(&grant)
+	}
+
+	fn handle(
+		state: &WingdropState,
+		sender: Uuid,
+		message: WingdropMessage,
+		auto_accept: Option<PathBuf>,
+	) -> (WingdropMessage, Option<AutoAccepted>, Vec<Event>) {
+		let events = EventBus::new(64);
+		let mut seen = events.subscribe();
+		let (reply, auto) =
+			state.handle_message(sender, "laptop".into(), message, &events, auto_accept);
+		let mut emitted = Vec::new();
+		while let Ok(event) = seen.try_recv() {
+			emitted.push(event);
+		}
+		(reply, auto, emitted)
+	}
+
+	fn is_rejected(reply: &WingdropMessage) -> bool {
+		matches!(reply, WingdropMessage::Rejected { .. })
+	}
+
 	#[test]
 	fn offers_take_the_authenticated_sender_and_reject_paths() {
 		let state = WingdropState::new();
@@ -733,10 +1797,23 @@ mod tests {
 			.unwrap();
 		assert_eq!(received.from_device_id, sender);
 		assert_eq!(received.from_device_name, "laptop");
+		assert!(!received.auto_accepted, "the sender cannot claim that");
 		assert!(received.expires_at > crate::timestamp::Timestamp::now());
 		assert_eq!(state.pending_offers().len(), 1);
 
-		for bad in ["../x", "a/b", "/etc/passwd", "..", ".", ""] {
+		let long = "x".repeat(256);
+		for bad in [
+			"../x",
+			"a/b",
+			"a\\b",
+			"/etc/passwd",
+			"..",
+			".",
+			"",
+			"line\nbreak",
+			"\u{1b}[2J",
+			&long,
+		] {
 			assert!(
 				state
 					.receive_offer(offer(vec![item(bad, false)]), sender, "x".into())
@@ -747,66 +1824,431 @@ mod tests {
 	}
 
 	#[test]
+	fn names_windows_would_change_are_known() {
+		for bad in [
+			"CON", "nul.txt", "Com1", "LPT9.log", "aux ", "a:b", "a?", "dot.", "tab\t",
+		] {
+			assert!(!valid_on_windows(bad), "{bad:?}");
+		}
+		for good in ["console", "COM10", "com", "comédia", "a.b.txt", ".env"] {
+			assert!(valid_on_windows(good), "{good:?}");
+		}
+	}
+
+	#[test]
+	fn offers_are_bounded_in_size_and_number() {
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let receive = |items| state.receive_offer(offer(items), sender, "x".into());
+		assert!(receive(vec![]).is_err());
+		assert!(receive(vec![folder("a", u64::MAX, 1), folder("b", 1, 1)]).is_err());
+		assert!(receive(vec![folder("a", 1, u64::MAX), folder("b", 1, 1)]).is_err());
+		assert!(receive(vec![folder("a", 1, MAX_FILES + 1)]).is_err());
+		assert!(receive(vec![item("a", false); MAX_ITEMS + 1]).is_err());
+
+		let mut lying = item("a", false);
+		lying.file_count = 900;
+		assert_eq!(receive(vec![lying]).unwrap().file_count, 1);
+		for _ in 1..MAX_INCOMING_PER_DEVICE {
+			receive(vec![item("a", false)]).unwrap();
+		}
+		assert_eq!(
+			receive(vec![item("a", false)]),
+			Err(WingdropError::TooManyDrops)
+		);
+		// One noisy device does not lock the others out.
+		assert!(state
+			.receive_offer(offer(vec![item("a", false)]), Uuid::new_v4(), "y".into())
+			.is_ok());
+	}
+
+	#[test]
 	fn accepting_reserves_free_names_and_grants_only_them() {
 		let dir = tempfile::tempdir().unwrap();
 		std::fs::write(dir.path().join("a.txt"), "old").unwrap();
 		let state = WingdropState::new();
 		let (sender, other) = (Uuid::new_v4(), Uuid::new_v4());
-		let o = state
-			.receive_offer(
-				offer(vec![item("a.txt", false), item("photos", true)]),
-				sender,
-				"laptop".into(),
-			)
-			.unwrap();
-
-		let (from, dests) = state.accept(o.id, dir.path()).unwrap();
-		assert_eq!(from, sender);
+		let (id, dests) = accepted(
+			&state,
+			sender,
+			vec![item("a.txt", false), item("photos", true)],
+			dir.path(),
+		);
 		assert_eq!(dests[0], dir.path().join("a 2.txt"));
 		assert_eq!(dests[1], dir.path().join("photos"));
 		assert_eq!(
-			std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-			"old"
-		);
-		assert_eq!(
-			state.accept(o.id, dir.path()),
+			state.accept(id, dir.path()),
 			Err(WingdropError::AlreadyAnswered)
 		);
 
-		assert!(state.allows_write(sender, &dests[0]));
-		assert!(state.allows_write(sender, &dests[1].join("2024/x.jpg")));
-		assert!(!state.allows_write(sender, &dests[1]));
-		assert!(!state.allows_write(sender, &dir.path().join("a.txt")));
-		assert!(!state.allows_write(other, &dests[0]));
+		assert!(state.begin_file(other, &dests[0], 3).is_none());
+		assert!(state.begin_file(sender, &dests[1], 3).is_none());
+		assert!(state
+			.begin_file(sender, &dir.path().join("a.txt"), 3)
+			.is_none());
+		for escape in ["../a.txt", "x/../../a.txt"] {
+			assert!(
+				!matches!(
+					state.begin_file(sender, &dests[1].join(escape), 3),
+					Some(Ok(_))
+				),
+				"{escape}"
+			);
+		}
 
+		receive(&state, sender, &dests[0], "new").unwrap();
+		receive(&state, sender, &dests[1].join("2024/x.jpg"), "jpg").unwrap();
 		let paths = state
 			.finish(
-				o.id,
+				id,
 				sender,
-				&[(1, "empty/inside".into()), (1, "../escape".into())],
+				&[
+					(1, "empty/inside".into()),
+					(1, "from\\windows".into()),
+					(1, "../escape".into()),
+					(9, "nowhere".into()),
+				],
 			)
 			.unwrap();
 		assert_eq!(paths, dests);
 		assert!(dests[1].join("empty/inside").is_dir());
+		assert!(dests[1].join("from/windows").is_dir());
 		assert!(!dir.path().join("escape").exists());
-		assert!(!state.allows_write(sender, &dests[0]));
+		assert!(state.begin_file(sender, &dests[0], 3).is_none());
+		assert_eq!(
+			std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+			"old"
+		);
 	}
 
 	#[test]
-	fn cancelling_removes_reserved_items_only_for_the_sender() {
+	fn a_drop_receives_no_more_than_it_offered() {
 		let dir = tempfile::tempdir().unwrap();
 		let state = WingdropState::new();
 		let sender = Uuid::new_v4();
-		let o = state
-			.receive_offer(offer(vec![item("photos", true)]), sender, "laptop".into())
+		let (_, dests) = accepted(
+			&state,
+			sender,
+			vec![folder("photos", 10, 2), item("a.txt", false)],
+			dir.path(),
+		);
+		let begin = |path: &Path, size| state.begin_file(sender, path, size).unwrap();
+		assert!(begin(&dests[1], 4).is_err(), "larger than the item");
+		assert!(begin(&dests[0].join("big"), 11).is_err());
+
+		receive(&state, sender, &dests[0].join("one"), "123456").unwrap();
+		assert!(
+			begin(&dests[0].join("two"), 5).is_err(),
+			"past the folder's total"
+		);
+		assert!(begin(&dests[0].join("two"), 4).is_ok());
+		assert!(
+			begin(&dests[0].join("two"), 3).is_ok(),
+			"a new attempt replaces the first"
+		);
+		assert!(
+			begin(&dests[0].join("three"), 0).is_err(),
+			"one file too many"
+		);
+		assert!(
+			begin(&dests[0].join("one"), 1).is_err(),
+			"already received files are not replaced"
+		);
+	}
+
+	#[test]
+	fn files_already_there_are_never_replaced() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (_, dests) = accepted(
+			&state,
+			sender,
+			vec![item("a.txt", false), folder("photos", 9, 3)],
+			dir.path(),
+		);
+		// Someone on this device puts files where the drop is about to write.
+		std::fs::write(&dests[0], "mine").unwrap();
+		std::fs::write(dests[1].join("b.jpg"), "mine").unwrap();
+		assert!(receive(&state, sender, &dests[0], "new").is_err());
+		assert!(receive(&state, sender, &dests[1].join("b.jpg"), "new").is_err());
+		assert_eq!(std::fs::read_to_string(&dests[0]).unwrap(), "mine");
+		assert_eq!(
+			std::fs::read_to_string(dests[1].join("b.jpg")).unwrap(),
+			"mine"
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn links_inside_a_destination_are_not_followed() {
+		let dir = tempfile::tempdir().unwrap();
+		let outside = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (id, dests) = accepted(
+			&state,
+			sender,
+			vec![folder("photos", 9, 3), item("a.txt", false)],
+			dir.path(),
+		);
+		std::os::unix::fs::symlink(outside.path(), dests[0].join("out")).unwrap();
+		std::fs::remove_file(&dests[1]).unwrap();
+		std::os::unix::fs::symlink(outside.path().join("new"), &dests[1]).unwrap();
+		for path in [
+			dests[0].join("out/x"),
+			dests[0].join("out"),
+			dests[1].clone(),
+		] {
+			assert!(
+				matches!(state.begin_file(sender, &path, 3), Some(Err(_))),
+				"{}",
+				path.display()
+			);
+		}
+
+		// Swapped between the start and the end of a file.
+		let grant = state
+			.begin_file(sender, &dests[0].join("later/x"), 3)
+			.unwrap()
 			.unwrap();
-		let (_, dests) = state.accept(o.id, dir.path()).unwrap();
-		assert!(!state.cancel_incoming(o.id, Some(Uuid::new_v4())));
+		std::os::unix::fs::symlink(outside.path(), dests[0].join("later")).unwrap();
+		assert!(state.claim_destination(&grant).is_err());
+
+		assert!(state.cancel_incoming(id, Some(sender), None));
+		assert!(outside.path().exists());
+		assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn paths_joined_by_an_older_windows_sender_are_understood() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (_, dests) = accepted(&state, sender, vec![folder("photos", 9, 3)], dir.path());
+		let joined = |inner: &str| PathBuf::from(format!("{}\\{inner}", dests[0].display()));
+		let grant = state
+			.begin_file(sender, &joined("2024\\x.jpg"), 3)
+			.unwrap()
+			.unwrap();
+		assert_eq!(grant.path, dests[0].join("2024/x.jpg"));
+		assert!(!matches!(
+			state.begin_file(sender, &joined("..\\..\\x.jpg"), 3),
+			Some(Ok(_))
+		));
+	}
+
+	#[test]
+	fn cancelling_removes_only_what_the_drop_wrote() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (id, dests) = accepted(
+			&state,
+			sender,
+			vec![
+				folder("photos", 9, 3),
+				folder("mixed", 9, 3),
+				item("a.txt", false),
+			],
+			dir.path(),
+		);
+		receive(&state, sender, &dests[0].join("in/x.jpg"), "jpg").unwrap();
+		receive(&state, sender, &dests[1].join("y.jpg"), "jpg").unwrap();
+		std::fs::write(dests[1].join("mine.txt"), "mine").unwrap();
+		let partial = dests[0].join(format!(".wing-part-{}", Uuid::new_v4().simple()));
+		std::fs::write(&partial, "half").unwrap();
+
+		assert!(!state.cancel_incoming(id, Some(Uuid::new_v4()), None));
 		assert!(dests[0].exists());
-		assert!(state.cancel_incoming(o.id, Some(sender)));
+		assert!(state.cancel_incoming(id, Some(sender), None));
 		assert!(!dests[0].exists());
-		assert!(state.is_revoked(&dests[0].join("late.jpg")));
-		assert!(!state.is_revoked(&dir.path().join("other")));
+		assert!(!dests[2].exists());
+		assert!(!dests[1].join("y.jpg").exists());
+		assert_eq!(
+			std::fs::read_to_string(dests[1].join("mine.txt")).unwrap(),
+			"mine"
+		);
+
+		assert!(state.is_revoked(sender, &dests[0].join("late.jpg")));
+		assert!(!state.is_revoked(Uuid::new_v4(), &dests[0].join("late.jpg")));
+		assert!(!state.is_revoked(sender, &dir.path().join("other")));
+	}
+
+	#[test]
+	fn a_file_that_lands_after_the_cancel_does_not_stay() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (id, dests) = accepted(&state, sender, vec![folder("photos", 9, 3)], dir.path());
+		let path = dests[0].join("in/x.jpg");
+		let grant = state.begin_file(sender, &path, 3).unwrap().unwrap();
+		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+		state.claim_destination(&grant).unwrap();
+		assert!(state.cancel_incoming(id, Some(sender), None));
+		std::fs::write(&path, "jpg").unwrap();
+		assert_eq!(state.file_landed(&grant), Err(WingdropError::UnknownDrop));
+		state.discard_file(&grant);
+		assert!(!dests[0].exists());
+		assert!(state.record_bytes(&grant, 1).is_err());
+	}
+
+	#[test]
+	fn a_cancelled_name_can_be_sent_again() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (id, first) = accepted(&state, sender, vec![item("a.txt", false)], dir.path());
+		assert!(state.cancel_incoming(id, Some(sender), None));
+		assert!(state.is_revoked(sender, &first[0]));
+
+		let (_, second) = accepted(&state, sender, vec![item("a.txt", false)], dir.path());
+		assert_eq!(first, second);
+		assert!(!state.is_revoked(sender, &second[0]));
+		receive(&state, sender, &second[0], "new").unwrap();
+	}
+
+	#[test]
+	fn a_drop_ends_only_when_every_file_arrived() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (id, dests) = accepted(&state, sender, vec![folder("photos", 6, 2)], dir.path());
+		receive(&state, sender, &dests[0].join("x"), "123").unwrap();
+		let finished = || WingdropMessage::Finished {
+			drop_id: id,
+			empty_dirs: vec![],
+		};
+		let (reply, _, events) = handle(&state, sender, finished(), None);
+		assert!(is_rejected(&reply));
+		assert!(matches!(
+			events[..],
+			[Event::WingdropUpdated {
+				status: WingdropStatus::Cancelled { .. },
+				..
+			}]
+		));
+		assert!(!dests[0].exists());
+
+		let (id, dests) = accepted(&state, sender, vec![item("a", false)], dir.path());
+		receive(&state, sender, &dests[0], "123").unwrap();
+		let finished = || WingdropMessage::Finished {
+			drop_id: id,
+			empty_dirs: vec![],
+		};
+		// Another device cannot end it, and the sender may repeat itself.
+		assert!(is_rejected(
+			&handle(&state, Uuid::new_v4(), finished(), None).0
+		));
+		let (reply, _, events) = handle(&state, sender, finished(), None);
+		assert!(matches!(reply, WingdropMessage::Ack { .. }));
+		assert_eq!(events.len(), 1);
+		let (reply, _, events) = handle(&state, sender, finished(), None);
+		assert!(matches!(reply, WingdropMessage::Ack { .. }));
+		assert!(events.is_empty());
+		assert!(dests[0].exists());
+	}
+
+	#[test]
+	fn auto_accept_answers_on_arrival_and_falls_back_to_asking() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let first = offer(vec![item("a.txt", false)]);
+		let (reply, auto, events) = handle(
+			&state,
+			sender,
+			WingdropMessage::Offer(first.clone()),
+			Some(dir.path().to_path_buf()),
+		);
+		assert!(matches!(reply, WingdropMessage::OfferReceived { .. }));
+		let auto = auto.unwrap();
+		assert_eq!(auto.device_id, sender);
+		assert_eq!(auto.destinations, [dir.path().join("a.txt")]);
+		assert!(matches!(
+			&events[..],
+			[
+				Event::WingdropOffered { offer },
+				Event::WingdropUpdated { status: WingdropStatus::Accepted, .. },
+			] if offer.auto_accepted
+		));
+		assert!(state.pending_offers().is_empty());
+		assert!(state.incoming_drops()[0].offer.auto_accepted);
+
+		// A repeated offer is the same drop, not a second copy.
+		let (reply, auto, events) = handle(
+			&state,
+			sender,
+			WingdropMessage::Offer(first),
+			Some(dir.path().to_path_buf()),
+		);
+		assert!(matches!(reply, WingdropMessage::OfferReceived { .. }));
+		assert!(auto.is_none() && events.is_empty());
+
+		// The folder cannot be created, so the user is asked.
+		let (_, auto, events) = handle(
+			&state,
+			sender,
+			WingdropMessage::Offer(offer(vec![item("b.txt", false)])),
+			Some(dir.path().join("a.txt")),
+		);
+		assert!(auto.is_none());
+		assert!(matches!(
+			&events[..],
+			[Event::WingdropOffered { offer }] if !offer.auto_accepted
+		));
+		assert_eq!(state.pending_offers().len(), 1);
+
+		// Without the leave to skip it, always.
+		let (_, auto, _) = handle(
+			&state,
+			sender,
+			WingdropMessage::Offer(offer(vec![item("c.txt", false)])),
+			None,
+		);
+		assert!(auto.is_none());
+		assert!(!dir.path().join("c.txt").exists());
+	}
+
+	#[test]
+	fn a_failed_accept_reserves_nothing_and_can_be_tried_again() {
+		let dir = tempfile::tempdir().unwrap();
+		let blocked = dir.path().join("file");
+		std::fs::write(&blocked, "").unwrap();
+		let state = WingdropState::new();
+		let huge = state
+			.receive_offer(
+				offer(vec![item("a", false), folder("b", u64::MAX / 2, 1)]),
+				Uuid::new_v4(),
+				"x".into(),
+			)
+			.unwrap();
+		assert!(matches!(
+			state.accept(huge.id, dir.path()),
+			Err(WingdropError::Destination(_))
+		));
+		assert!(!dir.path().join("a").exists());
+		assert_eq!(state.pending_offers().len(), 1);
+		assert!(state.accept(huge.id, &blocked).is_err());
+		assert!(state.decline(huge.id).is_ok());
+	}
+
+	#[test]
+	fn a_decision_for_a_forgotten_drop_tells_the_receiver_to_stop() {
+		let state = WingdropState::new();
+		let decision = |accepted| WingdropMessage::Decision {
+			drop_id: Uuid::new_v4(),
+			accepted,
+			destinations: vec![],
+		};
+		assert!(is_rejected(
+			&handle(&state, Uuid::new_v4(), decision(true), None).0
+		));
+		assert!(matches!(
+			handle(&state, Uuid::new_v4(), decision(false), None).0,
+			WingdropMessage::Ack { .. }
+		));
 	}
 
 	#[test]
@@ -828,21 +2270,177 @@ mod tests {
 	}
 
 	#[test]
-	fn unanswered_offers_expire() {
+	fn unpairing_ends_the_drops_of_that_device_only() {
+		let dir = tempfile::tempdir().unwrap();
 		let state = WingdropState::new();
+		let (gone, stays) = (Uuid::new_v4(), Uuid::new_v4());
+		let (id, dests) = accepted(&state, gone, vec![item("a", false)], dir.path());
+		accepted(&state, stays, vec![item("b", false)], dir.path());
+		let (mut answer, stopped) = state.register_outgoing(Uuid::new_v4(), gone);
+
+		let ended = state.cancel_device(gone, "unpaired");
+		assert_eq!(ended.len(), 1);
+		assert_eq!(ended[0].drop_id, id);
+		assert!(matches!(ended[0].status, WingdropStatus::Cancelled { .. }));
+		assert!(!dests[0].exists());
+		assert!(state.begin_file(gone, &dests[0], 1).is_none());
+		assert!(matches!(
+			answer.try_recv(),
+			Ok(WingdropDecision::Cancelled(_))
+		));
+		assert!(stopped.load(Ordering::Relaxed));
+		assert!(dir.path().join("b").exists());
+	}
+
+	#[test]
+	fn lost_finished_never_erases_verified_files_on_idle_or_unpair() {
+		for unpair in [false, true] {
+			let dir = tempfile::tempdir().unwrap();
+			let state = WingdropState::new();
+			let sender = Uuid::new_v4();
+			let (id, paths) = accepted(&state, sender, vec![item("report", false)], dir.path());
+			receive(&state, sender, &paths[0], "abc").unwrap();
+			assert!(state.sweep().is_empty());
+			let ended = if unpair {
+				state.cancel_device(sender, "unpaired")
+			} else {
+				{
+					let mut drops = state.incoming.lock().unwrap();
+					if let IncomingStatus::Accepted(files) = &mut drops.get_mut(&id).unwrap().status
+					{
+						files.last_activity = Instant::now().checked_sub(FINISH_GRACE).unwrap();
+					}
+				}
+				state.sweep()
+			};
+			assert_eq!(
+				ended,
+				[Swept {
+					drop_id: id,
+					device_id: sender,
+					status: WingdropStatus::Completed {
+						paths: path_strings(&paths)
+					}
+				}]
+			);
+			assert!(state.is_completed(id, sender));
+			assert!(state.sweep().is_empty());
+			assert_eq!(std::fs::read(&paths[0]).unwrap(), b"abc");
+		}
+	}
+
+	#[test]
+	fn unanswered_offers_expire_and_silent_drops_are_abandoned() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
 		let o = state
-			.receive_offer(offer(vec![item("a", false)]), Uuid::new_v4(), "x".into())
+			.receive_offer(offer(vec![item("a", false)]), sender, "x".into())
 			.unwrap();
-		state
-			.incoming
-			.lock()
+		let (silent, dests) = accepted(&state, sender, vec![item("b", false)], dir.path());
+		let (slow, slow_dests) = accepted(&state, sender, vec![item("c", false)], dir.path());
+		let grant = state
+			.begin_file(sender, &slow_dests[0], 3)
 			.unwrap()
-			.get_mut(&o.id)
-			.unwrap()
-			.offer
-			.expires_at = crate::timestamp::Timestamp::now();
+			.unwrap();
+		assert!(state.sweep().is_empty());
+
+		let long_ago = Instant::now().checked_sub(ACCEPTED_IDLE_TTL).unwrap();
+		{
+			let mut incoming = state.incoming.lock().unwrap();
+			incoming.get_mut(&o.id).unwrap().offer.expires_at = crate::timestamp::Timestamp::now();
+			for id in [silent, slow] {
+				if let IncomingStatus::Accepted(receiving) =
+					&mut incoming.get_mut(&id).unwrap().status
+				{
+					receiving.last_activity = long_ago;
+				}
+			}
+		}
+		// One large file sends no new request, only bytes.
+		state.record_bytes(&grant, 1).unwrap();
 		assert!(state.pending_offers().is_empty());
-		assert_eq!(state.expire_pending().len(), 1);
+		assert!(state.start_sweeping());
+		assert!(!state.start_sweeping());
+
+		let swept = state.sweep();
+		assert_eq!(swept.len(), 2);
+		assert!(swept.contains(&Swept {
+			drop_id: o.id,
+			device_id: sender,
+			status: WingdropStatus::Expired,
+		}));
+		assert!(swept
+			.iter()
+			.any(|s| s.drop_id == silent && matches!(s.status, WingdropStatus::Cancelled { .. })));
+		assert!(!dests[0].exists());
 		assert_eq!(state.decline(o.id), Err(WingdropError::UnknownDrop));
+
+		assert!(!state.stop_sweeping_if_idle(), "one drop still arrives");
+		state.cancel_incoming(slow, None, None);
+		assert!(state.stop_sweeping_if_idle());
+		assert!(state.start_sweeping());
+	}
+
+	#[test]
+	fn drops_stay_visible_after_they_end() {
+		let dir = tempfile::tempdir().unwrap();
+		let state = WingdropState::new();
+		let sender = Uuid::new_v4();
+		let (id, dests) = accepted(&state, sender, vec![folder("photos", 6, 2)], dir.path());
+		receive(&state, sender, &dests[0].join("x"), "123").unwrap();
+		let grant = state
+			.begin_file(sender, &dests[0].join("y"), 3)
+			.unwrap()
+			.unwrap();
+		state.record_bytes(&grant, 2).unwrap();
+		let drop = &state.incoming_drops()[0];
+		assert_eq!(drop.state, WingdropIncomingState::Receiving);
+		assert_eq!((drop.received_files, drop.received_bytes), (1, 5));
+		assert_eq!(drop.destinations, path_strings(&dests));
+
+		state.cancel_incoming(id, None, Some("why".into()));
+		let drop = &state.incoming_drops()[0];
+		assert_eq!(drop.state, WingdropIncomingState::Cancelled);
+		assert_eq!(drop.reason.as_deref(), Some("why"));
+
+		for _ in 0..MAX_ENDED + 5 {
+			let many = vec![item("a", false); MAX_ENDED_ITEMS + 1];
+			let o = state
+				.receive_offer(offer(many), sender, "x".into())
+				.unwrap();
+			state.decline(o.id).unwrap();
+		}
+		let ended = state.incoming_drops();
+		assert_eq!(ended.len(), MAX_ENDED);
+		assert_eq!(ended[0].offer.items.len(), MAX_ENDED_ITEMS);
+		assert_eq!(ended[0].offer.file_count, MAX_ENDED_ITEMS as u64 + 1);
+	}
+
+	#[test]
+	fn drops_never_default_to_the_bare_home_folder() {
+		let (home, data) = (PathBuf::from("/home/me"), Path::new("/data"));
+		let root = |downloads: Option<&str>, home: Option<&PathBuf>| {
+			default_root(downloads.map(PathBuf::from), home.cloned(), data)
+		};
+		assert_eq!(
+			root(Some("/home/me/Downloads"), Some(&home)),
+			Path::new("/home/me/Downloads")
+		);
+		assert_eq!(root(Some("/home/me"), Some(&home)), home.join("Wingdrop"));
+		assert_eq!(root(None, Some(&home)), home.join("Wingdrop"));
+		assert_eq!(root(None, None), Path::new("/data/Wingdrop"));
+		assert_eq!(
+			destination_root(Some(Path::new("/inbox")), data),
+			Path::new("/inbox")
+		);
+	}
+
+	#[test]
+	fn offers_of_older_senders_are_read() {
+		let mut old = serde_json::to_value(offer(vec![item("a", false)])).unwrap();
+		old.as_object_mut().unwrap().remove("auto_accepted");
+		let read: WingdropOffer = serde_json::from_value(old).unwrap();
+		assert!(!read.auto_accepted);
 	}
 }

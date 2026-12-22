@@ -80,6 +80,44 @@ describe("Settings screen", () => {
 		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { language: "pt" }, expect.any(Object));
 	});
 
+	test("receiving with Wingdrop turns off at once, and accepting from everyone needs a confirmation", async () => {
+		const wingdrop = { enabled: true, auto_accept: false, effective_destination: "/data/app/Wingdrop" };
+		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop } });
+		await showSettings();
+		expect(screen.text()).toContain("/data/app/Wingdrop");
+		await screen.toggle("Receive files with Wingdrop");
+		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { wingdrop_enabled: false }, expect.any(Object));
+		mutate.mockClear();
+		await screen.toggle("Accept from every paired device");
+		expect(mutate).not.toHaveBeenCalled();
+		await screen.confirmAlert("Turn on");
+		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { wingdrop_auto_accept: true }, expect.any(Object));
+
+		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop: { ...wingdrop, enabled: false } } });
+		await showSettings();
+		expect(screen.switch("Accept from every paired device").disabled).toBe(true);
+	});
+
+	test("saves received files in Downloads only with access to it, and only when asked", async () => {
+		const wingdrop = { enabled: true, auto_accept: false, destination: null, effective_destination: "/data/app/Wingdrop" };
+		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop } });
+		nativeModule.hasAllFilesAccess.mockReturnValue(false);
+		await showSettings();
+		await screen.toggle("Save in Downloads");
+		expect(mutate).not.toHaveBeenCalled();
+		await screen.confirmAlert("Open settings");
+		expect(nativeModule.openAllFilesAccessSettings).toHaveBeenCalledTimes(1);
+
+		nativeModule.hasAllFilesAccess.mockReturnValue(true);
+		await screen.toggle("Save in Downloads");
+		const destination = "/storage/emulated/0/Download";
+		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { wingdrop_destination: destination }, expect.any(Object));
+		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop: { ...wingdrop, destination } } });
+		await showSettings();
+		await screen.toggle("Save in Downloads");
+		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { wingdrop_destination: "" }, expect.any(Object));
+	});
+
 	test("confirms cache clearing and reports a failed core reset", async () => {
 		await showSettings();
 		await screen.press("Clear cache");
