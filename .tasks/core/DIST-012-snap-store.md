@@ -61,3 +61,9 @@ access to a removable volume only while connected. Startup then failed
 to resolve libva.so.2. The bundled FFmpeg libraries declare both
 libva.so.2 and libva-drm.so.2 as needed objects. Stage both Ubuntu
 packages explicitly, even when the runner has its own VA libraries.
+
+Staging the libraries alone did not fix the loader failure. The CLI now
+uses the GNOME runtime and explicit library paths. The [installed candidate](https://github.com/bernardopg/wingdrive/actions/runs/50953486375/job/157298380588)
+passed the permission checks, dynamic dependency check and named daemon
+startup and status checks. Store publication still requires registration
+and credentials.

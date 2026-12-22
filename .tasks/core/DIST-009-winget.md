@@ -45,8 +45,8 @@ SmartScreen still warns; REL-002 improves both.
 
 The [three manifests](https://github.com/bernardopg/winget-pkgs/tree/wingdrive-3.16.1/manifests/w/WingDrive/WingDrive/3.16.1)
 passed Microsoft JSON schema 1.10.0 validation. The release installer
-matched SHA256SUMS and 7-Zip identified NSIS. Windows installation,
-upgrade, CLA status and acceptance remain unverified.
+matched SHA256SUMS and 7-Zip identified NSIS. A Windows upgrade still needs
+validation.
 
 [Microsoft submission 513799](https://github.com/microsoft/winget-pkgs/pull/513799)
 passed all 11 executed checks, including license/cla and installer
