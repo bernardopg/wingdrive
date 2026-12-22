@@ -2,7 +2,7 @@
 
 use super::error::{LibraryError, Result};
 use crate::device::get_current_device_id;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -20,7 +20,7 @@ pub struct LockInfo {
 	pub process_id: u32,
 
 	/// When the lock was acquired
-	pub acquired_at: DateTime<Utc>,
+	pub acquired_at: crate::timestamp::Timestamp,
 
 	/// Optional description (e.g., "indexing", "backup")
 	pub description: Option<String>,
@@ -63,7 +63,7 @@ impl LibraryLock {
 				let lock_info = LockInfo {
 					device_id: get_current_device_id(),
 					process_id: std::process::id(),
-					acquired_at: Utc::now(),
+					acquired_at: crate::timestamp::Timestamp::now(),
 					description: None,
 					instance_id: Some(process_instance_id()),
 				};
@@ -227,11 +227,11 @@ fn is_process_running(pid: u32) -> bool {
 /// Slack for the comparison between a process start time and the lock timestamp,
 /// which come from two different clock reads.
 #[cfg(windows)]
-const START_TIME_TOLERANCE: chrono::Duration = chrono::Duration::seconds(2);
+const START_TIME_TOLERANCE: ::time::Duration = ::time::Duration::seconds(2);
 
 /// When the process with this PID was created, or `None` when it cannot be queried.
 #[cfg(windows)]
-fn process_start_time(pid: u32) -> Option<DateTime<Utc>> {
+fn process_start_time(pid: u32) -> Option<crate::timestamp::Timestamp> {
 	use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
 	use windows_sys::Win32::System::Threading::{
 		GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -263,7 +263,7 @@ fn process_start_time(pid: u32) -> Option<DateTime<Utc>> {
 
 	let ticks = (i64::from(created.dwHighDateTime) << 32) | i64::from(created.dwLowDateTime);
 	let since_unix_epoch = ticks - UNIX_EPOCH_IN_FILETIME;
-	DateTime::from_timestamp(
+	crate::timestamp::Timestamp::from_timestamp(
 		since_unix_epoch.div_euclid(10_000_000),
 		(since_unix_epoch.rem_euclid(10_000_000) * 100) as u32,
 	)
@@ -338,7 +338,7 @@ mod tests {
 		let lock_info = LockInfo {
 			device_id: Uuid::new_v4(),
 			process_id: dead_pid,
-			acquired_at: Utc::now(),
+			acquired_at: crate::timestamp::Timestamp::now(),
 			description: None,
 			instance_id: None,
 		};
@@ -371,9 +371,9 @@ mod tests {
 			std::fs::write(&lock_path, serde_json::to_string(&lock_info).unwrap()).unwrap();
 		};
 
-		write_lock(Utc::now() - chrono::Duration::minutes(5));
+		write_lock(crate::timestamp::Timestamp::now() - ::time::Duration::minutes(5));
 		let taken_before_the_process_started = LibraryLock::is_lock_stale(&lock_path).unwrap();
-		write_lock(Utc::now());
+		write_lock(crate::timestamp::Timestamp::now());
 		let taken_by_the_running_process = LibraryLock::is_lock_stale(&lock_path).unwrap();
 
 		child.kill().unwrap();
@@ -396,7 +396,7 @@ mod tests {
 			let lock_info = LockInfo {
 				device_id: Uuid::new_v4(),
 				process_id: std::process::id(),
-				acquired_at: Utc::now(),
+				acquired_at: crate::timestamp::Timestamp::now(),
 				description: None,
 				instance_id,
 			};

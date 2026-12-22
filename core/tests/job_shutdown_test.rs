@@ -182,8 +182,8 @@ async fn a_persisted_copy_can_be_resumed_by_id_and_records_completion(
 		state: Set(job.serialize_state()?),
 		status: Set(JobStatus::Paused.to_string()),
 		priority: Set(0),
-		created_at: Set(chrono::Utc::now()),
-		paused_at: Set(Some(chrono::Utc::now())),
+		created_at: Set(wing_core::timestamp::Timestamp::now()),
+		paused_at: Set(Some(wing_core::timestamp::Timestamp::now())),
 		..Default::default()
 	}
 	.insert(db.conn())
@@ -271,8 +271,8 @@ async fn a_resumed_copy_does_not_copy_finished_sources_again(
 		state: Set(job.serialize_state()?),
 		status: Set(JobStatus::Paused.to_string()),
 		priority: Set(0),
-		created_at: Set(chrono::Utc::now()),
-		paused_at: Set(Some(chrono::Utc::now())),
+		created_at: Set(wing_core::timestamp::Timestamp::now()),
+		paused_at: Set(Some(wing_core::timestamp::Timestamp::now())),
 		..Default::default()
 	}
 	.insert(db.conn())

@@ -7,7 +7,7 @@ use crate::{
 		LibraryAction,
 	},
 };
-use chrono::Utc;
+
 use sea_orm::{ActiveModelTrait, EntityTrait, QueryOrder, Set};
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +56,7 @@ impl LibraryAction for WingCreateAction {
 			.unwrap_or(-1);
 
 		let wing_id = uuid::Uuid::new_v4();
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// Create wing entity
 		let active_model = crate::infra::db::entities::wing::ActiveModel {

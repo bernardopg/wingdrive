@@ -469,7 +469,11 @@ async fn test_copy_progress_with_metadata_tracking() {
 			.join("wingdrive")
 			.join("test_snapshots")
 			.join("copy_progress_test")
-			.join(chrono::Local::now().format("%Y%m%d_%H%M%S").to_string());
+			.join(
+				jiff::ZonedDateTime::now()
+					.strftime("%Y%m%d_%H%M%S")
+					.to_string(),
+			);
 
 		fs::create_dir_all(&snapshot_dir).await.unwrap();
 

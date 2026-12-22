@@ -53,7 +53,7 @@ reason = "paste: unmaintained compile-time macro, via netlink-packet-core 0.8 in
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
 ignoreUntil = 2027-02-24
-reason = "chrono: unmaintained, no vulnerability. Used directly by 12 workspace crates and by sea-orm, sea-query, sqlx, rusqlite, specta and pdfium-render, all at their latest. Moving to jiff or time needs those crates to move first."
+reason = "CORE-024 removed chrono from the resolved workspace graph on every target. Optional Arrow and SeaORM packages still reference it in Cargo.lock. Recheck the lockfile before expiry."
 
 # npm. Each package is only in development tooling (Jest, ESLint, the Expo CLI and SVGR),
 # runs on the repository's own files and patterns, and is not part of any shipped bundle.

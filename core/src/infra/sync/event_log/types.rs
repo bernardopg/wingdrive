@@ -2,7 +2,6 @@
 //!
 //! High-level event types for tracking sync lifecycle, data flow, and network operations.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -11,7 +10,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct SyncEventLog {
 	pub id: Option<i64>,
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 	pub device_id: Uuid,
 	pub event_type: SyncEventType,
 	pub category: EventCategory,
@@ -38,7 +37,7 @@ impl SyncEventLog {
 
 		Self {
 			id: None,
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			device_id,
 			event_type,
 			category,

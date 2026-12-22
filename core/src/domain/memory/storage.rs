@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use tracing::{debug, info};
 use uuid::Uuid;
 
@@ -161,7 +160,7 @@ impl MemoryFile {
 			title,
 			summary,
 			relevance_score: 1.0,
-			added_at: Utc::now(),
+			added_at: crate::timestamp::Timestamp::now(),
 			added_by: "user".to_string(),
 			doc_type,
 			metadata: None,
@@ -192,7 +191,7 @@ impl MemoryFile {
 			fact_type,
 			confidence,
 			source_document_id,
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			verified: false,
 		};
 

@@ -41,10 +41,10 @@ pub struct AuthenticationInfo {
 	pub authentication_level: AuthLevel,
 
 	/// When this session was created
-	pub session_created_at: chrono::DateTime<chrono::Utc>,
+	pub session_created_at: crate::timestamp::Timestamp,
 
 	/// Session expiry (for future user sessions)
-	pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+	pub expires_at: Option<crate::timestamp::Timestamp>,
 }
 
 /// Authentication levels in order of privilege
@@ -76,7 +76,7 @@ pub struct RequestMetadata {
 	pub request_id: Uuid,
 
 	/// When the request was made
-	pub timestamp: chrono::DateTime<chrono::Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 
 	/// Source of the request (CLI, Swift, etc.)
 	pub source: RequestSource,
@@ -147,14 +147,14 @@ impl SessionContext {
 				user_id: None,
 				device_id,
 				authentication_level: AuthLevel::Device,
-				session_created_at: chrono::Utc::now(),
+				session_created_at: crate::timestamp::Timestamp::now(),
 				expires_at: None,
 			},
 			current_library_id: None,
 			permissions: PermissionSet::device_default(),
 			request_metadata: RequestMetadata {
 				request_id: Uuid::new_v4(),
-				timestamp: chrono::Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 				source: RequestSource::Internal,
 				client_ip: None,
 				user_agent: None,

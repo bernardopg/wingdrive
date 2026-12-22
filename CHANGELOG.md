@@ -59,6 +59,7 @@ Find a file across your library, compare two folders before copying, or send one
 ### Internal
 
 - Move log analysis, media metadata and the Photos extension to the shared timestamp format. Extension authors should use `time::Duration` for SDK duration arguments (#773).
+- Share UTC timestamp handling across the core and CLI while keeping SQLite and sync formats compatible. Resolve archive dates in the local time zone (#775).
 - Verify coverage artifacts and compare exact line counts before publishing. Exercise daemon handoff, Wingdrop, file associations, search and mirror recovery in regression tests (#735, #760, #771, #774).
 - Limit redundant workflow runs, handle stacked pull requests and remove the Windows linker warning for missing debug symbols (#736, #737, #753).
 - Document local iOS testing, verify the desktop helper contracts and refresh the Windows bindings (#734, #757, #758, #761, #762).

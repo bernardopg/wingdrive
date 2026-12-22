@@ -1,5 +1,5 @@
 use crate::service::network::PairingState;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -50,7 +50,7 @@ pub struct PairingSessionSummary {
 	pub id: Uuid,
 	pub state: SerializablePairingState,
 	pub remote_device_id: Option<Uuid>,
-	pub expires_at: Option<DateTime<Utc>>, // optional if available
+	pub expires_at: Option<crate::timestamp::Timestamp>, // optional if available
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

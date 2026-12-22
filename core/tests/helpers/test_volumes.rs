@@ -68,7 +68,10 @@ pub struct TestVolumeConfig {
 impl Default for TestVolumeConfig {
 	fn default() -> Self {
 		Self {
-			name: format!("TestVol_{}", chrono::Utc::now().timestamp()),
+			name: format!(
+				"TestVol_{}",
+				wing_core::timestamp::Timestamp::now().timestamp()
+			),
 			size_bytes: 100 * 1024 * 1024, // 100MB
 			filesystem: TestFileSystem::Default,
 			read_only: false,

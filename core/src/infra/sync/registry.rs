@@ -221,16 +221,16 @@ pub type SharedApplyFn = fn(
 /// Parameters: device_id, since, batch_size, db
 /// Returns: Vec of (uuid, data, timestamp)
 pub type StateQueryFn = fn(
-	Option<uuid::Uuid>,                                  // device_id filter
-	Option<chrono::DateTime<chrono::Utc>>,               // since watermark
-	Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>, // cursor for pagination
-	usize,                                               // batch_size
+	Option<uuid::Uuid>,                                // device_id filter
+	Option<crate::timestamp::Timestamp>,               // since watermark
+	Option<(crate::timestamp::Timestamp, uuid::Uuid)>, // cursor for pagination
+	usize,                                             // batch_size
 	Arc<DatabaseConnection>,
 ) -> Pin<
 	Box<
 		dyn Future<
 				Output = Result<
-					Vec<(uuid::Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>,
+					Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>,
 					sea_orm::DbErr,
 				>,
 			> + Send,
@@ -684,11 +684,11 @@ pub async fn apply_shared_change(
 pub async fn query_device_state(
 	model_type: &str,
 	device_id: Option<uuid::Uuid>,
-	since: Option<chrono::DateTime<chrono::Utc>>,
-	cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+	since: Option<crate::timestamp::Timestamp>,
+	cursor: Option<(crate::timestamp::Timestamp, uuid::Uuid)>,
 	batch_size: usize,
 	db: Arc<DatabaseConnection>,
-) -> Result<Vec<(uuid::Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, ApplyError> {
+) -> Result<Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>, ApplyError> {
 	let query_fn = {
 		let registry = SYNCABLE_REGISTRY.read().await;
 		let registration = registry
@@ -727,11 +727,11 @@ pub async fn query_device_state(
 /// # Returns
 /// HashMap mapping model_type -> Vec of (uuid, data, timestamp) tuples
 pub async fn query_all_shared_models(
-	since: Option<chrono::DateTime<chrono::Utc>>,
+	since: Option<crate::timestamp::Timestamp>,
 	batch_size: usize,
 	db: Arc<DatabaseConnection>,
 ) -> Result<
-	HashMap<String, Vec<(uuid::Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>>,
+	HashMap<String, Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>>,
 	ApplyError,
 > {
 	// Collect all shared models with query functions
@@ -1025,15 +1025,15 @@ mod tests {
 
 	fn empty_query(
 		_device: Option<uuid::Uuid>,
-		_since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+		_since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, uuid::Uuid)>,
 		_batch: usize,
 		_db: Arc<DatabaseConnection>,
 	) -> Pin<
 		Box<
 			dyn Future<
 					Output = Result<
-						Vec<(uuid::Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>,
+						Vec<(uuid::Uuid, serde_json::Value, crate::timestamp::Timestamp)>,
 						sea_orm::DbErr,
 					>,
 				> + Send,

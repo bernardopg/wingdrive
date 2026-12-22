@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Statement};
 use tracing::warn;
 use uuid::Uuid;
@@ -186,7 +186,7 @@ impl SyncEventLogger {
 
 		Ok(SyncEventLog {
 			id: Some(id),
-			timestamp: DateTime::parse_from_rfc3339(&timestamp_str)?.with_timezone(&Utc),
+			timestamp: crate::timestamp::Timestamp::parse_from_rfc3339(&timestamp_str)?,
 			device_id: Uuid::parse_str(&device_id_str)?,
 			event_type: SyncEventType::from_str(&event_type_str)
 				.ok_or_else(|| anyhow::anyhow!("Invalid event type: {}", event_type_str))?,
@@ -211,7 +211,10 @@ impl SyncEventLogger {
 	}
 
 	/// Clean up old events (called by pruning task)
-	pub async fn cleanup_old_events(&self, older_than: DateTime<Utc>) -> Result<usize> {
+	pub async fn cleanup_old_events(
+		&self,
+		older_than: crate::timestamp::Timestamp,
+	) -> Result<usize> {
 		let result = self
 			.conn
 			.execute_raw(Statement::from_sql_and_values(

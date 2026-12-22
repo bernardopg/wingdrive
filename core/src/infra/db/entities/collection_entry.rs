@@ -1,5 +1,5 @@
 use crate::infra::sync::{ChangeType, FKMapping, SharedChangeEntry, Syncable};
-use chrono::{DateTime, Utc};
+
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveValue::NotSet, Set};
 use serde::{Deserialize, Serialize};
@@ -14,12 +14,12 @@ pub struct Model {
 	#[sea_orm(primary_key, auto_increment = false)]
 	pub entry_id: i32,
 
-	pub added_at: DateTime<Utc>,
+	pub added_at: crate::timestamp::Timestamp,
 
 	// Sync fields
 	pub uuid: Uuid,
 	pub version: i64,
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -88,11 +88,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<DateTime<Utc>>,
-		_cursor: Option<(DateTime<Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, DateTime<Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -173,7 +173,7 @@ impl Syncable for Model {
 				)
 				.map_err(|e| sea_orm::DbErr::Custom(format!("Invalid entry_id: {}", e)))?;
 
-				let added_at: DateTime<Utc> = serde_json::from_value(
+				let added_at: crate::timestamp::Timestamp = serde_json::from_value(
 					data.get("added_at")
 						.ok_or_else(|| sea_orm::DbErr::Custom("Missing added_at".to_string()))?
 						.clone(),
@@ -193,7 +193,7 @@ impl Syncable for Model {
 					added_at: Set(added_at),
 					uuid: Set(uuid),
 					version: Set(version),
-					updated_at: Set(Utc::now()),
+					updated_at: Set(crate::timestamp::Timestamp::now()),
 				};
 
 				Entity::insert(active)

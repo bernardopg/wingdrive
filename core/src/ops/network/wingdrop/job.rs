@@ -187,7 +187,7 @@ impl JobHandler for WingdropSendJob {
 			file_count: items.iter().map(|item| item.file_count).sum(),
 			total_bytes,
 			items,
-			expires_at: chrono::Utc::now(),
+			expires_at: crate::timestamp::Timestamp::now(),
 		};
 		ctx.log(format!(
 			"Offering {} items ({}) to {receiver}",

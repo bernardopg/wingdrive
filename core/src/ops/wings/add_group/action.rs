@@ -7,7 +7,7 @@ use crate::{
 		LibraryAction,
 	},
 };
-use chrono::Utc;
+
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +56,7 @@ impl LibraryAction for AddGroupAction {
 			.unwrap_or(-1);
 
 		let group_id = uuid::Uuid::new_v4();
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// Serialize group_type to JSON
 		let group_type_json = serde_json::to_string(&self.input.group_type)

@@ -1,6 +1,5 @@
 //! Get sync activity output
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -24,7 +23,7 @@ pub struct PeerActivity {
 	pub device_id: Uuid,
 	pub device_name: String,
 	pub is_online: bool,
-	pub last_seen: DateTime<Utc>,
+	pub last_seen: crate::timestamp::Timestamp,
 	pub entries_received: u64,
 	pub bytes_received: u64,
 	pub bytes_sent: u64,

@@ -5,7 +5,7 @@
 
 use super::Syncable;
 use crate::infra::event::{Event, EventBus};
-use chrono::Utc;
+
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DbErr, TransactionTrait};
 use std::sync::Arc;
 use thiserror::Error;
@@ -137,7 +137,7 @@ impl TransactionManager {
 				record_uuid,
 				device_id,
 				data,
-				timestamp: chrono::Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			});
 
 		Ok(())

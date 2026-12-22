@@ -89,7 +89,7 @@ impl CloudCredentialManager {
 			let mut active: cloud_credential::ActiveModel = existing.into();
 			active.encrypted_credential = Set(encrypted);
 			active.service_type = Set(format!("{:?}", credential.service));
-			active.updated_at = Set(chrono::Utc::now().into());
+			active.updated_at = Set(crate::timestamp::Timestamp::now().into());
 
 			active
 				.update(db)
@@ -102,8 +102,8 @@ impl CloudCredentialManager {
 				volume_fingerprint: Set(volume_fingerprint.to_string()),
 				encrypted_credential: Set(encrypted),
 				service_type: Set(format!("{:?}", credential.service)),
-				created_at: Set(chrono::Utc::now().into()),
-				updated_at: Set(chrono::Utc::now().into()),
+				created_at: Set(crate::timestamp::Timestamp::now().into()),
+				updated_at: Set(crate::timestamp::Timestamp::now().into()),
 			};
 
 			active
@@ -213,7 +213,7 @@ impl CloudCredentialManager {
 			.one(db)
 			.await
 			.map_err(|e| CloudCredentialError::Database(e.to_string()))?;
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		match existing {
 			Some(existing) => {
 				let mut active: cloud_credential::ActiveModel = existing.into();
@@ -355,10 +355,10 @@ pub struct CloudCredential {
 	pub data: CredentialData,
 
 	/// When this credential was created
-	pub created_at: chrono::DateTime<chrono::Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// When this credential expires (for OAuth tokens)
-	pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+	pub expires_at: Option<crate::timestamp::Timestamp>,
 }
 
 /// Cloud credential data variants
@@ -401,7 +401,7 @@ impl CloudCredential {
 				secret_access_key,
 				session_token,
 			},
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			expires_at: None,
 		}
 	}
@@ -413,7 +413,7 @@ impl CloudCredential {
 		refresh_token: String,
 		client_id: String,
 		client_secret: String,
-		expires_at: Option<chrono::DateTime<chrono::Utc>>,
+		expires_at: Option<crate::timestamp::Timestamp>,
 	) -> Self {
 		Self {
 			service,
@@ -423,7 +423,7 @@ impl CloudCredential {
 				client_id,
 				client_secret,
 			},
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			expires_at,
 		}
 	}
@@ -433,7 +433,7 @@ impl CloudCredential {
 		Self {
 			service,
 			data: CredentialData::ApiKey(api_key),
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			expires_at: None,
 		}
 	}
@@ -441,7 +441,7 @@ impl CloudCredential {
 	/// Check if this credential is expired
 	pub fn is_expired(&self) -> bool {
 		if let Some(expires_at) = self.expires_at {
-			chrono::Utc::now() > expires_at
+			crate::timestamp::Timestamp::now() > expires_at
 		} else {
 			false
 		}
@@ -524,8 +524,8 @@ mod tests {
 
 	#[test]
 	fn test_credential_expiry() {
-		let future = chrono::Utc::now() + chrono::Duration::hours(1);
-		let past = chrono::Utc::now() - chrono::Duration::hours(1);
+		let future = crate::timestamp::Timestamp::now() + ::time::Duration::hours(1);
+		let past = crate::timestamp::Timestamp::now() - ::time::Duration::hours(1);
 
 		let credential_not_expired = CloudCredential::new_oauth(
 			crate::volume::CloudServiceType::GoogleDrive,

@@ -372,7 +372,7 @@ async fn capture_event_fixtures_for_typescript(
 		"test_cases": [],
 		"events": {},
 		"metadata": {
-			"generated_at": chrono::Utc::now().to_rfc3339(),
+			"generated_at": wing_core::timestamp::Timestamp::now().to_rfc3339(),
 			"device_slug": device_slug,
 			"test_location_path": test_dir.to_string_lossy(),
 		}

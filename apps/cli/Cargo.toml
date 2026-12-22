@@ -18,7 +18,7 @@ ai = ["wing-core/ai"]
 
 [dependencies]
 anyhow      = "1"
-chrono      = { version = "0.4", features = ["serde"] }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
 clap        = { version = "4", features = ["derive"] }
 comfy-table = "8.0"
 crossterm   = "0.29"

@@ -59,7 +59,7 @@ impl EventTimeline {
 			};
 
 			// Extract timestamp (approximate from system time if not in event)
-			let timestamp = chrono::Utc::now().to_rfc3339();
+			let timestamp = wing_core::timestamp::Timestamp::now().to_rfc3339();
 
 			// Classify event
 			if let Some(event_obj) = value.as_object() {
@@ -277,7 +277,7 @@ impl SyncEventTimeline {
 							.get("library_id")
 							.and_then(|v| v.as_str())
 							.map(String::from);
-						let timestamp = chrono::Utc::now().to_rfc3339();
+						let timestamp = wing_core::timestamp::Timestamp::now().to_rfc3339();
 
 						shared_changes.push(SyncEventEntry {
 							timestamp,
@@ -293,7 +293,7 @@ impl SyncEventTimeline {
 							.get("library_id")
 							.and_then(|v| v.as_str())
 							.map(String::from);
-						let timestamp = chrono::Utc::now().to_rfc3339();
+						let timestamp = wing_core::timestamp::Timestamp::now().to_rfc3339();
 
 						metrics_updates.push(SyncEventEntry {
 							timestamp,

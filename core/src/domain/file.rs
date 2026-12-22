@@ -12,7 +12,7 @@ use crate::domain::{
 	tag::Tag,
 };
 use crate::ops::sidecar::types::{SidecarFormat, SidecarKind, SidecarStatus, SidecarVariant};
-use chrono::{DateTime, Utc};
+
 use sea_orm::ExprTrait;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -83,9 +83,9 @@ pub struct File {
 	pub audio_media_data: Option<AudioMediaData>,
 
 	/// Timestamps for creation, modification, and access
-	pub created_at: DateTime<Utc>,
-	pub modified_at: DateTime<Utc>,
-	pub accessed_at: Option<DateTime<Utc>>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub modified_at: crate::timestamp::Timestamp,
+	pub accessed_at: Option<crate::timestamp::Timestamp>,
 
 	/// Additional computed fields
 	pub content_kind: ContentKind, // Populated by the ephemeral indexer, for when a File does not have a ContentIdentity
@@ -110,8 +110,8 @@ pub struct Sidecar {
 	pub format: String,
 	pub status: String,
 	pub size: i64,
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 impl crate::domain::resource::Identifiable for File {
@@ -558,23 +558,22 @@ impl File {
 			crate::ops::indexing::state::EntryKind::Symlink => EntryKind::Symlink,
 		};
 
-		// Convert SystemTime to chrono::DateTime
 		let modified_at = metadata
 			.modified
 			.and_then(|t| {
-				chrono::DateTime::from_timestamp(
+				crate::timestamp::Timestamp::from_timestamp(
 					t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64,
 					0,
 				)
 			})
-			.unwrap_or_else(chrono::Utc::now);
+			.unwrap_or_else(crate::timestamp::Timestamp::now);
 
 		// Without a birth time the modification time is the closest truthful value;
 		// the current time made every such file look created a moment ago.
 		let created_at = metadata
 			.created
 			.and_then(|t| {
-				chrono::DateTime::from_timestamp(
+				crate::timestamp::Timestamp::from_timestamp(
 					t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64,
 					0,
 				)
@@ -582,7 +581,7 @@ impl File {
 			.unwrap_or(modified_at);
 
 		let accessed_at = metadata.accessed.and_then(|t| {
-			chrono::DateTime::from_timestamp(
+			crate::timestamp::Timestamp::from_timestamp(
 				t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64,
 				0,
 			)
@@ -1028,8 +1027,8 @@ impl Sidecar {
 		format: SidecarFormat,
 		status: SidecarStatus,
 		size: i64,
-		created_at: DateTime<Utc>,
-		updated_at: DateTime<Utc>,
+		created_at: crate::timestamp::Timestamp,
+		updated_at: crate::timestamp::Timestamp,
 	) -> Self {
 		Self {
 			id,
@@ -1076,8 +1075,8 @@ mod tests {
 	use crate::domain::resource::Identifiable;
 	use crate::infra::db::entities::entry;
 
-	fn at(seconds: i64) -> DateTime<Utc> {
-		DateTime::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
+	fn at(seconds: i64) -> crate::timestamp::Timestamp {
+		crate::timestamp::Timestamp::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
 	}
 
 	fn entry_row(id: i32, kind: i32, uuid: Option<Uuid>) -> entry::Model {

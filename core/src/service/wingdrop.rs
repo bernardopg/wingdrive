@@ -24,7 +24,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::sync::oneshot;
@@ -62,7 +61,7 @@ pub struct WingdropOffer {
 	pub items: Vec<WingdropItem>,
 	pub total_bytes: u64,
 	pub file_count: u64,
-	pub expires_at: DateTime<Utc>,
+	pub expires_at: crate::timestamp::Timestamp,
 }
 
 /// What became of a drop, as clients see it.
@@ -216,7 +215,8 @@ impl WingdropState {
 		offer.from_device_name = from_device_name;
 		offer.total_bytes = offer.items.iter().map(|item| item.size).sum();
 		offer.file_count = offer.items.iter().map(|item| item.file_count).sum();
-		offer.expires_at = Utc::now() + chrono::Duration::from_std(OFFER_TTL).unwrap_or_default();
+		offer.expires_at = crate::timestamp::Timestamp::now()
+			+ ::time::Duration::try_from(OFFER_TTL).unwrap_or_default();
 
 		let mut incoming = self.incoming.lock().unwrap();
 		if let Some(existing) = incoming.get(&offer.id) {
@@ -239,7 +239,7 @@ impl WingdropState {
 
 	/// Offers waiting for an answer, oldest first.
 	pub fn pending_offers(&self) -> Vec<WingdropOffer> {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let mut offers: Vec<_> = self
 			.incoming
 			.lock()
@@ -269,7 +269,7 @@ impl WingdropState {
 		if !matches!(drop.status, IncomingStatus::Pending) {
 			return Err(WingdropError::AlreadyAnswered);
 		}
-		if drop.offer.expires_at <= Utc::now() {
+		if drop.offer.expires_at <= crate::timestamp::Timestamp::now() {
 			return Err(WingdropError::UnknownDrop);
 		}
 		std::fs::create_dir_all(root).map_err(|e| WingdropError::Destination(e.to_string()))?;
@@ -415,7 +415,7 @@ impl WingdropState {
 
 	/// Removes offers nobody answered in time. Returns them.
 	pub fn expire_pending(&self) -> Vec<WingdropOffer> {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let mut incoming = self.incoming.lock().unwrap();
 		let expired: Vec<Uuid> = incoming
 			.iter()
@@ -711,7 +711,7 @@ mod tests {
 			items,
 			total_bytes: 0,
 			file_count: 0,
-			expires_at: Utc::now(),
+			expires_at: crate::timestamp::Timestamp::now(),
 		}
 	}
 
@@ -733,7 +733,7 @@ mod tests {
 			.unwrap();
 		assert_eq!(received.from_device_id, sender);
 		assert_eq!(received.from_device_name, "laptop");
-		assert!(received.expires_at > Utc::now());
+		assert!(received.expires_at > crate::timestamp::Timestamp::now());
 		assert_eq!(state.pending_offers().len(), 1);
 
 		for bad in ["../x", "a/b", "/etc/passwd", "..", ".", ""] {
@@ -840,7 +840,7 @@ mod tests {
 			.get_mut(&o.id)
 			.unwrap()
 			.offer
-			.expires_at = Utc::now();
+			.expires_at = crate::timestamp::Timestamp::now();
 		assert!(state.pending_offers().is_empty());
 		assert_eq!(state.expire_pending().len(), 1);
 		assert_eq!(state.decline(o.id), Err(WingdropError::UnknownDrop));

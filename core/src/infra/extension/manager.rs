@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::Utc;
 use thiserror::Error;
 use tokio::sync::RwLock;
 use wasmer::{imports, Function, FunctionEnv, Instance, Memory, Module, Store};
@@ -233,7 +232,7 @@ impl PluginManager {
 			LoadedPlugin {
 				id: plugin_id.to_string(),
 				manifest,
-				loaded_at: Utc::now(),
+				loaded_at: crate::timestamp::Timestamp::now(),
 			},
 		);
 

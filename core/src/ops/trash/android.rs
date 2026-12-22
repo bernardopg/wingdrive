@@ -77,7 +77,7 @@ fn put_at(data_dir: &Path, root: &Path, path: &Path) -> io::Result<()> {
 			.to_string_lossy()
 			.into_owned(),
 		original_path: path.to_str().ok_or(io::ErrorKind::InvalidInput)?.to_owned(),
-		deleted_at: chrono::Utc::now().timestamp(),
+		deleted_at: crate::timestamp::Timestamp::now().timestamp(),
 		is_dir: metadata.is_dir(),
 		size: metadata.is_file().then(|| metadata.len()),
 	};

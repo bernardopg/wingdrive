@@ -17,7 +17,7 @@ use crate::{
 	},
 	infra::query::LibraryQuery,
 };
-use chrono::{DateTime, Utc};
+
 use sea_orm::{
 	ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, JoinType,
 	PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select, Statement,
@@ -317,7 +317,14 @@ impl FileSearchQuery {
 			matching_entries = self.order_entries(matching_entries);
 		}
 		let rows = matching_entries
-			.into_tuple::<(i32, String, Option<String>, i64, DateTime<Utc>, Option<i32>)>()
+			.into_tuple::<(
+				i32,
+				String,
+				Option<String>,
+				i64,
+				crate::timestamp::Timestamp,
+				Option<i32>,
+			)>()
 			.all(db)
 			.await?;
 		let mut positions = std::collections::HashMap::new();
@@ -537,13 +544,13 @@ impl FileSearchQuery {
 			let entry_aggregate_size: i64 = row.try_get("", "entry_aggregate_size").unwrap_or(0);
 			let entry_child_count: i32 = row.try_get("", "entry_child_count").unwrap_or(0);
 			let entry_file_count: i32 = row.try_get("", "entry_file_count").unwrap_or(0);
-			let entry_created_at: chrono::DateTime<chrono::Utc> = row
+			let entry_created_at: crate::timestamp::Timestamp = row
 				.try_get("", "entry_created_at")
-				.unwrap_or_else(|_| chrono::Utc::now());
-			let entry_modified_at: chrono::DateTime<chrono::Utc> = row
+				.unwrap_or_else(|_| crate::timestamp::Timestamp::now());
+			let entry_modified_at: crate::timestamp::Timestamp = row
 				.try_get("", "entry_modified_at")
-				.unwrap_or_else(|_| chrono::Utc::now());
-			let entry_accessed_at: Option<chrono::DateTime<chrono::Utc>> =
+				.unwrap_or_else(|_| crate::timestamp::Timestamp::now());
+			let entry_accessed_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "entry_accessed_at").ok();
 
 			// Get joined data
@@ -560,9 +567,9 @@ impl FileSearchQuery {
 			let text_content: Option<String> = row.try_get("", "text_content").ok();
 			let ci_total_size: Option<i64> = row.try_get("", "ci_total_size").ok();
 			let ci_entry_count: Option<i32> = row.try_get("", "ci_entry_count").ok();
-			let first_seen_at: Option<chrono::DateTime<chrono::Utc>> =
+			let first_seen_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "first_seen_at").ok();
-			let last_verified_at: Option<chrono::DateTime<chrono::Utc>> =
+			let last_verified_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "last_verified_at").ok();
 
 			// Build full path: parent directory path + filename (with extension)

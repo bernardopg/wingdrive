@@ -174,7 +174,7 @@ pub async fn create_location(
 		.to_string();
 
 	// Create entry for the location directory
-	let now = chrono::Utc::now();
+	let now = crate::timestamp::Timestamp::now();
 	let entry_model = entities::entry::ActiveModel {
 		uuid: Set(Some(Uuid::new_v4())),
 		name: Set(directory_name.clone()),
@@ -265,8 +265,8 @@ pub async fn create_location(
 		total_file_count: Set(0),
 		total_byte_size: Set(0),
 		job_policies: Set(None), // Use defaults
-		created_at: Set(chrono::Utc::now()),
-		updated_at: Set(chrono::Utc::now()),
+		created_at: Set(crate::timestamp::Timestamp::now()),
+		updated_at: Set(crate::timestamp::Timestamp::now()),
 	};
 
 	let location_record = location_model
@@ -560,10 +560,10 @@ async fn update_location_scan_state(
 	let mut active_location: entities::location::ActiveModel = location.into();
 	active_location.scan_state = Set(state.to_string());
 	active_location.error_message = Set(error_message);
-	active_location.updated_at = Set(chrono::Utc::now());
+	active_location.updated_at = Set(crate::timestamp::Timestamp::now());
 
 	if state == "completed" {
-		active_location.last_scan_at = Set(Some(chrono::Utc::now()));
+		active_location.last_scan_at = Set(Some(crate::timestamp::Timestamp::now()));
 	}
 
 	active_location.update(library.db().conn()).await?;
@@ -587,7 +587,7 @@ async fn update_location_stats(
 	let mut active_location: entities::location::ActiveModel = location.into();
 	active_location.total_file_count = Set(file_count as i64);
 	active_location.total_byte_size = Set(total_size as i64);
-	active_location.updated_at = Set(chrono::Utc::now());
+	active_location.updated_at = Set(crate::timestamp::Timestamp::now());
 
 	active_location.update(library.db().conn()).await?;
 	emit_location_changed(&library, uuid).await;

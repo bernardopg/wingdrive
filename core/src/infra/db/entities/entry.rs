@@ -20,13 +20,13 @@ pub struct Model {
 	pub aggregate_size: i64, // Total size including all children (for directories)
 	pub child_count: i32,    // Total number of direct children
 	pub file_count: i32,     // Total number of files in this directory and subdirectories
-	pub created_at: DateTimeUtc,
-	pub modified_at: DateTimeUtc,
-	pub accessed_at: Option<DateTimeUtc>,
-	pub indexed_at: Option<DateTimeUtc>, // When this entry was indexed/synced (for watermark tracking)
-	pub permissions: Option<String>,     // Unix permissions as string
-	pub inode: Option<i64>,              // Platform-specific file identifier for change detection
-	pub parent_id: Option<i32>,          // Reference to parent entry for hierarchical relationships
+	pub created_at: crate::timestamp::Timestamp,
+	pub modified_at: crate::timestamp::Timestamp,
+	pub accessed_at: Option<crate::timestamp::Timestamp>,
+	pub indexed_at: Option<crate::timestamp::Timestamp>, // When this entry was indexed/synced (for watermark tracking)
+	pub permissions: Option<String>,                     // Unix permissions as string
+	pub inode: Option<i64>, // Platform-specific file identifier for change detection
+	pub parent_id: Option<i32>, // Reference to parent entry for hierarchical relationships
 	pub volume_id: Option<i32>, // Volume this entry is on (ownership inherited from volume's device)
 }
 
@@ -196,11 +196,11 @@ impl crate::infra::sync::Syncable for Model {
 	/// Note: This method handles FK to UUID conversion internally before returning.
 	async fn query_for_sync(
 		device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
@@ -294,7 +294,7 @@ impl crate::infra::sync::Syncable for Model {
 			};
 
 		// Serialize each row to JSON with its UUID and timestamp.
-		let mut staged: Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)> =
+		let mut staged: Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)> =
 			Vec::with_capacity(results.len());
 
 		for entry in results {
@@ -569,12 +569,15 @@ impl Model {
 			.map_err(|e| invalid_field("child_count", e))?;
 		let file_count: i32 = serde_json::from_value(get_field("file_count")?)
 			.map_err(|e| invalid_field("file_count", e))?;
-		let created_at: DateTimeUtc = serde_json::from_value(get_field("created_at")?)
-			.map_err(|e| invalid_field("created_at", e))?;
-		let modified_at: DateTimeUtc = serde_json::from_value(get_field("modified_at")?)
-			.map_err(|e| invalid_field("modified_at", e))?;
-		let accessed_at: Option<DateTimeUtc> = serde_json::from_value(get_field("accessed_at")?)
-			.map_err(|e| invalid_field("accessed_at", e))?;
+		let created_at: crate::timestamp::Timestamp =
+			serde_json::from_value(get_field("created_at")?)
+				.map_err(|e| invalid_field("created_at", e))?;
+		let modified_at: crate::timestamp::Timestamp =
+			serde_json::from_value(get_field("modified_at")?)
+				.map_err(|e| invalid_field("modified_at", e))?;
+		let accessed_at: Option<crate::timestamp::Timestamp> =
+			serde_json::from_value(get_field("accessed_at")?)
+				.map_err(|e| invalid_field("accessed_at", e))?;
 		let permissions: Option<String> = serde_json::from_value(get_field("permissions")?)
 			.map_err(|e| invalid_field("permissions", e))?;
 		let inode: Option<i64> =
@@ -601,7 +604,7 @@ impl Model {
 			}
 		}
 
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		let entry_id = if let Some(existing_entry) = existing {
 			// A discovery-phase state can arrive after the content-phase state that linked

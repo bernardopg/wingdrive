@@ -125,7 +125,7 @@ impl LibrarySyncSetupAction {
 		remote_device_slug: String,
 	) -> Result<crate::infra::action::ValidationResult, ActionError> {
 		use crate::infra::db::entities;
-		use chrono::Utc;
+
 		use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 
 		// Get networking to access device info
@@ -196,14 +196,14 @@ impl LibrarySyncSetupAction {
 				swap_total_bytes: Set(None),
 				network_addresses: Set(serde_json::json!([])),
 				is_online: Set(false),
-				last_seen_at: Set(Utc::now()),
+				last_seen_at: Set(crate::timestamp::Timestamp::now()),
 				capabilities: Set(serde_json::json!({
 					"indexing": true,
 					"p2p": true,
 					"volume_detection": true
 				})),
-				created_at: Set(Utc::now()),
-				updated_at: Set(Utc::now()),
+				created_at: Set(crate::timestamp::Timestamp::now()),
+				updated_at: Set(crate::timestamp::Timestamp::now()),
 				sync_enabled: Set(true),
 			};
 

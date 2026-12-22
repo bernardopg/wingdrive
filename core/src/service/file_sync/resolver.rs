@@ -423,7 +423,7 @@ mod tests {
 	use super::*;
 
 	fn conduit(use_index_rules: bool) -> sync_conduit::Model {
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		sync_conduit::Model {
 			id: 1,
 			uuid: Uuid::new_v4(),
@@ -462,7 +462,7 @@ mod tests {
 	}
 
 	fn item(path: &str, dir: bool, size: i64, content: Option<i32>) -> (PathBuf, EntryWithPath) {
-		let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+		let now = crate::timestamp::Timestamp::from_timestamp(1_800_000_000, 0).unwrap();
 		let relative = PathBuf::from(path);
 		let entry = entry::Model {
 			id: 0,
@@ -644,9 +644,9 @@ mod tests {
 		let (fresh_path, mut fresh) = item("fresh.txt", false, 1, None);
 		let (old_path, mut old) = item("old.txt", false, 1, None);
 		let (unknown_path, mut unknown) = item("unknown.txt", false, 1, None);
-		let synced_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
-		fresh.entry.indexed_at = Some(synced_at + chrono::Duration::seconds(10));
-		old.entry.indexed_at = Some(synced_at - chrono::Duration::seconds(10));
+		let synced_at = crate::timestamp::Timestamp::from_timestamp(1_800_000_000, 0).unwrap();
+		fresh.entry.indexed_at = Some(synced_at + ::time::Duration::seconds(10));
+		old.entry.indexed_at = Some(synced_at - ::time::Duration::seconds(10));
 		unknown.entry.indexed_at = None;
 		let entries = HashMap::from([
 			(fresh_path.clone(), fresh),
@@ -658,7 +658,7 @@ mod tests {
 			id: 1,
 			conduit_id: 1,
 			generation: 3,
-			started_at: synced_at - chrono::Duration::hours(1),
+			started_at: synced_at - ::time::Duration::hours(1),
 			completed_at,
 			files_copied: 0,
 			files_deleted: 0,
@@ -692,8 +692,10 @@ mod tests {
 		let conflict = |source_secs: i64, target_secs: i64| {
 			let (_, mut source) = item("doc.txt", false, 1, Some(1));
 			let (_, mut target) = item("doc.txt", false, 1, Some(2));
-			source.entry.modified_at = chrono::DateTime::from_timestamp(source_secs, 0).unwrap();
-			target.entry.modified_at = chrono::DateTime::from_timestamp(target_secs, 0).unwrap();
+			source.entry.modified_at =
+				crate::timestamp::Timestamp::from_timestamp(source_secs, 0).unwrap();
+			target.entry.modified_at =
+				crate::timestamp::Timestamp::from_timestamp(target_secs, 0).unwrap();
 			SyncConflict {
 				relative_path: PathBuf::from("doc.txt"),
 				source_entry: source.entry,

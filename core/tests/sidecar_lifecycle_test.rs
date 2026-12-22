@@ -23,7 +23,7 @@ async fn bootstrap_recovers_sidecars_and_removal_clears_local_availability(
 	let db = library.db().conn();
 	let content = Uuid::from_u128(0x1234_0000_0000_0000_0000_0000_0000_0001);
 	let kind_row = content_kind::Entity::find().one(db).await?.unwrap();
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	content_identity::ActiveModel {
 		uuid: Set(Some(content)),
 		content_hash: Set("sidecar-fixture-content".into()),

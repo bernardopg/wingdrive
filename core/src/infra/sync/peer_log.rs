@@ -229,7 +229,7 @@ impl PeerLog {
 		let change_type_str = entry.change_type.to_string();
 		let data_json = serde_json::to_string(&entry.data)
 			.map_err(|e| PeerLogError::SerializationError(e.to_string()))?;
-		let created_at = chrono::Utc::now().to_rfc3339();
+		let created_at = crate::timestamp::Timestamp::now().to_rfc3339();
 
 		match self
 			.conn
@@ -379,7 +379,7 @@ impl PeerLog {
 	/// Record peer acknowledgment of changes up to an HLC
 	pub async fn record_ack(&self, peer_id: Uuid, up_to_hlc: HLC) -> Result<(), PeerLogError> {
 		let hlc_str = up_to_hlc.to_string();
-		let acked_at = chrono::Utc::now().to_rfc3339();
+		let acked_at = crate::timestamp::Timestamp::now().to_rfc3339();
 
 		self.conn
 			.execute_raw(Statement::from_sql_and_values(

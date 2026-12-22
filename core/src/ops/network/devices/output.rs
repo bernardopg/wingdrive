@@ -1,6 +1,5 @@
 //! Output types for paired devices query
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -28,7 +27,7 @@ pub struct PairedDeviceInfo {
 	pub is_connected: bool,
 
 	/// When the device was last seen
-	pub last_seen: DateTime<Utc>,
+	pub last_seen: crate::timestamp::Timestamp,
 }
 
 /// Output from listing paired devices

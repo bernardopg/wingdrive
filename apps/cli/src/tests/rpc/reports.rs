@@ -42,9 +42,7 @@ async fn error_of(daemon: &super::scripted::Daemon, args: &[&str]) -> String {
 // --- library ---------------------------------------------------------------------------------
 
 fn library_info(device_count: u32) -> Value {
-	let now = chrono::DateTime::parse_from_rfc3339("2026-02-03T04:05:06Z")
-		.unwrap()
-		.with_timezone(&chrono::Utc);
+	let now = wing_core::timestamp::Timestamp::parse_from_rfc3339("2026-02-03T04:05:06Z").unwrap();
 	let mut info = wing_core::domain::Library {
 		id: library(),
 		name: "isolated".into(),
@@ -655,9 +653,8 @@ async fn sync_activity_lists_each_peer_with_traffic() {
 			device_id: uuid::Uuid::parse_str(PEER).unwrap(),
 			device_name: "Laptop".into(),
 			is_online: false,
-			last_seen: chrono::DateTime::parse_from_rfc3339("2026-01-01T02:03:04Z")
-				.unwrap()
-				.with_timezone(&chrono::Utc),
+			last_seen: wing_core::timestamp::Timestamp::parse_from_rfc3339("2026-01-01T02:03:04Z")
+				.unwrap(),
 			entries_received: 7,
 			bytes_received: 100,
 			bytes_sent: 50,
@@ -778,7 +775,7 @@ fn metrics(
 		ErrorEvent, StateTransition,
 	};
 	use wing_core::service::sync::state::DeviceSyncState;
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	let state = SyncStateSnapshot {
 		current_state: state,
 		state_entered_at: now,
@@ -970,7 +967,7 @@ fn catalog_file(source: &std::path::Path, slug: &str, digest: Option<String>) ->
 	};
 	file.size = std::fs::metadata(source).map(|m| m.len()).unwrap_or(7);
 	file.content_identity = digest.map(|integrity_hash| {
-		let now = chrono::Utc::now();
+		let now = wing_core::timestamp::Timestamp::now();
 		wing_core::domain::ContentIdentity {
 			uuid: uuid::Uuid::new_v4(),
 			kind: wing_core::domain::ContentKind::Text,

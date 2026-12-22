@@ -87,7 +87,7 @@ fn stranger_info(device_id: Uuid) -> DeviceInfo {
 			node_id: iroh::SecretKey::generate().public().to_string(),
 			public_key_hash: "hash".to_string(),
 		},
-		last_seen: chrono::Utc::now(),
+		last_seen: wing_core::timestamp::Timestamp::now(),
 	}
 }
 
@@ -541,7 +541,7 @@ async fn two_cores_pair_discover_libraries_and_revoke() -> Result<()> {
 	let heartbeat = |library_id| SyncMessage::Heartbeat {
 		library_id,
 		device_id: alice_id,
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 		state_watermark: None,
 		shared_watermark: None,
 	};

@@ -301,7 +301,7 @@ impl Library {
 			.await?
 		{
 			Some(device) => {
-				let deleted_at = chrono::Utc::now();
+				let deleted_at = crate::timestamp::Timestamp::now();
 				for chunk in uuids.chunks(500) {
 					let rows = chunk
 						.iter()

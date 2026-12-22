@@ -22,7 +22,7 @@ use crate::{
 	service::session::SessionStateService,
 	volume::VolumeManager,
 };
-use chrono::Utc;
+
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use once_cell::sync::OnceCell;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
@@ -347,7 +347,7 @@ impl LibraryManager {
 			.map_err(LibraryError::DatabaseError)?;
 
 		use crate::infra::db::entities;
-		use chrono::Utc;
+
 		use sea_orm::{ActiveModelTrait, Set};
 
 		let initial_device_model = entities::device::ActiveModel {
@@ -372,14 +372,14 @@ impl LibraryManager {
 			swap_total_bytes: Set(initial_device_swap_total_bytes),
 			network_addresses: Set(serde_json::json!([])),
 			is_online: Set(false),
-			last_seen_at: Set(Utc::now()),
+			last_seen_at: Set(crate::timestamp::Timestamp::now()),
 			capabilities: Set(serde_json::json!({
 				"indexing": true,
 				"p2p": true,
 				"volume_detection": true
 			})),
-			created_at: Set(Utc::now()),
-			updated_at: Set(Utc::now()),
+			created_at: Set(crate::timestamp::Timestamp::now()),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
 			sync_enabled: Set(true),
 		};
 
@@ -1003,8 +1003,8 @@ impl LibraryManager {
 			id: Uuid::new_v4(),
 			name,
 			description: None,
-			created_at: Utc::now(),
-			updated_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 			settings: LibrarySettings::default(),
 			statistics: LibraryStatistics::default(),
 		};
@@ -1058,8 +1058,8 @@ impl LibraryManager {
 			id: library_id,
 			name,
 			description,
-			created_at: Utc::now(),
-			updated_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 			settings: LibrarySettings::default(),
 			statistics: LibraryStatistics::default(),
 		};
@@ -1209,8 +1209,8 @@ impl LibraryManager {
 			device_model.boot_disk_capacity_bytes = Set(device.boot_disk_capacity_bytes);
 			device_model.swap_total_bytes = Set(device.swap_total_bytes);
 			device_model.is_online = Set(true);
-			device_model.last_seen_at = Set(Utc::now());
-			device_model.updated_at = Set(Utc::now());
+			device_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
+			device_model.updated_at = Set(crate::timestamp::Timestamp::now());
 
 			device_model
 				.update(db.conn())
@@ -1296,7 +1296,7 @@ impl LibraryManager {
 				swap_total_bytes: Set(device.swap_total_bytes),
 				network_addresses: Set(serde_json::json!(device.network_addresses)),
 				is_online: Set(true),
-				last_seen_at: Set(Utc::now()),
+				last_seen_at: Set(crate::timestamp::Timestamp::now()),
 				capabilities: Set(serde_json::json!({
 					"indexing": true,
 					"p2p": true,
@@ -1304,7 +1304,7 @@ impl LibraryManager {
 				})),
 				created_at: Set(device.created_at),
 				sync_enabled: Set(true), // Enable sync by default for this device
-				updated_at: Set(Utc::now()),
+				updated_at: Set(crate::timestamp::Timestamp::now()),
 			};
 
 			let inserted_model = device_model
@@ -1348,7 +1348,7 @@ impl LibraryManager {
 	async fn create_default_wing(&self, library: &Arc<Library>) -> Result<()> {
 		use crate::domain::{GroupType, ItemType, Wing, WingGroup, WingItem};
 		use crate::infra::sync::deterministic_library_default_uuid;
-		use chrono::Utc;
+
 		use sea_orm::{ActiveModelTrait, NotSet, Set};
 
 		let db = library.db().conn();
@@ -1356,7 +1356,7 @@ impl LibraryManager {
 
 		// Create default wing with deterministic UUID (same library = same UUID on all devices)
 		let wing_id = deterministic_library_default_uuid(library_id, "space", "All Devices");
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		let wing_model = crate::infra::db::entities::wing::ActiveModel {
 			id: NotSet,

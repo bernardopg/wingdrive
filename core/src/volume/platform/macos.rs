@@ -123,7 +123,7 @@ pub async fn detect_non_apfs_volumes(
 					matches!(volume_type, crate::volume::types::VolumeType::Primary)
 						&& is_user_visible;
 
-				let now = chrono::Utc::now();
+				let now = crate::timestamp::Timestamp::now();
 
 				let volume = Volume {
 					// Use fingerprint to generate stable UUID (so untracked volumes don't duplicate in UI)

@@ -130,5 +130,11 @@ opt-level     = 2        # Good optimization without extreme size focus
 strip         = true     # Still remove debug symbols
 
 [patch.crates-io]
+# Windows route discovery and legacy RAR wall-clock conversion.
+netwatch = { path = "patches/netwatch-0.20.3" }
+rars = { path = "patches/rars-0.13.4" }
+# Avoid implicit chrono features in the migration runner and Swift exporter.
+sea-orm-migration = { path = "patches/sea-orm-migration-2.0.4" }
+specta-swift = { path = "patches/specta-swift-0.0.7" }
 # E0365 future-incompat fix for the copy wasmer-derive pulls in. See patches/README.md.
 proc-macro-error2 = { path = "patches/proc-macro-error2-2.0.1" }

@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::Result;
-use chrono::Utc;
+
 use sea_orm::{entity::prelude::*, ActiveValue, QueryFilter, QuerySelect, TransactionTrait};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{error, info, warn};
@@ -283,8 +283,8 @@ impl SidecarManager {
 			status: ActiveValue::Set("pending".to_string()),
 			source: ActiveValue::Set(Some("sidecar_manager".to_string())),
 			version: ActiveValue::Set(1),
-			created_at: ActiveValue::Set(Utc::now()),
-			updated_at: ActiveValue::Set(Utc::now()),
+			created_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
+			updated_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
 			..Default::default()
 		};
 
@@ -374,8 +374,8 @@ impl SidecarManager {
 			status: ActiveValue::Set("ready".to_string()),
 			source: ActiveValue::Set(Some("reference".to_string())),
 			version: ActiveValue::Set(1),
-			created_at: ActiveValue::Set(Utc::now()),
-			updated_at: ActiveValue::Set(Utc::now()),
+			created_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
+			updated_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
 			..Default::default()
 		};
 
@@ -468,7 +468,7 @@ impl SidecarManager {
 					ActiveValue::Set(target_path.relative_path.to_string_lossy().to_string());
 				active.source_entry_id = ActiveValue::Set(None);
 				active.source = ActiveValue::Set(Some("converted".to_string()));
-				active.updated_at = ActiveValue::Set(Utc::now());
+				active.updated_at = ActiveValue::Set(crate::timestamp::Timestamp::now());
 				active.update(db.conn()).await?;
 
 				info!(
@@ -537,7 +537,7 @@ impl SidecarManager {
 			status: ActiveValue::Set("ready".to_string()),
 			source: ActiveValue::Set(Some("sidecar_manager".to_string())),
 			version: ActiveValue::Set(1),
-			updated_at: ActiveValue::Set(Utc::now()),
+			updated_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
 			..Default::default()
 		};
 
@@ -555,7 +555,7 @@ impl SidecarManager {
 			active.size = ActiveValue::Set(size as i64);
 			active.checksum = ActiveValue::Set(checksum);
 			active.status = ActiveValue::Set("ready".to_string());
-			active.updated_at = ActiveValue::Set(Utc::now());
+			active.updated_at = ActiveValue::Set(crate::timestamp::Timestamp::now());
 			active.update(db.conn()).await?;
 		} else {
 			sidecar.insert(db.conn()).await?;
@@ -632,7 +632,7 @@ impl SidecarManager {
 			has: ActiveValue::Set(has),
 			size: ActiveValue::Set(size.map(|s| s as i64)),
 			checksum: ActiveValue::Set(checksum.clone()),
-			last_seen_at: ActiveValue::Set(Utc::now()),
+			last_seen_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
 			..Default::default()
 		};
 
@@ -650,7 +650,7 @@ impl SidecarManager {
 			active.has = ActiveValue::Set(has);
 			active.size = ActiveValue::Set(size.map(|s| s as i64));
 			active.checksum = ActiveValue::Set(checksum);
-			active.last_seen_at = ActiveValue::Set(Utc::now());
+			active.last_seen_at = ActiveValue::Set(crate::timestamp::Timestamp::now());
 			active.update(db.conn()).await?;
 		} else {
 			availability.insert(db.conn()).await?;

@@ -4,7 +4,6 @@
 //! This replaces the simple tag model with a sophisticated graph-based system that supports
 //! polymorphic naming, contextual resolution, and compositional attributes.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -46,8 +45,8 @@ pub struct Tag {
 	pub composition_rules: Vec<CompositionRule>,
 
 	/// Metadata
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 	pub created_by_device: Uuid,
 }
 
@@ -121,7 +120,7 @@ pub struct TagRelationship {
 	pub related_tag_id: Uuid,
 	pub relationship_type: RelationshipType,
 	pub strength: f32,
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 /// Types of relationships between tags
@@ -190,7 +189,7 @@ pub struct TagApplication {
 	/// Attributes specific to this particular application
 	pub instance_attributes: HashMap<String, serde_json::Value>,
 	/// When this application was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 	/// Which device applied this tag
 	pub device_uuid: Uuid,
 }
@@ -248,7 +247,7 @@ pub struct OrganizationalPattern {
 	pub tags_involved: Vec<Uuid>,
 	pub confidence: f32,
 	pub suggestion: String,
-	pub discovered_at: DateTime<Utc>,
+	pub discovered_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -262,7 +261,7 @@ pub enum PatternType {
 impl Tag {
 	/// Create a new semantic tag with default values
 	pub fn new(canonical_name: String, created_by_device: Uuid) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		Self {
 			id: Uuid::new_v4(),
@@ -328,7 +327,7 @@ impl Tag {
 	pub fn add_alias(&mut self, alias: String) {
 		if !self.aliases.contains(&alias) {
 			self.aliases.push(alias);
-			self.updated_at = Utc::now();
+			self.updated_at = crate::timestamp::Timestamp::now();
 		}
 	}
 
@@ -340,7 +339,7 @@ impl Tag {
 	) -> Result<(), serde_json::Error> {
 		let json_value = serde_json::to_value(value)?;
 		self.attributes.insert(key, json_value);
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 		Ok(())
 	}
 
@@ -382,7 +381,7 @@ impl TagApplication {
 			confidence: 1.0,
 			source,
 			instance_attributes: HashMap::new(),
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 			device_uuid,
 		}
 	}
@@ -536,7 +535,7 @@ crate::register_resource!(Tag);
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use chrono::Utc;
+
 	use std::collections::HashMap;
 
 	fn device_id() -> Uuid {
@@ -544,7 +543,7 @@ mod tests {
 	}
 
 	fn make_db_model() -> crate::infra::db::entities::tag::Model {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		crate::infra::db::entities::tag::Model {
 			id: 1,
 			uuid: Uuid::parse_str("00000000-0000-0000-0000-000000000099").unwrap(),
@@ -786,7 +785,7 @@ mod tests {
 
 	#[test]
 	fn from_db_model_handles_invalid_or_missing_json() {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let model = crate::infra::db::entities::tag::Model {
 			id: 2,
 			uuid: Uuid::new_v4(),

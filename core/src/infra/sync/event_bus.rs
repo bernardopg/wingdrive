@@ -5,7 +5,7 @@
 //! events like filesystem changes or job progress updates.
 
 use crate::infra::sync::SharedChangeEntry;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tracing::{debug, error};
@@ -43,7 +43,7 @@ pub enum SyncEvent {
 		record_uuid: Uuid,
 		device_id: Uuid,
 		data: serde_json::Value,
-		timestamp: DateTime<Utc>,
+		timestamp: crate::timestamp::Timestamp,
 	},
 
 	/// Shared resource change (tags, albums, user_metadata)
@@ -186,7 +186,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 
 		let count = bus.emit(event);
@@ -206,7 +206,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({"name": "test.txt"}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 
 		let count = bus.emit(event.clone());
@@ -266,7 +266,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		};
 		assert!(state_event.is_critical());
 
@@ -302,7 +302,7 @@ mod tests {
 				record_uuid: Uuid::new_v4(),
 				device_id: Uuid::new_v4(),
 				data: serde_json::json!({"index": i}),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			};
 			bus.emit(event);
 		}
@@ -326,7 +326,7 @@ mod tests {
 				record_uuid: Uuid::new_v4(),
 				device_id: Uuid::new_v4(),
 				data: serde_json::json!({"index": i}),
-				timestamp: Utc::now(),
+				timestamp: crate::timestamp::Timestamp::now(),
 			};
 			bus.emit(event);
 		}

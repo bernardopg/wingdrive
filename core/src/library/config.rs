@@ -1,6 +1,5 @@
 //! Library configuration types
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::io::AsyncWriteExt;
@@ -22,10 +21,10 @@ pub struct LibraryConfig {
 	pub description: Option<String>,
 
 	/// When the library was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// When the library was last modified
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 
 	/// Library-specific settings
 	pub settings: LibrarySettings,
@@ -231,10 +230,10 @@ pub struct LibraryStatistics {
 	pub browsed_file_count: u64,
 
 	/// Last time the library was fully indexed
-	pub last_indexed: Option<DateTime<Utc>>,
+	pub last_indexed: Option<crate::timestamp::Timestamp>,
 
 	/// When these statistics were last updated
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 impl Default for LibraryStatistics {
@@ -254,7 +253,7 @@ impl Default for LibraryStatistics {
 			sidecar_size: 0,
 			browsed_file_count: 0,
 			last_indexed: None,
-			updated_at: Utc::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 		}
 	}
 }
@@ -272,7 +271,7 @@ pub struct ThumbnailMetadata {
 	pub sizes: Vec<u32>,
 
 	/// When this metadata was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 }
 
 impl Default for ThumbnailMetadata {
@@ -281,7 +280,7 @@ impl Default for ThumbnailMetadata {
 			version: 1,
 			quality: 85,
 			sizes: vec![128, 256, 512],
-			created_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		}
 	}
 }
@@ -296,8 +295,8 @@ mod tests {
 			id: Uuid::nil(),
 			name: name.to_string(),
 			description: None,
-			created_at: Utc::now(),
-			updated_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 			settings: LibrarySettings::default(),
 			statistics: LibraryStatistics::default(),
 		}

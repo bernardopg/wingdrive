@@ -19,7 +19,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -58,7 +57,7 @@ pub struct CloudSyncPairInfo {
 	/// Minutes between automatic runs; `None` runs only on demand.
 	pub interval_minutes: Option<u32>,
 	pub enabled: bool,
-	pub last_run_at: Option<DateTime<Utc>>,
+	pub last_run_at: Option<crate::timestamp::Timestamp>,
 	/// "success", "partial" or "failed".
 	pub last_status: Option<String>,
 	pub last_error: Option<String>,

@@ -32,12 +32,12 @@ pub struct Model {
 
 	pub network_addresses: Json, // Vec<String> as JSON
 	pub is_online: bool,
-	pub last_seen_at: DateTimeUtc,
+	pub last_seen_at: crate::timestamp::Timestamp,
 	pub capabilities: Json, // DeviceCapabilities as JSON
 	#[serde(default)]
-	pub created_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
 	#[serde(default)]
-	pub updated_at: DateTimeUtc,
+	pub updated_at: crate::timestamp::Timestamp,
 
 	pub sync_enabled: bool,
 }
@@ -128,11 +128,11 @@ impl crate::infra::sync::Syncable for Model {
 	/// Returns ALL devices in library, not filtered by device_id
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		_cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		_cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		let mut query = Entity::find();
@@ -397,19 +397,19 @@ impl crate::infra::sync::Syncable for Model {
 					)
 					.unwrap_or(false)),
 					last_seen_at: Set(serde_json::from_value(
-						data.get("last_seen_at")
-							.cloned()
-							.unwrap_or_else(|| serde_json::json!(chrono::Utc::now())),
+						data.get("last_seen_at").cloned().unwrap_or_else(|| {
+							serde_json::json!(crate::timestamp::Timestamp::now())
+						}),
 					)
-					.unwrap_or_else(|_| chrono::Utc::now().into())),
+					.unwrap_or_else(|_| crate::timestamp::Timestamp::now().into())),
 					capabilities: Set(serde_json::from_value(
 						data.get("capabilities")
 							.cloned()
 							.unwrap_or(serde_json::json!({})),
 					)
 					.map_err(|e| sea_orm::DbErr::Custom(format!("Invalid capabilities: {}", e)))?),
-					created_at: Set(chrono::Utc::now().into()),
-					updated_at: Set(chrono::Utc::now().into()),
+					created_at: Set(crate::timestamp::Timestamp::now().into()),
+					updated_at: Set(crate::timestamp::Timestamp::now().into()),
 					sync_enabled: Set(serde_json::from_value(
 						data.get("sync_enabled")
 							.cloned()

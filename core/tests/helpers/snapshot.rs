@@ -1,6 +1,5 @@
 //! Test snapshot management for preserving test state
 
-use chrono::Utc;
 use std::{
 	fs,
 	path::{Path, PathBuf},
@@ -25,7 +24,7 @@ impl SnapshotManager {
 	/// - Windows: %APPDATA%\wingdrive\test_snapshots\
 	pub fn new(test_name: &str, test_data_path: &Path) -> anyhow::Result<Self> {
 		let snapshot_base = Self::get_snapshot_base_path()?;
-		let timestamp = Utc::now().format("%Y%m%d_%H%M%S").to_string();
+		let timestamp = wing_core::timestamp::Timestamp::now().format("%Y%m%d_%H%M%S");
 
 		Ok(Self {
 			test_name: test_name.to_string(),
@@ -213,7 +212,7 @@ impl SnapshotManager {
 		summary.push_str(&format!("# Test Snapshot: {}\n\n", self.test_name));
 		summary.push_str(&format!(
 			"**Timestamp**: {}\n",
-			Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
+			wing_core::timestamp::Timestamp::now().format("%Y-%m-%d %H:%M:%S UTC")
 		));
 		summary.push_str(&format!("**Test**: {}\n\n", self.test_name));
 

@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use clap::Args;
 use uuid::Uuid;
 
@@ -47,11 +46,11 @@ pub struct FileSearchArgs {
 
 	/// Start date for filtering (ISO format)
 	#[arg(long)]
-	pub date_start: Option<DateTime<Utc>>,
+	pub date_start: Option<wing_core::timestamp::Timestamp>,
 
 	/// End date for filtering (ISO format)
 	#[arg(long)]
-	pub date_end: Option<DateTime<Utc>>,
+	pub date_end: Option<wing_core::timestamp::Timestamp>,
 
 	/// Minimum file size in bytes
 	#[arg(long)]

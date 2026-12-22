@@ -16,13 +16,13 @@ pub struct Model {
 	pub name: Option<String>,
 	pub index_mode: String, // "shallow", "content", "deep"
 	pub scan_state: String, // "pending", "scanning", "completed", "error"
-	pub last_scan_at: Option<DateTimeUtc>,
+	pub last_scan_at: Option<crate::timestamp::Timestamp>,
 	pub error_message: Option<String>,
 	pub total_file_count: i64,
 	pub total_byte_size: i64,
 	pub job_policies: Option<String>, // JSON-serialized JobPolicies
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -169,11 +169,11 @@ impl Syncable for Model {
 	/// Note: This method handles FK to UUID conversion internally before returning.
 	async fn query_for_sync(
 		device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
@@ -325,8 +325,8 @@ impl Syncable for Model {
 				.and_then(|v| v.as_i64())
 				.unwrap_or(0)),
 			job_policies: NotSet, // Local config, not synced
-			created_at: Set(chrono::Utc::now().into()), // Local timestamp
-			updated_at: Set(chrono::Utc::now().into()), // Local timestamp
+			created_at: Set(crate::timestamp::Timestamp::now().into()), // Local timestamp
+			updated_at: Set(crate::timestamp::Timestamp::now().into()), // Local timestamp
 		};
 
 		// Idempotent upsert: insert or update based on UUID
@@ -392,13 +392,13 @@ mod tests {
 			name: Some("Photos".to_string()),
 			index_mode: "deep".to_string(),
 			scan_state: "completed".to_string(),
-			last_scan_at: Some(chrono::Utc::now().into()),
+			last_scan_at: Some(crate::timestamp::Timestamp::now().into()),
 			error_message: None,
 			total_file_count: 100,
 			total_byte_size: 1000000,
 			job_policies: None,
-			created_at: chrono::Utc::now().into(),
-			updated_at: chrono::Utc::now().into(),
+			created_at: crate::timestamp::Timestamp::now().into(),
+			updated_at: crate::timestamp::Timestamp::now().into(),
 		};
 
 		// Test sync methods

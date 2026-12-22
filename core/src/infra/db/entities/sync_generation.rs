@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -19,10 +18,10 @@ pub struct Model {
 	pub generation: i64,
 
 	/// When this sync generation started
-	pub started_at: DateTime<Utc>,
+	pub started_at: crate::timestamp::Timestamp,
 
 	/// When this sync generation completed (None if still running)
-	pub completed_at: Option<DateTime<Utc>>,
+	pub completed_at: Option<crate::timestamp::Timestamp>,
 
 	/// Number of files copied during this sync
 	pub files_copied: i32,
@@ -40,7 +39,7 @@ pub struct Model {
 	pub errors_encountered: i32,
 
 	/// When verification was performed (None if not yet verified)
-	pub verified_at: Option<DateTime<Utc>>,
+	pub verified_at: Option<crate::timestamp::Timestamp>,
 
 	/// Verification status: "unverified", "waiting_watcher", "waiting_library_sync", "verified", "failed:<reason>"
 	pub verification_status: String,

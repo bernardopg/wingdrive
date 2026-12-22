@@ -17,8 +17,6 @@ all-features = false
 unmaintained = "workspace"
 ignore = [
 	"RUSTSEC-2026-0344", # ruzstd via wasmer-compiler, see .cargo/audit.toml
-	# CORE-024 tracks the remaining chrono users, including SeaORM and Specta.
-	"RUSTSEC-2026-0543",
 ]
 
 [sources]

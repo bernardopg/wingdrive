@@ -179,9 +179,9 @@ pub struct JobInfo {
 	pub device_id: Uuid, // Device running this job
 	pub status: JobStatus,
 	pub progress: f32,
-	pub created_at: chrono::DateTime<chrono::Utc>,
-	pub started_at: Option<chrono::DateTime<chrono::Utc>>,
-	pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+	pub created_at: crate::timestamp::Timestamp,
+	pub started_at: Option<crate::timestamp::Timestamp>,
+	pub completed_at: Option<crate::timestamp::Timestamp>,
 	pub error_message: Option<String>,
 	pub parent_job_id: Option<Uuid>,
 	pub action_type: Option<String>,
@@ -191,7 +191,7 @@ pub struct JobInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ActionContextInfo {
 	pub action_type: String,
-	pub initiated_at: chrono::DateTime<chrono::Utc>,
+	pub initiated_at: crate::timestamp::Timestamp,
 	pub initiated_by: Option<String>,
 	pub action_input: serde_json::Value,
 	pub context: serde_json::Value,

@@ -329,9 +329,8 @@ async fn event_kinds_mark_noisy_events() {
 
 fn log(level: &str, message: &str, job_id: Option<&str>) -> LogMessage {
 	LogMessage {
-		timestamp: chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
-			.unwrap()
-			.with_timezone(&chrono::Utc),
+		timestamp: wing_core::timestamp::Timestamp::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
+			.unwrap(),
 		level: level.into(),
 		target: "wing_core::ops".into(),
 		message: message.into(),

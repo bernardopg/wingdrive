@@ -16,8 +16,8 @@ pub struct Model {
 
 	pub service_type: String,
 
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

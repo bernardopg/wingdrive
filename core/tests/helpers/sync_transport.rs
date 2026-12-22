@@ -320,9 +320,8 @@ impl MockTransport {
 					let cursor = checkpoint.as_ref().and_then(|chk| {
 						let parts: Vec<&str> = chk.split('|').collect();
 						if parts.len() == 2 {
-							let ts = chrono::DateTime::parse_from_rfc3339(parts[0])
-								.ok()?
-								.with_timezone(&chrono::Utc);
+							let ts = wing_core::timestamp::Timestamp::parse_from_rfc3339(parts[0])
+								.ok()?;
 							let uuid = Uuid::parse_str(parts[1]).ok()?;
 							Some((ts, uuid))
 						} else {
@@ -432,7 +431,7 @@ impl MockTransport {
 		responder: &wing_core::service::sync::SyncService,
 		responder_id: Uuid,
 		library_id: Uuid,
-		peer_state_watermark: Option<chrono::DateTime<chrono::Utc>>,
+		peer_state_watermark: Option<wing_core::timestamp::Timestamp>,
 		peer_shared_watermark: Option<wing_core::infra::sync::HLC>,
 	) -> SyncMessage {
 		let (our_state_watermark, our_shared_watermark) =
@@ -745,9 +744,8 @@ impl NetworkTransport for MockTransport {
 				let cursor = checkpoint.as_ref().and_then(|chk| {
 					let parts: Vec<&str> = chk.split('|').collect();
 					if parts.len() == 2 {
-						let ts = chrono::DateTime::parse_from_rfc3339(parts[0])
-							.ok()?
-							.with_timezone(&chrono::Utc);
+						let ts =
+							wing_core::timestamp::Timestamp::parse_from_rfc3339(parts[0]).ok()?;
 						let uuid = Uuid::parse_str(parts[1]).ok()?;
 						Some((ts, uuid))
 					} else {

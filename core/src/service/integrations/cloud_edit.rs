@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::sync::Mutex;
@@ -70,7 +69,7 @@ pub struct CloudEditSessionInfo {
 	pub path: WingPath,
 	pub local_path: String,
 	pub state: CloudEditState,
-	pub last_synced_at: Option<DateTime<Utc>>,
+	pub last_synced_at: Option<crate::timestamp::Timestamp>,
 }
 
 /// What opening a cloud file produced.
@@ -254,7 +253,7 @@ impl CloudEditService {
 			path,
 			local_path: local_path.to_string_lossy().into_owned(),
 			state: CloudEditState::Synced,
-			last_synced_at: Some(Utc::now()),
+			last_synced_at: Some(crate::timestamp::Timestamp::now()),
 		};
 		let state = Arc::new(Mutex::new(SessionState {
 			info: info.clone(),
@@ -408,7 +407,7 @@ async fn sync_once(
 				.map(|n| n.to_string_lossy().into_owned())
 				.unwrap_or_default(),
 		};
-		guard.info.last_synced_at = Some(Utc::now());
+		guard.info.last_synced_at = Some(crate::timestamp::Timestamp::now());
 		return Ok(());
 	}
 
@@ -422,7 +421,7 @@ async fn sync_once(
 	guard.baseline = Some(current);
 	guard.remote_revision = revision;
 	guard.info.state = CloudEditState::Synced;
-	guard.info.last_synced_at = Some(Utc::now());
+	guard.info.last_synced_at = Some(crate::timestamp::Timestamp::now());
 	debug!(path = %remote_path.display(), "Uploaded edited cloud file");
 	Ok(())
 }
@@ -437,7 +436,7 @@ pub fn conflict_copy_path(path: &Path) -> PathBuf {
 		.extension()
 		.map(|e| format!(".{}", e.to_string_lossy()))
 		.unwrap_or_default();
-	let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S");
+	let stamp = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M%S");
 	path.with_file_name(format!("{stem} (conflict copy {stamp}){extension}"))
 }
 

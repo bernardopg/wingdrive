@@ -133,8 +133,6 @@ pub async fn register_device(
 	device_id: Uuid,
 	device_name: &str,
 ) -> anyhow::Result<()> {
-	use chrono::Utc;
-
 	let device_model = entities::device::ActiveModel {
 		id: sea_orm::ActiveValue::NotSet,
 		uuid: Set(device_id),
@@ -157,10 +155,10 @@ pub async fn register_device(
 		swap_total_bytes: Set(None),
 		network_addresses: Set(serde_json::json!([])),
 		is_online: Set(false),
-		last_seen_at: Set(Utc::now()),
+		last_seen_at: Set(wing_core::timestamp::Timestamp::now()),
 		capabilities: Set(serde_json::json!({})),
-		created_at: Set(Utc::now()),
-		updated_at: Set(Utc::now()),
+		created_at: Set(wing_core::timestamp::Timestamp::now()),
+		updated_at: Set(wing_core::timestamp::Timestamp::now()),
 		sync_enabled: Set(true),
 	};
 
@@ -184,8 +182,6 @@ pub async fn create_test_volume(
 	fingerprint: &str,
 	display_name: &str,
 ) -> anyhow::Result<Uuid> {
-	use chrono::Utc;
-
 	let volume_uuid = Uuid::new_v4();
 
 	let volume_model = entities::volume::ActiveModel {
@@ -194,8 +190,8 @@ pub async fn create_test_volume(
 		device_id: Set(device_id),
 		fingerprint: Set(fingerprint.to_string()),
 		display_name: Set(Some(display_name.to_string())),
-		tracked_at: Set(Utc::now()),
-		last_seen_at: Set(Utc::now()),
+		tracked_at: Set(wing_core::timestamp::Timestamp::now()),
+		last_seen_at: Set(wing_core::timestamp::Timestamp::now()),
 		is_online: Set(true),
 		total_capacity: Set(Some(500_000_000_000)), // 500GB
 		available_capacity: Set(Some(250_000_000_000)), // 250GB available
@@ -626,7 +622,7 @@ pub async fn create_snapshot_dir(test_name: &str) -> anyhow::Result<PathBuf> {
 	let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
 	let test_root = std::path::PathBuf::from(home).join(".wingdrive/sync_tests");
 
-	let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+	let timestamp = wing_core::timestamp::Timestamp::now().format("%Y%m%d_%H%M%S");
 	let snapshot_dir = test_root
 		.join("snapshots")
 		.join(format!("{}_{}", test_name, timestamp));
@@ -826,7 +822,7 @@ impl SnapshotCapture {
 - `bob/logs/` - Bob's library logs
 "#,
 			test_name,
-			chrono::Utc::now().to_rfc3339(),
+			wing_core::timestamp::Timestamp::now().to_rfc3339(),
 			test_name,
 			device_alice_id,
 			entries_alice,

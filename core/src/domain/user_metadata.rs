@@ -6,7 +6,6 @@
 //! Note: Tags are managed through the semantic tagging system (TagApplication)
 //! via the user_metadata_tag junction table, not stored directly in UserMetadata.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
@@ -30,16 +29,16 @@ pub struct UserMetadata {
 	pub custom_fields: JsonValue,
 
 	/// When this metadata was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// When this metadata was last updated
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 impl UserMetadata {
 	/// Create new empty metadata
 	pub fn new(id: Uuid) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		Self {
 			id,
 			notes: None,
@@ -54,19 +53,19 @@ impl UserMetadata {
 	/// Set notes
 	pub fn set_notes(&mut self, notes: Option<String>) {
 		self.notes = notes;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Toggle favorite status
 	pub fn toggle_favorite(&mut self) {
 		self.favorite = !self.favorite;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Set hidden status
 	pub fn set_hidden(&mut self, hidden: bool) {
 		self.hidden = hidden;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Check if metadata has any user-applied data

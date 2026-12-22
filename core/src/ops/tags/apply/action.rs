@@ -11,7 +11,7 @@ use crate::{
 	library::Library,
 	ops::metadata::manager::UserMetadataManager,
 };
-use chrono::Utc;
+
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -69,7 +69,7 @@ impl LibraryAction for ApplyTagsAction {
 					confidence,
 					source,
 					instance_attributes,
-					created_at: Utc::now(),
+					created_at: crate::timestamp::Timestamp::now(),
 					device_uuid: device_id,
 				}
 			})

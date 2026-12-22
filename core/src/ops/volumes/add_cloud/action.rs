@@ -402,7 +402,7 @@ impl LibraryAction for VolumeAddCloudAction {
 		}
 
 		let backend_arc: Arc<dyn crate::volume::VolumeBackend> = Arc::new(backend);
-		let now = chrono::Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		let volume = Volume {
 			id: Uuid::new_v4(), // Generate UUID for cloud volume

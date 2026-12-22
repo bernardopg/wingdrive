@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::{DateTime, Duration, Utc};
+use ::time::Duration;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -26,8 +26,8 @@ use wing_core::infra::{
 
 use super::{create_library, shared_change};
 
-fn at(seconds: i64) -> DateTime<Utc> {
-	DateTime::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
+fn at(seconds: i64) -> wing_core::timestamp::Timestamp {
+	wing_core::timestamp::Timestamp::from_timestamp(1_750_000_000 + seconds, 0).unwrap()
 }
 
 async fn apply<M: Syncable>(

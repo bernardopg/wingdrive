@@ -164,7 +164,7 @@ impl LibraryQuery for GetFilesByTagQuery {
 				continue;
 			};
 			let Ok(entry_created_at) =
-				row.try_get::<chrono::DateTime<chrono::Utc>>("", "entry_created_at")
+				row.try_get::<crate::timestamp::Timestamp>("", "entry_created_at")
 			else {
 				tracing::warn!(
 					"Skipping row {}: failed to decode entry_created_at",
@@ -173,7 +173,7 @@ impl LibraryQuery for GetFilesByTagQuery {
 				continue;
 			};
 			let Ok(entry_modified_at) =
-				row.try_get::<chrono::DateTime<chrono::Utc>>("", "entry_modified_at")
+				row.try_get::<crate::timestamp::Timestamp>("", "entry_modified_at")
 			else {
 				tracing::warn!(
 					"Skipping row {}: failed to decode entry_modified_at",
@@ -192,7 +192,7 @@ impl LibraryQuery for GetFilesByTagQuery {
 			let entry_aggregate_size: i64 = row.try_get("", "entry_aggregate_size").unwrap_or(0);
 			let entry_child_count: i32 = row.try_get("", "entry_child_count").unwrap_or(0);
 			let entry_file_count: i32 = row.try_get("", "entry_file_count").unwrap_or(0);
-			let entry_accessed_at: Option<chrono::DateTime<chrono::Utc>> =
+			let entry_accessed_at: Option<crate::timestamp::Timestamp> =
 				row.try_get("", "entry_accessed_at").ok();
 			let content_kind_name: Option<String> = row.try_get("", "content_kind_name").ok();
 			let parent_path: Option<String> = row.try_get("", "parent_path").ok();

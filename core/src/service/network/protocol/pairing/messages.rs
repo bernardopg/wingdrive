@@ -40,7 +40,7 @@ pub enum PairingMessage {
 		vouchee_public_key: Vec<u8>,
 		voucher_device_id: Uuid,
 		voucher_signature: Vec<u8>,
-		timestamp: chrono::DateTime<chrono::Utc>,
+		timestamp: crate::timestamp::Timestamp,
 		proxied_session_keys: SessionKeys,
 	},
 	// Other device -> Voucher: "I accept or reject this vouch"

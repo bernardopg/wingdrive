@@ -14,7 +14,7 @@ pub struct Model {
 	pub tag_id: i32,
 	pub co_occurrence_tag_id: i32,
 	pub occurrence_count: i32,
-	pub last_used_together: DateTimeUtc,
+	pub last_used_together: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -44,7 +44,7 @@ impl ActiveModelBehavior for ActiveModel {
 	fn new() -> Self {
 		Self {
 			occurrence_count: Set(1),
-			last_used_together: Set(chrono::Utc::now()),
+			last_used_together: Set(crate::timestamp::Timestamp::now()),
 			..ActiveModelTrait::default()
 		}
 	}
@@ -54,7 +54,7 @@ impl Model {
 	/// Increment the occurrence count and update last used time
 	pub fn increment_usage(&mut self) {
 		self.occurrence_count += 1;
-		self.last_used_together = chrono::Utc::now();
+		self.last_used_together = crate::timestamp::Timestamp::now();
 	}
 
 	/// Check if this pattern is frequently used (threshold: 5+ occurrences)
@@ -74,7 +74,7 @@ impl Model {
 
 	/// Check if this pattern was used recently (within 30 days)
 	pub fn is_recent(&self) -> bool {
-		let thirty_days_ago = chrono::Utc::now() - chrono::Duration::days(30);
+		let thirty_days_ago = crate::timestamp::Timestamp::now() - ::time::Duration::days(30);
 		self.last_used_together > thirty_days_ago
 	}
 

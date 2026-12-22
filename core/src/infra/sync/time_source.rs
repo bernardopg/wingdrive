@@ -20,14 +20,14 @@ pub trait TimeSource: Send + Sync {
 
 /// Production time source using system clock
 ///
-/// Uses chrono::Utc for millisecond-precision timestamps. This is the
+/// Uses the system UTC clock for millisecond-precision timestamps. This is the
 /// standard time source for all production HLC operations.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemTimeSource;
 
 impl TimeSource for SystemTimeSource {
 	fn current_time_ms(&self) -> u64 {
-		chrono::Utc::now().timestamp_millis() as u64
+		crate::timestamp::Timestamp::now().timestamp_millis() as u64
 	}
 }
 

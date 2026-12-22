@@ -1,7 +1,7 @@
 //! Sync state machine and buffering for new devices
 
 use crate::infra::sync::{SharedChangeEntry, HLC};
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::cmp::Ordering;
@@ -116,7 +116,7 @@ pub struct StateChangeMessage {
 	pub record_uuid: Uuid,
 	pub device_id: Uuid,
 	pub data: serde_json::Value,
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 }
 
 /// Maximum number of buffered updates before dropping oldest
@@ -232,7 +232,7 @@ pub struct BackfillCheckpoint {
 	pub completed_models: Vec<String>,
 
 	/// Last updated
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 impl BackfillCheckpoint {
@@ -243,7 +243,7 @@ impl BackfillCheckpoint {
 			resume_token: None,
 			progress: 0.0,
 			completed_models: Vec::new(),
-			updated_at: Utc::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 		}
 	}
 
@@ -251,7 +251,7 @@ impl BackfillCheckpoint {
 	pub fn update(&mut self, resume_token: Option<String>, progress: f32) {
 		self.resume_token = resume_token;
 		self.progress = progress;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark model type as completed
@@ -259,7 +259,7 @@ impl BackfillCheckpoint {
 		if !self.completed_models.contains(&model_type) {
 			self.completed_models.push(model_type);
 		}
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Save checkpoint to disk (TODO: implement persistence)
@@ -348,7 +348,7 @@ mod tests {
 			record_uuid: Uuid::new_v4(),
 			device_id: Uuid::new_v4(),
 			data: serde_json::json!({"path": "/test"}),
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 		});
 
 		queue.push(update.clone()).await;
@@ -406,7 +406,7 @@ mod tests {
 		assert!(!state.should_buffer());
 	}
 
-	fn state_change(at: DateTime<Utc>) -> BufferedUpdate {
+	fn state_change(at: crate::timestamp::Timestamp) -> BufferedUpdate {
 		BufferedUpdate::StateChange(StateChangeMessage {
 			model_type: "entry".to_string(),
 			record_uuid: Uuid::new_v4(),
@@ -445,10 +445,10 @@ mod tests {
 	async fn buffered_updates_pop_oldest_first_across_kinds() {
 		let queue = BufferQueue::new();
 		assert!(queue.is_empty().await);
-		let base = Utc::now();
+		let base = crate::timestamp::Timestamp::now();
 		let device = Uuid::new_v4();
 		let early_hlc = HLC {
-			timestamp: (base - chrono::Duration::seconds(30)).timestamp_millis() as u64,
+			timestamp: (base - ::time::Duration::seconds(30)).timestamp_millis() as u64,
 			counter: 0,
 			device_id: device,
 		};
@@ -460,7 +460,7 @@ mod tests {
 		queue.push(state_change(base)).await;
 		queue.push(shared_change(late_hlc)).await;
 		queue
-			.push(state_change(base - chrono::Duration::seconds(60)))
+			.push(state_change(base - ::time::Duration::seconds(60)))
 			.await;
 		queue.push(shared_change(early_hlc)).await;
 		assert_eq!(queue.len().await, 4);
@@ -487,7 +487,9 @@ mod tests {
 	async fn a_full_buffer_drops_new_updates_and_counts_them() {
 		let queue = BufferQueue::with_max_size(2);
 		for _ in 0..5 {
-			queue.push(state_change(Utc::now())).await;
+			queue
+				.push(state_change(crate::timestamp::Timestamp::now()))
+				.await;
 		}
 		assert_eq!(queue.len().await, 2);
 		assert_eq!(queue.get_and_reset_dropped_count(), 3);

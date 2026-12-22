@@ -75,7 +75,7 @@ async fn library_selection_is_kept_in_the_cli_config() {
 
 #[tokio::test]
 async fn current_library_info_status_and_jobs_come_from_the_daemon() {
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	let info = wing_core::domain::Library {
 		id: library(),
 		name: "isolated".into(),

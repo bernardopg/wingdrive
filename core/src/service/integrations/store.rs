@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::google::oauth::{GoogleService, OAuthClient};
@@ -38,7 +37,7 @@ pub struct StoredGoogleAccount {
 	/// The OAuth client that issued the refresh token; refreshing needs the same one.
 	pub client: OAuthClient,
 	pub refresh_token: String,
-	pub connected_at: DateTime<Utc>,
+	pub connected_at: crate::timestamp::Timestamp,
 	/// Fingerprint of the Drive volume, when Drive is mounted.
 	#[serde(default)]
 	pub drive_fingerprint: Option<String>,
@@ -62,7 +61,7 @@ pub struct StoredMicrosoftAccount {
 	pub client: MicrosoftClient,
 	/// The newest refresh token; Microsoft replaces it on every refresh.
 	pub refresh_token: String,
-	pub connected_at: DateTime<Utc>,
+	pub connected_at: crate::timestamp::Timestamp,
 	pub mode: ConnectionMode,
 	/// Fingerprint of the OneDrive volume, when OneDrive is mounted.
 	#[serde(default)]
@@ -264,7 +263,7 @@ mod tests {
 				client_secret: "secret".into(),
 			},
 			refresh_token: "refresh-token-value".into(),
-			connected_at: Utc::now(),
+			connected_at: crate::timestamp::Timestamp::now(),
 			drive_fingerprint: None,
 			mode: Some(ConnectionMode::App),
 			needs_reconnect: false,
@@ -327,7 +326,7 @@ mod tests {
 				client_id: "00000000-0000-0000-0000-000000000001".into(),
 			},
 			refresh_token: "ms-refresh-value".into(),
-			connected_at: Utc::now(),
+			connected_at: crate::timestamp::Timestamp::now(),
 			mode: ConnectionMode::Custom,
 			drive_fingerprint: None,
 		};

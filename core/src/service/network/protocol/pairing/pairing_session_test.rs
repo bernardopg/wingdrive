@@ -81,7 +81,7 @@ async fn an_expired_session_and_duplicate_join_are_handled_without_networking() 
 		.await
 		.get_mut(&joined_id)
 		.unwrap()
-		.created_at = chrono::Utc::now() - chrono::Duration::minutes(11);
+		.created_at = crate::timestamp::Timestamp::now() - ::time::Duration::minutes(11);
 	assert_eq!(handler.cleanup_expired_sessions().await.unwrap(), 1);
 	assert_eq!(handler.cleanup_expired_sessions().await.unwrap(), 0);
 	assert_eq!(
@@ -515,7 +515,7 @@ async fn the_state_machine_sends_pending_responses_and_times_out_scans() {
 		remote_device_info: None,
 		remote_public_key: None,
 		shared_secret: None,
-		created_at: chrono::Utc::now(),
+		created_at: crate::timestamp::Timestamp::now(),
 	};
 
 	let pending = session(PairingState::ResponsePending {
@@ -529,7 +529,7 @@ async fn the_state_machine_sends_pending_responses_and_times_out_scans() {
 		remote_node_id: None,
 	});
 	let mut stale = session(PairingState::Scanning);
-	stale.created_at = chrono::Utc::now() - chrono::Duration::minutes(6);
+	stale.created_at = crate::timestamp::Timestamp::now() - ::time::Duration::minutes(6);
 	let fresh = session(PairingState::Scanning);
 	let ids = [pending.id, orphan.id, stale.id, fresh.id];
 	{
@@ -587,7 +587,7 @@ async fn a_closed_command_channel_fails_the_pending_response() {
 			remote_device_info: None,
 			remote_public_key: None,
 			shared_secret: None,
-			created_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
 		},
 	);
 	handler.process_state_transitions().await.unwrap();

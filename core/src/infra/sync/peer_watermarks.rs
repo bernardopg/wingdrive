@@ -134,7 +134,7 @@ impl PeerWatermarkStore {
 				self.device_uuid.to_string().into(),
 				peer_device_uuid.to_string().into(),
 				received_hlc.to_string().into(),
-				chrono::Utc::now().to_rfc3339().into(),
+				crate::timestamp::Timestamp::now().to_rfc3339().into(),
 			],
 		))
 		.await

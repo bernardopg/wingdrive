@@ -2,7 +2,7 @@
 
 use super::{DeviceInfo, SessionKeys};
 use crate::service::network::{NetworkingError, Result};
-use chrono::{DateTime, Utc};
+
 use iroh::EndpointId;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
@@ -30,17 +30,17 @@ pub struct DeviceConnection {
 /// Statistics about a connection
 #[derive(Debug, Clone)]
 pub struct ConnectionStats {
-	pub connected_at: DateTime<Utc>,
+	pub connected_at: crate::timestamp::Timestamp,
 	pub bytes_sent: u64,
 	pub bytes_received: u64,
 	pub messages_sent: u64,
 	pub messages_received: u64,
-	pub last_activity: DateTime<Utc>,
+	pub last_activity: crate::timestamp::Timestamp,
 }
 
 impl Default for ConnectionStats {
 	fn default() -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		Self {
 			connected_at: now,
 			bytes_sent: 0,
@@ -123,7 +123,7 @@ impl DeviceConnection {
 	pub fn update_stats(&mut self, bytes_sent: u64, bytes_received: u64) {
 		self.stats.bytes_sent += bytes_sent;
 		self.stats.bytes_received += bytes_received;
-		self.stats.last_activity = Utc::now();
+		self.stats.last_activity = crate::timestamp::Timestamp::now();
 	}
 
 	/// Encrypt data using session keys
@@ -173,7 +173,7 @@ mod tests {
 				node_id: node_id.to_string(),
 				public_key_hash: "hash".to_string(),
 			},
-			last_seen: Utc::now(),
+			last_seen: crate::timestamp::Timestamp::now(),
 		};
 		DeviceConnection::new(node_id, info, keys)
 	}
@@ -259,7 +259,7 @@ mod tests {
 	#[test]
 	fn expired_session_keys_invalidate_the_connection() {
 		let mut keys = SessionKeys::from_shared_secret(vec![1; 32]);
-		keys.expires_at = Some(Utc::now() - chrono::Duration::seconds(1));
+		keys.expires_at = Some(crate::timestamp::Timestamp::now() - ::time::Duration::seconds(1));
 		let (connection, _rx) = connection(keys);
 		assert!(!connection.is_valid());
 	}

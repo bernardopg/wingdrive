@@ -54,8 +54,8 @@ mod tests {
 		// Test date range filter
 		filters.date_range = Some(DateRangeFilter {
 			field: DateField::ModifiedAt,
-			start: Some(chrono::Utc::now() - chrono::Duration::days(7)),
-			end: Some(chrono::Utc::now()),
+			start: Some(crate::timestamp::Timestamp::now() - ::time::Duration::days(7)),
+			end: Some(crate::timestamp::Timestamp::now()),
 		});
 
 		// Test size range filter

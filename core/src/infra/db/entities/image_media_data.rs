@@ -14,7 +14,7 @@ pub struct Model {
 	pub width: i32,
 	pub height: i32,
 	pub blurhash: Option<String>,
-	pub date_taken: Option<DateTimeUtc>,
+	pub date_taken: Option<crate::timestamp::Timestamp>,
 	pub latitude: Option<f64>,
 	pub longitude: Option<f64>,
 	pub camera_make: Option<String>,
@@ -31,8 +31,8 @@ pub struct Model {
 	pub artist: Option<String>,
 	pub copyright: Option<String>,
 	pub description: Option<String>,
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -74,11 +74,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		_device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 		let mut query = Entity::find();
@@ -175,8 +175,8 @@ impl Syncable for Model {
 					artist: Set(super::sync_field(data, "artist")?),
 					copyright: Set(super::sync_field(data, "copyright")?),
 					description: Set(super::sync_field(data, "description")?),
-					created_at: Set(chrono::Utc::now().into()),
-					updated_at: Set(chrono::Utc::now().into()),
+					created_at: Set(crate::timestamp::Timestamp::now().into()),
+					updated_at: Set(crate::timestamp::Timestamp::now().into()),
 				};
 
 				Entity::insert(active)

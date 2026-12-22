@@ -13,7 +13,7 @@ use crate::{
 	ops::metadata::manager::UserMetadataManager,
 	ops::tags::manager::TagManager,
 };
-use chrono::Utc;
+
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -122,7 +122,7 @@ impl LibraryAction for CreateTagAction {
 				confidence: 1.0,
 				source: TagSource::User,
 				instance_attributes: Default::default(),
-				created_at: Utc::now(),
+				created_at: crate::timestamp::Timestamp::now(),
 				device_uuid: device_id,
 			};
 

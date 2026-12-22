@@ -126,7 +126,7 @@ impl CoreQuery for DiscoverRemoteLibrariesQuery {
 							sidecar_size: 0, // Not available from network protocol
 							browsed_file_count: 0, // Not available from network protocol
 							last_indexed: None, // Not available from network protocol
-							updated_at: chrono::Utc::now(), // Current time
+							updated_at: crate::timestamp::Timestamp::now(), // Current time
 						},
 					})
 					.collect();

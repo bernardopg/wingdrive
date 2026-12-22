@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{MemoryScope, MemoryStatistics};
@@ -16,13 +15,13 @@ pub struct MemoryMetadata {
 	pub scope: MemoryScope,
 
 	/// When memory was created
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// Last modification time
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 
 	/// Last time memory was loaded/used
-	pub last_used_at: Option<DateTime<Utc>>,
+	pub last_used_at: Option<crate::timestamp::Timestamp>,
 
 	/// Format version
 	pub version: u32,
@@ -46,8 +45,8 @@ impl MemoryMetadata {
 			name,
 			description: None,
 			scope,
-			created_at: Utc::now(),
-			updated_at: Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 			last_used_at: None,
 			version: 1,
 			embedding_model: "all-MiniLM-L6-v2".to_string(),
@@ -59,11 +58,11 @@ impl MemoryMetadata {
 
 	/// Mark memory as used (updates last_used_at)
 	pub fn touch(&mut self) {
-		self.last_used_at = Some(Utc::now());
+		self.last_used_at = Some(crate::timestamp::Timestamp::now());
 	}
 
 	/// Update modification time
 	pub fn mark_updated(&mut self) {
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 }

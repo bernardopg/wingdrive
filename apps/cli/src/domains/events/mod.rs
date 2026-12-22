@@ -6,7 +6,7 @@ pub use args::*;
 
 use crate::context::Context;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use std::collections::HashSet;
 use wing_core::infra::daemon::types::EventFilter;
 use wing_core::infra::event::Event;
@@ -109,7 +109,10 @@ async fn run_events_monitor(ctx: &Context, args: EventsMonitorArgs) -> Result<()
 /// Display an event based on formatting preferences
 fn display_event(event: &Event, args: &EventsMonitorArgs) {
 	let timestamp = if args.timestamps {
-		format!("[{}] ", Utc::now().format("%H:%M:%S%.3f"))
+		format!(
+			"[{}] ",
+			wing_core::timestamp::Timestamp::now().format("%H:%M:%S%.3f")
+		)
 	} else {
 		String::new()
 	};

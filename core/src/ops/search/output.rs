@@ -2,7 +2,7 @@
 
 use crate::domain::{ContentKind, File};
 use crate::ops::search::{FilterKind, IndexType};
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::{HashMap, HashSet};
@@ -296,7 +296,7 @@ impl SearchFacets {
 		extension: Option<&str>,
 		kind: ContentKind,
 		size: u64,
-		modified_at: DateTime<Utc>,
+		modified_at: crate::timestamp::Timestamp,
 	) {
 		if let Some(extension) = extension {
 			*self.file_types.entry(extension.to_lowercase()).or_insert(0) += 1;
@@ -319,17 +319,17 @@ impl SearchFacets {
 	}
 
 	/// Categorize date into ranges
-	fn categorize_date(date: DateTime<Utc>) -> String {
-		let now = Utc::now();
+	fn categorize_date(date: crate::timestamp::Timestamp) -> String {
+		let now = crate::timestamp::Timestamp::now();
 		let diff = now - date;
 
-		if diff.num_days() < 1 {
+		if diff.whole_days() < 1 {
 			"Today".to_string()
-		} else if diff.num_days() < 7 {
+		} else if diff.whole_days() < 7 {
 			"This week".to_string()
-		} else if diff.num_days() < 30 {
+		} else if diff.whole_days() < 30 {
 			"This month".to_string()
-		} else if diff.num_days() < 365 {
+		} else if diff.whole_days() < 365 {
 			"This year".to_string()
 		} else {
 			"Older".to_string()

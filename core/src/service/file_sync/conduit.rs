@@ -1,6 +1,6 @@
 use crate::infra::db::entities::{entry, sync_conduit, sync_generation};
 use anyhow::Result;
-use chrono::Utc;
+
 use sea_orm::{prelude::*, ActiveValue::Set, DatabaseConnection, QueryOrder};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -75,7 +75,7 @@ impl ConduitManager {
 		}
 
 		// Create conduit
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let conduit = sync_conduit::ActiveModel {
 			uuid: Set(Uuid::new_v4()),
 			source_entry_id: Set(source_entry_id),
@@ -139,7 +139,7 @@ impl ConduitManager {
 
 		let mut active: sync_conduit::ActiveModel = conduit.into();
 		active.enabled = Set(enabled);
-		active.updated_at = Set(Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		active.update(&*self.db).await?;
 
@@ -183,7 +183,7 @@ impl ConduitManager {
 		if let Some(limit) = update.bandwidth_limit_mbps {
 			active.bandwidth_limit_mbps = Set(limit);
 		}
-		active.updated_at = Set(Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		Ok(active.update(&*self.db).await?)
 	}
@@ -197,7 +197,7 @@ impl ConduitManager {
 		let mut active: sync_conduit::ActiveModel = conduit.into();
 		active.files_synced = Set(files);
 		active.bytes_transferred = Set(bytes);
-		active.updated_at = Set(Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 		active.update(&*self.db).await?;
 
 		Ok(())
@@ -208,10 +208,10 @@ impl ConduitManager {
 		let conduit = self.get_conduit(conduit_id).await?;
 
 		let mut active: sync_conduit::ActiveModel = conduit.into();
-		active.last_sync_completed_at = Set(Some(Utc::now()));
+		active.last_sync_completed_at = Set(Some(crate::timestamp::Timestamp::now()));
 		active.sync_generation = Set(active.sync_generation.unwrap() + 1);
 		active.total_syncs = Set(active.total_syncs.unwrap() + 1);
-		active.updated_at = Set(Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 		active.last_sync_error = Set(None);
 
 		active.update(&*self.db).await?;
@@ -225,7 +225,7 @@ impl ConduitManager {
 
 		let mut active: sync_conduit::ActiveModel = conduit.into();
 		active.last_sync_error = Set(Some(error));
-		active.updated_at = Set(Utc::now());
+		active.updated_at = Set(crate::timestamp::Timestamp::now());
 
 		active.update(&*self.db).await?;
 
@@ -241,7 +241,7 @@ impl ConduitManager {
 		let gen = sync_generation::ActiveModel {
 			conduit_id: Set(conduit_id),
 			generation: Set(generation),
-			started_at: Set(Utc::now()),
+			started_at: Set(crate::timestamp::Timestamp::now()),
 			completed_at: Set(None),
 			files_copied: Set(0),
 			files_deleted: Set(0),
@@ -274,7 +274,7 @@ impl ConduitManager {
 			.ok_or_else(|| anyhow::anyhow!("Generation not found"))?;
 
 		let mut active: sync_generation::ActiveModel = gen.into();
-		active.completed_at = Set(Some(Utc::now()));
+		active.completed_at = Set(Some(crate::timestamp::Timestamp::now()));
 		active.files_copied = Set(stats.files_copied);
 		active.files_deleted = Set(stats.files_deleted);
 		active.bytes_transferred = Set(stats.bytes_transferred);
@@ -296,7 +296,7 @@ impl ConduitManager {
 		active.verification_status = Set(status.to_string());
 
 		if status == "verified" {
-			active.verified_at = Set(Some(Utc::now()));
+			active.verified_at = Set(Some(crate::timestamp::Timestamp::now()));
 		}
 
 		active.update(&*self.db).await?;

@@ -663,7 +663,7 @@ pub async fn run_processing_phase(
 				|| {
 					if let Ok(modified) = metadata.modified() {
 						if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-							if let Some(timestamp) = chrono::DateTime::from_timestamp(
+							if let Some(timestamp) = crate::timestamp::Timestamp::from_timestamp(
 								duration.as_secs() as i64,
 								duration.subsec_nanos(),
 							) {

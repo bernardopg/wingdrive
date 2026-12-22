@@ -14,8 +14,8 @@ pub struct Model {
 	pub device_id: Uuid, // Foreign key to devices table
 	pub fingerprint: String,
 	pub display_name: Option<String>,
-	pub tracked_at: DateTimeUtc,
-	pub last_seen_at: DateTimeUtc,
+	pub tracked_at: crate::timestamp::Timestamp,
+	pub last_seen_at: crate::timestamp::Timestamp,
 	pub is_online: bool,
 	pub total_capacity: Option<i64>,
 	pub available_capacity: Option<i64>,
@@ -24,13 +24,13 @@ pub struct Model {
 	pub unique_bytes: Option<i64>,
 	pub read_speed_mbps: Option<i32>,
 	pub write_speed_mbps: Option<i32>,
-	pub last_speed_test_at: Option<DateTimeUtc>,
+	pub last_speed_test_at: Option<crate::timestamp::Timestamp>,
 	/// Total file count from ephemeral indexing (synced across devices)
 	pub total_file_count: Option<i64>,
 	/// Total directory count from ephemeral indexing (synced across devices)
 	pub total_directory_count: Option<i64>,
 	/// Last time volume was ephemeral indexed
-	pub last_indexed_at: Option<DateTimeUtc>,
+	pub last_indexed_at: Option<crate::timestamp::Timestamp>,
 	pub file_system: Option<String>,
 	pub mount_point: Option<String>,
 	pub is_removable: Option<bool>,
@@ -181,11 +181,11 @@ impl Syncable for Model {
 
 	async fn query_for_sync(
 		device_id: Option<Uuid>,
-		since: Option<chrono::DateTime<chrono::Utc>>,
-		cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+		since: Option<crate::timestamp::Timestamp>,
+		cursor: Option<(crate::timestamp::Timestamp, Uuid)>,
 		batch_size: usize,
 		db: &DatabaseConnection,
-	) -> Result<Vec<(Uuid, serde_json::Value, chrono::DateTime<chrono::Utc>)>, sea_orm::DbErr> {
+	) -> Result<Vec<(Uuid, serde_json::Value, crate::timestamp::Timestamp)>, sea_orm::DbErr> {
 		use crate::infra::sync::Syncable;
 		use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
@@ -276,8 +276,8 @@ impl Syncable for Model {
 				.get("display_name")
 				.and_then(|v| v.as_str())
 				.map(String::from)),
-			tracked_at: Set(chrono::Utc::now().into()),
-			last_seen_at: Set(chrono::Utc::now().into()),
+			tracked_at: Set(crate::timestamp::Timestamp::now().into()),
+			last_seen_at: Set(crate::timestamp::Timestamp::now().into()),
 			is_online: Set(false),
 			total_capacity: Set(data.get("total_capacity").and_then(|v| v.as_i64())),
 			available_capacity: Set(data.get("available_capacity").and_then(|v| v.as_i64())),
@@ -316,7 +316,7 @@ impl Syncable for Model {
 			last_indexed_at: Set(data
 				.get("last_indexed_at")
 				.and_then(|v| v.as_str())
-				.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+				.and_then(|s| crate::timestamp::Timestamp::parse_from_rfc3339(s).ok())
 				.map(|dt| dt.into())),
 			cloud_identifier: Set(data
 				.get("cloud_identifier")

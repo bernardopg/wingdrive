@@ -21,7 +21,7 @@ pub struct Model {
 	pub propagate_deletes: bool,
 	pub interval_minutes: Option<i32>,
 	pub enabled: bool,
-	pub last_run_at: Option<DateTimeUtc>,
+	pub last_run_at: Option<crate::timestamp::Timestamp>,
 	/// "success", "partial" or "failed".
 	pub last_status: Option<String>,
 	pub last_error: Option<String>,
@@ -32,8 +32,8 @@ pub struct Model {
 	/// Disabled automatically because the cloud account needs reconnection.
 	#[sea_orm(default_value = false)]
 	pub paused_by_reconnect: bool,
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

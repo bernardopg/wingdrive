@@ -131,7 +131,7 @@ async fn vouch_request(
 	voucher: &Peer,
 	session_id: Uuid,
 	target: Uuid,
-	timestamp: chrono::DateTime<chrono::Utc>,
+	timestamp: crate::timestamp::Timestamp,
 ) -> PairingMessage {
 	let session = voucher.handler.active_sessions.read().await[&session_id].clone();
 	let vouchee_info = session.remote_device_info.unwrap();
@@ -225,7 +225,13 @@ async fn a_vouched_device_pairs_with_the_target_through_the_voucher() {
 	));
 	assert!(t.voucher.nothing_sent());
 
-	let request = vouch_request(&t.voucher, t.session_id, target_id, chrono::Utc::now()).await;
+	let request = vouch_request(
+		&t.voucher,
+		t.session_id,
+		target_id,
+		crate::timestamp::Timestamp::now(),
+	)
+	.await;
 	t.target
 		.handler
 		.handle_pairing_message(request.clone(), t.voucher.node_id())
@@ -323,7 +329,7 @@ async fn the_target_refuses_vouches_it_cannot_verify() {
 	let mut t = triangle().await;
 	let target_id = t.target.device_id().await;
 	let voucher_node = t.voucher.node_id();
-	let now = chrono::Utc::now();
+	let now = crate::timestamp::Timestamp::now();
 	let valid = vouch_request(&t.voucher, t.session_id, target_id, now).await;
 
 	// A known voucher must speak from its own node.
@@ -391,7 +397,7 @@ async fn the_target_refuses_vouches_it_cannot_verify() {
 		&t.voucher,
 		t.session_id,
 		target_id,
-		now - chrono::Duration::hours(1),
+		now - ::time::Duration::hours(1),
 	)
 	.await;
 	t.target
@@ -485,7 +491,13 @@ async fn a_vouch_waits_for_the_user_when_auto_accept_is_off() {
 		.await
 		.is_err());
 
-	let request = vouch_request(&t.voucher, t.session_id, target_id, chrono::Utc::now()).await;
+	let request = vouch_request(
+		&t.voucher,
+		t.session_id,
+		target_id,
+		crate::timestamp::Timestamp::now(),
+	)
+	.await;
 	t.target
 		.handler
 		.handle_pairing_message(request.clone(), voucher_node)
@@ -743,14 +755,16 @@ async fn expired_and_unanswered_vouches_become_unreachable() {
 	for (entry_change, expected) in [
 		(
 			Box::new(|entry: &mut VouchingQueueEntry| {
-				entry.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+				entry.expires_at =
+					crate::timestamp::Timestamp::now() - ::time::Duration::seconds(1);
 			}) as Box<dyn Fn(&mut VouchingQueueEntry)>,
 			"Vouch expired",
 		),
 		(
 			Box::new(|entry: &mut VouchingQueueEntry| {
 				entry.status = VouchQueueStatus::Waiting;
-				entry.last_attempt_at = Some(chrono::Utc::now() - chrono::Duration::hours(1));
+				entry.last_attempt_at =
+					Some(crate::timestamp::Timestamp::now() - ::time::Duration::hours(1));
 			}),
 			"Proxy response timeout",
 		),

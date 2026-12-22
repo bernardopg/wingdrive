@@ -13,8 +13,8 @@ pub struct Model {
 	// Serialized rules blob (rmp-serde of Vec<RulePerKind>), stored as bytes
 	pub rules_blob: Vec<u8>,
 
-	pub created_at: DateTimeUtc,
-	pub updated_at: DateTimeUtc,
+	pub created_at: crate::timestamp::Timestamp,
+	pub updated_at: crate::timestamp::Timestamp,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

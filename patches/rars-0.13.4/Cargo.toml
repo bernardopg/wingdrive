@@ -68,26 +68,6 @@ write = [
 name = "rars"
 path = "src/lib.rs"
 
-[[test]]
-name = "integration"
-path = "tests/integration.rs"
-
-[[test]]
-name = "charge_covers_peak"
-path = "tests/charge_covers_peak.rs"
-
-[[test]]
-name = "legacy_ppmd_read_memory"
-path = "tests/legacy_ppmd_read_memory.rs"
-
-[[test]]
-name = "rar50_admission_memory"
-path = "tests/rar50_admission_memory.rs"
-
-[[test]]
-name = "encoder_memory_regression"
-path = "tests/encoder_memory_regression.rs"
-
 [dependencies.aes]
 version = "0.9"
 features = ["zeroize"]
@@ -138,9 +118,6 @@ features = [
 optional = true
 default-features = false
 
-[dev-dependencies.rayon]
-version = "1.12.0"
-
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.getrandom]
 version = "0.4"
 features = ["wasm_js"]
@@ -168,10 +145,8 @@ optional = true
 version = "0.2"
 optional = true
 
-[target."cfg(windows)".dependencies.chrono]
-version = "0.4.45"
-features = ["clock"]
-default-features = false
+[target."cfg(windows)".dependencies.jiff]
+version = "1.1.1"
 
 [lints.clippy]
 dbg_macro = "warn"

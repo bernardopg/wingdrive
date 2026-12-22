@@ -714,7 +714,7 @@ impl PersistentEventHandler {
 		let same_mtime = metadata
 			.modified()
 			.ok()
-			.map(chrono::DateTime::<chrono::Utc>::from)
+			.map(crate::timestamp::Timestamp::from)
 			.map(|mtime| mtime.timestamp() == entry.modified_at.timestamp())
 			.unwrap_or(true);
 		same_size && same_mtime

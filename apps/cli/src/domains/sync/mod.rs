@@ -3,7 +3,7 @@ mod fetch;
 mod mirror;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use clap::Subcommand;
 use comfy_table::{presets::UTF8_FULL, Attribute, Cell, Color, ContentArrangement, Row, Table};
 use crossterm::style::Stylize;
@@ -103,7 +103,7 @@ pub async fn run(ctx: &Context, cmd: SyncCmd) -> Result<()> {
 
 async fn run_single_query(
 	ctx: &Context,
-	since: Option<DateTime<Utc>>,
+	since: Option<wing_core::timestamp::Timestamp>,
 	peer_id: Option<uuid::Uuid>,
 	args: &SyncMetricsArgs,
 ) -> Result<()> {
@@ -138,7 +138,7 @@ async fn run_single_query(
 
 async fn run_watch_mode(
 	ctx: &Context,
-	since: Option<DateTime<Utc>>,
+	since: Option<wing_core::timestamp::Timestamp>,
 	peer_id: Option<uuid::Uuid>,
 	args: &SyncMetricsArgs,
 ) -> Result<()> {
@@ -159,7 +159,10 @@ async fn run_watch_mode(
 		println!("Sync Metrics - Live View");
 		println!("========================");
 		println!("Library: {}", library_id);
-		println!("Updated: {}", Utc::now().format("%Y-%m-%d %H:%M:%S UTC"));
+		println!(
+			"Updated: {}",
+			wing_core::timestamp::Timestamp::now().format("%Y-%m-%d %H:%M:%S UTC")
+		);
 		println!();
 
 		// Get current metrics
@@ -175,28 +178,26 @@ async fn run_watch_mode(
 	}
 }
 
-fn parse_time_filter(time_str: &str) -> Result<DateTime<Utc>> {
+fn parse_time_filter(time_str: &str) -> Result<wing_core::timestamp::Timestamp> {
 	// Try parsing as relative time first
 	if time_str.ends_with(" ago") {
 		let duration_str = &time_str[..time_str.len() - 4];
 		let duration = parse_duration(duration_str)?;
-		Utc::now()
+		wing_core::timestamp::Timestamp::now()
 			.checked_sub_signed(duration)
 			.ok_or_else(|| anyhow::anyhow!("Time is outside the supported range: {}", time_str))
 	} else {
 		// Try parsing as absolute time
-		DateTime::parse_from_rfc3339(time_str)
-			.map(|dt| dt.with_timezone(&Utc))
+		wing_core::timestamp::Timestamp::parse_from_rfc3339(time_str)
 			.or_else(|_| {
 				// Try common formats
-				chrono::NaiveDateTime::parse_from_str(time_str, "%Y-%m-%d %H:%M:%S")
-					.map(|dt| dt.and_utc())
+				format!("{time_str}Z").parse()
 			})
 			.map_err(|_| anyhow::anyhow!("Invalid time format: {}", time_str))
 	}
 }
 
-fn parse_duration(duration_str: &str) -> Result<chrono::Duration> {
+fn parse_duration(duration_str: &str) -> Result<::time::Duration> {
 	let parts: Vec<&str> = duration_str.split_whitespace().collect();
 	if parts.len() != 2 {
 		return Err(anyhow::anyhow!("Invalid duration format: {}", duration_str));
@@ -218,7 +219,8 @@ fn parse_duration(duration_str: &str) -> Result<chrono::Duration> {
 	let seconds = value
 		.checked_mul(multiplier)
 		.ok_or_else(|| anyhow::anyhow!("Duration is too large: {}", duration_str))?;
-	chrono::Duration::try_seconds(seconds)
+	(seconds.unsigned_abs() <= i64::MAX as u64 / 1_000)
+		.then(|| ::time::Duration::seconds(seconds))
 		.ok_or_else(|| anyhow::anyhow!("Duration is too large: {}", duration_str))
 }
 
@@ -406,7 +408,7 @@ fn display_metrics(
 
 			for error in snapshot.errors.recent_errors.iter().take(5) {
 				error_table.add_row(vec![
-					error.timestamp.format("%H:%M:%S").to_string(),
+					error.timestamp.format("%H:%M:%S"),
 					error.error_type.clone(),
 					error.message.clone(),
 				]);
@@ -475,7 +477,7 @@ async fn export_events(ctx: &Context, args: SyncEventsArgs) -> Result<()> {
 	// Parse time filter
 	if let Some(since_str) = &args.since {
 		let since = parse_time_filter(since_str)?;
-		query = query.with_time_range(since, Utc::now());
+		query = query.with_time_range(since, wing_core::timestamp::Timestamp::now());
 	}
 
 	// Parse event type filter
@@ -576,7 +578,7 @@ fn format_events_json(
 fn format_events_sql(events: &[wing_core::infra::sync::SyncEventLog]) -> String {
 	let mut output = String::from("-- Sync Event Log Export\n");
 	output.push_str("-- Generated: ");
-	output.push_str(&Utc::now().to_rfc3339());
+	output.push_str(&wing_core::timestamp::Timestamp::now().to_rfc3339());
 	output.push_str("\n\n");
 
 	for event in events {
@@ -617,7 +619,10 @@ fn format_events_markdown(
 	with_device: bool,
 ) -> String {
 	let mut output = String::from("# Sync Event Log\n\n");
-	output.push_str(&format!("**Exported**: {}\n", Utc::now().to_rfc3339()));
+	output.push_str(&format!(
+		"**Exported**: {}\n",
+		wing_core::timestamp::Timestamp::now().to_rfc3339()
+	));
 	output.push_str(&format!("**Event Count**: {}\n\n", events.len()));
 
 	output.push_str("| Timestamp | Event Type | Severity | Summary |\n");
@@ -785,9 +790,9 @@ mod tests {
 	fn parses_relative_durations_and_rejects_unknown_units() {
 		assert_eq!(
 			parse_duration("2 hours").unwrap(),
-			chrono::Duration::hours(2)
+			::time::Duration::hours(2)
 		);
-		assert_eq!(parse_duration("3 days").unwrap(), chrono::Duration::days(3));
+		assert_eq!(parse_duration("3 days").unwrap(), ::time::Duration::days(3));
 		assert!(parse_duration("2 elephants").is_err());
 		assert!(parse_duration("two hours").is_err());
 		assert!(parse_duration("2").is_err());

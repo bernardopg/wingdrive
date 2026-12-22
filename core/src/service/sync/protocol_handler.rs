@@ -10,7 +10,7 @@ use crate::{
 	service::network::protocol::sync::messages::{StateRecord, SyncMessage},
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
@@ -142,7 +142,7 @@ impl LogSyncHandler {
 	pub async fn handle_event_log_request(
 		&self,
 		requesting_device: Uuid,
-		since: Option<DateTime<Utc>>,
+		since: Option<crate::timestamp::Timestamp>,
 		event_types: Option<Vec<String>>,
 		correlation_id: Option<Uuid>,
 		limit: u32,
@@ -158,7 +158,7 @@ impl LogSyncHandler {
 		let mut query = SyncEventQuery::new(self.library_id).with_limit(limit);
 
 		if let Some(since_time) = since {
-			query = query.with_time_range(since_time, Utc::now());
+			query = query.with_time_range(since_time, crate::timestamp::Timestamp::now());
 		}
 
 		if let Some(types_str) = event_types {

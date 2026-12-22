@@ -364,10 +364,10 @@ impl DeviceManager {
 				"volume_detection": true
 			}),
 			is_online: true,
-			last_seen_at: chrono::Utc::now(),
+			last_seen_at: crate::timestamp::Timestamp::now(),
 			sync_enabled: true,
-			created_at: chrono::Utc::now(),
-			updated_at: chrono::Utc::now(),
+			created_at: crate::timestamp::Timestamp::now(),
+			updated_at: crate::timestamp::Timestamp::now(),
 			// Ephemeral fields
 			is_current: true,
 			is_paired: false,

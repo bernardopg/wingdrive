@@ -1,8 +1,7 @@
 //! Media metadata extraction utilities
 
 use crate::infra::db::entities::{audio_media_data, image_media_data, video_media_data};
-#[cfg(feature = "ffmpeg")]
-use chrono::{DateTime, Utc};
+
 use sea_orm::ActiveValue::Set;
 use std::path::Path;
 use uuid::Uuid;
@@ -31,7 +30,7 @@ pub async fn extract_image_metadata_with_blurhash(
 
 	let date_taken = exif
 		.date_taken
-		.and_then(|d| chrono::DateTime::<chrono::Utc>::from_timestamp(d.unix_timestamp(), 0));
+		.and_then(|d| crate::timestamp::Timestamp::from_timestamp(d.unix_timestamp(), 0));
 
 	// Extract GPS coordinates from location data
 	let (latitude, longitude) = exif
@@ -66,8 +65,8 @@ pub async fn extract_image_metadata_with_blurhash(
 		artist: Set(exif.artist),
 		copyright: Set(exif.copyright),
 		description: Set(exif.description),
-		created_at: Set(chrono::Utc::now().into()),
-		updated_at: Set(chrono::Utc::now().into()),
+		created_at: Set(crate::timestamp::Timestamp::now().into()),
+		updated_at: Set(crate::timestamp::Timestamp::now().into()),
 	})
 }
 
@@ -136,10 +135,9 @@ pub async fn extract_video_metadata_with_blurhash(
 		metadata.metadata.custom.keys().collect::<Vec<_>>()
 	);
 
-	let creation_time = metadata
-		.metadata
-		.creation_time
-		.and_then(|t| DateTime::<Utc>::from_timestamp(t.unix_timestamp(), t.nanosecond()));
+	let creation_time = metadata.metadata.creation_time.and_then(|t| {
+		crate::timestamp::Timestamp::from_timestamp(t.unix_timestamp(), t.nanosecond())
+	});
 	let date_captured = metadata
 		.metadata
 		.custom
@@ -147,16 +145,16 @@ pub async fn extract_video_metadata_with_blurhash(
 		.and_then(|date_str| {
 			tracing::debug!("Found Apple QuickTime creation date: {}", date_str);
 			// Try parsing as RFC3339
-			if let Ok(dt) = DateTime::parse_from_rfc3339(date_str) {
+			if let Ok(dt) = crate::timestamp::Timestamp::parse_from_rfc3339(date_str) {
 				tracing::debug!("Successfully parsed Apple QuickTime date via RFC3339");
-				Some(dt.with_timezone(&Utc))
+				Some(dt)
 			} else {
 				tracing::debug!("RFC3339 parsing failed, trying custom format");
 				// Try parsing with custom format for Apple's variant
 				// Format: "2025-10-18T09:21:58-0700"
-				if let Ok(dt) = DateTime::parse_from_str(date_str, "%Y-%m-%dT%H:%M:%S%z") {
+				if let Ok(dt) = jiff::Timestamp::strptime("%Y-%m-%dT%H:%M:%S%z", date_str) {
 					tracing::debug!("Successfully parsed Apple QuickTime date via custom format");
-					Some(dt.with_timezone(&Utc))
+					crate::timestamp::Timestamp::from_timestamp(dt.as_second(), 0)
 				} else {
 					tracing::warn!("Failed to parse Apple QuickTime date: {}", date_str);
 					None
@@ -242,8 +240,8 @@ pub async fn extract_video_metadata_with_blurhash(
 		album: Set(metadata.metadata.album),
 		creation_time: Set(creation_time),
 		date_captured: Set(date_captured),
-		created_at: Set(chrono::Utc::now().into()),
-		updated_at: Set(chrono::Utc::now().into()),
+		created_at: Set(crate::timestamp::Timestamp::now().into()),
+		updated_at: Set(crate::timestamp::Timestamp::now().into()),
 	})
 }
 
@@ -295,7 +293,7 @@ pub async fn extract_audio_metadata(
 		composer: Set(metadata.metadata.composer),
 		publisher: Set(metadata.metadata.publisher),
 		copyright: Set(metadata.metadata.copyright),
-		created_at: Set(chrono::Utc::now().into()),
-		updated_at: Set(chrono::Utc::now().into()),
+		created_at: Set(crate::timestamp::Timestamp::now().into()),
+		updated_at: Set(crate::timestamp::Timestamp::now().into()),
 	})
 }

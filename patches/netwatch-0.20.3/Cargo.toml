@@ -56,14 +56,6 @@ allowed_external_types = [
 name = "netwatch"
 path = "src/lib.rs"
 
-[[test]]
-name = "patchbay"
-path = "tests/patchbay.rs"
-
-[[test]]
-name = "smoke"
-path = "tests/smoke.rs"
-
 [dependencies.atomic-waker]
 version = "1.1.2"
 
@@ -108,13 +100,6 @@ features = ["rt"]
 [dependencies.tracing]
 version = "0.1"
 
-[dev-dependencies.testresult]
-version = "0.4.1"
-
-[dev-dependencies.tracing-subscriber]
-version = "0.3"
-features = ["env-filter"]
-
 [build-dependencies.cfg_aliases]
 version = "0.2.2"
 
@@ -127,12 +112,6 @@ features = [
     "EventListener",
     "EventTarget",
 ]
-
-[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dev-dependencies.wasm-bindgen-test]
-version = "0.3"
-
-[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dev-dependencies.wasm-tracing]
-version = "2.1.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.netlink-packet-core]
 version = "0.9.0"
@@ -169,19 +148,6 @@ features = [
     "net",
 ]
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dev-dependencies.tokio]
-version = "1"
-features = [
-    "io-util",
-    "sync",
-    "rt",
-    "net",
-    "fs",
-    "macros",
-    "time",
-    "test-util",
-]
-
 [target.'cfg(not(any(target_os = "espidf", all(target_family = "wasm", target_os = "unknown"))))'.dependencies.netdev]
 version = "0.48.1"
 
@@ -195,15 +161,6 @@ features = [
 [target.'cfg(target_os = "android")'.dependencies.tokio]
 version = "1"
 features = ["process"]
-
-[target.'cfg(target_os = "linux")'.dev-dependencies.ctor]
-version = "1.0"
-
-[target.'cfg(target_os = "linux")'.dev-dependencies.patchbay]
-version = "0.8"
-
-[target.'cfg(target_os = "windows")'.dependencies.chrono]
-version = "0.4.23"
 
 [target.'cfg(target_os = "windows")'.dependencies.serde]
 version = "1"
@@ -222,6 +179,7 @@ features = [
 version = "0.4"
 
 [target.'cfg(target_os = "windows")'.dependencies.wmi]
+default-features = false
 version = "0.18"
 
 [lints.clippy]

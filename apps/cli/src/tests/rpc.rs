@@ -646,7 +646,7 @@ fn sync_metrics() -> Value {
 	operations.backfill_sessions_completed = 1;
 	operations.backfill_pagination_rounds = 3;
 	serde_json::to_value(SyncMetricsSnapshot {
-		timestamp: chrono::Utc::now(),
+		timestamp: wing_core::timestamp::Timestamp::now(),
 		state: SyncStateSnapshot::default(),
 		operations,
 		data_volume: data,
@@ -1040,7 +1040,7 @@ async fn library_switch_unknown_name_returns_error() {
 
 #[tokio::test]
 async fn library_info_uses_explicit_library_id() {
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	let info = wing_core::domain::Library {
 		id: uuid::Uuid::parse_str(TAG).unwrap(),
 		name: "selected".into(),
@@ -1302,7 +1302,7 @@ fn fixture_file(
 	name: &str,
 ) -> wing_core::domain::file::File {
 	use wing_core::domain::{addressing::WingPath, ContentKind};
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	wing_core::domain::file::File {
 		id: uuid::Uuid::new_v4(),
 		wing_path: WingPath::local(name),
@@ -1656,7 +1656,7 @@ async fn no_library_selection_blocks_library_specific_command() {
 
 #[tokio::test]
 async fn library_info_defaults_to_current_library() {
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	let info = wing_core::domain::Library {
 		id: library(),
 		name: "fixture".into(),

@@ -504,7 +504,10 @@ async fn bob_cross_device_copy_scenario() {
 		// Write verification confirmation
 		std::fs::write(
 			"/tmp/wingdrive-cross-device-copy-test/bob_verified.txt",
-			format!("verified:{}", chrono::Utc::now().timestamp()),
+			format!(
+				"verified:{}",
+				wing_core::timestamp::Timestamp::now().timestamp()
+			),
 		)
 		.unwrap();
 

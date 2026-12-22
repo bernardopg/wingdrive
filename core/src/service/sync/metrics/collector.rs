@@ -4,7 +4,7 @@ use crate::infra::sync::SyncEventLogger;
 use crate::service::sync::metrics::types::*;
 use crate::service::sync::state::DeviceSyncState;
 use anyhow::Result;
-use chrono::Utc;
+
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -55,7 +55,7 @@ impl SyncMetricsCollector {
 		to: DeviceSyncState,
 		reason: Option<String>,
 	) -> Result<()> {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// Update current state
 		{
@@ -96,7 +96,7 @@ impl SyncMetricsCollector {
 			// Calculate duration BEFORE updating the entry time
 			let duration = now.signed_duration_since(*state_entered_at);
 			*total_time.entry(from).or_insert(std::time::Duration::ZERO) +=
-				std::time::Duration::from_millis(duration.num_milliseconds().max(0) as u64);
+				std::time::Duration::from_millis(duration.whole_milliseconds().max(0) as u64);
 
 			// Update entry time for new state AFTER calculating duration
 			*state_entered_at = now;
@@ -266,7 +266,7 @@ impl SyncMetricsCollector {
 			.entries_received
 			.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
 		device_metrics.last_seen.store(
-			Utc::now().timestamp() as u64,
+			crate::timestamp::Timestamp::now().timestamp() as u64,
 			std::sync::atomic::Ordering::Relaxed,
 		);
 	}
@@ -290,13 +290,13 @@ impl SyncMetricsCollector {
 	/// Record last sync time for peer
 	pub async fn record_last_sync_peer(&self, peer_id: Uuid) {
 		let mut last_sync_per_peer = self.metrics.data_volume.last_sync_per_peer.write().await;
-		last_sync_per_peer.insert(peer_id, Utc::now());
+		last_sync_per_peer.insert(peer_id, crate::timestamp::Timestamp::now());
 	}
 
 	/// Record last sync time for model
 	pub async fn record_last_sync_model(&self, model_type: &str) {
 		let mut last_sync_per_model = self.metrics.data_volume.last_sync_per_model.write().await;
-		last_sync_per_model.insert(model_type.to_string(), Utc::now());
+		last_sync_per_model.insert(model_type.to_string(), crate::timestamp::Timestamp::now());
 	}
 
 	/// Record latency for broadcast operations
@@ -559,7 +559,7 @@ mod tests {
 		let collector = SyncMetricsCollector::new();
 		// Pretend the device entered Uninitialized five seconds ago.
 		*collector.metrics().state.state_entered_at.write().await =
-			Utc::now() - chrono::Duration::seconds(5);
+			crate::timestamp::Timestamp::now() - ::time::Duration::seconds(5);
 
 		collector
 			.record_state_transition(

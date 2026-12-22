@@ -1,6 +1,5 @@
 //! Metric types and data structures for sync observability
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::{HashMap, VecDeque};
@@ -49,7 +48,7 @@ pub struct SyncStateMetrics {
 	pub current_state: Arc<RwLock<DeviceSyncState>>,
 
 	/// When current state was entered
-	pub state_entered_at: Arc<RwLock<DateTime<Utc>>>,
+	pub state_entered_at: Arc<RwLock<crate::timestamp::Timestamp>>,
 
 	/// State transition history (last N transitions)
 	pub state_history: Arc<RwLock<VecDeque<StateTransition>>>,
@@ -65,7 +64,7 @@ impl Default for SyncStateMetrics {
 	fn default() -> Self {
 		Self {
 			current_state: Arc::new(RwLock::new(DeviceSyncState::Uninitialized)),
-			state_entered_at: Arc::new(RwLock::new(Utc::now())),
+			state_entered_at: Arc::new(RwLock::new(crate::timestamp::Timestamp::now())),
 			state_history: Arc::new(RwLock::new(VecDeque::with_capacity(100))),
 			total_time_in_state: Arc::new(RwLock::new(HashMap::new())),
 			transition_count: Arc::new(RwLock::new(HashMap::new())),
@@ -78,7 +77,7 @@ impl Default for SyncStateMetrics {
 pub struct StateTransition {
 	pub from: DeviceSyncState,
 	pub to: DeviceSyncState,
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 	pub reason: Option<String>,
 }
 
@@ -145,8 +144,8 @@ pub struct DataVolumeMetrics {
 	pub bytes_received: AtomicU64,
 
 	/// Last sync timestamps
-	pub last_sync_per_peer: Arc<RwLock<HashMap<Uuid, DateTime<Utc>>>>,
-	pub last_sync_per_model: Arc<RwLock<HashMap<String, DateTime<Utc>>>>,
+	pub last_sync_per_peer: Arc<RwLock<HashMap<Uuid, crate::timestamp::Timestamp>>>,
+	pub last_sync_per_model: Arc<RwLock<HashMap<String, crate::timestamp::Timestamp>>>,
 }
 
 impl Default for DataVolumeMetrics {
@@ -178,7 +177,7 @@ impl DeviceMetrics {
 			device_id,
 			device_name,
 			entries_received: AtomicU64::new(0),
-			last_seen: AtomicU64::new(Utc::now().timestamp() as u64),
+			last_seen: AtomicU64::new(crate::timestamp::Timestamp::now().timestamp() as u64),
 			is_online: AtomicBool::new(true),
 		}
 	}
@@ -215,7 +214,7 @@ impl Default for PerformanceMetrics {
 			broadcast_latency_ms: HistogramMetric::new(),
 			apply_latency_ms: HistogramMetric::new(),
 			backfill_request_latency_ms: HistogramMetric::new(),
-			state_watermark: AtomicU64::new(Utc::now().timestamp() as u64),
+			state_watermark: AtomicU64::new(crate::timestamp::Timestamp::now().timestamp() as u64),
 			shared_watermark: Arc::new(RwLock::new(String::new())),
 			watermark_lag_ms: Arc::new(RwLock::new(HashMap::new())),
 			peer_rtt_ms: Arc::new(RwLock::new(HashMap::new())),
@@ -344,7 +343,7 @@ impl Default for ErrorMetrics {
 /// Error event for tracking recent errors
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ErrorEvent {
-	pub timestamp: DateTime<Utc>,
+	pub timestamp: crate::timestamp::Timestamp,
 	pub error_type: String,
 	pub message: String,
 	pub model_type: Option<String>,
@@ -354,7 +353,7 @@ pub struct ErrorEvent {
 impl ErrorEvent {
 	pub fn new(error_type: String, message: String) -> Self {
 		Self {
-			timestamp: Utc::now(),
+			timestamp: crate::timestamp::Timestamp::now(),
 			error_type,
 			message,
 			model_type: None,

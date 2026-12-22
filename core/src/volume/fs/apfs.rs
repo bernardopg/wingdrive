@@ -376,7 +376,7 @@ pub fn containers_to_volumes(
 			let (total_bytes, available_bytes) = get_volume_space_info(mount_point)?;
 
 			// Create volume with APFS container information
-			let now = chrono::Utc::now();
+			let now = crate::timestamp::Timestamp::now();
 
 			// Collect all mount points (both regular and snapshot)
 			let mut all_mount_points = vec![mount_point.clone()];

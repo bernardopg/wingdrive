@@ -37,7 +37,7 @@ async fn save_metrics_snapshot(
 
 	let data = serde_json::json!({
 		"name": name,
-		"timestamp": chrono::Utc::now().to_rfc3339(),
+		"timestamp": wing_core::timestamp::Timestamp::now().to_rfc3339(),
 		"alice": alice,
 		"bob": bob,
 	});

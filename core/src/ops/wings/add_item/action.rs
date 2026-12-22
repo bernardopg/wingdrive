@@ -7,7 +7,7 @@ use crate::{
 		LibraryAction,
 	},
 };
-use chrono::Utc;
+
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, NotSet, QueryFilter, QueryOrder, Set};
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +81,7 @@ impl LibraryAction for AddItemAction {
 		};
 
 		let item_id = uuid::Uuid::new_v4();
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 
 		// Resolve entry_uuid if this is a Path item
 		let entry_uuid = if let ItemType::Path { ref wing_path } = self.input.item_type {

@@ -1,6 +1,5 @@
 //! Library-related messages for sync setup and discovery
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -105,7 +104,7 @@ pub struct LibraryDiscoveryInfo {
 	pub id: Uuid,
 	pub name: String,
 	pub description: Option<String>,
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 	pub total_entries: u64,
 	pub total_locations: u64,
 	pub total_size_bytes: u64,

@@ -55,17 +55,17 @@ impl FacetBuilder {
 	}
 
 	/// Categorize date into ranges
-	fn categorize_date(&self, date: chrono::DateTime<chrono::Utc>) -> String {
-		let now = chrono::Utc::now();
+	fn categorize_date(&self, date: crate::timestamp::Timestamp) -> String {
+		let now = crate::timestamp::Timestamp::now();
 		let diff = now - date;
 
-		if diff.num_days() < 1 {
+		if diff.whole_days() < 1 {
 			"Today".to_string()
-		} else if diff.num_days() < 7 {
+		} else if diff.whole_days() < 7 {
 			"This week".to_string()
-		} else if diff.num_days() < 30 {
+		} else if diff.whole_days() < 30 {
 			"This month".to_string()
-		} else if diff.num_days() < 365 {
+		} else if diff.whole_days() < 365 {
 			"This year".to_string()
 		} else {
 			"Older".to_string()
@@ -147,7 +147,7 @@ pub(crate) mod facet_tests {
 	use super::*;
 	use crate::domain::{addressing::WingPath, file::File};
 	use crate::ops::indexing::{database_storage::EntryMetadata, state::EntryKind};
-	use chrono::{Duration, Utc};
+	use ::time::Duration;
 
 	pub(crate) fn result(name: &str, size: u64, age_days: i64) -> FileSearchResult {
 		let path = std::path::PathBuf::from(format!("/search/{name}"));
@@ -164,7 +164,8 @@ pub(crate) mod facet_tests {
 		};
 		let mut file = File::from_ephemeral(Uuid::new_v4(), &metadata, WingPath::local(path));
 		file.size = size;
-		file.modified_at = Utc::now() - Duration::days(age_days) - Duration::minutes(1);
+		file.modified_at =
+			crate::timestamp::Timestamp::now() - Duration::days(age_days) - Duration::minutes(1);
 		FileSearchResult {
 			file,
 			score: 1.0,

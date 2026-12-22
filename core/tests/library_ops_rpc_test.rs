@@ -435,8 +435,8 @@ async fn sync_queries_report_partners_activity_events_and_metrics() -> Result<()
 			"peer_id": peer,
 			"model_type": "entry",
 			"correlation_id": session,
-			"start_time": chrono::Utc::now() - chrono::Duration::hours(1),
-			"end_time": chrono::Utc::now() + chrono::Duration::hours(1),
+			"start_time": wing_core::timestamp::Timestamp::now() - ::time::Duration::hours(1),
+			"end_time": wing_core::timestamp::Timestamp::now() + ::time::Duration::hours(1),
 		}),
 	)
 	.await?;
@@ -452,8 +452,8 @@ async fn sync_queries_report_partners_activity_events_and_metrics() -> Result<()
 		&harness,
 		"query:sync.eventLog",
 		json!({
-			"start_time": chrono::Utc::now() - chrono::Duration::hours(3),
-			"end_time": chrono::Utc::now() - chrono::Duration::hours(2),
+			"start_time": wing_core::timestamp::Timestamp::now() - ::time::Duration::hours(3),
+			"end_time": wing_core::timestamp::Timestamp::now() - ::time::Duration::hours(2),
 		}),
 	)
 	.await?;
@@ -503,7 +503,7 @@ async fn sync_queries_report_partners_activity_events_and_metrics() -> Result<()
 		&harness,
 		"query:sync.metrics",
 		json!({
-			"since": chrono::Utc::now() - chrono::Duration::hours(1),
+			"since": wing_core::timestamp::Timestamp::now() - ::time::Duration::hours(1),
 			"peer_id": peer,
 			"model_type": "entry",
 		}),
@@ -1793,7 +1793,7 @@ async fn locations_are_suggested_indexed_on_demand_and_exported_with_media() -> 
 
 	// Media data found for the content is exported with it.
 	let db = harness.library.db().conn();
-	let now = chrono::Utc::now();
+	let now = wing_core::timestamp::Timestamp::now();
 	let image = entities::image_media_data::ActiveModel {
 		uuid: Set(Uuid::new_v4()),
 		width: Set(640),

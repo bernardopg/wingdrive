@@ -35,7 +35,7 @@ impl EventLogTestHarness {
 		TestConfigBuilder::new(temp_dir_alice.clone()).build()?;
 
 		// Create snapshot directory
-		let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+		let timestamp = wing_core::timestamp::Timestamp::now().format("%Y%m%d_%H%M%S");
 		let snapshot_dir = test_data_alice
 			.path()
 			.join("snapshots")
@@ -280,8 +280,8 @@ async fn test_event_retention_cleanup() -> anyhow::Result<()> {
 	let event_logger = sync_service.event_logger();
 
 	// Create a test event with old timestamp
-	use chrono::Utc;
-	let old_timestamp = Utc::now() - chrono::Duration::days(10);
+
+	let old_timestamp = wing_core::timestamp::Timestamp::now() - ::time::Duration::days(10);
 
 	// Insert old event directly
 	let stmt = Statement::from_sql_and_values(
@@ -308,7 +308,7 @@ async fn test_event_retention_cleanup() -> anyhow::Result<()> {
 	assert!(before_count > 0, "Test event should be inserted");
 
 	// Run cleanup (7-day retention)
-	let cutoff = Utc::now() - chrono::Duration::days(7);
+	let cutoff = wing_core::timestamp::Timestamp::now() - ::time::Duration::days(7);
 	let deleted = event_logger.cleanup_old_events(cutoff).await?;
 
 	tracing::info!(deleted, "Events deleted by cleanup");

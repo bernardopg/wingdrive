@@ -512,9 +512,12 @@ async fn status(lib: &Arc<Library>) -> Result<MirrorStatus> {
 				removed: g.files_deleted,
 				bytes: g.bytes_transferred,
 				started: g.started_at.to_rfc3339(),
-				elapsed_ms: (g.completed_at.unwrap_or_else(chrono::Utc::now) - g.started_at)
-					.num_milliseconds()
-					.max(0),
+				elapsed_ms: (g
+					.completed_at
+					.unwrap_or_else(crate::timestamp::Timestamp::now)
+					- g.started_at)
+					.whole_milliseconds()
+					.max(0) as i64,
 				receipt: receipts.get(&(id, g.id)).copied(),
 			})
 			.collect();

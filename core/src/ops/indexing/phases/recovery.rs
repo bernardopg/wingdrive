@@ -9,7 +9,6 @@ use std::{
 	time::SystemTime,
 };
 
-use chrono::{DateTime, Utc};
 use sea_orm::{
 	ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, FromQueryResult,
 	QueryFilter, Statement,
@@ -27,7 +26,7 @@ use crate::{
 #[derive(FromQueryResult)]
 struct Directory {
 	path: String,
-	parent_modified: DateTime<Utc>,
+	parent_modified: crate::timestamp::Timestamp,
 	children: String,
 }
 
@@ -39,7 +38,7 @@ struct Child {
 	extension: Option<String>,
 	kind: i32,
 	size: i64,
-	modified_at: DateTime<Utc>,
+	modified_at: crate::timestamp::Timestamp,
 	inode: Option<i64>,
 }
 
@@ -138,7 +137,7 @@ struct Verified {
 struct Edit {
 	id: i32,
 	old_size: i64,
-	old_modified: DateTime<Utc>,
+	old_modified: crate::timestamp::Timestamp,
 	file: DirEntry,
 }
 
@@ -241,7 +240,7 @@ impl Scan {
 		root: &Path,
 	) -> Result<bool, JobError> {
 		let db = ctx.library_db();
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		// Nine parameters per file stay under SQLite's older 999-variable limit.
 		const BATCH: usize = 96;
 		let mut deltas: HashMap<&Path, i64> = HashMap::new();
@@ -272,7 +271,7 @@ impl Scan {
 					parent.to_string_lossy().into_owned().into(),
 					name.to_string_lossy().into_owned().into(),
 					(file.size as i64).into(),
-					DateTime::<Utc>::from(modified).into(),
+					crate::timestamp::Timestamp::from(modified).into(),
 					(depth as i64).into(),
 				]);
 				let delta = file.size as i64 - edit.old_size;
@@ -366,7 +365,7 @@ impl Scan {
 
 fn verify(
 	dir: &Path,
-	parent_modified: DateTime<Utc>,
+	parent_modified: crate::timestamp::Timestamp,
 	children: Vec<Child>,
 ) -> Option<CheckedDirectory> {
 	let stamp = SystemTime::from(parent_modified);
@@ -481,8 +480,10 @@ mod tests {
 		let root = tempfile::tempdir().unwrap();
 		let nested = root.path().join("nested");
 		std::fs::create_dir(&nested).unwrap();
-		let root_time: DateTime<Utc> = root.path().metadata().unwrap().modified().unwrap().into();
-		let nested_time: DateTime<Utc> = nested.metadata().unwrap().modified().unwrap().into();
+		let root_time: crate::timestamp::Timestamp =
+			root.path().metadata().unwrap().modified().unwrap().into();
+		let nested_time: crate::timestamp::Timestamp =
+			nested.metadata().unwrap().modified().unwrap().into();
 		let snapshot = || {
 			Snapshot(HashMap::from([
 				(

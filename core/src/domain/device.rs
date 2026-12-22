@@ -3,7 +3,6 @@
 //! A Device represents a machine running WingDrive. This unifies the old
 //! concepts of Node, Device, and Instance into one clear model.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -80,16 +79,16 @@ pub struct Device {
 	pub is_online: bool,
 
 	/// Last time this device was seen
-	pub last_seen_at: DateTime<Utc>,
+	pub last_seen_at: crate::timestamp::Timestamp,
 
 	/// Whether sync is enabled for this device
 	pub sync_enabled: bool,
 
 	/// When this device was first added
-	pub created_at: DateTime<Utc>,
+	pub created_at: crate::timestamp::Timestamp,
 
 	/// When this device info was last updated
-	pub updated_at: DateTime<Utc>,
+	pub updated_at: crate::timestamp::Timestamp,
 
 	// --- Ephemeral fields (computed at query time, not persisted) ---
 	/// Whether this is the current device (computed)
@@ -243,7 +242,7 @@ impl Device {
 
 	/// Create a new device
 	pub fn new(name: String) -> Self {
-		let now = Utc::now();
+		let now = crate::timestamp::Timestamp::now();
 		let slug = Self::generate_slug(&name);
 		let system_info = detect_system_info();
 		Self {
@@ -294,20 +293,20 @@ impl Device {
 	/// Update network addresses
 	pub fn update_network_addresses(&mut self, addresses: Vec<String>) {
 		self.network_addresses = addresses;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark device as online
 	pub fn mark_online(&mut self) {
 		self.is_online = true;
-		self.last_seen_at = Utc::now();
-		self.updated_at = Utc::now();
+		self.last_seen_at = crate::timestamp::Timestamp::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Mark device as offline
 	pub fn mark_offline(&mut self) {
 		self.is_online = false;
-		self.updated_at = Utc::now();
+		self.updated_at = crate::timestamp::Timestamp::now();
 	}
 
 	/// Check if this is the current device

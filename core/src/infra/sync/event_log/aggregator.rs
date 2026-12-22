@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use tokio::sync::RwLock;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -26,7 +25,7 @@ struct BatchKey {
 struct PendingBatch {
 	model_counts: HashMap<String, u64>,
 	total_count: u64,
-	started_at: DateTime<Utc>,
+	started_at: crate::timestamp::Timestamp,
 	peer_id: Option<Uuid>,
 }
 
@@ -35,7 +34,7 @@ impl PendingBatch {
 		Self {
 			model_counts: HashMap::new(),
 			total_count: 0,
-			started_at: Utc::now(),
+			started_at: crate::timestamp::Timestamp::now(),
 			peer_id,
 		}
 	}
@@ -46,8 +45,8 @@ impl PendingBatch {
 	}
 
 	fn duration_ms(&self) -> u64 {
-		let duration = Utc::now().signed_duration_since(self.started_at);
-		duration.num_milliseconds().max(0) as u64
+		let duration = crate::timestamp::Timestamp::now().signed_duration_since(self.started_at);
+		duration.whole_milliseconds().max(0) as u64
 	}
 }
 
@@ -187,13 +186,13 @@ impl BatchAggregator {
 			interval.tick().await;
 
 			// Flush batches that are old enough
-			let now = Utc::now();
+			let now = crate::timestamp::Timestamp::now();
 			let mut batches = self.pending_batches.write().await;
 			let keys_to_flush: Vec<BatchKey> = batches
 				.iter()
 				.filter(|(_, batch)| {
 					now.signed_duration_since(batch.started_at)
-						>= chrono::Duration::from_std(self.config.flush_interval).unwrap()
+						>= ::time::Duration::try_from(self.config.flush_interval).unwrap()
 				})
 				.map(|(k, _)| k.clone())
 				.collect();

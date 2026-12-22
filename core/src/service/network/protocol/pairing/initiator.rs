@@ -89,7 +89,7 @@ impl PairingProtocolHandler {
 				remote_device_info: Some(device_info.clone()),
 				remote_public_key: Some(public_key.clone()),
 				shared_secret: None,
-				created_at: chrono::Utc::now(),
+				created_at: crate::timestamp::Timestamp::now(),
 			};
 
 			sessions.insert(session_id, session);

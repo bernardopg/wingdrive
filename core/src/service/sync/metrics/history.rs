@@ -1,7 +1,7 @@
 //! Time-series storage for sync metrics history
 
 use crate::service::sync::metrics::snapshot::SyncMetricsSnapshot;
-use chrono::{DateTime, Utc};
+
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -46,7 +46,10 @@ impl MetricsHistory {
 	}
 
 	/// Get snapshots since a specific time
-	pub async fn get_snapshots_since(&self, since: DateTime<Utc>) -> Vec<SyncMetricsSnapshot> {
+	pub async fn get_snapshots_since(
+		&self,
+		since: crate::timestamp::Timestamp,
+	) -> Vec<SyncMetricsSnapshot> {
 		let snapshots = self.snapshots.read().await;
 		snapshots
 			.iter()
@@ -58,8 +61,8 @@ impl MetricsHistory {
 	/// Get snapshots in a time range
 	pub async fn get_snapshots_range(
 		&self,
-		start: DateTime<Utc>,
-		end: DateTime<Utc>,
+		start: crate::timestamp::Timestamp,
+		end: crate::timestamp::Timestamp,
 	) -> Vec<SyncMetricsSnapshot> {
 		let snapshots = self.snapshots.read().await;
 		snapshots
@@ -143,7 +146,7 @@ mod tests {
 	use super::*;
 	use crate::service::sync::metrics::types::SyncMetrics;
 
-	async fn snapshot_at(timestamp: DateTime<Utc>) -> SyncMetricsSnapshot {
+	async fn snapshot_at(timestamp: crate::timestamp::Timestamp) -> SyncMetricsSnapshot {
 		let mut snapshot =
 			SyncMetricsSnapshot::from_metrics(&Arc::new(SyncMetrics::default())).await;
 		snapshot.timestamp = timestamp;
@@ -158,21 +161,21 @@ mod tests {
 		assert!(history.get_latest_snapshot().await.is_none());
 		assert!(history.get_oldest_snapshot().await.is_none());
 
-		let base = Utc::now();
+		let base = crate::timestamp::Timestamp::now();
 		for minutes in 0..5 {
 			history
-				.add_snapshot(snapshot_at(base + chrono::Duration::minutes(minutes)).await)
+				.add_snapshot(snapshot_at(base + ::time::Duration::minutes(minutes)).await)
 				.await;
 		}
 
 		assert_eq!(history.len().await, 3);
 		assert_eq!(
 			history.get_oldest_snapshot().await.unwrap().timestamp,
-			base + chrono::Duration::minutes(2)
+			base + ::time::Duration::minutes(2)
 		);
 		assert_eq!(
 			history.get_latest_snapshot().await.unwrap().timestamp,
-			base + chrono::Duration::minutes(4)
+			base + ::time::Duration::minutes(4)
 		);
 		assert_eq!(history.get_all_snapshots().await.len(), 3);
 
@@ -185,29 +188,29 @@ mod tests {
 		let history = MetricsHistory::default();
 		assert_eq!(history.capacity(), 1000);
 
-		let base = Utc::now();
+		let base = crate::timestamp::Timestamp::now();
 		for minutes in [0, 10, 20, 30] {
 			history
-				.add_snapshot(snapshot_at(base + chrono::Duration::minutes(minutes)).await)
+				.add_snapshot(snapshot_at(base + ::time::Duration::minutes(minutes)).await)
 				.await;
 		}
 
 		let since = history
-			.get_snapshots_since(base + chrono::Duration::minutes(10))
+			.get_snapshots_since(base + ::time::Duration::minutes(10))
 			.await;
 		assert_eq!(since.len(), 3);
 
 		// Both range ends are inclusive.
 		let range = history
 			.get_snapshots_range(
-				base + chrono::Duration::minutes(10),
-				base + chrono::Duration::minutes(20),
+				base + ::time::Duration::minutes(10),
+				base + ::time::Duration::minutes(20),
 			)
 			.await;
 		assert_eq!(range.len(), 2);
 
 		let none = history
-			.get_snapshots_since(base + chrono::Duration::hours(1))
+			.get_snapshots_since(base + ::time::Duration::hours(1))
 			.await;
 		assert!(none.is_empty());
 	}

@@ -428,11 +428,12 @@ async fn expired_records_take_their_stashed_files_with_them() {
 	let db = harness.library.jobs().database().conn();
 
 	// Nothing is old enough yet.
-	let week_ago = chrono::Utc::now() - chrono::Duration::days(journal::RETENTION_DAYS);
+	let week_ago =
+		wing_core::timestamp::Timestamp::now() - ::time::Duration::days(journal::RETENTION_DAYS);
 	assert_eq!(journal::purge_expired(db, week_ago).await, 0);
 	assert_eq!(pending(&harness, job).await, 2);
 
-	let later = chrono::Utc::now() + chrono::Duration::seconds(1);
+	let later = wing_core::timestamp::Timestamp::now() + ::time::Duration::seconds(1);
 	assert_eq!(journal::purge_expired(db, later).await, 2);
 	assert_eq!(names(&root.join("dest")).await, ["report.txt"]);
 	assert_eq!(read(&root.join("dest/report.txt")).await, "new");

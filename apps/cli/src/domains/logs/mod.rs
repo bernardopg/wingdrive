@@ -6,7 +6,6 @@ pub use args::*;
 
 use crate::context::Context;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 
 /// Run logs command
 pub async fn run(ctx: &Context, cmd: LogsCmd) -> Result<()> {
@@ -146,7 +145,7 @@ fn level_matches(log_level: &str, filter_level: &str) -> bool {
 }
 
 /// Format timestamp based on user preference
-fn format_timestamp(timestamp: DateTime<Utc>, show_timestamps: bool) -> String {
+fn format_timestamp(timestamp: wing_core::timestamp::Timestamp, show_timestamps: bool) -> String {
 	if show_timestamps {
 		format!("[{}] ", timestamp.format("%H:%M:%S%.3f"))
 	} else {
@@ -171,7 +170,7 @@ async fn get_daemon_log_path(ctx: &Context) -> Result<std::path::PathBuf> {
 	let logs_dir = ctx.daemon_data_dir.join("logs");
 
 	// Check for today's log file first (with date suffix due to daily rotation)
-	let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+	let today = wing_core::timestamp::Timestamp::now().format("%Y-%m-%d");
 	let today_log = logs_dir.join(format!("daemon.log.{}", today));
 
 	if today_log.exists() {
@@ -402,7 +401,7 @@ mod tests {
 		let base = logs.join("daemon.log");
 		let today = logs.join(format!(
 			"daemon.log.{}",
-			chrono::Utc::now().format("%Y-%m-%d")
+			wing_core::timestamp::Timestamp::now().format("%Y-%m-%d")
 		));
 		std::fs::write(&base, "old").unwrap();
 		std::fs::write(&today, "today").unwrap();
@@ -476,17 +475,16 @@ mod tests {
 
 	#[test]
 	fn streamed_timestamps_show_utc_time_to_milliseconds() {
-		let timestamp = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05.123456Z")
-			.unwrap()
-			.with_timezone(&Utc);
+		let timestamp =
+			wing_core::timestamp::Timestamp::parse_from_rfc3339("2026-01-02T03:04:05.123456Z")
+				.unwrap();
 		assert_eq!(format_timestamp(timestamp, true), "[03:04:05.123] ");
 	}
 
 	#[test]
 	fn streamed_timestamps_can_be_hidden() {
-		let timestamp = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
-			.unwrap()
-			.with_timezone(&Utc);
+		let timestamp =
+			wing_core::timestamp::Timestamp::parse_from_rfc3339("2026-01-02T03:04:05Z").unwrap();
 		assert_eq!(format_timestamp(timestamp, false), "");
 	}
 }
