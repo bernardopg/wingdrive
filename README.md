@@ -64,7 +64,7 @@ browse, search and recognize across your own devices. No account, no telemetry, 
 | Arch Linux and derivatives | `yay -S wingdrive-bin` (stable), or `yay -S wingdrive-nightly` for every release including alpha, beta and rc |
 | Any Linux (x86_64) | AppImage, `.deb` or Flatpak bundle from [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | Windows 10 and 11 (x64) | `.exe` or `.msi` from [Releases](https://github.com/bernardopg/wingdrive/releases/latest). SmartScreen may warn when a build ships without Authenticode signing |
-| macOS (Apple silicon or Intel), preview | `.dmg` from [Releases](https://github.com/bernardopg/wingdrive/releases/latest). Not notarized yet: run `xattr -dr com.apple.quarantine /Applications/WingDrive.app` once after copying the app |
+| macOS (Apple silicon or Intel), preview | `brew install --cask bernardopg/wingdrive/wingdrive` or download the [DMG](https://github.com/bernardopg/wingdrive/releases/latest). Gatekeeper may block launch until Apple notarization. |
 | Android (ARM64) | APK from [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |
 | iPhone (iOS 18 or later), preview | Unsigned `.ipa` from [Releases](https://github.com/bernardopg/wingdrive/releases/latest), signed on the phone by [SideStore](https://sidestore.io) or AltStore with a free Apple ID ([guide](https://wingdrive.org/docs/installation/)) |
 | Headless server | `docker run -d -p 8080:8080 -v wingdrive-data:/data ghcr.io/bernardopg/wingdrive/server`, or the `wing-server` archive for Linux x86_64 from [Releases](https://github.com/bernardopg/wingdrive/releases/latest) |

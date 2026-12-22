@@ -46,3 +46,19 @@ not change.
 - [ ] `flatpak install flathub org.wingdrive.WingDrive` installs and starts the app and daemon
 - [ ] The app shows as verified on flathub.org
 - [ ] A new release reaches Flathub through the bot PR
+
+## 2026-12-21
+
+The [submission branch](https://github.com/bernardopg/flathub/tree/wingdrive)
+built from the verified 3.16.1 package for GNOME 51. AppStream validation,
+a local user installation, library resolution, CLI version, isolated daemon
+status and shutdown passed. The existing standalone bundle keeps its ID
+until migration of user data is verified. The candidate was uninstalled.
+
+The [submission checker](https://github.com/flathub/flathub/pull/11728)
+closed the PR for missing checklist items. The local GUI indexed 88 demo
+files on a mounted volume with host access restricted. A stale host mount
+caused volume detection to fail with the original permissions.
+Before resubmission, review the [source build and AI requirements](https://docs.flathub.org/docs/for-app-authors/requirements).
+The experimental Debian repack and AI-assisted manifest are unsuitable
+for submission. Domain verification remains pending.
