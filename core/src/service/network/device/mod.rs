@@ -87,6 +87,50 @@ pub enum DeviceState {
 	},
 }
 
+/// A paired device, and the pairing itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedPeer {
+	pub device_id: Uuid,
+	pub device_name: String,
+	pub node_id: EndpointId,
+	/// Differs between two pairings of the same device. A one-way digest of
+	/// the pairing's secret, so it can be stored next to a permission without
+	/// revealing the secret.
+	pub pairing_id: String,
+}
+
+impl PairedPeer {
+	/// The peer in `state`, unless it is only discovered, still pairing, or
+	/// paired with keys that expired.
+	fn from_state(device_id: Uuid, state: &DeviceState) -> Option<Self> {
+		let (DeviceState::Paired {
+			info, session_keys, ..
+		}
+		| DeviceState::Connected {
+			info, session_keys, ..
+		}
+		| DeviceState::Disconnected {
+			info, session_keys, ..
+		}) = state
+		else {
+			return None;
+		};
+		if session_keys.is_expired() {
+			return None;
+		}
+		let node_id: EndpointId = info.network_fingerprint.node_id.parse().ok()?;
+		let mut digest = blake3::Hasher::new_derive_key("wingdrive 2026-12 wingdrop trust pairing");
+		digest.update(node_id.as_bytes());
+		digest.update(&session_keys.shared_secret);
+		Some(Self {
+			device_id,
+			device_name: info.device_name.clone(),
+			node_id,
+			pairing_id: digest.finalize().to_hex().to_string(),
+		})
+	}
+}
+
 /// Reason for disconnection
 #[derive(Debug, Clone)]
 pub enum DisconnectionReason {

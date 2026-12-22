@@ -4,12 +4,14 @@ use super::{
 	device_messages::DeviceMessage, library_messages::LibraryMessage, ProtocolEvent,
 	ProtocolHandler,
 };
-use crate::service::network::{utils, NetworkingError, Result};
+use crate::service::network::{device::PairedPeer, utils, NetworkingError, Result};
+use crate::service::wingdrop::{self, WingdropMessage};
 use async_trait::async_trait;
 use iroh::{endpoint::Connection, Endpoint, EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -17,6 +19,20 @@ use uuid::Uuid;
 /// peer, and unpaired nodes may open messaging streams, so it is checked
 /// before the buffer is allocated.
 const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+
+/// How long a request waits for a connection, and then for its reply.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a Wingdrop request waits on a connection that was already open
+/// before it tries a new one. A phone that was suspended leaves a connection
+/// that looks open and never answers.
+const STALE_CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Starts the reason of every request that ran out of time.
+const TIMED_OUT: &str = "Request timed out";
+
+/// Waits between attempts to tell a sender its offer was accepted on arrival.
+const DECISION_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(8)];
 
 /// Basic messaging protocol handler
 pub struct MessagingProtocolHandler {
@@ -74,7 +90,7 @@ pub enum Message {
 	/// Library-related message
 	Library(LibraryMessage),
 	/// Wingdrop offer, decision or progress
-	Wingdrop(crate::service::wingdrop::WingdropMessage),
+	Wingdrop(WingdropMessage),
 	/// The sender's current description, or the end of its pairing
 	Device(DeviceMessage),
 }
@@ -718,15 +734,36 @@ impl MessagingProtocolHandler {
 	}
 
 	/// Sends a Wingdrop message to a node and returns its reply.
+	///
+	/// The receiver treats a repeated message as the same one, so a request
+	/// that gets no answer on an old connection is sent again on a new one.
 	pub async fn send_wingdrop_message(
 		&self,
 		node_id: EndpointId,
-		message: crate::service::wingdrop::WingdropMessage,
-	) -> Result<crate::service::wingdrop::WingdropMessage> {
-		match self
-			.send_request(node_id, Message::Wingdrop(message))
-			.await?
-		{
+		message: WingdropMessage,
+	) -> Result<WingdropMessage> {
+		let envelope = Message::Wingdrop(message);
+		let reply = match self.open_connection(node_id).await {
+			None => self.send_request(node_id, envelope).await,
+			Some(old) => {
+				match self
+					.send_request_once(node_id, &envelope, STALE_CONNECTION_TIMEOUT)
+					.await
+				{
+					Err(
+						NetworkingError::Transport(reason)
+						| NetworkingError::ConnectionFailed(reason),
+					) => {
+						tracing::debug!(%node_id, %reason, "No answer on the open connection, trying a new one");
+						self.forget_connection(node_id, &old).await;
+						self.send_request_once(node_id, &envelope, REQUEST_TIMEOUT)
+							.await
+					}
+					result => result,
+				}
+			}
+		};
+		match reply? {
 			Message::Wingdrop(reply) => Ok(reply),
 			_ => Err(NetworkingError::Protocol(
 				"Expected Wingdrop message in response".to_string(),
@@ -745,7 +782,7 @@ impl MessagingProtocolHandler {
 		message: DeviceMessage,
 	) -> Result<DeviceMessage> {
 		match self
-			.send_request_once(node_id, &Message::Device(message))
+			.send_request_once(node_id, &Message::Device(message), REQUEST_TIMEOUT)
 			.await?
 		{
 			Message::Device(reply) => Ok(reply),
@@ -775,6 +812,10 @@ impl MessagingProtocolHandler {
 				if let Err(error) = registry.forget_paired_device(from_device).await {
 					tracing::error!(device_id = %from_device, %error, "Failed to drop a pairing the peer removed");
 				}
+				drop(registry);
+				if let Some(context) = &self.context {
+					wingdrop::forget_device(context, from_device).await;
+				}
 				// Acknowledge even after a storage error: the device is
 				// already gone from memory, and the peer has nothing to retry.
 				Some(DeviceMessage::UnpairedAck)
@@ -791,46 +832,95 @@ impl MessagingProtocolHandler {
 	/// one), so a request that dies on a closed connection before any reply
 	/// is sent once more on a fresh one. Handlers treat repeats as no-ops.
 	async fn send_request(&self, node_id: EndpointId, envelope: Message) -> Result<Message> {
-		match self.send_request_once(node_id, &envelope).await {
+		match self
+			.send_request_once(node_id, &envelope, REQUEST_TIMEOUT)
+			.await
+		{
 			Err(NetworkingError::Transport(reason) | NetworkingError::ConnectionFailed(reason))
-				if !reason.contains("timed out") =>
+				if !reason.starts_with(TIMED_OUT) =>
 			{
 				tracing::debug!(%node_id, %reason, "Request lost with its connection, retrying");
 				self.connections.write().await.remove(&(
 					node_id,
 					crate::service::network::core::MESSAGING_ALPN.to_vec(),
 				));
-				self.send_request_once(node_id, &envelope).await
+				self.send_request_once(node_id, &envelope, REQUEST_TIMEOUT)
+					.await
 			}
 			result => result,
 		}
 	}
 
-	async fn send_request_once(&self, node_id: EndpointId, envelope: &Message) -> Result<Message> {
+	/// The cached messaging connection to a node, unless it is closed.
+	async fn open_connection(&self, node_id: EndpointId) -> Option<Connection> {
+		let alpn = crate::service::network::core::MESSAGING_ALPN;
+		self.connections
+			.read()
+			.await
+			.get(&(node_id, alpn.to_vec()))
+			.filter(|conn| conn.close_reason().is_none())
+			.cloned()
+	}
+
+	/// Stops reusing `old`, unless another connection took its place. It is
+	/// not closed: other streams may still be getting through.
+	async fn forget_connection(&self, node_id: EndpointId, old: &Connection) {
+		let key = (
+			node_id,
+			crate::service::network::core::MESSAGING_ALPN.to_vec(),
+		);
+		let mut connections = self.connections.write().await;
+		if connections
+			.get(&key)
+			.is_some_and(|conn| conn.stable_id() == old.stable_id())
+		{
+			connections.remove(&key);
+		}
+	}
+
+	async fn send_request_once(
+		&self,
+		node_id: EndpointId,
+		envelope: &Message,
+		reply_timeout: Duration,
+	) -> Result<Message> {
 		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-		use tokio::time::{timeout, Duration};
+		use tokio::time::timeout;
 
 		// Get or create cached connection
 		let endpoint = self.endpoint.as_ref().ok_or_else(|| {
 			NetworkingError::ConnectionFailed("No endpoint available".to_string())
 		})?;
 
+		let msg_data = serde_json::to_vec(envelope).map_err(NetworkingError::Serialization)?;
+		if msg_data.len() > MAX_MESSAGE_SIZE {
+			return Err(NetworkingError::Protocol(format!(
+				"Message of {} bytes exceeds the {} byte limit",
+				msg_data.len(),
+				MAX_MESSAGE_SIZE
+			)));
+		}
+
 		let logger: Arc<dyn utils::NetworkLogger> = Arc::new(utils::SilentLogger);
 		let alpn = crate::service::network::core::MESSAGING_ALPN;
-		let cached = self
-			.connections
-			.read()
-			.await
-			.get(&(node_id, alpn.to_vec()))
-			.is_some_and(|conn| conn.close_reason().is_none());
-		let conn = utils::get_or_create_connection(
-			self.connections.clone(),
-			endpoint,
-			node_id,
-			alpn,
-			&logger,
+		let cached = self.open_connection(node_id).await.is_some();
+		let conn = timeout(
+			REQUEST_TIMEOUT,
+			utils::get_or_create_connection(
+				self.connections.clone(),
+				endpoint,
+				node_id,
+				alpn,
+				&logger,
+			),
 		)
-		.await?;
+		.await
+		.map_err(|_| {
+			NetworkingError::ConnectionFailed(format!(
+				"{TIMED_OUT}: no connection after {}s",
+				REQUEST_TIMEOUT.as_secs()
+			))
+		})??;
 		// The peer caches this connection and sends its own requests (a Wingdrop
 		// decision, a library request) on it, so accept streams on it as on any
 		// incoming connection. Without this, those requests time out.
@@ -844,31 +934,29 @@ impl MessagingProtocolHandler {
 			}
 		}
 
-		// Create new stream on existing connection
-		let (mut send, mut recv) = conn.open_bi().await.map_err(|e| {
-			NetworkingError::ConnectionFailed(format!("Failed to open stream: {}", e))
-		})?;
+		// Sending is timed too: a peer that stopped reading blocks the writes.
+		let exchange = timeout(reply_timeout, async {
+			// Create new stream on existing connection
+			let (mut send, mut recv) = conn.open_bi().await.map_err(|e| {
+				NetworkingError::ConnectionFailed(format!("Failed to open stream: {}", e))
+			})?;
 
-		let msg_data =
-			serde_json::to_vec(envelope).map_err(|e| NetworkingError::Serialization(e))?;
+			// Send with length prefix
+			let len = msg_data.len() as u32;
+			send.write_all(&len.to_be_bytes())
+				.await
+				.map_err(|e| NetworkingError::Transport(format!("Failed to send length: {}", e)))?;
+			send.write_all(&msg_data)
+				.await
+				.map_err(|e| NetworkingError::Transport(format!("Failed to send data: {}", e)))?;
 
-		// Send with length prefix
-		let len = msg_data.len() as u32;
-		send.write_all(&len.to_be_bytes())
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to send length: {}", e)))?;
-		send.write_all(&msg_data)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to send data: {}", e)))?;
+			// Properly close stream (Iroh best practice)
+			send.finish().map_err(|e| {
+				NetworkingError::Transport(format!("Failed to finish stream: {}", e))
+			})?;
 
-		// Properly close stream (Iroh best practice)
-		send.finish()
-			.map_err(|e| NetworkingError::Transport(format!("Failed to finish stream: {}", e)))?;
+			tracing::debug!("Message sent, waiting for response...");
 
-		tracing::debug!("Message sent, waiting for response...");
-
-		// Read response with timeout
-		let result = timeout(Duration::from_secs(30), async {
 			let mut len_buf = [0u8; 4];
 			recv.read_exact(&mut len_buf).await.map_err(|e| {
 				NetworkingError::Transport(format!("Failed to read response length: {}", e))
@@ -891,69 +979,104 @@ impl MessagingProtocolHandler {
 		})
 		.await;
 
-		let resp_buf = match result {
-			Ok(Ok(buf)) => buf,
-			Ok(Err(e)) => return Err(e),
-			Err(_) => {
-				return Err(NetworkingError::Transport(
-					"Request timed out after 30s".to_string(),
-				))
-			}
-		};
+		let resp_buf = exchange.map_err(|_| {
+			NetworkingError::Transport(format!("{TIMED_OUT} after {}s", reply_timeout.as_secs()))
+		})??;
 
 		serde_json::from_slice(&resp_buf).map_err(NetworkingError::Serialization)
 	}
 
 	/// Handles a Wingdrop message from an authenticated device and returns
-	/// the serialized reply.
+	/// the serialized reply. `peer` is `None` when the device is not paired.
 	async fn handle_wingdrop_message(
 		&self,
-		from_device: Uuid,
-		message: crate::service::wingdrop::WingdropMessage,
+		peer: Option<PairedPeer>,
+		message: WingdropMessage,
 	) -> Vec<u8> {
-		use crate::service::wingdrop::{self, WingdropMessage};
+		let drop_id = wingdrop_id(&message);
+		let reply = match (peer, self.context.as_ref()) {
+			(None, _) => Err("Unknown device"),
+			(_, None) => Err("This device is not ready to receive files"),
+			(Some(peer), Some(context)) => self.answer_wingdrop(context, peer, message).await,
+		}
+		.unwrap_or_else(|reason| WingdropMessage::Rejected {
+			drop_id,
+			reason: reason.to_string(),
+		});
+		serde_json::to_vec(&Message::Wingdrop(reply)).unwrap_or_default()
+	}
 
-		let reply = match self.context.as_ref() {
-			None => WingdropMessage::Rejected {
-				drop_id: wingdrop_id(&message),
-				reason: "This device is not ready to receive files".to_string(),
-			},
-			Some(context) => {
-				let config = crate::config::AppConfig::load_from(&context.data_dir)
-					.map(|c| c.wingdrop)
-					.unwrap_or_default();
-				if matches!(message, WingdropMessage::Offer(_)) && !config.enabled {
-					WingdropMessage::Rejected {
-						drop_id: wingdrop_id(&message),
-						reason: "This device is not accepting Wingdrop files".to_string(),
+	/// The reply to a Wingdrop message of a paired device, or why there is none.
+	async fn answer_wingdrop(
+		&self,
+		context: &Arc<crate::context::CoreContext>,
+		peer: PairedPeer,
+		message: WingdropMessage,
+	) -> std::result::Result<WingdropMessage, &'static str> {
+		let device_id = peer.device_id;
+		let is_offer = matches!(message, WingdropMessage::Offer(_));
+		// Kept until the offer is handled, so a revocation that returned
+		// covers every offer after it.
+		let mut trusted = None;
+		let mut auto_accept = None;
+		if is_offer {
+			// The user may have turned Wingdrop off in a file that cannot be
+			// read now, so the defaults are no safe answer.
+			let config = crate::config::AppConfig::load_from(&context.data_dir)
+				.map_err(|error| {
+					tracing::error!(%error, "Refused a Wingdrop offer: the settings are unreadable");
+					"This device is not ready to receive files"
+				})?
+				.wingdrop;
+			if !config.enabled {
+				return Err("This device is not accepting Wingdrop files");
+			}
+			let mut skip_prompt = config.auto_accept;
+			if !skip_prompt {
+				match context.wingdrop.trust.read(&context.key_manager).await {
+					Ok(grants) => {
+						skip_prompt = grants.since(&peer).is_some();
+						trusted = Some(grants);
 					}
-				} else {
-					let is_offer = matches!(message, WingdropMessage::Offer(_));
-					let from_name = {
-						let registry = self.device_registry.read().await;
-						device_name(&registry, from_device)
-					};
-					let auto_accept = config
-						.auto_accept
-						.then(|| wingdrop::destination_root(config.destination.as_deref()));
-					let (reply, auto) = context.wingdrop.handle_message(
-						from_device,
-						from_name,
-						message,
-						&context.events,
-						auto_accept,
-					);
-					if is_offer && matches!(reply, WingdropMessage::OfferReceived { .. }) {
-						spawn_offer_expiry(context.clone());
+					Err(error) => {
+						tracing::warn!(%device_id, %error, "Could not read the Wingdrop trust list; asking the user")
 					}
-					if let Some(auto) = auto {
-						spawn_send_decision(context.clone(), auto);
-					}
-					reply
 				}
 			}
-		};
-		serde_json::to_vec(&Message::Wingdrop(reply)).unwrap_or_default()
+			auto_accept = skip_prompt.then(|| {
+				wingdrop::destination_root(config.destination.as_deref(), &context.data_dir)
+			});
+		}
+
+		let (state, events) = (context.wingdrop.clone(), context.events.clone());
+		let (reply, auto) = tokio::task::spawn_blocking(move || {
+			state.handle_message(device_id, peer.device_name, message, &events, auto_accept)
+		})
+		.await
+		.map_err(|error| {
+			tracing::error!(%error, "Handling a Wingdrop message failed");
+			"This device could not handle the request"
+		})?;
+		drop(trusted);
+
+		if is_offer {
+			// Unpaired while the offer was handled: end what it left behind.
+			let still_paired = self
+				.device_registry
+				.read()
+				.await
+				.paired_peer(device_id)
+				.is_some();
+			if !still_paired {
+				wingdrop::forget_device(context, device_id).await;
+				return Err("Unknown device");
+			}
+			wingdrop::spawn_sweeper(context);
+		}
+		if let Some(auto) = auto {
+			spawn_send_decision(context.clone(), auto);
+		}
+		Ok(reply)
 	}
 }
 
@@ -1055,38 +1178,28 @@ impl ProtocolHandler for MessagingProtocolHandler {
 							resp
 						}
 						Message::Wingdrop(drop_msg) => {
-							let device_id_opt = {
-								let registry = self.device_registry.read().await;
-								registry.get_device_by_node(remote_node_id)
-							};
-							match device_id_opt {
-								Some(device_id) => {
-									self.handle_wingdrop_message(device_id, drop_msg.clone())
-										.await
-								}
-								None => {
-									tracing::warn!(
-										"Received Wingdrop message from unknown node {}",
-										remote_node_id
-									);
-									serde_json::to_vec(&Message::Wingdrop(
-										crate::service::wingdrop::WingdropMessage::Rejected {
-											drop_id: wingdrop_id(drop_msg),
-											reason: "Unknown device".to_string(),
-										},
-									))
-									.unwrap_or_default()
-								}
+							let peer = self
+								.device_registry
+								.read()
+								.await
+								.paired_peer_by_node(remote_node_id);
+							if peer.is_none() {
+								tracing::warn!(
+									"Received Wingdrop message from unknown node {}",
+									remote_node_id
+								);
 							}
+							self.handle_wingdrop_message(peer, drop_msg.clone()).await
 						}
 						Message::Device(device_msg) => {
-							let device_id_opt = {
-								let registry = self.device_registry.read().await;
-								registry.get_device_by_node(remote_node_id)
-							};
-							match device_id_opt {
-								Some(device_id) => {
-									self.handle_device_message(device_id, device_msg.clone())
+							let peer = self
+								.device_registry
+								.read()
+								.await
+								.paired_peer_by_node(remote_node_id);
+							match peer {
+								Some(peer) => {
+									self.handle_device_message(peer.device_id, device_msg.clone())
 										.await
 								}
 								None => {
@@ -1162,7 +1275,8 @@ impl ProtocolHandler for MessagingProtocolHandler {
 			}
 			Message::Library(lib_msg) => self.handle_library_message(from_device, lib_msg).await,
 			Message::Wingdrop(drop_msg) => {
-				Ok(self.handle_wingdrop_message(from_device, drop_msg).await)
+				let peer = self.device_registry.read().await.paired_peer(from_device);
+				Ok(self.handle_wingdrop_message(peer, drop_msg).await)
 			}
 			Message::Device(device_msg) => {
 				Ok(self.handle_device_message(from_device, device_msg).await)
@@ -1191,8 +1305,8 @@ impl ProtocolHandler for MessagingProtocolHandler {
 	}
 }
 
-fn wingdrop_id(message: &crate::service::wingdrop::WingdropMessage) -> Uuid {
-	use crate::service::wingdrop::WingdropMessage::*;
+fn wingdrop_id(message: &WingdropMessage) -> Uuid {
+	use WingdropMessage::*;
 	match message {
 		Offer(offer) => offer.id,
 		OfferReceived { drop_id }
@@ -1204,55 +1318,20 @@ fn wingdrop_id(message: &crate::service::wingdrop::WingdropMessage) -> Uuid {
 	}
 }
 
-/// The name a paired device announced, for showing who sends an offer.
-fn device_name(
-	registry: &crate::service::network::device::DeviceRegistry,
-	device_id: Uuid,
-) -> String {
-	use crate::service::network::device::DeviceState;
-	match registry.get_device_state(device_id) {
-		Some(
-			DeviceState::Paired { info, .. }
-			| DeviceState::Connected { info, .. }
-			| DeviceState::Disconnected { info, .. },
-		) => info.device_name.clone(),
-		_ => device_id.to_string(),
-	}
-}
-
-/// Expires the offer if nobody answers in time, so its prompt closes.
-fn spawn_offer_expiry(context: Arc<crate::context::CoreContext>) {
-	use crate::service::wingdrop;
+/// Tells the sender an offer was accepted on arrival. The sender waits for it
+/// with nobody watching this device, so a lost connection is tried again.
+fn spawn_send_decision(context: Arc<crate::context::CoreContext>, auto: wingdrop::AutoAccepted) {
 	tokio::spawn(async move {
-		tokio::time::sleep(wingdrop::OFFER_TTL + std::time::Duration::from_secs(1)).await;
-		for offer in context.wingdrop.expire_pending() {
-			wingdrop::emit_status(&context.events, offer.id, wingdrop::WingdropStatus::Expired);
-		}
-	});
-}
-
-/// Tells the sender an offer was accepted on arrival.
-fn spawn_send_decision(
-	context: Arc<crate::context::CoreContext>,
-	auto: crate::service::wingdrop::AutoAccepted,
-) {
-	tokio::spawn(async move {
-		let destinations = auto
-			.destinations
-			.iter()
-			.map(|p| p.to_string_lossy().into_owned())
-			.collect();
-		if let Err(error) = crate::service::wingdrop::send_decision(
+		if let Err(error) = wingdrop::confirm_accepted(
 			&context,
 			auto.device_id,
 			auto.drop_id,
-			true,
-			destinations,
+			&auto.destinations,
+			&DECISION_RETRIES,
 		)
 		.await
 		{
 			tracing::warn!(drop_id = %auto.drop_id, %error, "Could not send an automatic Wingdrop decision");
-			context.wingdrop.cancel_incoming(auto.drop_id, None);
 		}
 	});
 }
@@ -1583,8 +1662,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn wingdrop_messages_are_rejected_without_a_known_sender_or_context() {
-		use crate::service::wingdrop::WingdropMessage;
-
 		let peer = handler_with_paired_device().await;
 		let drop_id = Uuid::new_v4();
 		let message = Message::Wingdrop(WingdropMessage::Cancelled {
@@ -1609,6 +1686,188 @@ mod tests {
 			reply,
 			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason }))
 				if id == drop_id && reason.contains("not ready")
+		));
+	}
+
+	/// Attaches a core that receives into `<dir>/inbox`.
+	fn with_core(peer: &mut Peer) -> Arc<crate::context::CoreContext> {
+		let context = wingdrop::tests::context_receiving_in(peer._dir.path());
+		Arc::get_mut(&mut peer.handler)
+			.unwrap()
+			.set_context(context.clone());
+		context
+	}
+
+	async fn offer(peer: &Peer, name: &str) -> (Uuid, Option<Message>) {
+		let offer = wingdrop::tests::offer_of(name, 3);
+		let id = offer.id;
+		let message = Message::Wingdrop(WingdropMessage::Offer(offer));
+		(id, exchange(&peer.handler, peer.node_id, &message).await)
+	}
+
+	#[tokio::test]
+	async fn only_the_trusted_pairing_skips_the_prompt() {
+		let mut peer = handler_with_paired_device().await;
+		let context = with_core(&mut peer);
+		let inbox = peer._dir.path().join("inbox");
+		let paired = |id| {
+			let registry = peer.registry.clone();
+			async move { registry.read().await.paired_peer(id).unwrap() }
+		};
+		let is_auto = |id: Uuid| {
+			let drops = context.wingdrop.incoming_drops();
+			let drop = drops.iter().find(|drop| drop.offer.id == id).unwrap();
+			drop.offer.auto_accepted
+		};
+
+		let (first, reply) = offer(&peer, "first.txt").await;
+		assert!(matches!(
+			reply,
+			Some(Message::Wingdrop(WingdropMessage::OfferReceived { drop_id })) if drop_id == first
+		));
+		assert!(!is_auto(first));
+		assert!(!inbox.exists());
+
+		let trusted = paired(peer.device_id).await;
+		context
+			.wingdrop
+			.trust
+			.set(&context.key_manager, &trusted, true)
+			.await
+			.unwrap();
+		let (second, _) = offer(&peer, "second.txt").await;
+		assert!(is_auto(second));
+		assert!(inbox.join("second.txt").exists());
+
+		// The same device ID under other keys is not the trusted pairing.
+		let info = match peer.registry.read().await.get_device_state(peer.device_id) {
+			Some(DeviceState::Paired { info, .. }) => info.clone(),
+			other => panic!("{other:?}"),
+		};
+		peer.registry
+			.write()
+			.await
+			.complete_pairing(
+				peer.device_id,
+				info,
+				SessionKeys::from_shared_secret(vec![9; 32]),
+				None,
+				PairingType::Direct,
+				None,
+				None,
+			)
+			.await
+			.unwrap();
+		let (third, _) = offer(&peer, "third.txt").await;
+		assert!(!is_auto(third));
+
+		// Turned off, even a trusted device is refused.
+		let renewed = paired(peer.device_id).await;
+		context
+			.wingdrop
+			.trust
+			.set(&context.key_manager, &renewed, true)
+			.await
+			.unwrap();
+		let mut config = crate::config::AppConfig::load_from(&context.data_dir).unwrap();
+		config.wingdrop.enabled = false;
+		config.save().unwrap();
+		let (_, reply) = offer(&peer, "fourth.txt").await;
+		assert!(matches!(
+			reply,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { reason, .. }))
+				if reason.contains("not accepting")
+		));
+
+		// Settings that cannot be read are no permission either.
+		std::fs::write(context.data_dir.join("wingdrive.json"), "{").unwrap();
+		let (_, reply) = offer(&peer, "fifth.txt").await;
+		assert!(matches!(
+			reply,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { .. }))
+		));
+		assert!(!inbox.join("fifth.txt").exists());
+	}
+
+	#[tokio::test]
+	async fn a_device_that_is_still_pairing_cannot_offer_or_unpair() {
+		let mut peer = handler_with_paired_device().await;
+		let context = with_core(&mut peer);
+		let node = iroh::SecretKey::generate().public();
+		// A device that pairs may claim any ID, even one that is taken.
+		peer.registry
+			.write()
+			.await
+			.start_pairing(
+				Uuid::new_v4(),
+				node,
+				Uuid::new_v4(),
+				EndpointAddr::new(node),
+			)
+			.unwrap();
+		let message = Message::Wingdrop(WingdropMessage::Offer(wingdrop::tests::offer_of("a", 1)));
+		assert!(matches!(
+			exchange(&peer.handler, node, &message).await,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { reason, .. }))
+				if reason == "Unknown device"
+		));
+		assert!(context.wingdrop.incoming_drops().is_empty());
+		assert!(exchange(
+			&peer.handler,
+			node,
+			&Message::Device(DeviceMessage::Unpaired)
+		)
+		.await
+		.is_none());
+	}
+
+	#[tokio::test]
+	async fn an_unpairing_peer_loses_its_trust_and_its_drops() {
+		let mut peer = handler_with_paired_device().await;
+		let context = with_core(&mut peer);
+		let trusted = peer
+			.registry
+			.read()
+			.await
+			.paired_peer(peer.device_id)
+			.unwrap();
+		let trust = &context.wingdrop.trust;
+		trust
+			.set(&context.key_manager, &trusted, true)
+			.await
+			.unwrap();
+		offer(&peer, "a.txt").await;
+		let reserved = peer._dir.path().join("inbox/a.txt");
+		assert!(reserved.exists());
+		let mut events = context.events.subscribe();
+
+		exchange(
+			&peer.handler,
+			peer.node_id,
+			&Message::Device(DeviceMessage::Unpaired),
+		)
+		.await;
+
+		assert!(!reserved.exists());
+		assert!(trust
+			.read(&context.key_manager)
+			.await
+			.unwrap()
+			.since(&trusted)
+			.is_none());
+		let mut told = false;
+		while let Ok(event) = events.try_recv() {
+			told |= matches!(
+				event,
+				crate::infra::event::Event::WingdropTrustChanged { device_id, auto_accept: false }
+					if device_id == peer.device_id
+			);
+		}
+		assert!(told);
+		let (_, reply) = offer(&peer, "b.txt").await;
+		assert!(matches!(
+			reply,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { .. }))
 		));
 	}
 
@@ -1652,8 +1911,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn direct_requests_dispatch_every_message_kind() {
-		use crate::service::wingdrop::WingdropMessage;
-
 		let peer = handler_with_paired_device().await;
 		let handler = &peer.handler;
 		let from = peer.device_id;
@@ -1795,8 +2052,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn sending_without_an_endpoint_fails_fast() {
-		use crate::service::wingdrop::WingdropMessage;
-
 		let peer = handler_with_paired_device().await;
 		let node = peer.node_id;
 		assert!(peer

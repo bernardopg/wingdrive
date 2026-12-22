@@ -135,6 +135,16 @@ pub enum WingdropCmd {
 	Decline { drop_id: Uuid },
 	/// Stop a drop this device is receiving
 	Cancel { drop_id: Uuid },
+	/// List drops waiting, arriving and recently ended on this device
+	Incoming,
+	/// List paired devices and which have permission to skip the prompt
+	Peers,
+	/// Let one paired device skip the prompt, until `untrust` or until the
+	/// devices are unpaired
+	Trust { device_id: Uuid },
+	/// Remove the permission of one device; the global `wingdrop-auto-accept`
+	/// setting still applies to it
+	Untrust { device_id: Uuid },
 }
 
 #[derive(Args, Debug, Clone)]

@@ -1,6 +1,206 @@
 use super::super::*;
-use crate::service::network::{protocol::ProtocolHandler, utils::SilentLogger};
+use crate::service::network::{
+	device::registry::tests::{pair_stale_phone, test_registry},
+	protocol::ProtocolHandler,
+	utils::SilentLogger,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+
+/// Gives the handler a registry with one paired device. Returns its ID and
+/// node, and the folder that has to outlive the registry.
+async fn pair(handler: &mut FileTransferProtocolHandler) -> (Uuid, EndpointId, tempfile::TempDir) {
+	let (mut registry, dir) = test_registry();
+	let (device_id, node) = pair_stale_phone(&mut registry).await;
+	handler.set_device_registry(Arc::new(tokio::sync::RwLock::new(registry)));
+	(device_id, node, dir)
+}
+
+/// Pushes `data` as `node`, declaring `declared` bytes, and returns the
+/// answer to its completion, if the stream lived that long.
+async fn push(
+	handler: &FileTransferProtocolHandler,
+	node: EndpointId,
+	destination: &Path,
+	data: &[u8],
+	declared: u64,
+) -> Option<FileTransferMessage> {
+	let id = Uuid::new_v4();
+	let hash = blake3::hash(data);
+	let mut frames = Vec::new();
+	for message in [
+		FileTransferMessage::TransferRequest {
+			transfer_id: id,
+			file_metadata: FileMetadata {
+				name: "file".into(),
+				size: declared,
+				modified: None,
+				is_directory: false,
+				checksum: Some("é".repeat(20)),
+				mime_type: None,
+			},
+			transfer_mode: TransferMode::TrustedCopy,
+			chunk_size: 64 * 1024,
+			total_chunks: 1,
+			destination_path: destination.to_string_lossy().into_owned(),
+		},
+		FileTransferMessage::FileChunk {
+			transfer_id: id,
+			chunk_index: 0,
+			data: data.to_vec(),
+			nonce: [0; 12],
+			chunk_checksum: *hash.as_bytes(),
+		},
+		FileTransferMessage::TransferComplete {
+			transfer_id: id,
+			final_checksum: hash.to_hex().to_string(),
+			total_bytes: data.len() as u64,
+		},
+	] {
+		let bytes = rmp_serde::to_vec(&message).unwrap();
+		frames.push(0);
+		frames.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+		frames.extend_from_slice(&bytes);
+	}
+	exchange(handler, node, &frames).await
+}
+
+/// Sends raw bytes over one stream and returns the first reply.
+async fn exchange(
+	handler: &FileTransferProtocolHandler,
+	node: EndpointId,
+	bytes: &[u8],
+) -> Option<FileTransferMessage> {
+	let (mut client, server) = tokio::io::duplex(1024 * 1024);
+	let (server_read, server_write) = tokio::io::split(server);
+	client.write_all(bytes).await.unwrap();
+	client.shutdown().await.unwrap();
+	handler
+		.handle_stream(Box::new(server_write), Box::new(server_read), node)
+		.await;
+	let mut reply = Vec::new();
+	client.read_to_end(&mut reply).await.unwrap();
+	(!reply.is_empty()).then(|| rmp_serde::from_slice(&reply[5..]).unwrap())
+}
+
+fn error_text(reply: Option<FileTransferMessage>) -> String {
+	match reply {
+		Some(FileTransferMessage::TransferError { message, .. }) => message,
+		other => panic!("expected an error, got {other:?}"),
+	}
+}
+
+#[tokio::test]
+async fn unpaired_nodes_can_neither_write_nor_read() {
+	let root = tempfile::tempdir().unwrap();
+	let allowed = root.path().canonicalize().unwrap();
+	let secret = allowed.join("secret.txt");
+	tokio::fs::write(&secret, b"secret").await.unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let stranger = iroh::SecretKey::generate().public();
+	let pull = {
+		let bytes = rmp_serde::to_vec(&FileTransferMessage::PullRequest {
+			transfer_id: Uuid::new_v4(),
+			source_path: secret,
+			requested_by: Uuid::new_v4(),
+		})
+		.unwrap();
+		let mut frame = vec![0];
+		frame.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+		frame.extend_from_slice(&bytes);
+		frame
+	};
+
+	// Without a registry nobody can be recognized, so nobody is served.
+	let planted = allowed.join("planted.txt");
+	assert!(push(&handler, stranger, &planted, b"x", 1).await.is_none());
+	let (_, phone, _dir) = pair(&mut handler).await;
+	assert!(push(&handler, stranger, &planted, b"x", 1).await.is_none());
+	assert!(exchange(&handler, stranger, &pull).await.is_none());
+	assert!(!planted.exists());
+
+	assert!(matches!(
+		exchange(&handler, phone, &pull).await,
+		Some(FileTransferMessage::PullResponse { accepted: true, .. })
+	));
+}
+
+#[tokio::test]
+async fn oversized_frames_and_chunks_past_the_declared_size_are_refused() {
+	let root = tempfile::tempdir().unwrap();
+	let allowed = root.path().canonicalize().unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _dir) = pair(&mut handler).await;
+
+	let mut frame = vec![0];
+	frame.extend_from_slice(&u32::MAX.to_be_bytes());
+	assert!(exchange(&handler, phone, &frame).await.is_none());
+
+	let destination = allowed.join("file");
+	let error = error_text(push(&handler, phone, &destination, b"12345", 4).await);
+	assert!(error.contains("past the declared size"), "{error}");
+	assert!(!destination.exists());
+}
+
+#[tokio::test]
+async fn an_accepted_drop_limits_its_sender_even_inside_a_location() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path().canonicalize().unwrap();
+	let context = crate::service::wingdrop::tests::context_receiving_in(&root);
+	let inbox = root.join("inbox");
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_context(context.clone());
+	let (device_id, phone, _registry_dir) = pair(&mut handler).await;
+	let drops = &context.wingdrop;
+	let accept = |name: &str| {
+		let offer = drops
+			.receive_offer(
+				crate::service::wingdrop::tests::offer_of(name, 3),
+				device_id,
+				"phone".into(),
+			)
+			.unwrap();
+		let (_, destinations) = drops.accept(offer.id, &inbox).unwrap();
+		(offer.id, destinations[0].clone())
+	};
+
+	let (first, path) = accept("a.txt");
+	// The inbox is a library location too, which alone would allow the rest.
+	handler.set_allowed_paths(vec![inbox.clone()]);
+	let error = error_text(push(&handler, phone, &path, b"1234", 4).await);
+	assert!(error.contains("larger than offered"), "{error}");
+	assert!(matches!(
+		push(&handler, phone, &path, b"123", 3).await,
+		Some(FileTransferMessage::TransferFinalAck { .. })
+	));
+	assert_eq!(std::fs::read(&path).unwrap(), b"123");
+	let error = error_text(push(&handler, phone, &path, b"456", 3).await);
+	assert!(error.contains("already received"), "{error}");
+	assert_eq!(drops.finish(first, device_id, &[]).unwrap(), [path.clone()]);
+
+	// A file that appears at the reserved name is kept.
+	let (_, path) = accept("b.txt");
+	std::fs::write(&path, "mine").unwrap();
+	error_text(push(&handler, phone, &path, b"123", 3).await);
+	assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+
+	// After a cancel the location does not let the sender in again.
+	let (third, path) = accept("c.txt");
+	assert!(drops.cancel_incoming(third, None, None));
+	let error = error_text(push(&handler, phone, &path, b"123", 3).await);
+	assert!(error.contains("cancelled"), "{error}");
+	assert!(!path.exists());
+	crate::service::network::protocol::staged_receive::tests::eventually(
+		"the partials to go",
+		|| {
+			std::fs::read_dir(&inbox)
+				.unwrap()
+				.all(|entry| !staged_receive::is_staging_name(&entry.unwrap().path()))
+		},
+	)
+	.await;
+}
 
 async fn send(stream: &mut DuplexStream, message: &FileTransferMessage) {
 	let bytes = rmp_serde::to_vec(message).unwrap();
@@ -26,11 +226,11 @@ async fn push_stream_writes_the_file_and_returns_the_final_acknowledgment() {
 	let root = tempfile::tempdir().unwrap();
 	let allowed = root.path().canonicalize().unwrap();
 	let destination = allowed.join("received.bin");
-	let handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
 	handler.set_allowed_paths(vec![allowed]);
+	let (_, node, _registry_dir) = pair(&mut handler).await;
 	let (mut client, server) = tokio::io::duplex(8192);
 	let (server_read, server_write) = tokio::io::split(server);
-	let node = iroh::SecretKey::generate().public();
 	let stream = handler.handle_stream(Box::new(server_write), Box::new(server_read), node);
 	let id = Uuid::new_v4();
 	let data = b"isolated file stream fixture";
@@ -102,7 +302,7 @@ async fn pull_stream_reports_metadata_chunks_and_the_full_checksum() {
 	let source = allowed.join("source.bin");
 	let payload = b"first chunk through last chunk";
 	tokio::fs::write(&source, payload).await.unwrap();
-	let handler = FileTransferProtocolHandler::new(
+	let mut handler = FileTransferProtocolHandler::new(
 		TransferConfig {
 			chunk_size: 8,
 			..TransferConfig::default()
@@ -110,9 +310,9 @@ async fn pull_stream_reports_metadata_chunks_and_the_full_checksum() {
 		Arc::new(SilentLogger),
 	);
 	handler.set_allowed_paths(vec![allowed]);
+	let (_, node, _registry_dir) = pair(&mut handler).await;
 	let (mut client, server) = tokio::io::duplex(8192);
 	let (server_read, server_write) = tokio::io::split(server);
-	let node = iroh::SecretKey::generate().public();
 	let stream = handler.handle_stream(Box::new(server_write), Box::new(server_read), node);
 	let id = Uuid::new_v4();
 	let exchange = async {

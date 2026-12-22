@@ -252,7 +252,8 @@ pub(crate) async fn sweep(journal_dir: &Path) {
 	}
 }
 
-fn is_staging_name(path: &Path) -> bool {
+/// Whether a file has the name this module gives its partials.
+pub(crate) fn is_staging_name(path: &Path) -> bool {
 	path.file_name()
 		.and_then(|name| name.to_str())
 		.and_then(|name| name.strip_prefix(".wing-part-"))

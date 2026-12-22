@@ -65,6 +65,57 @@ After approval, the receiver streams to a temporary file beside the chosen targe
 checks the byte count and BLAKE3 digest, then publishes without overwriting. Verify
 with `python3 scripts/tests/two_host_nearby.py HOST LOCAL_IPV4 REMOTE_IPV4`.
 
+## Wingdrop between paired devices
+
+A paired device sends an offer with the names and sizes of its files. The receiving device accepts or
+declines it, and the files land in its Wingdrop folder: Downloads on a computer, `<data dir>/Wingdrop` on a
+phone, or the folder set with `wingdrop_destination`. A computer without a Downloads folder uses `~/Wingdrop`.
+
+### Receive without a prompt
+
+Every paired device has to ask. To save everything one device sends, for example on a headless server:
+
+```bash
+wing network wingdrop peers
+wing network wingdrop trust <device-id>
+wing network wingdrop untrust <device-id>
+```
+
+The same switch is the `network.wingdrop.trust` action. Only a local client can turn it on. It is stored
+encrypted on this device, is never synced, and is tied to the keys of the pairing: when the devices are
+unpaired, or paired again, the device has to ask again. The `wingdrop_auto_accept` setting accepts every
+paired device and overrides these switches. `wingdrop_enabled: false` refuses every offer.
+
+Turning a device back to asking covers the offers that follow. To stop a drop that is already arriving, use
+`wing network wingdrop cancel <drop-id>`.
+
+### What a sender can write
+
+Accepting an offer, by hand or on arrival, gives the sender these rights and no others:
+
+- It writes only to the names reserved for that offer. A name that is taken gets a number, and a file that is
+  already there is never replaced.
+- It writes no more files or bytes than it offered for each item.
+- Paths that leave the reserved folder, and links inside it, are refused.
+- Its rights end when the drop finishes, is cancelled, or receives nothing for 30 minutes. An unanswered offer
+  expires after 5 minutes.
+
+If every file was verified but the final message never arrives, the receiver keeps the files and reports
+completion after one minute of silence. Unpairing also preserves those files. The missing message can still
+leave out empty subdirectories. A cancelled drop loses the files it wrote. Files that you put in its folder
+stay.
+
+When the folder cannot be prepared, for example on a full disk, an offer of a trusted device waits for an
+answer like any other.
+
+### Follow a drop
+
+The daemon sends the events `WingdropOffered`, `WingdropUpdated` and `WingdropTrustChanged`. A client that was
+closed or suspended reads `network.wingdrop.incoming`, which lists the drops that are waiting or arriving and
+the last 50 that ended since the daemon started.
+
+`WingdropOffered` carries `auto_accepted: true` when there is nothing to ask.
+
 ## Architecture
 
 The networking system manages all device-to-device communication through a single service that handles connections, protocols, and state management.

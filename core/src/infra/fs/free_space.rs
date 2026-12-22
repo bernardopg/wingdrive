@@ -39,6 +39,13 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
 			.unwrap_or_else(|| path.to_path_buf())
 	});
 
+	// Apps on phones cannot list the mounts, or see only the read-only system
+	// image at `/`, which always looks full.
+	#[cfg(unix)]
+	if cfg!(any(target_os = "android", target_os = "ios")) {
+		return statvfs_available_bytes(&target);
+	}
+
 	let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
 	available_bytes_on_mounts(
 		&target,
@@ -46,6 +53,26 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
 			.iter()
 			.map(|disk| (disk.mount_point(), disk.available_space())),
 	)
+}
+
+/// Free space for this user on the filesystem that holds an existing `path`.
+#[cfg(unix)]
+fn statvfs_available_bytes(path: &Path) -> Option<u64> {
+	use std::os::unix::ffi::OsStrExt;
+
+	let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+	let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+	// SAFETY: `path` is NUL-terminated and `stats` is valid for writes; it is
+	// read only after the call reports that it was filled.
+	let stats = unsafe {
+		if libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) != 0 {
+			return None;
+		}
+		stats.assume_init()
+	};
+	// The field widths differ between platforms.
+	#[allow(clippy::unnecessary_cast)]
+	Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
 }
 
 fn available_bytes_on_mounts<'a>(
@@ -155,6 +182,14 @@ mod tests {
 			),
 			Some(3_000)
 		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn reads_free_space_without_a_mount_list() {
+		let dir = tempfile::tempdir().unwrap();
+		assert!(statvfs_available_bytes(dir.path()).unwrap() > 0);
+		assert_eq!(statvfs_available_bytes(&dir.path().join("missing")), None);
 	}
 
 	#[test]

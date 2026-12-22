@@ -89,6 +89,7 @@ export const DEFAULT_EVENT_SUBSCRIPTION: EventVariant[] = [
 	// Wingdrop offers and their outcome
 	"WingdropOffered",
 	"WingdropUpdated",
+	"WingdropTrustChanged",
 ];
 
 /**

@@ -377,6 +377,11 @@ pub enum Event {
 		drop_id: Uuid,
 		status: crate::service::wingdrop::WingdropStatus,
 	},
+	/// Offers of a paired device are now accepted without asking, or no longer
+	WingdropTrustChanged {
+		device_id: Uuid,
+		auto_accept: bool,
+	},
 
 	// Integration events
 	/// A connected account changed: reconnected, disconnected, or needs reconnection.

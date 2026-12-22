@@ -29,12 +29,13 @@ use wing_core::ops::network::{
 	status::NetworkStatusQuery,
 	stop::{NetworkStopInput, NetworkStopOutput},
 	wingdrop::{
-		WingdropCancelInput, WingdropCancelOutput, WingdropPendingInput, WingdropRespondInput,
-		WingdropRespondOutput, WingdropSendInput,
+		WingdropCancelInput, WingdropCancelOutput, WingdropIncomingInput, WingdropPeer,
+		WingdropPeersInput, WingdropPendingInput, WingdropRespondInput, WingdropRespondOutput,
+		WingdropSendInput, WingdropTrustInput,
 	},
 	DeviceRevokeInput,
 };
-use wing_core::service::wingdrop::WingdropOffer;
+use wing_core::service::wingdrop::{WingdropIncoming, WingdropIncomingState, WingdropOffer};
 
 use self::args::*;
 
@@ -359,6 +360,48 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				}
 			});
 		}
+		WingdropCmd::Incoming => {
+			let drops: Vec<WingdropIncoming> = execute_core_query!(ctx, WingdropIncomingInput);
+			print_output!(ctx, &drops, |drops: &Vec<WingdropIncoming>| {
+				if drops.is_empty() {
+					println!("No drops.");
+				}
+				for drop in drops {
+					println!("{}", describe_drop(drop));
+					for destination in &drop.destinations {
+						println!("    {destination}");
+					}
+				}
+			});
+		}
+		WingdropCmd::Peers => {
+			let peers: Vec<WingdropPeer> = execute_core_query!(ctx, WingdropPeersInput);
+			print_output!(ctx, &peers, |peers: &Vec<WingdropPeer>| {
+				if peers.is_empty() {
+					println!("No paired devices.");
+				}
+				for peer in peers {
+					println!("{}", describe_peer(peer));
+				}
+				if !peers.is_empty() {
+					println!("{GLOBAL_AUTO_ACCEPT_NOTICE}");
+				}
+			});
+		}
+		WingdropCmd::Trust { device_id } | WingdropCmd::Untrust { device_id } => {
+			let auto_accept = matches!(cmd, WingdropCmd::Trust { .. });
+			let peer: WingdropPeer = execute_core_action!(
+				ctx,
+				WingdropTrustInput {
+					device_id,
+					auto_accept
+				}
+			);
+			print_output!(ctx, &peer, |peer: &WingdropPeer| {
+				println!("{}", describe_permission_change(peer));
+				println!("{GLOBAL_AUTO_ACCEPT_NOTICE}");
+			});
+		}
 		WingdropCmd::Cancel { drop_id } => {
 			let out: WingdropCancelOutput =
 				execute_core_action!(ctx, WingdropCancelInput { drop_id });
@@ -375,6 +418,63 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 		}
 	}
 	Ok(())
+}
+
+/// Printed with every per-device permission, as the setting overrides them and
+/// the daemon's answer does not carry it.
+const GLOBAL_AUTO_ACCEPT_NOTICE: &str = "Note: while the global setting wingdrop-auto-accept is true, every paired device skips the prompt. \
+	Check it with `wing settings show`; turn it off with `wing settings set --wingdrop-auto-accept false`.";
+
+fn describe_permission_change(peer: &WingdropPeer) -> String {
+	if peer.auto_accept {
+		format!(
+			"Permission granted: {} can send without asking. Undo with `wing network wingdrop untrust {}`.",
+			peer.device_name, peer.device_id
+		)
+	} else {
+		format!("Permission removed for {}.", peer.device_name)
+	}
+}
+
+fn describe_peer(peer: &WingdropPeer) -> String {
+	format!(
+		"{}  {} ({}): {}",
+		peer.device_id,
+		peer.device_name,
+		if peer.is_connected {
+			"connected"
+		} else {
+			"not connected"
+		},
+		match peer.auto_accept_since {
+			Some(since) => format!("permission granted on {}", since.format("%Y-%m-%d")),
+			None => "no permission of its own".to_string(),
+		}
+	)
+}
+
+fn describe_drop(drop: &WingdropIncoming) -> String {
+	let state = match drop.state {
+		WingdropIncomingState::Pending => "waiting for an answer",
+		WingdropIncomingState::Receiving => "receiving",
+		WingdropIncomingState::Completed => "completed",
+		WingdropIncomingState::Declined => "declined",
+		WingdropIncomingState::Expired => "expired",
+		WingdropIncomingState::Cancelled => "cancelled",
+	};
+	format!(
+		"{}  from {}: {state}, {} of {} files, {} of {} bytes{}",
+		drop.offer.id,
+		drop.offer.from_device_name,
+		drop.received_files,
+		drop.offer.file_count,
+		drop.received_bytes,
+		drop.offer.total_bytes,
+		drop.reason
+			.as_ref()
+			.map(|reason| format!(" ({reason})"))
+			.unwrap_or_default()
+	)
 }
 
 async fn run_interactive_pair_join(
@@ -449,4 +549,36 @@ async fn run_interactive_pair_join(
 		code: final_code,
 		node_id,
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The global setting can accept every device, so the text of one device's
+	/// permission must not promise that it will ask.
+	#[test]
+	fn permission_text_names_only_the_permission_of_that_device() {
+		let peer = |since: serde_json::Value| -> WingdropPeer {
+			serde_json::from_value(serde_json::json!({
+				"device_id": uuid::Uuid::nil(), "device_name": "Phone", "is_connected": true,
+				"auto_accept": !since.is_null(), "auto_accept_since": since,
+			}))
+			.unwrap()
+		};
+		let granted = peer("2026-12-22T10:00:00Z".into());
+		let removed = peer(serde_json::Value::Null);
+
+		assert!(describe_permission_change(&granted).starts_with("Permission granted: Phone"));
+		assert!(describe_peer(&granted).ends_with("permission granted on 2026-12-22"));
+		assert_eq!(
+			describe_permission_change(&removed),
+			"Permission removed for Phone."
+		);
+		assert!(describe_peer(&removed).ends_with("no permission of its own"));
+		assert!(GLOBAL_AUTO_ACCEPT_NOTICE.contains("`wing settings show`"));
+		assert!(
+			GLOBAL_AUTO_ACCEPT_NOTICE.contains("`wing settings set --wingdrop-auto-accept false`")
+		);
+	}
 }

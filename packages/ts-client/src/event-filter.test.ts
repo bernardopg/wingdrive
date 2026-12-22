@@ -9,6 +9,7 @@ describe("event-filter", () => {
 		expect(DEFAULT_EVENT_SUBSCRIPTION).toContain("ResourceDeleted");
 		expect(DEFAULT_EVENT_SUBSCRIPTION).toContain("JobProgress");
 		expect(DEFAULT_EVENT_SUBSCRIPTION).toContain("WingdropUpdated");
+		expect(DEFAULT_EVENT_SUBSCRIPTION).toContain("WingdropTrustChanged");
 	});
 
 	it("does not include noisy events in the default subscription", () => {

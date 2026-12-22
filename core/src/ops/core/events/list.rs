@@ -99,6 +99,7 @@ impl CoreQuery for ListEventsQuery {
 			// Wingdrop
 			"WingdropOffered",
 			"WingdropUpdated",
+			"WingdropTrustChanged",
 			// Custom events
 			"Custom",
 		]

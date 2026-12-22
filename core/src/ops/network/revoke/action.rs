@@ -91,6 +91,8 @@ impl CoreAction for DeviceRevokeAction {
 			net.close_node_connections(node_id, "unpaired").await;
 		}
 
+		crate::service::wingdrop::forget_device(&context, self.device_id).await;
+
 		// Remove from all library databases (if requested)
 		if self.remove_from_library {
 			tracing::info!(

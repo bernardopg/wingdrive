@@ -3,6 +3,7 @@
 use super::staged_receive::{self, StagedReceive};
 use crate::service::network::utils::logging::NetworkLogger;
 use crate::service::network::{NetworkingError, Result};
+use crate::service::wingdrop::{WingdropState, WriteGrant};
 use async_trait::async_trait;
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,13 @@ use chacha20poly1305::{
 };
 use hkdf::Hkdf;
 use sha2::Sha256;
+
+/// Largest frame this side reads. The length comes from the peer, so it is
+/// checked before the buffer is allocated; a chunk takes about 128 KiB.
+pub(crate) const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
+
+/// Offset between chunks of a push.
+const PUSH_CHUNK_SIZE: u64 = 64 * 1024;
 
 /// Session keys for device-to-device encryption
 #[derive(Debug, Clone)]
@@ -88,6 +96,8 @@ pub struct TransferSession {
 	pub source_device: Option<Uuid>,
 	pub destination_device: Option<Uuid>,
 	pub destination_path: String,
+	/// The accepted Wingdrop this file belongs to
+	pub wingdrop: Option<WriteGrant>,
 }
 
 /// Transfer state machine
@@ -253,6 +263,15 @@ impl FileTransferProtocolHandler {
 		}
 	}
 
+	/// The start of a checksum, for logs. It comes from the peer, so nothing
+	/// says it is hexadecimal or even ASCII.
+	fn short_checksum(checksum: &str) -> String {
+		match checksum.get(..16) {
+			Some(start) if checksum.len() > 16 => format!("{start}..."),
+			_ => checksum.to_string(),
+		}
+	}
+
 	/// Helper function to create a truncated version of FileTransferMessage for logging
 	fn truncate_message_for_logging(message: &FileTransferMessage) -> String {
 		match message {
@@ -266,7 +285,7 @@ impl FileTransferProtocolHandler {
 			} => {
 				format!("TransferRequest {{ transfer_id: {}, file_metadata: FileMetadata {{ name: \"{}\", size: {}, is_directory: {}, checksum: {:?}, .. }}, transfer_mode: {:?}, chunk_size: {}, total_chunks: {}, destination_path: \"{}\" }}",
 					transfer_id, file_metadata.name, file_metadata.size, file_metadata.is_directory,
-					file_metadata.checksum.as_ref().map(|c| &c[..16]).unwrap_or("None"),
+					file_metadata.checksum.as_ref().map(|c| c.get(..16).unwrap_or(c)).unwrap_or("None"),
 					transfer_mode, chunk_size, total_chunks, destination_path)
 			}
 			FileTransferMessage::FileChunk {
@@ -286,7 +305,7 @@ impl FileTransferProtocolHandler {
 			} => {
 				format!("TransferComplete {{ transfer_id: {}, final_checksum: \"{}\", total_bytes: {} }}",
 					transfer_id,
-					if final_checksum.len() > 16 { format!("{}...", &final_checksum[..16]) } else { final_checksum.clone() },
+					Self::short_checksum(final_checksum),
 					total_bytes)
 			}
 			FileTransferMessage::TransferResponse {
@@ -455,6 +474,12 @@ impl FileTransferProtocolHandler {
 			.get_session(&transfer_id)
 			.ok_or_else(|| NetworkingError::transfer_not_found_error(transfer_id))?;
 		let destination = PathBuf::from(session.destination_path);
+		let wingdrop = self.wingdrop().zip(session.wingdrop);
+		if let Some((state, grant)) = &wingdrop {
+			state
+				.record_bytes(grant, 0)
+				.map_err(|e| NetworkingError::Protocol(e.to_string()))?;
+		}
 		let staged = self
 			.staged
 			.lock()
@@ -462,12 +487,13 @@ impl FileTransferProtocolHandler {
 			.remove(&transfer_id)
 			.ok_or_else(|| NetworkingError::transfer_not_found_error(transfer_id))?;
 
-		if session.source_device.is_none()
-			|| self
-				.core_context
-				.as_ref()
-				.is_some_and(|ctx| ctx.wingdrop.is_revoked(&destination))
-		{
+		let active = session.source_device.is_some_and(|sender| {
+			wingdrop.is_some()
+				|| self
+					.wingdrop()
+					.is_none_or(|state| !state.is_revoked(sender, &destination))
+		});
+		if !active {
 			return Err(NetworkingError::Protocol(
 				"Receive is no longer active".into(),
 			));
@@ -498,12 +524,34 @@ impl FileTransferProtocolHandler {
 			}
 		}
 
-		staged.commit(&destination).await.map_err(|e| {
+		if let Some((state, grant)) = &wingdrop {
+			let (state, grant) = (state.clone(), grant.clone());
+			run_blocking(move || state.claim_destination(&grant)).await?;
+		}
+		let committed = staged.commit(&destination).await.map_err(|e| {
 			NetworkingError::file_system_error(format!(
 				"Failed to move received file into place: {}",
 				e
 			))
-		})
+		});
+		let Some((state, grant)) = wingdrop else {
+			return committed;
+		};
+		// The drop may have been cancelled while the file was moving.
+		let landed = committed.and_then(|()| {
+			state
+				.file_landed(&grant)
+				.map_err(|e| NetworkingError::Protocol(e.to_string()))
+		});
+		if landed.is_err() {
+			let _ = tokio::task::spawn_blocking(move || state.discard_file(&grant)).await;
+		}
+		landed
+	}
+
+	/// The Wingdrops of this device, when the core is attached.
+	fn wingdrop(&self) -> Option<Arc<WingdropState>> {
+		self.core_context.as_ref().map(|ctx| ctx.wingdrop.clone())
 	}
 
 	/// Get all allowed paths by combining static allowed_paths with dynamic locations.
@@ -541,22 +589,46 @@ impl FileTransferProtocolHandler {
 		paths
 	}
 
-	/// Whether `device_id` may write `path`: inside a library location, or at
-	/// a path this device reserved for one of its accepted Wingdrops.
-	async fn is_write_allowed(&self, device_id: Uuid, path: &std::path::Path) -> bool {
-		if self.is_path_allowed(path).await {
-			return true;
+	/// Decides whether `device_id` may write a file of `size` bytes at `path`:
+	/// one of its accepted Wingdrops covers it, or it is inside a library
+	/// location. Returns where to write.
+	///
+	/// Wingdrops come first. Their folder is often inside a location as well,
+	/// where nothing would hold the sender to what the user accepted.
+	async fn authorize_write(
+		&self,
+		device_id: Uuid,
+		path: &Path,
+		size: u64,
+	) -> Result<(PathBuf, Option<WriteGrant>)> {
+		let refused =
+			|why: String| NetworkingError::Protocol(format!("Destination path not allowed: {why}"));
+		if let Some(state) = self.wingdrop() {
+			if state.is_revoked(device_id, path) {
+				return Err(refused("this Wingdrop was cancelled".to_string()));
+			}
+			let target = path.to_path_buf();
+			let grant =
+				tokio::task::spawn_blocking(move || state.begin_file(device_id, &target, size))
+					.await
+					.map_err(|e| NetworkingError::Protocol(e.to_string()))?;
+			if let Some(grant) = grant {
+				let grant = grant.map_err(|e| refused(e.to_string()))?;
+				return Ok((grant.path.clone(), Some(grant)));
+			}
 		}
-		// Compared lexically: Wingdrop destinations are absolute paths this
-		// device chose, and `..` would never match one of them.
-		let lexical = path
-			.components()
-			.all(|c| !matches!(c, std::path::Component::ParentDir));
-		lexical
-			&& self
-				.core_context
-				.as_ref()
-				.is_some_and(|ctx| ctx.wingdrop.allows_write(device_id, path))
+		if self.is_path_allowed(path).await {
+			return Ok((path.to_path_buf(), None));
+		}
+		Err(refused(path.display().to_string()))
+	}
+
+	/// The paired device behind a node, if any.
+	async fn paired_device(&self, node_id: EndpointId) -> Option<Uuid> {
+		let registry = self.device_registry.as_ref()?.read().await;
+		registry
+			.paired_peer_by_node(node_id)
+			.map(|peer| peer.device_id)
 	}
 
 	/// Check if a path is within one of the allowed paths.
@@ -756,6 +828,7 @@ impl FileTransferProtocolHandler {
 			source_device: None, // Will be set when we know our device ID
 			destination_device: Some(target_device),
 			destination_path: std::env::temp_dir().to_string_lossy().to_string(), // Default destination, will be set by caller
+			wingdrop: None,
 		};
 
 		// Store session
@@ -844,20 +917,30 @@ impl FileTransferProtocolHandler {
 		} = request
 		{
 			// SECURITY: Validate destination path is within allowed locations
-			let dest_path = std::path::Path::new(&destination_path);
-			if !self.is_write_allowed(from_device, dest_path).await {
-				tracing::warn!(
-					path = %destination_path,
-					from_device = %from_device,
-					"Transfer request rejected: destination path outside allowed locations"
-				);
-				return Ok(FileTransferMessage::TransferResponse {
-					transfer_id,
-					accepted: false,
-					reason: Some("Destination path not within allowed locations".to_string()),
-					supported_resume: false,
-				});
-			}
+			let (dest_path, wingdrop) = match self
+				.authorize_write(
+					from_device,
+					Path::new(&destination_path),
+					file_metadata.size,
+				)
+				.await
+			{
+				Ok(allowed) => allowed,
+				Err(error) => {
+					tracing::warn!(
+						path = %destination_path,
+						from_device = %from_device,
+						%error,
+						"Transfer request rejected"
+					);
+					return Ok(FileTransferMessage::TransferResponse {
+						transfer_id,
+						accepted: false,
+						reason: Some(error.to_string()),
+						supported_resume: false,
+					});
+				}
+			};
 
 			// For trusted devices, auto-accept transfers
 			let accepted = match transfer_mode {
@@ -870,7 +953,7 @@ impl FileTransferProtocolHandler {
 			};
 
 			if accepted {
-				if let Err(e) = self.stage_push(transfer_id, dest_path).await {
+				if let Err(e) = self.stage_push(transfer_id, &dest_path).await {
 					return Ok(FileTransferMessage::TransferResponse {
 						transfer_id,
 						accepted: false,
@@ -890,7 +973,8 @@ impl FileTransferProtocolHandler {
 					chunks_received: Vec::new(),
 					source_device: Some(from_device),
 					destination_device: None, // We are the destination
-					destination_path,
+					destination_path: dest_path.to_string_lossy().into_owned(),
+					wingdrop,
 				};
 
 				let mut sessions = self.sessions.write().unwrap();
@@ -1076,18 +1160,37 @@ impl FileTransferProtocolHandler {
 	) -> std::result::Result<(), String> {
 		use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
-		let destination = self
+		let (destination, source_device, size, grant) = self
 			.sessions
 			.read()
 			.unwrap()
 			.get(transfer_id)
-			.map(|session| PathBuf::from(&session.destination_path))
+			.map(|session| {
+				(
+					PathBuf::from(&session.destination_path),
+					session.source_device,
+					session.file_metadata.size,
+					session.wingdrop.clone(),
+				)
+			})
 			.ok_or_else(|| "Transfer session not found".to_string())?;
-		if self
-			.core_context
-			.as_ref()
-			.is_some_and(|ctx| ctx.wingdrop.is_revoked(&destination))
-		{
+
+		// The declared size is what was checked against the offer and the free
+		// space; an index past it would grow the file without limit.
+		let offset = chunk_index as u64 * PUSH_CHUNK_SIZE;
+		if offset + data.len() as u64 > size {
+			return Err(format!("Chunk {chunk_index} is past the declared size"));
+		}
+
+		let allowed = match (self.wingdrop(), &grant, source_device) {
+			(Some(state), Some(grant), _) => state.record_bytes(grant, data.len() as u64).is_ok(),
+			(Some(state), None, Some(sender)) => !state.is_revoked(sender, &destination),
+			_ => true,
+		};
+		if !allowed {
+			// Nothing will complete this file, so its partial goes now rather
+			// than when the sender closes the stream.
+			self.staged.lock().unwrap().remove(transfer_id);
 			return Err("The receiving device cancelled this transfer".to_string());
 		}
 		// Chunks land in the transfer's partial, never at the destination, so
@@ -1099,16 +1202,12 @@ impl FileTransferProtocolHandler {
 			.get(transfer_id)
 			.map(|staged| staged.path().to_path_buf())
 			.ok_or_else(|| "Transfer session not found".to_string())?;
-		let chunk_size = 64 * 1024u32;
 
 		let mut file = tokio::fs::OpenOptions::new()
 			.write(true)
 			.open(&file_path)
 			.await
 			.map_err(|e| format!("Failed to open file for writing: {}", e))?;
-
-		// Calculate file offset for this chunk
-		let offset = chunk_index as u64 * chunk_size as u64;
 
 		// Seek to the correct position and write the chunk
 		file.seek(std::io::SeekFrom::Start(offset))
@@ -1141,19 +1240,18 @@ impl FileTransferProtocolHandler {
 
 		// Validate destination path is within allowed locations
 		// This prevents arbitrary file write attacks from malicious peers.
-		let dest_path_buf = PathBuf::from(&destination_path);
-		if !self.is_write_allowed(device_id, &dest_path_buf).await {
-			self.logger
-				.warn(&format!(
-					"Transfer {} rejected: destination path {:?} is not within allowed locations",
-					transfer_id, destination_path
-				))
-				.await;
-			return Err(NetworkingError::Protocol(format!(
-				"Destination path not allowed: {}",
-				destination_path
-			)));
-		}
+		let (dest_path_buf, wingdrop) = match self
+			.authorize_write(device_id, Path::new(&destination_path), file_metadata.size)
+			.await
+		{
+			Ok(allowed) => allowed,
+			Err(error) => {
+				self.logger
+					.warn(&format!("Transfer {transfer_id} rejected: {error}"))
+					.await;
+				return Err(error);
+			}
+		};
 
 		// Every byte lands in a partial that replaces the destination only once
 		// the completion verifies, so a push that stops early leaves the old
@@ -1172,7 +1270,8 @@ impl FileTransferProtocolHandler {
 			chunks_received: Vec::new(),
 			source_device: Some(device_id),
 			destination_device: None,
-			destination_path: destination_path.clone(),
+			destination_path: dest_path_buf.to_string_lossy().into_owned(),
+			wingdrop,
 		};
 
 		// Store session
@@ -1290,11 +1389,7 @@ impl FileTransferProtocolHandler {
 		final_checksum: String,
 		total_bytes: u64,
 	) -> Result<()> {
-		let truncated_checksum = if final_checksum.len() > 16 {
-			format!("{}...", &final_checksum[..16])
-		} else {
-			final_checksum.clone()
-		};
+		let truncated_checksum = Self::short_checksum(&final_checksum);
 		self.logger
 			.info(&format!(
 				"Handling transfer completion for transfer {} ({} bytes, checksum: {})",
@@ -1637,6 +1732,13 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 			))
 			.await;
 
+		// Only paired devices have files to exchange. Refused before a byte is
+		// read, as any node that knows this one's ID can open a stream.
+		if self.paired_device(remote_node_id).await.is_none() {
+			tracing::warn!(%remote_node_id, "Refused a file transfer stream from an unpaired node");
+			return;
+		}
+
 		// Read transfer type (1 byte)
 		let mut transfer_type = [0u8; 1];
 		if let Err(e) = recv.read_exact(&mut transfer_type).await {
@@ -1707,6 +1809,15 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 					}
 					let msg_len = u32::from_be_bytes(len_buf) as usize;
 
+					if msg_len > MAX_FRAME_SIZE {
+						tracing::warn!(
+							%remote_node_id,
+							msg_len,
+							"Closing file transfer stream: frame exceeds the size limit"
+						);
+						break;
+					}
+
 					// Read message
 					let mut msg_buf = vec![0u8; msg_len];
 					if let Err(e) = recv.read_exact(&mut msg_buf).await {
@@ -1725,23 +1836,11 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 							))
 							.await;
 
-						// Get device ID from node ID using device registry
-						let device_id = if let Some(device_registry) = &self.device_registry {
-							let registry = device_registry.read().await;
-							registry
-								.get_device_by_node(remote_node_id)
-								.unwrap_or_else(|| {
-									// Note: Can't use await in closure, this should be refactored
-									tracing::warn!(
-										"Could not find device ID for node {}, using random ID",
-										remote_node_id
-									);
-									uuid::Uuid::new_v4()
-								})
-						} else {
-							// Note: Need to await this call properly
-							tracing::warn!("Device registry not available, using random device ID");
-							uuid::Uuid::new_v4()
+						// Looked up for every message: unpairing stops a
+						// transfer that already runs.
+						let Some(device_id) = self.paired_device(remote_node_id).await else {
+							tracing::warn!(%remote_node_id, "Closing file transfer stream: the device is no longer paired");
+							break;
 						};
 
 						// Process the message based on type
@@ -1798,6 +1897,12 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 									self.logger
 										.error(&format!("Failed to handle file chunk: {}", e))
 										.await;
+									// The first failure is the cause; the size check
+									// at the end would only name its effect.
+									rejection.get_or_insert((
+										TransferErrorType::FileSystemError,
+										e.to_string(),
+									));
 								}
 							}
 							FileTransferMessage::TransferComplete {
@@ -1944,6 +2049,14 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 	}
 
 	async fn handle_request(&self, from_device: Uuid, request_data: Vec<u8>) -> Result<Vec<u8>> {
+		let paired = match &self.device_registry {
+			Some(registry) => registry.read().await.paired_peer(from_device).is_some(),
+			None => false,
+		};
+		if !paired {
+			return Err(NetworkingError::Protocol("Unknown device".to_string()));
+		}
+
 		// Deserialize the request
 		let request: FileTransferMessage = rmp_serde::from_slice(&request_data).map_err(|e| {
 			NetworkingError::Protocol(format!("Failed to deserialize request: {}", e))
@@ -2088,7 +2201,18 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 	}
 }
 
-/// Error extensions for file transfer
+/// Runs a Wingdrop step that touches the disk off the async workers.
+async fn run_blocking<T: Send + 'static>(
+	step: impl FnOnce() -> std::result::Result<T, crate::service::wingdrop::WingdropError>
+		+ Send
+		+ 'static,
+) -> Result<T> {
+	tokio::task::spawn_blocking(step)
+		.await
+		.map_err(|e| NetworkingError::Protocol(e.to_string()))?
+		.map_err(|e| NetworkingError::Protocol(e.to_string()))
+}
+
 /// The pushes one stream carried, abandoned when the stream ends.
 ///
 /// A sender streams a whole push over one stream, so a push whose

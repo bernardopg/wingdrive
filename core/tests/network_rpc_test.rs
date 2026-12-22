@@ -911,7 +911,9 @@ async fn wingdrop_offers_reach_a_paired_core_and_accepted_files_arrive() -> Resu
 			&& std::fs::read_to_string(destination.join("notes.txt"))
 				.ok()
 				.as_deref()
-				== Some("beach");
+				== Some("beach")
+			// Made last, when the sender says it finished.
+			&& destination.join("empty").is_dir();
 		if done {
 			break;
 		}
@@ -922,7 +924,6 @@ async fn wingdrop_offers_reach_a_paired_core_and_accepted_files_arrive() -> Resu
 		);
 		tokio::time::sleep(Duration::from_millis(100)).await;
 	}
-	assert!(destination.join("empty").is_dir());
 
 	// A declined offer leaves nothing behind; a pending one can be cancelled by Bob.
 	send_drop(&alice, library.id(), bob_id, &single).await?;
@@ -975,6 +976,122 @@ async fn wingdrop_offers_reach_a_paired_core_and_accepted_files_arrive() -> Resu
 
 	let stopped = rpc(&alice.core, "action:network.stop.input", json!({})).await?;
 	assert_eq!(stopped["stopped"], true);
+	Ok(())
+}
+
+/// Waits until a drop of Bob's reaches `state`, and returns it.
+async fn incoming_in_state(core: &Arc<Core>, state: &str, name: &str) -> Result<Value> {
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+	loop {
+		let drops = rpc(core, "query:network.wingdrop.incoming", Value::Null).await?;
+		let found = drops.as_array().and_then(|drops| {
+			drops
+				.iter()
+				.find(|drop| drop["state"] == state && drop["offer"]["items"][0]["name"] == name)
+		});
+		if let Some(drop) = found {
+			return Ok(drop.clone());
+		}
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"no {state} drop of {name} in {drops}"
+		);
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+}
+
+#[tokio::test]
+async fn a_trusted_device_skips_the_prompt_until_revoked_or_unpaired() -> Result<()> {
+	// The current device ID is one per process, that of the last core started.
+	// Alice revokes Bob below, so it has to be hers.
+	let bob = node("Bob").await?;
+	let alice = node("Alice").await?;
+	let library = alice
+		.core
+		.libraries
+		.create_library("Drops".to_string(), None, alice.core.context.clone())
+		.await?;
+
+	let inbox = TempDir::new()?;
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": inbox.path() }),
+	)
+	.await?;
+	let outbox = TempDir::new()?;
+	let file = |name: &str| -> Result<std::path::PathBuf> {
+		let path = outbox.path().join(name);
+		std::fs::write(&path, name)?;
+		Ok(path)
+	};
+	let trust = |device_id: Uuid, auto_accept: bool| {
+		rpc(
+			&bob.core,
+			"action:network.wingdrop.trust.input",
+			json!({ "device_id": device_id, "auto_accept": auto_accept }),
+		)
+	};
+
+	// Nobody is trusted without a pairing, and a new pairing asks.
+	let stranger = trust(Uuid::new_v4(), true).await.unwrap_err();
+	assert!(stranger.to_string().contains("not paired"), "{stranger}");
+	let (alice_id, bob_id) = pair(&alice, &bob).await?;
+	let peers = rpc(&bob.core, "query:network.wingdrop.peers", Value::Null).await?;
+	assert_eq!(peers[0]["device_id"], json!(alice_id));
+	assert_eq!(peers[0]["auto_accept"], false);
+	send_drop(&alice, library.id(), bob_id, &file("asked.txt")?).await?;
+	pending_offers(&bob.core, 1).await?;
+	assert!(!inbox.path().join("asked.txt").exists());
+
+	// Trusted: it arrives with nobody answering, beside a file of that name.
+	let trusted = trust(alice_id, true).await?;
+	assert_eq!(trusted["auto_accept"], true);
+	assert!(trusted["auto_accept_since"].is_string());
+	std::fs::write(inbox.path().join("trusted.txt"), "mine")?;
+	send_drop(&alice, library.id(), bob_id, &file("trusted.txt")?).await?;
+	let drop = incoming_in_state(&bob.core, "completed", "trusted.txt").await?;
+	assert_eq!(drop["offer"]["auto_accepted"], true);
+	assert_eq!(drop["received_bytes"], drop["offer"]["total_bytes"]);
+	assert_eq!(
+		std::fs::read_to_string(inbox.path().join("trusted.txt"))?,
+		"mine"
+	);
+	assert_eq!(
+		std::fs::read_to_string(inbox.path().join("trusted 2.txt"))?,
+		"trusted.txt"
+	);
+
+	// Trust is one way: Alice still asks when Bob sends.
+	let peers = rpc(&alice.core, "query:network.wingdrop.peers", Value::Null).await?;
+	assert_eq!(peers[0]["auto_accept"], false);
+
+	// Revoked: asks again.
+	assert_eq!(trust(alice_id, false).await?["auto_accept"], false);
+	send_drop(&alice, library.id(), bob_id, &file("revoked.txt")?).await?;
+	incoming_in_state(&bob.core, "pending", "revoked.txt").await?;
+	assert!(!inbox.path().join("revoked.txt").exists());
+
+	// Unpaired by the other side: the trust and the waiting offers end, and
+	// pairing again starts from asking.
+	trust(alice_id, true).await?;
+	rpc(
+		&alice.core,
+		"action:network.device.revoke.input",
+		json!({ "device_id": bob_id, "remove_from_library": false }),
+	)
+	.await?;
+	incoming_in_state(&bob.core, "cancelled", "revoked.txt").await?;
+	let peers = rpc(&bob.core, "query:network.wingdrop.peers", Value::Null).await?;
+	assert_eq!(peers, json!([]));
+	assert!(trust(alice_id, true).await.is_err());
+
+	pair(&alice, &bob).await?;
+	let peers = rpc(&bob.core, "query:network.wingdrop.peers", Value::Null).await?;
+	assert_eq!(peers[0]["auto_accept"], false);
+	send_drop(&alice, library.id(), bob_id, &file("again.txt")?).await?;
+	incoming_in_state(&bob.core, "pending", "again.txt").await?;
+	assert!(!inbox.path().join("again.txt").exists());
 	Ok(())
 }
 
