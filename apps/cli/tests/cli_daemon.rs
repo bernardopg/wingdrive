@@ -108,19 +108,11 @@ fn daemon_bin() -> PathBuf {
 	}
 	let name = format!("wing-daemon{}", std::env::consts::EXE_SUFFIX);
 	let exe = std::env::current_exe().expect("current exe");
-	let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-		.parent()
-		.map(Path::to_path_buf);
-	let candidates: Vec<PathBuf> = exe
-		.ancestors()
-		.skip(1)
-		.map(|dir| dir.join(&name))
-		.chain(
-			target
-				.iter()
-				.flat_map(|dir| ["debug", "release"].map(|profile| dir.join(profile).join(&name))),
-		)
-		.collect();
+	// The build cache can hold stale binaries. Prefer the daemon beside the CLI under test.
+	let candidates: Vec<PathBuf> =
+		std::iter::once(PathBuf::from(env!("CARGO_BIN_EXE_wing")).with_file_name(&name))
+			.chain(exe.ancestors().skip(1).map(|dir| dir.join(&name)))
+			.collect();
 	candidates
 		.iter()
 		.find(|path| path.is_file())
@@ -756,4 +748,81 @@ fn added_operations_work_against_isolated_daemon() {
 	] {
 		strict_json(&daemon, args);
 	}
+}
+
+#[test]
+fn mirror_review_cancellation_and_configuration_preserve_both_roots() {
+	let daemon = Daemon::start();
+	create_library(&daemon, "mirror-review");
+	let workspace = test_tempdir();
+	let source = workspace.path().join("source");
+	let target = workspace.path().join("target");
+	for root in [&source, &target] {
+		fs::create_dir(root).unwrap();
+		fs::write(
+			root.join("note.txt"),
+			root.file_name().unwrap().as_encoded_bytes(),
+		)
+		.unwrap();
+		add_location(&daemon, root);
+	}
+	let mirror = |args: &[&str]| {
+		let mut command = vec!["sync", "mirror"];
+		command.extend_from_slice(args);
+		strict_json(&daemon, &command)["mirrors"].clone()
+	};
+	assert_eq!(mirror(&["status"]), serde_json::json!([]));
+	let deadline = Instant::now() + Duration::from_secs(40);
+	let created = loop {
+		let output = daemon.run(&[
+			"--format",
+			"json",
+			"sync",
+			"mirror",
+			"create",
+			source.to_str().unwrap(),
+			target.to_str().unwrap(),
+		]);
+		if output.status.success() {
+			break serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
+		}
+		assert!(
+			Instant::now() < deadline
+				&& String::from_utf8_lossy(&output.stderr).contains("completed local index"),
+			"{output:?}"
+		);
+		thread::sleep(Duration::from_millis(200));
+	};
+	let id = created["mirrors"][0]["id"].as_str().unwrap();
+	assert_eq!(mirror(&["disable", id])[0]["enabled"], false);
+	assert_eq!(mirror(&["enable", id])[0]["enabled"], true);
+	assert_eq!(mirror(&["edit", id, "true"])[0]["use_index_rules"], true);
+	assert_eq!(mirror(&["schedule", id, "0"])[0]["policy"]["minutes"], 0);
+	let planned = mirror(&["plan", id]);
+	let plan = planned[0]["plan"].as_str().unwrap();
+	assert!(mirror(&["cancel", id, plan])[0]["plan"].is_null());
+	assert_failure(&daemon.run(&["sync", "mirror", "confirm", id, plan]));
+	assert_failure(&daemon.run(&["sync", "mirror", "recover", id]));
+	assert_eq!(mirror(&["remove", id]), serde_json::json!([]));
+	assert_eq!(fs::read(source.join("note.txt")).unwrap(), b"source");
+	assert_eq!(fs::read(target.join("note.txt")).unwrap(), b"target");
+}
+
+#[test]
+fn background_search_survives_client_exit_and_rejects_late_cancellation() {
+	let daemon = Daemon::start();
+	create_library(&daemon, "background-search");
+	let receipt = strict_json(&daemon, &["search", "files", "absent.txt", "--background"]);
+	let id = receipt["query_id"].as_str().unwrap();
+	let result = strict_json(&daemon, &["search", "results", id, "--wait"]);
+	assert_eq!(result["phase"], "Complete", "{result}");
+	assert_eq!(result["output"]["files"], serde_json::json!([]));
+	let text = assert_success(&daemon.run(&["search", "results", id]));
+	assert!(text.contains(id) && text.contains("Complete"), "{text}");
+	let text = assert_success(&daemon.run(&["search", "cancel", id]));
+	assert!(text.contains("no longer active"), "{text}");
+	assert_eq!(
+		strict_json(&daemon, &["search", "cancel", id])["cancelled"],
+		false
+	);
 }
