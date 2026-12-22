@@ -37,6 +37,10 @@ sudo snap disconnect wingdrive:removable-media
 expect_denied "$media_file"
 snap run wingdrive.wing --version 2>&1 | grep -F 'snap connect wingdrive:removable-media'
 
+snap run --shell wingdrive.wing -c "LD_TRACE_LOADED_OBJECTS=1 \"\$SNAP/usr/bin/wing-daemon\"" > "$RUNNER_TEMP/wingdrive-libs"
+if grep -F "not found" "$RUNNER_TEMP/wingdrive-libs"; then
+    exit 1
+fi
 "${wing[@]}" start --foreground > "$RUNNER_TEMP/wingdrive-daemon.log" 2>&1 &
 daemon=$!
 for _ in {1..30}; do

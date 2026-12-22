@@ -19,6 +19,9 @@ apps:
     plugs: [home, removable-media, network, network-bind]
   wing:
     command: usr/bin/wing
+    extensions: [gnome]
+    environment:
+      LD_LIBRARY_PATH: "$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/usr/lib/wingdrive:$SNAP/gnome-platform/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
     command-chain: [bin/check-media]
     plugs: [home, removable-media, network, network-bind]
 parts:
