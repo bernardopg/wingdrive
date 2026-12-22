@@ -9,7 +9,7 @@ milestone: M3
 sprint: S12
 tags: [macos, homebrew, distribution]
 related_tasks: [REL-002]
-last_updated: 2026-12-14
+last_updated: 2026-12-21
 whitepaper: Section 6.4
 ---
 
@@ -31,10 +31,20 @@ notarization (USD 99 a year). A tap owned by the project has no such rule.
 
 ## Implementation Steps
 
-- [ ] Create `bernardopg/homebrew-wingdrive` with a `wingdrive` cask for the arm64 `.dmg` and a caveat about the first-run Gatekeeper prompt
+- [x] Create `bernardopg/homebrew-wingdrive` with a `wingdrive` cask for the arm64 `.dmg` and a caveat about the first-run Gatekeeper prompt
 - [ ] Update the cask from the release workflow (version and sha256) on stable tags
 - [ ] After notarization, submit the cask to homebrew/cask if the repository meets its notability rules
 
 ## Acceptance Criteria
 
-- [ ] `brew install --cask bernardopg/wingdrive/wingdrive` installs the latest release
+- [x] `brew install --cask bernardopg/wingdrive/wingdrive` installs the latest release
+
+## 2026-12-21
+
+[Tap revision 545e460](https://github.com/bernardopg/homebrew-wingdrive/commit/545e460)
+verified both 3.16.1 DMG checksums and app layouts. The first macOS run
+rejected the obsolete Catalina constraint. After its removal the
+[install job](https://github.com/bernardopg/homebrew-wingdrive/actions/runs/50942606673)
+installed the cask, found the app executable and uninstalled it. The
+tap checks stable versions daily. A native Intel launch, upgrade and
+notarization remain unverified.

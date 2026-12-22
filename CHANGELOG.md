@@ -8,6 +8,8 @@ version in the workspace manifests and the matching `v*` git tag.
 Explorer explains which searches are available in a folder. Indexing uses less memory when many files share the same content.
 
 ### Added
+
+- Install and update the macOS preview through the WingDrive Homebrew tap on Intel and Apple silicon Macs (#772).
 - Restore desktop windows on available displays, review transfers between Explorer windows and close them together with Ctrl+Shift+W. Manage libraries and search history in Settings. Automatically sync your theme and language through a shared folder (#756).
 - Review which files a location rule will hide before saving. Check local read access and browse past scans in the inspector (#754).
 - Send or receive a file from the desktop Wingdrop window without pairing. Share a temporary invitation on your local network and confirm the sender’s code before saving (#752).

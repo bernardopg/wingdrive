@@ -386,3 +386,23 @@ Google Play uses `WINGDRIVE_PLAY_UPLOAD_KEYSTORE_BASE64`, `WINGDRIVE_PLAY_UPLOAD
 No workflow uses Apple or Sentry secrets yet.
 
 The Docker workflow uses only `GITHUB_TOKEN` which is provided automatically.
+
+### Homebrew and Snap
+
+The [Homebrew tap](https://github.com/bernardopg/homebrew-wingdrive)
+checks the latest stable release daily. Its updater downloads both DMGs,
+checks each digest against SHA256SUMS and rejects downgrades. The macOS
+runner installs the cask, checks the app executable and uninstalls it.
+Use the tap's Verify stable release workflow for an immediate refresh.
+
+Run Snap candidate on main with a stable version such as 3.16.1.
+The workflow verifies the Debian package, builds for amd64 and tests
+the CLI in strict confinement. The desktop opens the daemon over local
+TCP. The home interface covers non-hidden files in the home directory.
+Use `sudo snap connect wingdrive:removable-media` for removable drives.
+
+After registering the name and testing confinement, add the scoped
+SNAPCRAFT_STORE_CREDENTIALS secret and set WINGDRIVE_SNAP_EDGE to true.
+Stable releases then dispatch a build on main for the edge channel.
+Promote the verified revision manually in the store. Never put credentials
+in the manifest or build job.

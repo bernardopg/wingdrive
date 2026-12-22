@@ -530,6 +530,24 @@ jobs:
           fail_on_unmatched_files: true
           files: dist/*
 
+  snap:
+    name: Dispatch stable Snap candidate
+    needs: publish
+    if: vars.WINGDRIVE_SNAP_EDGE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Build from the published Debian package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            gh workflow run snap.yml --ref main -R "$GITHUB_REPOSITORY" -f version="${RELEASE_TAG#v}" -f publish=true
+          fi
+
   website:
     name: Refresh downloads on main
     needs: publish
