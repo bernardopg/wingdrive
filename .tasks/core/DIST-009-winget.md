@@ -47,3 +47,7 @@ The [three manifests](https://github.com/bernardopg/winget-pkgs/tree/wingdrive-3
 passed Microsoft JSON schema 1.10.0 validation. The release installer
 matched SHA256SUMS and 7-Zip identified NSIS. Windows installation,
 upgrade, CLA status and acceptance remain unverified.
+
+[Microsoft submission 513799](https://github.com/microsoft/winget-pkgs/pull/513799)
+passed all 11 executed checks, including license/cla and installer
+validation. The package still needs upstream acceptance.

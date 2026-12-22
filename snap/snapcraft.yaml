@@ -24,7 +24,7 @@ apps:
 parts:
   desktop:
     plugin: nil
-    stage-packages: [libheif1, libxdo3, libayatana-appindicator3-1, libwebkit2gtk-4.1-0]
+    stage-packages: [libheif1, libva2, libva-drm2, libxdo3, libayatana-appindicator3-1, libwebkit2gtk-4.1-0]
     override-build: |
       dpkg-deb --extract "$CRAFT_PROJECT_DIR/WingDrive.deb" "$CRAFT_PART_INSTALL"
       install -Dm755 "$CRAFT_PROJECT_DIR/snap/local/check-media" "$CRAFT_PART_INSTALL/bin/check-media"

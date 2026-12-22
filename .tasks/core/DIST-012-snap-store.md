@@ -54,3 +54,10 @@ built the 3.16.1 candidate, installed it under strict confinement and
 ran the CLI version check. The follow-up exercises a visible file, a
 hidden file, a removable media path before and after disconnection and
 a named daemon. Store registration and promotion remain separate.
+
+The [expanded smoke test](https://github.com/bernardopg/wingdrive/actions/runs/50949408741/job/157284809390)
+confirmed ordinary home file access, denied hidden files and verified
+access to a removable volume only while connected. Startup then failed
+to resolve libva.so.2. The bundled FFmpeg libraries declare both
+libva.so.2 and libva-drm.so.2 as needed objects. Stage both Ubuntu
+packages explicitly, even when the runner has its own VA libraries.
