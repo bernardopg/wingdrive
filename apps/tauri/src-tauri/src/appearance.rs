@@ -266,6 +266,61 @@ pub async fn appearance_sync<R: Runtime>(
 mod tests {
 	use super::*;
 
+	#[tokio::test]
+	async fn only_main_can_apply_changes_and_disable_stops_sync() {
+		use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+		let app = tauri::test::mock_app();
+		let dir = tempfile::tempdir().unwrap();
+		let shared = tempfile::tempdir().unwrap();
+		let mut sync = AutoSync::new(dir.path());
+		sync.enable(shared.path().into(), profile("dark", "en"))
+			.unwrap();
+		app.manage(SyncState::new(std::sync::Mutex::new(sync)));
+		for label in ["main", "secondary"] {
+			WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+				.build()
+				.unwrap();
+		}
+		let invoke = |label: &str, action: &str, data| {
+			appearance_sync(
+				app.handle().clone(),
+				app.get_webview_window(label).unwrap().as_ref().window(),
+				app.state(),
+				action.into(),
+				data,
+				None,
+			)
+		};
+		assert_eq!(
+			invoke("main", "status", None).await.unwrap().status,
+			Status::Pending
+		);
+		assert_eq!(
+			invoke("secondary", "tick", None).await.err().unwrap(),
+			"Main window required"
+		);
+		assert_eq!(
+			invoke("main", "tick", None).await.err().unwrap(),
+			"Missing profile"
+		);
+		assert_eq!(
+			invoke("main", "invalid", None).await.err().unwrap(),
+			"Invalid action"
+		);
+		invoke("main", "tick", Some(profile("light", "pt")))
+			.await
+			.unwrap();
+		assert_eq!(
+			exchange(shared.path(), None).unwrap(),
+			profile("light", "pt")
+		);
+		assert_eq!(
+			invoke("main", "disable", None).await.unwrap().status,
+			Status::Off
+		);
+		assert_eq!(AutoSync::new(dir.path()).status, Status::Off);
+	}
+
 	#[test]
 	fn portable_appearance_excludes_other_preferences() {
 		let dir = tempfile::tempdir().unwrap();

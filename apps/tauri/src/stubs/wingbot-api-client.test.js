@@ -33,3 +33,22 @@ describe('Wingbot fallback client', () => {
 		}
 	});
 });
+
+test('fallback reads remain empty and never enable a live event endpoint', async () => {
+	const {setServerUrl, getEventsUrl} = await import('./wingbot-api-client.ts');
+	setServerUrl('http://127.0.0.1:19898');
+	expect(getEventsUrl()).toBe('');
+	expect(await apiClient.ttsProfiles('main')).toEqual([]);
+	expect(await apiClient.listTasks('main')).toEqual({tasks: []});
+	expect(await apiClient.listWorkers({agentId: 'main'})).toEqual({workers: []});
+	expect(await apiClient.workerDetail('main', 'worker')).toMatchObject({
+		transcript: [],
+		completed_at: null
+	});
+	expect(await apiClient.channelMessages('chat')).toEqual({items: []});
+	expect(await apiClient.listPortalConversations('main')).toEqual({conversations: []});
+	expect(await apiClient.portalHistory('main', 'chat')).toEqual({
+		messages: [],
+		has_more: false
+	});
+});

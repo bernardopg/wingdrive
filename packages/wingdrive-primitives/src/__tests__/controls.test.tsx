@@ -557,3 +557,19 @@ it('moves tab focus without triggering close or disabled tabs', () => {
 	}
 	expect(close).not.toHaveBeenCalled();
 });
+
+it('leaves unrelated keys available to the parent of a tab or stepper', () => {
+	const outer = mock(() => {});
+	const change = mock(() => {});
+	render(<div onKeyDown={outer}>
+		<NumberStepper label="Workers" value={4} onChange={change} />
+		<TabBar><TabBarItem label="First" active /></TabBar>
+	</div>);
+	for (const control of [screen.getByRole('spinbutton'), screen.getByRole('button', {name: 'First'})]) {
+		control.focus();
+		expect(fireEvent.keyDown(control, {key: 'Escape'})).toBe(true);
+		expect(document.activeElement).toBe(control);
+	}
+	expect(outer).toHaveBeenCalledTimes(2);
+	expect(change).not.toHaveBeenCalled();
+});

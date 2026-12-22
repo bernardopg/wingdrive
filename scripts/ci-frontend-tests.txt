@@ -71,6 +71,8 @@ packages/interface/src/routes/explorer/terminal/dockedTerminals.test.ts
 packages/interface/src/routes/explorer/terminal/TerminalPanel.test.tsx
 packages/interface/src/hooks/normalizedQuerySubscription.test.tsx
 packages/interface/src/components/JobManager/jobNotification.test.ts
+packages/interface/src/routes/explorer/MirrorPanel.test.tsx
+packages/interface/src/routes/explorer/SearchLibrary.test.tsx
 packages/interface/src/routes/explorer/SelectionContext.test.tsx
 packages/interface/src/components/TabManager/TabManagerContext.test.tsx
 packages/interface/src/routes/explorer/context.test.tsx

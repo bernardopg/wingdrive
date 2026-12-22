@@ -1525,3 +1525,15 @@ Encontrados ao rodar as correções num daemon isolado e no app Tauri de verdade
 
 - FSYNC-007. Rename an indexed file while both peers are online. The source retained its entry UUID but the other catalog still used the previous name after a later insert arrived. Publish the committed watcher move through the same update path as file edits.
 - FSYNC-007. Kill the sender after the first 4 MiB of a verified 256 MiB pull. The receiver discarded the partial but reported the job as completed. A verified copy with failures and no successful files must fail.
+
+## CLI integration tests picked a stale daemon, 2026-12-21
+
+On Arch Linux with a separate Cargo build directory, daemon_bin in
+apps/cli/tests/cli_daemon.rs found an old executable in the compiler
+cache before checking the directory of the tested CLI. Three of eight
+daemon tests failed with "No volume found for location path". The
+isolated daemon logged "df command failed". Changing the temporary
+directory and waiting for discovery did not help. Setting WING_DAEMON_BIN
+to the current build made the same mirror test pass. Prefer the sibling
+of CARGO_BIN_EXE_wing after the explicit override. The eight daemon and
+15 process tests then passed without the override.
