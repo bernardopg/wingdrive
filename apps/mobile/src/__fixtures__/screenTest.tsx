@@ -81,6 +81,7 @@ export const alert = mock<(title: string, message?: string, buttons?: AlertButto
 export const openURL = mock(async (_url: string) => {});
 export const openSettings = mock(async () => {});
 export const permission = mock(async (_permission: string) => "granted");
+let appState: AppStateStatus = "active";
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
 export const removeAppStateListener = mock((listener: (state: AppStateStatus) => void) =>
 	appStateListeners.delete(listener),
@@ -88,6 +89,7 @@ export const removeAppStateListener = mock((listener: (state: AppStateStatus) =>
 
 export function changeAppState(state: AppStateStatus) {
 	return act(async () => {
+		appState = state;
 		for (const listener of appStateListeners) listener(state);
 	});
 }
@@ -141,6 +143,9 @@ mock.module("react-native", () => ({
 		/>,
 	AccessibilityInfo: { announceForAccessibility: announce },
 	AppState: {
+		get currentState() {
+			return appState;
+		},
 		addEventListener: (_event: string, listener: (state: AppStateStatus) => void) => {
 			appStateListeners.add(listener);
 			return { remove: () => removeAppStateListener(listener) };
@@ -343,6 +348,7 @@ export function registerScreen() {
 	afterEach(async () => {
 		await screen.unmount();
 		appStateListeners.clear();
+		appState = "active";
 		screenQueryClient.clear();
 		alert.mockClear();
 		announce.mockClear();

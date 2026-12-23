@@ -400,6 +400,8 @@ wing library config set --sync true --no-hidden false
 # The daemon's settings, the ones the desktop shows under Settings
 wing settings show
 wing settings set --theme dark --wingdrop-auto-accept false
+wing settings set --notification-sounds false
+wing settings set --notify-category indexing=false --sound-category transfers=false
 
 wing trash list
 wing trash restore <trash-id>

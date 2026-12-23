@@ -15,7 +15,7 @@ import clsx from "clsx";
 import QRCode from "qrcode";
 import { useCoreMutation, useCoreQuery } from "../../contexts/WingDriveContext";
 import { useTranslation } from "../../i18n";
-import { sounds } from "@wingdrive/assets/sounds";
+import { useInterfaceSound } from "../../hooks/useNotificationSettings";
 
 interface PairingModalProps {
   isOpen: boolean;
@@ -24,6 +24,7 @@ interface PairingModalProps {
 }
 
 export function PairingModal({ isOpen, onClose, mode: initialMode = "generate" }: PairingModalProps) {
+  const playSound = useInterfaceSound();
 const { t } = useTranslation("dialogs");
   const [mode, setMode] = useState<"generate" | "join">(initialMode);
   const [joinCode, setJoinCode] = useState("");
@@ -89,7 +90,7 @@ const { t } = useTranslation("dialogs");
 
   useEffect(() => {
     if (isCompleted) {
-      sounds.pairing();
+      playSound("pairing");
       const timer = setTimeout(() => {
         handleClose();
       }, 2000);

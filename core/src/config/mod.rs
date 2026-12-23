@@ -11,7 +11,8 @@ pub mod app_config;
 pub mod migration;
 
 pub use app_config::{
-	AdapterUpdatesConfig, AppConfig, JobLoggingConfig, LogStreamConfig, LoggingConfig,
+	AdapterUpdatesConfig, AppConfig, CategoryAlerts, JobLoggingConfig, LogStreamConfig,
+	LoggingConfig, NotificationCategories, NotificationCategory, NotificationsConfig,
 	ProxyPairingConfig, ServiceConfig, WingbotConfig,
 };
 pub use migration::Migrate;

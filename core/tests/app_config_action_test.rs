@@ -191,3 +191,58 @@ async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
 	assert!(config.proxy_pairing.auto_accept_vouched && config.proxy_pairing.auto_vouch_to_all);
 	assert_eq!(config.services.tailscale_peers, ["100.70.0.1"]);
 }
+
+/// Each kind of task keeps its own switches, and a patch for one leaves the rest alone.
+#[tokio::test]
+async fn notification_settings_change_one_category_at_a_time() {
+	let harness = IndexingHarnessBuilder::new("app_config_notifications")
+		.build()
+		.await
+		.unwrap();
+	let defaults = saved(&harness).notifications;
+	assert!(defaults.enabled && defaults.sounds && defaults.interface_sounds);
+	assert!(!defaults.while_focused && !defaults.automatic_jobs);
+
+	let output = update(
+		&harness,
+		json!({
+			"notifications_sounds": false,
+			"notifications_automatic_jobs": true,
+			"notifications_categories": [
+				{"category": "indexing", "sound": false},
+				{"category": "wingdrop", "notify": false}
+			],
+		}),
+	)
+	.await;
+	assert!(output.success && !output.requires_restart);
+	assert!(output.message.contains("notifications_categories"));
+
+	let changed = saved(&harness).notifications;
+	assert!(changed.enabled && !changed.sounds && changed.automatic_jobs);
+	assert!(changed.categories.indexing.notify && !changed.categories.indexing.sound);
+	assert!(!changed.categories.wingdrop.notify && changed.categories.wingdrop.sound);
+	assert_eq!(changed.categories.transfers, defaults.categories.transfers);
+
+	let output = update(
+		&harness,
+		json!({"notifications_categories": [{"category": "indexing", "sound": false}]}),
+	)
+	.await;
+	assert_eq!(output.message, "No changes to apply");
+	harness.shutdown().await.unwrap();
+}
+
+/// A config written by an older version, or with only some categories, still loads.
+#[test]
+fn a_config_without_notifications_gets_the_defaults() {
+	use wing_core::config::NotificationsConfig;
+
+	let partial: NotificationsConfig = serde_json::from_value(
+		json!({"sounds": false, "categories": {"copy": {}, "cloud": {"notify": false}}}),
+	)
+	.unwrap();
+	assert!(partial.enabled && !partial.sounds);
+	assert!(!partial.categories.cloud.notify && partial.categories.cloud.sound);
+	assert!(partial.categories.transfers.notify);
+}

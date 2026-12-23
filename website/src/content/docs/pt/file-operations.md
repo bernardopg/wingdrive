@@ -48,3 +48,5 @@ Cópias, substituições, movimentações, renomeações, envios à lixeira e no
 ## Tarefas
 
 Operações longas são executadas como **tarefas** que informam o progresso, podem ser pausadas e canceladas e continuam após uma reinicialização. Acompanhe-as no gerenciador de tarefas ou com `wing job monitor`.
+
+Uma notificação do sistema e um som avisam quando uma tarefa termina com o WingDrive em segundo plano. Em **Configurações → Notificações** você desliga qualquer um dos dois, para tudo ou para um tipo de tarefa, como cópias ou indexação. Cada dispositivo guarda as próprias escolhas. As tarefas que o WingDrive inicia sozinho ficam em silêncio, a menos que você ligue **Incluir tarefas automáticas**. A interface web só toca sons, assim como a prévia para macOS.

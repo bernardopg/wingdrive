@@ -96,13 +96,18 @@ pub(crate) async fn root(library: &Library, loc: &location::Model) -> Result<Pat
 }
 
 pub(crate) async fn check_root(library: &Library, id: Uuid, path: &Path) -> Result<()> {
-	if let Some(sync) = library.sync_service() {
-		ensure!(
-			!sync.peer_sync().state().await.should_buffer(),
-			"Recovery deferred while synchronizing library state"
-		);
-	}
+	ensure!(
+		!synchronizing(library).await,
+		"Recovery deferred while synchronizing library state"
+	);
 	check_volume(library, id, path).await
+}
+
+async fn synchronizing(library: &Library) -> bool {
+	match library.sync_service() {
+		Some(sync) => sync.peer_sync().state().await.should_buffer(),
+		None => false,
+	}
 }
 
 async fn check_volume(library: &Library, id: Uuid, path: &Path) -> Result<()> {
@@ -449,7 +454,12 @@ impl ServiceCoordinator {
 			return Ok(30);
 		}
 		let path = root(library, &loc).await?;
-		if check_root(library, id, &path).await.is_err() {
+		// Catch-ups run about every minute. They say nothing about the location, so
+		// marking it pending here would rescan unchanged files again and again.
+		if synchronizing(library).await {
+			return Ok(30);
+		}
+		if check_volume(library, id, &path).await.is_err() {
 			if !state.pending {
 				db.execute_raw(sql(
 					"UPDATE location_watcher_state SET pending=1 WHERE location_id=?",

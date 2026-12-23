@@ -1727,21 +1727,27 @@ async fn backfill_and_catch_up_through_the_peer_handler() -> Result<()> {
 		wing_core::service::sync::BackfillOutcome::Skipped
 	));
 
-	// Catch-ups: from the start, after a recent watermark, and after one so old it
-	// forces a full comparison. Each asks Alice again and changes nothing.
+	// Catch-ups: from the start, after a recent watermark, and after an old one.
+	// Each asks Alice again and changes nothing.
 	backfill.catch_up_from_peer(alice, None, None).await?;
 	let recent = wing_core::timestamp::Timestamp::now() - ::time::Duration::minutes(1);
 	let (_, shared) = peer.get_watermarks().await;
 	backfill
 		.catch_up_from_peer(alice, Some(recent), shared.map(|hlc| hlc.to_string()))
 		.await?;
+	// An old watermark alone forces no full comparison: the peer may have had
+	// nothing new for that model since the last one.
+	let old = wing_core::timestamp::Timestamp::now() - ::time::Duration::days(3650);
+	let reconciled = peer.get_reconciled_at(alice).await?;
+	assert!(reconciled.is_some());
 	backfill
-		.catch_up_from_peer(
-			alice,
-			Some(wing_core::timestamp::Timestamp::now() - ::time::Duration::days(3650)),
-			Some("not a clock".into()),
-		)
+		.catch_up_from_peer(alice, Some(old), Some("not a clock".into()))
 		.await?;
+	assert_eq!(peer.get_reconciled_at(alice).await?, reconciled);
+	// Without a recent full comparison either, it does.
+	peer.set_reconciled_at(alice, old).await?;
+	backfill.catch_up_from_peer(alice, Some(old), None).await?;
+	assert!(peer.get_reconciled_at(alice).await? >= reconciled);
 	backfill.reconcile_with_peer(alice).await?;
 	assert!(peer.get_reconciled_at(alice).await?.is_some());
 	assert_eq!(count_named_like(library, "backfilled-").await?, 5);

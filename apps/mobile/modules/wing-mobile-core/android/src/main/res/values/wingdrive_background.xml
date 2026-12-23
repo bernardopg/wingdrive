@@ -4,4 +4,7 @@
   <string name="wingdrive_background_channel_description">Shown while WingDrive keeps syncing with your devices in the background.</string>
   <string name="wingdrive_background_title">WingDrive is running in the background</string>
   <string name="wingdrive_background_text">Sync and transfers with your devices continue.</string>
+  <string name="wingdrive_tasks_channel">Finished tasks</string>
+  <string name="wingdrive_tasks_silent_channel">Finished tasks (silent)</string>
+  <string name="wingdrive_tasks_channel_description">Shown when a task ends or files arrive while WingDrive is not on screen.</string>
 </resources>

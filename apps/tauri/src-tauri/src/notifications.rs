@@ -101,6 +101,10 @@ pub struct NotificationRequest {
 	/// actions as buttons show it, others only react to a click.
 	#[serde(default)]
 	pub open_label: Option<String>,
+	/// Ask the system for no sound of its own: WingDrive played one already, or
+	/// the person turned the sound off.
+	#[serde(default)]
+	pub silent: bool,
 }
 
 /// Features a notification server announces through `GetCapabilities`.
@@ -203,6 +207,7 @@ pub struct Identity {
 pub enum Hint {
 	Str(String),
 	Byte(u8),
+	Bool(bool),
 	Image(RgbaImage),
 }
 
@@ -256,6 +261,9 @@ pub fn build_notify_call(
 	];
 	if let Some(category) = request.kind.category() {
 		hints.push(("category", Hint::Str(category.to_owned())));
+	}
+	if request.silent {
+		hints.push(("suppress-sound", Hint::Bool(true)));
 	}
 
 	let app_icon = match &identity.logo {
@@ -544,6 +552,7 @@ mod linux {
 		match hint {
 			Hint::Str(text) => Value::from(text.clone()),
 			Hint::Byte(byte) => Value::U8(*byte),
+			Hint::Bool(on) => Value::Bool(*on),
 			Hint::Image(image) => {
 				// (iiibiiay): width, height, rowstride, has alpha, bits per
 				// sample, channels, pixels.
@@ -705,6 +714,9 @@ impl Notifier {
 			if let Some(logo) = logo.as_deref() {
 				toast = toast.icon(logo, IconCrop::Square, APP_NAME);
 			}
+			if request.silent {
+				toast = toast.sound(None);
+			}
 			toast.show().map_err(|error| error.to_string())
 		})
 		.await
@@ -774,6 +786,7 @@ mod tests {
 			body: "Copied <a> & b.txt".into(),
 			kind,
 			open_label: Some("Show WingDrive".into()),
+			silent: false,
 		}
 	}
 
@@ -820,6 +833,17 @@ mod tests {
 		);
 		assert_eq!(hint(&call, "image-data"), None);
 		assert_eq!(call.expire_timeout, -1);
+	}
+
+	#[test]
+	fn a_silent_request_asks_the_server_for_no_sound() {
+		let caps = Capabilities::parse(["body"]);
+		let mut request = request(NotificationKind::TransferComplete);
+		let call = build_notify_call(&request, &caps, &themed_identity());
+		assert_eq!(hint(&call, "suppress-sound"), None);
+		request.silent = true;
+		let call = build_notify_call(&request, &caps, &themed_identity());
+		assert_eq!(hint(&call, "suppress-sound"), Some(&Hint::Bool(true)));
 	}
 
 	#[test]

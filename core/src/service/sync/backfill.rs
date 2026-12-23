@@ -357,8 +357,16 @@ impl BackfillManager {
 				.await;
 		};
 
-		// Check watermark age - force full sync if too old (tombstones may be pruned)
-		let watermark_age = crate::timestamp::Timestamp::now() - watermark;
+		// Force a full sync when the last known-good point is too old (tombstones may
+		// be pruned). A watermark only moves when the peer sends newer records, so a
+		// model that never changes would stay old forever and force one every time.
+		let reconciled_at = self
+			.peer_sync
+			.get_reconciled_at(peer)
+			.await
+			.unwrap_or_default();
+		let watermark_age =
+			crate::timestamp::Timestamp::now() - last_known_good(watermark, reconciled_at);
 
 		let threshold_days = self.config.retention.force_full_sync_threshold_days;
 		let effective_state_watermark =
@@ -1794,6 +1802,15 @@ impl BackfillManager {
 			.set_initial_watermarks(peer, final_state_checkpoint, max_shared_hlc)
 			.await
 	}
+}
+
+/// The latest point at which this device had everything the peer owned: a full
+/// reconciliation covers every model, whatever the age of its watermark.
+fn last_known_good(
+	watermark: crate::timestamp::Timestamp,
+	reconciled_at: Option<crate::timestamp::Timestamp>,
+) -> crate::timestamp::Timestamp {
+	reconciled_at.map_or(watermark, |at| at.max(watermark))
 }
 
 /// The watermark key of records `owner` owns, relayed by another peer: kept apart from the

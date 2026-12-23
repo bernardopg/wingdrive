@@ -2,6 +2,7 @@ import { LocalizedText as Text } from "../../i18n/LocalizedText";
 import React, { useEffect, useState } from "react";
 import { ScrollView, Alert, Linking, Platform } from "react-native";
 import { WingMobileCore } from "wing-mobile-core";
+import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -30,6 +31,7 @@ const REPOSITORY_URL = "https://github.com/bernardopg/wingdrive";
 export function SettingsScreen() {
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
+	const router = useRouter();
 	const { resetApp } = useAppReset();
 	const libraryId = useCurrentLibraryId();
 	const [renaming, setRenaming] = useState<"device" | { libraryId: string } | null>(null);
@@ -208,6 +210,11 @@ export function SettingsScreen() {
 					label="Language"
 					value={languageLabel}
 					onPress={chooseLanguage}
+				/>
+				<SettingsLink
+					label="Notifications"
+					description="Notifications and sounds, by kind of task"
+					onPress={() => router.push("/notifications")}
 				/>
 				<SettingsToggle
 					label="Switch to synced libraries"

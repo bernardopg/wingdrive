@@ -218,6 +218,7 @@ async fn announce_update<R: Runtime>(app: &AppHandle<R>) {
 				body: notification_body(channel()).to_string(),
 				kind: NotificationKind::Info,
 				open_label: None,
+				silent: false,
 			};
 			if let Some(notifier) = app.try_state::<Notifier>() {
 				match notifier.send(app, &request).await {

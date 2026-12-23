@@ -148,6 +148,21 @@ class WingMobileCoreModule : Module() {
             false
         }
 
+        // Notifications about finished tasks and incoming files.
+        AsyncFunction("notificationsAllowed") {
+            appContext.reactContext?.let { WingAlerts.allowed(it) } ?: false
+        }
+
+        // The runtime prompt of Android 13+ belongs to the activity, so JavaScript asks through
+        // PermissionsAndroid and this only reports the outcome.
+        AsyncFunction("requestNotifications") {
+            appContext.reactContext?.let { WingAlerts.allowed(it) } ?: false
+        }
+
+        AsyncFunction("showNotification") { id: String, title: String, body: String, sound: Boolean ->
+            appContext.reactContext?.let { WingAlerts.show(it, id, title, body, sound) } ?: false
+        }
+
         AsyncFunction("sendMessage") { query: String, promise: Promise ->
             try {
                 handleCoreMsg(query, WingCorePromise(promise))

@@ -3,14 +3,16 @@ import { AppState, Modal, Platform } from "react-native";
 import { FullWindowOverlay } from "react-native-screens";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
-import type { WingdropIncoming } from "@wingdrive/ts-client";
+import { useTranslation } from "react-i18next";
+import { categoryAlert, type WingdropIncoming } from "@wingdrive/ts-client";
 import type { Event } from "@wingdrive/ts-client/generated/types";
+import { WingMobileCore } from "wing-mobile-core";
 import { useCoreAction, useCoreQuery, useWingDriveClient } from "../../client";
 import { useJobs } from "../../hooks/useJobs";
 import { useWingdropStore } from "../../stores/wingdrop";
 import { discardAllStages, discardStage } from "./pickedFiles";
 import { INCOMING_QUERY_KEY, PEERS_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
-import { incomingNotices, offerToPrompt, SEND_JOB, sendNotice, sendResult } from "./wingdropLogic";
+import { incomingAlerts, incomingNotices, offerToPrompt, SEND_JOB, sendNotice, sendResult } from "./wingdropLogic";
 import { WingdropNotice } from "./WingdropNotice";
 import { WingdropOfferSheet } from "./WingdropOfferSheet";
 
@@ -41,6 +43,7 @@ const EVENT_TYPES = [
  * read it again, and so does returning to the app, because events sent while it was suspended are lost.
  */
 export function WingdropGate() {
+	const { t } = useTranslation("common");
 	const router = useRouter();
 	const client = useWingDriveClient();
 	const queryClient = useQueryClient();
@@ -111,8 +114,20 @@ export function WingdropGate() {
 			void queryClient.invalidateQueries({ queryKey: ["query:files.directory_listing"] });
 		}
 		useWingdropStore.getState().notify(incomingNotices(previousDrops.current, drops));
+		// Offers wait only a few minutes, so the person hears of them outside the app too.
+		const alert = categoryAlert(config?.notifications, "wingdrop", AppState.currentState === "active");
+		if (alert.notify) {
+			for (const message of incomingAlerts(previousDrops.current, drops)) {
+				void WingMobileCore.showNotification({
+					id: message.id,
+					title: t(message.key, { ...message.values }),
+					body: message.body,
+					sound: alert.sound,
+				}).catch((error: unknown) => console.warn("Notification not shown:", error));
+			}
+		}
 		previousDrops.current = drops;
-	}, [drops, queryClient]);
+	}, [config?.notifications, drops, queryClient, t]);
 
 	// Says how each send ended, once, and removes the copies it was made from.
 	const reported = useRef(new Set<string>());

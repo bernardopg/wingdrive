@@ -4,9 +4,13 @@ use crate::{
 	context::CoreContext,
 	domain::addressing::WingPath,
 	infra::{
-		action::{error::ActionError, LibraryAction},
+		action::{
+			context::{sanitize_action_input, ActionContext},
+			error::ActionError,
+			LibraryAction,
+		},
 		db::entities,
-		job::handle::JobHandle,
+		job::{handle::JobHandle, types::JobPriority},
 	},
 	ops::indexing::{job::IndexerJob, IndexMode, PathResolver},
 };
@@ -85,10 +89,18 @@ impl LibraryAction for LocationRescanAction {
 		let mut job = IndexerJob::from_location(self.input.location_id, location_path, mode);
 		job.config.rule_toggles = library.config().await.settings.indexer.into();
 
+		// The context tells clients that a person asked for this scan, unlike the ones
+		// WingDrive starts by itself.
+		let action_context = ActionContext::new(
+			"locations.rescan",
+			sanitize_action_input(&self.input),
+			serde_json::json!({ "location_name": location.name }),
+		);
+
 		// Dispatch the job
 		let job_handle = library
 			.jobs()
-			.dispatch(job)
+			.dispatch_with_priority(job, JobPriority::NORMAL, Some(action_context))
 			.await
 			.map_err(ActionError::Job)?;
 

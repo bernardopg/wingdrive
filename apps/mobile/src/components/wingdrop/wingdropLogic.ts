@@ -267,6 +267,40 @@ export function incomingNotices(
 	return notices;
 }
 
+/** A message for the system's notifications; the body is plain text. */
+export interface Alert extends Message {
+	id: string;
+	body: string;
+}
+
+/**
+ * What to announce outside the app after a read of the received drops: offers that need an answer
+ * and files that arrived. Both share the drop's id, so the second replaces the first.
+ */
+export function incomingAlerts(
+	previous: readonly WingdropIncoming[] | undefined,
+	next: readonly WingdropIncoming[],
+): Alert[] {
+	const before = new Map(previous?.map((drop) => [drop.offer.id, drop.state]));
+	const received = new Map(incomingNotices(previous, next).map((notice) => [notice.id, notice]));
+	const alerts: Alert[] = [];
+	for (const { offer, state } of next) {
+		const base = { id: `wingdrop:${offer.id}`, body: offer.items.map((item) => item.name).join(", ") };
+		// The first read counts for offers: one may have started the app's process.
+		if (state === "pending" && !offer.auto_accepted && !before.has(offer.id)) {
+			alerts.push({
+				...base,
+				key: "{{name}} wants to send you files",
+				values: { name: offer.from_device_name },
+			});
+		} else if (state === "completed") {
+			const notice = received.get(`${offer.id}:completed`);
+			if (notice) alerts.push({ ...base, key: notice.key, values: notice.values });
+		}
+	}
+	return alerts;
+}
+
 export function sendNotice(jobId: string, drop: SentDrop, result: SendResult): Notice | null {
 	const id = `${jobId}:${result.status}`;
 	const name = drop.deviceName;

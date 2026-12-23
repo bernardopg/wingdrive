@@ -1,6 +1,8 @@
 packages/interface/src/routes/explorer/hooks/resolveExternalDrop.test.ts
 packages/interface/src/Settings/pages/UpdatesSection.test.tsx
 packages/interface/src/Settings/pages/AdapterUpdatesSection.test.tsx
+packages/interface/src/Settings/pages/NotificationsSettings.test.tsx
+packages/ts-client/src/jobAlerts.test.ts
 packages/interface/src/components/AdapterUpdates/AdapterUpdateNotifier.test.tsx
 packages/interface/src/components/Sources/SourceSyncWatcher.test.tsx
 packages/interface/src/hooks/useEvent.test.tsx
@@ -71,6 +73,7 @@ packages/interface/src/routes/explorer/terminal/dockedTerminals.test.ts
 packages/interface/src/routes/explorer/terminal/TerminalPanel.test.tsx
 packages/interface/src/hooks/normalizedQuerySubscription.test.tsx
 packages/interface/src/components/JobManager/jobNotification.test.ts
+packages/interface/src/components/JobManager/hooks/useJobsDesktop.test.tsx
 packages/interface/src/routes/explorer/MirrorPanel.test.tsx
 packages/interface/src/routes/explorer/SearchLibrary.test.tsx
 packages/interface/src/routes/explorer/SelectionContext.test.tsx

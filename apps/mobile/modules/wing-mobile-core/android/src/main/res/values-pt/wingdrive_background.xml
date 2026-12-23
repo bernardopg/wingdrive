@@ -4,4 +4,7 @@
   <string name="wingdrive_background_channel_description">Aparece enquanto o WingDrive continua sincronizando com seus dispositivos em segundo plano.</string>
   <string name="wingdrive_background_title">WingDrive em execução em segundo plano</string>
   <string name="wingdrive_background_text">A sincronização e as transferências com seus dispositivos continuam.</string>
+  <string name="wingdrive_tasks_channel">Tarefas concluídas</string>
+  <string name="wingdrive_tasks_silent_channel">Tarefas concluídas (sem som)</string>
+  <string name="wingdrive_tasks_channel_description">Aparece quando uma tarefa termina ou arquivos chegam com o WingDrive fora da tela.</string>
 </resources>

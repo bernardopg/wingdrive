@@ -190,6 +190,30 @@ public class WingMobileCoreModule: Module {
             }
         }
 
+        OnCreate {
+            WingAlerts.shared.install()
+        }
+
+        OnAppEntersBackground {
+            WingAlerts.shared.enterBackground()
+        }
+
+        OnAppEntersForeground {
+            WingAlerts.shared.leaveBackground()
+        }
+
+        AsyncFunction("notificationsAllowed") { (promise: Promise) in
+            WingAlerts.shared.allowed { promise.resolve($0) }
+        }
+
+        AsyncFunction("requestNotifications") { (promise: Promise) in
+            WingAlerts.shared.request { promise.resolve($0) }
+        }
+
+        AsyncFunction("showNotification") { (id: String, title: String, body: String, sound: Bool, promise: Promise) in
+            WingAlerts.shared.show(id: id, title: title, body: body, sound: sound) { promise.resolve($0) }
+        }
+
         Function("shutdown") {
             shutdown_core()
         }

@@ -1,5 +1,6 @@
 export { GeneralSettings } from './GeneralSettings';
 export { AppearanceSettings } from './AppearanceSettings';
+export { NotificationsSettings } from './NotificationsSettings';
 export { LibrarySettings } from './LibrarySettings';
 export { IndexerSettings } from './IndexerSettings';
 export { ServicesSettings } from './ServicesSettings';

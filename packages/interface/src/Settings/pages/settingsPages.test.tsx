@@ -201,7 +201,7 @@ describe('settings pages only offer settings with an effect', () => {
 			const nav = host.querySelector('nav')!;
 			const main = host.querySelector('main')!;
 			const select = nav.querySelector('select')!;
-			expect(select.options).toHaveLength(9);
+			expect(select.options).toHaveLength(10);
 			expect(select.value).toBe('library');
 
 			main.scrollTop = 80;

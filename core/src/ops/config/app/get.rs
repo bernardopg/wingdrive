@@ -7,7 +7,8 @@ use specta::Type;
 
 use crate::{
 	config::{
-		AppConfig, JobLoggingConfig, LoggingConfig, Preferences, ServiceConfig, WingbotConfig,
+		AppConfig, JobLoggingConfig, LoggingConfig, NotificationsConfig, Preferences,
+		ServiceConfig, WingbotConfig,
 	},
 	context::CoreContext,
 	infra::query::{CoreQuery, QueryError, QueryResult},
@@ -57,6 +58,11 @@ pub struct AppConfigOutput {
 	/// leaves it out; clients read the defaults then.
 	#[serde(default)]
 	pub adapter_updates: AdapterUpdatesConfigOutput,
+
+	/// Notifications and sounds. A daemon that predates them leaves it out; clients read the
+	/// defaults then.
+	#[serde(default)]
+	pub notifications: NotificationsConfig,
 }
 
 /// Adapter update configuration output
@@ -211,6 +217,7 @@ impl From<&AppConfig> for AppConfigOutput {
 				notify: config.adapter_updates.notify,
 				auto_install: config.adapter_updates.auto_install,
 			},
+			notifications: config.notifications,
 			wingdrop: WingdropConfigOutput {
 				enabled: config.wingdrop.enabled,
 				auto_accept: config.wingdrop.auto_accept,

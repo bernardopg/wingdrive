@@ -69,6 +69,23 @@ export interface CoreModule {
   getBackgroundSync(): BackgroundSyncState;
   /** Asks Android to stop restricting the app's battery use; false when it could not */
   openBatteryOptimizationSettings(): boolean;
+  /** Whether the system lets the app show notifications */
+  notificationsAllowed(): Promise<boolean>;
+  /**
+   * Asks for that permission on iOS and says whether the app has it. On Android 13+ the caller
+   * asks through PermissionsAndroid first.
+   */
+  requestNotifications(): Promise<boolean>;
+  /** Shows a notification of the system; false when the app may not */
+  showNotification(notification: AppNotification): Promise<boolean>;
+}
+
+export interface AppNotification {
+  /** A second notification with the same id replaces the first */
+  id: string;
+  title: string;
+  body: string;
+  sound: boolean;
 }
 
 interface WingMobileCoreNativeModule extends NativeModule<WingMobileCoreEvents> {
@@ -87,6 +104,14 @@ interface WingMobileCoreNativeModule extends NativeModule<WingMobileCoreEvents> 
   setBackgroundSync?(enabled: boolean): boolean;
   getBackgroundSync?(): BackgroundSyncState;
   openBatteryOptimizationSettings?(): boolean;
+  notificationsAllowed(): Promise<boolean>;
+  requestNotifications(): Promise<boolean>;
+  showNotification(
+    id: string,
+    title: string,
+    body: string,
+    sound: boolean,
+  ): Promise<boolean>;
 }
 
 const WingMobileCoreModule =
@@ -131,4 +156,8 @@ export const WingMobileCore: CoreModule = {
     WingMobileCoreModule.getBackgroundSync?.() ?? UNSUPPORTED_BACKGROUND_SYNC,
   openBatteryOptimizationSettings: () =>
     WingMobileCoreModule.openBatteryOptimizationSettings?.() ?? false,
+  notificationsAllowed: async () => WingMobileCoreModule.notificationsAllowed(),
+  requestNotifications: async () => WingMobileCoreModule.requestNotifications(),
+  showNotification: async ({ id, title, body, sound }: AppNotification) =>
+    WingMobileCoreModule.showNotification(id, title, body, sound),
 };

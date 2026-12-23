@@ -2,6 +2,19 @@ import type { ExtendedJobListItem } from "@wingdrive/ts-client";
 import type { TFunction } from "i18next";
 import { formatBytes } from "../utils/formatBytes";
 
+/** Names of job types whose action, if any, says nothing more useful. */
+const JOB_NAMES: Record<string, string> = {
+	file_undo: "Undoing changes",
+	archive_compress: "Compressing files",
+	archive_extract: "Extracting files",
+	cloud_sync: "Cloud sync",
+	source_sync: "Updating an adapter",
+	delete_files: "Deleting Files",
+	duplicate_detection: "Finding duplicates",
+	ocr: "Recognizing text",
+	speech_to_text: "Transcribing audio",
+};
+
 export function getJobDisplayName(job: Pick<ExtendedJobListItem, "name" | "action_context">): string {
 	if (job.name === "indexer") return "Indexing";
 	if (job.name === "thumbnail_generation") return "Generating Thumbnails";
@@ -13,6 +26,9 @@ export function getJobDisplayName(job: Pick<ExtendedJobListItem, "name" | "actio
 		if (actionType === "files.move") return "Moving Files";
 		if (actionType === "files.delete") return "Deleting Files";
 	}
+
+	const known = JOB_NAMES[job.name];
+	if (known) return known;
 
 	return job.name
 		.split("_")
@@ -36,8 +52,10 @@ export function getJobTarget(job: Pick<ExtendedJobListItem, "action_context">): 
 
 	const extra = context.context;
 	if (extra && typeof extra === "object" && !Array.isArray(extra)) {
-		const volumeName = (extra as Record<string, unknown>).volume_name;
-		if (typeof volumeName === "string" && volumeName) return volumeName;
+		for (const key of ["volume_name", "location_name", "pair_name"]) {
+			const name = (extra as Record<string, unknown>)[key];
+			if (typeof name === "string" && name) return name;
+		}
 	}
 
 	const input = context.action_input;

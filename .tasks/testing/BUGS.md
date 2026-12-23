@@ -1,5 +1,17 @@
 # Bugs encontrados na ampliação de cobertura
 
+## The volume monitor never ran in the app, 2026-12-23
+
+`Services::init_volume_monitor` had no caller, so `volume_monitor` stayed `None`
+and `start_all_with_config` skipped it. A tracked volume kept the `last_seen_at`
+and free space of the day it was added, an unplugged drive stayed online, and
+the setting for tracking external drives did nothing. Peers resume volume sync
+from `last_seen_at`, so once it was 25 days old every catch-up, about one per
+minute, became a full sync. The tests passed because they built the service by
+hand; a check in a running wing-server showed that no row changed. The core now
+starts the monitor, and `a_running_core_renews_the_state_of_a_mounted_volume`
+in `core/tests/volume_offline_test.rs` covers it through `Core::new`.
+
 ## WingDrop showed the previous inbox contents on Android, 2026-12-22
 
 On the physical Moto G7, receive a file, select Show, return to Network and

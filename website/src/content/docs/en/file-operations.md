@@ -48,3 +48,5 @@ Copy, overwrite, move, rename, trash and new folders, files and links are journa
 ## Jobs
 
 Long operations run as **jobs** that report progress, can be paused and cancelled, and resume after a restart. Watch them in the job manager or with `wing job monitor`.
+
+A system notification and a sound tell you when a job ends while WingDrive is in the background. **Settings → Notifications** turns either one off, for everything or for one kind of job, such as copies or indexing. Each device keeps its own choices. Jobs that WingDrive starts by itself stay silent unless you turn on **Include automatic tasks**. The web UI plays sounds only, and so does the macOS preview.

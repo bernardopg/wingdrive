@@ -72,6 +72,7 @@ fn request() -> NotificationRequest {
 		body: "Copied a.txt".into(),
 		kind: NotificationKind::TransferComplete,
 		open_label: Some("Show WingDrive".into()),
+		silent: false,
 	}
 }
 

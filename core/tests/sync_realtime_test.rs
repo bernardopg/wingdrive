@@ -918,7 +918,7 @@ async fn test_volume_tracked_while_indexing_reaches_the_peer() -> anyhow::Result
 async fn offline_recovery_waits_for_sync_and_only_the_owner_publishes_changes() -> anyhow::Result<()>
 {
 	use wing_core::service::{
-		stale::{status, trigger},
+		stale::{status, trigger, update},
 		sync::state::DeviceSyncState,
 	};
 
@@ -960,6 +960,14 @@ async fn offline_recovery_waits_for_sync_and_only_the_owner_publishes_changes() 
 			.to_string()
 			.contains("synchronizing"));
 		assert!(status(alice, id).await?.status.is_none());
+		// Saving the settings wakes the worker, whose check meets the running sync.
+		let settings = status(alice, id).await?.settings;
+		update(alice, id, settings).await?;
+		tokio::time::sleep(Duration::from_millis(500)).await;
+		assert!(
+			!status(alice, id).await?.pending,
+			"a running sync must not queue a rescan"
+		);
 	}
 	peer.set_state_for_test(DeviceSyncState::Ready).await;
 	let recover = async || -> anyhow::Result<()> {

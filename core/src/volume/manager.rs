@@ -527,6 +527,11 @@ impl VolumeManager {
 		Ok(())
 	}
 
+	/// Whether the background detection of volume changes runs
+	pub async fn is_monitoring(&self) -> bool {
+		*self.is_monitoring.read().await
+	}
+
 	/// Start background monitoring of volume changes
 	pub async fn start_monitoring(&self) {
 		if *self.is_monitoring.read().await {
@@ -1957,10 +1962,18 @@ impl VolumeManager {
 		active_model.total_capacity = Set(Some(volume.total_capacity as i64));
 		active_model.available_capacity = Set(Some(volume.available_space as i64));
 
-		active_model
+		let model = active_model
 			.update(db)
 			.await
 			.map_err(|e| VolumeError::Database(e.to_string()))?;
+
+		// Only the owner publishes a volume. The row is saved either way, and peers
+		// pick it up on their next catch-up when this broadcast fails.
+		if model.device_id == self.device_id {
+			if let Err(e) = library.sync_model(&model, ChangeType::Update).await {
+				warn!("Failed to sync state of volume {}: {}", fingerprint, e);
+			}
+		}
 
 		Ok(())
 	}
