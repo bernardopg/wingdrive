@@ -326,6 +326,33 @@ Jobs integrate with core WingDrive systems:
 
 **Library System**: Each library maintains independent job state. Jobs cannot access cross-library data.
 
+## Notifications and Sounds
+
+The daemon only emits `JobCompleted` and `JobFailed`. The apps decide whether to tell the person, from the settings in the app config (`config.app.get`, `notifications`). The settings belong to one device and never sync. The desktop app, the web UI and the CLI of a device share them; the mobile app keeps its own in the embedded core.
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| `enabled` | on | System notifications |
+| `sounds` | on | Sounds of finished jobs |
+| `while_focused` | off | Notify also while WingDrive is in front |
+| `automatic_jobs` | off | Announce jobs the core started by itself |
+| `interface_sounds` | on | Sounds of pairing and of the 3D viewer |
+| `categories.<name>.notify` and `.sound` | on | The same two switches for one kind of job |
+
+`jobAlert` in `packages/ts-client/src/jobAlerts.ts` holds the rules for every app, and `jobCategory` maps a job type to its category. A new job type falls under `other` until it is added there.
+
+An `indexer`, `thumbnail_generation`, `thumbstrip_generation`, `proxy_generation` or `cloud_sync` job counts as automatic when it has no `action_context`. The core starts these as often as every few minutes. An action that dispatches one of them for a person must pass its `ActionContext`, or its end stays silent.
+
+- **Desktop**: a notification of the system on Linux and Windows, plus WingDrive's own sound. With several windows open, one of them announces the job (`alertOnce`). On macOS only the sound works, because notifications need a signed bundle.
+- **Web**: sounds only.
+- **Mobile**: a notification of the system, with or without its sound. See [Mobile Development](/core/mobile-development#notifications).
+
+Change them in Settings > Notifications, or with the CLI:
+
+```bash
+wing settings set --notify-category transfers=true --sound-category transfers=false
+```
+
 ## Common Patterns
 
 ### Batch Processing

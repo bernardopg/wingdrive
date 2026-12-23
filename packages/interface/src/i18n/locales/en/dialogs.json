@@ -47,6 +47,8 @@
 		"renamingFile": "Renaming '{{name}}'",
 		"copyingFiles": "Copying files",
 		"deletingFiles": "Deleting files",
+		"cloudSync": "Cloud sync",
+		"syncingNamedPair": "Syncing {{name}}",
 		"extractingMedia": "Extracting Media",
 		"indexingLocation": "Indexing Location",
 		"scanningNamedVolume": "Scanning {{name}}",

@@ -202,6 +202,11 @@ export type AppConfigOutput = {
 	 *  leaves it out; clients read the defaults then.
 	 */
 	adapter_updates?: AdapterUpdatesConfigOutput,
+	/**
+	 *  Notifications and sounds. A daemon that predates them leaves it out; clients read the
+	 *  defaults then.
+	 */
+	notifications?: NotificationsConfig,
 };
 
 export type ApplyExclusionsInput = {
@@ -301,6 +306,13 @@ export type AudioMediaData = {
 	composer?: string | null,
 	publisher?: string | null,
 	copyright?: string | null,
+};
+
+export type CategoryAlerts = {
+	/**  Show a system notification */
+	notify?: boolean,
+	/**  Play a sound */
+	sound?: boolean,
 };
 
 export type Change = "CreateDirectory" | "Copy" | "Replace" | "Remove" | "TypeConflict" | { Excluded: string };
@@ -3502,6 +3514,65 @@ export type NetworkStopOutput = {
 /**  Restrict how the device advertises and reaches peers. */
 export type NetworkTransport = "auto" | "tailscale" | "local-only" | "relay-only";
 
+/**  One entry per [`NotificationCategory`]. */
+export type NotificationCategories = {
+	transfers?: CategoryAlerts,
+	deletions?: CategoryAlerts,
+	archives?: CategoryAlerts,
+	undo?: CategoryAlerts,
+	wingdrop?: CategoryAlerts,
+	indexing?: CategoryAlerts,
+	previews?: CategoryAlerts,
+	cloud?: CategoryAlerts,
+	sources?: CategoryAlerts,
+	analysis?: CategoryAlerts,
+	other?: CategoryAlerts,
+};
+
+/**  The kinds of task a person can silence on their own. */
+export type NotificationCategory = 
+/**  Copies and moves */
+"transfers" | "deletions" | 
+/**  Creating and extracting archives */
+"archives" | "undo" | "wingdrop" | "indexing" | 
+/**  Thumbnails, video strips and proxies */
+"previews" | 
+/**  Cloud sync pairs and Google Photos */
+"cloud" | 
+/**  Adapters */
+"sources" | 
+/**  OCR, speech to text, 3D splats, duplicates and searches */
+"analysis" | 
+/**  Extension jobs, model downloads and jobs of an unknown type */
+"other";
+
+/**  New settings for one kind of task. A field left out keeps its value. */
+export type NotificationCategoryUpdate = {
+	category: NotificationCategory,
+	notify?: boolean | null,
+	sound?: boolean | null,
+};
+
+/**
+ *  What the apps on this device announce with a system notification or a sound.
+ * 
+ *  The core only stores these settings: the desktop, web and mobile apps read them when a job
+ *  ends. They belong to the device and never sync.
+ */
+export type NotificationsConfig = {
+	/**  Show system notifications at all */
+	enabled?: boolean,
+	/**  Play sounds at all */
+	sounds?: boolean,
+	/**  Notify while the app is in front too, not only in the background */
+	while_focused?: boolean,
+	/**  Announce work WingDrive starts by itself, such as rescans and scheduled syncs */
+	automatic_jobs?: boolean,
+	/**  Pairing and 3D viewer sounds */
+	interface_sounds?: boolean,
+	categories?: NotificationCategories,
+};
+
 /**  Where WingDrive's own OAuth client comes from. */
 export type OAuthClientSource = 
 /**  Set in the daemon's environment. */
@@ -5153,6 +5224,18 @@ export type UpdateAppConfigInput = {
 	adapter_updates_notify?: boolean | null,
 	/**  Install adapter updates that ask for no new permissions by themselves */
 	adapter_updates_auto_install?: boolean | null,
+	/**  Show system notifications */
+	notifications_enabled?: boolean | null,
+	/**  Play sounds */
+	notifications_sounds?: boolean | null,
+	/**  Notify while the app is in front too */
+	notifications_while_focused?: boolean | null,
+	/**  Announce work WingDrive starts by itself */
+	notifications_automatic_jobs?: boolean | null,
+	/**  Play the pairing and 3D viewer sounds */
+	notifications_interface_sounds?: boolean | null,
+	/**  Change one or more kinds of task; the others keep their settings */
+	notifications_categories?: NotificationCategoryUpdate[] | null,
 };
 
 /**  Output for update app configuration action */

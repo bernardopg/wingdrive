@@ -4,6 +4,7 @@ import {useEffect} from 'react';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useCoreQuery} from '../../contexts/WingDriveContext';
 import {useEvent} from '../../hooks/useEvent';
+import {useNotificationSettings} from '../../hooks/useNotificationSettings';
 import {i18n} from '../../i18n';
 import {adapterUpdatesFrom, buildAdapterUpdateNotification} from './adapterUpdateNotification';
 
@@ -16,6 +17,7 @@ export function AdapterUpdateNotifier() {
 	const platform = usePlatform();
 	const queryClient = useQueryClient();
 	const {data: store} = useCoreQuery({type: 'adapters.store.list', input: {}});
+	const {enabled} = useNotificationSettings();
 	const updates = store?.updates ?? 0;
 
 	useEvent('AdapterUpdatesAvailable', (event) => {
@@ -25,7 +27,7 @@ export function AdapterUpdateNotifier() {
 		const request = buildAdapterUpdateNotification(payload, (key, options) =>
 			i18n.t(`common:${key}`, options ?? {})
 		);
-		if (request && platform.showDesktopNotification) {
+		if (request && enabled && platform.showDesktopNotification) {
 			platform.showDesktopNotification(request).catch(() => {});
 		}
 	});

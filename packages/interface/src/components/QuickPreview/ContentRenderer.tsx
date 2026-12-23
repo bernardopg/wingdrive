@@ -34,7 +34,7 @@ import { AudioPlayer } from "./AudioPlayer";
 import { useZoomPan } from "./useZoomPan";
 import { TextViewer } from "./TextViewer";
 import { WithPrismTheme } from "./prism";
-import { sounds } from "@wingdrive/assets/sounds";
+import {useInterfaceSound} from '../../hooks/useNotificationSettings';
 import { CircleButton } from "@wingdrive/primitives";
 import { DirectoryPreview } from "./DirectoryPreview";
 import { resolveMediaSrc } from "./mediaSrc";
@@ -70,6 +70,7 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 	const [shouldLoadOriginal, setShouldLoadOriginal] = useState(false);
 	const [showSplat, setShowSplat] = useState(false);
 	const [splatLoaded, setSplatLoaded] = useState(false);
+	const playSound = useInterfaceSound();
 	const { zoom, zoomIn, zoomOut, reset, isZoomed, transform } =
 		useZoomPan(containerRef as React.RefObject<HTMLElement>);
 
@@ -167,8 +168,8 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 	// Stable callback to prevent re-renders that would reinitialize MeshViewer
 	const handleSplatLoaded = useCallback(() => {
 		setSplatLoaded(true);
-		sounds.splat();
-	}, []);
+		playSound('splat');
+	}, [playSound]);
 
 	// Persistent pre-mounted shimmer wrapper (stays mounted regardless of view)
 	// Disabled for now
@@ -312,7 +313,7 @@ title={t("inspector.preview.showImage")}
 					<CircleButton
 						icon={Cube}
 						onClick={() => {
-							sounds.splatTrigger();
+							playSound('splatTrigger');
 							setShowSplat(true);
 						}}
 title={t("inspector.preview.showSplat")}

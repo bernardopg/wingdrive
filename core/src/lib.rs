@@ -199,6 +199,7 @@ impl Core {
 
 		// Initialize services first, passing them the context
 		let mut services = Services::new(context.clone());
+		services.init_volume_monitor(volumes.clone(), Arc::downgrade(&libraries));
 
 		// Set sidecar manager in context so it can be accessed by jobs
 		context

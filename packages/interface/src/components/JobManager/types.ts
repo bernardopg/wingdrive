@@ -56,6 +56,8 @@ function getJobFallbackName(name: string): string {
       return i18n.t("dialogs:jobs.generatingThumbnails");
     case "file_copy":
       return i18n.t("dialogs:jobs.copyingFiles");
+    case "cloud_sync":
+      return i18n.t("dialogs:jobs.cloudSync");
     case "delete_files":
       return i18n.t("dialogs:jobs.deletingFiles");
     case WINGDROP_SEND:
@@ -66,6 +68,13 @@ function getJobFallbackName(name: string): string {
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(" ");
   }
+}
+
+/** A text field of the context an action recorded for its job. */
+function contextText(job: JobListItem, key: string): string | undefined {
+  const context = job.action_context?.context as Record<string, unknown> | null | undefined;
+  const value = context?.[key];
+  return typeof value === "string" && value ? value : undefined;
 }
 
 /** "notes.txt" for ".../Docs/notes.txt" on any platform. */
@@ -127,7 +136,21 @@ export function getJobDisplayName(job: JobListItem): string {
       case "media.extract":
         return i18n.t("dialogs:jobs.extractingMedia");
       case "indexing.start":
+      case "indexing.scan":
         return i18n.t("dialogs:jobs.indexingLocation");
+      case "locations.rescan": {
+        const name = contextText(job, "location_name");
+        return name
+          ? i18n.t("dialogs:jobs.scanningNamedVolume", { name })
+          : i18n.t("dialogs:jobs.indexingLocation");
+      }
+      case "cloud_sync.run":
+      case "cloud_sync.create": {
+        const name = contextText(job, "pair_name");
+        return name
+          ? i18n.t("dialogs:jobs.syncingNamedPair", { name })
+          : i18n.t("dialogs:jobs.cloudSync");
+      }
       case "volumes.index": {
         // This is an ephemeral browse-cache scan (no database persistence), not real
         // library indexing -- label it distinctly so it isn't mistaken for a location

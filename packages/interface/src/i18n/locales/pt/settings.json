@@ -7,6 +7,7 @@
 	"sections": {
 		"general": "Geral",
 		"appearance": "Aparência",
+		"notifications": "Notificações",
 		"library": "Biblioteca",
 		"indexer": "Indexador",
 		"services": "Serviços",
@@ -154,6 +155,41 @@
 			"community": "Comunidade"
 		},
 		"adaptive": "Segue o modo claro/escuro do sistema"
+	},
+	"notifications": {
+		"description": "Escolha o que o WingDrive avisa neste dispositivo, e como.",
+		"general": "Geral",
+		"enabled": "Notificações do sistema",
+		"enabledHint": "Avisar quando uma tarefa terminar ou arquivos chegarem com o WingDrive em segundo plano",
+		"unsupported": "Esta versão do WingDrive não consegue mostrar notificações do sistema aqui. Os sons continuam funcionando.",
+		"whileFocused": "Notificar com o WingDrive em primeiro plano",
+		"whileFocusedHint": "Notificar também quando você está olhando para a janela do WingDrive",
+		"sounds": "Sons",
+		"soundsHint": "Tocar um som quando uma tarefa terminar",
+		"automatic": "Incluir tarefas automáticas",
+		"automaticHint": "Avisar também sobre verificações, prévias e sincronizações agendadas que o WingDrive inicia sozinho",
+		"interfaceSounds": "Sons de pareamento e do visualizador 3D",
+		"interfaceSoundsHint": "Tocar um som quando um dispositivo é pareado e quando uma visualização 3D abre",
+		"perTask": "Por tipo de tarefa",
+		"perTaskDescription": "Cada chave só tem efeito enquanto a chave geral correspondente estiver ligada.",
+		"task": "Tarefa",
+		"notification": "Notificação",
+		"sound": "Som",
+		"notificationFor": "{{task}}: notificação",
+		"soundFor": "{{task}}: som",
+		"categories": {
+			"transfers": "Copiar e mover",
+			"deletions": "Excluir",
+			"archives": "Compactar e extrair",
+			"undo": "Desfazer",
+			"wingdrop": "Wingdrop",
+			"indexing": "Indexação",
+			"previews": "Miniaturas e prévias",
+			"cloud": "Sincronização na nuvem e Google Fotos",
+			"sources": "Adaptadores",
+			"analysis": "Reconhecimento de texto, transcrições, duplicatas e busca",
+			"other": "Extensões e downloads"
+		}
 	},
 	"library": {
 		"manage": "Bibliotecas neste dispositivo",

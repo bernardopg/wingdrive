@@ -7,7 +7,7 @@ use specta::Type;
 use tracing::info;
 
 use crate::{
-	config::AppConfig,
+	config::{AppConfig, NotificationCategory},
 	context::CoreContext,
 	infra::action::{error::ActionError, CoreAction, ValidationResult},
 };
@@ -129,6 +129,40 @@ pub struct UpdateAppConfigInput {
 	/// Install adapter updates that ask for no new permissions by themselves
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub adapter_updates_auto_install: Option<bool>,
+
+	/// Show system notifications
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_enabled: Option<bool>,
+
+	/// Play sounds
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_sounds: Option<bool>,
+
+	/// Notify while the app is in front too
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_while_focused: Option<bool>,
+
+	/// Announce work WingDrive starts by itself
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_automatic_jobs: Option<bool>,
+
+	/// Play the pairing and 3D viewer sounds
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_interface_sounds: Option<bool>,
+
+	/// Change one or more kinds of task; the others keep their settings
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notifications_categories: Option<Vec<NotificationCategoryUpdate>>,
+}
+
+/// New settings for one kind of task. A field left out keeps its value.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct NotificationCategoryUpdate {
+	pub category: NotificationCategory,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub notify: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sound: Option<bool>,
 }
 
 /// Output for update app configuration action
@@ -322,12 +356,49 @@ impl UpdateAppConfigAction {
 				&mut config.adapter_updates.auto_install,
 				"adapter_updates_auto_install",
 			),
+			(
+				self.input.notifications_enabled,
+				&mut config.notifications.enabled,
+				"notifications_enabled",
+			),
+			(
+				self.input.notifications_sounds,
+				&mut config.notifications.sounds,
+				"notifications_sounds",
+			),
+			(
+				self.input.notifications_while_focused,
+				&mut config.notifications.while_focused,
+				"notifications_while_focused",
+			),
+			(
+				self.input.notifications_automatic_jobs,
+				&mut config.notifications.automatic_jobs,
+				"notifications_automatic_jobs",
+			),
+			(
+				self.input.notifications_interface_sounds,
+				&mut config.notifications.interface_sounds,
+				"notifications_interface_sounds",
+			),
 		] {
 			if let Some(value) = value {
 				if *field != value {
 					*field = value;
 					changes.push(name);
 				}
+			}
+		}
+
+		if let Some(updates) = &self.input.notifications_categories {
+			let before = config.notifications.categories;
+			for update in updates {
+				let alerts = config.notifications.categories.get_mut(update.category);
+				alerts.notify = update.notify.unwrap_or(alerts.notify);
+				alerts.sound = update.sound.unwrap_or(alerts.sound);
+			}
+			if config.notifications.categories != before {
+				changes.push("notifications_categories");
 			}
 		}
 

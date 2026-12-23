@@ -7,6 +7,7 @@
 	"sections": {
 		"general": "General",
 		"appearance": "Appearance",
+		"notifications": "Notifications",
 		"library": "Library",
 		"indexer": "Indexer",
 		"services": "Services",
@@ -154,6 +155,41 @@
 			"community": "Community"
 		},
 		"adaptive": "Follows the system light/dark setting"
+	},
+	"notifications": {
+		"description": "Choose what WingDrive announces on this device, and how.",
+		"general": "General",
+		"enabled": "System notifications",
+		"enabledHint": "Tell you when a task ends or files arrive while WingDrive is in the background",
+		"unsupported": "This version of WingDrive cannot show system notifications here. Sounds still work.",
+		"whileFocused": "Notify while WingDrive is in front",
+		"whileFocusedHint": "Also notify when you are looking at the WingDrive window",
+		"sounds": "Sounds",
+		"soundsHint": "Play a sound when a task completes",
+		"automatic": "Include automatic tasks",
+		"automaticHint": "Also announce rescans, previews and scheduled syncs that WingDrive starts by itself",
+		"interfaceSounds": "Pairing and 3D viewer sounds",
+		"interfaceSoundsHint": "Play a sound when a device pairs and when a 3D view opens",
+		"perTask": "By kind of task",
+		"perTaskDescription": "A switch here only has an effect while its general switch above is on.",
+		"task": "Task",
+		"notification": "Notification",
+		"sound": "Sound",
+		"notificationFor": "{{task}}: notification",
+		"soundFor": "{{task}}: sound",
+		"categories": {
+			"transfers": "Copy and move",
+			"deletions": "Delete",
+			"archives": "Compress and extract",
+			"undo": "Undo",
+			"wingdrop": "Wingdrop",
+			"indexing": "Indexing",
+			"previews": "Thumbnails and previews",
+			"cloud": "Cloud sync and Google Photos",
+			"sources": "Adapters",
+			"analysis": "Text recognition, transcripts, duplicates and search",
+			"other": "Extensions and downloads"
+		}
 	},
 	"library": {
 		"manage": "Libraries on this device",

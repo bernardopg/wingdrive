@@ -70,10 +70,12 @@ impl VolumeMonitorService {
 		while running.load(Ordering::SeqCst) {
 			interval.tick().await;
 
-			// Refresh all volumes
-			if let Err(e) = volume_manager.refresh_volumes().await {
-				error!("Failed to refresh volumes: {}", e);
-				continue;
+			// The volume manager detects volumes on its own timer once it is initialized
+			if !volume_manager.is_monitoring().await {
+				if let Err(e) = volume_manager.refresh_volumes().await {
+					error!("Failed to refresh volumes: {}", e);
+					continue;
+				}
 			}
 
 			// Update tracked volumes if enabled and library manager is available
@@ -93,8 +95,13 @@ impl VolumeMonitorService {
 									if let Some(current_volume) =
 										volume_manager.get_volume(&tracked.fingerprint).await
 									{
-										// Update volume state if changed
-										if tracked.is_online != current_volume.is_mounted {
+										// Update volume state if changed or due for a refresh
+										if tracked_volume_needs_update(
+											&tracked,
+											current_volume.is_mounted,
+											volume_manager.device_id,
+											crate::timestamp::Timestamp::now(),
+										) {
 											if let Err(e) = volume_manager
 												.update_tracked_volume_state(
 													&library,
@@ -204,6 +211,31 @@ impl VolumeMonitorService {
 
 		info!("Volume monitoring stopped");
 	}
+}
+
+/// How long a mounted volume keeps its stored state before the owner writes it again.
+///
+/// Peers read a volume's free space from the owner's record and resume its sync from
+/// `last_seen_at`. Writing only on mount changes left both frozen for a drive that never leaves.
+const TRACKED_STATE_REFRESH_SECS: i64 = 60 * 60;
+
+/// Whether this device should write a detected volume's state again: it was mounted or
+/// unmounted, or its stored state is older than [`TRACKED_STATE_REFRESH_SECS`].
+fn tracked_volume_needs_update(
+	tracked: &crate::volume::types::TrackedVolume,
+	is_mounted: bool,
+	device_id: uuid::Uuid,
+	now: crate::timestamp::Timestamp,
+) -> bool {
+	if tracked.is_online != is_mounted {
+		return true;
+	}
+	tracked.device_id == device_id
+		&& is_mounted
+		&& now
+			.signed_duration_since(tracked.last_seen_at)
+			.whole_seconds()
+			>= TRACKED_STATE_REFRESH_SECS
 }
 
 /// Whether a tracked volume that detection no longer returns should go offline.
@@ -321,6 +353,31 @@ mod tests {
 		assert!(!vanished_volume_goes_offline(
 			&tracked(this, true, true),
 			this
+		));
+	}
+
+	#[test]
+	fn mounted_volumes_are_written_again_once_their_state_is_old() {
+		let this = uuid::Uuid::new_v4();
+		let peer = uuid::Uuid::new_v4();
+		let volume = tracked(this, true, false);
+		let fresh = volume.last_seen_at + time::Duration::minutes(5);
+		let old = volume.last_seen_at + time::Duration::hours(2);
+
+		assert!(!tracked_volume_needs_update(&volume, true, this, fresh));
+		assert!(tracked_volume_needs_update(&volume, false, this, fresh));
+		assert!(tracked_volume_needs_update(&volume, true, this, old));
+		assert!(!tracked_volume_needs_update(
+			&tracked(peer, true, false),
+			true,
+			this,
+			old
+		));
+		assert!(!tracked_volume_needs_update(
+			&tracked(this, false, false),
+			false,
+			this,
+			old
 		));
 	}
 }

@@ -24,6 +24,9 @@ export const nativeModule = {
 	getBackgroundSync: mock<CoreModule["getBackgroundSync"]>(() => backgroundState),
 	setBackgroundSync: mock<CoreModule["setBackgroundSync"]>((enabled) => enabled),
 	openBatteryOptimizationSettings: mock(() => true),
+	notificationsAllowed: mock<CoreModule["notificationsAllowed"]>(async () => true),
+	requestNotifications: mock<CoreModule["requestNotifications"]>(async () => true),
+	showNotification: mock<CoreModule["showNotification"]>(async () => true),
 };
 
 // The real module loads the native Expo runtime on import.
@@ -42,5 +45,8 @@ export function registerNativeModule() {
 		nativeModule.getBackgroundSync.mockReset().mockReturnValue(backgroundState);
 		nativeModule.setBackgroundSync.mockClear();
 		nativeModule.openBatteryOptimizationSettings.mockClear();
+		nativeModule.notificationsAllowed.mockReset().mockResolvedValue(true);
+		nativeModule.requestNotifications.mockReset().mockResolvedValue(true);
+		nativeModule.showNotification.mockReset().mockResolvedValue(true);
 	});
 }

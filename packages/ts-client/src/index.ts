@@ -77,5 +77,8 @@ export * from "./virtualFiles";
 // File utilities
 export * from "./fileUtils";
 
+// Notification and sound rules for finished jobs
+export * from "./jobAlerts";
+
 // All auto-generated types
 export * from "./generated/types";

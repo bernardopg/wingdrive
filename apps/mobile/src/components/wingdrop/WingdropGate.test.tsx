@@ -1,10 +1,12 @@
 import { act } from "react";
 import { describe, expect, spyOn, test } from "bun:test";
 import type { Event, JobOutput, WingdropIncoming } from "@wingdrive/ts-client/generated/types";
+import { DEFAULT_NOTIFICATIONS } from "@wingdrive/ts-client";
 import { announce, changeAppState, platform, router, screen, screenQueryClient } from "../../__fixtures__/screenTest";
 import {
 	jobsData, mutateAsync, queries, registerScreenTest, subscribeFiltered, unsubscribe,
 } from "../../__fixtures__/screenClient";
+import { nativeModule } from "../../__fixtures__/nativeModule";
 import { diskFiles } from "../../__fixtures__/fileSystem";
 import { drop, sendJob, sentTo } from "../../__fixtures__/wingdrop";
 import { useWingdropStore } from "../../stores/wingdrop";
@@ -227,5 +229,29 @@ describe("Wingdrop sends", () => {
 		delete jobsData.error;
 		await show();
 		expect(diskFiles.size).toBe(0);
+	});
+});
+
+describe("Wingdrop notifications", () => {
+	test("announces an offer and its files outside the app, and nothing while it is open", async () => {
+		await show();
+		await show(drop("seen", "pending"));
+		expect(nativeModule.showNotification).not.toHaveBeenCalled();
+		await changeAppState("background");
+		await show(drop("seen", "pending"), drop("a", "pending"));
+		await show(drop("seen", "pending"), drop("a", "completed"));
+		expect(nativeModule.showNotification.mock.calls.map(([alert]) => alert)).toEqual([
+			{ id: "wingdrop:a", title: "Desk wants to send you files", body: "report.pdf", sound: true },
+			{ id: "wingdrop:a", title: "Received 1 file from Desk", body: "report.pdf", sound: true },
+		]);
+	});
+
+	test("follows the Wingdrop switches", async () => {
+		const categories = { ...DEFAULT_NOTIFICATIONS.categories, wingdrop: { notify: false, sound: true } };
+		queries.set("config.app.get", { data: { wingdrop: {}, notifications: { ...DEFAULT_NOTIFICATIONS, categories } } });
+		await show();
+		await changeAppState("background");
+		await show(drop("a", "pending"));
+		expect(nativeModule.showNotification).not.toHaveBeenCalled();
 	});
 });

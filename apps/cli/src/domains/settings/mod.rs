@@ -10,8 +10,10 @@ use clap::{Args, Subcommand};
 use crate::context::Context;
 use crate::util::prelude::*;
 
+use wing_core::config::NotificationCategory;
 use wing_core::ops::config::app::{
-	get::AppConfigOutput, GetAppConfigQueryInput, UpdateAppConfigInput, UpdateAppConfigOutput,
+	get::AppConfigOutput, update::NotificationCategoryUpdate, GetAppConfigQueryInput,
+	UpdateAppConfigInput, UpdateAppConfigOutput,
 };
 
 #[derive(Subcommand, Debug)]
@@ -90,6 +92,27 @@ pub struct SettingsSetArgs {
 	/// Install adapter updates that ask for no new permissions by themselves
 	#[arg(long)]
 	pub adapter_auto_update: Option<bool>,
+	/// Show system notifications in the desktop and mobile apps
+	#[arg(long)]
+	pub notifications: Option<bool>,
+	/// Play sounds in the apps
+	#[arg(long)]
+	pub notification_sounds: Option<bool>,
+	/// Notify while the app is in front too
+	#[arg(long)]
+	pub notify_while_focused: Option<bool>,
+	/// Announce work WingDrive starts by itself, such as rescans
+	#[arg(long)]
+	pub notify_automatic_jobs: Option<bool>,
+	/// Play the pairing and 3D viewer sounds
+	#[arg(long)]
+	pub interface_sounds: Option<bool>,
+	/// Notifications of one kind of task, such as indexing=false; repeat for more
+	#[arg(long, value_name = "CATEGORY=BOOL", value_parser = parse_category)]
+	pub notify_category: Vec<(NotificationCategory, bool)>,
+	/// Sound of one kind of task, such as transfers=false; repeat for more
+	#[arg(long, value_name = "CATEGORY=BOOL", value_parser = parse_category)]
+	pub sound_category: Vec<(NotificationCategory, bool)>,
 	/// Let paired devices offer files with Wingdrop
 	#[arg(long)]
 	pub wingdrop: Option<bool>,
@@ -113,7 +136,39 @@ pub struct SettingsSetArgs {
 	pub wingbot_sender_name: Option<String>,
 }
 
+/// Reads `indexing=false`.
+fn parse_category(value: &str) -> Result<(NotificationCategory, bool), String> {
+	let (name, on) = value
+		.split_once('=')
+		.ok_or("write it as CATEGORY=true or CATEGORY=false")?;
+	let category = serde_json::from_value(serde_json::json!(name)).map_err(|e| e.to_string())?;
+	let on = on
+		.parse()
+		.map_err(|_| "write true or false after the =".to_string())?;
+	Ok((category, on))
+}
+
 impl SettingsSetArgs {
+	fn category_updates(&self) -> Option<Vec<NotificationCategoryUpdate>> {
+		let notify = self
+			.notify_category
+			.iter()
+			.map(|(category, on)| (*category, Some(*on), None));
+		let sound = self
+			.sound_category
+			.iter()
+			.map(|(category, on)| (*category, None, Some(*on)));
+		let updates: Vec<_> = notify
+			.chain(sound)
+			.map(|(category, notify, sound)| NotificationCategoryUpdate {
+				category,
+				notify,
+				sound,
+			})
+			.collect();
+		(!updates.is_empty()).then_some(updates)
+	}
+
 	pub fn to_input(&self) -> Result<UpdateAppConfigInput> {
 		let input = UpdateAppConfigInput {
 			telemetry_enabled: self.telemetry,
@@ -157,6 +212,12 @@ impl SettingsSetArgs {
 			adapter_updates_check: self.adapter_update_check,
 			adapter_updates_notify: self.adapter_update_notify,
 			adapter_updates_auto_install: self.adapter_auto_update,
+			notifications_enabled: self.notifications,
+			notifications_sounds: self.notification_sounds,
+			notifications_while_focused: self.notify_while_focused,
+			notifications_automatic_jobs: self.notify_automatic_jobs,
+			notifications_interface_sounds: self.interface_sounds,
+			notifications_categories: self.category_updates(),
 		};
 		let json = serde_json::to_value(&input)?;
 		if json
@@ -239,6 +300,20 @@ fn print_settings(o: &AppConfigOutput) {
 	println!("adapter-update-check: {}", o.adapter_updates.check);
 	println!("adapter-update-notify: {}", o.adapter_updates.notify);
 	println!("adapter-auto-update: {}", o.adapter_updates.auto_install);
+	let alerts = &o.notifications;
+	println!("notifications: {}", alerts.enabled);
+	println!("notification-sounds: {}", alerts.sounds);
+	println!("notify-while-focused: {}", alerts.while_focused);
+	println!("notify-automatic-jobs: {}", alerts.automatic_jobs);
+	println!("interface-sounds: {}", alerts.interface_sounds);
+	if let Ok(serde_json::Value::Object(categories)) = serde_json::to_value(alerts.categories) {
+		for (name, value) in categories {
+			println!(
+				"notify {name}: {}, sound: {}",
+				value["notify"], value["sound"]
+			);
+		}
+	}
 	println!("wingbot: {}", o.wingbot.enabled);
 	println!("wingbot-url: {}", o.wingbot.base_url);
 	println!("wingbot-agent: {}", o.wingbot.default_agent_id);
@@ -323,5 +398,30 @@ mod tests {
 		assert_eq!(input.adapter_updates_auto_install, Some(true));
 		assert_eq!(input.adapter_updates_notify, Some(false));
 		assert_eq!(input.adapter_updates_check, None);
+	}
+
+	#[test]
+	fn category_flags_change_one_switch_each() {
+		let input = parse(&[
+			"--notification-sounds",
+			"false",
+			"--notify-category",
+			"indexing=false",
+			"--sound-category",
+			"transfers=true",
+		])
+		.unwrap()
+		.to_input()
+		.unwrap();
+		assert_eq!(input.notifications_sounds, Some(false));
+		assert_eq!(
+			serde_json::to_value(input.notifications_categories).unwrap(),
+			serde_json::json!([
+				{"category": "indexing", "notify": false},
+				{"category": "transfers", "sound": true}
+			])
+		);
+		assert!(parse(&["--notify-category", "naps=true"]).is_err());
+		assert!(parse(&["--notify-category", "indexing"]).is_err());
 	}
 }

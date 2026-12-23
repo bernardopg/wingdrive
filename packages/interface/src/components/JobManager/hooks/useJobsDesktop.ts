@@ -1,31 +1,29 @@
 import {sounds} from '@wingdrive/assets/sounds';
-import {useJobs as useJobsCore, type UseJobsReturn} from '@wingdrive/ts-client';
+import {jobAlert, useJobs as useJobsCore, type UseJobsReturn} from '@wingdrive/ts-client';
 import {useVolumeIndexingStore} from '../../../stores/volumeIndexingStore';
 import {useContext, useEffect, useRef} from 'react';
 import {PlatformContext} from '../../../contexts/PlatformContext';
 import {i18n} from '../../../i18n';
+import {useNotificationSettings} from '../../../hooks/useNotificationSettings';
 import {
+	alertOnce,
 	buildJobNotification,
+	completionSound,
 	isWindowFocused,
-	shouldNotifyForJob,
 	type JobOutcome
 } from '../jobNotification';
 import {getJobDisplayName, type JobListItem} from '../types';
-
-// Global set to track which jobs have already played their completion sound
-// This prevents multiple hook instances from playing the sound multiple times
-const completedJobSounds = new Set<string>();
 
 // Global throttle to prevent multiple sounds within 5 seconds
 let lastSoundPlayedAt = 0;
 const SOUND_THROTTLE_MS = 5000;
 
-// Every useJobs instance sees the same event; notify once per job.
-const notifiedJobs = new Set<string>();
+// Every useJobs instance sees the same event; announce it once per job.
+const announcedJobs = new Set<string>();
 
 /**
  * Desktop-specific wrapper around useJobs that adds:
- * - Sound system for job completion
+ * - Notifications and sounds for ended jobs, as Settings > Notifications says
  * - Volume indexing tracking integration
  */
 export function useJobs(): UseJobsReturn {
@@ -33,45 +31,44 @@ export function useJobs(): UseJobsReturn {
 	const platform = useContext(PlatformContext);
 	const jobsRef = useRef<JobListItem[]>([]);
 
-	const notifyJobEnded = (jobId: string, outcome: JobOutcome) => {
-		if (!platform?.showDesktopNotification || notifiedJobs.has(jobId)) return;
+	const settings = useNotificationSettings();
+
+	const announceJobEnd = (jobId: string, outcome: JobOutcome, endedType?: string) => {
+		if (announcedJobs.has(jobId)) return;
 		const job = jobsRef.current.find((item) => item.id === jobId);
-		if (!job || !shouldNotifyForJob(job.action_context?.action_type, isWindowFocused())) {
-			return;
-		}
-		notifiedJobs.add(jobId);
-		setTimeout(() => notifiedJobs.delete(jobId), 60_000);
-		const request = buildJobNotification(outcome, getJobDisplayName(job), (key) =>
-			i18n.t(key)
-		);
-		platform.showDesktopNotification(request).catch(() => {});
+		const jobType = endedType ?? job?.name;
+		if (!jobType) return;
+		announcedJobs.add(jobId);
+		setTimeout(() => announcedJobs.delete(jobId), 60_000);
+
+		const focused = isWindowFocused();
+		const actionType = job?.action_context?.action_type;
+		const alert = jobAlert(settings, {jobType, actionType}, focused);
+		alertOnce(jobId, focused, () => {
+			if (alert.notify && job && platform?.showDesktopNotification) {
+				// WingDrive has no sound for a failure, so the system may add its own.
+				const silent = outcome === 'completed' || !alert.sound;
+				const request = buildJobNotification(
+					outcome,
+					getJobDisplayName(job),
+					(key) => i18n.t(key),
+					silent
+				);
+				platform.showDesktopNotification(request).catch(() => {});
+			}
+			if (alert.sound && outcome === 'completed') {
+				// Throttle: a batch of jobs that end together plays once
+				const now = Date.now();
+				if (now - lastSoundPlayedAt < SOUND_THROTTLE_MS) return;
+				lastSoundPlayedAt = now;
+				sounds[completionSound(jobType)]();
+			}
+		});
 	};
 
 	const jobs = useJobsCore({
-		onJobFailed: (jobId) => notifyJobEnded(jobId, 'failed'),
-		onJobCompleted: (jobId, jobType) => {
-			notifyJobEnded(jobId, 'completed');
-			// Play completion sound
-			if (!completedJobSounds.has(jobId)) {
-				completedJobSounds.add(jobId);
-
-				// Throttle: only play sound if enough time has passed since last sound
-				const now = Date.now();
-				if (now - lastSoundPlayedAt >= SOUND_THROTTLE_MS) {
-					lastSoundPlayedAt = now;
-
-					// Play job-specific sound
-					if (jobType?.includes('copy') || jobType?.includes('Copy')) {
-						sounds.copy();
-					} else {
-						sounds.jobDone();
-					}
-				}
-
-				// Clean up old entries after 5 seconds to prevent memory leak
-				setTimeout(() => completedJobSounds.delete(jobId), 5000);
-			}
-		}
+		onJobFailed: (jobId) => announceJobEnd(jobId, 'failed'),
+		onJobCompleted: (jobId, jobType) => announceJobEnd(jobId, 'completed', jobType)
 	});
 
 	// Ref for stable jobs access

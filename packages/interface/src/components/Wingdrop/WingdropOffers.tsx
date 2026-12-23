@@ -6,6 +6,7 @@ import {useForm} from 'react-hook-form';
 
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useCoreMutation, useCoreQuery, useWingDriveClient} from '../../contexts/WingDriveContext';
+import {useAnnounce} from '../../hooks/useNotificationSettings';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
 import {TrustWarning, useWingdropTrust} from './useWingdropTrust';
@@ -36,6 +37,7 @@ export function WingdropOffers() {
 	const {t} = useTranslation('dialogs');
 	const client = useWingDriveClient();
 	const platform = usePlatform();
+	const announce = useAnnounce();
 	const [poll, setPoll] = useState(false);
 	const pending = useCoreQuery(
 		{type: 'network.wingdrop.pending', input: null},
@@ -96,7 +98,20 @@ export function WingdropOffers() {
 		const handle = (event: Event) => {
 			if (typeof event !== 'object') return;
 			if ('WingdropOffered' in event) {
-				open(event.WingdropOffered.offer);
+				const {offer} = event.WingdropOffered;
+				open(offer);
+				// An accepted offer announces itself when its files are here.
+				if (!offer.auto_accepted) {
+					announce('wingdrop', `offer-${offer.id}`, {
+						title: t('wingdrop.title', {name: offer.from_device_name}),
+						body: t('wingdrop.summary', {
+							count: Number(offer.file_count),
+							size: formatBytes(Number(offer.total_bytes))
+						}),
+						kind: 'info',
+						openLabel: t('jobs.notificationOpen')
+					});
+				}
 				return;
 			}
 			if (!('WingdropUpdated' in event)) return;
@@ -133,8 +148,18 @@ export function WingdropOffers() {
 				case 'completed': {
 					close(drop_id);
 					const [first] = status.paths;
+					const received = t('wingdrop.received', {
+						count: offer?.file_count ?? status.paths.length,
+						name: from
+					});
+					announce('wingdrop', `received-${drop_id}`, {
+						title: received,
+						body: offer?.items.map((item) => item.name).join(', ') ?? '',
+						kind: 'transferComplete',
+						openLabel: t('jobs.notificationOpen')
+					});
 					toast.success(
-						t('wingdrop.received', {count: offer?.file_count ?? status.paths.length, name: from}),
+						received,
 						{
 							id: toastId(drop_id),
 							duration: 8000,

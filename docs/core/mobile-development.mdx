@@ -192,6 +192,14 @@ adb shell dumpsys battery reset
 
 Without the service the file does not arrive and the desktop lists the phone as Paired, not Connected. With or without it, the core logs `error sending mDNS: Operation not permitted` in Doze, because Android blocks multicast there; connected peers are not affected.
 
+## Notifications
+
+`JobAlerts` (`src/components/JobAlerts.tsx`) announces jobs that end while the app is not on screen, and `WingdropGate` announces offers and received files. Both follow Settings > Notifications, with the rules in [Jobs](/core/jobs#notifications-and-sounds). The native side is `WingAlerts` in `modules/wing-mobile-core`. It is not `expo-notifications`, because that package adds push entitlements, which a free Apple ID cannot sign.
+
+- Android posts to one of two channels, "Finished tasks" and "Finished tasks (silent)", because a sound belongs to a channel.
+- The app asks for the permission after the first job the person started ends in the open app, or when they turn notifications on. Both systems ask once. After a refusal, the settings screen links to the system settings.
+- JavaScript decides what to announce, so nothing is announced while the app's process is stopped. On Android, "Keep running in the background" prevents that, except after Android restarts the service without the app. iOS suspends the app about 30 seconds after it leaves the screen; a job that ends later is not announced.
+
 ## Debugging
 
 JavaScript logs and red-box errors appear in the Metro terminal. Press `j` in Metro to open the React Native DevTools. Native logs come from logcat:

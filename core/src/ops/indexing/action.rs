@@ -11,7 +11,7 @@ use crate::{
 	context::CoreContext,
 	infra::{
 		action::{context::ActionContextProvider, error::ActionError, LibraryAction},
-		job::handle::JobHandle,
+		job::{handle::JobHandle, types::JobPriority},
 	},
 };
 use async_trait::async_trait;
@@ -134,10 +134,14 @@ impl LibraryAction for IndexingAction {
 
 			// TODO: Apply include_hidden via rule_toggles when available
 
+			// Opening an unindexed folder scans it too; only a persistent scan is a task
+			// a person asked for.
+			let action_context = matches!(self.input.persistence, IndexPersistence::Persistent)
+				.then(|| self.create_action_context());
 			let job = IndexerJob::new(config);
 			let handle = library
 				.jobs()
-				.dispatch(job)
+				.dispatch_with_priority(job, JobPriority::NORMAL, action_context)
 				.await
 				.map_err(ActionError::Job)?;
 			last_handle = Some(handle);

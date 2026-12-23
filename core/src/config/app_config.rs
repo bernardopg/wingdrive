@@ -54,6 +54,120 @@ pub struct AppConfig {
 	/// Checking, announcing and installing adapter updates
 	#[serde(default)]
 	pub adapter_updates: AdapterUpdatesConfig,
+
+	/// What the apps on this device announce with a system notification or a sound
+	#[serde(default)]
+	pub notifications: NotificationsConfig,
+}
+
+/// What the apps on this device announce with a system notification or a sound.
+///
+/// The core only stores these settings: the desktop, web and mobile apps read them when a job
+/// ends. They belong to the device and never sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct NotificationsConfig {
+	/// Show system notifications at all
+	pub enabled: bool,
+	/// Play sounds at all
+	pub sounds: bool,
+	/// Notify while the app is in front too, not only in the background
+	pub while_focused: bool,
+	/// Announce work WingDrive starts by itself, such as rescans and scheduled syncs
+	pub automatic_jobs: bool,
+	/// Pairing and 3D viewer sounds
+	pub interface_sounds: bool,
+	pub categories: NotificationCategories,
+}
+
+impl Default for NotificationsConfig {
+	fn default() -> Self {
+		Self {
+			enabled: true,
+			sounds: true,
+			while_focused: false,
+			automatic_jobs: false,
+			interface_sounds: true,
+			categories: NotificationCategories::default(),
+		}
+	}
+}
+
+/// The kinds of task a person can silence on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationCategory {
+	/// Copies and moves
+	Transfers,
+	Deletions,
+	/// Creating and extracting archives
+	Archives,
+	Undo,
+	Wingdrop,
+	Indexing,
+	/// Thumbnails, video strips and proxies
+	Previews,
+	/// Cloud sync pairs and Google Photos
+	Cloud,
+	/// Adapters
+	Sources,
+	/// OCR, speech to text, 3D splats, duplicates and searches
+	Analysis,
+	/// Extension jobs, model downloads and jobs of an unknown type
+	Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct CategoryAlerts {
+	/// Show a system notification
+	pub notify: bool,
+	/// Play a sound
+	pub sound: bool,
+}
+
+impl Default for CategoryAlerts {
+	fn default() -> Self {
+		Self {
+			notify: true,
+			sound: true,
+		}
+	}
+}
+
+/// One entry per [`NotificationCategory`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct NotificationCategories {
+	pub transfers: CategoryAlerts,
+	pub deletions: CategoryAlerts,
+	pub archives: CategoryAlerts,
+	pub undo: CategoryAlerts,
+	pub wingdrop: CategoryAlerts,
+	pub indexing: CategoryAlerts,
+	pub previews: CategoryAlerts,
+	pub cloud: CategoryAlerts,
+	pub sources: CategoryAlerts,
+	pub analysis: CategoryAlerts,
+	pub other: CategoryAlerts,
+}
+
+impl NotificationCategories {
+	pub fn get_mut(&mut self, category: NotificationCategory) -> &mut CategoryAlerts {
+		match category {
+			NotificationCategory::Transfers => &mut self.transfers,
+			NotificationCategory::Deletions => &mut self.deletions,
+			NotificationCategory::Archives => &mut self.archives,
+			NotificationCategory::Undo => &mut self.undo,
+			NotificationCategory::Wingdrop => &mut self.wingdrop,
+			NotificationCategory::Indexing => &mut self.indexing,
+			NotificationCategory::Previews => &mut self.previews,
+			NotificationCategory::Cloud => &mut self.cloud,
+			NotificationCategory::Sources => &mut self.sources,
+			NotificationCategory::Analysis => &mut self.analysis,
+			NotificationCategory::Other => &mut self.other,
+		}
+	}
 }
 
 /// What the daemon does when the adapter store publishes an update of an installed adapter.
@@ -362,6 +476,7 @@ impl AppConfig {
 			wingbot: WingbotConfig::default(),
 			wingdrop: WingdropConfig::default(),
 			adapter_updates: AdapterUpdatesConfig::default(),
+			notifications: NotificationsConfig::default(),
 		}
 	}
 

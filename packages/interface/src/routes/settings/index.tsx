@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import clsx from "clsx";
 import {
+  Bell,
   Books,
   Cpu,
   GearSix,
@@ -15,6 +16,7 @@ import {
 import {
   GeneralSettings,
   AppearanceSettings,
+  NotificationsSettings,
   LibrarySettings,
   IndexerSettings,
   ServicesSettings,
@@ -31,6 +33,7 @@ import { useTranslation } from "../../i18n";
 const sections = {
   general: { icon: GearSix, Page: GeneralSettings },
   appearance: { icon: PaintBrush, Page: AppearanceSettings },
+  notifications: { icon: Bell, Page: NotificationsSettings },
   library: { icon: Books, Page: LibrarySettings },
   indexer: { icon: MagnifyingGlass, Page: IndexerSettings },
   services: { icon: Cpu, Page: ServicesSettings },

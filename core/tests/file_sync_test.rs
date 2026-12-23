@@ -73,6 +73,7 @@ impl FileSyncTestSetup {
 			proxy_pairing: wing_core::config::ProxyPairingConfig::default(),
 			wingbot: wing_core::config::WingbotConfig::default(),
 			wingdrop: Default::default(),
+			notifications: Default::default(),
 			adapter_updates: Default::default(),
 		};
 		config.save()?;

@@ -43,6 +43,8 @@ async fn is_online(
 async fn marks_only_this_devices_row_offline() -> anyhow::Result<()> {
 	let temp_dir = TempDir::new()?;
 	let core = Core::new(temp_dir.path().to_path_buf()).await.unwrap();
+	// Detection does not know the drives inserted below.
+	core.services.stop_volume_monitor().await?;
 	let library = core.libraries.list().await[0].clone();
 	let db = library.db().conn();
 	let this_device = core.device.device_id()?;
@@ -92,6 +94,8 @@ async fn the_volume_monitor_marks_a_vanished_drive_offline_and_stops() -> anyhow
 
 	let temp_dir = TempDir::new()?;
 	let core = Core::new(temp_dir.path().to_path_buf()).await.unwrap();
+	// The core runs a monitor of its own; this test starts another one by hand.
+	core.services.stop_volume_monitor().await?;
 	let library = core.libraries.list().await[0].clone();
 	let db = library.db().conn();
 	let this_device = core.device.device_id()?;
@@ -124,6 +128,76 @@ async fn the_volume_monitor_marks_a_vanished_drive_offline_and_stops() -> anyhow
 
 	monitor.stop().await?;
 	assert!(!monitor.is_running());
+
+	core.shutdown().await.unwrap();
+	Ok(())
+}
+
+/// The core has to run the monitor: without it a drive that stays mounted keeps the
+/// `last_seen_at` of the day it was tracked, and so does the sync watermark of every peer.
+#[tokio::test]
+async fn a_running_core_renews_the_state_of_a_mounted_volume() -> anyhow::Result<()> {
+	use std::time::Duration;
+	use wing_core::service::Service;
+
+	let temp_dir = TempDir::new()?;
+	let core = Core::new(temp_dir.path().to_path_buf()).await.unwrap();
+	let library = core.libraries.list().await[0].clone();
+	let monitor = core.services.volume_monitor.clone().expect("a monitor");
+	assert!(monitor.is_running());
+
+	let mounted = core
+		.volumes
+		.get_all_volumes()
+		.await
+		.into_iter()
+		.find(|volume| volume.is_mounted)
+		.expect("the system volume");
+	let db = library.db().conn();
+	let old = wing_core::timestamp::Timestamp::now() - ::time::Duration::days(27);
+	if core
+		.volumes
+		.is_volume_tracked(&library, &mounted.fingerprint)
+		.await?
+	{
+		let row = entities::volume::Entity::find()
+			.filter(entities::volume::Column::Fingerprint.eq(mounted.fingerprint.0.clone()))
+			.one(db)
+			.await?
+			.expect("volume row");
+		let mut row: entities::volume::ActiveModel = row.into();
+		row.last_seen_at = Set(old);
+		row.update(db).await?;
+	} else {
+		insert_volume(db, core.device.device_id()?, &mounted.fingerprint.0).await?;
+		entities::volume::Entity::update_many()
+			.col_expr(
+				entities::volume::Column::LastSeenAt,
+				sea_orm::sea_query::Expr::value(old),
+			)
+			.exec(db)
+			.await?;
+	}
+
+	// The next start checks every tracked volume at once instead of after 30 seconds.
+	monitor.stop().await?;
+	monitor.start().await?;
+	tokio::time::timeout(Duration::from_secs(20), async {
+		loop {
+			let row = entities::volume::Entity::find()
+				.filter(entities::volume::Column::Fingerprint.eq(mounted.fingerprint.0.clone()))
+				.one(db)
+				.await?
+				.expect("volume row");
+			if row.last_seen_at > old + ::time::Duration::days(26) {
+				assert!(row.is_online);
+				assert!(row.available_capacity.is_some());
+				return anyhow::Ok(());
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	})
+	.await??;
 
 	core.shutdown().await.unwrap();
 	Ok(())

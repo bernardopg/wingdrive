@@ -11,6 +11,8 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 
 - Review incoming transfers and manage trusted senders on mobile, desktop, web and the command line (#776).
 - Open a device profile from Network to check alerts, send files and change how you receive them (#776).
+- Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too.
+- Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Fixed
@@ -18,6 +20,12 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
 - Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).
 - Keep incoming files on the persistent data volume in new Docker deployments (#776).
+- Stop the completion sound from playing every few minutes. Automatic indexing, thumbnail and cloud sync jobs now finish silently.
+- Stop rescanning unchanged locations each time a library sync overlaps with a recovery check.
+- Stop repeating a full library sync every minute with a device whose volumes have not changed in 25 days.
+- Keep the free space and last seen time of permanently mounted volumes current, on this device and on your others. The volume monitor never started, so both stayed at the values of the day the volume was added.
+- Mark a removed drive as offline, and add external drives by themselves in libraries with "External Volumes" on. Both depended on the same monitor.
+- Play the completion sound once when several WingDrive windows are open.
 
 ### Security
 

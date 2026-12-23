@@ -11,8 +11,9 @@ use uuid::Uuid;
 use super::{job::CloudSyncJob, CloudSyncPairInfo, SyncMode};
 use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
-use crate::infra::action::{error::ActionError, LibraryAction};
+use crate::infra::action::{context::ActionContext, error::ActionError, LibraryAction};
 use crate::infra::db::entities::cloud_sync_pair;
+use crate::infra::job::types::JobPriority;
 use crate::infra::query::{LibraryQuery, QueryError, QueryResult};
 use crate::library::Library;
 
@@ -26,6 +27,15 @@ async fn find_pair(library: &Library, id: Uuid) -> Result<cloud_sync_pair::Model
 		.await
 		.map_err(ActionError::SeaOrm)?
 		.ok_or_else(|| ActionError::InvalidInput(format!("Sync pair {id} not found")))
+}
+
+/// Marks a run a person asked for; scheduled runs carry no context.
+fn run_context(action_type: &str, pair: &cloud_sync_pair::Model) -> ActionContext {
+	ActionContext::new(
+		action_type,
+		serde_json::json!({ "id": pair.uuid }),
+		serde_json::json!({ "pair_name": pair.name }),
+	)
 }
 
 fn validate_interval(interval: Option<u32>) -> Result<(), ActionError> {
@@ -215,7 +225,11 @@ impl LibraryAction for CloudSyncCreateAction {
 		if self.input.run_now {
 			library
 				.jobs()
-				.dispatch(CloudSyncJob::new(model.uuid))
+				.dispatch_with_priority(
+					CloudSyncJob::new(model.uuid),
+					JobPriority::NORMAL,
+					Some(run_context("cloud_sync.create", &model)),
+				)
 				.await
 				.map_err(ActionError::Job)?;
 		}
@@ -369,7 +383,7 @@ impl LibraryAction for CloudSyncRunAction {
 		library: Arc<Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
-		find_pair(&library, self.input.id).await?;
+		let pair = find_pair(&library, self.input.id).await?;
 		if super::is_running(self.input.id) {
 			return Err(ActionError::InvalidInput(
 				"This sync pair is already running".to_string(),
@@ -377,7 +391,11 @@ impl LibraryAction for CloudSyncRunAction {
 		}
 		let handle = library
 			.jobs()
-			.dispatch(CloudSyncJob::new(self.input.id))
+			.dispatch_with_priority(
+				CloudSyncJob::new(self.input.id),
+				JobPriority::NORMAL,
+				Some(run_context("cloud_sync.run", &pair)),
+			)
 			.await
 			.map_err(ActionError::Job)?;
 		Ok(handle.into())
