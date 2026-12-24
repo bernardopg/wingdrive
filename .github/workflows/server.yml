@@ -84,6 +84,11 @@ jobs:
           docker exec wingdrive-check wing --version
           docker exec wingdrive-check wing --data-dir /data status
 
+      # A server without a screen: default folder, answers from the web UI and from the CLI,
+      # a trusted device, a new container on the same volume, and folders that cannot receive.
+      - name: Send files between two containers
+        run: scripts/check-server-wingdrop.sh wingdrive-server:check
+
   # What the pull request changes: the image at all (`image`), and how it is built (`changed`).
   # Source changes under apps/server compile the same on both architectures, so only the build
   # recipe needs the arm64 run.
@@ -106,7 +111,7 @@ jobs:
         run: |
           files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
           # Anything in the image: the amd64 check builds and starts it.
-          if grep -qE '^(apps/server/|\.dockerignore$|\.github/workflows/server\.yml$)' <<< "$files"; then
+          if grep -qE '^(apps/server/|scripts/check-server-wingdrop\.sh$|\.dockerignore$|\.github/workflows/server\.yml$)' <<< "$files"; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
             echo "image=false" >> "$GITHUB_OUTPUT"

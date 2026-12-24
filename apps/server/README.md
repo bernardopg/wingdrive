@@ -98,6 +98,8 @@ Perfect for TrueNAS, Unraid, or any Docker-compatible NAS.
 | `PORT` | HTTP server port | `8080` | No |
 | `WING_AUTH` | Authentication credentials (format: `user:pass,user2:pass2`) | None | Recommended |
 | `WING_P2P` | Enable P2P networking | `true` | No |
+| `WING_WINGDROP_DIR` | Folder for files received with Wingdrop, unless the settings name one | `/data/Wingdrop` (in Docker), else Downloads | No |
+| `WING_DAEMON_PORT` | Loopback port of the server's daemon, for `wing-server` and `wing` | `6969` (`6979` in the compose file) | No |
 | `RUST_LOG` | Log level | `info,wing_core=debug` | No |
 
 ### Authentication
@@ -132,24 +134,47 @@ $DATA_DIR/
 
 **Docker volumes:** Mounted at `/data` inside the container.
 
-### WingDrop on a headless server
+### Wingdrop on a headless server
 
-The container sets the XDG downloads directory to `/data/Wingdrop`. Keep the named volume mounted
-at `/data` across upgrades. An explicit destination takes precedence. If you set a different folder,
-bind-mount it and grant the container user write access before accepting a file. Check the resolved
-destination on existing installations. Older images can default to a path outside the volume.
+Received files go to `WING_WINGDROP_DIR`, which is `/data/Wingdrop` in the container and so on the
+volume. A folder set in the web UI (Settings, Services) or with `wing settings` wins. To receive into
+a folder of the host, mount it and name it:
 
-```sh
-docker compose exec wingdrive wing --format json settings show | jq .wingdrop
-docker compose exec wingdrive wing settings set --wingdrop-destination /data/Wingdrop
-docker compose exec wingdrive wing network wingdrop pending
-docker compose exec wingdrive wing network wingdrop accept <drop-id>
+```yaml
+    volumes:
+      - wingdrive-data:/data
+      - /mnt/storage/drops:/drops
+    environment:
+      WING_WINGDROP_DIR: /drops
 ```
 
-Confirm the expected sender, file names and size before accepting. Check the final files on the
-mounted volume. Pairing alone does not enable automatic acceptance by default. Use
-`wing network wingdrop peers` on the server to review per-device permissions. Keep the server
-authenticated, even on a private network.
+The container runs as uid 1000, so give that user write access: `sudo chown 1000:1000 /mnt/storage/drops`.
+At startup the server logs the folder. It warns when it cannot write there, when little space is left, and
+when the folder is inside the container, where files are lost when the container is recreated. `wing status`
+and Settings, Services show the same.
+
+An offer that cannot be stored is refused at once, and the sender sees why: the folder is not writable, or
+the files do not fit with 256 MB to spare, counting what other accepted drops still have to write.
+
+Nobody has to be signed in to receive from a device you trust. Any other device waits up to 5 minutes for an
+answer, in the web UI or here:
+
+```sh
+docker compose exec wingdrive wing status
+docker compose exec wingdrive wing network wingdrop pending
+docker compose exec wingdrive wing network wingdrop accept <drop-id>
+docker compose exec wingdrive wing network wingdrop peers
+docker compose exec wingdrive wing network wingdrop trust <device-id>
+docker compose exec wingdrive wing settings set --wingdrop-destination /drops
+```
+
+Check the sender, the file names and the size before you accept. Pairing alone trusts nobody, and no
+environment variable does. Keep the server authenticated, also on a private network: whoever signs in can
+answer offers and choose whom to trust.
+
+Images up to 3.17 could default to a folder outside the volume, and their `wing` did not find the daemon of the
+compose file. Check `wing status` after the upgrade, and move files from the old folder before you recreate
+the container.
 
 ## TrueNAS Setup
 

@@ -29,6 +29,11 @@ impl Server {
 	/// Starts a server on free ports. `data_dir_env` sets `DATA_DIR` instead of leaving the data
 	/// directory to the home folder.
 	fn start(data_dir_env: bool) -> Self {
+		Self::start_with(data_dir_env, |_, _| {})
+	}
+
+	/// [`Self::start`], after `change` had a look at the command and the temporary folder.
+	fn start_with(data_dir_env: bool, change: impl FnOnce(&mut Command, &Path)) -> Self {
 		let root = tempfile::tempdir().expect("tempdir");
 		let home = root.path().join("home");
 		std::fs::create_dir(&home).expect("home folder");
@@ -48,12 +53,14 @@ impl Server {
 			.env_remove("DATA_DIR")
 			.env_remove("WING_DATA_DIR")
 			.env_remove("WING_INSTANCE")
+			.env_remove("WING_WINGDROP_DIR")
 			.stdin(Stdio::null())
 			.stdout(std::fs::File::create(&log).expect("log file"))
 			.stderr(Stdio::null());
 		if data_dir_env {
 			command.env("DATA_DIR", root.path().join("data-dir"));
 		}
+		change(&mut command, root.path());
 		let child = command.spawn().expect("wing-server starts");
 		let mut server = Self {
 			child,
@@ -141,6 +148,39 @@ fn get(port: u16, path: &str) -> Option<String> {
 	Some(reply)
 }
 
+/// One daemon request over `/rpc`, signed in as `credentials` in base64. The HTTP status and the
+/// body.
+fn rpc(port: u16, credentials: Option<&str>, method: &str, payload: &str) -> (u16, String) {
+	let kind = if method.starts_with("query:") {
+		"Query"
+	} else {
+		"Action"
+	};
+	let body =
+		format!(r#"{{"{kind}":{{"method":"{method}","library_id":null,"payload":{payload}}}}}"#);
+	let sign_in = credentials
+		.map(|credentials| format!("Authorization: Basic {credentials}\r\n"))
+		.unwrap_or_default();
+	let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+	stream
+		.set_read_timeout(Some(Duration::from_secs(20)))
+		.unwrap();
+	write!(
+		stream,
+		"POST /rpc HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{sign_in}\
+		 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+		body.len()
+	)
+	.expect("request");
+	let mut reply = String::new();
+	stream.read_to_string(&mut reply).expect("reply");
+	let status = reply
+		.get(9..12)
+		.and_then(|code| code.parse().ok())
+		.expect("status code");
+	(status, reply)
+}
+
 fn health_check(port: u16) -> Option<i32> {
 	Command::new(SERVER)
 		.args(["--health-check", "--host", "127.0.0.1", "--port"])
@@ -218,4 +258,68 @@ fn a_second_interrupt_ends_a_shutdown_held_open_by_an_event_stream() {
 		"{log}"
 	);
 	drop(events);
+}
+
+/// `me:secret`
+const SIGNED_IN: &str = "bWU6c2VjcmV0";
+
+#[test]
+fn wingdrop_uses_the_folder_of_the_environment_and_only_answers_signed_in_clients() {
+	let mut server = Server::start_with(true, |command, root| {
+		command
+			.env("WING_AUTH", "me:secret")
+			.env("WING_WINGDROP_DIR", root.join("volume/drops"));
+	});
+	let folder = server.root().join("volume/drops");
+	server.wait_for_log(&format!("Wingdrop files go to {}", folder.display()));
+
+	let nobody = "00000000-0000-0000-0000-000000000000";
+	for (method, payload) in [
+		("query:core.status", "null".to_string()),
+		("query:network.wingdrop.pending", "null".to_string()),
+		("query:network.wingdrop.incoming", "null".to_string()),
+		("query:network.wingdrop.peers", "null".to_string()),
+		(
+			"action:network.wingdrop.respond.input",
+			format!(r#"{{"drop_id":"{nobody}","accept":true}}"#),
+		),
+		(
+			"action:network.wingdrop.trust.input",
+			format!(r#"{{"device_id":"{nobody}","auto_accept":true}}"#),
+		),
+		(
+			"action:config.app.update.input",
+			r#"{"wingdrop_destination":"/tmp"}"#.to_string(),
+		),
+	] {
+		for credentials in [None, Some("bWU6d3Jvbmc=")] {
+			let (status, _) = rpc(server.port, credentials, method, &payload);
+			assert_eq!(status, 401, "{method}");
+		}
+	}
+	let events = get(server.port, "/events").expect("answer");
+	assert!(events.starts_with("HTTP/1.1 401"));
+
+	// Nothing of that changed the folder.
+	let (status, reply) = rpc(server.port, Some(SIGNED_IN), "query:core.status", "null");
+	assert_eq!(status, 200);
+	let path = format!(r#""path":"{}""#, folder.display());
+	for expected in [
+		path.as_str(),
+		r#""source":"environment""#,
+		r#""free_bytes":"#,
+	] {
+		assert!(reply.contains(expected), "no {expected} in {reply}");
+	}
+	server.signal("TERM");
+	server.wait_for_exit();
+}
+
+#[test]
+fn a_folder_that_cannot_receive_is_reported_at_startup() {
+	let server = Server::start_with(true, |command, _| {
+		// A relative path names no folder in particular, for root too.
+		command.env("WING_WINGDROP_DIR", "drops");
+	});
+	server.wait_for_log("Wingdrop cannot receive files: drops");
 }

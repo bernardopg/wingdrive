@@ -108,16 +108,15 @@ RUN usermod -l wingdrive -d /home/wingdrive -m ubuntu && \
 	groupmod -n wingdrive ubuntu && \
 	install -d -o wingdrive -g wingdrive /data /home/wingdrive/.config
 
-# Keep the default WingDrop inbox on the persistent volume. An explicit destination wins.
-RUN printf '%s\n' 'XDG_DOWNLOAD_DIR="/data/Wingdrop"' > /home/wingdrive/.config/user-dirs.dirs
-
 # Copy the server and the CLI, as the release archives ship them:
 # `docker exec <container> wing --data-dir /data status`
 COPY --from=builder /usr/local/bin/wing-server /usr/bin/wing-server
 COPY --from=builder /usr/local/bin/wing /usr/bin/wing
 
-# Environment
+# Environment. Files from paired devices go to the volume, whatever user the
+# container runs as, unless the settings name another folder.
 ENV DATA_DIR=/data \
+	WING_WINGDROP_DIR=/data/Wingdrop \
 	PORT=8080 \
 	RUST_LOG=info,wing_core=debug
 

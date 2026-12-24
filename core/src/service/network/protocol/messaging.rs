@@ -917,6 +917,31 @@ impl MessagingProtocolHandler {
 			.cloned()
 	}
 
+	/// The messaging connection to a node, a new one when there is none.
+	async fn connect(&self, endpoint: &Endpoint, node_id: EndpointId) -> Result<Connection> {
+		let alpn = crate::service::network::core::MESSAGING_ALPN;
+		if let Some(open) = self.open_connection(node_id).await {
+			return Ok(open);
+		}
+		let networking = match &self.context {
+			Some(context) => context.get_networking().await,
+			None => None,
+		};
+		let Some(networking) = networking else {
+			let logger: Arc<dyn utils::NetworkLogger> = Arc::new(utils::SilentLogger);
+			let connections = self.connections.clone();
+			return utils::get_or_create_connection(connections, endpoint, node_id, alpn, &logger)
+				.await;
+		};
+		// Reaches a node that crashed and came back too.
+		let conn = networking.dial(node_id, alpn).await?;
+		self.connections
+			.write()
+			.await
+			.insert((node_id, alpn.to_vec()), conn.clone());
+		Ok(conn)
+	}
+
 	/// Stops reusing `old`, unless another connection took its place. It is
 	/// not closed: other streams may still be getting through.
 	async fn forget_connection(&self, node_id: EndpointId, old: &Connection) {
@@ -956,26 +981,15 @@ impl MessagingProtocolHandler {
 			)));
 		}
 
-		let logger: Arc<dyn utils::NetworkLogger> = Arc::new(utils::SilentLogger);
-		let alpn = crate::service::network::core::MESSAGING_ALPN;
 		let cached = self.open_connection(node_id).await.is_some();
-		let conn = timeout(
-			REQUEST_TIMEOUT,
-			utils::get_or_create_connection(
-				self.connections.clone(),
-				endpoint,
-				node_id,
-				alpn,
-				&logger,
-			),
-		)
-		.await
-		.map_err(|_| {
-			NetworkingError::ConnectionFailed(format!(
-				"{TIMED_OUT}: no connection after {}s",
-				REQUEST_TIMEOUT.as_secs()
-			))
-		})??;
+		let conn = timeout(REQUEST_TIMEOUT, self.connect(endpoint, node_id))
+			.await
+			.map_err(|_| {
+				NetworkingError::ConnectionFailed(format!(
+					"{TIMED_OUT}: no connection after {}s",
+					REQUEST_TIMEOUT.as_secs()
+				))
+			})??;
 		// The peer caches this connection and sends its own requests (a Wingdrop
 		// decision, a library request) on it, so accept streams on it as on any
 		// incoming connection. Without this, those requests time out.
@@ -1105,11 +1119,21 @@ impl MessagingProtocolHandler {
 			if !config.enabled {
 				return Err(wingdrop::TURNED_OFF);
 			}
+			let root = wingdrop::destination_root(config.destination.as_deref(), &context.data_dir);
+			if let WingdropMessage::Offer(offer) = &message {
+				let (state, offer, root) = (context.wingdrop.clone(), offer.clone(), root.clone());
+				let refusal = tokio::task::spawn_blocking(move || {
+					state.refuse_unstorable(&offer, device_id, &root)
+				})
+				.await
+				.unwrap_or_default();
+				if let Some(refusal) = refusal {
+					return Ok(refusal);
+				}
+			}
 			match context.wingdrop.trust.read(&context.key_manager).await {
 				Ok(grants) => {
-					auto_accept = grants.since(&peer).map(|_| {
-						wingdrop::destination_root(config.destination.as_deref(), &context.data_dir)
-					});
+					auto_accept = grants.since(&peer).map(|_| root);
 					trusted = Some(grants);
 				}
 				Err(error) => {

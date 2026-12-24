@@ -543,6 +543,26 @@ fn status_and_job_json_work_with_isolated_daemon() {
 	assert!(json.is_array() || json.get("jobs").is_some());
 }
 
+/// What `docker exec <container> wing` relies on: the server's daemon has its
+/// own port, and the container's environment names it.
+#[test]
+fn the_environment_names_the_port_of_the_default_daemon() {
+	let daemon = Daemon::start();
+	let run = |port: &str| {
+		Command::new(env!("CARGO_BIN_EXE_wing"))
+			.arg("--data-dir")
+			.arg(daemon.data_dir())
+			.args(["--format", "json", "status"])
+			.env("WING_DAEMON_PORT", port)
+			.output()
+			.expect("run wing")
+	};
+	let status = assert_success(&run(&daemon._port.to_string()));
+	assert!(status.contains("device_info"), "{status}");
+	let error = assert_failure(&run("no-port"));
+	assert!(error.contains("WING_DAEMON_PORT"), "{error}");
+}
+
 #[test]
 fn daemon_timeout_reports_error() {
 	use std::net::TcpListener;

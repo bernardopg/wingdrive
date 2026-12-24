@@ -40,9 +40,14 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
 	});
 
 	// Apps on phones cannot list the mounts, or see only the read-only system
-	// image at `/`, which always looks full.
+	// image at `/`, which always looks full. The list for Linux leaves out some
+	// filesystems, a tmpfs for one, and then a parent would answer for them.
 	#[cfg(unix)]
-	if cfg!(any(target_os = "android", target_os = "ios")) {
+	if cfg!(any(
+		target_os = "android",
+		target_os = "ios",
+		target_os = "linux"
+	)) {
 		return statvfs_available_bytes(&target);
 	}
 
@@ -190,6 +195,19 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		assert!(statvfs_available_bytes(dir.path()).unwrap() > 0);
 		assert_eq!(statvfs_available_bytes(&dir.path().join("missing")), None);
+	}
+
+	/// `/dev/shm` is a tmpfs, which the list of disks leaves out.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn a_mount_missing_from_the_disk_list_answers_for_itself() {
+		let shared = Path::new("/dev/shm");
+		if shared.is_dir() {
+			// Other programs write there meanwhile.
+			let listed = available_bytes(shared).unwrap();
+			let asked = statvfs_available_bytes(shared).unwrap();
+			assert!(listed.abs_diff(asked) < RESERVE_BYTES);
+		}
 	}
 
 	#[test]

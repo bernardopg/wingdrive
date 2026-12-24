@@ -46,6 +46,8 @@ describe('describeSentDrop', () => {
 		[{state: 'failed', cause: 'transfer_failed', reason: 'a.pdf: Protocol error: no space left'}, 'Could not send a.pdf to Phone: no space left'],
 		[{state: 'failed', cause: 'transfer_failed', reason: 'Nothing to send'}, 'Nothing to send'],
 		[{state: 'failed', cause: 'source_changed', reason: 'a.pdf changed while the drop was paused'}, 'The files changed while the drop was paused, so it stopped. Send them again.'],
+		[{state: 'failed', cause: 'not_writable', reason: 'This device cannot write to the folder for received files'}, 'Phone cannot save files in its folder. Choose another one in its settings.'],
+		[{state: 'failed', cause: 'no_space', reason: 'This device does not have enough free space'}, 'Phone does not have enough free space for these files.'],
 		[{state: 'failed', cause: 'networking_off', reason: 'networking is not running'}, 'Networking is off on this device. Turn it on in Settings, Services.'],
 		[{state: 'failed', cause: 'other', reason: null}, 'The transfer failed without giving a reason']
 	] as [Partial<WingdropOutgoing>, string][])('%j', (fields, shown) => {

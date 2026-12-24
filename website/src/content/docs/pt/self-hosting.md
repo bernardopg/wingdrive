@@ -35,6 +35,30 @@ docker exec wingdrive wing --data-dir /data status
 docker exec wingdrive wing --data-dir /data network devices
 ```
 
+O arquivo do compose dá uma porta própria ao daemon do servidor (`WING_DAEMON_PORT`), e o `wing` dentro do contêiner usa a mesma.
+
+## Receber arquivos com o Wingdrop
+
+Os arquivos que dispositivos emparelhados enviam com o Wingdrop vão para `/data/Wingdrop`, no volume. Para receber em uma pasta do host, monte a pasta, dê permissão de escrita ao uid 1000 e indique o caminho no arquivo do compose:
+
+```yaml
+    volumes:
+      - wingdrive-data:/data
+      - /mnt/storage/drops:/drops
+    environment:
+      WING_WINGDROP_DIR: /drops
+```
+
+Um dispositivo de confiança envia sem ninguém conectado à interface web. Qualquer outra oferta espera até 5 minutos por uma resposta, na interface web ou na linha de comando:
+
+```bash
+docker exec wingdrive wing --data-dir /data network wingdrop pending
+docker exec wingdrive wing --data-dir /data network wingdrop accept <id-do-envio>
+docker exec wingdrive wing --data-dir /data network wingdrop trust <id-do-dispositivo>
+```
+
+Quando a pasta não permite escrita ou o disco está cheio, o servidor recusa a oferta antes de qualquer envio, e quem envia vê o motivo. O `wing status` e Configurações, Serviços mostram a pasta e o espaço livre, com um aviso quando ela fica dentro do contêiner e se perderia com ele.
+
 ## Arquivo da versão
 
 Sem um runtime de contêineres, use o arquivo `wing-server-<versão>-linux-x86_64` da [página de download](/pt/download/) (`.tar.gz`, `.tar.xz` ou `.zip`). Ele traz `bin/wing-server`, a CLI `bin/wing` e as bibliotecas FFmpeg e libheif que eles carregam em `lib/wingdrive/`, e exige glibc 2.39 ou mais recente.
@@ -84,6 +108,8 @@ sudo systemctl enable --now wingdrive
 | `WING_AUTH` | Usuários da autenticação básica, `user1:pass1,user2:pass2`. `disabled` desativa a autenticação (não recomendado em uma rede). |
 | `DATA_DIR` | Onde ficam bibliotecas, miniaturas e logs. Sempre defina em produção. |
 | `PORT` / `--port` | Porta HTTP, 8080 por padrão. |
+| `WING_WINGDROP_DIR` | Pasta dos arquivos recebidos com o Wingdrop, quando as configurações não indicam outra. `/data/Wingdrop` no contêiner. |
+| `WING_DAEMON_PORT` | Porta de loopback do daemon do servidor, 6969 por padrão, para o `wing-server` e o `wing`. |
 
 > O servidor se recusa a iniciar sem `WING_AUTH`, a menos que você desative a autenticação explicitamente. Isso evita expor suas bibliotecas acidentalmente.
 

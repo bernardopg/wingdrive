@@ -156,6 +156,7 @@ impl CoreQuery for CoreStatusQuery {
 			services,
 			network: network_status,
 			system,
+			wingdrop: crate::service::wingdrop::current_folder(&context).await,
 		})
 	}
 }

@@ -37,9 +37,10 @@ use wing_core::ops::network::{
 	},
 	DeviceRevokeInput,
 };
+use wing_core::service::network::device::ReceivingState;
 use wing_core::service::wingdrop::{
-	WingdropCause, WingdropIncoming, WingdropIncomingState, WingdropOffer, WingdropOutgoing,
-	WingdropOutgoingState,
+	WingdropCause, WingdropFolder, WingdropIncoming, WingdropIncomingState, WingdropOffer,
+	WingdropOutgoing, WingdropOutgoingState,
 };
 
 use self::args::*;
@@ -439,6 +440,23 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 	Ok(())
 }
 
+/// One line on the folder that receives drops, for `wing status`.
+pub(crate) fn wingdrop_folder(folder: &WingdropFolder) -> String {
+	let mut line = folder.path.display().to_string();
+	if let Some(free) = folder.free_bytes {
+		line.push_str(&format!(", {} free", crate::format_bytes(free)));
+	}
+	match folder.state {
+		ReceivingState::Ready => {}
+		ReceivingState::LowSpace => line.push_str(" (little space left)"),
+		ReceivingState::NotWritable => line.push_str(" (cannot write there, offers are refused)"),
+	}
+	if folder.lost_with_container {
+		line.push_str(" (inside the container: files are lost when it is recreated)");
+	}
+	line
+}
+
 fn describe_permission_change(peer: &WingdropPeer) -> String {
 	if peer.auto_accept {
 		format!(
@@ -604,6 +622,31 @@ async fn run_interactive_pair_join(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_status_says_when_the_folder_cannot_receive() {
+		let line = |state: &str, free: Option<u64>, lost: bool| {
+			let folder: WingdropFolder = serde_json::from_value(serde_json::json!({
+				"path": "/data/Wingdrop", "source": "environment", "state": state,
+				"free_bytes": free, "lost_with_container": lost,
+			}))
+			.unwrap();
+			wingdrop_folder(&folder)
+		};
+		assert_eq!(
+			line("ready", Some(3 << 30), false),
+			"/data/Wingdrop, 3.0 GB free"
+		);
+		assert_eq!(
+			line("low_space", Some(1 << 20), false),
+			"/data/Wingdrop, 1.0 MB free (little space left)"
+		);
+		assert_eq!(
+			line("not_writable", None, true),
+			"/data/Wingdrop (cannot write there, offers are refused) \
+			 (inside the container: files are lost when it is recreated)"
+		);
+	}
 
 	#[test]
 	fn a_paused_drop_says_how_far_it_is_on_both_sides() {

@@ -1,62 +1,221 @@
-//! Whether this device can store the files it is sent.
+//! The folder that receives drops, and whether it can.
 //!
 //! Paired devices are told, so a sender sees the problem before it sends.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{destination_root, AUTO_ACCEPT_SPARE_BYTES};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use super::{WingdropCause, AUTO_ACCEPT_SPARE_BYTES};
+use crate::config::app_config::WingdropConfig;
 use crate::context::CoreContext;
 use crate::service::network::device::ReceivingState;
+
+/// Names the folder that receives drops while the settings name none. A server
+/// without a desktop has no Downloads folder that outlives its container.
+pub const FOLDER_VARIABLE: &str = "WING_WINGDROP_DIR";
 
 /// How often the folder is looked at. The answer costs no disk access beyond
 /// the folder's own metadata.
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Where the folder that receives drops was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WingdropFolderSource {
+	Settings,
+	/// The `WING_WINGDROP_DIR` variable
+	Environment,
+	/// The system's Downloads folder, or a folder next to the data
+	Default,
+}
+
+/// The folder that receives drops, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct WingdropFolder {
+	pub path: PathBuf,
+	pub source: WingdropFolderSource,
+	pub state: ReceivingState,
+	/// `None` when the filesystem does not say
+	pub free_bytes: Option<u64>,
+	/// Whether the folder is part of the container this runs in. Recreating the
+	/// container deletes the files.
+	pub lost_with_container: bool,
+}
+
+impl WingdropFolder {
+	/// Looks at the folder `config` leads to. Touches the disk.
+	pub fn read(config: &WingdropConfig, data_dir: &Path) -> Self {
+		let (path, source) = choose(config.destination.as_deref(), data_dir);
+		let existing = existing_part(&path);
+		Self {
+			state: receiving_state(&path),
+			free_bytes: existing.and_then(crate::infra::fs::free_space::available_bytes),
+			lost_with_container: existing.is_some_and(is_in_container_layer),
+			path,
+			source,
+		}
+	}
+}
+
+/// Folder that receives drops: the one in the settings, else the one of
+/// [`FOLDER_VARIABLE`], else the system's default.
+///
+/// Mobile apps may only write inside their container, so the default there is
+/// a folder next to the core's data. Elsewhere it is Downloads. The bare home
+/// folder is never the default: programs run files with well-known names
+/// there, and a new `.profile` would not even overwrite anything.
+pub fn destination_root(configured: Option<&Path>, data_dir: &Path) -> PathBuf {
+	choose(configured, data_dir).0
+}
+
+fn choose(configured: Option<&Path>, data_dir: &Path) -> (PathBuf, WingdropFolderSource) {
+	let variable = std::env::var_os(FOLDER_VARIABLE).filter(|value| !value.is_empty());
+	if let Some(chosen) = chosen(configured, variable.map(PathBuf::from)) {
+		return chosen;
+	}
+	let default = if cfg!(any(target_os = "ios", target_os = "android")) {
+		data_dir.join("Wingdrop")
+	} else {
+		default_root(dirs::download_dir(), dirs::home_dir(), data_dir)
+	};
+	(default, WingdropFolderSource::Default)
+}
+
+fn chosen(
+	configured: Option<&Path>,
+	variable: Option<PathBuf>,
+) -> Option<(PathBuf, WingdropFolderSource)> {
+	configured
+		.map(|path| (path.to_path_buf(), WingdropFolderSource::Settings))
+		.or_else(|| variable.map(|path| (path, WingdropFolderSource::Environment)))
+}
+
+fn default_root(downloads: Option<PathBuf>, home: Option<PathBuf>, data_dir: &Path) -> PathBuf {
+	downloads
+		// `xdg-user-dirs` points a disabled folder at the home folder.
+		.filter(|downloads| Some(downloads) != home.as_ref())
+		.unwrap_or_else(|| home.as_deref().unwrap_or(data_dir).join("Wingdrop"))
+}
 
 /// Watches the folder that receives drops for as long as the core runs, and
 /// tells connected peers when its state changes.
 pub fn watch_destination(context: &Arc<CoreContext>) {
 	let context = Arc::downgrade(context);
 	tokio::spawn(async move {
+		let mut last = None;
 		loop {
 			// Gone with the core.
 			let Some(context) = context.upgrade() else {
 				return;
 			};
-			check_destination(&context).await;
+			let folder = check_destination(&context).await;
 			drop(context);
+			let seen = folder
+				.as_ref()
+				.map(|folder| (folder.path.clone(), folder.state));
+			if seen != last {
+				if let Some(folder) = &folder {
+					log_folder(folder);
+				}
+				last = seen;
+			}
 			tokio::time::sleep(CHECK_INTERVAL).await;
 		}
 	});
 }
 
-/// Looks at the folder now, and tells connected peers when its state changed.
-pub async fn check_destination(context: &CoreContext) {
+fn log_folder(folder: &WingdropFolder) {
+	let path = folder.path.display();
+	match folder.state {
+		ReceivingState::NotWritable => tracing::warn!(
+			"Wingdrop cannot receive files: {path} is not a folder WingDrive can write to. \
+			 Fix its permissions or mount, or choose another one with {FOLDER_VARIABLE} or \
+			 `wing settings set --wingdrop-destination <folder>`"
+		),
+		ReceivingState::LowSpace => tracing::warn!(
+			free_bytes = folder.free_bytes,
+			"Little space is left in {path}, the folder for Wingdrop files"
+		),
+		ReceivingState::Ready => {
+			tracing::info!(
+				free_bytes = folder.free_bytes,
+				"Wingdrop files go to {path}"
+			)
+		}
+	}
+	if folder.lost_with_container {
+		tracing::warn!(
+			"{path} is inside the container, so received files are lost when it is recreated. \
+			 Choose a folder in a mounted volume"
+		);
+	}
+}
+
+/// The folder as it is now, or `None` while Wingdrop is off.
+pub async fn current_folder(context: &CoreContext) -> Option<WingdropFolder> {
 	let data_dir = context.data_dir.clone();
-	let receiving = tokio::task::spawn_blocking(move || {
+	tokio::task::spawn_blocking(move || {
 		// Unreadable settings refuse every offer, and say so there.
 		let config = crate::config::AppConfig::load_from(&data_dir)
 			.ok()?
 			.wingdrop;
 		config
 			.enabled
-			.then(|| receiving_state(&destination_root(config.destination.as_deref(), &data_dir)))
+			.then(|| WingdropFolder::read(&config, &data_dir))
 	})
 	.await
-	.unwrap_or_default();
+	.unwrap_or_default()
+}
+
+/// Looks at the folder now, and tells connected peers when its state changed.
+pub async fn check_destination(context: &CoreContext) -> Option<WingdropFolder> {
+	let folder = current_folder(context).await;
 	if let Some(networking) = context.get_networking().await {
 		networking
 			.device_registry()
 			.write()
 			.await
-			.set_receiving(receiving);
+			.set_receiving(folder.as_ref().map(|folder| folder.state));
 	}
+	folder
+}
+
+/// Why a drop that still has to write `bytes` cannot land in `root`, whoever
+/// answers it. The sender hears it before it waits.
+pub(super) fn why_not(root: &Path, bytes: u64) -> Option<(WingdropCause, &'static str)> {
+	if receiving_state(root) == ReceivingState::NotWritable {
+		return Some((
+			WingdropCause::NotWritable,
+			"This device cannot write to the folder for received files",
+		));
+	}
+	if let Err(error) = crate::infra::fs::free_space::ensure_space_for(existing_part(root)?, bytes)
+	{
+		tracing::warn!(folder = %root.display(), %error, "Refused a Wingdrop offer");
+		return Some((
+			WingdropCause::NoSpace,
+			"This device does not have enough free space",
+		));
+	}
+	None
+}
+
+/// `root`, or the folder it will be created in.
+fn existing_part(root: &Path) -> Option<&Path> {
+	root.ancestors().find(|folder| folder.exists())
 }
 
 /// The state of `root`, or of the folder it will be created in.
 fn receiving_state(root: &Path) -> ReceivingState {
-	let Some(existing) = root.ancestors().find(|folder| folder.exists()) else {
+	// Relative to what the daemon was started in, which nobody chose.
+	if !root.is_absolute() {
+		return ReceivingState::NotWritable;
+	}
+	let Some(existing) = existing_part(root) else {
 		return ReceivingState::NotWritable;
 	};
 	if !existing.is_dir() || !can_write(existing) {
@@ -66,6 +225,24 @@ fn receiving_state(root: &Path) -> ReceivingState {
 		Some(free) if free < AUTO_ACCEPT_SPARE_BYTES => ReceivingState::LowSpace,
 		_ => ReceivingState::Ready,
 	}
+}
+
+/// Whether `folder` is on the writable layer of the Docker or Podman container
+/// this runs in, and on none of its mounts.
+#[cfg(target_os = "linux")]
+fn is_in_container_layer(folder: &Path) -> bool {
+	use std::os::unix::fs::MetadataExt;
+
+	let device = |path: &Path| std::fs::metadata(path).map(|meta| meta.dev()).ok();
+	["/.dockerenv", "/run/.containerenv"]
+		.iter()
+		.any(|mark| Path::new(mark).exists())
+		&& device(folder).is_some_and(|on| device(Path::new("/")) == Some(on))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_in_container_layer(_folder: &Path) -> bool {
+	false
 }
 
 /// Asks the system without writing anything: a file created here would wake
@@ -90,6 +267,59 @@ fn can_write(_folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn drops_never_default_to_the_bare_home_folder() {
+		let (home, data) = (PathBuf::from("/home/me"), Path::new("/data"));
+		let root = |downloads: Option<&str>, home: Option<&PathBuf>| {
+			default_root(downloads.map(PathBuf::from), home.cloned(), data)
+		};
+		assert_eq!(
+			root(Some("/home/me/Downloads"), Some(&home)),
+			Path::new("/home/me/Downloads")
+		);
+		assert_eq!(root(Some("/home/me"), Some(&home)), home.join("Wingdrop"));
+		assert_eq!(root(None, Some(&home)), home.join("Wingdrop"));
+		assert_eq!(root(None, None), Path::new("/data/Wingdrop"));
+		assert_eq!(
+			destination_root(Some(Path::new("/inbox")), data),
+			Path::new("/inbox")
+		);
+	}
+
+	#[test]
+	fn the_settings_win_over_the_variable() {
+		let variable = || Some(PathBuf::from("/data/Wingdrop"));
+		assert_eq!(
+			chosen(Some(Path::new("/inbox")), variable()),
+			Some(("/inbox".into(), WingdropFolderSource::Settings))
+		);
+		assert_eq!(
+			chosen(None, variable()),
+			Some(("/data/Wingdrop".into(), WingdropFolderSource::Environment))
+		);
+		assert_eq!(chosen(None, None), None);
+	}
+
+	#[test]
+	fn a_drop_that_cannot_land_is_refused_before_anybody_answers() {
+		let dir = tempfile::tempdir().unwrap();
+		let cause = |root: &Path, bytes| why_not(root, bytes).map(|(cause, _)| cause);
+		let inbox = dir.path().join("Wingdrop");
+		assert_eq!(cause(&inbox, 1), None);
+		assert_eq!(cause(&inbox, u64::MAX), Some(WingdropCause::NoSpace));
+		assert_eq!(
+			cause(Path::new("Wingdrop"), 1),
+			Some(WingdropCause::NotWritable)
+		);
+
+		// With what other drops still have to write, and with the reserve.
+		let free = crate::infra::fs::free_space::available_bytes(dir.path()).unwrap();
+		assert_eq!(cause(&inbox, free), Some(WingdropCause::NoSpace));
+
+		std::fs::write(&inbox, b"in the way").unwrap();
+		assert_eq!(cause(&inbox, 1), Some(WingdropCause::NotWritable));
+	}
 
 	#[test]
 	fn a_folder_that_does_not_exist_yet_is_judged_by_its_parent() {

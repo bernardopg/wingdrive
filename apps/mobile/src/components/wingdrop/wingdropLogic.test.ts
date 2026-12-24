@@ -108,6 +108,10 @@ describe("sends the core tracks", () => {
 		expect(sendNotice("j", sentTo("Desk"), changed)).toMatchObject({
 			key: "The files changed while the transfer was paused. Send them again.",
 		});
+		const full = outgoingResult(sentDrop("j", "failed", { cause: "no_space", reason: "This device does not have enough free space" }))!;
+		expect(sendNotice("j", sentTo("Desk"), full)).toMatchObject({
+			key: "{{name}} does not have enough free space for these files",
+		});
 		const notice = sendNotice("j", sentTo("Desk"), outgoingResult(sentDrop("j", "failed", { cause: "not_paired", reason: "Unknown device" }))!);
 		expect(notice).toMatchObject({ severity: "error", key: "{{name}} no longer has this phone paired" });
 	});

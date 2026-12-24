@@ -369,6 +369,8 @@
 	"Waiting for {{name}} to accept": "Aguardando {{name}} aceitar",
 	"Could not reach {{name}}": "Não foi possível alcançar {{name}}",
 	"{{name}} no longer has this phone paired": "{{name}} não tem mais este celular pareado",
+	"{{name}} cannot save files in its folder": "{{name}} não consegue salvar arquivos na pasta dele",
+	"{{name}} does not have enough free space for these files": "{{name}} não tem espaço livre suficiente para estes arquivos",
 	"{{name}} is not receiving files": "{{name}} não está recebendo arquivos",
 	"Networking is off on this phone": "A rede está desligada neste celular",
 	"Not every file reached {{name}}": "Nem todos os arquivos chegaram a {{name}}",

@@ -66,6 +66,8 @@ const CAUSE_MESSAGES: Partial<Record<WingdropCause, string>> = {
 	networking_off: "Networking is off on this phone",
 	not_paired: "{{name}} no longer has this phone paired",
 	turned_off: "{{name}} is not receiving files",
+	not_writable: "{{name}} cannot save files in its folder",
+	no_space: "{{name}} does not have enough free space for these files",
 	incomplete: "Not every file reached {{name}}",
 	unconfirmed: "The files were sent, but {{name}} did not confirm them",
 	source_changed: "The files changed while the transfer was paused. Send them again.",

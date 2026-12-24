@@ -586,6 +586,8 @@
 			"networkingOff": "Networking is off on this device. Turn it on in Settings, Services.",
 			"notPaired": "{{name}} is not paired with this device any more. Pair them again.",
 			"unconfirmed": "The files were sent, but {{name}} did not confirm it. Check there before sending again.",
+			"notWritable": "{{name}} cannot save files in its folder. Choose another one in its settings.",
+			"noSpace": "{{name}} does not have enough free space for these files.",
 			"sourceChanged": "The files changed while the drop was paused, so it stopped. Send them again.",
 			"fileFailed": "Could not send {{file}} to {{name}}: {{reason}}",
 			"refused": "{{name}} refused the files: {{reason}}",

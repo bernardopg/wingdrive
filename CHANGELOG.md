@@ -20,6 +20,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Drop files on the Wingdrop window and then choose the device that gets them.
 - Browse the files of a device, open the Wingdrop settings and see its state from one menu in the sidebar, the Overview and the Wingdrop window.
 - Continue an accepted Wingdrop transfer after a network change, a crash or a restart of either device, without asking again. Files that arrived stay, and the interrupted one goes on where it stopped. A paused transfer is kept for 24 hours. Both devices need this version.
+- Choose where a server saves received files with `WING_WINGDROP_DIR`. The container keeps them on its volume, in `/data/Wingdrop`. `wing status` and Settings > Services show the folder and its free space, with a warning when it cannot receive files or is lost with the container.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Changed
@@ -27,6 +28,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Open the Wingdrop window on the paired devices and their offers when there is one. It used to open on sending without pairing.
 - Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on.
 - A trusted device now has to ask when its files would leave less than about 1 GB free.
+- An offer that cannot be stored is refused at once, and the sender sees whether the folder is not writable or the disk is full. It used to wait for an answer that could only fail.
 
 ### Fixed
 
@@ -37,6 +39,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Show a device as offline at once when WingDrive quits there. Its goodbye message never arrived in a form the other device could read.
 - Close the prompt of an offer in every window and on every client when you answer it in one of them.
 - Report a pairing as failed when it cannot be stored, instead of losing it at the next start.
+- `wing` inside the server container reaches the server started by the compose file, whose daemon has a port of its own. It used to look at the port of a desktop daemon on the same machine.
 - Show a pairing code without internet. WingDrive waited for a relay and never showed it, although two devices on the same network can pair without one.
 - Reach a device again right after it crashed and came back. New connections kept going to its old address, so transfers and sync could fail for minutes.
 - Keep each folder view at least 360 px wide when both side panels are open. In the split view the panels could squeeze it to half of that. In a window too narrow for two views and a panel, the panels step aside until there is room, and your widths come back with it.
