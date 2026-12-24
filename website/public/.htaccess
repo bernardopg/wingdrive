@@ -8,6 +8,9 @@ ErrorDocument 404 /404.html
 	RewriteCond %{HTTPS} off [OR]
 	RewriteCond %{HTTP_HOST} ^www\. [NC]
 	RewriteRule ^ https://wingdrive.org%{REQUEST_URI} [L,R=301]
+	# Films that other sites may still link to.
+	RewriteRule ^video/wingdrive-(film|tour|317-(en|pt))\.(mp4|webm)$ /video/wingdrive-hero.mp4 [L,R=301]
+	RewriteRule ^video/wingdrive-(shorts|317-short-(en|pt))\.mp4$ /video/wingdrive-vertical.mp4 [L,R=301]
 </IfModule>
 
 <IfModule mod_headers.c>

@@ -25,4 +25,4 @@ Para uma entrega pontual na rede local privada, abra o Wingdrop. Quem recebe esc
 
 Para aparelhos de uso diário, o Android agora lê o QR de pareamento localmente. Testamos em um Moto G7 com LineageOS sem os serviços do Google Play. A atualização de teste preservou as duas pastas e os 9.716 arquivos indexados.
 
-[Assista à demonstração no desktop](/video/wingdrive-317-pt.mp4) ou [escolha um instalador](/pt/download/).
+[Veja o WingDrive em uso](/pt/#film) ou [escolha um instalador](/pt/download/).

@@ -60,23 +60,25 @@ All three are open fonts (SIL OFL) on Google Fonts and Fontsource.
 | `social/youtube-banner-2560x1440.png` | 2560 × 1440 | YouTube channel art (content inside the 1546 × 423 safe area) |
 | `social/vertical-poster-1080x1920.png` | 1080 × 1920 | Shorts cover, stories |
 
+## Films
+
+| Film | Format | Download |
+| --- | --- | --- |
+| WingDrive | 1920 × 1080, 60 fps, 50 s, sound | [wingdrive-hero.mp4](../website/public/video/wingdrive-hero.mp4) |
+| Wingdrop | 1920 × 1080, 60 fps, 20 s, sound | [wingdrive-wingdrop.mp4](../website/public/video/wingdrive-wingdrop.mp4) |
+| Themes | 1080 × 1080, 60 fps, 16 s, sound | [wingdrive-themes.mp4](../website/public/video/wingdrive-themes.mp4) |
+| Vertical | 1080 × 1920, 60 fps, 24 s, sound | [wingdrive-vertical.mp4](../website/public/video/wingdrive-vertical.mp4) |
+| Loop | 1280 × 720, 8 s, silent | [wingdrive-loop.mp4](../website/public/video/wingdrive-loop.mp4), [wingdrive-loop.webp](../website/public/video/wingdrive-loop.webp) |
+
+The files live in `website/public/video/`, each with a poster. They are in English and in WingDrive Dark. The themes
+film also shows WingDrive Light.
+
+- Every screen is the real app with sample data. In the Wingdrop scenes one server sends a photo to another and the
+  second one accepts it.
+- The phone, laptop, server and drive are models made in Blender with real screens on them. They are not product photos.
+- The music and the effects were made for these films. The level is -14 LUFS.
+
 ## WingDrive 3.17.0
 
-The desktop walkthrough shows a local test library with 88 original sample files. The camera stays on the Explorer window while the captions describe the active scope, image filter, rename and undo. Both MP4s use H.264 at 1920 × 1080 and 30 fps. They are silent and have captions outside the app window. The interface is in English.
-
-- [English](../website/public/video/wingdrive-317-en.mp4) and [Brazilian Portuguese](../website/public/video/wingdrive-317-pt.mp4)
-- Vertical edits, 1080 × 1920 at 30 fps, [English](../website/public/video/wingdrive-317-short-en.mp4) and [Brazilian Portuguese](../website/public/video/wingdrive-317-short-pt.mp4)
 - [Grid](../website/public/img/releases/317-grid.webp), [Quick Preview](../website/public/img/releases/317-preview.webp), [filtered results](../website/public/img/releases/317-search.webp) and [file kinds](../website/public/img/releases/317-kinds.webp)
 - [Release cover](../website/public/img/blog/wingdrive-3-17-0-1200.webp). Run `bun scripts/blog-covers.mjs` from `website` to rebuild both sizes from the grid and preview.
-
-## Earlier videos
-
-| Cut | Format | Download |
-| --- | --- | --- |
-| Film | 1920 × 1080, 60 fps, 35 s, under 10 MB | [wingdrive-film.mp4](https://wingdrive.org/video/wingdrive-film.mp4) |
-| Tour | 1920 × 1080, 60 fps, 1:39 | [wingdrive-tour.mp4](https://wingdrive.org/video/wingdrive-tour.mp4) |
-| Shorts | 1080 × 1920, 60 fps, 52 s | [wingdrive-shorts.mp4](https://wingdrive.org/video/wingdrive-shorts.mp4) |
-
-The files live in `website/public/video/`. Audio is mixed to -14 LUFS, -1.5 dBTP. Every frame
-and sound is generated from code in `website/raw-assets/promo/`; `./build.sh <cut>` renders a
-master into `out/export/`.

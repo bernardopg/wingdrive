@@ -88,9 +88,13 @@ const en = {
 	},
 	film: {
 		eyebrow: "Watch",
-		title: "From a folder to the entire library.",
-		full: "Full tour",
-		shorts: "Vertical cut",
+		title: "One photo, every device you own.",
+		main: "WingDrive in 50 seconds",
+		clips: {
+			wingdrop: "Send a file with Wingdrop",
+			themes: "Make your own theme",
+			vertical: "Find it, check it, send it",
+		},
 	},
 	showcase: {
 		eyebrow: "A closer look",
@@ -511,9 +515,13 @@ const pt: Strings = {
 	},
 	film: {
 		eyebrow: "Assista",
-		title: "De uma pasta à biblioteca inteira.",
-		full: "Tour completo",
-		shorts: "Versão vertical",
+		title: "Uma foto, todos os seus dispositivos.",
+		main: "O WingDrive em 50 segundos",
+		clips: {
+			wingdrop: "Envie um arquivo com o Wingdrop",
+			themes: "Crie seu próprio tema",
+			vertical: "Encontre, confira, envie",
+		},
 	},
 	showcase: {
 		eyebrow: "De perto",
