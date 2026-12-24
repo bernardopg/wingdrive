@@ -1651,6 +1651,59 @@ fn health(devices: &Value) -> Value {
 	devices["devices"][0]["health"].clone()
 }
 
+/// A peer that vanishes in the middle of its handshake keeps nobody else waiting.
+#[tokio::test]
+async fn a_handshake_that_never_ends_does_not_hold_up_the_others() -> Result<()> {
+	use iroh::{endpoint::presets, Endpoint, EndpointAddr, RelayMode, TransportAddr};
+	use wing_core::service::network::core::MESSAGING_ALPN;
+
+	let caller = || {
+		Endpoint::builder(presets::Minimal)
+			.relay_mode(RelayMode::Disabled)
+			.bind()
+	};
+	let alice = node("Alice").await?;
+	let endpoint = alice.core.networking().unwrap().endpoint().unwrap().clone();
+	let port = endpoint
+		.bound_sockets()
+		.into_iter()
+		.find(|address| address.is_ipv4())
+		.unwrap()
+		.port();
+	let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+
+	// Alice hears the first caller, and her answers get lost.
+	let lossy = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+	let through = lossy.local_addr()?;
+	let lost = caller().await?;
+	let to_alice = |address| EndpointAddr::from_parts(endpoint.id(), [TransportAddr::Ip(address)]);
+	let dial = lost.connect(to_alice(through), MESSAGING_ALPN);
+	let answered = async {
+		let mut packet = [0u8; 65536];
+		loop {
+			let (length, from) = lossy.recv_from(&mut packet).await?;
+			if from == address {
+				return Ok::<_, anyhow::Error>(());
+			}
+			lossy.send_to(&packet[..length], address).await?;
+		}
+	};
+	tokio::pin!(dial);
+	tokio::select! {
+		_ = &mut dial => panic!("nobody answered this one"),
+		answered = tokio::time::timeout(Duration::from_secs(20), answered) => answered??,
+	}
+
+	let other = caller().await?;
+	tokio::time::timeout(
+		Duration::from_secs(10),
+		other.connect(to_alice(address), MESSAGING_ALPN),
+	)
+	.await
+	.map_err(|_| anyhow!("the lost handshake held up the next one"))??;
+	Ok(())
+}
+
 /// The state follows the last connection, not any single one, and a peer's own
 /// trouble is part of it.
 #[tokio::test]

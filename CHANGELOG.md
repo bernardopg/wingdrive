@@ -41,6 +41,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Report a pairing as failed when it cannot be stored, instead of losing it at the next start.
 - `wing` inside the server container reaches the server started by the compose file, whose daemon has a port of its own. It used to look at the port of a desktop daemon on the same machine.
 - Show a pairing code without internet. WingDrive waited for a relay and never showed it, although two devices on the same network can pair without one.
+- Keep the network of a device going when another one vanishes while it connects. Everything else waited up to 30 seconds for it, so a device that quit was shown as connected and new connections hung.
 - Reach a device again right after it crashed and came back. New connections kept going to its old address, so transfers and sync could fail for minutes.
 - Keep each folder view at least 360 px wide when both side panels are open. In the split view the panels could squeeze it to half of that. In a window too narrow for two views and a panel, the panels step aside until there is room, and your widths come back with it.
 - Keep every button of the second folder view reachable on macOS. Its bar left room for window buttons that are not there, which pushed the last button out.

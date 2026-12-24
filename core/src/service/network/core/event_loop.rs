@@ -24,6 +24,9 @@ use uuid::Uuid;
 /// unresponsive peer from holding the event loop.
 const SEND_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How many incoming handshakes may run at once. Further ones wait in the endpoint.
+const MAX_HANDSHAKES: usize = 256;
+
 /// Commands that can be sent to the event loop
 #[derive(Debug)]
 pub enum EventLoopCommand {
@@ -181,24 +184,30 @@ impl NetworkingEventLoop {
 		let mut connection_monitor_interval =
 			tokio::time::interval(tokio::time::Duration::from_secs(10));
 
+		// A peer that vanishes in the middle of its handshake keeps it open for 30
+		// seconds, so the loop never waits for one. Dropping the set ends them.
+		let mut handshakes = tokio::task::JoinSet::new();
+
 		loop {
 			tokio::select! {
+				Some(incoming) = self.endpoint.accept(), if handshakes.len() < MAX_HANDSHAKES => {
+					handshakes.spawn(async move { incoming.await });
+				}
+
 				// Handle incoming connections
-				Some(incoming) = self.endpoint.accept() => {
-					let conn = match incoming.await {
-						Ok(c) => c,
+				Some(handshake) = handshakes.join_next() => {
+					match handshake {
+						// Handle the connection based on ALPN
+						Ok(Ok(conn)) => self.handle_connection(conn).await,
 						// A handshake that fails here never reached a device's identity check:
 						// a stray, duplicated or late Initial packet that does not decrypt
 						// ("authentication failed"), or a peer that gave up. The dialing side
 						// sees and reports its own failure.
-						Err(e) => {
+						Ok(Err(e)) => {
 							self.logger.debug(&format!("Incoming connection rejected during the handshake: {}", e)).await;
-							continue;
 						}
-					};
-
-					// Handle the connection based on ALPN
-					self.handle_connection(conn).await;
+						Err(e) => tracing::error!(error = %e, "An incoming handshake crashed"),
+					}
 				}
 
 				// Handle commands
