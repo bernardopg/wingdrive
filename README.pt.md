@@ -45,14 +45,14 @@
 
 O WingDrive reúne pastas locais, discos externos e volumes de nuvem em uma biblioteca. O índice guarda informações sobre os arquivos e mantém os originais no lugar. Você pode pesquisar e organizar arquivos locais sem uma conta do WingDrive.
 
-## Novidades da versão 3.17.0
+## Novidades da versão 3.18.0
 
-- **Busca.** Alterne entre pasta e biblioteca. Filtre por tipo, salve uma consulta ou agrupe arquivos em uma coleção.
-- **Espelhamento.** Compare duas pastas indexadas no mesmo computador. Revise substituições, agende novos arquivos e guarde o recibo para recuperar versões anteriores.
-- **Wingdrop.** Envie um arquivo pela rede local privada com um convite de uso único. Para sincronizar a biblioteca continuamente, use o pareamento.
-- **Android.** Leia o QR de pareamento sem os serviços do Google Play. O teste de atualização no Moto G7 preservou as duas pastas e os 9.716 arquivos indexados.
+- **Temas.** O WingDrive abre no WingDrive Dark, que tem o WingDrive Light como par. Crie o seu tema com uma prévia de cada elemento, ícones inclusos, e compartilhe como arquivo.
+- **Wingdrop.** Envie arquivos entre computadores, servidores, Android e iPhone pareados. Cada dispositivo pergunta antes de receber, e uma transferência interrompida continua de onde parou.
+- **Dispositivos.** Cada dispositivo mostra um estado e o motivo dele. Refaça um pareamento que só um dos lados lembra.
+- **Notificações.** Escolha quais tarefas avisam e quais tocam um som.
 
-[Artigo](https://wingdrive.org/pt/blog/wingdrive-3-17-0/) · [Guia técnico em inglês](docs/releases/3.17.0.md) · [Histórico](CHANGELOG.md)
+[Artigo](https://wingdrive.org/pt/blog/wingdrive-3-18-0/) · [Guia técnico em inglês](docs/releases/3.18.0.md) · [Histórico](CHANGELOG.md)
 
 > **Alpha.** Linux, Windows e Android são suportados. macOS e iPhone estão em prévia. Veja abaixo as condições de assinatura e instalação.
 

@@ -45,14 +45,14 @@
 
 WingDrive brings folders, external drives and cloud volumes into one library. The index records file information while your originals stay in place. You can search and organize local files without a WingDrive account.
 
-## What’s new in 3.17.0
+## What’s new in 3.18.0
 
-- **Search.** Switch from a folder to the full library. Filter by kind, save a query or group a selection in a collection.
-- **Folder mirrors.** Compare two indexed folders on one computer. Review replacements, schedule new files and keep the receipt to recover earlier versions.
-- **Wingdrop.** Send one file over a private LAN with a single-use invitation. Pair devices for ongoing library sync.
-- **Android.** Scan pairing codes without Google Play Services. Our Moto G7 upgrade rehearsal preserved two locations and 9,716 indexed files.
+- **Themes.** WingDrive opens in WingDrive Dark, with WingDrive Light as its pair. Make your own theme with a live preview of each element, icons included, and share it as a file.
+- **Wingdrop.** Send files between paired computers, servers, Android and iPhone. Each device asks before it receives, and an interrupted transfer continues where it stopped.
+- **Devices.** Each device shows one state and the reason for it. Repair a pairing that only one side remembers.
+- **Notifications.** Choose which tasks notify you and which play a sound.
 
-[Release story](https://wingdrive.org/blog/wingdrive-3-17-0/) · [Technical guide](docs/releases/3.17.0.md) · [Changelog](CHANGELOG.md)
+[Release story](https://wingdrive.org/blog/wingdrive-3-18-0/) · [Technical guide](docs/releases/3.18.0.md) · [Changelog](CHANGELOG.md)
 
 > **Alpha.** Linux, Windows and Android are supported. macOS and iPhone are previews. See the installation and signing notes below.
 
