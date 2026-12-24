@@ -64,7 +64,7 @@ function daemonWith(peers: WingdropPeer[], answers: Record<string, Answer> = {})
 			return current.find((item) => item.device_id === device_id);
 		},
 		[RESPOND]: {destinations: []},
-		'query:network.wingdrop.pending': [],
+		'query:network.wingdrop.incoming': [],
 		'query:config.app.get': config(),
 		...answers
 	});
@@ -110,6 +110,24 @@ describe('TrustedDevices', () => {
 		await waitForText('Asks you each time');
 		expect(daemon.callsTo(TRUST)).toEqual([{device_id: 'phone', auto_accept: false}]);
 		expect((trustSwitch() as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	test('keeps the focus while it saves, and saves once', async () => {
+		let answer = () => {};
+		const daemon = daemonWith([peer({auto_accept: true})], {
+			[TRUST]: () => new Promise((resolve) => (answer = () => resolve(peer())))
+		});
+		await mount(page(<TrustedDevices />), {daemon});
+		await waitForText('Accepted automatically');
+		trustSwitch().focus();
+		await click(trustSwitch());
+		await waitFor(() => daemon.callsTo(TRUST).length);
+		await click(trustSwitch());
+		expect((trustSwitch() as HTMLButtonElement).disabled).toBe(false);
+		expect(document.activeElement).toBe(trustSwitch());
+		expect(daemon.callsTo(TRUST)).toHaveLength(1);
+		answer();
+		await waitForText('You will be asked before files from Phone are saved');
 	});
 
 	test('keeps the switch and shows the error when the daemon refuses', async () => {
@@ -181,7 +199,6 @@ describe('WingdropOffers', () => {
 	test('Escape leaves the offer available for review and only Decline rejects it', async () => {
 		const received = offer();
 		const daemon = daemonWith([], {
-			'query:network.wingdrop.pending': [received],
 			'query:network.wingdrop.incoming': [{
 				offer: received, state: 'pending', destinations: [], received_bytes: 0, received_files: 0
 			}]
@@ -196,6 +213,21 @@ describe('WingdropOffers', () => {
 		await click(button('Decline'));
 		await waitFor(() => daemon.callsTo(RESPOND).length, 'decline');
 		expect(daemon.callsTo(RESPOND)).toEqual([{drop_id: received.id, accept: false}]);
+	});
+
+	test('closes when the offer is answered on another client, without answering again', async () => {
+		const received = offer();
+		const drop = {offer: received, state: 'pending', destinations: [], received_bytes: 0, received_files: 0};
+		const daemon = daemonWith([], {'query:network.wingdrop.incoming': () => [{...drop}]});
+		// Only the window with the list: the prompt opened from it has to close there too.
+		await mount(page(<IncomingDrops />), {daemon});
+		await waitFor(() => allByRole('button', 'Review')[0], 'the offer');
+		await click(button('Review'));
+		await waitForText('Phone wants to send you files');
+		drop.state = 'receiving';
+		await run(() => daemon.emit({WingdropUpdated: {drop_id: received.id, status: {status: 'accepted'}}}));
+		await waitFor(() => !allByRole('dialog').length, 'prompt closed');
+		expect(daemon.callsTo(RESPOND)).toEqual([]);
 	});
 
 	test('StrictMode effect replay never answers for the user', async () => {
@@ -257,6 +289,7 @@ describe('IncomingDrops', () => {
 	const incoming = (overrides: Partial<WingdropIncoming>): WingdropIncoming => ({
 		offer: offer(),
 		state: 'receiving',
+		cause: null,
 		reason: null,
 		destinations: [],
 		received_files: 0,
@@ -279,7 +312,7 @@ describe('IncomingDrops', () => {
 
 	test('says why a drop ended', async () => {
 		const daemon = fakeDaemon({
-			'query:network.wingdrop.incoming': [incoming({state: 'cancelled', reason: 'The sending device stopped responding'})]
+			'query:network.wingdrop.incoming': [incoming({state: 'cancelled', cause: 'unreachable', reason: 'The sending device stopped responding'})]
 		});
 		await mount(<IncomingDrops />, {daemon});
 		await waitForText('Stopped: the other device stopped responding');

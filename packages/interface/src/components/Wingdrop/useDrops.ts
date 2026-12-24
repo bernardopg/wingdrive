@@ -4,6 +4,26 @@ import {useEffect, useState} from 'react';
 import {useCoreQuery} from '../../contexts/WingDriveContext';
 import {useEvent} from '../../hooks/useEvent';
 
+/**
+ * Drops this device receives: the ones that wait for an answer or arrive, then the last ones that
+ * ended. The prompt, the Wingdrop window and the settings all read this list, so an answer given in
+ * one of them, or on another client, shows in every one. `poll` reads it without events.
+ */
+export function useIncomingDrops({poll = false}: {poll?: boolean} = {}) {
+	const query = useCoreQuery(
+		{type: 'network.wingdrop.incoming', input: null},
+		{
+			retry: false,
+			refetchOnWindowFocus: 'always',
+			// State changes are announced, bytes are read.
+			refetchInterval: (query) =>
+				query.state.data?.some((drop) => drop.state === 'receiving') ? 1000 : poll ? 5000 : false
+		}
+	);
+	useEvent(['WingdropOffered', 'WingdropUpdated'], () => void query.refetch());
+	return query;
+}
+
 /** Drops this device sends, then the last ones that ended. A daemon before 3.18 has no such list. */
 export function useOutgoingDrops({enabled = true}: {enabled?: boolean} = {}) {
 	const query = useCoreQuery(

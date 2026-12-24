@@ -26,7 +26,7 @@ mod outgoing;
 pub mod trust;
 
 pub use destination::{check_destination, watch_destination};
-use outgoing::{known_cause, Outgoing, NO_LONGER_PAIRED, STOPPED_RESPONDING};
+use outgoing::{known_cause, Outgoing, NETWORKING_OFF, NO_LONGER_PAIRED, STOPPED_RESPONDING};
 pub use outgoing::{
 	StopSignal, WingdropCause, WingdropOutgoing, WingdropOutgoingState, CANCELLED_BY_RECEIVER,
 	CANCELLED_BY_SENDER, NO_ANSWER,
@@ -128,8 +128,23 @@ pub enum WingdropStatus {
 	Accepted,
 	Declined,
 	Expired,
-	Cancelled { reason: Option<String> },
-	Completed { paths: Vec<String> },
+	Cancelled {
+		/// Details of the cause in English, when there are any
+		reason: Option<String>,
+		cause: Option<WingdropCause>,
+	},
+	Completed {
+		paths: Vec<String>,
+	},
+}
+
+impl WingdropStatus {
+	fn cancelled(reason: Option<String>) -> Self {
+		Self::Cancelled {
+			cause: reason.as_deref().map(WingdropCause::of),
+			reason,
+		}
+	}
 }
 
 /// Where a drop this device receives stands.
@@ -1005,7 +1020,7 @@ impl WingdropState {
 		if let IncomingStatus::Accepted(receiving) = cancelled.status {
 			remove_reserved(&receiving.destinations, &receiving.items);
 		}
-		Some(WingdropStatus::Cancelled { reason })
+		Some(WingdropStatus::cancelled(reason))
 	}
 
 	/// Whether `path` belonged to a drop of `device_id` that was cancelled.
@@ -1210,7 +1225,7 @@ impl WingdropState {
 				Err(error) => {
 					let reason = Some(error.to_string());
 					if self.cancel_incoming(drop_id, Some(from_device), reason.clone()) {
-						emit_status(events, drop_id, WingdropStatus::Cancelled { reason });
+						emit_status(events, drop_id, WingdropStatus::cancelled(reason));
 					}
 					(rejected(drop_id, error), None)
 				}
@@ -1219,13 +1234,7 @@ impl WingdropState {
 				// Either an incoming drop its sender stopped, or an outgoing one
 				// the receiver stopped.
 				if self.cancel_incoming(drop_id, Some(from_device), reason.clone()) {
-					emit_status(
-						events,
-						drop_id,
-						WingdropStatus::Cancelled {
-							reason: reason.clone(),
-						},
-					);
+					emit_status(events, drop_id, WingdropStatus::cancelled(reason.clone()));
 				}
 				self.resolve_outgoing(drop_id, from_device, WingdropDecision::Cancelled(reason));
 				(WingdropMessage::Ack { drop_id }, None)
@@ -1380,7 +1389,7 @@ pub async fn send_message(
 	let networking = context
 		.get_networking()
 		.await
-		.ok_or_else(|| SendError::Unreachable("networking is not running".to_string()))?;
+		.ok_or_else(|| SendError::Unreachable(NETWORKING_OFF.to_string()))?;
 	let registry = networking.device_registry();
 	let peer = registry.read().await.paired_peer(device_id);
 	match networking.send_wingdrop(device_id, message).await {
@@ -1531,11 +1540,7 @@ pub async fn cancel(
 		.await
 		.unwrap_or(false);
 	if cancelled {
-		emit_status(
-			&context.events,
-			drop_id,
-			WingdropStatus::Cancelled { reason },
-		);
+		emit_status(&context.events, drop_id, WingdropStatus::cancelled(reason));
 	}
 	cancelled
 }
@@ -1560,7 +1565,7 @@ pub fn spawn_sweeper(context: &Arc<crate::context::CoreContext>) {
 				.unwrap_or_default();
 			for drop in swept {
 				let ended = match &drop.status {
-					WingdropStatus::Cancelled { reason } => Some(reason.clone()),
+					WingdropStatus::Cancelled { reason, .. } => Some(reason.clone()),
 					// The receiver decides when time is up, so it says so.
 					WingdropStatus::Expired => Some(Some(NO_ANSWER.to_string())),
 					_ => None,

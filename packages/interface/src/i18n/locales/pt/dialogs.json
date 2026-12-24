@@ -320,6 +320,7 @@
 		"planOverwritten_other": "{{count}} substituídos"
 	},
 	"pairing": {
+		"close": "Fechar",
 		"title": "Pareamento de dispositivo",
 		"description": "Conecte outro dispositivo para compartilhar arquivos",
 		"againTitle": "Parear {{name}} de novo",
@@ -533,6 +534,23 @@
 		"notDelivered": "Não entregue",
 		"pairFirst": "Pareie um dispositivo primeiro. Os pareados aparecem aqui e recebem os arquivos quando aceitam.",
 		"pickDevice": "Escolha um dispositivo para enviar arquivos",
+		"dropHere": "Solte os arquivos aqui e escolha um dispositivo",
+		"dropped_one": "{{count}} item pronto. Escolha o dispositivo que vai recebê-lo.",
+		"dropped_other": "{{count}} itens prontos. Escolha o dispositivo que vai recebê-los.",
+		"noUpload": "No navegador você envia arquivos que estão no servidor, não no computador que está usando.",
+		"pickFailed": "Não foi possível abrir o seletor de arquivos: {{error}}",
+		"serverFiles": {
+			"hint": "Estes arquivos estão em {{name}}, o dispositivo que executa o WingDrive. Um arquivo do computador que você está usando precisa ser copiado para lá antes.",
+			"server": "o servidor",
+			"computer": "Computador",
+			"up": "Pasta acima",
+			"loading": "Lendo a pasta…",
+			"empty": "Esta pasta não tem arquivos para mostrar",
+			"failed": "Não foi possível ler a pasta: {{error}}",
+			"choose_zero": "Enviar arquivos",
+			"choose_one": "Enviar {{count}} arquivo",
+			"choose_other": "Enviar {{count}} arquivos"
+		},
 		"offering": "Oferecendo arquivos…",
 		"waitingFor": "Aguardando {{name}} aceitar…",
 		"waitingForDevice": "Aguardando o outro dispositivo aceitar…",
@@ -601,7 +619,6 @@
 			"always": "Sempre aceitar arquivos de {{name}}"
 		},
 		"reasons": {
-			"connectionLost": "a conexão caiu",
 			"noResponse": "o outro dispositivo parou de responder",
 			"incomplete": "nem todos os arquivos chegaram",
 			"unpaired": "os dispositivos não estão mais pareados",

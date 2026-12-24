@@ -15,6 +15,10 @@ pub enum WingDriveWindow {
 		library_id: String,
 		path: String,
 	},
+	/// The files of another device
+	Device {
+		device_id: String,
+	},
 	MediaViewer {
 		file_id: String,
 	},
@@ -68,6 +72,7 @@ impl WingDriveWindow {
 			Self::Explorer { library_id, path } => {
 				format!("explorer-{}-{}", library_id, hash_string(path))
 			}
+			Self::Device { device_id } => format!("explorer-device-{}", device_id),
 			Self::MediaViewer { file_id } => format!("media-viewer-{}", file_id),
 			Self::Settings { page } => format!("settings-{}", page.as_deref().unwrap_or("general")),
 			Self::JobManager => "job-manager".to_string(),
@@ -142,6 +147,18 @@ impl WingDriveWindow {
 					false,
 				)
 			}
+
+			Self::Device { device_id } => create_window(
+				app,
+				&label,
+				&format!("/explorer?view=device&id={}", percent_encode(device_id)),
+				"WingDrive",
+				(1200.0, 800.0),
+				(800.0, 600.0),
+				true,
+				false,
+				false,
+			),
 
 			Self::Settings { page } => {
 				let url = format!(

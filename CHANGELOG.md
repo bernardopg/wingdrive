@@ -16,10 +16,14 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations.
 - See when only one of two devices remembers their pairing, and repair it with Pair Again on desktop, web, Android and iOS. `wing network devices` shows it too.
 - See one state per device, with every reason for it: a relay as the only route, little space or an unwritable folder on the other side, a failed transfer or a lost pairing. Desktop, web, mobile and `wing network devices` show the same, with the route and the latency.
+- Send files with Wingdrop from the browser. The page picks files that are on the server and lists the drops in both directions, like the Wingdrop window on desktop.
+- Drop files on the Wingdrop window and then choose the device that gets them.
+- Browse the files of a device, open the Wingdrop settings and see its state from one menu in the sidebar, the Overview and the Wingdrop window.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Changed
 
+- Open the Wingdrop window on the paired devices and their offers when there is one. It used to open on sending without pairing.
 - Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on.
 - A trusted device now has to ask when its files would leave less than about 1 GB free.
 
@@ -30,6 +34,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Tell a device that it was unpaired as soon as it connects again, if it was offline at the time.
 - Keep a device connected while any of its connections is alive. WingDrive followed only one of them, so it could show a device as offline while files still arrived.
 - Show a device as offline at once when WingDrive quits there. Its goodbye message never arrived in a form the other device could read.
+- Close the prompt of an offer in every window and on every client when you answer it in one of them.
 - Report a pairing as failed when it cannot be stored, instead of losing it at the next start.
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
 - Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).

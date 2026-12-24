@@ -31,6 +31,7 @@ import {useTranslation} from '../../i18n';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {useWingDriveClient} from '../../contexts/WingDriveContext';
 import {useLibraries} from '../../hooks/useLibraries';
+import {openSettings} from '../../util/openSettings';
 import {JobList} from '../JobManager/components/JobList';
 import {useJobsContext} from '../JobManager/hooks/JobsContext';
 import {CARD_HEIGHT} from '../JobManager/types';
@@ -486,28 +487,22 @@ export const WingsSidebar = memo(function WingsSidebar({
 	const {data: layoutData} = useWingLayout(currentWing?.id ?? null);
 	const layout = layoutData as { wing_items: WingItemType[]; groups: Array<{ group: WingGroupType; items: WingItemType[] }> } | undefined;
 
-	const openSettings = () => {
+	const showSettings = () => {
+		openSettings(platform, 'general').catch((err) => console.error('Failed to open settings:', err));
+	};
+	const showWingdrop = () => {
 		if (!platform.showWindow) {
-			window.open('/settings/general', '_blank');
+			window.open('/wingdrop', '_blank');
 			return;
 		}
 		platform
-			.showWindow({type: 'Settings', page: 'general'})
-			.catch((err) => console.error('Failed to open settings:', err));
+			.showWindow({type: 'Wingdrop'})
+			.catch((err) => console.error('Failed to open Wingdrop:', err));
 	};
 	// Most important first: a narrow sidebar moves the last ones to a menu.
 	const toolbar: ToolbarAction[] = [
 		{id: 'sync', control: <SyncButton />},
-		...(platform.nearby
-			? [
-					{
-						id: 'wingdrop',
-						icon: PaperPlaneTilt,
-						label: t('sidebar.wingdrop'),
-						onSelect: () => void platform.showWindow?.({type: 'Wingdrop'})
-					}
-				]
-			: []),
+		{id: 'wingdrop', icon: PaperPlaneTilt, label: t('sidebar.wingdrop'), onSelect: showWingdrop},
 		{
 			id: 'jobs',
 			control: (
@@ -523,7 +518,7 @@ export const WingsSidebar = memo(function WingsSidebar({
 				/>
 			)
 		},
-		{id: 'settings', icon: GearSix, label: t('sidebar.settings'), onSelect: openSettings},
+		{id: 'settings', icon: GearSix, label: t('sidebar.settings'), onSelect: showSettings},
 		{id: 'trash', icon: Trash, label: t('sidebar.trash'), onSelect: () => navigate('/trash')},
 		{id: 'customize', icon: Palette, label: t('sidebar.customize'), onSelect: () => setCustomizePanelOpen(true)}
 	];

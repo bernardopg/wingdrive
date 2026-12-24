@@ -134,12 +134,22 @@ A drop that ended without delivering has the same `cause` on both devices:
 | `sender_cancelled`, `receiver_cancelled` | Someone stopped it on that side |
 | `no_answer` | Nobody answered in time |
 | `unreachable` | The other device could not be reached, or stopped responding |
+| `networking_off` | Networking is off on the sending device |
 | `not_paired` | The other device does not know this one, or the pairing ended |
 | `turned_off` | Wingdrop is off on the receiving device |
 | `refused` | The receiver refused the offer |
 | `transfer_failed` | A file could not be read, sent or stored |
 | `incomplete` | The files that arrived are not the ones offered |
 | `unconfirmed` | Every file was sent, but the receiver did not confirm the drop |
+
+On the desktop, the Wingdrop window (the paper plane in the sidebar) lists the paired devices with their state,
+the drops in both directions and the trusted devices. The web UI has the same page at `/wingdrop`. Every client
+reads the two queries, so an answer given in one closes the prompt in the others. An offer that arrives while no
+window has the focus posts a system notification on the desktop. A browser shows an offer only while a WingDrive
+page is open.
+
+A browser cannot give the daemon the path of a file, so the web UI sends files that are on the server. It does not
+upload files from the computer of the visitor.
 
 To stop a drop, the receiver calls `network.wingdrop.cancel` and the sender cancels its job (`job_id`). Either way
 nothing more is written and what the drop wrote is removed. The other device hears about it at once, or within

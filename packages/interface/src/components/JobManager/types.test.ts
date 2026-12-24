@@ -115,9 +115,9 @@ describe('a Wingdrop that waits for an answer', () => {
 		({...job('wingdrop_send'), status: 'running', progress: 0, ...overrides}) as JobListItem;
 
 	test('is waiting, not at 0%', () => {
-		const waiting = drop({current_phase: 'Waiting', status_message: 'Waiting for Phone to accept'});
+		const waiting = drop({current_phase: 'Waiting'});
 		expect(isAwaitingAcceptance(waiting)).toBe(true);
-		expect(getJobSubtext(waiting)).toBe('Waiting for Phone to accept…');
+		expect(getJobSubtext(waiting)).toBe('Waiting for the other device to accept…');
 		expect(getStatusBadge(waiting)).toBe('Waiting');
 	});
 
@@ -132,9 +132,9 @@ describe('a Wingdrop that waits for an answer', () => {
 	});
 
 	test('sends once the files move', () => {
-		const sending = drop({progress: 0.4, current_phase: 'Sending', status_message: 'photo.jpg to Phone'});
+		const sending = drop({progress: 0.4, current_phase: 'Sending'});
 		expect(isAwaitingAcceptance(sending)).toBe(false);
-		expect(getJobSubtext(sending)).toBe('Sending photo.jpg to Phone');
+		expect(getJobSubtext(sending)).toBe('Sending…');
 	});
 
 	test('another job at zero is not waiting', () => {

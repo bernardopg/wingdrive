@@ -9,7 +9,7 @@ import {
   Copy,
   CaretDown,
 } from "@phosphor-icons/react";
-import { createPortal } from "react-dom";
+import * as Dialog from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "framer-motion";
 import clsx from "clsx";
 import QRCode from "qrcode";
@@ -104,115 +104,114 @@ const { t } = useTranslation("dialogs");
 
   if (!isOpen) return null;
 
-  // On the body: inside the top bar the dialog shares its stacking context and the
-  // bar's own controls paint over it.
-  return createPortal(
-    <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-          onClick={handleClose}
-        />
-
-        {/* Modal */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.95 }}
-          transition={{ duration: 0.2 }}
-          className="relative w-full max-w-xl max-h-full bg-app-box border border-app-line rounded-xl shadow-2xl overflow-y-auto"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-app-line">
-            <div className="flex items-center gap-3">
-              <DeviceMobile className="size-6 text-accent" weight="bold" />
-              <div>
-                <h2 className="text-lg font-semibold text-ink">{peerName ? t("pairing.againTitle", { name: peerName }) : t("pairing.title")}</h2>
-                <p className="text-xs text-ink-dull">{peerName ? t(isForgottenHere ? "pairing.callerDescription" : "pairing.againDescription", { name: peerName }) : t("pairing.description")}</p>
-              </div>
-            </div>
-            <button
-              onClick={handleClose}
-              className="p-1.5 hover:bg-app-hover rounded-lg transition-colors"
-            >
-              <X className="size-5 text-ink-dull" weight="bold" />
-            </button>
-          </div>
-
-          {/* Mode Tabs */}
-          <div className="flex border-b border-app-line">
-            <button
-              onClick={() => setMode("generate")}
-              className={clsx(
-                "flex-1 px-6 py-3 text-sm font-medium transition-colors",
-                mode === "generate"
-                  ? "text-accent border-b-2 border-accent"
-                  : "text-ink-dull hover:text-ink"
-              )}
-            >
-              {t("pairing.generateCodeTab")}
-            </button>
-            <button
-              onClick={() => setMode("join")}
-              className={clsx(
-                "flex-1 px-6 py-3 text-sm font-medium transition-colors",
-                mode === "join"
-                  ? "text-accent border-b-2 border-accent"
-                  : "text-ink-dull hover:text-ink"
-              )}
-            >
-              {t("pairing.joinWithCode")}
-            </button>
-          </div>
-
-          {/* Content */}
-          <div className="p-6 space-y-6">
-            {mode === "generate" ? (
-              <GenerateMode
-                generatePairing={generatePairing}
-                currentSession={currentSession}
-                onGenerate={handleGenerate}
-                onCancel={handleCancel}
-                onCopyCode={copyCode}
-              />
-            ) : (
-              <JoinMode
-                joinCode={joinCode}
-                setJoinCode={setJoinCode}
-                joinNodeId={joinNodeId}
-                setJoinNodeId={setJoinNodeId}
-                joinPairing={joinPairing}
-                currentSession={currentSession}
-                onJoin={handleJoin}
-                onCancel={handleCancel}
-              />
-            )}
-
-            {/* Success State */}
-            {isCompleted && (
+  // The portal puts it on the body: inside the top bar the dialog shares its stacking
+  // context and the bar's own controls paint over it.
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && handleClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay asChild>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          >
+            <Dialog.Content asChild>
               <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-center gap-3 p-4 bg-accent/10 border border-accent/30 rounded-lg"
+                initial={{ scale: 0.95 }}
+                animate={{ scale: 1 }}
+                transition={{ duration: 0.2 }}
+                className="relative w-full max-w-xl max-h-full bg-app-box border border-app-line rounded-xl shadow-2xl overflow-y-auto outline-none"
               >
-                <Check className="size-5 text-accent" weight="bold" />
-                <div className="flex-1">
-                  <p className="text-sm font-medium text-accent">{t("pairing.success")}</p>
-                  <p className="text-xs text-ink-dull mt-0.5">
-                    {joinPairing.data ? t("pairing.connectedTo", { name: joinPairing.data.device_name }) : t("pairing.devicePaired")}
-                  </p>
+                {/* Header */}
+                <div className="flex items-center justify-between px-6 py-4 border-b border-app-line">
+                  <div className="flex items-center gap-3">
+                    <DeviceMobile className="size-6 text-accent" weight="bold" />
+                    <div>
+                      <Dialog.Title className="text-lg font-semibold text-ink">{peerName ? t("pairing.againTitle", { name: peerName }) : t("pairing.title")}</Dialog.Title>
+                      <Dialog.Description className="text-xs text-ink-dull">{peerName ? t(isForgottenHere ? "pairing.callerDescription" : "pairing.againDescription", { name: peerName }) : t("pairing.description")}</Dialog.Description>
+                    </div>
+                  </div>
+                  <button
+                    onClick={handleClose}
+                    aria-label={t("pairing.close")}
+                    className="p-1.5 hover:bg-app-hover rounded-lg transition-colors"
+                  >
+                    <X className="size-5 text-ink-dull" weight="bold" />
+                  </button>
+                </div>
+
+                {/* Mode Tabs */}
+                <div className="flex border-b border-app-line">
+                  <button
+                    onClick={() => setMode("generate")}
+                    className={clsx(
+                      "flex-1 px-6 py-3 text-sm font-medium transition-colors",
+                      mode === "generate"
+                        ? "text-accent border-b-2 border-accent"
+                        : "text-ink-dull hover:text-ink"
+                    )}
+                  >
+                    {t("pairing.generateCodeTab")}
+                  </button>
+                  <button
+                    onClick={() => setMode("join")}
+                    className={clsx(
+                      "flex-1 px-6 py-3 text-sm font-medium transition-colors",
+                      mode === "join"
+                        ? "text-accent border-b-2 border-accent"
+                        : "text-ink-dull hover:text-ink"
+                    )}
+                  >
+                    {t("pairing.joinWithCode")}
+                  </button>
+                </div>
+
+                {/* Content */}
+                <div className="p-6 space-y-6">
+                  {mode === "generate" ? (
+                    <GenerateMode
+                      generatePairing={generatePairing}
+                      currentSession={currentSession}
+                      onGenerate={handleGenerate}
+                      onCancel={handleCancel}
+                      onCopyCode={copyCode}
+                    />
+                  ) : (
+                    <JoinMode
+                      joinCode={joinCode}
+                      setJoinCode={setJoinCode}
+                      joinNodeId={joinNodeId}
+                      setJoinNodeId={setJoinNodeId}
+                      joinPairing={joinPairing}
+                      currentSession={currentSession}
+                      onJoin={handleJoin}
+                      onCancel={handleCancel}
+                    />
+                  )}
+
+                  {/* Success State */}
+                  {isCompleted && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="flex items-center gap-3 p-4 bg-accent/10 border border-accent/30 rounded-lg"
+                    >
+                      <Check className="size-5 text-accent" weight="bold" />
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-accent">{t("pairing.success")}</p>
+                        <p className="text-xs text-ink-dull mt-0.5">
+                          {joinPairing.data ? t("pairing.connectedTo", { name: joinPairing.data.device_name }) : t("pairing.devicePaired")}
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
                 </div>
               </motion.div>
-            )}
-          </div>
-        </motion.div>
-      </div>
-    </AnimatePresence>,
-    document.body
+            </Dialog.Content>
+          </motion.div>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

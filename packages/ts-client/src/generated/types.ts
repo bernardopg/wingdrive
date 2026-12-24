@@ -6017,6 +6017,8 @@ export type WingdropCause =
 "no_answer" | 
 /**  The other device could not be reached, or stopped responding */
 "unreachable" | 
+/**  Networking is off on the sending device */
+"networking_off" | 
 /**  The other device does not know this one, or the pairing ended */
 "not_paired" | 
 /**  Wingdrop is off on the receiving device */
@@ -6165,7 +6167,9 @@ export type WingdropSendInput = {
 };
 
 /**  What became of a drop, as clients see it. */
-export type WingdropStatus = { status: "accepted" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; reason?: string | null } | { status: "completed"; paths: string[] };
+export type WingdropStatus = { status: "accepted" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; 
+/**  Details of the cause in English, when there are any */
+reason?: string | null; cause?: WingdropCause | null } | { status: "completed"; paths: string[] };
 
 /**  Input for choosing whether a device has to ask */
 export type WingdropTrustInput = {

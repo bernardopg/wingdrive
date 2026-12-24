@@ -2,10 +2,12 @@
 import {
 	allByRole,
 	button,
+	byText,
 	cleanup,
 	click,
 	fakeDaemon,
 	fakePlatform,
+	fileFixture,
 	mount,
 	run,
 	waitFor,
@@ -19,6 +21,16 @@ const {Wingdrop} = await import('./Wingdrop');
 
 const SEND = 'action:network.wingdrop.send.input';
 const phone = deviceFixture({id: 'phone', name: 'Phone', is_current: false, is_paired: true, is_connected: true});
+
+const local = (path: string) => ({Physical: {device_slug: 'local', path}});
+const idle = {
+	'query:devices.list': [phone],
+	'query:network.wingdrop.peers': [],
+	'query:network.wingdrop.incoming': [],
+	'query:network.wingdrop.outgoing': [],
+	'query:network.devices.list': {devices: [], unpairedCallers: []},
+	'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}}
+};
 
 afterEach(cleanup);
 
@@ -45,7 +57,20 @@ const progress = (phase: string, value: number) => ({
 	JobProgress: {job_id: 'job-1', job_type: 'wingdrop_send', device_id: 'x', progress: value, message: null, generic_progress: {phase}}
 });
 
+const nearby = {start: async () => {}, answer: async () => {}, copy: async () => {}, networks: async () => []};
+const pressed = () => allByRole('button').find((tab) => tab.getAttribute('aria-pressed') === 'true')?.textContent;
+
 describe('sending with Wingdrop', () => {
+	test('opens on the paired devices when there are any', async () => {
+		await mount(<Wingdrop />, {daemon: fakeDaemon(idle), platform: fakePlatform({nearby})});
+		await waitFor(() => allByRole('button', /Phone/)[0], 'the phone');
+		expect(pressed()).toBe('Paired');
+		cleanup();
+		await mount(<Wingdrop />, {daemon: fakeDaemon({...idle, 'query:devices.list': []}), platform: fakePlatform({nearby})});
+		await waitForText('Send a file without pairing');
+		expect(pressed()).toBe('Send');
+	});
+
 	test('waits for the other device instead of showing 0%', async () => {
 		const daemon = await offerFile();
 		await waitForText('Waiting for Phone to accept…');
@@ -150,6 +175,67 @@ describe('sending with Wingdrop', () => {
 		await click(allByRole('button', /Phone/)[0]!);
 		await waitForText('Pair Phone again');
 		expect(daemon.callsTo(SEND)).toEqual([]);
+	});
+
+	test('sends the files dropped on the window to the device chosen next', async () => {
+		let drop!: (event: {type: 'drop'; paths: string[]}) => void;
+		const daemon = fakeDaemon({...idle, [SEND]: {id: 'job-1', job_name: 'wingdrop_send'}});
+		await mount(<Wingdrop />, {
+			daemon,
+			platform: fakePlatform({
+				onExternalFileDrop: async (callback) => {
+					drop = callback;
+					return () => {};
+				}
+			})
+		});
+		await waitForText('Online');
+		await run(() => drop({type: 'drop', paths: ['/home/user/a.pdf', '/home/user/Photos']}));
+		await waitForText('2 items ready. Choose the device that gets them.');
+		await click(allByRole('button', /Online/)[0]!);
+		await waitFor(() => daemon.callsTo(SEND).length, 'the offer');
+		expect(daemon.callsTo(SEND)).toEqual([
+			{device_id: 'phone', paths: ['/home/user/a.pdf', '/home/user/Photos'].map(local)}
+		]);
+		expect(document.body.textContent).not.toContain('items ready');
+	});
+
+	test('in a browser, picks files of the server and says so', async () => {
+		const server = deviceFixture({id: 'server', name: 'Server', slug: 'server', is_current: true});
+		const entry = (path: string, kind: string, name: string, extension: string | null = null) => ({
+			...fileFixture({id: path, name, extension}),
+			kind,
+			wing_path: {Physical: {device_slug: 'server', path}}
+		});
+		const listings: Record<string, unknown[]> = {
+			'/srv/files': [entry('/srv/files/Work', 'Directory', 'Work')],
+			'/srv/files/Work': [entry('/srv/files/Work/plan.pdf', 'File', 'plan', 'pdf')]
+		};
+		const daemon = fakeDaemon({
+			...idle,
+			'query:devices.list': [phone, server],
+			'query:locations.list': {
+				locations: [{id: 'l1', name: 'Files', wing_path: {Physical: {device_slug: 'server', path: '/srv/files'}}}]
+			},
+			'query:files.directory_listing': (input: unknown) => ({
+				files: listings[(input as {path: {Physical: {path: string}}}).path.Physical.path] ?? []
+			}),
+			[SEND]: {id: 'job-1', job_name: 'wingdrop_send'}
+		});
+		await mount(<><Wingdrop /><Dialogs /></>, {
+			daemon,
+			platform: fakePlatform({platform: 'web', openFilePickerDialog: undefined, showWindow: undefined})
+		});
+		await waitForText('In the browser you send files that are on the server');
+		await click(await waitFor(() => allByRole('button', /Online/)[0], 'the phone'));
+		await waitForText('These files are on Server, the device that runs WingDrive.');
+		await click(await waitFor(() => allByRole('button', 'Files')[0], 'the location'));
+		await click(await waitFor(() => allByRole('button', 'Work')[0], 'the folder'));
+		await waitForText('plan.pdf');
+		await click(byText('plan.pdf'));
+		await click(button('Send 1 file'));
+		await waitFor(() => daemon.callsTo(SEND).length, 'the offer');
+		expect(daemon.callsTo(SEND)).toEqual([{device_id: 'phone', paths: [local('/srv/files/Work/plan.pdf')]}]);
 	});
 
 	test('waits in Portuguese', async () => {

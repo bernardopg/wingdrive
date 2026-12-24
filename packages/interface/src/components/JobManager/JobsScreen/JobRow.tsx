@@ -3,7 +3,7 @@ import { useState } from "react";
 import clsx from "clsx";
 import type { JobListItem } from "../types";
 import { WINGDROP_SEND, getJobDisplayName, getJobSubtext, indexingPhase, isAwaitingAcceptance, formatDuration, timeAgo } from "../types";
-import { useWingdropFailure } from "../hooks/useWingdropFailure";
+import { useWingdropJob } from "../hooks/useWingdropJob";
 import { JobStatusIndicator } from "../components/JobStatusIndicator";
 import { useTranslation } from "../../../i18n";
 
@@ -48,10 +48,10 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 	const localized = indexingPhase(job);
 	const isWingdrop = job.name === WINGDROP_SEND;
 	const awaiting = isAwaitingAcceptance(job);
-	const failure = useWingdropFailure(job);
+	const wingdrop = useWingdropJob(job);
 	const phase = isWingdrop ? null : (localized ?? job.current_phase);
 	const message =
-		failure ??
+		wingdrop ??
 		(isWingdrop && job.status === "running" ? getJobSubtext(job) : localized ? null : job.status_message);
 
 	// Calculate duration - prefer started_at for accuracy, fallback to created_at

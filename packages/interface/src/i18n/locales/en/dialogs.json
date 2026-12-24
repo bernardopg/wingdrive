@@ -320,6 +320,7 @@
 		"planOverwritten_other": "{{count}} overwritten"
 	},
 	"pairing": {
+		"close": "Close",
 		"title": "Device Pairing",
 		"description": "Connect another device to share files",
 		"againTitle": "Pair {{name}} again",
@@ -533,6 +534,23 @@
 		"notDelivered": "Not delivered",
 		"pairFirst": "Pair a device first. Paired devices appear here and receive files when they accept them.",
 		"pickDevice": "Choose a device to send files to",
+		"dropHere": "Drop the files here, then choose a device",
+		"dropped_one": "{{count}} item ready. Choose the device that gets it.",
+		"dropped_other": "{{count}} items ready. Choose the device that gets them.",
+		"noUpload": "In the browser you send files that are on the server, not on the computer you are using.",
+		"pickFailed": "Could not open the file picker: {{error}}",
+		"serverFiles": {
+			"hint": "These files are on {{name}}, the device that runs WingDrive. A file on the computer you are using has to be copied there first.",
+			"server": "the server",
+			"computer": "Computer",
+			"up": "Folder above",
+			"loading": "Reading the folder…",
+			"empty": "This folder has no files to show",
+			"failed": "Could not read the folder: {{error}}",
+			"choose_zero": "Send files",
+			"choose_one": "Send {{count}} file",
+			"choose_other": "Send {{count}} files"
+		},
 		"offering": "Offering files…",
 		"waitingFor": "Waiting for {{name}} to accept…",
 		"waitingForDevice": "Waiting for the other device to accept…",
@@ -601,7 +619,6 @@
 			"always": "Always accept files from {{name}}"
 		},
 		"reasons": {
-			"connectionLost": "the connection was lost",
 			"noResponse": "the other device stopped responding",
 			"incomplete": "not every file arrived",
 			"unpaired": "the devices are no longer paired",

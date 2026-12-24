@@ -5,10 +5,11 @@ import {useEffect, useRef, useState} from 'react';
 import {useForm} from 'react-hook-form';
 
 import {usePlatform} from '../../contexts/PlatformContext';
-import {useCoreMutation, useCoreQuery, useWingDriveClient} from '../../contexts/WingDriveContext';
+import {useCoreMutation, useWingDriveClient} from '../../contexts/WingDriveContext';
 import {useAnnounce} from '../../hooks/useNotificationSettings';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
+import {useIncomingDrops} from './useDrops';
 import {TrustWarning, useWingdropTrust} from './useWingdropTrust';
 import {useReviewSendersNotice} from './useReviewSendersNotice';
 import {cancelReason} from './wingdropErrors';
@@ -41,10 +42,7 @@ export function WingdropOffers() {
 	const announce = useAnnounce();
 	useReviewSendersNotice();
 	const [poll, setPoll] = useState(false);
-	const pending = useCoreQuery(
-		{type: 'network.wingdrop.pending', input: null},
-		{refetchInterval: poll ? 5000 : false, refetchOnWindowFocus: 'always'}
-	);
+	const incoming = useIncomingDrops({poll});
 	const shown = useRef(new Set<string>());
 	const known = useRef(new Map<string, WingdropOffer>());
 
@@ -81,11 +79,14 @@ export function WingdropOffers() {
 		reviewOffer(offer);
 	};
 
-	// Offers that arrived before this window opened.
+	// Drops that started before this window opened.
 	useEffect(() => {
-		pending.data?.forEach(open);
+		incoming.data?.forEach((drop) => {
+			if (drop.state === 'pending') open(drop.offer);
+			else if (drop.state === 'receiving') known.current.set(drop.offer.id, drop.offer);
+		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [pending.data]);
+	}, [incoming.data]);
 
 	useEffect(() => {
 		if (!client) return;
@@ -138,7 +139,7 @@ export function WingdropOffers() {
 					break;
 				case 'cancelled': {
 					close(drop_id);
-					const reason = cancelReason(status.reason);
+					const reason = cancelReason(status.cause, status.reason);
 					toast.info(
 						reason
 							? t('wingdrop.cancelledReason', {name: from, reason})
@@ -186,7 +187,7 @@ export function WingdropOffers() {
 				else {
 					unsubscribe = unsub;
 					setPoll(false);
-					void pending.refetch();
+					void incoming.refetch();
 				}
 			})
 			.catch(() => {
@@ -211,6 +212,15 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 	const {peers, save} = useWingdropTrust();
 	const [trust, setTrust] = useState(false);
 	const {offer} = props;
+	const {data: incoming} = useIncomingDrops();
+	const state = incoming?.find((drop) => drop.offer.id === offer.id)?.state;
+
+	// Answered in another window or on another client, or out of time.
+	useEffect(() => {
+		if (!state || state === 'pending') return;
+		markSettled(offer.id);
+		dialogManager.setState(props.id, {open: false});
+	}, [state, offer.id, props.id]);
 
 	const answer = async (accept: boolean) => {
 		if (answered.current || settled.has(offer.id)) return false;

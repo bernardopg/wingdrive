@@ -3,12 +3,11 @@ import {toast} from '@wingdrive/primitives';
 import type {WingdropIncoming} from '@wingdrive/ts-client';
 
 import {usePlatform} from '../../contexts/PlatformContext';
-import {useCoreMutation, useCoreQuery} from '../../contexts/WingDriveContext';
-import {useEvent} from '../../hooks/useEvent';
+import {useCoreMutation} from '../../contexts/WingDriveContext';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
 import {reviewOffer} from './WingdropOffers';
-import {useTimeLeft} from './useOutgoingDrops';
+import {useIncomingDrops, useTimeLeft} from './useDrops';
 import {cancelReason} from './wingdropErrors';
 
 /** Ended drops shown below the ones still arriving. */
@@ -24,16 +23,7 @@ export function IncomingDrops() {
 	const {t} = useTranslation('dialogs');
 	const platform = usePlatform();
 	const cancel = useCoreMutation('network.wingdrop.cancel');
-	const {data, refetch} = useCoreQuery(
-		{type: 'network.wingdrop.incoming', input: null},
-		{
-			retry: false,
-			// Progress is read, not announced.
-			refetchInterval: (query) =>
-				query.state.data?.some((drop) => drop.state === 'receiving') ? 1000 : false
-		}
-	);
-	useEvent(['WingdropOffered', 'WingdropUpdated'], () => void refetch());
+	const {data, refetch} = useIncomingDrops();
 
 	const pending = data?.filter((drop) => drop.state === 'pending') ?? [];
 	const receiving = data?.filter((drop) => drop.state === 'receiving') ?? [];
@@ -58,7 +48,7 @@ export function IncomingDrops() {
 		}
 		if (drop.state === 'pending' || drop.state === 'completed') return t('wingdrop.summary', {count, size: formatBytes(total)});
 		if (drop.state === 'expired') return t('wingdrop.notAnswered');
-		const reason = cancelReason(drop.reason, drop.cause);
+		const reason = cancelReason(drop.cause, drop.reason);
 		return reason ? t('wingdrop.stoppedReason', {reason}) : t('wingdrop.stopped');
 	};
 

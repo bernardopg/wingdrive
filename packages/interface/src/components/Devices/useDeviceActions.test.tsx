@@ -22,10 +22,14 @@ const {useDeviceActions} = await import('./useDeviceActions');
 const REVOKE = 'action:network.device.revoke.input';
 const SEND = 'action:network.wingdrop.send.input';
 
-afterEach(cleanup);
+const browsed: string[] = [];
+afterEach(() => {
+	browsed.length = 0;
+	cleanup();
+});
 
 function Row({device}: {device: Device}) {
-	const actions = useDeviceActions();
+	const actions = useDeviceActions({onBrowse: ({id}) => browsed.push(id)});
 	return (
 		<>
 			<DeviceMenuButton name={device.name} onClick={actions.onMenuButton(device)} />
@@ -69,12 +73,22 @@ describe('device actions', () => {
 	test('offers what a connected paired device can do', async () => {
 		const {menus} = await openMenu();
 		expect(menus.labels()).toEqual([
+			'Connected',
+			'---',
 			'Send files with Wingdrop…',
+			'Browse files',
 			'Accept its files automatically…',
+			'Wingdrop settings…',
 			'---',
 			'Unpair Device',
 			'Remove Device Completely'
 		]);
+	});
+
+	test('shows the files of the device', async () => {
+		const {menus} = await openMenu();
+		await menus.choose('Browse files');
+		expect(browsed).toEqual(['phone']);
 	});
 
 	test('sends the picked files', async () => {
@@ -95,9 +109,9 @@ describe('device actions', () => {
 		expect(menus.item('Send files with Wingdrop (offline)').disabled).toBe(true);
 	});
 
-	test('a device that is only in the library can be removed, nothing else', async () => {
+	test('a device that is only in the library can be browsed and removed', async () => {
 		const {menus} = await openMenu({is_paired: false}, {'query:network.wingdrop.peers': []});
-		expect(menus.labels()).toEqual(['Remove Device Completely']);
+		expect(menus.labels()).toEqual(['Connected', '---', 'Browse files', '---', 'Remove Device Completely']);
 	});
 
 	test('a device that lost the pairing can only be paired again or removed', async () => {
@@ -106,7 +120,16 @@ describe('device actions', () => {
 				{id: 'phone', name: 'Phone', isConnected: true, health: {severity: 'error', reasons: ['not_paired_there']}}
 			]}
 		});
-		expect(menus.labels()).toEqual(['Pair Again…', '---', 'Unpair Device', 'Remove Device Completely']);
+		expect(menus.labels()).toEqual([
+			'Pair again',
+			'---',
+			'Pair Again…',
+			'Browse files',
+			'Wingdrop settings…',
+			'---',
+			'Unpair Device',
+			'Remove Device Completely'
+		]);
 		await menus.choose('Pair Again…');
 		await waitForText('Pair Phone again');
 		await waitForText('Phone has no record of its pairing with this device.');
