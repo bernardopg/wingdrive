@@ -1,5 +1,8 @@
 # WingDrive promo videos
 
+The site no longer uses these cuts. Its films are listed in [`media-kit/README.md`](../../../media-kit/README.md#films).
+This folder still makes the media kit.
+
 Source of the promo videos and the media kit in `/media-kit`. Every frame and every sound is
 generated from code, so a cut can be re-rendered after a UI or copy change.
 

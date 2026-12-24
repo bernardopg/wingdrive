@@ -25,4 +25,4 @@ Use Wingdrop on a private local network for a one-off delivery. The recipient ch
 
 For devices you use every day, Android now scans pairing codes locally. We tested it on a Moto G7 running LineageOS without Google Play Services. The upgrade rehearsal preserved both test locations and 9,716 indexed files.
 
-[Watch the desktop demonstration](/video/wingdrive-317-en.mp4) or [choose an installer](/download/).
+[Watch WingDrive at work](/#film) or [choose an installer](/download/).
