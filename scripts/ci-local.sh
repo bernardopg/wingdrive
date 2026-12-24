@@ -28,6 +28,7 @@ if printf '%s\n' "$changed" | grep -q '^tools/board/'; then
 	(cd tools/board && bun run typecheck && bun test)
 fi
 ./scripts/check-wingdrive-independence.sh
+bun scripts/doc-images/brand.mjs check
 
 if [ -n "$ts_changed" ] || [ "${1:-}" = "--all" ]; then
 	step "TypeScript"

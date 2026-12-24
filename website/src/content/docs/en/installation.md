@@ -72,15 +72,15 @@ On first start, allow **All files access** so WingDrive can list, copy, move and
 
 <div class="shots">
 <figure class="shot">
-<a href="/img/docs/android-overview-en.webp"><img src="/img/docs/android-overview-en.webp" width="540" height="960" loading="lazy" alt="Overview of the library on Android: total storage, indexed files, devices and library size"></a>
+<a href="/img/docs/android-overview-en.webp"><img src="/img/docs/android-overview-en.webp" width="540" height="793" loading="lazy" alt="Overview of the library on Android: total storage, indexed files, devices and library size"></a>
 <figcaption>The library at a glance.</figcaption>
 </figure>
 <figure class="shot">
-<a href="/img/docs/android-file-actions-en.webp"><img src="/img/docs/android-file-actions-en.webp" width="540" height="960" loading="lazy" alt="Actions for a file: favorites and tags, open with, share, copy, move, rename and move to trash"></a>
+<a href="/img/docs/android-file-actions-en.webp"><img src="/img/docs/android-file-actions-en.webp" width="540" height="793" loading="lazy" alt="Actions for a file: favorites and tags, open with, share, copy, move, rename and move to trash"></a>
 <figcaption>Copy, move, rename or trash any file.</figcaption>
 </figure>
 <figure class="shot">
-<a href="/img/docs/android-pair-en.webp"><img src="/img/docs/android-pair-en.webp" width="540" height="960" loading="lazy" alt="Pairing screen with a QR code and the twelve words to type on the other device"></a>
+<a href="/img/docs/android-pair-en.webp"><img src="/img/docs/android-pair-en.webp" width="540" height="793" loading="lazy" alt="Pairing screen with a QR code and the twelve words to type on the other device"></a>
 <figcaption>Pair with a QR code or twelve words.</figcaption>
 </figure>
 </div>

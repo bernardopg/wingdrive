@@ -21,7 +21,7 @@ When a sync ends, the Sources page and the open source refresh on their own. Eac
 the list with its date, its id in the service and its whole text.
 
 <Frame caption="A synced Obsidian note opened from its source.">
-  <img src="/public/WingAdapterObsidianItem.webp" alt="Garden notes source listing five notes, with the Tomatoes note open beside the list" />
+  <img src="/public/WingAdapterObsidianItem.webp" alt="Garden notes source listing six notes, with the Tomatoes note open beside the list" />
 </Frame>
 
 An adapter that reaches the network says which hosts, and holds its token as a secret: the GitHub
@@ -29,7 +29,7 @@ adapter connects only to `api.github.com` and reads only the GitHub CLI's `hosts
 the user name.
 
 <Frame caption="The GitHub adapter after installing it from the store.">
-  <img src="/public/WingAdapterGitHubInstall.webp" alt="GitHub adapter 1.2.0 installed, listing hosts.yml, api.github.com and the token secret" />
+  <img src="/public/WingAdapterGitHubInstall.webp" alt="GitHub adapter installed, listing hosts.yml, api.github.com and the token secret" />
 </Frame>
 
 <Frame caption="A pull request from a GitHub source with 5,273 items, opened beside the list.">
@@ -41,7 +41,7 @@ reads as `‹name›`, so `‹opencode_db›-wal` is the write-ahead log next to
 choose. Secrets found in prompts and answers are stored as `[secret]`.
 
 <Frame caption="A Claude Code session from the adapter's test fixtures, opened in the desktop app.">
-  <img src="/public/WingAdapterCodingSessionsItem.webp" alt="Demo sessions source with three sessions; Fix the parser is open with its project folder, date, id claude:c1 and a token shown as [secret]" />
+  <img src="/public/WingAdapterCodingSessionsItem.webp" alt="Coding sessions source with three sessions; Fix the last line is open with its project folder, date, id and a token shown as [secret]" />
 </Frame>
 
 This page is the contract an adapter follows. `ScriptAdapter` in `crates/archive/src/adapter/script.rs`

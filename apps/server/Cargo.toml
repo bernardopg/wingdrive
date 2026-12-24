@@ -6,6 +6,8 @@ edition = "2021"
 
 [features]
 default = []
+# Puts the web build inside a debug binary too. Without it a debug server reads apps/web/dist from the checkout.
+embed-web = ["rust-embed/debug-embed"]
 heif = ["wing-core/heif"]
 ffmpeg = ["wing-core/ffmpeg"]
 whisper = ["wing-core/whisper"]

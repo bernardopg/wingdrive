@@ -31,7 +31,7 @@ Nextcloud, WebDAV, iCloud Drive, Box, pCloud, MEGA e outros serviços estão pla
 Repita para adicionar outras contas. Cada uma mantém o próprio acesso ao Drive e ao Fotos.
 
 <figure class="shot">
-<a href="/img/docs/settings-integrations.webp"><img src="/img/docs/settings-integrations.webp" width="1400" height="900" loading="lazy" alt="Página Integrações das configurações, com contas Google, sincronização com a nuvem e cliente de login do Google"></a>
+<a href="/img/docs/settings-integrations.webp"><img src="/img/docs/settings-integrations.webp" width="1960" height="1350" loading="lazy" alt="Página Integrações das configurações, com contas Google, sincronização com a nuvem e cliente de login do Google"></a>
 <figcaption>Configurações → Integrações: contas Google, sincronização com a nuvem e o cliente de login do Google.</figcaption>
 </figure>
 
@@ -91,12 +91,12 @@ wing integrations photos upload <id-da-conta> ~/Imagens/Viagem --new-album "Viag
 <div class="shots">
 
 <figure class="shot">
-<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="560" height="500" loading="lazy" alt="Diálogo Adicionar armazenamento"></a>
+<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="1960" height="1410" loading="lazy" alt="Diálogo Adicionar armazenamento"></a>
 <figcaption>Escolha <strong>Armazenamento na nuvem</strong>…</figcaption>
 </figure>
 
 <figure class="shot">
-<a href="/img/docs/add-storage-cloud.webp"><img src="/img/docs/add-storage-cloud.webp" width="560" height="620" loading="lazy" alt="Seletor de provedores com S3, R2, MinIO, B2, Wasabi, Spaces, Drive, Dropbox, OneDrive e outros"></a>
+<a href="/img/docs/add-storage-cloud.webp"><img src="/img/docs/add-storage-cloud.webp" width="1960" height="1410" loading="lazy" alt="Seletor de provedores com S3, R2, MinIO, B2, Wasabi, Spaces, Drive, Dropbox, OneDrive e outros"></a>
 <figcaption>…e depois o provedor.</figcaption>
 </figure>
 

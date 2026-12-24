@@ -25,7 +25,7 @@ In the desktop app:
 </ol>
 
 <figure class="shot">
-<a href="/img/docs/pair-device.webp"><img src="/img/docs/pair-device.webp" width="620" height="830" loading="lazy" alt="Device Pairing dialog with a QR code, the 12-word code and the Node ID"></a>
+<a href="/img/docs/pair-device.webp"><img src="/img/docs/pair-device.webp" width="1960" height="1410" loading="lazy" alt="Device Pairing dialog with a QR code, the 12-word code and the Node ID"></a>
 <figcaption><strong>Generate Pairing Code</strong> shows a QR code, the 12 words and this device's Node ID.</figcaption>
 </figure>
 

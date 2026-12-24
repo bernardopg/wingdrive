@@ -10,7 +10,7 @@ WingDrive runs a background service (the **daemon**) and a separate window. Clos
 This page takes about five minutes. At the end you have a library with your first folders indexed.
 
 <figure class="shot">
-<a href="/img/shots/WingOverview-1600.webp"><img src="/img/shots/WingOverview-1600.webp" srcset="/img/shots/WingOverview-800.webp 800w, /img/shots/WingOverview-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="The Overview page with storage totals, devices, locations and volumes"></a>
+<a href="/img/shots/WingOverview-1600.webp"><img src="/img/shots/WingOverview-1600.webp" srcset="/img/shots/WingOverview-800.webp 800w, /img/shots/WingOverview-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="The Overview page with storage totals, devices, locations and volumes"></a>
 <figcaption>The Overview after the first folders are indexed: storage, indexed files, devices, locations and volumes.</figcaption>
 </figure>
 
@@ -35,7 +35,7 @@ A **location** is a folder that WingDrive watches and indexes. Adding one never 
 </ol>
 
 <figure class="shot">
-<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="560" height="500" loading="lazy" alt="Add Storage dialog with Local Folder, Cloud Storage and External Drive"></a>
+<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="1960" height="1410" loading="lazy" alt="Add Storage dialog with Local Folder, Cloud Storage and External Drive"></a>
 <figcaption><strong>Add Storage</strong> adds a local folder, a cloud service or an external drive.</figcaption>
 </figure>
 
@@ -54,14 +54,14 @@ Follow progress in the job manager (the sync icon at the bottom of the sidebar).
 </div>
 
 <figure class="shot">
-<a href="/img/docs/settings-indexer.webp"><img src="/img/docs/settings-indexer.webp" width="1400" height="640" loading="lazy" alt="Indexer settings with exclusion and filter switches"></a>
+<a href="/img/docs/settings-indexer.webp"><img src="/img/docs/settings-indexer.webp" width="1960" height="1350" loading="lazy" alt="Indexer settings with exclusion and filter switches"></a>
 <figcaption>Settings → Indexer decides what new locations skip.</figcaption>
 </figure>
 
 ## 3. Find your way around
 
 <figure class="shot">
-<a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Grid view with the Inspector open on a photo"></a>
+<a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Grid view with the Inspector open on a photo"></a>
 <figcaption>The Explorer in grid view. The sidebar is on the left and the Inspector on the right.</figcaption>
 </figure>
 

@@ -1,5 +1,6 @@
 // Render the same glass-and-light artwork at feed and article sizes.
 import sharp from "sharp";
+import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 
 const dir = "public/img/blog";
@@ -47,26 +48,31 @@ for (const [slug,[color,light,icon]] of Object.entries(covers)) {
 	}
 }
 
-// The release cover pairs the real Explorer grid with the print shown in Quick Preview.
-const art = await sharp("public/img/releases/317-grid.webp")
-	.extract({ left: 228, top: 90, width: 750, height: 425 })
-	.resize(800).png().toBuffer();
-const print = await sharp("public/img/releases/317-preview.webp")
-	.extract({ left: 547, top: 58, width: 560, height: 704 })
-	.resize(357, 448, {fit:"cover"}).rotate(9, {background:"#00000000"}).png().toBuffer();
-const tile = await sharp("public/icon-192.png").resize(110).png().toBuffer();
-const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
-<defs><linearGradient id="night" x2="1" y2="1"><stop stop-color="#141124"/><stop offset=".55" stop-color="#38237d"/><stop offset="1" stop-color="#255eb0"/></linearGradient></defs>
-<rect width="1200" height="630" fill="url(#night)"/>
-<text x="200" y="140" font-family="sans-serif" font-size="62" font-weight="bold" fill="white">WingDrive</text>
-<text x="566" y="140" font-family="sans-serif" font-size="51" fill="#c4b5fd">3.17</text>
-<rect x="55" y="210" width="840" height="500" rx="32" fill="#fff"/>
+// A release cover shows a real window of that release, cut from its documentation image, in the brand colors.
+const lockup = readFileSync("../media-kit/logo/wingdrive-lockup-horizontal-dark.svg", "utf8")
+	.replace(/<\?xml[^>]*\?>/, "")
+	.replace(/<rect width="128" height="128"[^>]*\/>/, "")
+	.replace(/<svg ([^>]*)>/, (_, attributes) => `<svg ${attributes.replace(/ (width|height)="[^"]*"/g, "")} x="60" y="52" width="398" height="80">`);
+
+async function releaseCover(version, shot, crop) {
+	const window = { left: 75, top: 178, width: 1050, height: 452 };
+	const art = await sharp(shot).extract(crop).resize(window.width, window.height, { fit: "cover", position: "top" })
+		.composite([{ input: Buffer.from(`<svg width="${window.width}" height="${window.height}"><rect width="${window.width}" height="${window.height + 60}" rx="24" fill="#fff"/></svg>`), blend: "dest-in" }])
+		.png().toBuffer();
+	const plate = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+<defs><linearGradient id="night" x2="1" y2="1"><stop stop-color="#0f0a1f"/><stop offset=".6" stop-color="#2a1a66"/><stop offset="1" stop-color="#4338ca"/></linearGradient>
+<radialGradient id="violet" cx=".9" cy="0" r=".7"><stop stop-color="#8b5cf6" stop-opacity=".6"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient></defs>
+<rect width="1200" height="630" fill="url(#night)"/><rect width="1200" height="630" fill="url(#violet)"/>
+${lockup}
+<text x="1125" y="112" text-anchor="end" font-family="Space Grotesk, sans-serif" font-size="60" font-weight="600" fill="#eeebfb">${version}</text>
+<rect x="73.5" y="176.5" width="1053" height="520" rx="25" fill="#0a0614" stroke="#a78bfa" stroke-opacity=".6" stroke-width="3"/>
 </svg>`);
-const releaseArt = await sharp(plate).composite([
-	{ input: tile, left: 62, top: 52 },
-	{ input: art, left: 75, top: 222 },
-	{ input: print, left: 745, top: 73 },
-]).png().toBuffer();
-for (const width of [600, 1200]) {
-	await sharp(releaseArt).resize(width).webp({ quality: 92 }).toFile(`${dir}/wingdrive-3-17-0-${width}.webp`);
+	const cover = await sharp(plate).composite([{ input: art, left: window.left, top: window.top }]).png().toBuffer();
+	for (const width of [600, 1200]) {
+		await sharp(cover).resize(width).webp({ quality: 90 }).toFile(`${dir}/wingdrive-${version.replaceAll(".", "-")}-${width}.webp`);
+	}
 }
+
+const kept = { left: 102, top: 152, width: 1756, height: 756 };
+await releaseCover("3.17.0", "public/img/releases/317-grid.webp", kept);
+await releaseCover("3.18.0", "../docs/public/WingThemeEditor.webp", kept);

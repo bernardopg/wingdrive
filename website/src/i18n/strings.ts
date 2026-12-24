@@ -97,7 +97,7 @@ const en = {
 		title: "Fast to read. Calm to use.",
 		tabs: [
 			{ id: "grid", t: "Grid + Inspector", img: "WingGridView", alt: "Grid view with the Inspector panel open, dark theme" },
-			{ id: "list", t: "List + terminal", img: "WingListView", alt: "List view with Git emblems and the docked terminal" },
+			{ id: "list", t: "List + Git", img: "WingListView", alt: "List view of a project with expanded folders and Git emblems" },
 			{ id: "search", t: "Search", img: "WingSearch", alt: "Search with kind, extension, size and date filters" },
 			{ id: "media", t: "Media", img: "WingMediaView", alt: "Media view of a photo folder" },
 			{ id: "columns", t: "Columns", img: "WingColumnView", alt: "Column view of nested folders" },
@@ -520,7 +520,7 @@ const pt: Strings = {
 		title: "Rápido de ler. Calmo de usar.",
 		tabs: [
 			{ id: "grid", t: "Grade + Inspector", img: "WingGridView", alt: "Visão em grade com o painel Inspector aberto, tema escuro" },
-			{ id: "list", t: "Lista + terminal", img: "WingListView", alt: "Visão em lista com emblemas do Git e o terminal acoplado" },
+			{ id: "list", t: "Lista + Git", img: "WingListView", alt: "Lista de um projeto com pastas expandidas e emblemas do Git" },
 			{ id: "search", t: "Busca", img: "WingSearch", alt: "Busca com filtros de tipo, extensão, tamanho e data" },
 			{ id: "media", t: "Mídia", img: "WingMediaView", alt: "Visão de mídia de uma pasta de fotos" },
 			{ id: "columns", t: "Colunas", img: "WingColumnView", alt: "Visão em colunas de pastas aninhadas" },

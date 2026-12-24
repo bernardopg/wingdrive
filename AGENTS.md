@@ -962,6 +962,48 @@ macOS VM or write your own build commands for it; a macOS VM is needed only to t
 - Installing on someone's iPhone replaces their app and uses their Apple ID: ask first. Do not open
   the app on the phone unless they asked for it.
 
+### Themes and Colors
+
+- WingDrive opens in **WingDrive Dark**, the theme of the brand. **WingDrive Light** is its light side. Do not change
+  the default and do not add a second "generic" palette. The colors live in `packages/wingdrive-tokens/src/css/themes/`.
+- A component takes every color from a theme token (`bg-app-box`, `text-link`, `text-accent-ink`), never from the
+  Tailwind palette or a hex value. People make their own themes, and a fixed color breaks them.
+  `docs/react/ui/colors.mdx` says which token to use. `fixedColors.test.ts` fails on a new fixed color.
+- Draw file, folder and device art with `<ThemedIcon>` or `useThemedIcon()`, so that it follows the icon colors.
+  The phone app ships the drawings already recolored: run `bun apps/mobile/scripts/brand-icons.mjs` after a change to an icon.
+- A new token needs a value in the brand themes, a label in both locales, an element in the preview of the theme editor
+  and its contrast pairs in `contrast.ts`. The tests in `packages/interface/src/theme/` check all four.
+- Text needs a contrast of 4.5 and symbols 3. Do not lower it again with `opacity-*` on text.
+
+### Documentation Images
+
+This rule is for every person and every agent, whatever tool or model it runs on. It covers each image in the README,
+`docs/`, the website, the releases and the app stores:
+
+- **The app is always in WingDrive Dark.** Another theme appears only where the text is about themes.
+- **Every image carries the WingDrive frame**: the brand background, the logo and the rounded window. Never commit a bare
+  screenshot. `scripts/doc-images/brand.mjs` draws the frame, and CI refuses an image that it did not write.
+- **Only sample data.** Captures come from the sandbox of `scripts/doc-images/demo-server.sh`, where the user is `sam`
+  and the computer is `studio`. No real name, path, account, address, drive or token may appear.
+- **One size for one kind.** Take a capture at a scale of 2. The tool sets the final size.
+
+```bash
+(cd apps/web && bun run build) && cargo build --bin wing-server --bin wing-daemon --features wing-server/embed-web
+just doc-images-server            # terminal 1: the interface with sample files
+just doc-images                   # terminal 2: retakes all screenshots; `just doc-images grid media` for some
+bun scripts/doc-images/brand.mjs add capture.png docs/public/WingName.webp            # a capture made by hand
+bun scripts/doc-images/brand.mjs add phone.png website/public/img/docs/x.webp --kind phone
+bun scripts/doc-images/brand.mjs add phone.png fastlane/metadata/android/en-US/images/phoneScreenshots/1.png --kind store
+bun scripts/doc-images/brand.mjs svg docs/images/chart.svg   # a chart, already in brand colors
+bun scripts/doc-images/brand.mjs check
+```
+
+Add a new screenshot to `SHOTS` in `scripts/doc-images/capture.mjs`, so that the next person can retake it. When a change
+alters what a screenshot shows, retake it in the same pull request.
+
+Phone captures come from an emulator started with `-read-only` after `adb shell pm clear com.wingdrive.app`, so that no
+library of yours is in the picture and the emulator keeps its data.
+
 ### Checking UI Changes at Runtime
 
 Typecheck and unit tests miss rendering bugs, so check Explorer and sidebar changes in the web UI

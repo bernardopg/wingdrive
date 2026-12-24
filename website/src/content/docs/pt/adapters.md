@@ -18,12 +18,12 @@ Você instala adaptadores pela **loja de adaptadores** dentro do WingDrive. O ca
 </ol>
 
 <figure class="shot">
-<a href="/img/adapters/store-pt.webp"><img src="/img/adapters/store-pt.webp" width="795" height="300" loading="lazy" alt="A loja de adaptadores com os cartões do GitHub e do Obsidian, cada um com o selo Oficial e um resumo de duas linhas"></a>
+<a href="/img/adapters/store-pt.webp"><img src="/img/adapters/store-pt.webp" width="1960" height="1350" loading="lazy" alt="A loja de adaptadores com os cartões de sessões de código, GitHub e Obsidian, cada um com o selo Oficial e um resumo curto"></a>
 <figcaption>A loja: um cartão por adaptador, com quem o fez e o que ele faz.</figcaption>
 </figure>
 
 <figure class="shot">
-<a href="/img/adapters/details-pt.webp"><img src="/img/adapters/details-pt.webp" width="540" height="510" loading="lazy" alt="Detalhes do Obsidian: os caminhos que ele lê, sem rede, e um aviso verde dizendo que o acesso é aplicado neste computador"></a>
+<a href="/img/adapters/details-pt.webp"><img src="/img/adapters/details-pt.webp" width="1960" height="1410" loading="lazy" alt="Detalhes do Obsidian: os caminhos que ele lê, sem rede, e um aviso verde dizendo que o acesso é aplicado neste computador"></a>
 <figcaption>Antes de instalar, os detalhes listam tudo o que o adaptador alcança.</figcaption>
 </figure>
 
@@ -45,7 +45,7 @@ wing adapters install obsidian  # mostra as permissões e pergunta antes de inst
 </ol>
 
 <figure class="shot">
-<a href="/img/adapters/form-pt.webp"><img src="/img/adapters/form-pt.webp" width="540" height="470" loading="lazy" alt="O formulário de nova fonte com o caminho do cofre /home/ana/Notes preenchido e o aviso Encontrado neste computador"></a>
+<a href="/img/adapters/form-pt.webp"><img src="/img/adapters/form-pt.webp" width="1960" height="1410" loading="lazy" alt="O formulário de nova fonte com o caminho do cofre /home/sam/Documents/Garden notes preenchido e o aviso Encontrado neste computador"></a>
 <figcaption>O cofre foi encontrado neste computador e já veio preenchido.</figcaption>
 </figure>
 
@@ -54,7 +54,7 @@ A fonte aparece então em **Fontes**. Abra para navegar pelos itens, buscar dent
 Para mudar uma fonte depois, abra-a e escolha **Editar fonte** no menu dela. Um token salvo continua salvo a menos que você digite um novo. O WingDrive guarda tokens e senhas no seu cofre cifrado, nunca em texto puro junto com as outras configurações.
 
 <figure class="shot">
-<a href="/img/adapters/items-pt.webp"><img src="/img/adapters/items-pt.webp" width="795" height="485" loading="lazy" alt="A fonte Notes com seis notas, cada uma com título, caminho e o começo do texto"></a>
+<a href="/img/adapters/items-pt.webp"><img src="/img/adapters/items-pt.webp" width="1960" height="1350" loading="lazy" alt="A fonte Garden notes com as notas, cada uma com título, caminho e o começo do texto"></a>
 <figcaption>Um cofre do Obsidian sincronizado: cada nota com o caminho e o começo do texto.</figcaption>
 </figure>
 
@@ -63,14 +63,14 @@ Para mudar uma fonte depois, abra-a e escolha **Editar fonte** no menu dela. Um 
 A busca com o escopo **Biblioteca** encontra os itens das suas fontes junto com os seus arquivos. No Explorador, digite na caixa de busca e escolha **Biblioteca** em *Pesquisar em*. Os resultados das fontes aparecem acima dos arquivos, agrupados por fonte, com as palavras buscadas destacadas. *Esta pasta* e *Local* buscam só arquivos.
 
 <figure class="shot">
-<a href="/img/adapters/search-pt.webp"><img src="/img/adapters/search-pt.webp" width="795" height="354" loading="lazy" alt="Uma busca por harness na biblioteca: resultados de uma fonte do GitHub e de um cofre do Obsidian acima de quatro arquivos"></a>
+<a href="/img/adapters/search-pt.webp"><img src="/img/adapters/search-pt.webp" width="1960" height="1350" loading="lazy" alt="Uma busca por garden na biblioteca: resultados de uma fonte do GitHub e de um cofre do Obsidian acima dos arquivos encontrados"></a>
 <figcaption>A busca na biblioteca encontra issues do GitHub e notas do Obsidian junto com os arquivos.</figcaption>
 </figure>
 
 Clique em um resultado para abrir a fonte com o item aberto ao lado da lista: a data, o ID no serviço de origem e o texto inteiro. **Abrir fonte** mostra todos os resultados daquela fonte. A caixa de busca da página de uma fonte busca em todos os itens dela, não só nos que estão na tela.
 
 <figure class="shot">
-<a href="/img/adapters/item-open-pt.webp"><img src="/img/adapters/item-open-pt.webp" width="795" height="230" loading="lazy" alt="Uma issue do GitHub aberta pela busca, com a data, o ID issue:1101 e o texto"></a>
+<a href="/img/adapters/item-open-pt.webp"><img src="/img/adapters/item-open-pt.webp" width="1960" height="1350" loading="lazy" alt="Uma issue do GitHub aberta na fonte dela, com a data, o ID issue:24 e o texto"></a>
 <figcaption>Um item aberto pela busca.</figcaption>
 </figure>
 

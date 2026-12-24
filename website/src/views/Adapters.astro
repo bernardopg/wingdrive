@@ -16,10 +16,11 @@ const { adapters, sequence } = await catalog();
 const categories = [...new Set(adapters.flatMap((adapter) => adapter.categories))]
 	.sort((a, b) => categoryLabel(a, lang).localeCompare(categoryLabel(b, lang), lang));
 const resultCount = (adapters.length === 1 ? s.oneResult : s.manyResults).replace("{count}", String(adapters.length));
-const shotSizes: Record<string, [number, number]> = { store: [795, 300], details: [540, 510], form: [540, 470] };
+/** What scripts/doc-images writes: a panel for the dialogs and the window for the rest. */
+const shotSizes: Record<string, [number, number]> = { store: [1960, 1350], details: [1960, 1410], form: [1960, 1410] };
 const screenshots = Object.entries(s.screenshots).flatMap(([name, copy]) => {
 	const path = `/img/adapters/${name}-${lang}.webp`;
-	const [width, height] = shotSizes[name] ?? [795, 600];
+	const [width, height] = shotSizes[name] ?? [1960, 1350];
 	return existsSync(`public${path}`) ? [{ path, width, height, ...copy }] : [];
 });
 ---

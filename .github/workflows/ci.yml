@@ -119,6 +119,10 @@ jobs:
       - name: Check repository independence
         run: ./scripts/check-wingdrive-independence.sh
 
+      # Every documentation image carries the WingDrive frame (AGENTS.md, "Documentation Images").
+      - name: Check the documentation images
+        run: bun scripts/doc-images/brand.mjs check
+
       # The release page is built from CHANGELOG.md, so its format is checked on every change
       # (docs/core/releases.mdx, section "Changelog").
       - name: Check the changelog format

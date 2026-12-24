@@ -17,7 +17,7 @@ WingDrive has the full toolbox you expect from a file manager, and it is careful
 - **Permissions** and **SHA-256 checksums** from the Inspector.
 
 <figure class="shot">
-<a href="/img/shots/WingContextMenu-1600.webp"><img src="/img/shots/WingContextMenu-1600.webp" srcset="/img/shots/WingContextMenu-800.webp 800w, /img/shots/WingContextMenu-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Context menu with Compress options"></a>
+<a href="/img/shots/WingContextMenu-1600.webp"><img src="/img/shots/WingContextMenu-1600.webp" srcset="/img/shots/WingContextMenu-800.webp 800w, /img/shots/WingContextMenu-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Context menu with Compress options"></a>
 <figcaption>Right-click for the full toolbox: open, rename, compress, copy, duplicate, trash.</figcaption>
 </figure>
 
