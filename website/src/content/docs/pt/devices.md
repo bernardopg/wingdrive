@@ -111,7 +111,7 @@ No navegador, o Wingdrop envia arquivos que estão no servidor. Ele não envia a
 
 Mantenha o WingDrive aberto no celular que vai receber os arquivos. O envio do conteúdo só começa após a aceitação. Confira o remetente, a quantidade de arquivos e o tamanho. Aceite ou recuse em até cinco minutos. Se perder o aviso, volte ao aplicativo e confira as transferências recebidas. Depois que a oferta expirar, inicie outro envio.
 
-No computador e na web, pressione Esc para fechar o aviso sem recusar o envio. Em Arquivos recebidos, selecione **Revisar** antes de a oferta expirar.
+No computador e na web, pressione Esc para fechar o aviso sem recusar o envio. Em Arquivos chegando, selecione **Revisar** antes de a oferta expirar.
 
 Em um servidor sem interface gráfica, liste as ofertas e aceite somente o ID correspondente.
 
@@ -126,6 +126,18 @@ wing network wingdrop incoming
 Uma transferência aceita continua sozinha depois de uma troca de rede, uma falha ou um reinício de qualquer um dos dispositivos. Os arquivos que já chegaram não são enviados de novo, e ninguém precisa aceitar outra vez. Até o outro dispositivo voltar, os dois mostram a transferência em pausa. Dá para interrompê-la em qualquer um dos lados.
 
 O WingDrive guarda uma transferência em pausa por 24 horas e depois remove os arquivos parciais. Se um arquivo mudar no dispositivo de origem nesse intervalo, a transferência para e pede que você envie os arquivos de novo. Os dois dispositivos precisam de uma versão posterior à 3.17.
+
+### Ver transferências anteriores
+
+A janela do Wingdrop lista as transferências que terminaram, nos dois sentidos, com o resultado de cada arquivo. No celular, abra **Histórico do Wingdrop** em Rede. A lista fica naquele dispositivo e não é sincronizada. Ela guarda as últimas 500 transferências de até 90 dias. Limpar a lista não remove nenhum arquivo.
+
+Quando uma transferência falha no meio, os arquivos que chegaram continuam no outro dispositivo. Escolha **Enviar o que falta** para enviar só o restante. A outra pessoa aceita mais uma vez, e os arquivos se juntam aos que já estão lá. Uma transferência que alguém interrompeu remove o que tinha gravado.
+
+```bash
+wing network wingdrop history
+wing network wingdrop history <id-do-envio>
+wing network wingdrop retry <id-do-envio>
+```
 
 ### Confiar em um remetente
 

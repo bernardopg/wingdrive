@@ -16,12 +16,19 @@ import {
 } from '../../__tests__/harness';
 import {afterEach, describe, expect, test} from 'bun:test';
 import {StrictMode} from 'react';
-import type {WingdropIncoming, WingdropOffer, WingdropPeer} from '@wingdrive/ts-client';
+import type {
+	WingdropHistoryEntry,
+	WingdropHistoryPage,
+	WingdropIncoming,
+	WingdropOffer,
+	WingdropPeer
+} from '@wingdrive/ts-client';
 
 const {Dialogs, Toaster} = await import('@wingdrive/primitives');
 const {WingdropOffers} = await import('./WingdropOffers');
 const {TrustedDevices} = await import('./TrustedDevices');
 const {IncomingDrops} = await import('./IncomingDrops');
+const {WingdropHistory} = await import('./History');
 
 const PEERS = 'query:network.wingdrop.peers';
 const TRUST = 'action:network.wingdrop.trust.input';
@@ -339,17 +346,191 @@ describe('IncomingDrops', () => {
 		expect(button('Stop')).toBeTruthy();
 	});
 
-	test('says why a drop ended', async () => {
-		const daemon = fakeDaemon({
-			'query:network.wingdrop.incoming': [incoming({state: 'cancelled', cause: 'unreachable', reason: 'The sending device stopped responding'})]
-		});
-		await mount(<IncomingDrops />, {daemon});
-		await waitForText('Stopped: the other device stopped responding');
-		expect(allByRole('progressbar')).toEqual([]);
+	test('leaves the ones that ended to the history', async () => {
+		const drops = [incoming({state: 'cancelled', cause: 'unreachable'}), incoming({state: 'completed'})];
+		const view = await mount(<IncomingDrops />, {daemon: fakeDaemon({'query:network.wingdrop.incoming': drops})});
+		await settle();
+		expect(view.host.textContent).toBe('');
 	});
 
 	test('takes no room without drops', async () => {
 		const view = await mount(<IncomingDrops />, {daemon: fakeDaemon({'query:network.wingdrop.incoming': []})});
 		expect(view.host.textContent).toBe('');
+	});
+});
+
+describe('WingdropHistory', () => {
+	const HISTORY = 'query:network.wingdrop.history';
+	const FILES = 'query:network.wingdrop.history_files';
+	const RETRY = 'action:network.wingdrop.retry.input';
+	const CLEAR = 'action:network.wingdrop.clear_history.input';
+
+	const entry = (overrides: Partial<WingdropHistoryEntry> = {}): WingdropHistoryEntry => ({
+		drop_id: `ended-${++nextOffer}`,
+		direction: 'sent',
+		device_id: 'phone',
+		device_name: 'Phone',
+		result: 'completed',
+		cause: null,
+		reason: null,
+		items: [{name: 'trip', is_dir: true, file_count: 3, arrived_files: 3, path: '/home/user/trip', exists: true}],
+		item_count: 1,
+		file_count: 3,
+		total_bytes: 2048,
+		arrived_files: 3,
+		arrived_bytes: 2048,
+		started_at: '2026-12-24T10:00:00Z',
+		ended_at: '2026-12-24T10:05:00Z',
+		continues: null,
+		can_retry: false,
+		...overrides
+	});
+	const page = (entries: WingdropHistoryEntry[], next: string | null = null): WingdropHistoryPage => ({
+		entries,
+		total: entries.length,
+		next
+	});
+	/** Mounts the history of these drops and returns the daemon. */
+	const show = async (entries: WingdropHistoryEntry[], answers: Record<string, Answer> = {}, platform = {}) => {
+		const daemon = fakeDaemon({[HISTORY]: page(entries), ...answers});
+		await mount(<><WingdropHistory /><Dialogs /><Toaster /></>, {daemon, platform});
+		return daemon;
+	};
+
+	test('says how each drop ended, seen from this device', async () => {
+		await show([
+			entry(),
+			entry({direction: 'received'}),
+			entry({direction: 'received', result: 'declined'}),
+			entry({result: 'declined'}),
+			entry({result: 'expired', cause: 'no_answer'}),
+			entry({direction: 'received', result: 'expired', cause: 'no_answer'}),
+			entry({result: 'cancelled', cause: 'sender_cancelled'}),
+			entry({result: 'cancelled', cause: 'receiver_cancelled'}),
+			entry({result: 'failed', cause: 'interrupted', arrived_files: 0}),
+			entry({direction: 'received', result: 'failed', cause: 'unreachable', arrived_files: 2}),
+			entry({direction: 'received', result: 'failed', cause: 'no_space', arrived_files: 1})
+		]);
+		await waitForText('To Phone');
+		const text = document.body.textContent ?? '';
+		for (const part of [
+			'Delivered',
+			'Received',
+			'You declined it',
+			'Phone declined the files',
+			'Phone did not answer in time',
+			'Expired without an answer',
+			'You stopped it',
+			'Phone stopped the transfer',
+			'WingDrive closed before the files were sent · 0 of 3 files arrived',
+			'Stopped: the other device stopped responding · 2 of 3 files arrived',
+			'Stopped: this device ran out of free space · 1 of 3 files arrived'
+		]) {
+			expect(text).toContain(part);
+		}
+		// Nothing to show in a folder without a file manager.
+		expect(allByRole('button', 'Show in folder')).toEqual([]);
+	});
+
+	test('lists what is missing and sends only that', async () => {
+		const failed = entry({result: 'failed', cause: 'unreachable', arrived_files: 1, can_retry: true});
+		const daemon = await show([failed], {
+			[FILES]: {
+				files: [
+					{name: 'trip/b.jpg', path: '/home/user/trip/b.jpg', size: 10, arrived: false, exists: true},
+					{name: 'trip/a.jpg', path: '/home/user/trip/a.jpg', size: 10, arrived: true, exists: false}
+				],
+				total: 2,
+				unlisted: 1
+			},
+			[RETRY]: {job: {id: 'job', job_name: 'wingdrop_send'}, drop_id: 'again', gone_files: 1}
+		});
+		await waitForText('trip');
+		await click(button('Files'));
+		await waitForText('trip/b.jpg');
+		const text = document.body.textContent ?? '';
+		expect(text).toContain('Did not arrive');
+		expect(text).toContain('Moved or deleted');
+		expect(text).toContain('and 1 more file');
+		await click(button('Send missing files'));
+		await waitForText('Offering the files to Phone again');
+		await waitForText('1 file is not on this device any more, so it is not sent');
+		expect(daemon.callsTo(RETRY)).toEqual([{drop_id: failed.drop_id}]);
+	});
+
+	test('a retry that cannot start says why', async () => {
+		await show([entry({result: 'declined', arrived_files: 0, can_retry: true})], {
+			[RETRY]: () => {
+				throw new Error('The files are not on this device any more');
+			}
+		});
+		await waitFor(() => allByRole('button', 'Send again')[0]);
+		await click(button('Send again'));
+		await waitForText('Could not send again: The files are not on this device any more');
+	});
+
+	test('shows what arrived in its folder, or says that it is gone', async () => {
+		const shown: string[] = [];
+		const gone = {name: 'old.txt', is_dir: false, file_count: 1, arrived_files: 1, path: '/d/old.txt', exists: false};
+		await show([entry({direction: 'received'}), entry({direction: 'received', items: [gone]})], {}, {
+			revealFile: async (path: string) => {
+				shown.push(path);
+				throw new Error('no file manager');
+			}
+		});
+		await waitForText('Moved or deleted since then');
+		expect(allByRole('button', 'Show in folder')).toHaveLength(1);
+		await click(button('Show in folder'));
+		expect(shown).toEqual(['/home/user/trip']);
+		await waitForText('Could not show the file: no file manager');
+	});
+
+	test('clears after a question, and removes one entry without it', async () => {
+		let entries = [entry(), entry({direction: 'received'})];
+		const daemon = await show([], {
+			[HISTORY]: () => page(entries),
+			[FILES]: {files: [], total: 0, unlisted: 0},
+			[CLEAR]: (input: unknown) => {
+				const {drop_id: id} = input as {drop_id: string | null};
+				entries = entries.filter((item) => id && item.drop_id !== id);
+				return {removed: 1};
+			}
+		});
+		const [first] = entries;
+		await waitFor(() => allByRole('button', 'Files')[0]);
+		await click(allByRole('button', 'Files')[0]!);
+		await click(await waitFor(() => allByRole('button', 'Remove from history')[0]));
+		await waitFor(() => allByRole('button', 'Files').length === 1, 'one entry');
+		await click(button('Clear history'));
+		await waitForText('The files stay where they are.');
+		const dialog = allByRole('dialog')[0]!;
+		await click(allByRole('button', 'Clear history').find((item) => dialog.contains(item))!);
+		await waitForText('Nothing sent or received yet');
+		expect(daemon.callsTo(CLEAR)).toEqual([{drop_id: first!.drop_id}, {drop_id: null}]);
+		// Gone from the closing dialog and from the page.
+		await waitFor(() => allByRole('button', 'Clear history').length === 0, 'nothing to clear');
+	});
+
+	test('shows more on request, and reads again when a drop ends', async () => {
+		const daemon = await show([], {[HISTORY]: () => page([entry()], '2026-12-24T10:05:00Z')});
+		await click(await waitFor(() => allByRole('button', 'Show more')[0]));
+		await waitFor(() => daemon.callsTo(HISTORY).length === 2, 'the longer list');
+		expect(daemon.callsTo(HISTORY).map((input) => (input as {limit: number}).limit)).toEqual([10, 20]);
+		await run(() => daemon.emit({WingdropHistoryCleared: {drop_id: null}}));
+		await waitFor(() => daemon.callsTo(HISTORY).length === 3, 'read again');
+	});
+
+	test('a history that cannot be read can be tried again', async () => {
+		let broken = true;
+		await show([], {
+			[HISTORY]: () => {
+				if (broken) throw new Error('daemon away');
+				return page([]);
+			}
+		});
+		await waitForText('Could not load the history: daemon away');
+		broken = false;
+		await click(button('Try again'));
+		await waitForText('Nothing sent or received yet');
 	});
 });

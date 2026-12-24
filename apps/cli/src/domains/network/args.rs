@@ -9,8 +9,10 @@ use wing_core::ops::network::{
 		generate::input::PairGenerateInput, join::input::PairJoinInput, vouch::PairVouchInput,
 	},
 	revoke::input::DeviceRevokeInput,
-	wingdrop::WingdropSendInput,
+	wingdrop::{WingdropHistoryInput, WingdropSendInput},
 };
+
+use wing_core::timestamp::Timestamp;
 
 use crate::domains::file::args::local_path;
 
@@ -139,6 +141,17 @@ pub enum WingdropCmd {
 	Incoming,
 	/// List drops this device is sending and the last ones that ended
 	Outgoing,
+	/// List drops that ended, newest first, or the files of one of them
+	History(WingdropHistoryArgs),
+	/// Forget the drops that ended. Their files stay where they are
+	ClearHistory {
+		/// Only this drop
+		drop_id: Option<Uuid>,
+		#[arg(long, short = 'y')]
+		yes: bool,
+	},
+	/// Offer again what a drop from this device did not deliver
+	Retry { drop_id: Uuid },
 	/// List paired devices and which have permission to skip the prompt
 	Peers,
 	/// Let one paired device skip the prompt, until `untrust` or until the
@@ -155,6 +168,31 @@ pub struct WingdropSendArgs {
 	/// Files or folders to send
 	#[arg(required = true)]
 	pub paths: Vec<String>,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WingdropHistoryArgs {
+	/// Show each file of this drop, those that did not arrive first
+	pub drop_id: Option<Uuid>,
+	/// Only drops from and to this device
+	#[arg(long, value_name = "DEVICE_ID", conflicts_with = "drop_id")]
+	pub device: Option<Uuid>,
+	/// Only drops that ended before this time, as printed with `--format json`
+	#[arg(long, value_name = "TIME", conflicts_with = "drop_id")]
+	pub before: Option<Timestamp>,
+	/// How many drops, at most 500, or files, at most 1000
+	#[arg(long, default_value_t = 50)]
+	pub limit: u32,
+}
+
+impl From<&WingdropHistoryArgs> for WingdropHistoryInput {
+	fn from(args: &WingdropHistoryArgs) -> Self {
+		Self {
+			device_id: args.device,
+			before: args.before,
+			limit: Some(args.limit),
+		}
+	}
 }
 
 impl From<WingdropSendArgs> for WingdropSendInput {

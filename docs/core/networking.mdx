@@ -106,8 +106,11 @@ Accepting an offer, by hand or on arrival, gives the sender these rights and no 
 
 If every file was verified but the final message never arrives, the receiver keeps the files and reports
 completion after one minute of silence. Unpairing also preserves those files. The missing message can still
-leave out empty subdirectories. A cancelled drop loses the files it wrote. Files that you put in its folder
-stay.
+leave out empty subdirectories.
+
+A drop that someone stops loses the files it wrote. A drop that fails, because a device stayed away for too long, a
+file could not be sent or the disk is full, keeps the files that arrived whole, and the sender can send the rest.
+Files that you put in its folder always stay.
 
 The files go to the folder in the settings, else to the one `WING_WINGDROP_DIR` names, else to Downloads. The
 receiver looks at it before it asks anybody. It refuses an offer at once, trusted or not, with the cause
@@ -139,8 +142,8 @@ the whole file still decides whether it is kept.
 
 A drop continues only with the files that were offered. When the name, size or modification time of one of them
 changed, both devices end the drop with the cause `source_changed`. Unpairing ends it at once. After 24 hours
-without the other device, each side gives up; the receiver then removes the partial files and releases the reserved
-names, also when it was turned off at that moment.
+without the other device, each side gives up; the receiver then removes the partial files and releases the names
+that nothing arrived for, also when it was turned off at that moment.
 
 `OfferReceived` carries `can_resume`. Without it, the receiver runs an older version and a lost connection ends the
 drop, as before.
@@ -174,9 +177,10 @@ A drop that ended without delivering has the same `cause` on both devices:
 | `source_changed` | A file changed on the sending device while the drop was paused |
 | `incomplete` | The files that arrived are not the ones offered |
 | `unconfirmed` | Every file was sent, but the receiver did not confirm the drop |
+| `interrupted` | WingDrive stopped on this device, and nothing continued the drop |
 
 On the desktop, the Wingdrop window (the paper plane in the sidebar) lists the paired devices with their state,
-the drops in both directions and the trusted devices. The web UI has the same page at `/wingdrop`. Every client
+the drops in both directions, the trusted devices and the history. On the phone, the history opens from Network. The web UI has the same page at `/wingdrop`. Every client
 reads the two queries, so an answer given in one closes the prompt in the others. An offer that arrives while no
 window has the focus posts a system notification on the desktop. A browser shows an offer only while a WingDrive
 page is open.
@@ -187,6 +191,31 @@ upload files from the computer of the visitor.
 To stop a drop, the receiver calls `network.wingdrop.cancel` and the sender cancels its job (`job_id`). Either way
 nothing more is written and what the drop wrote is removed. The other device hears about it at once, or within
 about three minutes if it was out of reach. Version 3.17 sends only texts; the daemon derives the cause from them.
+
+### History
+
+Each device keeps the drops that ended, in both directions, and what became of every file. The history is private:
+it is stored in `<data dir>/wingdrop/history`, only your user can read it, and no library or other device gets it.
+It holds names, paths, sizes, times, the other device and the result, never the content of a file. The 500 newest
+drops of the last 90 days stay. A drop that a crash ended is listed at the next start.
+
+| Operation | What it does |
+| --- | --- |
+| `network.wingdrop.history` | One page of drops, newest first. `before` takes the `next` of the page before, `device_id` picks one device |
+| `network.wingdrop.history_files` | The files of one drop, those that did not arrive first, and whether each one is still at its `path` |
+| `network.wingdrop.retry` | Offers what a drop from this device did not deliver, as a new drop |
+| `network.wingdrop.clear_history` | Forgets one drop, or all that ended. No file is touched |
+
+Clients read the history again on `WingdropUpdated`, `WingdropSendUpdated` and `WingdropHistoryCleared`.
+
+A summary names at most 20 items, and the list holds at most 10,000 files, or all of them when a retry needs them. A
+receiver knows only the items of the offer, so `unlisted` counts the missing files whose names it never heard.
+
+`can_retry` says whether something is left to send. The offer of a retry names the drop it continues in
+`continues`. The receiver has to accept it like any other, and then puts the files into the folder of that drop. It
+does not take a file again that is there already. A receiver on version 3.17 or older, or one that cleared its
+history, gets the files in a new folder. Files that are gone from the sending device are left out, and the answer
+counts them in `gone_files`. A drop can be continued once; after that, continue the newer one.
 
 ## Architecture
 

@@ -8,7 +8,7 @@ import {
 } from "../../__fixtures__/screenClient";
 import { nativeModule } from "../../__fixtures__/nativeModule";
 import { diskFiles } from "../../__fixtures__/fileSystem";
-import { drop, sendJob, sentTo } from "../../__fixtures__/wingdrop";
+import { drop, sendJob, sentDrop, sentTo } from "../../__fixtures__/wingdrop";
 import { useWingdropStore } from "../../stores/wingdrop";
 import { SEND_JOB } from "./wingdropLogic";
 
@@ -199,16 +199,24 @@ describe("Wingdrop sends", () => {
 	const job = { job_type: SEND_JOB, device_id: "phone" };
 	const stage = (id: string) => `file:///cache/wingdrop-outgoing/${id}/0/a.txt`;
 
-	test("a failed send shows its cause and removes the copies made for it", async () => {
-		jobsData.jobs = [sendJob("j")];
+	test("a send that ended well removes the copies made for it", async () => {
 		await show();
 		diskFiles.add(stage("s1")).add(stage("s2"));
 		await act(async () => useWingdropStore.getState().trackSend("j", sentTo("Desk", { stage: "s1" })));
 		expect(diskFiles.has(stage("s1"))).toBe(true);
+		await emit({ JobCompleted: { ...job, job_id: "j", output: { type: "Success" } as JobOutput } });
+		expect([...diskFiles]).toEqual([stage("s2")]);
+	});
+
+	test("a failed send shows its cause and keeps the copies, to send them again", async () => {
+		jobsData.jobs = [sendJob("j")];
+		await show();
+		diskFiles.add(stage("s1")).add(stage("s2"));
+		await act(async () => useWingdropStore.getState().trackSend("j", sentTo("Desk", { stage: "s1" })));
 		await emit({ JobFailed: { ...job, job_id: "j", error: "Connection lost" } });
 		expect(screen.text()).toContain("Could not send to Desk");
 		expect(screen.text()).toContain("Connection lost");
-		expect([...diskFiles]).toEqual([stage("s2")]);
+		expect([...diskFiles]).toEqual([stage("s1"), stage("s2")]);
 	});
 
 	test("an end that came before the send action returned still counts", async () => {
@@ -226,6 +234,21 @@ describe("Wingdrop sends", () => {
 		jobsData.jobs = [sendJob("j", { status: "completed" })];
 		await show();
 		expect(screen.text()).toContain("Delivered to Desk");
+	});
+
+	test("a drop that ended or left the history refreshes it", async () => {
+		await show();
+		const refreshes = watchRefreshes();
+		const reads = () =>
+			refreshes.mock.calls.filter(([filters]) => filters?.queryKey?.[1] === "network.wingdrop.history").length;
+		try {
+			await emit({ WingdropSendUpdated: { drop: sentDrop("j", "failed", { cause: "unreachable" }) } });
+			expect(reads()).toBe(1);
+			await emit({ WingdropHistoryCleared: { drop_id: null } });
+			expect(reads()).toBe(2);
+		} finally {
+			refreshes.mockRestore();
+		}
 	});
 
 	test("ignores the end of other jobs", async () => {

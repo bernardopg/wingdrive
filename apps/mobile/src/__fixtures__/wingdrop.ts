@@ -1,4 +1,10 @@
-import type { ExtendedJobListItem, WingdropIncoming, WingdropOffer, WingdropOutgoing } from "@wingdrive/ts-client";
+import type {
+	ExtendedJobListItem,
+	WingdropHistoryEntry,
+	WingdropIncoming,
+	WingdropOffer,
+	WingdropOutgoing,
+} from "@wingdrive/ts-client";
 import { SEND_JOB, type SentDrop } from "../components/wingdrop/wingdropLogic";
 
 export function drop(
@@ -46,6 +52,30 @@ export function sentDrop(
 		sent_bytes: 0,
 		expires_at: state === "waiting" ? "2026-12-22T12:05:00Z" : null,
 		started_at: "2026-12-22T12:00:00Z",
+		...fields,
+	};
+}
+
+/** A drop between this phone and Desk that ended. */
+export function endedDrop(id: string, fields: Partial<WingdropHistoryEntry> = {}): WingdropHistoryEntry {
+	return {
+		drop_id: id,
+		direction: "sent",
+		device_id: "desk",
+		device_name: "Desk",
+		result: "completed",
+		cause: null,
+		reason: null,
+		items: [{ name: "trip", is_dir: true, file_count: 2, arrived_files: 2, path: "/data/trip", exists: true }],
+		item_count: 2,
+		file_count: 3,
+		total_bytes: 2048,
+		arrived_files: 3,
+		arrived_bytes: 2048,
+		started_at: "2026-12-24T10:00:00Z",
+		ended_at: "2026-12-24T10:05:00Z",
+		continues: null,
+		can_retry: false,
 		...fields,
 	};
 }

@@ -528,6 +528,10 @@ fn summarize_event(event: &Event) -> String {
 				.map(|cause| format!(" ({cause:?})"))
 				.unwrap_or_default()
 		),
+		Event::WingdropHistoryCleared { drop_id } => match drop_id {
+			Some(drop_id) => format!("Wingdrop {drop_id} removed from the history"),
+			None => "Wingdrop history cleared".to_string(),
+		},
 		Event::WingdropTrustChanged {
 			device_id,
 			auto_accept,

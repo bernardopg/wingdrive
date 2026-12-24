@@ -378,6 +378,10 @@ wing network wingdrop pending
 wing network wingdrop accept <drop-id>
 wing network wingdrop incoming                          # Waiting, arriving and recently ended
 wing network wingdrop outgoing                          # Drops from this device, with the time left to answer
+wing network wingdrop history                           # Drops that ended, newest first, kept on this device
+wing network wingdrop history <drop-id>                 # Its files, those that did not arrive first
+wing network wingdrop retry <drop-id>                   # Offer again what did not arrive
+wing network wingdrop clear-history                     # Forget them; asks first, --yes to skip. Files stay
 wing network wingdrop peers                             # Which devices have permission to skip the prompt
 wing network wingdrop trust <device-id>                 # Let this device skip the prompt
 wing network wingdrop untrust <device-id>

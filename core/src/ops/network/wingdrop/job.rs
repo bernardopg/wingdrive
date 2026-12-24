@@ -4,6 +4,7 @@
 //! either device. The job then asks the receiver where each file stopped and
 //! sends the rest, see `service::wingdrop::resume`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use crate::service::network::core::NetworkEvent;
 use crate::service::network::protocol::file_transfer::TransferErrorType;
 use crate::service::wingdrop::{
 	self,
+	history::{SentDrop, WingdropHistoryFile, WingdropResult},
 	resume::{digest_before, PAUSED_TTL},
 	SendError, WingdropCause, WingdropDecision, WingdropItem, WingdropMessage, WingdropOffer,
 	WingdropOutgoing, WingdropOutgoingState, OFFER_TTL,
@@ -63,6 +65,17 @@ pub struct WingdropSendJob {
 	pub drop_id: Uuid,
 	pub device_id: Uuid,
 	pub sources: Vec<PathBuf>,
+	/// Set when it sends what an earlier drop did not deliver
+	#[serde(default)]
+	pub rest: Option<RestOfDrop>,
+}
+
+/// The part of a drop that ended early and is sent once more.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestOfDrop {
+	pub continues: Uuid,
+	/// The files below the sources to send, `None` for all of them
+	pub only: Option<Vec<PathBuf>>,
 }
 
 impl Job for WingdropSendJob {
@@ -80,6 +93,8 @@ impl crate::infra::job::traits::DynJob for WingdropSendJob {
 /// A top-level item with the files to push and the folders that stay empty.
 #[derive(Debug, PartialEq)]
 struct PlannedItem {
+	/// The file or folder on this device
+	source: PathBuf,
 	item: WingdropItem,
 	files: Vec<PlannedFile>,
 	empty_dirs: Vec<PathBuf>,
@@ -191,6 +206,7 @@ fn plan(sources: &[PathBuf]) -> std::io::Result<Vec<PlannedItem>> {
 		let meta = std::fs::symlink_metadata(source)?;
 		if meta.is_file() {
 			items.push(PlannedItem {
+				source: source.clone(),
 				item: WingdropItem {
 					name,
 					is_dir: false,
@@ -224,6 +240,7 @@ fn plan(sources: &[PathBuf]) -> std::io::Result<Vec<PlannedItem>> {
 				}
 			}
 			items.push(PlannedItem {
+				source: source.clone(),
 				item: WingdropItem {
 					name,
 					is_dir: true,
@@ -238,6 +255,35 @@ fn plan(sources: &[PathBuf]) -> std::io::Result<Vec<PlannedItem>> {
 	Ok(items)
 }
 
+/// Leaves only the files in `only`, and the items that still have one.
+fn keep_only(planned: &mut Vec<PlannedItem>, only: &[PathBuf]) {
+	let only: HashSet<&Path> = only.iter().map(PathBuf::as_path).collect();
+	for planned in planned.iter_mut() {
+		planned
+			.files
+			.retain(|file| only.contains(file.local.as_path()));
+		planned.item.file_count = planned.files.len() as u64;
+		planned.item.size = planned.files.iter().map(|file| file.size).sum();
+	}
+	planned.retain(|planned| !planned.files.is_empty());
+}
+
+/// The files of a plan as the history names them, in the order they are sent.
+fn history_files(planned: &[PlannedItem]) -> Vec<WingdropHistoryFile> {
+	planned
+		.iter()
+		.flat_map(|item| {
+			item.files.iter().map(|file| WingdropHistoryFile {
+				name: target_path(&item.item.name, &file.relative),
+				path: file.local.to_string_lossy().into_owned(),
+				size: file.size,
+				arrived: false,
+				exists: false,
+			})
+		})
+		.collect()
+}
+
 /// A drop on its way. Clients read its state from here, and the receiver hears
 /// how it ended unless it already knows.
 struct Sending {
@@ -249,6 +295,9 @@ struct Sending {
 	/// Whether both devices can continue it later
 	resumable: bool,
 	job_status: watch::Receiver<JobStatus>,
+	/// What the history lists, and how many of these the receiver confirmed
+	files: Vec<WingdropHistoryFile>,
+	delivered: usize,
 }
 
 /// Why a message got no useful answer in the end.
@@ -265,6 +314,9 @@ impl Sending {
 	fn update(&self, change: impl FnOnce(&mut WingdropOutgoing)) {
 		if let Some(drop) = self.context.wingdrop.update_outgoing(self.drop_id, change) {
 			let ended = !drop.state.is_active();
+			if ended {
+				self.remember(&drop);
+			}
 			self.context
 				.events
 				.emit(Event::WingdropSendUpdated { drop });
@@ -275,6 +327,22 @@ impl Sending {
 				});
 			}
 		}
+	}
+
+	/// Writes down how the drop ended.
+	fn remember(&self, drop: &WingdropOutgoing) {
+		let arrived = match (drop.state, drop.cause) {
+			(WingdropOutgoingState::Completed, _) | (_, Some(WingdropCause::Unconfirmed)) => {
+				self.files.len()
+			}
+			// A receiver that cannot continue a drop removes all of it.
+			(_, Some(cause)) if self.resumable && cause.keeps_arrived() => self.delivered,
+			_ => 0,
+		};
+		self.context
+			.wingdrop
+			.history
+			.sent(drop, &self.files, arrived);
 	}
 
 	/// Ends the drop. `error` is the text of the failed job, `tell` what the
@@ -575,6 +643,8 @@ impl JobHandler for WingdropSendJob {
 			receiver_waits: saved.is_some(),
 			resumable: saved.as_ref().is_some_and(|saved| saved.can_resume),
 			job_status: ctx.status(),
+			files: Vec::new(),
+			delivered: saved.as_ref().map_or(0, |saved| saved.done),
 		};
 		if saved.is_some() && !sending.resumable {
 			let error = format!(
@@ -589,9 +659,12 @@ impl JobHandler for WingdropSendJob {
 			));
 		}
 
-		let sources = self.sources.clone();
+		let (sources, rest) = (self.sources.clone(), self.rest.clone());
 		let planned = tokio::task::spawn_blocking(move || {
-			plan(&sources).map(|planned| {
+			plan(&sources).map(|mut planned| {
+				if let Some(only) = rest.and_then(|rest| rest.only) {
+					keep_only(&mut planned, &only);
+				}
 				let fingerprint = fingerprint(&planned);
 				(planned, fingerprint)
 			})
@@ -643,11 +716,22 @@ impl JobHandler for WingdropSendJob {
 			expires_at: Timestamp::now(),
 			auto_accepted: false,
 			resumable: true,
+			continues: self.rest.as_ref().map(|rest| rest.continues),
 		};
+		sending.files = history_files(&planned);
 		sending.update(|drop| {
 			drop.file_count = offer.file_count;
 			drop.total_bytes = total_bytes;
 		});
+		if let Some(drop) = context.wingdrop.outgoing_drop(self.drop_id) {
+			context.wingdrop.history.sending(SentDrop {
+				drop,
+				library_id: ctx.library().id(),
+				items: offer.items.clone(),
+				sources: planned.iter().map(|item| item.source.clone()).collect(),
+				continues: offer.continues,
+			});
+		}
 
 		let resumed = saved.is_some();
 		let (mut state, destinations) = match saved {
@@ -710,8 +794,11 @@ impl JobHandler for WingdropSendJob {
 		let started = Instant::now();
 		let done = Arc::new(AtomicU64::new(delivered));
 		let mut saved_at = Instant::now();
-		// Whether the receiver may have more than this job knows.
-		let mut unsure = resumed;
+		// Whether the receiver may have more than this job knows. The end of an
+		// earlier drop may have been lost on the way.
+		let mut unsure = resumed || state.can_resume && self.rest.is_some();
+		// Nothing moves until the receiver answers, which may take a while.
+		let mut away = resumed;
 		for (destination, file) in files.iter().skip(state.done) {
 			let local = file.local.as_path();
 			let target = target_path(destination, &file.relative);
@@ -729,8 +816,9 @@ impl JobHandler for WingdropSendJob {
 
 				let mut offset = 0;
 				if unsure {
-					// Nothing moves until the receiver answers, which may take a while.
-					sending.set_paused(true);
+					if away {
+						sending.set_paused(true);
+					}
 					let resume = WingdropMessage::Resume {
 						drop_id: self.drop_id,
 						path: target.clone(),
@@ -851,6 +939,7 @@ impl JobHandler for WingdropSendJob {
 				}
 				ctx.log(format!("{label} broke off: {error}"));
 				unsure = true;
+				away = true;
 				restart = damaged;
 				restarted |= damaged;
 			}
@@ -859,6 +948,7 @@ impl JobHandler for WingdropSendJob {
 				drop.sent_bytes = (before + file.size).min(total_bytes)
 			});
 			state.done += 1;
+			sending.delivered = state.done;
 			state.last_contact = Timestamp::now();
 			if state.can_resume && saved_at.elapsed() >= SAVE_INTERVAL {
 				ctx.save_state(&state).await?;
@@ -1093,7 +1183,15 @@ impl WingdropSendJob {
 			receiver_waits: true,
 			resumable: false,
 			job_status: watch::channel(JobStatus::Cancelled).1,
+			files: Vec::new(),
+			delivered: 0,
 		});
+		// Nothing tracks it when this process did not run the job.
+		context.wingdrop.history.abandon(
+			job.drop_id,
+			WingdropResult::Cancelled,
+			WingdropCause::SenderCancelled,
+		);
 	}
 
 	/// Ends a drop whose file `local` did not arrive. Telling the receiver
