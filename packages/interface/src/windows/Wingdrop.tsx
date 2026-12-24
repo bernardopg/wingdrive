@@ -5,25 +5,32 @@ import {
 	DownloadSimple,
 	PaperPlaneTilt,
 	Spinner,
+	FilePlus,
 	Users,
 	WarningCircle,
 	X
 } from '@phosphor-icons/react';
 import type {Device, WingdropOutgoing} from '@wingdrive/ts-client';
-import {useRef, useState} from 'react';
+import {toast} from '@wingdrive/primitives';
+import {useEffect, useRef, useState, type DragEvent, type MouseEvent} from 'react';
 import {usePlatform} from '../contexts/PlatformContext';
 import {useTranslation} from '../i18n';
 import {pairAgain} from '../components/Devices/pairAgain';
-import {describeDevice, useDeviceHealth, type DeviceState} from '../components/Devices/useDeviceHealth';
+import {DeviceMenuButton} from '../components/Devices/DeviceMenuButton';
+import {useDeviceActions} from '../components/Devices/useDeviceActions';
+import {describeDevice, type DeviceState} from '../components/Devices/useDeviceHealth';
+import {usePickFiles} from '../components/Wingdrop/filesToSend';
 import {IncomingDrops} from '../components/Wingdrop/IncomingDrops';
 import {TrustedDevices} from '../components/Wingdrop/TrustedDevices';
-import {sentFraction, useOutgoingDrops, useTimeLeft} from '../components/Wingdrop/useOutgoingDrops';
+import {sentFraction, useOutgoingDrops, useTimeLeft} from '../components/Wingdrop/useDrops';
 import {describeSentDrop} from '../components/Wingdrop/wingdropErrors';
 import {
+	usePairedDevices,
 	useWingdrop,
 	type WingdropOutcome,
 	type WingdropStage
 } from '../routes/explorer/hooks/useWingdrop';
+import {targetToUrl} from '../routes/explorer/context';
 import {NearbyTransfer} from './NearbyTransfer';
 
 interface WingdropProps {
@@ -66,8 +73,16 @@ type Mode = 'send' | 'receive' | 'paired';
 export function Wingdrop({onClose}: WingdropProps) {
 	const {t} = useTranslation('dialogs');
 	const {nearby} = usePlatform();
-	const [mode, setMode] = useState<Mode>(nearby ? 'send' : 'paired');
-	const [pairedMounted, setPairedMounted] = useState(!nearby);
+	const {paired, isLoading, isSuccess} = usePairedDevices();
+	const [chosen, setChosen] = useState<Mode>();
+	// Paired devices and their offers come first; without any, a transfer that needs no pairing.
+	// Decided once, so that a device paired later does not take away what is being typed.
+	const first = useRef<Mode>(undefined);
+	if (isSuccess) first.current ??= paired.length > 0 ? 'paired' : 'send';
+	const mode = nearby ? (chosen ?? first.current ?? 'send') : 'paired';
+	// Stays mounted once seen, so files dropped on it are not lost.
+	const pairedMounted = useRef(false);
+	if (mode === 'paired') pairedMounted.current = true;
 	const [busy, setBusy] = useState(false);
 	const tabs = [
 		{mode: 'send', icon: PaperPlaneTilt},
@@ -109,11 +124,7 @@ export function Wingdrop({onClose}: WingdropProps) {
 									type="button"
 									disabled={busy && mode !== value}
 									aria-pressed={mode === value}
-									onClick={() => {
-										if (value === 'paired')
-											setPairedMounted(true);
-										setMode(value);
-									}}
+									onClick={() => setChosen(value)}
 									className={`flex items-center justify-center gap-2 rounded-lg px-1 py-2 text-sm font-medium disabled:opacity-50 ${mode === value ? 'bg-accent text-white shadow-sm' : 'text-ink-dull hover:bg-app-hover'}`}
 								>
 									<Icon
@@ -125,7 +136,7 @@ export function Wingdrop({onClose}: WingdropProps) {
 							))}
 						</div>
 					)}
-					{nearby && mode !== 'paired' && (
+					{nearby && mode !== 'paired' && (chosen || !isLoading) && (
 						<NearbyTransfer
 							key={mode}
 							mode={mode}
@@ -134,7 +145,7 @@ export function Wingdrop({onClose}: WingdropProps) {
 						/>
 					)}
 					<div hidden={mode !== 'paired'}>
-						{pairedMounted && <PairedDevices />}
+						{pairedMounted.current && <PairedDevices />}
 					</div>
 				</div>
 			</main>
@@ -146,7 +157,21 @@ function PairedDevices() {
 	const {t} = useTranslation('dialogs');
 	const platform = usePlatform();
 	const {paired, sendPaths, cancelSend} = useWingdrop();
-	const {stateOf: healthOf} = useDeviceHealth();
+	const pickFiles = usePickFiles();
+	const actions = useDeviceActions({
+		onSend: (device) => void choose(device),
+		onBrowse: (device) => {
+			if (platform.showWindow) {
+				platform
+					.showWindow({type: 'Device', device_id: device.id})
+					.catch((error: unknown) => console.error('Failed to open the device:', error));
+			} else window.open(targetToUrl({type: 'view', view: 'device', id: device.id}), '_blank');
+		}
+	});
+	const {stateOf: healthOf} = actions;
+	/** Files dropped on the window; they go to the next device chosen. */
+	const [dropped, setDropped] = useState<string[]>([]);
+	const [dragging, setDragging] = useState(false);
 	const [states, setStates] = useState<Record<string, SendState>>({});
 
 	const devices = [...paired].sort(
@@ -170,16 +195,18 @@ function PairedDevices() {
 	const choose = async (device: Device) => {
 		const health = healthOf(device);
 		if (health.needsPairing) return pairAgain(device.name);
-		if (!health.isConnected || !platform.openFilePickerDialog) return;
-		if (isActive(stateOf(device.id))) return;
-		const picked = await platform.openFilePickerDialog({
-			title: t('wingdrop.chooseFiles', {name: device.name}),
-			multiple: true
-		});
-		const files = (
-			Array.isArray(picked) ? picked : picked ? [picked] : []
-		).filter(Boolean);
+		if (!health.isConnected || isActive(stateOf(device.id))) return;
+		let files = dropped;
+		if (files.length === 0) {
+			try {
+				files = await pickFiles(t('wingdrop.chooseFiles', {name: device.name}));
+			} catch (error) {
+				toast.error(t('wingdrop.pickFailed', {error: error instanceof Error ? error.message : String(error)}));
+				return;
+			}
+		}
 		if (files.length === 0) return;
+		setDropped([]);
 		sent?.filter((drop) => drop.device_id === device.id && isOver(drop)).forEach((drop) => history.current?.add(drop.drop_id));
 		update(device.id, {status: 'offering'});
 		const outcome = await sendPaths(
@@ -191,8 +218,39 @@ function PairedDevices() {
 		update(device.id, outcome);
 	};
 
+	useEffect(() => {
+		const subscribe = platform.onExternalFileDrop;
+		if (!subscribe) return;
+		let stopped = false;
+		let unlisten: (() => void) | undefined;
+		void subscribe((event) => {
+			if (stopped || event.type === 'over') return;
+			setDragging(event.type === 'enter');
+			if (event.type === 'drop') setDropped(event.paths);
+		}).then((stop) => {
+			if (stopped) stop();
+			else unlisten = stop;
+		});
+		return () => {
+			stopped = true;
+			unlisten?.();
+		};
+	}, [platform]);
+
+	// A browser gives the content of a dropped file and no path the server could read. Without
+	// this it would leave the page to show the file.
+	const inBrowser = !platform.onExternalFileDrop;
+	const refuseDrop = (event: DragEvent) => {
+		event.preventDefault();
+		if (event.type === 'drop') toast.info(t('wingdrop.noUpload'));
+	};
+
 	return (
-		<div className="space-y-3">
+		<div
+			className="space-y-3"
+			onDragOver={inBrowser ? refuseDrop : undefined}
+			onDrop={inBrowser ? refuseDrop : undefined}
+		>
 			<IncomingDrops />
 			<div className="border-app-line bg-app-box rounded-xl border p-5">
 				{devices.length === 0 ? (
@@ -205,9 +263,26 @@ function PairedDevices() {
 					</div>
 				) : (
 					<>
-						<p className="text-ink-dull mb-3 text-sm">
-							{t('wingdrop.pickDevice')}
-						</p>
+						{dropped.length > 0 ? (
+							<div className="bg-accent/10 mb-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm">
+								<FilePlus size={18} className="text-accent shrink-0" aria-hidden="true" />
+								<span role="status" className="min-w-0 flex-1">
+									{t('wingdrop.dropped', {count: dropped.length})}
+								</span>
+								<button
+									type="button"
+									onClick={() => setDropped([])}
+									className="border-app-line hover:bg-app-hover shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
+								>
+									{t('common.cancel')}
+								</button>
+							</div>
+						) : (
+							<p className="text-ink-dull mb-3 text-sm">
+								{t(dragging ? 'wingdrop.dropHere' : 'wingdrop.pickDevice')}
+								{inBrowser && <span className="mt-1 block">{t('wingdrop.noUpload')}</span>}
+							</p>
+						)}
 						<ul className="space-y-1">
 							{devices.map((device) => (
 								<SendTarget
@@ -216,6 +291,8 @@ function PairedDevices() {
 									health={healthOf(device)}
 									state={stateOf(device.id)}
 									onChoose={() => void choose(device)}
+									onMenu={actions.onMenuButton(device)}
+									onContextMenu={actions.onContextMenu(device)}
 									onCancel={(jobId) => void cancelSend(jobId)}
 								/>
 							))}
@@ -241,6 +318,8 @@ function SendTarget({
 	health,
 	state,
 	onChoose,
+	onMenu,
+	onContextMenu,
 	onCancel
 }: {
 	device: Device;
@@ -248,6 +327,8 @@ function SendTarget({
 	health: DeviceState;
 	state?: SendState;
 	onChoose: () => void;
+	onMenu: (event: MouseEvent<HTMLElement>) => void;
+	onContextMenu: (event: MouseEvent) => void;
 	onCancel: (jobId: string) => void;
 }) {
 	const {t} = useTranslation('dialogs');
@@ -286,7 +367,7 @@ function SendTarget({
 	};
 
 	return (
-		<li className="flex items-center gap-2">
+		<li className="flex items-center gap-2" onContextMenu={onContextMenu}>
 			<button
 				type="button"
 				disabled={!canChoose}
@@ -349,6 +430,7 @@ function SendTarget({
 					{t('common.cancel')}
 				</button>
 			)}
+			<DeviceMenuButton name={device.name} onClick={onMenu} className="text-ink-dull hover:bg-app-hover" />
 		</li>
 	);
 }

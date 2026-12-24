@@ -101,6 +101,12 @@ O Wingdrop envia arquivos para um dispositivo emparelhado:
 wing network wingdrop send <device-id> ./photo.jpg
 ```
 
+### Enviar pelo computador ou pelo navegador
+
+Abra o Wingdrop pelo avião de papel na barra lateral e escolha um dispositivo. Também dá para soltar os arquivos na janela primeiro e escolher o dispositivo depois. O menu ao lado de cada dispositivo envia arquivos, mostra os arquivos dele, abre as configurações, refaz ou encerra o emparelhamento. A barra lateral e a Visão geral têm o mesmo menu.
+
+No navegador, o Wingdrop envia arquivos que estão no servidor. Ele não envia arquivos do computador que você está usando. O navegador só mostra uma oferta enquanto uma página do WingDrive está aberta. O aplicativo para computador também mostra uma notificação do sistema.
+
 ### Receber de um dispositivo emparelhado
 
 Mantenha o WingDrive aberto no celular que vai receber os arquivos. O envio do conteúdo só começa após a aceitação. Confira o remetente, a quantidade de arquivos e o tamanho. Aceite ou recuse em até cinco minutos. Se perder o aviso, volte ao aplicativo e confira as transferências recebidas. Depois que a oferta expirar, inicie outro envio.

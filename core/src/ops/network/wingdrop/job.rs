@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::context::CoreContext;
+use crate::domain::addressing::WingPath;
 use crate::infra::event::Event;
 use crate::infra::job::{generic_progress::GenericProgress, prelude::*};
 use crate::ops::files::copy::strategy::push_file_to_device;
@@ -347,12 +348,16 @@ impl JobHandler for WingdropSendJob {
 					));
 				}
 				Err(SendError::Unreachable(reason)) => {
+					let cause = match WingdropCause::of(&reason) {
+						WingdropCause::NetworkingOff => WingdropCause::NetworkingOff,
+						_ => WingdropCause::Unreachable,
+					};
 					let error = format!(
 						"Could not reach {receiver}. Check that it is on and WingDrive is open there ({reason})"
 					);
 					return Err(sending.end(
 						WingdropOutgoingState::Failed,
-						WingdropCause::Unreachable,
+						cause,
 						Some(reason),
 						Some("The connection was lost"),
 						error,
@@ -454,6 +459,7 @@ impl JobHandler for WingdropSendJob {
 					};
 					progress_ctx.progress(Progress::Generic(
 						GenericProgress::new(fraction as f32, "Sending", format!("{file} to {to}"))
+							.with_current_path(WingPath::local(local))
 							.with_bytes(now.min(total_bytes), total_bytes)
 							.with_performance(0.0, None, Some(started.elapsed())),
 					));

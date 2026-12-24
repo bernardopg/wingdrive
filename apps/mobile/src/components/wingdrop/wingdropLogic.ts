@@ -63,6 +63,7 @@ export function sendFailure({ outcome, cause, error }: Pick<SendResult, "outcome
 /** What to do about a fault, for the causes that have an answer. */
 const CAUSE_MESSAGES: Partial<Record<WingdropCause, string>> = {
 	unreachable: "Could not reach {{name}}",
+	networking_off: "Networking is off on this phone",
 	not_paired: "{{name}} no longer has this phone paired",
 	turned_off: "{{name}} is not receiving files",
 	incomplete: "Not every file reached {{name}}",

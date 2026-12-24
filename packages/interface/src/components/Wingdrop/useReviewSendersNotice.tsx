@@ -4,6 +4,7 @@ import {useEffect, useRef} from 'react';
 import {usePlatform} from '../../contexts/PlatformContext';
 import {i18n} from '../../i18n';
 import {useAppConfig} from '../../Settings/components';
+import {openSettings} from '../../util/openSettings';
 import {confirmDialog} from '../modals/ConfirmDialog';
 
 /**
@@ -31,10 +32,7 @@ export function useReviewSendersNotice() {
 			confirmLabel: i18n.t('dialogs:wingdrop.reviewSenders.open'),
 			closeLabel: i18n.t('dialogs:wingdrop.reviewSenders.close')
 		}).then(async (review) => {
-			if (review) {
-				if (platform.showWindow) await platform.showWindow({type: 'Settings', page: 'services'});
-				else window.open('/settings/services', '_blank');
-			}
+			if (review) await openSettings(platform, 'services');
 			await save({wingdrop_review_senders: false});
 		}).catch((error: unknown) => console.error('Failed to open the Wingdrop settings:', error));
 		// eslint-disable-next-line react-hooks/exhaustive-deps

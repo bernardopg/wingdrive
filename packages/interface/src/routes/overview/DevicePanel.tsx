@@ -27,6 +27,7 @@ import type {
 import {CircleButton} from '@wingdrive/primitives';
 import clsx from 'clsx';
 import {useEffect, useRef, useState, type MouseEventHandler} from 'react';
+import {useNavigate} from 'react-router';
 import {JobCard} from '../../components/JobManager/components/JobCard';
 import {DeviceMenuButton} from '../../components/Devices/DeviceMenuButton';
 import {DeviceStatus} from '../../components/Devices/DeviceStatus';
@@ -40,6 +41,7 @@ import {
 	useCoreQuery,
 	useNormalizedQuery
 } from '../../contexts/WingDriveContext';
+import {targetToUrl} from '../explorer/context';
 import {VolumeBar} from './VolumeBar';
 import { ThemedIcon } from '../../components/ThemedIcon';
 
@@ -79,7 +81,10 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 	const [selectedLocationId, setSelectedLocationId] = useState<string | null>(
 		null
 	);
-	const actions = useDeviceActions();
+	const navigate = useNavigate();
+	const actions = useDeviceActions({
+		onBrowse: (device) => navigate(targetToUrl({type: 'view', view: 'device', id: device.id}))
+	});
 
 	// Fetch all volumes using normalized cache
 	const {data: volumesData, isLoading: volumesLoading} = useNormalizedQuery<

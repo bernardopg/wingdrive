@@ -370,6 +370,7 @@
 	"Could not reach {{name}}": "Could not reach {{name}}",
 	"{{name}} no longer has this phone paired": "{{name}} no longer has this phone paired",
 	"{{name}} is not receiving files": "{{name}} is not receiving files",
+	"Networking is off on this phone": "Networking is off on this phone",
 	"Not every file reached {{name}}": "Not every file reached {{name}}",
 	"The files were sent, but {{name}} did not confirm them": "The files were sent, but {{name}} did not confirm them",
 	"Reaching {{name}}…": "Reaching {{name}}…",

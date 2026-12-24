@@ -23,6 +23,16 @@ export type WingdropStage = {jobId: string} & (
 	| {status: 'sending'; fraction: number}
 );
 
+/** The devices paired with this one, connected or not. */
+export function usePairedDevices() {
+	const {data, isLoading, isSuccess} = useNormalizedQuery<ListLibraryDevicesInput, Device[]>({
+		query: 'devices.list',
+		input: {include_offline: true, include_details: false, show_paired: true},
+		resourceType: 'device'
+	});
+	return {paired: (data ?? []).filter((d) => !d.is_current && d.is_paired), isLoading, isSuccess};
+}
+
 /** Paired devices, and sending files to one of them with Wingdrop. */
 export function useWingdrop() {
 	const {t} = useTranslation('explorer');
@@ -30,12 +40,7 @@ export function useWingdrop() {
 	const cancelJob = useLibraryMutation('jobs.cancel');
 	const waitForJob = useWaitForJob();
 	const client = useWingDriveClient();
-	const {data: devices} = useNormalizedQuery<ListLibraryDevicesInput, Device[]>({
-		query: 'devices.list',
-		input: {include_offline: true, include_details: false, show_paired: true},
-		resourceType: 'device'
-	});
-	const paired = (devices ?? []).filter((d) => !d.is_current && d.is_paired);
+	const {paired} = usePairedDevices();
 
 	/** Offers `paths` to `device` and resolves once the drop ends. */
 	const sendPaths = useCallback(
@@ -46,7 +51,7 @@ export function useWingdrop() {
 		): Promise<WingdropOutcome> => {
 			const failed = (error: unknown): WingdropOutcome => ({
 				status: 'failed',
-				error: describeWingdropError(error instanceof Error ? error.message : String(error), device.name)
+				error: describeWingdropError(error instanceof Error ? error.message : String(error))
 			});
 			try {
 				const {receipt, result} = await waitForJob(

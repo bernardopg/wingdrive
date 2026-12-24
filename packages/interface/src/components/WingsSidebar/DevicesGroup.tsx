@@ -43,7 +43,11 @@ const { t } = useTranslation("navigation");
 		resourceType: "device",
 	});
 
-	const actions = useDeviceActions();
+	const browse = (device: Device) => {
+		loadPreferencesForWingItem(`device:${device.id}`);
+		navigateToView("device", device.id);
+	};
+	const actions = useDeviceActions({ onBrowse: browse });
 
 	return (
 		<div>
@@ -81,10 +85,7 @@ const { t } = useTranslation("navigation");
 									item={deviceItem as any}
 									customIcon={getDeviceIcon(device)}
 									customLabel={device.name}
-									onClick={() => {
-										loadPreferencesForWingItem(`device:${device.id}`);
-										navigateToView("device", device.id);
-									}}
+									onClick={() => browse(device)}
 									tabRoute={targetToUrl({ type: "view", view: "device", id: device.id })}
 									onContextMenu={actions.onContextMenu(device)}
 									allowInsertion={false}

@@ -17,6 +17,9 @@ fn every_window() -> Vec<WingDriveWindow> {
 			library_id: "lib".into(),
 			path: "/home".into(),
 		},
+		WingDriveWindow::Device {
+			device_id: "d1".into(),
+		},
 		WingDriveWindow::MediaViewer {
 			file_id: "f1".into(),
 		},
@@ -56,8 +59,9 @@ fn every_window_kind_gets_a_distinct_valid_label() {
 		);
 	}
 	assert_eq!(labels[0], "main");
-	assert_eq!(labels[3], "settings-general");
-	assert_eq!(labels[7], "inspector-floating");
+	assert_eq!(labels[2], "explorer-device-d1");
+	assert_eq!(labels[4], "settings-general");
+	assert_eq!(labels[8], "inspector-floating");
 }
 
 #[test]

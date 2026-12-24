@@ -31,17 +31,10 @@ export function isAwaitingAcceptance(job: Pick<JobListItem, "name" | "status" | 
   return job.current_phase ? job.current_phase === "Waiting" : !job.progress;
 }
 
-/** The core words these messages in English: "Waiting for X to accept", "photo.jpg to X". */
+/** What a running Wingdrop does, for a list that does not know the drop itself (see `useWingdropJob`). */
 function wingdropMessage(job: JobListItem): string | undefined {
   if (job.name !== WINGDROP_SEND) return;
-  if (isAwaitingAcceptance(job)) {
-    const name = job.status_message?.match(/^Waiting for (.+) to accept$/)?.[1];
-    return name
-      ? i18n.t("dialogs:wingdrop.waitingFor", { name })
-      : i18n.t("dialogs:wingdrop.waitingForDevice");
-  }
-  const [, file, name] = job.status_message?.match(/^(.+) to (.+)$/) ?? [];
-  return file && name ? i18n.t("dialogs:jobs.wingdropSending", { file, name }) : i18n.t("dialogs:wingdrop.sending");
+  return i18n.t(isAwaitingAcceptance(job) ? "dialogs:wingdrop.waitingForDevice" : "dialogs:wingdrop.sending");
 }
 
 /**

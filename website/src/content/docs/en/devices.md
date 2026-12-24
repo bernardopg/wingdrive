@@ -101,6 +101,12 @@ Wingdrop sends files to a paired device:
 wing network wingdrop send <device-id> ./photo.jpg
 ```
 
+### Send from the desktop or the browser
+
+Open Wingdrop from the paper plane in the sidebar and choose a device. You can also drop files on the window first and then choose the device. The menu next to each device sends files, shows its files, opens the settings, repairs the pairing or ends it. The sidebar and the Overview have the same menu.
+
+In the browser, Wingdrop sends files that are on the server. It does not upload files from the computer you are using. The browser shows an offer only while a WingDrive page is open. The desktop app also posts a system notification.
+
 ### Receive from a paired device
 
 Keep WingDrive open on the receiving phone. The sender waits for your answer before sending file contents. Check the name, file count and size. Accept or decline within five minutes. If you miss the prompt, bring the app to the foreground and check incoming transfers. After expiry, start a new offer.

@@ -21,6 +21,7 @@ pub const CANCELLED_BY_SENDER: &str = "Cancelled by the sending device";
 /// Said by either side when an offer ran out of time.
 pub const NO_ANSWER: &str = "No answer in time";
 pub(super) const NO_LONGER_PAIRED: &str = "The devices are no longer paired";
+pub(super) const NETWORKING_OFF: &str = "networking is not running";
 pub(super) const STOPPED_RESPONDING: &str = "The sending device stopped responding";
 /// The answer to a device that is not paired. 3.17 sends only this text.
 pub(crate) const UNKNOWN_DEVICE: &str = "Unknown device";
@@ -38,6 +39,8 @@ pub enum WingdropCause {
 	NoAnswer,
 	/// The other device could not be reached, or stopped responding
 	Unreachable,
+	/// Networking is off on the sending device
+	NetworkingOff,
 	/// The other device does not know this one, or the pairing ended
 	NotPaired,
 	/// Wingdrop is off on the receiving device
@@ -65,6 +68,7 @@ impl WingdropCause {
 			STOPPED_RESPONDING | "The connection was lost" => Self::Unreachable,
 			UNKNOWN_DEVICE | NO_LONGER_PAIRED => Self::NotPaired,
 			TURNED_OFF => Self::TurnedOff,
+			NETWORKING_OFF => Self::NetworkingOff,
 			"The sender finished before every offered file arrived" => Self::Incomplete,
 			_ if reason.starts_with("Could not answer the sending device") => Self::Unreachable,
 			_ if reason.starts_with("Sending ") && reason.ends_with(" failed") => {
@@ -209,7 +213,11 @@ impl WingdropState {
 			.find(|drop| drop.device_id == device_id && !drop.state.is_active())
 			.is_some_and(|drop| {
 				drop.state == WingdropOutgoingState::Failed
-					&& drop.cause != Some(WingdropCause::NotPaired)
+					// Neither says anything about the way to the device.
+					&& !matches!(
+						drop.cause,
+						Some(WingdropCause::NotPaired | WingdropCause::NetworkingOff)
+					)
 			})
 	}
 

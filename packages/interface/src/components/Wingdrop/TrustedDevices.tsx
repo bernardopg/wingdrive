@@ -64,8 +64,11 @@ export function TrustedDevices() {
 								label={t('wingdrop.trust.switch', {name: peer.device_name})}
 								checked={peer.auto_accept}
 								// A trusted device can be revoked even while the switch has no effect.
-								disabled={saving !== null || (!receiving && !peer.auto_accept)}
-								onChange={(value) => void setTrusted(peer, value)}
+								disabled={!receiving && !peer.auto_accept}
+								// Not disabled while it saves: that would drop the keyboard focus.
+								onChange={(value) => {
+									if (saving === null) void setTrusted(peer, value);
+								}}
 							/>
 						</li>
 					);
