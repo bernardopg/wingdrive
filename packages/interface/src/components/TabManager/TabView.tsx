@@ -2,6 +2,7 @@ import {useDroppable} from '@dnd-kit/core';
 import clsx from 'clsx';
 import {useLayoutEffect, useMemo, useState} from 'react';
 import {RouterProvider} from 'react-router/dom';
+import {usePanePanels} from '../../stores/panelWidths';
 import {folderOfUrl} from './otherPane';
 import {PaneContext} from './PaneContext';
 import {TabManagerContext, type PaneId} from './TabManagerContext';
@@ -53,6 +54,7 @@ function Pane({pane, tabId, router}: {pane: PaneId; tabId: string; router: Route
 	const remounts = useStaleRenderRemounts(router);
 	const split = !!manager.split;
 	const focused = manager.focusedPane === pane;
+	const panel = usePanePanels((state) => state[pane]);
 	const paneState = useMemo(() => ({pane, split, focused}), [pane, split, focused]);
 	// Everything inside a pane keys its state by `activeTabId`, so the second
 	// pane sees its own hidden tab as the active one.
@@ -76,9 +78,17 @@ function Pane({pane, tabId, router}: {pane: PaneId; tabId: string; router: Route
 					ref={setNodeRef}
 					className={clsx(
 						'relative min-w-0 flex-1',
-						split && 'basis-0',
 						isOver && 'after:pointer-events-none after:absolute after:inset-2 after:z-[80] after:rounded-lg after:ring-2 after:ring-accent'
 					)}
+					// The pane with a side panel is wider by it, so both folders get the same room.
+					style={
+						split
+							? {
+									flexBasis: panel.width,
+									transition: panel.resizing ? undefined : 'flex-basis 0.3s cubic-bezier(0.25, 1, 0.5, 1)'
+								}
+							: undefined
+					}
 					onPointerDownCapture={(e) => {
 						// The sidebar navigates the focused pane, so a click there must
 						// not move the focus to the pane that holds it.

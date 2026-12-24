@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 import type {TopBarItem} from './Context';
-import {calculateFitting, fitSides} from './useOverflowCalculation';
+import {availableWidth, calculateFitting, fitSides} from './useOverflowCalculation';
 
 const item = (id: string, width: number, priority: TopBarItem['priority'] = 'normal') =>
 	({id, width, priority}) as TopBarItem;
@@ -28,5 +28,16 @@ describe('fitSides', () => {
 		const {left: l, right: r} = fitSides(left, right, [], 752);
 		expect(l.usedWidth + r.usedWidth).toBeLessThanOrEqual(752);
 		expect(r.overflow.length).toBeGreaterThan(0);
+	});
+});
+
+describe('availableWidth', () => {
+	test('subtracts the paddings and gaps of the bar', () => {
+		expect(availableWidth(418)).toBe(370);
+		expect(availableWidth(20)).toBe(0);
+	});
+
+	test('the space of the macOS window buttons is not room for items', () => {
+		expect(availableWidth(418, 90)).toBe(292);
 	});
 });

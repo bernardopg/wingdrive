@@ -2,6 +2,8 @@ import {GlobalRegistrator} from '@happy-dom/global-registrator';
 import {afterEach, beforeEach, describe, expect, it, mock} from 'bun:test';
 import type {ReactNode} from 'react';
 
+import type {PaneState} from '../../components/TabManager/PaneContext';
+
 // Registered once per test process and never unregistered: unregistering closes
 // the window whose timers React's scheduler keeps using in the next test file.
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
@@ -94,6 +96,8 @@ mock.module('../../contexts/WingDriveContext', () => ({
 
 const {createRoot} = await import('react-dom/client');
 const {MemoryRouter, useLocation} = await import('react-router');
+const {PaneContext} = await import('../../components/TabManager/PaneContext');
+const {useCompactPanel} = await import('../../stores/panelWidths');
 const {SelectionContext} = await import('./SelectionContext');
 const explorer = await import('./context');
 const {ExplorerProvider, useExplorer, useOptionalExplorer} = explorer;
@@ -111,8 +115,10 @@ function Probe() {
 
 const home = {Physical: {device_slug: 'local', path: '/home/me'}};
 const docs = {Physical: {device_slug: 'local', path: '/home/me/docs'}};
+const singlePane: PaneState = {pane: 'primary', split: false, focused: true};
 const pathUrl = (path: unknown) => explorer.targetToUrl({type: 'path', path: path as never});
 
+let pane: PaneState = singlePane;
 let root: ReturnType<typeof createRoot> | undefined;
 async function mount(entry = pathUrl(home)) {
 	root = createRoot(document.createElement('div'));
@@ -120,13 +126,15 @@ async function mount(entry = pathUrl(home)) {
 	await act(async () => {
 		root!.render(
 			<MemoryRouter initialEntries={['/', entry]} initialIndex={1}>
-				<FakeTabsProvider>
-					<SelectionContext.Provider value={selection as never}>
-						<ExplorerProvider>
-							<Probe />
-						</ExplorerProvider>
-					</SelectionContext.Provider>
-				</FakeTabsProvider>
+				<PaneContext.Provider value={pane}>
+					<FakeTabsProvider>
+						<SelectionContext.Provider value={selection as never}>
+							<ExplorerProvider>
+								<Probe />
+							</ExplorerProvider>
+						</SelectionContext.Provider>
+					</FakeTabsProvider>
+				</PaneContext.Provider>
 			</MemoryRouter>
 		);
 	});
@@ -139,6 +147,8 @@ beforeEach(() => {
 	sortPrefs.saved.clear();
 	sortPrefs.directions = {};
 	restored.length = 0;
+	pane = singlePane;
+	useCompactPanel.setState({panel: 'sidebar', cramped: false});
 	devices = [{id: 'd1', name: 'Laptop'}];
 	history = {history: ['/a'], historyIndex: 0};
 });
@@ -437,4 +447,38 @@ it('restores the saved view and sort into the visible tab after reopening', asyn
 	expect(ctx.viewSettings).toMatchObject({gridSize: 176, showHiddenFiles: true, columnWidth: 333});
 	expect(ctx.sortBy).toBe('size');
 	expect(ctx.sortDirection).toBe('Asc');
+});
+
+describe('side panels in a small window', () => {
+	const setWindow = async (width: number) => {
+		await act(async () => {
+			Object.defineProperty(window, 'innerWidth', {configurable: true, value: width});
+			window.dispatchEvent(new Event('resize'));
+		});
+	};
+	const normal = window.innerWidth;
+	afterEach(() => setWindow(normal));
+
+	it('shows one panel at a time and closes it when nothing fits', async () => {
+		await mount();
+		await setWindow(1000);
+		expect([ctx.sidebarVisible, ctx.inspectorVisible]).toEqual([true, false]);
+		await run(() => ctx.setInspectorVisible(true));
+		expect([ctx.sidebarVisible, ctx.inspectorVisible]).toEqual([false, true]);
+		await setWindow(600);
+		expect([ctx.sidebarVisible, ctx.inspectorVisible]).toEqual([false, false]);
+		await setWindow(1000);
+		expect([ctx.sidebarVisible, ctx.inspectorVisible]).toEqual([true, false]);
+	});
+
+	it('gives the room of the sidebar to two panes', async () => {
+		pane = {pane: 'primary', split: true, focused: true};
+		await mount();
+		await setWindow(1000);
+		expect(ctx.sidebarVisible).toBe(true);
+		await setWindow(800);
+		expect(ctx.sidebarVisible).toBe(false);
+		await run(() => ctx.setSidebarVisible(true));
+		expect(ctx.sidebarVisible).toBe(true);
+	});
 });

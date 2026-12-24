@@ -82,6 +82,7 @@ Recent searches start disabled. Choose how many to retain, then press Enter in t
 ## Tabs, dual pane and terminal
 
 - **Tabs**: Ctrl+T opens one, Ctrl+W closes it, Ctrl+Shift+T reopens the last.
+- **Side panels**: drag the edge of the sidebar or the Inspector to resize it, or focus the edge and use the arrow keys. Double-click the edge to reset it. WingDrive keeps the widths on this device and hides a panel while the window has no room for it.
 - **Dual pane**: F3 splits the Explorer in two, to copy and compare side by side.
 - **Docked terminal**: F4 shows a terminal under the view that follows the folder you are in. Shift+F4 opens your own terminal there. Pick the command in **Settings**; empty uses `xdg-terminal-exec`, `$TERMINAL` or an installed terminal.
 

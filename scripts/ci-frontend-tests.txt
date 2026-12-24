@@ -162,6 +162,7 @@ packages/wingdrive-primitives/src/__tests__/Dialog.test.tsx
 packages/wingdrive-primitives/src/__tests__/layout.test.tsx
 packages/wingdrive-primitives/src/__tests__/overlays.test.tsx
 packages/wingdrive-primitives/src/__tests__/Toast.test.tsx
+packages/interface/src/TopBar/TopBar.test.tsx
 packages/interface/src/TopBar/useOverflowCalculation.test.ts
 packages/interface/src/routes/explorer/File/Thumb.test.tsx
 packages/interface/src/routes/explorer/components/pathBarWidth.test.ts
@@ -169,6 +170,7 @@ packages/interface/src/routes/explorer/components/physicalPath.test.ts
 packages/interface/src/components/Devices/DeviceStatus.test.tsx
 packages/interface/src/components/Devices/useDeviceActions.test.tsx
 packages/interface/src/components/SidePanels/PanelResizer.test.tsx
+packages/interface/src/components/SidePanels/usePanelLayout.test.tsx
 packages/interface/src/components/Wingdrop/Wingdrop.test.tsx
 packages/interface/src/components/Wingdrop/wingdropErrors.test.ts
 packages/interface/src/components/WingsSidebar/DevicesGroup.test.tsx

@@ -3,6 +3,10 @@ import { useTopBar, useTopBarInternal, TopBarItem, TopBarPosition } from "./Cont
 
 const GAP = 8;
 const OVERFLOW_BUTTON_WIDTH = 44;
+/** px-3 on each side of the bar. */
+const SIDE_PADDING = 12;
+/** gap-3 between the three sections. */
+const SECTION_GAPS = 24;
 
 function sortByPriority(a: TopBarItem, b: TopBarItem): number {
 	const priorityOrder = { high: 0, normal: 1, low: 2 };
@@ -75,7 +79,12 @@ export function fitSides(
 	return { left, right };
 }
 
-export function useOverflowCalculation() {
+/** Room for items in a bar of `barWidth` pixels whose left padding is `leftPadding`, or the usual one for 0. */
+export function availableWidth(barWidth: number, leftPadding = 0): number {
+	return Math.max(0, barWidth - (leftPadding || SIDE_PADDING) - SIDE_PADDING - SECTION_GAPS);
+}
+
+export function useOverflowCalculation(leftPadding = 0) {
 	const { items, leftContainerRef, rightContainerRef } = useTopBar();
 	const { setVisibleItems, setOverflowItems, recalculationTrigger } = useTopBarInternal();
 	const parentContainerRef = useRef<HTMLDivElement>(null);
@@ -89,13 +98,11 @@ export function useOverflowCalculation() {
 
 		const parentWidth = parentWidthRef.current;
 		if (!parentWidth) return;
-		const PADDING = 24; // px-3 = 12px on each side
-		const SECTION_GAPS = 24; // gap-3 between 3 sections = 12px * 2
 
 		// Calculate how much space each side can use
 		// We split available width: left takes what it needs, right takes what it needs,
 		// center (flex-1) takes the rest
-		const totalAvailable = parentWidth - PADDING - SECTION_GAPS;
+		const totalAvailable = availableWidth(parentWidth, leftPadding);
 
 		const leftItems = Array.from(items.values())
 			.filter(item => item.position === "left")
@@ -146,7 +153,7 @@ export function useOverflowCalculation() {
 			lastOverflowRef.current = newOverflowItems;
 			setOverflowItems(newOverflowItems);
 		}
-	}, [items, leftContainerRef, rightContainerRef, setVisibleItems, setOverflowItems]);
+	}, [items, leftContainerRef, rightContainerRef, setVisibleItems, setOverflowItems, leftPadding]);
 
 	useLayoutEffect(() => {
 		calculateOverflow();
