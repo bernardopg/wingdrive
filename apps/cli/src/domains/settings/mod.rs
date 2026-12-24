@@ -116,9 +116,10 @@ pub struct SettingsSetArgs {
 	/// Let paired devices offer files with Wingdrop
 	#[arg(long)]
 	pub wingdrop: Option<bool>,
-	/// Accept Wingdrop offers without asking
+	/// Set to false to hide the note that every device asks again since the
+	/// setting that accepted all of them was removed
 	#[arg(long)]
-	pub wingdrop_auto_accept: Option<bool>,
+	pub wingdrop_review_senders: Option<bool>,
 	/// Folder that receives Wingdrop files
 	#[arg(long)]
 	pub wingdrop_destination: Option<String>,
@@ -201,7 +202,7 @@ impl SettingsSetArgs {
 			proxy_pairing_vouch_response_timeout: self.vouch_response_timeout,
 			proxy_pairing_vouch_queue_retry_limit: self.vouch_queue_retry_limit,
 			wingdrop_enabled: self.wingdrop,
-			wingdrop_auto_accept: self.wingdrop_auto_accept,
+			wingdrop_review_senders: self.wingdrop_review_senders,
 			wingdrop_destination: self.wingdrop_destination.clone(),
 			wingbot_enabled: self.wingbot,
 			wingbot_base_url: self.wingbot_url.clone(),
@@ -252,6 +253,10 @@ pub async fn run(ctx: &Context, cmd: SettingsCmd) -> Result<()> {
 	Ok(())
 }
 
+/// Shown until the user confirms it, wherever the CLI lists Wingdrop permissions.
+pub const REVIEW_SENDERS_NOTE: &str = "Note: the setting that accepted Wingdrops of every paired device was removed, so each device asks again. \
+	Choose devices with `wing network wingdrop trust <device-id>`; hide this note with `wing settings set --wingdrop-review-senders false`.";
+
 fn print_settings(o: &AppConfigOutput) {
 	println!("data dir: {}", o.data_dir.display());
 	println!("theme: {}", o.preferences.theme);
@@ -292,11 +297,13 @@ fn print_settings(o: &AppConfigOutput) {
 		o.proxy_pairing.vouch_queue_retry_limit
 	);
 	println!("wingdrop: {}", o.wingdrop.enabled);
-	println!("wingdrop-auto-accept: {}", o.wingdrop.auto_accept);
 	println!(
 		"wingdrop-destination: {}",
 		o.wingdrop.effective_destination.display()
 	);
+	if o.wingdrop.review_senders {
+		println!("{REVIEW_SENDERS_NOTE}");
+	}
 	println!("adapter-update-check: {}", o.adapter_updates.check);
 	println!("adapter-update-notify: {}", o.adapter_updates.notify);
 	println!("adapter-auto-update: {}", o.adapter_updates.auto_install);

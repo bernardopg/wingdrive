@@ -10,6 +10,8 @@ export interface ConfirmDialogOptions {
 	icon?: ReactNode;
 	body: ReactNode;
 	confirmLabel: string;
+	/** "Cancel" unless given */
+	closeLabel?: string;
 	danger?: boolean;
 }
 
@@ -36,7 +38,7 @@ function ConfirmDialog(props: UseDialogProps & ConfirmDialogOptions & {onConfirm
 			icon={props.icon}
 			ctaLabel={props.confirmLabel}
 			ctaDanger={props.danger}
-			closeLabel={i18n.t('dialogs:common.cancel')}
+			closeLabel={props.closeLabel ?? i18n.t('dialogs:common.cancel')}
 			onSubmit={form.handleSubmit(() => {
 				props.onConfirm();
 				dialogManager.setState(props.id, {open: false});

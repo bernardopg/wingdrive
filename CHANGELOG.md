@@ -15,6 +15,11 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
+### Changed
+
+- Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on.
+- A trusted device now has to ask when its files would leave less than about 1 GB free.
+
 ### Fixed
 
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).

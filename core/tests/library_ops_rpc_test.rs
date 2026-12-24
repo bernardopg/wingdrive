@@ -1978,7 +1978,7 @@ async fn every_app_and_library_setting_is_changed_once_and_reported() -> Result<
 		"proxy_pairing_vouch_queue_retry_limit":
 			before["proxy_pairing"]["vouch_queue_retry_limit"].as_u64().unwrap() + 1,
 		"wingdrop_enabled": flip(&before["wingdrop"]["enabled"]),
-		"wingdrop_auto_accept": flip(&before["wingdrop"]["auto_accept"]),
+		"wingdrop_review_senders": flip(&before["wingdrop"]["review_senders"]),
 		"wingdrop_destination": format!(" {} ", destination.display()),
 		"wingbot_enabled": flip(&before["wingbot"]["enabled"]),
 		"wingbot_base_url": "http://127.0.0.1:9/wingbot/",

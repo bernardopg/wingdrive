@@ -149,7 +149,7 @@ async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
 	let patches = [
 		json!({"language":"pt","theme":"nord"}),
 		json!({"adapter_updates_check":false,"adapter_updates_notify":false,"adapter_updates_auto_install":true}),
-		json!({"wingdrop_enabled":true,"wingdrop_auto_accept":true,"wingdrop_destination":dir}),
+		json!({"wingdrop_enabled":true,"wingdrop_review_senders":true,"wingdrop_destination":dir}),
 		json!({"job_logging_include_debug":true,"wingbot_enabled":true}),
 		json!({"fs_watcher_enabled":false,"networking_enabled":false,"volume_monitoring_enabled":false,
 			"statistics_listener_enabled":false,"recovery_enabled":false,"auto_mount_removable":true,
@@ -180,7 +180,7 @@ async fn concurrent_settings_pages_keep_independent_changes_after_shutdown() {
 			&& !config.adapter_updates.notify
 			&& config.adapter_updates.auto_install
 	);
-	assert!(config.wingdrop.enabled && config.wingdrop.auto_accept);
+	assert!(config.wingdrop.enabled && config.wingdrop.review_senders);
 	assert_eq!(config.wingdrop.destination, Some(dir));
 	assert!(config.job_logging.include_debug && config.wingbot.enabled);
 	assert!(!config.services.fs_watcher_enabled && !config.services.networking_enabled);

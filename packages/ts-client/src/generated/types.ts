@@ -5204,8 +5204,11 @@ export type UpdateAppConfigInput = {
 	proxy_pairing_vouch_queue_retry_limit?: number | null,
 	/**  Whether paired devices may offer files with Wingdrop */
 	wingdrop_enabled?: boolean | null,
-	/**  Accept Wingdrop offers from paired devices without asking */
-	wingdrop_auto_accept?: boolean | null,
+	/**
+	 *  `false` once the user knows that every device asks again; see
+	 *  `WingdropConfigOutput::review_senders`
+	 */
+	wingdrop_review_senders?: boolean | null,
 	/**  Folder that receives drops; an empty string restores Downloads */
 	wingdrop_destination?: string | null,
 	/**  Whether Wingbot features are enabled in the UI */
@@ -5920,7 +5923,11 @@ export type WingdropCancelOutput = {
 /**  Wingdrop receiving configuration output */
 export type WingdropConfigOutput = {
 	enabled: boolean,
-	auto_accept: boolean,
+	/**
+	 *  An earlier version accepted files of every paired device here. Each
+	 *  device asks again, and the user has not confirmed knowing that.
+	 */
+	review_senders?: boolean,
 	/**  The configured folder, if any */
 	destination?: string | null,
 	/**  Where drops land now: the configured folder or the default */
@@ -5981,10 +5988,7 @@ export type WingdropPeer = {
 	device_id: string,
 	device_name: string,
 	is_connected: boolean,
-	/**
-	 *  Whether offers of this device are accepted without asking. The
-	 *  `wingdrop_auto_accept` setting covers every device regardless.
-	 */
+	/**  Whether offers of this device are accepted without asking */
 	auto_accept: boolean,
 	auto_accept_since?: string | null,
 };

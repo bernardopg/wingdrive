@@ -28,7 +28,7 @@ function trust(fields: Partial<WingdropPeer> = {}) {
 	queries.set("network.wingdrop.peers", { data: [peer] });
 }
 
-function config(wingdrop: { enabled: boolean; auto_accept: boolean }) {
+function config(wingdrop: { enabled: boolean }) {
 	queries.set("config.app.get", { data: { services: { networking_enabled: true }, wingdrop: { ...wingdrop, effective_destination: "/private/Downloads" } } });
 }
 
@@ -41,7 +41,7 @@ function connected(isConnected: boolean) {
 beforeEach(() => {
 	setRouteParams({ id: "desk" });
 	queries.set("network.status", { data: { running: true } });
-	config({ enabled: true, auto_accept: false });
+	config({ enabled: true });
 	connected(true);
 });
 afterEach(() => useWingdropStore.getState().reset());
@@ -142,13 +142,8 @@ describe("Automatic receiving", () => {
 		expect(screen.switch(SWITCH).checked).toBe(true);
 	});
 
-	test("shows when Settings decides for every device", async () => {
-		config({ enabled: true, auto_accept: true });
-		await show();
-		expect(screen.switch(SWITCH)).toMatchObject({ checked: true, disabled: true });
-		expect(screen.text()).toContain("On for every paired device in Settings");
-
-		config({ enabled: false, auto_accept: true });
+	test("shows when receiving is off in Settings", async () => {
+		config({ enabled: false });
 		trust({ auto_accept: true });
 		await show();
 		expect(screen.switch(SWITCH)).toMatchObject({ checked: false, disabled: true });

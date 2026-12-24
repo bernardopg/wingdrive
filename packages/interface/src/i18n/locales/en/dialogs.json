@@ -565,6 +565,13 @@
 			"unreachable": "Could not reach {{name}}. Check that it is on and WingDrive is open there.",
 			"notKept": "{{name}} did not keep the files: {{reason}}"
 		},
+		"reviewSenders": {
+			"title": "Paired devices ask again before sending files",
+			"removed": "“Accept from every paired device” was on here. WingDrive removed it, because it also covered devices you pair later.",
+			"choose": "You can still accept files automatically, one device at a time. Until then, you answer each transfer.",
+			"open": "Choose devices",
+			"close": "Keep asking"
+		},
 		"trust": {
 			"title": "Devices you trust",
 			"description": "Turn this on for a device to save its files without asking you.",
@@ -572,7 +579,6 @@
 			"loadFailed": "Could not load the devices: {{error}}",
 			"retry": "Try again",
 			"empty": "No paired devices yet. Pair one to choose whether its files need your answer.",
-			"acceptsAll": "\"Accept from every paired device\" is on in Settings, so files are saved without asking whatever you choose here.",
 			"notReceiving": "This device is not receiving files, so these choices have no effect until you turn that on.",
 			"asks": "Asks you each time",
 			"automatic": "Accepted automatically",

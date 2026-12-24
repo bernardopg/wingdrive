@@ -90,9 +90,10 @@ pub struct UpdateAppConfigInput {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub wingdrop_enabled: Option<bool>,
 
-	/// Accept Wingdrop offers from paired devices without asking
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub wingdrop_auto_accept: Option<bool>,
+	/// `false` once the user knows that every device asks again; see
+	/// `WingdropConfigOutput::review_senders`
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub wingdrop_review_senders: Option<bool>,
 
 	/// Folder that receives drops; an empty string restores Downloads
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -409,10 +410,10 @@ impl UpdateAppConfigAction {
 			}
 		}
 
-		if let Some(auto_accept) = self.input.wingdrop_auto_accept {
-			if config.wingdrop.auto_accept != auto_accept {
-				config.wingdrop.auto_accept = auto_accept;
-				changes.push("wingdrop_auto_accept");
+		if let Some(review_senders) = self.input.wingdrop_review_senders {
+			if config.wingdrop.review_senders != review_senders {
+				config.wingdrop.review_senders = review_senders;
+				changes.push("wingdrop_review_senders");
 			}
 		}
 

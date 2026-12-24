@@ -26,7 +26,7 @@ async function offerFile(language = 'en') {
 		'query:devices.list': [phone],
 		'query:network.wingdrop.peers': [],
 		'query:network.wingdrop.incoming': [],
-		'query:config.app.get': {wingdrop: {enabled: true, auto_accept: false}},
+		'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}},
 		[SEND]: {id: 'job-1', job_name: 'wingdrop_send'},
 		'action:jobs.cancel.input': {success: true}
 	});

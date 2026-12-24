@@ -158,16 +158,6 @@ export function ServicesSettings() {
           disabled={!config || isSaving}
           onChange={(value) => save({ wingdrop_enabled: value })}
         />
-        <SwitchRow
-          label={t("services.wingdropAutoAccept")}
-          hint={t("services.wingdropAutoAcceptHint")}
-          checked={wingdrop?.auto_accept ?? false}
-          disabled={!config || isSaving || wingdrop?.enabled === false}
-          onChange={(value) => save({ wingdrop_auto_accept: value })}
-        />
-        {wingdrop?.enabled && wingdrop.auto_accept && (
-          <div className="px-3 py-3 sm:px-4"><Notice tone="warning">{t("services.wingdropAutoAcceptWarning")}</Notice></div>
-        )}
         <SettingsRow label={t("services.wingdropFolder")} hint={t("services.wingdropFolderHint")} controlId={folderId} stacked>
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void saveFolder(folder); }}>
             <input

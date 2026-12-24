@@ -12,12 +12,12 @@ async fn settings_written_while_running_survive_shutdown() {
 	// What the config.app.update action does: load the file, change, save.
 	let mut config = AppConfig::load_from(&data_dir).unwrap();
 	config.preferences.theme = "t3-chat".to_string();
-	config.wingdrop.auto_accept = true;
+	config.wingdrop.enabled = false;
 	config.save().unwrap();
 
 	core.shutdown().await.unwrap();
 
 	let reloaded = AppConfig::load_from(&data_dir).unwrap();
 	assert_eq!(reloaded.preferences.theme, "t3-chat");
-	assert!(reloaded.wingdrop.auto_accept);
+	assert!(!reloaded.wingdrop.enabled);
 }

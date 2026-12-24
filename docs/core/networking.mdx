@@ -83,8 +83,12 @@ wing network wingdrop untrust <device-id>
 
 The same switch is the `network.wingdrop.trust` action. Only a local client can turn it on. It is stored
 encrypted on this device, is never synced, and is tied to the keys of the pairing: when the devices are
-unpaired, or paired again, the device has to ask again. The `wingdrop_auto_accept` setting accepts every
-paired device and overrides these switches. `wingdrop_enabled: false` refuses every offer.
+unpaired, or paired again, the device has to ask again. `wingdrop_enabled: false` refuses every offer.
+
+Until 3.17 the `wingdrop_auto_accept` setting accepted every paired device. The setting is gone. A device that had
+it on trusts nobody after the update: every sender asks again until you trust it. `config.app.get` reports
+`wingdrop.review_senders: true` until a client confirms that the user knows, with
+`wingdrop_review_senders: false` in `config.app.update`. The apps show this once. The command line prints a note.
 
 Turning a device back to asking covers the offers that follow. To stop a drop that is already arriving, use
 `wing network wingdrop cancel <drop-id>`.
@@ -106,7 +110,10 @@ leave out empty subdirectories. A cancelled drop loses the files it wrote. Files
 stay.
 
 When the folder cannot be prepared, for example on a full disk, an offer of a trusted device waits for an
-answer like any other.
+answer like any other. The same happens when the drop would leave less than about 1 GB free.
+
+One device can have 64 drops, 20,000 items and 16 TiB waiting or arriving at once. Trusting it does not raise
+these limits.
 
 ### Follow a drop
 

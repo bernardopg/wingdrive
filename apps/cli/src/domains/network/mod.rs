@@ -11,6 +11,7 @@ use crate::util::prelude::*;
 
 use crate::context::Context;
 use wing_core::infra::job::handle::JobReceipt;
+use wing_core::ops::config::app::{get::AppConfigOutput, GetAppConfigQueryInput};
 use wing_core::ops::network::{
 	devices::{output::ListPairedDevicesOutput, query::ListPairedDevicesInput},
 	pair::{
@@ -38,6 +39,7 @@ use wing_core::ops::network::{
 use wing_core::service::wingdrop::{WingdropIncoming, WingdropIncomingState, WingdropOffer};
 
 use self::args::*;
+use crate::domains::settings::REVIEW_SENDERS_NOTE;
 
 #[derive(Subcommand, Debug)]
 pub enum NetworkCmd {
@@ -376,6 +378,7 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 		}
 		WingdropCmd::Peers => {
 			let peers: Vec<WingdropPeer> = execute_core_query!(ctx, WingdropPeersInput);
+			let config: AppConfigOutput = execute_core_query!(ctx, GetAppConfigQueryInput);
 			print_output!(ctx, &peers, |peers: &Vec<WingdropPeer>| {
 				if peers.is_empty() {
 					println!("No paired devices.");
@@ -383,8 +386,8 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				for peer in peers {
 					println!("{}", describe_peer(peer));
 				}
-				if !peers.is_empty() {
-					println!("{GLOBAL_AUTO_ACCEPT_NOTICE}");
+				if config.wingdrop.review_senders {
+					println!("{REVIEW_SENDERS_NOTE}");
 				}
 			});
 		}
@@ -399,7 +402,6 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 			);
 			print_output!(ctx, &peer, |peer: &WingdropPeer| {
 				println!("{}", describe_permission_change(peer));
-				println!("{GLOBAL_AUTO_ACCEPT_NOTICE}");
 			});
 		}
 		WingdropCmd::Cancel { drop_id } => {
@@ -420,11 +422,6 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 	Ok(())
 }
 
-/// Printed with every per-device permission, as the setting overrides them and
-/// the daemon's answer does not carry it.
-const GLOBAL_AUTO_ACCEPT_NOTICE: &str = "Note: while the global setting wingdrop-auto-accept is true, every paired device skips the prompt. \
-	Check it with `wing settings show`; turn it off with `wing settings set --wingdrop-auto-accept false`.";
-
 fn describe_permission_change(peer: &WingdropPeer) -> String {
 	if peer.auto_accept {
 		format!(
@@ -432,7 +429,7 @@ fn describe_permission_change(peer: &WingdropPeer) -> String {
 			peer.device_name, peer.device_id
 		)
 	} else {
-		format!("Permission removed for {}.", peer.device_name)
+		format!("Permission removed: {} has to ask.", peer.device_name)
 	}
 }
 
@@ -448,7 +445,7 @@ fn describe_peer(peer: &WingdropPeer) -> String {
 		},
 		match peer.auto_accept_since {
 			Some(since) => format!("permission granted on {}", since.format("%Y-%m-%d")),
-			None => "no permission of its own".to_string(),
+			None => "has to ask".to_string(),
 		}
 	)
 }
@@ -555,10 +552,8 @@ async fn run_interactive_pair_join(
 mod tests {
 	use super::*;
 
-	/// The global setting can accept every device, so the text of one device's
-	/// permission must not promise that it will ask.
 	#[test]
-	fn permission_text_names_only_the_permission_of_that_device() {
+	fn permission_text_says_whether_the_device_has_to_ask() {
 		let peer = |since: serde_json::Value| -> WingdropPeer {
 			serde_json::from_value(serde_json::json!({
 				"device_id": uuid::Uuid::nil(), "device_name": "Phone", "is_connected": true,
@@ -573,12 +568,8 @@ mod tests {
 		assert!(describe_peer(&granted).ends_with("permission granted on 2026-12-22"));
 		assert_eq!(
 			describe_permission_change(&removed),
-			"Permission removed for Phone."
+			"Permission removed: Phone has to ask."
 		);
-		assert!(describe_peer(&removed).ends_with("no permission of its own"));
-		assert!(GLOBAL_AUTO_ACCEPT_NOTICE.contains("`wing settings show`"));
-		assert!(
-			GLOBAL_AUTO_ACCEPT_NOTICE.contains("`wing settings set --wingdrop-auto-accept false`")
-		);
+		assert!(describe_peer(&removed).ends_with("has to ask"));
 	}
 }

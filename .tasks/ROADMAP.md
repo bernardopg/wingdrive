@@ -9,7 +9,7 @@ The user decides when data moves. A failed or incomplete scan must never authori
 ## Decisions for the next release cycles
 
 1. Finish Wingdrop between paired devices before other feature work. In 3.17.0 a phone cannot answer an offer, so four of the six directions tried failed. [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md) holds the plan and [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md) the evidence that closes it.
-2. Keep consent explicit. By default, each device asks until its owner trusts one paired sender in [NET-010](core/NET-010-trust-chosen-devices-to-send-without-a-prompt.md). The existing global override still accepts every paired sender. Replace it with explicit migration before closing the milestone. No remote message can grant trust.
+2. Keep consent explicit. By default, each device asks until its owner trusts one paired sender in [NET-010](core/NET-010-trust-chosen-devices-to-send-without-a-prompt.md). The old global override is gone. An upgrade trusts nobody in its place and tells the user. No remote message can grant trust.
 3. Show the risk of losing a last copy next. Verify [protection on a second volume](core/RED-001-verified-second-copy.md) before recommending storage tiers, and prove [SEC-011](core/SEC-011-protected-restore.md) in the same window.
 4. Keep supported packages installable throughout. A broken upgrade or data-loss reproducer interrupts the queue, Wingdrop included. Publisher credentials and store review can proceed independently.
 5. Expand access to guests, cloud providers and extensions only after the relevant failure and authorization tests pass.
@@ -56,7 +56,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M7 — Recovery, privacy and controlled sharing | Next | 0 | 0 | 19 | 0% |
 | M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
 | M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 15 | 0% |
-| M10 — Wingdrop between all paired devices | Now | 0 | 2 | 16 | 0% |
+| M10 — Wingdrop between all paired devices | Now | 1 | 1 | 16 | 6% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -66,8 +66,8 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S04](sprints/S04.md) | 2026-10-29 to 2026-11-11 | 37/37 | 0 | 100% |
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
-| **[S07](sprints/S07.md)** (current) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | 6/17 | 2 | 35% |
+| [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
+| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 7/17 | 1 | 41% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 6/15 | 0 | 40% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/11 | 0 | 9% |
 | [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 20/21 | 0 | 95% |

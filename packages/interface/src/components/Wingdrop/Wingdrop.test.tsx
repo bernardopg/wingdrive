@@ -50,7 +50,7 @@ const offer = (overrides: Partial<WingdropOffer> = {}): WingdropOffer => ({
 	...overrides
 });
 const config = (wingdrop: object = {}) => ({
-	wingdrop: {enabled: true, auto_accept: false, destination: null, effective_destination: '/home/user/Downloads', ...wingdrop}
+	wingdrop: {enabled: true, review_senders: false, destination: null, effective_destination: '/home/user/Downloads', ...wingdrop}
 });
 
 /** A daemon with one paired phone that keeps the switch it is given. */
@@ -102,10 +102,10 @@ describe('TrustedDevices', () => {
 		expect(trustSwitch().getAttribute('aria-checked')).toBe('true');
 	});
 
-	test('revokes at once, also while the global switch accepts everything', async () => {
-		const daemon = daemonWith([peer({auto_accept: true})], {'query:config.app.get': config({auto_accept: true})});
+	test('revokes at once, also while this device receives nothing', async () => {
+		const daemon = daemonWith([peer({auto_accept: true})], {'query:config.app.get': config({enabled: false})});
 		await mount(page(<TrustedDevices />), {daemon});
-		await waitForText('so files are saved without asking whatever you choose here');
+		await waitForText('This device is not receiving files');
 		await click(trustSwitch());
 		await waitForText('Asks you each time');
 		expect(daemon.callsTo(TRUST)).toEqual([{device_id: 'phone', auto_accept: false}]);
@@ -140,6 +140,26 @@ describe('TrustedDevices', () => {
 });
 
 describe('WingdropOffers', () => {
+	test('says once that the switch for every device is gone', async () => {
+		const update = 'action:config.app.update.input';
+		let review = true;
+		const daemon = daemonWith([peer()], {
+			'query:config.app.get': () => config({review_senders: review}),
+			[update]: () => {
+				review = false;
+				return {success: true, requires_restart: false, message: ''};
+			}
+		});
+		await mount(page(<WingdropOffers />), {daemon});
+		await waitForText('Paired devices ask again before sending files');
+		expect(daemon.callsTo(update)).toEqual([]);
+		await click(button('Keep asking'));
+		await waitFor(() => daemon.callsTo(update).length, 'notice closed');
+		expect(daemon.callsTo(update)).toEqual([{wingdrop_review_senders: false}]);
+		expect(daemon.callsTo(TRUST)).toEqual([]);
+		await waitFor(() => !allByRole('dialog').length, 'dialog closed');
+	});
+
 	test('keeps a failed acceptance open for another answer', async () => {
 		const daemon = daemonWith([], {
 			[RESPOND]: (input: unknown) => {
