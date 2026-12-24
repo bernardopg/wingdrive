@@ -82,8 +82,8 @@ export function getDeviceIcon(device: LibraryDeviceInfo | null | undefined): Dev
 
 	switch (os) {
 		case "ios":
-			// iOS could be iPad or iPhone, default to tablet for safety
-			return Tablet;
+			// An iPad says so in hardware_model
+			return Mobile;
 
 		case "android":
 			// Android could be phone or tablet, default to phone

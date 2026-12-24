@@ -28,6 +28,12 @@ test('getDeviceIcon falls back to OS', () => {
 	expect(typeof getDeviceIcon(base({os: 'UnknownOS'}))).toBe('string');
 });
 
+test('getDeviceIcon tells an iPhone from an iPad', () => {
+	const phone = getDeviceIcon(base({os: 'iOS', hardware_model: 'iPhone11,2'}));
+	expect(getDeviceIcon(base({os: 'iOS'}))).toBe(phone);
+	expect(getDeviceIcon(base({os: 'iOS', hardware_model: 'iPad13,1'}))).not.toBe(phone);
+});
+
 test('getDeviceIconBySlug returns default for missing device', () => {
 	const devices = new Map([['a', base({os: 'Windows'})]]);
 	expect(typeof getDeviceIconBySlug('missing', devices)).toBe('string');

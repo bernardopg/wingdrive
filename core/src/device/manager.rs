@@ -575,6 +575,12 @@ fn detect_hardware_model() -> Option<String> {
 		}
 	}
 
+	#[cfg(target_os = "ios")]
+	{
+		return crate::domain::device::ios_hardware_model();
+	}
+
+	#[cfg(not(target_os = "ios"))]
 	None
 }
 

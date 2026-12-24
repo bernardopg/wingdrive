@@ -1,4 +1,4 @@
-import { Alert, Pressable, Text, View, useColorScheme } from "react-native";
+import { Alert, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -10,7 +10,7 @@ import { readThemeFile, type ThemeFileError } from "../../../../../packages/inte
 import { useCoreAction, useCoreQuery } from "../../client";
 import { SettingsGroup, SettingsLink, SettingsList, SettingsRow } from "../../components/primitive";
 import { useColors } from "../../theme/AppTheme";
-import { customPreference, DEFAULT_THEME, paletteOf, PHONE_THEMES, type Colors } from "../../theme/palette";
+import { customPreference, DEFAULT_THEME, paletteOf, PHONE_THEMES, type Colors, type Scheme } from "../../theme/palette";
 
 const THEME_LABELS = {
 	dark: "WingDrive Dark",
@@ -26,15 +26,23 @@ const FILE_ERRORS = {
 	color: "This file has a color that WingDrive does not know.",
 } satisfies Record<ThemeFileError, string>;
 
-/** The colors that tell themes apart: background, box, accent, symbols and text. */
-function Swatch({ colors }: { colors: Colors }) {
+/** The colors that tell themes apart: background, box, accent, symbols and text. With two palettes, half of each. */
+function Swatch({ palettes }: { palettes: Colors[] }) {
 	return (
-		<View
-			className="flex-row items-center justify-center gap-1 rounded-lg border border-app-line"
-			style={{ width: 64, height: 36, backgroundColor: colors.app.DEFAULT }}
-		>
-			{[colors.app.box, colors.accent.DEFAULT, colors.symbol.DEFAULT, colors.ink.DEFAULT].map((color, index) => (
-				<View key={index} style={{ width: 9, height: 18, borderRadius: 3, backgroundColor: color }} />
+		<View className="flex-row overflow-hidden rounded-lg border border-app-line" style={{ width: 64, height: 36 }}>
+			{palettes.map(({ app, accent, symbol, ink }, half) => (
+				<View
+					key={half}
+					className="flex-1 flex-row items-center justify-center gap-1"
+					style={{ backgroundColor: app.DEFAULT }}
+				>
+					{(palettes.length > 1
+						? [accent.DEFAULT, ink.DEFAULT]
+						: [app.box, accent.DEFAULT, symbol.DEFAULT, ink.DEFAULT]
+					).map((color, index) => (
+						<View key={index} style={{ width: 9, height: 18, borderRadius: 3, backgroundColor: color }} />
+					))}
+				</View>
 			))}
 		</View>
 	);
@@ -46,7 +54,6 @@ export function AppearanceScreen() {
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
-	const system = useColorScheme() === "light" ? "light" : "dark";
 	const appConfig = useCoreQuery("config.app.get", null);
 	const refresh = { onSuccess: () => appConfig.refetch() };
 	const updateApp = useCoreAction("config.app.update", refresh);
@@ -90,11 +97,16 @@ export function AppearanceScreen() {
 
 	const goBack = () => (router.canGoBack() ? router.back() : router.replace("/settings"));
 
+	// The chosen theme hides the mode of the phone from the app, so the system default shows both.
+	const schemes: Scheme[] = ["dark", "light"];
+	const palettes = (theme: string) =>
+		(theme === "system" ? schemes : schemes.slice(0, 1)).map((scheme) => paletteOf(theme, custom, scheme).colors);
+
 	const choice = (theme: string, label: string, onDelete?: () => void) => (
 		<SettingsRow
 			key={theme}
 			label={label}
-			icon={<Swatch colors={paletteOf(theme, custom, system).colors} />}
+			icon={<Swatch palettes={palettes(theme)} />}
 			accessibilityRole="radio"
 			accessibilityLabel={onDelete ? label : t(label)}
 			accessibilityState={{ checked: active === theme, disabled: busy }}

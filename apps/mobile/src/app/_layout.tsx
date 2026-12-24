@@ -6,7 +6,7 @@ import { WingDriveProvider } from '../client';
 import { JobAlerts } from '../components/JobAlerts';
 import { WingdropGate } from '../components/wingdrop/WingdropGate';
 import { AppResetContext } from '../contexts';
-import { AppTheme, CoreTheme, useColors } from '../theme/AppTheme';
+import { AppTheme, CoreTheme, useColors, useScheme } from '../theme/AppTheme';
 import '../global.css';
 // Side-effect import: with inlineRequires, a named import of i18n would only run on first use, after
 // the first LocalizedText had already rendered without an i18next instance.
@@ -26,23 +26,7 @@ export default function RootLayout() {
           <AppResetContext.Provider value={{ resetApp }}>
             <WingDriveProvider key={resetKey}>
               <CoreTheme />
-              <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Screen name="(drawer)" />
-                <Stack.Screen
-                  name="search"
-                  options={{
-                    presentation: 'modal',
-                    animation: 'slide_from_bottom'
-                  }}
-                />
-                <Stack.Screen
-                  name="jobs"
-                  options={{
-                    presentation: 'modal',
-                    animation: 'slide_from_bottom'
-                  }}
-                />
-              </Stack>
+              <Screens />
               <WingdropGate />
               <JobAlerts />
             </WingDriveProvider>
@@ -50,6 +34,29 @@ export default function RootLayout() {
         </SafeAreaProvider>
       </Background>
     </AppTheme>
+  );
+}
+
+/** On iOS the top screen decides the color of the status bar. Without a style it follows the phone, not the theme. */
+function Screens() {
+  return (
+    <Stack screenOptions={{ headerShown: false, statusBarStyle: useScheme() === 'dark' ? 'light' : 'dark' }}>
+      <Stack.Screen name="(drawer)" />
+      <Stack.Screen
+        name="search"
+        options={{
+          presentation: 'modal',
+          animation: 'slide_from_bottom'
+        }}
+      />
+      <Stack.Screen
+        name="jobs"
+        options={{
+          presentation: 'modal',
+          animation: 'slide_from_bottom'
+        }}
+      />
+    </Stack>
   );
 }
 
