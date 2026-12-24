@@ -137,10 +137,11 @@ Or toggle via class:
 
 ## API
 
-### `raw-colors`
+### `raw-colors` and `raw-colors-light`
 
-The colors of WingDrive Dark (`src/css/themes/dark.css`) as `#rrggbb`, for the phone app. A test in `apps/mobile`
-fails when the two files differ:
+The colors of WingDrive Dark (`src/css/themes/dark.css`) and WingDrive Light (`light.css`) as `#rrggbb`, for the phone
+app. A test in `apps/mobile` fails when a file differs from its CSS. In the light theme `icon.file` is `original`: draw
+the image as it is. Both have the same shape:
 
 ```typescript
 {

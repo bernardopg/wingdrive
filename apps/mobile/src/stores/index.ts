@@ -5,5 +5,5 @@ export {
 	type SortBy,
 	type SortOrder,
 } from "./explorer";
-export { usePreferencesStore, type ThemeMode } from "./preferences";
+export { usePreferencesStore } from "./preferences";
 export { useVolumeIndexingStore } from "./volumeIndexingStore";

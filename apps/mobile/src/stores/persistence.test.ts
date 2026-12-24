@@ -44,7 +44,6 @@ describe("persisted explorer preferences", () => {
 
 	test("rehydrates settings and view preferences after restarting", async () => {
 		const actions = usePreferencesStore.getState();
-		actions.setThemeMode("system");
 		actions.setHapticsEnabled(false);
 		actions.setHasCompletedOnboarding(true);
 		actions.setAutoSwitchOnSync(false);
@@ -58,7 +57,6 @@ describe("persisted explorer preferences", () => {
 
 		const restored = usePreferencesStore.getState();
 		expect(restored).toMatchObject({
-			themeMode: "system",
 			hapticsEnabled: false,
 			hasCompletedOnboarding: true,
 			autoSwitchOnSync: false,

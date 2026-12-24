@@ -10,7 +10,7 @@ import { WingDriveClient } from "../WingDriveClient";
 import { View, ActivityIndicator, StyleSheet, Platform } from "react-native";
 import { useReactQueryDevTools } from "@dev-plugins/react-query";
 import { initializeMobileClient } from "../startup";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 /**
  * Returns the mobile client.
@@ -51,6 +51,7 @@ export function WingDriveProvider({
   children,
   deviceName,
 }: WingDriveProviderProps) {
+  const colors = useColors();
   const [client] = useState(() => new WingDriveClient());
   const [initialized, setInitialized] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,18 +96,18 @@ export function WingDriveProvider({
 
   if (error) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.errorTitle}>Initialization Error</Text>
-        <Text style={styles.errorText}>{error}</Text>
+      <View style={[styles.container, { backgroundColor: colors.app.DEFAULT }]}>
+        <Text style={[styles.errorTitle, { color: colors.status.error }]}>Initialization Error</Text>
+        <Text style={[styles.errorText, { color: colors.ink.dull }]}>{error}</Text>
       </View>
     );
   }
 
   if (!initialized) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, { backgroundColor: colors.app.DEFAULT }]}>
         <ActivityIndicator size="large" color={colors.link} />
-        <Text style={styles.loadingText}>Initializing WingDrive...</Text>
+        <Text style={[styles.loadingText, { color: colors.ink.dull }]}>Initializing WingDrive...</Text>
       </View>
     );
   }
@@ -123,24 +124,20 @@ export function WingDriveProvider({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.app.DEFAULT,
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
   },
   loadingText: {
-    color: colors.ink.dull,
     marginTop: 16,
     fontSize: 16,
   },
   errorTitle: {
-    color: colors.status.error,
     fontSize: 20,
     fontWeight: "bold",
     marginBottom: 8,
   },
   errorText: {
-    color: colors.ink.dull,
     fontSize: 14,
     textAlign: "center",
   },

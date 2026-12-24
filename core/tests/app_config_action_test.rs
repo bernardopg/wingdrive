@@ -324,6 +324,13 @@ async fn a_custom_theme_is_created_changed_and_deleted() {
 		}
 	}
 
+	// A theme from another device keeps its id, so a second copy of it changes the first.
+	for name in ["Harbor", "Harbor at night"] {
+		let input = json!({"id": uuid::Uuid::from_u128(7), "name": name, "base": "dark", "colors": {}, "received": true});
+		assert_eq!(save_theme(&harness, input).await.unwrap().name, name);
+	}
+	assert_eq!(saved(&harness).preferences.custom_themes.len(), 2);
+
 	// The active theme falls back to its base, and a deleted theme cannot be chosen.
 	let delete = || {
 		DeleteThemeAction::from_input(serde_json::from_value(json!({"id": theme.id})).unwrap())
@@ -332,7 +339,7 @@ async fn a_custom_theme_is_created_changed_and_deleted() {
 	};
 	assert_eq!(delete().await.unwrap().active_theme, "light");
 	assert_eq!(delete().await.unwrap().active_theme, "light");
-	assert!(saved(&harness).preferences.custom_themes.is_empty());
+	assert_eq!(saved(&harness).preferences.custom_themes.len(), 1);
 	let choose = action(json!({"theme": theme.preference()}))
 		.execute(harness.core.context.clone())
 		.await;

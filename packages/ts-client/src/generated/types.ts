@@ -4327,6 +4327,8 @@ export type SaveThemeInput = {
 	colors: { [key in string]: string },
 	/**  Also make it the active theme */
 	activate?: boolean,
+	/**  The theme comes from another device: create it under `id` when this device does not have it */
+	received?: boolean,
 };
 
 export type SaveThemeOutput = {

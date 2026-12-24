@@ -3,7 +3,7 @@ import { Modal, Pressable, TextInput, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { LocalizedText as Text } from "../i18n/LocalizedText";
 import { Button } from "./primitive";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 /** One-field text prompt; Android has no `Alert.prompt`. */
 export function RenameDialog({
@@ -20,6 +20,7 @@ export function RenameDialog({
 	onSubmit: (value: string) => void;
 	onClose: () => void;
 }) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const [value, setValue] = useState(initialValue);
 	// Applied once on focus, then left to the user.

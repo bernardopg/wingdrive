@@ -26,7 +26,7 @@ import { CircleNotch, ListBullets } from "phosphor-react-native";
 import { useJobs } from "../../hooks/useJobs";
 import { useTranslation } from "react-i18next";
 import { displayName } from "../../utils/defaultNames";
-import { colors } from "../../theme/colors";
+import { useColors, useScheme } from "../../theme/AppTheme";
 
 const HEADER_INITIAL_HEIGHT = 40;
 const HERO_HEIGHT = 430 + HEADER_INITIAL_HEIGHT;
@@ -34,6 +34,8 @@ const HEADER_HEIGHT = 60;
 const NETWORK_HEADER_HEIGHT = 50;
 
 export function OverviewScreen() {
+	const colors = useColors();
+	const scheme = useScheme();
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
 	const router = useRouter();
@@ -473,7 +475,7 @@ export function OverviewScreen() {
 				<View className="flex-1">
 					<BlurView
 						intensity={80}
-						tint="dark"
+						tint={scheme}
 						style={StyleSheet.absoluteFill}
 					/>
 					<View style={StyleSheet.absoluteFill} className="bg-sidebar/60" />

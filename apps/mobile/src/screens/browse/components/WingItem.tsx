@@ -20,10 +20,11 @@ import {
 	isTagItem,
 	isVolumeItem,
 } from "./wingItemLogic";
-import { colors } from "../../../theme/colors";
+import { useColors } from "../../../theme/AppTheme";
+import type { Colors } from "../../../theme/palette";
 
 // Get icon for item type
-function getItemIcon(itemType: ItemType): React.ReactNode {
+function getItemIcon(itemType: ItemType, colors: Colors): React.ReactNode {
 	if (isOverviewItem(itemType)) {
 		return <MagnifyingGlass size={20} color={colors.symbol.DEFAULT} weight="bold" />;
 	}
@@ -65,6 +66,7 @@ interface WingItemProps {
 }
 
 export function WingItem({ item }: WingItemProps) {
+	const colors = useColors();
 	const router = useRouter();
 
 	// Handle raw location (legacy format)
@@ -93,7 +95,7 @@ export function WingItem({ item }: WingItemProps) {
 
 	// Normal wing item
 	const itemType = item.item_type;
-	const icon = getItemIcon(itemType);
+	const icon = getItemIcon(itemType, colors);
 	const label = getItemLabel(itemType, item.resolved_file);
 	const navigation = getItemNavigation(itemType, item.resolved_file?.wing_path);
 

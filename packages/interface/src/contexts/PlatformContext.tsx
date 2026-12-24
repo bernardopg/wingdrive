@@ -1,3 +1,4 @@
+import type {Appearance} from '../theme/portable';
 import {ControlLabels} from '@wingdrive/primitives';
 import {useTranslation} from '../i18n';
 import type {DesktopNotificationRequest} from '../components/JobManager/jobNotification';
@@ -16,7 +17,6 @@ export type ExternalFileDropEvent =
  * This allows the interface to remain platform-agnostic while providing
  * platform-specific functionality like file pickers, native commands, etc.
  */
-type Appearance = {theme: string; language: string};
 export type AppearanceStatus = 'off' | 'pending' | 'active' | 'conflict' | 'unavailable';
 
 export type Platform = {

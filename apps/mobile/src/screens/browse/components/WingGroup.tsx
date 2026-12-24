@@ -8,7 +8,7 @@ import { DevicesGroup } from "./DevicesGroup";
 import { LocationsGroup } from "./LocationsGroup";
 import { VolumesGroup } from "./VolumesGroup";
 import { CaretDown, CaretRight } from "phosphor-react-native";
-import { colors } from "../../../theme/colors";
+import { useColors } from "../../../theme/AppTheme";
 
 interface WingGroupProps {
 	group: WingGroup;
@@ -16,6 +16,7 @@ interface WingGroupProps {
 }
 
 export function WingGroupComponent({ group, items }: WingGroupProps) {
+	const colors = useColors();
 	const [isCollapsed, setIsCollapsed] = useState(group.is_collapsed ?? false);
 
 	const handleToggle = () => {

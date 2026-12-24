@@ -95,7 +95,7 @@ A person makes a theme in **Settings > Appearance > New theme**. The core stores
 
 - `base` is `dark` or `light`. `colors` holds only what differs from that brand theme.
 - A color is `#rrggbb` in lower case. The `icon-*` tokens also take `original`.
-- The preference `theme` is `custom:<id>` while a custom theme is in use. Deleting it goes back to WingDrive Dark.
+- The preference `theme` is `custom:<id>` while a custom theme is in use. Deleting it goes back to its `base`.
 - `config.themes.save` creates or changes a theme and `config.themes.delete` removes it. Both refuse an unknown token
   or a value that is not a color.
 
@@ -112,3 +112,33 @@ An exported theme is the same object without the id, plus the format and its ver
 ```
 
 The import reads up to 16 KB and accepts nothing but known tokens and colors, so a theme file cannot carry CSS or a link.
+
+### Sharing between desktops
+
+**Settings > Appearance > Share appearance between devices** exchanges the theme and the language through a synced
+folder. It holds two files:
+
+| File | Content |
+| --- | --- |
+| `wingdrive-appearance.json` | `theme` and `language`. The theme is always a built-in one. Every version since 3.17 reads it and refuses other fields. |
+| `wingdrive-appearance.wingtheme.json` | The custom theme in use, as an exported theme plus its `id`. It exists only while a custom theme is shared. |
+
+- A device that does not know the second file shows the `base` of the custom theme.
+- The receiving device saves the theme under the same `id` (`received` in `config.themes.save`), so later changes reach
+  it too. A change on both sides is a conflict, and nothing is overwritten.
+- A new color token needs a higher `THEME_VERSION` in `apps/tauri/src-tauri/src/appearance.rs`. A device that does not
+  know that version also shows the `base`.
+
+### On the phones
+
+**Settings > General > Appearance** on Android and iOS offers WingDrive Dark, WingDrive Light, the system default and the
+custom themes of that phone. A person makes a theme on a computer, exports it and imports the file on the phone.
+
+- `src/theme/AppTheme.tsx` in `apps/mobile` sets one variable per token, such as `--wing-app-dark-box`, and
+  `tailwind.config.js` points the classes at them. A change reaches every open screen without a restart.
+- Use a class where you can. `useColors()` gives the colors to a prop that takes one, such as an icon, and `useScheme()`
+  tells a native view whether the theme is dark. Do not read a color at module level.
+- The core stores the choice. `themeStore.ts` keeps a copy, because the first screen appears before the core answers.
+- The splash screen is always in the brand color.
+- The pictures of folders and drives keep the brand color on phones. The `icon-*` tokens recolor them on desktop and web
+  only.

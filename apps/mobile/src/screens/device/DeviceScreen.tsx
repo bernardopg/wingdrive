@@ -22,7 +22,7 @@ import { mustPairAgain, phoneStatus, type DeviceAlert } from "../network/peerSta
 import { useNetworkPeers, type PeerWithStatus } from "../network/useNetworkPeers";
 import { usePeerActions } from "../network/usePeerActions";
 import { useThisPhone } from "../network/useThisPhone";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 const CONNECTIONS = {
 	LocalNetwork: "Local network",
@@ -33,6 +33,7 @@ const CONNECTIONS = {
 
 /** Profile of one device: its state, what needs attention, and everything that can be done with it. */
 export function DeviceScreen() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
@@ -93,6 +94,7 @@ function DeviceProfile({
 	volumes: Volume[];
 	onUnpaired: () => void;
 }) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const { browse, unpair } = usePeerActions({ onUnpaired });
 	const { pickAndSend } = useWingdropSend();

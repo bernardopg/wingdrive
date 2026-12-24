@@ -109,7 +109,7 @@
 	},
 	"appearance": {
 		"portable": "Compartilhar aparência entre dispositivos",
-		"sharedHint": "Escolha a mesma pasta sincronizada em cada computador. A sincronização automática importa o tema e o idioma existentes ou cria wingdrive-appearance.json. Publicar substitui esse arquivo.",
+		"sharedHint": "Escolha a mesma pasta sincronizada em cada computador. A sincronização automática importa o tema e o idioma existentes ou cria wingdrive-appearance.json. Publicar substitui esse arquivo. Um tema personalizado vai junto, e uma versão mais antiga do WingDrive mostra o tema da marca em que ele se baseia.",
 		"enable": "Ativar sincronização automática",
 		"disable": "Parar sincronização automática",
 		"auto": {

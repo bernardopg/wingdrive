@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Glob } from "bun";
 import { join } from "node:path";
-import { colors } from "./colors";
+import colors from "@wingdrive/tokens/raw-colors";
 
 const src = join(import.meta.dir, "..");
 const UTILITY = "(?:bg|text|border(?:-[trblxyse])?|ring|fill|stroke|from|via|to|divide|outline|decoration|caret|accent|placeholder|shadow)";
@@ -30,7 +30,7 @@ const WING = "the colors offered for a new wing";
 
 /**
  * Files that may hold a color that is not a theme token, why, and how many. The list only gets shorter: use a token
- * (`docs/react/ui/colors.mdx`) in new code, as a class or from `theme/colors.ts`.
+ * (`docs/react/ui/colors.mdx`) in new code, as a class or from `useColors()`.
  */
 const ALLOWED: Record<string, [reason: string, count: number]> = {
 	"components/ActionsSheet.tsx": [SCRIM, 1],

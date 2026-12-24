@@ -20,7 +20,7 @@ import { WingItem as WingItemComponent, WingGroupComponent } from "./components"
 import { SettingsGroup, SettingsLink } from "../../components/primitive";
 import { StorageAccessCard } from "../../components/StorageAccessCard";
 import { displayName } from "../../utils/defaultNames";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 interface Wing {
 	id: string;
@@ -199,6 +199,7 @@ function CreateWingScreen({ wingCount }: { wingCount: number }) {
 }
 
 export function BrowseScreen() {
+	const colors = useColors();
 	const insets = useSafeAreaInsets();
 	const { data: wingsData, error, refetch } = useNormalizedQuery({
 		query: "wings.list",

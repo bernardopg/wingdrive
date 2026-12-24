@@ -12,7 +12,7 @@ import {
 import { useCoreAction, useCoreQuery } from "../../client";
 import { SettingsGroup, SettingsLink, SettingsList, SettingsRow, SettingsToggle, Switch } from "../../components/primitive";
 import { useNotificationPermission } from "../../hooks/useNotificationPermission";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 const CATEGORY_LABELS = {
 	transfers: "Copy and move",
@@ -30,6 +30,7 @@ const CATEGORY_LABELS = {
 
 /** What this phone announces, in general and per kind of task. Paired devices keep their own choices. */
 export function NotificationsScreen() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();

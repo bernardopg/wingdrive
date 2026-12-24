@@ -6,7 +6,7 @@ import { useSearchStore } from "../screens/explorer/context/SearchContext";
 import type { SearchScope } from "../screens/explorer/context/SearchContext";
 import { GlassButton } from "./GlassButton";
 import { GlassContextMenu } from "./GlassContextMenu";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 interface ScopeButtonProps {
 	active: boolean;
@@ -40,6 +40,7 @@ interface SearchToolbarProps {
 }
 
 export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: SearchToolbarProps = {}) {
+	const colors = useColors();
 	const { scope, setSearchScope } = useSearchStore();
 
 	const handleScopeChange = (newScope: SearchScope) => {

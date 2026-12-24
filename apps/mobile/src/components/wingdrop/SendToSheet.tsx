@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { useCoreQuery } from "../../client";
 import { ActionsSheet } from "../ActionsSheet";
 import { localFile, useWingdropSend } from "./useWingdropSend";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 /** Asks which connected device gets a file or folder of this phone. */
 export function SendToSheet({ path, name, onClose }: { path: string; name: string; onClose: () => void }) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const { send } = useWingdropSend();
 	const { data, error } = useCoreQuery("network.devices.list", { connectedOnly: true }, { refetchInterval: 5000 });

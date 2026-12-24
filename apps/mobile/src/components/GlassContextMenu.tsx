@@ -7,7 +7,8 @@ import {
 	isLiquidGlassSupported,
 } from "@callstack/liquid-glass";
 import type { ReactNode } from "react";
-import { colors, withAlpha } from "../theme/colors";
+import { withAlpha } from "../theme/colors";
+import { useColors, useScheme } from "../theme/AppTheme";
 
 export interface MenuItem {
 	label: string;
@@ -27,6 +28,8 @@ export function GlassContextMenu({
 	items,
 	className,
 }: GlassContextMenuProps) {
+	const colors = useColors();
+	const scheme = useScheme();
 	const [visible, setVisible] = useState(false);
 
 	const handleItemPress = (item: MenuItem) => {
@@ -101,7 +104,7 @@ export function GlassContextMenu({
 						<LiquidGlassView
 							interactive
 							effect="regular"
-							colorScheme="dark"
+							colorScheme={scheme}
 							style={{
 								borderRadius: 16,
 								overflow: "hidden",
@@ -124,7 +127,7 @@ export function GlassContextMenu({
 					>
 						<BlurView
 							intensity={80}
-							tint="dark"
+							tint={scheme}
 							style={{
 								borderWidth: 1,
 								borderColor: withAlpha(colors.ink.faint, 0.3),

@@ -31,11 +31,17 @@
 		"./raw-colors": {
 			"import": "./raw-colors.cjs",
 			"require": "./raw-colors.cjs"
+		},
+		"./raw-colors-light": {
+			"import": "./raw-colors-light.cjs",
+			"require": "./raw-colors-light.cjs"
 		}
 	},
 	"files": [
 		"src/css",
 		"raw-colors.cjs",
-		"raw-colors.d.ts"
+		"raw-colors.d.ts",
+		"raw-colors-light.cjs",
+		"raw-colors-light.d.ts"
 	]
 }

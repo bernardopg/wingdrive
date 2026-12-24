@@ -20,11 +20,12 @@ import { List, ArrowLeft, FolderPlus, MapPin } from "phosphor-react-native";
 import { fileDisplayName, type File } from "@wingdrive/ts-client";
 
 import { explorerParams, explorerPath, explorerPathHref, explorerTitle } from "./explorerRoute";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 type ViewMode = "list" | "grid";
 
 export function ExplorerScreen() {
+	const colors = useColors();
 	const insets = useSafeAreaInsets();
 	const { t } = useTranslation("common");
 	const router = useRouter();

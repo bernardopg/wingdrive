@@ -32,15 +32,17 @@ export function Text({ children, className }: NativeProps) {
 	return <span className={className}>{children}</span>;
 }
 
-function Pressable({ children, className, disabled, onPress, onLongPress, accessibilityLabel }: Omit<NativeProps, "children"> & {
+function Pressable({ children, className, disabled, onPress, onLongPress, accessibilityLabel, accessibilityState }: Omit<NativeProps, "children"> & {
 	children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
 	disabled?: boolean;
 	onPress?: (event: MouseEvent) => void;
 	onLongPress?: () => void;
+	accessibilityState?: { checked?: boolean };
 }) {
 	return (
 		<div
 			role="button"
+			aria-checked={accessibilityState?.checked}
 			className={className}
 			aria-label={accessibilityLabel}
 			aria-disabled={disabled}
@@ -113,6 +115,9 @@ function ScrollView({ children, refreshControl }: NativeProps & { refreshControl
 	return <div>{refreshControl}{children}</div>;
 }
 export const announce = mock<(message: string) => void>();
+/** The mode that the phone is in, for the system theme. */
+export const phone: { scheme: "dark" | "light" | null } = { scheme: "dark" };
+export const setColorScheme = mock<(scheme: string) => void>();
 export const platform = { OS: "android", Version: 35, select: (options: { android?: unknown; default?: unknown }) => options.android ?? options.default };
 
 mock.module("react-native", () => ({
@@ -141,6 +146,8 @@ mock.module("react-native", () => ({
 			checked={value}
 			onChange={(event) => onValueChange(event.target.checked)}
 		/>,
+	Appearance: { setColorScheme },
+	useColorScheme: () => phone.scheme,
 	AccessibilityInfo: { announceForAccessibility: announce },
 	AppState: {
 		get currentState() {
@@ -213,6 +220,15 @@ mock.module("expo-router", () => ({
 	useLocalSearchParams: () => routeParams,
 	useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
 	useIsFocused: () => true,
+	DarkTheme: { dark: true, fonts: {} },
+	DefaultTheme: { dark: false, fonts: {} },
+	ThemeProvider: ({ value, children }: NativeProps & { value: { dark: boolean; colors: { background: string } } }) =>
+		<div data-navigation={value.colors.background}>{children}</div>,
+}));
+mock.module("expo-status-bar", () => ({ StatusBar: ({ style }: { style: string }) => <i data-status-bar={style} /> }));
+mock.module("nativewind", () => ({
+	VariableContextProvider: ({ value, children }: NativeProps & { value: Record<string, string> }) =>
+		<div data-app={value["--wing-app"]}>{children}</div>,
 }));
 mock.module("react-native-screens", () => ({
 	FullWindowOverlay: ({ children }: NativeProps) => <div role="dialog">{children}</div>,
