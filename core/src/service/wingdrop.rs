@@ -28,7 +28,10 @@ mod outgoing;
 pub mod resume;
 pub mod trust;
 
-pub use destination::{check_destination, watch_destination};
+pub use destination::{
+	check_destination, current_folder, destination_root, watch_destination, WingdropFolder,
+	WingdropFolderSource,
+};
 use outgoing::{known_cause, Outgoing, NETWORKING_OFF, NO_LONGER_PAIRED, STOPPED_RESPONDING};
 pub use outgoing::{
 	StopSignal, WingdropCause, WingdropOutgoing, WingdropOutgoingState, CANCELLED_BY_RECEIVER,
@@ -756,6 +759,32 @@ impl WingdropState {
 		ended.truncate(MAX_ENDED);
 	}
 
+	/// Why a new offer of `device_id` cannot be stored in `root`, as the reply
+	/// to it. `None` for an offer that can, and for one that is known already.
+	///
+	/// Touches the disk, so call it from a blocking thread.
+	pub(crate) fn refuse_unstorable(
+		&self,
+		offer: &WingdropOffer,
+		device_id: Uuid,
+		root: &Path,
+	) -> Option<WingdropMessage> {
+		if self.is_known(offer.id, device_id) {
+			return None;
+		}
+		let outstanding = outstanding_bytes(&self.incoming.lock().unwrap());
+		let bytes = offer
+			.items
+			.iter()
+			.fold(outstanding, |sum, item| sum.saturating_add(item.size));
+		let (cause, reason) = destination::why_not(root, bytes)?;
+		Some(WingdropMessage::Rejected {
+			drop_id: offer.id,
+			reason: reason.to_string(),
+			cause: Some(cause),
+		})
+	}
+
 	/// Accepts a pending offer: reserves a free name under `root` for every
 	/// item (an empty file or folder, so two drops never pick the same name)
 	/// and grants the sender write access there. Returns the sender and the
@@ -779,18 +808,7 @@ impl WingdropState {
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
 		let (sender, items, required_bytes) = {
 			let mut incoming = self.incoming.lock().unwrap();
-			// Other drops still have to write what they have not sent yet.
-			let outstanding: u64 = incoming
-				.values()
-				.filter_map(|drop| match &drop.status {
-					IncomingStatus::Accepted(receiving) => Some(
-						drop.offer
-							.total_bytes
-							.saturating_sub(receiving.received_bytes()),
-					),
-					_ => None,
-				})
-				.fold(0, u64::saturating_add);
+			let outstanding = outstanding_bytes(&incoming);
 			let drop = incoming
 				.get_mut(&drop_id)
 				.ok_or(WingdropError::UnknownDrop)?;
@@ -1514,6 +1532,21 @@ fn rejected(drop_id: Uuid, error: WingdropError) -> WingdropMessage {
 	}
 }
 
+/// What the accepted drops still have to write.
+fn outstanding_bytes(incoming: &HashMap<Uuid, Incoming>) -> u64 {
+	incoming
+		.values()
+		.filter_map(|drop| match &drop.status {
+			IncomingStatus::Accepted(receiving) => Some(
+				drop.offer
+					.total_bytes
+					.saturating_sub(receiving.received_bytes()),
+			),
+			_ => None,
+		})
+		.fold(0, u64::saturating_add)
+}
+
 /// Finds the accepted drop of `device_id` that covers `path` and counts the
 /// file against its item.
 fn grant_file(
@@ -1896,29 +1929,6 @@ pub fn notify_cancelled(
 			}
 		}
 	});
-}
-
-/// Folder that receives drops: the configured one, else the system's default.
-///
-/// Mobile apps may only write inside their container, so the default there is
-/// a folder next to the core's data. Elsewhere it is Downloads. The bare home
-/// folder is never the default: programs run files with well-known names
-/// there, and a new `.profile` would not even overwrite anything.
-pub fn destination_root(configured: Option<&Path>, data_dir: &Path) -> PathBuf {
-	if let Some(configured) = configured {
-		return configured.to_path_buf();
-	}
-	if cfg!(any(target_os = "ios", target_os = "android")) {
-		return data_dir.join("Wingdrop");
-	}
-	default_root(dirs::download_dir(), dirs::home_dir(), data_dir)
-}
-
-fn default_root(downloads: Option<PathBuf>, home: Option<PathBuf>, data_dir: &Path) -> PathBuf {
-	downloads
-		// `xdg-user-dirs` points a disabled folder at the home folder.
-		.filter(|downloads| Some(downloads) != home.as_ref())
-		.unwrap_or_else(|| home.as_deref().unwrap_or(data_dir).join("Wingdrop"))
 }
 
 /// Reserves every item under `root`, or nothing.
@@ -2810,25 +2820,6 @@ pub(crate) mod tests {
 		assert_eq!(ended.len(), MAX_ENDED);
 		assert_eq!(ended[0].offer.items.len(), MAX_ENDED_ITEMS);
 		assert_eq!(ended[0].offer.file_count, MAX_ENDED_ITEMS as u64 + 1);
-	}
-
-	#[test]
-	fn drops_never_default_to_the_bare_home_folder() {
-		let (home, data) = (PathBuf::from("/home/me"), Path::new("/data"));
-		let root = |downloads: Option<&str>, home: Option<&PathBuf>| {
-			default_root(downloads.map(PathBuf::from), home.cloned(), data)
-		};
-		assert_eq!(
-			root(Some("/home/me/Downloads"), Some(&home)),
-			Path::new("/home/me/Downloads")
-		);
-		assert_eq!(root(Some("/home/me"), Some(&home)), home.join("Wingdrop"));
-		assert_eq!(root(None, Some(&home)), home.join("Wingdrop"));
-		assert_eq!(root(None, None), Path::new("/data/Wingdrop"));
-		assert_eq!(
-			destination_root(Some(Path::new("/inbox")), data),
-			Path::new("/inbox")
-		);
 	}
 
 	#[test]

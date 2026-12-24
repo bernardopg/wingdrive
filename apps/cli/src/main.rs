@@ -290,7 +290,7 @@ async fn main() -> Result<()> {
 		let port = 6970 + (inst.bytes().map(|b| b as u16).sum::<u16>() % 1000);
 		format!("127.0.0.1:{}", port)
 	} else {
-		"127.0.0.1:6969".to_string()
+		wing_core::infra::daemon::default_address().map_err(anyhow::Error::msg)?
 	};
 
 	match cli.command {
@@ -678,6 +678,12 @@ async fn run_client_command(
 						let hours = uptime / 3600;
 						let minutes = (uptime % 3600) / 60;
 						system_table.add_row(vec!["Uptime", &format!("{}h {}m", hours, minutes)]);
+					}
+					if let Some(folder) = &status.wingdrop {
+						system_table.add_row(vec![
+							"Wingdrop Folder",
+							&crate::domains::network::wingdrop_folder(folder),
+						]);
 					}
 					system_table.add_row(vec!["Status", "● Running"]);
 					println!("{}", system_table);

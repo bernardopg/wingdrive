@@ -3,6 +3,8 @@ import { useId, useState } from "react";
 import { useCoreQuery } from "../../contexts/WingDriveContext";
 import { usePlatform } from "../../contexts/PlatformContext";
 import { useTranslation } from "../../i18n";
+import type { WingdropFolder } from "@wingdrive/ts-client";
+import { formatBytes } from "../../routes/explorer/utils";
 import { TrustedDevices } from "../../components/Wingdrop/TrustedDevices";
 import {
   Notice,
@@ -24,6 +26,7 @@ export function ServicesSettings() {
   const wingdrop = config?.wingdrop;
   const platform = usePlatform();
   const { data: network } = useCoreQuery({ type: "network.status", input: null });
+  const { data: status, refetch: refetchStatus } = useCoreQuery({ type: "core.status", input: {} });
   const modeId = useId();
   const peersId = useId();
   const [peersDraft, setPeersDraft] = useState<string | null>(null);
@@ -36,6 +39,7 @@ export function ServicesSettings() {
     const next = value.trim();
     if (next === (wingdrop?.destination ?? "") || await save({ wingdrop_destination: next })) {
       setFolderDraft(null);
+      void refetchStatus();
     }
   };
   const chooseFolder = async () => {
@@ -156,7 +160,7 @@ export function ServicesSettings() {
           hint={t("services.wingdropEnabledHint")}
           checked={wingdrop?.enabled ?? true}
           disabled={!config || isSaving}
-          onChange={(value) => save({ wingdrop_enabled: value })}
+          onChange={async (value) => { if (await save({ wingdrop_enabled: value })) void refetchStatus(); }}
         />
         <SettingsRow label={t("services.wingdropFolder")} hint={t("services.wingdropFolderHint")} controlId={folderId} stacked>
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void saveFolder(folder); }}>
@@ -182,12 +186,34 @@ export function ServicesSettings() {
               {t("saveChanges")}
             </button>
           </form>
+          <WingdropFolderState folder={status?.wingdrop} />
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title={t("services.wingdropTrust")} description={t("services.wingdropTrustDescription")}>
         <TrustedDevices />
       </SettingsSection>
+    </div>
+  );
+}
+
+/** Whether the folder can take files now; nothing while Wingdrop is off. */
+function WingdropFolderState({ folder }: { folder: WingdropFolder | null | undefined }) {
+  const { t } = useTranslation();
+  if (!folder) return null;
+  const free = folder.free_bytes == null ? null : formatBytes(folder.free_bytes);
+  return (
+    <div className="mt-2 space-y-2">
+      {folder.state === "not_writable" ? (
+        <Notice tone="warning">{t("services.wingdropFolderNotWritable", { path: folder.path })}</Notice>
+      ) : folder.state === "low_space" ? (
+        <Notice tone="warning">{t("services.wingdropFolderLowSpace", { path: folder.path, free })}</Notice>
+      ) : (
+        free && <p className="text-ink-dull text-xs">{t("services.wingdropFolderFree", { path: folder.path, free })}</p>
+      )}
+      {folder.lost_with_container && (
+        <Notice tone="warning">{t("services.wingdropFolderLost", { path: folder.path })}</Notice>
+      )}
     </div>
   );
 }

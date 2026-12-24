@@ -586,6 +586,8 @@
 			"networkingOff": "A rede está desligada neste dispositivo. Ative em Configurações, Serviços.",
 			"notPaired": "{{name}} não está mais pareado com este dispositivo. Pareie os dois de novo.",
 			"unconfirmed": "Os arquivos foram enviados, mas {{name}} não confirmou. Verifique lá antes de enviar de novo.",
+			"notWritable": "{{name}} não consegue salvar arquivos na pasta dele. Escolha outra nas configurações dele.",
+			"noSpace": "{{name}} não tem espaço livre suficiente para estes arquivos.",
 			"sourceChanged": "Os arquivos mudaram enquanto o envio estava em pausa, por isso ele parou. Envie de novo.",
 			"fileFailed": "Não foi possível enviar {{file}} para {{name}}: {{reason}}",
 			"refused": "{{name}} rejeitou os arquivos: {{reason}}",

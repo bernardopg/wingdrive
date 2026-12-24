@@ -109,8 +109,12 @@ completion after one minute of silence. Unpairing also preserves those files. Th
 leave out empty subdirectories. A cancelled drop loses the files it wrote. Files that you put in its folder
 stay.
 
-When the folder cannot be prepared, for example on a full disk, an offer of a trusted device waits for an
-answer like any other. The same happens when the drop would leave less than about 1 GB free.
+The files go to the folder in the settings, else to the one `WING_WINGDROP_DIR` names, else to Downloads. The
+receiver looks at it before it asks anybody. It refuses an offer at once, trusted or not, with the cause
+`not_writable` when it cannot write there, and with `no_space` when the files, and what other accepted drops still
+have to write, would leave less than 256 MB free. A trusted device has to leave about 1 GB free; a larger offer
+waits for an answer like any other. `core.status` shows the folder, where it was chosen, its free space, whether it
+can be written to, and whether it is lost with the container the daemon runs in.
 
 One device can have 64 drops, 20,000 items and 16 TiB waiting or arriving at once. Trusting it does not raise
 these limits.
@@ -164,6 +168,8 @@ A drop that ended without delivering has the same `cause` on both devices:
 | `not_paired` | The other device does not know this one, or the pairing ended |
 | `turned_off` | Wingdrop is off on the receiving device |
 | `refused` | The receiver refused the offer |
+| `not_writable` | The receiver cannot write to its folder for received files |
+| `no_space` | The files do not fit on the receiver |
 | `transfer_failed` | A file could not be read, sent or stored |
 | `source_changed` | A file changed on the sending device while the drop was paused |
 | `incomplete` | The files that arrived are not the ones offered |

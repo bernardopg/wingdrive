@@ -689,6 +689,11 @@ export type CoreStatus = {
 	services: ServiceStatus,
 	network: NetworkStatus,
 	system: SystemInfo,
+	/**
+	 *  The folder that receives drops. `None` while Wingdrop is off, and for
+	 *  daemons up to 3.17
+	 */
+	wingdrop?: WingdropFolder | null,
 };
 
 /**  Output from creating a file or link */
@@ -4059,6 +4064,9 @@ export type ProxyPolicy = {
 	regenerate: boolean,
 };
 
+/**  Whether a device can store the files it is sent, as it says itself. */
+export type ReceivingState = "ready" | "low_space" | "not_writable";
+
 export type RecoverySettings = {
 	watcher_enabled: boolean,
 	debounce_ms: number,
@@ -6025,6 +6033,10 @@ export type WingdropCause =
 "turned_off" | 
 /**  The receiving device refused the offer or a file */
 "refused" | 
+/**  The receiving device cannot write to its folder for received files */
+"not_writable" | 
+/**  The files do not fit on the receiving device */
+"no_space" | 
 /**  A file could not be read, sent or stored */
 "transfer_failed" | 
 /**  The files that arrived are not the ones that were offered */
@@ -6049,6 +6061,27 @@ export type WingdropConfigOutput = {
 	/**  Where drops land now: the configured folder or the default */
 	effective_destination: string,
 };
+
+/**  The folder that receives drops, as it is now. */
+export type WingdropFolder = {
+	path: string,
+	source: WingdropFolderSource,
+	state: ReceivingState,
+	/**  `None` when the filesystem does not say */
+	free_bytes?: number | null,
+	/**
+	 *  Whether the folder is part of the container this runs in. Recreating the
+	 *  container deletes the files.
+	 */
+	lost_with_container: boolean,
+};
+
+/**  Where the folder that receives drops was chosen. */
+export type WingdropFolderSource = "settings" | 
+/**  The `WING_WINGDROP_DIR` variable */
+"environment" | 
+/**  The system's Downloads folder, or a folder next to the data */
+"default";
 
 /**  A drop this device receives or received, for clients that missed events. */
 export type WingdropIncoming = {

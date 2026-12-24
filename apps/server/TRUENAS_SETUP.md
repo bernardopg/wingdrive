@@ -117,6 +117,7 @@ Repeat for other datasets:
 |------|-------|-------------|
 | `PORT` | `8080` | HTTP port (if you want to change it) |
 | `WING_P2P` | `true` | Enable P2P (default: true) |
+| `WING_WINGDROP_DIR` | `/data/Wingdrop` | Folder for files received with Wingdrop, in one of the mounted volumes |
 
 ### Health Check (Optional)
 

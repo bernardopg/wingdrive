@@ -69,7 +69,7 @@ pub struct DeviceHealth {
 }
 
 /// Whether a device can store the files it is sent, as it says itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ReceivingState {
 	Ready,

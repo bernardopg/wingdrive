@@ -22,6 +22,8 @@ const SENT_CAUSES: Record<Exclude<WingdropCause, 'sender_cancelled'>, string | n
 	not_paired: 'notPaired',
 	turned_off: 'turnedOff',
 	refused: 'refused',
+	not_writable: 'notWritable',
+	no_space: 'noSpace',
 	transfer_failed: 'fileFailed',
 	incomplete: 'notKept',
 	unconfirmed: 'unconfirmed',

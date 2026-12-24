@@ -24,16 +24,23 @@ services:
 
     volumes:
       # Libraries, settings and thumbnails.
-      # Keep this volume across upgrades. It also holds the default WingDrop inbox.
+      # Keep this volume across upgrades. It also holds the files received with
+      # Wingdrop, in /data/Wingdrop, unless you set another folder below.
       - wingdrive-data:/data
       # Folders to index. Add a location for /media in the web UI afterwards.
       # Mount read-only (:ro) when WingDrive should never change the files.
       # - /mnt/storage:/media/storage
+      # A folder of this machine for files received with Wingdrop. The user of
+      # the container (uid 1000) must be able to write there.
+      # - /mnt/storage/drops:/drops
 
     environment:
       # Sign-in for the web UI: "user:password", or several separated by commas.
       # Required: the server does not start with a default password.
       WING_AUTH: ${WING_AUTH:?set WING_AUTH to user:password}
+      # Where files received with Wingdrop go: a folder in one of the volumes
+      # above. A folder set in the web UI or with `wing settings` wins.
+      WING_WINGDROP_DIR: ${WING_WINGDROP_DIR:-/data/Wingdrop}
       # Web UI port.
       PORT: ${WING_PORT:-8080}
       # Address the web UI binds to. The default (::) listens on every
@@ -41,7 +48,8 @@ services:
       # `tailscale serve`, holds the same port elsewhere.
       # WING_HOST: 192.168.1.10
       # Loopback port of the server's own daemon. Not 6969, which the desktop
-      # app's daemon owns on a machine that runs both.
+      # app's daemon owns on a machine that runs both. `wing` inside the
+      # container reads it too.
       WING_DAEMON_PORT: ${WING_DAEMON_PORT:-6979}
       RUST_LOG: ${RUST_LOG:-info}
       TZ: ${TZ:-UTC}

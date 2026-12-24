@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::ops::libraries::list::output::LibraryInfo;
 use crate::ops::network::status::output::NetworkStatus;
+use crate::service::wingdrop::WingdropFolder;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct CoreStatus {
@@ -15,6 +16,10 @@ pub struct CoreStatus {
 	pub services: ServiceStatus,
 	pub network: NetworkStatus,
 	pub system: SystemInfo,
+	/// The folder that receives drops. `None` while Wingdrop is off, and for
+	/// daemons up to 3.17
+	#[serde(default)]
+	pub wingdrop: Option<WingdropFolder>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

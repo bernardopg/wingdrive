@@ -61,8 +61,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 		(instance_data_dir, socket_addr)
 	} else {
-		// Default instance uses the base data directory and port 6969
-		let socket_addr = "127.0.0.1:6969".to_string();
+		// The default instance uses the base data directory.
+		let socket_addr = wing_core::infra::daemon::default_address()?;
 		(base_data_dir.clone(), socket_addr)
 	};
 

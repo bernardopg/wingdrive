@@ -1651,6 +1651,59 @@ fn health(devices: &Value) -> Value {
 	devices["devices"][0]["health"].clone()
 }
 
+/// A peer that vanishes in the middle of its handshake keeps nobody else waiting.
+#[tokio::test]
+async fn a_handshake_that_never_ends_does_not_hold_up_the_others() -> Result<()> {
+	use iroh::{endpoint::presets, Endpoint, EndpointAddr, RelayMode, TransportAddr};
+	use wing_core::service::network::core::MESSAGING_ALPN;
+
+	let caller = || {
+		Endpoint::builder(presets::Minimal)
+			.relay_mode(RelayMode::Disabled)
+			.bind()
+	};
+	let alice = node("Alice").await?;
+	let endpoint = alice.core.networking().unwrap().endpoint().unwrap().clone();
+	let port = endpoint
+		.bound_sockets()
+		.into_iter()
+		.find(|address| address.is_ipv4())
+		.unwrap()
+		.port();
+	let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+
+	// Alice hears the first caller, and her answers get lost.
+	let lossy = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+	let through = lossy.local_addr()?;
+	let lost = caller().await?;
+	let to_alice = |address| EndpointAddr::from_parts(endpoint.id(), [TransportAddr::Ip(address)]);
+	let dial = lost.connect(to_alice(through), MESSAGING_ALPN);
+	let answered = async {
+		let mut packet = [0u8; 65536];
+		loop {
+			let (length, from) = lossy.recv_from(&mut packet).await?;
+			if from == address {
+				return Ok::<_, anyhow::Error>(());
+			}
+			lossy.send_to(&packet[..length], address).await?;
+		}
+	};
+	tokio::pin!(dial);
+	tokio::select! {
+		_ = &mut dial => panic!("nobody answered this one"),
+		answered = tokio::time::timeout(Duration::from_secs(20), answered) => answered??,
+	}
+
+	let other = caller().await?;
+	tokio::time::timeout(
+		Duration::from_secs(10),
+		other.connect(to_alice(address), MESSAGING_ALPN),
+	)
+	.await
+	.map_err(|_| anyhow!("the lost handshake held up the next one"))??;
+	Ok(())
+}
+
 /// The state follows the last connection, not any single one, and a peer's own
 /// trouble is part of it.
 #[tokio::test]
@@ -1787,8 +1840,48 @@ async fn drops() -> Result<Drops> {
 }
 
 impl Drops {
-	/// Sends `path`, accepts it and returns once `bytes` of it arrived.
-	async fn send_until(&self, path: &std::path::Path, bytes: u64) -> Result<Value> {
+	/// Makes `folder` the one that receives Bob's drops.
+	async fn receive_in(&self, folder: &std::path::Path) -> Result<()> {
+		rpc(
+			&self.bob.core,
+			"action:config.app.update.input",
+			json!({ "wingdrop_destination": folder }),
+		)
+		.await?;
+		Ok(())
+	}
+
+	/// Sends `path` and checks that it fails with `cause`, and that Bob is not
+	/// asked.
+	async fn refused(&self, path: &std::path::Path, cause: &str) -> Result<()> {
+		let job = send_drop(&self.alice, self.library, self.bob_id, path).await?;
+		let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+		let sent = loop {
+			// An earlier drop may be the newest one until the job starts.
+			let sent = outgoing_in_state(&self.alice.core, "failed").await?;
+			if sent["job_id"] == job["id"] {
+				break sent;
+			}
+			anyhow::ensure!(
+				tokio::time::Instant::now() < deadline,
+				"{path:?} did not fail"
+			);
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		};
+		assert_eq!(sent["cause"], cause, "{sent}");
+		assert!(sent["reason"].as_str().is_some_and(|r| !r.is_empty()));
+		let received = rpc(
+			&self.bob.core,
+			"query:network.wingdrop.incoming",
+			Value::Null,
+		)
+		.await?;
+		assert_eq!(received, json!([]));
+		Ok(())
+	}
+
+	/// Sends `path` and accepts it. Returns the ID of the drop.
+	async fn send_and_accept(&self, path: &std::path::Path) -> Result<Value> {
 		let name = path.file_name().unwrap().to_str().unwrap();
 		send_drop(&self.alice, self.library, self.bob_id, path).await?;
 		let offer = incoming_in_state(&self.bob.core, "pending", name).await?;
@@ -1798,6 +1891,13 @@ impl Drops {
 			json!({ "drop_id": offer["offer"]["id"], "accept": true }),
 		)
 		.await?;
+		Ok(offer["offer"]["id"].clone())
+	}
+
+	/// Sends `path`, accepts it and returns once `bytes` of it arrived.
+	async fn send_until(&self, path: &std::path::Path, bytes: u64) -> Result<Value> {
+		let name = path.file_name().unwrap().to_str().unwrap();
+		self.send_and_accept(path).await?;
 		loop {
 			let drop = incoming_in_state(&self.bob.core, "receiving", name).await?;
 			if drop["received_bytes"].as_u64() >= Some(bytes) {
@@ -1905,5 +2005,40 @@ async fn a_paused_drop_refuses_a_file_that_changed() -> Result<()> {
 	let received = incoming_in_state(&drops.bob.core, "cancelled", "draft.bin").await?;
 	assert_eq!(received["cause"], "source_changed");
 	assert_eq!(std::fs::read_dir(drops.inbox.path())?.count(), 0);
+	Ok(())
+}
+
+/// A server nobody looks at must not keep a sender waiting for an answer that
+/// cannot be given.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drop_that_cannot_be_stored_is_refused_before_anybody_answers() -> Result<()> {
+	let drops = drops().await?;
+	let status = rpc(&drops.bob.core, "query:core.status", Value::Null).await?;
+	let folder = &status["wingdrop"];
+	assert_eq!(folder["path"], json!(drops.inbox.path()));
+	assert_eq!(folder["source"], "settings");
+	assert_eq!(folder["lost_with_container"], false);
+	let free = folder["free_bytes"]
+		.as_u64()
+		.ok_or_else(|| anyhow!("no free space in {folder}"))?;
+
+	// One byte more than the disk holds, without writing it.
+	let large = drops.outbox.path().join("large.bin");
+	std::fs::File::create(&large)?.set_len(free + 1)?;
+	drops.refused(&large, "no_space").await?;
+
+	let small = drops.outbox.path().join("small.txt");
+	std::fs::write(&small, "hello")?;
+	let in_the_way = drops.bob._dir.path().join("in-the-way");
+	std::fs::write(&in_the_way, b"")?;
+	drops.receive_in(&in_the_way).await?;
+	drops.refused(&small, "not_writable").await?;
+	let status = rpc(&drops.bob.core, "query:core.status", Value::Null).await?;
+	assert_eq!(status["wingdrop"]["state"], "not_writable");
+
+	// With the folder back, the same file is offered as usual.
+	drops.receive_in(drops.inbox.path()).await?;
+	drops.send_and_accept(&small).await?;
+	incoming_in_state(&drops.bob.core, "completed", "small.txt").await?;
 	Ok(())
 }

@@ -35,6 +35,30 @@ docker exec wingdrive wing --data-dir /data status
 docker exec wingdrive wing --data-dir /data network devices
 ```
 
+The compose file gives the server's daemon a port of its own (`WING_DAEMON_PORT`), and `wing` inside the container uses the same one.
+
+## Receive files with Wingdrop
+
+Files that paired devices send with Wingdrop go to `/data/Wingdrop`, on the volume. To receive into a folder of the host, mount it, let uid 1000 write there and name it in the compose file:
+
+```yaml
+    volumes:
+      - wingdrive-data:/data
+      - /mnt/storage/drops:/drops
+    environment:
+      WING_WINGDROP_DIR: /drops
+```
+
+A device you trust sends without anybody signed in. Any other offer waits up to 5 minutes for an answer in the web UI or on the command line:
+
+```bash
+docker exec wingdrive wing --data-dir /data network wingdrop pending
+docker exec wingdrive wing --data-dir /data network wingdrop accept <drop-id>
+docker exec wingdrive wing --data-dir /data network wingdrop trust <device-id>
+```
+
+When the folder is not writable or the disk is full, the server refuses the offer before anything is sent, and the sender sees why. `wing status` and Settings, Services show the folder and its free space, with a warning when it is inside the container and would be lost with it.
+
 ## Release archive
 
 Without a container runtime, use the `wing-server-<version>-linux-x86_64` archive from the [download page](/download/) (`.tar.gz`, `.tar.xz` or `.zip`). It holds `bin/wing-server`, the `bin/wing` CLI and the FFmpeg and libheif libraries they load in `lib/wingdrive/`, and needs glibc 2.39 or newer.
@@ -84,6 +108,8 @@ sudo systemctl enable --now wingdrive
 | `WING_AUTH` | Basic auth users, `user1:pass1,user2:pass2`. `disabled` turns auth off (not recommended on a network). |
 | `DATA_DIR` | Where libraries, thumbnails and logs live. Always set it in production. |
 | `PORT` / `--port` | HTTP port, 8080 by default. |
+| `WING_WINGDROP_DIR` | Folder for files received with Wingdrop, while the settings name none. `/data/Wingdrop` in the container. |
+| `WING_DAEMON_PORT` | Loopback port of the server's daemon, 6969 by default, for `wing-server` and `wing`. |
 
 > The server refuses to start without `WING_AUTH` unless you disable authentication explicitly. This prevents accidentally exposing your libraries.
 

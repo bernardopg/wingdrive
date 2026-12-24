@@ -369,6 +369,8 @@
 	"Waiting for {{name}} to accept": "Waiting for {{name}} to accept",
 	"Could not reach {{name}}": "Could not reach {{name}}",
 	"{{name}} no longer has this phone paired": "{{name}} no longer has this phone paired",
+	"{{name}} cannot save files in its folder": "{{name}} cannot save files in its folder",
+	"{{name}} does not have enough free space for these files": "{{name}} does not have enough free space for these files",
 	"{{name}} is not receiving files": "{{name}} is not receiving files",
 	"Networking is off on this phone": "Networking is off on this phone",
 	"Not every file reached {{name}}": "Not every file reached {{name}}",

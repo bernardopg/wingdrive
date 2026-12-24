@@ -51,6 +51,10 @@ pub enum WingdropCause {
 	TurnedOff,
 	/// The receiving device refused the offer or a file
 	Refused,
+	/// The receiving device cannot write to its folder for received files
+	NotWritable,
+	/// The files do not fit on the receiving device
+	NoSpace,
 	/// A file could not be read, sent or stored
 	TransferFailed,
 	/// The files that arrived are not the ones that were offered

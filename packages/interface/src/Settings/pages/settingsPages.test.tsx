@@ -4,6 +4,8 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, type ReactElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
+import type {WingdropFolder} from '@wingdrive/ts-client';
+
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({url: 'http://localhost/'});
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,12 +27,14 @@ const libraryConfig = {
 	auto_track_external_volumes: false
 };
 
+let wingdropFolder: WingdropFolder | null = null;
+
 // Bun module mocks leak into other test files, so keep the real exports and override only these
 const actualContext = await import('../../contexts/WingDriveContext');
 mock.module('../../contexts/WingDriveContext', () => ({
 	...actualContext,
 	useCoreQuery: ({type}: {type: string}) => ({
-		data: type === 'network.status' ? {running: false} : type === 'network.wingdrop.peers' ? [] : appConfig,
+		data: type === 'network.status' ? {running: false} : type === 'core.status' ? {wingdrop: wingdropFolder} : type === 'network.wingdrop.peers' ? [] : appConfig,
 		refetch: () => {}
 	}),
 	useCoreMutation: () => mutation,
@@ -112,6 +116,30 @@ describe('settings pages only offer settings with an effect', () => {
 			html = render(<ServicesSettings />);
 			expect(autoMountSwitch(html)).toContain('disabled');
 		} finally {
+			delete config.services;
+		}
+	});
+
+	it('says whether the folder for received files can take them', () => {
+		const config = appConfig as Record<string, unknown>;
+		config.services = {networking_enabled: true};
+		const page = (folder: Partial<WingdropFolder> | null) => {
+			wingdropFolder = folder && {
+				path: '/data/Wingdrop', source: 'environment', state: 'ready', free_bytes: 5 * 1024 ** 3, lost_with_container: false, ...folder
+			};
+			return render(<ServicesSettings />);
+		};
+		try {
+			const ready = page({});
+			expect(ready).toMatch(/\/data\/Wingdrop: 5(\.0+)? GB free/);
+			expect(ready).not.toContain('is inside the container');
+			expect(page({free_bytes: null})).not.toContain('/data/Wingdrop');
+			expect(page({state: 'low_space', free_bytes: 1024 ** 2})).toMatch(/Only 1(\.0+)? MB left in \/data\/Wingdrop/);
+			expect(page({state: 'not_writable'})).toContain('WingDrive cannot write to /data/Wingdrop, so offers are refused.');
+			expect(page({lost_with_container: true})).toContain('/data/Wingdrop is inside the container.');
+			expect(page(null)).not.toContain('/data/Wingdrop');
+		} finally {
+			wingdropFolder = null;
 			delete config.services;
 		}
 	});
