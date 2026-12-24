@@ -19,6 +19,7 @@ describe('cancelReason', () => {
 		['receiver_cancelled', 'Cancelled by the receiving device', null],
 		['unreachable', 'The connection was lost', 'the other device stopped responding'],
 		['not_paired', 'The devices are no longer paired', 'the devices are no longer paired'],
+		['source_changed', 'The files changed while the drop was paused', 'the files changed on the other device'],
 		['transfer_failed', 'Sending a.pdf failed', 'the other device could not send a file'],
 		['other', 'No data for 30 minutes', 'No data for 30 minutes'],
 		[null, undefined, null]
@@ -32,7 +33,7 @@ describe('describeSentDrop', () => {
 		describeSentDrop({device_name: 'Phone', cause: null, reason: null, ...fields} as WingdropOutgoing);
 
 	test('has nothing to explain while a drop runs, when it arrived, or when it was cancelled here', () => {
-		for (const state of ['offering', 'waiting', 'sending', 'completed'] as const) expect(drop({state})).toBeNull();
+		for (const state of ['offering', 'waiting', 'sending', 'paused', 'completed'] as const) expect(drop({state})).toBeNull();
 		expect(drop({state: 'cancelled', cause: 'sender_cancelled'})).toBeNull();
 	});
 
@@ -44,6 +45,7 @@ describe('describeSentDrop', () => {
 		[{state: 'failed', cause: 'refused', reason: 'disk full'}, 'Phone refused the files: disk full'],
 		[{state: 'failed', cause: 'transfer_failed', reason: 'a.pdf: Protocol error: no space left'}, 'Could not send a.pdf to Phone: no space left'],
 		[{state: 'failed', cause: 'transfer_failed', reason: 'Nothing to send'}, 'Nothing to send'],
+		[{state: 'failed', cause: 'source_changed', reason: 'a.pdf changed while the drop was paused'}, 'The files changed while the drop was paused, so it stopped. Send them again.'],
 		[{state: 'failed', cause: 'networking_off', reason: 'networking is not running'}, 'Networking is off on this device. Turn it on in Settings, Services.'],
 		[{state: 'failed', cause: 'other', reason: null}, 'The transfer failed without giving a reason']
 	] as [Partial<WingdropOutgoing>, string][])('%j', (fields, shown) => {

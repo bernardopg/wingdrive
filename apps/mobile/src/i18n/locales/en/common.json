@@ -373,6 +373,8 @@
 	"Networking is off on this phone": "Networking is off on this phone",
 	"Not every file reached {{name}}": "Not every file reached {{name}}",
 	"The files were sent, but {{name}} did not confirm them": "The files were sent, but {{name}} did not confirm them",
+	"Paused until {{name}} is back": "Paused until {{name}} is back",
+	"The files changed while the transfer was paused. Send them again.": "The files changed while the transfer was paused. Send them again.",
 	"Reaching {{name}}…": "Reaching {{name}}…",
 	"Received": "Received",
 	"Delivered": "Delivered",

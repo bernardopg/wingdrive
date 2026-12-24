@@ -419,6 +419,15 @@ impl CoreAction for WingdropTrustAction {
 			wingdrop::forget_device(&context, device_id).await;
 			return Err(not_paired());
 		}
+		if !auto_accept {
+			// Nobody agreed to what still arrives under that trust.
+			let reason = Some(wingdrop::CANCELLED_BY_RECEIVER.to_string());
+			for drop_id in context.wingdrop.auto_accepted(device_id) {
+				if wingdrop::cancel(&context, drop_id, reason.clone()).await {
+					wingdrop::notify_cancelled(&context, device_id, drop_id, reason.clone());
+				}
+			}
+		}
 		tracing::info!(%device_id, auto_accept, "Changed whether a device may skip the Wingdrop prompt");
 		context.events.emit(Event::WingdropTrustChanged {
 			device_id,

@@ -101,8 +101,8 @@ Accepting an offer, by hand or on arrival, gives the sender these rights and no 
   already there is never replaced.
 - It writes no more files or bytes than it offered for each item.
 - Paths that leave the reserved folder, and links inside it, are refused.
-- Its rights end when the drop finishes, is cancelled, or receives nothing for 30 minutes. An unanswered offer
-  expires after 5 minutes.
+- Its rights end when the drop finishes, is cancelled, or receives nothing for 24 hours. A sender on version 3.17 or
+  older cannot continue a drop and gets 30 minutes. An unanswered offer expires after 5 minutes.
 
 If every file was verified but the final message never arrives, the receiver keeps the files and reports
 completion after one minute of silence. Unpairing also preserves those files. The missing message can still
@@ -115,6 +115,32 @@ answer like any other. The same happens when the drop would leave less than abou
 One device can have 64 drops, 20,000 items and 16 TiB waiting or arriving at once. Trusting it does not raise
 these limits.
 
+### Continue after a lost connection
+
+An accepted drop goes on by itself after a network change, a crash or a restart of either device. Nobody is asked
+again, and files that arrived are not sent again. Both devices show the drop as `paused` meanwhile: the receiver
+after 10 seconds without data, the sender when its connection ends, which takes up to 30 seconds.
+
+1. The receiver keeps the partial file beside its destination. A journal in `<data dir>/wingdrop/incoming` names the
+   reserved destinations, the partial files and the files that arrived.
+2. The sender tries to reach the receiver after 2, 5, 10, 30 and then every 60 seconds, and at once when the device
+   connects.
+3. It asks for the state of the next file with `Resume`. The receiver answers `ResumeFrom` with an offset, a multiple
+   of 64 KiB, and the BLAKE3 digest of up to 1 MiB before it.
+4. The sender compares that digest with its own file and sends the rest. A different digest starts the file again
+   from the beginning.
+
+At most 64 KiB of the stored data is sent twice, plus what was on its way when the connection broke. The digest of
+the whole file still decides whether it is kept.
+
+A drop continues only with the files that were offered. When the name, size or modification time of one of them
+changed, both devices end the drop with the cause `source_changed`. Unpairing ends it at once. After 24 hours
+without the other device, each side gives up; the receiver then removes the partial files and releases the reserved
+names, also when it was turned off at that moment.
+
+`OfferReceived` carries `can_resume`. Without it, the receiver runs an older version and a lost connection ends the
+drop, as before.
+
 ### Follow a drop
 
 The receiving device sends the events `WingdropOffered`, `WingdropUpdated` and `WingdropTrustChanged`, and the
@@ -123,7 +149,7 @@ suspended reads the same state from two queries: `network.wingdrop.incoming` for
 `network.wingdrop.outgoing` for drops from it. Each lists the active drops and the last 50 that ended since the
 daemon started. `WingdropOffered` carries `auto_accepted: true` when there is nothing to ask.
 
-A sent drop is `offering`, `waiting` or `sending`, and then `completed`, `declined`, `expired`, `cancelled` or
+A sent drop is `offering`, `waiting`, `sending` or `paused`, and then `completed`, `declined`, `expired`, `cancelled` or
 `failed`. While it waits, `expires_at` says when the receiver gives up, on the clock of the sending device. The
 receiver decides that moment and tells the sender. `sent_bytes` stays zero until the receiver accepts.
 
@@ -139,6 +165,7 @@ A drop that ended without delivering has the same `cause` on both devices:
 | `turned_off` | Wingdrop is off on the receiving device |
 | `refused` | The receiver refused the offer |
 | `transfer_failed` | A file could not be read, sent or stored |
+| `source_changed` | A file changed on the sending device while the drop was paused |
 | `incomplete` | The files that arrived are not the ones offered |
 | `unconfirmed` | Every file was sent, but the receiver did not confirm the drop |
 

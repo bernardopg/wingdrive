@@ -138,6 +138,13 @@ describe('sending with Wingdrop', () => {
 		await run(() => daemon.emit({WingdropSendUpdated: {drop}}));
 		await waitForText('Sending… 25%');
 
+		// It stands still until the phone is back, and can still be stopped.
+		Object.assign(drop, {state: 'paused'});
+		await run(() => daemon.emit({WingdropSendUpdated: {drop}}));
+		await waitForText('Paused at 25%');
+		expect(allByRole('progressbar', 'Sending to Phone')[0]?.getAttribute('aria-valuenow')).toBe('25');
+		expect(button('Cancel sending to Phone')).toBeTruthy();
+
 		Object.assign(drop, {state: 'cancelled', cause: 'receiver_cancelled'});
 		await run(() => daemon.emit({WingdropSendUpdated: {drop}}));
 		await waitForText('Phone stopped the transfer');

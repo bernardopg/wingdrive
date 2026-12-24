@@ -20,16 +20,19 @@
 //! 3. Sender pushes every file to its destination, then sends `Finished`
 //!    with the empty folders to create; `Cancelled` from either side stops
 //!    the drop and the receiver removes what the drop wrote.
+//!
+//! A lost connection only pauses an accepted drop, see [`resume`].
 
 mod destination;
 mod outgoing;
+pub mod resume;
 pub mod trust;
 
 pub use destination::{check_destination, watch_destination};
 use outgoing::{known_cause, Outgoing, NETWORKING_OFF, NO_LONGER_PAIRED, STOPPED_RESPONDING};
 pub use outgoing::{
 	StopSignal, WingdropCause, WingdropOutgoing, WingdropOutgoingState, CANCELLED_BY_RECEIVER,
-	CANCELLED_BY_SENDER, NO_ANSWER,
+	CANCELLED_BY_SENDER, DECLINED, NO_ANSWER, SOURCE_CHANGED,
 };
 pub(crate) use outgoing::{TURNED_OFF, UNKNOWN_DEVICE};
 
@@ -37,7 +40,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -49,7 +52,8 @@ use crate::infra::event::{Event, EventBus};
 /// How long an offer waits for an answer before it expires on both sides.
 pub const OFFER_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// An accepted drop that receives no data for this long is abandoned.
+/// An accepted drop that receives no data for this long is abandoned, when its
+/// sender cannot continue it. See [`resume::PAUSED_TTL`] for the others.
 const ACCEPTED_IDLE_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// Give Finished a chance to supply the empty directory list before sealing verified files.
@@ -119,6 +123,10 @@ pub struct WingdropOffer {
 	/// to ask. Set by the receiver, whatever the sender claims.
 	#[serde(default)]
 	pub auto_accepted: bool,
+	/// Whether the sender continues the drop after a lost connection or a
+	/// restart. Versions up to 3.17 do not.
+	#[serde(default)]
+	pub resumable: bool,
 }
 
 /// What became of a drop, as clients see it.
@@ -126,6 +134,10 @@ pub struct WingdropOffer {
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum WingdropStatus {
 	Accepted,
+	/// The sender is out of reach; the drop continues when it is back
+	Paused,
+	/// Files arrive again
+	Resumed,
 	Declined,
 	Expired,
 	Cancelled {
@@ -154,6 +166,8 @@ pub enum WingdropIncomingState {
 	/// Waiting for an answer on this device
 	Pending,
 	Receiving,
+	/// Accepted, and waiting for the sender to come back
+	Paused,
 	Completed,
 	Declined,
 	Expired,
@@ -189,6 +203,12 @@ pub enum WingdropMessage {
 		/// clocks of two devices differ. 3.17 does not send it.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		expires_in_secs: Option<u64>,
+		/// Whether this receiver answers [`WingdropMessage::Resume`]
+		#[serde(default)]
+		can_resume: bool,
+		/// The decision again, when the drop was accepted before
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		destinations: Option<Vec<String>>,
 	},
 	/// One destination per offered item when accepted
 	Decision {
@@ -204,6 +224,26 @@ pub enum WingdropMessage {
 	Cancelled {
 		drop_id: Uuid,
 		reason: Option<String>,
+	},
+	/// Asks where the next transfer of a file of an accepted drop has to
+	/// start. Whatever still writes the file is over
+	Resume {
+		drop_id: Uuid,
+		/// Where it goes, as in the transfer of the file
+		path: String,
+		size: u64,
+		/// Send all of it again, dropping what is there
+		restart: bool,
+	},
+	ResumeFrom {
+		drop_id: Uuid,
+		/// Bytes from the start of the file that are there
+		offset: u64,
+		/// Digest of the bytes right before `offset`, see
+		/// [`resume::digest_before`]
+		digest: Option<String>,
+		/// The whole file is there and verified
+		landed: bool,
 	},
 	Ack {
 		drop_id: Uuid,
@@ -241,9 +281,12 @@ enum IncomingStatus {
 #[derive(Debug)]
 struct Receiving {
 	destinations: Vec<PathBuf>,
-	last_activity: Instant,
+	/// On the wall clock, as it has to outlive the process
+	last_activity: SystemTime,
 	/// One per offered item
 	items: Vec<ReceivedItem>,
+	/// Whether clients heard that this drop is paused
+	paused: bool,
 }
 
 #[derive(Debug, Default)]
@@ -259,6 +302,38 @@ struct ReceivedFile {
 	received: u64,
 	/// Verified and at its destination
 	landed: bool,
+	/// Where it is written until then
+	partial: Option<PathBuf>,
+	/// Where the next transfer continues the partial
+	resume_at: Option<u64>,
+	/// Whether a transfer writes it now
+	open: bool,
+	/// Counts the times the sender started over, so a transfer it gave up on
+	/// cannot write any more
+	attempt: u32,
+}
+
+impl ReceivedFile {
+	fn new(size: u64) -> Self {
+		Self {
+			size,
+			received: 0,
+			landed: false,
+			partial: None,
+			resume_at: None,
+			open: false,
+			attempt: 0,
+		}
+	}
+
+	/// Returns the partial it does not need any more.
+	fn land(&mut self) -> Option<PathBuf> {
+		self.landed = true;
+		self.received = self.size;
+		self.open = false;
+		self.resume_at = None;
+		self.partial.take()
+	}
 }
 
 enum EndReason {
@@ -268,6 +343,28 @@ enum EndReason {
 }
 
 impl Receiving {
+	fn idle(&self) -> Duration {
+		self.last_activity.elapsed().unwrap_or_default()
+	}
+
+	/// How long the drop is kept without data.
+	fn ttl(&self, offer: &WingdropOffer) -> Duration {
+		if offer.resumable {
+			resume::PAUSED_TTL
+		} else {
+			ACCEPTED_IDLE_TTL
+		}
+	}
+
+	/// Nothing arrives, and no transfer is open that could still bring more.
+	fn is_paused(&self) -> bool {
+		self.idle() >= resume::PAUSE_AFTER
+			&& !self
+				.items
+				.iter()
+				.any(|item| item.files.values().any(|file| file.open))
+	}
+
 	fn complete(&self, offer: &WingdropOffer) -> bool {
 		offer.items.iter().zip(&self.items).all(|(item, got)| {
 			got.files.len() as u64 == item.file_count
@@ -310,6 +407,8 @@ impl Receiving {
 struct Incoming {
 	offer: WingdropOffer,
 	status: IncomingStatus,
+	/// The pairing it was offered under
+	pairing_id: Option<String>,
 }
 
 impl Incoming {
@@ -319,7 +418,11 @@ impl Incoming {
 				(WingdropIncomingState::Pending, Vec::new(), 0, 0)
 			}
 			IncomingStatus::Accepted(receiving) => (
-				WingdropIncomingState::Receiving,
+				if self.offer.resumable && receiving.is_paused() {
+					WingdropIncomingState::Paused
+				} else {
+					WingdropIncomingState::Receiving
+				},
 				path_strings(&receiving.destinations),
 				receiving.received_files(),
 				receiving.received_bytes(),
@@ -352,6 +455,8 @@ pub struct WingdropState {
 	/// there is refused even when the folder is also a library location
 	revoked: Mutex<VecDeque<(Uuid, PathBuf, Instant)>>,
 	sweeping: AtomicBool,
+	/// Where accepted drops are written down, once a data directory is known
+	journal_dir: OnceLock<PathBuf>,
 	time_to_answer: OnceLock<Duration>,
 }
 
@@ -382,6 +487,8 @@ pub struct WriteGrant {
 	pub destination: PathBuf,
 	/// Where the file goes, with the separators of this device
 	pub path: PathBuf,
+	/// Which attempt at the file this is
+	attempt: u32,
 }
 
 /// A drop that ended without anyone asking for it.
@@ -565,6 +672,7 @@ impl WingdropState {
 			Incoming {
 				offer: offer.clone(),
 				status: IncomingStatus::Pending,
+				pairing_id: None,
 			},
 		);
 		Ok(offer)
@@ -659,15 +767,15 @@ impl WingdropState {
 		drop_id: Uuid,
 		root: &Path,
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
-		self.accept_leaving(drop_id, root, 0)
+		self.accept_as(drop_id, root, false)
 	}
 
-	/// [`Self::accept`], failing unless `spare_bytes` stay free afterwards.
-	fn accept_leaving(
+	/// [`Self::accept`]. When nobody was asked, some space has to stay free.
+	fn accept_as(
 		&self,
 		drop_id: Uuid,
 		root: &Path,
-		spare_bytes: u64,
+		automatic: bool,
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
 		let (sender, items, required_bytes) = {
 			let mut incoming = self.incoming.lock().unwrap();
@@ -699,7 +807,11 @@ impl WingdropState {
 				drop.offer
 					.total_bytes
 					.saturating_add(outstanding)
-					.saturating_add(spare_bytes),
+					.saturating_add(if automatic {
+						AUTO_ACCEPT_SPARE_BYTES
+					} else {
+						0
+					}),
 			)
 		};
 
@@ -710,11 +822,18 @@ impl WingdropState {
 		let drop = incoming.get_mut(&drop_id);
 		let destinations = match (reserved, drop) {
 			(Ok(destinations), Some(drop)) => {
+				drop.offer.auto_accepted = automatic;
 				drop.status = IncomingStatus::Accepted(Receiving {
 					destinations: destinations.clone(),
-					last_activity: Instant::now(),
+					last_activity: SystemTime::now(),
 					items: items.iter().map(|_| ReceivedItem::default()).collect(),
+					paused: false,
 				});
+				self.note_accepted(
+					drop.offer.clone(),
+					destinations.clone(),
+					drop.pairing_id.clone(),
+				);
 				destinations
 			}
 			(Ok(destinations), None) => {
@@ -788,16 +907,34 @@ impl WingdropState {
 		}))
 	}
 
-	/// Counts bytes that arrived for a granted file. They keep the drop alive,
-	/// however long one file takes. Fails once the drop ended.
-	pub fn record_bytes(&self, grant: &WriteGrant, bytes: u64) -> Result<(), WingdropError> {
-		self.with_file(grant, |receiving, index| {
-			receiving.last_activity = Instant::now();
-			if let Some(file) = receiving.items[index].files.get_mut(&grant.path) {
-				file.received = file.received.saturating_add(bytes).min(file.size);
+	/// Counts bytes that arrived for a granted file, starting at `offset`. They
+	/// keep the drop alive, however long one file takes. Fails once the drop
+	/// ended.
+	///
+	/// Bytes have to follow each other, so that the length of a partial says
+	/// how much of it is there.
+	pub fn record_bytes(
+		&self,
+		grant: &WriteGrant,
+		offset: u64,
+		bytes: u64,
+	) -> Result<(), WingdropError> {
+		self.with_file(grant, |file| {
+			if offset != file.received {
+				return Err(WingdropError::NotOffered(format!(
+					"{} has a gap at byte {}",
+					grant.path.display(),
+					file.received
+				)));
 			}
+			file.received = file.received.saturating_add(bytes).min(file.size);
 			Ok(())
-		})
+		})?
+	}
+
+	/// Whether a granted file may still be written.
+	pub fn check_grant(&self, grant: &WriteGrant) -> Result<(), WingdropError> {
+		self.with_file(grant, |_| ())
 	}
 
 	/// Takes the destination of a verified file right before it moves there.
@@ -806,7 +943,7 @@ impl WingdropState {
 	/// anything is already there. A top-level file was claimed when the drop
 	/// was accepted, and must still be the empty file made then.
 	pub fn claim_destination(&self, grant: &WriteGrant) -> Result<(), WingdropError> {
-		self.with_file(grant, |_, _| Ok(()))?;
+		self.check_grant(grant)?;
 		let failed = |e: std::io::Error| {
 			WingdropError::Destination(format!("{}: {e}", grant.path.display()))
 		};
@@ -832,20 +969,19 @@ impl WingdropState {
 	/// Records that a granted file is at its destination. Fails when the drop
 	/// ended meanwhile, and then the file must not stay.
 	pub fn file_landed(&self, grant: &WriteGrant) -> Result<(), WingdropError> {
-		self.with_file(grant, |receiving, index| {
-			receiving.last_activity = Instant::now();
-			if let Some(file) = receiving.items[index].files.get_mut(&grant.path) {
-				file.landed = true;
-				file.received = file.size;
-			}
-			Ok(())
-		})
+		let partial = self.with_any_attempt(grant, ReceivedFile::land)?;
+		self.note_landed(grant);
+		// Only there when the sender started the file over meanwhile.
+		if let Some(partial) = partial {
+			resume::remove_partial(&partial);
+		}
+		Ok(())
 	}
 
 	/// Removes what a granted file left at its destination when it could not
 	/// land there.
 	pub fn discard_file(&self, grant: &WriteGrant) {
-		let active = self.with_file(grant, |_, _| Ok(())).is_ok();
+		let active = self.with_any_attempt(grant, |_| ()).is_ok();
 		if active && grant.path == grant.destination {
 			// Still reserved for another attempt.
 			return;
@@ -863,10 +999,24 @@ impl WingdropState {
 		}
 	}
 
+	/// Changes a granted file and keeps its drop alive. Fails once the drop
+	/// ended or the sender started the file over.
 	fn with_file<T>(
 		&self,
 		grant: &WriteGrant,
-		act: impl FnOnce(&mut Receiving, usize) -> Result<T, WingdropError>,
+		act: impl FnOnce(&mut ReceivedFile) -> T,
+	) -> Result<T, WingdropError> {
+		self.with_any_attempt(grant, |file| {
+			(file.attempt == grant.attempt && !file.landed).then(|| act(file))
+		})?
+		.ok_or(WingdropError::UnknownDrop)
+	}
+
+	/// [`Self::with_file`], also for a transfer that is not the latest one.
+	fn with_any_attempt<T>(
+		&self,
+		grant: &WriteGrant,
+		act: impl FnOnce(&mut ReceivedFile) -> T,
 	) -> Result<T, WingdropError> {
 		let mut incoming = self.incoming.lock().unwrap();
 		let drop = incoming
@@ -878,7 +1028,12 @@ impl WingdropState {
 		let index = receiving
 			.item_of(&drop.offer.items, &grant.path)
 			.ok_or(WingdropError::UnknownDrop)?;
-		act(receiving, index)
+		let file = receiving.items[index]
+			.files
+			.get_mut(&grant.path)
+			.ok_or(WingdropError::UnknownDrop)?;
+		receiving.last_activity = SystemTime::now();
+		Ok(act(file))
 	}
 
 	/// Ends an accepted drop sent by `device_id`, creating its empty folders.
@@ -896,6 +1051,7 @@ impl WingdropState {
 				drop @ Incoming {
 					offer,
 					status: IncomingStatus::Accepted(receiving),
+					..
 				},
 			) if offer.from_device_id == device_id => {
 				if !receiving.complete(offer) {
@@ -907,6 +1063,7 @@ impl WingdropState {
 		};
 		incoming.remove(&drop_id);
 		std::mem::drop(incoming);
+		self.forget_journal(drop_id);
 		self.end(view, WingdropIncomingState::Completed, None);
 
 		for (index, relative) in empty_dirs.iter().take(MAX_EMPTY_DIRS) {
@@ -974,7 +1131,7 @@ impl WingdropState {
 		}
 		if !matches!(cause, EndReason::Explicit) {
 			if let IncomingStatus::Accepted(receiving) = &drop.status {
-				let elapsed = receiving.last_activity.elapsed();
+				let elapsed = receiving.idle();
 				if matches!(cause, EndReason::Idle) && elapsed < FINISH_GRACE {
 					return None;
 				}
@@ -986,10 +1143,11 @@ impl WingdropState {
 						unreachable!()
 					};
 					let paths = path_strings(&files.destinations);
+					self.forget_journal(drop_id);
 					self.end(view, WingdropIncomingState::Completed, None);
 					return Some(WingdropStatus::Completed { paths });
 				}
-				if matches!(cause, EndReason::Idle) && elapsed < ACCEPTED_IDLE_TTL {
+				if matches!(cause, EndReason::Idle) && elapsed < receiving.ttl(&drop.offer) {
 					return None;
 				}
 			} else if matches!(cause, EndReason::Idle) {
@@ -1019,6 +1177,8 @@ impl WingdropState {
 		);
 		if let IncomingStatus::Accepted(receiving) = cancelled.status {
 			remove_reserved(&receiving.destinations, &receiving.items);
+			// Last, so a crash in between still finds what is left to remove.
+			self.forget_journal(drop_id);
 		}
 		Some(WingdropStatus::cancelled(reason))
 	}
@@ -1091,16 +1251,29 @@ impl WingdropState {
 	/// receiving data. Returns them.
 	pub fn sweep(&self) -> Vec<Swept> {
 		let now = crate::timestamp::Timestamp::now();
-		let (mut expired, mut idle) = (Vec::new(), Vec::new());
+		let (mut expired, mut idle, mut changed) = (Vec::new(), Vec::new(), Vec::new());
 		{
 			let mut incoming = self.incoming.lock().unwrap();
-			for (id, drop) in incoming.iter() {
-				match &drop.status {
+			for (id, drop) in incoming.iter_mut() {
+				match &mut drop.status {
 					IncomingStatus::Pending if drop.offer.expires_at <= now => expired.push(*id),
-					IncomingStatus::Accepted(receiving)
-						if receiving.last_activity.elapsed() >= FINISH_GRACE =>
-					{
-						idle.push((*id, drop.offer.from_device_id))
+					IncomingStatus::Accepted(receiving) => {
+						let paused = drop.offer.resumable && receiving.is_paused();
+						if paused != receiving.paused {
+							receiving.paused = paused;
+							changed.push(Swept {
+								drop_id: *id,
+								device_id: drop.offer.from_device_id,
+								status: if paused {
+									WingdropStatus::Paused
+								} else {
+									WingdropStatus::Resumed
+								},
+							});
+						}
+						if receiving.idle() >= FINISH_GRACE {
+							idle.push((*id, drop.offer.from_device_id))
+						}
 					}
 					_ => {}
 				}
@@ -1130,6 +1303,7 @@ impl WingdropState {
 				status,
 			})
 		}))
+		.chain(changed)
 		.collect()
 	}
 
@@ -1170,9 +1344,14 @@ impl WingdropState {
 				let received = |expires_in_secs| WingdropMessage::OfferReceived {
 					drop_id,
 					expires_in_secs,
+					can_resume: true,
+					destinations: self.accepted_destinations(drop_id, from_device),
 				};
+				if let Some(ended) = self.ended_answer(drop_id, from_device) {
+					return (ended, None);
+				}
 				if self.is_known(drop_id, from_device) {
-					return (received(None), None);
+					return (received(self.time_left(drop_id)), None);
 				}
 				match self.receive_offer(offer, from_device, from_name) {
 					Ok(mut offer) => {
@@ -1239,26 +1418,79 @@ impl WingdropState {
 				self.resolve_outgoing(drop_id, from_device, WingdropDecision::Cancelled(reason));
 				(WingdropMessage::Ack { drop_id }, None)
 			}
+			WingdropMessage::Resume {
+				drop_id,
+				path,
+				size,
+				restart,
+			} => {
+				let reply = self
+					.resume_file(drop_id, from_device, &path, size, restart)
+					.unwrap_or_else(|error| {
+						self.ended_answer(drop_id, from_device)
+							.unwrap_or_else(|| rejected(drop_id, error))
+					});
+				(reply, None)
+			}
 			WingdropMessage::OfferReceived { drop_id, .. }
+			| WingdropMessage::ResumeFrom { drop_id, .. }
 			| WingdropMessage::Ack { drop_id }
 			| WingdropMessage::Rejected { drop_id, .. } => (WingdropMessage::Ack { drop_id }, None),
 		}
 	}
 
+	/// How a drop of `device_id` ended, for a sender that did not hear it.
+	fn ended_answer(&self, drop_id: Uuid, device_id: Uuid) -> Option<WingdropMessage> {
+		let ended = self.ended.lock().unwrap();
+		let drop = ended
+			.iter()
+			.find(|drop| drop.offer.id == drop_id && drop.offer.from_device_id == device_id)?;
+		let (reason, cause) = match drop.state {
+			WingdropIncomingState::Cancelled => (
+				drop.reason.clone().unwrap_or_default(),
+				drop.cause.unwrap_or(WingdropCause::Other),
+			),
+			WingdropIncomingState::Declined => (DECLINED.to_string(), WingdropCause::Refused),
+			WingdropIncomingState::Expired => (NO_ANSWER.to_string(), WingdropCause::NoAnswer),
+			_ => return None,
+		};
+		Some(WingdropMessage::Rejected {
+			drop_id,
+			reason,
+			cause: Some(cause),
+		})
+	}
+
+	/// Where an accepted drop of `device_id` goes.
+	fn accepted_destinations(&self, drop_id: Uuid, device_id: Uuid) -> Option<Vec<String>> {
+		let incoming = self.incoming.lock().unwrap();
+		let drop = incoming
+			.get(&drop_id)
+			.filter(|drop| drop.offer.from_device_id == device_id)?;
+		match &drop.status {
+			IncomingStatus::Accepted(receiving) => Some(path_strings(&receiving.destinations)),
+			_ => None,
+		}
+	}
+
+	/// Seconds left to answer a pending offer.
+	fn time_left(&self, drop_id: Uuid) -> Option<u64> {
+		let incoming = self.incoming.lock().unwrap();
+		let drop = incoming.get(&drop_id)?;
+		let left = drop.offer.expires_at - crate::timestamp::Timestamp::now();
+		matches!(drop.status, IncomingStatus::Pending)
+			.then(|| u64::try_from(left.whole_seconds()).unwrap_or(0))
+	}
+
 	/// Accepts an offer nobody has to answer. When that fails, on a full disk
 	/// for example, the offer stays pending and the user is asked.
 	fn accept_on_arrival(&self, drop_id: Uuid, root: &Path) -> Option<AutoAccepted> {
-		match self.accept_leaving(drop_id, root, AUTO_ACCEPT_SPARE_BYTES) {
-			Ok((device_id, destinations)) => {
-				if let Some(drop) = self.incoming.lock().unwrap().get_mut(&drop_id) {
-					drop.offer.auto_accepted = true;
-				}
-				Some(AutoAccepted {
-					device_id,
-					drop_id,
-					destinations,
-				})
-			}
+		match self.accept_as(drop_id, root, true) {
+			Ok((device_id, destinations)) => Some(AutoAccepted {
+				device_id,
+				drop_id,
+				destinations,
+			}),
 			Err(error) => {
 				tracing::warn!(%drop_id, %error, "Could not auto-accept a Wingdrop offer");
 				None
@@ -1271,6 +1503,8 @@ fn rejected(drop_id: Uuid, error: WingdropError) -> WingdropMessage {
 	let reason = error.to_string();
 	let cause = match error {
 		WingdropError::Incomplete => WingdropCause::Incomplete,
+		// It gave up on the sender, or lost its data.
+		WingdropError::UnknownDrop => WingdropCause::Unreachable,
 		_ => WingdropCause::Refused,
 	};
 	WingdropMessage::Rejected {
@@ -1297,7 +1531,8 @@ fn grant_file(
 			};
 			let index = receiving.item_of(&drop.offer.items, &path)?;
 			let claimed = claim_file(receiving, &drop.offer.items[index], index, &path, size);
-			Some(claimed.map(|()| WriteGrant {
+			Some(claimed.map(|attempt| WriteGrant {
+				attempt,
 				drop_id: *drop_id,
 				destination: receiving.destinations[index].clone(),
 				path: path.clone(),
@@ -1312,7 +1547,7 @@ fn claim_file(
 	index: usize,
 	path: &Path,
 	size: u64,
-) -> Result<(), WingdropError> {
+) -> Result<u32, WingdropError> {
 	let refuse = |why: &str| {
 		Err(WingdropError::NotOffered(format!(
 			"{} {why}",
@@ -1349,16 +1584,21 @@ fn claim_file(
 		Some(total) if total <= item.size => received.claimed_bytes = total,
 		_ => return refuse("is larger than offered"),
 	}
-	received.files.insert(
-		path.to_path_buf(),
-		ReceivedFile {
-			size,
-			received: 0,
-			landed: false,
-		},
-	);
-	receiving.last_activity = Instant::now();
-	Ok(())
+	let file = received
+		.files
+		.entry(path.to_path_buf())
+		.or_insert_with(|| ReceivedFile::new(size));
+	if file.size != size {
+		// Another file than the partial is of.
+		file.resume_at = None;
+	}
+	file.size = size;
+	file.received = 0;
+	file.open = false;
+	file.attempt += 1;
+	let attempt = file.attempt;
+	receiving.last_activity = SystemTime::now();
+	Ok(attempt)
 }
 
 /// An offer accepted on arrival; its decision still has to reach the sender.
@@ -1463,6 +1703,13 @@ pub async fn confirm_accepted(
 				tracing::debug!(%drop_id, %reason, "Retrying a Wingdrop decision");
 				tokio::time::sleep(*wait).await;
 			}
+			// Its sender offers the drop again when it is back, and then learns
+			// that it was accepted.
+			(SendError::Unreachable(_), None)
+				if !gone && context.wingdrop.is_resumable(drop_id) =>
+			{
+				return Ok(());
+			}
 			_ => {
 				let reason = Some(format!("Could not answer the sending device: {error}"));
 				cancel(context, drop_id, reason).await;
@@ -1470,6 +1717,28 @@ pub async fn confirm_accepted(
 			}
 		}
 	}
+}
+
+/// Waits between attempts to tell a sender its offer was accepted on arrival.
+const DECISION_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(8)];
+
+/// Tells the sender an offer was accepted, on arrival or before a restart. The
+/// sender waits for it with nobody watching this device, so a lost connection
+/// is tried again.
+pub fn spawn_send_decision(context: Arc<crate::context::CoreContext>, auto: AutoAccepted) {
+	tokio::spawn(async move {
+		if let Err(error) = confirm_accepted(
+			&context,
+			auto.device_id,
+			auto.drop_id,
+			&auto.destinations,
+			&DECISION_RETRIES,
+		)
+		.await
+		{
+			tracing::warn!(drop_id = %auto.drop_id, %error, "Could not send an automatic Wingdrop decision");
+		}
+	});
 }
 
 /// Tells the sender of `drop_id` whether it was accepted, and where to.
@@ -1543,6 +1812,20 @@ pub async fn cancel(
 		emit_status(&context.events, drop_id, WingdropStatus::cancelled(reason));
 	}
 	cancelled
+}
+
+/// Takes up the drops an earlier process had accepted, once at startup.
+pub async fn restore(context: &Arc<crate::context::CoreContext>) {
+	let (state, data_dir) = (context.wingdrop.clone(), context.data_dir.clone());
+	if let Err(error) = tokio::task::spawn_blocking(move || state.restore(&data_dir)).await {
+		tracing::warn!(%error, "Could not restore the Wingdrops that were arriving");
+	}
+	for accepted in context.wingdrop.unconfirmed() {
+		spawn_send_decision(context.clone(), accepted);
+	}
+	if context.wingdrop.has_incoming() {
+		spawn_sweeper(context);
+	}
 }
 
 /// Watches the drops being received until there are none, ending the ones
@@ -1687,6 +1970,7 @@ fn reserve(root: &Path, name: &str, is_dir: bool) -> std::io::Result<PathBuf> {
 /// reserved, and the folders this leaves empty. Anything else in those
 /// folders was put there by someone else and stays.
 fn remove_reserved(destinations: &[PathBuf], items: &[ReceivedItem]) {
+	resume::remove_partials(items);
 	let remove_file = |path: &Path| {
 		if let Err(error) = std::fs::remove_file(path) {
 			if error.kind() != std::io::ErrorKind::NotFound {
@@ -1782,7 +2066,7 @@ pub(crate) mod tests {
 		offer(vec![file])
 	}
 
-	fn offer(items: Vec<WingdropItem>) -> WingdropOffer {
+	pub(crate) fn offer(items: Vec<WingdropItem>) -> WingdropOffer {
 		WingdropOffer {
 			id: Uuid::new_v4(),
 			from_device_id: Uuid::nil(),
@@ -1792,10 +2076,11 @@ pub(crate) mod tests {
 			file_count: 0,
 			expires_at: crate::timestamp::Timestamp::now(),
 			auto_accepted: true,
+			resumable: false,
 		}
 	}
 
-	fn item(name: &str, is_dir: bool) -> WingdropItem {
+	pub(crate) fn item(name: &str, is_dir: bool) -> WingdropItem {
 		WingdropItem {
 			name: name.into(),
 			is_dir,
@@ -1804,7 +2089,7 @@ pub(crate) mod tests {
 		}
 	}
 
-	fn folder(name: &str, size: u64, file_count: u64) -> WingdropItem {
+	pub(crate) fn folder(name: &str, size: u64, file_count: u64) -> WingdropItem {
 		WingdropItem {
 			name: name.into(),
 			is_dir: true,
@@ -1839,7 +2124,7 @@ pub(crate) mod tests {
 			.begin_file(sender, path, size)
 			.expect("the path belongs to a drop")?;
 		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-		state.record_bytes(&grant, size)?;
+		state.record_bytes(&grant, 0, size)?;
 		state.claim_destination(&grant)?;
 		std::fs::write(&grant.path, content).unwrap();
 		state.file_landed(&grant)
@@ -2185,7 +2470,7 @@ pub(crate) mod tests {
 		assert_eq!(state.file_landed(&grant), Err(WingdropError::UnknownDrop));
 		state.discard_file(&grant);
 		assert!(!dests[0].exists());
-		assert!(state.record_bytes(&grant, 1).is_err());
+		assert!(state.record_bytes(&grant, 0, 1).is_err());
 	}
 
 	#[test]
@@ -2418,7 +2703,7 @@ pub(crate) mod tests {
 					let mut drops = state.incoming.lock().unwrap();
 					if let IncomingStatus::Accepted(files) = &mut drops.get_mut(&id).unwrap().status
 					{
-						files.last_activity = Instant::now().checked_sub(FINISH_GRACE).unwrap();
+						files.last_activity = SystemTime::now() - FINISH_GRACE;
 					}
 				}
 				state.sweep()
@@ -2455,7 +2740,7 @@ pub(crate) mod tests {
 			.unwrap();
 		assert!(state.sweep().is_empty());
 
-		let long_ago = Instant::now().checked_sub(ACCEPTED_IDLE_TTL).unwrap();
+		let long_ago = SystemTime::now() - ACCEPTED_IDLE_TTL;
 		{
 			let mut incoming = state.incoming.lock().unwrap();
 			incoming.get_mut(&o.id).unwrap().offer.expires_at = crate::timestamp::Timestamp::now();
@@ -2468,7 +2753,7 @@ pub(crate) mod tests {
 			}
 		}
 		// One large file sends no new request, only bytes.
-		state.record_bytes(&grant, 1).unwrap();
+		state.record_bytes(&grant, 0, 1).unwrap();
 		assert!(state.pending_offers().is_empty());
 		assert!(state.start_sweeping());
 		assert!(!state.start_sweeping());
@@ -2503,7 +2788,7 @@ pub(crate) mod tests {
 			.begin_file(sender, &dests[0].join("y"), 3)
 			.unwrap()
 			.unwrap();
-		state.record_bytes(&grant, 2).unwrap();
+		state.record_bytes(&grant, 0, 2).unwrap();
 		let drop = &state.incoming_drops()[0];
 		assert_eq!(drop.state, WingdropIncomingState::Receiving);
 		assert_eq!((drop.received_files, drop.received_bytes), (1, 5));
@@ -2550,7 +2835,9 @@ pub(crate) mod tests {
 	fn offers_of_older_senders_are_read() {
 		let mut old = serde_json::to_value(offer(vec![item("a", false)])).unwrap();
 		old.as_object_mut().unwrap().remove("auto_accepted");
+		old.as_object_mut().unwrap().remove("resumable");
 		let read: WingdropOffer = serde_json::from_value(old).unwrap();
 		assert!(!read.auto_accepted);
+		assert!(!read.resumable, "an older sender cannot continue a drop");
 	}
 }

@@ -1748,3 +1748,162 @@ async fn a_device_is_offline_only_without_any_connection() -> Result<()> {
 	assert!(gone.elapsed() < OFFLINE_GRACE, "a goodbye needs no grace");
 	Ok(())
 }
+
+/// Alice with a library, Bob with an inbox, both paired.
+struct Drops {
+	alice: Node,
+	bob: Node,
+	library: Uuid,
+	bob_id: Uuid,
+	inbox: TempDir,
+	outbox: TempDir,
+}
+
+async fn drops() -> Result<Drops> {
+	let alice = node("Alice").await?;
+	let library = alice
+		.core
+		.libraries
+		.create_library("Drops".to_string(), None, alice.core.context.clone())
+		.await?
+		.id();
+	let bob = node("Bob").await?;
+	let (_, bob_id) = pair(&alice, &bob).await?;
+	let inbox = TempDir::new()?;
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": inbox.path() }),
+	)
+	.await?;
+	Ok(Drops {
+		alice,
+		bob,
+		library,
+		bob_id,
+		inbox,
+		outbox: TempDir::new()?,
+	})
+}
+
+impl Drops {
+	/// Sends `path`, accepts it and returns once `bytes` of it arrived.
+	async fn send_until(&self, path: &std::path::Path, bytes: u64) -> Result<Value> {
+		let name = path.file_name().unwrap().to_str().unwrap();
+		send_drop(&self.alice, self.library, self.bob_id, path).await?;
+		let offer = incoming_in_state(&self.bob.core, "pending", name).await?;
+		rpc(
+			&self.bob.core,
+			"action:network.wingdrop.respond.input",
+			json!({ "drop_id": offer["offer"]["id"], "accept": true }),
+		)
+		.await?;
+		loop {
+			let drop = incoming_in_state(&self.bob.core, "receiving", name).await?;
+			if drop["received_bytes"].as_u64() >= Some(bytes) {
+				return Ok(drop["offer"]["id"].clone());
+			}
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+	}
+}
+
+/// What tells whether a file was written again.
+fn written(path: &std::path::Path) -> Result<(u64, std::time::SystemTime)> {
+	let meta = std::fs::metadata(path)?;
+	Ok((meta.len(), meta.modified()?))
+}
+
+/// Either device restarts in the middle of a folder. The drop goes on without a
+/// new question, and the files that had arrived stay as they are.
+#[tokio::test]
+async fn an_accepted_drop_goes_on_after_either_device_restarts() -> Result<()> {
+	const FILES: usize = 6;
+	const SIZE: usize = 8 << 20;
+
+	let mut drops = drops().await?;
+	for receiver_restarts in [true, false] {
+		let name = format!("set-{receiver_restarts}");
+		let folder = drops.outbox.path().join(&name);
+		std::fs::create_dir(&folder)?;
+		for file in 0..FILES {
+			let content: Vec<u8> = (0..SIZE).map(|at| (at / 7 + file) as u8).collect();
+			std::fs::write(folder.join(format!("{file}.bin")), content)?;
+		}
+		let id = drops
+			.send_until(&folder, (SIZE * 2 + SIZE / 2) as u64)
+			.await?;
+
+		let arrived = drops.inbox.path().join(&name);
+		let landed = || -> Result<Vec<_>> {
+			let mut landed = Vec::new();
+			for file in 0..FILES {
+				let path = arrived.join(format!("{file}.bin"));
+				if path.exists() && written(&path)?.0 == SIZE as u64 {
+					landed.push((path.clone(), written(&path)?));
+				}
+			}
+			Ok(landed)
+		};
+		let before;
+		if receiver_restarts {
+			stop(&drops.bob.core).await?;
+			before = landed()?;
+			assert!(before.len() < FILES, "the drop was over before the restart");
+			outgoing_in_state(&drops.alice.core, "paused").await?;
+			drops.bob = restart(drops.bob).await?;
+		} else {
+			stop(&drops.alice.core).await?;
+			before = landed()?;
+			assert!(before.len() < FILES, "the drop was over before the restart");
+			incoming_in_state(&drops.bob.core, "paused", &name).await?;
+			drops.alice = restart(drops.alice).await?;
+		}
+		assert!(!before.is_empty());
+
+		let received = incoming_in_state(&drops.bob.core, "completed", &name).await?;
+		assert_eq!(received["offer"]["id"], id);
+		let sent = outgoing_in_state(&drops.alice.core, "completed").await?;
+		assert_eq!(sent["drop_id"], id);
+		for file in 0..FILES {
+			let file = format!("{file}.bin");
+			assert!(
+				std::fs::read(arrived.join(&file))? == std::fs::read(folder.join(&file))?,
+				"{file} differs"
+			);
+		}
+		for (path, was) in before {
+			assert_eq!(written(&path)?, was, "{} was sent again", path.display());
+		}
+		assert_eq!(std::fs::read_dir(&arrived)?.count(), FILES);
+	}
+	Ok(())
+}
+
+/// A file that changes while the drop is paused never joins the part that was
+/// already there.
+#[tokio::test]
+async fn a_paused_drop_refuses_a_file_that_changed() -> Result<()> {
+	let mut drops = drops().await?;
+	let file = drops.outbox.path().join("draft.bin");
+	std::fs::write(&file, vec![1; 32 << 20])?;
+	let id = drops.send_until(&file, 6 << 20).await?;
+	stop(&drops.bob.core).await?;
+	outgoing_in_state(&drops.alice.core, "paused").await?;
+	assert!(
+		std::fs::read_dir(drops.inbox.path())?.count() > 0,
+		"nothing kept"
+	);
+
+	std::fs::write(&file, vec![2; 32 << 20])?;
+	drops.bob = restart(drops.bob).await?;
+	let sent = outgoing_in_state(&drops.alice.core, "failed").await?;
+	assert_eq!(
+		(&sent["drop_id"], &sent["cause"]),
+		(&id, &json!("source_changed"))
+	);
+	let received = incoming_in_state(&drops.bob.core, "cancelled", "draft.bin").await?;
+	assert_eq!(received["cause"], "source_changed");
+	assert_eq!(std::fs::read_dir(drops.inbox.path())?.count(), 0);
+	Ok(())
+}

@@ -557,6 +557,10 @@
 		"timeLeft": "{{time}} left",
 		"waitingForTime": "Waiting for {{name}} to accept… {{time}} left",
 		"sendingPercent": "Sending… {{percent}}%",
+		"receivedPaused": "Paused until the sender is back, {{received}}",
+		"pausedAt": "Paused at {{percent}}%",
+		"pausedAway": "Paused at {{percent}}%. Continues when {{name}} is back.",
+		"waitingForReturn": "Waiting for {{name}} to come back",
 		"sendingTo": "Sending to {{name}}",
 		"cancelSend": "Cancel sending to {{name}}",
 		"stillRunning": "Still running. Follow it in the job list.",
@@ -582,6 +586,7 @@
 			"networkingOff": "Networking is off on this device. Turn it on in Settings, Services.",
 			"notPaired": "{{name}} is not paired with this device any more. Pair them again.",
 			"unconfirmed": "The files were sent, but {{name}} did not confirm it. Check there before sending again.",
+			"sourceChanged": "The files changed while the drop was paused, so it stopped. Send them again.",
 			"fileFailed": "Could not send {{file}} to {{name}}: {{reason}}",
 			"refused": "{{name}} refused the files: {{reason}}",
 			"unknown": "The transfer failed without giving a reason",
@@ -619,6 +624,7 @@
 			"always": "Always accept files from {{name}}"
 		},
 		"reasons": {
+			"sourceChanged": "the files changed on the other device",
 			"noResponse": "the other device stopped responding",
 			"incomplete": "not every file arrived",
 			"unpaired": "the devices are no longer paired",

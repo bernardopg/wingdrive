@@ -234,6 +234,7 @@ impl<J: JobHandler> JobExecutor<J> {
 			networking: self.state.networking.clone(),
 			volume_manager: self.state.volume_manager.clone(),
 			file_logger: self.state.file_logger.clone(),
+			status: self.state.status_tx.subscribe(),
 		};
 
 		// Progress forwarding is handled by JobManager

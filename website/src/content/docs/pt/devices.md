@@ -121,6 +121,12 @@ wing network wingdrop accept <id-da-oferta>
 wing network wingdrop incoming
 ```
 
+### Quando a conexão cai
+
+Uma transferência aceita continua sozinha depois de uma troca de rede, uma falha ou um reinício de qualquer um dos dispositivos. Os arquivos que já chegaram não são enviados de novo, e ninguém precisa aceitar outra vez. Até o outro dispositivo voltar, os dois mostram a transferência em pausa. Dá para interrompê-la em qualquer um dos lados.
+
+O WingDrive guarda uma transferência em pausa por 24 horas e depois remove os arquivos parciais. Se um arquivo mudar no dispositivo de origem nesse intervalo, a transferência para e pede que você envie os arquivos de novo. Os dois dispositivos precisam de uma versão posterior à 3.17.
+
 ### Confiar em um remetente
 
 No dispositivo que **recebe** os arquivos, habilite a aceitação automática apenas para aparelhos sob seu controle. Quem usar o aparelho autorizado poderá salvar arquivos sem confirmação. Os demais remetentes continuam pedindo permissão. Use o comando correspondente para consultar a política, conceder permissão ou revogá-la.

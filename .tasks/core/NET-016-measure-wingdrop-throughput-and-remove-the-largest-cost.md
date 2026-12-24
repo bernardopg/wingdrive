@@ -34,6 +34,9 @@ No throughput was measured. Reading the code points to candidates, none confirme
 - `file_transfer.rs` reopens, seeks and flushes the partial for each chunk, and sorts the list of received chunks each time.
 - The job sends files one at a time, so latency dominates many small files.
 
+- Measured on 2026-12-24 while testing [NET-013](NET-013-continue-an-accepted-drop-after-a-network-change-or-restart.md): 1 GiB of random data takes
+  1579 MiB on the wire, because file chunks are serialized as arrays of numbers.
+
 ## Technical design
 
 | Fixture | Purpose |

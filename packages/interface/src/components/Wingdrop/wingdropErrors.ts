@@ -25,6 +25,7 @@ const SENT_CAUSES: Record<Exclude<WingdropCause, 'sender_cancelled'>, string | n
 	transfer_failed: 'fileFailed',
 	incomplete: 'notKept',
 	unconfirmed: 'unconfirmed',
+	source_changed: 'sourceChanged',
 	other: null
 };
 
@@ -54,7 +55,8 @@ const RECEIVED_CAUSES: Partial<Record<WingdropCause, string | null>> = {
 	incomplete: 'incomplete',
 	not_paired: 'unpaired',
 	no_answer: 'noAnswer',
-	transfer_failed: 'sendFailed'
+	transfer_failed: 'sendFailed',
+	source_changed: 'sourceChanged'
 };
 
 /** The reason to show for a drop on its way to this device that stopped; null when there is none to show. */

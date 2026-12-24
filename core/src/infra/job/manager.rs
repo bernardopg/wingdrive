@@ -69,6 +69,7 @@ const AUTO_RESUME_AFTER_RESTART: &[&str] = &[
 	"cloud_sync",
 	"google_photos_upload",
 	"google_photos_import",
+	"wingdrop_send",
 ];
 
 struct RunningJob {
@@ -2071,6 +2072,9 @@ impl JobManager {
 			running_jobs.remove(&job_id)
 		};
 		let is_in_memory = running_job.is_some();
+		let was_paused = running_job
+			.as_ref()
+			.is_some_and(|job| job.handle.status() == JobStatus::Paused);
 
 		if let Some(running_job) = running_job {
 			// The task acknowledges the request at an interruption point.
@@ -2096,6 +2100,14 @@ impl JobManager {
 		let db_job = jobs::Entity::find_by_id(job_id.to_string())
 			.one(self.db.conn())
 			.await?;
+
+		// Nothing of a paused job runs, so it cannot tell the receiver itself.
+		if let Some(job) = db_job.as_ref().filter(|job| {
+			job.name == crate::ops::network::WingdropSendJob::NAME
+				&& (was_paused || !is_in_memory && job.status == JobStatus::Paused.to_string())
+		}) {
+			crate::ops::network::WingdropSendJob::cancel_paused(&self.context, &job.state);
+		}
 
 		// Delete from database if it exists
 		if db_job.is_some() {

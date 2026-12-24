@@ -6029,6 +6029,8 @@ export type WingdropCause =
 "transfer_failed" | 
 /**  The files that arrived are not the ones that were offered */
 "incomplete" | 
+/**  The files on the sending device changed while the drop was paused */
+"source_changed" | 
 /**  Every file was sent, but the receiving device did not confirm the drop */
 "unconfirmed" | 
 /**  Anything else; the reason text says more */
@@ -6070,7 +6072,9 @@ export type WingdropIncomingInput = null;
 /**  Where a drop this device receives stands. */
 export type WingdropIncomingState = 
 /**  Waiting for an answer on this device */
-"pending" | "receiving" | "completed" | "declined" | "expired" | "cancelled";
+"pending" | "receiving" | 
+/**  Accepted, and waiting for the sender to come back */
+"paused" | "completed" | "declined" | "expired" | "cancelled";
 
 /**  A top-level file or folder in an offer. */
 export type WingdropItem = {
@@ -6097,6 +6101,11 @@ export type WingdropOffer = {
 	 *  to ask. Set by the receiver, whatever the sender claims.
 	 */
 	auto_accepted?: boolean,
+	/**
+	 *  Whether the sender continues the drop after a lost connection or a
+	 *  restart. Versions up to 3.17 do not.
+	 */
+	resumable?: boolean,
 };
 
 /**  A drop this device sends or sent, for clients that missed events. */
@@ -6129,7 +6138,12 @@ export type WingdropOutgoingState =
 /**  Reaching the other device */
 "offering" | 
 /**  The offer arrived and waits for an answer there */
-"waiting" | "sending" | "completed" | "declined" | 
+"waiting" | "sending" | 
+/**
+ *  Accepted, and waiting for the other device to come back or for this
+ *  job to be resumed
+ */
+"paused" | "completed" | "declined" | 
 /**  Nobody answered in time */
 "expired" | "cancelled" | "failed";
 
@@ -6167,7 +6181,11 @@ export type WingdropSendInput = {
 };
 
 /**  What became of a drop, as clients see it. */
-export type WingdropStatus = { status: "accepted" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; 
+export type WingdropStatus = { status: "accepted" } | 
+/**  The sender is out of reach; the drop continues when it is back */
+{ status: "paused" } | 
+/**  Files arrive again */
+{ status: "resumed" } | { status: "declined" } | { status: "expired" } | { status: "cancelled"; 
 /**  Details of the cause in English, when there are any */
 reason?: string | null; cause?: WingdropCause | null } | { status: "completed"; paths: string[] };
 

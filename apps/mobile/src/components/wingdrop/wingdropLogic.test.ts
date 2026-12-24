@@ -90,7 +90,7 @@ describe("sends", () => {
 describe("sends the core tracks", () => {
 	test("end in a result with its cause, and in none while they run", () => {
 		expect(outgoingResult(undefined)).toBeUndefined();
-		for (const state of ["offering", "waiting", "sending"] as const) {
+		for (const state of ["offering", "waiting", "sending", "paused"] as const) {
 			expect(outgoingResult(sentDrop("j", state))).toBeUndefined();
 		}
 		expect(outgoingResult(sentDrop("j", "completed"))?.status).toBe("completed");
@@ -104,6 +104,10 @@ describe("sends the core tracks", () => {
 	});
 
 	test("say what to do about a known cause", () => {
+		const changed = outgoingResult(sentDrop("j", "failed", { cause: "source_changed", reason: "a.pdf changed" }))!;
+		expect(sendNotice("j", sentTo("Desk"), changed)).toMatchObject({
+			key: "The files changed while the transfer was paused. Send them again.",
+		});
 		const notice = sendNotice("j", sentTo("Desk"), outgoingResult(sentDrop("j", "failed", { cause: "not_paired", reason: "Unknown device" }))!);
 		expect(notice).toMatchObject({ severity: "error", key: "{{name}} no longer has this phone paired" });
 	});
@@ -119,6 +123,13 @@ describe("sends the core tracks", () => {
 		});
 		expect(row(sentDrop("j", "offering"))).toMatchObject({ fraction: null, detail: { key: "Reaching {{name}}…" } });
 		expect(row(sentDrop("j", "sending", { sent_bytes: 40 }))).toMatchObject({ fraction: 0.4, bytes: { done: 40, total: 100 } });
+		expect(row(sentDrop("j", "paused", { sent_bytes: 40 }))).toMatchObject({
+			active: true,
+			expiresAt: null,
+			fraction: 0.4,
+			bytes: { done: 40, total: 100 },
+			detail: { key: "Paused until {{name}} is back", values: { name: "Desk" } },
+		});
 		expect(row(sentDrop("j", "declined"))).toMatchObject({ active: false, detail: { key: "{{name}} declined the files" } });
 		// The job of a tracked drop never makes a second row.
 		expect(transfers({ ...none, jobs: [sendJob("j")], sent: { j: sentTo("Desk") }, outgoing: [sentDrop("j")] })).toHaveLength(1);
@@ -135,6 +146,8 @@ describe("transfer rows", () => {
 			],
 		});
 		expect(receiving).toMatchObject({ active: true, fraction: 0.25, bytes: { done: 512, total: 2048 }, paths: [] });
+		const [paused] = transfers({ ...none, drops: [drop("p", "paused", { received_bytes: 512 })] });
+		expect(paused).toMatchObject({ active: true, fraction: 0.25, detail: { key: "Paused until {{name}} is back" } });
 		expect(done).toMatchObject({ active: false, severity: "ok", fraction: null, paths: ["/data/Wingdrop/report.pdf"] });
 	});
 
