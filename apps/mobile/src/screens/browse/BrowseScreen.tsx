@@ -17,6 +17,7 @@ import { PageIndicator } from "../../components/PageIndicator";
 import { GlassSearchBar } from "../../components/GlassSearchBar";
 import { useRouter } from "expo-router";
 import { WingItem as WingItemComponent, WingGroupComponent } from "./components";
+import { hasRow } from "./components/wingItemLogic";
 import { SettingsGroup, SettingsLink } from "../../components/primitive";
 import { StorageAccessCard } from "../../components/StorageAccessCard";
 import { displayName } from "../../utils/defaultNames";
@@ -119,10 +120,10 @@ function WingContent({
 			{layoutError && <QueryError error={layoutError} onRetry={() => void refetchLayout()} />}
 
 			{/* Wing Items (pinned shortcuts) */}
-			{wingItems.length > 0 && (
+			{wingItems.some(hasRow) && (
 				<View className="mb-6">
 					<SettingsGroup>
-						{wingItems.map((item) => (
+						{wingItems.filter(hasRow).map((item) => (
 							<WingItemComponent key={item.id} item={item} />
 						))}
 					</SettingsGroup>

@@ -63,9 +63,12 @@ function getItemIcon(itemType: ItemType, colors: Colors): React.ReactNode {
 
 interface WingItemProps {
 	item: WingItemType;
+	/** `SettingsGroup` sets both. */
+	isFirst?: boolean;
+	isLast?: boolean;
 }
 
-export function WingItem({ item }: WingItemProps) {
+export function WingItem({ item, ...position }: WingItemProps) {
 	const colors = useColors();
 	const router = useRouter();
 
@@ -76,6 +79,7 @@ export function WingItem({ item }: WingItemProps) {
 
 		return (
 			<SettingsLink
+				{...position}
 				icon={
 					<Image
 						source={FolderIcon}
@@ -111,6 +115,7 @@ export function WingItem({ item }: WingItemProps) {
 
 	return (
 		<SettingsLink
+			{...position}
 			icon={icon}
 			label={label}
 			onPress={() => {

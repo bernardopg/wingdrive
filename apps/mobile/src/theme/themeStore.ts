@@ -7,6 +7,8 @@ import { DEFAULT_THEME } from "./palette";
 interface ThemeStore {
 	theme: string;
 	customThemes: CustomTheme[];
+	/** Whether the theme in the core is a choice for this phone. See `CoreTheme`. */
+	adopted: boolean;
 }
 
 /**
@@ -14,7 +16,7 @@ interface ThemeStore {
  * keeps a copy to draw that screen in the right colors.
  */
 export const useThemeStore = create<ThemeStore>()(
-	persist((): ThemeStore => ({ theme: DEFAULT_THEME, customThemes: [] }), {
+	persist((): ThemeStore => ({ theme: DEFAULT_THEME, customThemes: [], adopted: false }), {
 		name: "wingdrive-theme",
 		storage: createJSONStorage(() => AsyncStorage),
 	})

@@ -121,17 +121,28 @@ describe("the theme of the app", () => {
 	});
 
 	test("starts in the last theme, before the core answers", async () => {
-		useThemeStore.setState({ theme: "custom:mine", customThemes: [mine] });
+		useThemeStore.setState({ theme: "custom:mine", customThemes: [mine], adopted: true });
 		queries.delete("config.app.get");
 		await screen.render(app);
 		expect(drawn().background).toBe("#fff7e0");
 	});
 
+	test("stays dark after an update from a version where phones ignored the theme", async () => {
+		setCore("system");
+		phone.scheme = "light";
+		await screen.render(app);
+		expect(drawn()).toMatchObject({ background: "#0f0a1f", scheme: "dark" });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.lastCall?.slice(0, 2)).toEqual(["config.app.update", { theme: "dark" }]);
+	});
+
 	test("follows the phone with the system default", async () => {
+		useThemeStore.setState({ adopted: true });
 		setCore("system");
 		phone.scheme = "light";
 		await screen.render(app);
 		expect(drawn().scheme).toBe("light");
 		expect(setColorScheme).toHaveBeenLastCalledWith("unspecified");
+		expect(mutate).not.toHaveBeenCalled();
 	});
 });

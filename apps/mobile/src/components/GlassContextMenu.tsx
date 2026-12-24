@@ -1,6 +1,6 @@
 import { LocalizedText as Text } from "../i18n/LocalizedText";
 import React, { useState, cloneElement, isValidElement } from "react";
-import { View, Pressable, Modal, StyleSheet } from "react-native";
+import { View, Pressable, Modal, Platform, StyleSheet } from "react-native";
 import { BlurView } from "expo-blur";
 import {
 	LiquidGlassView,
@@ -9,6 +9,9 @@ import {
 import type { ReactNode } from "react";
 import { withAlpha } from "../theme/colors";
 import { useColors, useScheme } from "../theme/AppTheme";
+
+/** Fixed: with a minimum width, a label on two lines pushes the last item out of the menu. */
+const MENU_WIDTH = 232;
 
 export interface MenuItem {
 	label: string;
@@ -38,7 +41,7 @@ export function GlassContextMenu({
 	};
 
 	const menuContent = (
-		<View className="py-2 min-w-[180]">
+		<View className="py-2">
 			{items.map((item, index) => (
 				<Pressable
 					key={index}
@@ -108,7 +111,7 @@ export function GlassContextMenu({
 							style={{
 								borderRadius: 16,
 								overflow: "hidden",
-								minWidth: 180,
+								width: MENU_WIDTH,
 							}}
 						>
 							{menuContent}
@@ -122,7 +125,7 @@ export function GlassContextMenu({
 							right: 16,
 							borderRadius: 16,
 							overflow: "hidden",
-							minWidth: 180,
+							width: MENU_WIDTH,
 						}}
 					>
 						<BlurView
@@ -134,7 +137,8 @@ export function GlassContextMenu({
 								borderRadius: 16,
 							}}
 						>
-							<View className="absolute inset-0 bg-app-box/20" />
+							{/* Android does not blur here, so the file names would show through the menu. */}
+							<View className={`absolute inset-0 ${Platform.OS === "android" ? "bg-menu" : "bg-app-box/20"}`} />
 							{menuContent}
 						</BlurView>
 					</View>

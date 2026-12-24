@@ -1,9 +1,9 @@
 import { ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { VariableContextProvider } from "nativewind";
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { Appearance, useColorScheme } from "react-native";
-import { useCoreQuery } from "../client";
+import { useCoreAction, useCoreQuery } from "../client";
 import { navigationTheme } from "./navigation";
 import { DEFAULT_THEME, paletteOf, type Palette } from "./palette";
 import { useThemeStore } from "./themeStore";
@@ -42,10 +42,19 @@ export function AppTheme({ children }: { children: ReactNode }) {
 
 /** Takes the theme from the core as soon as it answers, and again after each change. */
 export function CoreTheme() {
-	const { data } = useCoreQuery("config.app.get", null);
+	const { data, refetch } = useCoreQuery("config.app.get", null);
+	const { mutate } = useCoreAction("config.app.update", { onSuccess: () => refetch() });
 	const preferences = data?.preferences;
+	// The stored copy loads in the background. Before that it would replace what the core said.
+	const loaded = useSyncExternalStore(useThemeStore.persist.onFinishHydration, useThemeStore.persist.hasHydrated);
+	const adopted = useThemeStore((state) => state.adopted);
+
 	useEffect(() => {
-		if (preferences) useThemeStore.setState({ theme: preferences.theme, customThemes: preferences.custom_themes });
-	}, [preferences]);
+		if (!preferences || !loaded) return;
+		const { theme, custom_themes: customThemes } = preferences;
+		if (adopted || theme !== "system") useThemeStore.setState({ theme, customThemes, adopted: true });
+		// Up to 3.17 every profile said "system" and the phones ignored it. Nobody chose it, so keep the app dark.
+		else mutate({ theme: DEFAULT_THEME });
+	}, [preferences, loaded, adopted, mutate]);
 	return null;
 }

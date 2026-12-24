@@ -4,6 +4,7 @@ import { View, Pressable } from "react-native";
 import type { WingGroup, WingItem } from "@wingdrive/ts-client";
 import { SettingsGroup } from "../../../components/primitive";
 import { WingItem as WingItemComponent } from "./WingItem";
+import { hasRow } from "./wingItemLogic";
 import { DevicesGroup } from "./DevicesGroup";
 import { LocationsGroup } from "./LocationsGroup";
 import { VolumesGroup } from "./VolumesGroup";
@@ -63,7 +64,7 @@ export function WingGroupComponent({ group, items }: WingGroupProps) {
 			{!isCollapsed && items.length > 0 && (
 				<SettingsGroup>
 					{items
-						.filter((item) => item.item_type !== "Overview")
+						.filter((item) => item.item_type !== "Overview" && hasRow(item))
 						.map((item) => (
 							<WingItemComponent key={item.id} item={item} />
 						))}

@@ -97,3 +97,11 @@ export function getItemNavigation(itemType: ItemType, itemWingPath?: WingPath): 
 
 	return null;
 }
+
+/** Whether the item gets a row here. Volumes have their own group, and some kinds only exist on desktop. */
+export function hasRow(item: WingItem): boolean {
+	return (
+		isRawLocation(item) ||
+		(!isVolumeItem(item.item_type) && !!getItemNavigation(item.item_type, item.resolved_file?.wing_path))
+	);
+}
