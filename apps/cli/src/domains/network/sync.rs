@@ -244,6 +244,7 @@ mod tests {
 			app_version: "3".into(),
 			is_connected: true,
 			last_seen: wing_core::timestamp::Timestamp::now(),
+			known_there: Some(true),
 		}
 	}
 

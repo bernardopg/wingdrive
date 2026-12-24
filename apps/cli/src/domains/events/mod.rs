@@ -515,6 +515,10 @@ fn summarize_event(event: &Event) -> String {
 		Event::WingdropUpdated { drop_id, status } => {
 			format!("Wingdrop {}: {:?}", drop_id, status)
 		}
+		Event::PairedDevicesChanged { device_id } => format!(
+			"Pairing changed: {}",
+			device_id.map_or("unknown device".to_string(), |id| id.to_string())
+		),
 		Event::WingdropSendUpdated { drop } => format!(
 			"Wingdrop {} to {}: {:?}{}",
 			drop.drop_id,

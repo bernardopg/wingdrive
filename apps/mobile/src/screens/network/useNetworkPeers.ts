@@ -42,6 +42,8 @@ export function useNetworkPeers() {
 	return {
 		peers,
 		volumes: volumeList,
+		/** Devices that act as paired with this phone, which has no record of them. Their names are not verified. */
+		callers: paired.data?.unpairedCallers ?? [],
 		/** The paired devices were read at least once */
 		loaded: !!paired.data,
 		error: paired.error,

@@ -7,7 +7,7 @@ mod tailscale;
 use crate::config::app_config::NetworkTransport;
 use crate::device::DeviceManager;
 use crate::service::network::{
-	device::{DeviceInfo, DeviceRegistry},
+	device::{DeviceInfo, DeviceRegistry, PeerNotice},
 	protocol::{pairing::PairingProtocolHandler, sync::SyncMultiplexer, ProtocolRegistry},
 	utils::{logging::NetworkLogger, NetworkIdentity},
 	NetworkingError, Result,
@@ -338,33 +338,48 @@ impl NetworkingService {
 		Ok(())
 	}
 
-	/// Announce this device's description to each peer as it connects.
+	/// Announce this device's description to each peer as it connects, and
+	/// the end of a pairing to a peer that was away when it ended.
 	///
 	/// Pairing sends the description once. A device that was renamed, upgraded
 	/// or had its type corrected would otherwise keep its old values on every
-	/// peer until it was paired again.
+	/// peer until it was paired again. The reply also tells whether the peer
+	/// still has the pairing.
 	async fn start_device_info_announcer(&self) {
-		let (notifier, mut connected) = mpsc::unbounded_channel::<Uuid>();
+		let (notifier, mut notices) = mpsc::unbounded_channel::<PeerNotice>();
 		self.device_registry
 			.write()
 			.await
-			.set_connected_notifier(notifier);
+			.set_peer_notifier(notifier);
 
 		let device_registry = self.device_registry.clone();
 		let protocol_registry = self.protocol_registry.clone();
 		let handle = tokio::spawn(async move {
-			while let Some(device_id) = connected.recv().await {
+			while let Some(notice) = notices.recv().await {
 				let device_registry = device_registry.clone();
 				let protocol_registry = protocol_registry.clone();
 				// One task per peer: a slow or old peer must not delay the others.
 				tokio::spawn(async move {
-					match announce_device_info(&device_registry, &protocol_registry, device_id)
-						.await
-					{
-						Ok(()) => tracing::debug!(%device_id, "Sent current device info to peer"),
-						// A peer on a version without these messages closes the stream.
-						Err(error) => {
-							tracing::debug!(%device_id, %error, "Peer did not take the device info")
+					match notice {
+						PeerNotice::Connected(device_id) => {
+							match confirm_pairing(&device_registry, &protocol_registry, device_id)
+								.await
+							{
+								Ok(known) => {
+									tracing::debug!(%device_id, known, "Peer said whether it has the pairing")
+								}
+								Err(error) => {
+									tracing::debug!(%device_id, %error, "Peer did not take the device info")
+								}
+							}
+						}
+						PeerNotice::PairingEnded(node_id) => {
+							if let Err(error) =
+								tell_pairing_ended(&device_registry, &protocol_registry, node_id)
+									.await
+							{
+								tracing::debug!(%node_id, %error, "Peer was not told that its pairing ended")
+							}
 						}
 					}
 				});
@@ -377,7 +392,7 @@ impl NetworkingService {
 	///
 	/// Waits at most `wait` for the peer's acknowledgement. An error means the
 	/// peer could not be told (offline, old version); it then keeps the
-	/// pairing on its side until someone removes it there.
+	/// pairing on its side until it calls again (see `remember_ended`).
 	pub async fn notify_unpaired(&self, device_id: Uuid, wait: std::time::Duration) -> Result<()> {
 		use crate::service::network::protocol::DeviceMessage;
 
@@ -423,7 +438,14 @@ impl NetworkingService {
 		let mut device_registry = self.device_registry.write().await;
 
 		// Load paired devices from persistence
-		let loaded_device_ids = device_registry.load_paired_devices().await?;
+		let loaded_device_ids = match device_registry.load_paired_devices().await {
+			Ok(ids) => ids,
+			// The periodic sweep reads them again.
+			Err(error) => {
+				tracing::error!(%error, "Could not read the paired devices");
+				return Ok(());
+			}
+		};
 		self.logger
 			.debug(&format!(
 				"Loaded {} paired devices from persistence",
@@ -637,6 +659,16 @@ impl NetworkingService {
 			loop {
 				interval.tick().await;
 
+				if !device_registry.read().await.is_loaded() {
+					match device_registry.write().await.load_paired_devices().await {
+						Ok(ids) => tracing::info!(count = ids.len(), "Read the paired devices"),
+						Err(error) => {
+							tracing::error!(%error, "Could not read the paired devices");
+							continue;
+						}
+					}
+				}
+
 				let auto_reconnect_devices = {
 					let registry = device_registry.read().await;
 					match registry.get_auto_reconnect_devices().await {
@@ -766,6 +798,7 @@ impl NetworkingService {
 								device_id,
 								node_id,
 								reason: "Connection not found in active connections".to_string(),
+								timed_out: false,
 							});
 						}
 						failed_pings.remove(&device_id);
@@ -879,6 +912,7 @@ impl NetworkingService {
 												device_id,
 												node_id,
 												reason: "Failed health check (3 consecutive ping timeouts)".to_string(),
+												timed_out: false,
 											});
 									}
 									failed_pings.remove(&device_id);
@@ -1083,19 +1117,10 @@ impl NetworkingService {
 			.get_node_by_device(device_id)
 			.ok_or(NetworkingError::DeviceNotFound(device_id))?;
 
-		let protocol_registry = self.protocol_registry.read().await;
-		let handler = protocol_registry.get_handler("messaging").ok_or_else(|| {
-			NetworkingError::Protocol("Messaging handler not registered".to_string())
-		})?;
-		let messaging = handler
-			.as_any()
-			.downcast_ref::<crate::service::network::protocol::MessagingProtocolHandler>()
-			.ok_or_else(|| {
-				NetworkingError::Protocol("Invalid messaging handler type".to_string())
-			})?;
-		drop(protocol_registry);
-
-		messaging.send_wingdrop_message(node_id, message).await
+		messaging_handler(&self.protocol_registry)
+			.await?
+			.send_wingdrop_message(node_id, message)
+			.await
 	}
 
 	/// Get protocol registry for registering new protocols
@@ -2007,39 +2032,129 @@ async fn send_device_message(
 		.get_node_by_device(device_id)
 		.ok_or(NetworkingError::DeviceNotFound(device_id))?;
 
+	messaging_handler(protocol_registry)
+		.await?
+		.send_device_message(node_id, message)
+		.await
+}
+
+/// The registered messaging handler, usable without the registry lock.
+async fn messaging_handler(
+	protocol_registry: &Arc<RwLock<ProtocolRegistry>>,
+) -> Result<MessagingHandle> {
 	let handler = protocol_registry
 		.read()
 		.await
 		.get_handler("messaging")
 		.ok_or_else(|| NetworkingError::Protocol("Messaging handler not registered".to_string()))?;
-	let messaging = handler
+	if !handler
 		.as_any()
-		.downcast_ref::<crate::service::network::protocol::MessagingProtocolHandler>()
-		.ok_or_else(|| NetworkingError::Protocol("Invalid messaging handler type".to_string()))?;
-
-	messaging.send_device_message(node_id, message).await
+		.is::<crate::service::network::protocol::MessagingProtocolHandler>()
+	{
+		return Err(NetworkingError::Protocol(
+			"Invalid messaging handler type".to_string(),
+		));
+	}
+	Ok(MessagingHandle(handler))
 }
 
-/// Sends this device's current description to one paired device.
+struct MessagingHandle(Arc<dyn crate::service::network::protocol::ProtocolHandler>);
+
+impl std::ops::Deref for MessagingHandle {
+	type Target = crate::service::network::protocol::MessagingProtocolHandler;
+
+	fn deref(&self) -> &Self::Target {
+		self.0
+			.as_any()
+			.downcast_ref()
+			.expect("checked by messaging_handler")
+	}
+}
+
+/// How long to wait before a peer that says it is not paired is asked again.
+/// The side that finishes a pairing last has no record of it for a moment.
+const PAIRING_RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Sends this device's current description to one paired device, and notes
+/// whether that device has the pairing too.
+async fn confirm_pairing(
+	device_registry: &Arc<RwLock<DeviceRegistry>>,
+	protocol_registry: &Arc<RwLock<ProtocolRegistry>>,
+	device_id: Uuid,
+) -> Result<bool> {
+	let mut known = announce_device_info(device_registry, protocol_registry, device_id).await?;
+	if !known.1 {
+		tokio::time::sleep(PAIRING_RECHECK).await;
+		known = announce_device_info(device_registry, protocol_registry, device_id).await?;
+	}
+	let (pairing_id, known) = known;
+	device_registry
+		.write()
+		.await
+		.set_known_there(device_id, &pairing_id, known)
+		.await;
+	Ok(known)
+}
+
+/// Sends the description. Returns the pairing it was sent under, and whether
+/// the peer has it.
 async fn announce_device_info(
 	device_registry: &Arc<RwLock<DeviceRegistry>>,
 	protocol_registry: &Arc<RwLock<ProtocolRegistry>>,
 	device_id: Uuid,
+) -> Result<(String, bool)> {
+	use crate::service::network::protocol::DeviceMessage;
+
+	let (info, peer) = {
+		let registry = device_registry.read().await;
+		let peer = registry
+			.paired_peer(device_id)
+			.ok_or(NetworkingError::DeviceNotFound(device_id))?;
+		(registry.local_peer_info()?, peer)
+	};
+	let messaging = messaging_handler(protocol_registry).await?;
+	let known = match messaging
+		.send_device_message(peer.node_id, DeviceMessage::Info(info))
+		.await
+	{
+		Ok(DeviceMessage::InfoAck) => true,
+		Ok(DeviceMessage::NotPaired) => false,
+		Ok(other) => {
+			return Err(NetworkingError::Protocol(format!(
+				"Unexpected reply to Info: {other:?}"
+			)))
+		}
+		// Closed without a reply: a version before 3.18 that has no pairing
+		// with this device, or one too old for these messages.
+		Err(NetworkingError::Transport(_)) => messaging.has_pairing(peer.node_id).await?,
+		Err(error) => return Err(error),
+	};
+	Ok((peer.pairing_id, known))
+}
+
+/// Tells a node that this device ended their pairing.
+async fn tell_pairing_ended(
+	device_registry: &Arc<RwLock<DeviceRegistry>>,
+	protocol_registry: &Arc<RwLock<ProtocolRegistry>>,
+	node_id: EndpointId,
 ) -> Result<()> {
 	use crate::service::network::protocol::DeviceMessage;
 
-	let info = device_registry.read().await.local_peer_info()?;
-	match send_device_message(
-		device_registry,
-		protocol_registry,
-		device_id,
-		DeviceMessage::Info(info),
-	)
-	.await?
+	let messaging = messaging_handler(protocol_registry).await?;
+	match messaging
+		.send_device_message(node_id, DeviceMessage::Unpaired)
+		.await?
 	{
-		DeviceMessage::InfoAck => Ok(()),
+		DeviceMessage::UnpairedAck => {
+			tracing::info!(%node_id, "A peer that was away now knows that its pairing ended");
+			device_registry
+				.read()
+				.await
+				.ended_pairing_told(node_id)
+				.await
+		}
 		other => Err(NetworkingError::Protocol(format!(
-			"Unexpected reply to Info: {other:?}"
+			"Unexpected reply to Unpaired: {other:?}"
 		))),
 	}
 }

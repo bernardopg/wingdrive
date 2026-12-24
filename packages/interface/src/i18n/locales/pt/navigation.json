@@ -158,8 +158,12 @@
 		"removeBody": "Isso encerra o pareamento e remove {{name}} da sua biblioteca. Os arquivos guardados em {{name}} não são excluídos.",
 		"unpaired": "{{name}} não está mais pareado",
 		"removed": "{{name}} foi removido",
-		"peerNotTold": "Não foi possível avisar {{name}}, que ainda pode mostrar este dispositivo como pareado. Despareie lá também.",
-		"revokeFailed": "Não foi possível remover {{name}}: {{error}}"
+		"peerNotTold": "Não foi possível avisar {{name}}. O pareamento sai de lá quando ele se conectar de novo.",
+		"revokeFailed": "Não foi possível remover {{name}}: {{error}}",
+		"pairAgain": "Parear de novo…",
+		"forgotten": "{{name}} não tem registro deste pareamento. Pareie os dispositivos de novo.",
+		"forgottenBadge": "Parear de novo",
+		"caller": "Um dispositivo chamado {{name}} está pareado com este, que não tem registro dele."
 	},
 	"volumes": {
 		"loading": "Carregando volumes...",

@@ -322,6 +322,8 @@
 	"pairing": {
 		"title": "Pareamento de dispositivo",
 		"description": "Conecte outro dispositivo para compartilhar arquivos",
+		"againTitle": "Parear {{name}} de novo",
+		"againDescription": "{{name}} não tem registro do pareamento com este dispositivo. Use um novo código nele; o pareamento antigo é substituído.",
 		"success": "Dispositivo pareado com sucesso!",
 		"connectedTo": "Conectado a {{name}}",
 		"devicePaired": "Dispositivo pareado",
@@ -528,6 +530,7 @@
 		"sending": "Enviando…",
 		"delivered": "Entregue",
 		"notDelivered": "Não entregue",
+		"forgotten": "Não tem registro deste pareamento. Pareie de novo",
 		"pairFirst": "Pareie um dispositivo primeiro. Os pareados aparecem aqui e recebem os arquivos quando aceitam.",
 		"pickDevice": "Escolha um dispositivo para enviar arquivos",
 		"offering": "Oferecendo arquivos…",

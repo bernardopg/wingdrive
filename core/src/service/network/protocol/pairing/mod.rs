@@ -2552,6 +2552,12 @@ impl ProtocolHandler for PairingProtocolHandler {
 										e
 									))
 									.await;
+									let mut sessions = self.active_sessions.write().await;
+									if let Some(session) = sessions.get_mut(&session_id) {
+										session.state = PairingState::Failed {
+											reason: format!("Could not store the pairing: {}", e),
+										};
+									}
 								}
 							}
 							Ok(Some(_other_msg)) => {

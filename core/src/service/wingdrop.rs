@@ -1379,12 +1379,21 @@ pub async fn send_message(
 		.get_networking()
 		.await
 		.ok_or_else(|| SendError::Unreachable("networking is not running".to_string()))?;
+	let registry = networking.device_registry();
+	let peer = registry.read().await.paired_peer(device_id);
 	match networking.send_wingdrop(device_id, message).await {
 		Ok(WingdropMessage::Rejected { reason, cause, .. }) => {
 			let cause = cause.unwrap_or_else(|| match WingdropCause::of(&reason) {
 				WingdropCause::Other => WingdropCause::Refused,
 				known => known,
 			});
+			if let (WingdropCause::NotPaired, Some(peer)) = (cause, peer) {
+				registry
+					.write()
+					.await
+					.set_known_there(device_id, &peer.pairing_id, false)
+					.await;
+			}
 			Err(SendError::Rejected(reason, cause))
 		}
 		Ok(reply) => Ok(reply),

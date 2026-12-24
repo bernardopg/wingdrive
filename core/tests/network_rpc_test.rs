@@ -1422,3 +1422,227 @@ async fn file_delete_requests_remove_only_files_in_allowed_places() -> Result<()
 	assert!(!again.exists());
 	Ok(())
 }
+
+/// Stops the core of a node and starts another one on the same data.
+async fn restart(node: Node) -> Result<Node> {
+	let Node { core, _dir } = node;
+	stop(&core).await?;
+	drop(core);
+	start(_dir).await
+}
+
+async fn stop(core: &Arc<Core>) -> Result<()> {
+	core.shutdown().await.map_err(|e| anyhow!(e.to_string()))
+}
+
+async fn start(dir: TempDir) -> Result<Node> {
+	let core = Core::new(dir.path().to_path_buf())
+		.await
+		.map_err(|e| anyhow!(e.to_string()))?;
+	Ok(Node {
+		core: Arc::new(core),
+		_dir: dir,
+	})
+}
+
+/// Waits until the list of paired devices satisfies `check`.
+async fn devices_until(
+	core: &Arc<Core>,
+	what: &str,
+	check: impl Fn(&Value) -> bool,
+) -> Result<Value> {
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+	loop {
+		let devices = rpc(core, "query:network.devices.list", json!({})).await?;
+		if check(&devices) {
+			return Ok(devices);
+		}
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"never {what}: {devices}"
+		);
+		tokio::time::sleep(Duration::from_millis(200)).await;
+	}
+}
+
+fn known_there(devices: &Value, known: bool) -> bool {
+	devices["devices"][0]["knownThere"] == known
+}
+
+/// Sends a file from `from` and accepts it on `to`.
+async fn deliver(from: &Node, to: &Node, name: &str) -> Result<()> {
+	let library = match from.core.libraries.list().await.first() {
+		Some(library) => library.id(),
+		None => from
+			.core
+			.libraries
+			.create_library("Drops".to_string(), None, from.core.context.clone())
+			.await?
+			.id(),
+	};
+	let (outbox, inbox) = (TempDir::new()?, TempDir::new()?);
+	let file = outbox.path().join(name);
+	std::fs::write(&file, name)?;
+	send_drop(from, library, to.core.device.device_id()?, &file).await?;
+	let offer = incoming_in_state(&to.core, "pending", name).await?;
+	rpc(
+		&to.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": inbox.path() }),
+	)
+	.await?;
+	rpc(
+		&to.core,
+		"action:network.wingdrop.respond.input",
+		json!({ "drop_id": offer["offer"]["id"], "accept": true }),
+	)
+	.await?;
+	incoming_in_state(&to.core, "completed", name).await?;
+	assert_eq!(std::fs::read_to_string(inbox.path().join(name))?, name);
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_pairing_only_one_side_remembers_is_reported_and_repaired() -> Result<()> {
+	let alice = node("Alice").await?;
+	let bob = node("Bob").await?;
+	let (alice_id, bob_id) = pair(&alice, &bob).await?;
+	for core in [&alice.core, &bob.core] {
+		devices_until(core, "confirmed", |devices| known_there(devices, true)).await?;
+	}
+
+	// Bob loses his record, and WingDrive starts again there.
+	let alice_node = alice.core.networking().unwrap().node_id();
+	bob.core
+		.networking()
+		.unwrap()
+		.device_registry()
+		.write()
+		.await
+		.forget_paired_device(alice_id)
+		.await?;
+	let bob = restart(bob).await?;
+
+	// Alice calls again and hears it. Bob lists the caller, and is not paired by it.
+	devices_until(&alice.core, "a mismatch", |devices| {
+		known_there(devices, false)
+	})
+	.await?;
+	let on_bob = devices_until(&bob.core, "a caller", |devices| {
+		devices["unpairedCallers"][0]["name"] == "Alice"
+	})
+	.await?;
+	assert_eq!(on_bob["total"], 0);
+	assert_eq!(
+		on_bob["unpairedCallers"][0]["nodeId"],
+		alice_node.to_string()
+	);
+	let refused = deliver(&alice, &bob, "refused.txt");
+	tokio::select! {
+		result = refused => panic!("an unpaired device took a drop: {result:?}"),
+		failed = outgoing_in_state(&alice.core, "failed") => {
+			assert_eq!(failed?["cause"], "not_paired");
+		}
+	}
+
+	// A new pairing under the same device IDs repairs it, for good.
+	assert_eq!(pair(&alice, &bob).await?, (alice_id, bob_id));
+	for core in [&alice.core, &bob.core] {
+		let devices =
+			devices_until(core, "confirmed", |devices| known_there(devices, true)).await?;
+		assert_eq!(devices["total"], 1);
+		assert_eq!(devices["unpairedCallers"], json!([]));
+	}
+	deliver(&alice, &bob, "repaired.txt").await?;
+	deliver(&bob, &alice, "back.txt").await?;
+
+	let alice = restart(alice).await?;
+	let bob = restart(bob).await?;
+	for core in [&alice.core, &bob.core] {
+		devices_until(core, "connected", |devices| devices["connected"] == 1).await?;
+	}
+	deliver(&alice, &bob, "restarted.txt").await?;
+	deliver(&bob, &alice, "restarted-back.txt").await?;
+
+	// Bob ends the pairing while Alice is away. She hears it when she is back.
+	stop(&alice.core).await?;
+	let Node { core, _dir: dir } = alice;
+	drop(core);
+	let revoked = rpc(
+		&bob.core,
+		"action:network.device.revoke.input",
+		json!({ "device_id": alice_id, "remove_from_library": false }),
+	)
+	.await?;
+	assert_eq!(revoked["peer_notified"], false);
+	let alice = start(dir).await?;
+	devices_until(&alice.core, "unpaired", |devices| devices["total"] == 0).await?;
+	let on_bob = rpc(&bob.core, "query:network.devices.list", json!({})).await?;
+	assert_eq!(on_bob["total"], 0);
+	assert_eq!(on_bob["unpairedCallers"], json!([]));
+	Ok(())
+}
+
+/// 3.17.0 closes the stream on a device message from a node it does not know,
+/// and refuses its Wingdrop messages in words.
+#[tokio::test]
+async fn a_peer_on_3_17_that_forgot_the_pairing_is_found_out() -> Result<()> {
+	use tokio::io::AsyncWriteExt;
+
+	let alice = node("Alice").await?;
+	let networking = alice.core.networking().unwrap();
+	let secret = iroh::SecretKey::generate();
+	let old = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+		.relay_mode(iroh::RelayMode::Disabled)
+		.secret_key(secret.clone())
+		.bind()
+		.await?;
+
+	let device_id = Uuid::new_v4();
+	let mut info = stranger_info(device_id);
+	info.network_fingerprint.node_id = secret.public().to_string();
+	networking
+		.device_registry()
+		.write()
+		.await
+		.complete_pairing(
+			device_id,
+			info,
+			SessionKeys::from_shared_secret(vec![5; 32]),
+			None,
+			PairingType::Direct,
+			None,
+			None,
+		)
+		.await?;
+
+	let address = networking.get_node_addr()?.expect("Alice listens");
+	let connection = old.connect(address, b"wingdrive/messaging/1").await?;
+	let answering = tokio::spawn(async move {
+		while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+			let mut length = [0u8; 4];
+			recv.read_exact(&mut length).await.unwrap();
+			let mut body = vec![0u8; u32::from_be_bytes(length) as usize];
+			recv.read_exact(&mut body).await.unwrap();
+			let message: Value = serde_json::from_slice(&body).unwrap();
+			let Some(drop_id) = message.pointer("/Wingdrop/Cancelled/drop_id") else {
+				continue;
+			};
+			let reply = json!({ "Wingdrop": { "Rejected": {
+				"drop_id": drop_id, "reason": "Unknown device"
+			} } })
+			.to_string();
+			send.write_all(&(reply.len() as u32).to_be_bytes())
+				.await
+				.unwrap();
+			send.write_all(reply.as_bytes()).await.unwrap();
+			send.flush().await.unwrap();
+		}
+	});
+	devices_until(&alice.core, "a mismatch", |devices| {
+		known_there(devices, false)
+	})
+	.await?;
+	answering.abort();
+	Ok(())
+}

@@ -10,7 +10,7 @@ use crate::service::network::{
 	utils::{logging::NetworkLogger, NetworkIdentity},
 	NetworkingError, Result,
 };
-use iroh::endpoint::Connection;
+use iroh::endpoint::{Connection, ConnectionError};
 use iroh::EndpointId;
 use iroh::{Endpoint, EndpointAddr, Watcher};
 use std::sync::Arc;
@@ -48,6 +48,8 @@ pub enum EventLoopCommand {
 		device_id: Uuid,
 		node_id: EndpointId,
 		reason: String,
+		/// The peer stopped answering, it did not close the connection.
+		timed_out: bool,
 	},
 	TrackOutboundConnection {
 		node_id: EndpointId,
@@ -449,6 +451,7 @@ impl NetworkingEventLoop {
 									device_id,
 									node_id: remote_node_id,
 									reason: "Connection closed".to_string(),
+									timed_out: matches!(conn.close_reason(), Some(ConnectionError::TimedOut)),
 								});
 							}
 							break;
@@ -506,6 +509,7 @@ impl NetworkingEventLoop {
 									device_id,
 									node_id: remote_node_id,
 									reason: "Connection closed".to_string(),
+									timed_out: matches!(conn.close_reason(), Some(ConnectionError::TimedOut)),
 								});
 							}
 							break;
@@ -572,6 +576,7 @@ impl NetworkingEventLoop {
 				device_id,
 				node_id,
 				reason,
+				timed_out,
 			} => {
 				// Check if device is already disconnected to prevent infinite loops
 				let should_process = {
@@ -617,6 +622,11 @@ impl NetworkingEventLoop {
 							device_id
 						))
 						.await;
+					// Its process ended and came back before this was noticed, so
+					// it may have lost the pairing in between.
+					if timed_out {
+						self.device_registry.read().await.greet(device_id);
+					}
 					return;
 				}
 

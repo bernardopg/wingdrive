@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, FolderOpen, PaperPlaneTilt } from "phosphor-react-native";
 import { getDeviceIcon, type ConnectionMethod, type Volume } from "@wingdrive/ts-client";
 import { formatTimeAgo } from "../../components/jobLogic";
+import { PairingPanel } from "../../components/PairingPanel";
 import { Button, Card, SettingsGroup } from "../../components/primitive";
 import { QueryError } from "../../components/QueryError";
 import { StatusIndicator } from "../../components/StatusIndicator";
@@ -17,7 +18,7 @@ import { useWingdropStore } from "../../stores/wingdrop";
 import { formatBytes } from "../../utils/formatBytes";
 import { imageSource } from "../../utils/imageSource";
 import { DeviceAlerts, phoneAlertAction, type AlertAction } from "../network/DeviceAlerts";
-import { peerStatus, type DeviceAlert } from "../network/peerStatus";
+import { isForgotten, peerStatus, type DeviceAlert } from "../network/peerStatus";
 import { useNetworkPeers, type PeerWithStatus } from "../network/useNetworkPeers";
 import { usePeerActions } from "../network/usePeerActions";
 import { useThisPhone } from "../network/useThisPhone";
@@ -95,6 +96,8 @@ function DeviceProfile({
 	const { browse, unpair } = usePeerActions({ onUnpaired });
 	const { pickAndSend } = useWingdropSend();
 	const { device, paired } = peer;
+	const [pairing, setPairing] = useState(false);
+	const canSend = peer.isConnected && !isForgotten(peer);
 
 	const alerts = peer.isCurrent ? phone.alerts : peer.alerts;
 	// A phone whose networking stopped is not fine, whatever else is.
@@ -106,6 +109,7 @@ function DeviceProfile({
 		if (jobId) {
 			return { label: t("Dismiss"), onPress: () => useWingdropStore.getState().dismissFailure(jobId) };
 		}
+		if (alert.id === "pairing") return { label: t("Pair again"), onPress: () => setPairing(true) };
 		if (!peer.isCurrent) return undefined;
 		return phoneAlertAction(alert, t, {
 			openStorageSettings: phone.openStorageSettings,
@@ -155,10 +159,10 @@ function DeviceProfile({
 					<Button
 						variant="accent"
 						size="lg"
-						disabled={!peer.isConnected}
+						disabled={!canSend}
 						accessibilityRole="button"
 						accessibilityLabel={t("Send files to {{name}}", { name: peer.name })}
-						accessibilityState={{ disabled: !peer.isConnected }}
+						accessibilityState={{ disabled: !canSend }}
 						className="flex-1"
 						onPress={() => void pickAndSend(peer)}
 					>
@@ -198,6 +202,8 @@ function DeviceProfile({
 					<Text className="text-red-500 font-medium">{t("Unpair device")}</Text>
 				</Button>
 			)}
+
+			{pairing && <PairingPanel isOpen onClose={() => setPairing(false)} />}
 		</>
 	);
 }

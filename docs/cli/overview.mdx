@@ -348,7 +348,7 @@ wing logs follow
 wing network start
 wing network stop
 
-# List paired devices
+# List paired devices, and pairings that only one of the two devices has
 wing network devices
 
 # Device pairing
@@ -381,7 +381,7 @@ wing network wingdrop peers                             # Which devices have per
 wing network wingdrop trust <device-id>                 # Let this device skip the prompt
 wing network wingdrop untrust <device-id>
 
-# Remove paired device (the other device, if online, drops the pairing too)
+# Remove paired device (the other device drops the pairing too, now or when it connects again)
 wing network revoke <device-id>
 ```
 

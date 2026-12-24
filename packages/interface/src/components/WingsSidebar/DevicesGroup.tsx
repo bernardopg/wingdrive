@@ -1,4 +1,4 @@
-import { WifiHigh, WifiSlashIcon } from "@phosphor-icons/react";
+import { WarningCircle, WifiHigh, WifiSlashIcon } from "@phosphor-icons/react";
 import { useNormalizedQuery, getDeviceIcon } from "../../contexts/WingDriveContext";
 import { targetToUrl, useExplorer } from "../../routes/explorer/context";
 import { WingItem } from "./WingItem";
@@ -7,7 +7,9 @@ import { GroupHeader } from "./GroupHeader";
 import type { ListLibraryDevicesInput, Device } from "@wingdrive/ts-client";
 import { useTranslation } from "../../i18n";
 import { DeviceMenuButton } from "../Devices/DeviceMenuButton";
+import { pairAgain } from "../Devices/pairAgain";
 import { useDeviceActions } from "../Devices/useDeviceActions";
+import { usePairings } from "../Devices/usePairings";
 
 interface DevicesGroupProps {
 	groupId: string;
@@ -42,6 +44,7 @@ const { t } = useTranslation("navigation");
 	});
 
 	const actions = useDeviceActions();
+	const { callers } = usePairings();
 
 	return (
 		<div>
@@ -68,6 +71,7 @@ const { t } = useTranslation("navigation");
 						<SortableDynamicList groupId={groupId} items={devices} label={(device) => device.name}>
 						{(device, index) => {
 							// Create a minimal WingItem structure for the device
+							const isForgotten = !device.is_current && actions.isForgottenBy(device.id);
 							const deviceItem = {
 								id: device.id,
 								item_type: "Overview" as const,
@@ -90,7 +94,15 @@ const { t } = useTranslation("navigation");
 									className="text-sidebar-ink-dull"
 									rightComponent={
 										<div className="flex items-center gap-1">
-											{!device.is_current &&
+											{isForgotten && (
+												<WarningCircle
+													size={12}
+													weight="fill"
+													className="text-status-error"
+													aria-label={t("devices.forgotten", { name: device.name })}
+												/>
+											)}
+											{!device.is_current && !isForgotten &&
 												!device.is_connected && (
 													<WifiSlashIcon
 														size={12}
@@ -98,7 +110,7 @@ const { t } = useTranslation("navigation");
 														className="text-ink-dull"
 													/>
 												)}
-											{!device.is_current &&
+											{!device.is_current && !isForgotten &&
 												device.is_connected && (
 													<WifiHigh
 														size={12}
@@ -122,6 +134,19 @@ const { t } = useTranslation("navigation");
 						}}
 						</SortableDynamicList>
 					)}
+					{callers.map((caller) => (
+						<button
+							key={caller.nodeId}
+							type="button"
+							title={t("devices.caller", { name: caller.name })}
+							onClick={() => pairAgain(caller.name)}
+							className="text-sidebar-ink-dull hover:bg-sidebar-selected/20 focus-visible:ring-accent flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2"
+						>
+							<WarningCircle size={14} weight="fill" className="text-status-error shrink-0" aria-hidden="true" />
+							<span className="min-w-0 flex-1 truncate">{caller.name}</span>
+							<span className="shrink-0">{t("devices.forgottenBadge")}</span>
+						</button>
+					))}
 				</div>
 			)}
 		</div>

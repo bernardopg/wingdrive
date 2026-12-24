@@ -49,6 +49,7 @@ async function openMenu(overrides: Partial<Device> = {}, answers: Record<string,
 		'query:network.wingdrop.peers': [
 			{device_id: 'phone', device_name: 'Phone', is_connected: true, auto_accept: autoAccept, auto_accept_since: null}
 		],
+		'query:network.devices.list': {devices: [], unpairedCallers: [], total: 0, connected: 0},
 		'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}},
 		'action:network.wingdrop.trust.input': {},
 		[REVOKE]: {revoked: true, peer_notified: true},
@@ -97,6 +98,16 @@ describe('device actions', () => {
 	test('a device that is only in the library can be removed, nothing else', async () => {
 		const {menus} = await openMenu({is_paired: false}, {'query:network.wingdrop.peers': []});
 		expect(menus.labels()).toEqual(['Remove Device Completely']);
+	});
+
+	test('a device that lost the pairing can only be paired again or removed', async () => {
+		const {menus} = await openMenu({}, {
+			'query:network.devices.list': {devices: [{id: 'phone', name: 'Phone', isConnected: true, knownThere: false}]}
+		});
+		expect(menus.labels()).toEqual(['Pair Again…', '---', 'Unpair Device', 'Remove Device Completely']);
+		await menus.choose('Pair Again…');
+		await waitForText('Pair Phone again');
+		await waitForText('Phone has no record of its pairing with this device.');
 	});
 
 	test('revokes trust without a question', async () => {

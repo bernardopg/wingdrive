@@ -158,8 +158,12 @@
 		"removeBody": "This ends the pairing and removes {{name}} from your library. Files stored on {{name}} are not deleted.",
 		"unpaired": "{{name}} is no longer paired",
 		"removed": "{{name}} was removed",
-		"peerNotTold": "{{name}} could not be told, so it may still list this device as paired. Unpair there too.",
-		"revokeFailed": "Could not remove {{name}}: {{error}}"
+		"peerNotTold": "{{name}} could not be told. It drops the pairing when it connects again.",
+		"revokeFailed": "Could not remove {{name}}: {{error}}",
+		"pairAgain": "Pair Again…",
+		"forgotten": "{{name}} has no record of this pairing. Pair the devices again.",
+		"forgottenBadge": "Pair again",
+		"caller": "A device called {{name}} is paired with this one, which has no record of it."
 	},
 	"volumes": {
 		"loading": "Loading volumes...",

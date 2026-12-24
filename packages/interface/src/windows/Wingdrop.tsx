@@ -1,4 +1,5 @@
 import {
+	ArrowsClockwise,
 	CheckCircle,
 	HourglassMedium,
 	DownloadSimple,
@@ -12,6 +13,8 @@ import type {Device, WingdropOutgoing} from '@wingdrive/ts-client';
 import {useMemo, useRef, useState} from 'react';
 import {usePlatform} from '../contexts/PlatformContext';
 import {useTranslation} from '../i18n';
+import {pairAgain} from '../components/Devices/pairAgain';
+import {usePairings} from '../components/Devices/usePairings';
 import {IncomingDrops} from '../components/Wingdrop/IncomingDrops';
 import {TrustedDevices} from '../components/Wingdrop/TrustedDevices';
 import {sentFraction, useOutgoingDrops, useTimeLeft} from '../components/Wingdrop/useOutgoingDrops';
@@ -143,6 +146,7 @@ function PairedDevices() {
 	const {t} = useTranslation('dialogs');
 	const platform = usePlatform();
 	const {paired, sendPaths, cancelSend} = useWingdrop();
+	const {isForgottenBy} = usePairings();
 	const [states, setStates] = useState<Record<string, SendState>>({});
 
 	const devices = useMemo(
@@ -168,6 +172,7 @@ function PairedDevices() {
 		setStates((states) => ({...states, [id]: state}));
 
 	const choose = async (device: Device) => {
+		if (isForgottenBy(device.id)) return pairAgain(device.name);
 		if (!device.is_connected || !platform.openFilePickerDialog) return;
 		if (isActive(stateOf(device.id))) return;
 		const picked = await platform.openFilePickerDialog({
@@ -211,6 +216,7 @@ function PairedDevices() {
 								<SendTarget
 									key={device.id}
 									device={device}
+									isForgotten={isForgottenBy(device.id)}
 									state={stateOf(device.id)}
 									onChoose={() => void choose(device)}
 									onCancel={(jobId) => void cancelSend(jobId)}
@@ -235,20 +241,25 @@ function PairedDevices() {
 
 function SendTarget({
 	device,
+	isForgotten,
 	state,
 	onChoose,
 	onCancel
 }: {
 	device: Device;
+	/** The device has no record of the pairing: choosing it pairs again. */
+	isForgotten: boolean;
 	state?: SendState;
 	onChoose: () => void;
 	onCancel: (jobId: string) => void;
 }) {
 	const {t} = useTranslation('dialogs');
 	const active = isActive(state);
+	const canChoose = (device.is_connected || isForgotten) && !active;
 	const percent = state?.status === 'sending' ? Math.round(state.fraction * 100) : 0;
 	const timeLeft = useTimeLeft(state?.status === 'waiting' ? state.expiresAt : null);
 	const caption = () => {
+		if (isForgotten && !active) return t('wingdrop.forgotten');
 		switch (state?.status) {
 			case 'offering':
 				return t('wingdrop.offering');
@@ -275,7 +286,7 @@ function SendTarget({
 		<li className="flex items-center gap-2">
 			<button
 				type="button"
-				disabled={!device.is_connected || active}
+				disabled={!canChoose}
 				className={`hover:enabled:bg-app-hover focus-visible:ring-accent flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left outline-none focus-visible:ring-2 ${active ? '' : 'disabled:opacity-60'}`}
 				onClick={onChoose}
 			>
@@ -284,6 +295,8 @@ function SendTarget({
 						<HourglassMedium size={20} />
 					) : active ? (
 						<Spinner className="animate-spin" size={20} />
+					) : isForgotten ? (
+						<WarningCircle size={22} className="text-status-error" />
 					) : state?.status === 'completed' ? (
 						<CheckCircle size={22} />
 					) : state?.status === 'failed' ? (
@@ -299,7 +312,7 @@ function SendTarget({
 					{/* An error is read in full; every other state fits one line. */}
 					<span
 						role="status"
-						className={`block text-xs ${state?.status === 'failed' ? 'text-status-error [overflow-wrap:anywhere]' : 'text-ink-dull truncate'}`}
+						className={`block text-xs ${state?.status === 'failed' || (isForgotten && !active) ? 'text-status-error [overflow-wrap:anywhere]' : 'text-ink-dull truncate'}`}
 					>
 						{caption()}
 					</span>
@@ -316,9 +329,12 @@ function SendTarget({
 						</span>
 					)}
 				</span>
-				{device.is_connected && !active && (
-					<PaperPlaneTilt className="text-ink-dull size-4 shrink-0" />
-				)}
+				{canChoose &&
+					(isForgotten ? (
+						<ArrowsClockwise className="text-ink-dull size-4 shrink-0" />
+					) : (
+						<PaperPlaneTilt className="text-ink-dull size-4 shrink-0" />
+					))}
 			</button>
 			{(state?.status === 'waiting' || state?.status === 'sending') && (
 				<button

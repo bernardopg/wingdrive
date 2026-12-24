@@ -28,6 +28,29 @@ pub struct PairedDeviceInfo {
 
 	/// When the device was last seen
 	pub last_seen: crate::timestamp::Timestamp,
+
+	/// Whether that device has this pairing too, as it last said itself. False
+	/// means that nothing works between the two until they are paired again.
+	/// Null when it has not said yet.
+	#[serde(default)]
+	pub known_there: Option<bool>,
+}
+
+/// A device that says it is paired with this one, which has no record of it
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnpairedCallerInfo {
+	/// Network identity of the device
+	pub node_id: String,
+
+	/// The name the device gives itself. It is not verified.
+	pub name: String,
+
+	/// The type the device gives itself
+	pub device_type: String,
+
+	/// When it last tried to reach this device
+	pub last_seen: crate::timestamp::Timestamp,
 }
 
 /// Output from listing paired devices
@@ -36,6 +59,10 @@ pub struct PairedDeviceInfo {
 pub struct ListPairedDevicesOutput {
 	/// List of paired devices
 	pub devices: Vec<PairedDeviceInfo>,
+
+	/// Devices that called lately and believe they are paired with this one
+	#[serde(default)]
+	pub unpaired_callers: Vec<UnpairedCallerInfo>,
 
 	/// Total number of paired devices
 	pub total: usize,

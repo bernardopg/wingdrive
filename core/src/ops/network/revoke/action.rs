@@ -53,7 +53,7 @@ impl CoreAction for DeviceRevokeAction {
 				}
 				Err(error) => {
 					tracing::warn!(
-						"Device {} was not told about the revocation and keeps the pairing on its side: {}",
+						"Device {} was not told about the revocation; it hears when it calls again: {}",
 						self.device_id,
 						error
 					);
@@ -88,6 +88,19 @@ impl CoreAction for DeviceRevokeAction {
 
 		// An unpaired node has no business keeping open connections.
 		if let Some(node_id) = peer_node {
+			if !peer_notified {
+				let persistence = net.device_registry().read().await.persistence();
+				if let Err(error) = persistence
+					.remember_ended(self.device_id, node_id.to_string())
+					.await
+				{
+					tracing::warn!(
+						"Device {} will not be told about the revocation later: {}",
+						self.device_id,
+						error
+					);
+				}
+			}
 			net.close_node_connections(node_id, "unpaired").await;
 		}
 

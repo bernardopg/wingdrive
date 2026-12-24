@@ -766,6 +766,7 @@ pub struct PersistedPairedDevice {
     paired_at: DateTime<Utc>,
     trust_level: TrustLevel,
     relay_url: Option<String>,
+    known_there: Option<bool>, // Some(false): the device said it has no such pairing
 }
 
 // Storage:
@@ -773,6 +774,10 @@ pub struct PersistedPairedDevice {
 // - Paired devices: KeyManager's encrypted KV store (secrets.redb)
 // - Network identity: Derived from device key
 ```
+
+Each device has its own record, and a list names them. A change writes one record and never the others. When the
+store cannot be read, networking keeps the known devices away instead of treating them as strangers, and tries again
+every 30 seconds.
 
 ## Future Development
 

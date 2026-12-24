@@ -322,6 +322,8 @@
 	"pairing": {
 		"title": "Device Pairing",
 		"description": "Connect another device to share files",
+		"againTitle": "Pair {{name}} again",
+		"againDescription": "{{name}} has no record of its pairing with this device. Use a new code on it; the old pairing is replaced.",
 		"success": "Pairing successful!",
 		"connectedTo": "Connected to {{name}}",
 		"devicePaired": "Device paired",
@@ -528,6 +530,7 @@
 		"sending": "Sending…",
 		"delivered": "Delivered",
 		"notDelivered": "Not delivered",
+		"forgotten": "Has no record of this pairing. Pair again",
 		"pairFirst": "Pair a device first. Paired devices appear here and receive files when they accept them.",
 		"pickDevice": "Choose a device to send files to",
 		"offering": "Offering files…",

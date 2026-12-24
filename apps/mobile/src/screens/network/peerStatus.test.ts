@@ -4,7 +4,7 @@ import { sentTo } from "../../__fixtures__/wingdrop";
 import { mergePeers, networkStatus, peerAlerts, peerStatus, phoneAlerts } from "./peerStatus";
 
 const paired = (id: string, name: string, isConnected = false): PairedDeviceInfo =>
-	({ id, name, isConnected, deviceType: "Desktop", osVersion: "Linux", appVersion: "3.17.0", lastSeen: "" });
+	({ id, name, isConnected, deviceType: "Desktop", osVersion: "Linux", appVersion: "3.17.0", lastSeen: "", knownThere: null });
 const device = (id: string, fields: Partial<Device> = {}) => ({ id, name: id, ...fields }) as Device;
 const disk = (fields: Partial<Volume> = {}) => ({
 	id: "disk", device_id: "desk", is_user_visible: true, volume_type: "Primary",
@@ -50,6 +50,16 @@ describe("severity", () => {
 		expect(error[0].detail).toBe("Connection lost");
 		expect(peerStatus(online, error).severity).toBe("error");
 		expect(peerStatus(away, error).severity).toBe("error");
+	});
+
+	test("a pairing the other device lost is an error, connected or not", () => {
+		const forgotten = { id: "desk", paired: { ...paired("desk", "Desk", true), knownThere: false } };
+		const alerts = peerAlerts(forgotten, failed("Unknown device"));
+		expect(alerts[0].id).toBe("pairing");
+		expect(peerStatus(online, alerts)).toMatchObject({ severity: "error", key: alerts[0].key });
+		expect(peerStatus(away, alerts).severity).toBe("error");
+		const known = { id: "desk", paired: { ...paired("desk", "Desk", true), knownThere: true } };
+		expect(peerAlerts(known, none)).toEqual([]);
 	});
 
 	test("only the visible main disk of that device counts as low", () => {

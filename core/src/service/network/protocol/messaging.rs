@@ -792,6 +792,56 @@ impl MessagingProtocolHandler {
 		}
 	}
 
+	/// Asks a node whether it has a pairing with this device.
+	///
+	/// Versions up to 3.17 do not answer a device message from a node they do
+	/// not know, but they do refuse its Wingdrop messages. This one is about a
+	/// drop that does not exist, so it changes nothing there.
+	pub async fn has_pairing(&self, node_id: EndpointId) -> Result<bool> {
+		let drop_id = Uuid::new_v4();
+		let probe = WingdropMessage::Cancelled {
+			drop_id,
+			reason: None,
+		};
+		let reply = self
+			.send_request_once(node_id, &Message::Wingdrop(probe), REQUEST_TIMEOUT)
+			.await?;
+		Ok(!matches!(
+			reply,
+			Message::Wingdrop(WingdropMessage::Rejected { reason, cause, .. })
+				if cause.unwrap_or_else(|| wingdrop::WingdropCause::of(&reason))
+					== wingdrop::WingdropCause::NotPaired
+		))
+	}
+
+	/// Answers a device message from a node without a pairing.
+	///
+	/// Only a paired device may describe itself or end a pairing. This one
+	/// hears that it is not paired, and nothing here changes but the list of
+	/// devices that called.
+	async fn answer_unpaired_node(&self, node_id: EndpointId, message: &DeviceMessage) -> Vec<u8> {
+		let mut registry = self.device_registry.write().await;
+		if !registry.is_loaded() {
+			tracing::warn!(%node_id, "A device message came before the stored pairings were read");
+			return Vec::new();
+		}
+		// It is still pairing, and does not have the outcome yet.
+		if registry.get_device_by_node(node_id).is_some() {
+			return Vec::new();
+		}
+		let reply = match message {
+			DeviceMessage::Info(info) => {
+				tracing::warn!(%node_id, "An unknown node says it is paired with this device");
+				registry.note_unpaired_caller(node_id, Some(info)).await;
+				DeviceMessage::NotPaired
+			}
+			// Both sides agree now.
+			DeviceMessage::Unpaired => DeviceMessage::UnpairedAck,
+			_ => return Vec::new(),
+		};
+		serde_json::to_vec(&Message::Device(reply)).unwrap_or_default()
+	}
+
 	/// Handles a device message from an authenticated paired device and
 	/// returns the serialized reply, empty when there is none.
 	async fn handle_device_message(&self, from_device: Uuid, message: DeviceMessage) -> Vec<u8> {
@@ -799,7 +849,15 @@ impl MessagingProtocolHandler {
 			DeviceMessage::Info(info) => {
 				let mut registry = self.device_registry.write().await;
 				match registry.update_peer_info(from_device, &info).await {
-					Ok(_) => Some(DeviceMessage::InfoAck),
+					Ok(_) => {
+						// A device only describes itself to devices it is paired with.
+						if let Some(peer) = registry.paired_peer(from_device) {
+							registry
+								.set_known_there(from_device, &peer.pairing_id, true)
+								.await;
+						}
+						Some(DeviceMessage::InfoAck)
+					}
 					Err(error) => {
 						tracing::warn!(device_id = %from_device, %error, "Rejected device info from peer");
 						None
@@ -820,7 +878,7 @@ impl MessagingProtocolHandler {
 				// already gone from memory, and the peer has nothing to retry.
 				Some(DeviceMessage::UnpairedAck)
 			}
-			DeviceMessage::InfoAck | DeviceMessage::UnpairedAck => None,
+			DeviceMessage::InfoAck | DeviceMessage::UnpairedAck | DeviceMessage::NotPaired => None,
 		};
 		reply
 			.and_then(|reply| serde_json::to_vec(&Message::Device(reply)).ok())
@@ -995,6 +1053,10 @@ impl MessagingProtocolHandler {
 	) -> Vec<u8> {
 		let drop_id = wingdrop_id(&message);
 		let reply = match (peer, self.context.as_ref()) {
+			// The stored pairings are out of reach, so this may be a paired device.
+			(None, _) if !self.device_registry.read().await.is_loaded() => {
+				Err("This device is not ready to receive files")
+			}
 			(None, _) => Err(wingdrop::UNKNOWN_DEVICE),
 			(_, None) => Err("This device is not ready to receive files"),
 			(Some(peer), Some(context)) => self.answer_wingdrop(context, peer, message).await,
@@ -1188,6 +1250,11 @@ impl ProtocolHandler for MessagingProtocolHandler {
 									"Received Wingdrop message from unknown node {}",
 									remote_node_id
 								);
+								self.device_registry
+									.write()
+									.await
+									.note_unpaired_caller(remote_node_id, None)
+									.await;
 							}
 							self.handle_wingdrop_message(peer, drop_msg.clone()).await
 						}
@@ -1202,15 +1269,7 @@ impl ProtocolHandler for MessagingProtocolHandler {
 									self.handle_device_message(peer.device_id, device_msg.clone())
 										.await
 								}
-								None => {
-									// Only a paired device may describe itself or
-									// end a pairing; anyone else gets no answer.
-									tracing::warn!(
-										"Received device message from unknown node {}",
-										remote_node_id
-									);
-									Vec::new()
-								}
+								None => self.answer_unpaired_node(remote_node_id, device_msg).await,
 							}
 						}
 						Message::Goodbye { reason, .. } => {
@@ -1399,6 +1458,7 @@ mod tests {
 			)
 			.await
 			.unwrap();
+		registry.load_paired_devices().await.unwrap();
 
 		let registry = Arc::new(RwLock::new(registry));
 		let handler = Arc::new(MessagingProtocolHandler::new(
@@ -1525,23 +1585,6 @@ mod tests {
 			.await
 			.unwrap()
 			.is_none());
-	}
-
-	#[tokio::test]
-	async fn device_messages_from_an_unknown_node_change_nothing() {
-		let peer = handler_with_paired_device().await;
-		let stranger = iroh::SecretKey::generate().public();
-
-		for message in [DeviceMessage::Unpaired, DeviceMessage::Info(current_info())] {
-			let reply = exchange(&peer.handler, stranger, &Message::Device(message)).await;
-			assert!(reply.is_none(), "a stranger gets no answer");
-		}
-
-		let registry = peer.registry.read().await;
-		assert_eq!(
-			stored_name(&registry, peer.device_id).as_deref(),
-			Some("WingDrive Mobile")
-		);
 	}
 
 	#[tokio::test]
@@ -1910,6 +1953,53 @@ mod tests {
 		)
 		.await
 		.is_none());
+	}
+
+	#[tokio::test]
+	async fn an_unknown_node_hears_it_is_not_paired_and_changes_nothing() {
+		let peer = handler_with_paired_device().await;
+		let node = iroh::SecretKey::generate().public();
+		let before = peer.registry.read().await.paired_peers();
+		for (message, reply) in [
+			(
+				DeviceMessage::Info(current_info()),
+				Some(DeviceMessage::NotPaired),
+			),
+			(DeviceMessage::Unpaired, Some(DeviceMessage::UnpairedAck)),
+			(DeviceMessage::NotPaired, None),
+		] {
+			let answer = exchange(&peer.handler, node, &Message::Device(message)).await;
+			let answer = answer.map(|answer| match answer {
+				Message::Device(answer) => answer,
+				other => panic!("{other:?}"),
+			});
+			assert_eq!(answer, reply);
+		}
+		let registry = peer.registry.read().await;
+		assert_eq!(registry.paired_peers(), before);
+		assert_eq!(registry.get_device_by_node(node), None);
+		let callers: Vec<_> = registry.unpaired_callers().collect();
+		assert_eq!(callers.len(), 1);
+		assert_eq!(callers[0].device_name, current_info().device_name);
+	}
+
+	#[tokio::test]
+	async fn nobody_is_called_unpaired_before_the_pairings_are_read() {
+		let (registry, _dir) = crate::service::network::device::registry::tests::test_registry();
+		let handler = Arc::new(MessagingProtocolHandler::new(
+			Arc::new(RwLock::new(registry)),
+			None,
+			Arc::new(RwLock::new(HashMap::new())),
+		));
+		let node = iroh::SecretKey::generate().public();
+		let info = Message::Device(DeviceMessage::Info(current_info()));
+		assert!(exchange(&handler, node, &info).await.is_none());
+		let offer = Message::Wingdrop(WingdropMessage::Offer(wingdrop::tests::offer_of("a", 1)));
+		assert!(matches!(
+			exchange(&handler, node, &offer).await,
+			Some(Message::Wingdrop(WingdropMessage::Rejected { cause: Some(cause), .. }))
+				if cause != wingdrop::WingdropCause::NotPaired
+		));
 	}
 
 	#[tokio::test]

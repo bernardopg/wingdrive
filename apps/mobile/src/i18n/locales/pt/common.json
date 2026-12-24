@@ -479,5 +479,8 @@
 	"Updating an adapter": "Atualizando um adaptador",
 	"Finding duplicates": "Procurando duplicatas",
 	"Recognizing text": "Reconhecendo texto",
-	"Transcribing audio": "Transcrevendo áudio"
+	"Transcribing audio": "Transcrevendo áudio",
+	"Pair again": "Parear de novo",
+	"That device has no record of this pairing": "Aquele dispositivo não tem registro deste pareamento",
+	"A device called {{name}} is paired with this phone, which has no record of it": "Um dispositivo chamado {{name}} está pareado com este celular, que não tem registro dele"
 }

@@ -14,6 +14,7 @@ import {
 import {deviceFixture} from '../__tests__/fixtures';
 import {afterEach, describe, expect, test} from 'bun:test';
 
+const {Dialogs} = await import('@wingdrive/primitives');
 const {Wingdrop} = await import('./Wingdrop');
 
 const SEND = 'action:network.wingdrop.send.input';
@@ -130,6 +131,25 @@ describe('sending with Wingdrop', () => {
 		await mount(<Wingdrop />, {daemon, platform: fakePlatform({})});
 		await waitForText('Online');
 		expect(document.body.textContent).not.toContain('Could not reach');
+	});
+
+	test('offers to pair again instead of sending to a device without the pairing', async () => {
+		const daemon = fakeDaemon({
+			'query:devices.list': [phone],
+			'query:network.wingdrop.peers': [],
+			'query:network.wingdrop.incoming': [],
+			'query:network.wingdrop.outgoing': [],
+			'query:network.devices.list': {devices: [{id: 'phone', name: 'Phone', knownThere: false}], unpairedCallers: []},
+			'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}}
+		});
+		await mount(<><Wingdrop /><Dialogs /></>, {
+			daemon,
+			platform: fakePlatform({openFilePickerDialog: async () => ['/home/user/photo.jpg']})
+		});
+		await waitForText('Has no record of this pairing. Pair again');
+		await click(allByRole('button', /Phone/)[0]!);
+		await waitForText('Pair Phone again');
+		expect(daemon.callsTo(SEND)).toEqual([]);
 	});
 
 	test('waits in Portuguese', async () => {

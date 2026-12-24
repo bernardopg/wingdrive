@@ -20,6 +20,8 @@ pub enum DeviceMessage {
 	Unpaired,
 	/// Reply to [`DeviceMessage::Unpaired`].
 	UnpairedAck,
+	/// Reply to a device this one has no pairing with.
+	NotPaired,
 }
 
 /// The part of a [`DeviceInfo`] its owner may change after pairing.
