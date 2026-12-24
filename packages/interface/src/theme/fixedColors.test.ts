@@ -70,7 +70,8 @@ const ALLOWED: Record<string, [reason: string, count: number]> = {
 test("a component takes its colors from the theme", async () => {
   const found: Record<string, number> = {};
   for (const source of SOURCES) {
-    for await (const file of new Glob("**/*.{ts,tsx}").scan(join(root, source))) {
+    for await (const match of new Glob("**/*.{ts,tsx}").scan(join(root, source))) {
+      const file = match.replaceAll("\\", "/");
       const path = `${source}/${file}`;
       if (/\.(test|stories)\.tsx?$|__tests__|\/interface\/src\/theme\//.test(path)) continue;
       const count = ((await Bun.file(join(root, path)).text()).match(FIXED) ?? []).length;

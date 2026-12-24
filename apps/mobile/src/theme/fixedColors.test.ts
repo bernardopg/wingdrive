@@ -44,7 +44,8 @@ const ALLOWED: Record<string, [reason: string, count: number]> = {
 };
 
 const sources: Record<string, string> = {};
-for await (const path of new Glob("**/*.{ts,tsx}").scan(src)) {
+for await (const found of new Glob("**/*.{ts,tsx}").scan(src)) {
+	const path = found.replaceAll("\\", "/");
 	if (!/\.test\.tsx?$|__fixtures__|__tests__/.test(path)) sources[path] = await Bun.file(join(src, path)).text();
 }
 
