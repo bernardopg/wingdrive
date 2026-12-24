@@ -58,6 +58,19 @@ Os dispositivos emparelhados enviam seu nome, tipo, sistema operacional e versã
 - Uma VPN no celular que roteia a rede de casa, como o Tailscale com um subnet router para a sua rede local. Tire o WingDrive da VPN ou desligue as rotas de sub-rede da VPN em casa. Gerar o código no celular e digitá-lo no computador também funciona.
 - Um firewall no computador que descarta UDP de entrada quando o computador tem mais de uma conexão com a rede (cabo e Wi-Fi). Libere UDP vindo da sua rede local.
 
+## O que significa o estado de um dispositivo
+
+Cada dispositivo tem um só estado, igual na barra lateral, na Visão geral, na janela do Wingdrop, no app do celular e em `wing network devices`. Passe o ponteiro sobre ele para ler o motivo.
+
+| Estado | Exemplos | O que fazer |
+|---|---|---|
+| Erro | O outro dispositivo perdeu o emparelhamento, ou não consegue salvar arquivos na pasta dele | Emparelhar de novo, ou escolher outra pasta naquele dispositivo |
+| Desconectado | Computador desligado, celular em repouso | Nada |
+| Aviso | Conexão só por retransmissor, pouco espaço livre, os últimos arquivos não chegaram | Os envios funcionam, com esse limite |
+| Conectado | Mostra a rota: rede local, direta ou Tailscale | Nada |
+
+Um dispositivo que é desligado fica desconectado na hora. Um que perde a rede, em até 40 segundos.
+
 ## Remova um emparelhamento
 
 ```bash

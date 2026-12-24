@@ -151,9 +151,16 @@ struct Sending {
 impl Sending {
 	fn update(&self, change: impl FnOnce(&mut WingdropOutgoing)) {
 		if let Some(drop) = self.context.wingdrop.update_outgoing(self.drop_id, change) {
+			let ended = !drop.state.is_active();
 			self.context
 				.events
 				.emit(Event::WingdropSendUpdated { drop });
+			if ended {
+				// How the last drop ended is part of the device's state.
+				self.context.events.emit(Event::PairedDevicesChanged {
+					device_id: Some(self.device_id),
+				});
+			}
 		}
 	}
 

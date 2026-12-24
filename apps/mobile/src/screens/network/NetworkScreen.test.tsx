@@ -29,7 +29,7 @@ describe("Network screen", () => {
 	test("shows the state of the phone and of each device in words, not only in color", async () => {
 		queries.set("network.status", { data: { running: true, node_id: "phone-node" } });
 		await showPeers(travel, peer);
-		expect(query).toHaveBeenCalledWith("network.devices.list", { connectedOnly: false }, { refetchInterval: 5000 });
+		expect(query).toHaveBeenCalledWith("network.devices.list", { connectedOnly: false }, { refetchInterval: 30_000 });
 		for (const value of ["phone-node", "1/2", peer.name, travel.name]) expect(screen.text()).toContain(value);
 		expect(screen.statuses()).toEqual([
 			{ severity: "ok", label: "P2P enabled" },
@@ -77,10 +77,8 @@ describe("Network screen", () => {
 			sent: { j: sentTo("Office computer", { deviceId: "peer" }) },
 			results: { j: { status: "failed", error: "Connection lost" } },
 		});
-		await showPeers(peer);
-		expect(screen.statuses().filter(({ severity }) => severity === "error")).toContainEqual({
-			severity: "error", label: "The last send failed",
-		});
+		await showPeers({ ...peer, health: { severity: "warning", reasons: ["last_drop_failed"] } });
+		expect(screen.statuses()).toContainEqual({ severity: "warning", label: "The last send failed" });
 	});
 
 	test("explains what the phone needs, with the way to solve it", async () => {

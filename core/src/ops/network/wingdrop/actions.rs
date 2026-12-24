@@ -350,17 +350,11 @@ async fn describe_peer(
 	peer: PairedPeer,
 	auto_accept_since: Option<crate::timestamp::Timestamp>,
 ) -> WingdropPeer {
-	let is_connected = match networking.endpoint() {
-		Some(endpoint) => {
-			networking
-				.device_registry()
-				.read()
-				.await
-				.is_node_connected(endpoint, peer.device_id)
-				.await
-		}
-		None => false,
-	};
+	let is_connected = networking
+		.device_registry()
+		.read()
+		.await
+		.is_connected(peer.device_id);
 	WingdropPeer {
 		device_id: peer.device_id,
 		device_name: peer.device_name,

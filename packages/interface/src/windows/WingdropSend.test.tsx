@@ -139,14 +139,14 @@ describe('sending with Wingdrop', () => {
 			'query:network.wingdrop.peers': [],
 			'query:network.wingdrop.incoming': [],
 			'query:network.wingdrop.outgoing': [],
-			'query:network.devices.list': {devices: [{id: 'phone', name: 'Phone', knownThere: false}], unpairedCallers: []},
+			'query:network.devices.list': {devices: [{id: 'phone', name: 'Phone', isConnected: false, health: {severity: 'error', reasons: ['not_paired_there', 'unreachable']}}], unpairedCallers: []},
 			'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}}
 		});
 		await mount(<><Wingdrop /><Dialogs /></>, {
 			daemon,
 			platform: fakePlatform({openFilePickerDialog: async () => ['/home/user/photo.jpg']})
 		});
-		await waitForText('Has no record of this pairing. Pair again');
+		await waitForText('Phone has no record of this pairing. Pair the devices again.');
 		await click(allByRole('button', /Phone/)[0]!);
 		await waitForText('Pair Phone again');
 		expect(daemon.callsTo(SEND)).toEqual([]);

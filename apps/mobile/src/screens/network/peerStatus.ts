@@ -1,11 +1,17 @@
-import type { Device, NetworkStatus, PairedDeviceInfo, Volume, WingdropPeer } from "@wingdrive/ts-client";
-import type { Severity } from "../../components/StatusIndicator";
 import {
-	sendFailure,
-	type Message,
-	type SendResult,
-	type SentDrop,
-} from "../../components/wingdrop/wingdropLogic";
+	deviceHealth,
+	needsPairing,
+	REASON_SEVERITY,
+	type Device,
+	type DeviceHealth,
+	type DeviceHealthReason,
+	type NetworkStatus,
+	type PairedDeviceInfo,
+	type Volume,
+	type WingdropPeer,
+} from "@wingdrive/ts-client";
+import type { Severity } from "../../components/StatusIndicator";
+import type { Message, SendResult, SentDrop } from "../../components/wingdrop/wingdropLogic";
 import { formatBytes } from "../../utils/formatBytes";
 
 /** Free space under this share of the disk is worth a warning. */
@@ -20,7 +26,7 @@ export interface NetworkPeer {
 	isConnected: boolean;
 	/** The paired-device record, with the versions read when it was paired */
 	paired?: PairedDeviceInfo;
-	/** The library record, with the hardware and the connection method */
+	/** The library record, with the hardware */
 	device?: Device;
 	/** The Wingdrop switch of this peer; absent when it could not be read */
 	wingdrop?: WingdropPeer;
@@ -39,12 +45,18 @@ export interface StatusLabel extends Message {
 	severity: Severity;
 }
 
-/**
- * Joins the lists that describe devices, sorted by name so rows keep their place between reads.
- *
- * Any list that says a device is connected is enough: each reads a different source, and one of them
- * can be empty for a moment between requests, which made the row blink.
- */
+const REASON_TEXT = {
+	not_paired_there: "That device has no record of this pairing",
+	identity_mismatch: "The saved pairing does not match that device",
+	destination_not_writable: "That device cannot save files in its folder",
+	unreachable: "Disconnected",
+	incompatible_version: "The WingDrive versions do not work together",
+	relay_only: "Connected through a relay, transfers can be slow",
+	low_space: "Little space left for files on that device",
+	last_drop_failed: "The last send failed",
+} satisfies Record<DeviceHealthReason, string>;
+
+/** Joins the lists that describe devices, sorted by name so rows keep their place between reads. */
 export function mergePeers(
 	paired: readonly PairedDeviceInfo[] = [],
 	devices: readonly Device[] = [],
@@ -61,7 +73,7 @@ export function mergePeers(
 				name: pairing?.name ?? device?.name ?? id,
 				isCurrent: device?.is_current ?? false,
 				isPaired: !!pairing || !!device?.is_paired,
-				isConnected: !!(pairing?.isConnected || device?.is_connected || trust?.is_connected),
+				isConnected: pairing?.isConnected ?? device?.is_connected ?? false,
 				paired: pairing,
 				device,
 				wingdrop: trust,
@@ -88,55 +100,58 @@ function lowSpaceAlerts(volumes: readonly Volume[], deviceId: string): DeviceAle
 		}));
 }
 
-/** The device answered that it has no record of the pairing, so nothing works until it is paired again. */
-export function isForgotten(peer: Pick<NetworkPeer, "paired">): boolean {
-	return peer.paired?.knownThere === false;
+/** Nothing works with the device until it is paired again. */
+export function mustPairAgain({ paired }: Pick<NetworkPeer, "paired">): boolean {
+	return needsPairing(paired && deviceHealth(paired));
 }
 
-/** The last send to the device, when it ended badly. A later success clears it. */
-function sendAlert(
+/** The last send to the device from this phone, when it did not arrive. */
+function failedSend(
 	deviceId: string,
 	sent: Readonly<Record<string, SentDrop>>,
 	results: Readonly<Record<string, SendResult>>,
-	dismissed: readonly string[],
-): DeviceAlert | null {
+): { jobId: string; detail?: string } | undefined {
 	const last = Object.entries(sent)
 		.filter(([jobId, drop]) => drop.deviceId === deviceId && results[jobId])
 		.sort(([, a], [, b]) => b.startedAt - a.startedAt)[0];
-	if (!last) return null;
+	if (!last) return undefined;
 	const [jobId] = last;
-	const result = results[jobId];
-	if (result.status !== "failed" || dismissed.includes(jobId)) return null;
-	const reason = sendFailure(result);
-	if (reason === "failed") {
-		return { id: `send:${jobId}`, jobId, severity: "error", key: "The last send failed", detail: result.error };
-	}
-	if (reason === "unanswered") {
-		return { id: `send:${jobId}`, jobId, severity: "warning", key: "The last offer was not answered in time" };
-	}
-	// Declining or cancelling is a choice of the other person, not a fault.
-	return null;
+	const { status, error } = results[jobId];
+	return status === "failed" ? { jobId, detail: error } : undefined;
 }
 
-export function peerAlerts(
-	peer: Pick<NetworkPeer, "id" | "paired">,
+/**
+ * The state of another device and what needs attention on it. The core decides both; the phone adds
+ * the error of its last send, and hides that failure once the person dismissed it.
+ */
+export function peerHealth(
+	peer: Pick<NetworkPeer, "id" | "isConnected" | "paired">,
 	{
-		volumes = [],
 		sent,
 		results,
 		dismissed,
 	}: {
-		volumes?: readonly Volume[];
 		sent: Readonly<Record<string, SentDrop>>;
 		results: Readonly<Record<string, SendResult>>;
 		dismissed: readonly string[];
 	},
-): DeviceAlert[] {
-	const failure = sendAlert(peer.id, sent, results, dismissed);
-	const pairing: DeviceAlert[] = isForgotten(peer)
-		? [{ id: "pairing", severity: "error", key: "That device has no record of this pairing" }]
-		: [];
-	return [...pairing, ...(failure ? [failure] : []), ...lowSpaceAlerts(volumes, peer.id)];
+): { status: StatusLabel; alerts: DeviceAlert[] } {
+	const health: DeviceHealth = deviceHealth(peer.paired ?? { isConnected: peer.isConnected });
+	const failure = failedSend(peer.id, sent, results);
+	const isSeen = !!failure && dismissed.includes(failure.jobId);
+	const reasons = health.reasons.filter((reason) => reason !== "last_drop_failed" || !isSeen);
+	const alerts = reasons.flatMap((reason): DeviceAlert[] => {
+		const severity = REASON_SEVERITY[reason];
+		// Being away is the state, and nothing to act on.
+		if (severity === "offline") return [];
+		return [{ id: reason, severity, key: REASON_TEXT[reason], ...(reason === "last_drop_failed" && failure) }];
+	});
+	// The failure is the least of the reasons, so without it nothing is left or nothing changes.
+	const [first] = reasons;
+	return {
+		alerts,
+		status: first ? { severity: health.severity, key: REASON_TEXT[first] } : { severity: "ok", key: "Connected" },
+	};
 }
 
 /** What the phone itself needs to sync and receive files. */
@@ -167,20 +182,12 @@ export function phoneAlerts({
 	return deviceId ? [...alerts, ...lowSpaceAlerts(volumes, deviceId)] : alerts;
 }
 
-/**
- * One state for the device. An error stays visible while the device is away, because it still needs
- * an answer; a warning does not, because being away explains more.
- */
-export function peerStatus(
-	peer: Pick<NetworkPeer, "isCurrent" | "isConnected">,
-	alerts: readonly DeviceAlert[],
-): StatusLabel {
-	const error = alerts.find((alert) => alert.severity === "error");
-	if (error) return { severity: "error", key: error.key, values: error.values };
-	if (!peer.isCurrent && !peer.isConnected) return { severity: "offline", key: "Disconnected" };
-	const warning = alerts[0];
-	if (warning) return { severity: "warning", key: warning.key, values: warning.values };
-	return { severity: "ok", key: peer.isCurrent ? "This device" : "Connected" };
+/** One state for this phone: what needs attention first, if anything. */
+export function phoneStatus(alerts: readonly DeviceAlert[]): StatusLabel {
+	const [first] = alerts;
+	return first
+		? { severity: first.severity, key: first.key, values: first.values }
+		: { severity: "ok", key: "This device" };
 }
 
 /** State of this phone's networking, or null until it is known. */

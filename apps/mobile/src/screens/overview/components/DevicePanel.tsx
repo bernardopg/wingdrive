@@ -21,7 +21,7 @@ import type {
 import { getDeviceIcon } from "@wingdrive/ts-client";
 import { useNormalizedQuery, useLibraryAction, useWingDriveClient } from "../../../client";
 import { StatusIndicator } from "../../../components/StatusIndicator";
-import { DEVICE_STATUS_REFRESH_MS } from "../../browse/components/DevicesGroup";
+import { useNetworkPeers, type PeerWithStatus } from "../../network/useNetworkPeers";
 import { deviceHref } from "../../network/usePeerActions";
 import { useVolumeIndexingStore } from "../../../stores";
 import { imageSource } from "../../../utils/imageSource";
@@ -72,8 +72,9 @@ export function DevicePanel({ onLocationSelect }: DevicePanelProps = {}) {
 		query: "devices.list",
 		input: { include_offline: true, include_details: false },
 		resourceType: "device",
-		refetchInterval: DEVICE_STATUS_REFRESH_MS,
 	});
+
+	const { peers } = useNetworkPeers();
 
 	// Fetch all locations
 	const { data: locationsData, isLoading: locationsLoading } =
@@ -119,6 +120,7 @@ export function DevicePanel({ onLocationSelect }: DevicePanelProps = {}) {
 					<DeviceCard
 						key={device.id}
 						device={device}
+						peer={peers.find(({ id }) => id === device.id)}
 						volumes={deviceVolumes}
 						jobs={deviceJobs}
 						locations={deviceLocations}
@@ -172,6 +174,8 @@ function ConnectionBadge({ method }: ConnectionBadgeProps) {
 
 interface DeviceCardProps {
 	device?: Device;
+	/** The state of the device; absent until it is read */
+	peer?: PeerWithStatus;
 	volumes: Volume[];
 	jobs: JobListItem[];
 	locations: Location[];
@@ -181,6 +185,7 @@ interface DeviceCardProps {
 
 function DeviceCard({
 	device,
+	peer,
 	volumes,
 	jobs,
 	locations,
@@ -190,7 +195,8 @@ function DeviceCard({
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const deviceName = device?.name || "Unknown Device";
-	const online = device?.is_current || device?.is_online;
+	const status = peer && { severity: peer.status.severity, label: t(peer.status.key, { ...peer.status.values }) };
+	const connection = peer?.paired?.connectionMethod;
 	const deviceIconSrc = device ? getDeviceIcon(device) : null;
 
 	const cpuInfo = device?.cpu_model
@@ -209,7 +215,7 @@ function DeviceCard({
 			{/* Device Header */}
 			<Pressable
 				accessibilityRole="button"
-				accessibilityLabel={`${deviceName}, ${t(online ? "Online" : "Offline")}`}
+				accessibilityLabel={status ? `${deviceName}, ${status.label}` : deviceName}
 				accessibilityHint={t("Opens the device details")}
 				disabled={!device}
 				onPress={() => device && router.push(deviceHref(device.id))}
@@ -232,22 +238,13 @@ function DeviceCard({
 								<Text className="text-ink text-base font-semibold shrink">
 									{deviceName}
 								</Text>
-								{device?.connection_method && (
-									<ConnectionBadge method={device.connection_method} />
-								)}
+								{connection && <ConnectionBadge method={connection} />}
 							</View>
 							<View className="flex-row items-center gap-1.5">
-								{device && (
-									<StatusIndicator
-										severity={online ? "ok" : "offline"}
-										label={t(online ? "Online" : "Offline")}
-										iconOnly
-										size={14}
-									/>
-								)}
+								{status && <StatusIndicator {...status} iconOnly size={14} />}
 								<Text className="text-ink-dull text-sm">
 									{volumes.length} {volumes.length === 1 ? "volume" : "volumes"}
-									{device && !online && " • Offline"}
+									{status && status.severity !== "ok" && ` • ${status.label}`}
 								</Text>
 							</View>
 						</View>

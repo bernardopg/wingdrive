@@ -3,10 +3,7 @@ import {
 	CaretRight,
 	Cpu,
 	HardDrive,
-	Memory,
-	WarningCircle,
-	WifiHigh,
-	WifiSlash
+	Memory
 } from '@phosphor-icons/react';
 import DatabaseIcon from '@wingdrive/assets/icons/Database.webp';
 import DriveAmazonS3Icon from '@wingdrive/assets/icons/Drive-AmazonS3.webp';
@@ -27,13 +24,15 @@ import type {
 	VolumeListOutput,
 	VolumeListQueryInput
 } from '@wingdrive/ts-client';
-import {Tooltip, CircleButton} from '@wingdrive/primitives';
+import {CircleButton} from '@wingdrive/primitives';
 import clsx from 'clsx';
 import {useEffect, useRef, useState, type MouseEventHandler} from 'react';
 import {JobCard} from '../../components/JobManager/components/JobCard';
 import {DeviceMenuButton} from '../../components/Devices/DeviceMenuButton';
+import {DeviceStatus} from '../../components/Devices/DeviceStatus';
 import {pairAgain} from '../../components/Devices/pairAgain';
 import {useDeviceActions} from '../../components/Devices/useDeviceActions';
+import type {DeviceState} from '../../components/Devices/useDeviceHealth';
 import {useJobsContext} from '../../components/JobManager/hooks/JobsContext';
 import {useTranslation} from '../../i18n';
 import {
@@ -43,16 +42,6 @@ import {
 } from '../../contexts/WingDriveContext';
 import {VolumeBar} from './VolumeBar';
 import { ThemedIcon } from '../../components/ThemedIcon';
-
-// Temporary type extension until types are regenerated
-type DeviceWithConnection = Device & {
-	connection_method?:
-		| 'LocalNetwork'
-		| 'DirectInternet'
-		| 'Tailscale'
-		| 'RelayProxy'
-		| null;
-};
 
 export function formatBytes(bytes: number): string {
 	if (bytes === 0) return '0 B';
@@ -105,7 +94,7 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 	// Fetch all devices using normalized cache
 	const {data: devicesData, isLoading: devicesLoading} = useNormalizedQuery<
 		ListLibraryDevicesInput,
-		DeviceWithConnection[]
+		Device[]
 	>({
 		query: 'devices.list',
 		// Paired devices live in the network registry, not this library's
@@ -237,7 +226,7 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 						<DeviceCard
 							key={device.id}
 							device={device}
-							onPairAgain={actions.isForgottenBy(device.id) ? () => pairAgain(device.name) : undefined}
+							state={device.is_current ? undefined : actions.stateOf(device)}
 							onMenu={device.is_current ? undefined : actions.onMenuButton(device)}
 							volumes={deviceVolumes}
 							jobs={deviceJobs}
@@ -272,84 +261,12 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 	);
 }
 
-interface ConnectionBadgeConfig {
-	label: string;
-	description: string;
-	icon?: React.ComponentType<{className?: string}>;
-	color?: string;
-}
-
-interface ConnectionBadgeProps {
-	method: 'LocalNetwork' | 'DirectInternet' | 'Tailscale' | 'RelayProxy';
-	online: boolean;
-	current: boolean;
-	icon?: React.ComponentType<{className?: string}>;
-	color?: string;
-}
-
-function ConnectionBadge({method, online, current, icon: customIcon, color: customColor}: ConnectionBadgeProps) {
-	const {t} = useTranslation('navigation');
-	const configs: Record<string, ConnectionBadgeConfig> = {
-		LocalNetwork: {
-			label: t('devices.connection.local'),
-			description: t('devices.connection.localDescription'),
-			icon: WifiHigh,
-			color: 'bg-green-500'
-		},
-		DirectInternet: {
-			label: t('devices.connection.direct'),
-			description: t('devices.connection.directDescription'),
-			color: 'bg-blue-500'
-		},
-		Tailscale: {
-			label: 'Tailscale',
-			description: t('devices.connection.tailscaleDescription'),
-			color: 'bg-indigo-400'
-		},
-		RelayProxy: {
-			label: t('devices.connection.relay'),
-			description: t('devices.connection.relayDescription'),
-			color: 'bg-yellow-500'
-		},
-		Offline: {
-			label: t('devices.connection.offline'),
-			description: t('devices.connection.offlineDescription'),
-			icon: WifiSlash,
-			color: 'bg-ink-dull'
-		},
-		Current: {
-			label: t('devices.connection.thisDevice'),
-			description: t('devices.connection.thisDeviceDescription'),
-		}
-	};
-
-	const state = current ? 'Current' : online ? method : 'Offline';
-	const config = configs[state];
-	const Icon = customIcon || config?.icon || null;
-	const dotColor = customColor || config?.color || 'bg-ink-dull';
-
-	return (
-		<Tooltip label={config.description}>
-			<div className="flex items-center gap-1.5">
-				{Icon ? (
-					<Icon className="size-3" />
-				) : !current && (
-					<div className={clsx('size-2 rounded-full', dotColor)} />
-				)}
-				<span className="text-ink-dull text-xs font-medium">
-					{config.label}
-				</span>
-			</div>
-		</Tooltip>
-	);
-}
-
 interface DeviceCardProps {
-	/** Set when the device has no record of this pairing. */
-	onPairAgain?: () => void;
+	/** The state of another device; absent for this one. */
+	state?: DeviceState;
 	/** Opens the device's menu; absent for this device. */
 	onMenu?: MouseEventHandler<HTMLElement>;
-	device?: DeviceWithConnection;
+	device?: Device;
 	volumes: Volume[];
 	jobs: JobListItem[];
 	locations: Location[];
@@ -362,7 +279,7 @@ interface DeviceCardProps {
 function DeviceCard({
 	device,
 	onMenu,
-	onPairAgain,
+	state,
 	volumes,
 	jobs,
 	locations,
@@ -423,22 +340,16 @@ function DeviceCard({
 								<h3 className="text-ink truncate text-base font-semibold">
 									{deviceName}
 								</h3>
-								{onPairAgain ? (
-									<button
-										type="button"
-										title={t('devices.forgotten', {name: deviceName})}
-										onClick={onPairAgain}
-										className="text-status-error focus-visible:ring-accent flex shrink-0 items-center gap-1.5 rounded text-xs font-medium outline-none hover:underline focus-visible:ring-2"
-									>
-										<WarningCircle className="size-3" weight="fill" aria-hidden="true" />
-										{t('devices.forgottenBadge')}
-									</button>
-								) : (
-									<ConnectionBadge
-										method={device?.connection_method ?? "LocalNetwork"}
-										online={device?.is_online ?? false}
-										current={device?.is_current ?? false}
+								{state ? (
+									<DeviceStatus
+										state={state}
+										name={deviceName}
+										onPairAgain={state.needsPairing ? () => pairAgain(deviceName) : undefined}
 									/>
+								) : (
+									<span className="text-ink-dull shrink-0 text-xs font-medium">
+										{t('devices.connection.thisDevice')}
+									</span>
 								)}
 							</div>
 							<p className="text-ink-dull text-sm">

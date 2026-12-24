@@ -368,7 +368,7 @@ QUIC provides reliable delivery, but the application layer adds:
 
 - **Message acknowledgments** for critical operations
 - **Automatic retries** with exponential backoff
-- **Connection health monitoring** with periodic pings
+- **One state per device** over all of its connections, see [Device state](/docs/core/devices#device-state)
 - **Graceful reconnection** after network changes
 
 Paired devices reconnect on their own. The device with the lower endpoint ID
@@ -379,6 +379,17 @@ stuck. Each dial has a 30 second bound, retries back off from 2 seconds to 30
 seconds for 12 attempts, one loop runs per device, and a 30 second sweep
 re-arms any device still unconnected. Shutdown closes the endpoint so peers see
 the drop at once rather than at the QUIC idle timeout.
+
+Every protocol opens its own connection, and some are opened per request. A
+device counts as connected while at least one of them is alive
+(`core/src/service/network/core/liveness.rs`). When the last one ends, the
+device keeps its state for 10 seconds while a new connection is dialed. QUIC
+notices a silent peer after 15 seconds on a direct route and after 30 seconds
+through a relay, so a peer that vanishes is offline after 40 seconds at most. A
+peer that shuts down says goodbye and is offline at once.
+
+Each change of state is logged as `Device state changed`, with where the news
+came from and why.
 
 ## File Transfer
 

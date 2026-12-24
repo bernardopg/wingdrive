@@ -21,9 +21,11 @@
 //!    with the empty folders to create; `Cancelled` from either side stops
 //!    the drop and the receiver removes what the drop wrote.
 
+mod destination;
 mod outgoing;
 pub mod trust;
 
+pub use destination::{check_destination, watch_destination};
 use outgoing::{known_cause, Outgoing, NO_LONGER_PAIRED, STOPPED_RESPONDING};
 pub use outgoing::{
 	StopSignal, WingdropCause, WingdropOutgoing, WingdropOutgoingState, CANCELLED_BY_RECEIVER,

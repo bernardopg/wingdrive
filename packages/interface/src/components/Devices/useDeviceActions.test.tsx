@@ -102,7 +102,9 @@ describe('device actions', () => {
 
 	test('a device that lost the pairing can only be paired again or removed', async () => {
 		const {menus} = await openMenu({}, {
-			'query:network.devices.list': {devices: [{id: 'phone', name: 'Phone', isConnected: true, knownThere: false}]}
+			'query:network.devices.list': {devices: [
+				{id: 'phone', name: 'Phone', isConnected: true, health: {severity: 'error', reasons: ['not_paired_there']}}
+			]}
 		});
 		expect(menus.labels()).toEqual(['Pair Again…', '---', 'Unpair Device', 'Remove Device Completely']);
 		await menus.choose('Pair Again…');

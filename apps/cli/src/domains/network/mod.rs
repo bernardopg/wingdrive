@@ -1,4 +1,5 @@
 mod args;
+mod health;
 pub mod nearby;
 pub mod sync;
 
@@ -279,18 +280,9 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 					println!("  Type: {}", device.device_type);
 					println!("  OS Version: {}", device.os_version);
 					println!("  App Version: {}", device.app_version);
-					println!(
-						"  Status: {}",
-						match (device.known_there, device.is_connected) {
-							(Some(false), _) => "Not paired on that device",
-							(_, true) => "Connected",
-							(_, false) => "Paired",
-						}
-					);
-					if device.known_there == Some(false) {
-						println!(
-							"  Repair: run `wing network pair generate` here and enter the code there"
-						);
+					println!("  Status: {}", health::status(device));
+					for line in health::reasons(device) {
+						println!("  {line}");
 					}
 					println!(
 						"  Last Seen: {}",

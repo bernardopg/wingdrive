@@ -15,7 +15,7 @@ import { WingdropTransfers } from "../../components/wingdrop/WingdropTransfers";
 import { DeviceAlerts, phoneAlertAction } from "./DeviceAlerts";
 import { useNetworkPeers, type PeerWithStatus } from "./useNetworkPeers";
 import { usePeerActions } from "./usePeerActions";
-import { isForgotten } from "./peerStatus";
+import { mustPairAgain } from "./peerStatus";
 import { useThisPhone } from "./useThisPhone";
 
 const ICON = "hsl(235, 10%, 55%)";
@@ -52,7 +52,7 @@ function PeerRow({
 				<StatusIndicator severity={peer.status.severity} label={status} />
 				{!!system && <NativeText className="text-ink-dull text-sm">{system}</NativeText>}
 			</Pressable>
-			{peer.isConnected && !isForgotten(peer) && (
+			{peer.isConnected && !mustPairAgain(peer) && (
 				<Pressable
 					accessibilityRole="button"
 					accessibilityLabel={t("Send files to {{name}}", { name: peer.name })}
@@ -91,7 +91,7 @@ export function NetworkScreen() {
 	const selected = paired.find((peer) => peer.id === selectedId);
 
 	const actionsFor = (peer: PeerWithStatus): SheetAction[] => [
-		...(isForgotten(peer)
+		...(mustPairAgain(peer)
 			? [
 					{
 						label: "Pair again",
@@ -100,7 +100,7 @@ export function NetworkScreen() {
 					},
 				]
 			: []),
-		...(peer.isConnected && !isForgotten(peer)
+		...(peer.isConnected && !mustPairAgain(peer)
 			? [
 					{
 						label: "Send files",

@@ -1,0 +1,18 @@
+[
+	{"name": "fine", "isConnected": true, "health": {"severity": "ok", "reasons": []}},
+	{"name": "fine, but not yet known", "isConnected": true, "health": {"severity": "ok", "reasons": []}},
+	{"name": "over the tailnet", "isConnected": true, "health": {"severity": "ok", "reasons": []}},
+	{"name": "an odd version", "isConnected": true, "health": {"severity": "ok", "reasons": []}},
+	{"name": "paired here only", "isConnected": true, "health": {"severity": "error", "reasons": ["not_paired_there"]}},
+	{"name": "another identity", "isConnected": true, "health": {"severity": "error", "reasons": ["identity_mismatch"]}},
+	{"name": "nowhere to write", "isConnected": true, "health": {"severity": "error", "reasons": ["destination_not_writable"]}},
+	{"name": "relay", "isConnected": true, "health": {"severity": "warning", "reasons": ["relay_only"]}},
+	{"name": "older major", "isConnected": true, "health": {"severity": "warning", "reasons": ["incompatible_version"]}},
+	{"name": "low space", "isConnected": true, "health": {"severity": "warning", "reasons": ["low_space"]}},
+	{"name": "failed drop", "isConnected": true, "health": {"severity": "warning", "reasons": ["last_drop_failed"]}},
+	{"name": "several warnings", "isConnected": true, "health": {"severity": "warning", "reasons": ["relay_only", "low_space", "last_drop_failed"]}},
+	{"name": "away", "isConnected": false, "health": {"severity": "offline", "reasons": ["unreachable"]}},
+	{"name": "away after a failed drop", "isConnected": false, "health": {"severity": "offline", "reasons": ["unreachable", "last_drop_failed"]}},
+	{"name": "away and paired here only", "isConnected": false, "health": {"severity": "error", "reasons": ["not_paired_there", "unreachable"]}},
+	{"name": "everything at once", "isConnected": true, "health": {"severity": "error", "reasons": ["not_paired_there", "destination_not_writable", "relay_only", "last_drop_failed"]}}
+]

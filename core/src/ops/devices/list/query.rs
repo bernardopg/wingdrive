@@ -138,44 +138,13 @@ impl LibraryQuery for ListLibraryDevicesQuery {
 			let registry = device_registry.read().await;
 			let all_devices = registry.get_all_devices();
 
-			// Get Iroh endpoint for verifying actual connection status
-			// This is the source of truth, not the cached DeviceState
-			let endpoint = networking.endpoint();
-
 			for (device_id, state) in all_devices {
 				use crate::service::network::device::DeviceState;
 
-				// Query Iroh directly for actual connection status and method
-				let (is_actually_connected, connection_method) = if let Some(ep) = endpoint {
-					// Get node ID for this device
-					if let Some(node_id) = registry.get_node_id_for_device(device_id) {
-						// iroh 0.98 removed conn_type(); remote_info() exposes the per-remote
-						// transport addresses that replaced it.
-						if let Some(remote_info) = ep.remote_info(node_id).await {
-							let conn_method =
-								crate::domain::device::ConnectionMethod::from_remote_info(
-									&remote_info,
-								);
-							// No active transport address means the remote is known but unreachable.
-							// The path info can read empty between requests even while the
-							// registry holds a live connection; either source saying connected
-							// is enough.
-							(
-								conn_method.is_some()
-									|| matches!(state, DeviceState::Connected { .. }),
-								conn_method,
-							)
-						} else {
-							// No address information exists for this endpoint (never connected)
-							(false, None)
-						}
-					} else {
-						(false, None)
-					}
-				} else {
-					// No endpoint available, fall back to cached state
-					let is_connected = matches!(state, DeviceState::Connected { .. });
-					(is_connected, None)
+				// The state `network.devices.list` reports, so both agree.
+				let (is_actually_connected, connection_method) = match &state {
+					DeviceState::Connected { connection, .. } => (true, connection.method),
+					_ => (false, None),
 				};
 
 				// Check if this device is already in the library results

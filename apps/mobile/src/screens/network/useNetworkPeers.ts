@@ -2,10 +2,13 @@ import { useMemo } from "react";
 import { useIsFocused } from "expo-router";
 import { useCoreQuery, useNormalizedQuery } from "../../client";
 import { useWingdropStore } from "../../stores/wingdrop";
-import { mergePeers, peerAlerts, peerStatus, type DeviceAlert, type NetworkPeer, type StatusLabel } from "./peerStatus";
+import { mergePeers, peerHealth, phoneStatus, type DeviceAlert, type NetworkPeer, type StatusLabel } from "./peerStatus";
 
-/** Connections change without an event, so the lists are also read on a timer. */
-export const PEER_REFRESH_MS = 5000;
+/**
+ * `WingdropGate` reads the devices again when the core says that one changed. The timer only keeps
+ * the latency fresh and covers a missing event stream.
+ */
+export const PEER_REFRESH_MS = 30_000;
 
 export interface PeerWithStatus extends NetworkPeer {
 	alerts: DeviceAlert[];
@@ -29,19 +32,19 @@ export function useNetworkPeers() {
 	const results = useWingdropStore((state) => state.results);
 	const dismissed = useWingdropStore((state) => state.dismissed);
 
-	const volumeList = volumes.data?.volumes;
 	const peers = useMemo(
 		() =>
 			mergePeers(paired.data?.devices, devices.data, wingdrop.data).map((peer): PeerWithStatus => {
-				const alerts = peerAlerts(peer, { volumes: volumeList, sent, results, dismissed });
-				return { ...peer, alerts, status: peerStatus(peer, alerts) };
+				// What this phone needs comes from `useThisPhone`.
+				if (peer.isCurrent) return { ...peer, alerts: [], status: phoneStatus([]) };
+				return { ...peer, ...peerHealth(peer, { sent, results, dismissed }) };
 			}),
-		[devices.data, dismissed, paired.data, results, sent, volumeList, wingdrop.data],
+		[devices.data, dismissed, paired.data, results, sent, wingdrop.data],
 	);
 
 	return {
 		peers,
-		volumes: volumeList,
+		volumes: volumes.data?.volumes,
 		/** Devices that act as paired with this phone, which has no record of them. Their names are not verified. */
 		callers: paired.data?.unpairedCallers ?? [],
 		/** The paired devices were read at least once */

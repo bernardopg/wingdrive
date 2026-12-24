@@ -1275,6 +1275,10 @@ impl ProtocolHandler for MessagingProtocolHandler {
 						Message::Goodbye { reason, .. } => {
 							// Received graceful disconnect from remote device
 							tracing::debug!(%remote_node_id, %reason, "Remote device disconnecting gracefully");
+							let mut registry = self.device_registry.write().await;
+							if let Some(device_id) = registry.get_device_by_node(remote_node_id) {
+								registry.note_leaving(device_id);
+							}
 							// Close the stream by breaking the loop
 							break;
 						}
@@ -1342,6 +1346,7 @@ impl ProtocolHandler for MessagingProtocolHandler {
 			}
 			Message::Goodbye { reason, .. } => {
 				tracing::debug!(%from_device, %reason, "Device disconnecting gracefully");
+				self.device_registry.write().await.note_leaving(from_device);
 				// Return empty response, connection will be closed by the sender
 				Ok(Vec::new())
 			}
@@ -1482,6 +1487,7 @@ mod tests {
 			device_type: DeviceType::Mobile,
 			os_version: "android".to_string(),
 			app_version: "3.0.1".to_string(),
+			receiving: None,
 		}
 	}
 

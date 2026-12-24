@@ -112,15 +112,24 @@ describe('devices and volumes', () => {
 
 	test('a device without the pairing says so instead of showing its connection', async () => {
 		const pairing = (knownThere: boolean) => ({
-			devices: [{id: 'device-homelab', name: 'Homelab', knownThere}],
+			devices: [
+				{
+					id: 'device-homelab',
+					name: 'Homelab',
+					isConnected: true,
+					knownThere,
+					health: knownThere
+						? {severity: 'ok', reasons: []}
+						: {severity: 'error', reasons: ['not_paired_there']}
+				}
+			],
 			unpairedCallers: [],
 			total: 1,
 			connected: 1
 		});
 		const {daemon, view} = await overview({'query:network.devices.list': pairing(false)});
 		await waitForText('Pair again');
-		const badge = button('Pair again');
-		expect(badge.title).toBe('Homelab has no record of this pairing. Pair the devices again.');
+		expect(button('Pair again').querySelector('svg')).not.toBeNull();
 
 		daemon.answer('query:network.devices.list', pairing(true));
 		daemon.emit({PairedDevicesChanged: {device_id: 'device-homelab'}});

@@ -123,6 +123,31 @@ Devices exchange cryptographic signatures and derive session keys for future com
 - **Connected**: Active P2P connection
 - **Disconnected**: Paired but offline
 
+### Device State
+
+The core decides how a paired device is doing and why. Every client shows that
+state and only translates it. `network.devices.list` returns it as `health`,
+with a severity and all the reasons, the most severe first.
+
+| Severity | Reason | Meaning |
+|---|---|---|
+| `error` | `not_paired_there` | The device has no record of the pairing |
+| `error` | `identity_mismatch` | The stored pairing does not name the identity of a device |
+| `error` | `destination_not_writable` | The device cannot write to the folder that receives files |
+| `offline` | `unreachable` | No connection to the device |
+| `warning` | `incompatible_version` | The two major versions differ |
+| `warning` | `relay_only` | A relay has been the only route for 30 seconds |
+| `warning` | `low_space` | The device has less than about 1 GB free for files |
+| `warning` | `last_drop_failed` | The last files sent to the device did not arrive |
+| `ok` | | Connected, and nothing to report |
+
+An error stays visible while the device is away, because someone has to act. A
+warning does not: being away explains more.
+
+Devices tell each other whether they can store files. They check the folder
+every minute, and when its setting changes. A device on 3.17 or older says
+nothing about it, and gets no reason for that.
+
 ## Library Participation
 
 After pairing, devices must register with libraries to enable sync.
@@ -212,7 +237,10 @@ const devices = await client.query("network.devices.list", {
             name: "Jamie's MacBook",
             deviceType: "Laptop",
             isConnected: true,
-            lastSeen: "2024-10-12T..."
+            lastSeen: "2024-10-12T...",
+            health: { severity: "warning", reasons: ["low_space"] },
+            connectionMethod: "LocalNetwork",
+            latencyMs: 4
         }
     ],
     total: 3,
@@ -221,6 +249,10 @@ const devices = await client.query("network.devices.list", {
 ```
 
 ### Device Events
+
+`PairedDevicesChanged` names a paired device whose state, route, name or pairing
+changed. Read `network.devices.list` again when it arrives. The latency changes
+without an event, every 10 seconds.
 
 Devices emit events when their state changes:
 

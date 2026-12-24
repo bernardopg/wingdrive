@@ -1,6 +1,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { WingdropPeer } from "@wingdrive/ts-client";
+import type { DeviceHealth, WingdropPeer } from "@wingdrive/ts-client";
 import { alert, router, screen, setRouteParams } from "../../__fixtures__/screenTest";
 import { mutateAsync, queries, registerScreenTest } from "../../__fixtures__/screenClient";
 import { drop, sentTo } from "../../__fixtures__/wingdrop";
@@ -17,7 +17,7 @@ const paired = {
 };
 const desk = {
 	id: "desk", name: "Desk", form_factor: "Desktop", os: "Linux", cpu_model: "Test CPU", is_connected: true, is_paired: true,
-	connection_method: "RelayProxy", memory_total_bytes: 2 ** 34,
+	memory_total_bytes: 2 ** 34,
 };
 const phone = { id: "phone", name: "My phone", form_factor: "Mobile", os: "Android", is_current: true };
 
@@ -32,8 +32,9 @@ function config(wingdrop: { enabled: boolean }) {
 	queries.set("config.app.get", { data: { services: { networking_enabled: true }, wingdrop: { ...wingdrop, effective_destination: "/private/Downloads" } } });
 }
 
-function connected(isConnected: boolean) {
-	queries.set("network.devices.list", { data: { devices: [{ ...paired, isConnected }], total: 1, connected: 1 } });
+function connected(isConnected: boolean, health?: DeviceHealth) {
+	const route = isConnected ? { connectionMethod: "LocalNetwork", latencyMs: 12 } : {};
+	queries.set("network.devices.list", { data: { devices: [{ ...paired, isConnected, health, ...route }], total: 1, connected: 1 } });
 	queries.set("devices.list", { data: [phone, { ...desk, is_connected: isConnected }] });
 	trust({ is_connected: isConnected });
 }
@@ -52,7 +53,7 @@ describe("Device details", () => {
 	test("shows the state and what is known about the device", async () => {
 		await show();
 		expect(screen.statuses()).toEqual([{ severity: "ok", label: "Connected" }]);
-		for (const text of ["Desk", "Arch Linux", "Test CPU", "16.0 GB", "Through a relay", "3.17.0"]) {
+		for (const text of ["Desk", "Arch Linux", "Test CPU", "16.0 GB", "Local network · 12 ms", "3.17.0"]) {
 			expect(screen.text()).toContain(text);
 		}
 	});
@@ -63,11 +64,12 @@ describe("Device details", () => {
 		expect(screen.statuses()).toEqual([{ severity: "offline", label: "Disconnected" }]);
 		expect(screen.text()).toContain("Files can be sent when the device is connected.");
 		expect(screen.text()).toContain("Last seen:");
-		expect(screen.text()).not.toContain("Through a relay");
+		expect(screen.text()).not.toContain("Local network");
 		expect(screen.button("Send files to Desk").getAttribute("aria-disabled")).toBe("true");
 	});
 
 	test("explains a failed send until it is dismissed, and lists only this device's transfers", async () => {
+		connected(true, { severity: "warning", reasons: ["last_drop_failed"] });
 		useWingdropStore.setState({
 			sent: { j: sentTo("Desk") },
 			results: { j: { status: "failed", error: "Connection lost" } },
@@ -76,11 +78,24 @@ describe("Device details", () => {
 			data: [drop("other", "receiving", { offer: { from_device_id: "nas", from_device_name: "Shelf" } })],
 		});
 		await show();
-		expect(screen.statuses()[0]).toEqual({ severity: "error", label: "The last send failed" });
+		expect(screen.statuses()[0]).toEqual({ severity: "warning", label: "The last send failed" });
 		expect(screen.text()).toContain("Connection lost");
 		expect(screen.text()).not.toContain("Shelf");
 		await screen.press("Dismiss: The last send failed");
 		expect(screen.statuses()[0]).toEqual({ severity: "ok", label: "Connected" });
+	});
+
+	test("lists everything that needs attention and offers to pair again", async () => {
+		connected(true, { severity: "error", reasons: ["not_paired_there", "low_space"] });
+		await show();
+		expect(screen.statuses()).toEqual([
+			{ severity: "error", label: "That device has no record of this pairing" },
+			{ severity: "error", label: "That device has no record of this pairing" },
+			{ severity: "warning", label: "Little space left for files on that device" },
+		]);
+		expect(screen.button("Send files to Desk").getAttribute("aria-disabled")).toBe("true");
+		await screen.press("Pair again: That device has no record of this pairing");
+		expect(screen.text()).toContain("Generate Pairing Code");
 	});
 
 	test("this phone has no peer operations and shows its own network state", async () => {

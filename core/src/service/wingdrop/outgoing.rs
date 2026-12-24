@@ -200,6 +200,19 @@ impl WingdropState {
 		active.into_iter().chain(ended).collect()
 	}
 
+	/// Whether the last drop to a device that ended did not arrive although
+	/// nobody stopped or declined it. The devices no longer being paired is a
+	/// state of its own.
+	pub fn last_drop_failed(&self, device_id: Uuid) -> bool {
+		let sent = self.sent.lock().unwrap();
+		sent.iter()
+			.find(|drop| drop.device_id == device_id && !drop.state.is_active())
+			.is_some_and(|drop| {
+				drop.state == WingdropOutgoingState::Failed
+					&& drop.cause != Some(WingdropCause::NotPaired)
+			})
+	}
+
 	/// Remembers a drop that is about to be offered.
 	pub fn track_outgoing(&self, drop: WingdropOutgoing) {
 		let mut sent = self.sent.lock().unwrap();

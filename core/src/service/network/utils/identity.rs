@@ -157,6 +157,19 @@ impl NetworkFingerprint {
 		identity.network_fingerprint()
 	}
 
+	/// Whether the node ID is one, and the hash belongs to it. A hash that is
+	/// none, as old versions wrote, says nothing.
+	pub fn is_consistent(&self) -> bool {
+		let Ok(node_id) = self.node_id.parse::<EndpointId>() else {
+			return false;
+		};
+		let is_hash = self.public_key_hash.len() == 32
+			&& self.public_key_hash.bytes().all(|b| b.is_ascii_hexdigit());
+		!is_hash
+			|| self.public_key_hash
+				== hex::encode(&blake3::hash(node_id.as_bytes()).as_bytes()[..16])
+	}
+
 	/// Verify that this fingerprint matches the given identity
 	pub fn verify(&self, identity: &NetworkIdentity) -> bool {
 		let expected = Self::from_identity(identity);
@@ -189,6 +202,21 @@ mod tests {
 			first.node_id().as_bytes().to_vec()
 		);
 		assert!(format!("{first:?}").contains("node_id"));
+	}
+
+	#[tokio::test]
+	async fn a_fingerprint_that_mixes_two_identities_is_noticed() {
+		let one = NetworkIdentity::from_device_key(&[3u8; 32]).await.unwrap();
+		let other = NetworkIdentity::from_device_key(&[4u8; 32]).await.unwrap();
+		let mut fingerprint = one.network_fingerprint();
+		assert!(fingerprint.is_consistent());
+
+		fingerprint.public_key_hash = other.network_fingerprint().public_key_hash;
+		assert!(!fingerprint.is_consistent());
+		fingerprint.public_key_hash = "placeholder".to_string();
+		assert!(fingerprint.is_consistent(), "old versions wrote no hash");
+		fingerprint.node_id = "placeholder".to_string();
+		assert!(!fingerprint.is_consistent());
 	}
 
 	#[tokio::test]

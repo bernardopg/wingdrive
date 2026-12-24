@@ -10,19 +10,16 @@ import { useVolumeIndexingStore } from "../../../stores/volumeIndexingStore";
 registerScreenTest();
 
 const { DevicePanel } = await import("./DevicePanel");
-const { DEVICE_STATUS_REFRESH_MS } = await import("../../browse/components/DevicesGroup");
 
 const phone = {
 	id: "phone",
 	slug: "test-phone",
 	name: "Test phone",
-	is_online: false,
 	os: "Android",
 	cpu_model: "Test CPU",
 	cpu_cores_physical: 4,
 	cpu_cores_logical: 8,
 	memory_total_bytes: 2 ** 31,
-	connection_method: "Tailscale",
 } satisfies Partial<Device>;
 
 const volume = {
@@ -68,7 +65,6 @@ describe("device storage panel", () => {
 			query: "devices.list",
 			input: { include_offline: true, include_details: false },
 			resourceType: "device",
-			refetchInterval: DEVICE_STATUS_REFRESH_MS,
 		});
 
 		queries.clear();
@@ -85,7 +81,7 @@ describe("device storage panel", () => {
 		storage();
 		const select = mock<(location: Partial<Location> | null) => void>();
 		await screen.render(<DevicePanel onLocationSelect={select} />);
-		for (const text of ["Test phone", "Tailscale", "1 volume • Offline", "Test CPU", "8C",
+		for (const text of ["Test phone", "1 volume • Disconnected", "Test CPU", "8C",
 			"2.0 GB", "Camera media", "3 files", "512.0 MB free"]) {
 			expect(screen.text()).toContain(text);
 		}
@@ -97,15 +93,18 @@ describe("device storage panel", () => {
 		expect(select).toHaveBeenLastCalledWith(null);
 	});
 
-	test("the header says whether the device is online and opens its details", async () => {
+	test("the header shows the state and the route of the device and opens its details", async () => {
 		storage();
 		await screen.render(<DevicePanel />);
-		expect(screen.statuses()).toEqual([{ severity: "offline", label: "Offline" }]);
-		await screen.press("Test phone, Offline");
+		expect(screen.statuses()).toEqual([{ severity: "offline", label: "Disconnected" }]);
+		await screen.press("Test phone, Disconnected");
 		expect(router.push).toHaveBeenCalledWith({ pathname: "/device", params: { id: phone.id } });
-		queries.set("devices.list", { data: [{ ...phone, is_online: true }] });
+		queries.set("network.devices.list", { data: { devices: [{
+			id: phone.id, name: phone.name, isConnected: true, connectionMethod: "Tailscale", health: { severity: "ok", reasons: [] },
+		}] } });
 		await screen.render(<DevicePanel />);
-		expect(screen.statuses()).toEqual([{ severity: "ok", label: "Online" }]);
+		expect(screen.statuses()).toEqual([{ severity: "ok", label: "Connected" }]);
+		expect(screen.text()).toContain("Tailscale");
 	});
 
 	test("issues track and untrack mutations and closes the menu after each success", async () => {

@@ -35,11 +35,15 @@ function Overlay({ onBack, children }: { onBack: () => void; children: ReactNode
 	);
 }
 
+/** The paired devices with their state, for every screen that shows them. */
+const PAIRED_QUERY_KEY = ["core", "network.devices.list"];
+
 const EVENT_TYPES = [
 	"WingdropOffered",
 	"WingdropUpdated",
 	"WingdropSendUpdated",
 	"WingdropTrustChanged",
+	"PairedDevicesChanged",
 	"JobCompleted",
 	"JobFailed",
 	"JobCancelled",
@@ -48,6 +52,8 @@ const EVENT_TYPES = [
 /**
  * Receives Wingdrop on every screen: asks about offers, says how drops ended and removes the copies
  * made for sends. Mounted once, next to the navigator.
+ *
+ * Also reads the paired devices again when the core says that the state of one changed.
  *
  * The core's list of received drops is the only source of what is pending. Events just say when to
  * read it again, and so does returning to the app, because events sent while it was suspended are lost.
@@ -76,6 +82,7 @@ export function WingdropGate() {
 			Promise.all([
 				refreshOffers(),
 				queryClient.invalidateQueries({ queryKey: OUTGOING_QUERY_KEY }),
+				queryClient.invalidateQueries({ queryKey: PAIRED_QUERY_KEY }),
 			]),
 		[queryClient, refreshOffers],
 	);
@@ -104,6 +111,9 @@ export function WingdropGate() {
 				if (result) endSend(drop.job_id, result);
 				void queryClient.invalidateQueries({ queryKey: OUTGOING_QUERY_KEY });
 			} else if ("WingdropTrustChanged" in event) {
+				void queryClient.invalidateQueries({ queryKey: PEERS_QUERY_KEY });
+			} else if ("PairedDevicesChanged" in event) {
+				void queryClient.invalidateQueries({ queryKey: PAIRED_QUERY_KEY });
 				void queryClient.invalidateQueries({ queryKey: PEERS_QUERY_KEY });
 			} else if ("JobCompleted" in event && event.JobCompleted.job_type === SEND_JOB) {
 				endSend(event.JobCompleted.job_id, { status: "completed" });

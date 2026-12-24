@@ -65,12 +65,7 @@ impl CoreQuery for DiscoverRemoteLibrariesQuery {
 			}
 		};
 
-		// Check if device is actually online according to Iroh (not cached state)
-		let endpoint = networking
-			.endpoint()
-			.ok_or_else(|| QueryError::Internal("Network endpoint not initialized".to_string()))?;
-
-		let is_online = registry.is_node_connected(endpoint, self.device_id).await;
+		let is_online = registry.is_connected(self.device_id);
 
 		drop(registry);
 

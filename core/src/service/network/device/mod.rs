@@ -1,6 +1,7 @@
 //! Device registry and connection management
 
 pub mod connection;
+pub mod health;
 pub mod persistence;
 pub mod registry;
 
@@ -11,12 +12,47 @@ use uuid::Uuid;
 
 // Note: The connection module has a more complex DeviceConnection for active connections
 // This simpler one is used in DeviceState for tracking connection metadata
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ConnectionInfo {
 	pub latency_ms: Option<u32>,
+	/// The route to the device. A relay is only named once it has been the
+	/// route for `RELAY_SETTLES`: every connection starts there.
+	pub method: Option<crate::domain::device::ConnectionMethod>,
+	/// Since when a relay has been the only route
+	pub(crate) relayed_since: Option<std::time::Instant>,
 	pub rx_bytes: u64,
 	pub tx_bytes: u64,
 }
+
+/// How long a relay stays the only route before it is worth a warning. iroh
+/// looks for a direct path during that time.
+pub(crate) const RELAY_SETTLES: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl ConnectionInfo {
+	/// Takes over the current route.
+	fn update(&mut self, link: Link, now: std::time::Instant) {
+		use crate::domain::device::ConnectionMethod::RelayProxy;
+
+		self.latency_ms = link.latency.map(|latency| latency.as_millis() as u32);
+		match link.method {
+			Some(RelayProxy) => {
+				let since = *self.relayed_since.get_or_insert(now);
+				// A direct route that was lost for a moment keeps its name.
+				if now.duration_since(since) >= RELAY_SETTLES {
+					self.method = Some(RelayProxy);
+				}
+			}
+			Some(direct) => {
+				self.relayed_since = None;
+				self.method = Some(direct);
+			}
+			None => {}
+		}
+	}
+}
+
+pub use super::core::liveness::Link;
+pub use health::{DeviceHealth, DeviceHealthReason, DeviceSeverity, HealthFacts, ReceivingState};
 pub use persistence::{
 	DevicePersistence, EndedPairing, PairingType, PersistedPairedDevice, TrustLevel,
 };

@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 
 import {mountExplorer} from '../../__tests__/explorerHarness';
 import {deviceFixture} from '../../__tests__/fixtures';
-import {button, cleanup, click, fakeDaemon, waitForText} from '../../__tests__/harness';
+import {button, cleanup, click, fakeDaemon, waitFor, waitForText} from '../../__tests__/harness';
 
 const {Dialogs} = await import('@wingdrive/primitives');
 const {DevicesGroup} = await import('./DevicesGroup');
@@ -20,6 +20,7 @@ const stored = (id: string, knownThere: boolean) => ({
 	appVersion: '3.17.0',
 	isConnected: true,
 	knownThere,
+	health: knownThere ? {severity: 'ok', reasons: []} : {severity: 'error', reasons: ['not_paired_there']},
 	lastSeen: '2026-12-24T08:00:00Z'
 });
 
@@ -49,8 +50,9 @@ test('marks the device that has no record of the pairing, and no other one', asy
 		connected: 2
 	});
 	await waitForText('Phone');
-	const marks = [...view.host.querySelectorAll('svg[aria-label]')].map(mark => mark.getAttribute('aria-label'));
-	expect(marks).toEqual(['Phone has no record of this pairing. Pair the devices again.']);
+	const marks = () => [...view.host.querySelectorAll('svg[aria-label]')].map(mark => mark.getAttribute('aria-label'));
+	await waitFor(() => marks().includes('Pair again'), 'the mark on the phone');
+	expect(marks()).toEqual(['Connected', 'Pair again', 'Offline']);
 });
 
 test('lists a device that still believes in a pairing, and offers to pair again', async () => {
