@@ -7,7 +7,10 @@ use serde_json::json;
 use wing_core::{
 	config::AppConfig,
 	infra::action::{error::ActionError, CoreAction},
-	ops::config::app::{UpdateAppConfigAction, UpdateAppConfigInput, UpdateAppConfigOutput},
+	ops::config::{
+		app::{UpdateAppConfigAction, UpdateAppConfigInput, UpdateAppConfigOutput},
+		themes::{DeleteThemeAction, SaveThemeAction, SaveThemeInput},
+	},
 };
 
 fn action(input: serde_json::Value) -> UpdateAppConfigAction {
@@ -48,6 +51,7 @@ async fn validation_rejects_each_invalid_field() {
 		),
 		(json!({"log_level": "verbose"}), "log_level"),
 		(json!({"theme": "neon"}), "theme"),
+		(json!({"theme": "custom:not-an-id"}), "theme"),
 		(json!({"language": "pt-BR"}), "language"),
 		(json!({"language": "PT"}), "language"),
 		(
@@ -245,4 +249,94 @@ fn a_config_without_notifications_gets_the_defaults() {
 	assert!(partial.enabled && !partial.sounds);
 	assert!(!partial.categories.cloud.notify && partial.categories.cloud.sound);
 	assert!(partial.categories.transfers.notify);
+}
+
+async fn save_theme(
+	harness: &IndexingHarness,
+	input: serde_json::Value,
+) -> Result<wing_core::config::CustomTheme, ActionError> {
+	let input: SaveThemeInput = serde_json::from_value(input).unwrap();
+	let action = SaveThemeAction::from_input(input).unwrap();
+	action.validate(harness.core.context.clone()).await?;
+	let output = action.execute(harness.core.context.clone()).await?;
+	Ok(output.theme)
+}
+
+#[tokio::test]
+async fn a_custom_theme_is_created_changed_and_deleted() {
+	let harness = IndexingHarnessBuilder::new("custom_theme")
+		.build()
+		.await
+		.unwrap();
+	let mut events = harness.core.events.subscribe();
+
+	let colors = json!({"accent": "#FF8800", "icon-folder": "original"});
+	let theme = save_theme(
+		&harness,
+		json!({"name": "Dusk", "base": "light", "colors": colors, "activate": true}),
+	)
+	.await
+	.unwrap();
+	assert_eq!(saved(&harness).preferences.theme, theme.preference());
+	assert_eq!(
+		saved(&harness).preferences.custom_themes,
+		[theme.clone()],
+		"it survives a restart, because it is read from the file"
+	);
+
+	let mut fields = Vec::new();
+	while fields.len() < 2 {
+		let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+			.await
+			.expect("both changes reach the clients")
+			.unwrap();
+		if let wing_core::infra::event::Event::ConfigChanged { field } = event {
+			fields.push(field);
+		}
+	}
+	assert_eq!(fields, ["custom_themes", "theme"]);
+
+	// A change replaces the colors and keeps the theme active.
+	let changed = save_theme(
+		&harness,
+		json!({"id": theme.id, "name": "Dawn", "base": "light", "colors": {}}),
+	)
+	.await
+	.unwrap();
+	assert_eq!(changed.id, theme.id);
+	assert_eq!(saved(&harness).preferences.custom_themes, [changed]);
+	assert_eq!(saved(&harness).preferences.theme, theme.preference());
+
+	for (input, field) in [
+		(json!({"name": "", "base": "dark", "colors": {}}), "name"),
+		(
+			json!({"name": "A", "base": "dark", "colors": {"accent": "red"}}),
+			"accent",
+		),
+		(
+			json!({"id": uuid::Uuid::new_v4(), "name": "A", "base": "dark", "colors": {}}),
+			"id",
+		),
+	] {
+		match save_theme(&harness, input).await {
+			Err(ActionError::Validation { field: named, .. }) => assert_eq!(named, field),
+			other => panic!("{field} was not refused: {other:?}"),
+		}
+	}
+
+	// The active theme falls back to its base, and a deleted theme cannot be chosen.
+	let delete = || {
+		DeleteThemeAction::from_input(serde_json::from_value(json!({"id": theme.id})).unwrap())
+			.unwrap()
+			.execute(harness.core.context.clone())
+	};
+	assert_eq!(delete().await.unwrap().active_theme, "light");
+	assert_eq!(delete().await.unwrap().active_theme, "light");
+	assert!(saved(&harness).preferences.custom_themes.is_empty());
+	let choose = action(json!({"theme": theme.preference()}))
+		.execute(harness.core.context.clone())
+		.await;
+	assert!(matches!(choose, Err(ActionError::Validation { field, .. }) if field == "theme"));
+
+	harness.shutdown().await.unwrap();
 }

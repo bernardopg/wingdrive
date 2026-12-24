@@ -44,7 +44,7 @@ export function ExplorerDialog({
 		>
 			<section aria-label={title}>
 				<header>
-					<span className="bg-accent/10 text-accent flex size-9 items-center justify-center rounded-xl">
+					<span className="bg-accent/10 text-link flex size-9 items-center justify-center rounded-xl">
 						{icon}
 					</span>
 					<h2 className="flex-1 text-base font-semibold">{title}</h2>

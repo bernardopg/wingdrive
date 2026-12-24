@@ -90,7 +90,7 @@ function BatchRenameDialog(props: BatchRenameDialogProps) {
 			dialog={dialog}
 			form={form}
 			title={t("batchRename.title", { count: props.files.length })}
-			icon={<Textbox size={20} weight="fill" className="text-accent" />}
+			icon={<Textbox size={20} weight="fill" className="text-link" />}
 			ctaLabel={changes.length > 0 ? t("batchRename.renameCount", { count: changes.length }) : t("batchRename.rename")}
 			submitDisabled={changes.length === 0 || blocked}
 			closeLabel={t("common.cancel")}

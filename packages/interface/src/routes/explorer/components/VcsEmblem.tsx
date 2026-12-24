@@ -6,9 +6,9 @@ import {useTranslation} from '../../../i18n';
 // Letters and colors follow the convention editors use for Git state.
 const EMBLEMS: Record<VcsFileStatus, {letter: string; className: string}> = {
 	untracked: {letter: 'U', className: 'bg-ink-faint text-app'},
-	added: {letter: 'A', className: 'bg-status-success text-white'},
-	modified: {letter: 'M', className: 'bg-status-warning text-black'},
-	conflicted: {letter: 'C', className: 'bg-status-error text-white'}
+	added: {letter: 'A', className: 'bg-status-success text-app'},
+	modified: {letter: 'M', className: 'bg-status-warning text-app'},
+	conflicted: {letter: 'C', className: 'bg-status-error text-app'}
 };
 
 interface VcsEmblemProps {

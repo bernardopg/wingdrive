@@ -123,7 +123,7 @@ export function QuickPreview() {
 	// A failed query leaves no file either, so check the error before the loading state.
 	if (error) {
 		return (
-			<div className="h-screen flex items-center justify-center bg-app text-red-400">
+			<div className="h-screen flex items-center justify-center bg-app text-status-error">
 				<div>
 					<div className="text-lg font-medium mb-2">
 						{t("ui.errorLoadingFile")}
@@ -151,7 +151,7 @@ export function QuickPreview() {
 				</div>
 				<button
 					onClick={handleClose}
-					className="p-1 rounded-md hover:bg-app-hover text-ink-dull hover:text-ink"
+					className="p-1 rounded-md hover:bg-app-hover text-symbol hover:text-ink"
 				>
 					<X size={16} weight="bold" />
 				</button>

@@ -57,12 +57,12 @@ export function DrivesSection() {
 						key={drive.device}
 						type="button"
 						disabled={busy}
-						className="text-sidebar-inkDull hover:bg-sidebar-selected/40 hover:text-sidebar-ink flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm font-medium disabled:cursor-wait"
+						className="text-sidebar-ink-dull hover:bg-sidebar-selected/40 hover:text-sidebar-ink flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm font-medium disabled:cursor-wait"
 						title={`${t('drives.mountNamed', {name})}\n${drive.device} · ${drive.file_system} · ${formatBytes(drive.size)}`}
 						onClick={() => void open(drive, name)}
 					>
-						<Icon className="size-4 shrink-0 opacity-60" weight="bold" />
-						<span className="truncate opacity-70">{busy ? t('drives.mounting', {name}) : name}</span>
+						<Icon className="text-sidebar-ink-faint size-4 shrink-0" weight="bold" />
+						<span className="truncate text-sidebar-ink-dull">{busy ? t('drives.mounting', {name}) : name}</span>
 					</button>
 				);
 			})}

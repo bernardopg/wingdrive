@@ -32,7 +32,7 @@ export function LibraryActions({active}: {active: string | null}) {
 	return (
 		<SettingsSection title={t('library.manage')}>
 			<div className="text-ink space-y-3 p-4 text-sm">
-				<div className="text-accent flex flex-wrap gap-4">
+				<div className="text-link flex flex-wrap gap-4">
 					<button
 						type="button"
 						onClick={async () => {

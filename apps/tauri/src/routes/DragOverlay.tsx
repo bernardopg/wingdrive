@@ -23,14 +23,14 @@ export function DragOverlay() {
 
   return (
     <div className="flex items-center justify-center w-full h-full bg-transparent select-none">
-      <div className="bg-blue-600 text-white px-4 py-3 rounded-lg shadow-2xl border-2 border-blue-400">
+      <div className="bg-accent text-accent-ink px-4 py-3 rounded-lg shadow-2xl border-2 border-accent-faint">
         <div className="flex items-center gap-3">
           <div className="text-2xl"></div>
           <div>
             <div className="font-semibold text-sm">
               {i18n.t('common:dragOverlay.fileCount', {count: itemCount})}
             </div>
-            <div className="text-xs text-blue-100 opacity-80">
+            <div className="text-xs">
               {session.config.items[0]?.kind.type === 'file'
                 ? session.config.items[0].kind.path.split('/').pop()
                 : i18n.t('common:dragOverlay.dragging')}

@@ -342,25 +342,25 @@ setStatusText(i18n.t("dialogs:voice.sendFailed"));
 
 	const waveColor =
 		voiceState === "recording"
-			? "#70b8ff"
+			? "var(--color-status-info)"
 			: voiceState === "speaking"
-				? "#ba5cf6"
-				: "#6b7280";
+				? "var(--color-link)"
+				: "var(--color-ink-faint)";
 
 	const haloStyle =
 		voiceState === "recording"
 			? {
-					background: `radial-gradient(circle, rgba(88,166,255,${0.18 + audioLevel * 0.28}) 0%, rgba(88,166,255,${0.08 + audioLevel * 0.12}) 34%, transparent 72%)`,
+					background: `radial-gradient(circle, color-mix(in srgb, var(--color-status-info) ${18 + audioLevel * 28}%, transparent) 0%, color-mix(in srgb, var(--color-status-info) ${8 + audioLevel * 12}%, transparent) 34%, transparent 72%)`,
 					transform: `scale(${1 + audioLevel * 0.16})`,
 				}
 			: voiceState === "speaking"
 				? {
-						background: `radial-gradient(circle, rgba(186,92,246,${0.16 + playbackLevel * 0.3}) 0%, rgba(186,92,246,${0.06 + playbackLevel * 0.14}) 34%, transparent 72%)`,
+						background: `radial-gradient(circle, color-mix(in srgb, var(--color-accent) ${16 + playbackLevel * 30}%, transparent) 0%, color-mix(in srgb, var(--color-accent) ${6 + playbackLevel * 14}%, transparent) 34%, transparent 72%)`,
 						transform: `scale(${1 + playbackLevel * 0.18})`,
 					}
 				: {
 						background:
-							"radial-gradient(circle, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.03) 34%, transparent 72%)",
+							"radial-gradient(circle, color-mix(in srgb, var(--color-ink) 8%, transparent) 0%, color-mix(in srgb, var(--color-ink) 3%, transparent) 34%, transparent 72%)",
 						transform: "scale(1)",
 					};
 
@@ -372,8 +372,8 @@ setStatusText(i18n.t("dialogs:voice.sendFailed"));
 		>
 			{/* Expanded transcript area */}
 			{expanded && (
-				<div className="mb-2 w-full max-w-[500px] overflow-hidden rounded-2xl border border-white/10 bg-app/95 shadow-2xl backdrop-blur-xl">
-					<div className="flex items-start justify-between gap-3 border-b border-white/5 px-4 py-2.5">
+				<div className="mb-2 w-full max-w-[500px] overflow-hidden rounded-2xl border border-app-line bg-app/95 shadow-2xl backdrop-blur-xl">
+					<div className="flex items-start justify-between gap-3 border-b border-app-line/50 px-4 py-2.5">
 						<div className="flex items-center gap-2">
 							<div className="h-3 w-3 rounded-full bg-accent" />
 							<span className="text-xs font-medium text-ink">
@@ -388,7 +388,7 @@ setStatusText(i18n.t("dialogs:voice.sendFailed"));
 										onOpenChange={profileSelector.setOpen}
 									>
 										<Popover.Trigger asChild>
-											<button className="flex h-8 w-full items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 text-left text-[11px] font-medium text-ink-dull transition-colors hover:bg-white/10 hover:text-ink">
+											<button className="flex h-8 w-full items-center gap-2 rounded-full border border-app-line bg-ink/5 px-3 text-left text-[11px] font-medium text-ink-dull transition-colors hover:bg-ink/10 hover:text-ink">
 												<span className="flex-1 truncate text-left">
 													{profiles.find(
 														(p) =>
@@ -398,7 +398,7 @@ setStatusText(i18n.t("dialogs:voice.sendFailed"));
 t("voice.selectVoice")}
 												</span>
 												<CaretDown
-													className="size-3"
+													className="size-3 text-symbol"
 													weight="bold"
 												/>
 											</button>
@@ -446,7 +446,7 @@ t("voice.selectVoice")}
 					</div>
 
 					{profilesError && (
-						<div className="border-b border-white/5 px-4 py-2 text-[11px] text-amber-300/80">
+						<div className="border-b border-app-line/50 px-4 py-2 text-[11px] text-status-warning">
 							{t("voice.profileLoadFailed")}
 						</div>
 					)}
@@ -483,10 +483,10 @@ t("voice.selectVoice")}
 			<div
 				className={`voice-overlay-pill relative mb-2 flex w-full max-w-[460px] cursor-pointer items-center gap-2.5 overflow-hidden rounded-[20px] border px-3 py-2 shadow-2xl backdrop-blur-xl transition-all ${
 					voiceState === "recording"
-						? "border-sky-300/35 bg-sky-400/10"
+						? "border-status-info/35 bg-status-info/10"
 						: voiceState === "speaking"
-							? "border-violet-300/35 bg-violet-400/10"
-							: "border-white/10 bg-app/95"
+							? "border-accent/35 bg-accent/10"
+							: "border-app-line bg-app/95"
 				}`}
 				data-tauri-drag-region
 				onClick={() => {
@@ -502,9 +502,9 @@ t("voice.selectVoice")}
 					<div
 						className={`absolute inset-0 transition-all duration-150 ${
 							voiceState === "recording"
-								? "bg-sky-400/12"
+								? "bg-status-info/12"
 								: voiceState === "speaking"
-									? "bg-violet-400/12"
+									? "bg-accent/12"
 									: "bg-transparent"
 						}`}
 						style={{
@@ -521,12 +521,12 @@ t("voice.selectVoice")}
 						<span
 							className={`rounded-full py-0.5 text-[8px] font-semibold uppercase tracking-[0.14em] ${
 								voiceState === "recording"
-									? "bg-sky-400/14 text-sky-200"
+									? "bg-status-info/14 text-status-info"
 									: voiceState === "speaking"
-										? "bg-violet-400/14 text-violet-200"
+										? "bg-accent/14 text-link"
 										: voiceState === "processing"
-											? "bg-violet-400/14 text-violet-200"
-											: "bg-white/6 text-ink-faint"
+											? "bg-accent/14 text-link"
+											: "bg-ink/6 text-ink-faint"
 							}`}
 						>
 							{voiceState === "recording"
@@ -564,12 +564,12 @@ t("voice.selectVoice")}
 					}}
 					className={`relative z-10 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border transition-colors ${
 						voiceState === "idle"
-							? "border-white/10 bg-white/5 text-ink-faint hover:bg-white/10 hover:text-ink"
+							? "border-app-line bg-ink/5 text-symbol hover:bg-ink/10 hover:text-ink"
 							: voiceState === "processing"
-								? "animate-pulse border-violet-300/30 bg-violet-400/15 text-violet-100"
+								? "animate-pulse border-accent/30 bg-accent/15 text-link"
 								: voiceState === "speaking"
-									? "border-violet-300/30 bg-violet-400/15 text-violet-100"
-									: "border-sky-300/30 bg-sky-400/15 text-sky-100"
+									? "border-accent/30 bg-accent/15 text-link"
+									: "border-status-info/30 bg-status-info/15 text-status-info"
 					}`}
 				>
 					{voiceState === "speaking" ? (
@@ -585,7 +585,7 @@ t("voice.selectVoice")}
 							event.stopPropagation();
 							void handleStopRecording();
 						}}
-						className="relative z-10 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-sky-300/30 bg-sky-400/15 text-sky-100 transition-colors hover:bg-sky-400/20"
+						className="relative z-10 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-status-info/30 bg-status-info/15 text-status-info transition-colors hover:bg-status-info/20"
 					>
 						<Stop className="size-4" weight="fill" />
 					</button>
@@ -782,34 +782,14 @@ function SiriWaveform({
 
 function buildWaveLayerColors(baseColor: string) {
 	return [
-		mixHex(baseColor, "#ffffff", 0.28),
-		mixHex(baseColor, "#ffffff", 0.14),
+		mixColor(baseColor, "ink", 28),
+		mixColor(baseColor, "ink", 14),
 		baseColor,
-		mixHex(baseColor, "#0b1020", 0.16),
-		mixHex(baseColor, "#0b1020", 0.28),
+		mixColor(baseColor, "app", 16),
+		mixColor(baseColor, "app", 28),
 	];
 }
 
-function mixHex(colorA: string, colorB: string, amount: number) {
-	const from = hexToRgb(colorA);
-	const to = hexToRgb(colorB);
-	const mix = (a: number, b: number) => Math.round(a + (b - a) * amount);
-	return `rgb(${mix(from.r, to.r)}, ${mix(from.g, to.g)}, ${mix(from.b, to.b)})`;
-}
-
-function hexToRgb(hex: string) {
-	const normalized = hex.replace("#", "");
-	const value =
-		normalized.length === 3
-			? normalized
-					.split("")
-					.map((c) => c + c)
-					.join("")
-			: normalized;
-	const parsed = Number.parseInt(value, 16);
-	return {
-		r: (parsed >> 16) & 255,
-		g: (parsed >> 8) & 255,
-		b: parsed & 255,
-	};
+function mixColor(color: string, token: "ink" | "app", percent: number) {
+	return `color-mix(in srgb, ${color}, var(--color-${token}) ${percent}%)`;
 }

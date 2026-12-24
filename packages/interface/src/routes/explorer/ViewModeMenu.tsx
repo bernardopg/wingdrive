@@ -21,7 +21,6 @@ interface ViewOption {
 	id: ViewMode | 'timeline';
 	label: string;
 	icon: Icon;
-	color: string;
 }
 
 const viewOptions: ViewOption[] = [
@@ -29,43 +28,36 @@ const viewOptions: ViewOption[] = [
 		id: 'grid',
 		label: 'viewMode.grid',
 		icon: GridFour,
-		color: 'bg-accent',
 	},
 	{
 		id: 'list',
 		label: 'viewMode.list',
 		icon: Rows,
-		color: 'bg-purple-500',
 	},
 	{
 		id: 'media',
 		label: 'viewMode.media',
 		icon: Camera,
-		color: 'bg-pink-500',
 	},
 	{
 		id: 'column',
 		label: 'viewMode.column',
 		icon: Columns,
-		color: 'bg-orange-500',
 	},
 	{
 		id: 'size',
 		label: 'viewMode.size',
 		icon: ChartPieSlice,
-		color: 'bg-green-500',
 	},
 	{
 		id: 'knowledge',
 		label: 'viewMode.knowledge',
 		icon: Sparkle,
-		color: 'bg-purple-500',
 	}
 	// {
 	// 	id: "timeline",
 	// 	label: "Timeline",
 	// 	icon: Clock,
-	// 	color: "bg-yellow-500",
 	// 	keybind: "⌘7",
 	// },
 ];
@@ -108,7 +100,7 @@ export function ViewModeMenuPanel({
 						)}
 					>
 						<option.icon
-							className="text-menu-ink size-6"
+							className={clsx('size-6', viewMode === option.id ? 'text-symbol-active' : 'text-menu-ink')}
 							weight={viewMode === option.id ? 'fill' : 'bold'}
 						/>
 						<div className="text-menu-ink text-xs font-medium">

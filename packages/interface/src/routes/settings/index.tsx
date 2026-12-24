@@ -102,11 +102,11 @@ function SettingsSidebar({
                   : "text-sidebar-ink-dull hover:bg-sidebar-box hover:text-sidebar-ink"
               )}
             >
-              <SectionIcon className="size-4 shrink-0" weight={active ? "fill" : "regular"} aria-hidden />
+              <SectionIcon className={clsx("size-4 shrink-0", active ? "text-symbol-active" : "text-sidebar-symbol")} weight={active ? "fill" : "regular"} aria-hidden />
               {t(`sections.${id}`)}
               {id === "general" && updates > 0 && (
                 <span
-                  className="ml-auto rounded-full bg-accent px-1.5 text-xs font-semibold text-white"
+                  className="ml-auto rounded-full bg-accent px-1.5 text-xs font-semibold text-accent-ink"
                   aria-label={t("general.adapterUpdates.badge", { count: updates })}
                   title={t("general.adapterUpdates.badge", { count: updates })}
                 >

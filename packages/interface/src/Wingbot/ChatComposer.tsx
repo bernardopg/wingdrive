@@ -58,7 +58,7 @@ export function ChatComposer({
 		<>
 			{showHeading && (
 				<div className="text-ink-dull mb-3 flex items-center gap-2 px-1 text-xs font-medium">
-					<span className="text-accent inline-flex size-3.5 shrink-0">
+					<span className="text-link inline-flex size-3.5 shrink-0">
 						<Sparkle size="100%" weight="fill" />
 					</span>
 					{t('wingbot.chatComposer.heading')}
@@ -153,7 +153,7 @@ export function ChatComposer({
 								>
 									<button
 										onClick={onSend}
-										className="border-app-line bg-accent hover:bg-accent-faint flex h-9 w-[76px] items-center justify-center rounded-full border px-4 text-xs font-medium text-white"
+										className="border-app-line bg-accent hover:bg-accent-faint flex h-9 w-[76px] items-center justify-center rounded-full border px-4 text-xs font-medium text-accent-ink"
 									>
 										<span className="whitespace-nowrap">
 											{t('wingbot.chatComposer.send')}

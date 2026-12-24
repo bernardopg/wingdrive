@@ -79,7 +79,7 @@ function FileRow({
 					)}
 					{!isVirtual && modified && (
 						<>
-							<Text className="text-ink-faint text-xs">•</Text>
+							{!!size && <Text className="text-ink-faint text-xs">•</Text>}
 							<Text className="text-ink-faint text-xs">
 								{t(modified.key, { count: modified.count })}
 							</Text>

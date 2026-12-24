@@ -55,7 +55,7 @@ export function ChecksumSection({path}: {path: WingPath}) {
 						</code>
 						<button
 							type="button"
-							className="text-accent shrink-0 text-xs hover:underline"
+							className="text-link shrink-0 text-xs hover:underline"
 							onClick={() => void copy()}
 						>
 							{t('inspector.checksum.copy')}

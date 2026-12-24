@@ -41,7 +41,7 @@ export const Item = ({ children, ...props }: ItemProps) => {
 				{...props}
 			>
 				<RadioGroupPrimitive.Indicator className="leading-0 absolute inset-0 flex items-center justify-center">
-					<div className="size-1.5 rounded-full bg-white" />
+					<div className="size-1.5 rounded-full bg-accent-ink" />
 				</RadioGroupPrimitive.Indicator>
 			</RadioGroupPrimitive.Item>
 			<label htmlFor={id}>{children}</label>

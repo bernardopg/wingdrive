@@ -1,46 +1,77 @@
+/* WingDrive Light. Colors of the brand on a white background. */
 .light,
 .vanilla-theme {
-	--color-accent: hsl(208, 100%, 57%);
-	--color-accent-faint: hsl(208, 100%, 67%);
-	--color-accent-deep: hsl(208, 100%, 47%);
-	--color-ink: hsl(235, 5%, 25%);
-	--color-ink-dull: hsl(235, 5%, 40%);
-	--color-ink-faint: hsl(235, 5%, 60%);
-	--color-sidebar: hsl(235, 5%, 96%);
-	--color-sidebar-box: hsl(235, 5%, 100%);
-	--color-sidebar-line: hsl(235, 10%, 85%);
-	--color-sidebar-ink: hsl(235, 5%, 25%);
-	--color-sidebar-ink-dull: hsl(235, 5%, 35%);
-	--color-sidebar-ink-faint: hsl(235, 5%, 45%);
-	--color-sidebar-divider: hsl(235, 15%, 93%);
-	--color-sidebar-button: hsl(235, 15%, 100%);
-	--color-sidebar-selected: hsl(235, 10%, 80%);
-	--color-sidebar-shade: hsl(235, 15%, 100%);
-	--color-app: hsl(235, 5%, 100%);
-	--color-app-box: hsl(235, 5%, 98%);
-	--color-app-dark-box: hsl(235, 5%, 97%);
-	--color-app-darker-box: hsl(235, 5%, 95%);
-	--color-app-light-box: hsl(235, 5%, 100%);
-	--color-app-overlay: hsl(235, 5%, 100%);
-	--color-app-overlay-shade: hsl(235, 15%, 95%);
-	--color-app-input: hsl(235, 5%, 100%);
-	--color-app-focus: hsl(235, 5%, 98%);
-	--color-app-line: hsl(235, 5%, 90%);
-	--color-app-button: hsl(235, 5%, 100%);
-	--color-app-divider: hsl(235, 5%, 80%);
-	--color-app-selected: hsl(235, 5%, 93%);
-	--color-app-selected-item: hsl(235, 5%, 96%);
-	--color-app-hover: hsl(235, 5%, 97%);
-	--color-app-active: hsl(235, 5%, 87%);
-	--color-app-shade: hsl(235, 15%, 50%);
-	--color-app-frame: hsl(0, 0%, 100%);
-	--color-app-slider: hsl(235, 5%, 95%);
-	--color-app-explorer-scrollbar: hsl(235, 5%, 75%);
-	--color-menu: hsl(235, 5%, 98%);
-	--color-menu-line: hsl(235, 5%, 95%);
-	--color-menu-ink: hsl(235, 5%, 20%);
-	--color-menu-faint: hsl(235, 5%, 45%);
-	--color-menu-hover: hsl(235, 10%, 91%);
-	--color-menu-selected: hsl(235, 10%, 86%);
-	--color-menu-shade: hsl(235, 5%, 0%);
+	/* Accent */
+	--color-accent: #7c3aed;
+	--color-accent-faint: #8b5cf6;
+	--color-accent-deep: #6d28d9;
+	--color-accent-ink: #ffffff;
+	--color-link: #6d28d9;
+
+	/* Text */
+	--color-ink: #1b1236;
+	--color-ink-dull: #554c79;
+	--color-ink-faint: #6a6190;
+
+	/* Interface symbols */
+	--color-symbol: #554c79;
+	--color-symbol-active: #6d28d9;
+
+	/* File icons. "original" keeps the art as drawn */
+	--color-icon-folder: #7c3aed;
+	--color-icon-file: original;
+	--color-icon-device: #7c3aed;
+
+	/* App surfaces */
+	--color-app: #ffffff;
+	--color-app-box: #faf8ff;
+	--color-app-dark-box: #f7f4fe;
+	--color-app-darker-box: #f3effd;
+	--color-app-light-box: #ffffff;
+	--color-app-overlay: #ffffff;
+	--color-app-input: #ffffff;
+	--color-app-focus: #f9f7ff;
+	--color-app-line: #e5def8;
+	--color-app-divider: #d3c8f0;
+	--color-app-button: #f6f2ff;
+	--color-app-selected: #e9e1fe;
+	--color-app-selected-item: #f1ebff;
+	--color-app-hover: #f4f0ff;
+	--color-app-active: #ddd1fc;
+	--color-app-shade: #8b82ad;
+	--color-app-frame: #ffffff;
+	--color-app-slider: #ebe5fa;
+	--color-app-explorer-scrollbar: #c4b8e6;
+
+	/* Sidebar */
+	--color-sidebar: #f5f1fe;
+	--color-sidebar-box: #ffffff;
+	--color-sidebar-line: #ddd4f4;
+	--color-sidebar-ink: #1b1236;
+	--color-sidebar-ink-dull: #4b4270;
+	--color-sidebar-ink-faint: #62598a;
+	--color-sidebar-symbol: #6d28d9;
+	--color-sidebar-divider: #e8e1fa;
+	--color-sidebar-button: #ffffff;
+	--color-sidebar-selected: #e0d5fc;
+	--color-sidebar-shade: #ffffff;
+
+	/* Menu */
+	--color-menu: #ffffff;
+	--color-menu-line: #e9e3fa;
+	--color-menu-ink: #1b1236;
+	--color-menu-faint: #554c79;
+	--color-menu-hover: #ede6fe;
+	--color-menu-selected: #e0d5fc;
+	--color-menu-shade: #000000;
+
+	/* Status */
+	--color-status-success: #047857;
+	--color-status-warning: #92500a;
+	--color-status-error: #b91c1c;
+	--color-status-info: #4338ca;
+
+	/* Black/White */
+	--color-black: #000000;
+	--color-white: #ffffff;
 }

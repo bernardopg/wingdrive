@@ -268,7 +268,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 			>
 				<div className="flex flex-col items-center justify-center gap-4 py-8">
 					<CircleNotch
-						className="text-accent size-12 animate-spin"
+						className="text-link size-12 animate-spin"
 						weight="bold"
 					/>
 					<div className="text-center">
@@ -298,7 +298,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 			>
 				<div className="flex flex-col items-center justify-center gap-4 py-8">
 					<CheckCircle
-						className="size-12 text-green-500"
+						className="size-12 text-status-success"
 						weight="fill"
 					/>
 					<div className="text-center">
@@ -322,7 +322,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 				form={form}
 				title={t('common.error')}
 				icon={
-					<Warning size={20} weight="fill" className="text-red-500" />
+					<Warning size={20} weight="fill" className="text-status-error" />
 				}
 				ctaLabel={t('common.tryAgain')}
 				onSubmit={async () => {
@@ -333,14 +333,14 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 				onCancelled={true}
 			>
 				<div className="flex flex-col items-center justify-center gap-4 py-6">
-					<Warning className="size-12 text-red-500" weight="fill" />
+					<Warning className="size-12 text-status-error" weight="fill" />
 					<div className="text-center">
 						<p className="text-ink text-sm font-medium">
 							{opening
 								? t('createLibrary.unlock')
 								: t('createLibrary.createFailed')}
 						</p>
-						<p className="mt-1 text-xs text-red-400">
+						<p className="mt-1 text-xs text-status-error">
 							{errorMessage}
 						</p>
 					</div>
@@ -383,7 +383,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 							className="bg-app-input"
 						/>
 						{form.formState.errors.name && (
-							<p className="text-xs text-red-500">
+							<p className="text-xs text-status-error">
 								{form.formState.errors.name.message}
 							</p>
 						)}
@@ -491,7 +491,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 								{validation && (
 									<p
 										role="alert"
-										className="text-xs text-red-500"
+										className="text-xs text-status-error"
 									>
 										{validation}
 									</p>
@@ -499,7 +499,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 							</div>
 						)}
 						<button
-							className="text-accent text-xs"
+							className="text-link text-xs"
 							type="button"
 							onClick={() => {
 								clearSecrets();

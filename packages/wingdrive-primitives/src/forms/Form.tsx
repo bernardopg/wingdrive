@@ -50,7 +50,7 @@ export const Form = <T extends FieldValues>({
 };
 
 export const errorStyles = cva(
-	"flex justify-center gap-2 whitespace-normal break-words rounded border border-red-500/40 bg-red-800/40 px-3 py-2 text-white",
+	"flex justify-center gap-2 whitespace-normal break-words rounded border border-status-error/30 bg-status-error/10 px-3 py-2 text-status-error",
 	{
 		variants: {
 			variant: {

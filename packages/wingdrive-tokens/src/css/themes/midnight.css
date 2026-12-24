@@ -4,13 +4,13 @@
 	--color-accent-deep: hsl(208, 100%, 47%);
 	--color-ink: hsl(240, 20%, 88%);
 	--color-ink-dull: hsl(240, 8%, 65%);
-	--color-ink-faint: hsl(240, 8%, 50%);
+	--color-ink-faint: #848497;
 	--color-sidebar: hsl(240, 30%, 4%);
 	--color-sidebar-box: hsl(240, 25%, 8%);
 	--color-sidebar-line: hsl(240, 20%, 15%);
 	--color-sidebar-ink: hsl(240, 20%, 88%);
 	--color-sidebar-ink-dull: hsl(240, 8%, 65%);
-	--color-sidebar-ink-faint: hsl(240, 8%, 50%);
+	--color-sidebar-ink-faint: #77778b;
 	--color-sidebar-divider: hsl(240, 25%, 9%);
 	--color-sidebar-button: hsl(240, 25%, 10%);
 	--color-sidebar-selected: hsl(240, 25%, 16%);
@@ -41,4 +41,9 @@
 	--color-menu-hover: hsl(240, 20%, 22%);
 	--color-menu-selected: hsl(240, 10%, 22%);
 	--color-menu-shade: hsl(240, 10%, 0%);
+	--color-status-success: #34d399;
+	--color-status-warning: #fbbf24;
+	--color-status-error: #f87171;
+	--color-status-info: #60a5fa;
+	--color-accent-ink: #0b0b10;
 }

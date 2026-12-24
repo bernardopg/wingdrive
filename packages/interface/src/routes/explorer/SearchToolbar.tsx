@@ -76,7 +76,7 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 		<div className="search-filters max-h-[45vh] shrink-0 overflow-y-auto border-b border-sidebar-line/30 bg-sidebar-box/10">
 			<div className="flex flex-wrap items-center gap-2 px-4 py-2">
 				{pinned && "Physical" in pinned && <code className="break-all text-xs">{pinned.Physical.path}</code>}
-				{"error" in parsed ? <span role="alert" className="text-xs text-red-400">{t(`search.operators.${parsed.error}`)}</span> : parsed.terms.map(term => <code className="text-xs" key={term}>{term}</code>)}
+				{"error" in parsed ? <span role="alert" className="text-xs text-status-error">{t(`search.operators.${parsed.error}`)}</span> : parsed.terms.map(term => <code className="text-xs" key={term}>{term}</code>)}
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="text-xs font-medium text-sidebar-ink-dull">
 						{t("search.searchIn")}
@@ -111,12 +111,12 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 					onClick={() => setFiltersOpen((open) => !open)}
 					className={clsx(
 						"flex items-center gap-1.5 px-2 py-1 rounded-md",
-						"text-xs font-medium text-sidebar-ink",
+						"text-xs font-medium",
 						"hover:bg-sidebar-selected/40 transition-colors",
-						(activeCount > 0 || filtersOpen) && "bg-accent/10 text-accent",
+						activeCount > 0 || filtersOpen ? "bg-accent/10 text-link" : "text-sidebar-ink",
 					)}
 				>
-					<FunnelSimple className="size-3.5" weight="bold" />
+					<FunnelSimple className={clsx("size-3.5", (activeCount > 0 || filtersOpen) && "text-symbol-active")} weight="bold" />
 					{activeCount > 0 ? t("search.filtersCount", { count: activeCount }) : t("search.filters")}
 				</button>
 
@@ -148,13 +148,13 @@ export function SearchToolbar({ onClear }: { onClear: () => void }) {
 						"hover:bg-sidebar-selected/40 hover:text-sidebar-ink transition-colors",
 					)}
 				>
-					<X className="size-3.5" weight="bold" />
+					<X className="size-3.5 text-symbol" weight="bold" />
 					{t(searchPending ? "search.cancel" : "search.clear")}
 				</button>
 			</div>
 
 			<div className="flex flex-wrap items-center gap-1.5 px-4 pb-2 text-xs text-sidebar-ink-dull">
-				<span role="status"><Info size={15} className="mr-1 inline" />{t(`search.availability.${status}`)}</span>
+				<span role="status"><Info size={15} className="mr-1 inline text-symbol" />{t(`search.availability.${status}`)}</span>
 				{!keywordOnly && filters.semantic && <span>{t("search.optionalWords")}</span>}
 				{(filters.semantic || filters.byTopic) && (
 					<button type="button" className="underline" onClick={() => update({ semantic: false, byTopic: false })}>
@@ -297,7 +297,7 @@ function ScopeButton({ active, onClick, count, children }: ScopeButtonProps) {
 			className={clsx(
 				"scope-choice rounded-md text-xs font-medium transition-colors",
 				active
-					? "bg-accent text-white shadow-sm"
+					? "bg-accent text-accent-ink shadow-sm"
 					: "text-sidebar-ink-dull hover:text-sidebar-ink hover:bg-sidebar-selected/30",
 			)}
 		>

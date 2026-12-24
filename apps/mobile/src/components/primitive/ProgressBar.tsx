@@ -19,7 +19,7 @@ export function ProgressBar({
 			accessibilityRole="progressbar"
 			accessibilityLabel={label}
 			accessibilityValue={{ min: 0, max: 100, now: percent }}
-			className="bg-app-darkBox h-2 rounded-full overflow-hidden"
+			className="bg-app-dark-box h-2 rounded-full overflow-hidden"
 		>
 			<View className={cn("h-full rounded-full", className ?? "bg-accent")} style={{ width: `${percent}%` }} />
 		</View>

@@ -37,7 +37,7 @@ function ErrorFallback({
 				</details>
 				<button
 					onClick={onReset}
-					className="rounded bg-accent px-4 py-2 text-white hover:bg-accent-deep"
+					className="rounded bg-accent px-4 py-2 text-accent-ink hover:bg-accent-deep"
 				>
 					{t("errorBoundary.reload")}
 				</button>

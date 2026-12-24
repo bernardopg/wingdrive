@@ -41,14 +41,14 @@ export function JobManagerPopover({ className }: JobManagerPopoverProps) {
         >
           <div className="size-4">
             {hasRunningJobs ? (
-              <CircleNotch className="animate-spin" weight="bold" size={16} />
+              <CircleNotch className="animate-spin text-sidebar-symbol" weight="bold" size={16} />
             ) : (
-              <ListBullets weight="bold" size={16} />
+              <ListBullets className="text-sidebar-symbol" weight="bold" size={16} />
             )}
           </div>
           <span>{t("jobs.jobs")}</span>
           {activeJobCount > 0 && (
-            <span className="flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-accent rounded-full">
+            <span className="flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-accent-ink bg-accent rounded-full">
               {activeJobCount}
             </span>
           )}

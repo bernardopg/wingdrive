@@ -565,8 +565,9 @@ declare const Shortcut: (props: ShortcutProps) => react.JSX.Element;
 declare const circleButtonStyles: (props?: ({
     variant?: "accent" | "active" | "default" | "solid" | null | undefined;
     size?: "lg" | "md" | "sm" | null | undefined;
+    labeled?: boolean | null | undefined;
 } & class_variance_authority_types.ClassProp) | undefined) => string;
-interface CircleButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "size">, VariantProps<typeof circleButtonStyles> {
+interface CircleButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "size">, Omit<VariantProps<typeof circleButtonStyles>, "labeled"> {
     icon?: React.ElementType;
     /** @deprecated Use variant="active" or variant="accent" instead */
     active?: boolean;

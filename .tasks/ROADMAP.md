@@ -1,6 +1,6 @@
 # WingDrive roadmap
 
-Updated 2026-12-22. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
+Updated 2026-12-24. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
 
 A user should be able to find a file while its disk is away, see how many
 independent copies exist, reconnect the source and recover a verified copy.
@@ -26,10 +26,10 @@ Completed work stays in its recorded sprint even when delivered early.
 | Window | Dates | Scope | Review outcome |
 |---|---|---|---|
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | M5 | Find a document without blocking the desktop or hiding the limits of its index. |
-| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | M10, M3 | Send a file from a computer to each phone and back, with a clear answer. |
-| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | M10 | Prove Wingdrop in twelve directions, with interruption, a headless server and a trusted sender. |
+| [S08](sprints/S08.md) | 2026-12-24 to 2027-01-06 | M10, M11, M3 | Send a file from a computer to each phone and back, with a clear answer. Open in the brand theme and edit it. |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | M10, M11 | Prove Wingdrop in twelve directions, with interruption, a headless server and a trusted sender. |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | M6, M7 | Distinguish a second path from a verified independent copy and restore a protected library. |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | M10, M3 | Close what the Wingdrop matrix found and make shared desktop controls predictable. |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | M10, M11, M3 | Close what the Wingdrop matrix found and make shared desktop controls predictable. |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | M3 | Make a desktop update verifiable from download through first launch. |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | M3 | Make a missing or stale coverage report fail visibly. |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | M3 | Pair and rebuild the mobile apps without proprietary services or manual steps. |
@@ -57,6 +57,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
 | M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 15 | 0% |
 | M10 — Wingdrop between all paired devices | Now | 9 | 1 | 8 | 50% |
+| M11 — Brand, themes and customization | Now | 7 | 0 | 7 | 50% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -67,10 +68,10 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
-| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 12/17 | 1 | 71% |
-| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 10/15 | 0 | 67% |
+| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 19/28 | 1 | 68% |
+| [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 10/16 | 0 | 63% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/11 | 0 | 9% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 20/21 | 0 | 95% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 20/23 | 0 | 87% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
@@ -108,6 +109,16 @@ Exit when [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-de
 iPhone on one published version, prompted and trusted, with matching digests and the listed failure cases. A
 simulator, a local build or the reverse direction does not count. Receiving on an iPhone with the app closed is
 outside this milestone.
+
+## Now — M11: Brand, themes and customization
+
+The website, the logo and the store pages are violet. The app opened in a generic blue, and its documentation images
+mixed light and dark themes, sizes and real host names. The plan is [CUSTOM-000](interface/CUSTOM-000-give-wingdrive-one-look-and-let.md). S08 covers the brand themes, contrast,
+the theme editor and the documentation images on desktop and web. S09 and S11 cover the phones and sync.
+
+Exit when a new install opens in WingDrive Dark on every client, a person can create, edit, share and delete a theme
+with a preview of each element, every built-in theme passes the contrast test in CI, and CI refuses a documentation
+image that did not go through the branding tool.
 
 ## Next — M3: Reliable clients and distribution
 
@@ -208,6 +219,7 @@ Store packaging and coverage are delivery requirements of this project.
 
 | Date | Change |
 |---|---|
+| 2026-12-24 | Brand, themes and customization become M11, with child tasks under CUSTOM-000 in S08, S09 and S11. It runs beside M10 because it needs no phone. |
 | 2026-12-22 | Wingdrop becomes M10 and the first priority, in S08 and S09, with 17 child tasks under NET-008. DESK-108 and DEV-009 run beside it in M3. SEC-011 and SEC-000 move to S10 and TAURI-017 to S12. Review of all tasks against the code, CI and 3.17.0 in [AUDIT.md](AUDIT.md) |
 | 2026-12-14 | SEARCH-003 merged in #729. Version 3.15.0 shipped offline recovery, protected libraries and background search. Replanned remaining capabilities by evidence and dependency. |
 | 2026-12-09 | Release `v3.14.0`: cloud transfers survive outages and restarts, failed deletes fail, cloud folders show Loading (#709), OneDrive through Graph (#707), Intel macOS disk image and macOS fixes (#703), job names (#704), Media view without an index (#702), every dependency at its latest release (#698, #710) |

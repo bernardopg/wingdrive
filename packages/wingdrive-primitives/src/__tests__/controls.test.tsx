@@ -368,7 +368,7 @@ describe('ShinyButton and ShinyToggle', () => {
 				]}
 			/>,
 		);
-		expect(screen.getByText('All (3)').className).toContain('text-white');
+		expect(screen.getByText('All (3)').className).toContain('text-accent-ink');
 		fireEvent.click(screen.getByText('Mine'));
 		expect(onChange).toHaveBeenCalledWith('mine');
 	});

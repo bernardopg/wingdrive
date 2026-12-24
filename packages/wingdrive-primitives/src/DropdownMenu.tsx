@@ -45,7 +45,7 @@ const Item = forwardRef<
 		className={clsx(
 			"relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none",
 			"text-menu-ink transition-colors",
-			"focus:bg-accent focus:text-white",
+			"focus:bg-accent focus:text-accent-ink",
 			"data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
 			inset && "pl-8",
 			className,
@@ -65,7 +65,7 @@ const CheckboxItem = forwardRef<
 		className={clsx(
 			"relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
 			"text-menu-ink transition-colors",
-			"focus:bg-accent focus:text-white",
+			"focus:bg-accent focus:text-accent-ink",
 			"data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
 			className,
 		)}
@@ -92,7 +92,7 @@ const RadioItem = forwardRef<
 		className={clsx(
 			"relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
 			"text-menu-ink transition-colors",
-			"focus:bg-accent focus:text-white",
+			"focus:bg-accent focus:text-accent-ink",
 			"data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
 			className,
 		)}
@@ -151,8 +151,8 @@ const SubTrigger = forwardRef<
 		ref={ref}
 		className={clsx(
 			"flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none",
-			"text-menu-ink focus:bg-accent focus:text-white",
-			"data-[state=open]:bg-accent data-[state=open]:text-white",
+			"text-menu-ink focus:bg-accent focus:text-accent-ink",
+			"data-[state=open]:bg-accent data-[state=open]:text-accent-ink",
 			inset && "pl-8",
 			className,
 		)}

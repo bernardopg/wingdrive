@@ -8,6 +8,7 @@ import {
 import { useRouter } from "expo-router";
 import { MagnifyingGlass, X } from "phosphor-react-native";
 import { useTranslation } from "react-i18next";
+import { colors, withAlpha } from "../theme/colors";
 
 interface GlassSearchBarProps extends Omit<TextInputProps, 'style' | 'onChange' | 'onChangeText'> {
 	onPress?: () => void;
@@ -104,7 +105,7 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 
 		const content = (
 			<View className="flex-1 px-4 flex-row items-center gap-3">
-				<MagnifyingGlass size={20} color="hsl(235, 10%, 55%)" weight="bold" />
+				<MagnifyingGlass size={20} color={colors.symbol.DEFAULT} weight="bold" />
 			<TextInput
 				ref={ref}
 				editable={editable}
@@ -112,9 +113,9 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 				value={currentValue}
 				onChangeText={handleChange}
 				placeholder={t('Search library')}
-				placeholderTextColor="hsl(235, 10%, 55%)"
+				placeholderTextColor={colors.ink.faint}
 				className="flex-1 text-ink text-base text-md"
-				cursorColor="hsl(220, 90%, 56%)"
+				cursorColor={colors.accent.DEFAULT}
 				{...textInputProps}
 			/>
 				{currentValue.length > 0 && editable && (
@@ -123,7 +124,7 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 						className="p-1 -mr-1"
 						hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
 					>
-						<X size={18} color="hsl(235, 10%, 55%)" weight="bold" />
+						<X size={18} color={colors.symbol.DEFAULT} weight="bold" />
 					</Pressable>
 				)}
 			</View>
@@ -168,7 +169,7 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 					style={{
 						flex: 1,
 						borderWidth: 1,
-						borderColor: "rgba(128, 128, 128, 0.3)",
+						borderColor: withAlpha(colors.ink.faint, 0.3),
 						borderRadius: 24,
 					}}
 				>

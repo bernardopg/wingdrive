@@ -105,7 +105,7 @@ export function TasksRoute() {
 						{t('wingbot.tasks.loading')}
 					</div>
 				) : tasksQuery.error ? (
-					<div className="py-8 text-center text-sm text-red-400">
+					<div className="py-8 text-center text-sm text-status-error">
 						{t('wingbot.tasks.loadFailed')}
 						<div className="mt-1 font-mono text-[10px] text-ink-faint">
 							{(tasksQuery.error as Error).message}

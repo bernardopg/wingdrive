@@ -300,12 +300,12 @@ var toolRenderers = {
       return /* @__PURE__ */ jsxs("div", { className: "border-b border-app-line/20 px-3 py-2", children: [
         /* @__PURE__ */ jsx("p", { className: "mb-1 font-mono text-[11px] text-ink-dull", children: String(path) }),
         !!oldStr && /* @__PURE__ */ jsxs("div", { className: "mt-1", children: [
-          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-red-400/70", children: "Old" }),
-          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-red-300/60", children: truncate(String(oldStr), 500) })
+          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-status-error", children: "Old" }),
+          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-status-error", children: truncate(String(oldStr), 500) })
         ] }),
         !!newStr && /* @__PURE__ */ jsxs("div", { className: "mt-1", children: [
-          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-emerald-400/70", children: "New" }),
-          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-emerald-300/60", children: truncate(String(newStr), 500) })
+          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-status-success", children: "New" }),
+          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-status-success", children: truncate(String(newStr), 500) })
         ] })
       ] });
     },
@@ -430,12 +430,12 @@ var toolRenderers = {
       return /* @__PURE__ */ jsxs("div", { className: "border-b border-app-line/20 px-3 py-2", children: [
         /* @__PURE__ */ jsx("p", { className: "mb-1 font-mono text-[11px] text-ink-dull", children: String(filePath) }),
         !!oldStr && /* @__PURE__ */ jsxs("div", { className: "mt-1", children: [
-          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-red-400/70", children: "Old" }),
-          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-red-300/60", children: truncate(String(oldStr), 500) })
+          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-status-error", children: "Old" }),
+          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-status-error", children: truncate(String(oldStr), 500) })
         ] }),
         !!newStr && /* @__PURE__ */ jsxs("div", { className: "mt-1", children: [
-          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-emerald-400/70", children: "New" }),
-          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-emerald-300/60", children: truncate(String(newStr), 500) })
+          /* @__PURE__ */ jsx("p", { className: "text-[11px] font-medium text-status-success", children: "New" }),
+          /* @__PURE__ */ jsx("pre", { className: "max-h-20 overflow-auto font-mono text-[11px] text-status-success", children: truncate(String(newStr), 500) })
         ] })
       ] });
     },
@@ -650,7 +650,7 @@ function ShellResultView({ pair }) {
     return /* @__PURE__ */ jsx(ResultLine, { text: "Completed with no output" });
   }
   return /* @__PURE__ */ jsxs("div", { className: "flex flex-col", children: [
-    isError && /* @__PURE__ */ jsx("div", { className: "flex items-center gap-1.5 border-b border-app-line/20 px-3 py-1.5", children: /* @__PURE__ */ jsxs("span", { className: "rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-red-400", children: [
+    isError && /* @__PURE__ */ jsx("div", { className: "flex items-center gap-1.5 border-b border-app-line/20 px-3 py-1.5", children: /* @__PURE__ */ jsxs("span", { className: "rounded bg-status-error/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-status-error", children: [
       "exit ",
       exitCode
     ] }) }),
@@ -661,7 +661,7 @@ function ShellResultView({ pair }) {
         {
           className: clsx(
             "text-[11px] font-medium",
-            isError ? "text-red-400/70" : "text-yellow-500/70"
+            isError ? "text-status-error" : "text-status-warning"
           ),
           children: "stderr"
         }
@@ -671,7 +671,7 @@ function ShellResultView({ pair }) {
         {
           className: clsx(
             "max-h-40 overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-[11px]",
-            isError ? "text-red-300/60" : "text-yellow-300/50"
+            isError ? "text-status-error" : "text-status-warning"
           ),
           children: stderr.replace(/\n$/, "")
         }
@@ -685,7 +685,7 @@ var STATUS_ICONS = {
   error: "\u2717"
 };
 var STATUS_COLORS = {
-  running: "text-accent",
+  running: "text-link",
   completed: "text-status-success",
   error: "text-status-error"
 };
@@ -860,7 +860,7 @@ function MessageBubble({
           {
             className: clsx3(
               "max-w-[80%] rounded-2xl text-sm leading-6",
-              isUser ? "bg-accent px-4 py-1 text-white" : "text-ink border border-none bg-transparent"
+              isUser ? "bg-accent px-4 py-1 text-accent-ink" : "text-ink border border-none bg-transparent"
             ),
             children: isUser ? /* @__PURE__ */ jsx3("div", { className: "whitespace-pre-wrap break-words", children: content }) : /* @__PURE__ */ jsx3(Markdown, { content, className: "break-words" })
           }
@@ -919,7 +919,7 @@ function InlineWorkerCard({
           onClick: () => setExpanded((v) => !v),
           className: "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-app-box/30",
           children: [
-            /* @__PURE__ */ jsx4("div", { className: "mt-0.5 shrink-0", children: isRunning ? /* @__PURE__ */ jsx4(Grid, { height: 16, width: 16, color: "currentColor", ariaLabel: "loading", wrapperClass: "text-accent" }) : isDone ? /* @__PURE__ */ jsx4("div", { className: "flex size-7 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400", children: /* @__PURE__ */ jsx4(CheckCircle, { className: "size-4", weight: "fill" }) }) : /* @__PURE__ */ jsx4("div", { className: "flex size-7 items-center justify-center rounded-full bg-app-hover text-ink-dull", children: /* @__PURE__ */ jsx4(Wrench, { className: "size-4", weight: "bold" }) }) }),
+            /* @__PURE__ */ jsx4("div", { className: "mt-0.5 shrink-0", children: isRunning ? /* @__PURE__ */ jsx4(Grid, { height: 16, width: 16, color: "currentColor", ariaLabel: "loading", wrapperClass: "text-link" }) : isDone ? /* @__PURE__ */ jsx4("div", { className: "flex size-7 items-center justify-center rounded-full bg-status-success/10 text-status-success", children: /* @__PURE__ */ jsx4(CheckCircle, { className: "size-4", weight: "fill" }) }) : /* @__PURE__ */ jsx4("div", { className: "flex size-7 items-center justify-center rounded-full bg-app-hover text-symbol", children: /* @__PURE__ */ jsx4(Wrench, { className: "size-4", weight: "bold" }) }) }),
             /* @__PURE__ */ jsxs3("div", { className: "min-w-0 flex-1", children: [
               /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-2", children: [
                 /* @__PURE__ */ jsx4("div", { className: "line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-5 text-ink", children: title }),
@@ -928,7 +928,7 @@ function InlineWorkerCard({
                   {
                     className: clsx4(
                       "rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em]",
-                      isRunning ? "bg-accent/12 text-accent" : isDone ? "bg-emerald-500/12 text-emerald-400" : "bg-app-hover text-ink-dull"
+                      isRunning ? "bg-accent/12 text-link" : isDone ? "bg-status-success/10 text-status-success" : "bg-app-hover text-ink-dull"
                     ),
                     children: status
                   }
@@ -946,7 +946,7 @@ function InlineWorkerCard({
               CaretDown,
               {
                 className: clsx4(
-                  "mt-1 size-4 shrink-0 text-ink-faint transition-transform",
+                  "mt-1 size-4 shrink-0 text-symbol transition-transform",
                   expanded ? "rotate-180" : ""
                 ),
                 weight: "bold"
@@ -984,7 +984,7 @@ function InlineWorkerCard({
           className: "flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-dull hover:bg-app-hover hover:text-ink",
           title: "Copy logs",
           children: [
-            /* @__PURE__ */ jsx4(Copy2, { className: "size-3.5" }),
+            /* @__PURE__ */ jsx4(Copy2, { className: "size-3.5 text-symbol" }),
             "Copy"
           ]
         }
@@ -996,7 +996,7 @@ function InlineWorkerCard({
           className: "flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-dull hover:bg-app-hover hover:text-ink",
           title: "Cancel",
           children: [
-            /* @__PURE__ */ jsx4(Stop, { className: "size-3.5" }),
+            /* @__PURE__ */ jsx4(Stop, { className: "size-3.5 text-symbol" }),
             "Cancel"
           ]
         }
@@ -1027,7 +1027,7 @@ function InlineBranchCard({
         onClick: () => setExpanded((v) => !v),
         className: "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-app-box/30",
         children: [
-          /* @__PURE__ */ jsx5("div", { className: "mt-0.5 shrink-0", children: isRunning ? /* @__PURE__ */ jsx5(Grid2, { height: 16, width: 16, color: "currentColor", ariaLabel: "loading", wrapperClass: "text-accent" }) : /* @__PURE__ */ jsx5("div", { className: "flex size-7 items-center justify-center rounded-full bg-accent/15 text-accent", children: /* @__PURE__ */ jsx5(GitBranch, { className: "size-4", weight: "bold" }) }) }),
+          /* @__PURE__ */ jsx5("div", { className: "mt-0.5 shrink-0", children: isRunning ? /* @__PURE__ */ jsx5(Grid2, { height: 16, width: 16, color: "currentColor", ariaLabel: "loading", wrapperClass: "text-link" }) : /* @__PURE__ */ jsx5("div", { className: "flex size-7 items-center justify-center rounded-full bg-accent/15 text-link", children: /* @__PURE__ */ jsx5(GitBranch, { className: "size-4", weight: "bold" }) }) }),
           /* @__PURE__ */ jsx5("div", { className: "min-w-0 flex-1", children: /* @__PURE__ */ jsxs4("div", { className: "flex items-center gap-2", children: [
             /* @__PURE__ */ jsx5("div", { className: "line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-5 text-ink", children: description }),
             /* @__PURE__ */ jsx5(
@@ -1035,7 +1035,7 @@ function InlineBranchCard({
               {
                 className: clsx5(
                   "rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em]",
-                  isRunning ? "bg-accent/12 text-accent" : "bg-emerald-500/12 text-emerald-400"
+                  isRunning ? "bg-accent/12 text-link" : "bg-status-success/10 text-status-success"
                 ),
                 children: isRunning ? "thinking" : "done"
               }
@@ -1045,7 +1045,7 @@ function InlineBranchCard({
             CaretDown2,
             {
               className: clsx5(
-                "mt-1 size-4 shrink-0 text-ink-faint transition-transform",
+                "mt-1 size-4 shrink-0 text-symbol transition-transform",
                 expanded ? "rotate-180" : ""
               ),
               weight: "bold"
@@ -1156,7 +1156,7 @@ var ModelSelector = forwardRef2(
                       model.id === value && /* @__PURE__ */ jsx6(
                         Check,
                         {
-                          className: "size-3.5 text-accent",
+                          className: "size-3.5 text-link",
                           weight: "bold"
                         }
                       )
@@ -1201,7 +1201,7 @@ function ChatComposer({
   const canSend = !isSending && draft.trim().length > 0;
   return /* @__PURE__ */ jsxs6(Fragment, { children: [
     heading && /* @__PURE__ */ jsxs6("div", { className: "text-ink-dull mb-3 flex items-center gap-2 px-1 text-xs font-medium", children: [
-      /* @__PURE__ */ jsx7("span", { className: "text-accent inline-flex size-3.5 shrink-0", children: /* @__PURE__ */ jsx7(Sparkle, { size: "100%", weight: "fill" }) }),
+      /* @__PURE__ */ jsx7("span", { className: "text-link inline-flex size-3.5 shrink-0", children: /* @__PURE__ */ jsx7(Sparkle, { size: "100%", weight: "fill" }) }),
       heading
     ] }),
     /* @__PURE__ */ jsxs6("div", { className: "border-app-line bg-app-box/70 rounded-[24px] border p-4 shadow-[0_20px_60px_rgba(0,0,0,0.18)] backdrop-blur-2xl", children: [
@@ -1276,7 +1276,7 @@ function ChatComposer({
                 "button",
                 {
                   onClick: onSend,
-                  className: "border-app-line bg-accent hover:bg-accent-faint flex h-9 w-[76px] items-center justify-center rounded-full border px-4 text-xs font-medium text-white",
+                  className: "border-app-line bg-accent hover:bg-accent-faint flex h-9 w-[76px] items-center justify-center rounded-full border px-4 text-xs font-medium text-accent-ink",
                   children: /* @__PURE__ */ jsx7("span", { className: "whitespace-nowrap", children: "Send" })
                 }
               )
@@ -1300,11 +1300,11 @@ import {
 import clsx7 from "clsx";
 import { jsx as jsx8 } from "react/jsx-runtime";
 var config = {
-  done: { icon: CheckCircle2, weight: "fill", color: "text-emerald-400" },
-  in_progress: { icon: CircleHalf, weight: "fill", color: "text-violet-400" },
-  ready: { icon: Circle, weight: "fill", color: "text-accent" },
-  pending_approval: { icon: Clock, weight: "fill", color: "text-amber-400" },
-  backlog: { icon: CircleDashed, weight: "bold", color: "text-ink-faint" }
+  done: { icon: CheckCircle2, weight: "fill", color: "text-status-success" },
+  in_progress: { icon: CircleHalf, weight: "fill", color: "text-status-info" },
+  ready: { icon: Circle, weight: "fill", color: "text-link" },
+  pending_approval: { icon: Clock, weight: "fill", color: "text-status-warning" },
+  backlog: { icon: CircleDashed, weight: "bold", color: "text-symbol" }
 };
 function TaskStatusIcon({ status, size = 16, className }) {
   const { icon: Icon, weight, color } = config[status];
@@ -1323,10 +1323,10 @@ import { ArrowDown, ArrowUp, Equals, Warning } from "@phosphor-icons/react";
 import clsx8 from "clsx";
 import { jsx as jsx9 } from "react/jsx-runtime";
 var config2 = {
-  critical: { icon: Warning, weight: "fill", color: "text-red-400" },
-  high: { icon: ArrowUp, weight: "bold", color: "text-amber-400" },
-  medium: { icon: Equals, weight: "bold", color: "text-ink-dull" },
-  low: { icon: ArrowDown, weight: "bold", color: "text-ink-faint" }
+  critical: { icon: Warning, weight: "fill", color: "text-status-error" },
+  high: { icon: ArrowUp, weight: "bold", color: "text-status-warning" },
+  medium: { icon: Equals, weight: "bold", color: "text-symbol" },
+  low: { icon: ArrowDown, weight: "bold", color: "text-symbol" }
 };
 function TaskPriorityIcon({ priority, size = 14, className }) {
   const { icon: Icon, weight, color } = config2[priority];
@@ -1410,7 +1410,7 @@ function TaskRow({
                 if (e.key === "Enter" || e.key === " ") e.stopPropagation();
               },
               className: "flex size-5 items-center justify-center rounded opacity-0 transition-opacity hover:bg-app-hover group-hover:opacity-100",
-              children: /* @__PURE__ */ jsx10(DotsThree, { size: 16, weight: "bold", className: "text-ink-dull" })
+              children: /* @__PURE__ */ jsx10(DotsThree, { size: 16, weight: "bold", className: "text-symbol" })
             }
           ) }),
           /* @__PURE__ */ jsxs7(DropdownMenu.Content, { align: "end", sideOffset: 4, children: [
@@ -1436,7 +1436,7 @@ function TaskRow({
                   e.stopPropagation();
                   onDelete(task);
                 },
-                className: "text-red-400",
+                className: "text-status-error",
                 children: "Delete"
               }
             )
@@ -1519,7 +1519,7 @@ function TaskList({
                       size: 10,
                       weight: "bold",
                       className: clsx10(
-                        "shrink-0 transition-transform",
+                        "shrink-0 text-symbol transition-transform",
                         isOpen && "rotate-90"
                       )
                     }
@@ -1597,7 +1597,7 @@ function TaskDetail({
         {
           type: "button",
           onClick: onClose,
-          className: "shrink-0 rounded p-1 text-ink-dull hover:bg-app-hover hover:text-ink",
+          className: "shrink-0 rounded p-1 text-symbol hover:bg-app-hover hover:text-ink",
           children: /* @__PURE__ */ jsx12(X, { size: 16 })
         }
       )
@@ -1660,7 +1660,7 @@ function TaskDetail({
                   "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
                   subtask.completed ? "border-accent bg-accent" : "border-app-line bg-app-box"
                 ),
-                children: subtask.completed && /* @__PURE__ */ jsx12(Check2, { size: 10, weight: "bold", className: "text-white" })
+                children: subtask.completed && /* @__PURE__ */ jsx12(Check2, { size: 10, weight: "bold", className: "text-accent-ink" })
               }
             ),
             /* @__PURE__ */ jsx12(
@@ -1735,7 +1735,7 @@ function TaskDetail({
         {
           variant: "outline",
           size: "sm",
-          className: "text-red-400 hover:text-red-300",
+          className: "text-status-error hover:brightness-110",
           onClick: () => onDelete(task),
           children: "Delete"
         }

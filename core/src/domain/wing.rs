@@ -75,7 +75,7 @@ impl Wing {
 		Self::new(
 			"All Devices".to_string(),
 			"Planet".to_string(),
-			"#3B82F6".to_string(),
+			"#8B5CF6".to_string(),
 		)
 	}
 }
@@ -724,7 +724,7 @@ mod tests {
 
 		assert_eq!(wing.name, "All Devices");
 		assert_eq!(wing.icon, "Planet");
-		assert_eq!(wing.color, "#3B82F6");
+		assert_eq!(wing.color, "#8B5CF6");
 	}
 
 	#[test]

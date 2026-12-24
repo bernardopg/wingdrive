@@ -394,9 +394,9 @@ export const ListView = memo(function ListView() {
 
 											{isSorted &&
 												(isSorted === 'asc' ? (
-													<CaretUp className="text-ink-faint size-3 flex-shrink-0" />
+													<CaretUp className="text-symbol size-3 flex-shrink-0" />
 												) : (
-													<CaretDown className="text-ink-faint size-3 flex-shrink-0" />
+													<CaretDown className="text-symbol size-3 flex-shrink-0" />
 												))}
 
 											{/* Resize handle; double-click restores the default width */}

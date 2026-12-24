@@ -52,7 +52,7 @@ export function IncomingDrops() {
 					const percent = total > 0 ? Math.min(100, Math.round((Number(drop.received_bytes) / total) * 100)) : 0;
 					return (
 						<li key={drop.offer.id} className="flex items-center gap-3">
-							<Icon className="text-ink-dull size-5 shrink-0" />
+							<Icon className="text-symbol size-5 shrink-0" />
 							<div className="min-w-0 flex-1">
 								<p className="truncate text-sm font-medium">{drop.offer.from_device_name}</p>
 								<p className="text-ink-dull truncate text-xs" title={summary(drop)}>

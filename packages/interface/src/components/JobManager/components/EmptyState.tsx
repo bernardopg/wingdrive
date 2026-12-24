@@ -10,7 +10,7 @@ export function EmptyState() {
       style={{ height: CARD_HEIGHT }}
     >
       <div className="flex items-center gap-2 text-ink-faint">
-        <CheckCircle size={16} weight="duotone" />
+        <CheckCircle size={16} weight="duotone" className="text-symbol" />
         <span className="text-sm">{t("jobs.noActiveJobs")}</span>
       </div>
     </div>

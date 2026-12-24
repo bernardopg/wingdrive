@@ -56,6 +56,14 @@ config.resolver = {
 	},
 };
 
+// The drawings of packages/assets/icons in the colors of the brand. scripts/brand-icons.mjs writes them.
+const sharedIcons = path.resolve(workspaceRoot, "packages/assets/icons");
+const brandIcons = path.resolve(projectRoot, "assets/icons");
+const brandIcon = (filePath) => {
+	const branded = path.join(brandIcons, path.basename(filePath));
+	return fs.realpathSync(path.dirname(filePath)) === sharedIcons && fs.existsSync(branded) ? branded : filePath;
+};
+
 // Bun's isolated installs give workspace packages and some dependencies their own copies (ts-client's
 // @tanstack/react-query, expo-router's react-native-screens). Two copies break React context ("No
 // QueryClient set") or run JS against a different native version, so every package the app depends
@@ -63,11 +71,12 @@ config.resolver = {
 const singletons = Object.keys(require("./package.json").dependencies);
 config.resolver.resolveRequest = (context, moduleName, platform) => {
 	const isSingleton = singletons.some((name) => moduleName === name || moduleName.startsWith(`${name}/`));
-	return context.resolveRequest(
+	const resolution = context.resolveRequest(
 		isSingleton ? { ...context, originModulePath: path.join(projectRoot, "package.json") } : context,
 		moduleName,
 		platform
 	);
+	return resolution.type === "assetFiles" ? { ...resolution, filePaths: resolution.filePaths.map(brandIcon) } : resolution;
 };
 
 // SVG transformer for @wingdrive/assets SVGs

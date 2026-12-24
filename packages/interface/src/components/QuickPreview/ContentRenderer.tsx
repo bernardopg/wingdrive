@@ -58,6 +58,8 @@ interface ContentRendererProps {
 	onVideoControlsStateChange?: (state: VideoControlsState) => void;
 	onShowVideoControlsChange?: (show: boolean) => void;
 	getVideoCallbacks?: (callbacks: VideoControlsCallbacks) => void;
+	/** The caller draws on black, so names and details are white in every theme. */
+	overMedia?: boolean;
 }
 
 function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
@@ -258,6 +260,7 @@ function ImageRenderer({ file, onZoomChange }: ContentRendererProps) {
 title={t("inspector.preview.showImage")}
 							active={true}
 							activeAccent={true}
+							className="!bg-accent !text-accent-ink"
 						/>
 					</div>
 
@@ -540,7 +543,7 @@ function VideoRenderer({
 	);
 }
 
-function AudioRenderer({ file }: ContentRendererProps) {
+function AudioRenderer({ file, overMedia }: ContentRendererProps) {
 	const platform = usePlatform();
 	const [audioUrl, setAudioUrl] = useState<string | null>(null);
 	const [shouldLoadAudio, setShouldLoadAudio] = useState(false);
@@ -584,7 +587,7 @@ function AudioRenderer({ file }: ContentRendererProps) {
 			<div className="w-full h-full flex items-center justify-center">
 				<div className="text-center">
 					<FileComponent.Thumb file={file} size={200} />
-					<div className="mt-6 text-ink text-lg font-medium">
+					<div className={`mt-6 text-lg font-medium ${overMedia ? "text-white" : "text-ink"}`}>
 						{file.name}
 					</div>
 				</div>
@@ -751,20 +754,20 @@ function UnknownRenderer({ file }: ContentRendererProps) {
 	return <DefaultRenderer file={file} />;
 }
 
-function DefaultRenderer({ file }: ContentRendererProps) {
+function DefaultRenderer({ file, overMedia }: ContentRendererProps) {
 	const displaySize = fileDisplaySize(file);
 	return (
 		<div className="w-full h-full flex items-center justify-center">
 			<div className="text-center">
 				<FileComponent.Thumb file={file} size={200} />
-				<div className="mt-6 text-ink text-lg font-medium">
+				<div className={`mt-6 text-lg font-medium ${overMedia ? "text-white" : "text-ink"}`}>
 					{file.name}
 				</div>
-				<div className="text-ink-dull text-sm mt-2 capitalize">
+				<div className={`text-sm mt-2 capitalize ${overMedia ? "text-white/70" : "text-ink-dull"}`}>
 					{getContentKind(file) ?? "unknown"}
 				</div>
 				{displaySize !== null && (
-					<div className="text-ink-dull text-xs mt-1">
+					<div className={`text-xs mt-1 ${overMedia ? "text-white/70" : "text-ink-dull"}`}>
 						{formatBytes(displaySize)}
 					</div>
 				)}
@@ -779,9 +782,10 @@ export function ContentRenderer({
 	onVideoControlsStateChange,
 	onShowVideoControlsChange,
 	getVideoCallbacks,
+	overMedia,
 }: ContentRendererProps) {
 	const file = useOnDiskFile(listed);
-	if (!file) return <DefaultRenderer file={listed} />;
+	if (!file) return <DefaultRenderer file={listed} overMedia={overMedia} />;
 
 	// Handle directories with grid preview of subdirectories
 	if (file.kind === "Directory") {
@@ -794,7 +798,7 @@ export function ContentRenderer({
 	// machine has at the same place. An image still shows its synced thumbnail.
 	const onAnotherDevice = !file.is_local && "Physical" in file.wing_path;
 	if (onAnotherDevice && kind !== "image") {
-		return <DefaultRenderer file={file} />;
+		return <DefaultRenderer file={file} overMedia={overMedia} />;
 	}
 
 	switch (kind) {
@@ -811,7 +815,7 @@ export function ContentRenderer({
 				/>
 			);
 		case "audio":
-			return <AudioRenderer file={file} />;
+			return <AudioRenderer file={file} overMedia={overMedia} />;
 		case "mesh":
 			return (
 				<Suspense

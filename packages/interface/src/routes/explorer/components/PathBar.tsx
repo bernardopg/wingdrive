@@ -205,7 +205,7 @@ function IndexIndicator({path}: {path: WingPath}) {
 				<CircleButton
 					icon={isIndexed ? CircleIcon : CircleDashedIcon}
 					active={!isIndexed}
-					className={isIndexed ? '!text-accent' : undefined}
+					className={isIndexed ? '!text-link' : undefined}
 					title={t(isIndexed ? 'path.indexed' : 'path.notIndexed')}
 				/>
 			</Popover.Trigger>

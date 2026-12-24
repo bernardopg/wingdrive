@@ -77,9 +77,9 @@ export function HeroStats({
 			),
 			subtitle: (
 				<>
-					<Text className="text-accent">
+					<Text className="text-link">
 						{usedFormatted.value}{" "}
-						<Text className="text-accent/70 text-[10px]">
+						<Text className="text-link text-[10px]">
 							{usedFormatted.unit}
 						</Text>
 					</Text>{" "}

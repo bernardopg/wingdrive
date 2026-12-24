@@ -4,6 +4,7 @@ import {
 	LiquidGlassView,
 	isLiquidGlassSupported,
 } from "@callstack/liquid-glass";
+import { colors, withAlpha } from "../theme/colors";
 
 interface GlassButtonProps {
 	onPress?: () => void;
@@ -62,7 +63,7 @@ export function GlassButton({
 					interactive
 					effect="regular"
 					colorScheme="dark"
-					tintColor={active ? "rgba(40, 130, 250, 0.15)" : undefined}
+					tintColor={active ? withAlpha(colors.accent.DEFAULT, 0.15) : undefined}
 					style={{
 						width: size,
 						height: size,
@@ -85,7 +86,7 @@ export function GlassButton({
 			accessibilityLabel={accessibilityLabel}
 			onPress={onPress}
 			className={className}
-			android_ripple={{ color: "rgba(255, 255, 255, 0.12)", foreground: true }}
+			android_ripple={{ color: withAlpha(colors.ink.DEFAULT, 0.12), foreground: true }}
 			hitSlop={8}
 			style={({ pressed }) => ({
 				width: size,
@@ -94,9 +95,9 @@ export function GlassButton({
 				overflow: "hidden",
 				alignItems: "center",
 				justifyContent: "center",
-				backgroundColor: active ? "rgba(40, 130, 250, 0.2)" : "rgba(30, 31, 38, 0.75)",
+				backgroundColor: active ? withAlpha(colors.accent.DEFAULT, 0.2) : withAlpha(colors.app.box, 0.75),
 				borderWidth: 1,
-				borderColor: "rgba(128, 128, 128, 0.25)",
+				borderColor: withAlpha(colors.ink.faint, 0.25),
 				opacity: pressed ? 0.8 : 1,
 			})}
 		>

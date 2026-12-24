@@ -106,9 +106,9 @@ const { t } = useTranslation("navigation");
           {...sortableAttributes}
           {...sortableListeners}
           aria-label={t("sidebar.reorderItem", {name: label})}
-          className="cursor-grab active:cursor-grabbing py-2 px-0.5 -ml-1 text-sidebar-ink-faint hover:text-sidebar-ink transition-colors"
+          className="group/icon cursor-grab active:cursor-grabbing py-2 px-0.5 -ml-1"
         >
-          <DotsSixVertical size={12} weight="bold" />
+          <DotsSixVertical size={12} weight="bold" className="text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" />
         </div>
       )}
 
@@ -134,10 +134,10 @@ const { t } = useTranslation("navigation");
         <button
           onClick={onToggle}
           onContextMenu={handleContextMenu}
-          className="flex-1 flex items-center gap-2 py-2 text-tiny font-semibold tracking-wider opacity-60 text-sidebar-ink-faint hover:text-sidebar-ink transition-colors min-h-[32px]"
+          className="flex-1 flex items-center gap-2 py-2 text-tiny font-semibold tracking-wider text-sidebar-ink-faint hover:text-sidebar-ink transition-colors min-h-[32px]"
         >
           <CaretRight
-            className={clsx("transition-transform", !isCollapsed && "rotate-90")}
+            className={clsx("text-sidebar-symbol transition-transform", !isCollapsed && "rotate-90")}
             size={10}
             weight="bold"
           />

@@ -22,6 +22,7 @@ import { mustPairAgain, phoneStatus, type DeviceAlert } from "../network/peerSta
 import { useNetworkPeers, type PeerWithStatus } from "../network/useNetworkPeers";
 import { usePeerActions } from "../network/usePeerActions";
 import { useThisPhone } from "../network/useThisPhone";
+import { colors } from "../../theme/colors";
 
 const CONNECTIONS = {
 	LocalNetwork: "Local network",
@@ -52,7 +53,7 @@ export function DeviceScreen() {
 					onPress={goBack}
 					className="min-h-[48px] min-w-[48px] items-center justify-center"
 				>
-					<ArrowLeft size={22} color="#fff" weight="bold" />
+					<ArrowLeft size={22} color={colors.ink.DEFAULT} weight="bold" />
 				</Pressable>
 				<Text accessibilityRole="header" numberOfLines={1} className="flex-1 text-ink text-xl font-semibold">
 					{peer?.name ?? t("Device")}
@@ -74,7 +75,7 @@ export function DeviceScreen() {
 				) : network.loaded ? (
 					<Text className="text-ink-dull py-6 text-center">{t("This device is no longer paired")}</Text>
 				) : (
-					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
+					<ActivityIndicator size="large" color={colors.link} />
 				)}
 			</ScrollView>
 		</View>
@@ -172,8 +173,8 @@ function DeviceProfile({
 						onPress={() => void pickAndSend(peer)}
 					>
 						<View className="flex-row items-center justify-center gap-2">
-							<PaperPlaneTilt size={18} color="#fff" weight="fill" />
-							<Text className="text-white font-medium">{t("Send files")}</Text>
+							<PaperPlaneTilt size={18} color={colors.accent.ink} weight="fill" />
+							<Text className="text-accent-ink font-medium">{t("Send files")}</Text>
 						</View>
 					</Button>
 				)}
@@ -185,7 +186,7 @@ function DeviceProfile({
 					onPress={() => browse(peer)}
 				>
 					<View className="flex-row items-center justify-center gap-2">
-						<FolderOpen size={18} color="#fff" weight="bold" />
+						<FolderOpen size={18} color={colors.ink.DEFAULT} weight="bold" />
 						<Text className="text-ink font-medium">{t("Browse files")}</Text>
 					</View>
 				</Button>
@@ -204,7 +205,7 @@ function DeviceProfile({
 
 			{peer.isPaired && !peer.isCurrent && (
 				<Button variant="gray" size="lg" accessibilityRole="button" onPress={() => unpair(peer)}>
-					<Text className="text-red-500 font-medium">{t("Unpair device")}</Text>
+					<Text className="text-status-error font-medium">{t("Unpair device")}</Text>
 				</Button>
 			)}
 

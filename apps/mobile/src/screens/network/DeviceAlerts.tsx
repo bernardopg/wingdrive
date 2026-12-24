@@ -34,7 +34,7 @@ export function DeviceAlerts({
 						onPress={action.onPress}
 						className="min-h-[48px] min-w-[48px] items-center justify-center px-2"
 					>
-						<Text className="text-accent font-medium">{action.label}</Text>
+						<Text className="text-link font-medium">{action.label}</Text>
 					</Pressable>
 				)}
 			</View>

@@ -34,11 +34,8 @@ export function Tabs({ tabs, activeTab, onChange, className }: TabsProps) {
               onMouseEnter={() => setHoveredTab(tab.id)}
               onMouseLeave={() => setHoveredTab(null)}
               className={clsx(
-                "relative p-2 rounded-md transition-all",
+                "group/icon relative p-2 rounded-md transition-all",
                 "focus:outline-none focus:ring-1 focus:ring-accent",
-                isActive
-                  ? "text-sidebar-ink"
-                  : "text-sidebar-ink-dull hover:text-sidebar-ink",
               )}
               title={tab.label}
             >
@@ -50,9 +47,17 @@ export function Tabs({ tabs, activeTab, onChange, className }: TabsProps) {
                 />
               )}
               <div className="relative z-10 flex items-center justify-center">
-                <Icon className="size-4" weight="bold" />
+                <Icon
+                  className={clsx(
+                    "size-4 transition-colors",
+                    isActive
+                      ? "text-symbol-active"
+                      : "text-sidebar-symbol group-hover/icon:text-sidebar-ink",
+                  )}
+                  weight="bold"
+                />
                 {tab.badge !== undefined && tab.badge > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 px-1 min-w-[16px] h-4 flex items-center justify-center text-[9px] font-bold bg-accent text-white rounded-full">
+                  <span className="absolute -top-1.5 -right-1.5 px-1 min-w-[16px] h-4 flex items-center justify-center text-[9px] font-bold bg-accent text-accent-ink rounded-full">
                     {tab.badge}
                   </span>
                 )}

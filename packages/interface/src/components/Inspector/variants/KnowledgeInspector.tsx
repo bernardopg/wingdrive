@@ -54,7 +54,7 @@ export function KnowledgeInspector() {
       <div className="px-3 py-2.5 border-b border-sidebar-line">
         <div className="flex items-center gap-2">
           <div className="size-7 rounded-full bg-accent/20 flex items-center justify-center">
-            <Sparkle className="size-4 text-accent" weight="fill" />
+            <Sparkle className="size-4 text-link" weight="fill" />
           </div>
           <div>
             <div className="text-sm font-semibold text-sidebar-ink">
@@ -87,7 +87,7 @@ export function KnowledgeInspector() {
               )}
             >
               {msg.role === "assistant" ? (
-                <Sparkle className="size-3.5 text-accent" weight="fill" />
+                <Sparkle className="size-3.5 text-link" weight="fill" />
               ) : (
                 <div className="text-[10px] font-bold text-sidebar-ink">U</div>
               )}
@@ -127,10 +127,10 @@ export function KnowledgeInspector() {
       <div className="border-t border-sidebar-line p-3 space-y-2">
         <div className="flex items-end gap-2">
           <button
-            className="p-2 rounded-lg hover:bg-sidebar-selected transition-colors text-sidebar-ink-dull hover:text-sidebar-ink"
+            className="group/icon p-2 rounded-lg hover:bg-sidebar-selected transition-colors"
 title={t("knowledge.attachFile")}
           >
-            <Paperclip className="size-4" weight="bold" />
+            <Paperclip className="size-4 text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" weight="bold" />
           </button>
 
           <div className="flex-1 flex items-center gap-2 bg-app-box border border-app-line rounded-lg px-3 py-2">
@@ -155,12 +155,12 @@ placeholder={t("knowledge.placeholder")}
             className={clsx(
               "p-2 rounded-lg transition-colors",
               message.trim()
-                ? "bg-accent hover:bg-accent/90 text-white"
-                : "bg-app-box text-sidebar-ink-dull cursor-not-allowed",
+                ? "bg-accent hover:bg-accent/90 text-accent-ink"
+                : "bg-app-box cursor-not-allowed",
             )}
 title={t("knowledge.send")}
           >
-            <PaperPlaneRight className="size-4" weight="fill" />
+            <PaperPlaneRight className={clsx("size-4", !message.trim() && "text-sidebar-symbol")} weight="fill" />
           </button>
         </div>
 

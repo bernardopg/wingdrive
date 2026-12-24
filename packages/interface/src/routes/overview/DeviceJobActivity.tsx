@@ -21,12 +21,12 @@ export function DeviceJobActivity({ jobs }: DeviceJobActivityProps) {
 
 	return (
 		<div className="flex items-center gap-2 ml-auto">
-			<div className="flex items-center gap-1.5 px-2 py-1 bg-accent/10 text-accent text-xs rounded-md border border-accent/20">
+			<div className="flex items-center gap-1.5 px-2 py-1 bg-accent/10 text-link text-xs rounded-md border border-accent/20">
 				<CircleNotch size={12} className="animate-spin" weight="bold" />
 				<span className="font-medium">
 					{firstJob.name}
 				</span>
-				<span className="text-accent/70">
+				<span className="text-link/80">
 					{Math.round((firstJob.progress ?? 0) * 100)}%
 				</span>
 			</div>

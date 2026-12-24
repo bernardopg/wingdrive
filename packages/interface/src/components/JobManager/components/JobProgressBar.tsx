@@ -17,7 +17,7 @@ export function JobProgressBar({ progress, status }: JobProgressBarProps) {
   const isCompleted = status === "completed";
   const isPending = status === "running" && progress === 0;
   // Use gray for completed jobs, status color for running/paused
-  const color = isCompleted ? "rgba(255, 255, 255, 0.2)" : JOB_STATUS_COLORS[status];
+  const color = isCompleted ? "color-mix(in srgb, var(--color-ink) 20%, transparent)" : JOB_STATUS_COLORS[status];
   const displayProgress = Math.min(Math.max(progress, 0), 1);
 
   return (
@@ -29,7 +29,7 @@ export function JobProgressBar({ progress, status }: JobProgressBarProps) {
         <div
           className="h-full w-full animate-[barber-pole_1s_linear_infinite]"
           style={{
-            backgroundImage: 'repeating-linear-gradient(45deg, rgb(0, 122, 255), rgb(0, 122, 255) 10px, rgb(80, 170, 255) 10px, rgb(80, 170, 255) 20px)',
+            backgroundImage: 'repeating-linear-gradient(45deg, var(--color-accent), var(--color-accent) 10px, var(--color-accent-faint) 10px, var(--color-accent-faint) 20px)',
             backgroundSize: '28px 28px'
           }}
         />

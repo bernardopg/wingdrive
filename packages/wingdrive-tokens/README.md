@@ -33,8 +33,8 @@ npm install @wingdrive/tokens
 import colors from '@wingdrive/tokens/raw-colors';
 
 // Access color values
-console.log(colors.accent.DEFAULT); // "200, 100%, 60%"
-console.log(colors.ink.dull);       // "0, 0%, 70%"
+console.log(colors.accent.DEFAULT); // "#7c3aed"
+console.log(colors.ink.dull);       // "#b5aed4"
 ```
 
 ## Color System
@@ -139,11 +139,15 @@ Or toggle via class:
 
 ### `raw-colors`
 
-An object containing all color definitions:
+The colors of WingDrive Dark (`src/css/themes/dark.css`) as `#rrggbb`, for the phone app. A test in `apps/mobile`
+fails when the two files differ:
 
 ```typescript
 {
-  accent: { DEFAULT: string, faint: string, deep: string },
+  accent: { DEFAULT: string, faint: string, deep: string, ink: string },
+  link: string,
+  symbol: { DEFAULT: string, active: string },
+  icon: { folder: string, file: string, device: string },
   ink: { DEFAULT: string, dull: string, faint: string },
   app: { DEFAULT: string, box: string, line: string, hover: string, selected: string },
   sidebar: { DEFAULT: string, box: string, line: string, ink: string, inkDull: string, ... },

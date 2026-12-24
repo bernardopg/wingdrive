@@ -217,7 +217,7 @@ function ConfiguredWingbot({children}: WingbotProviderProps) {
 				)}
 			</p>
 			<button
-				className="text-accent"
+				className="text-link"
 				disabled={checking}
 				onClick={() => {
 					if (enabled) void service.refetch();

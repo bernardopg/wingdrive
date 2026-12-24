@@ -9,6 +9,7 @@ import {
 } from '@phosphor-icons/react';
 import {Dialog, dialogManager, Input, Label, toast, useDialog} from '@wingdrive/primitives';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
+import clsx from 'clsx';
 import {useForm} from 'react-hook-form';
 import {useSidebarNavigate} from '../TabManager/useSidebarNavigate';
 import {useTranslation} from '../../i18n';
@@ -79,7 +80,7 @@ function ConnectDialog(props: {
 						{t('network.addressHint')}
 					</p>
 					{form.formState.errors.uri?.message && (
-						<p className="mt-1 text-xs text-red-400">{form.formState.errors.uri.message}</p>
+						<p className="mt-1 text-xs text-status-error">{form.formState.errors.uri.message}</p>
 					)}
 				</div>
 				<div>
@@ -184,7 +185,7 @@ export function NetworkSection({groupId}: {groupId: string}) {
 	};
 
 	const rowClass =
-		'group flex w-full items-center gap-2 rounded-md px-2 py-1 text-sm font-medium text-sidebar-inkDull hover:bg-sidebar-selected/40 hover:text-sidebar-ink';
+		'group flex w-full items-center gap-2 rounded-md px-2 py-1 text-sm font-medium text-sidebar-ink-dull hover:bg-sidebar-selected/40 hover:text-sidebar-ink';
 
 	return (
 		<div className="mt-1 space-y-0.5">
@@ -207,17 +208,17 @@ export function NetworkSection({groupId}: {groupId: string}) {
 								openInNewTab(explorerUrlForDirectory(mount.path));
 							}}
 						>
-							<Icon className="size-4 shrink-0" weight="bold" />
+							<Icon className="text-sidebar-symbol size-4 shrink-0" weight="bold" />
 							<span className="truncate">{mount.name}</span>
 						</button>
 						<button
 							type="button"
 							aria-label={t('network.unmountNamed', {name: mount.name})}
 							title={t('network.unmount')}
-							className="text-ink-faint hover:text-ink opacity-0 group-hover:opacity-100"
+							className="group/icon opacity-0 group-hover:opacity-100"
 							onClick={() => void unmount(mount)}
 						>
-							<Eject className="size-3.5" weight="bold" />
+							<Eject className="text-sidebar-symbol group-hover/icon:text-ink size-3.5" weight="bold" />
 						</button>
 					</div>
 				);
@@ -232,8 +233,8 @@ export function NetworkSection({groupId}: {groupId: string}) {
 					title={t('network.mountNamed', {name: volume.name})}
 					onClick={() => void mountVolume(volume.uri, volume.name)}
 				>
-					<DeviceMobile className="size-4 shrink-0 opacity-60" weight="bold" />
-					<span className="truncate opacity-70">{volume.name}</span>
+					<DeviceMobile className="text-sidebar-ink-faint size-4 shrink-0" weight="bold" />
+					<span className="truncate text-sidebar-ink-dull">{volume.name}</span>
 				</button>
 				)}
 			</SortableDynamicList>
@@ -245,7 +246,7 @@ export function NetworkSection({groupId}: {groupId: string}) {
 					title={String(mountable.error)}
 					onClick={() => void mountable.refetch()}
 				>
-					<ArrowClockwise className="size-4 shrink-0" weight="bold" aria-hidden />
+					<ArrowClockwise className="text-sidebar-symbol size-4 shrink-0" weight="bold" aria-hidden />
 					<span>{t('network.retryListDevices')}</span>
 				</button>
 			)}
@@ -258,11 +259,11 @@ export function NetworkSection({groupId}: {groupId: string}) {
 							type="button"
 							aria-label={t('network.refreshDiscovery')}
 							title={t('network.refreshDiscovery')}
-							className="hover:text-sidebar-ink rounded-sm"
+							className="group/icon rounded-sm"
 							onClick={() => void discovered.refetch()}
 						>
 							<ArrowClockwise
-								className={discovered.isFetching ? 'size-3 animate-spin' : 'size-3'}
+								className={clsx('text-sidebar-symbol group-hover/icon:text-sidebar-ink size-3', discovered.isFetching && 'animate-spin')}
 								weight="bold"
 							/>
 						</button>
@@ -277,15 +278,15 @@ export function NetworkSection({groupId}: {groupId: string}) {
 								title={`${t('network.connectNamed', {name: server.name})}\n${server.uri}`}
 								onClick={() => void connectDiscovered(server.uri)}
 							>
-								<Icon className="size-4 shrink-0 opacity-60" weight="bold" />
-								<span className="truncate opacity-70">{server.name}</span>
+								<Icon className="text-sidebar-ink-faint size-4 shrink-0" weight="bold" />
+								<span className="truncate text-sidebar-ink-dull">{server.name}</span>
 							</button>
 						);
 					})}
 				</div>
 			)}
 			<button type="button" className={rowClass} onClick={() => openConnectDialog(connect)}>
-				<Plus className="size-4 shrink-0" weight="bold" />
+				<Plus className="text-sidebar-symbol size-4 shrink-0" weight="bold" />
 				<span className="truncate">{t('network.connectToServer')}</span>
 			</button>
 		</div>

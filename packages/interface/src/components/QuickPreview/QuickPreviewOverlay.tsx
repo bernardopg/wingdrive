@@ -73,7 +73,7 @@ const { t } = useTranslation('inspector');
 <div className="animate-pulse">{t('inspector.loading')}</div>
 						</div>
 					) : error ? (
-						<div className="flex h-full items-center justify-center text-red-400">
+						<div className="flex h-full items-center justify-center text-status-error">
 							<div>
 <div className="mb-2 text-lg font-medium">{t('inspector.preview.errorLoading')}</div>
 								<div className="text-sm">{error.message}</div>
@@ -91,14 +91,14 @@ const { t } = useTranslation('inspector');
 												<button
 													onClick={onPrevious}
 													disabled={!hasPrevious}
-													className="rounded-md p-1.5 text-ink-dull transition-colors hover:bg-app-hover hover:text-ink disabled:opacity-30"
+													className="rounded-md p-1.5 text-symbol transition-colors hover:bg-app-hover hover:text-ink disabled:opacity-30"
 												>
 													<ArrowLeft size={16} weight="bold" />
 												</button>
 												<button
 													onClick={onNext}
 													disabled={!hasNext}
-													className="rounded-md p-1.5 text-ink-dull transition-colors hover:bg-app-hover hover:text-ink disabled:opacity-30"
+													className="rounded-md p-1.5 text-symbol transition-colors hover:bg-app-hover hover:text-ink disabled:opacity-30"
 												>
 													<ArrowRight size={16} weight="bold" />
 												</button>
@@ -111,7 +111,7 @@ const { t } = useTranslation('inspector');
 
 								<button
 									onClick={onClose}
-									className="rounded-md p-1.5 text-ink-dull transition-colors hover:bg-app-hover hover:text-ink"
+									className="rounded-md p-1.5 text-symbol transition-colors hover:bg-app-hover hover:text-ink"
 								>
 									<X size={16} weight="bold" />
 								</button>

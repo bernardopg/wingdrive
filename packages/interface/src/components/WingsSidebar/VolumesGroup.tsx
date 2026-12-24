@@ -26,7 +26,7 @@ const getVolumeIndicator = (volume: Volume) => (
 			<EyeSlash
 				size={14}
 				weight="bold"
-				className="text-ink-faint/50"
+				className="text-sidebar-symbol/50"
 			/>
 		)}
 	</>
@@ -72,10 +72,10 @@ function VolumeItem({volume, index, volumesLength, devices}: {volume: Volume; in
 						type="button"
 						aria-label={t('drives.ejectNamed', {name})}
 						title={t('contextMenu.eject')}
-						className="text-sidebar-ink-faint hover:text-sidebar-ink shrink-0 rounded-md p-1"
+						className="group/icon shrink-0 rounded-md p-1"
 						onClick={() => void eject(volume)}
 					>
-						<Eject className="size-3.5" weight="bold" />
+						<Eject className="text-sidebar-symbol group-hover/icon:text-sidebar-ink size-3.5" weight="bold" />
 					</button>
 				) : undefined
 			}

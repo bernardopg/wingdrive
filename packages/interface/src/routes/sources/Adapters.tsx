@@ -144,7 +144,7 @@ export function AdaptersScreen() {
 					<TabButton active={tab === 'installed'} onClick={() => setTab('installed')}>
 						{t('store.tabInstalled')}
 						{(listing.data?.updates ?? 0) > 0 && (
-							<span className="ml-1.5 rounded-full bg-blue-500 px-1.5 text-[10px] font-semibold text-white">
+							<span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-accent-ink">
 								{listing.data?.updates}
 							</span>
 						)}
@@ -159,7 +159,7 @@ export function AdaptersScreen() {
 				</div>
 
 				{refresh.error && (
-					<div className="mb-4 rounded-md border border-red-400/20 p-3 text-xs text-red-400">
+					<div className="mb-4 rounded-md border border-status-error/30 p-3 text-xs text-status-error">
 						{t('store.refreshFailed', {error: String(refresh.error)})}
 					</div>
 				)}
@@ -292,7 +292,7 @@ function TrustBadge({trust}: {trust: string}) {
 	return (
 		<span
 			title={t(`store.trust.${trust}Hint`)}
-			className="text-accent inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium"
+			className="text-link inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium"
 		>
 			<SealCheck size={12} weight="fill" />
 			{t(`store.trust.${trust}`)}
@@ -319,9 +319,9 @@ function StateBadge({card}: {card: StoreCard}) {
 
 function Pill({tone, children}: {tone: 'red' | 'blue' | 'green' | 'gray'; children: React.ReactNode}) {
 	const tones = {
-		red: 'bg-red-500/15 text-red-400 ring-red-500/30',
-		blue: 'bg-blue-500/15 text-blue-400 ring-blue-500/30',
-		green: 'bg-green-500/15 text-green-400 ring-green-500/30',
+		red: 'bg-status-error/10 text-status-error ring-status-error/30',
+		blue: 'bg-status-info/10 text-status-info ring-status-info/30',
+		green: 'bg-status-success/10 text-status-success ring-status-success/30',
 		gray: 'bg-app-line/60 text-ink-faint ring-app-line'
 	};
 	return (
@@ -426,7 +426,7 @@ function AdapterDetail({
 				</ul>
 				<IsolationNote isolation={isolation} />
 				{card.update_needs_consent && (
-					<p className="mt-2 text-xs text-amber-400">{t('store.newPermissions')}</p>
+					<p className="mt-2 text-xs text-status-warning">{t('store.newPermissions')}</p>
 				)}
 			</div>
 
@@ -439,7 +439,7 @@ function AdapterDetail({
 			{card.supported_here && !card.runtime_available && <Notice>{t('store.needsPython')}</Notice>}
 
 			{error && (
-				<div className="rounded-md border border-red-400/20 p-2 text-xs text-red-400">{error}</div>
+				<div className="rounded-md border border-status-error/30 p-2 text-xs text-status-error">{error}</div>
 			)}
 
 			<div className="flex flex-wrap items-center gap-2">
@@ -476,7 +476,7 @@ function AdapterDetail({
 					<button
 						disabled={busy}
 						onClick={() => void run(() => remove.mutateAsync({id: card.id}))}
-						className="rounded-lg px-3.5 py-1.5 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-40"
+						className="rounded-lg px-3.5 py-1.5 text-sm font-medium text-status-error transition-colors hover:bg-status-error/10 disabled:opacity-40"
 					>
 						{remove.isPending ? t('store.removing') : t('store.remove')}
 					</button>
@@ -534,7 +534,7 @@ function Permission({
 	if (values.length === 0 && !empty) return null;
 	return (
 		<li className="flex items-start gap-2">
-			<Icon size={14} className="text-ink-faint mt-0.5 shrink-0" />
+			<Icon size={14} className="text-symbol mt-0.5 shrink-0" />
 			<div className="min-w-0">
 				<span className="text-ink">{label}</span>
 				{values.length > 0 ? (
@@ -558,7 +558,7 @@ function IsolationNote({isolation}: {isolation: string}) {
 	const {t} = useTranslation('navigation');
 	if (isolation === 'bubblewrap') {
 		return (
-			<p className="mt-2 flex items-start gap-1.5 text-xs text-green-400">
+			<p className="mt-2 flex items-start gap-1.5 text-xs text-status-success">
 				<ShieldCheck size={14} className="mt-0.5 shrink-0" />
 				{t('store.isolation.bubblewrap')}
 			</p>
@@ -566,7 +566,7 @@ function IsolationNote({isolation}: {isolation: string}) {
 	}
 	const key = isolation === 'flatpak' || isolation === 'unavailable' ? isolation : 'none';
 	return (
-		<p className="mt-2 flex items-start gap-1.5 text-xs text-amber-400">
+		<p className="mt-2 flex items-start gap-1.5 text-xs text-status-warning">
 			<ShieldWarning size={14} className="mt-0.5 shrink-0" />
 			{t(`store.isolation.${key}`)}
 		</p>
@@ -575,7 +575,7 @@ function IsolationNote({isolation}: {isolation: string}) {
 
 function Notice({children}: {children: React.ReactNode}) {
 	return (
-		<div className="flex items-start gap-2 rounded-md border border-amber-400/20 p-2 text-xs text-amber-400">
+		<div className="flex items-start gap-2 rounded-md border border-status-warning/30 p-2 text-xs text-status-warning">
 			<Warning size={14} className="mt-0.5 shrink-0" />
 			<span>{children}</span>
 		</div>
@@ -595,7 +595,7 @@ function PrimaryButton({
 		<button
 			disabled={disabled}
 			onClick={onClick}
-			className="bg-accent hover:bg-accent-deep rounded-lg px-3.5 py-1.5 text-sm font-medium text-white transition-colors disabled:opacity-40"
+			className="bg-accent hover:bg-accent-deep rounded-lg px-3.5 py-1.5 text-sm font-medium text-accent-ink transition-colors disabled:opacity-40"
 		>
 			{children}
 		</button>
@@ -755,7 +755,7 @@ export function ConfigureForm({
 
 	if (queryError) {
 		return (
-			<div className="rounded-md border border-red-400/20 p-3 text-xs text-red-400">
+			<div className="rounded-md border border-status-error/30 p-3 text-xs text-status-error">
 				{t('sources.configLoadFailed', {error: String(queryError)})}
 			</div>
 		);
@@ -764,7 +764,7 @@ export function ConfigureForm({
 	if (done) {
 		return (
 			<div className="flex flex-col items-center py-6">
-				<CheckCircle size={28} className="text-green-400" weight="fill" />
+				<CheckCircle size={28} className="text-status-success" weight="fill" />
 				<p className="text-ink mt-2 text-sm">{t(editing ? 'sources.saved' : 'sources.added')}</p>
 				{!editing && (
 					<p className="text-ink-faint mt-1 text-center text-xs">{t('sources.created')}</p>
@@ -774,7 +774,7 @@ export function ConfigureForm({
 						onDone();
 						if (!editing) navigate('/sources');
 					}}
-					className="bg-accent hover:bg-accent-deep mt-4 rounded-lg px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
+					className="bg-accent hover:bg-accent-deep mt-4 rounded-lg px-3.5 py-1.5 text-sm font-medium text-accent-ink transition-colors"
 				>
 					{t('common.done')}
 				</button>
@@ -816,7 +816,7 @@ export function ConfigureForm({
 				<div key={field.key}>
 					<label className="text-ink-dull mb-1 block text-xs font-medium">
 						{label(field)}
-						{field.required && <span className="ml-1 text-red-400">*</span>}
+						{field.required && <span className="ml-1 text-status-error">*</span>}
 					</label>
 					{help(field) && (
 						<p className="text-ink-faint mb-1 text-[11px] leading-relaxed">{help(field)}</p>
@@ -841,9 +841,9 @@ export function ConfigureForm({
 								type="button"
 								title={t('store.browse')}
 								onClick={() => void browse(field.key, label(field))}
-								className="border-app-line text-ink-dull hover:text-ink hover:bg-app-hover shrink-0 rounded-md border px-2.5"
+								className="group/button border-app-line text-ink-dull hover:text-ink hover:bg-app-hover shrink-0 rounded-md border px-2.5"
 							>
-								<FolderOpen size={16} />
+								<FolderOpen size={16} className="text-symbol group-hover/button:text-ink" />
 							</button>
 						)}
 					</div>
@@ -864,14 +864,14 @@ export function ConfigureForm({
 			)}
 
 			{error && (
-				<div className="rounded-md border border-red-400/20 p-2 text-xs text-red-400">{error}</div>
+				<div className="rounded-md border border-status-error/30 p-2 text-xs text-status-error">{error}</div>
 			)}
 
 			<div className="mt-1 flex gap-2">
 				<button
 					onClick={handleSubmit}
 					disabled={createSource.isPending || updateSource.isPending || syncSource.isPending}
-					className="bg-accent hover:bg-accent-deep flex-1 rounded-lg px-3.5 py-1.5 text-sm font-medium text-white transition-colors disabled:opacity-40"
+					className="bg-accent hover:bg-accent-deep flex-1 rounded-lg px-3.5 py-1.5 text-sm font-medium text-accent-ink transition-colors disabled:opacity-40"
 				>
 					{t(editing ? 'sources.saveSync' : 'sources.addSync')}
 				</button>

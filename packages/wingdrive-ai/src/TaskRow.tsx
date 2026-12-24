@@ -107,7 +107,7 @@ export function TaskRow({
 								}}
 								className="flex size-5 items-center justify-center rounded opacity-0 transition-opacity hover:bg-app-hover group-hover:opacity-100"
 							>
-								<DotsThree size={16} weight="bold" className="text-ink-dull" />
+								<DotsThree size={16} weight="bold" className="text-symbol" />
 							</button>
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content align="end" sideOffset={4}>
@@ -131,7 +131,7 @@ export function TaskRow({
 										e.stopPropagation();
 										onDelete(task);
 									}}
-									className="text-red-400"
+									className="text-status-error"
 								>
 									Delete
 								</DropdownMenu.Item>

@@ -24,9 +24,10 @@ import { FileActionsSheet, type FileAction } from "../components/FileActionsShee
 import { FileMetadataSheet } from "../components/FileMetadataSheet";
 import { localPath, pasteBlocker } from "../fileLogic";
 import { canAddLocalLocation, fileDeleteInput, filePasteInput, isIndexedPath, locationInput } from "./fileActionInputs";
+import { colors } from "../../../theme/colors";
 
 const HAS_TRASH = Platform.OS === "android";
-const ICON = "hsl(235, 10%, 55%)";
+const ICON = colors.symbol.DEFAULT;
 
 type Prompt = { kind: "rename"; file: File } | { kind: "newFolder"; parent: WingPath };
 
@@ -199,7 +200,7 @@ export function useFileActions() {
 				},
 				{
 					label: HAS_TRASH ? "Move to Trash" : "Delete",
-					icon: <Trash size={22} color="#ef4444" weight="bold" />,
+					icon: <Trash size={22} color={colors.status.error} weight="bold" />,
 					onPress: () => confirmDelete(file),
 					destructive: true,
 				},

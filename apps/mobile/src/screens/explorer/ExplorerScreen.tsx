@@ -20,6 +20,7 @@ import { List, ArrowLeft, FolderPlus, MapPin } from "phosphor-react-native";
 import { fileDisplayName, type File } from "@wingdrive/ts-client";
 
 import { explorerParams, explorerPath, explorerPathHref, explorerTitle } from "./explorerRoute";
+import { colors } from "../../theme/colors";
 
 type ViewMode = "list" | "grid";
 
@@ -122,7 +123,7 @@ export function ExplorerScreen() {
 						accessibilityLabel={t("Go back")}
 						onPress={() => router.back()}
 						icon={
-							<ArrowLeft size={20} color="hsl(235, 10%, 55%)" weight="bold" />
+							<ArrowLeft size={20} color={colors.symbol.DEFAULT} weight="bold" />
 						}
 					/>
 
@@ -141,7 +142,7 @@ export function ExplorerScreen() {
 										{
 											label: "New Folder",
 											onPress: () => fileActions.newFolder(currentFolder),
-											icon: <FolderPlus size={20} color="hsl(235, 10%, 55%)" weight="bold" />,
+											icon: <FolderPlus size={20} color={colors.symbol.DEFAULT} weight="bold" />,
 										},
 									]
 								: []),
@@ -150,7 +151,7 @@ export function ExplorerScreen() {
 										{
 											label: "Add as Location",
 											onPress: () => fileActions.addAsLocation(currentFolder, title),
-											icon: <MapPin size={20} color="hsl(235, 10%, 55%)" weight="bold" />,
+											icon: <MapPin size={20} color={colors.symbol.DEFAULT} weight="bold" />,
 										},
 									]
 								: []),
@@ -162,8 +163,8 @@ export function ExplorerScreen() {
 										size={20}
 										color={
 											viewMode === "list"
-												? "hsl(208, 100%, 57%)"
-												: "hsl(235, 10%, 55%)"
+												? colors.symbol.active
+												: colors.symbol.DEFAULT
 										}
 										weight="bold"
 									/>
@@ -179,8 +180,8 @@ export function ExplorerScreen() {
 											fontSize: 20,
 											color:
 												viewMode === "grid"
-													? "hsl(208, 100%, 57%)"
-													: "hsl(235, 10%, 55%)",
+													? colors.symbol.active
+													: colors.symbol.DEFAULT,
 										}}
 									>
 										⊞
@@ -210,7 +211,7 @@ export function ExplorerScreen() {
 				<QueryError error={error} onRetry={() => void refetch()} />
 			) : isLoading ? (
 				<View className="flex-1 items-center justify-center">
-					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
+					<ActivityIndicator size="large" color={colors.link} />
 				</View>
 			) : (
 				<>

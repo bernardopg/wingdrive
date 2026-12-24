@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 pub mod app_config;
 pub mod migration;
+pub mod theme;
 
 pub use app_config::{
 	AdapterUpdatesConfig, AppConfig, CategoryAlerts, JobLoggingConfig, LogStreamConfig,
@@ -16,6 +17,7 @@ pub use app_config::{
 	ProxyPairingConfig, ServiceConfig, WingbotConfig,
 };
 pub use migration::Migrate;
+pub use theme::{CustomTheme, ThemeBase};
 
 /// Default data directory: `~/.wingdrive` on desktop, platform data dir on mobile.
 ///
@@ -45,15 +47,20 @@ pub fn is_own_data(path: &Path) -> bool {
 /// User preferences
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preferences {
-	pub theme: String,    // "light", "dark", "system"
+	/// A name in [`theme::BUILT_IN_THEMES`], or `custom:<id>`
+	pub theme: String,
 	pub language: String, // ISO 639-1 code
+	/// Themes that the person made
+	#[serde(default, deserialize_with = "theme::read_saved")]
+	pub custom_themes: Vec<CustomTheme>,
 }
 
 impl Default for Preferences {
 	fn default() -> Self {
 		Self {
-			theme: "system".to_string(),
+			theme: theme::DEFAULT_THEME.to_string(),
 			language: "en".to_string(),
+			custom_themes: Vec::new(),
 		}
 	}
 }

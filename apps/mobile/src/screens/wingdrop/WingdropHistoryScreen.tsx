@@ -13,6 +13,7 @@ import { filesMessage, historyEnd } from "../../components/wingdrop/wingdropLogi
 import { useWingdropStore } from "../../stores/wingdrop";
 import { formatBytes } from "../../utils/formatBytes";
 import { explorerPathHref } from "../explorer/explorerRoute";
+import { colors } from "../../theme/colors";
 
 const PAGE = 20;
 const FILES = 50;
@@ -65,7 +66,7 @@ export function WingdropHistoryScreen() {
 					onPress={goBack}
 					className="min-h-[48px] min-w-[48px] items-center justify-center"
 				>
-					<ArrowLeft size={22} color="#fff" weight="bold" />
+					<ArrowLeft size={22} color={colors.ink.DEFAULT} weight="bold" />
 				</Pressable>
 				<Text accessibilityRole="header" numberOfLines={1} className="flex-1 text-ink text-xl font-semibold">
 					{t("Wingdrop history")}
@@ -159,7 +160,7 @@ function HistoryRow({
 	};
 
 	return (
-		<View className="rounded-lg bg-app-card border border-app-divider px-4 py-3 mb-3 gap-1">
+		<View className="rounded-lg bg-app-box border border-app-divider px-4 py-3 mb-3 gap-1">
 			<Text numberOfLines={1} className="text-ink font-medium">
 				{title}
 			</Text>
@@ -226,7 +227,7 @@ function HistoryFiles({ dropId }: { dropId: string }) {
 					<Text numberOfLines={1} ellipsizeMode="middle" className="flex-1 text-ink text-sm">
 						{file.name}
 					</Text>
-					<Text className={`text-xs ${file.arrived ? "text-ink-dull" : "text-red-500"}`}>
+					<Text className={`text-xs ${file.arrived ? "text-ink-dull" : "text-status-error"}`}>
 						{t(!file.arrived ? "Did not arrive" : file.exists ? "Arrived" : "Moved or deleted")}
 					</Text>
 				</View>
@@ -258,7 +259,7 @@ function TextButton({
 			onPress={onPress}
 			className={`min-h-[48px] min-w-[48px] self-start justify-center ${disabled ? "opacity-50" : ""}`}
 		>
-			<Text className="text-accent font-medium">{label}</Text>
+			<Text className="text-link font-medium">{label}</Text>
 		</Pressable>
 	);
 }

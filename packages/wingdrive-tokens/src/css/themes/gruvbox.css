@@ -4,14 +4,14 @@
 	--color-accent-faint: #bb5829;
 	--color-accent-deep: #953103;
 	--color-ink: #3c3836;
-	--color-ink-dull: #665c54;
-	--color-ink-faint: #928374;
+	--color-ink-dull: #625851;
+	--color-ink-faint: #6b5f54;
 	--color-sidebar: #f2e5bc;
 	--color-sidebar-box: #ebdbb2;
 	--color-sidebar-line: #d5c4a1;
 	--color-sidebar-ink: #3c3836;
-	--color-sidebar-ink-dull: #665c54;
-	--color-sidebar-ink-faint: #8b8070;
+	--color-sidebar-ink-dull: #655b53;
+	--color-sidebar-ink-faint: #6d6558;
 	--color-sidebar-divider: #d5c4a1;
 	--color-sidebar-button: #ebdbb2;
 	--color-sidebar-selected: #e5d5ad;
@@ -42,10 +42,11 @@
 	--color-menu-hover: #ecd3b1;
 	--color-menu-selected: #e4c19c;
 	--color-menu-shade: #000000;
-	--color-status-success: #79740e;
-	--color-status-warning: #b57614;
+	--color-status-success: #67620c;
+	--color-status-warning: #85570f;
 	--color-status-error: #9d0006;
 	--color-status-info: #076678;
+	--color-link: #ac3903;
 }
 @media (prefers-color-scheme: dark) {
 	.gruvbox-theme {
@@ -53,14 +54,14 @@
 		--color-accent-faint: #cf7b37;
 		--color-accent-deep: #a95511;
 		--color-ink: #ebdbb2;
-		--color-ink-dull: #bdae93;
-		--color-ink-faint: #928374;
+		--color-ink-dull: #c6b9a1;
+		--color-ink-faint: #aca095;
 		--color-sidebar: #1d2021;
 		--color-sidebar-box: #32302f;
 		--color-sidebar-line: #504945;
 		--color-sidebar-ink: #ebdbb2;
-		--color-sidebar-ink-dull: #bdae93;
-		--color-sidebar-ink-faint: #8d8371;
+		--color-sidebar-ink-dull: #c6b9a1;
+		--color-sidebar-ink-faint: #8f8674;
 		--color-sidebar-divider: #504945;
 		--color-sidebar-button: #32302f;
 		--color-sidebar-selected: #504945;
@@ -93,7 +94,9 @@
 		--color-menu-shade: #000000;
 		--color-status-success: #b8bb26;
 		--color-status-warning: #fabd2f;
-		--color-status-error: #fb4934;
+		--color-status-error: #fc6857;
 		--color-status-info: #83a598;
+		--color-accent-ink: #0b0b10;
+		--color-link: #fc7d42;
 	}
 }

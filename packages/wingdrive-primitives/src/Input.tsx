@@ -52,7 +52,7 @@ export const inputStyles = cva(
 				],
 			},
 			error: {
-				true: "border-red-500 focus-within:border-red-500 focus-within:ring-red-400/30",
+				true: "border-status-error focus-within:border-status-error focus-within:ring-status-error/30",
 			},
 			size: inputSizes,
 		},
@@ -107,7 +107,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
 							? icon
 							: createElement<IconProps>(icon as Icon, {
 									size: 18,
-									className: "text-gray-350",
+									className: "text-symbol",
 								})}
 					</div>
 				)}

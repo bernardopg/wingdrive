@@ -35,7 +35,7 @@ export function ShinyToggle<T extends string>({
 					{value === option.value && (
 						<motion.div
 							layoutId="shinyToggleActive"
-							className="absolute inset-0 rounded-full border-2 border-[#42B2FD]/40 bg-gradient-to-b from-[#42B2FD]/80 to-[#0078F0]/80 shadow-[0_0_0.75rem_hsl(207_100%_65%/30%)]"
+							className="absolute inset-0 rounded-full border-2 border-accent-faint/40 bg-accent shadow-[0_0_0.75rem_color-mix(in_srgb,var(--color-accent)_30%,transparent)]"
 							transition={{
 								type: "spring",
 								bounce: 0.2,
@@ -44,7 +44,7 @@ export function ShinyToggle<T extends string>({
 						/>
 					)}
 					<span
-						className={`relative ${value === option.value ? "text-white" : "text-ink-dull"}`}
+						className={`relative ${value === option.value ? "text-accent-ink" : "text-ink-dull"}`}
 					>
 						{option.label}
 						{option.count !== undefined && ` (${option.count})`}

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useCoreQuery } from "../../client";
 import { ActionsSheet } from "../ActionsSheet";
 import { localFile, useWingdropSend } from "./useWingdropSend";
+import { colors } from "../../theme/colors";
 
 /** Asks which connected device gets a file or folder of this phone. */
 export function SendToSheet({ path, name, onClose }: { path: string; name: string; onClose: () => void }) {
@@ -19,7 +20,7 @@ export function SendToSheet({ path, name, onClose }: { path: string; name: strin
 			actions={devices.map((device) => ({
 				key: device.id,
 				label: device.name,
-				icon: <DeviceMobile size={22} color="hsl(235, 10%, 55%)" weight="bold" />,
+				icon: <DeviceMobile size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 				onPress: () => void send(device, [localFile(path)]),
 			}))}
 			onClose={onClose}

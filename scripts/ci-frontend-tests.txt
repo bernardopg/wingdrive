@@ -177,3 +177,8 @@ packages/interface/src/components/WingsSidebar/DevicesGroup.test.tsx
 packages/interface/src/components/WingsSidebar/SidebarToolbar.test.tsx
 packages/interface/src/stores/panelWidths.test.ts
 packages/interface/src/windows/WingdropSend.test.tsx
+packages/interface/src/theme/themes.test.ts
+packages/interface/src/theme/theme.test.ts
+packages/interface/src/theme/fixedColors.test.ts
+packages/interface/src/Settings/theme/themeEditor.test.tsx
+apps/mobile/src/theme/palette.test.ts

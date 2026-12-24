@@ -38,37 +38,33 @@ body.overlay-window,
 		-10px 0px;
 }
 
-/* Animated gradient for audio player background */
+/* Slow gradient behind the audio player, in the colors of the theme */
 .audio-gradient {
 	position: relative;
-	background: #000;
+	background: var(--color-app);
 }
 
 .audio-gradient::before {
 	content: "";
 	position: absolute;
 	inset: 0;
-	background: linear-gradient(-45deg, #ee7752, #e73c7e, #23a6d5, #23d5ab);
+	background: linear-gradient(
+		-45deg,
+		var(--color-app),
+		var(--color-accent),
+		var(--color-app-box),
+		var(--color-accent-faint)
+	);
 	background-size: 400% 400%;
 	animation: audio-gradient-shift 15s ease infinite;
-	opacity: 0.7;
-}
-
-.audio-gradient::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	background: radial-gradient(
-		ellipse at center,
-		transparent 0%,
-		transparent 40%,
-		rgba(0, 0, 0, 0.8) 100%
-	);
+	opacity: 0.18;
 	pointer-events: none;
 }
 
-.audio-gradient.paused::before {
-	animation-play-state: paused;
+@media (prefers-reduced-motion: reduce) {
+	.audio-gradient::before {
+		animation: none;
+	}
 }
 
 @keyframes audio-gradient-shift {
@@ -121,4 +117,16 @@ body.overlay-window,
 
 .tsqd-open-btn-container .tsqd-open-btn > * {
 	display: none !important;
+}
+
+/* The forms plugin draws native checkboxes and radios in blue on white */
+input:is([type="checkbox"], [type="radio"]) {
+	--tw-ring-color: var(--color-accent);
+	--tw-ring-offset-color: var(--color-app);
+	border-color: var(--color-ink-faint);
+	color: var(--color-accent);
+}
+
+input:is([type="checkbox"], [type="radio"]):not(:checked, :indeterminate) {
+	background-color: var(--color-app-input);
 }

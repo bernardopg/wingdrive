@@ -8,8 +8,8 @@ const infoBannerStyles = cva(
 			variant: {
 				info: "border-accent/30 bg-accent/10",
 				gray: "border-app-line/20 bg-app-box/10",
-				warning: "border-yellow-500/30 bg-yellow-500/10",
-				danger: "border-red-500/30 bg-red-500/10",
+				warning: "border-status-warning/30 bg-status-warning/10",
+				danger: "border-status-error/30 bg-status-error/10",
 			},
 		},
 		defaultVariants: {
@@ -21,10 +21,10 @@ const infoBannerStyles = cva(
 const infoBannerIconStyles = cva("mt-0.5", {
 	variants: {
 		variant: {
-			info: "text-accent",
-			gray: "text-ink-dull",
-			warning: "text-yellow-500",
-			danger: "text-red-500",
+			info: "text-link",
+			gray: "text-symbol",
+			warning: "text-status-warning",
+			danger: "text-status-error",
 		},
 	},
 	defaultVariants: {

@@ -17,6 +17,7 @@ import type { File } from "@wingdrive/ts-client";
 import type { TextInputInstance } from "react-native";
 import { useTranslation } from "react-i18next";
 import { X } from "phosphor-react-native";
+import { colors } from "../theme/colors";
 
 type SearchViewMode = "list" | "grid";
 
@@ -110,7 +111,7 @@ export default function SearchScreen() {
 					</View>
 					<GlassButton
 						onPress={() => router.back()}
-						icon={<X size={20} color="hsl(235, 10%, 55%)" weight="bold" />}
+						icon={<X size={20} color={colors.symbol.DEFAULT} weight="bold" />}
 					/>
 				</View>
 
@@ -129,7 +130,7 @@ export default function SearchScreen() {
 				</View>
 			) : isLoading ? (
 				<View className="flex-1 items-center justify-center">
-					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
+					<ActivityIndicator size="large" color={colors.link} />
 				</View>
 			) : error ? (
 				<QueryError error={error} />

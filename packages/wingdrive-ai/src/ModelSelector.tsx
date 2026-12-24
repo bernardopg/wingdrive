@@ -138,7 +138,7 @@ export const ModelSelector = forwardRef<HTMLButtonElement, ModelSelectorProps>(
 												</div>
 												{model.id === value && (
 													<Check
-														className="size-3.5 text-accent"
+														className="size-3.5 text-link"
 														weight="bold"
 													/>
 												)}

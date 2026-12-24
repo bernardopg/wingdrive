@@ -132,8 +132,8 @@ export function Switch({
     >
       <span
         className={clsx(
-          "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
-          checked ? "translate-x-[18px]" : "translate-x-0.5"
+          "inline-block size-4 rounded-full shadow-sm transition-transform",
+          checked ? "translate-x-[18px] bg-accent-ink" : "translate-x-0.5 bg-ink-dull"
         )}
       />
     </button>
@@ -239,7 +239,7 @@ export function SettingsUnavailable({
   return (
     <Notice tone="warning">
       <p role="alert">{t("loadFailed")}</p>
-      <button type="button" className="mt-2 rounded text-accent underline focus-visible:ring-2 focus-visible:ring-accent" onClick={retry}>
+      <button type="button" className="mt-2 rounded text-link underline focus-visible:ring-2 focus-visible:ring-accent" onClick={retry}>
         {t("retry")}
       </button>
     </Notice>

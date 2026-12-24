@@ -1,15 +1,16 @@
 import { CheckCircle, MinusCircle, Warning, WarningOctagon } from "phosphor-react-native";
 import { Text, View } from "react-native";
+import { colors } from "../theme/colors";
 
 /** How serious a state is, from nothing to report to a failure the user has to handle. */
 export type Severity = "ok" | "offline" | "warning" | "error";
 
 // Each state has its own shape and text, so the color never carries the meaning alone.
 const STYLES = {
-	ok: { Icon: CheckCircle, color: "#22c55e", text: "text-green-500" },
-	offline: { Icon: MinusCircle, color: "hsl(235, 10%, 55%)", text: "text-ink-dull" },
-	warning: { Icon: Warning, color: "#eab308", text: "text-yellow-500" },
-	error: { Icon: WarningOctagon, color: "#ef4444", text: "text-red-500" },
+	ok: { Icon: CheckCircle, color: colors.status.success, text: "text-status-success" },
+	offline: { Icon: MinusCircle, color: colors.symbol.DEFAULT, text: "text-ink-dull" },
+	warning: { Icon: Warning, color: colors.status.warning, text: "text-status-warning" },
+	error: { Icon: WarningOctagon, color: colors.status.error, text: "text-status-error" },
 } as const;
 
 /**

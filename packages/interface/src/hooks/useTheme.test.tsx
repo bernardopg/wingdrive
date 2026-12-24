@@ -1,11 +1,14 @@
 import {GlobalRegistrator} from '@happy-dom/global-registrator';
 import {afterEach, beforeEach, describe, expect, it, mock} from 'bun:test';
+import type {CustomTheme} from '@wingdrive/ts-client';
 
 // Registered once per test process and never unregistered: unregistering closes
 // the window whose timers React's scheduler keeps using in the next test file.
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 
-let config: {preferences?: {theme?: string; language?: string}} | undefined;
+let config:
+	| {preferences?: {theme?: string; language?: string; custom_themes?: CustomTheme[]}}
+	| undefined;
 let refetches = 0;
 let handler: ((event: unknown) => void) | undefined;
 let unsubscribed = 0;
@@ -120,7 +123,51 @@ describe('useTheme', () => {
 		});
 	});
 
+	it('opens in the brand dark theme and ignores the system until asked', async () => {
+		systemDark = false;
+		const root = createRoot(document.createElement('div'));
+		await act(async () => root.render(<Probe />));
+		expect(classes()).toEqual([]);
+		expect(mediaListeners.size).toBe(0);
+		await act(async () => root.unmount());
+	});
+
+	it('draws a custom theme over its base and clears it for the next theme', async () => {
+		const mine = {
+			id: '5f0c9f6e-3a5f-4b0e-9d0b-0a4f4f2f7c11',
+			name: 'Mine',
+			base: 'light',
+			colors: {accent: '#123456'}
+		} as CustomTheme;
+		config = {preferences: {theme: `custom:${mine.id}`, custom_themes: [mine]}};
+		const root = createRoot(document.createElement('div'));
+		await act(async () => root.render(<Probe />));
+		const style = document.documentElement.style;
+		expect(classes()).toEqual(['vanilla-theme']);
+		expect(style.getPropertyValue('--color-accent')).toBe('#123456');
+
+		// A saved edit reaches the window through the config event.
+		config = {
+			preferences: {
+				theme: `custom:${mine.id}`,
+				custom_themes: [{...mine, colors: {accent: '#654321'}} as CustomTheme]
+			}
+		};
+		await act(async () => {
+			handler!({ConfigChanged: {field: 'custom_themes'}});
+			root.render(<Probe />);
+		});
+		expect(refetches).toBe(1);
+		expect(style.getPropertyValue('--color-accent')).toBe('#654321');
+
+		applyTheme('nord');
+		expect(classes()).toEqual(['nord-theme']);
+		expect(style.getPropertyValue('--color-accent')).toBe('');
+		await act(async () => root.unmount());
+	});
+
 	it('follows the system scheme while the theme is "system"', async () => {
+		config = {preferences: {theme: 'system'}};
 		const root = createRoot(document.createElement('div'));
 		await act(async () => root.render(<Probe />));
 		expect(classes()).toEqual([]);

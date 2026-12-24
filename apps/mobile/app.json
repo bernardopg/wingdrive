@@ -61,7 +61,12 @@
       ],
       "expo-asset",
       "expo-router",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0F0A1F"
+        }
+      ],
       "expo-image",
       "expo-status-bar"
     ]

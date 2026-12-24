@@ -9,7 +9,7 @@ const badgeVariants = cva(
 				default: "border border-app-line bg-app-button text-ink-dull",
 				secondary: "border-transparent bg-app-box text-ink-dull",
 				outline: "border-app-line text-ink-dull",
-				accent: "border-transparent bg-accent/10 text-accent",
+				accent: "border-transparent bg-accent/10 text-link",
 				success: "border-transparent bg-status-success/10 text-status-success",
 				warning: "border-transparent bg-status-warning/10 text-status-warning",
 				error: "border-transparent bg-status-error/10 text-status-error",

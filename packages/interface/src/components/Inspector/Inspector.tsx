@@ -128,7 +128,7 @@ function InspectorView({
 title={t('inspector.popOut')}
 						>
 							<ArrowSquareOut
-								className="text-sidebar-ink-dull hover:text-sidebar-ink size-4 transition-colors"
+								className="text-sidebar-symbol hover:text-sidebar-ink size-4 transition-colors"
 								weight="bold"
 							/>
 						</button>

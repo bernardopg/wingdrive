@@ -1,0 +1,14 @@
+/* Tokens that a theme may leave out. They follow the colors that the theme does set.
+   No specificity: import order does not matter. */
+:where([class*="-theme"]:not(.dark-theme, .vanilla-theme)) {
+	--color-accent-ink: #ffffff;
+	--color-link: var(--color-accent);
+	--color-symbol: var(--color-ink-dull);
+	--color-symbol-active: var(--color-link);
+	--color-sidebar-symbol: var(--color-sidebar-ink-dull);
+	--color-icon-folder: var(--color-accent);
+	--color-icon-file: original;
+	--color-icon-device: var(--color-accent);
+	--color-black: #000000;
+	--color-white: #ffffff;
+}

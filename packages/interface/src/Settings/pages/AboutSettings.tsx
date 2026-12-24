@@ -59,7 +59,7 @@ export function AboutSettings() {
         </ul>
         <p className="p-4 text-sm text-ink-dull">
           {t("about.license")}{" "}
-          <a href="https://github.com/bernardopg/wingdrive/blob/main/LICENSE" onClick={openExternal} className="text-accent underline">
+          <a href="https://github.com/bernardopg/wingdrive/blob/main/LICENSE" onClick={openExternal} className="text-link underline">
             Apache-2.0
           </a>
         </p>

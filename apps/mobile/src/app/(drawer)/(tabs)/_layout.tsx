@@ -1,17 +1,25 @@
 import { Platform } from 'react-native';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useTranslation } from 'react-i18next';
+import { colors } from '../../../theme/colors';
 
 export default function TabLayout() {
   const { t } = useTranslation("common");
   return (
     <NativeTabs
       // CRITICAL: sem background custom no iOS preserva o efeito liquid glass
-      backgroundColor={Platform.OS === 'ios' ? undefined : 'hsl(235, 10%, 6%)'}
+      backgroundColor={Platform.OS === 'ios' ? undefined : colors.sidebar.DEFAULT}
       disableTransparentOnScrollEdge={true}
-      iconColor={Platform.OS === 'android' ? 'hsl(235, 10%, 55%)' : undefined}
+      tintColor={colors.link}
+      indicatorColor={colors.sidebar.selected}
+      rippleColor={colors.sidebar.selected}
+      iconColor={Platform.OS === 'android' ? {
+        default: colors.symbol.DEFAULT,
+        selected: colors.symbol.active
+      } : undefined}
       labelStyle={Platform.OS === 'android' ? {
-        color: 'hsl(235, 10%, 55%)'
+        default: { color: colors.sidebar.inkDull },
+        selected: { color: colors.sidebar.ink }
       } : undefined}
     >
       <NativeTabs.Trigger name="overview">

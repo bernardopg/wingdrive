@@ -65,8 +65,8 @@ const buttonText = cva("font-medium text-center", {
 			outline: "text-ink",
 			dotted: "text-ink-faint",
 			gray: "text-ink",
-			accent: "text-white",
-			colored: "text-white",
+			accent: "text-accent-ink",
+			colored: "text-accent-ink",
 			bare: "text-ink",
 		},
 		size: {

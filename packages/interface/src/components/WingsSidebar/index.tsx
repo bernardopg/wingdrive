@@ -154,9 +154,9 @@ const {t} = useTranslation('navigation');
 	const getStateColor = (state: string) => {
 		switch (state) {
 			case 'Ready':
-				return 'bg-green-500';
+				return 'bg-status-success';
 			case 'Backfilling':
-				return 'bg-yellow-500';
+				return 'bg-status-warning';
 			case 'CatchingUp':
 				return 'bg-accent';
 			case 'Uninitialized':

@@ -290,16 +290,16 @@ const toolRenderers: Record<string, ToolRenderer> = {
 					</p>
 					{!!oldStr && (
 						<div className="mt-1">
-							<p className="text-[11px] font-medium text-red-400/70">Old</p>
-							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-red-300/60">
+							<p className="text-[11px] font-medium text-status-error">Old</p>
+							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-status-error">
 								{truncate(String(oldStr), 500)}
 							</pre>
 						</div>
 					)}
 					{!!newStr && (
 						<div className="mt-1">
-							<p className="text-[11px] font-medium text-emerald-400/70">New</p>
-							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-emerald-300/60">
+							<p className="text-[11px] font-medium text-status-success">New</p>
+							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-status-success">
 								{truncate(String(newStr), 500)}
 							</pre>
 						</div>
@@ -459,16 +459,16 @@ const toolRenderers: Record<string, ToolRenderer> = {
 					</p>
 					{!!oldStr && (
 						<div className="mt-1">
-							<p className="text-[11px] font-medium text-red-400/70">Old</p>
-							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-red-300/60">
+							<p className="text-[11px] font-medium text-status-error">Old</p>
+							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-status-error">
 								{truncate(String(oldStr), 500)}
 							</pre>
 						</div>
 					)}
 					{!!newStr && (
 						<div className="mt-1">
-							<p className="text-[11px] font-medium text-emerald-400/70">New</p>
-							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-emerald-300/60">
+							<p className="text-[11px] font-medium text-status-success">New</p>
+							<pre className="max-h-20 overflow-auto font-mono text-[11px] text-status-success">
 								{truncate(String(newStr), 500)}
 							</pre>
 						</div>
@@ -751,7 +751,7 @@ function ShellResultView({pair}: {pair: ToolCallPair}) {
 		<div className="flex flex-col">
 			{isError && (
 				<div className="flex items-center gap-1.5 border-b border-app-line/20 px-3 py-1.5">
-					<span className="rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-red-400">
+					<span className="rounded bg-status-error/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-status-error">
 						exit {exitCode}
 					</span>
 				</div>
@@ -769,7 +769,7 @@ function ShellResultView({pair}: {pair: ToolCallPair}) {
 						<span
 							className={clsx(
 								"text-[11px] font-medium",
-								isError ? "text-red-400/70" : "text-yellow-500/70",
+								isError ? "text-status-error" : "text-status-warning",
 							)}
 						>
 							stderr
@@ -778,7 +778,7 @@ function ShellResultView({pair}: {pair: ToolCallPair}) {
 					<pre
 						className={clsx(
 							"max-h-40 overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-[11px]",
-							isError ? "text-red-300/60" : "text-yellow-300/50",
+							isError ? "text-status-error" : "text-status-warning",
 						)}
 					>
 						{stderr.replace(/\n$/, "")}
@@ -800,7 +800,7 @@ const STATUS_ICONS: Record<ToolCallStatus, string> = {
 };
 
 const STATUS_COLORS: Record<ToolCallStatus, string> = {
-	running: "text-accent",
+	running: "text-link",
 	completed: "text-status-success",
 	error: "text-status-error",
 };

@@ -21,7 +21,7 @@ export function ActivityFeed({ activities }: ActivityFeedProps) {
 		return (
 			<div className="flex flex-col items-center justify-center py-12 px-4">
 				<Circle
-					className="size-8 text-ink-faint mb-2"
+					className="size-8 text-symbol mb-2"
 					weight="duotone"
 				/>
 				<p className="text-sm text-ink-dull text-center">
@@ -69,19 +69,19 @@ function ActivityItem({ activity }: { activity: SyncActivity }) {
 	const getIconColor = () => {
 		switch (activity.eventType) {
 			case "broadcast":
-				return "text-accent";
+				return "text-link";
 			case "received":
-				return "text-accent";
+				return "text-link";
 			case "applied":
-				return "text-green-500";
+				return "text-status-success";
 			case "backfill":
-				return "text-purple-500";
+				return "text-status-info";
 			case "connection":
-				return "text-ink-dull";
+				return "text-symbol";
 			case "error":
-				return "text-red-500";
+				return "text-status-error";
 			default:
-				return "text-ink-faint";
+				return "text-symbol";
 		}
 	};
 

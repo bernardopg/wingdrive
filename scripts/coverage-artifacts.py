@@ -7,10 +7,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# These read generated text or JSON, or skip when the private runtime is absent.
+# These read source text, generated text or JSON, or skip when the private runtime is absent.
 NO_LCOV = {
 	"packages/ts-client/src/__tests__/generated-collections.test.ts",
 	"packages/interface/src/i18n/catalogParity.test.ts",
+	"packages/interface/src/theme/fixedColors.test.ts",
 	"apps/tauri/src/stubs/wingbot-live.test.js",
 }
 

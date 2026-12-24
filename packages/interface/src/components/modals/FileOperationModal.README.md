@@ -178,8 +178,8 @@ The modal uses semantic Tailwind classes:
 - `bg-app-box` / `bg-app` for backgrounds
 - `text-ink` / `text-ink-dull` / `text-ink-faint` for text hierarchy
 - `border-app-line` for borders
-- `bg-accent` / `text-accent` for primary actions
-- Status colors: `bg-yellow-500/10`, `bg-green-500`, `bg-red-500/10`
+- `bg-accent` / `text-accent-ink` for primary actions, `text-link` for accent colored text and symbols
+- Status colors: `bg-status-warning/10`, `bg-status-success`, `bg-status-error/10`
 
 ## Accessibility
 

@@ -8,8 +8,7 @@ import type { File } from "@wingdrive/ts-client";
 import { ThumbstripScrubber } from "./ThumbstripScrubber";
 import { getFileKindForIcon, getVirtualMetadata, getContentKind } from "@wingdrive/ts-client";
 import { useServer } from "../../../contexts/ServerContext";
-import { useIsDarkTheme } from "../../../hooks/useTheme";
-import { toLightIcon } from "@wingdrive/assets/util";
+import { useIsDarkTheme, useThemedIcon } from "../../../hooks/useTheme";
 
 interface ThumbProps {
   file: File;
@@ -33,6 +32,7 @@ export const Thumb = memo(function Thumb({
   squareMode = false,
 }: ThumbProps) {
   const isDark = useIsDarkTheme();
+  const themed = useThemedIcon();
   const { buildSidecarUrl, buildThumbUrl } = useServer();
 
   // The source that loaded or failed last. Kept per URL, not per file: a file
@@ -101,7 +101,7 @@ export const Thumb = memo(function Thumb({
 
   // Use icon override from virtual files (devices, volumes), otherwise use default icon logic
   const icon =
-    (iconOverride && (isDark ? iconOverride : toLightIcon(iconOverride))) ||
+    iconOverride ||
     getIcon(
       kindCapitalized,
       isDark,
@@ -155,7 +155,7 @@ export const Thumb = memo(function Thumb({
       {/* Hide document icon if small and showing bearded badge */}
       {!(isSmallIcon && showBeardedBadge) && (
         <img
-          src={icon}
+          src={themed(icon)}
           alt=""
           className={clsx(
             "object-contain transition-opacity",
@@ -225,6 +225,7 @@ export function Icon({
   className?: string;
 }) {
   const isDark = useIsDarkTheme();
+  const themed = useThemedIcon();
   // Check for virtual file icon override
   const virtualMetadata = getVirtualMetadata(file);
   // Bundlers on the web resolve icon imports to URLs; numbers only occur under Metro.
@@ -236,7 +237,7 @@ export function Icon({
 
   // Use icon override from virtual files (devices, volumes), otherwise use default icon logic
   const icon =
-    (iconOverride && (isDark ? iconOverride : toLightIcon(iconOverride))) ||
+    iconOverride ||
     getIcon(
       kindCapitalized,
       isDark,
@@ -246,7 +247,7 @@ export function Icon({
 
   return (
     <img
-      src={icon}
+      src={themed(icon)}
       alt=""
       className={className}
       style={{ width: size, height: size }}

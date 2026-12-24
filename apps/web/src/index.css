@@ -2,6 +2,8 @@
 @import "@wingdrive/tokens/theme";
 @import "@wingdrive/tokens/css";
 @import "@wingdrive/tokens/css/themes/light";
+@import "@wingdrive/tokens/css/themes/classic-dark";
+@import "@wingdrive/tokens/css/themes/classic-light";
 @import "@wingdrive/tokens/css/themes/midnight";
 @import "@wingdrive/tokens/css/themes/noir";
 @import "@wingdrive/tokens/css/themes/slate";

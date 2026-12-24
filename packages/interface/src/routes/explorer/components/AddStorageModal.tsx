@@ -968,7 +968,7 @@ function AddStorageDialog(props: {
 											className="flex items-center gap-3 rounded-lg border border-app-line bg-app-box p-3 text-left transition-all hover:bg-app-hover hover:border-accent/50 h-fit"
 										>
 											<Folder
-												className="size-5 shrink-0 text-accent"
+												className="size-5 shrink-0 text-link"
 												weight="fill"
 											/>
 											<div className="min-w-0 flex-1">
@@ -1011,8 +1011,8 @@ function AddStorageDialog(props: {
 						<div className={clsx(
 							"rounded-lg border p-4 space-y-3",
 							validationResult.riskLevel === "high"
-								? "bg-red-500/10 border-red-500/50"
-								: "bg-yellow-500/10 border-yellow-500/50"
+								? "bg-status-error/10 border-status-error/30"
+								: "bg-status-warning/10 border-status-warning/30"
 						)}>
 							<div className="flex items-start gap-2">
 								<span className="text-lg">
@@ -1154,7 +1154,7 @@ function AddStorageDialog(props: {
 					</TabsRoot>
 
 					{localError && (
-						<p className="text-xs text-red-500">
+						<p className="text-xs text-status-error">
 							{localError}
 						</p>
 					)}
@@ -1427,7 +1427,7 @@ function AddStorageDialog(props: {
 					)}
 
 					{cloudError && (
-						<p className="text-xs text-red-500">
+						<p className="text-xs text-status-error">
 							{cloudError}
 						</p>
 					)}

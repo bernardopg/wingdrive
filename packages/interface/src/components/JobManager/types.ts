@@ -6,12 +6,12 @@ export type JobListItem = ExtendedJobListItem;
 export type { GenericProgress };
 
 export const JOB_STATUS_COLORS = {
-  running: "rgb(0, 122, 255)",
-  completed: "rgb(52, 199, 89)",
-  failed: "rgb(255, 59, 48)",
-  paused: "rgb(255, 149, 0)",
-  queued: "rgba(255, 255, 255, 0.5)",
-  cancelled: "rgb(255, 59, 48)",
+  running: "var(--color-accent)",
+  completed: "var(--color-status-success)",
+  failed: "var(--color-status-error)",
+  paused: "var(--color-status-warning)",
+  queued: "var(--color-ink-faint)",
+  cancelled: "var(--color-status-error)",
 } as const;
 
 export const CARD_HEIGHT = 72; // px

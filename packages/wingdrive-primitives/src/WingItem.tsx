@@ -48,7 +48,7 @@ export const WingItem = forwardRef<HTMLButtonElement, WingItemProps>(
 					"focus-visible:ring-2 focus-visible:ring-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors relative cursor-default",
 					active
 						? "bg-sidebar-selected/30 text-sidebar-ink"
-						: "text-sidebar-inkDull",
+						: "text-sidebar-ink-dull",
 					className,
 				)}
 			>
@@ -63,7 +63,7 @@ export const WingItem = forwardRef<HTMLButtonElement, WingItemProps>(
 					<img src={icon} alt="" width={16} height={16} className="size-4 shrink-0" />
 				) : (
 					Icon && (
-						<span className="shrink-0">
+						<span className={clsx("shrink-0", active ? "text-symbol-active" : "text-sidebar-symbol")}>
 							<Icon size={16} weight="bold" />
 						</span>
 					)

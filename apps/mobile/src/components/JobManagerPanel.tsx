@@ -44,7 +44,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 						{isRunning && (
 							<Pressable
 								onPress={() => onPause(job.id)}
-								className="bg-app-darkBox rounded-md px-2 py-1"
+								className="bg-app-dark-box rounded-md px-2 py-1"
 							>
 								<Text className="text-ink-dull text-xs font-medium">Pause</Text>
 							</Pressable>
@@ -52,14 +52,14 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 						{isPaused && (
 							<Pressable
 								onPress={() => onResume(job.id)}
-								className="bg-app-darkBox rounded-md px-2 py-1"
+								className="bg-app-dark-box rounded-md px-2 py-1"
 							>
-								<Text className="text-accent text-xs font-medium">Resume</Text>
+								<Text className="text-link text-xs font-medium">Resume</Text>
 							</Pressable>
 						)}
 						<Pressable
 							onPress={() => onCancel(job.id)}
-							className="bg-app-darkBox rounded-md px-2 py-1"
+							className="bg-app-dark-box rounded-md px-2 py-1"
 						>
 							<Text className="text-ink-dull text-xs font-medium">Cancel</Text>
 						</Pressable>
@@ -105,7 +105,7 @@ export function JobManagerPanel() {
 					<Text className="text-base font-semibold text-ink">Jobs</Text>
 					{activeJobCount > 0 && (
 						<View className="bg-accent rounded-full px-2 py-0.5 min-w-[20px] items-center">
-							<Text className="text-white text-[10px] font-bold">
+							<Text className="text-accent-ink text-[10px] font-bold">
 								{activeJobCount}
 							</Text>
 						</View>
@@ -114,7 +114,7 @@ export function JobManagerPanel() {
 
 				{jobs.length > activeJobCount && (
 					<Pressable onPress={() => setShowAll(!showAll)}>
-						<Text className="text-accent text-xs font-medium">
+						<Text className="text-link text-xs font-medium">
 							{showAll ? 'Active Only' : 'Show All'}
 						</Text>
 					</Pressable>

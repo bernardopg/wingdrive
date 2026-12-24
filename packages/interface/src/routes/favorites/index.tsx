@@ -49,7 +49,7 @@ export function FavoritesView() {
 	if (files.length === 0) {
 		return (
 			<StateMessage>
-				<Star size={36} weight="thin" />
+				<Star size={36} weight="thin" className="text-symbol" />
 				<span>{t('favorites.empty')}</span>
 				<span className="text-xs">
 					{t('favorites.emptyHint')}

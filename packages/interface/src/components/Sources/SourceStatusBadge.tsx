@@ -12,7 +12,7 @@ export function SourceStatusBadge({ status }: SourceStatusBadgeProps) {
 					status === "syncing"
 						? "bg-accent animate-pulse"
 						: status === "error"
-							? "bg-red-400"
+							? "bg-status-error"
 							: "bg-ink-faint"
 				}`}
 			/>

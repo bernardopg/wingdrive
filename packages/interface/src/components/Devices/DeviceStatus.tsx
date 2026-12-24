@@ -8,7 +8,7 @@ import {describeDevice, type DeviceState} from './useDeviceHealth';
 const LOOKS = {
 	ok: {icon: CheckCircle, color: 'text-status-success'},
 	warning: {icon: Warning, color: 'text-status-warning'},
-	offline: {icon: WifiSlash, color: 'text-ink-dull'},
+	offline: {icon: WifiSlash, color: 'text-symbol'},
 	error: {icon: WarningCircle, color: 'text-status-error'}
 } satisfies Record<DeviceSeverity, {icon: Icon; color: string}>;
 

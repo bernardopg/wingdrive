@@ -26,14 +26,14 @@ function CLICommand({
 
 	return (
 		<div className="group relative rounded-md px-3 py-2">
-			<code className="text-xs text-accent">{command}</code>
+			<code className="text-xs text-link">{command}</code>
 			<p className="mt-1 text-xs text-ink-dull">{description}</p>
 			<button
 				onClick={copyToClipboard}
 				className="absolute right-2 top-2 rounded p-1 opacity-0 transition-opacity hover:bg-app-hover group-hover:opacity-100"
 				title={t("daemon.copyToClipboard")}
 			>
-				<Copy className="size-3 text-ink-dull" weight="bold" />
+				<Copy className="size-3 text-symbol" weight="bold" />
 			</button>
 		</div>
 	);
@@ -85,10 +85,10 @@ export function DaemonDisconnectedOverlay({
 							<div
 								className={`size-2 rounded-full ${
 									isChecking
-										? "bg-yellow-500"
+										? "bg-status-warning"
 										: isConnected
-											? "bg-green-500"
-											: "bg-red-500"
+											? "bg-status-success"
+											: "bg-status-error"
 								} animate-pulse`}
 							/>
 							<span className="text-ink-dull">
@@ -103,7 +103,7 @@ export function DaemonDisconnectedOverlay({
 						<div className="flex items-center gap-2 rounded-full border border-app-line bg-app-box px-3 py-1.5 text-xs font-medium">
 							<div
 								className={`size-2 rounded-full ${
-									isInstalled ? "bg-accent" : "bg-gray-500"
+									isInstalled ? "bg-accent" : "bg-ink-faint"
 								}`}
 							/>
 							<span className="text-ink-dull">
@@ -112,7 +112,7 @@ export function DaemonDisconnectedOverlay({
 						</div>
 					</div>
 
-					<div className="flex max-w-4xl gap-8 rounded-lg border border-app-line p-8 shadow-2xl">
+					<div className="flex max-w-4xl gap-8 rounded-lg border border-app-line bg-app-box p-8 shadow-2xl">
 						<div className="flex flex-1 flex-col items-center justify-center gap-6 px-12">
 							<ThemedIcon
 								src={folderIcon}

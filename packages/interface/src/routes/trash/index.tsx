@@ -1,5 +1,5 @@
 import {ArrowCounterClockwise, ArrowLeft, Trash, X} from '@phosphor-icons/react';
-import {useIsDarkTheme} from '../../hooks/useTheme';
+import {useIsDarkTheme, useThemedIcon} from '../../hooks/useTheme';
 import {getIcon} from '@wingdrive/assets/util';
 import {Button, CircleButton, toast} from '@wingdrive/primitives';
 import type {TrashEntry} from '@wingdrive/ts-client';
@@ -166,6 +166,7 @@ function TrashRow({
 }: TrashRowProps) {
 	const {t} = useTranslation('navigation');
 	const isDark = useIsDarkTheme();
+	const themed = useThemedIcon();
 	const extension = item.is_dir ? null : (item.name.split('.').pop() ?? null);
 	const icon = getIcon(item.is_dir ? 'Folder' : 'Document', isDark, extension, item.is_dir);
 	const parent = item.original_path.slice(
@@ -187,7 +188,7 @@ function TrashRow({
 				className="flex min-w-0 flex-1 items-center gap-3 text-left"
 				onClick={onToggle}
 			>
-				<img src={icon} alt="" className="size-8 shrink-0" />
+				<img src={themed(icon)} alt="" className="size-8 shrink-0" />
 				<div className="min-w-0 flex-1">
 					<div className="text-ink truncate text-sm font-medium">
 						{item.name}
@@ -222,7 +223,7 @@ function TrashRow({
 function EmptyState({text}: {text: string}) {
 	return (
 		<div className="text-ink-dull flex flex-1 flex-col items-center justify-center gap-3 text-sm">
-			<Trash size={40} weight="thin" />
+			<Trash size={40} weight="thin" className="text-symbol" />
 			<p>{text}</p>
 		</div>
 	);

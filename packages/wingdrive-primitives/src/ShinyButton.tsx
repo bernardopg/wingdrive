@@ -8,7 +8,7 @@ import { type ComponentProps, isValidElement, type ReactNode, useId } from "reac
 const shinyButtonVariants = cva(
 	[
 		"focus-visible:ring-2 focus-visible:ring-accent noise with-rounded-2px-border-images inline-flex flex-row items-center justify-center gap-x-2 overflow-hidden",
-		"bg-gradient-to-b from-[#42B2FD] to-[#0078F0] [--border-image:linear-gradient(to_bottom,hsl(200_100%_77%/100%),hsl(200_0%_100%/5%)75%)]",
+		"bg-accent [--border-image:linear-gradient(to_bottom,var(--color-accent-faint),transparent_75%)]",
 		"will-change-transform will-change-[box-shadow]",
 		"transition-[box-shadow,filter,transform] duration-200 ease-out",
 		"cursor-pointer",
@@ -20,8 +20,8 @@ const shinyButtonVariants = cva(
 				small: "rounded-xl px-3 py-1.5 text-sm",
 			},
 			glow: {
-				lg: "shadow-[0_0px_2.5rem_hsl(207_100%_65%/50%)] hover:shadow-[0_0px_3.5rem_hsl(207_100%_65%/70%)] hover:brightness-105",
-				sm: "shadow-[0_0.125rem_1.25rem_hsl(207_50%_65%/50%)] hover:shadow-[0_0.25rem_2rem_hsl(207_50%_65%/70%)] hover:brightness-105",
+				lg: "shadow-[0_0px_2.5rem_color-mix(in_srgb,var(--color-accent)_50%,transparent)] hover:shadow-[0_0px_3.5rem_color-mix(in_srgb,var(--color-accent)_70%,transparent)] hover:brightness-105",
+				sm: "shadow-[0_0.125rem_1.25rem_color-mix(in_srgb,var(--color-accent)_50%,transparent)] hover:shadow-[0_0.25rem_2rem_color-mix(in_srgb,var(--color-accent)_70%,transparent)] hover:brightness-105",
 				none: "",
 			},
 		},
@@ -87,11 +87,12 @@ export function ShinyButton({
 						y2="100%"
 					>
 						<stop
-							stopColor="hsl(0 100% 100% / 100%)"
+							stopColor="var(--color-accent-ink)"
 							offset="0%"
 						/>
 						<stop
-							stopColor="hsl(0 100% 100% / 70%)"
+							stopColor="var(--color-accent-ink)"
+							stopOpacity={0.7}
 							offset="100%"
 						/>
 					</linearGradient>
@@ -101,7 +102,7 @@ export function ShinyButton({
 			)}
 			<span
 				className={clsx(
-					"text-center font-sans font-semibold leading-normal text-white drop-shadow-md will-change-transform",
+					"text-center font-sans font-semibold leading-normal text-accent-ink will-change-transform",
 					size === "small" ? "text-sm" : "text-base",
 				)}
 			>

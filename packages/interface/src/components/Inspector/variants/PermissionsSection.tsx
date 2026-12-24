@@ -69,7 +69,7 @@ const {t} = useTranslation('inspector');
 <span className="text-ink-dull text-xs">{t('inspector.permissions.group')}</span>
 				{editable && data.available_groups.length > 1 ? (
 					<select
-						className="bg-app-box border-app-line text-ink rounded border px-1 py-0.5 text-xs"
+						className="bg-app-box border-app-line text-ink rounded border py-0.5 pl-2 pr-7 text-xs"
 						value={data.group}
 						onChange={(e) => void applyGroup(e.target.value)}
 aria-label={t('inspector.permissions.group')}

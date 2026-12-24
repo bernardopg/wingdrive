@@ -89,7 +89,8 @@ export const ColumnItem = memo(
 					className={clsx(
 						"relative flex items-center gap-2 px-3 py-1.5 mx-2 rounded-md cursor-default transition-none",
 						selected && !isDragging
-							? "bg-accent text-white"
+							? // Not on the accent: folders are drawn in it
+								"bg-app-selected text-ink ring-1 ring-inset ring-accent"
 							: "text-ink",
 						focused && !selected && "ring-2 ring-accent/50",
 						isDragging && "opacity-40",
@@ -103,7 +104,7 @@ export const ColumnItem = memo(
 					<span className="text-sm truncate flex-1">{file.name}{file.extension && `.${file.extension}`}</span>
 					{file.kind === "Directory" && (
 						<svg
-							className="size-3 text-ink-dull"
+							className={clsx("size-3", selected && !isDragging ? "text-symbol-active" : "text-symbol")}
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"

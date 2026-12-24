@@ -27,7 +27,7 @@ export function PrivacySettings() {
                                     "https://github.com/bernardopg/wingdrive/blob/main/SECURITY.md"
                                 )
                             }
-                            className="text-accent text-xs hover:underline"
+                            className="text-link text-xs hover:underline"
                         >
                             {t("privacy.securityPolicy")}
                         </button>
@@ -68,7 +68,7 @@ function HistorySettings() {
                 onChange={(checked) => update(checked ? 20 : 0)}
             />
             <button
-                className="text-accent m-4 text-sm disabled:opacity-50"
+                className="text-link m-4 text-sm disabled:opacity-50"
                 disabled={!workspace.recent.length || save.isPending || query.isFetching}
                 onClick={() => update(workspace.history_limit)}
             >

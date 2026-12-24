@@ -6,6 +6,7 @@ import { useSearchStore } from "../screens/explorer/context/SearchContext";
 import type { SearchScope } from "../screens/explorer/context/SearchContext";
 import { GlassButton } from "./GlassButton";
 import { GlassContextMenu } from "./GlassContextMenu";
+import { colors } from "../theme/colors";
 
 interface ScopeButtonProps {
 	active: boolean;
@@ -23,7 +24,7 @@ function ScopeButton({ active, onPress, children }: ScopeButtonProps) {
 		>
 			<Text
 				className={`text-xs font-medium ${
-					active ? "text-white" : "text-ink-dull"
+					active ? "text-accent-ink" : "text-ink-dull"
 				}`}
 			>
 				{children}
@@ -89,8 +90,8 @@ export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: Sear
 									size={20}
 									color={
 										viewMode === "list"
-											? "hsl(208, 100%, 57%)"
-											: "hsl(235, 10%, 55%)"
+											? colors.symbol.active
+											: colors.symbol.DEFAULT
 									}
 									weight="bold"
 								/>
@@ -106,8 +107,8 @@ export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: Sear
 										fontSize: 20,
 										color:
 											viewMode === "grid"
-												? "hsl(208, 100%, 57%)"
-												: "hsl(235, 10%, 55%)",
+												? colors.symbol.active
+												: colors.symbol.DEFAULT,
 									}}
 								>
 									⊞
@@ -131,7 +132,7 @@ export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: Sear
 
 			<GlassButton
 				icon={
-					<FunnelSimple size={18} color="hsl(235, 10%, 55%)" weight="bold" />
+					<FunnelSimple size={18} color={colors.symbol.DEFAULT} weight="bold" />
 				}
 				size={32}
 			/>

@@ -16,16 +16,16 @@ export function FloatingControls() {
   return (
     <div className="h-full w-full flex items-center justify-center p-2">
       <div
-        className="bg-black/80 backdrop-blur-xl rounded-full px-4 py-3 shadow-2xl border border-white/10"
+        className="bg-app-box/80 backdrop-blur-xl rounded-full px-4 py-3 shadow-2xl border border-app-line"
         style={{ WebkitAppRegion: "drag" } as any}
       >
         <div className="flex items-center gap-3">
           <button
-            className="w-8 h-8 rounded-full bg-gray-600 hover:bg-gray-500 transition-colors flex items-center justify-center"
+            className="w-8 h-8 rounded-full bg-app-button hover:bg-app-hover transition-colors flex items-center justify-center"
             style={{ WebkitAppRegion: "no-drag" } as any}
             onClick={handleClose}
           >
-            <span className="text-white text-xl leading-none">×</span>
+            <span className="text-ink text-xl leading-none">×</span>
           </button>
         </div>
       </div>

@@ -147,7 +147,7 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 			dialog={dialog}
 			form={form}
 			title={t("duplicates.title")}
-			icon={<Copy size={20} weight="fill" className="text-accent" />}
+			icon={<Copy size={20} weight="fill" className="text-link" />}
 			ctaLabel={
 				targets.length > 0
 					? t("duplicates.moveToTrashCount", { count: targets.length, size: formatBytes(reclaimed) })
@@ -164,7 +164,7 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 					<p className="text-status-error text-sm">{error}</p>
 				) : groups === null ? (
 					<div className="text-ink-dull flex items-center gap-2 py-6 text-sm">
-						<CircleNotch className="animate-spin" size={16} />
+						<CircleNotch className="text-symbol animate-spin" size={16} />
 						{t("duplicates.comparing")}
 					</div>
 				) : groups.length === 0 ? (
@@ -198,7 +198,7 @@ function DuplicatesDialog(props: DuplicatesDialogProps) {
 												? path.slice(props.folder.replace(/\/$/, "").length + 1)
 												: path}
 										</span>
-						{!marked && <span className="text-accent ml-auto shrink-0">{t("duplicates.keep")}</span>}
+						{!marked && <span className="text-link ml-auto shrink-0">{t("duplicates.keep")}</span>}
 									</label>
 								);
 							})}

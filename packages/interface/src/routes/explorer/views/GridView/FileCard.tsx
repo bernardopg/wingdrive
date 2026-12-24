@@ -180,7 +180,7 @@ export const FileCard = memo(function FileCard({
 							className={clsx(
 								'inline-block max-w-full truncate rounded-md px-2 py-0.5 text-sm',
 								selected && !dndIsDragging
-									? 'bg-accent text-white'
+									? 'bg-accent text-accent-ink'
 									: 'text-ink'
 							)}
 						>

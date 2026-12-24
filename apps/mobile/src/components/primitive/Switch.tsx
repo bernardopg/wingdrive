@@ -1,16 +1,17 @@
 import { LocalizedText as Text } from "../../i18n/LocalizedText";
 import React, { FC } from "react";
 import { Switch as RNSwitch, SwitchProps, View } from "react-native";
+import { colors } from "../../theme/colors";
 
 export const Switch: FC<SwitchProps> = (props) => {
 	return (
 		<RNSwitch
 			trackColor={{
-				false: "hsl(235, 10%, 16%)",
-				true: "hsl(208, 100%, 57%)",
+				false: colors.app.line,
+				true: colors.accent.DEFAULT,
 			}}
-			thumbColor="#fff"
-			ios_backgroundColor="hsl(235, 10%, 16%)"
+			thumbColor={props.value ? colors.accent.ink : colors.ink.dull}
+			ios_backgroundColor={colors.app.line}
 			{...props}
 		/>
 	);

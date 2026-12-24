@@ -4,14 +4,14 @@
 	--color-accent-faint: #a18eb6;
 	--color-accent-deep: #7a6890;
 	--color-ink: #575279;
-	--color-ink-dull: #706c8c;
-	--color-ink-faint: #8d889e;
+	--color-ink-dull: #625f7b;
+	--color-ink-faint: #736d86;
 	--color-sidebar: #f2e9e1;
 	--color-sidebar-box: #fffaf3;
 	--color-sidebar-line: #dfdad9;
 	--color-sidebar-ink: #575279;
-	--color-sidebar-ink-dull: #706c8c;
-	--color-sidebar-ink-faint: #89839c;
+	--color-sidebar-ink-dull: #6a6685;
+	--color-sidebar-ink-faint: #6c657f;
 	--color-sidebar-divider: #dfdad9;
 	--color-sidebar-button: #fffaf3;
 	--color-sidebar-selected: #f4ede8;
@@ -43,9 +43,11 @@
 	--color-menu-selected: #e0d6de;
 	--color-menu-shade: #000000;
 	--color-status-success: #286983;
-	--color-status-warning: #b6834c;
-	--color-status-error: #b4637a;
-	--color-status-info: #56949f;
+	--color-status-warning: #91683b;
+	--color-status-error: #ad546d;
+	--color-status-info: #467881;
+	--color-accent-ink: #0b0b10;
+	--color-link: #7e649b;
 }
 @media (prefers-color-scheme: dark) {
 	.rose-pine-theme {
@@ -53,14 +55,14 @@
 		--color-accent-faint: #a18eb6;
 		--color-accent-deep: #7a6890;
 		--color-ink: #e0def4;
-		--color-ink-dull: #908caa;
-		--color-ink-faint: #6e6a86;
+		--color-ink-dull: #aba8bf;
+		--color-ink-faint: #8d89a2;
 		--color-sidebar: #1f1d2e;
 		--color-sidebar-box: #26233a;
 		--color-sidebar-line: #403d52;
 		--color-sidebar-ink: #e0def4;
-		--color-sidebar-ink-dull: #908caa;
-		--color-sidebar-ink-faint: #6e6b85;
+		--color-sidebar-ink-dull: #aba8bf;
+		--color-sidebar-ink-faint: #86839b;
 		--color-sidebar-divider: #403d52;
 		--color-sidebar-button: #26233a;
 		--color-sidebar-selected: #403d52;
@@ -91,9 +93,10 @@
 		--color-menu-hover: #353044;
 		--color-menu-selected: #403951;
 		--color-menu-shade: #000000;
-		--color-status-success: #31748f;
+		--color-status-success: #3f96b9;
 		--color-status-warning: #f6c177;
 		--color-status-error: #eb6f92;
 		--color-status-info: #9ccfd8;
+		--color-link: #9985b0;
 	}
 }

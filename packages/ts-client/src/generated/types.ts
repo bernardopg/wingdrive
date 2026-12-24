@@ -817,6 +817,15 @@ export type CreateTagOutput = {
 	message: string,
 };
 
+/**  A theme made by a person: a name and the colors that differ from its base. */
+export type CustomTheme = {
+	id: string,
+	name: string,
+	base: ThemeBase,
+	/**  Token to `#rrggbb`, or `original` for an icon color */
+	colors: { [key in string]: string },
+};
+
 /**  Data volume metrics snapshot */
 export type DataVolumeSnapshot = {
 	entries_synced: { [key in string]: number },
@@ -867,6 +876,15 @@ export type DeleteTagInput = {
 
 export type DeleteTagOutput = {
 	deleted: boolean,
+};
+
+export type DeleteThemeInput = {
+	id: string,
+};
+
+export type DeleteThemeOutput = {
+	/**  The active theme after the deletion */
+	active_theme: string,
 };
 
 export type DeleteWhisperModelInput = {
@@ -4013,8 +4031,10 @@ export type PlanDecision =
 
 /**  User preferences output */
 export type PreferencesOutput = {
+	/**  A built-in theme, or `custom:<id>` for one in `custom_themes` */
 	theme: string,
 	language: string,
+	custom_themes?: CustomTheme[],
 };
 
 /**  What happens to one source. */
@@ -4296,6 +4316,21 @@ export type RuleToggles = {
 	only_images: boolean,
 	no_dev_dirs: boolean,
 	exclude_globs?: string[],
+};
+
+export type SaveThemeInput = {
+	/**  The theme to change. Without it the core creates one */
+	id?: string | null,
+	name: string,
+	base: ThemeBase,
+	/**  Token to `#rrggbb`, or `original` for an icon color. Replaces all colors of the theme */
+	colors: { [key in string]: string },
+	/**  Also make it the active theme */
+	activate?: boolean,
+};
+
+export type SaveThemeOutput = {
+	theme: CustomTheme,
 };
 
 export type ScanAttempt = {
@@ -5044,6 +5079,9 @@ export type TextHighlight = {
 	start: number,
 	end: number,
 };
+
+/**  The built-in theme that gives a custom theme the colors it does not set. */
+export type ThemeBase = "dark" | "light";
 
 export type ThumbnailInput = {
 	paths: string[],
@@ -6408,6 +6446,8 @@ export type CoreAction =
   |  { type: 'adapters.store.remove'; input: RemoveAdapterInput; output: RemoveAdapterOutput }
   |  { type: 'adapters.store.restore'; input: RestoreAdaptersInput; output: RestoreAdaptersOutput }
   |  { type: 'config.app.update'; input: UpdateAppConfigInput; output: UpdateAppConfigOutput }
+  |  { type: 'config.themes.delete'; input: DeleteThemeInput; output: DeleteThemeOutput }
+  |  { type: 'config.themes.save'; input: SaveThemeInput; output: SaveThemeOutput }
   |  { type: 'core.ephemeral_reset'; input: EphemeralCacheResetInput; output: EphemeralCacheResetOutput }
   |  { type: 'core.reset'; input: ResetDataInput; output: ResetDataOutput }
   |  { type: 'device.update'; input: UpdateDeviceInput; output: UpdateDeviceOutput }
@@ -6638,6 +6678,8 @@ export const WIRE_METHODS = {
     'adapters.store.remove': 'action:adapters.store.remove.input',
     'adapters.store.restore': 'action:adapters.store.restore.input',
     'config.app.update': 'action:config.app.update.input',
+    'config.themes.delete': 'action:config.themes.delete.input',
+    'config.themes.save': 'action:config.themes.save.input',
     'core.ephemeral_reset': 'action:core.ephemeral_reset.input',
     'core.reset': 'action:core.reset.input',
     'device.update': 'action:device.update.input',

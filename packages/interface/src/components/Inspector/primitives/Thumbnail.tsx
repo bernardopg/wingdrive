@@ -59,7 +59,7 @@ export function Thumbnail({
         />
       ) : (
         <Icon
-          className={clsx(iconSizeClasses[size], "text-ink-dull/40")}
+          className={clsx(iconSizeClasses[size], "text-symbol/40")}
           weight="thin"
         />
       )}

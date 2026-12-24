@@ -10,6 +10,7 @@ import { WingDriveClient } from "../WingDriveClient";
 import { View, ActivityIndicator, StyleSheet, Platform } from "react-native";
 import { useReactQueryDevTools } from "@dev-plugins/react-query";
 import { initializeMobileClient } from "../startup";
+import { colors } from "../../theme/colors";
 
 /**
  * Returns the mobile client.
@@ -104,7 +105,7 @@ export function WingDriveProvider({
   if (!initialized) {
     return (
       <View style={styles.container}>
-        <ActivityIndicator size="large" color="#2599FF" />
+        <ActivityIndicator size="large" color={colors.link} />
         <Text style={styles.loadingText}>Initializing WingDrive...</Text>
       </View>
     );
@@ -122,24 +123,24 @@ export function WingDriveProvider({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "hsl(235, 15%, 13%)",
+    backgroundColor: colors.app.DEFAULT,
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
   },
   loadingText: {
-    color: "hsl(235, 10%, 70%)",
+    color: colors.ink.dull,
     marginTop: 16,
     fontSize: 16,
   },
   errorTitle: {
-    color: "#ff5555",
+    color: colors.status.error,
     fontSize: 20,
     fontWeight: "bold",
     marginBottom: 8,
   },
   errorText: {
-    color: "hsl(235, 10%, 70%)",
+    color: colors.ink.dull,
     fontSize: 14,
     textAlign: "center",
   },

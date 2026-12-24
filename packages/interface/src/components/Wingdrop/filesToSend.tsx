@@ -84,7 +84,7 @@ function ServerFilesDialog(props: UseDialogProps & {title: string; onPick(paths:
 			dialog={dialog}
 			form={form}
 			title={props.title}
-			icon={<HardDrives size={20} weight="fill" className="text-accent" />}
+			icon={<HardDrives size={20} weight="fill" className="text-link" />}
 			ctaLabel={t('wingdrop.serverFiles.choose', {count: picked.size})}
 			submitDisabled={picked.size === 0}
 			closeLabel={t('common.cancel')}
@@ -145,14 +145,14 @@ function Places({slug, onOpen}: {slug: string | undefined; onOpen(path: string):
 			{locations.map(({id, name, path}) => (
 				<li key={id}>
 					<button type="button" className={rowClass} title={path} onClick={() => onOpen(path)}>
-						<Folder size={16} weight="fill" className="text-accent shrink-0" aria-hidden="true" />
+						<Folder size={16} weight="fill" className="text-link shrink-0" aria-hidden="true" />
 						<span className="truncate">{name}</span>
 					</button>
 				</li>
 			))}
 			<li>
 				<button type="button" className={rowClass} onClick={() => onOpen('/')}>
-					<HardDrives size={16} className="text-ink-dull shrink-0" aria-hidden="true" />
+					<HardDrives size={16} className="text-symbol shrink-0" aria-hidden="true" />
 					<span className="truncate">{t('wingdrop.serverFiles.computer')}</span>
 				</button>
 			</li>
@@ -210,12 +210,12 @@ function FolderContents({
 				<li key={path}>
 					{file.kind === 'Directory' ? (
 						<button type="button" className={rowClass} onClick={() => onOpen(path)}>
-							<Folder size={16} weight="fill" className="text-accent shrink-0" aria-hidden="true" />
+							<Folder size={16} weight="fill" className="text-link shrink-0" aria-hidden="true" />
 							<span className="truncate">{entryName(file)}</span>
 						</button>
 					) : (
 						<div className="flex items-center gap-2 px-2 py-1.5 text-sm">
-							<FileIcon size={16} className="text-ink-dull shrink-0" aria-hidden="true" />
+							<FileIcon size={16} className="text-symbol shrink-0" aria-hidden="true" />
 							<RadixCheckbox
 								checked={picked.has(path)}
 								onCheckedChange={() => onToggle(path)}

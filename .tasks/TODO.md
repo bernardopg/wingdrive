@@ -17,6 +17,27 @@ Use the [milestone progress table](ROADMAP.md#progress) for totals and the [spri
 - [MOB-023](mobile/MOB-023-recover-drops-when-the-app-leaves-and-returns-to-the.md) Recover drops when the app leaves and returns to the foreground
 - [DESK-107](interface/DESK-107-handle-drops-and-devices-from-one-place-on-desktop-and-web.md) Handle drops and devices from one place on desktop and web
 
+## Brand, themes and customization
+
+[CUSTOM-000](interface/CUSTOM-000-give-wingdrive-one-look-and-let.md) groups this work under M11. It runs beside M10 in S08 and needs no phone until CUSTOM-010.
+
+- [CUSTOM-001](interface/CUSTOM-001-open-in-the-wingdrive-dark-and.md) Open in the WingDrive Dark and Light brand themes
+- [CUSTOM-002](interface/CUSTOM-002-keep-text-and-controls-readable-in.md) Keep text and controls readable in every theme
+- [CUSTOM-003](interface/CUSTOM-003-draw-every-component-color-from-theme.md) Draw every component color from theme tokens
+- [CUSTOM-004](core/CUSTOM-004-store-custom-themes-in-the-core.md) Store custom themes in the core with validation
+- [CUSTOM-005](interface/CUSTOM-005-create-and-edit-a-theme-with.md) Create and edit a theme with a live preview of each element
+- [CUSTOM-006](interface/CUSTOM-006-choose-the-colors-of-icons-and.md) Choose the colors of icons and symbols
+- [CUSTOM-007](interface/CUSTOM-007-share-a-theme-as-a-file.md) Share a theme as a file
+- [CUSTOM-008](interface/CUSTOM-008-brand-every-documentation-image-by-rule.md) Brand every documentation image by rule
+- [CUSTOM-009](interface/CUSTOM-009-retake-the-readme-docs-and-website.md) "Retake the README, docs and website images"
+
+On the phones and between devices, in S08, S09 and S11:
+
+- [CUSTOM-010](mobile/CUSTOM-010-bring-the-brand-themes-to-the.md) Bring the brand themes to the phone apps
+- [CUSTOM-013](mobile/CUSTOM-013-retake-the-phone-screenshots-for-the.md) Retake the phone screenshots for the stores and the website
+- [CUSTOM-012](core/CUSTOM-012-carry-custom-themes-between-synced-devices.md) Carry custom themes between synced devices
+- [CUSTOM-011](mobile/CUSTOM-011-use-custom-themes-on-the-phones.md) Use custom themes on the phones
+
 ## Make the device checks repeatable
 
 - [MOB-027](mobile/MOB-027-keep-the-test-iphone-and-android-phone-controllable-for-qa.md) Keep the test iPhone and Android phone controllable for QA

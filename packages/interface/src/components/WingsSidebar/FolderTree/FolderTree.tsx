@@ -196,10 +196,10 @@ function TreeAction({label, icon: ActionIcon, onClick}: {label: string; icon: Ic
 			type="button"
 			aria-label={label}
 			title={label}
-			className="text-sidebar-ink-faint hover:bg-sidebar-selected hover:text-sidebar-ink flex size-6 items-center justify-center rounded-md transition-colors"
+			className="group/icon hover:bg-sidebar-selected flex size-6 items-center justify-center rounded-md transition-colors"
 			onClick={onClick}
 		>
-			<ActionIcon size={12} weight="bold" />
+			<ActionIcon size={12} weight="bold" className="text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" />
 		</button>
 	);
 }
@@ -295,7 +295,7 @@ function FolderNode({
 					'group flex w-full cursor-default items-center gap-1 rounded-md py-1 pr-2 text-sm font-medium',
 					isCurrent
 						? 'bg-sidebar-selected text-sidebar-ink'
-						: 'text-sidebar-inkDull hover:bg-sidebar-selected/40 hover:text-sidebar-ink'
+						: 'text-sidebar-ink-dull hover:bg-sidebar-selected/40 hover:text-sidebar-ink'
 				)}
 				style={{paddingLeft: 4 + depth * INDENT}}
 				onClick={() => navigate(url)}
@@ -322,10 +322,10 @@ function FolderNode({
 					<CaretRight
 						size={10}
 						weight="bold"
-						className={clsx('transition-transform', isOpen && 'rotate-90')}
+						className={clsx('text-sidebar-symbol transition-transform', isOpen && 'rotate-90')}
 					/>
 				</button>
-				<RowIcon size={16} weight={isCurrent ? 'fill' : 'regular'} className="shrink-0" />
+				<RowIcon size={16} weight={isCurrent ? 'fill' : 'regular'} className={clsx('shrink-0', isCurrent ? 'text-symbol-active' : 'text-sidebar-symbol')} />
 				<span className="truncate">{label}</span>
 			</div>
 			{isOpen && children.length > 0 && (

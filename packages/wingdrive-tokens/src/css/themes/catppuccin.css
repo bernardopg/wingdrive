@@ -4,14 +4,14 @@
 	--color-accent-faint: #9a57f1;
 	--color-accent-deep: #7430cb;
 	--color-ink: #4c4f69;
-	--color-ink-dull: #5c5f77;
-	--color-ink-faint: #85889a;
+	--color-ink-dull: #565970;
+	--color-ink-faint: #65687a;
 	--color-sidebar: #e6e9ef;
 	--color-sidebar-box: #e6e9ef;
 	--color-sidebar-line: #ccd0da;
 	--color-sidebar-ink: #4c4f69;
 	--color-sidebar-ink-dull: #5c5f77;
-	--color-sidebar-ink-faint: #828598;
+	--color-sidebar-ink-faint: #65687a;
 	--color-sidebar-divider: #ccd0da;
 	--color-sidebar-button: #e6e9ef;
 	--color-sidebar-selected: #dce0e8;
@@ -42,10 +42,11 @@
 	--color-menu-hover: #eadbfc;
 	--color-menu-selected: #dec8fb;
 	--color-menu-shade: #000000;
-	--color-status-success: #40a02b;
-	--color-status-warning: #b87d31;
-	--color-status-error: #d20f39;
-	--color-status-info: #1e66f5;
+	--color-status-success: #307820;
+	--color-status-warning: #8c5f25;
+	--color-status-error: #d00f38;
+	--color-status-info: #0d5af4;
+	--color-link: #8737ef;
 }
 @media (prefers-color-scheme: dark) {
 	.catppuccin-theme {
@@ -54,7 +55,7 @@
 		--color-accent-deep: #7f689a;
 		--color-ink: #cdd6f4;
 		--color-ink-dull: #bac2de;
-		--color-ink-faint: #7f849c;
+		--color-ink-faint: #969aae;
 		--color-sidebar: #181825;
 		--color-sidebar-box: #313244;
 		--color-sidebar-line: #313244;
@@ -95,5 +96,7 @@
 		--color-status-warning: #f9e2af;
 		--color-status-error: #f38ba8;
 		--color-status-info: #89b4fa;
+		--color-accent-ink: #0b0b10;
+		--color-link: #b685f5;
 	}
 }

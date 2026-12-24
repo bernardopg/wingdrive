@@ -211,7 +211,7 @@ export function Exclusions({id, current}: {id: string; current: string}) {
 				</button>
 				{draft !== current && (
 					<button
-						className="text-accent"
+						className="text-link"
 						onClick={() => {
 							setDraft(current);
 							setReview(null);
@@ -246,7 +246,7 @@ export function Exclusions({id, current}: {id: string; current: string}) {
 							</ul>
 							<p>{t('scanReview.indexOnly')}</p>
 							<button
-								className="bg-accent w-full rounded-md px-3 py-2 font-medium text-white"
+								className="bg-accent w-full rounded-md px-3 py-2 font-medium text-accent-ink"
 								onClick={() => void save()}
 							>
 								{t('scanReview.apply')}

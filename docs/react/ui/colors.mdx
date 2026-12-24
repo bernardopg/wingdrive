@@ -1,276 +1,114 @@
 ---
-title: Colors
-sidebarTitle: Colors
+title: Colors and themes
+sidebarTitle: Colors and themes
 ---
 
-WingDrive uses a semantic color system built on CSS variables and HSL values. The system provides context-aware colors that automatically support theming and opacity modifiers.
+Every color of the interface comes from a theme token. A token is a CSS variable (`--color-accent`) with a Tailwind
+class for each use (`bg-accent`, `text-accent`, `border-accent/50`). A person can change every token, so a component
+that holds a color of its own breaks their theme.
 
-## Color Architecture
+WingDrive opens in **WingDrive Dark**. **WingDrive Light** is the light theme of the brand. Both live in
+`packages/wingdrive-tokens/src/css/themes/`, next to the other built-in themes.
 
-Colors are defined as HSL triplets (hue, saturation, lightness) in CSS variables, then referenced via Tailwind's `alpha()` function for opacity support.
+## Choose a token
 
-```css
-/* Definition */
---color-accent: 208, 100%, 57%;
+| Token | Use |
+| --- | --- |
+| `accent` | Background of the main button, focus ring, selected border, progress |
+| `accent-ink` | Text and symbols on `accent` |
+| `accent-faint`, `accent-deep` | A lighter and a darker accent, for hover and pressed |
+| `link` | Text and symbols in the accent color on a normal background |
+| `symbol`, `symbol-active` | Interface symbols, and the symbol of what is selected or on |
+| `ink`, `ink-dull`, `ink-faint` | Main text, secondary text, hints and captions |
+| `app` | Background of the window |
+| `app-box`, `app-dark-box`, `app-darker-box`, `app-light-box`, `app-overlay` | Panels and cards |
+| `app-input`, `app-focus` | A text field, and the same field with the focus |
+| `app-button`, `app-hover`, `app-selected`, `app-selected-item`, `app-active` | States of a control or a row |
+| `app-line`, `app-divider`, `app-frame` | Borders |
+| `sidebar-*`, `menu-*` | The same parts inside the sidebar and inside menus |
+| `status-success`, `status-warning`, `status-error`, `status-info` | A result or a state, always with text or a symbol |
+| `icon-folder`, `icon-file`, `icon-device` | The drawings of folders, files and drives |
 
-/* Usage in Tailwind */
-bg-accent      /* hsla(var(--color-accent), 1) */
-bg-accent/50   /* hsla(var(--color-accent), 0.5) */
-```
+Two rules avoid most mistakes:
 
-This approach enables:
-- Full opacity control (`/10`, `/20`, `/50`, etc.)
-- Runtime theme switching
-- Type-safe Tailwind classes
-
-## Color Categories
-
-### Accent Colors
-
-Primary brand colors for interactive elements.
-
-```tsx
-<div className="bg-accent text-white">
-  Primary action button
-</div>
-
-<div className="border border-accent/20 bg-accent/5">
-  Subtle accent background
-</div>
-```
-
-**Variants:**
-- `accent` - Default accent (220, 90%, 56%)
-
-### Text Colors (Ink)
-
-Hierarchical text colors for content.
+- `accent` is a background. For text in the accent color use `link`, which is readable on every panel.
+- Text on a solid status background is `text-app`. Text on `accent` is `text-accent-ink`. Neither is `text-white`.
 
 ```tsx
-<h1 className="text-ink">Primary heading</h1>
-<p className="text-ink-dull">Secondary text</p>
-<span className="text-ink-faint">Tertiary/disabled text</span>
-```
-
-**Hierarchy:**
-- `ink` - Primary text (92% lightness)
-- `ink-dull` - Secondary text (70% lightness)
-- `ink-faint` - Tertiary text (55% lightness)
-
-### App Colors
-
-Main application area colors for backgrounds, borders, and surfaces.
-
-```tsx
-<div className="bg-app border border-app-line">
-  <div className="bg-app-box">
-    Card or panel
-  </div>
-
-  <input className="bg-app-input border-app-line" />
-
-  <button className="hover:bg-app-hover active:bg-app-selected">
-    Interactive element
-  </button>
+<div className="border border-app-line bg-app-box">
+	<h2 className="text-ink">Backup</h2>
+	<p className="text-ink-dull">
+		Last run today. <a className="text-link">See the files</a>
+	</p>
+	<button className="bg-accent text-accent-ink hover:brightness-110">Run now</button>
 </div>
 ```
 
-**Color Scale:**
-- `app` - Base background (235, 15%, 13%)
-- `app-box` - Card/panel background (235, 15%, 18%)
-- `app-overlay` - Overlay background (235, 15%, 16%)
-- `app-line` - Border color (235, 15%, 23%)
-- `app-frame` - Frame border (235, 15%, 25%)
+`packages/interface/src/theme/tokens.ts` has the full list, in the groups that the theme editor shows.
 
-**Use Case Examples:**
+## Colors that stay fixed
 
-```tsx
-// Layered cards
-<div className="bg-app">
-  <div className="bg-app-box border border-app-line">
-    <div className="bg-app-dark-box">
-      Nested content
-    </div>
-  </div>
-</div>
+Some colors must not follow the theme: controls over a photo or a video, the scrim behind a dialog, the color that a
+person chose for a tag, and the white behind a QR code. `fixedColors.test.ts` lists those files with the reason. The
+test fails when a file gets a new fixed color.
 
-// Interactive elements
-<button className="bg-app-button border-app-line hover:bg-app-hover">
-  Button
-</button>
+## Icons
 
-// Form inputs
-<input className="bg-app-input border-app-line focus:bg-app-focus" />
-```
-
-### Sidebar Colors
-
-Sidebar-specific colors that can differ from main app area.
+`<ThemedIcon>` and `useThemedIcon()` draw the folder, file and drive images in the colors of the theme. The value
+`original` keeps the colors of the drawing. The blue
+parts of a file drawing, such as a key or a lock, take `icon-folder`. Always go through them: `getIcon()` alone gives the image without the theme.
 
 ```tsx
-<aside className="bg-sidebar">
-  <nav className="bg-sidebar-box border-sidebar-line">
-    <a className="text-sidebar-ink hover:bg-sidebar-selected">
-      Nav item
-    </a>
-  </nav>
-</aside>
+const themed = useThemedIcon();
+<img src={themed(getIcon('Document', true))} alt="" />;
 ```
 
-**Scale:**
-- `sidebar` - Base (235, 15%, 7%)
-- `sidebar-box` - Panels (235, 15%, 16%)
-- `sidebar-line` - Borders (235, 15%, 23%)
-- `sidebar-selected` - Selected state (235, 15%, 24%)
-- `sidebar-button` - Button background (235, 15%, 18%)
-- `sidebar-divider` - Dividers (235, 15%, 17%)
-- `sidebar-ink` / `sidebar-ink-dull` / `sidebar-ink-faint` - Text hierarchy
+## Contrast
 
-### Menu Colors
+`packages/interface/src/theme/contrast.ts` holds the pairs that must be readable and the ratio for each one: 4.5 for
+text and 3 for symbols, as in WCAG 2.2 AA. `themes.test.ts` measures every built-in theme
+against them. The theme editor uses the same rules to warn and to repair a color.
 
-Context menu and dropdown colors.
+## Add a built-in theme
 
-```tsx
-<div className="bg-menu border-menu-line">
-  <button className="text-menu-ink hover:bg-menu-hover">
-    Menu item
-  </button>
-</div>
-```
+1. Create `packages/wingdrive-tokens/src/css/themes/<id>.css` with a value for each token. The file can leave out
+   `link`, `symbol`, `icon-*` and `accent-ink`: `defaults.css` derives them.
+2. Import it in `apps/tauri/src/index.css` and `apps/web/src/index.css`, and export it in the `package.json` of the
+   tokens.
+3. Add the id to `THEME_GROUPS` and `THEME_CLASSES` (`packages/interface/src/theme/themes.ts`), to `BUILT_IN_THEMES`
+   in `core/src/config/theme.rs` and in `apps/tauri/src-tauri/src/appearance.rs`, and the name to both locales.
+4. Run `bun test packages/interface/src/theme/themes.test.ts`. It fails if one of these lists misses the theme or if a
+   color cannot be read.
 
-**Scale:**
-- `menu` - Base (235, 15%, 13%)
-- `menu-line` - Borders (235, 15%, 23%)
-- `menu-hover` - Hover state (235, 15%, 20%)
-- `menu-selected` - Selected state (235, 15%, 24%)
-- `menu-shade` - Shadow (235, 15%, 8%)
-- `menu-ink` - Primary text (235, 15%, 92%)
-- `menu-faint` - Secondary text (235, 10%, 55%)
+## Custom themes
 
-## Theming
+A person makes a theme in **Settings > Appearance > New theme**. The core stores it in the preferences:
 
-### Dark Theme (Default)
-
-Uses `--dark-hue: 235` with low lightness values.
-
-### Light Theme
-
-Add `.vanilla-theme` class to root for light mode. Uses `--light-hue: 235` with high lightness values.
-
-```tsx
-<html className="vanilla-theme">
-  {/* Entire app switches to light theme */}
-</html>
-```
-
-The same color classes (`text-ink`, `bg-app-box`, etc.) automatically adapt to the theme.
-
-### Custom Themes
-
-Create custom themes by defining a new class with color overrides:
-
-```css
-.custom-theme {
-  --dark-hue: 280; /* Purple-tinted theme */
-  --color-accent: 280, 100%, 60%;
-  /* Other color overrides */
+```json
+{
+	"id": "5f0c9f6e-3a5f-4b0e-9d0b-0a4f4f2f7c11",
+	"name": "Harbor",
+	"base": "dark",
+	"colors": { "accent": "#0f766e", "icon-folder": "original" }
 }
 ```
 
-## Best Practices
+- `base` is `dark` or `light`. `colors` holds only what differs from that brand theme.
+- A color is `#rrggbb` in lower case. The `icon-*` tokens also take `original`.
+- The preference `theme` is `custom:<id>` while a custom theme is in use. Deleting it goes back to WingDrive Dark.
+- `config.themes.save` creates or changes a theme and `config.themes.delete` removes it. Both refuse an unknown token
+  or a value that is not a color.
 
-### Use Semantic Names
+An exported theme is the same object without the id, plus the format and its version:
 
-Don't use raw colors:
-```tsx
-<div className="bg-gray-800 text-gray-200">
+```json
+{
+	"format": "wingdrive-theme",
+	"version": 1,
+	"name": "Harbor",
+	"base": "dark",
+	"colors": { "accent": "#0f766e" }
+}
 ```
 
-Use semantic colors:
-```tsx
-<div className="bg-app-box text-ink">
-```
-
-### Respect Context
-
-Don't mix contexts unnecessarily:
-```tsx
-<div className="bg-sidebar">
-  <p className="text-app-ink"> {/* Wrong context */}
-</div>
-```
-
-Use matching context:
-```tsx
-<div className="bg-sidebar">
-  <p className="text-sidebar-ink">
-</div>
-```
-
-### Use Opacity for Variations
-
-Don't hardcode alpha values:
-```tsx
-<div style={{ backgroundColor: 'rgba(...)' }}>
-```
-
-Use Tailwind opacity:
-```tsx
-<div className="bg-accent/10">
-```
-
-### Leverage Interaction States
-
-```tsx
-<button className="
-  bg-app-button
-  border-app-line
-  hover:bg-app-hover
-  active:bg-app-selected
-  focus:ring-accent
-">
-  Button with full interaction states
-</button>
-```
-
-## Color Reference
-
-### Complete Color List
-
-**Accent:**
-- `accent`, `accent-faint`, `accent-deep`
-
-**Text:**
-- `ink`, `ink-dull`, `ink-faint`
-
-**App:**
-- `app`, `app-box`, `app-dark-box`, `app-darker-box`, `app-light-box`
-- `app-input`, `app-focus`, `app-button`
-- `app-line`, `app-divider`
-- `app-hover`, `app-selected`, `app-active`
-- `app-overlay`, `app-shade`, `app-frame`, `app-slider`
-
-**Sidebar:**
-- `sidebar`, `sidebar-box`, `sidebar-line`
-- `sidebar-ink`, `sidebar-ink-dull`, `sidebar-ink-faint`
-- `sidebar-divider`, `sidebar-button`, `sidebar-selected`, `sidebar-shade`
-
-**Menu:**
-- `menu`, `menu-line`, `menu-hover`, `menu-selected`
-- `menu-ink`, `menu-faint`, `menu-shade`
-
-## Migration from Generic Colors
-
-If you have code using generic Tailwind colors, migrate to semantic names:
-
-| Old | New |
-|-----|-----|
-| `text-white` | `text-ink` |
-| `text-gray-400` | `text-ink-dull` |
-| `text-gray-500` | `text-ink-faint` |
-| `bg-gray-800` | `bg-app-box` |
-| `bg-gray-900` | `bg-app` |
-| `border-gray-700` | `border-app-line` |
-| `hover:bg-gray-700` | `hover:bg-app-hover` |
-
-This ensures your UI automatically adapts to theme changes.
+The import reads up to 16 KB and accepts nothing but known tokens and colors, so a theme file cannot carry CSS or a link.

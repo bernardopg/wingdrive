@@ -37,7 +37,7 @@ const { t } = useTranslation("inspector");
             e.stopPropagation();
             onRemove();
           }}
-          className="ml-0.5 rounded-full p-0.5 opacity-50 hover:opacity-100 hover:bg-black/10 transition-opacity"
+          className="ml-0.5 rounded-full p-0.5 opacity-50 hover:opacity-100 hover:bg-ink/10 transition-opacity"
 aria-label={t("inspector.removeTag")}
         >
           <X size={size === "sm" ? 8 : 10} weight="bold" />

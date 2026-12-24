@@ -31,7 +31,7 @@ function Endpoint({path, label, full}: {path: string; label: string; full: boole
 			<Folder
 				weight="duotone"
 				size={34}
-				className="text-accent shrink-0"
+				className="text-link shrink-0"
 			/>
 			<div className="min-w-0">
 				<div className="subtle">{label}</div>
@@ -58,7 +58,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 		<article className="space-y-3">
 			<div className="direction">
 				<Endpoint full={sameName} path={row.source} label={t('mirror.left')} />
-				<ArrowRight size={19} className="text-sidebar-ink-dull" />
+				<ArrowRight size={19} className="text-symbol" />
 				<Endpoint full={sameName} path={row.target} label={t('mirror.right')} />
 			</div>
 			<details className="subtle break-all">
@@ -87,7 +87,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 						<p className="subtle flex items-center gap-1.5">
 							<CheckCircle
 								size={15}
-								className="text-emerald-500"
+								className="text-status-success"
 							/>
 							{t('mirror.total', {bytes: row.verified_bytes})}
 						</p>
@@ -173,7 +173,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 								<Warning
 									size={17}
 									weight="fill"
-									className="text-amber-500"
+									className="text-status-warning"
 								/>
 								<strong>
 									{t('mirror.review', {
@@ -335,7 +335,7 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 										<li key={op.path}>
 											<File
 												size={16}
-												className="text-sidebar-ink-dull"
+												className="text-symbol"
 											/>
 											<bdi title={op.path}>
 												{typeof op.change !==
@@ -348,9 +348,9 @@ function Pair({row, send, busy}: {row: MirrorView; send: Send; busy: boolean}) {
 											<span
 												className={
 													op.change === 'Replace'
-														? 'text-amber-600'
+														? 'text-status-warning'
 														: op.change === 'Copy'
-															? 'text-accent'
+															? 'text-link'
 															: 'text-sidebar-ink-dull'
 												}
 											>

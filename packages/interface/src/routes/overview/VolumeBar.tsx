@@ -199,7 +199,7 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 							<EyeSlash
 								size={14}
 								weight="bold"
-								className="text-ink-faint/50"
+								className="text-symbol/50"
 							/>
 						)}
 					</div>
@@ -222,17 +222,17 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 							</span>
 						)}
 						{indexingProgress ? (
-							<span className="bg-accent/20 border-accent/30 text-accent rounded border px-1.5 py-0.5 font-medium">
+							<span className="bg-accent/20 border-accent/30 text-link rounded border px-1.5 py-0.5 font-medium">
 								{t('volumes.files', {count: indexingProgress.filesIndexed, formattedCount: indexingProgress.filesIndexed.toLocaleString()})}
 								{indexingProgress.rate > 0 && (
-									<span className="text-accent/70 ml-1">
+									<span className="text-link/80 ml-1">
 										({Math.round(indexingProgress.rate)}/s)
 									</span>
 								)}
 							</span>
 						) : (
 							volume.total_files != null && (
-								<span className="bg-accent/10 border-accent/20 text-accent rounded border px-1.5 py-0.5">
+								<span className="bg-accent/10 border-accent/20 text-link rounded border px-1.5 py-0.5">
 									{t('volumes.files', {count: volume.total_files, formattedCount: volume.total_files.toLocaleString()})}
 								</span>
 							)
@@ -251,13 +251,13 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 					<div className="text-ink-faint flex h-3.5 items-center justify-end gap-1.5 text-[10px]">
 						{volume.read_speed_mbps && (
 							<span className="flex items-center gap-0.5">
-								<ArrowDown size={10} weight="bold" />
+								<ArrowDown size={10} weight="bold" className="text-symbol" />
 								{volume.read_speed_mbps}MB/s
 							</span>
 						)}
 						{volume.write_speed_mbps && (
 							<span className="flex items-center gap-0.5">
-								<ArrowUp size={10} weight="bold" />
+								<ArrowUp size={10} weight="bold" className="text-symbol" />
 								{volume.write_speed_mbps}MB/s
 							</span>
 						)}
@@ -302,7 +302,7 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 							className="bg-accent/60"
 							style={{
 								backgroundImage:
-									'repeating-linear-gradient(45deg, transparent, transparent 4px, rgba(255,255,255,0.1) 4px, rgba(255,255,255,0.1) 8px)'
+									'repeating-linear-gradient(45deg, transparent, transparent 4px, color-mix(in srgb, var(--color-accent-ink) 10%, transparent) 4px, color-mix(in srgb, var(--color-accent-ink) 10%, transparent) 8px)'
 							}}
 							title={t('volumes.duplicateTitle', {size: formatBytes(duplicateBytes), percent: duplicatePercent.toFixed(1)})}
 						/>
@@ -324,7 +324,7 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 								className="absolute inset-0 opacity-30"
 								style={{
 									backgroundImage:
-										'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.4) 50%, transparent 100%)',
+										'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--color-accent-ink) 40%, transparent) 50%, transparent 100%)',
 									backgroundSize: '200% 100%',
 									animation: 'shimmer 2s infinite'
 								}}

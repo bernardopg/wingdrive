@@ -18,8 +18,9 @@ import { useNetworkPeers, type PeerWithStatus } from "./useNetworkPeers";
 import { usePeerActions } from "./usePeerActions";
 import { mustPairAgain } from "./peerStatus";
 import { useThisPhone } from "./useThisPhone";
+import { colors } from "../../theme/colors";
 
-const ICON = "hsl(235, 10%, 55%)";
+const ICON = colors.symbol.DEFAULT;
 
 function PeerRow({
 	peer,
@@ -60,7 +61,7 @@ function PeerRow({
 					onPress={onSend}
 					className="min-h-[48px] min-w-[48px] items-center justify-center"
 				>
-					<PaperPlaneTilt size={22} color="hsl(208, 100%, 57%)" weight="fill" />
+					<PaperPlaneTilt size={22} color={colors.link} weight="fill" />
 				</Pressable>
 			)}
 			<Pressable
@@ -123,7 +124,7 @@ export function NetworkScreen() {
 		},
 		{
 			label: "Unpair",
-			icon: <LinkBreak size={22} color="#ef4444" weight="bold" />,
+			icon: <LinkBreak size={22} color={colors.status.error} weight="bold" />,
 			onPress: () => unpair(peer),
 			destructive: true,
 		},
@@ -191,7 +192,7 @@ export function NetworkScreen() {
 				<Pressable
 					accessibilityRole="button"
 					onPress={() => router.push("/wingdrop-history")}
-					className="min-h-[48px] flex-row items-center justify-between rounded-lg bg-app-card border border-app-divider px-4 mb-6 active:bg-app-hover"
+					className="min-h-[48px] flex-row items-center justify-between rounded-lg bg-app-box border border-app-divider px-4 mb-6 active:bg-app-hover"
 				>
 					<NativeText className="text-ink font-medium">{t("Wingdrop history")}</NativeText>
 					<CaretRight size={18} color={ICON} weight="bold" />
@@ -236,7 +237,7 @@ export function NetworkScreen() {
 				<View className="flex-row gap-3">
 					<View className="flex-1">
 						<Button variant="accent" onPress={() => setPairingMode("generate")}>
-							<Text className="text-white font-medium">Generate Code</Text>
+							<Text className="text-accent-ink font-medium">Generate Code</Text>
 						</Button>
 					</View>
 					<View className="flex-1">

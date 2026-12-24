@@ -183,7 +183,7 @@ export function TagSelector({
 			<div className="border-app-line flex items-center gap-2 border-b px-3 py-2">
 				<MagnifyingGlass
 					size={16}
-					className="text-ink-dull flex-shrink-0"
+					className="text-symbol flex-shrink-0"
 				/>
 				<input
 					type="text"
@@ -213,7 +213,7 @@ export function TagSelector({
 						<Plus
 							size={16}
 							weight="bold"
-							className="flex-shrink-0"
+							className="text-symbol flex-shrink-0"
 						/>
 						<span className="flex-1 text-left">
 							Create tag "<strong>{query}</strong>"
