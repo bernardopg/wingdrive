@@ -72,15 +72,15 @@ Na primeira abertura, permita o **acesso a todos os arquivos** para o WingDrive 
 
 <div class="shots">
 <figure class="shot">
-<a href="/img/docs/android-overview-pt.webp"><img src="/img/docs/android-overview-pt.webp" width="540" height="960" loading="lazy" alt="Visão geral da biblioteca no Android: armazenamento total, arquivos indexados, dispositivos e tamanho da biblioteca"></a>
+<a href="/img/docs/android-overview-pt.webp"><img src="/img/docs/android-overview-pt.webp" width="540" height="793" loading="lazy" alt="Visão geral da biblioteca no Android: armazenamento total, arquivos indexados, dispositivos e tamanho da biblioteca"></a>
 <figcaption>A biblioteca em um relance.</figcaption>
 </figure>
 <figure class="shot">
-<a href="/img/docs/android-file-actions-pt.webp"><img src="/img/docs/android-file-actions-pt.webp" width="540" height="960" loading="lazy" alt="Ações de um arquivo: favoritos e tags, abrir com, compartilhar, copiar, mover, renomear e mover para a lixeira"></a>
+<a href="/img/docs/android-file-actions-pt.webp"><img src="/img/docs/android-file-actions-pt.webp" width="540" height="793" loading="lazy" alt="Ações de um arquivo: favoritos e tags, abrir com, compartilhar, copiar, mover, renomear e mover para a lixeira"></a>
 <figcaption>Copie, mova, renomeie ou mande para a lixeira.</figcaption>
 </figure>
 <figure class="shot">
-<a href="/img/docs/android-pair-pt.webp"><img src="/img/docs/android-pair-pt.webp" width="540" height="960" loading="lazy" alt="Tela de pareamento com um QR code e as doze palavras para digitar no outro dispositivo"></a>
+<a href="/img/docs/android-pair-pt.webp"><img src="/img/docs/android-pair-pt.webp" width="540" height="793" loading="lazy" alt="Tela de pareamento com um QR code e as doze palavras para digitar no outro dispositivo"></a>
 <figcaption>Pareie com QR code ou doze palavras.</figcaption>
 </figure>
 </div>

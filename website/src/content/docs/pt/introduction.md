@@ -12,7 +12,7 @@ Não há conta, telemetria nem servidor central. A indexação, as miniaturas e 
 > **Alpha.** Linux, Windows e Android são suportados, e no Linux o WingDrive também pode ser o gerenciador de arquivos padrão. O macOS sai como `.dmg` de prévia para Apple silicon e Intel. O marco M3 prioriza as versões desktop para Windows e macOS.
 
 <figure class="shot">
-<a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Visualização em grade do WingDrive com o Inspetor"></a>
+<a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Visualização em grade do WingDrive com o Inspetor"></a>
 <figcaption>Uma janela para todas as suas pastas, drives e nuvens.</figcaption>
 </figure>
 

@@ -297,7 +297,7 @@ Android build needs the Cargo workspace and the Android NDK, not only JavaScript
 
 The Play listing lives in `fastlane/metadata/android/<locale>/`: `title.txt`, `short_description.txt`,
 `full_description.txt`, `images/icon.png` (512x512), `images/featureGraphic.png` (1024x500) and
-`images/phoneScreenshots/` (2 to 8, at most 2:1). F-Droid and IzzyOnDroid read the same files. CI runs
+`images/phoneScreenshots/` (2 to 8, at most 2:1, framed with `scripts/doc-images/brand.mjs --kind store`). F-Droid and IzzyOnDroid read the same files. CI runs
 `scripts/release/check_store_metadata.py` on every change, so a text over the store limits fails the
 pull request.
 

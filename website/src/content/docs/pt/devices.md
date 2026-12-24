@@ -25,7 +25,7 @@ No aplicativo desktop:
 </ol>
 
 <figure class="shot">
-<a href="/img/docs/pair-device.webp"><img src="/img/docs/pair-device.webp" width="620" height="830" loading="lazy" alt="Diálogo de pareamento com QR code, o código de 12 palavras e o Node ID"></a>
+<a href="/img/docs/pair-device.webp"><img src="/img/docs/pair-device.webp" width="1960" height="1410" loading="lazy" alt="Diálogo de pareamento com QR code, o código de 12 palavras e o Node ID"></a>
 <figcaption><strong>Gerar código de pareamento</strong> mostra um QR code, as 12 palavras e o Node ID deste dispositivo.</figcaption>
 </figure>
 

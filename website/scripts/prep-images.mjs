@@ -1,16 +1,16 @@
-// Converts raw generated art and app screenshots into web-ready AVIF/WebP sizes.
+// Converts raw generated art into web-ready AVIF/WebP sizes. Screenshots come from scripts/doc-images, at the root of
+// the repository, which also puts the WingDrive frame around them.
 import sharp from "sharp";
 import { readdirSync, mkdirSync } from "node:fs";
 import { join, parse } from "node:path";
 
 const jobs = [
 	{ dir: "raw-assets/gen", out: "public/img/art", widths: [640, 1280, 1920] },
-	{ dir: "../docs/public", out: "public/img/shots", widths: [800, 1600], match: /^Wing.*\.webp$/ },
 ];
 for (const job of jobs) {
 	mkdirSync(job.out, { recursive: true });
 	for (const file of readdirSync(job.dir)) {
-		if (!/\.(png|webp)$/.test(file) || (job.match && !job.match.test(file))) continue;
+		if (!/\.(png|webp)$/.test(file)) continue;
 		const { name } = parse(file);
 		const src = sharp(join(job.dir, file));
 		const meta = await src.metadata();

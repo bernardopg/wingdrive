@@ -10,7 +10,7 @@ O WingDrive roda um serviço em segundo plano (o **daemon**) e uma janela separa
 Esta página leva uns cinco minutos. No fim você tem uma biblioteca com as primeiras pastas indexadas.
 
 <figure class="shot">
-<a href="/img/shots/WingOverview-1600.webp"><img src="/img/shots/WingOverview-1600.webp" srcset="/img/shots/WingOverview-800.webp 800w, /img/shots/WingOverview-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="A página Visão geral com totais de armazenamento, dispositivos, localizações e volumes"></a>
+<a href="/img/shots/WingOverview-1600.webp"><img src="/img/shots/WingOverview-1600.webp" srcset="/img/shots/WingOverview-800.webp 800w, /img/shots/WingOverview-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="A página Visão geral com totais de armazenamento, dispositivos, localizações e volumes"></a>
 <figcaption>A Visão geral depois de indexar as primeiras pastas: armazenamento, arquivos indexados, dispositivos, localizações e volumes.</figcaption>
 </figure>
 
@@ -35,7 +35,7 @@ Uma **localização** é uma pasta que o WingDrive observa e indexa. Adicionar u
 </ol>
 
 <figure class="shot">
-<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="560" height="500" loading="lazy" alt="Diálogo Adicionar armazenamento com Pasta local, Armazenamento na nuvem e Unidade externa"></a>
+<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="1960" height="1410" loading="lazy" alt="Diálogo Adicionar armazenamento com Pasta local, Armazenamento na nuvem e Unidade externa"></a>
 <figcaption><strong>Adicionar armazenamento</strong> inclui uma pasta local, um serviço na nuvem ou uma unidade externa.</figcaption>
 </figure>
 
@@ -54,14 +54,14 @@ Acompanhe o progresso no gerenciador de tarefas (o ícone de sincronização no 
 </div>
 
 <figure class="shot">
-<a href="/img/docs/settings-indexer.webp"><img src="/img/docs/settings-indexer.webp" width="1400" height="640" loading="lazy" alt="Configurações do indexador com chaves de exclusão e filtros"></a>
+<a href="/img/docs/settings-indexer.webp"><img src="/img/docs/settings-indexer.webp" width="1960" height="1350" loading="lazy" alt="Configurações do indexador com chaves de exclusão e filtros"></a>
 <figcaption>Configurações → Indexador decide o que as novas localizações ignoram.</figcaption>
 </figure>
 
 ## 3. Conheça a interface
 
 <figure class="shot">
-<a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Visualização em grade com o Inspetor aberto em uma foto"></a>
+<a href="/img/shots/WingGridView-1600.webp"><img src="/img/shots/WingGridView-1600.webp" srcset="/img/shots/WingGridView-800.webp 800w, /img/shots/WingGridView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Visualização em grade com o Inspetor aberto em uma foto"></a>
 <figcaption>O Explorer em grade. A barra lateral fica à esquerda e o Inspetor à direita.</figcaption>
 </figure>
 

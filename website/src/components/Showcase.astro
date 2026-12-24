@@ -26,7 +26,6 @@ const s = t[lang].showcase;
 			}
 		</div>
 		<div class="frame reveal" style="--d:100ms" data-tilt>
-			<div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>WingDrive</span></div>
 			<div class="screens">
 				{
 					s.tabs.map((tab, i) => (
@@ -168,28 +167,6 @@ const s = t[lang].showcase;
 	.frame.reveal.in {
 		transform: perspective(1600px) rotateX(var(--tilt, 0deg)) scale(var(--sc, 1));
 	}
-	.chrome {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		height: 38px;
-		padding: 0 16px;
-		border-bottom: 1px solid var(--line);
-		background: linear-gradient(180deg, #171030, #120c27);
-	}
-	.chrome i {
-		width: 11px;
-		height: 11px;
-		border-radius: 50%;
-		background: #2c2150;
-	}
-	.chrome span {
-		margin-inline: auto;
-		padding-right: 50px;
-		font-size: 12.5px;
-		color: var(--dim);
-		font-family: var(--mono);
-	}
 	.screens {
 		display: grid;
 	}
@@ -208,8 +185,7 @@ const s = t[lang].showcase;
 	.screen img {
 		width: 100%;
 		height: auto;
-		aspect-ratio: 16 / 10;
+		aspect-ratio: 1960 / 1350;
 		object-fit: cover;
-		object-position: top left;
 	}
 </style>

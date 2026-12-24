@@ -31,7 +31,7 @@ Nextcloud, WebDAV, iCloud Drive, Box, pCloud, MEGA and other services are planne
 Repeat to add more accounts. Each one keeps its own Drive and Photos access.
 
 <figure class="shot">
-<a href="/img/docs/settings-integrations.webp"><img src="/img/docs/settings-integrations.webp" width="1400" height="900" loading="lazy" alt="Settings, Integrations page with Google accounts, cloud sync and Google sign-in client"></a>
+<a href="/img/docs/settings-integrations.webp"><img src="/img/docs/settings-integrations.webp" width="1960" height="1350" loading="lazy" alt="Settings, Integrations page with Google accounts, cloud sync and Google sign-in client"></a>
 <figcaption>Settings → Integrations: Google accounts, cloud sync and the Google sign-in client.</figcaption>
 </figure>
 
@@ -91,12 +91,12 @@ wing integrations photos upload <account-id> ~/Pictures/Trip --new-album "Trip"
 <div class="shots">
 
 <figure class="shot">
-<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="560" height="500" loading="lazy" alt="Add Storage dialog"></a>
+<a href="/img/docs/add-storage.webp"><img src="/img/docs/add-storage.webp" width="1960" height="1410" loading="lazy" alt="Add Storage dialog"></a>
 <figcaption>Choose <strong>Cloud Storage</strong>…</figcaption>
 </figure>
 
 <figure class="shot">
-<a href="/img/docs/add-storage-cloud.webp"><img src="/img/docs/add-storage-cloud.webp" width="560" height="620" loading="lazy" alt="Cloud provider picker with S3, R2, MinIO, B2, Wasabi, Spaces, Drive, Dropbox, OneDrive and more"></a>
+<a href="/img/docs/add-storage-cloud.webp"><img src="/img/docs/add-storage-cloud.webp" width="1960" height="1410" loading="lazy" alt="Cloud provider picker with S3, R2, MinIO, B2, Wasabi, Spaces, Drive, Dropbox, OneDrive and more"></a>
 <figcaption>…then the provider.</figcaption>
 </figure>
 

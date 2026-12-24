@@ -18,12 +18,12 @@ You install adapters from the **adapter store** inside WingDrive. The catalog is
 </ol>
 
 <figure class="shot">
-<a href="/img/adapters/store-en.webp"><img src="/img/adapters/store-en.webp" width="795" height="300" loading="lazy" alt="The adapter store with the GitHub and Obsidian cards, each with an Official badge and a two-line summary"></a>
+<a href="/img/adapters/store-en.webp"><img src="/img/adapters/store-en.webp" width="1960" height="1350" loading="lazy" alt="The adapter store with the coding sessions, GitHub and Obsidian cards, each with an Official badge and a short summary"></a>
 <figcaption>The store: one card per adapter, with who made it and what it does.</figcaption>
 </figure>
 
 <figure class="shot">
-<a href="/img/adapters/details-en.webp"><img src="/img/adapters/details-en.webp" width="540" height="510" loading="lazy" alt="Obsidian's details: the paths it reads, no network, and a green note saying the access is enforced on this computer"></a>
+<a href="/img/adapters/details-en.webp"><img src="/img/adapters/details-en.webp" width="1960" height="1410" loading="lazy" alt="Obsidian's details: the paths it reads, no network, and a green note saying the access is enforced on this computer"></a>
 <figcaption>Before installing, the details list everything the adapter can reach.</figcaption>
 </figure>
 
@@ -45,7 +45,7 @@ wing adapters install obsidian  # shows the permissions and asks before installi
 </ol>
 
 <figure class="shot">
-<a href="/img/adapters/form-en.webp"><img src="/img/adapters/form-en.webp" width="540" height="470" loading="lazy" alt="The add source form with the vault path /home/ana/Notes filled in and the note Found on this computer"></a>
+<a href="/img/adapters/form-en.webp"><img src="/img/adapters/form-en.webp" width="1960" height="1410" loading="lazy" alt="The add source form with the vault path /home/sam/Documents/Garden notes filled in and the note Found on this computer"></a>
 <figcaption>The vault was found on this computer and filled in.</figcaption>
 </figure>
 
@@ -54,7 +54,7 @@ The source then appears under **Sources**. Open it to browse its items, search i
 To change a source later, open it and choose **Edit source** in its menu. A token you saved stays saved unless you type a new one. WingDrive keeps tokens and passwords in its encrypted secret store, never in plain text with the other settings.
 
 <figure class="shot">
-<a href="/img/adapters/items-en.webp"><img src="/img/adapters/items-en.webp" width="795" height="485" loading="lazy" alt="The Notes source with six notes, each with its title, path and the start of its text"></a>
+<a href="/img/adapters/items-en.webp"><img src="/img/adapters/items-en.webp" width="1960" height="1350" loading="lazy" alt="The Garden notes source with its notes, each with its title, path and the start of its text"></a>
 <figcaption>A synced Obsidian vault: each note with its path and the start of its text.</figcaption>
 </figure>
 
@@ -63,14 +63,14 @@ To change a source later, open it and choose **Edit source** in its menu. A toke
 Search with the **Library** scope finds the items of your sources next to your files. In the Explorer, type in the search box and pick **Library** under *Search in*. Matches from sources appear above the files, grouped by source, with the words you searched highlighted. *This Folder* and *Location* search only files.
 
 <figure class="shot">
-<a href="/img/adapters/search-en.webp"><img src="/img/adapters/search-en.webp" width="795" height="354" loading="lazy" alt="A library search for harness: matches from a GitHub source and an Obsidian vault above four matching files"></a>
+<a href="/img/adapters/search-en.webp"><img src="/img/adapters/search-en.webp" width="1960" height="1350" loading="lazy" alt="A library search for garden: matches from a GitHub source and an Obsidian vault above the matching files"></a>
 <figcaption>A library search finds GitHub issues and Obsidian notes next to files.</figcaption>
 </figure>
 
 Click a match to open its source with the item open beside the list: its date, its ID in the service it came from and its whole text. **Open source** shows every match of that source. The search box of a source page searches all of the source's items, not only the ones on screen.
 
 <figure class="shot">
-<a href="/img/adapters/item-open-en.webp"><img src="/img/adapters/item-open-en.webp" width="795" height="230" loading="lazy" alt="A GitHub issue opened from the search, with its date, its ID issue:1101 and its text"></a>
+<a href="/img/adapters/item-open-en.webp"><img src="/img/adapters/item-open-en.webp" width="1960" height="1350" loading="lazy" alt="A GitHub issue opened from its source, with its date, its ID issue:24 and its text"></a>
 <figcaption>An item opened from the search.</figcaption>
 </figure>
 

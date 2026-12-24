@@ -17,7 +17,7 @@ O WingDrive oferece todas as ferramentas que você espera de um gerenciador de a
 - **Permissões** e **somas de verificação SHA-256** no Inspector.
 
 <figure class="shot">
-<a href="/img/shots/WingContextMenu-1600.webp"><img src="/img/shots/WingContextMenu-1600.webp" srcset="/img/shots/WingContextMenu-800.webp 800w, /img/shots/WingContextMenu-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Menu de contexto com as opções de Compactar"></a>
+<a href="/img/shots/WingContextMenu-1600.webp"><img src="/img/shots/WingContextMenu-1600.webp" srcset="/img/shots/WingContextMenu-800.webp 800w, /img/shots/WingContextMenu-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Menu de contexto com as opções de Compactar"></a>
 <figcaption>Clique com o botão direito para todas as ferramentas: abrir, renomear, compactar, copiar, duplicar, lixeira.</figcaption>
 </figure>
 

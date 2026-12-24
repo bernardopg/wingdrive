@@ -63,7 +63,7 @@ export const adapterCopy = {
 		news: "Follow #adapters on Discord for new releases.",
 		looks: "How it looks in WingDrive",
 		screenshots: {
-			store: { caption: "Browse the store", alt: "WingDrive’s adapter store with the GitHub and Obsidian cards, each with its trust badge and a two-line summary." },
+			store: { caption: "Browse the store", alt: "WingDrive’s adapter store with the coding sessions, GitHub and Obsidian cards, each with its trust badge and a short summary." },
 			details: { caption: "Review the permissions", alt: "Obsidian’s details in WingDrive: the files it reads, no network, a note that the access is enforced on this computer, and the Install button." },
 			form: { caption: "Connect a source", alt: "The add source form with the Obsidian vault already filled in from the vaults found on this computer." },
 		},
@@ -132,7 +132,7 @@ export const adapterCopy = {
 		news: "Acompanhe o canal #adapters no Discord para ver os lançamentos.",
 		looks: "Como é no WingDrive",
 		screenshots: {
-			store: { caption: "Explore a loja", alt: "Loja de adaptadores do WingDrive com os cartões do GitHub e do Obsidian, cada um com o selo de confiança e um resumo de duas linhas." },
+			store: { caption: "Explore a loja", alt: "Loja de adaptadores do WingDrive com os cartões de sessões de código, GitHub e Obsidian, cada um com o selo de confiança e um resumo curto." },
 			details: { caption: "Revise as permissões", alt: "Detalhes do Obsidian no WingDrive: os arquivos que ele lê, sem rede, o aviso de que o acesso é aplicado neste computador e o botão Instalar." },
 			form: { caption: "Conecte uma fonte", alt: "O formulário de nova fonte com o cofre do Obsidian já preenchido a partir dos cofres encontrados neste computador." },
 		},

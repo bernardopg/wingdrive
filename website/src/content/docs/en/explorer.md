@@ -25,12 +25,12 @@ on a focused menu trigger.
 <div class="shots">
 
 <figure class="shot">
-<a href="/img/shots/WingListView-1600.webp"><img src="/img/shots/WingListView-1600.webp" srcset="/img/shots/WingListView-800.webp 800w, /img/shots/WingListView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="List view with Git emblems and the docked terminal"></a>
-<figcaption>List: sortable columns, expandable folders, Git emblems and the terminal (F4).</figcaption>
+<a href="/img/shots/WingListView-1600.webp"><img src="/img/shots/WingListView-1600.webp" srcset="/img/shots/WingListView-800.webp 800w, /img/shots/WingListView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="List view of a project with expanded folders and Git emblems"></a>
+<figcaption>List: sortable columns, expandable folders and Git emblems. On the desktop, F4 opens a terminal below the view.</figcaption>
 </figure>
 
 <figure class="shot">
-<a href="/img/shots/WingColumnView-1600.webp"><img src="/img/shots/WingColumnView-1600.webp" srcset="/img/shots/WingColumnView-800.webp 800w, /img/shots/WingColumnView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Column view"></a>
+<a href="/img/shots/WingColumnView-1600.webp"><img src="/img/shots/WingColumnView-1600.webp" srcset="/img/shots/WingColumnView-800.webp 800w, /img/shots/WingColumnView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Column view"></a>
 <figcaption>Columns: move through deep trees.</figcaption>
 </figure>
 
@@ -39,12 +39,12 @@ on a focused menu trigger.
 <div class="shots">
 
 <figure class="shot">
-<a href="/img/shots/WingMediaView-1600.webp"><img src="/img/shots/WingMediaView-1600.webp" srcset="/img/shots/WingMediaView-800.webp 800w, /img/shots/WingMediaView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Media view of a photo folder"></a>
+<a href="/img/shots/WingMediaView-1600.webp"><img src="/img/shots/WingMediaView-1600.webp" srcset="/img/shots/WingMediaView-800.webp 800w, /img/shots/WingMediaView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Media view of a photo folder"></a>
 <figcaption>Media: photo and video folders.</figcaption>
 </figure>
 
 <figure class="shot">
-<a href="/img/shots/WingSizeView-1600.webp"><img src="/img/shots/WingSizeView-1600.webp" srcset="/img/shots/WingSizeView-800.webp 800w, /img/shots/WingSizeView-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Size view"></a>
+<a href="/img/shots/WingSizeView-1600.webp"><img src="/img/shots/WingSizeView-1600.webp" srcset="/img/shots/WingSizeView-800.webp 800w, /img/shots/WingSizeView-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Size view"></a>
 <figcaption>Size: see what takes up space.</figcaption>
 </figure>
 
@@ -61,7 +61,7 @@ Press **Space** on a file to preview it without opening another app: images, vid
 The search bar looks across every indexed location. Refine results by **kind**, **extension**, **size**, **date** and **hidden files**. The counts cover the whole result, not just the first page.
 
 <figure class="shot">
-<a href="/img/shots/WingSearch-1600.webp"><img src="/img/shots/WingSearch-1600.webp" srcset="/img/shots/WingSearch-800.webp 800w, /img/shots/WingSearch-1600.webp 1400w" sizes="(max-width: 960px) 100vw, 760px" width="1400" height="900" loading="lazy" alt="Search results with kind, extension, size and date filters"></a>
+<a href="/img/shots/WingSearch-1600.webp"><img src="/img/shots/WingSearch-1600.webp" srcset="/img/shots/WingSearch-800.webp 800w, /img/shots/WingSearch-1600.webp 1600w" sizes="(max-width: 960px) 100vw, 760px" width="1600" height="1102" loading="lazy" alt="Search results with kind, extension, size and date filters"></a>
 <figcaption>Search with filters. Counts cover every match.</figcaption>
 </figure>
 

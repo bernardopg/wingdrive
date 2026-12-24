@@ -38,7 +38,7 @@
 </p>
 
 <p align="center">
-  <a href="https://wingdrive.org/#film"><img src="website/public/img/releases/317-preview.webp" alt="A poster open in Explorer Quick Preview" width="900"/></a><br/>
+  <a href="https://wingdrive.org/#film"><img src="website/public/img/releases/317-preview.webp" alt="A photo open in Quick Preview, in WingDrive Dark" width="900"/></a><br/>
   <strong>Find the original. Check the copy.</strong><br/>
   <a href="website/public/video/wingdrive-317-en.mp4">Watch the demo · MP4</a> · <a href="media-kit/">Media kit</a>
 </p>
@@ -94,7 +94,7 @@ The [user guide on wingdrive.org](https://wingdrive.org/docs/) walks through eac
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/public/WingListView.webp" alt="List view with Git emblems and the docked terminal"/>
+      <img src="docs/public/WingListView.webp" alt="List view of a project with expanded folders and Git emblems"/>
       <p><strong>Work where your code lives.</strong> Git emblems on files and folders, expandable
       folders in the list, and a terminal docked under the view (F4) that follows you around.</p>
     </td>

@@ -38,7 +38,7 @@
 </p>
 
 <p align="center">
-  <a href="https://wingdrive.org/pt/#film"><img src="website/public/img/releases/317-preview.webp" alt="Prévia de um pôster no Explorer" width="900"/></a><br/>
+  <a href="https://wingdrive.org/pt/#film"><img src="website/public/img/releases/317-preview.webp" alt="Uma foto aberta na pré-visualização rápida, no tema WingDrive Dark" width="900"/></a><br/>
   <strong>Encontre o original. Confira a cópia.</strong><br/>
   <a href="website/public/video/wingdrive-317-pt.mp4">Ver demonstração · MP4</a> · <a href="media-kit/">Media kit</a>
 </p>
@@ -94,7 +94,7 @@ O [guia do usuário em wingdrive.org](https://wingdrive.org/pt/docs/) mostra cad
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/public/WingListView.webp" alt="Lista com emblemas do Git e o terminal embutido"/>
+      <img src="docs/public/WingListView.webp" alt="Lista de um projeto com pastas expandidas e emblemas do Git"/>
       <p><strong>Trabalhe onde o código está.</strong> Emblemas do Git em arquivos e pastas, pastas
       que expandem na lista e um terminal embutido sob a vista (F4) que acompanha a navegação.</p>
     </td>

@@ -76,6 +76,7 @@ check:
 	cargo fmt --check
 	cargo clippy --workspace
 	./scripts/check-wingdrive-independence.sh
+	bun scripts/doc-images/brand.mjs check
 
 fmt:
 	cargo fmt
@@ -87,6 +88,14 @@ clean-stale:
 
 # Same gates as CI, run against the local warm target/ before every push.
 # Rust steps are skipped when no Rust-relevant file changed against origin/main.
+# Sample server for documentation screenshots, then `just doc-images` in another terminal.
+doc-images-server:
+	scripts/doc-images/demo-server.sh
+
+# Retakes the documentation screenshots, all or the ones named, in the WingDrive frame.
+doc-images *ARGS:
+	bun scripts/doc-images/capture.mjs {{ARGS}}
+
 # Task board: kanban UI for .tasks/ on http://127.0.0.1:7357 (tools/board/README.md).
 board *ARGS: _board-deps
 	bun tools/board/src/cli.ts serve {{ARGS}}

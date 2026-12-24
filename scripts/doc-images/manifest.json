@@ -1,0 +1,669 @@
+{
+	"images": {
+		"docs/ci/indexing-rss.svg": {
+			"kind": "chart",
+			"sha256": "af7f8518481405b1e1a90d7a659ba25a35fab6c546794b0e43b2b1daf529cd4f"
+		},
+		"docs/ci/native/denied758.webp": {
+			"kind": "panel",
+			"sha256": "d5f68eabab722263fb5eead61ad0b10ba0940523ba9896586ce1399b900c6554"
+		},
+		"docs/ci/native/drop.webp": {
+			"kind": "window",
+			"sha256": "15280de3525112c9a2bf3d34b62cd05d555065628a5094516b15015729a23ef0"
+		},
+		"docs/ci/native/dual-1x.webp": {
+			"kind": "window",
+			"sha256": "1d523d438a005853ef8c4707b26f3297c7a01db73886671bab6fbf49ce01f9bb"
+		},
+		"docs/ci/native/mac-controls.webp": {
+			"kind": "window",
+			"sha256": "4573814ad670e8b12f0be2c21433943155d6da982efa111b1f12dfdbd52b99ac"
+		},
+		"docs/ci/native/newpair758.webp": {
+			"kind": "window",
+			"sha256": "aad1f7ec2d50f4642c3dcffed0cf27441d49484e82170b1d875f805756d1339f"
+		},
+		"docs/ci/native/newsingle758.webp": {
+			"kind": "window",
+			"sha256": "bd359f7df08f0851442a1eddf187ecd52049cd9b7d0d3227de1d25dcc6d6af43"
+		},
+		"docs/ci/native/single-2x.webp": {
+			"kind": "window",
+			"sha256": "392e14a99be870bf7cb2924aa3f8d1b30d915dd925d74f2c627dc3291728ed1f"
+		},
+		"docs/ci/native/uac758.webp": {
+			"kind": "panel",
+			"sha256": "42c48d42cd953466d1316cca80074d34012fd6b4eed73b18195e134819f4f4af"
+		},
+		"docs/ci/native/wayland-1x.webp": {
+			"kind": "window",
+			"sha256": "c26f84d3ff6a677943003789fbe107c02fd25f094f41ba9d685390f2b2d634a0"
+		},
+		"docs/ci/native/wayland-zoom.webp": {
+			"kind": "window",
+			"sha256": "98fe9bcf468c3d9e2d83170e99dd948a40c110dda30fadc1c4c08736c8c15c3e"
+		},
+		"docs/ci/native/win-100.webp": {
+			"kind": "window",
+			"sha256": "f2036b01b398c411ca5cbc9628a92d5c6b94d01c3371ce294fd768985d3bc78c"
+		},
+		"docs/ci/native/win-125.webp": {
+			"kind": "window",
+			"sha256": "0730ea390f5014aeaae3cc4801bed0c68496a1b8015767ccf6d0f7f502ef1ec7"
+		},
+		"docs/ci/native/win-final-tab.webp": {
+			"kind": "window",
+			"sha256": "95022c8e5388cf956f52d8d1e50b42755c3f93a4b2a87b6241e6630ce243f5d8"
+		},
+		"docs/ci/native/win-final-zoom.webp": {
+			"kind": "window",
+			"sha256": "95022c8e5388cf956f52d8d1e50b42755c3f93a4b2a87b6241e6630ce243f5d8"
+		},
+		"docs/images/background-search-explorer.png": {
+			"kind": "panel",
+			"sha256": "4253b5a490c3326247313079f8b7ba754d650ca8820e5cf8d7a32ad6ebb9ec67"
+		},
+		"docs/images/background-search.svg": {
+			"kind": "chart",
+			"sha256": "898950991e43931c592f2be94cb25c4202324f4a65322cc7ab2634a67f40b1df"
+		},
+		"docs/images/desktop-compact.png": {
+			"kind": "panel",
+			"sha256": "fddd5581bfe4c8c4a4194ff2450cadb2b93406e9678fdadebe660addef2f0a9a"
+		},
+		"docs/images/desktop-inspector.png": {
+			"kind": "panel",
+			"sha256": "59b5e77e99a8e3eb60a9b14c8ab1638eaf6f2e8c1a598557d65800887db204d4"
+		},
+		"docs/images/desktop-search.svg": {
+			"kind": "chart",
+			"sha256": "cea05f691fda16dc3248a1dc8328aa3ad8c003670a406b8eea3c01778e04e280"
+		},
+		"docs/images/library-encryption.png": {
+			"kind": "panel",
+			"sha256": "0376fc12cb007b557a72ced0312ccafc6dbd37bfbd891614ec7a20581ec75312"
+		},
+		"docs/images/library-unlock.svg": {
+			"kind": "chart",
+			"sha256": "1079ff4a42b65ad8fd6776f04e4894150c289c1ec16039fa7c81e8b27173a8bc"
+		},
+		"docs/images/offline-recovery-scale.svg": {
+			"kind": "chart",
+			"sha256": "786cdf6f3acf50c15590caf97350a7b7981f6eff77eb4ffec79b5c96688eed9c"
+		},
+		"docs/images/search-ranking-toolbar.png": {
+			"kind": "panel",
+			"sha256": "3c8be735014513a26907adcbe5bcbf27870f01da3b145dd7731eb4ad21614e7e"
+		},
+		"docs/images/search-ranking.svg": {
+			"kind": "chart",
+			"sha256": "5fe7954479b0f591d6ecea2762efe8f7fdc8387ecd632f41f3bade4c7f7640e8"
+		},
+		"docs/public/WingAdapterCodingSessionsItem.webp": {
+			"kind": "window",
+			"sha256": "f9fc7a6642e8f0e5e0f06067c5b5784d6faecee1cd88fa02eb355958f6aed08c"
+		},
+		"docs/public/WingAdapterGitHubInstall.webp": {
+			"kind": "panel",
+			"sha256": "b9128afaf12d68fb8f20780f9ef49e294bb234bbd0ff50d3696dc5d6399f33a3"
+		},
+		"docs/public/WingAdapterGitHubItem.webp": {
+			"kind": "window",
+			"sha256": "80ffc2996ea8df5ddb6e7f88dbf1facc797086dc2afc00fdd8ca649293472e92"
+		},
+		"docs/public/WingAdapterObsidianInstall.webp": {
+			"kind": "panel",
+			"sha256": "57bf4d797ac7e317cdc985925609e5804bda9112d303882ede5a6cf8263ecbde"
+		},
+		"docs/public/WingAdapterObsidianItem.webp": {
+			"kind": "window",
+			"sha256": "7ca91a6f536056fb3167317fef5f3de226a38ec58e34193ac9f4e9166cb6aa55"
+		},
+		"docs/public/WingAdapterSource.webp": {
+			"kind": "window",
+			"sha256": "ca3bc4eb45ed5e50158707b4ba680618214ff143c3ebea3410f8c69351a95130"
+		},
+		"docs/public/WingAdapterStore.webp": {
+			"kind": "panel",
+			"sha256": "57bf4d797ac7e317cdc985925609e5804bda9112d303882ede5a6cf8263ecbde"
+		},
+		"docs/public/WingAdapterStoreDetail.webp": {
+			"kind": "panel",
+			"sha256": "3cf883053bf35e1ea49175e1c50c7d99519d80471310f68ec0d21ced2b21de1c"
+		},
+		"docs/public/WingAdapterStoreOfficial.webp": {
+			"kind": "window",
+			"sha256": "f597c3f0088e6300e224dfb1787e8bcc9dc1862cf71689b0d547962569951323"
+		},
+		"docs/public/WingColumnView.webp": {
+			"kind": "window",
+			"sha256": "8f2406a8202395c49a99889dc71dd286b720c87a3ea87daf89aa6544eeebf86c"
+		},
+		"docs/public/WingContextMenu.webp": {
+			"kind": "window",
+			"sha256": "f72a2a0860e3b67e7426da3573b520e2ab00cab31a51e62b1c8a7219f9252aac"
+		},
+		"docs/public/WingGridView.webp": {
+			"kind": "window",
+			"sha256": "e5cd9d242767f093597452ab3e09953079cb591c05c11cbfe19957ab1993f23a"
+		},
+		"docs/public/WingIntegrations.webp": {
+			"kind": "window",
+			"sha256": "bd127a4f3bc6c5512fc50ad346b055e9836202a4002fc4eb5518411869fd66f9"
+		},
+		"docs/public/WingListView.webp": {
+			"kind": "window",
+			"sha256": "ce15dbead6934dabe2f7724dd3ce1a0358242f71976a8cd01f77e07aee66d8b8"
+		},
+		"docs/public/WingMediaView.webp": {
+			"kind": "window",
+			"sha256": "64e2c0a599d4726356120b811492b909da93af4598002190b332b118b8c12eea"
+		},
+		"docs/public/WingOverview.webp": {
+			"kind": "window",
+			"sha256": "59b20eef52dcbd43030e24c46b572b25be1e04a5ad6df744c9aea72ac5f65d5b"
+		},
+		"docs/public/WingSearch.webp": {
+			"kind": "window",
+			"sha256": "3ef4343f190e7c9415280d5966445c33a77b3f5b50809bf895a0a049ad7b71f8"
+		},
+		"docs/public/WingSizeView.webp": {
+			"kind": "window",
+			"sha256": "ff860e067fd3990ebc74d4b037d5750a8a143407281bc7665a88843862553d15"
+		},
+		"docs/public/WingThemeEditor.webp": {
+			"kind": "window",
+			"sha256": "d2da8dca5f5a40980cdf1530cc35e32ced107310902de92f66312eb454bf660c"
+		},
+		"docs/public/WingThemes.webp": {
+			"kind": "window",
+			"sha256": "ff0e4604415fd714a096f9c6e960a7bb8402cd2c9a5af474bb089be16aa94b79"
+		},
+		"fastlane/metadata/android/en-US/images/phoneScreenshots/1.png": {
+			"kind": "store",
+			"sha256": "b63434d6c9346f5a5f6e364d961b97b1c426a0e74e76437e7c592789cc4b94d8"
+		},
+		"fastlane/metadata/android/en-US/images/phoneScreenshots/2.png": {
+			"kind": "store",
+			"sha256": "ea27eba218778608fbb62973c168d99dac3a7541c7b1340ff297a32cabe0aafc"
+		},
+		"fastlane/metadata/android/en-US/images/phoneScreenshots/3.png": {
+			"kind": "store",
+			"sha256": "31aa8b078f9d59dbd22617b82c00f17458089bd742b952d1a4e28b438a9cb1c2"
+		},
+		"fastlane/metadata/android/en-US/images/phoneScreenshots/4.png": {
+			"kind": "store",
+			"sha256": "623b6812a15f182c7b5fdc187b0adf7045191810157abd7ef5be5295e627779d"
+		},
+		"fastlane/metadata/android/en-US/images/phoneScreenshots/5.png": {
+			"kind": "store",
+			"sha256": "3042278d7bd520aa6b505986b96d50d96d6308a5f4d728f1808d085d8698c6f7"
+		},
+		"fastlane/metadata/android/en-US/images/phoneScreenshots/6.png": {
+			"kind": "store",
+			"sha256": "9d25d3427820892ff88c4093d2919c398b6406f28af895cea1c038a4fd4a9f0d"
+		},
+		"fastlane/metadata/android/pt-BR/images/phoneScreenshots/1.png": {
+			"kind": "store",
+			"sha256": "bd91795e07afd33f3328fd8a3b44e37446e0a556e7a8f8c1837a55ca1a5163ba"
+		},
+		"fastlane/metadata/android/pt-BR/images/phoneScreenshots/2.png": {
+			"kind": "store",
+			"sha256": "0e10a01452b66c178e9f229c1e1c861cc8497d5d858c2c45927c0229364702bc"
+		},
+		"fastlane/metadata/android/pt-BR/images/phoneScreenshots/3.png": {
+			"kind": "store",
+			"sha256": "9b9fea4bd1c5667f2294cfa4d4b73e0649c8d34a7cbe7754c0dc86fc066cce07"
+		},
+		"fastlane/metadata/android/pt-BR/images/phoneScreenshots/4.png": {
+			"kind": "store",
+			"sha256": "7d8b7c8bed6435e7eae06b6e039383589852ae849476c882085d3a569bcd3d17"
+		},
+		"fastlane/metadata/android/pt-BR/images/phoneScreenshots/5.png": {
+			"kind": "store",
+			"sha256": "b7c3ad82e59041a409acfb0caaf63265a9bf07c028eafe48d914652e55765ff8"
+		},
+		"fastlane/metadata/android/pt-BR/images/phoneScreenshots/6.png": {
+			"kind": "store",
+			"sha256": "25e3f73c04954e87156542d437b5c7a6a4fc828734572ba226f2e8410c6f409b"
+		},
+		"website/public/img/adapters/details-en.webp": {
+			"kind": "panel",
+			"sha256": "57bf4d797ac7e317cdc985925609e5804bda9112d303882ede5a6cf8263ecbde"
+		},
+		"website/public/img/adapters/details-pt.webp": {
+			"kind": "panel",
+			"sha256": "7bb8c1ec86e05566909f12cd9a5f1359737840c1f4a29f04ebe32af1bdaad2ff"
+		},
+		"website/public/img/adapters/form-en.webp": {
+			"kind": "panel",
+			"sha256": "a4eb3d231282ba5283b875793a90a6e4d267eff5d7077be0323d3ea40c63a6a2"
+		},
+		"website/public/img/adapters/form-pt.webp": {
+			"kind": "panel",
+			"sha256": "6d4565a9d797ea59263fa5fb6fb971cb8b87c7ca6bce3111941f016da1217274"
+		},
+		"website/public/img/adapters/item-open-en.webp": {
+			"kind": "window",
+			"sha256": "68d48176375a14432537835064ebeb132cc350c39c4e3d0bc99f2bdd2130724f"
+		},
+		"website/public/img/adapters/item-open-pt.webp": {
+			"kind": "window",
+			"sha256": "81d08e39358da6cd3e34c9e1f1b667a4c05d9f1e02f05f9a833cddd26d9b369a"
+		},
+		"website/public/img/adapters/items-en.webp": {
+			"kind": "window",
+			"sha256": "ca3bc4eb45ed5e50158707b4ba680618214ff143c3ebea3410f8c69351a95130"
+		},
+		"website/public/img/adapters/items-pt.webp": {
+			"kind": "window",
+			"sha256": "c9cb44728388d9499db12f1e0ccab46b630622295af63c2ba7b732b997d2ca3b"
+		},
+		"website/public/img/adapters/search-en.webp": {
+			"kind": "window",
+			"sha256": "8745e18ee6b393c9e581cfcb4701898a0b5276677cec686d757fcb0dc6f7f0d1"
+		},
+		"website/public/img/adapters/search-pt.webp": {
+			"kind": "window",
+			"sha256": "5fe950d2c9fe62888d748e4750483854ac6417b9577b72f436c72eee754fd17e"
+		},
+		"website/public/img/adapters/store-en.webp": {
+			"kind": "window",
+			"sha256": "fc2020e847e2077fcabc4b6694f093d0b3c8d143bd197bce22cd882030240c8b"
+		},
+		"website/public/img/adapters/store-pt.webp": {
+			"kind": "window",
+			"sha256": "290d787cda325921bd152b92b9fa6e4f3f7f9e3e912c331d63ba853c89a32944"
+		},
+		"website/public/img/docs/add-storage-cloud.webp": {
+			"kind": "panel",
+			"sha256": "8a65cfbb70926370674d7848f44344147d6e364889626742fbc729f5d449c8c4"
+		},
+		"website/public/img/docs/add-storage.webp": {
+			"kind": "panel",
+			"sha256": "fee692f7d915a096950d8a61ccbd29b669ed6f2a4052fa772452170504ab01bc"
+		},
+		"website/public/img/docs/android-file-actions-en.webp": {
+			"kind": "phone",
+			"sha256": "4c7ba1809d1e06b467b74f4b3c3e7a8f30e2b89fdafbc6f7c4da782ae383791d"
+		},
+		"website/public/img/docs/android-file-actions-pt.webp": {
+			"kind": "phone",
+			"sha256": "949109a98835818801605ac8f1d084818195abb57d8ae7a0f6d2a03f160b0884"
+		},
+		"website/public/img/docs/android-overview-en.webp": {
+			"kind": "phone",
+			"sha256": "7379ae7ac9629522d34044c0fa364afc9785ced925b2be6b203a9b156d268c1b"
+		},
+		"website/public/img/docs/android-overview-pt.webp": {
+			"kind": "phone",
+			"sha256": "e6edd6f323639ffdd706b61d47a63c264388f92ec6eba9e14450e532f9512c19"
+		},
+		"website/public/img/docs/android-pair-en.webp": {
+			"kind": "phone",
+			"sha256": "7017b98e5cf6d8d6c4de9bfd4079712acf1bcfb7b75b0efbbd63071b08fe5de2"
+		},
+		"website/public/img/docs/android-pair-pt.webp": {
+			"kind": "phone",
+			"sha256": "3efdbf6cdbf530d2cb7c6610359c30391a83ac5155382c8f870d338cd8749659"
+		},
+		"website/public/img/docs/pair-device.webp": {
+			"kind": "panel",
+			"sha256": "adf863b02653d10e8b68d69ede2ef3bdc312fd3bd39014302f2e230a1ed25d45"
+		},
+		"website/public/img/docs/settings-indexer.webp": {
+			"kind": "window",
+			"sha256": "34b7bab238a5438da4df28adc56d3bd63cfafd8ac4206c311c1d0995d910a917"
+		},
+		"website/public/img/docs/settings-integrations.webp": {
+			"kind": "window",
+			"sha256": "bd127a4f3bc6c5512fc50ad346b055e9836202a4002fc4eb5518411869fd66f9"
+		},
+		"website/public/img/releases/317-grid.webp": {
+			"kind": "window",
+			"sha256": "4bd280977d4cc9112a05316b0e54359288ca51b20380495f13035f487d80e349"
+		},
+		"website/public/img/releases/317-kinds.webp": {
+			"kind": "window",
+			"sha256": "d03f01a7b037a0ad05391546348f5b5de5f9513a492b281c348e51d1090345f9"
+		},
+		"website/public/img/releases/317-preview.webp": {
+			"kind": "window",
+			"sha256": "a39b9046d2cdebb384bb773e2632c52f691db29b1f6914e56c5ecbb5686550f1"
+		},
+		"website/public/img/releases/317-search.webp": {
+			"kind": "window",
+			"sha256": "b181ef0395e76cf945b401bdaab24335aa26d81ee1919d047bac574153008c49"
+		},
+		"website/public/img/shots/WingAdapterCodingSessionsItem-1600.avif": {
+			"kind": "window",
+			"sha256": "853ea42ea260b550e4eb6e7b9cfe78138bdf8a682a41d150c438b9a4ce992b7d"
+		},
+		"website/public/img/shots/WingAdapterCodingSessionsItem-1600.webp": {
+			"kind": "window",
+			"sha256": "b86badfcd641350c4bf66d71394377cd0c6d547b3755f9b70ced6be4d94b4984"
+		},
+		"website/public/img/shots/WingAdapterCodingSessionsItem-800.avif": {
+			"kind": "window",
+			"sha256": "fed0e279b89855599d134fb1cf02e0ea83e3a195da21cc7dc8ae802888b7f167"
+		},
+		"website/public/img/shots/WingAdapterCodingSessionsItem-800.webp": {
+			"kind": "window",
+			"sha256": "cdec34d6d3345654ff024f02b36cba28d73e4ce7aee6779c3c221c50eff3ea51"
+		},
+		"website/public/img/shots/WingAdapterGitHubInstall-1600.avif": {
+			"kind": "panel",
+			"sha256": "7224dcad74376034d9bb85a8dc374e4379bbddb9f38ab1e834dbd9ea6dcd2b0d"
+		},
+		"website/public/img/shots/WingAdapterGitHubInstall-1600.webp": {
+			"kind": "panel",
+			"sha256": "3594bfb6e1a8dad1bb8207b4be9f3dc53cedae25bda29043d854dbf58e90e292"
+		},
+		"website/public/img/shots/WingAdapterGitHubInstall-800.avif": {
+			"kind": "panel",
+			"sha256": "26a47dcedd975d303ed1d21bfc012c510a4ab8e61db519a099f746710bd1a5e2"
+		},
+		"website/public/img/shots/WingAdapterGitHubInstall-800.webp": {
+			"kind": "panel",
+			"sha256": "ef86d88f3a9bf474bf9137dcb149c648df44f3a6172f7fa531211d982b813ce0"
+		},
+		"website/public/img/shots/WingAdapterGitHubItem-1600.avif": {
+			"kind": "window",
+			"sha256": "619e08e5b6c303e5552251b7c76d605ef7e2cb02264a25c5009a98db80946e40"
+		},
+		"website/public/img/shots/WingAdapterGitHubItem-1600.webp": {
+			"kind": "window",
+			"sha256": "f342f44bf974fc0889cebd673d6caf2ab2a6750e0d2c9edcc6a032dd96e2cb57"
+		},
+		"website/public/img/shots/WingAdapterGitHubItem-800.avif": {
+			"kind": "window",
+			"sha256": "bfac7e49882b54ca6336350fa9a7dab98ab1547975ed2dbff8a70206d7f1fc59"
+		},
+		"website/public/img/shots/WingAdapterGitHubItem-800.webp": {
+			"kind": "window",
+			"sha256": "b10e7a5caeec4843e64ba8297cd5adfbf428fc8be4cd14b190b61baef86e2c9a"
+		},
+		"website/public/img/shots/WingAdapterObsidianInstall-1600.avif": {
+			"kind": "panel",
+			"sha256": "9fea9b4ca7b3c9219562155f8c685b2d10f2916266097a10000f1a058e3d35c5"
+		},
+		"website/public/img/shots/WingAdapterObsidianInstall-1600.webp": {
+			"kind": "panel",
+			"sha256": "803efd439d9dcd8bcad18f78e09336eb7348b90d1abbc06f3a8544daf543c603"
+		},
+		"website/public/img/shots/WingAdapterObsidianInstall-800.avif": {
+			"kind": "panel",
+			"sha256": "428dfb0fb751de8a7e3483c2be32450c098669014f8b9e4f44ebde116eaaef0a"
+		},
+		"website/public/img/shots/WingAdapterObsidianInstall-800.webp": {
+			"kind": "panel",
+			"sha256": "e646929620bd047a8dc6c14619f7caae905268160080cfc732177ca1bd82bf99"
+		},
+		"website/public/img/shots/WingAdapterObsidianItem-1600.avif": {
+			"kind": "window",
+			"sha256": "aefdd7e16856260f4f1d4d6d5ec3d1ca68328cfd99a84e4cb828a999b5334516"
+		},
+		"website/public/img/shots/WingAdapterObsidianItem-1600.webp": {
+			"kind": "window",
+			"sha256": "62cefa03f09b9d10fcd14b0181600cdc18b5497995b9bd0ec0d3cb85000c18b4"
+		},
+		"website/public/img/shots/WingAdapterObsidianItem-800.avif": {
+			"kind": "window",
+			"sha256": "0587168af67e2737669faee267dcfcf25b5339023e039faea02c67675c7d4a29"
+		},
+		"website/public/img/shots/WingAdapterObsidianItem-800.webp": {
+			"kind": "window",
+			"sha256": "e6cb7d261d3225a13cb14b73f95ec5bfa88ffe677aa6dc2c567db2a19e69aea8"
+		},
+		"website/public/img/shots/WingAdapterSource-1600.avif": {
+			"kind": "window",
+			"sha256": "26339642893944eea0d803cf71e5d6b19565c1bdd758f39bfb1419f5df55c24f"
+		},
+		"website/public/img/shots/WingAdapterSource-1600.webp": {
+			"kind": "window",
+			"sha256": "80cd9845264038ca6e9a1330c0d02efcb69dd7682d5e7c859e0463955fd64a2f"
+		},
+		"website/public/img/shots/WingAdapterSource-800.avif": {
+			"kind": "window",
+			"sha256": "29ed2dbdca737ffbb6aff98af363d61ae8806582abec1e2f333d284539a75287"
+		},
+		"website/public/img/shots/WingAdapterSource-800.webp": {
+			"kind": "window",
+			"sha256": "06f282a0eeb95f661c8cc11beb85b107fef6df24140164806d8e582128f2bf17"
+		},
+		"website/public/img/shots/WingAdapterStore-1600.avif": {
+			"kind": "panel",
+			"sha256": "9fea9b4ca7b3c9219562155f8c685b2d10f2916266097a10000f1a058e3d35c5"
+		},
+		"website/public/img/shots/WingAdapterStore-1600.webp": {
+			"kind": "panel",
+			"sha256": "803efd439d9dcd8bcad18f78e09336eb7348b90d1abbc06f3a8544daf543c603"
+		},
+		"website/public/img/shots/WingAdapterStore-800.avif": {
+			"kind": "panel",
+			"sha256": "428dfb0fb751de8a7e3483c2be32450c098669014f8b9e4f44ebde116eaaef0a"
+		},
+		"website/public/img/shots/WingAdapterStore-800.webp": {
+			"kind": "panel",
+			"sha256": "e646929620bd047a8dc6c14619f7caae905268160080cfc732177ca1bd82bf99"
+		},
+		"website/public/img/shots/WingAdapterStoreDetail-1600.avif": {
+			"kind": "panel",
+			"sha256": "12e753d708032ba0754b7e042660bed550140e2c41a957da3c4bb98abfa6ae6c"
+		},
+		"website/public/img/shots/WingAdapterStoreDetail-1600.webp": {
+			"kind": "panel",
+			"sha256": "a9514f81bfd42db28054ee887d2196aade33e30e08db56c33a0bd7be9dc4aeda"
+		},
+		"website/public/img/shots/WingAdapterStoreDetail-800.avif": {
+			"kind": "panel",
+			"sha256": "c8b506b49f1dce660a8c91a296c49c692d4f0eee65d58852698ecd5c3abd7f80"
+		},
+		"website/public/img/shots/WingAdapterStoreDetail-800.webp": {
+			"kind": "panel",
+			"sha256": "f391acd9ac5701db9e33466582d49966a22c49815cd6e25d279efed1673cdd58"
+		},
+		"website/public/img/shots/WingAdapterStoreOfficial-1600.avif": {
+			"kind": "window",
+			"sha256": "c42fde44f490de0e233721006cab97f9e5c4aecb2dbcae895bc223b61d217ec1"
+		},
+		"website/public/img/shots/WingAdapterStoreOfficial-1600.webp": {
+			"kind": "window",
+			"sha256": "6a2d75e421688fc85a101049446d0045b0e6b703376e11f2421625a6c0239ae9"
+		},
+		"website/public/img/shots/WingAdapterStoreOfficial-800.avif": {
+			"kind": "window",
+			"sha256": "7829498b156c07a9c6c0ad305ea133a5947d7a63260b79bcd40d130d76fb2a61"
+		},
+		"website/public/img/shots/WingAdapterStoreOfficial-800.webp": {
+			"kind": "window",
+			"sha256": "d62b53dc493a054b6f6e2282a54d92459ce25d118c0298da4dcf947077e62ef9"
+		},
+		"website/public/img/shots/WingColumnView-1600.avif": {
+			"kind": "window",
+			"sha256": "81d979bd52acfcdc11868e7e29b4baa9908f92017f7c330d4d175158ab8b5cc9"
+		},
+		"website/public/img/shots/WingColumnView-1600.webp": {
+			"kind": "window",
+			"sha256": "d12309a525ca70eb6eda1011f6d5011b7b795682efc06f3227c7eeb4a5b8a89a"
+		},
+		"website/public/img/shots/WingColumnView-800.avif": {
+			"kind": "window",
+			"sha256": "54d64b4ef240f54b9a6be9dddef923c4cd80593cec54de6313802809d317ca9c"
+		},
+		"website/public/img/shots/WingColumnView-800.webp": {
+			"kind": "window",
+			"sha256": "e3845bb6123747d3e63c3fb13b3fe09c01c5bb5c82a35d0f69697c87094c2a26"
+		},
+		"website/public/img/shots/WingContextMenu-1600.avif": {
+			"kind": "window",
+			"sha256": "aa764277ffd9ff5f333ea1b900e7d5584fc88c293e8e3d7212906953d4554352"
+		},
+		"website/public/img/shots/WingContextMenu-1600.webp": {
+			"kind": "window",
+			"sha256": "8cf99cadd82c960405942c07030b1b622332e7c863b8d7f99734c0f0cb6358e3"
+		},
+		"website/public/img/shots/WingContextMenu-800.avif": {
+			"kind": "window",
+			"sha256": "b4833ab3917ffa8a511da90dc14dec5b2524dd28090e8dbe8507387c67d1c16b"
+		},
+		"website/public/img/shots/WingContextMenu-800.webp": {
+			"kind": "window",
+			"sha256": "a2e7957172cb5699379eaf61a1123755bb8f6073b2c13cdc88bbb780f7163ec3"
+		},
+		"website/public/img/shots/WingGridView-1600.avif": {
+			"kind": "window",
+			"sha256": "3dcadd9a2ddba5abea3bbdf897d9f260b38745e2e0965beda2ddf000a689f797"
+		},
+		"website/public/img/shots/WingGridView-1600.webp": {
+			"kind": "window",
+			"sha256": "486ae4156726212c0b4593b3046e5f3f4b52c51e03d51246f22b373e2ca587c0"
+		},
+		"website/public/img/shots/WingGridView-800.avif": {
+			"kind": "window",
+			"sha256": "2b12e334d84e949869eedfea6d169f8f0c4042d921399e9f9e5ebeef8979d31c"
+		},
+		"website/public/img/shots/WingGridView-800.webp": {
+			"kind": "window",
+			"sha256": "46441dfc19db2166adc3c1f7a66024a8aef4ba70c0e7e3462c17e5ac30a74cf2"
+		},
+		"website/public/img/shots/WingIntegrations-1600.avif": {
+			"kind": "window",
+			"sha256": "ab8779d66106b79c00fff535000b2d0b451b0bbe2adf9b33a86559069e8d8bc9"
+		},
+		"website/public/img/shots/WingIntegrations-1600.webp": {
+			"kind": "window",
+			"sha256": "d3d7256fb1c067a35d0b5a7bb3b64d281d5f07cb190de6bcfae87f2f032f0d1c"
+		},
+		"website/public/img/shots/WingIntegrations-800.avif": {
+			"kind": "window",
+			"sha256": "e7bf07bf7571b693a6338ee0b5b0a7df4a189141ef09ca77cb2f1131ec6bc9d6"
+		},
+		"website/public/img/shots/WingIntegrations-800.webp": {
+			"kind": "window",
+			"sha256": "095cbd2b6d5d09507c26fab178aca5180bf8602aa55e61a5dae346016b69d281"
+		},
+		"website/public/img/shots/WingListView-1600.avif": {
+			"kind": "window",
+			"sha256": "05917a31dba151607ec39766e75642c3453cb18db36c2971f527ad24c73ce875"
+		},
+		"website/public/img/shots/WingListView-1600.webp": {
+			"kind": "window",
+			"sha256": "6d4f7cf1f4485eceead6735517a8b56c146e49c91086d0038373950709264653"
+		},
+		"website/public/img/shots/WingListView-800.avif": {
+			"kind": "window",
+			"sha256": "c4fa53a6a260028c39abca539c73be978d1e1125ebceb0d3b345da9531d0a706"
+		},
+		"website/public/img/shots/WingListView-800.webp": {
+			"kind": "window",
+			"sha256": "bf64706c784e00ce44f8256e95a1352d9c0c45bddb291dfb48d00355d88d956b"
+		},
+		"website/public/img/shots/WingMediaView-1600.avif": {
+			"kind": "window",
+			"sha256": "7503874d2c1e5625dce81ab89d7a2a30b9300aac552dca5a968398b6980b553c"
+		},
+		"website/public/img/shots/WingMediaView-1600.webp": {
+			"kind": "window",
+			"sha256": "c9fdb0b9d814a51f1ed7737f70b9eda37b853989ed1337b7a2bd8202a37b51ee"
+		},
+		"website/public/img/shots/WingMediaView-800.avif": {
+			"kind": "window",
+			"sha256": "69244f4765e162a297ea85aa7edc25b5ddf62ac9e9797723bf27980e74a7cc67"
+		},
+		"website/public/img/shots/WingMediaView-800.webp": {
+			"kind": "window",
+			"sha256": "a4de5f08deb1a9a1ef32b5bcfbd94a8fdbb4c514be9a5d78169eabdbc07c89f9"
+		},
+		"website/public/img/shots/WingOverview-1600.avif": {
+			"kind": "window",
+			"sha256": "101c3d4fb3fe07b353c85a6fdbea559b71277281a3866deede726aced9e04985"
+		},
+		"website/public/img/shots/WingOverview-1600.webp": {
+			"kind": "window",
+			"sha256": "07b83f00a580a96c2fa16e34dd93bd8037802dfbdffc07bdaf4c2d66a32b7eed"
+		},
+		"website/public/img/shots/WingOverview-800.avif": {
+			"kind": "window",
+			"sha256": "1666303d5e6034c8b2b9d5364e2c9d5a99d2bd6cda607ce4f6810ada8c8deccd"
+		},
+		"website/public/img/shots/WingOverview-800.webp": {
+			"kind": "window",
+			"sha256": "ee10dc1fa284e271e8ab80d7dd46861f8b0596e0f9066ae67e80ed9711d615a1"
+		},
+		"website/public/img/shots/WingSearch-1600.avif": {
+			"kind": "window",
+			"sha256": "0ab4101b1f2eff17179d11f51ab85e14d692c6dda1d5e88fbfc283baf3a39221"
+		},
+		"website/public/img/shots/WingSearch-1600.webp": {
+			"kind": "window",
+			"sha256": "0dd41fab79e2c8db6ef3403e71cb185dde7eb36638d309bdc089ae01d2d013b2"
+		},
+		"website/public/img/shots/WingSearch-800.avif": {
+			"kind": "window",
+			"sha256": "66fd2913a45ee4232444c8fcecf7e586615d7c51c2abe4253d345ef4192f2920"
+		},
+		"website/public/img/shots/WingSearch-800.webp": {
+			"kind": "window",
+			"sha256": "f27f27dfd52f9d558c8d0f04558769be33d57ad18aeac1893f40adc602520480"
+		},
+		"website/public/img/shots/WingSizeView-1600.avif": {
+			"kind": "window",
+			"sha256": "81893fb55d10a8f92a5ced5ff42bde21590da50e3d97d639f9f2bc273a7f3add"
+		},
+		"website/public/img/shots/WingSizeView-1600.webp": {
+			"kind": "window",
+			"sha256": "52b70069c57b63da4eb24265943307e27d7657beefecd31934cce1b92baf0099"
+		},
+		"website/public/img/shots/WingSizeView-800.avif": {
+			"kind": "window",
+			"sha256": "c671629a0e7075ebda9041085300e763958ea365455e560c3e51e58df7218423"
+		},
+		"website/public/img/shots/WingSizeView-800.webp": {
+			"kind": "window",
+			"sha256": "aa65b4ecb3aebd823c0515a1522287d789c18272272b508a2dd5a879f080c887"
+		},
+		"website/public/img/shots/WingThemeEditor-1600.avif": {
+			"kind": "window",
+			"sha256": "2de7a0018ae7f3a738e1a21a2ae782adb1dc69d26e40929a4ed50a167d4784be"
+		},
+		"website/public/img/shots/WingThemeEditor-1600.webp": {
+			"kind": "window",
+			"sha256": "dac54755735bc4e615418aa4993c77224d4aa7f08156fa61ce0352ff4fed3008"
+		},
+		"website/public/img/shots/WingThemeEditor-800.avif": {
+			"kind": "window",
+			"sha256": "8818f5d65d127c5e7581f5e8efc37a1f38ffb5f6ab83e1a6990f1200679b7b50"
+		},
+		"website/public/img/shots/WingThemeEditor-800.webp": {
+			"kind": "window",
+			"sha256": "e6c1f7ecb323bdef167eae274d0d76cafb3ac27becf9d9991685f7018ea0e4c7"
+		},
+		"website/public/img/shots/WingThemes-1600.avif": {
+			"kind": "window",
+			"sha256": "61eef374217c20618adc6b785024436c7c51b6310549a6c58a531d335d3683c3"
+		},
+		"website/public/img/shots/WingThemes-1600.webp": {
+			"kind": "window",
+			"sha256": "984f904d0bfa9d65c145ec37d9b11f6f418d13262032d649d4989faa2e6b1847"
+		},
+		"website/public/img/shots/WingThemes-800.avif": {
+			"kind": "window",
+			"sha256": "42a93a63c750cc0462f41ba39943c386f60440039deeb96f2f3254922639e6d2"
+		},
+		"website/public/img/shots/WingThemes-800.webp": {
+			"kind": "window",
+			"sha256": "846e335aa63ab70984d990e02a98a347579e8e56b757584bc5d02b03f2d11f1b"
+		},
+		"website/public/img/vector-search-en.svg": {
+			"kind": "chart",
+			"sha256": "ca82c6782dff7da89c11d612a3501eb470ac922cbd0bef855a1fcd59497667f9"
+		},
+		"website/public/img/vector-search-pt.svg": {
+			"kind": "chart",
+			"sha256": "99c7f4ba5134d21787824050654efcb4cebd3c5206e655d1eb95cbf26567f1b1"
+		}
+	},
+	"exempt": {}
+}
