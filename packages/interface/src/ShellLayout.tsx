@@ -211,6 +211,7 @@ function ShellLayoutContent() {
 				sidebarWidth={sidebarWidth}
 				inspectorWidth={inspectorWidth}
 				isPreviewActive={isPreviewActive || isSizeViewActive}
+				holdsWindowButtons={platform.platform === 'tauri' && pane.pane === 'primary'}
 			/>
 
 			{/* Tab Bar floated above size view when active */}

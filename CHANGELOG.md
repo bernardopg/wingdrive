@@ -36,6 +36,8 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Show a device as offline at once when WingDrive quits there. Its goodbye message never arrived in a form the other device could read.
 - Close the prompt of an offer in every window and on every client when you answer it in one of them.
 - Report a pairing as failed when it cannot be stored, instead of losing it at the next start.
+- Keep each folder view at least 360 px wide when both side panels are open. In the split view the panels could squeeze it to half of that. In a window too narrow for two views and a panel, the panels step aside until there is room, and your widths come back with it.
+- Keep every button of the second folder view reachable on macOS. Its bar left room for window buttons that are not there, which pushed the last button out.
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
 - Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).
 - Keep incoming files on the persistent data volume in new Docker deployments (#776).

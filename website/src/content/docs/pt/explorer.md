@@ -82,6 +82,7 @@ O histórico começa desativado. Escolha quantas buscas manter e pressione Enter
 ## Abas, painel duplo e terminal
 
 - **Abas**: Ctrl+T abre uma, Ctrl+W fecha e Ctrl+Shift+T reabre a última.
+- **Painéis laterais**: arraste a borda da barra lateral ou do Inspector para mudar a largura, ou foque a borda e use as setas. Um duplo clique na borda restaura a largura padrão. O WingDrive guarda as larguras neste dispositivo e oculta um painel enquanto a janela não tiver espaço para ele.
 - **Painel duplo**: F3 divide o Explorer em dois para copiar e comparar lado a lado.
 - **Terminal acoplado**: F4 mostra um terminal abaixo da visualização que acompanha a pasta atual. Shift+F4 abre seu próprio terminal nessa pasta. Escolha o comando em **Settings**; se estiver vazio, usa `xdg-terminal-exec`, `$TERMINAL` ou um terminal instalado.
 

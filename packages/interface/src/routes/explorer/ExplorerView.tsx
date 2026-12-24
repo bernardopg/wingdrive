@@ -6,6 +6,7 @@ import clsx from 'clsx';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTabManager } from '../../components/TabManager';
+import {usePane} from '../../components/TabManager/PaneContext';
 import { useWingDriveClient } from '../../contexts/WingDriveContext';
 import { useTranslation } from '../../i18n';
 import { TopBarItem, TopBarPortal } from '../../TopBar';
@@ -115,6 +116,7 @@ export function ExplorerView() {
 	);
 	// Closing a tab hangs up its shell.
 	const {tabs, split, toggleSplit} = useTabManager();
+	const pane = usePane();
 	const tabIds = tabs.map((tab) => tab.id).join('\n');
 	useEffect(() => {
 		closeDockedTerminalsExcept(tabIds.split('\n'));
@@ -461,23 +463,26 @@ export function ExplorerView() {
 									title={t('topBar.splitView')}
 								/>
 							</TopBarItem>
-							<TopBarItem
-								id="inspector-toggle"
-								label={t('topBar.inspector')}
-								priority="normal"
-								onClick={() =>
-									setInspectorVisible(!inspectorVisible)
-								}
-							>
-								<CircleButton
-									icon={Info}
+							{/* The split view shows the Inspector in its second pane. */}
+							{!(pane.split && pane.pane === 'primary') && (
+								<TopBarItem
+									id="inspector-toggle"
+									label={t('topBar.inspector')}
+									priority="normal"
 									onClick={() =>
 										setInspectorVisible(!inspectorVisible)
 									}
-									active={!inspectorVisible}
-									title={t('topBar.inspector')}
-								/>
-							</TopBarItem>
+								>
+									<CircleButton
+										icon={Info}
+										onClick={() =>
+											setInspectorVisible(!inspectorVisible)
+										}
+										active={!inspectorVisible}
+										title={t('topBar.inspector')}
+									/>
+								</TopBarItem>
+							)}
 						</>
 					}
 				/>

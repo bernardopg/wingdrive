@@ -1,7 +1,13 @@
 import '../__tests__/harness';
 import {describe, expect, test} from 'bun:test';
 
-import {fitPanelWidths, MIN_CONTENT_WIDTH, PANEL_LIMITS} from './panelWidths';
+import {
+	fitPanelWidths,
+	MIN_CONTENT_WIDTH,
+	MIN_SPLIT_WITH_PANEL_WIDTH,
+	PANEL_LIMITS,
+	useCompactPanel
+} from './panelWidths';
 
 const both = {sidebar: true, inspector: true};
 
@@ -27,5 +33,28 @@ describe('fitPanelWidths', () => {
 	test('falls back to the default for a width that is not a number', () => {
 		const {widths} = fitPanelWidths({sidebar: Number.NaN, inspector: 9999}, both, 3000);
 		expect(widths).toEqual({sidebar: PANEL_LIMITS.sidebar.default, inspector: PANEL_LIMITS.inspector.max});
+	});
+
+	test('leaves two folder views their minimum in a split window', () => {
+		for (const available of [1150, 1280, 1920]) {
+			const {widths} = fitPanelWidths({sidebar: 420, inspector: 560}, both, available, 2);
+			expect(available - widths.sidebar - widths.inspector).toBeGreaterThanOrEqual(2 * MIN_CONTENT_WIDTH);
+		}
+		const {widths} = fitPanelWidths({sidebar: 420, inspector: 280}, {sidebar: true, inspector: false}, MIN_SPLIT_WITH_PANEL_WIDTH, 2);
+		expect(widths.sidebar).toBe(PANEL_LIMITS.sidebar.default);
+	});
+});
+
+describe('useCompactPanel', () => {
+	const store = () => useCompactPanel.getState();
+
+	test('closes the panel when there is no room and brings the sidebar back', () => {
+		store().setCramped(true);
+		expect(store().panel).toBeNull();
+		store().setPanel('inspector');
+		store().setCramped(true);
+		expect(store().panel).toBe('inspector');
+		store().setCramped(false);
+		expect(store().panel).toBe('sidebar');
 	});
 });

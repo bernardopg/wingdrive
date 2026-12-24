@@ -30,8 +30,10 @@ import type {
 	SortBy as TabSortBy,
 	ViewMode as TabViewMode
 } from '../../components/TabManager/TabManagerContext';
+import {usePane} from '../../components/TabManager/PaneContext';
 import {useTabManager} from '../../components/TabManager/useTabManager';
 import {useNormalizedQuery} from '../../contexts/WingDriveContext';
+import {MIN_SPLIT_WITH_PANEL_WIDTH, useCompactPanel} from '../../stores/panelWidths';
 import {SelectionContext} from './SelectionContext';
 import {effectiveViewMode} from './views/effectiveViewMode';
 import {wingPathFromParam} from './wingPathParam';
@@ -805,34 +807,35 @@ export function ExplorerProvider({
 		]
 	);
 
-	// A compact window has space for one side panel. Keep wide-window preferences intact.
-	const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1150);
-	const [panel, setPanel] = useState<'sidebar' | 'inspector' | null>(() =>
-		typeof window !== 'undefined' && window.innerWidth < 640 ? null : 'sidebar'
-	);
-	useEffect(() => {
-		const narrow = window.matchMedia('(max-width: 639px)');
-		const closePanels = () => {
-			if (narrow.matches) setPanel(null);
+	// A compact window has space for one side panel, and a cramped one for none unless you ask
+	// for it. Keep wide-window preferences intact.
+	const {split} = usePane();
+	const roomFor = useCallback(() => {
+		const width = typeof window === 'undefined' ? Infinity : window.innerWidth;
+		return {compact: width < 1150, cramped: width < (split ? MIN_SPLIT_WITH_PANEL_WIDTH : 640)};
+	}, [split]);
+	const [compact, setCompact] = useState(() => roomFor().compact);
+	const {panel, setPanel, setCramped} = useCompactPanel();
+	useLayoutEffect(() => {
+		const resize = () => {
+			const room = roomFor();
+			setCompact(room.compact);
+			setCramped(room.cramped);
 		};
-		const resize = () => setCompact(window.innerWidth < 1150);
-		narrow.addEventListener('change', closePanels);
+		resize();
 		window.addEventListener('resize', resize);
-		return () => {
-			narrow.removeEventListener('change', closePanels);
-			window.removeEventListener('resize', resize);
-		};
-	}, []);
+		return () => window.removeEventListener('resize', resize);
+	}, [roomFor, setCramped]);
 
 	const setSidebarVisible = useCallback((visible: boolean) => {
 		if (compact) return setPanel(visible ? 'sidebar' : null);
 		uiDispatch({type: 'SET_SIDEBAR_VISIBLE', visible});
-	}, [compact]);
+	}, [compact, setPanel]);
 
 	const setInspectorVisible = useCallback((visible: boolean) => {
 		if (compact) return setPanel(visible ? 'inspector' : null);
 		uiDispatch({type: 'SET_INSPECTOR_VISIBLE', visible});
-	}, [compact]);
+	}, [compact, setPanel]);
 
 	const openQuickPreview = useCallback((fileId: string) => {
 		uiDispatch({type: 'SET_QUICK_PREVIEW', fileId});
