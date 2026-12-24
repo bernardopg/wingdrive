@@ -84,7 +84,8 @@ wing network status
 wing network pair generate
 wing network pair join "<12 words>"
 wing network devices
-wing network wingdrop send <device-id> ./file
+wing network wingdrop send "iPhone" ./file
+wing network wingdrop send "iPhone" ./file --wait   # termina com o envio, com um código de saída para scripts
 wing network nearby receive --bind 192.168.1.20 --output ./file
 wing network nearby send --bind 192.168.1.10 "<invite>" ./file
 wing settings set --network-transport tailscale --tailscale-peers 100.64.0.2

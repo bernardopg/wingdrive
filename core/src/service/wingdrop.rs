@@ -497,6 +497,16 @@ pub enum WingdropError {
 	NotOffered(String),
 }
 
+/// Who agreed to a drop, and to what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Accepted {
+	ByUser,
+	/// By the user, who named a folder for it
+	IntoFolder,
+	/// By nobody, as the sender is trusted. Some space has to stay free.
+	Automatically,
+}
+
 /// Leave to write one file of an accepted drop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WriteGrant {
@@ -830,16 +840,32 @@ impl WingdropState {
 		drop_id: Uuid,
 		root: &Path,
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
-		self.accept_as(drop_id, root, false)
+		self.accept_as(drop_id, root, Accepted::ByUser)
 	}
 
-	/// [`Self::accept`]. When nobody was asked, some space has to stay free.
+	/// [`Self::accept`], into a folder the user named for this drop. Everything
+	/// goes there, also the rest of a drop that has files elsewhere.
+	pub fn accept_into(
+		&self,
+		drop_id: Uuid,
+		folder: &Path,
+	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
+		if !destination::is_writable(folder) {
+			return Err(WingdropError::Destination(format!(
+				"{} is not a folder this device can write to",
+				folder.display()
+			)));
+		}
+		self.accept_as(drop_id, folder, Accepted::IntoFolder)
+	}
+
 	fn accept_as(
 		&self,
 		drop_id: Uuid,
 		root: &Path,
-		automatic: bool,
+		how: Accepted,
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
+		let automatic = how == Accepted::Automatically;
 		let (offer, required_bytes) = {
 			let mut incoming = self.incoming.lock().unwrap();
 			let outstanding = outstanding_bytes(&incoming);
@@ -868,7 +894,10 @@ impl WingdropState {
 
 		// The lock is free meanwhile: a slow disk must not stop other drops.
 		let (sender, items) = (offer.from_device_id, &offer.items);
-		let earlier = self.history.earlier(&offer);
+		let earlier = match how {
+			Accepted::IntoFolder => Default::default(),
+			_ => self.history.earlier(&offer),
+		};
 		let reserved = reserve_all(root, items, &earlier, required_bytes);
 
 		let mut incoming = self.incoming.lock().unwrap();
@@ -1562,7 +1591,7 @@ impl WingdropState {
 	/// Accepts an offer nobody has to answer. When that fails, on a full disk
 	/// for example, the offer stays pending and the user is asked.
 	fn accept_on_arrival(&self, drop_id: Uuid, root: &Path) -> Option<AutoAccepted> {
-		match self.accept_as(drop_id, root, true) {
+		match self.accept_as(drop_id, root, Accepted::Automatically) {
 			Ok((device_id, destinations)) => Some(AutoAccepted {
 				device_id,
 				drop_id,

@@ -986,7 +986,7 @@ fn remove_lists_without_summary(dir: &Path, records: &[Record]) {
 #[cfg(test)]
 mod tests {
 	use super::super::resume::tests::{sized, Receiver};
-	use super::super::tests::{folder, offer_of};
+	use super::super::tests::{folder, offer, offer_of};
 	use super::super::{WingdropMessage, WingdropState, STOPPED_RESPONDING};
 	use super::*;
 
@@ -1381,6 +1381,36 @@ mod tests {
 		assert_eq!(here.state.clear_history(None), 2);
 		assert!(dests[0].join("a").exists());
 		assert_eq!(here.state.incoming_drops(), []);
+	}
+
+	#[test]
+	fn a_drop_goes_into_the_folder_named_for_it() {
+		let dir = tempfile::tempdir().unwrap();
+		let here = Receiver::new(dir.path());
+		let (first, dests) = here.accept(vec![folder("set", 6, 2)]);
+		here.land(&dests[0].join("a"), b"aaa");
+		let reason = Some(STOPPED_RESPONDING.to_string());
+		assert!(here.state.cancel_incoming(first, None, reason));
+
+		let mut rest = offer(vec![folder("set", 3, 1)]);
+		rest.continues = Some(first);
+		let id = rest.id;
+		here.state
+			.receive_offer(rest, here.sender, "laptop".into())
+			.unwrap();
+		let in_the_way = dir.path().join("file");
+		std::fs::write(&in_the_way, b"").unwrap();
+		for unusable in [Path::new("relative"), &in_the_way] {
+			assert!(matches!(
+				here.state.accept_into(id, unusable),
+				Err(super::super::WingdropError::Destination(_))
+			));
+		}
+
+		// The offer still waits, and does not join the files elsewhere.
+		let chosen = dir.path().join("chosen/today");
+		let (_, places) = here.state.accept_into(id, &chosen).unwrap();
+		assert_eq!(places, [chosen.join("set")]);
 	}
 
 	#[test]

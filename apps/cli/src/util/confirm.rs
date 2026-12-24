@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 use anyhow::Result;
 use wing_core::infra::action::ConfirmationRequest;
@@ -11,15 +11,28 @@ use wing_core::infra::action::ConfirmationRequest;
 /// - Also respects `WING_CLI_YES=1` environment variable to skip prompting
 /// - Otherwise returns an error ("Aborted by user") to allow early exit
 pub fn confirm_or_abort(prompt: &str, assume_yes: bool) -> Result<()> {
-	if assume_yes
-		|| std::env::var("WING_CLI_YES")
-			.map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-			.unwrap_or(false)
-	{
+	if assume_yes || agreed_by_environment() {
 		return Ok(());
 	}
 
 	confirm_with(prompt, &mut io::stdin().lock(), &mut io::stderr().lock())
+}
+
+/// As [`confirm_or_abort`], for what a script must agree to on purpose: only a
+/// person at a terminal can answer, everyone else passes `--yes`.
+pub fn confirm_on_terminal(prompt: &str, assume_yes: bool) -> Result<()> {
+	let agreed = assume_yes || agreed_by_environment();
+	anyhow::ensure!(
+		agreed || io::stdin().is_terminal(),
+		"{prompt}\nNobody can answer here. Add `--yes` to agree."
+	);
+	confirm_or_abort(prompt, agreed)
+}
+
+fn agreed_by_environment() -> bool {
+	std::env::var("WING_CLI_YES")
+		.map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+		.unwrap_or(false)
 }
 
 fn confirm_with(prompt: &str, input: &mut impl BufRead, output: &mut impl Write) -> Result<()> {

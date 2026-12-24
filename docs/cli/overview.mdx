@@ -373,9 +373,15 @@ wing devices rename "Office desktop"
 wing devices rename --slug office
 
 # Wingdrop (file sharing); relative paths are resolved from the current folder
-wing network wingdrop send <device-id> ./report.pdf ~/Pictures/trip
+wing network wingdrop send "iPhone" ./report.pdf ~/Pictures/trip
+wing network wingdrop send "iPhone" ./report.pdf --wait # Wait until it ends, see "Wingdrop in Scripts"
+wing network wingdrop list                              # What goes on and what ended, in both directions
+wing network wingdrop list --active                     # Only what goes on
 wing network wingdrop pending
 wing network wingdrop accept <drop-id>
+wing network wingdrop accept <drop-id> --to ~/Invoices  # Into another folder than the usual one
+wing network wingdrop decline <drop-id>
+wing network wingdrop cancel <drop-id>                  # In either direction
 wing network wingdrop incoming                          # Waiting, arriving and recently ended
 wing network wingdrop outgoing                          # Drops from this device, with the time left to answer
 wing network wingdrop history                           # Drops that ended, newest first, kept on this device
@@ -383,8 +389,9 @@ wing network wingdrop history <drop-id>                 # Its files, those that 
 wing network wingdrop retry <drop-id>                   # Offer again what did not arrive
 wing network wingdrop clear-history                     # Forget them; asks first, --yes to skip. Files stay
 wing network wingdrop peers                             # Which devices have permission to skip the prompt
-wing network wingdrop trust <device-id>                 # Let this device skip the prompt
-wing network wingdrop untrust <device-id>
+wing network wingdrop trusted                           # Only those
+wing network wingdrop trust "iPhone"                    # Let this device skip the prompt; asks first
+wing network wingdrop untrust "iPhone"
 
 # Remove paired device (the other device drops the pairing too, now or when it connects again)
 wing network revoke <device-id>
@@ -393,6 +400,52 @@ wing network revoke <device-id>
 `wing network sync setup` sends what the desktop's sync dialog sends: this device's ID from the
 daemon, the local library's name for a shared library, and the remote library's name when you join
 one. `wing library sync-setup` stays for scripts that already pass IDs.
+
+### Wingdrop in Scripts
+
+A device goes by its name or its ID. When two paired devices have the same name, the command stops
+and lists both with their IDs. An ID always works.
+
+`send --wait` and `retry --wait` end when the drop does. The exit code says how:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every file arrived |
+| 1 | The command failed, for example because no device has that name |
+| 2 | Wrong arguments |
+| 3 | The other device declined |
+| 4 | Nobody answered in time |
+| 5 | Someone stopped the drop, on either device |
+| 6 | The drop failed. `cause` in the JSON output says why |
+| 7 | `--timeout` passed first |
+| 130 | Interrupted with Ctrl+C |
+| 143 | Terminated |
+
+Progress goes to stderr. With `--format json`, stdout has one JSON document: the drop as it ended,
+or as it was when the wait was over.
+
+The daemon sends the files, not the command. After `--timeout`, Ctrl+C or a signal the drop goes on,
+and the message on stderr has the command that stops it. Add `--cancel-on-interrupt` to stop the drop
+in these cases. The exit code stays 7, 130 or 143. Without a daemon the command waits for one minute
+for it to come back, then it ends with 1. The drop continues when the daemon runs again.
+
+```bash
+#!/bin/sh
+# Sends last night's backup, and tries once more what did not arrive.
+drop=$(wing --format json network wingdrop send nas /backups/today --wait --timeout 2h)
+case $? in
+	0) echo "Backup delivered" ;;
+	6) wing network wingdrop retry "$(echo "$drop" | jq -r .drop_id)" --wait ;;
+	*) echo "Not delivered: $(echo "$drop" | jq -r .state)" >&2; exit 1 ;;
+esac
+```
+
+`trust` says where the files will be saved and asks for confirmation. Without a terminal, as in a
+script or `docker exec` without `-it`, it needs `--yes`.
+
+`accept --to` names a folder on the device the daemon runs on. The daemon creates the folder when it
+does not exist. When it cannot write there, or the files do not fit, the command fails and the offer
+still waits. A relative folder starts at the current folder of the shell.
 
 ### Libraries, Settings and Trash
 

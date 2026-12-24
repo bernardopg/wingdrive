@@ -527,7 +527,11 @@ async fn wingdrop_commands_render_offers_destinations_and_misses() {
 			"action:network.wingdrop.cancel.input",
 			json!({"cancelled":false}),
 		)
-		.ok("action:network.wingdrop.send.input", receipt())
+		.ok("query:network.wingdrop.outgoing", json!([]))
+		.ok(
+			"action:network.wingdrop.send.input",
+			json!({"id":TAG,"job_name":"wingdrop_send","drop_id":TAG}),
+		)
 		.start()
 		.await;
 	human(&daemon, &["wing", "network", "wingdrop", "pending"])

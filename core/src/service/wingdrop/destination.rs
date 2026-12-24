@@ -187,7 +187,7 @@ pub async fn check_destination(context: &CoreContext) -> Option<WingdropFolder> 
 /// Why a drop that still has to write `bytes` cannot land in `root`, whoever
 /// answers it. The sender hears it before it waits.
 pub(super) fn why_not(root: &Path, bytes: u64) -> Option<(WingdropCause, &'static str)> {
-	if receiving_state(root) == ReceivingState::NotWritable {
+	if !is_writable(root) {
 		return Some((
 			WingdropCause::NotWritable,
 			"This device cannot write to the folder for received files",
@@ -202,6 +202,11 @@ pub(super) fn why_not(root: &Path, bytes: u64) -> Option<(WingdropCause, &'stati
 		));
 	}
 	None
+}
+
+/// Whether files can be written to `root`, which may not exist yet.
+pub(super) fn is_writable(root: &Path) -> bool {
+	receiving_state(root) != ReceivingState::NotWritable
 }
 
 /// `root`, or the folder it will be created in.

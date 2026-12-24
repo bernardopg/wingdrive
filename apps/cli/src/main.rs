@@ -267,7 +267,17 @@ enum Commands {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> std::process::ExitCode {
+	match run().await {
+		Ok(()) => std::process::ExitCode::SUCCESS,
+		Err(error) => {
+			crate::util::exit::report(&error);
+			crate::util::exit::code_of(&error).into()
+		}
+	}
+}
+
+async fn run() -> Result<()> {
 	let cli = Cli::parse();
 	// Keep temporary transfers independent of device keys, daemon state and libraries.
 	if let Commands::Network(NetworkCmd::Nearby(cmd)) = cli.command {

@@ -255,7 +255,7 @@ pub async fn run(ctx: &Context, cmd: SettingsCmd) -> Result<()> {
 
 /// Shown until the user confirms it, wherever the CLI lists Wingdrop permissions.
 pub const REVIEW_SENDERS_NOTE: &str = "Note: the setting that accepted Wingdrops of every paired device was removed, so each device asks again. \
-	Choose devices with `wing network wingdrop trust <device-id>`; hide this note with `wing settings set --wingdrop-review-senders false`.";
+	Choose devices with `wing network wingdrop trust <device>`; hide this note with `wing settings set --wingdrop-review-senders false`.";
 
 fn print_settings(o: &AppConfigOutput) {
 	println!("data dir: {}", o.data_dir.display());

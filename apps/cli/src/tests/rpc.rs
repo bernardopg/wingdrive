@@ -6,6 +6,7 @@ mod monitors;
 mod prompts;
 mod reports;
 pub(crate) mod scripted;
+mod wingdrop;
 
 use super::*;
 use serde_json::{json, Value};
@@ -1857,18 +1858,33 @@ async fn wingdrop_trust_and_untrust_change_one_device() {
 			"device_id": TAG, "device_name": "Phone", "is_connected": true,
 			"auto_accept": auto_accept, "auto_accept_since": since,
 		});
-		let (result, req) = run(
-			&["wing", "network", "wingdrop", command, TAG],
-			OutputFormat::Human,
-			vec![
-				listing(),
-				success("action:network.wingdrop.trust.input", None, peer.clone()),
-			],
-		)
-		.await;
+		let mut args = vec!["wing", "network", "wingdrop", command, TAG];
+		let mut steps = vec![listing()];
+		// Trust says first where the files go, so it reads the device and the folder.
+		if auto_accept {
+			let mut asked = peer.clone();
+			asked["auto_accept"] = json!(false);
+			args.push("--yes");
+			steps.push(success(
+				"query:network.wingdrop.peers",
+				None,
+				json!([asked]),
+			));
+			steps.push(success(
+				"query:config.app.get",
+				None,
+				commands::app_config(json!(null)),
+			));
+		}
+		steps.push(success(
+			"action:network.wingdrop.trust.input",
+			None,
+			peer.clone(),
+		));
+		let (result, req) = run(&args, OutputFormat::Human, steps).await;
 		result.unwrap();
 		assert_eq!(
-			req[1],
+			req[req.len() - 1],
 			json!({"device_id": TAG, "auto_accept": auto_accept})
 		);
 

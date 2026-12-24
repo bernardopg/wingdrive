@@ -164,7 +164,7 @@ docker compose exec wingdrive wing status
 docker compose exec wingdrive wing network wingdrop pending
 docker compose exec wingdrive wing network wingdrop accept <drop-id>
 docker compose exec wingdrive wing network wingdrop peers
-docker compose exec wingdrive wing network wingdrop trust <device-id>
+docker compose exec wingdrive wing network wingdrop trust <device> --yes
 docker compose exec wingdrive wing settings set --wingdrop-destination /drops
 ```
 

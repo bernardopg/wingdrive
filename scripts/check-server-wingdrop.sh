@@ -163,7 +163,7 @@ wing "$shelf" network wingdrop accept "$(pending_id)" >/dev/null
 expect "a drop answered with docker exec" "$(ending by-command.bin)" "completed null"
 arrived by-command.bin
 
-wing "$shelf" network wingdrop trust "$sender_id" >/dev/null
+wing "$shelf" network wingdrop trust "$sender_id" --yes >/dev/null
 offer trusted.bin 3000000
 expect "a drop of a trusted device, with nobody there" "$(ending trusted.bin)" "completed null"
 arrived trusted.bin

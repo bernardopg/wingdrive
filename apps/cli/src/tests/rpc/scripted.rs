@@ -286,6 +286,8 @@ pub(crate) struct Captured {
 	pub stderr: String,
 	/// `None` when the command succeeded, else its error chain.
 	pub error: Option<String>,
+	/// The exit code of the command.
+	pub code: u8,
 }
 
 impl Captured {
@@ -311,6 +313,18 @@ impl Captured {
 			self.stdout
 		);
 		self
+	}
+
+	/// The one JSON document on stdout. Anything else there breaks a script.
+	pub fn json(&self) -> Value {
+		// The test harness prints its own line before the command starts.
+		let start = self
+			.stdout
+			.find(['{', '['])
+			.unwrap_or_else(|| panic!("no JSON on stdout:\n{}\n{}", self.stdout, self.stderr));
+		let (_, from) = self.stdout.split_at(start);
+		let (document, _) = from.split_once("CHILD-RESULT: ").unwrap();
+		serde_json::from_str(document).unwrap_or_else(|error| panic!("{error}:\n{document}"))
 	}
 
 	pub fn failed_with(&self, text: &str) -> &Self {
@@ -382,19 +396,28 @@ pub(crate) async fn capture_in(
 		.unwrap();
 	let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
 	let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-	let error = match stdout
-		.lines()
-		.find_map(|line| line.split_once("CHILD-RESULT: ").map(|(_, result)| result))
-	{
-		Some("ok") => None,
-		Some(error) => Some(error.trim_start_matches("error: ").to_owned()),
-		None => panic!("child did not finish:\n{stdout}\n{stderr}"),
-	};
+	let (error, code) = ending(&stdout, &stderr);
 	Captured {
 		stdout,
 		stderr,
 		error,
+		code,
 	}
+}
+
+/// The error and the exit code that `scripted_command_child` printed. A terminal ends its lines
+/// with a carriage return too.
+fn ending(stdout: &str, stderr: &str) -> (Option<String>, u8) {
+	let mut lines = stdout.lines().map(str::trim_end);
+	let result = lines
+		.find_map(|line| line.split_once("CHILD-RESULT: "))
+		.map(|(_, result)| result)
+		.unwrap_or_else(|| panic!("child did not finish:\n{stdout}\n{stderr}"));
+	let error = (result != "ok").then(|| result.trim_start_matches("error: ").to_owned());
+	let code = lines
+		.find_map(|line| line.strip_prefix("CHILD-CODE: "))
+		.map_or(0, |code| code.parse().unwrap());
+	(error, code)
 }
 
 /// Runs the command a `capture` call describes and prints how it ended.
@@ -414,7 +437,10 @@ async fn scripted_command_child() {
 	let result = run_client_command(cli.command, format, dir, None, addr).await;
 	match result {
 		Ok(()) => println!("CHILD-RESULT: ok"),
-		Err(error) => println!("CHILD-RESULT: error: {error:#}"),
+		Err(error) => println!(
+			"CHILD-RESULT: error: {error:#}\nCHILD-CODE: {}",
+			crate::util::exit::code_of(&error)
+		),
 	}
 }
 
@@ -498,18 +524,11 @@ pub(crate) async fn capture_tty(
 	result
 		.unwrap_or_else(|_| panic!("terminal command timed out:\n{stdout}"))
 		.unwrap_or_else(|error| panic!("{error}:\n{stdout}"));
-	let error = match stdout.lines().find_map(|line| {
-		line.trim_end()
-			.split_once("CHILD-RESULT: ")
-			.map(|(_, result)| result)
-	}) {
-		Some("ok") => None,
-		Some(error) => Some(error.trim_start_matches("error: ").to_owned()),
-		None => panic!("child did not finish:\n{stdout}"),
-	};
+	let (error, code) = ending(&stdout, "");
 	Captured {
 		stdout,
 		stderr: String::new(),
 		error,
+		code,
 	}
 }

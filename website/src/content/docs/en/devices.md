@@ -98,8 +98,10 @@ The setup offers three actions: `share-local` (share this library), `join-remote
 Wingdrop sends files to a paired device:
 
 ```bash
-wing network wingdrop send <device-id> ./photo.jpg
+wing network wingdrop send "iPhone" ./photo.jpg
 ```
+
+Add `--wait` to end the command with the transfer. The [exit code](https://github.com/bernardopg/wingdrive/blob/main/docs/cli/overview.mdx#wingdrop-in-scripts) says whether the files arrived. When two devices have the same name, the command lists their IDs. Use the ID instead of the name.
 
 ### Send from the desktop or the browser
 
@@ -118,6 +120,7 @@ For a headless receiver, list the offers and accept only the matching ID.
 ```bash
 wing network wingdrop pending
 wing network wingdrop accept <drop-id>
+wing network wingdrop accept <drop-id> --to ~/Invoices   # this transfer only
 wing network wingdrop incoming
 ```
 
@@ -145,8 +148,8 @@ On the **receiving** device, enable automatic acceptance only for devices you co
 
 ```bash
 wing network wingdrop peers
-wing network wingdrop trust <device-id>
-wing network wingdrop untrust <device-id>
+wing network wingdrop trust "iPhone"
+wing network wingdrop untrust "iPhone"
 ```
 
 Versions up to 3.17 also had an option to accept files from every paired device. Later versions remove it and trust nobody in its place. If you had it on, WingDrive tells you once, and each device asks until you trust it.

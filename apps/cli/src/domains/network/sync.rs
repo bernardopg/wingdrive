@@ -161,20 +161,7 @@ pub async fn resolve_device(ctx: &Context, wanted: &str) -> Result<PairedDeviceI
 			connected_only: false
 		}
 	);
-	pick_device(out.devices, wanted)
-}
-
-pub fn pick_device(devices: Vec<PairedDeviceInfo>, wanted: &str) -> Result<PairedDeviceInfo> {
-	let id = Uuid::parse_str(wanted).ok();
-	let mut matches: Vec<PairedDeviceInfo> = devices
-		.into_iter()
-		.filter(|d| Some(d.id) == id || d.name.eq_ignore_ascii_case(wanted))
-		.collect();
-	match matches.len() {
-		0 => bail!("No paired device matches '{wanted}'. See `wing network devices`."),
-		1 => Ok(matches.remove(0)),
-		n => bail!("{n} paired devices are named '{wanted}'. Use the device ID instead."),
-	}
+	super::device::pick(&out.devices, wanted)
 }
 
 /// Picks a local library by ID or name, or the current library when none is given.
@@ -313,27 +300,6 @@ mod tests {
 			named.action,
 			LibrarySyncAction::ShareLocalLibrary { ref library_name } if library_name == "Shared"
 		));
-	}
-
-	#[test]
-	fn device_lookup_takes_an_id_or_a_name() {
-		let phone = device("iPhone");
-		let id = phone.id;
-		let devices = vec![phone, device("Laptop")];
-		assert_eq!(pick_device(devices.clone(), "iphone").unwrap().id, id);
-		assert_eq!(
-			pick_device(devices.clone(), &id.to_string()).unwrap().id,
-			id
-		);
-		assert!(pick_device(devices.clone(), "tablet")
-			.unwrap_err()
-			.to_string()
-			.contains("No paired device"));
-		let twins = vec![device("Phone"), device("phone")];
-		assert!(pick_device(twins, "PHONE")
-			.unwrap_err()
-			.to_string()
-			.contains("Use the device ID"));
 	}
 
 	#[test]

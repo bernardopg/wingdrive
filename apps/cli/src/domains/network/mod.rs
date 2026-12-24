@@ -1,7 +1,9 @@
 mod args;
+mod device;
 mod health;
 pub mod nearby;
 pub mod sync;
+mod wait;
 
 pub use args::PairCmd;
 
@@ -11,7 +13,6 @@ use clap::Subcommand;
 use crate::util::prelude::*;
 
 use crate::context::Context;
-use wing_core::infra::job::handle::JobReceipt;
 use wing_core::ops::config::app::{get::AppConfigOutput, GetAppConfigQueryInput};
 use wing_core::ops::network::{
 	devices::{output::ListPairedDevicesOutput, query::ListPairedDevicesInput},
@@ -35,7 +36,7 @@ use wing_core::ops::network::{
 		WingdropClearHistoryOutput, WingdropHistoryFilesInput, WingdropHistoryInput,
 		WingdropIncomingInput, WingdropOutgoingInput, WingdropPeer, WingdropPeersInput,
 		WingdropPendingInput, WingdropRespondInput, WingdropRespondOutput, WingdropRetryInput,
-		WingdropRetryOutput, WingdropSendInput, WingdropTrustInput,
+		WingdropRetryOutput, WingdropSendOutput, WingdropTrustInput,
 	},
 	DeviceRevokeInput,
 };
@@ -50,8 +51,9 @@ use wing_core::service::wingdrop::{
 };
 
 use self::args::*;
+use self::wait::{Sent, Wait};
 use crate::domains::settings::REVIEW_SENDERS_NOTE;
-use crate::util::confirm::confirm_or_abort;
+use crate::util::confirm::{confirm_on_terminal, confirm_or_abort};
 
 #[derive(Subcommand, Debug)]
 pub enum NetworkCmd {
@@ -335,10 +337,43 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 	match cmd {
 		WingdropCmd::Send(args) => {
-			let out: JobReceipt = execute_action!(ctx, WingdropSendInput::from(args));
-			print_output!(ctx, &out, |o: &JobReceipt| {
+			let device_id = device::find_id(ctx, &args.device).await?;
+			let wait = Wait::new(ctx, args.wait.clone()).await?;
+			let out: WingdropSendOutput = execute_action!(ctx, args.into_input(device_id));
+			if let Some(wait) = wait {
+				let sent = Sent {
+					drop_id: out.drop_id,
+					job_id: out.id.0,
+				};
+				return wait.follow(ctx, sent).await;
+			}
+			print_output!(ctx, &out, |o: &WingdropSendOutput| {
 				println!("Offer sent; the transfer starts once the device accepts.");
-				println!("Job: {} (follow it with `wing job info {}`)", o.id, o.id);
+				println!(
+					"Drop: {}\nJob: {} (follow it with `wing job info {}`)",
+					o.drop_id, o.id, o.id
+				);
+			});
+		}
+		WingdropCmd::List(args) => {
+			let drops = list_drops(ctx, &args).await?;
+			print_output!(ctx, &drops, |drops: &DropList| {
+				if drops.incoming.is_empty() && drops.outgoing.is_empty() && drops.ended.is_empty()
+				{
+					println!("No drops.");
+				}
+				for drop in &drops.incoming {
+					println!("{}", describe_drop(drop));
+				}
+				for drop in &drops.outgoing {
+					println!("{}", describe_sent(drop));
+				}
+				for entry in &drops.ended {
+					println!("{}", describe_ended(entry));
+				}
+				if drops.older {
+					println!("There are older drops. Raise `--limit` to see them.");
+				}
 			});
 		}
 		WingdropCmd::Pending => {
@@ -362,18 +397,26 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				}
 			});
 		}
-		WingdropCmd::Accept { drop_id } | WingdropCmd::Decline { drop_id } => {
-			let accept = matches!(cmd, WingdropCmd::Accept { .. });
+		WingdropCmd::Accept(args) => {
 			let out: WingdropRespondOutput =
-				execute_core_action!(ctx, WingdropRespondInput { drop_id, accept });
+				execute_core_action!(ctx, WingdropRespondInput::from(args));
 			print_output!(ctx, &out, |o: &WingdropRespondOutput| {
-				if accept {
-					for destination in &o.destinations {
-						println!("Receiving into {destination}");
-					}
-				} else {
-					println!("Declined.");
+				for destination in &o.destinations {
+					println!("Receiving into {destination}");
 				}
+			});
+		}
+		WingdropCmd::Decline { drop_id } => {
+			let out: WingdropRespondOutput = execute_core_action!(
+				ctx,
+				WingdropRespondInput {
+					drop_id,
+					accept: false,
+					destination: None,
+				}
+			);
+			print_output!(ctx, &out, |_: &WingdropRespondOutput| {
+				println!("Declined.");
 			});
 		}
 		WingdropCmd::Incoming => {
@@ -419,8 +462,18 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				});
 			}
 			None => {
-				let page: WingdropHistoryPage =
-					execute_core_query!(ctx, WingdropHistoryInput::from(&args));
+				let device_id = match &args.device {
+					Some(device) => Some(device::find_id(ctx, device).await?),
+					None => None,
+				};
+				let page: WingdropHistoryPage = execute_core_query!(
+					ctx,
+					WingdropHistoryInput {
+						device_id,
+						before: args.before,
+						limit: Some(args.limit),
+					}
+				);
 				print_output!(ctx, &page, |page: &WingdropHistoryPage| {
 					if page.entries.is_empty() {
 						println!("No drops.");
@@ -446,15 +499,29 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				println!("Removed {} from the history.", count(o.removed, "drop"));
 			});
 		}
-		WingdropCmd::Retry { drop_id } => {
+		WingdropCmd::Retry { drop_id, wait } => {
+			let wait = Wait::new(ctx, wait).await?;
 			let out: WingdropRetryOutput = execute_action!(ctx, WingdropRetryInput { drop_id });
+			let gone = (out.gone_files > 0).then(|| {
+				format!(
+					"Not sent, because they are not on this device any more: {}",
+					count(out.gone_files, "file")
+				)
+			});
+			if let Some(wait) = wait {
+				if let Some(gone) = gone {
+					eprintln!("{gone}");
+				}
+				let sent = Sent {
+					drop_id: out.drop_id,
+					job_id: out.job.id.0,
+				};
+				return wait.follow(ctx, sent).await;
+			}
 			print_output!(ctx, &out, |o: &WingdropRetryOutput| {
 				println!("Offer sent; the transfer starts once the device accepts.");
-				if o.gone_files > 0 {
-					println!(
-						"Not sent, because they are not on this device any more: {}",
-						count(o.gone_files, "file")
-					);
+				if let Some(gone) = gone {
+					println!("{gone}");
 				}
 				println!(
 					"Drop: {}\nJob: {} (follow it with `wing job info {}`)",
@@ -477,22 +544,51 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				}
 			});
 		}
-		WingdropCmd::Trust { device_id } | WingdropCmd::Untrust { device_id } => {
-			let auto_accept = matches!(cmd, WingdropCmd::Trust { .. });
-			let peer: WingdropPeer = execute_core_action!(
-				ctx,
-				WingdropTrustInput {
-					device_id,
-					auto_accept
+		WingdropCmd::Trusted => {
+			let mut peers: Vec<WingdropPeer> = execute_core_query!(ctx, WingdropPeersInput);
+			peers.retain(|peer| peer.auto_accept);
+			print_output!(ctx, &peers, |peers: &Vec<WingdropPeer>| {
+				if peers.is_empty() {
+					println!("Every device has to ask.");
 				}
-			);
-			print_output!(ctx, &peer, |peer: &WingdropPeer| {
-				println!("{}", describe_permission_change(peer));
+				for peer in peers {
+					println!("{}", describe_peer(peer));
+				}
 			});
 		}
+		WingdropCmd::Trust { device, yes } => {
+			let peer = device::find(ctx, &device).await?;
+			if !peer.auto_accept {
+				let config: AppConfigOutput = execute_core_query!(ctx, GetAppConfigQueryInput);
+				confirm_on_terminal(
+					&format!(
+						"Files from {} will be saved in {} without asking, until you run `untrust` or unpair the devices. Continue?",
+						peer.device_name,
+						config.wingdrop.effective_destination.display()
+					),
+					yes,
+				)?;
+			}
+			set_trust(ctx, peer.device_id, true).await?;
+		}
+		WingdropCmd::Untrust { device } => {
+			let device_id = device::find_id(ctx, &device).await?;
+			set_trust(ctx, device_id, false).await?;
+		}
 		WingdropCmd::Cancel { drop_id } => {
-			let out: WingdropCancelOutput =
+			let mut out: WingdropCancelOutput =
 				execute_core_action!(ctx, WingdropCancelInput { drop_id });
+			if !out.cancelled {
+				let sending: Vec<WingdropOutgoing> =
+					execute_core_query!(ctx, WingdropOutgoingInput);
+				let job = sending
+					.iter()
+					.find(|drop| drop.drop_id == drop_id && drop.state.is_active());
+				if let Some(drop) = job {
+					wait::cancel_job(ctx, drop.job_id).await?;
+					out.cancelled = true;
+				}
+			}
 			print_output!(ctx, &out, |o: &WingdropCancelOutput| {
 				println!(
 					"{}",
@@ -505,6 +601,63 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 			});
 		}
 	}
+	Ok(())
+}
+
+/// What goes on in both directions, and what ended.
+#[derive(Debug, serde::Serialize)]
+struct DropList {
+	incoming: Vec<WingdropIncoming>,
+	outgoing: Vec<WingdropOutgoing>,
+	ended: Vec<WingdropHistoryEntry>,
+	/// Whether more drops ended than `ended` has
+	older: bool,
+}
+
+async fn list_drops(ctx: &Context, args: &WingdropListArgs) -> Result<DropList> {
+	let mut incoming: Vec<WingdropIncoming> = execute_core_query!(ctx, WingdropIncomingInput);
+	incoming.retain(|drop| {
+		matches!(
+			drop.state,
+			WingdropIncomingState::Pending
+				| WingdropIncomingState::Receiving
+				| WingdropIncomingState::Paused
+		)
+	});
+	let mut outgoing: Vec<WingdropOutgoing> = execute_core_query!(ctx, WingdropOutgoingInput);
+	outgoing.retain(|drop| drop.state.is_active());
+	let page = if args.active {
+		WingdropHistoryPage::default()
+	} else {
+		let input = WingdropHistoryInput {
+			limit: Some(args.limit),
+			..Default::default()
+		};
+		execute_core_query!(ctx, input)
+	};
+	// Those that ended between the questions are listed once.
+	let ended = |id| page.entries.iter().any(|entry| entry.drop_id == id);
+	incoming.retain(|drop| !ended(drop.offer.id));
+	outgoing.retain(|drop| !ended(drop.drop_id));
+	Ok(DropList {
+		incoming,
+		outgoing,
+		older: page.next.is_some(),
+		ended: page.entries,
+	})
+}
+
+async fn set_trust(ctx: &Context, device_id: uuid::Uuid, auto_accept: bool) -> Result<()> {
+	let peer: WingdropPeer = execute_core_action!(
+		ctx,
+		WingdropTrustInput {
+			device_id,
+			auto_accept
+		}
+	);
+	print_output!(ctx, &peer, |peer: &WingdropPeer| {
+		println!("{}", describe_permission_change(peer));
+	});
 	Ok(())
 }
 
@@ -582,10 +735,7 @@ fn describe_sent(drop: &WingdropOutgoing) -> String {
 	let state = match (drop.state, drop.expires_at) {
 		(WingdropOutgoingState::Offering, _) => "reaching the device".to_string(),
 		(WingdropOutgoingState::Waiting, Some(until)) => {
-			let left = (until - wing_core::timestamp::Timestamp::now())
-				.whole_seconds()
-				.max(0);
-			format!("waiting for an answer, {}:{:02} left", left / 60, left % 60)
+			format!("waiting for an answer, {} left", time_left(until))
 		}
 		(WingdropOutgoingState::Waiting, None) => "waiting for an answer".to_string(),
 		(WingdropOutgoingState::Sending, _) => {
@@ -611,6 +761,13 @@ fn describe_sent(drop: &WingdropOutgoing) -> String {
 		"{}  to {}: {} files, {state}",
 		drop.drop_id, drop.device_name, drop.file_count
 	)
+}
+
+fn time_left(until: wing_core::timestamp::Timestamp) -> String {
+	let left = (until - wing_core::timestamp::Timestamp::now())
+		.whole_seconds()
+		.max(0);
+	format!("{}:{:02}", left / 60, left % 60)
 }
 
 fn count(count: u64, what: &str) -> String {

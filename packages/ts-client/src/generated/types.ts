@@ -6319,6 +6319,11 @@ export type WingdropPendingInput = null;
 export type WingdropRespondInput = {
 	drop_id: string,
 	accept: boolean,
+	/**
+	 *  The folder on the receiving device that gets the files of this drop,
+	 *  instead of the usual one. A folder that does not exist is created.
+	 */
+	destination?: string | null,
 };
 
 /**  Where accepted items will land, in offer order */
@@ -6358,6 +6363,16 @@ export type WingdropSendInput = {
 	device_id: string,
 	/**  Files and folders on this device */
 	paths: WingPath[],
+};
+
+/**
+ *  The job that sends a drop. Its fields are those of a job receipt, which is
+ *  all that older clients read.
+ */
+export type WingdropSendOutput = {
+	id: JobId,
+	job_name: string,
+	drop_id: string,
 };
 
 /**  What became of a drop, as clients see it. */
@@ -6484,7 +6499,7 @@ export type LibraryAction =
   |  { type: 'media.thumbstrip.generate'; input: GenerateThumbstripInput; output: GenerateThumbstripOutput }
   |  { type: 'metadata.set_favorite'; input: SetFavoriteInput; output: SetFavoriteOutput }
   |  { type: 'network.wingdrop.retry'; input: WingdropRetryInput; output: WingdropRetryOutput }
-  |  { type: 'network.wingdrop.send'; input: WingdropSendInput; output: JobReceipt }
+  |  { type: 'network.wingdrop.send'; input: WingdropSendInput; output: WingdropSendOutput }
   |  { type: 'search.cancel'; input: SearchCancelInput; output: SearchCancelOutput }
   |  { type: 'search.save_workspace'; input: SearchWorkspace; output: SearchWorkspaceRevision }
   |  { type: 'search.start'; input: SearchStartInput; output: SearchReceipt }
