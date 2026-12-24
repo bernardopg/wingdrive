@@ -142,8 +142,7 @@ pub enum WingdropCmd {
 	/// Let one paired device skip the prompt, until `untrust` or until the
 	/// devices are unpaired
 	Trust { device_id: Uuid },
-	/// Remove the permission of one device; the global `wingdrop-auto-accept`
-	/// setting still applies to it
+	/// Remove the permission of one device, which has to ask again
 	Untrust { device_id: Uuid },
 }
 

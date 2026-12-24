@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { AppState, Modal, Platform } from "react-native";
+import { Alert, AppState, Modal, Platform } from "react-native";
 import { FullWindowOverlay } from "react-native-screens";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -50,6 +50,7 @@ export function WingdropGate() {
 	const { data: drops } = useWingdropIncoming();
 	const { data: config } = useCoreQuery("config.app.get", null);
 	const { mutateAsync: respond } = useCoreAction("network.wingdrop.respond");
+	const { mutate: updateConfig } = useCoreAction("config.app.update");
 	const { jobs, isLoading: jobsLoading, error: jobsError } = useJobs();
 	const snoozed = useWingdropStore((state) => state.snoozed);
 	const sent = useWingdropStore((state) => state.sent);
@@ -105,6 +106,24 @@ export function WingdropGate() {
 			unsubscribe?.();
 		};
 	}, [client, queryClient, refresh]);
+
+	// The core keeps this until it is closed, so it shows once per phone, not once per start.
+	const reviewShown = useRef(false);
+	const reviewSenders = config?.wingdrop?.review_senders === true;
+	useEffect(() => {
+		if (!reviewSenders || reviewShown.current) return;
+		reviewShown.current = true;
+		const seen = () => updateConfig({ wingdrop_review_senders: false });
+		Alert.alert(
+			t("Paired devices ask again before sending files"),
+			t("WingDrive removed the option to accept files from every paired device. You can still accept them automatically, one device at a time, in each device's details."),
+			[
+				{ text: t("Keep asking"), style: "cancel", onPress: seen },
+				{ text: t("Choose devices"), onPress: () => { seen(); router.navigate("/network"); } },
+			],
+			{ cancelable: false },
+		);
+	}, [reviewSenders, router, t, updateConfig]);
 
 	const previousDrops = useRef<WingdropIncoming[] | undefined>(undefined);
 	useEffect(() => {

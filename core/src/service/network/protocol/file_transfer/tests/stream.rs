@@ -209,6 +209,75 @@ async fn an_accepted_drop_limits_its_sender_even_inside_a_location() {
 	.await;
 }
 
+#[tokio::test]
+async fn trust_lets_a_sender_write_what_it_offered_and_nothing_else() {
+	use crate::service::wingdrop::WingdropMessage;
+
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path().canonicalize().unwrap();
+	let context = crate::service::wingdrop::tests::context_receiving_in(&root);
+	let inbox = root.join("inbox");
+	std::fs::create_dir_all(&inbox).unwrap();
+	let private = inbox.join("private.txt");
+	std::fs::write(&private, "mine").unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_context(context.clone());
+	let (device_id, phone, _registry_dir) = pair(&mut handler).await;
+
+	// What the messaging handler does for a device with a grant.
+	let offer = crate::service::wingdrop::tests::offer_of("a.txt", 3);
+	let (_, auto) = context.wingdrop.handle_message(
+		device_id,
+		"phone".into(),
+		WingdropMessage::Offer(offer),
+		&context.events,
+		Some(inbox.clone()),
+	);
+	let accepted = auto.expect("a trusted sender skips the prompt");
+	let path = accepted.destinations[0].clone();
+
+	for elsewhere in [
+		private.clone(),
+		inbox.join("b.txt"),
+		inbox.join("../a.txt"),
+		root.join("a.txt"),
+	] {
+		let error = error_text(push(&handler, phone, &elsewhere, b"123", 3).await);
+		assert!(error.contains("not allowed"), "{elsewhere:?}: {error}");
+	}
+	let error = error_text(push(&handler, phone, &path, b"1234", 4).await);
+	assert!(error.contains("larger than offered"), "{error}");
+	assert!(matches!(
+		push(&handler, phone, &path, b"123", 3).await,
+		Some(FileTransferMessage::TransferFinalAck { .. })
+	));
+
+	// It can read neither the folder, nor its neighbours, nor its own file.
+	for source in [private.clone(), inbox.clone(), path.clone()] {
+		let bytes = rmp_serde::to_vec(&FileTransferMessage::PullRequest {
+			transfer_id: Uuid::new_v4(),
+			source_path: source.clone(),
+			requested_by: device_id,
+		})
+		.unwrap();
+		let mut frame = vec![0];
+		frame.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+		frame.extend_from_slice(&bytes);
+		assert!(
+			matches!(
+				exchange(&handler, phone, &frame).await,
+				Some(FileTransferMessage::PullResponse {
+					accepted: false,
+					..
+				})
+			),
+			"{source:?}"
+		);
+	}
+	assert_eq!(std::fs::read(&private).unwrap(), b"mine");
+	assert!(!root.join("a.txt").exists());
+}
+
 async fn send(stream: &mut DuplexStream, message: &FileTransferMessage) {
 	let bytes = rmp_serde::to_vec(message).unwrap();
 	stream.write_u8(0).await.unwrap();

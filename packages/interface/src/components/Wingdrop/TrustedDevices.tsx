@@ -12,7 +12,7 @@ function since(date: string | null | undefined) {
 /** One switch per paired device: save its files without asking, or ask each time. */
 export function TrustedDevices() {
 	const {t} = useTranslation('dialogs');
-	const {peers, isLoading, error, refetch, receiving, acceptsAll, saving, setTrusted} = useWingdropTrust();
+	const {peers, isLoading, error, refetch, receiving, saving, setTrusted} = useWingdropTrust();
 
 	if (!peers) {
 		return isLoading ? (
@@ -36,12 +36,11 @@ export function TrustedDevices() {
 		return <p className="text-ink-dull px-4 py-3 text-sm">{t('wingdrop.trust.empty')}</p>;
 	}
 
-	const overridden = !receiving || acceptsAll;
 	return (
 		<>
-			{overridden && (
+			{!receiving && (
 				<p role="note" className="text-status-warning px-4 py-3 text-xs leading-relaxed">
-					{t(receiving ? 'wingdrop.trust.acceptsAll' : 'wingdrop.trust.notReceiving')}
+					{t('wingdrop.trust.notReceiving')}
 				</p>
 			)}
 			<ul className="divide-app-line divide-y">
@@ -65,7 +64,7 @@ export function TrustedDevices() {
 								label={t('wingdrop.trust.switch', {name: peer.device_name})}
 								checked={peer.auto_accept}
 								// A trusted device can be revoked even while the switch has no effect.
-								disabled={saving !== null || (overridden && !peer.auto_accept)}
+								disabled={saving !== null || (!receiving && !peer.auto_accept)}
 								onChange={(value) => void setTrusted(peer, value)}
 							/>
 						</li>

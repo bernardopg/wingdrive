@@ -565,6 +565,13 @@
 			"unreachable": "Não foi possível alcançar {{name}}. Verifique se está ligado e com o WingDrive aberto.",
 			"notKept": "{{name}} não guardou os arquivos: {{reason}}"
 		},
+		"reviewSenders": {
+			"title": "Os dispositivos pareados voltam a pedir permissão",
+			"removed": "A opção “Aceitar de todos os pareados” estava ativa aqui. O WingDrive a removeu porque ela também valia para os dispositivos pareados depois.",
+			"choose": "Você ainda pode aceitar arquivos automaticamente, um dispositivo por vez. Até lá, você responde a cada transferência.",
+			"open": "Escolher dispositivos",
+			"close": "Continuar perguntando"
+		},
 		"trust": {
 			"title": "Dispositivos confiáveis",
 			"description": "Ative em um dispositivo para salvar os arquivos dele sem perguntar.",
@@ -572,7 +579,6 @@
 			"loadFailed": "Não foi possível carregar os dispositivos: {{error}}",
 			"retry": "Tentar novamente",
 			"empty": "Nenhum dispositivo pareado ainda. Pareie um para escolher se os arquivos dele precisam da sua resposta.",
-			"acceptsAll": "\"Aceitar de todos os pareados\" está ativo nas Configurações. Os arquivos são salvos sem perguntar, seja qual for a escolha aqui.",
 			"notReceiving": "Este dispositivo não está recebendo arquivos. Estas escolhas só valem depois que você ativar o recebimento.",
 			"asks": "Pergunta a cada envio",
 			"automatic": "Aceito automaticamente",

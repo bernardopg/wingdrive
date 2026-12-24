@@ -413,7 +413,7 @@ async fn library_rename_export_open_and_config() {
 	assert!(result.is_err());
 }
 
-fn app_config(token: Value) -> Value {
+pub(super) fn app_config(token: Value) -> Value {
 	json!({"version":1,"data_dir":"/data","log_level":"info","telemetry_enabled":false,
 		"preferences":{"theme":"dark","language":"pt"},
 		"job_logging":{"enabled":true,"log_directory":"job_logs","max_file_size":10,"include_debug":false,"log_ephemeral_jobs":false},
@@ -421,7 +421,7 @@ fn app_config(token: Value) -> Value {
 		"logging":{"main_filter":"info","streams":[]},
 		"proxy_pairing":{"auto_accept_vouched":true,"auto_vouch_to_all":false,"vouch_signature_max_age":300,"vouch_response_timeout":30,"vouch_queue_retry_limit":3},
 		"wingbot":{"enabled":false,"base_url":"http://localhost","auth_token":token,"default_agent_id":"main","default_sender_name":"me"},
-		"wingdrop":{"enabled":true,"auto_accept":false,"destination":null,"effective_destination":"/home/me/Wingdrop"}})
+		"wingdrop":{"enabled":true,"destination":null,"effective_destination":"/home/me/Wingdrop"}})
 }
 
 #[tokio::test]
@@ -445,6 +445,8 @@ async fn settings_show_hides_the_wingbot_token_and_set_sends_flags() {
 			"light",
 			"--recovery",
 			"true",
+			"--wingdrop-review-senders",
+			"false",
 			"--wingdrop",
 			"false",
 		],
@@ -457,6 +459,7 @@ async fn settings_show_hides_the_wingbot_token_and_set_sends_flags() {
 	.await;
 	assert_eq!(req[1]["theme"], "light");
 	assert_eq!(req[1]["wingdrop_enabled"], false);
+	assert_eq!(req[1]["wingdrop_review_senders"], false);
 	assert_eq!(req[1]["recovery_enabled"], true);
 	assert!(req[1]["wingbot_auth_token"].is_null());
 }

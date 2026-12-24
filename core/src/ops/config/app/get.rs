@@ -144,7 +144,10 @@ pub struct ProxyPairingConfigOutput {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct WingdropConfigOutput {
 	pub enabled: bool,
-	pub auto_accept: bool,
+	/// An earlier version accepted files of every paired device here. Each
+	/// device asks again, and the user has not confirmed knowing that.
+	#[serde(default)]
+	pub review_senders: bool,
 	/// The configured folder, if any
 	pub destination: Option<PathBuf>,
 	/// Where drops land now: the configured folder or the default
@@ -220,7 +223,7 @@ impl From<&AppConfig> for AppConfigOutput {
 			notifications: config.notifications,
 			wingdrop: WingdropConfigOutput {
 				enabled: config.wingdrop.enabled,
-				auto_accept: config.wingdrop.auto_accept,
+				review_senders: config.wingdrop.review_senders,
 				destination: config.wingdrop.destination.clone(),
 				effective_destination: crate::service::wingdrop::destination_root(
 					config.wingdrop.destination.as_deref(),

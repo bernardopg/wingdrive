@@ -17,7 +17,7 @@ export function TrustToggle({
 	...row
 }: {
 	peer: WingdropPeer;
-	config: Pick<WingdropConfigOutput, "enabled" | "auto_accept" | "effective_destination"> | undefined;
+	config: Pick<WingdropConfigOutput, "enabled" | "effective_destination"> | undefined;
 	isFirst?: boolean;
 	isLast?: boolean;
 }) {
@@ -36,7 +36,7 @@ export function TrustToggle({
 	};
 
 	const onValueChange = (value: boolean) => {
-		if (!config?.enabled || config.auto_accept || isPending) return;
+		if (!config?.enabled || isPending) return;
 		if (!value) {
 			void change(false);
 			return;
@@ -55,7 +55,6 @@ export function TrustToggle({
 	};
 
 	const disabled = config?.enabled === false;
-	const everyone = config?.auto_accept === true;
 	return (
 		<SettingsToggle
 			{...row}
@@ -63,12 +62,10 @@ export function TrustToggle({
 			description={
 				disabled
 					? "Receiving with Wingdrop is off in Settings"
-					: everyone
-						? "On for every paired device in Settings"
-						: "Save files from this device without asking"
+					: "Save files from this device without asking"
 			}
-			value={!disabled && (everyone || peer.auto_accept)}
-			disabled={!config || disabled || everyone || isPending}
+			value={!disabled && peer.auto_accept}
+			disabled={!config || disabled || isPending}
 			onValueChange={onValueChange}
 		/>
 	);

@@ -80,26 +80,17 @@ describe("Settings screen", () => {
 		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { language: "pt" }, expect.any(Object));
 	});
 
-	test("receiving with Wingdrop turns off at once, and accepting from everyone needs a confirmation", async () => {
-		const wingdrop = { enabled: true, auto_accept: false, effective_destination: "/data/app/Wingdrop" };
+	test("receiving with Wingdrop turns off at once", async () => {
+		const wingdrop = { enabled: true, review_senders: false, effective_destination: "/data/app/Wingdrop" };
 		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop } });
 		await showSettings();
 		expect(screen.text()).toContain("/data/app/Wingdrop");
 		await screen.toggle("Receive files with Wingdrop");
 		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { wingdrop_enabled: false }, expect.any(Object));
-		mutate.mockClear();
-		await screen.toggle("Accept from every paired device");
-		expect(mutate).not.toHaveBeenCalled();
-		await screen.confirmAlert("Turn on");
-		expect(mutate).toHaveBeenLastCalledWith("config.app.update", { wingdrop_auto_accept: true }, expect.any(Object));
-
-		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop: { ...wingdrop, enabled: false } } });
-		await showSettings();
-		expect(screen.switch("Accept from every paired device").disabled).toBe(true);
 	});
 
 	test("saves received files in Downloads only with access to it, and only when asked", async () => {
-		const wingdrop = { enabled: true, auto_accept: false, destination: null, effective_destination: "/data/app/Wingdrop" };
+		const wingdrop = { enabled: true, review_senders: false, destination: null, effective_destination: "/data/app/Wingdrop" };
 		queries.set("config.app.get", { data: { services: {}, preferences: {}, wingdrop } });
 		nativeModule.hasAllFilesAccess.mockReturnValue(false);
 		await showSettings();

@@ -106,8 +106,6 @@ export function useWingdropTrust() {
 		refetch,
 		/** False when offers are refused altogether, so trust has no effect. */
 		receiving: config?.enabled ?? true,
-		/** True when the global switch accepts from every paired device. */
-		acceptsAll: config?.auto_accept ?? false,
 		/** Device whose switch is being saved. */
 		saving,
 		save,

@@ -64,8 +64,16 @@ const MAX_NAME_BYTES: usize = 255;
 const MAX_INCOMING_PER_DEVICE: usize = 64;
 const MAX_INCOMING: usize = 256;
 
-/// Most items all tracked drops may list together.
+/// Most items all tracked drops may list together, and those of one device.
 const MAX_INCOMING_ITEMS: usize = 5 * MAX_ITEMS;
+const MAX_INCOMING_ITEMS_PER_DEVICE: usize = 2 * MAX_ITEMS;
+
+/// Most bytes the waiting and arriving drops of one device may announce.
+const MAX_INCOMING_BYTES_PER_DEVICE: u64 = 16 << 40;
+
+/// Free space a drop has to leave when nobody is asked. A trusted device
+/// cannot fill the disk by itself; a larger drop waits for an answer.
+const AUTO_ACCEPT_SPARE_BYTES: u64 = 1 << 30;
 
 /// How many ended drops are remembered, and how many items each keeps.
 const MAX_ENDED: usize = 50;
@@ -496,12 +504,19 @@ impl WingdropState {
 				invalid("duplicate drop id")
 			};
 		}
-		let from_device = incoming
+		let (mut drops, mut device_items, mut device_bytes) = (0, 0, 0u64);
+		for drop in incoming
 			.values()
 			.filter(|drop| drop.offer.from_device_id == from_device_id)
-			.count();
+		{
+			drops += 1;
+			device_items += drop.offer.items.len();
+			device_bytes = device_bytes.saturating_add(drop.offer.total_bytes);
+		}
 		let items: usize = incoming.values().map(|drop| drop.offer.items.len()).sum();
-		if from_device >= MAX_INCOMING_PER_DEVICE
+		if drops >= MAX_INCOMING_PER_DEVICE
+			|| device_items + offer.items.len() > MAX_INCOMING_ITEMS_PER_DEVICE
+			|| device_bytes.saturating_add(total_bytes) > MAX_INCOMING_BYTES_PER_DEVICE
 			|| incoming.len() >= MAX_INCOMING
 			|| items + offer.items.len() > MAX_INCOMING_ITEMS
 		{
@@ -586,6 +601,16 @@ impl WingdropState {
 		drop_id: Uuid,
 		root: &Path,
 	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
+		self.accept_leaving(drop_id, root, 0)
+	}
+
+	/// [`Self::accept`], failing unless `spare_bytes` stay free afterwards.
+	fn accept_leaving(
+		&self,
+		drop_id: Uuid,
+		root: &Path,
+		spare_bytes: u64,
+	) -> Result<(Uuid, Vec<PathBuf>), WingdropError> {
 		let (sender, items, required_bytes) = {
 			let mut incoming = self.incoming.lock().unwrap();
 			// Other drops still have to write what they have not sent yet.
@@ -613,7 +638,10 @@ impl WingdropState {
 			(
 				drop.offer.from_device_id,
 				drop.offer.items.clone(),
-				drop.offer.total_bytes.saturating_add(outstanding),
+				drop.offer
+					.total_bytes
+					.saturating_add(outstanding)
+					.saturating_add(spare_bytes),
 			)
 		};
 
@@ -1215,7 +1243,7 @@ impl WingdropState {
 	/// Accepts an offer nobody has to answer. When that fails, on a full disk
 	/// for example, the offer stays pending and the user is asked.
 	fn accept_on_arrival(&self, drop_id: Uuid, root: &Path) -> Option<AutoAccepted> {
-		match self.accept(drop_id, root) {
+		match self.accept_leaving(drop_id, root, AUTO_ACCEPT_SPARE_BYTES) {
 			Ok((device_id, destinations)) => {
 				if let Some(drop) = self.incoming.lock().unwrap().get_mut(&drop_id) {
 					drop.offer.auto_accepted = true;
@@ -1860,6 +1888,22 @@ pub(crate) mod tests {
 		assert!(state
 			.receive_offer(offer(vec![item("a", false)]), Uuid::new_v4(), "y".into())
 			.is_ok());
+
+		// Nor with few drops that list many items or announce many bytes.
+		let state = WingdropState::new();
+		let receive = |items, from| state.receive_offer(offer(items), from, "x".into());
+		let (lists, bytes, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+		for _ in 0..MAX_INCOMING_ITEMS_PER_DEVICE / MAX_ITEMS {
+			receive(vec![item("a", false); MAX_ITEMS], lists).unwrap();
+		}
+		receive(vec![folder("a", MAX_INCOMING_BYTES_PER_DEVICE, 1)], bytes).unwrap();
+		for sender in [lists, bytes] {
+			assert_eq!(
+				receive(vec![item("a", false)], sender),
+				Err(WingdropError::TooManyDrops)
+			);
+		}
+		assert!(receive(vec![item("a", false)], other).is_ok());
 	}
 
 	#[test]
@@ -2200,6 +2244,19 @@ pub(crate) mod tests {
 		));
 		assert_eq!(state.pending_offers().len(), 1);
 
+		// Neither is a drop that would leave the disk full.
+		let free = crate::infra::fs::free_space::available_bytes(dir.path()).unwrap();
+		let mut large = item("large.bin", false);
+		large.size = free.saturating_sub(AUTO_ACCEPT_SPARE_BYTES / 2);
+		let (_, auto, _) = handle(
+			&state,
+			sender,
+			WingdropMessage::Offer(offer(vec![large])),
+			Some(dir.path().to_path_buf()),
+		);
+		assert!(auto.is_none());
+		assert!(!dir.path().join("large.bin").exists());
+
 		// Without the leave to skip it, always.
 		let (_, auto, _) = handle(
 			&state,
@@ -2219,7 +2276,10 @@ pub(crate) mod tests {
 		let state = WingdropState::new();
 		let huge = state
 			.receive_offer(
-				offer(vec![item("a", false), folder("b", u64::MAX / 2, 1)]),
+				offer(vec![
+					item("a", false),
+					folder("b", MAX_INCOMING_BYTES_PER_DEVICE - 3, 1),
+				]),
 				Uuid::new_v4(),
 				"x".into(),
 			)

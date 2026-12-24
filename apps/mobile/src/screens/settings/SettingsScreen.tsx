@@ -87,21 +87,6 @@ export function SettingsScreen() {
 			onError: (error) => Alert.alert(t("Error"), error.message),
 		});
 
-	const chooseAutoAccept = (value: boolean) => {
-		if (!value) {
-			setAppConfig({ wingdrop_auto_accept: false });
-			return;
-		}
-		Alert.alert(
-			t("Accept files automatically?"),
-			t("Files from every paired device, also ones you pair later, are saved on this phone without asking."),
-			[
-				{ text: t("Cancel"), style: "cancel" },
-				{ text: t("Turn on"), onPress: () => setAppConfig({ wingdrop_auto_accept: true }) },
-			],
-		);
-	};
-
 	const chooseDownloads = (value: boolean) => {
 		if (!value) {
 			setAppConfig({ wingdrop_destination: "" });
@@ -304,14 +289,6 @@ export function SettingsScreen() {
 						value={config?.wingdrop.enabled ?? false}
 						disabled={!config}
 						onValueChange={(value) => setAppConfig({ wingdrop_enabled: value })}
-					/>,
-					<SettingsToggle
-						key="everyone"
-						label="Accept from every paired device"
-						description="Save files without asking, whoever sends them"
-						value={config?.wingdrop.auto_accept ?? false}
-						disabled={!config?.wingdrop.enabled}
-						onValueChange={chooseAutoAccept}
 					/>,
 					...(Platform.OS === "android"
 						? [

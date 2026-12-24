@@ -274,8 +274,7 @@ pub struct WingdropPeer {
 	pub device_id: Uuid,
 	pub device_name: String,
 	pub is_connected: bool,
-	/// Whether offers of this device are accepted without asking. The
-	/// `wingdrop_auto_accept` setting covers every device regardless.
+	/// Whether offers of this device are accepted without asking
 	pub auto_accept: bool,
 	pub auto_accept_since: Option<crate::timestamp::Timestamp>,
 }

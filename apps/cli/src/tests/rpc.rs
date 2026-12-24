@@ -1857,12 +1857,16 @@ async fn wingdrop_trust_and_untrust_change_one_device() {
 			json!({"device_id": TAG, "auto_accept": auto_accept})
 		);
 
+		let mut review = commands::app_config(json!(null));
+		review["wingdrop"]["review_senders"] = json!(auto_accept);
+
 		let (result, _) = run(
 			&["wing", "network", "wingdrop", "peers"],
 			OutputFormat::Human,
 			vec![
 				listing(),
 				success("query:network.wingdrop.peers", None, json!([peer])),
+				success("query:config.app.get", None, review.clone()),
 			],
 		)
 		.await;

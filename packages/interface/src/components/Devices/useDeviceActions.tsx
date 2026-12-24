@@ -21,7 +21,7 @@ export function useDeviceActions() {
 	const platform = usePlatform();
 	const webMenu = useWebContextMenuController();
 	const {sendTo} = useWingdrop();
-	const {peers, receiving, acceptsAll, setTrusted} = useWingdropTrust();
+	const {peers, receiving, setTrusted} = useWingdropTrust();
 	const revoke = useCoreMutation('network.device.revoke');
 
 	const sendFiles = async (device: Device) => {
@@ -83,7 +83,7 @@ export function useDeviceActions() {
 				label: t('devices.askBeforeAccepting'),
 				onClick: () => void setTrusted(peer, false)
 			});
-		} else if (peer && receiving && !acceptsAll) {
+		} else if (peer && receiving) {
 			menu.push({
 				icon: ShieldCheck,
 				label: t('devices.acceptAutomatically'),

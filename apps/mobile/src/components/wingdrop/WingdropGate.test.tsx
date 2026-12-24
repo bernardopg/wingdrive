@@ -2,9 +2,9 @@ import { act } from "react";
 import { describe, expect, spyOn, test } from "bun:test";
 import type { Event, JobOutput, WingdropIncoming } from "@wingdrive/ts-client/generated/types";
 import { DEFAULT_NOTIFICATIONS } from "@wingdrive/ts-client";
-import { announce, changeAppState, platform, router, screen, screenQueryClient } from "../../__fixtures__/screenTest";
+import { alert, announce, changeAppState, platform, router, screen, screenQueryClient } from "../../__fixtures__/screenTest";
 import {
-	jobsData, mutateAsync, queries, registerScreenTest, subscribeFiltered, unsubscribe,
+	jobsData, mutate, mutateAsync, queries, registerScreenTest, subscribeFiltered, unsubscribe,
 } from "../../__fixtures__/screenClient";
 import { nativeModule } from "../../__fixtures__/nativeModule";
 import { diskFiles } from "../../__fixtures__/fileSystem";
@@ -32,6 +32,20 @@ function emit(event: Event) {
 function watchRefreshes() {
 	return spyOn(screenQueryClient, "invalidateQueries");
 }
+
+describe("Removed switch for every device", () => {
+	test("says once that every device asks again and trusts nobody", async () => {
+		queries.set("config.app.get", { data: { wingdrop: { review_senders: true, effective_destination: "/data" } } });
+		await show();
+		await show();
+		expect(alert).toHaveBeenCalledTimes(1);
+		expect(mutate).not.toHaveBeenCalled();
+		await screen.confirmAlert("Choose devices");
+		expect(mutate).toHaveBeenCalledWith("config.app.update", { wingdrop_review_senders: false }, undefined);
+		expect(router.navigate).toHaveBeenCalledWith("/network");
+		expect(mutateAsync).not.toHaveBeenCalled();
+	});
+});
 
 describe("Wingdrop offers", () => {
 	test("keeps offers actionable when the event subscription fails", async () => {

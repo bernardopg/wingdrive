@@ -266,13 +266,10 @@
 		"wingdropDescription": "Paired devices can offer you files. Accepted files land in the folder below.",
 		"wingdropEnabled": "Receive files",
 		"wingdropEnabledHint": "Let paired devices offer files to this device",
-		"wingdropAutoAccept": "Accept from every paired device",
-		"wingdropAutoAcceptHint": "Save files from any paired device without asking",
 		"wingdropFolder": "Folder",
 		"wingdropFolderHint": "Where received files are saved. Leave empty for Downloads.",
 		"wingdropChoose": "Choose…",
 		"wingdropChooseFailed": "Could not open the folder picker: {{error}}",
-		"wingdropAutoAcceptWarning": "Any paired device, including ones you pair later, can save files here without asking. To choose device by device, turn this off and use the list below.",
 		"wingdropTrust": "Devices you trust",
 		"wingdropTrustDescription": "Choose the paired devices whose Wingdrop files are saved without asking. All are off until you turn them on."
 	},

@@ -10,6 +10,7 @@ import {useAnnounce} from '../../hooks/useNotificationSettings';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
 import {TrustWarning, useWingdropTrust} from './useWingdropTrust';
+import {useReviewSendersNotice} from './useReviewSendersNotice';
 import {cancelReason} from './wingdropErrors';
 
 /** Drops answered or ended elsewhere; their prompt closes without declining. */
@@ -38,6 +39,7 @@ export function WingdropOffers() {
 	const client = useWingDriveClient();
 	const platform = usePlatform();
 	const announce = useAnnounce();
+	useReviewSendersNotice();
 	const [poll, setPoll] = useState(false);
 	const pending = useCoreQuery(
 		{type: 'network.wingdrop.pending', input: null},
@@ -206,7 +208,7 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 	const form = useForm();
 	const respond = useCoreMutation('network.wingdrop.respond');
 	const answered = useRef(false);
-	const {peers, acceptsAll, save} = useWingdropTrust();
+	const {peers, save} = useWingdropTrust();
 	const [trust, setTrust] = useState(false);
 	const {offer} = props;
 
@@ -234,7 +236,7 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 	const shownItems = offer.items.slice(0, 5);
 	// Only a paired device this daemon can trust, and that is not trusted yet.
 	const canTrust =
-		!acceptsAll && !!peers?.some((peer) => peer.device_id === offer.from_device_id && !peer.auto_accept);
+		!!peers?.some((peer) => peer.device_id === offer.from_device_id && !peer.auto_accept);
 	return (
 		<Dialog
 			dialog={dialog}

@@ -49,7 +49,7 @@ async function openMenu(overrides: Partial<Device> = {}, answers: Record<string,
 		'query:network.wingdrop.peers': [
 			{device_id: 'phone', device_name: 'Phone', is_connected: true, auto_accept: autoAccept, auto_accept_since: null}
 		],
-		'query:config.app.get': {wingdrop: {enabled: true, auto_accept: false}},
+		'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}},
 		'action:network.wingdrop.trust.input': {},
 		[REVOKE]: {revoked: true, peer_notified: true},
 		[SEND]: {id: 'job-1'},

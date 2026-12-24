@@ -1031,21 +1031,17 @@ impl MessagingProtocolHandler {
 			if !config.enabled {
 				return Err("This device is not accepting Wingdrop files");
 			}
-			let mut skip_prompt = config.auto_accept;
-			if !skip_prompt {
-				match context.wingdrop.trust.read(&context.key_manager).await {
-					Ok(grants) => {
-						skip_prompt = grants.since(&peer).is_some();
-						trusted = Some(grants);
-					}
-					Err(error) => {
-						tracing::warn!(%device_id, %error, "Could not read the Wingdrop trust list; asking the user")
-					}
+			match context.wingdrop.trust.read(&context.key_manager).await {
+				Ok(grants) => {
+					auto_accept = grants.since(&peer).map(|_| {
+						wingdrop::destination_root(config.destination.as_deref(), &context.data_dir)
+					});
+					trusted = Some(grants);
+				}
+				Err(error) => {
+					tracing::warn!(%device_id, %error, "Could not read the Wingdrop trust list; asking the user")
 				}
 			}
-			auto_accept = skip_prompt.then(|| {
-				wingdrop::destination_root(config.destination.as_deref(), &context.data_dir)
-			});
 		}
 
 		let (state, events) = (context.wingdrop.clone(), context.events.clone());
@@ -1719,6 +1715,13 @@ mod tests {
 			let drop = drops.iter().find(|drop| drop.offer.id == id).unwrap();
 			drop.offer.auto_accepted
 		};
+
+		// The switch of 3.17 for every device gives nobody leave.
+		let settings = context.data_dir.join("wingdrive.json");
+		let mut saved: serde_json::Value =
+			serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+		saved["wingdrop"]["auto_accept"] = true.into();
+		std::fs::write(&settings, saved.to_string()).unwrap();
 
 		let (first, reply) = offer(&peer, "first.txt").await;
 		assert!(matches!(

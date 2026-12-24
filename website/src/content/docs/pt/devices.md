@@ -102,7 +102,7 @@ wing network wingdrop incoming
 
 ### Confiar em um remetente
 
-No dispositivo que **recebe** os arquivos, habilite a aceitação automática apenas para aparelhos sob seu controle. Quem usar o aparelho autorizado poderá salvar arquivos sem confirmação. Deixe a aceitação automática global desativada para que os demais dispositivos continuem pedindo permissão. Use o comando correspondente para consultar a política, conceder permissão ou revogá-la.
+No dispositivo que **recebe** os arquivos, habilite a aceitação automática apenas para aparelhos sob seu controle. Quem usar o aparelho autorizado poderá salvar arquivos sem confirmação. Os demais remetentes continuam pedindo permissão. Use o comando correspondente para consultar a política, conceder permissão ou revogá-la.
 
 ```bash
 wing network wingdrop peers
@@ -110,7 +110,7 @@ wing network wingdrop trust <id-do-dispositivo>
 wing network wingdrop untrust <id-do-dispositivo>
 ```
 
-Confira a opção `wingdrop-auto-accept` com `wing settings show`. Se estiver ativa, todos os dispositivos emparelhados podem enviar sem confirmação, mesmo depois de `untrust`. Para exigir a autorização individual, execute `wing settings set --wingdrop-auto-accept false`.
+As versões até a 3.17 também tinham uma opção para aceitar arquivos de todos os dispositivos emparelhados. As versões seguintes a removem e não autorizam ninguém no lugar dela. Se a opção estava ativa, o WingDrive avisa uma vez, e cada dispositivo pede permissão até você autorizá-lo.
 
 A revogação vale para as próximas ofertas. Cancele separadamente as transferências em andamento. Um novo emparelhamento exige nova autorização. Os convites avulsos pela rede local continuam exigindo confirmação.
 

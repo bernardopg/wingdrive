@@ -266,13 +266,10 @@
 		"wingdropDescription": "Dispositivos pareados podem oferecer arquivos a você. Os aceitos vão para a pasta abaixo.",
 		"wingdropEnabled": "Receber arquivos",
 		"wingdropEnabledHint": "Permitir que dispositivos pareados ofereçam arquivos a este",
-		"wingdropAutoAccept": "Aceitar de todos os pareados",
-		"wingdropAutoAcceptHint": "Salvar sem perguntar os arquivos de qualquer dispositivo pareado",
 		"wingdropFolder": "Pasta",
 		"wingdropFolderHint": "Onde os arquivos recebidos são salvos. Deixe vazio para usar Downloads.",
 		"wingdropChoose": "Escolher…",
 		"wingdropChooseFailed": "Não foi possível abrir o seletor de pastas: {{error}}",
-		"wingdropAutoAcceptWarning": "Qualquer dispositivo pareado, inclusive os que você parear depois, pode salvar arquivos aqui sem perguntar. Para escolher um por um, desative isto e use a lista abaixo.",
 		"wingdropTrust": "Dispositivos confiáveis",
 		"wingdropTrustDescription": "Escolha os dispositivos pareados cujos arquivos do Wingdrop são salvos sem perguntar. Todos começam desativados."
 	},

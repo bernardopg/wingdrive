@@ -198,8 +198,15 @@ impl Default for AdapterUpdatesConfig {
 pub struct WingdropConfig {
 	/// Whether paired devices may offer files at all
 	pub enabled: bool,
-	/// Accept offers from paired devices without asking
-	pub auto_accept: bool,
+	/// Until 3.17 this accepted offers of every paired device. It has no effect
+	/// and is turned off when the settings load. It stays in the file so that
+	/// 3.17, which requires it, can still read the settings.
+	#[serde(default)]
+	auto_accept: bool,
+	/// The switch above was on, and nobody confirmed yet that every device asks
+	/// again
+	#[serde(default)]
+	pub review_senders: bool,
 	/// Folder that receives drops; Downloads when unset
 	pub destination: Option<PathBuf>,
 }
@@ -209,8 +216,20 @@ impl Default for WingdropConfig {
 		Self {
 			enabled: true,
 			auto_accept: false,
+			review_senders: false,
 			destination: None,
 		}
+	}
+}
+
+impl WingdropConfig {
+	/// Turns off the switch that accepted every paired device. Nobody becomes
+	/// trusted in its place: the user chooses each device. Returns whether it
+	/// was on.
+	fn retire_auto_accept(&mut self) -> bool {
+		let was_on = std::mem::take(&mut self.auto_accept);
+		self.review_senders |= was_on;
+		was_on
 	}
 }
 
@@ -443,6 +462,12 @@ impl AppConfig {
 					Self::target_version()
 				);
 				config.migrate()?;
+				config.save()?;
+			}
+
+			// Not tied to a version: 3.17 can turn it on again after a downgrade.
+			if config.wingdrop.retire_auto_accept() {
+				warn!("Accepting Wingdrops of every paired device was removed; each device asks again until you trust it");
 				config.save()?;
 			}
 
@@ -697,6 +722,51 @@ mod tests {
 			serde_json::from_slice(&fs::read(data_dir.join("wingdrive.json")).unwrap()).unwrap();
 		assert!(saved.get("spacebot").is_none());
 		assert_eq!(saved["wingbot"]["enabled"], true);
+	}
+
+	#[test]
+	fn the_global_wingdrop_switch_turns_off_and_leaves_a_notice() {
+		let root = tempfile::tempdir().unwrap();
+		let data_dir = root.path().to_path_buf();
+		let path = data_dir.join("wingdrive.json");
+		let written_by_3_17 = |auto_accept: bool| {
+			let mut json =
+				serde_json::to_value(AppConfig::default_with_dir(data_dir.clone())).unwrap();
+			json["wingdrop"] = serde_json::json!({
+				"enabled": true, "auto_accept": auto_accept, "destination": "/srv/drops",
+			});
+			fs::write(&path, json.to_string()).unwrap();
+		};
+		let saved = || -> serde_json::Value {
+			serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap()
+				["wingdrop"]
+				.clone()
+		};
+
+		written_by_3_17(false);
+		assert!(
+			!AppConfig::load_from(&data_dir)
+				.unwrap()
+				.wingdrop
+				.review_senders
+		);
+
+		written_by_3_17(true);
+		let mut config = AppConfig::load_from(&data_dir).unwrap();
+		assert!(config.wingdrop.review_senders && config.wingdrop.enabled);
+		assert_eq!(config.wingdrop.destination, Some("/srv/drops".into()));
+		// 3.17 cannot read the file without the old key.
+		assert_eq!(saved()["auto_accept"], false);
+		assert_eq!(saved()["review_senders"], true);
+
+		config.wingdrop.review_senders = false;
+		config.save().unwrap();
+		assert!(
+			!AppConfig::load_from(&data_dir)
+				.unwrap()
+				.wingdrop
+				.review_senders
+		);
 	}
 
 	#[test]
