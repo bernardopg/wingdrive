@@ -388,6 +388,13 @@ pub enum Event {
 		auto_accept: bool,
 	},
 
+	/// A device was paired or unpaired, or what a paired device knows about
+	/// the pairing changed. `network.devices.list` has the present state.
+	PairedDevicesChanged {
+		/// The device it is about; null when it is not paired with this one
+		device_id: Option<Uuid>,
+	},
+
 	// Integration events
 	/// A connected account changed: reconnected, disconnected, or needs reconnection.
 	IntegrationAccountChanged {

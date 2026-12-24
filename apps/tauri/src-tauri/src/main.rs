@@ -111,6 +111,8 @@ fn get_default_event_subscription() -> Vec<&'static str> {
 		"WingdropUpdated",
 		"WingdropSendUpdated",
 		"WingdropTrustChanged",
+		// Which devices are paired, and whether both sides know it
+		"PairedDevicesChanged",
 	]
 }
 

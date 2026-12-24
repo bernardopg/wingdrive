@@ -1,4 +1,4 @@
-import {LinkBreak, PaperPlaneTilt, ShieldCheck, ShieldSlash, Trash, Warning} from '@phosphor-icons/react';
+import {ArrowsClockwise, LinkBreak, PaperPlaneTilt, ShieldCheck, ShieldSlash, Trash, Warning} from '@phosphor-icons/react';
 import {toast} from '@wingdrive/primitives';
 import type {Device} from '@wingdrive/ts-client';
 import type {MouseEvent} from 'react';
@@ -11,6 +11,8 @@ import {useTranslation} from '../../i18n';
 import {useWingdrop} from '../../routes/explorer/hooks/useWingdrop';
 import {confirmDialog} from '../modals/ConfirmDialog';
 import {useWingdropTrust} from '../Wingdrop/useWingdropTrust';
+import {pairAgain} from './pairAgain';
+import {usePairings} from './usePairings';
 
 /**
  * What you can do with another device: send it files, decide whether its files need your
@@ -22,6 +24,7 @@ export function useDeviceActions() {
 	const webMenu = useWebContextMenuController();
 	const {sendTo} = useWingdrop();
 	const {peers, receiving, setTrusted} = useWingdropTrust();
+	const {isForgottenBy} = usePairings();
 	const revoke = useCoreMutation('network.device.revoke');
 
 	const sendFiles = async (device: Device) => {
@@ -68,7 +71,11 @@ export function useDeviceActions() {
 	const items = (device: Device): ContextMenuItem[] => {
 		if (device.is_current) return [];
 		const menu: ContextMenuItem[] = [];
-		if (device.is_paired && platform.openFilePickerDialog) {
+		const isForgotten = isForgottenBy(device.id);
+		if (isForgotten) {
+			menu.push({icon: ArrowsClockwise, label: t('devices.pairAgain'), onClick: () => pairAgain(device.name)});
+		}
+		if (device.is_paired && !isForgotten && platform.openFilePickerDialog) {
 			menu.push({
 				icon: PaperPlaneTilt,
 				label: t(device.is_connected ? 'devices.sendFiles' : 'devices.sendFilesOffline'),
@@ -83,7 +90,7 @@ export function useDeviceActions() {
 				label: t('devices.askBeforeAccepting'),
 				onClick: () => void setTrusted(peer, false)
 			});
-		} else if (peer && receiving) {
+		} else if (peer && receiving && !isForgotten) {
 			menu.push({
 				icon: ShieldCheck,
 				label: t('devices.acceptAutomatically'),
@@ -114,6 +121,7 @@ export function useDeviceActions() {
 	};
 
 	return {
+		isForgottenBy,
 		/** For `onContextMenu`: opens the menu at the pointer. */
 		onContextMenu: (device: Device) => (event: MouseEvent) => {
 			event.preventDefault();

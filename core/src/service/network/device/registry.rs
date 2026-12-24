@@ -40,9 +40,45 @@ pub struct DeviceRegistry {
 	/// Library manager for querying device data from database
 	library_manager: Option<std::sync::Weak<crate::library::LibraryManager>>,
 
-	/// Receives the ID of every device that becomes connected
-	connected_notifier: Option<tokio::sync::mpsc::UnboundedSender<Uuid>>,
+	/// Receives what a peer has to be told
+	notifier: Option<tokio::sync::mpsc::UnboundedSender<PeerNotice>>,
+
+	/// Whether each paired peer still has the pairing, as it last said itself
+	known_there: HashMap<Uuid, bool>,
+
+	/// Devices that act as paired with this one, which has no record of them
+	unpaired_callers: Vec<UnpairedCaller>,
+
+	/// Whether the stored pairings were read. Until then, nobody may be told
+	/// that it is not paired.
+	loaded: bool,
 }
+
+/// Something a peer has to be told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerNotice {
+	/// The device connected; it gets this device's current description
+	Connected(Uuid),
+	/// The node still acts as paired, and this device ended that pairing
+	PairingEnded(EndpointId),
+}
+
+/// A device that has a pairing with this one, which has no record of it.
+///
+/// The name comes from that device and is not verified. It is only shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnpairedCaller {
+	pub node_id: EndpointId,
+	pub device_name: String,
+	pub device_type: super::DeviceType,
+	pub last_seen: crate::timestamp::Timestamp,
+}
+
+/// How many unpaired callers are remembered, the newest first to stay.
+const MAX_UNPAIRED_CALLERS: usize = 8;
+
+/// How long an unpaired caller is listed after its last call.
+const UNPAIRED_CALLER_TTL: ::time::Duration = ::time::Duration::minutes(10);
 
 impl DeviceRegistry {
 	/// Create a new device registry
@@ -62,22 +98,125 @@ impl DeviceRegistry {
 			logger,
 			event_bus: None,
 			library_manager: None,
-			connected_notifier: None,
+			notifier: None,
+			known_there: HashMap::new(),
+			unpaired_callers: Vec::new(),
+			loaded: false,
 		}
 	}
 
-	/// Set the channel that hears about every device that becomes connected.
-	///
-	/// The networking service uses it to send this device's current
-	/// description to the peer.
-	pub fn set_connected_notifier(&mut self, notifier: tokio::sync::mpsc::UnboundedSender<Uuid>) {
-		self.connected_notifier = Some(notifier);
+	/// Sends a connected device this device's description again, and asks with
+	/// it whether the device still has the pairing.
+	pub fn greet(&self, device_id: Uuid) {
+		self.notify(PeerNotice::Connected(device_id));
 	}
 
-	fn notify_connected(&self, device_id: Uuid) {
-		if let Some(notifier) = &self.connected_notifier {
+	/// Set the channel that hears what a peer has to be told.
+	pub fn set_peer_notifier(&mut self, notifier: tokio::sync::mpsc::UnboundedSender<PeerNotice>) {
+		self.notifier = Some(notifier);
+	}
+
+	fn notify(&self, notice: PeerNotice) {
+		if let Some(notifier) = &self.notifier {
 			// The receiver only goes away at shutdown.
-			let _ = notifier.send(device_id);
+			let _ = notifier.send(notice);
+		}
+	}
+
+	/// Whether the stored pairings were read.
+	pub fn is_loaded(&self) -> bool {
+		self.loaded
+	}
+
+	/// Whether the paired peer `device_id` still has the pairing. `None`
+	/// before it said so.
+	pub fn known_there(&self, device_id: Uuid) -> Option<bool> {
+		self.known_there.get(&device_id).copied()
+	}
+
+	/// Notes whether a paired peer still has the pairing.
+	///
+	/// `pairing_id` is the pairing the peer was asked about: an answer that
+	/// arrives after a new pairing says nothing about it.
+	pub async fn set_known_there(&mut self, device_id: Uuid, pairing_id: &str, known: bool) {
+		let is_current = self
+			.paired_peer(device_id)
+			.is_some_and(|peer| peer.pairing_id == pairing_id);
+		if !is_current || self.known_there(device_id) == Some(known) {
+			return;
+		}
+		self.known_there.insert(device_id, known);
+		if known {
+			tracing::info!(%device_id, "The peer has this pairing too");
+		} else {
+			tracing::warn!(%device_id, "The peer has no record of this pairing; pair the devices again");
+		}
+		if let Err(error) = self.persistence.set_known_there(device_id, known).await {
+			tracing::warn!(%device_id, %error, "Could not store what the peer said about the pairing");
+		}
+		self.emit_pairings_changed(Some(device_id));
+	}
+
+	/// Handles a sign that `node_id` believes it is paired with this device,
+	/// which has no record of it. Nothing it sends creates a pairing.
+	pub async fn note_unpaired_caller(
+		&mut self,
+		node_id: EndpointId,
+		info: Option<&crate::service::network::protocol::PeerDeviceInfo>,
+	) {
+		let node = node_id.to_string();
+		match self.persistence.ended_pairings().await {
+			// Ended here on purpose: tell the peer instead of the user.
+			Ok(ended) if ended.iter().any(|pairing| pairing.node_id == node) => {
+				self.notify(PeerNotice::PairingEnded(node_id));
+				return;
+			}
+			Ok(_) => {}
+			Err(error) => {
+				tracing::warn!(%error, "Could not read the pairings that ended here")
+			}
+		}
+		let Some(info) = info.filter(|info| info.validate().is_ok()) else {
+			return;
+		};
+		let is_new = self
+			.unpaired_callers()
+			.all(|caller| caller.node_id != node_id);
+		self.unpaired_callers
+			.retain(|caller| caller.node_id != node_id);
+		self.unpaired_callers.insert(
+			0,
+			UnpairedCaller {
+				node_id,
+				device_name: info.device_name.clone(),
+				device_type: info.device_type.clone(),
+				last_seen: crate::timestamp::Timestamp::now(),
+			},
+		);
+		self.unpaired_callers.truncate(MAX_UNPAIRED_CALLERS);
+		if is_new {
+			self.emit_pairings_changed(None);
+		}
+	}
+
+	/// Devices that called lately and believe they are paired with this one.
+	pub fn unpaired_callers(&self) -> impl Iterator<Item = &UnpairedCaller> {
+		let now = crate::timestamp::Timestamp::now();
+		self.unpaired_callers
+			.iter()
+			.filter(move |caller| now.signed_duration_since(caller.last_seen) < UNPAIRED_CALLER_TTL)
+	}
+
+	/// The peer heard that its pairing ended here.
+	pub async fn ended_pairing_told(&self, node_id: EndpointId) -> Result<()> {
+		self.persistence
+			.forget_ended(Uuid::nil(), &node_id.to_string())
+			.await
+	}
+
+	fn emit_pairings_changed(&self, device_id: Option<Uuid>) {
+		if let Some(event_bus) = &self.event_bus {
+			event_bus.emit(crate::infra::event::Event::PairedDevicesChanged { device_id });
 		}
 	}
 
@@ -158,6 +297,7 @@ impl DeviceRegistry {
 	/// left alone; the caller decides about them.
 	pub async fn forget_paired_device(&mut self, device_id: Uuid) -> Result<bool> {
 		self.remove_device(device_id)?;
+		self.known_there.remove(&device_id);
 		let removed = self.persistence.remove_paired_device(device_id).await?;
 		if let Err(e) = self
 			.device_manager
@@ -174,6 +314,7 @@ impl DeviceRegistry {
 			use crate::domain::resource::EventEmitter;
 			crate::domain::device::Device::emit_deleted(device_id, event_bus);
 		}
+		self.emit_pairings_changed(Some(device_id));
 		Ok(removed)
 	}
 
@@ -333,6 +474,7 @@ impl DeviceRegistry {
 	/// Load paired devices from persistence on startup
 	pub async fn load_paired_devices(&mut self) -> Result<Vec<Uuid>> {
 		let paired_devices = self.persistence.load_paired_devices().await?;
+		self.loaded = true;
 		let mut loaded_device_ids = Vec::new();
 
 		for (device_id, persisted_device) in paired_devices {
@@ -343,8 +485,15 @@ impl DeviceRegistry {
 				paired_at: persisted_device.paired_at,
 			};
 
+			// Paired again while the store was out of reach: that pairing is newer.
+			if self.paired_peer(device_id).is_some() {
+				continue;
+			}
 			self.devices.insert(device_id, state);
 			loaded_device_ids.push(device_id);
+			if let Some(known) = persisted_device.known_there {
+				self.known_there.insert(device_id, known);
+			}
 
 			// Restore node-to-device mapping so incoming connections can find this device
 			if let Ok(node_id) = persisted_device
@@ -416,6 +565,14 @@ impl DeviceRegistry {
 		session_id: Uuid,
 		node_addr: EndpointAddr,
 	) -> Result<()> {
+		self.session_to_device.insert(session_id, device_id);
+
+		// A device that pairs again keeps its present pairing until the new
+		// one is complete, so an attempt that fails takes nothing away.
+		if self.paired_peer(device_id).is_some() {
+			return Ok(());
+		}
+
 		let state = DeviceState::Pairing {
 			node_id,
 			session_id,
@@ -425,7 +582,6 @@ impl DeviceRegistry {
 
 		self.devices.insert(device_id, state);
 		self.node_to_device.insert(node_id, device_id);
-		self.session_to_device.insert(session_id, device_id);
 
 		Ok(())
 	}
@@ -438,6 +594,9 @@ impl DeviceRegistry {
 	}
 
 	/// Complete pairing for a device
+	///
+	/// The pairing is stored first. One that only lives in memory would be
+	/// gone after a restart, while the other device keeps its half.
 	pub async fn complete_pairing(
 		&mut self,
 		device_id: Uuid,
@@ -456,6 +615,33 @@ impl DeviceRegistry {
 			.map_err(|e| {
 				NetworkingError::Protocol(format!("Invalid node ID in network fingerprint: {}", e))
 			})?;
+
+		self.persistence
+			.add_paired_device(
+				device_id,
+				info.clone(),
+				session_keys.clone(),
+				relay_url,
+				pairing_type,
+				vouched_by,
+				vouched_at,
+			)
+			.await?;
+		if let Err(e) = self
+			.persistence
+			.forget_ended(device_id, &node_id.to_string())
+			.await
+		{
+			self.logger
+				.warn(&format!(
+					"Failed to clear the ended pairing of {}: {}",
+					device_id, e
+				))
+				.await;
+		}
+		self.known_there.remove(&device_id);
+		self.unpaired_callers
+			.retain(|caller| caller.node_id != node_id);
 
 		// A device that was reinstalled pairs again from a new node. Its old
 		// node must stop speaking for it, and must not be the one dialed.
@@ -496,33 +682,6 @@ impl DeviceRegistry {
 				.await;
 		}
 
-		// Persist the paired device for future reconnection (with relay_url for optimization)
-		if let Err(e) = self
-			.persistence
-			.add_paired_device(
-				device_id,
-				info.clone(),
-				session_keys.clone(),
-				relay_url,
-				pairing_type,
-				vouched_by,
-				vouched_at,
-			)
-			.await
-		{
-			self.logger
-				.warn(&format!(
-					"Failed to persist paired device {}: {}",
-					device_id, e
-				))
-				.await;
-			// Continue anyway - pairing succeeded even if persistence failed
-		} else {
-			self.logger
-				.debug(&format!("Persisted paired device: {}", device_id))
-				.await;
-		}
-
 		self.logger
 			.info(&format!(
 				"Paired device {} (slug: {}, id: {})",
@@ -532,6 +691,7 @@ impl DeviceRegistry {
 
 		// Emit ResourceChanged event for UI reactivity
 		self.emit_device_changed(device_id, &info, false);
+		self.emit_pairings_changed(Some(device_id));
 
 		Ok(())
 	}
@@ -600,7 +760,7 @@ impl DeviceRegistry {
 
 		// Emit ResourceChanged event for UI reactivity
 		self.emit_device_changed(device_id, &info, true);
-		self.notify_connected(device_id);
+		self.notify(PeerNotice::Connected(device_id));
 
 		Ok(())
 	}
@@ -879,7 +1039,7 @@ impl DeviceRegistry {
 
 				// Emit ResourceChanged event for UI reactivity
 				self.emit_device_changed(device_id, &info, true);
-				self.notify_connected(device_id);
+				self.notify(PeerNotice::Connected(device_id));
 			}
 			DeviceState::Connected {
 				info,
@@ -1136,7 +1296,7 @@ impl DeviceRegistry {
 		// Emit ResourceChanged event for UI reactivity (after releasing borrow)
 		if let Some(info) = info_for_event {
 			self.emit_device_changed(device_id, &info, true);
-			self.notify_connected(device_id);
+			self.notify(PeerNotice::Connected(device_id));
 		}
 
 		Ok(())
@@ -1312,7 +1472,7 @@ pub(crate) mod tests {
 	async fn every_transition_to_connected_is_announced() {
 		let (mut registry, _dir) = test_registry();
 		let (notifier, mut connected) = tokio::sync::mpsc::unbounded_channel();
-		registry.set_connected_notifier(notifier);
+		registry.set_peer_notifier(notifier);
 		let (device_id, node_id) = pair_stale_phone(&mut registry).await;
 		assert!(
 			connected.try_recv().is_err(),
@@ -1323,7 +1483,10 @@ pub(crate) mod tests {
 			.set_device_connected(device_id, node_id)
 			.await
 			.unwrap();
-		assert_eq!(connected.try_recv().unwrap(), device_id);
+		assert_eq!(
+			connected.try_recv().unwrap(),
+			PeerNotice::Connected(device_id)
+		);
 		// Already connected: nothing new to announce.
 		registry
 			.set_device_connected(device_id, node_id)
@@ -1339,7 +1502,10 @@ pub(crate) mod tests {
 			.update_device_from_connection(device_id, node_id, true, None)
 			.await
 			.unwrap();
-		assert_eq!(connected.try_recv().unwrap(), device_id);
+		assert_eq!(
+			connected.try_recv().unwrap(),
+			PeerNotice::Connected(device_id)
+		);
 
 		registry
 			.mark_disconnected(
@@ -1359,7 +1525,10 @@ pub(crate) mod tests {
 			)
 			.await
 			.unwrap();
-		assert_eq!(connected.try_recv().unwrap(), device_id);
+		assert_eq!(
+			connected.try_recv().unwrap(),
+			PeerNotice::Connected(device_id)
+		);
 	}
 
 	#[tokio::test]
@@ -1524,5 +1693,116 @@ pub(crate) mod tests {
 		let local = registry.get_local_device_info().unwrap();
 		assert_eq!(local.device_name, registry.get_device_name().unwrap());
 		assert_eq!(local.app_version, env!("CARGO_PKG_VERSION"));
+	}
+
+	#[tokio::test]
+	async fn what_a_peer_says_about_the_pairing_lasts_until_the_next_one() {
+		let (mut registry, _dir) = test_registry();
+		let bus = Arc::new(EventBus::default());
+		registry.set_event_bus(bus.clone());
+		let (phone, node) = pair_stale_phone(&mut registry).await;
+		let mut events = bus.subscribe();
+		let mut told = move || {
+			std::iter::from_fn(|| events.try_recv().ok())
+				.filter(|event| {
+					matches!(
+						event,
+						crate::infra::event::Event::PairedDevicesChanged { .. }
+					)
+				})
+				.count()
+		};
+		assert_eq!(registry.known_there(phone), None);
+
+		let pairing = registry.paired_peer(phone).unwrap().pairing_id;
+		registry.set_known_there(phone, &pairing, false).await;
+		registry.set_known_there(phone, &pairing, false).await;
+		assert_eq!(registry.known_there(phone), Some(false));
+		assert_eq!(told(), 1);
+		let stored = registry.get_persisted_device(phone).await.unwrap().unwrap();
+		assert_eq!(stored.known_there, Some(false));
+
+		// An attempt to pair again that does not finish changes nothing.
+		let other = iroh::SecretKey::generate().public();
+		registry
+			.start_pairing(phone, other, Uuid::new_v4(), EndpointAddr::new(other))
+			.unwrap();
+		assert_eq!(registry.paired_peer_by_node(node).unwrap().device_id, phone);
+		assert_eq!(registry.get_device_by_node(other), None);
+
+		let info = stored_info(&registry, phone);
+		registry
+			.complete_pairing(
+				phone,
+				info,
+				SessionKeys::from_shared_secret(vec![8; 32]),
+				None,
+				crate::service::network::device::PairingType::Direct,
+				None,
+				None,
+			)
+			.await
+			.unwrap();
+		assert_eq!(registry.known_there(phone), None);
+		// An answer about the old pairing comes too late.
+		registry.set_known_there(phone, &pairing, false).await;
+		assert_eq!(registry.known_there(phone), None);
+	}
+
+	#[tokio::test]
+	async fn an_unpaired_caller_is_listed_or_told_that_its_pairing_ended() {
+		let (mut registry, _dir) = test_registry();
+		let (notifier, mut notices) = tokio::sync::mpsc::unbounded_channel();
+		registry.set_peer_notifier(notifier);
+		let stranger = iroh::SecretKey::generate().public();
+		registry.note_unpaired_caller(stranger, None).await;
+		assert_eq!(registry.unpaired_callers().count(), 0);
+		let mut bad = renamed_phone();
+		bad.device_name = "a\nb".into();
+		registry.note_unpaired_caller(stranger, Some(&bad)).await;
+		assert_eq!(registry.unpaired_callers().count(), 0);
+
+		for _ in 0..2 {
+			registry
+				.note_unpaired_caller(stranger, Some(&renamed_phone()))
+				.await;
+		}
+		assert_eq!(registry.unpaired_callers().count(), 1);
+		assert!(registry.paired_peers().is_empty());
+		assert_eq!(registry.get_device_by_node(stranger), None);
+		for _ in 0..MAX_UNPAIRED_CALLERS {
+			let node = iroh::SecretKey::generate().public();
+			registry
+				.note_unpaired_caller(node, Some(&renamed_phone()))
+				.await;
+		}
+		assert_eq!(registry.unpaired_callers().count(), MAX_UNPAIRED_CALLERS);
+		assert!(registry.unpaired_callers().all(|c| c.node_id != stranger));
+		registry.unpaired_callers[0].last_seen =
+			crate::timestamp::Timestamp::now() - UNPAIRED_CALLER_TTL;
+		assert_eq!(
+			registry.unpaired_callers().count(),
+			MAX_UNPAIRED_CALLERS - 1
+		);
+		assert!(notices.try_recv().is_err());
+
+		// Ended here while the phone was away: the phone hears it, the user does not.
+		let (phone, node) = pair_stale_phone(&mut registry).await;
+		registry.forget_paired_device(phone).await.unwrap();
+		registry
+			.persistence()
+			.remember_ended(phone, node.to_string())
+			.await
+			.unwrap();
+		registry
+			.note_unpaired_caller(node, Some(&renamed_phone()))
+			.await;
+		assert_eq!(notices.try_recv().unwrap(), PeerNotice::PairingEnded(node));
+		assert!(registry.unpaired_callers().all(|c| c.node_id != node));
+		registry.ended_pairing_told(node).await.unwrap();
+		registry
+			.note_unpaired_caller(node, Some(&renamed_phone()))
+			.await;
+		assert!(registry.unpaired_callers().any(|c| c.node_id == node));
 	}
 }

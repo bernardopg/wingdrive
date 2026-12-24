@@ -187,11 +187,32 @@ the authenticated connection, so a device can only describe itself.
 the pairing locally, and waits up to 5 seconds for `UnpairedAck`. The peer then drops the pairing
 too (`DeviceRegistry::forget_paired_device`) and its UI loses the device through the usual
 `ResourceDeleted` event. The action's output has `peer_notified`: `false` means the peer was
-offline or runs a version without this message, and still lists the pairing until someone removes
-it there. Library databases on the peer are not touched.
+offline or runs a version without this message. The revoking device then remembers the ended pairing
+(up to 64 of them) and sends `Unpaired` the next time that peer connects. Library databases on the
+peer are not touched.
 
-Device messages from a node that is not paired get no answer and change nothing. A peer on a
-version without these messages closes the stream; the sender logs it at debug level and carries on.
+### A pairing that only one device has
+
+Two devices can disagree about being paired: one was reinstalled, lost its store, or was unpaired
+while the other was away. The transport still connects, so a live connection does not prove that the
+pairing works.
+
+- A device message from a node that is not paired gets `DeviceMessage::NotPaired` and changes
+  nothing. The registry notes the caller for 10 minutes (up to 8), and `network.devices.list`
+  returns these as `unpairedCallers`. Their names are what the caller says and are not verified.
+- The device that receives `NotPaired` in answer to its `Info` asks again after 3 seconds, because
+  the peer may still be storing a new pairing. If the answer is the same, it sets `knownThere` to
+  `false` on that device.
+- `knownThere` is `null` while nobody has answered and `true` after an `Info` or `InfoAck` from the
+  peer. The value belongs to one pairing: a late answer about an earlier one is ignored.
+- A peer on 3.17 or older has no `NotPaired`. This device then asks about a drop that does not exist.
+  The text of that refusal is the only place where the core reads English, and clients never do.
+- `PairedDevicesChanged` announces every change of these values.
+
+No message can create or restore a pairing. The repair is a new pairing, confirmed on both sides,
+which replaces the old record under the same device ID. It also ends the permission to send without
+a prompt, because that permission names the old pairing. The desktop, the phone and
+`wing network devices` offer it.
 
 ## Technical Architecture
 
@@ -641,6 +662,11 @@ Fixed after 3.8.0. A device that already had connections to other peers (a paire
 sent its pairing request to whichever came first instead of the device that showed the code, and
 waited for an answer forever. The request now goes to the device found through the code, and the
 join fails after 120 seconds without an answer.
+
+### A Device Is Listed but Refuses Files
+
+"Has no record of this pairing" means only this side still has it. Choose *Pair Again* in the
+device's menu, or run `wing network pair generate`, and enter the code on the other device.
 
 ### Code Invalid or Expired
 

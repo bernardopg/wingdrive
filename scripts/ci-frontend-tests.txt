@@ -169,6 +169,7 @@ packages/interface/src/components/Devices/useDeviceActions.test.tsx
 packages/interface/src/components/SidePanels/PanelResizer.test.tsx
 packages/interface/src/components/Wingdrop/Wingdrop.test.tsx
 packages/interface/src/components/Wingdrop/wingdropErrors.test.ts
+packages/interface/src/components/WingsSidebar/DevicesGroup.test.tsx
 packages/interface/src/components/WingsSidebar/SidebarToolbar.test.tsx
 packages/interface/src/stores/panelWidths.test.ts
 packages/interface/src/windows/WingdropSend.test.tsx

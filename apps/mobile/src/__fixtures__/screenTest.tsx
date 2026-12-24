@@ -225,7 +225,7 @@ mock.module("@callstack/liquid-glass", () => ({ isLiquidGlassSupported: false, L
 mock.module("@react-native-community/slider", () => ({ default: () => null }));
 mock.module("@dev-plugins/react-query", () => ({ useReactQueryDevTools: () => {} }));
 const iconNames = [
-	"ArrowLeft", "ArrowSquareOut", "ArrowsLeftRight", "CaretDown", "CaretRight", "CheckCircle", "Clock", "Copy",
+	"ArrowLeft", "ArrowSquareOut", "ArrowsClockwise", "ArrowsLeftRight", "CaretDown", "CaretRight", "CheckCircle", "Clock", "Copy",
 	"DeviceMobile", "DotsThreeVertical", "FolderOpen", "FolderPlus", "Folders", "FunnelSimple", "HardDrive", "Heart",
 	"Info", "LinkBreak", "List", "MagnifyingGlass", "MapPin", "MinusCircle", "PaperPlaneTilt", "PencilSimple",
 	"ShareNetwork", "Tag", "Trash", "Warning", "WarningOctagon", "X",

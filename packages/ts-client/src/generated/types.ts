@@ -1515,6 +1515,14 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	device_id: string,
 	auto_accept: boolean,
 } }) | 
+/**
+ *  A device was paired or unpaired, or what a paired device knows about
+ *  the pairing changed. `network.devices.list` has the present state.
+ */
+({ PairedDevicesChanged: {
+	/**  The device it is about; null when it is not paired with this one */
+	device_id?: string | null,
+} }) | 
 /**  A connected account changed: reconnected, disconnected, or needs reconnection. */
 ({ IntegrationAccountChanged: {
 	library_id: string,
@@ -3053,6 +3061,8 @@ export type ListPairedDevicesInput = {
 export type ListPairedDevicesOutput = {
 	/**  List of paired devices */
 	devices: PairedDeviceInfo[],
+	/**  Devices that called lately and believe they are paired with this one */
+	unpairedCallers?: UnpairedCallerInfo[],
 	/**  Total number of paired devices */
 	total: number,
 	/**  Number of currently connected devices */
@@ -3747,6 +3757,12 @@ export type PairedDeviceInfo = {
 	isConnected: boolean,
 	/**  When the device was last seen */
 	lastSeen: string,
+	/**
+	 *  Whether that device has this pairing too, as it last said itself. False
+	 *  means that nothing works between the two until they are paired again.
+	 *  Null when it has not said yet.
+	 */
+	knownThere?: boolean | null,
 };
 
 export type PairingSessionSummary = {
@@ -5156,6 +5172,18 @@ export type UnmountedDrive = {
 	 *  their own when plugged in, if the setting allows it.
 	 */
 	removable: boolean,
+};
+
+/**  A device that says it is paired with this one, which has no record of it */
+export type UnpairedCallerInfo = {
+	/**  Network identity of the device */
+	nodeId: string,
+	/**  The name the device gives itself. It is not verified. */
+	name: string,
+	/**  The type the device gives itself */
+	deviceType: string,
+	/**  When it last tried to reach this device */
+	lastSeen: string,
 };
 
 export type UpdateAdapterInput = {

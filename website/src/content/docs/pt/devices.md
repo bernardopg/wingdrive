@@ -65,7 +65,9 @@ wing network devices
 wing network revoke <device>
 ```
 
-A revogação avisa o outro dispositivo, que também remove o emparelhamento. Um dispositivo offline mantém o emparelhamento até que você o remova nele.
+A revogação avisa o outro dispositivo, que também remove o emparelhamento. Um dispositivo offline o remove quando se conectar de novo.
+
+Se só um de dois dispositivos se lembra de um emparelhamento, o WingDrive marca esse dispositivo e oferece **Parear de novo**. Um novo emparelhamento resolve o problema. Depois disso, o dispositivo precisa pedir permissão outra vez antes de enviar arquivos.
 
 ## Sincronização da biblioteca
 

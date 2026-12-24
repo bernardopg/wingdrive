@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, Text as NativeText, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
-import { DotsThreeVertical, FolderOpen, Info, LinkBreak, PaperPlaneTilt } from "phosphor-react-native";
+import { ArrowsClockwise, DotsThreeVertical, FolderOpen, Info, LinkBreak, PaperPlaneTilt } from "phosphor-react-native";
 import { ActionsSheet, type SheetAction } from "../../components/ActionsSheet";
 import { Card, Button } from "../../components/primitive";
 import { PairingPanel } from "../../components/PairingPanel";
@@ -15,6 +15,7 @@ import { WingdropTransfers } from "../../components/wingdrop/WingdropTransfers";
 import { DeviceAlerts, phoneAlertAction } from "./DeviceAlerts";
 import { useNetworkPeers, type PeerWithStatus } from "./useNetworkPeers";
 import { usePeerActions } from "./usePeerActions";
+import { isForgotten } from "./peerStatus";
 import { useThisPhone } from "./useThisPhone";
 
 const ICON = "hsl(235, 10%, 55%)";
@@ -51,7 +52,7 @@ function PeerRow({
 				<StatusIndicator severity={peer.status.severity} label={status} />
 				{!!system && <NativeText className="text-ink-dull text-sm">{system}</NativeText>}
 			</Pressable>
-			{peer.isConnected && (
+			{peer.isConnected && !isForgotten(peer) && (
 				<Pressable
 					accessibilityRole="button"
 					accessibilityLabel={t("Send files to {{name}}", { name: peer.name })}
@@ -90,7 +91,16 @@ export function NetworkScreen() {
 	const selected = paired.find((peer) => peer.id === selectedId);
 
 	const actionsFor = (peer: PeerWithStatus): SheetAction[] => [
-		...(peer.isConnected
+		...(isForgotten(peer)
+			? [
+					{
+						label: "Pair again",
+						icon: <ArrowsClockwise size={22} color={ICON} weight="bold" />,
+						onPress: () => setPairingMode("generate"),
+					},
+				]
+			: []),
+		...(peer.isConnected && !isForgotten(peer)
 			? [
 					{
 						label: "Send files",
@@ -201,6 +211,15 @@ export function NetworkScreen() {
 					) : (
 						<Text className="text-ink-dull py-3">{network.loaded ? "No paired devices yet" : "Loading"}</Text>
 					)}
+					<DeviceAlerts
+						alerts={network.callers.map((caller) => ({
+							id: caller.nodeId,
+							severity: "error" as const,
+							key: "A device called {{name}} is paired with this phone, which has no record of it",
+							values: { name: caller.name },
+						}))}
+						actionFor={() => ({ label: t("Pair again"), onPress: () => setPairingMode("generate") })}
+					/>
 				</Card>
 
 				<View className="flex-row gap-3">

@@ -4,6 +4,7 @@ import {
 	Cpu,
 	HardDrive,
 	Memory,
+	WarningCircle,
 	WifiHigh,
 	WifiSlash
 } from '@phosphor-icons/react';
@@ -31,6 +32,7 @@ import clsx from 'clsx';
 import {useEffect, useRef, useState, type MouseEventHandler} from 'react';
 import {JobCard} from '../../components/JobManager/components/JobCard';
 import {DeviceMenuButton} from '../../components/Devices/DeviceMenuButton';
+import {pairAgain} from '../../components/Devices/pairAgain';
 import {useDeviceActions} from '../../components/Devices/useDeviceActions';
 import {useJobsContext} from '../../components/JobManager/hooks/JobsContext';
 import {useTranslation} from '../../i18n';
@@ -235,6 +237,7 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 						<DeviceCard
 							key={device.id}
 							device={device}
+							onPairAgain={actions.isForgottenBy(device.id) ? () => pairAgain(device.name) : undefined}
 							onMenu={device.is_current ? undefined : actions.onMenuButton(device)}
 							volumes={deviceVolumes}
 							jobs={deviceJobs}
@@ -342,6 +345,8 @@ function ConnectionBadge({method, online, current, icon: customIcon, color: cust
 }
 
 interface DeviceCardProps {
+	/** Set when the device has no record of this pairing. */
+	onPairAgain?: () => void;
 	/** Opens the device's menu; absent for this device. */
 	onMenu?: MouseEventHandler<HTMLElement>;
 	device?: DeviceWithConnection;
@@ -357,6 +362,7 @@ interface DeviceCardProps {
 function DeviceCard({
 	device,
 	onMenu,
+	onPairAgain,
 	volumes,
 	jobs,
 	locations,
@@ -417,11 +423,23 @@ function DeviceCard({
 								<h3 className="text-ink truncate text-base font-semibold">
 									{deviceName}
 								</h3>
-								<ConnectionBadge
+								{onPairAgain ? (
+									<button
+										type="button"
+										title={t('devices.forgotten', {name: deviceName})}
+										onClick={onPairAgain}
+										className="text-status-error focus-visible:ring-accent flex shrink-0 items-center gap-1.5 rounded text-xs font-medium outline-none hover:underline focus-visible:ring-2"
+									>
+										<WarningCircle className="size-3" weight="fill" aria-hidden="true" />
+										{t('devices.forgottenBadge')}
+									</button>
+								) : (
+									<ConnectionBadge
 										method={device?.connection_method ?? "LocalNetwork"}
 										online={device?.is_online ?? false}
 										current={device?.is_current ?? false}
 									/>
+								)}
 							</div>
 							<p className="text-ink-dull text-sm">
 								{volumesLoading

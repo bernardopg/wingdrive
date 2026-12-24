@@ -257,6 +257,12 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 			};
 			let out: ListPairedDevicesOutput = execute_core_query!(ctx, input);
 			print_output!(ctx, &out, |o: &ListPairedDevicesOutput| {
+				for caller in &o.unpaired_callers {
+					println!(
+						"A device that calls itself \"{}\" is paired with this one, which has no record of it. Pair them again with `wing network pair generate`, or unpair this device there.",
+						caller.name
+					);
+				}
 				if o.devices.is_empty() {
 					println!("No paired devices");
 					return;
@@ -275,12 +281,17 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 					println!("  App Version: {}", device.app_version);
 					println!(
 						"  Status: {}",
-						if device.is_connected {
-							"Connected"
-						} else {
-							"Paired"
+						match (device.known_there, device.is_connected) {
+							(Some(false), _) => "Not paired on that device",
+							(_, true) => "Connected",
+							(_, false) => "Paired",
 						}
 					);
+					if device.known_there == Some(false) {
+						println!(
+							"  Repair: run `wing network pair generate` here and enter the code there"
+						);
+					}
 					println!(
 						"  Last Seen: {}",
 						device.last_seen.format("%Y-%m-%d %H:%M:%S")
@@ -304,7 +315,7 @@ pub async fn run(ctx: &Context, cmd: NetworkCmd) -> Result<()> {
 					println!("The device dropped the pairing on its side.");
 				} else {
 					println!(
-						"The device could not be told and still lists this pairing; remove it there too."
+						"The device could not be told. It drops the pairing when it connects again."
 					);
 				}
 			});

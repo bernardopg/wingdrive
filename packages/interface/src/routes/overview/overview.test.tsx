@@ -110,6 +110,23 @@ describe('devices and volumes', () => {
 		expect(text).toContain('3.9 TB1000.0 GB free');
 	});
 
+	test('a device without the pairing says so instead of showing its connection', async () => {
+		const pairing = (knownThere: boolean) => ({
+			devices: [{id: 'device-homelab', name: 'Homelab', knownThere}],
+			unpairedCallers: [],
+			total: 1,
+			connected: 1
+		});
+		const {daemon, view} = await overview({'query:network.devices.list': pairing(false)});
+		await waitForText('Pair again');
+		const badge = button('Pair again');
+		expect(badge.title).toBe('Homelab has no record of this pairing. Pair the devices again.');
+
+		daemon.answer('query:network.devices.list', pairing(true));
+		daemon.emit({PairedDevicesChanged: {device_id: 'device-homelab'}});
+		await waitFor(() => !view.text().includes('Pair again'));
+	});
+
 	test('refresh asks the daemon to re-read volume statistics without forcing', async () => {
 		const {daemon} = await overview({'action:volumes.refresh.input': {volumes_refreshed: 2, volumes_failed: 0}});
 		await waitForText('Homelab');

@@ -162,21 +162,17 @@ impl KeyManager {
 					use std::os::unix::fs::PermissionsExt;
 					std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
 				}
-				if let Ok(key_hex) = std::fs::read_to_string(path) {
-					if let Ok(key_bytes) = hex::decode(key_hex.trim()) {
-						if key_bytes.len() == KEY_LENGTH {
-							let mut key = [0u8; KEY_LENGTH];
-							key.copy_from_slice(&key_bytes);
-
-							// Cache it
-							*self.device_key.write().await = Some(key);
-							return Ok(key);
-						}
-					}
+				// A key that cannot be read now must not be replaced: every
+				// secret written with it would be lost.
+				let key_hex = std::fs::read_to_string(path)?;
+				if let Ok(key) = Self::decode_key(&key_hex) {
+					// Cache it
+					*self.device_key.write().await = Some(key);
+					return Ok(key);
 				}
 			}
 
-			// File doesn't exist - generate new key and save to file
+			// No file, or one without a key in it - generate new key and save to file
 			let key = self.generate_key()?;
 			let key_hex = hex::encode(key);
 
@@ -373,6 +369,25 @@ impl KeyManager {
 		let decrypted = self.decrypt(&encrypted_value.value(), &device_key)?;
 
 		Ok(decrypted)
+	}
+
+	/// Names of the stored secrets that start with `prefix`. The values stay encrypted.
+	pub async fn secret_names(&self, prefix: &str) -> Result<Vec<String>, KeyManagerError> {
+		let db = self.db.read().await;
+		let read_txn = db.begin_read()?;
+		let table = match read_txn.open_table(SECRETS_TABLE) {
+			Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+			table => table?,
+		};
+		let mut names = Vec::new();
+		for entry in table.range(prefix..)? {
+			let (name, _) = entry?;
+			if !name.value().starts_with(prefix) {
+				break;
+			}
+			names.push(name.value().to_string());
+		}
+		Ok(names)
 	}
 
 	/// Delete a secret from the KV store

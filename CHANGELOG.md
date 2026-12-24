@@ -14,6 +14,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too.
 - See how long the other device still has to accept your files, and why a transfer was not delivered, also after you close and reopen the window. `wing network wingdrop outgoing` lists the same on the command line.
 - Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations.
+- See when only one of two devices remembers their pairing, and repair it with Pair Again on desktop, web, Android and iOS. `wing network devices` shows it too.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Changed
@@ -24,6 +25,9 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 ### Fixed
 
 - Stopping a transfer now reaches the other device even if it was briefly offline, and both devices show the same reason.
+- Keep your paired devices when one of their records cannot be read. The next change to any pairing used to drop such a device for good, and a storage error made this device refuse everyone it was paired with.
+- Tell a device that it was unpaired as soon as it connects again, if it was offline at the time.
+- Report a pairing as failed when it cannot be stored, instead of losing it at the next start.
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
 - Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).
 - Keep incoming files on the persistent data volume in new Docker deployments (#776).

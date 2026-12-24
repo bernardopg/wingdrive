@@ -88,6 +88,11 @@ function lowSpaceAlerts(volumes: readonly Volume[], deviceId: string): DeviceAle
 		}));
 }
 
+/** The device answered that it has no record of the pairing, so nothing works until it is paired again. */
+export function isForgotten(peer: Pick<NetworkPeer, "paired">): boolean {
+	return peer.paired?.knownThere === false;
+}
+
 /** The last send to the device, when it ended badly. A later success clears it. */
 function sendAlert(
 	deviceId: string,
@@ -114,7 +119,7 @@ function sendAlert(
 }
 
 export function peerAlerts(
-	peer: Pick<NetworkPeer, "id">,
+	peer: Pick<NetworkPeer, "id" | "paired">,
 	{
 		volumes = [],
 		sent,
@@ -128,7 +133,10 @@ export function peerAlerts(
 	},
 ): DeviceAlert[] {
 	const failure = sendAlert(peer.id, sent, results, dismissed);
-	return [...(failure ? [failure] : []), ...lowSpaceAlerts(volumes, peer.id)];
+	const pairing: DeviceAlert[] = isForgotten(peer)
+		? [{ id: "pairing", severity: "error", key: "That device has no record of this pairing" }]
+		: [];
+	return [...pairing, ...(failure ? [failure] : []), ...lowSpaceAlerts(volumes, peer.id)];
 }
 
 /** What the phone itself needs to sync and receive files. */

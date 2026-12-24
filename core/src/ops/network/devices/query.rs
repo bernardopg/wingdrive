@@ -1,6 +1,6 @@
 //! Query for listing paired devices
 
-use super::output::{ListPairedDevicesOutput, PairedDeviceInfo};
+use super::output::{ListPairedDevicesOutput, PairedDeviceInfo, UnpairedCallerInfo};
 use crate::{
 	context::CoreContext,
 	infra::query::{CoreQuery, QueryError, QueryResult},
@@ -97,14 +97,26 @@ impl CoreQuery for ListPairedDevicesQuery {
 						is_actually_connected,
 						crate::timestamp::Timestamp::now(),
 					),
+					known_there: registry.known_there(device_id),
 				});
 			}
 		}
 
 		let total = devices.len();
 
+		let unpaired_callers = registry
+			.unpaired_callers()
+			.map(|caller| UnpairedCallerInfo {
+				node_id: caller.node_id.to_string(),
+				name: caller.device_name.clone(),
+				device_type: format!("{:?}", caller.device_type),
+				last_seen: caller.last_seen,
+			})
+			.collect();
+
 		Ok(ListPairedDevicesOutput {
 			devices,
+			unpaired_callers,
 			total,
 			connected: connected_count,
 		})

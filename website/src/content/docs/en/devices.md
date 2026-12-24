@@ -65,7 +65,9 @@ wing network devices
 wing network revoke <device>
 ```
 
-Revoking tells the other device, which drops the pairing too. A device that is offline keeps the pairing until you remove it there.
+Revoking tells the other device, which drops the pairing too. A device that is offline drops it when it connects again.
+
+If only one of two devices remembers a pairing, WingDrive marks that device and offers **Pair Again**. Pairing once more repairs it. The device then has to ask again before it sends you files.
 
 ## Library sync
 

@@ -21,9 +21,13 @@ interface PairingModalProps {
   isOpen: boolean;
   onClose: () => void;
   mode?: "generate" | "join";
+  /** The device this pairing repairs; absent for a new one */
+  peerName?: string;
+  /** This device lost the record of the pairing, not the other one */
+  isForgottenHere?: boolean;
 }
 
-export function PairingModal({ isOpen, onClose, mode: initialMode = "generate" }: PairingModalProps) {
+export function PairingModal({ isOpen, onClose, mode: initialMode = "generate", peerName, isForgottenHere = false }: PairingModalProps) {
   const playSound = useInterfaceSound();
 const { t } = useTranslation("dialogs");
   const [mode, setMode] = useState<"generate" | "join">(initialMode);
@@ -127,8 +131,8 @@ const { t } = useTranslation("dialogs");
             <div className="flex items-center gap-3">
               <DeviceMobile className="size-6 text-accent" weight="bold" />
               <div>
-                <h2 className="text-lg font-semibold text-ink">{t("pairing.title")}</h2>
-                <p className="text-xs text-ink-dull">{t("pairing.description")}</p>
+                <h2 className="text-lg font-semibold text-ink">{peerName ? t("pairing.againTitle", { name: peerName }) : t("pairing.title")}</h2>
+                <p className="text-xs text-ink-dull">{peerName ? t(isForgottenHere ? "pairing.callerDescription" : "pairing.againDescription", { name: peerName }) : t("pairing.description")}</p>
               </div>
             </div>
             <button

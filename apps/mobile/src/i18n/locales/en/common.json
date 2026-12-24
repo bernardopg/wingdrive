@@ -479,5 +479,8 @@
 	"Updating an adapter": "Updating an adapter",
 	"Finding duplicates": "Finding duplicates",
 	"Recognizing text": "Recognizing text",
-	"Transcribing audio": "Transcribing audio"
+	"Transcribing audio": "Transcribing audio",
+	"Pair again": "Pair again",
+	"That device has no record of this pairing": "That device has no record of this pairing",
+	"A device called {{name}} is paired with this phone, which has no record of it": "A device called {{name}} is paired with this phone, which has no record of it"
 }
