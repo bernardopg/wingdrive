@@ -10,7 +10,7 @@ interface TopBarProps {
 	holdsWindowButtons?: boolean;
 }
 
-/** Space the macOS window buttons take at the left edge of the window. */
+/** Room the macOS window buttons take at the left edge of the window. */
 const MACOS_WINDOW_BUTTONS_WIDTH = 90;
 
 function isMacOS() {
