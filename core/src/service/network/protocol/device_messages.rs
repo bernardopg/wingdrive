@@ -3,7 +3,7 @@
 //! Pairing sends a device's description once. These messages keep that copy
 //! current afterwards and tell a peer when its pairing was removed.
 
-use crate::service::network::device::{DeviceInfo, DeviceType};
+use crate::service::network::device::{DeviceInfo, DeviceType, ReceivingState};
 use serde::{Deserialize, Serialize};
 
 /// Longest name, slug or version string accepted from a peer, in bytes.
@@ -36,6 +36,21 @@ pub struct PeerDeviceInfo {
 	pub device_type: DeviceType,
 	pub os_version: String,
 	pub app_version: String,
+	/// Whether the device can store received files. Versions up to 3.17 do not
+	/// say, and `None` also stands for a state only a newer version knows.
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		deserialize_with = "known_receiving_state"
+	)]
+	pub receiving: Option<ReceivingState>,
+}
+
+fn known_receiving_state<'de, D: serde::Deserializer<'de>>(
+	deserializer: D,
+) -> Result<Option<ReceivingState>, D::Error> {
+	let value = serde_json::Value::deserialize(deserializer)?;
+	Ok(serde_json::from_value(value).ok())
 }
 
 impl PeerDeviceInfo {
@@ -66,9 +81,14 @@ impl PeerDeviceInfo {
 		Ok(())
 	}
 
-	/// Writes this description into `info`. Returns whether anything changed.
+	/// Writes the lasting part of this description into `info`. Returns whether
+	/// anything changed.
 	pub fn apply_to(&self, info: &mut DeviceInfo) -> bool {
-		if *self == Self::from(&*info) {
+		let lasting = Self {
+			receiving: None,
+			..self.clone()
+		};
+		if lasting == Self::from(&*info) {
 			return false;
 		}
 		info.device_name = self.device_name.clone();
@@ -88,6 +108,7 @@ impl From<&DeviceInfo> for PeerDeviceInfo {
 			device_type: info.device_type.clone(),
 			os_version: info.os_version.clone(),
 			app_version: info.app_version.clone(),
+			receiving: None,
 		}
 	}
 }
@@ -103,6 +124,7 @@ mod tests {
 			device_type: DeviceType::Mobile,
 			os_version: "android".to_string(),
 			app_version: "3.0.1".to_string(),
+			receiving: None,
 		}
 	}
 
@@ -137,5 +159,22 @@ mod tests {
 		let json = serde_json::to_value(DeviceMessage::Info(info())).unwrap();
 		assert_eq!(json["Info"]["device_type"], "Mobile");
 		assert_eq!(json["Info"]["device_name"], "motorola moto g(7)");
+		assert!(json["Info"].get("receiving").is_none(), "as in 3.17");
+	}
+
+	#[test]
+	fn a_receiving_state_from_a_newer_version_is_unknown() {
+		let mut json = serde_json::to_value(PeerDeviceInfo {
+			receiving: Some(ReceivingState::LowSpace),
+			..info()
+		})
+		.unwrap();
+		assert_eq!(json["receiving"], "low_space");
+		let read: PeerDeviceInfo = serde_json::from_value(json.clone()).unwrap();
+		assert_eq!(read.receiving, Some(ReceivingState::LowSpace));
+
+		json["receiving"] = "on_the_moon".into();
+		let read: PeerDeviceInfo = serde_json::from_value(json).unwrap();
+		assert_eq!(read, info());
 	}
 }

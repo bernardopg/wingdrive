@@ -176,6 +176,8 @@ describe("Wingdrop recovery", () => {
 			expect(offerReads(refreshes)).toBe(3);
 			await emit({ WingdropTrustChanged: { device_id: "desk", auto_accept: true } });
 			expect(refreshes).toHaveBeenLastCalledWith({ queryKey: ["core", "network.wingdrop.peers"] });
+			await emit({ PairedDevicesChanged: { device_id: "desk" } });
+			expect(refreshes).toHaveBeenCalledWith({ queryKey: ["core", "network.devices.list"] });
 		} finally {
 			refreshes.mockRestore();
 		}

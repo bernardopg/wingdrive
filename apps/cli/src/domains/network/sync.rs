@@ -245,6 +245,9 @@ mod tests {
 			is_connected: true,
 			last_seen: wing_core::timestamp::Timestamp::now(),
 			known_there: Some(true),
+			health: Default::default(),
+			connection_method: None,
+			latency_ms: None,
 		}
 	}
 

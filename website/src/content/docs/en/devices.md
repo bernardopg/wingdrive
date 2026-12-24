@@ -58,6 +58,19 @@ Paired devices send their current name, type, operating system and app version e
 - A VPN on the phone that routes your home network, such as Tailscale with a subnet router for your LAN. Exclude WingDrive from the VPN, or turn off the VPN's subnet routes at home. Generating the code on the phone and entering it on the computer also works.
 - A firewall on the computer that drops incoming UDP when the computer has more than one connection to the network (cable and Wi-Fi). Allow UDP from your local network.
 
+## What the state of a device means
+
+Each device has one state, the same in the sidebar, the Overview, the Wingdrop window, the phone app and `wing network devices`. Hold the pointer over it to read why.
+
+| State | Examples | What to do |
+|---|---|---|
+| Error | The other device lost the pairing, or it cannot save files in its folder | Pair again, or choose another folder on that device |
+| Offline | Computer off, phone asleep | Nothing |
+| Warning | Connected only through a relay, little free space, the last files did not arrive | Transfers work, with that limit |
+| Connected | Shows the route: local network, direct or Tailscale | Nothing |
+
+A device that shuts down goes offline at once. One that loses its network does so within 40 seconds.
+
 ## Remove a pairing
 
 ```bash

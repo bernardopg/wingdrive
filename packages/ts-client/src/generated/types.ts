@@ -950,6 +950,35 @@ export type DeviceDebugInfo = {
 /**  Device form factor types */
 export type DeviceFormFactor = "Desktop" | "Laptop" | "Mobile" | "Tablet" | "Server" | "Other";
 
+/**  The state of a paired device. */
+export type DeviceHealth = {
+	severity: DeviceSeverity,
+	/**
+	 *  Everything that applies, the most severe first. The first one explains
+	 *  the severity.
+	 */
+	reasons: DeviceHealthReason[],
+};
+
+/**  Why a device is in its state. */
+export type DeviceHealthReason = 
+/**  The device has no record of the pairing */
+"not_paired_there" | 
+/**  The stored pairing does not name the identity of a device */
+"identity_mismatch" | 
+/**  The device cannot write to the folder that receives files */
+"destination_not_writable" | 
+/**  No connection to the device */
+"unreachable" | 
+/**  The devices run versions that do not work together */
+"incompatible_version" | 
+/**  All traffic goes through a relay */
+"relay_only" | 
+/**  The device has little space left for files */
+"low_space" | 
+/**  The last files sent to the device did not arrive */
+"last_drop_failed";
+
 export type DeviceInfo = {
 	id: string,
 	name: string,
@@ -987,6 +1016,17 @@ export type DeviceRevokeOutput = {
 	 */
 	peer_notified?: boolean,
 };
+
+/**  How much a device needs attention. The names are the states clients show. */
+export type DeviceSeverity = 
+/**  Reachable, and paired on both sides */
+"ok" | 
+/**  It works, with a limit worth knowing */
+"warning" | 
+/**  Not reachable now */
+"offline" | 
+/**  Someone has to act, or files will not arrive */
+"error";
 
 /**  Device sync state for state machine */
 export type DeviceSyncState = 
@@ -3763,6 +3803,18 @@ export type PairedDeviceInfo = {
 	 *  Null when it has not said yet.
 	 */
 	knownThere?: boolean | null,
+	/**
+	 *  How the device is doing and why. Clients show this and decide nothing
+	 *  by themselves.
+	 */
+	health?: DeviceHealth,
+	/**
+	 *  The route to the device while it is connected. Null until the route is
+	 *  settled; a relay is named after it has been the only route for 30 s.
+	 */
+	connectionMethod?: ConnectionMethod | null,
+	/**  Round-trip time in milliseconds, updated every 10 s */
+	latencyMs?: number | null,
 };
 
 export type PairingSessionSummary = {

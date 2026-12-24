@@ -126,45 +126,15 @@ pub enum ConnectionMethod {
 }
 
 impl ConnectionMethod {
-	/// Derive the connection method from Iroh's per-remote transport addresses.
-	///
-	/// iroh 0.98 replaced the single `ConnectionType` enum with a list of transport
-	/// addresses, so a remote can report an active UDP path and an active relay path at
-	/// the same time. We report the direct path when one is active because iroh prefers
-	/// UDP and only falls back to the relay when the direct path stops working.
-	///
-	/// Returns `None` when no address is active, which means the remote is not connected.
-	pub fn from_remote_info(info: &iroh::endpoint::RemoteInfo) -> Option<Self> {
-		use iroh::{endpoint::TransportAddrUsage, TransportAddr};
-
-		let mut direct_addr = None;
-		let mut has_relay = false;
-
-		for addr_info in info.addrs() {
-			if !matches!(addr_info.usage(), TransportAddrUsage::Active) {
-				continue;
-			}
-
-			match addr_info.addr() {
-				TransportAddr::Ip(socket_addr) => {
-					direct_addr.get_or_insert(*socket_addr);
-				}
-				TransportAddr::Relay(_) => has_relay = true,
-				_ => {}
-			}
+	/// The method behind a direct path to `address`.
+	pub fn direct(address: &std::net::SocketAddr) -> Self {
+		if is_tailscale_address(address) {
+			Self::Tailscale
+		} else if is_local_address(address) {
+			Self::LocalNetwork
+		} else {
+			Self::DirectInternet
 		}
-
-		if let Some(addr) = direct_addr {
-			return Some(if is_tailscale_address(&addr) {
-				Self::Tailscale
-			} else if is_local_address(&addr) {
-				Self::LocalNetwork
-			} else {
-				Self::DirectInternet
-			});
-		}
-
-		has_relay.then_some(Self::RelayProxy)
 	}
 }
 

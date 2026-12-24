@@ -502,7 +502,7 @@ async fn network_devices_and_revoke_report_peer_state() {
 		.await
 		.ok()
 		.has("Paired Devices (1 total, 0 connected):")
-		.has("Status: Paired")
+		.has("Status: Offline")
 		.has("Last Seen: 2026-01-01 00:00:00");
 	human(&daemon, &["wing", "network", "revoke", PEER, "--yes"])
 		.await

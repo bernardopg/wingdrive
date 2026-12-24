@@ -1646,3 +1646,105 @@ async fn a_peer_on_3_17_that_forgot_the_pairing_is_found_out() -> Result<()> {
 	answering.abort();
 	Ok(())
 }
+
+fn health(devices: &Value) -> Value {
+	devices["devices"][0]["health"].clone()
+}
+
+/// The state follows the last connection, not any single one, and a peer's own
+/// trouble is part of it.
+#[tokio::test]
+async fn a_device_is_offline_only_without_any_connection() -> Result<()> {
+	use wing_core::service::network::core::{
+		liveness::{OFFLINE_GRACE, SILENCE_LIMIT},
+		EventLoopCommand, FILE_TRANSFER_ALPN,
+	};
+
+	let alice = node("Alice").await?;
+	let bob = node("Bob").await?;
+	pair(&alice, &bob).await?;
+	let ok = json!({ "severity": "ok", "reasons": [] });
+	let connected = devices_until(&alice.core, "ok", |devices| {
+		health(devices) == ok && devices["devices"][0]["latencyMs"].is_number()
+	})
+	.await?;
+	assert_eq!(connected["devices"][0]["isConnected"], true);
+	// Any address of this machine will do, a public or a Tailscale one too, but not the relay.
+	let method = &connected["devices"][0]["connectionMethod"];
+	assert!(method.is_string() && method != "RelayProxy", "{method}");
+
+	// One of several connections ends. The state holds, also after the grace.
+	let networking = alice.core.networking().unwrap();
+	let bob_node = bob.core.networking().unwrap().node_id();
+	let extra = networking
+		.endpoint()
+		.unwrap()
+		.connect(bob_node, FILE_TRANSFER_ALPN)
+		.await?;
+	networking
+		.command_sender()
+		.unwrap()
+		.send(EventLoopCommand::TrackOutboundConnection {
+			node_id: bob_node,
+			conn: extra.clone(),
+		})?;
+	tokio::time::sleep(Duration::from_secs(1)).await;
+	extra.close(0u32.into(), b"done");
+	let held = tokio::time::Instant::now();
+	while held.elapsed() < OFFLINE_GRACE + Duration::from_secs(3) {
+		let devices = rpc(&alice.core, "query:network.devices.list", json!({})).await?;
+		assert_eq!(health(&devices), ok);
+		tokio::time::sleep(Duration::from_millis(250)).await;
+	}
+
+	// Bob cannot store files any more, and says so by himself.
+	let in_the_way = bob._dir.path().join("in-the-way");
+	std::fs::write(&in_the_way, b"")?;
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": in_the_way }),
+	)
+	.await?;
+	devices_until(&alice.core, "unable to receive", |devices| {
+		health(devices) == json!({ "severity": "error", "reasons": ["destination_not_writable"] })
+	})
+	.await?;
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": bob._dir.path() }),
+	)
+	.await?;
+	devices_until(&alice.core, "ok again", |devices| health(devices) == ok).await?;
+
+	// Bob vanishes without a goodbye.
+	let gone = tokio::time::Instant::now();
+	bob.core
+		.networking()
+		.unwrap()
+		.endpoint()
+		.unwrap()
+		.close()
+		.await;
+	let away = json!({ "severity": "offline", "reasons": ["unreachable"] });
+	devices_until(&alice.core, "offline", |devices| health(devices) == away).await?;
+	let took = gone.elapsed();
+	assert!(
+		took >= OFFLINE_GRACE - Duration::from_secs(1),
+		"no time to connect again: {took:?}"
+	);
+	assert!(
+		took <= OFFLINE_GRACE + SILENCE_LIMIT + Duration::from_secs(5),
+		"later than documented: {took:?}"
+	);
+
+	// He comes back, and this time he says that he quits.
+	let bob = restart(bob).await?;
+	devices_until(&alice.core, "back", |devices| health(devices) == ok).await?;
+	stop(&bob.core).await?;
+	let gone = tokio::time::Instant::now();
+	devices_until(&alice.core, "offline", |devices| health(devices) == away).await?;
+	assert!(gone.elapsed() < OFFLINE_GRACE, "a goodbye needs no grace");
+	Ok(())
+}

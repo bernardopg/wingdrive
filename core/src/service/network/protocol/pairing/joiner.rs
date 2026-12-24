@@ -205,11 +205,7 @@ impl PairingProtocolHandler {
 
 			// Mark initiator as connected
 			{
-				let simple_connection = crate::service::network::device::ConnectionInfo {
-					latency_ms: None,
-					rx_bytes: 0,
-					tx_bytes: 0,
-				};
+				let simple_connection = crate::service::network::device::ConnectionInfo::default();
 
 				let mut registry = self.device_registry.write().await;
 				if let Err(e) = registry.mark_connected(device_id, simple_connection).await {

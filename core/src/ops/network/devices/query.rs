@@ -45,9 +45,6 @@ impl CoreQuery for ListPairedDevicesQuery {
 			.await
 			.ok_or_else(|| QueryError::Internal("Networking not initialized".to_string()))?;
 
-		// Get the Iroh endpoint for verifying actual connection status
-		let endpoint = networking.endpoint();
-
 		let device_registry = networking.device_registry();
 		let registry = device_registry.read().await;
 
@@ -64,21 +61,18 @@ impl CoreQuery for ListPairedDevicesQuery {
 				_ => None,
 			};
 
-			// Verify actual connection status with Iroh endpoint
-			// This is the source of truth, not the cached DeviceState
-			let is_actually_connected = if let Some(ep) = endpoint {
-				registry.is_node_connected(ep, device_id).await
-			} else {
-				// No endpoint available, fall back to cached state
-				matches!(state, DeviceState::Connected { .. })
+			let connection = match &state {
+				DeviceState::Connected { connection, .. } => Some(connection),
+				_ => None,
 			};
+			let is_connected = connection.is_some();
 
-			if is_actually_connected {
+			if is_connected {
 				connected_count += 1;
 			}
 
 			// Skip if we only want connected devices and this one isn't connected
-			if self.connected_only && !is_actually_connected {
+			if self.connected_only && !is_connected {
 				continue;
 			}
 
@@ -91,13 +85,18 @@ impl CoreQuery for ListPairedDevicesQuery {
 					device_type: device_type_str,
 					os_version: info.os_version.clone(),
 					app_version: info.app_version.clone(),
-					is_connected: is_actually_connected,
+					is_connected,
 					last_seen: last_seen_at(
 						&state,
-						is_actually_connected,
+						is_connected,
 						crate::timestamp::Timestamp::now(),
 					),
 					known_there: registry.known_there(device_id),
+					health: registry
+						.health(device_id, context.wingdrop.last_drop_failed(device_id))
+						.unwrap_or_default(),
+					connection_method: connection.and_then(|connection| connection.method),
+					latency_ms: connection.and_then(|connection| connection.latency_ms),
 				});
 			}
 		}

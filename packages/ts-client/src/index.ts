@@ -77,6 +77,9 @@ export * from "./virtualFiles";
 // File utilities
 export * from "./fileUtils";
 
+// State of paired devices
+export * from "./deviceHealth";
+
 // Notification and sound rules for finished jobs
 export * from "./jobAlerts";
 

@@ -1,5 +1,7 @@
 //! Output types for paired devices query
 
+use crate::{domain::device::ConnectionMethod, service::network::device::DeviceHealth};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -34,6 +36,20 @@ pub struct PairedDeviceInfo {
 	/// Null when it has not said yet.
 	#[serde(default)]
 	pub known_there: Option<bool>,
+
+	/// How the device is doing and why. Clients show this and decide nothing
+	/// by themselves.
+	#[serde(default)]
+	pub health: DeviceHealth,
+
+	/// The route to the device while it is connected. Null until the route is
+	/// settled; a relay is named after it has been the only route for 30 s.
+	#[serde(default)]
+	pub connection_method: Option<ConnectionMethod>,
+
+	/// Round-trip time in milliseconds, updated every 10 s
+	#[serde(default)]
+	pub latency_ms: Option<u32>,
 }
 
 /// A device that says it is paired with this one, which has no record of it

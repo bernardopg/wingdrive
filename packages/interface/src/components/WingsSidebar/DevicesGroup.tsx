@@ -1,4 +1,4 @@
-import { WarningCircle, WifiHigh, WifiSlashIcon } from "@phosphor-icons/react";
+import { WarningCircle } from "@phosphor-icons/react";
 import { useNormalizedQuery, getDeviceIcon } from "../../contexts/WingDriveContext";
 import { targetToUrl, useExplorer } from "../../routes/explorer/context";
 import { WingItem } from "./WingItem";
@@ -7,9 +7,9 @@ import { GroupHeader } from "./GroupHeader";
 import type { ListLibraryDevicesInput, Device } from "@wingdrive/ts-client";
 import { useTranslation } from "../../i18n";
 import { DeviceMenuButton } from "../Devices/DeviceMenuButton";
+import { DeviceStatus } from "../Devices/DeviceStatus";
 import { pairAgain } from "../Devices/pairAgain";
 import { useDeviceActions } from "../Devices/useDeviceActions";
-import { usePairings } from "../Devices/usePairings";
 
 interface DevicesGroupProps {
 	groupId: string;
@@ -44,7 +44,6 @@ const { t } = useTranslation("navigation");
 	});
 
 	const actions = useDeviceActions();
-	const { callers } = usePairings();
 
 	return (
 		<div>
@@ -71,7 +70,6 @@ const { t } = useTranslation("navigation");
 						<SortableDynamicList groupId={groupId} items={devices} label={(device) => device.name}>
 						{(device, index) => {
 							// Create a minimal WingItem structure for the device
-							const isForgotten = !device.is_current && actions.isForgottenBy(device.id);
 							const deviceItem = {
 								id: device.id,
 								item_type: "Overview" as const,
@@ -93,32 +91,9 @@ const { t } = useTranslation("navigation");
 									isLastItem={index === devices.length - 1}
 									className="text-sidebar-ink-dull"
 									rightComponent={
-										<div className="flex items-center gap-1">
-											{isForgotten && (
-												<WarningCircle
-													size={12}
-													weight="fill"
-													className="text-status-error"
-													aria-label={t("devices.forgotten", { name: device.name })}
-												/>
-											)}
-											{!device.is_current && !isForgotten &&
-												!device.is_connected && (
-													<WifiSlashIcon
-														size={12}
-														weight="bold"
-														className="text-ink-dull"
-													/>
-												)}
-											{!device.is_current && !isForgotten &&
-												device.is_connected && (
-													<WifiHigh
-														size={12}
-														weight="bold"
-														className="text-accent"
-													/>
-												)}
-										</div>
+										!device.is_current && (
+											<DeviceStatus state={actions.stateOf(device)} name={device.name} iconOnly />
+										)
 									}
 									rightAction={
 										!device.is_current && (
@@ -134,7 +109,7 @@ const { t } = useTranslation("navigation");
 						}}
 						</SortableDynamicList>
 					)}
-					{callers.map((caller) => (
+					{actions.callers.map((caller) => (
 						<button
 							key={caller.nodeId}
 							type="button"

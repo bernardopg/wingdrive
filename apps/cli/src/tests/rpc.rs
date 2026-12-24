@@ -1139,7 +1139,7 @@ async fn network_devices_renders_connected_peer() {
 
 #[tokio::test]
 async fn network_devices_reports_a_pairing_only_one_side_has() {
-	let output = json!({"devices":[{"id":TAG,"name":"peer","deviceType":"desktop","osVersion":"test","appVersion":"1","isConnected":true,"lastSeen":"2026-01-01T00:00:00Z","knownThere":false}],"unpairedCallers":[{"nodeId":"n","name":"phone","deviceType":"Mobile","lastSeen":"2026-01-01T00:00:00Z"}],"total":1,"connected":1});
+	let output = json!({"devices":[{"id":TAG,"name":"peer","deviceType":"desktop","osVersion":"test","appVersion":"1","isConnected":true,"lastSeen":"2026-01-01T00:00:00Z","knownThere":false,"health":{"severity":"error","reasons":["not_paired_there"]},"connectionMethod":"LocalNetwork","latencyMs":3}],"unpairedCallers":[{"nodeId":"n","name":"phone","deviceType":"Mobile","lastSeen":"2026-01-01T00:00:00Z"}],"total":1,"connected":1});
 	let (result, _) = run(
 		&["wing", "network", "devices"],
 		OutputFormat::Human,

@@ -531,7 +531,6 @@
 		"sending": "Enviando…",
 		"delivered": "Entregue",
 		"notDelivered": "Não entregue",
-		"forgotten": "Não tem registro deste pareamento. Pareie de novo",
 		"pairFirst": "Pareie um dispositivo primeiro. Os pareados aparecem aqui e recebem os arquivos quando aceitam.",
 		"pickDevice": "Escolha um dispositivo para enviar arquivos",
 		"offering": "Oferecendo arquivos…",

@@ -1,38 +1,26 @@
 import React from "react";
 import { Image } from "react-native";
 import { useRouter } from "expo-router";
-import { useNormalizedQuery } from "../../../client";
+import { useTranslation } from "react-i18next";
 import { getDeviceIcon } from "@wingdrive/ts-client";
 import { SettingsGroup, SettingsLink } from "../../../components/primitive";
+import { useNetworkPeers } from "../../network/useNetworkPeers";
 import { deviceHref } from "../../network/usePeerActions";
 import { imageSource } from "../../../utils/imageSource";
 
-/**
- * How often the device list is read again. A device that connected before its row reached this
- * library by sync has no later change event, so its row stayed "Offline" until the app restarted.
- */
-export const DEVICE_STATUS_REFRESH_MS = 5000;
-
 export function DevicesGroup() {
 	const router = useRouter();
-	const { data: devices, isLoading } = useNormalizedQuery({
-		query: "devices.list",
-		input: {
-			include_offline: true,
-			include_details: false,
-			show_paired: true,
-		},
-		resourceType: "device",
-		refetchInterval: DEVICE_STATUS_REFRESH_MS,
-	});
+	const { t } = useTranslation("common");
+	const { peers } = useNetworkPeers();
+	const devices = peers.flatMap(({ device, status }) => (device ? [{ device, status }] : []));
 
-	if (isLoading || !devices || devices.length === 0) {
+	if (devices.length === 0) {
 		return null;
 	}
 
 	return (
 		<SettingsGroup header="Devices">
-			{devices.map((device) => {
+			{devices.map(({ device, status }) => {
 				const deviceIconSrc = getDeviceIcon(device);
 				return (
 					<SettingsLink
@@ -45,13 +33,7 @@ export function DevicesGroup() {
 							/>
 						}
 						label={device.name}
-						description={
-							device.is_current
-								? "This device"
-								: device.is_connected
-									? "Online"
-									: "Offline"
-						}
+						description={t(status.key, { ...status.values })}
 						onLongPress={() => router.push(deviceHref(device.id))}
 						onPress={() => {
 							router.push({

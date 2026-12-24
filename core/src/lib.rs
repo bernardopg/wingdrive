@@ -798,6 +798,9 @@ async fn register_default_protocol_handlers(
 			.await;
 	}
 
+	// Peers are told whether this device can store what they send.
+	service::wingdrop::watch_destination(&context);
+
 	// Relay remote job activity into the local cache: `jobs.remote.*` reads
 	// what this fills. Subscriptions follow connections — every paired device
 	// is subscribed as it connects, and the client's receiver drops its guard

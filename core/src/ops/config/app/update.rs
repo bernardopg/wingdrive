@@ -659,6 +659,14 @@ impl CoreAction for UpdateAppConfigAction {
 			}
 		}
 
+		if changes
+			.iter()
+			.any(|field| matches!(*field, "wingdrop_enabled" | "wingdrop_destination"))
+		{
+			// Paired devices show whether this one can receive.
+			crate::service::wingdrop::check_destination(&context).await;
+		}
+
 		// Emit config change events for each changed field
 		for field in &changes {
 			context

@@ -10,11 +10,11 @@ import {
 	X
 } from '@phosphor-icons/react';
 import type {Device, WingdropOutgoing} from '@wingdrive/ts-client';
-import {useMemo, useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import {usePlatform} from '../contexts/PlatformContext';
 import {useTranslation} from '../i18n';
 import {pairAgain} from '../components/Devices/pairAgain';
-import {usePairings} from '../components/Devices/usePairings';
+import {describeDevice, useDeviceHealth, type DeviceState} from '../components/Devices/useDeviceHealth';
 import {IncomingDrops} from '../components/Wingdrop/IncomingDrops';
 import {TrustedDevices} from '../components/Wingdrop/TrustedDevices';
 import {sentFraction, useOutgoingDrops, useTimeLeft} from '../components/Wingdrop/useOutgoingDrops';
@@ -146,15 +146,11 @@ function PairedDevices() {
 	const {t} = useTranslation('dialogs');
 	const platform = usePlatform();
 	const {paired, sendPaths, cancelSend} = useWingdrop();
-	const {isForgottenBy} = usePairings();
+	const {stateOf: healthOf} = useDeviceHealth();
 	const [states, setStates] = useState<Record<string, SendState>>({});
 
-	const devices = useMemo(
-		() =>
-			[...paired].sort(
-				(a, b) => Number(b.is_connected) - Number(a.is_connected)
-			),
-		[paired]
+	const devices = [...paired].sort(
+		(a, b) => Number(healthOf(b).isConnected) - Number(healthOf(a).isConnected)
 	);
 
 	// The core knows every drop, also one started from another window. Those that ended
@@ -172,8 +168,9 @@ function PairedDevices() {
 		setStates((states) => ({...states, [id]: state}));
 
 	const choose = async (device: Device) => {
-		if (isForgottenBy(device.id)) return pairAgain(device.name);
-		if (!device.is_connected || !platform.openFilePickerDialog) return;
+		const health = healthOf(device);
+		if (health.needsPairing) return pairAgain(device.name);
+		if (!health.isConnected || !platform.openFilePickerDialog) return;
 		if (isActive(stateOf(device.id))) return;
 		const picked = await platform.openFilePickerDialog({
 			title: t('wingdrop.chooseFiles', {name: device.name}),
@@ -216,7 +213,7 @@ function PairedDevices() {
 								<SendTarget
 									key={device.id}
 									device={device}
-									isForgotten={isForgottenBy(device.id)}
+									health={healthOf(device)}
 									state={stateOf(device.id)}
 									onChoose={() => void choose(device)}
 									onCancel={(jobId) => void cancelSend(jobId)}
@@ -241,25 +238,29 @@ function PairedDevices() {
 
 function SendTarget({
 	device,
-	isForgotten,
+	health,
 	state,
 	onChoose,
 	onCancel
 }: {
 	device: Device;
-	/** The device has no record of the pairing: choosing it pairs again. */
-	isForgotten: boolean;
+	/** Choosing a device whose pairing is broken pairs again. */
+	health: DeviceState;
 	state?: SendState;
 	onChoose: () => void;
 	onCancel: (jobId: string) => void;
 }) {
 	const {t} = useTranslation('dialogs');
 	const active = isActive(state);
-	const canChoose = (device.is_connected || isForgotten) && !active;
+	const {needsPairing} = health;
+	const canChoose = (health.isConnected || needsPairing) && !active;
 	const percent = state?.status === 'sending' ? Math.round(state.fraction * 100) : 0;
 	const timeLeft = useTimeLeft(state?.status === 'waiting' ? state.expiresAt : null);
+	// What the person should know before choosing files; the last failed send says so itself.
+	const hasProblem = health.severity === 'error' || health.severity === 'warning';
+	const isError = state ? state.status === 'failed' : health.severity === 'error';
 	const caption = () => {
-		if (isForgotten && !active) return t('wingdrop.forgotten');
+		if (needsPairing && !active) return describeDevice(health, device.name).details[0];
 		switch (state?.status) {
 			case 'offering':
 				return t('wingdrop.offering');
@@ -278,7 +279,9 @@ function SendTarget({
 			case 'failed':
 				return state.error;
 			default:
-				return t(device.is_connected ? 'wingdrop.online' : 'wingdrop.offline');
+				return hasProblem
+					? describeDevice(health, device.name).details[0]
+					: t(health.isConnected ? 'wingdrop.online' : 'wingdrop.offline');
 		}
 	};
 
@@ -295,7 +298,7 @@ function SendTarget({
 						<HourglassMedium size={20} />
 					) : active ? (
 						<Spinner className="animate-spin" size={20} />
-					) : isForgotten ? (
+					) : needsPairing || (!state && health.severity === 'error') ? (
 						<WarningCircle size={22} className="text-status-error" />
 					) : state?.status === 'completed' ? (
 						<CheckCircle size={22} />
@@ -309,10 +312,10 @@ function SendTarget({
 					<span className="block truncate text-sm font-medium">
 						{device.name}
 					</span>
-					{/* An error is read in full; every other state fits one line. */}
+					{/* What went wrong or needs attention is read in full; progress fits one line. */}
 					<span
 						role="status"
-						className={`block text-xs ${state?.status === 'failed' || (isForgotten && !active) ? 'text-status-error [overflow-wrap:anywhere]' : 'text-ink-dull truncate'}`}
+						className={`block text-xs ${isError || (needsPairing && !active) ? 'text-status-error' : 'text-ink-dull'} ${active ? 'truncate' : '[overflow-wrap:anywhere]'}`}
 					>
 						{caption()}
 					</span>
@@ -330,7 +333,7 @@ function SendTarget({
 					)}
 				</span>
 				{canChoose &&
-					(isForgotten ? (
+					(needsPairing ? (
 						<ArrowsClockwise className="text-ink-dull size-4 shrink-0" />
 					) : (
 						<PaperPlaneTilt className="text-ink-dull size-4 shrink-0" />

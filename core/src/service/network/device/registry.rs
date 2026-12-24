@@ -1,8 +1,8 @@
 //! Device registry for centralized state management
 
 use super::{
-	ConnectionInfo, DeviceInfo, DevicePersistence, DeviceState, PairedPeer, PersistedPairedDevice,
-	SessionKeys, TrustLevel,
+	ConnectionInfo, DeviceInfo, DevicePersistence, DeviceState, Link, PairedPeer,
+	PersistedPairedDevice, ReceivingState, SessionKeys, TrustLevel,
 };
 use crate::crypto::key_manager::KeyManager;
 use crate::device::DeviceManager;
@@ -10,7 +10,7 @@ use crate::infra::event::EventBus;
 use crate::service::network::{utils::logging::NetworkLogger, NetworkingError, Result};
 
 use iroh::{EndpointAddr, EndpointId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -48,6 +48,15 @@ pub struct DeviceRegistry {
 
 	/// Devices that act as paired with this one, which has no record of them
 	unpaired_callers: Vec<UnpairedCaller>,
+
+	/// Whether this device can store received files. Peers are told.
+	receiving: Option<ReceivingState>,
+
+	/// The same about each peer, as it last said itself
+	peers_receiving: HashMap<Uuid, ReceivingState>,
+
+	/// Connected devices that said goodbye
+	leaving: HashSet<Uuid>,
 
 	/// Whether the stored pairings were read. Until then, nobody may be told
 	/// that it is not paired.
@@ -101,6 +110,9 @@ impl DeviceRegistry {
 			notifier: None,
 			known_there: HashMap::new(),
 			unpaired_callers: Vec::new(),
+			receiving: None,
+			peers_receiving: HashMap::new(),
+			leaving: HashSet::new(),
 			loaded: false,
 		}
 	}
@@ -222,7 +234,58 @@ impl DeviceRegistry {
 
 	/// This device's description, as peers should store it.
 	pub fn local_peer_info(&self) -> Result<crate::service::network::protocol::PeerDeviceInfo> {
-		Ok((&self.get_local_device_info()?).into())
+		let mut info =
+			crate::service::network::protocol::PeerDeviceInfo::from(&self.get_local_device_info()?);
+		info.receiving = self.receiving;
+		Ok(info)
+	}
+
+	/// Notes whether this device can store received files, and tells every
+	/// connected peer when that changed.
+	pub fn set_receiving(&mut self, receiving: Option<ReceivingState>) {
+		if self.receiving == receiving {
+			return;
+		}
+		self.receiving = receiving;
+		for (device_id, state) in &self.devices {
+			if matches!(state, DeviceState::Connected { .. }) {
+				self.notify(PeerNotice::Connected(*device_id));
+			}
+		}
+	}
+
+	/// Notes that a connected device is quitting, so that it counts as offline
+	/// as soon as its connections end.
+	pub fn note_leaving(&mut self, device_id: Uuid) {
+		self.leaving.insert(device_id);
+	}
+
+	/// Whether a connected device said goodbye.
+	pub fn is_leaving(&self, device_id: Uuid) -> bool {
+		self.leaving.contains(&device_id)
+	}
+
+	/// The one state clients show for a paired device. `None` for a device
+	/// that is not paired.
+	pub fn health(&self, device_id: Uuid, last_drop_failed: bool) -> Option<super::DeviceHealth> {
+		let (info, connection) = match self.devices.get(&device_id)? {
+			DeviceState::Paired { info, .. } | DeviceState::Disconnected { info, .. } => {
+				(info, None)
+			}
+			DeviceState::Connected {
+				info, connection, ..
+			} => (info, Some(connection)),
+			_ => return None,
+		};
+		Some(super::DeviceHealth::of(super::HealthFacts {
+			is_connected: connection.is_some(),
+			method: connection.and_then(|connection| connection.method),
+			known_there: self.known_there(device_id),
+			is_identity_valid: info.network_fingerprint.is_consistent(),
+			app_version: &info.app_version,
+			receiving: self.peers_receiving.get(&device_id).copied(),
+			last_drop_failed,
+		}))
 	}
 
 	/// Store a new description a paired device sent about itself.
@@ -237,6 +300,17 @@ impl DeviceRegistry {
 		update.validate().map_err(|reason| {
 			NetworkingError::Protocol(format!("Invalid device info: {reason}"))
 		})?;
+
+		if !self.devices.contains_key(&device_id) {
+			return Err(NetworkingError::DeviceNotFound(device_id));
+		}
+		let receiving_before = match update.receiving {
+			Some(receiving) => self.peers_receiving.insert(device_id, receiving),
+			None => self.peers_receiving.remove(&device_id),
+		};
+		if receiving_before != update.receiving {
+			self.emit_pairings_changed(Some(device_id));
+		}
 
 		let (info, is_connected) = match self.devices.get_mut(&device_id) {
 			Some(DeviceState::Paired { info, .. } | DeviceState::Disconnected { info, .. }) => {
@@ -298,6 +372,7 @@ impl DeviceRegistry {
 	pub async fn forget_paired_device(&mut self, device_id: Uuid) -> Result<bool> {
 		self.remove_device(device_id)?;
 		self.known_there.remove(&device_id);
+		self.peers_receiving.remove(&device_id);
 		let removed = self.persistence.remove_paired_device(device_id).await?;
 		if let Err(e) = self
 			.device_manager
@@ -640,6 +715,7 @@ impl DeviceRegistry {
 				.await;
 		}
 		self.known_there.remove(&device_id);
+		self.peers_receiving.remove(&device_id);
 		self.unpaired_callers
 			.retain(|caller| caller.node_id != node_id);
 
@@ -758,9 +834,7 @@ impl DeviceRegistry {
 		// Update device online status in library database
 		self.update_device_online_status(device_id, true).await;
 
-		// Emit ResourceChanged event for UI reactivity
-		self.emit_device_changed(device_id, &info, true);
-		self.notify(PeerNotice::Connected(device_id));
+		self.announce_connected(device_id, &info);
 
 		Ok(())
 	}
@@ -816,8 +890,10 @@ impl DeviceRegistry {
 		// Update device online status in library database
 		self.update_device_online_status(device_id, false).await;
 
+		self.leaving.remove(&device_id);
 		// Emit ResourceChanged event for UI reactivity
 		self.emit_device_changed(device_id, &info, false);
+		self.emit_pairings_changed(Some(device_id));
 
 		Ok(())
 	}
@@ -954,10 +1030,20 @@ impl DeviceRegistry {
 		self.get_node_by_device(device_id)
 	}
 
-	/// Check if a device is currently connected according to Iroh
+	/// Whether a device counts as connected. This is the state every client
+	/// shows; it outlives a lost connection by a few seconds (see
+	/// [`super::super::core::liveness`]).
+	pub fn is_connected(&self, device_id: Uuid) -> bool {
+		matches!(
+			self.devices.get(&device_id),
+			Some(DeviceState::Connected { .. })
+		)
+	}
+
+	/// Whether iroh has an active route to a device at this moment.
 	///
-	/// This is the canonical way to check device connectivity. It queries Iroh's endpoint
-	/// directly to get real-time connection state, rather than relying on cached state.
+	/// Sync and vouching ask this before they send. For what a person sees, use
+	/// [`Self::is_connected`].
 	///
 	/// Returns true if:
 	/// - Device UUID is mapped to an EndpointId
@@ -987,106 +1073,35 @@ impl DeviceRegistry {
 		self.node_to_device.get(&node_id).copied()
 	}
 
-	/// Update device connection state based on connection status
-	///
-	/// This is called by the connection monitor to update DeviceRegistry state
-	/// based on Iroh's actual connection state. This is cosmetic only - sync
-	/// routing uses is_node_connected() which queries Iroh directly.
-	pub async fn update_device_from_connection(
-		&mut self,
-		device_id: Uuid,
-		node_id: EndpointId,
-		is_connected: bool,
-		latency: Option<std::time::Duration>,
-	) -> Result<()> {
-		// Update node-to-device mapping
-		self.node_to_device.insert(node_id, device_id);
+	/// Tells clients and the peer that a device is connected now.
+	fn announce_connected(&mut self, device_id: Uuid, info: &DeviceInfo) {
+		self.leaving.remove(&device_id);
+		self.emit_device_changed(device_id, info, true);
+		self.emit_pairings_changed(Some(device_id));
+		self.notify(PeerNotice::Connected(device_id));
+	}
 
-		// Get current device state
-		let current_state = match self.devices.get(&device_id) {
-			Some(state) => state.clone(),
-			None => return Ok(()), // Device not in registry
-		};
-
-		// Determine if we should be in Connected state
-		let should_be_connected = is_connected;
-
-		match current_state {
-			DeviceState::Paired {
-				info, session_keys, ..
-			} if should_be_connected => {
-				// Transition from Paired to Connected
-				let state = DeviceState::Connected {
-					info: info.clone(),
-					session_keys,
-					connected_at: crate::timestamp::Timestamp::now(),
-					connection: ConnectionInfo {
-						latency_ms: latency.map(|d| d.as_millis() as u32),
-						rx_bytes: 0,
-						tx_bytes: 0,
-					},
-				};
-				self.devices.insert(device_id, state);
-
-				// Update persistence
-				self.persistence
-					.update_device_connection(device_id, true, None)
-					.await
-					.ok();
-
-				// Update device online status in library database
-				self.update_device_online_status(device_id, true).await;
-
-				// Emit ResourceChanged event for UI reactivity
-				self.emit_device_changed(device_id, &info, true);
-				self.notify(PeerNotice::Connected(device_id));
+	/// Notes the route to a device with a live connection. Returns whether the
+	/// device was not connected before.
+	pub async fn update_link(&mut self, device_id: Uuid, node_id: EndpointId, link: Link) -> bool {
+		let now = std::time::Instant::now();
+		if let Some(DeviceState::Connected { connection, .. }) = self.devices.get_mut(&device_id) {
+			let before = connection.method;
+			connection.update(link, now);
+			// The latency always moves, and no client waits for it.
+			if connection.method != before {
+				self.emit_pairings_changed(Some(device_id));
 			}
-			DeviceState::Connected {
-				info,
-				session_keys,
-				connected_at,
-				mut connection,
-			} if should_be_connected => {
-				// Already connected, just update latency
-				connection.latency_ms = latency.map(|d| d.as_millis() as u32);
-				let state = DeviceState::Connected {
-					info,
-					session_keys,
-					connected_at,
-					connection,
-				};
-				self.devices.insert(device_id, state);
-				// No event emission for latency-only updates
-			}
-			DeviceState::Connected {
-				info, session_keys, ..
-			} if !should_be_connected => {
-				// Transition from Connected to Paired (connection lost)
-				let state = DeviceState::Paired {
-					info: info.clone(),
-					session_keys,
-					paired_at: crate::timestamp::Timestamp::now(),
-				};
-				self.devices.insert(device_id, state);
-
-				// Update persistence
-				self.persistence
-					.update_device_connection(device_id, false, None)
-					.await
-					.ok();
-
-				// Update device online status in library database
-				self.update_device_online_status(device_id, false).await;
-
-				// Emit ResourceChanged event for UI reactivity
-				self.emit_device_changed(device_id, &info, false);
-			}
-			_ => {
-				// No state change needed
-			}
+			return false;
 		}
-
-		Ok(())
+		if self.set_device_connected(device_id, node_id).await.is_err() {
+			// Not paired yet.
+			return false;
+		}
+		if let Some(DeviceState::Connected { connection, .. }) = self.devices.get_mut(&device_id) {
+			connection.update(link, now);
+		}
+		true
 	}
 
 	/// Get session keys for a device
@@ -1209,12 +1224,12 @@ impl DeviceRegistry {
 		}
 	}
 
-	/// Set a device as connected with its node ID
+	/// Set a device as connected with its node ID. Returns whether it was not.
 	pub async fn set_device_connected(
 		&mut self,
 		device_id: Uuid,
 		node_id: EndpointId,
-	) -> Result<()> {
+	) -> Result<bool> {
 		// Update the node_to_device mapping
 		self.node_to_device.insert(node_id, device_id);
 
@@ -1234,11 +1249,7 @@ impl DeviceRegistry {
 						info: info.clone(),
 						session_keys: session_keys.clone(),
 						connected_at: crate::timestamp::Timestamp::now(),
-						connection: ConnectionInfo {
-							latency_ms: None,
-							rx_bytes: 0,
-							tx_bytes: 0,
-						},
+						connection: ConnectionInfo::default(),
 					};
 					self.devices.insert(device_id, state);
 
@@ -1265,11 +1276,7 @@ impl DeviceRegistry {
 						info: info.clone(),
 						session_keys: session_keys.clone(),
 						connected_at: crate::timestamp::Timestamp::now(),
-						connection: ConnectionInfo {
-							latency_ms: None,
-							rx_bytes: 0,
-							tx_bytes: 0,
-						},
+						connection: ConnectionInfo::default(),
 					};
 					self.devices.insert(device_id, state);
 
@@ -1293,13 +1300,14 @@ impl DeviceRegistry {
 			}
 		};
 
-		// Emit ResourceChanged event for UI reactivity (after releasing borrow)
+		// After releasing the borrow
+		let changed = info_for_event.is_some();
 		if let Some(info) = info_for_event {
-			self.emit_device_changed(device_id, &info, true);
-			self.notify(PeerNotice::Connected(device_id));
+			self.update_device_online_status(device_id, true).await;
+			self.announce_connected(device_id, &info);
 		}
 
-		Ok(())
+		Ok(changed)
 	}
 }
 
@@ -1370,6 +1378,7 @@ pub(crate) mod tests {
 			device_type: DeviceType::Mobile,
 			os_version: "android".to_string(),
 			app_version: "3.0.1".to_string(),
+			receiving: None,
 		}
 	}
 
@@ -1495,13 +1504,22 @@ pub(crate) mod tests {
 		assert!(connected.try_recv().is_err());
 
 		registry
-			.update_device_from_connection(device_id, node_id, false, None)
+			.mark_disconnected(
+				device_id,
+				crate::service::network::device::DisconnectionReason::ConnectionLost,
+			)
 			.await
 			.unwrap();
-		registry
-			.update_device_from_connection(device_id, node_id, true, None)
-			.await
-			.unwrap();
+		assert!(
+			registry
+				.update_link(device_id, node_id, Link::default())
+				.await
+		);
+		assert!(
+			!registry
+				.update_link(device_id, node_id, Link::default())
+				.await
+		);
 		assert_eq!(
 			connected.try_recv().unwrap(),
 			PeerNotice::Connected(device_id)
@@ -1515,14 +1533,7 @@ pub(crate) mod tests {
 			.await
 			.unwrap();
 		registry
-			.mark_connected(
-				device_id,
-				ConnectionInfo {
-					latency_ms: None,
-					rx_bytes: 0,
-					tx_bytes: 0,
-				},
-			)
+			.mark_connected(device_id, ConnectionInfo::default())
 			.await
 			.unwrap();
 		assert_eq!(
@@ -1601,8 +1612,7 @@ pub(crate) mod tests {
 		let (mut registry, _dir) = test_registry();
 		let connection = || ConnectionInfo {
 			latency_ms: Some(3),
-			rx_bytes: 0,
-			tx_bytes: 0,
+			..Default::default()
 		};
 
 		// A discovered node is known by node but cannot connect or disconnect yet.

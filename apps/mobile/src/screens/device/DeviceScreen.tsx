@@ -18,7 +18,7 @@ import { useWingdropStore } from "../../stores/wingdrop";
 import { formatBytes } from "../../utils/formatBytes";
 import { imageSource } from "../../utils/imageSource";
 import { DeviceAlerts, phoneAlertAction, type AlertAction } from "../network/DeviceAlerts";
-import { isForgotten, peerStatus, type DeviceAlert } from "../network/peerStatus";
+import { mustPairAgain, phoneStatus, type DeviceAlert } from "../network/peerStatus";
 import { useNetworkPeers, type PeerWithStatus } from "../network/useNetworkPeers";
 import { usePeerActions } from "../network/usePeerActions";
 import { useThisPhone } from "../network/useThisPhone";
@@ -97,19 +97,24 @@ function DeviceProfile({
 	const { pickAndSend } = useWingdropSend();
 	const { device, paired } = peer;
 	const [pairing, setPairing] = useState(false);
-	const canSend = peer.isConnected && !isForgotten(peer);
+	const canSend = peer.isConnected && !mustPairAgain(peer);
 
 	const alerts = peer.isCurrent ? phone.alerts : peer.alerts;
 	// A phone whose networking stopped is not fine, whatever else is.
-	const status =
-		peer.isCurrent && phone.status && phone.status.severity !== "ok" ? phone.status : peerStatus(peer, alerts);
+	const status = !peer.isCurrent
+		? peer.status
+		: phone.status && phone.status.severity !== "ok"
+			? phone.status
+			: phoneStatus(alerts);
 
 	const actionFor = (alert: DeviceAlert): AlertAction | undefined => {
 		const { jobId } = alert;
 		if (jobId) {
 			return { label: t("Dismiss"), onPress: () => useWingdropStore.getState().dismissFailure(jobId) };
 		}
-		if (alert.id === "pairing") return { label: t("Pair again"), onPress: () => setPairing(true) };
+		if (alert.id === "not_paired_there" || alert.id === "identity_mismatch") {
+			return { label: t("Pair again"), onPress: () => setPairing(true) };
+		}
 		if (!peer.isCurrent) return undefined;
 		return phoneAlertAction(alert, t, {
 			openStorageSettings: phone.openStorageSettings,
@@ -212,14 +217,15 @@ function DeviceInfo({ peer, volumes }: { peer: PeerWithStatus; volumes: Volume[]
 	const { t } = useTranslation("common");
 	const { device, paired } = peer;
 	const type = device?.form_factor ?? paired?.deviceType;
-	const connection = peer.isConnected ? device?.connection_method : null;
+	const connection = paired?.connectionMethod && t(CONNECTIONS[paired.connectionMethod]);
+	const latency = paired?.latencyMs != null && t("{{latency}} ms", { latency: paired.latencyMs });
 	const rows = [
 		{ label: t("Type"), value: type && t(type) },
 		{ label: t("System"), value: device?.os_version ?? paired?.osVersion ?? device?.os },
 		{ label: t("Model"), value: device?.hardware_model },
 		{ label: t("Processor"), value: device?.cpu_model },
 		{ label: t("Memory"), value: device?.memory_total_bytes ? formatBytes(device.memory_total_bytes) : null },
-		{ label: t("Connection"), value: connection && t(CONNECTIONS[connection]) },
+		{ label: t("Connection"), value: [connection, latency].filter(Boolean).join(" · ") },
 		// The version is read only while pairing, so it can be older than what runs now.
 		{ label: t("WingDrive version when paired"), value: paired?.appVersion },
 		...volumes.map((volume) => ({

@@ -138,12 +138,8 @@
 			"direct": "Direta",
 			"directDescription": "Conectado diretamente pela internet",
 			"tailscaleDescription": "Conectado diretamente pela sua rede Tailscale",
-			"relay": "Retransmissão",
-			"relayDescription": "Conectado por proxy de retransmissão",
-			"offline": "Desconectado",
-			"offlineDescription": "O dispositivo está desconectado",
 			"thisDevice": "Este dispositivo",
-			"thisDeviceDescription": "Este é seu dispositivo atual"
+			"tailscale": "Tailscale"
 		},
 		"actions": "Ações de {{name}}",
 		"sendFiles": "Enviar arquivos com Wingdrop…",
@@ -161,9 +157,44 @@
 		"peerNotTold": "Não foi possível avisar {{name}}. O pareamento sai de lá quando ele se conectar de novo.",
 		"revokeFailed": "Não foi possível remover {{name}}: {{error}}",
 		"pairAgain": "Parear de novo…",
-		"forgotten": "{{name}} não tem registro deste pareamento. Pareie os dispositivos de novo.",
 		"forgottenBadge": "Parear de novo",
-		"caller": "Um dispositivo chamado {{name}} está pareado com este, que não tem registro dele."
+		"caller": "Um dispositivo chamado {{name}} está pareado com este, que não tem registro dele.",
+		"connected": "Conectado",
+		"latency": "Latência: {{latency}} ms",
+		"health": {
+			"not_paired_there": {
+				"label": "Parear de novo",
+				"description": "{{name}} não tem registro deste pareamento. Pareie os dispositivos de novo."
+			},
+			"identity_mismatch": {
+				"label": "Parear de novo",
+				"description": "O pareamento salvo não corresponde a {{name}}. Pareie os dispositivos de novo."
+			},
+			"destination_not_writable": {
+				"label": "Não salva arquivos",
+				"description": "{{name}} não consegue gravar na pasta que recebe arquivos."
+			},
+			"unreachable": {
+				"label": "Desconectado",
+				"description": "{{name}} não está acessível agora."
+			},
+			"incompatible_version": {
+				"label": "Atualização necessária",
+				"description": "As versões do WingDrive nos dois dispositivos não funcionam juntas. Atualize a mais antiga."
+			},
+			"relay_only": {
+				"label": "Retransmissão",
+				"description": "Não há conexão direta. Os envios passam por um retransmissor e podem ser lentos."
+			},
+			"low_space": {
+				"label": "Pouco espaço",
+				"description": "{{name}} tem menos de cerca de 1 GB livre para arquivos."
+			},
+			"last_drop_failed": {
+				"label": "Último envio falhou",
+				"description": "Os últimos arquivos que você enviou para {{name}} não chegaram."
+			}
+		}
 	},
 	"volumes": {
 		"loading": "Carregando volumes...",

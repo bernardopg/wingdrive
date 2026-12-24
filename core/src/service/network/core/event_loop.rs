@@ -2,8 +2,8 @@
 
 use crate::service::network::{
 	core::{
-		NetworkEvent, FILE_TRANSFER_ALPN, JOB_ACTIVITY_ALPN, MESSAGING_ALPN, PAIRING_ALPN,
-		SYNC_ALPN,
+		liveness::LiveConnections, NetworkEvent, FILE_TRANSFER_ALPN, JOB_ACTIVITY_ALPN,
+		MESSAGING_ALPN, PAIRING_ALPN, SYNC_ALPN,
 	},
 	device::DeviceRegistry,
 	protocol::ProtocolRegistry,
@@ -17,18 +17,6 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, mpsc, RwLock};
 use uuid::Uuid;
-
-/// Round-trip time of the path iroh currently uses for this connection.
-///
-/// Replaces `Endpoint::latency()`, removed in iroh 0.98. A `None` result means no
-/// live path is selected, which callers treat as "not connected" the same way the
-/// old API's `None` was treated.
-fn selected_path_rtt(conn: &Connection) -> Option<std::time::Duration> {
-	conn.paths()
-		.iter()
-		.find(|path| path.is_selected())
-		.map(|path| path.rtt())
-}
 
 /// How long a one-way message waits for the peer to acknowledge it.
 ///
@@ -44,12 +32,19 @@ pub enum EventLoopCommand {
 		device_id: Uuid,
 		node_id: EndpointId,
 	},
+	/// A connection to the device ended
 	ConnectionLost {
 		device_id: Uuid,
 		node_id: EndpointId,
 		reason: String,
 		/// The peer stopped answering, it did not close the connection.
 		timed_out: bool,
+	},
+	/// The device had time to connect again after its last connection ended
+	GraceEnded {
+		device_id: Uuid,
+		node_id: EndpointId,
+		reason: String,
 	},
 	TrackOutboundConnection {
 		node_id: EndpointId,
@@ -104,8 +99,11 @@ pub struct NetworkingEventLoop {
 	/// Active connections tracker (keyed by EndpointId and ALPN)
 	active_connections: Arc<RwLock<std::collections::HashMap<(EndpointId, Vec<u8>), Connection>>>,
 
-	/// Nodes that already have connection watchers spawned (to prevent duplicates)
-	watched_nodes: Arc<RwLock<std::collections::HashSet<EndpointId>>>,
+	/// Every live connection, also those the map above no longer holds
+	live: Arc<LiveConnections>,
+
+	/// Devices without a connection that still count as connected
+	in_grace: std::sync::Mutex<std::collections::HashSet<Uuid>>,
 
 	/// Devices with a reconnection loop in flight (shared with the service)
 	reconnecting: Arc<RwLock<std::collections::HashSet<Uuid>>>,
@@ -125,6 +123,7 @@ impl NetworkingEventLoop {
 		active_connections: Arc<
 			RwLock<std::collections::HashMap<(EndpointId, Vec<u8>), Connection>>,
 		>,
+		live: Arc<LiveConnections>,
 		reconnecting: Arc<RwLock<std::collections::HashSet<Uuid>>>,
 		logger: Arc<dyn NetworkLogger>,
 	) -> Self {
@@ -143,7 +142,8 @@ impl NetworkingEventLoop {
 			identity,
 			active_connections,
 			reconnecting,
-			watched_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),
+			live,
+			in_grace: Default::default(),
 			logger,
 		}
 	}
@@ -241,9 +241,7 @@ impl NetworkingEventLoop {
 			connections.insert((remote_node_id, alpn_bytes), conn.clone());
 		}
 
-		// Spawn a task to watch for connection closure for instant reactivity
-		self.spawn_connection_watcher(conn.clone(), remote_node_id)
-			.await;
+		self.follow(&conn);
 
 		// For now, we'll need to detect ALPN from the first stream
 		// TODO: Find the correct way to get ALPN from iroh Connection
@@ -531,10 +529,21 @@ impl NetworkingEventLoop {
 			EventLoopCommand::ConnectionEstablished { device_id, node_id } => {
 				// Update device registry
 				let mut registry = self.device_registry.write().await;
-				if let Err(e) = registry.set_device_connected(device_id, node_id).await {
-					self.logger
-						.error(&format!("Failed to update device connection state: {}", e))
-						.await;
+				match registry.set_device_connected(device_id, node_id).await {
+					Ok(true) => tracing::info!(
+						%device_id, state = "connected", source = "connection",
+						connections = self.live.count(node_id), "Device state changed"
+					),
+					// It may have lost the pairing while it was gone.
+					Ok(false) if self.in_grace.lock().unwrap().contains(&device_id) => {
+						registry.greet(device_id)
+					}
+					Ok(false) => {}
+					Err(e) => {
+						self.logger
+							.error(&format!("Failed to update device connection state: {}", e))
+							.await;
+					}
 				}
 
 				// Send connection event
@@ -578,50 +587,10 @@ impl NetworkingEventLoop {
 				reason,
 				timed_out,
 			} => {
-				// Check if device is already disconnected to prevent infinite loops
-				let should_process = {
-					let registry = self.device_registry.read().await;
-					if let Some(state) = registry.get_device_state(device_id) {
-						// Only process if device is Connected or Paired (not already Disconnected)
-						matches!(
-							state,
-							crate::service::network::device::DeviceState::Connected { .. }
-								| crate::service::network::device::DeviceState::Paired { .. }
-						)
-					} else {
-						false
-					}
-				};
-
-				if !should_process {
-					self.logger
-						.debug(&format!(
-						"Ignoring duplicate ConnectionLost for device {} (already disconnected)",
-						device_id
-					))
-						.await;
-					return;
-				}
-
-				// A closed connection is routine: sync and remote ops open one
-				// per request and drop it. The device is lost only when no
-				// live connection to it remains, so prune the closed ones and
-				// keep the device connected while any survive — the durable
-				// job-activity stream, most of the time.
-				let still_connected = {
-					let mut connections = self.active_connections.write().await;
-					connections.retain(|(nid, _alpn), conn| {
-						*nid != node_id || conn.close_reason().is_none()
-					});
-					connections.keys().any(|(nid, _alpn)| *nid == node_id)
-				};
-				if still_connected {
-					self.logger
-						.debug(&format!(
-							"A connection to device {} closed, but another is live; staying connected",
-							device_id
-						))
-						.await;
+				// Sync and remote operations open a connection per request and
+				// drop it, so one that ends says nothing while another is alive.
+				if self.is_reachable(node_id).await {
+					tracing::debug!(%device_id, %reason, "A connection ended, another is alive");
 					// Its process ended and came back before this was noticed, so
 					// it may have lost the pairing in between.
 					if timed_out {
@@ -629,72 +598,57 @@ impl NetworkingEventLoop {
 					}
 					return;
 				}
-
-				self.logger
-					.info(&format!(
-						"Connection lost to device {} (node: {}): {}",
-						device_id, node_id, reason
-					))
-					.await;
-
-				// Update device registry to mark as disconnected
-				let mut registry = self.device_registry.write().await;
-				if let Err(e) = registry
-					.mark_disconnected(
-						device_id,
-						crate::service::network::device::DisconnectionReason::ConnectionLost,
-					)
-					.await
-				{
-					self.logger
-						.warn(&format!(
-							"Could not mark device {} as disconnected: {}",
-							device_id, e
-						))
+				let is_leaving = {
+					let registry = self.device_registry.read().await;
+					if !matches!(
+						registry.get_device_state(device_id),
+						Some(crate::service::network::device::DeviceState::Connected { .. })
+					) {
+						return;
+					}
+					registry.is_leaving(device_id)
+				};
+				if is_leaving {
+					self.mark_offline(device_id, node_id, &format!("the device quit: {reason}"))
 						.await;
-					// Don't trigger reconnection if we couldn't mark as disconnected
 					return;
 				}
-
-				// Send connection lost event
-				let _ = self
-					.event_sender
-					.send(NetworkEvent::ConnectionLost { device_id, node_id });
-
-				// Trigger immediate reconnection attempt with exponential backoff
-				self.logger
-					.info(&format!(
-						"Triggering reconnection attempt for device {}",
-						device_id
-					))
-					.await;
-
-				// Get device info for reconnection
-				if let Ok(auto_reconnect_devices) = registry.get_auto_reconnect_devices().await {
-					if let Some((_, persisted_device)) = auto_reconnect_devices
-						.into_iter()
-						.find(|(id, _)| *id == device_id)
-					{
-						let command_sender = Some(self.command_tx.clone());
-						let endpoint = Some(self.endpoint.clone());
-						let device_registry = self.device_registry.clone();
-						let reconnecting = self.reconnecting.clone();
-						let logger = self.logger.clone();
-
-						tokio::spawn(async move {
-							crate::service::network::core::NetworkingService::attempt_device_reconnection(
-								device_id,
-								persisted_device,
-								command_sender,
-								endpoint,
-								device_registry,
-								reconnecting,
-								logger,
-							)
-							.await;
-						});
-					}
+				if !self.in_grace.lock().unwrap().insert(device_id) {
+					return;
 				}
+				tracing::info!(
+					%device_id, %reason,
+					grace_seconds = super::liveness::OFFLINE_GRACE.as_secs(),
+					"The last connection to a device ended, connecting again"
+				);
+				self.reconnect(device_id).await;
+				let command_tx = self.command_tx.clone();
+				tokio::spawn(async move {
+					tokio::time::sleep(super::liveness::OFFLINE_GRACE).await;
+					let _ = command_tx.send(EventLoopCommand::GraceEnded {
+						device_id,
+						node_id,
+						reason,
+					});
+				});
+			}
+
+			EventLoopCommand::GraceEnded {
+				device_id,
+				node_id,
+				reason,
+			} => {
+				self.in_grace.lock().unwrap().remove(&device_id);
+				if self.is_reachable(node_id).await {
+					tracing::info!(
+						%device_id, %reason,
+						"A device is connected again, its state did not change"
+					);
+					self.device_registry.read().await.greet(device_id);
+					return;
+				}
+				self.mark_offline(device_id, node_id, &reason).await;
+				self.reconnect(device_id).await;
 			}
 
 			EventLoopCommand::TrackOutboundConnection { node_id, conn } => {
@@ -705,8 +659,7 @@ impl NetworkingEventLoop {
 					connections.insert((node_id, alpn_bytes.clone()), conn.clone());
 				}
 
-				// Spawn a task to watch for connection closure for instant reactivity
-				self.spawn_connection_watcher(conn.clone(), node_id).await;
+				self.follow(&conn);
 
 				self.logger
 					.info(&format!(
@@ -821,8 +774,7 @@ impl NetworkingEventLoop {
 					connections.insert((node_id, alpn_bytes), conn.clone());
 				}
 
-				// Spawn a task to watch for connection closure for instant reactivity
-				self.spawn_connection_watcher(conn.clone(), node_id).await;
+				self.follow(&conn);
 
 				// Open appropriate stream based on protocol
 				match protocol {
@@ -830,27 +782,16 @@ impl NetworkingEventLoop {
 						// Bidirectional stream
 						match conn.open_bi().await {
 							Ok((mut send, _recv)) => {
-								// For pairing, send with length prefix like send_pairing_message_to_node does
-								if protocol == "pairing" {
+								// Both protocols read the length of a message first
+								let len = data.len() as u32;
+								if let Err(e) = send.write_all(&len.to_be_bytes()).await {
 									self.logger
-										.info(&format!(
-											"Sending pairing message to {} ({} bytes)",
-											node_id,
-											data.len()
+										.error(&format!(
+											"Failed to write {} message length: {}",
+											protocol, e
 										))
 										.await;
-
-									// Send message length first
-									let len = data.len() as u32;
-									if let Err(e) = send.write_all(&len.to_be_bytes()).await {
-										self.logger
-											.error(&format!(
-												"Failed to write pairing message length: {}",
-												e
-											))
-											.await;
-										return;
-									}
+									return;
 								}
 
 								// Send the data
@@ -966,108 +907,117 @@ impl NetworkingEventLoop {
 		}
 	}
 
-	/// Update DeviceRegistry connection states based on tracked connections and latency
+	/// Compares the state of every paired device with its live connections.
 	///
-	/// This monitors Iroh connections and updates the DeviceRegistry state accordingly.
-	/// Devices transition to Connected when Iroh reports an active connection, and back
-	/// to Paired when the connection is lost. This is cosmetic only - sync routing uses
-	/// is_node_connected() which queries Iroh directly.
+	/// Connections report their own end, so this only updates the route and
+	/// finds connections that a protocol opened without a word. It is also the
+	/// net for a state that no connection stands behind.
 	async fn update_connection_states(&self) {
-		// Lock registry for updates
-		let mut registry = self.device_registry.write().await;
-
-		// Get all tracked connections
-		let active_connections = self.active_connections.read().await;
-
-		// iroh 0.98 removed Endpoint::latency(), so round-trip time now comes from the
-		// selected path of each live Connection. Keep one connection per node to read it.
-		let mut connections_by_node: std::collections::HashMap<EndpointId, &Connection> =
-			std::collections::HashMap::new();
-		for ((node_id, _alpn), conn) in active_connections.iter() {
-			connections_by_node.entry(*node_id).or_insert(conn);
-		}
-		let connected_node_ids: std::collections::HashSet<EndpointId> =
-			connections_by_node.keys().copied().collect();
-
-		// Update devices that we have active connections to
-		for node_id in &connected_node_ids {
-			// Check if connection is still alive via latency
-			let latency = connections_by_node
-				.get(node_id)
-				.and_then(|conn| selected_path_rtt(conn));
-			let is_connected = latency.is_some();
-
-			if is_connected {
-				// Find device for this node
-				if let Some(device_id) = registry.get_device_by_node_id(*node_id) {
-					// Update to Connected state if not already
-					if let Err(e) = registry
-						.update_device_from_connection(device_id, *node_id, true, latency)
-						.await
-					{
-						self.logger
-							.debug(&format!(
-								"Failed to update device {} connection state: {}",
-								device_id, e
-							))
-							.await;
-					}
-				}
+		{
+			let mut connections = self.active_connections.write().await;
+			connections.retain(|_, connection| connection.close_reason().is_none());
+			for connection in connections.values() {
+				self.follow(connection);
 			}
 		}
 
-		// Check devices that are marked as Connected in registry but no longer have active connections
-		// These devices have silently disconnected and need to be transitioned back to Paired
-		let all_devices = registry.get_all_devices();
-		for (device_id, state) in all_devices {
-			if let crate::service::network::device::DeviceState::Connected { info, .. } = state {
-				// Get the node_id for this device
-				if let Ok(node_id) = info.network_fingerprint.node_id.parse::<EndpointId>() {
-					// Check if this node still has an active connection
-					let has_active_connection = connections_by_node
-						.get(&node_id)
-						.and_then(|conn| selected_path_rtt(conn))
-						.is_some();
-
-					if !has_active_connection {
-						self.logger
-							.info(&format!(
-								"Device {} ({}) is marked Connected but has no active connection - transitioning to Paired",
-								device_id, info.device_name
-							))
-							.await;
-
-						// Transition to Paired state
-						if let Err(e) = registry
-							.update_device_from_connection(device_id, node_id, false, None)
-							.await
-						{
-							self.logger
-								.warn(&format!(
-									"Failed to transition stale device {} to Paired: {}",
-									device_id, e
-								))
-								.await;
-						}
-					}
+		let mut registry = self.device_registry.write().await;
+		for (device_id, state) in registry.get_all_devices() {
+			let Some(node_id) = registry.get_node_by_device(device_id) else {
+				continue;
+			};
+			if let Some(link) = self.live.link(node_id) {
+				if registry.update_link(device_id, node_id, link).await {
+					tracing::info!(
+						%device_id, state = "connected", source = "monitor",
+						connections = self.live.count(node_id), "Device state changed"
+					);
 				}
+			} else if matches!(
+				state,
+				crate::service::network::device::DeviceState::Connected { .. }
+			) {
+				let _ = self.command_tx.send(EventLoopCommand::ConnectionLost {
+					device_id,
+					node_id,
+					reason: "no connection left".to_string(),
+					timed_out: false,
+				});
 			}
 		}
 	}
 
-	/// Spawn a background task to watch for connection closure
-	///
-	/// This provides instant reactivity when connections drop, instead of waiting
-	/// for the 10-second polling interval in update_connection_states().
-	async fn spawn_connection_watcher(&self, conn: Connection, node_id: EndpointId) {
-		super::spawn_connection_watcher_task(
-			conn,
-			node_id,
-			self.watched_nodes.clone(),
-			self.device_registry.clone(),
-			self.active_connections.clone(),
-			self.logger.clone(),
-		)
-		.await;
+	/// Counts a connection until it ends, and reports the end.
+	fn follow(&self, connection: &Connection) {
+		super::follow_connection(
+			connection,
+			&self.live,
+			&self.active_connections,
+			&self.device_registry,
+			&self.command_tx,
+		);
+	}
+
+	/// Whether any connection to the node is alive, followed or not yet.
+	async fn is_reachable(&self, node_id: EndpointId) -> bool {
+		self.live.count(node_id) > 0
+			|| self
+				.active_connections
+				.read()
+				.await
+				.iter()
+				.any(|((node, _), connection)| {
+					*node == node_id && connection.close_reason().is_none()
+				})
+	}
+
+	async fn mark_offline(&self, device_id: Uuid, node_id: EndpointId, reason: &str) {
+		let marked = self
+			.device_registry
+			.write()
+			.await
+			.mark_disconnected(
+				device_id,
+				crate::service::network::device::DisconnectionReason::ConnectionLost,
+			)
+			.await;
+		match marked {
+			Ok(()) => {
+				tracing::info!(%device_id, state = "offline", %reason, "Device state changed");
+				let _ = self
+					.event_sender
+					.send(NetworkEvent::ConnectionLost { device_id, node_id });
+			}
+			// Unpaired in the meantime.
+			Err(error) => tracing::debug!(%device_id, %error, "Device is not marked offline"),
+		}
+	}
+
+	/// Starts dialing a paired device, unless that is under way.
+	async fn reconnect(&self, device_id: Uuid) {
+		let persisted = self
+			.device_registry
+			.read()
+			.await
+			.get_auto_reconnect_devices()
+			.await;
+		let Some((_, persisted_device)) = persisted
+			.unwrap_or_default()
+			.into_iter()
+			.find(|(id, _)| *id == device_id)
+		else {
+			return;
+		};
+		tokio::spawn(
+			crate::service::network::core::NetworkingService::attempt_device_reconnection(
+				device_id,
+				persisted_device,
+				Some(self.command_tx.clone()),
+				Some(self.endpoint.clone()),
+				self.live.clone(),
+				self.reconnecting.clone(),
+				self.logger.clone(),
+			),
+		);
 	}
 }
