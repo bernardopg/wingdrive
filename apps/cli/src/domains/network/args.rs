@@ -137,6 +137,8 @@ pub enum WingdropCmd {
 	Cancel { drop_id: Uuid },
 	/// List drops waiting, arriving and recently ended on this device
 	Incoming,
+	/// List drops this device is sending and the last ones that ended
+	Outgoing,
 	/// List paired devices and which have permission to skip the prompt
 	Peers,
 	/// Let one paired device skip the prompt, until `untrust` or until the

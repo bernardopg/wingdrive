@@ -377,6 +377,11 @@ pub enum Event {
 		drop_id: Uuid,
 		status: crate::service::wingdrop::WingdropStatus,
 	},
+	/// A drop this device sends changed state. Bytes are not announced here;
+	/// the job reports them.
+	WingdropSendUpdated {
+		drop: crate::service::wingdrop::WingdropOutgoing,
+	},
 	/// Offers of a paired device are now accepted without asking, or no longer
 	WingdropTrustChanged {
 		device_id: Uuid,

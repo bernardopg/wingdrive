@@ -102,7 +102,7 @@ function sendAlert(
 	const [jobId] = last;
 	const result = results[jobId];
 	if (result.status !== "failed" || dismissed.includes(jobId)) return null;
-	const reason = sendFailure(result.error);
+	const reason = sendFailure(result);
 	if (reason === "failed") {
 		return { id: `send:${jobId}`, jobId, severity: "error", key: "The last send failed", detail: result.error };
 	}

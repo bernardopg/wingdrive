@@ -1,9 +1,9 @@
 import {toast} from '@wingdrive/primitives';
-import type {Device, ListLibraryDevicesInput, WingPath} from '@wingdrive/ts-client';
+import type {Device, ListLibraryDevicesInput, WingPath, WingdropOutgoing} from '@wingdrive/ts-client';
 import {useCallback} from 'react';
 
-import {describeWingdropError} from '../../../components/Wingdrop/wingdropErrors';
-import {useLibraryMutation, useNormalizedQuery} from '../../../contexts/WingDriveContext';
+import {describeSentDrop, describeWingdropError} from '../../../components/Wingdrop/wingdropErrors';
+import {useLibraryMutation, useNormalizedQuery, useWingDriveClient} from '../../../contexts/WingDriveContext';
 import {useWaitForJob} from '../../../hooks/useWaitForJob';
 import {useTranslation} from '../../../i18n';
 
@@ -29,6 +29,7 @@ export function useWingdrop() {
 	const send = useLibraryMutation('network.wingdrop.send');
 	const cancelJob = useLibraryMutation('jobs.cancel');
 	const waitForJob = useWaitForJob();
+	const client = useWingDriveClient();
 	const {data: devices} = useNormalizedQuery<ListLibraryDevicesInput, Device[]>({
 		query: 'devices.list',
 		input: {include_offline: true, include_details: false, show_paired: true},
@@ -48,7 +49,7 @@ export function useWingdrop() {
 				error: describeWingdropError(error instanceof Error ? error.message : String(error), device.name)
 			});
 			try {
-				const {result} = await waitForJob(
+				const {receipt, result} = await waitForJob(
 					() => send.mutateAsync({device_id: device.id, paths}),
 					WINGDROP_TIMEOUT_MS,
 					({jobId, progress, generic}) =>
@@ -58,14 +59,22 @@ export function useWingdrop() {
 								: {jobId, status: 'waiting'}
 						)
 				);
-				if (result.status === 'failed') return failed(result.error);
+				if (result.status === 'failed') {
+					// The typed result says more than the text of the job. An older daemon has none.
+					const sent = await client
+						.execute<null, WingdropOutgoing[]>('query:network.wingdrop.outgoing', null)
+						.catch(() => null);
+					const drop = sent?.find((drop) => drop.job_id === receipt.id);
+					const error = drop && describeSentDrop({...drop, device_name: device.name});
+					return error ? {status: 'failed', error} : failed(result.error);
+				}
 				if (result.status === 'timeout') return {status: 'unknown'};
 				return {status: result.status};
 			} catch (error) {
 				return failed(error);
 			}
 		},
-		[send, waitForJob]
+		[client, send, waitForJob]
 	);
 
 	/** Stops a drop this device sends. */

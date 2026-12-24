@@ -12,6 +12,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Review incoming transfers and manage trusted senders on mobile, desktop, web and the command line (#776).
 - Open a device profile from Network to check alerts, send files and change how you receive them (#776).
 - Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too.
+- See how long the other device still has to accept your files, and why a transfer was not delivered, also after you close and reopen the window. `wing network wingdrop outgoing` lists the same on the command line.
 - Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
@@ -22,6 +23,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 
 ### Fixed
 
+- Stopping a transfer now reaches the other device even if it was briefly offline, and both devices show the same reason.
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
 - Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).
 - Keep incoming files on the persistent data volume in new Docker deployments (#776).

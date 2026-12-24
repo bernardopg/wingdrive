@@ -1,4 +1,4 @@
-import type { ExtendedJobListItem, WingdropIncoming, WingdropOffer } from "@wingdrive/ts-client";
+import type { ExtendedJobListItem, WingdropIncoming, WingdropOffer, WingdropOutgoing } from "@wingdrive/ts-client";
 import { SEND_JOB, type SentDrop } from "../components/wingdrop/wingdropLogic";
 
 export function drop(
@@ -24,6 +24,29 @@ export function drop(
 			auto_accepted: false,
 			...offer,
 		},
+	};
+}
+
+/** A drop this phone sends to Desk. */
+export function sentDrop(
+	id: string,
+	state: WingdropOutgoing["state"] = "waiting",
+	fields: Partial<WingdropOutgoing> = {},
+): WingdropOutgoing {
+	return {
+		drop_id: `drop-${id}`,
+		job_id: id,
+		device_id: "desk",
+		device_name: "Desk",
+		state,
+		cause: null,
+		reason: null,
+		file_count: 1,
+		total_bytes: 100,
+		sent_bytes: 0,
+		expires_at: state === "waiting" ? "2026-12-22T12:05:00Z" : null,
+		started_at: "2026-12-22T12:00:00Z",
+		...fields,
 	};
 }
 

@@ -1,3 +1,5 @@
+import type {WingdropCause, WingdropOutgoing} from '@wingdrive/ts-client';
+
 import {i18n} from '../../i18n';
 
 /** What `JobError` and `NetworkingError` put before the text the send job wrote. */
@@ -34,6 +36,37 @@ export function describeWingdropError(error: string, name: string): string {
 	return text || i18n.t('dialogs:wingdrop.errors.unknown');
 }
 
+const SENT_CAUSES: Partial<Record<WingdropCause, string>> = {
+	receiver_cancelled: 'cancelledByReceiver',
+	no_answer: 'noAnswer',
+	unreachable: 'unreachable',
+	not_paired: 'notPaired',
+	turned_off: 'turnedOff',
+	refused: 'refused',
+	transfer_failed: 'fileFailed',
+	incomplete: 'notKept',
+	unconfirmed: 'unconfirmed'
+};
+
+/** Why a drop this device sent was not delivered; null while it runs, or when it arrived or was cancelled here. */
+export function describeSentDrop(drop: WingdropOutgoing): string | null {
+	const {device_name: name, state, cause} = drop;
+	if (state === 'declined') return i18n.t('dialogs:wingdrop.errors.declined', {name});
+	if (state !== 'failed' && state !== 'expired' && state !== 'cancelled') return null;
+	if (cause === 'sender_cancelled') return null;
+	const text = drop.reason?.replace(ERROR_PREFIX, '') ?? '';
+	const key = /networking is not running/i.test(text) ? 'networkingOff' : cause && SENT_CAUSES[cause];
+	if (!key) return text || i18n.t('dialogs:wingdrop.errors.unknown');
+	// The core writes the file first: "photo.jpg: no space left".
+	const [, file, detail] = /^(.+?): (.+)$/s.exec(text) ?? [];
+	if (cause === 'transfer_failed' && !file) return text || i18n.t('dialogs:wingdrop.errors.unknown');
+	return i18n.t(`dialogs:wingdrop.errors.${key}`, {
+		name,
+		file,
+		reason: cause === 'transfer_failed' ? detail?.replace(ERROR_PREFIX, '') : text
+	});
+}
+
 /** Why a drop on its way to this device ended (`core/src/service/wingdrop.rs`). */
 const CANCEL_REASONS: [pattern: RegExp, key: string][] = [
 	[/^The connection was lost$/i, 'connectionLost'],
@@ -44,9 +77,18 @@ const CANCEL_REASONS: [pattern: RegExp, key: string][] = [
 	[/^Sending .+ failed$/is, 'sendFailed']
 ];
 
+const CAUSES: Partial<Record<WingdropCause, string>> = {
+	unreachable: 'noResponse',
+	incomplete: 'incomplete',
+	not_paired: 'unpaired',
+	no_answer: 'noAnswer',
+	transfer_failed: 'sendFailed'
+};
+
 /** The reason to show for a drop that stopped; null when it only says that it was stopped. */
-export function cancelReason(reason: string | null | undefined): string | null {
+export function cancelReason(reason: string | null | undefined, cause?: WingdropCause | null): string | null {
+	if (cause === 'sender_cancelled' || cause === 'receiver_cancelled') return null;
 	if (!reason || /^Cancelled by /i.test(reason)) return null;
-	const key = CANCEL_REASONS.find(([pattern]) => pattern.test(reason))?.[1];
+	const key = CANCEL_REASONS.find(([pattern]) => pattern.test(reason))?.[1] ?? (cause && CAUSES[cause]);
 	return key ? i18n.t(`dialogs:wingdrop.reasons.${key}`) : reason;
 }

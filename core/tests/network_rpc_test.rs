@@ -1000,6 +1000,186 @@ async fn incoming_in_state(core: &Arc<Core>, state: &str, name: &str) -> Result<
 	}
 }
 
+/// Waits until the newest drop of `core` to someone reaches `state`.
+async fn outgoing_in_state(core: &Arc<Core>, state: &str) -> Result<Value> {
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+	loop {
+		let drops = rpc(core, "query:network.wingdrop.outgoing", Value::Null).await?;
+		let newest = drops.as_array().and_then(|drops| {
+			drops
+				.iter()
+				.max_by_key(|drop| drop["started_at"].as_str().unwrap_or_default().to_owned())
+		});
+		if let Some(drop) = newest.filter(|drop| drop["state"] == state) {
+			return Ok(drop.clone());
+		}
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"no {state} drop in {drops}"
+		);
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+}
+
+/// Every way a drop can end reads the same on both devices, from queries alone.
+#[tokio::test]
+async fn both_sides_report_the_same_ending_of_a_drop() -> Result<()> {
+	let alice = node("Alice").await?;
+	let library = alice
+		.core
+		.libraries
+		.create_library("Drops".to_string(), None, alice.core.context.clone())
+		.await?;
+	let bob = node("Bob").await?;
+	bob.core
+		.context
+		.wingdrop
+		.set_time_to_answer(Duration::from_secs(8));
+	let (_, bob_id) = pair(&alice, &bob).await?;
+	let inbox = TempDir::new()?;
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_destination": inbox.path() }),
+	)
+	.await?;
+	let outbox = TempDir::new()?;
+	let small = outbox.path().join("small.txt");
+	std::fs::write(&small, "small")?;
+	// Long enough to be stopped halfway.
+	let large = outbox.path().join("large.bin");
+	std::fs::File::create(&large)?.set_len(2 << 30)?;
+
+	let offer = |path: &std::path::Path| {
+		let path = path.to_path_buf();
+		let (alice, bob, library) = (&alice, &bob, library.id());
+		async move {
+			send_drop(alice, library, bob_id, &path).await?;
+			let id = pending_offers(&bob.core, 1).await?[0]["id"].clone();
+			let sent = outgoing_in_state(&alice.core, "waiting").await?;
+			assert_eq!(sent["drop_id"], id);
+			Ok::<_, anyhow::Error>((id, sent))
+		}
+	};
+	let answer = |id: Value, accept: bool| {
+		rpc(
+			&bob.core,
+			"action:network.wingdrop.respond.input",
+			json!({ "drop_id": id, "accept": accept }),
+		)
+	};
+	let cancel_job = |sent: Value| {
+		RpcServer::execute_json_operation(
+			"action:jobs.cancel.input",
+			Some(library.id()),
+			json!({ "job_id": sent["job_id"] }),
+			&alice.core,
+		)
+	};
+	let nothing_left = || async {
+		let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+		while std::fs::read_dir(inbox.path())?.next().is_some() {
+			anyhow::ensure!(
+				tokio::time::Instant::now() < deadline,
+				"a stopped drop left {:?}",
+				std::fs::read_dir(inbox.path())?.collect::<Vec<_>>()
+			);
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+		Ok(())
+	};
+
+	// The wait has a deadline the sender can show, and no bytes yet.
+	let (id, sent) = offer(&small).await?;
+	assert_eq!(sent["sent_bytes"], 0);
+	assert_eq!(sent["device_name"], "Bob");
+	assert!(sent["expires_at"].is_string());
+	answer(id, false).await?;
+	assert_eq!(
+		outgoing_in_state(&alice.core, "declined").await?["cause"],
+		Value::Null
+	);
+	incoming_in_state(&bob.core, "declined", "small.txt").await?;
+
+	// Nobody answers: the receiver decides, and both say so.
+	offer(&small).await?;
+	let sent = outgoing_in_state(&alice.core, "expired").await?;
+	assert_eq!(sent["cause"], "no_answer");
+	let received = incoming_in_state(&bob.core, "expired", "small.txt").await?;
+	assert_eq!(received["cause"], "no_answer");
+	assert_eq!(received["offer"]["id"], sent["drop_id"]);
+
+	// The sender withdraws the offer before it is answered.
+	let (_, sent) = offer(&small).await?;
+	cancel_job(sent).await.map_err(anyhow::Error::msg)?;
+	let sent = outgoing_in_state(&alice.core, "cancelled").await?;
+	assert_eq!(sent["cause"], "sender_cancelled");
+	let received = incoming_in_state(&bob.core, "cancelled", "small.txt").await?;
+	assert_eq!(received["cause"], "sender_cancelled");
+
+	// Either side stops the transfer halfway; nothing stays at the destination.
+	for by_sender in [true, false] {
+		let (id, sent) = offer(&large).await?;
+		answer(id.clone(), true).await?;
+		let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+		loop {
+			let drop = incoming_in_state(&bob.core, "receiving", "large.bin").await?;
+			if drop["received_bytes"].as_u64() > Some(0) {
+				break;
+			}
+			anyhow::ensure!(
+				tokio::time::Instant::now() < deadline,
+				"no bytes arrived: {drop}, {}",
+				rpc(&alice.core, "query:network.wingdrop.outgoing", Value::Null).await?
+			);
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+		assert!(outgoing_in_state(&alice.core, "sending").await?["expires_at"].is_null());
+		let cause = if by_sender {
+			cancel_job(sent).await.map_err(anyhow::Error::msg)?;
+			"sender_cancelled"
+		} else {
+			rpc(
+				&bob.core,
+				"action:network.wingdrop.cancel.input",
+				json!({ "drop_id": id }),
+			)
+			.await?;
+			"receiver_cancelled"
+		};
+		let sent = outgoing_in_state(&alice.core, "cancelled").await?;
+		assert_eq!((&sent["drop_id"], &sent["cause"]), (&id, &json!(cause)));
+		let received = incoming_in_state(&bob.core, "cancelled", "large.bin").await?;
+		assert_eq!(received["offer"]["id"], id);
+		assert_eq!(received["cause"], cause);
+		nothing_left().await?;
+	}
+
+	// Turned off, then gone.
+	rpc(
+		&bob.core,
+		"action:config.app.update.input",
+		json!({ "wingdrop_enabled": false }),
+	)
+	.await?;
+	send_drop(&alice, library.id(), bob_id, &small).await?;
+	let sent = outgoing_in_state(&alice.core, "failed").await?;
+	assert_eq!(sent["cause"], "turned_off");
+	rpc(&bob.core, "action:network.stop.input", json!({})).await?;
+	send_drop(&alice, library.id(), bob_id, &small).await?;
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+	loop {
+		let sent = outgoing_in_state(&alice.core, "failed").await?;
+		if sent["cause"] == "unreachable" {
+			break;
+		}
+		assert_eq!(sent["cause"], "turned_off");
+		anyhow::ensure!(tokio::time::Instant::now() < deadline, "still {sent}");
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+	Ok(())
+}
+
 #[tokio::test]
 async fn a_trusted_device_skips_the_prompt_until_revoked_or_unpaired() -> Result<()> {
 	// The current device ID is one per process, that of the last core started.

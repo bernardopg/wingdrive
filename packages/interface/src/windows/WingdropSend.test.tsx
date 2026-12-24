@@ -78,6 +78,60 @@ describe('sending with Wingdrop', () => {
 		await waitForText('Not delivered');
 	});
 
+	test('shows a drop started elsewhere, with the time left, and why it ended', async () => {
+		const drop = {
+			drop_id: 'd1',
+			job_id: 'job-9',
+			device_id: 'phone',
+			device_name: 'Phone',
+			state: 'waiting',
+			cause: null as string | null,
+			reason: null,
+			file_count: 1,
+			total_bytes: 100,
+			sent_bytes: 0,
+			expires_at: new Date(Date.now() + 90_500).toISOString() as string | null,
+			started_at: new Date().toISOString()
+		};
+		const old = {...drop, drop_id: 'd0', job_id: 'job-0', state: 'failed', cause: 'unreachable', expires_at: null};
+		const daemon = fakeDaemon({
+			'query:devices.list': [phone],
+			'query:network.wingdrop.peers': [],
+			'query:network.wingdrop.incoming': [],
+			'query:network.wingdrop.outgoing': () => [{...drop}, old],
+			'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}}
+		});
+		await mount(<Wingdrop />, {daemon, platform: fakePlatform({})});
+		await waitFor(
+			() => /Waiting for Phone to accept… 1:(30|31) left/.test(document.body.textContent ?? ''),
+			'the time left'
+		);
+		expect(allByRole('progressbar')).toEqual([]);
+
+		Object.assign(drop, {state: 'sending', sent_bytes: 25, expires_at: null});
+		await run(() => daemon.emit({WingdropSendUpdated: {drop}}));
+		await waitForText('Sending… 25%');
+
+		Object.assign(drop, {state: 'cancelled', cause: 'receiver_cancelled'});
+		await run(() => daemon.emit({WingdropSendUpdated: {drop}}));
+		await waitForText('Phone stopped the transfer');
+	});
+
+	test('does not repeat how an earlier drop ended', async () => {
+		const daemon = fakeDaemon({
+			'query:devices.list': [phone],
+			'query:network.wingdrop.peers': [],
+			'query:network.wingdrop.incoming': [],
+			'query:network.wingdrop.outgoing': [
+				{drop_id: 'd0', job_id: 'job-0', device_id: 'phone', device_name: 'Phone', state: 'failed', cause: 'unreachable', file_count: 1, total_bytes: 1, sent_bytes: 0}
+			],
+			'query:config.app.get': {wingdrop: {enabled: true, review_senders: false}}
+		});
+		await mount(<Wingdrop />, {daemon, platform: fakePlatform({})});
+		await waitForText('Online');
+		expect(document.body.textContent).not.toContain('Could not reach');
+	});
+
 	test('waits in Portuguese', async () => {
 		await offerFile('pt');
 		await waitForText('Aguardando Phone aceitar…');

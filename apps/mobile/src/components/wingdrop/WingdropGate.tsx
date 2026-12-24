@@ -12,7 +12,16 @@ import { useJobs } from "../../hooks/useJobs";
 import { useWingdropStore } from "../../stores/wingdrop";
 import { discardAllStages, discardStage } from "./pickedFiles";
 import { INCOMING_QUERY_KEY, PEERS_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
-import { incomingAlerts, incomingNotices, offerToPrompt, SEND_JOB, sendNotice, sendResult } from "./wingdropLogic";
+import { OUTGOING_QUERY_KEY } from "./useWingdropOutgoing";
+import {
+	incomingAlerts,
+	incomingNotices,
+	offerToPrompt,
+	outgoingResult,
+	SEND_JOB,
+	sendNotice,
+	sendResult,
+} from "./wingdropLogic";
 import { WingdropNotice } from "./WingdropNotice";
 import { WingdropOfferSheet } from "./WingdropOfferSheet";
 
@@ -29,6 +38,7 @@ function Overlay({ onBack, children }: { onBack: () => void; children: ReactNode
 const EVENT_TYPES = [
 	"WingdropOffered",
 	"WingdropUpdated",
+	"WingdropSendUpdated",
 	"WingdropTrustChanged",
 	"JobCompleted",
 	"JobFailed",
@@ -57,9 +67,17 @@ export function WingdropGate() {
 	const results = useWingdropStore((state) => state.results);
 	const notice = useWingdropStore((state) => state.notices[0]);
 
-	const refresh = useCallback(
+	const refreshOffers = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: INCOMING_QUERY_KEY }),
 		[queryClient],
+	);
+	const refresh = useCallback(
+		() =>
+			Promise.all([
+				refreshOffers(),
+				queryClient.invalidateQueries({ queryKey: OUTGOING_QUERY_KEY }),
+			]),
+		[queryClient, refreshOffers],
 	);
 
 	useEffect(() => () => useWingdropStore.getState().reset(), []);
@@ -78,7 +96,13 @@ export function WingdropGate() {
 			if (typeof event !== "object") return;
 			const { endSend } = useWingdropStore.getState();
 			if ("WingdropOffered" in event || "WingdropUpdated" in event) {
-				void refresh();
+				void refreshOffers();
+			} else if ("WingdropSendUpdated" in event) {
+				// Comes before the end of the job, and says why.
+				const { drop } = event.WingdropSendUpdated;
+				const result = outgoingResult(drop);
+				if (result) endSend(drop.job_id, result);
+				void queryClient.invalidateQueries({ queryKey: OUTGOING_QUERY_KEY });
 			} else if ("WingdropTrustChanged" in event) {
 				void queryClient.invalidateQueries({ queryKey: PEERS_QUERY_KEY });
 			} else if ("JobCompleted" in event && event.JobCompleted.job_type === SEND_JOB) {
@@ -105,7 +129,7 @@ export function WingdropGate() {
 			cancelled = true;
 			unsubscribe?.();
 		};
-	}, [client, queryClient, refresh]);
+	}, [client, queryClient, refresh, refreshOffers]);
 
 	// The core keeps this until it is closed, so it shows once per phone, not once per start.
 	const reviewShown = useRef(false);
@@ -184,7 +208,7 @@ export function WingdropGate() {
 			await respond({ drop_id: dropId, accept });
 		} finally {
 			// Awaited, so the sheet stays until the list no longer has the offer waiting.
-			await refresh();
+			await refreshOffers();
 		}
 	};
 	const dismissNotice = useCallback(() => {

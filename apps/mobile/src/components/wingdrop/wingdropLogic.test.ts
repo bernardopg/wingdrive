@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { GenericProgress } from "@wingdrive/ts-client";
-import { drop, sendJob, sentTo } from "../../__fixtures__/wingdrop";
+import { drop, sendJob, sentDrop, sentTo } from "../../__fixtures__/wingdrop";
 import {
 	IDLE_POLL_MS,
 	RECEIVING_POLL_MS,
 	incomingNotices,
 	incomingPollInterval,
 	offerToPrompt,
+	outgoingResult,
 	sendFailure,
 	sendNotice,
 	transfers,
@@ -67,12 +68,12 @@ describe("received offers", () => {
 
 describe("sends", () => {
 	test("tells the other person's answer from a fault, with the texts of the core", () => {
-		expect(sendFailure("Desk declined the files")).toBe("declined");
-		expect(sendFailure("Desk did not answer in time")).toBe("unanswered");
-		expect(sendFailure("Desk cancelled the drop")).toBe("cancelled");
-		expect(sendFailure("Cancelled by the receiving device")).toBe("cancelled");
-		expect(sendFailure("Sending /a.txt failed: connection lost")).toBe("failed");
-		expect(sendFailure(undefined)).toBe("failed");
+		expect(sendFailure({ error: "Desk declined the files" })).toBe("declined");
+		expect(sendFailure({ error: "Desk did not answer in time" })).toBe("unanswered");
+		expect(sendFailure({ error: "Desk cancelled the drop" })).toBe("cancelled");
+		expect(sendFailure({ error: "Cancelled by the receiving device" })).toBe("cancelled");
+		expect(sendFailure({ error: "Sending /a.txt failed: connection lost" })).toBe("failed");
+		expect(sendFailure({})).toBe("failed");
 	});
 
 	test("only a fault is reported as an error, with its cause", () => {
@@ -83,6 +84,44 @@ describe("sends", () => {
 			.toMatchObject({ severity: "warning", key: "{{name}} declined the files" });
 		expect(sendNotice("j", desk, { status: "failed", error: "Disk error" }))
 			.toMatchObject({ severity: "error", key: "Could not send to {{name}}", detail: "Disk error" });
+	});
+});
+
+describe("sends the core tracks", () => {
+	test("end in a result with its cause, and in none while they run", () => {
+		expect(outgoingResult(undefined)).toBeUndefined();
+		for (const state of ["offering", "waiting", "sending"] as const) {
+			expect(outgoingResult(sentDrop("j", state))).toBeUndefined();
+		}
+		expect(outgoingResult(sentDrop("j", "completed"))?.status).toBe("completed");
+		expect(outgoingResult(sentDrop("j", "cancelled", { cause: "sender_cancelled" }))?.status).toBe("cancelled");
+		const failure = (state: "declined" | "expired" | "cancelled" | "failed", cause: Parameters<typeof sendFailure>[0]["cause"]) =>
+			sendFailure(outgoingResult(sentDrop("j", state, { cause }))!);
+		expect(failure("declined", undefined)).toBe("declined");
+		expect(failure("expired", "no_answer")).toBe("unanswered");
+		expect(failure("cancelled", "receiver_cancelled")).toBe("cancelled");
+		expect(failure("failed", "unreachable")).toBe("failed");
+	});
+
+	test("say what to do about a known cause", () => {
+		const notice = sendNotice("j", sentTo("Desk"), outgoingResult(sentDrop("j", "failed", { cause: "not_paired", reason: "Unknown device" }))!);
+		expect(notice).toMatchObject({ severity: "error", key: "{{name}} no longer has this phone paired" });
+	});
+
+	test("need nothing this session remembers", () => {
+		const row = (drop: ReturnType<typeof sentDrop>) => transfers({ ...none, outgoing: [drop] })[0];
+		expect(row(sentDrop("j"))).toMatchObject({
+			title: { values: { name: "Desk" } },
+			active: true,
+			fraction: null,
+			expiresAt: "2026-12-22T12:05:00Z",
+			detail: { key: "Waiting for {{name}} to accept" },
+		});
+		expect(row(sentDrop("j", "offering"))).toMatchObject({ fraction: null, detail: { key: "Reaching {{name}}…" } });
+		expect(row(sentDrop("j", "sending", { sent_bytes: 40 }))).toMatchObject({ fraction: 0.4, bytes: { done: 40, total: 100 } });
+		expect(row(sentDrop("j", "declined"))).toMatchObject({ active: false, detail: { key: "{{name}} declined the files" } });
+		// The job of a tracked drop never makes a second row.
+		expect(transfers({ ...none, jobs: [sendJob("j")], sent: { j: sentTo("Desk") }, outgoing: [sentDrop("j")] })).toHaveLength(1);
 	});
 });
 

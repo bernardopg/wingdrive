@@ -34,7 +34,9 @@ export const useWingdropStore = create<WingdropStore>((set) => ({
 	snooze: (dropId) => set((state) => ({ snoozed: [...state.snoozed, dropId] })),
 	review: (dropId) => set((state) => ({ snoozed: state.snoozed.filter((id) => id !== dropId) })),
 	trackSend: (jobId, drop) => set((state) => ({ sent: { ...state.sent, [jobId]: drop } })),
-	endSend: (jobId, result) => set((state) => ({ results: { ...state.results, [jobId]: result } })),
+	// The first result stays: the core's typed one comes before the end of the job.
+	endSend: (jobId, result) =>
+		set((state) => (state.results[jobId] ? {} : { results: { ...state.results, [jobId]: result } })),
 	clearStage: (jobId) =>
 		set((state) => {
 			const drop = state.sent[jobId];
