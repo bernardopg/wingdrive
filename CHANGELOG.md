@@ -3,9 +3,15 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.18.0 — 2026-12-24
 
-WingDrop shows when a transfer needs approval. You can let a specific paired device send files without a prompt and revoke that permission later.
+WingDrive has its own look, and you can change it. Wingdrop now carries files between all your paired devices, asks before anything arrives and continues after the network drops.
+
+### Highlights
+
+- WingDrive opens in its own dark theme, and a theme editor with a live preview lets you make yours, icons included (#789).
+- Send files between desktop, server, Android and iPhone with Wingdrop. Each device decides who may send, and an interrupted transfer continues where it stopped (#776, #779, #785).
+- See one clear state for each device, with the reason and a way to repair a lost pairing (#781, #782).
 
 ### Added
 
@@ -69,7 +75,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 
 ### Security
 
-- Check the pairing before processing file transfers and restrict each WingDrop sender to the names, sizes and file counts you approved (#776).
+- Check the pairing before processing file transfers and restrict each Wingdrop sender to the names, sizes and file counts you approved (#776).
 
 ## 3.17.0 — 2026-12-22
 
