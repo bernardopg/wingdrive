@@ -21,6 +21,8 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Browse the files of a device, open the Wingdrop settings and see its state from one menu in the sidebar, the Overview and the Wingdrop window.
 - Continue an accepted Wingdrop transfer after a network change, a crash or a restart of either device, without asking again. Files that arrived stay, and the interrupted one goes on where it stopped. A paused transfer is kept for 24 hours. Both devices need this version.
 - Choose where a server saves received files with `WING_WINGDROP_DIR`. The container keeps them on its volume, in `/data/Wingdrop`. `wing status` and Settings > Services show the folder and its free space, with a warning when it cannot receive files or is lost with the container.
+- See the Wingdrop transfers that ended, in both directions, with the result of every file, also after a restart. The history stays on the device and can be cleared. Desktop, web, mobile and `wing network wingdrop history` show it.
+- Send only the files that did not arrive when a transfer failed halfway. They join the ones that are already on the other device.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Changed
@@ -29,6 +31,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on.
 - A trusted device now has to ask when its files would leave less than about 1 GB free.
 - An offer that cannot be stored is refused at once, and the sender sees whether the folder is not writable or the disk is full. It used to wait for an answer that could only fail.
+- A Wingdrop transfer that fails halfway keeps the files that arrived whole on the receiving device. It used to remove them all. Stopping a transfer still removes what it wrote.
 
 ### Fixed
 

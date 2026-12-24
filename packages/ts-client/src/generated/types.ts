@@ -1560,6 +1560,11 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	device_id: string,
 	auto_accept: boolean,
 } }) | 
+/**  Drops that ended were removed from the history of this device */
+({ WingdropHistoryCleared: {
+	/**  The only one removed; null when all were */
+	drop_id?: string | null,
+} }) | 
 /**
  *  A device was paired or unpaired, or what a paired device knows about
  *  the pairing changed. `network.devices.list` has the present state.
@@ -6045,8 +6050,20 @@ export type WingdropCause =
 "source_changed" | 
 /**  Every file was sent, but the receiving device did not confirm the drop */
 "unconfirmed" | 
+/**  WingDrive stopped on this device, and nothing continued the drop */
+"interrupted" | 
 /**  Anything else; the reason text says more */
 "other";
+
+/**  Input for forgetting drops that ended */
+export type WingdropClearHistoryInput = {
+	/**  Only this drop, instead of all */
+	drop_id?: string | null,
+};
+
+export type WingdropClearHistoryOutput = {
+	removed: number,
+};
 
 /**  Wingdrop receiving configuration output */
 export type WingdropConfigOutput = {
@@ -6061,6 +6078,8 @@ export type WingdropConfigOutput = {
 	/**  Where drops land now: the configured folder or the default */
 	effective_destination: string,
 };
+
+export type WingdropDirection = "sent" | "received";
 
 /**  The folder that receives drops, as it is now. */
 export type WingdropFolder = {
@@ -6082,6 +6101,103 @@ export type WingdropFolderSource = "settings" |
 "environment" | 
 /**  The system's Downloads folder, or a folder next to the data */
 "default";
+
+/**  A drop that ended. */
+export type WingdropHistoryEntry = {
+	drop_id: string,
+	direction: WingdropDirection,
+	/**  The other device */
+	device_id: string,
+	device_name: string,
+	result: WingdropResult,
+	/**  Why the drop ended without delivering everything */
+	cause?: WingdropCause | null,
+	/**  Details of the cause in English, when there are any */
+	reason?: string | null,
+	/**  The first items, at most 20 of `item_count` */
+	items: WingdropHistoryItem[],
+	item_count: number,
+	file_count: number,
+	total_bytes: number,
+	/**  Files that are on the receiving device since this drop */
+	arrived_files: number,
+	arrived_bytes: number,
+	started_at: string,
+	ended_at: string,
+	/**  The drop whose missing files this one sent */
+	continues?: string | null,
+	/**  Whether this device can send what did not arrive */
+	can_retry?: boolean,
+};
+
+/**  One file of a drop that ended. */
+export type WingdropHistoryFile = {
+	/**  Path inside the drop, starting with the name of the item */
+	name: string,
+	/**  Where it is on this device: what was sent, or what arrived */
+	path: string,
+	size: number,
+	arrived: boolean,
+	/**  Whether a file is at `path` now */
+	exists?: boolean,
+};
+
+/**  One page of the files of a drop, those that did not arrive first. */
+export type WingdropHistoryFiles = {
+	files: WingdropHistoryFile[],
+	/**  Files of every page */
+	total: number,
+	/**
+	 *  Files that did not arrive and are not listed. A receiver never hears
+	 *  the names of files in a folder that did not start.
+	 */
+	unlisted: number,
+};
+
+/**  Which files of a drop that ended to show */
+export type WingdropHistoryFilesInput = {
+	drop_id: string,
+	/**  Only the files that arrived, or only those that did not */
+	arrived?: boolean | null,
+	offset?: number | null,
+	/**  Files per page, 100 by default and 1000 at most */
+	limit?: number | null,
+};
+
+/**  Which drops that ended to show, newest first */
+export type WingdropHistoryInput = {
+	/**  Only drops from and to this device */
+	device_id?: string | null,
+	/**  `next` of the page before */
+	before?: string | null,
+	/**  Entries per page, 50 by default and 500 at most */
+	limit?: number | null,
+};
+
+/**  A top-level file or folder of a drop that ended. */
+export type WingdropHistoryItem = {
+	name: string,
+	is_dir: boolean,
+	/**  1 for a file, the number of files for a folder */
+	file_count: number,
+	arrived_files: number,
+	/**
+	 *  Where it is on this device: what was sent, or what arrived. `None` when
+	 *  nothing arrived
+	 */
+	path?: string | null,
+	/**  Whether something is at `path` now */
+	exists?: boolean,
+};
+
+/**  One page of the history, newest first. */
+export type WingdropHistoryPage = {
+	entries: WingdropHistoryEntry[],
+	/**  Entries of every page */
+	total: number,
+	/**  Pass this as `before` for the next page; `None` on the last one */
+	next?: string | null,
+};
 
 /**  A drop this device receives or received, for clients that missed events. */
 export type WingdropIncoming = {
@@ -6139,6 +6255,11 @@ export type WingdropOffer = {
 	 *  restart. Versions up to 3.17 do not.
 	 */
 	resumable?: boolean,
+	/**
+	 *  The drop that ended early and whose missing files these are. They go
+	 *  where the others are
+	 */
+	continues?: string | null,
 };
 
 /**  A drop this device sends or sent, for clients that missed events. */
@@ -6205,6 +6326,32 @@ export type WingdropRespondOutput = {
 	destinations: string[],
 };
 
+/**  How a drop ended, in the same words for both directions. */
+export type WingdropResult = "completed" | "declined" | 
+/**  Nobody answered in time */
+"expired" | 
+/**  Someone stopped it, and nothing of it stays on the receiving device */
+"cancelled" | 
+/**  It broke off. The files counted as arrived stay on the receiving device */
+"failed";
+
+/**  Input for sending what an earlier drop did not deliver */
+export type WingdropRetryInput = {
+	/**  A drop this device sent, from `network.wingdrop.history` */
+	drop_id: string,
+};
+
+export type WingdropRetryOutput = {
+	job: JobReceipt,
+	/**  The new drop */
+	drop_id: string,
+	/**
+	 *  Files that did not arrive and are not on this device any more, so they
+	 *  are not sent. Only counted when some of the drop had arrived.
+	 */
+	gone_files: number,
+};
+
 /**  Input for sending files to a paired device */
 export type WingdropSendInput = {
 	/**  The paired device that receives the files */
@@ -6264,6 +6411,7 @@ export type CoreAction =
   |  { type: 'network.stop'; input: NetworkStopInput; output: NetworkStopOutput }
   |  { type: 'network.sync_setup'; input: LibrarySyncSetupInput; output: LibrarySyncSetupOutput }
   |  { type: 'network.wingdrop.cancel'; input: WingdropCancelInput; output: WingdropCancelOutput }
+  |  { type: 'network.wingdrop.clear_history'; input: WingdropClearHistoryInput; output: WingdropClearHistoryOutput }
   |  { type: 'network.wingdrop.respond'; input: WingdropRespondInput; output: WingdropRespondOutput }
   |  { type: 'network.wingdrop.trust'; input: WingdropTrustInput; output: WingdropPeer }
   |  { type: 'services.updateConfig'; input: UpdateServicesInput; output: UpdateAppConfigOutput }
@@ -6335,6 +6483,7 @@ export type LibraryAction =
   |  { type: 'media.thumbnail.regenerate'; input: RegenerateThumbnailInput; output: RegenerateThumbnailOutput }
   |  { type: 'media.thumbstrip.generate'; input: GenerateThumbstripInput; output: GenerateThumbstripOutput }
   |  { type: 'metadata.set_favorite'; input: SetFavoriteInput; output: SetFavoriteOutput }
+  |  { type: 'network.wingdrop.retry'; input: WingdropRetryInput; output: WingdropRetryOutput }
   |  { type: 'network.wingdrop.send'; input: WingdropSendInput; output: JobReceipt }
   |  { type: 'search.cancel'; input: SearchCancelInput; output: SearchCancelOutput }
   |  { type: 'search.save_workspace'; input: SearchWorkspace; output: SearchWorkspaceRevision }
@@ -6386,6 +6535,8 @@ export type CoreQuery =
   |  { type: 'network.pair.vouching_session'; input: VouchingSessionInput; output: VouchingSessionOutput }
   |  { type: 'network.status'; input: NetworkStatusQueryInput; output: NetworkStatus }
   |  { type: 'network.sync_setup.discover'; input: DiscoverRemoteLibrariesInput; output: DiscoverRemoteLibrariesOutput }
+  |  { type: 'network.wingdrop.history'; input: WingdropHistoryInput; output: WingdropHistoryPage }
+  |  { type: 'network.wingdrop.history_files'; input: WingdropHistoryFilesInput; output: WingdropHistoryFiles }
   |  { type: 'network.wingdrop.incoming'; input: WingdropIncomingInput; output: WingdropIncoming[] }
   |  { type: 'network.wingdrop.outgoing'; input: WingdropOutgoingInput; output: WingdropOutgoing[] }
   |  { type: 'network.wingdrop.peers'; input: WingdropPeersInput; output: WingdropPeer[] }
@@ -6490,6 +6641,7 @@ export const WIRE_METHODS = {
     'network.stop': 'action:network.stop.input',
     'network.sync_setup': 'action:network.sync_setup.input',
     'network.wingdrop.cancel': 'action:network.wingdrop.cancel.input',
+    'network.wingdrop.clear_history': 'action:network.wingdrop.clear_history.input',
     'network.wingdrop.respond': 'action:network.wingdrop.respond.input',
     'network.wingdrop.trust': 'action:network.wingdrop.trust.input',
     'services.updateConfig': 'action:services.updateConfig.input',
@@ -6561,6 +6713,7 @@ export const WIRE_METHODS = {
     'media.thumbnail.regenerate': 'action:media.thumbnail.regenerate.input',
     'media.thumbstrip.generate': 'action:media.thumbstrip.generate.input',
     'metadata.set_favorite': 'action:metadata.set_favorite.input',
+    'network.wingdrop.retry': 'action:network.wingdrop.retry.input',
     'network.wingdrop.send': 'action:network.wingdrop.send.input',
     'search.cancel': 'action:search.cancel.input',
     'search.save_workspace': 'action:search.save_workspace.input',
@@ -6612,6 +6765,8 @@ export const WIRE_METHODS = {
     'network.pair.vouching_session': 'query:network.pair.vouching_session',
     'network.status': 'query:network.status',
     'network.sync_setup.discover': 'query:network.sync_setup.discover',
+    'network.wingdrop.history': 'query:network.wingdrop.history',
+    'network.wingdrop.history_files': 'query:network.wingdrop.history_files',
     'network.wingdrop.incoming': 'query:network.wingdrop.incoming',
     'network.wingdrop.outgoing': 'query:network.wingdrop.outgoing',
     'network.wingdrop.peers': 'query:network.wingdrop.peers',

@@ -12,6 +12,7 @@ import { useJobs } from "../../hooks/useJobs";
 import { useWingdropStore } from "../../stores/wingdrop";
 import { discardAllStages, discardStage } from "./pickedFiles";
 import { INCOMING_QUERY_KEY, PEERS_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
+import { HISTORY_QUERY_KEY } from "./useWingdropHistory";
 import { OUTGOING_QUERY_KEY } from "./useWingdropOutgoing";
 import {
 	incomingAlerts,
@@ -42,6 +43,7 @@ const EVENT_TYPES = [
 	"WingdropOffered",
 	"WingdropUpdated",
 	"WingdropSendUpdated",
+	"WingdropHistoryCleared",
 	"WingdropTrustChanged",
 	"PairedDevicesChanged",
 	"JobCompleted",
@@ -73,6 +75,10 @@ export function WingdropGate() {
 	const results = useWingdropStore((state) => state.results);
 	const notice = useWingdropStore((state) => state.notices[0]);
 
+	const refreshHistory = useCallback(
+		() => queryClient.invalidateQueries({ queryKey: HISTORY_QUERY_KEY }),
+		[queryClient],
+	);
 	const refreshOffers = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: INCOMING_QUERY_KEY }),
 		[queryClient],
@@ -81,10 +87,11 @@ export function WingdropGate() {
 		() =>
 			Promise.all([
 				refreshOffers(),
+				refreshHistory(),
 				queryClient.invalidateQueries({ queryKey: OUTGOING_QUERY_KEY }),
 				queryClient.invalidateQueries({ queryKey: PAIRED_QUERY_KEY }),
 			]),
-		[queryClient, refreshOffers],
+		[queryClient, refreshHistory, refreshOffers],
 	);
 
 	useEffect(() => () => useWingdropStore.getState().reset(), []);
@@ -104,12 +111,17 @@ export function WingdropGate() {
 			const { endSend } = useWingdropStore.getState();
 			if ("WingdropOffered" in event || "WingdropUpdated" in event) {
 				void refreshOffers();
+				void refreshHistory();
+			} else if ("WingdropHistoryCleared" in event) {
+				// Clearing also empties the lists of drops that ended last.
+				void refresh();
 			} else if ("WingdropSendUpdated" in event) {
 				// Comes before the end of the job, and says why.
 				const { drop } = event.WingdropSendUpdated;
 				const result = outgoingResult(drop);
 				if (result) endSend(drop.job_id, result);
 				void queryClient.invalidateQueries({ queryKey: OUTGOING_QUERY_KEY });
+				void refreshHistory();
 			} else if ("WingdropTrustChanged" in event) {
 				void queryClient.invalidateQueries({ queryKey: PEERS_QUERY_KEY });
 			} else if ("PairedDevicesChanged" in event) {
@@ -139,7 +151,7 @@ export function WingdropGate() {
 			cancelled = true;
 			unsubscribe?.();
 		};
-	}, [client, queryClient, refresh, refreshOffers]);
+	}, [client, queryClient, refresh, refreshHistory, refreshOffers]);
 
 	// The core keeps this until it is closed, so it shows once per phone, not once per start.
 	const reviewShown = useRef(false);
@@ -182,7 +194,8 @@ export function WingdropGate() {
 		previousDrops.current = drops;
 	}, [config?.notifications, drops, queryClient, t]);
 
-	// Says how each send ended, once, and removes the copies it was made from.
+	// Says how each send ended, once, and removes the copies it was made from. Those of a send that
+	// failed stay until the next start, so that the history can send them again.
 	const reported = useRef(new Set<string>());
 	useEffect(() => {
 		for (const [jobId, drop] of Object.entries(sent)) {
@@ -192,7 +205,7 @@ export function WingdropGate() {
 			reported.current.add(jobId);
 			const store = useWingdropStore.getState();
 			if (!results[jobId]) store.endSend(jobId, result);
-			if (drop.stage) {
+			if (drop.stage && result.status !== "failed") {
 				discardStage(drop.stage);
 				store.clearStage(jobId);
 			}

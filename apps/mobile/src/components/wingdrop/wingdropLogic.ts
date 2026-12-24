@@ -1,6 +1,7 @@
 import type {
 	ExtendedJobListItem,
 	WingdropCause,
+	WingdropHistoryEntry,
 	WingdropIncoming,
 	WingdropOutgoing,
 	WingdropOutgoingState,
@@ -71,6 +72,7 @@ const CAUSE_MESSAGES: Partial<Record<WingdropCause, string>> = {
 	incomplete: "Not every file reached {{name}}",
 	unconfirmed: "The files were sent, but {{name}} did not confirm them",
 	source_changed: "The files changed while the transfer was paused. Send them again.",
+	interrupted: "WingDrive closed before the files were sent",
 };
 
 /** The result of a drop the core tracks, or undefined while it runs. */
@@ -392,4 +394,36 @@ export function sendNotice(jobId: string, drop: SentDrop, result: SendResult): N
 	const { detail, severity } = failureDetail(name, result);
 	if (sendFailure(result) !== "failed" || (result.cause && CAUSE_MESSAGES[result.cause])) return { id, severity: severity ?? "warning", ...detail };
 	return { id, severity: "error", key: "Could not send to {{name}}", values: { name }, detail: result.error };
+}
+
+/** How a drop of the history ended. */
+export function historyEnd(entry: WingdropHistoryEntry): { detail: Message; severity: Severity | null } {
+	const { device_name: name, result, cause, reason } = entry;
+	if (entry.direction === "sent") {
+		if (result === "completed") return { detail: { key: "Delivered" }, severity: "ok" };
+		if (result === "cancelled" && cause !== "receiver_cancelled") return { detail: { key: "Cancelled" }, severity: null };
+		return failureDetail(name, {
+			status: "failed",
+			outcome: result,
+			cause: cause ?? undefined,
+			error: reason ?? undefined,
+		});
+	}
+	switch (result) {
+		case "completed":
+			return { detail: { key: "Received" }, severity: "ok" };
+		case "declined":
+			return { detail: { key: "Declined" }, severity: null };
+		case "expired":
+			return { detail: { key: "The offer expired" }, severity: "warning" };
+		case "cancelled":
+			return { detail: { key: "Cancelled" }, severity: null };
+		case "failed":
+			return {
+				detail: {
+					key: cause === "interrupted" ? "WingDrive closed before the transfer ended" : reason || "Not every file arrived",
+				},
+				severity: "error",
+			};
+	}
 }

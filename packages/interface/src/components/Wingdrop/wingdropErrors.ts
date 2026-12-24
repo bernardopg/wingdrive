@@ -1,4 +1,4 @@
-import type {WingdropCause, WingdropOutgoing} from '@wingdrive/ts-client';
+import type {WingdropCause, WingdropHistoryEntry, WingdropOutgoing} from '@wingdrive/ts-client';
 
 import {i18n} from '../../i18n';
 
@@ -28,6 +28,7 @@ const SENT_CAUSES: Record<Exclude<WingdropCause, 'sender_cancelled'>, string | n
 	incomplete: 'notKept',
 	unconfirmed: 'unconfirmed',
 	source_changed: 'sourceChanged',
+	interrupted: 'interrupted',
 	other: null
 };
 
@@ -36,8 +37,16 @@ export function describeSentDrop(drop: WingdropOutgoing): string | null {
 	const {device_name: name, state, cause} = drop;
 	if (state === 'declined') return i18n.t('dialogs:wingdrop.errors.declined', {name});
 	if (state !== 'failed' && state !== 'expired' && state !== 'cancelled') return null;
+	return sentCauseText(name, cause, drop.reason);
+}
+
+function sentCauseText(
+	name: string,
+	cause: WingdropCause | null | undefined,
+	reasonText: string | null | undefined
+): string | null {
 	if (cause === 'sender_cancelled') return null;
-	const reason = drop.reason ?? '';
+	const reason = reasonText ?? '';
 	const key = cause && SENT_CAUSES[cause];
 	if (!key) return describeWingdropError(reason);
 	if (cause !== 'transfer_failed') {
@@ -58,7 +67,10 @@ const RECEIVED_CAUSES: Partial<Record<WingdropCause, string | null>> = {
 	not_paired: 'unpaired',
 	no_answer: 'noAnswer',
 	transfer_failed: 'sendFailed',
-	source_changed: 'sourceChanged'
+	not_writable: 'notWritable',
+	no_space: 'noSpace',
+	source_changed: 'sourceChanged',
+	interrupted: 'interrupted'
 };
 
 /** The reason to show for a drop on its way to this device that stopped; null when there is none to show. */
@@ -66,4 +78,34 @@ export function cancelReason(cause: WingdropCause | null | undefined, reason: st
 	const key = cause ? RECEIVED_CAUSES[cause] : undefined;
 	if (key === null) return null;
 	return key ? i18n.t(`dialogs:wingdrop.reasons.${key}`) : reason || null;
+}
+
+/** How a drop of the history ended. */
+export function describeEnd({direction, result, cause, reason, device_name: name}: WingdropHistoryEntry): string {
+	const sent = direction === 'sent';
+	switch (result) {
+		case 'completed':
+			return i18n.t(sent ? 'dialogs:wingdrop.delivered' : 'dialogs:wingdrop.history.received');
+		case 'declined':
+			return sent
+				? i18n.t('dialogs:wingdrop.errors.declined', {name})
+				: i18n.t('dialogs:wingdrop.history.declinedHere');
+		case 'expired':
+			return sent
+				? i18n.t('dialogs:wingdrop.history.noAnswer', {name})
+				: i18n.t('dialogs:wingdrop.notAnswered');
+		case 'cancelled':
+			if (cause === (sent ? 'sender_cancelled' : 'receiver_cancelled')) {
+				return i18n.t('dialogs:wingdrop.history.stoppedHere');
+			}
+			if (cause === 'sender_cancelled' || cause === 'receiver_cancelled') {
+				return i18n.t('dialogs:wingdrop.errors.cancelledByReceiver', {name});
+			}
+			break;
+		case 'failed':
+			break;
+	}
+	if (sent) return sentCauseText(name, cause, reason) ?? i18n.t('dialogs:wingdrop.stopped');
+	const why = cancelReason(cause, reason);
+	return why ? i18n.t('dialogs:wingdrop.stoppedReason', {reason: why}) : i18n.t('dialogs:wingdrop.stopped');
 }

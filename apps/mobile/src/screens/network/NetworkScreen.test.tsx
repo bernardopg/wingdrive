@@ -66,6 +66,12 @@ describe("Network screen", () => {
 		expect(screen.text()).toContain("This is the last known state.");
 	});
 
+	test("opens the Wingdrop history", async () => {
+		await screen.render(<NetworkScreen />);
+		await screen.press("Wingdrop history");
+		expect(router.push).toHaveBeenLastCalledWith("/wingdrop-history");
+	});
+
 	test("claims nothing about the network before it is read", async () => {
 		await screen.render(<NetworkScreen />);
 		expect(screen.statuses()).toEqual([]);

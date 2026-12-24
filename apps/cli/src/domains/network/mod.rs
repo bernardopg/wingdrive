@@ -31,20 +31,27 @@ use wing_core::ops::network::{
 	status::NetworkStatusQuery,
 	stop::{NetworkStopInput, NetworkStopOutput},
 	wingdrop::{
-		WingdropCancelInput, WingdropCancelOutput, WingdropIncomingInput, WingdropOutgoingInput,
-		WingdropPeer, WingdropPeersInput, WingdropPendingInput, WingdropRespondInput,
-		WingdropRespondOutput, WingdropSendInput, WingdropTrustInput,
+		WingdropCancelInput, WingdropCancelOutput, WingdropClearHistoryInput,
+		WingdropClearHistoryOutput, WingdropHistoryFilesInput, WingdropHistoryInput,
+		WingdropIncomingInput, WingdropOutgoingInput, WingdropPeer, WingdropPeersInput,
+		WingdropPendingInput, WingdropRespondInput, WingdropRespondOutput, WingdropRetryInput,
+		WingdropRetryOutput, WingdropSendInput, WingdropTrustInput,
 	},
 	DeviceRevokeInput,
 };
 use wing_core::service::network::device::ReceivingState;
 use wing_core::service::wingdrop::{
+	history::{
+		WingdropDirection, WingdropHistoryEntry, WingdropHistoryFiles, WingdropHistoryPage,
+		WingdropResult,
+	},
 	WingdropCause, WingdropFolder, WingdropIncoming, WingdropIncomingState, WingdropOffer,
 	WingdropOutgoing, WingdropOutgoingState,
 };
 
 use self::args::*;
 use crate::domains::settings::REVIEW_SENDERS_NOTE;
+use crate::util::confirm::confirm_or_abort;
 
 #[derive(Subcommand, Debug)]
 pub enum NetworkCmd {
@@ -394,6 +401,67 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				}
 			});
 		}
+		WingdropCmd::History(args) => match args.drop_id {
+			Some(drop_id) => {
+				let files: WingdropHistoryFiles = execute_core_query!(
+					ctx,
+					WingdropHistoryFilesInput {
+						drop_id,
+						arrived: None,
+						offset: None,
+						limit: Some(args.limit),
+					}
+				);
+				print_output!(ctx, &files, |files: &WingdropHistoryFiles| {
+					for line in describe_files(files) {
+						println!("{line}");
+					}
+				});
+			}
+			None => {
+				let page: WingdropHistoryPage =
+					execute_core_query!(ctx, WingdropHistoryInput::from(&args));
+				print_output!(ctx, &page, |page: &WingdropHistoryPage| {
+					if page.entries.is_empty() {
+						println!("No drops.");
+					}
+					for entry in &page.entries {
+						println!("{}", describe_ended(entry));
+					}
+					if page.next.is_some() {
+						println!("There are older drops. Raise `--limit` to see them.");
+					}
+				});
+			}
+		},
+		WingdropCmd::ClearHistory { drop_id, yes } => {
+			let question = match drop_id {
+				Some(_) => "Forget this drop? Its files stay where they are.",
+				None => "Forget every drop that ended? Their files stay where they are.",
+			};
+			confirm_or_abort(question, yes)?;
+			let out: WingdropClearHistoryOutput =
+				execute_core_action!(ctx, WingdropClearHistoryInput { drop_id });
+			print_output!(ctx, &out, |o: &WingdropClearHistoryOutput| {
+				println!("Removed {} from the history.", count(o.removed, "drop"));
+			});
+		}
+		WingdropCmd::Retry { drop_id } => {
+			let out: WingdropRetryOutput = execute_action!(ctx, WingdropRetryInput { drop_id });
+			print_output!(ctx, &out, |o: &WingdropRetryOutput| {
+				println!("Offer sent; the transfer starts once the device accepts.");
+				if o.gone_files > 0 {
+					println!(
+						"Not sent, because they are not on this device any more: {}",
+						count(o.gone_files, "file")
+					);
+				}
+				println!(
+					"Drop: {}\nJob: {} (follow it with `wing job info {}`)",
+					o.drop_id, o.job.id, o.job.id
+				);
+			});
+		}
 		WingdropCmd::Peers => {
 			let peers: Vec<WingdropPeer> = execute_core_query!(ctx, WingdropPeersInput);
 			let config: AppConfigOutput = execute_core_query!(ctx, GetAppConfigQueryInput);
@@ -545,6 +613,80 @@ fn describe_sent(drop: &WingdropOutgoing) -> String {
 	)
 }
 
+fn count(count: u64, what: &str) -> String {
+	format!("{count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
+fn describe_ended(entry: &WingdropHistoryEntry) -> String {
+	let sent = entry.direction == WingdropDirection::Sent;
+	let result = match entry.result {
+		WingdropResult::Completed => "completed".to_string(),
+		WingdropResult::Declined => "declined".to_string(),
+		WingdropResult::Expired => "nobody answered in time".to_string(),
+		WingdropResult::Cancelled => {
+			let here = if sent {
+				WingdropCause::SenderCancelled
+			} else {
+				WingdropCause::ReceiverCancelled
+			};
+			if entry.cause == Some(here) {
+				"stopped on this device".to_string()
+			} else {
+				"stopped by the other device".to_string()
+			}
+		}
+		WingdropResult::Failed => {
+			let why = match entry.cause {
+				Some(WingdropCause::Interrupted) => "WingDrive stopped before it ended",
+				_ => entry.reason.as_deref().unwrap_or("no details"),
+			};
+			format!("failed after {} arrived: {why}", entry.arrived_files)
+		}
+	};
+	format!(
+		"{}  {}  {} {}: {}, {}, {result}{}",
+		entry.drop_id,
+		entry.ended_at.format("%Y-%m-%d %H:%M"),
+		if sent { "to" } else { "from" },
+		entry.device_name,
+		count(entry.file_count, "file"),
+		crate::format_bytes(entry.total_bytes),
+		if entry.can_retry {
+			" (can be sent again with `retry`)"
+		} else {
+			""
+		}
+	)
+}
+
+fn describe_files(page: &WingdropHistoryFiles) -> Vec<String> {
+	let mut lines: Vec<_> = page
+		.files
+		.iter()
+		.map(|file| {
+			let state = match (file.arrived, file.exists) {
+				(false, _) => "missing",
+				(true, true) => "arrived",
+				(true, false) => "arrived, then moved or deleted",
+			};
+			format!(
+				"{}, {}: {state}\n    {}",
+				file.name,
+				crate::format_bytes(file.size),
+				file.path
+			)
+		})
+		.collect();
+	let rest = page.total.saturating_sub(page.files.len() as u64) + page.unlisted;
+	if rest > 0 {
+		lines.push(format!("and {}", count(rest, "more file")));
+	}
+	if lines.is_empty() {
+		lines.push("No files.".to_string());
+	}
+	lines
+}
+
 async fn run_interactive_pair_join(
 	ctx: &Context,
 	code: Option<&str>,
@@ -671,6 +813,58 @@ mod tests {
 		assert!(describe_drop(&received).ends_with(
 			"from Desk: paused until the sender is back, 1 of 2 files, 40 of 100 bytes"
 		));
+	}
+
+	#[test]
+	fn the_history_says_how_each_drop_ended_and_what_is_missing() {
+		let id = uuid::Uuid::nil();
+		let entry = |direction: &str, result: &str, cause: Option<&str>, can_retry: bool| {
+			let entry: WingdropHistoryEntry = serde_json::from_value(serde_json::json!({
+				"drop_id": id, "direction": direction, "device_id": id, "device_name": "Phone",
+				"result": result, "cause": cause, "reason": null, "items": [], "item_count": 1,
+				"file_count": 3, "total_bytes": 2048, "arrived_files": 1, "arrived_bytes": 10,
+				"started_at": "2026-12-24T10:00:00Z", "ended_at": "2026-12-24T10:05:00Z",
+				"continues": null, "can_retry": can_retry,
+			}))
+			.unwrap();
+			describe_ended(&entry)
+		};
+		assert!(entry("sent", "completed", None, false)
+			.ends_with("2026-12-24 10:05  to Phone: 3 files, 2.0 KB, completed"));
+		assert!(
+			entry("sent", "failed", Some("interrupted"), true).ends_with(
+				"failed after 1 arrived: WingDrive stopped before it ended \
+			 (can be sent again with `retry`)"
+			)
+		);
+		assert!(
+			entry("received", "cancelled", Some("receiver_cancelled"), false)
+				.ends_with("from Phone: 3 files, 2.0 KB, stopped on this device")
+		);
+		assert!(
+			entry("received", "cancelled", Some("sender_cancelled"), false)
+				.ends_with("stopped by the other device")
+		);
+
+		let files = |unlisted: u64| -> WingdropHistoryFiles {
+			serde_json::from_value(serde_json::json!({
+				"files": [
+					{"name": "a", "path": "/x/a", "size": 1024, "arrived": false, "exists": false},
+					{"name": "b", "path": "/x/b", "size": 1024, "arrived": true, "exists": false},
+				],
+				"total": 2, "unlisted": unlisted,
+			}))
+			.unwrap()
+		};
+		assert_eq!(
+			describe_files(&files(1)),
+			[
+				"a, 1.0 KB: missing\n    /x/a",
+				"b, 1.0 KB: arrived, then moved or deleted\n    /x/b",
+				"and 1 more file"
+			]
+		);
+		assert_eq!(describe_files(&files(0)).len(), 2);
 	}
 
 	#[test]

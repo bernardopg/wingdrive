@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
 
-use super::job::WingdropSendJob;
+use super::job::{RestOfDrop, WingdropSendJob};
 use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
 use crate::infra::action::{error::ActionError, CoreAction, LibraryAction, ValidationResult};
@@ -15,8 +15,11 @@ use crate::infra::job::handle::JobReceipt;
 use crate::infra::query::{CoreQuery, QueryError, QueryResult};
 use crate::service::network::{device::PairedPeer, NetworkingService};
 use crate::service::wingdrop::{
-	self, WingdropIncoming, WingdropOffer, WingdropOutgoing, WingdropStatus,
+	self,
+	history::{WingdropHistoryFiles, WingdropHistoryPage},
+	WingdropIncoming, WingdropOffer, WingdropOutgoing, WingdropStatus,
 };
+use crate::timestamp::Timestamp;
 
 /// Input for sending files to a paired device
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -91,6 +94,7 @@ impl LibraryAction for WingdropSendAction {
 			drop_id: Uuid::new_v4(),
 			device_id: self.input.device_id,
 			sources: local_sources(&self.input.paths)?,
+			rest: None,
 		};
 		Ok(library
 			.jobs()
@@ -102,6 +106,92 @@ impl LibraryAction for WingdropSendAction {
 
 	fn action_kind(&self) -> &'static str {
 		"network.wingdrop.send"
+	}
+}
+
+/// Input for sending what an earlier drop did not deliver
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropRetryInput {
+	/// A drop this device sent, from `network.wingdrop.history`
+	pub drop_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropRetryOutput {
+	pub job: JobReceipt,
+	/// The new drop
+	pub drop_id: Uuid,
+	/// Files that did not arrive and are not on this device any more, so they
+	/// are not sent. Only counted when some of the drop had arrived.
+	pub gone_files: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WingdropRetryAction {
+	input: WingdropRetryInput,
+}
+
+impl LibraryAction for WingdropRetryAction {
+	type Input = WingdropRetryInput;
+	type Output = WingdropRetryOutput;
+
+	fn from_input(input: Self::Input) -> Result<Self, String> {
+		Ok(Self { input })
+	}
+
+	async fn execute(
+		self,
+		library: Arc<crate::library::Library>,
+		context: Arc<CoreContext>,
+	) -> Result<Self::Output, ActionError> {
+		let continues = self.input.drop_id;
+		let refuse = |message: &str| ActionError::Validation {
+			field: "drop_id".to_string(),
+			message: message.to_string(),
+		};
+		let (missing, gone_files) = tokio::task::spawn_blocking(move || {
+			let mut missing = context.wingdrop.history.missing(continues)?;
+			let mut gone = 0;
+			if let Some(only) = &mut missing.only {
+				let before = only.len();
+				only.retain(|file| std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()));
+				gone = (before - only.len()) as u64;
+			}
+			// A source that is gone would fail the others.
+			missing
+				.sources
+				.retain(|source| std::fs::symlink_metadata(source).is_ok());
+			Some((missing, gone))
+		})
+		.await
+		.map_err(|e| ActionError::Internal(e.to_string()))?
+		.ok_or_else(|| refuse("This drop has nothing left to send"))?;
+		if missing.sources.is_empty() || missing.only.as_ref().is_some_and(Vec::is_empty) {
+			return Err(refuse("The files are not on this device any more"));
+		}
+		let drop_id = Uuid::new_v4();
+		let job = library
+			.jobs()
+			.dispatch(WingdropSendJob {
+				drop_id,
+				device_id: missing.device_id,
+				sources: missing.sources,
+				rest: Some(RestOfDrop {
+					continues,
+					only: missing.only,
+				}),
+			})
+			.await
+			.map_err(ActionError::Job)?;
+		Ok(WingdropRetryOutput {
+			job: job.into(),
+			drop_id,
+			gone_files,
+		})
+	}
+
+	fn action_kind(&self) -> &'static str {
+		"network.wingdrop.retry"
 	}
 }
 
@@ -295,6 +385,155 @@ impl CoreQuery for WingdropOutgoingQuery {
 	}
 }
 
+/// Which drops that ended to show, newest first
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+pub struct WingdropHistoryInput {
+	/// Only drops from and to this device
+	#[serde(default)]
+	pub device_id: Option<Uuid>,
+	/// `next` of the page before
+	#[serde(default)]
+	pub before: Option<Timestamp>,
+	/// Entries per page, 50 by default and 500 at most
+	#[serde(default)]
+	pub limit: Option<u32>,
+}
+
+/// The drops of this device that ended, also before a restart. They stay on
+/// this device.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropHistoryQuery {
+	input: WingdropHistoryInput,
+}
+
+/// Runs what reads the history, which looks at the disk.
+async fn read_history<T: Send + 'static>(
+	context: Arc<CoreContext>,
+	read: impl FnOnce(&wingdrop::history::History) -> T + Send + 'static,
+) -> QueryResult<T> {
+	tokio::task::spawn_blocking(move || read(&context.wingdrop.history))
+		.await
+		.map_err(|e| QueryError::Internal(e.to_string()))
+}
+
+impl CoreQuery for WingdropHistoryQuery {
+	type Input = WingdropHistoryInput;
+	type Output = WingdropHistoryPage;
+
+	fn from_input(input: Self::Input) -> QueryResult<Self> {
+		Ok(Self { input })
+	}
+
+	async fn execute(
+		self,
+		context: Arc<CoreContext>,
+		_session: crate::infra::api::SessionContext,
+	) -> QueryResult<Self::Output> {
+		let WingdropHistoryInput {
+			device_id,
+			before,
+			limit,
+		} = self.input;
+		let limit = limit.unwrap_or(50) as usize;
+		read_history(context, move |history| {
+			history.page(device_id, before, limit)
+		})
+		.await
+	}
+}
+
+/// Which files of a drop that ended to show
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropHistoryFilesInput {
+	pub drop_id: Uuid,
+	/// Only the files that arrived, or only those that did not
+	#[serde(default)]
+	pub arrived: Option<bool>,
+	#[serde(default)]
+	pub offset: Option<u32>,
+	/// Files per page, 100 by default and 1000 at most
+	#[serde(default)]
+	pub limit: Option<u32>,
+}
+
+/// The files of a drop that ended, and whether each one arrived
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropHistoryFilesQuery {
+	input: WingdropHistoryFilesInput,
+}
+
+impl CoreQuery for WingdropHistoryFilesQuery {
+	type Input = WingdropHistoryFilesInput;
+	type Output = WingdropHistoryFiles;
+
+	fn from_input(input: Self::Input) -> QueryResult<Self> {
+		Ok(Self { input })
+	}
+
+	async fn execute(
+		self,
+		context: Arc<CoreContext>,
+		_session: crate::infra::api::SessionContext,
+	) -> QueryResult<Self::Output> {
+		let WingdropHistoryFilesInput {
+			drop_id,
+			arrived,
+			offset,
+			limit,
+		} = self.input;
+		let (offset, limit) = (offset.unwrap_or(0), limit.unwrap_or(100));
+		read_history(context, move |history| {
+			history.files(drop_id, arrived, offset as usize, limit as usize)
+		})
+		.await?
+		.ok_or_else(|| QueryError::InvalidInput("This drop is not in the history".to_string()))
+	}
+}
+
+/// Input for forgetting drops that ended
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropClearHistoryInput {
+	/// Only this drop, instead of all
+	#[serde(default)]
+	pub drop_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropClearHistoryOutput {
+	pub removed: u64,
+}
+
+/// Forgets drops that ended. The files of a drop stay where they are.
+pub struct WingdropClearHistoryAction {
+	input: WingdropClearHistoryInput,
+}
+
+impl CoreAction for WingdropClearHistoryAction {
+	type Input = WingdropClearHistoryInput;
+	type Output = WingdropClearHistoryOutput;
+
+	fn from_input(input: Self::Input) -> Result<Self, String> {
+		Ok(Self { input })
+	}
+
+	async fn execute(self, context: Arc<CoreContext>) -> Result<Self::Output, ActionError> {
+		let (state, drop_id) = (context.wingdrop.clone(), self.input.drop_id);
+		let removed = tokio::task::spawn_blocking(move || state.clear_history(drop_id))
+			.await
+			.map_err(|e| ActionError::Internal(e.to_string()))?;
+		if removed > 0 {
+			context
+				.events
+				.emit(Event::WingdropHistoryCleared { drop_id });
+		}
+		Ok(WingdropClearHistoryOutput { removed })
+	}
+
+	fn action_kind(&self) -> &'static str {
+		"network.wingdrop.clear_history"
+	}
+}
+
 /// A paired device and whether its offers skip the prompt
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct WingdropPeer {
@@ -442,10 +681,14 @@ impl CoreAction for WingdropTrustAction {
 }
 
 crate::register_library_action!(WingdropSendAction, "network.wingdrop.send");
+crate::register_library_action!(WingdropRetryAction, "network.wingdrop.retry");
 crate::register_core_action!(WingdropRespondAction, "network.wingdrop.respond");
 crate::register_core_action!(WingdropCancelAction, "network.wingdrop.cancel");
 crate::register_core_query!(WingdropPendingQuery, "network.wingdrop.pending");
 crate::register_core_query!(WingdropIncomingQuery, "network.wingdrop.incoming");
 crate::register_core_query!(WingdropOutgoingQuery, "network.wingdrop.outgoing");
+crate::register_core_query!(WingdropHistoryQuery, "network.wingdrop.history");
+crate::register_core_query!(WingdropHistoryFilesQuery, "network.wingdrop.history_files");
+crate::register_core_action!(WingdropClearHistoryAction, "network.wingdrop.clear_history");
 crate::register_core_query!(WingdropPeersQuery, "network.wingdrop.peers");
 crate::register_core_action!(WingdropTrustAction, "network.wingdrop.trust");

@@ -2,8 +2,9 @@ import { LocalizedText as Text } from "../../i18n/LocalizedText";
 import React, { useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, Text as NativeText, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { ArrowsClockwise, DotsThreeVertical, FolderOpen, Info, LinkBreak, PaperPlaneTilt } from "phosphor-react-native";
+import { ArrowsClockwise, CaretRight, DotsThreeVertical, FolderOpen, Info, LinkBreak, PaperPlaneTilt } from "phosphor-react-native";
 import { ActionsSheet, type SheetAction } from "../../components/ActionsSheet";
 import { Card, Button } from "../../components/primitive";
 import { PairingPanel } from "../../components/PairingPanel";
@@ -77,6 +78,7 @@ function PeerRow({
 export function NetworkScreen() {
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
+	const router = useRouter();
 	const [pairingMode, setPairingMode] = useState<"generate" | "join" | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -185,6 +187,15 @@ export function NetworkScreen() {
 				</Card>
 
 				<WingdropTransfers />
+
+				<Pressable
+					accessibilityRole="button"
+					onPress={() => router.push("/wingdrop-history")}
+					className="min-h-[48px] flex-row items-center justify-between rounded-lg bg-app-card border border-app-divider px-4 mb-6 active:bg-app-hover"
+				>
+					<NativeText className="text-ink font-medium">{t("Wingdrop history")}</NativeText>
+					<CaretRight size={18} color={ICON} weight="bold" />
+				</Pressable>
 
 				<Text accessibilityRole="header" className="text-lg font-semibold text-ink mb-3">
 					Paired Devices

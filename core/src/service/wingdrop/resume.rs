@@ -59,6 +59,11 @@ enum Entry {
 	Landed {
 		path: PathBuf,
 	},
+	/// Was here already, from the drop this one continues
+	Kept {
+		path: PathBuf,
+		size: u64,
+	},
 }
 
 /// Digest of the last bytes before `offset`, at most [`RESUME_CHECK_BYTES`].
@@ -134,14 +139,16 @@ impl WingdropState {
 		destinations: Vec<PathBuf>,
 		pairing_id: Option<String>,
 	) {
+		let drop_id = offer.id;
 		self.note(
-			offer.id,
+			drop_id,
 			&Entry::Accepted {
 				offer,
 				destinations,
 				pairing_id,
 			},
 		);
+		self.history.accepted(drop_id);
 	}
 
 	pub(super) fn note_landed(&self, grant: &WriteGrant) {
@@ -292,7 +299,19 @@ impl WingdropState {
 				.ok_or_else(|| WingdropError::NotOffered(path.display().to_string()))?;
 			receiving.last_activity = SystemTime::now();
 			let Some(file) = receiving.items[index].files.get_mut(&path) else {
-				return Ok(answer(0, None, false));
+				if !receiving.earlier.has(&path, size) {
+					return Ok(answer(0, None, false));
+				}
+				// It arrived with the drop this one continues, and the sender
+				// never heard.
+				super::claim_file(receiving, &drop.offer.items[index], index, &path, size)?;
+				if let Some(file) = receiving.items[index].files.get_mut(&path) {
+					file.land();
+					file.kept = true;
+				}
+				std::mem::drop(incoming);
+				self.note(drop_id, &Entry::Kept { path, size });
+				return Ok(answer(size, None, true));
 			};
 			if file.landed {
 				return Ok(answer(file.size, None, true));
@@ -340,6 +359,7 @@ impl WingdropState {
 	/// Reads the drops an earlier process had accepted. Those kept for too long
 	/// are ended, and what they left is removed. Does nothing the second time.
 	pub fn restore(&self, data_dir: &Path) {
+		self.history.load(data_dir);
 		let dir = data_dir.join(JOURNAL_DIR);
 		if self.journal_dir.set(dir.clone()).is_err() {
 			return;
@@ -353,7 +373,7 @@ impl WingdropState {
 			}
 		};
 		for journal in journals.flatten().map(|entry| entry.path()) {
-			let Some((drop, last_activity)) = read_journal(&journal) else {
+			let Some((mut drop, last_activity)) = read_journal(&journal) else {
 				tracing::warn!(path = %journal.display(), "Removed an unreadable Wingdrop journal");
 				let _ = std::fs::remove_file(&journal);
 				continue;
@@ -364,7 +384,17 @@ impl WingdropState {
 			let idle = last_activity.elapsed().unwrap_or_default();
 			if idle >= receiving.ttl(&drop.offer) {
 				tracing::info!(drop_id = %drop.offer.id, "A paused Wingdrop ran out of time");
-				remove_reserved(&receiving.destinations, &receiving.items);
+				// Ended the way the sweeper would have, had it been running.
+				let mut view = drop.view();
+				view.state = super::WingdropIncomingState::Cancelled;
+				let reason = Some(super::STOPPED_RESPONDING.to_string());
+				self.end(
+					view,
+					super::WingdropIncomingState::Cancelled,
+					reason,
+					Some(receiving),
+				);
+				remove_reserved(&receiving.destinations, &receiving.items, true);
 				let _ = std::fs::remove_file(&journal);
 				continue;
 			}
@@ -374,6 +404,11 @@ impl WingdropState {
 				bytes = receiving.received_bytes(),
 				"Waiting for the rest of a Wingdrop"
 			);
+			self.history.clear(Some(drop.offer.id));
+			let earlier = self.history.earlier(&drop.offer);
+			if let IncomingStatus::Accepted(receiving) = &mut drop.status {
+				receiving.earlier = earlier;
+			}
 			self.incoming.lock().unwrap().insert(drop.offer.id, drop);
 		}
 	}
@@ -452,6 +487,7 @@ fn read_journal(journal: &Path) -> Option<(Incoming, SystemTime)> {
 		destinations,
 		last_activity,
 		paused: false,
+		earlier: Default::default(),
 	};
 	for entry in entries {
 		match entry {
@@ -475,6 +511,14 @@ fn read_journal(journal: &Path) -> Option<(Incoming, SystemTime)> {
 					if let Some(file) = receiving.items[index].files.get_mut(&path) {
 						file.land();
 					}
+				}
+			}
+			Entry::Kept { path, size } => {
+				if let Some(index) = receiving.item_of(&offer.items, &path) {
+					let mut file = ReceivedFile::new(size);
+					file.land();
+					file.kept = true;
+					receiving.items[index].files.insert(path, file);
 				}
 			}
 		}
@@ -532,7 +576,7 @@ fn settle(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 	use super::super::tests::{folder, item, offer};
 	use super::*;
 	use crate::service::network::protocol::staged_receive::StagedReceive;
@@ -544,15 +588,15 @@ mod tests {
 	}
 
 	/// A device that keeps its journals in `data` and receives into `inbox`.
-	struct Receiver {
-		state: WingdropState,
-		sender: Uuid,
-		data: PathBuf,
-		inbox: PathBuf,
+	pub(in super::super) struct Receiver {
+		pub(in super::super) state: WingdropState,
+		pub(in super::super) sender: Uuid,
+		pub(in super::super) data: PathBuf,
+		pub(in super::super) inbox: PathBuf,
 	}
 
 	impl Receiver {
-		fn new(dir: &Path) -> Self {
+		pub(in super::super) fn new(dir: &Path) -> Self {
 			let state = WingdropState::new();
 			state.restore(&dir.join("data"));
 			Self {
@@ -564,15 +608,28 @@ mod tests {
 		}
 
 		/// What a new process of the same device knows.
-		fn restarted(self) -> Self {
+		pub(in super::super) fn restarted(self) -> Self {
 			let state = WingdropState::new();
 			state.restore(&self.data);
 			Self { state, ..self }
 		}
 
-		fn accept(&self, items: Vec<super::super::WingdropItem>) -> (Uuid, Vec<PathBuf>) {
+		pub(in super::super) fn accept(
+			&self,
+			items: Vec<super::super::WingdropItem>,
+		) -> (Uuid, Vec<PathBuf>) {
+			self.accept_rest(items, None)
+		}
+
+		/// Accepts an offer that continues an earlier drop.
+		pub(in super::super) fn accept_rest(
+			&self,
+			items: Vec<super::super::WingdropItem>,
+			continues: Option<Uuid>,
+		) -> (Uuid, Vec<PathBuf>) {
 			let offer = WingdropOffer {
 				resumable: true,
+				continues,
 				..offer(items)
 			};
 			let id = offer.id;
@@ -585,7 +642,13 @@ mod tests {
 
 		/// Receives `bytes` of a file of `size` from `offset` on, then loses the
 		/// connection.
-		fn receive_part(&self, path: &Path, size: u64, offset: u64, bytes: &[u8]) -> PathBuf {
+		pub(in super::super) fn receive_part(
+			&self,
+			path: &Path,
+			size: u64,
+			offset: u64,
+			bytes: &[u8],
+		) -> PathBuf {
 			let grant = self
 				.state
 				.begin_file(self.sender, path, size)
@@ -605,7 +668,7 @@ mod tests {
 			partial
 		}
 
-		fn land(&self, path: &Path, bytes: &[u8]) {
+		pub(in super::super) fn land(&self, path: &Path, bytes: &[u8]) {
 			let partial = self.receive_part(path, bytes.len() as u64, 0, bytes);
 			let grant = self.grant(path);
 			self.state.claim_destination(&grant).unwrap();
@@ -633,7 +696,12 @@ mod tests {
 				.unwrap()
 		}
 
-		fn resume(&self, id: Uuid, path: &Path, size: u64) -> (u64, Option<String>, bool) {
+		pub(in super::super) fn resume(
+			&self,
+			id: Uuid,
+			path: &Path,
+			size: u64,
+		) -> (u64, Option<String>, bool) {
 			let path = path.to_str().unwrap();
 			match self
 				.state
@@ -650,7 +718,7 @@ mod tests {
 			}
 		}
 
-		fn set_idle(&self, id: Uuid, idle: Duration) {
+		pub(in super::super) fn set_idle(&self, id: Uuid, idle: Duration) {
 			let mut incoming = self.state.incoming.lock().unwrap();
 			let IncomingStatus::Accepted(receiving) = &mut incoming.get_mut(&id).unwrap().status
 			else {
@@ -664,7 +732,7 @@ mod tests {
 		}
 	}
 
-	fn sized(name: &str, size: u64) -> super::super::WingdropItem {
+	pub(in super::super) fn sized(name: &str, size: u64) -> super::super::WingdropItem {
 		super::super::WingdropItem {
 			size,
 			..item(name, false)

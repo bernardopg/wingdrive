@@ -111,7 +111,7 @@ In the browser, Wingdrop sends files that are on the server. It does not upload 
 
 Keep WingDrive open on the receiving phone. The sender waits for your answer before sending file contents. Check the name, file count and size. Accept or decline within five minutes. If you miss the prompt, bring the app to the foreground and check incoming transfers. After expiry, start a new offer.
 
-On desktop and web, press Esc to dismiss the prompt without declining. Select **Review** in Received files before the offer expires.
+On desktop and web, press Esc to dismiss the prompt without declining. Select **Review** in Arriving files before the offer expires.
 
 For a headless receiver, list the offers and accept only the matching ID.
 
@@ -126,6 +126,18 @@ wing network wingdrop incoming
 An accepted transfer continues by itself after a network change, a crash or a restart of either device. Files that arrived are not sent again, and nobody has to accept again. Until the other device is back, both show the transfer as paused. You can still stop it on either side.
 
 WingDrive keeps a paused transfer for 24 hours, then removes its partial files. If a file changes on the sending device meanwhile, the transfer stops and asks you to send the files again. Both devices need a version after 3.17.
+
+### See past transfers
+
+The Wingdrop window lists the transfers that ended, in both directions, with the result of every file. On the phone, open **Wingdrop history** in Network. The list stays on that device and is not synced. It keeps the last 500 transfers of up to 90 days. Clearing it does not remove any file.
+
+When a transfer failed halfway, the files that arrived stay on the other device. Choose **Send missing files** to send only the rest. The other person accepts once more, and the files join the ones that are there. A transfer that someone stopped removes what it wrote.
+
+```bash
+wing network wingdrop history
+wing network wingdrop history <drop-id>
+wing network wingdrop retry <drop-id>
+```
 
 ### Trust one sender
 

@@ -21,6 +21,7 @@ import {DeviceMenuButton} from '../components/Devices/DeviceMenuButton';
 import {useDeviceActions} from '../components/Devices/useDeviceActions';
 import {describeDevice, type DeviceState} from '../components/Devices/useDeviceHealth';
 import {usePickFiles} from '../components/Wingdrop/filesToSend';
+import {WingdropHistory} from '../components/Wingdrop/History';
 import {IncomingDrops} from '../components/Wingdrop/IncomingDrops';
 import {TrustedDevices} from '../components/Wingdrop/TrustedDevices';
 import {sentFraction, useOutgoingDrops, useTimeLeft} from '../components/Wingdrop/useDrops';
@@ -317,6 +318,7 @@ function PairedDevices() {
 					<TrustedDevices />
 				</section>
 			)}
+			<WingdropHistory />
 		</div>
 	);
 }

@@ -101,6 +101,7 @@ impl CoreQuery for ListEventsQuery {
 			"WingdropUpdated",
 			"WingdropSendUpdated",
 			"WingdropTrustChanged",
+			"WingdropHistoryCleared",
 			// Pairings
 			"PairedDevicesChanged",
 			// Custom events

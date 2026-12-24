@@ -91,6 +91,7 @@ export const DEFAULT_EVENT_SUBSCRIPTION: EventVariant[] = [
 	"WingdropUpdated",
 	"WingdropSendUpdated",
 	"WingdropTrustChanged",
+	"WingdropHistoryCleared",
 	// Which devices are paired, and whether both sides know it
 	"PairedDevicesChanged",
 ];

@@ -387,6 +387,11 @@ pub enum Event {
 		device_id: Uuid,
 		auto_accept: bool,
 	},
+	/// Drops that ended were removed from the history of this device
+	WingdropHistoryCleared {
+		/// The only one removed; null when all were
+		drop_id: Option<Uuid>,
+	},
 
 	/// A device was paired or unpaired, or what a paired device knows about
 	/// the pairing changed. `network.devices.list` has the present state.

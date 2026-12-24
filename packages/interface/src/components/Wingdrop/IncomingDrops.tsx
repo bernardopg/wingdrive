@@ -1,36 +1,27 @@
-import {CheckCircle, DownloadSimple, FolderOpen, PauseCircle, XCircle} from '@phosphor-icons/react';
+import {DownloadSimple, PauseCircle} from '@phosphor-icons/react';
 import {toast} from '@wingdrive/primitives';
 import type {WingdropIncoming} from '@wingdrive/ts-client';
 
-import {usePlatform} from '../../contexts/PlatformContext';
 import {useCoreMutation} from '../../contexts/WingDriveContext';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
 import {reviewOffer} from './WingdropOffers';
 import {useIncomingDrops, useTimeLeft} from './useDrops';
-import {cancelReason} from './wingdropErrors';
-
-/** Ended drops shown below the ones still arriving. */
-const RECENT = 3;
 
 function TimeLeft({until}: {until: string}) {
 	const {t} = useTranslation('dialogs');
 	return <> · {t('wingdrop.timeLeft', {time: useTimeLeft(until)})}</>;
 }
 
-/** Files arriving from paired devices, and how the last ones ended. */
+/** Files that wait for an answer or arrive. The ones that ended are in the history. */
 export function IncomingDrops() {
 	const {t} = useTranslation('dialogs');
-	const platform = usePlatform();
 	const cancel = useCoreMutation('network.wingdrop.cancel');
 	const {data, refetch} = useIncomingDrops();
 
 	const pending = data?.filter((drop) => drop.state === 'pending') ?? [];
 	const receiving = data?.filter((drop) => drop.state === 'receiving' || drop.state === 'paused') ?? [];
-	const ended = (data ?? [])
-		.filter((drop) => drop.state === 'completed' || drop.state === 'cancelled' || drop.state === 'expired')
-		.slice(0, RECENT);
-	if (pending.length + receiving.length + ended.length === 0) return null;
+	if (pending.length + receiving.length === 0) return null;
 
 	const stop = async (drop: WingdropIncoming) => {
 		try {
@@ -47,22 +38,18 @@ export function IncomingDrops() {
 			const received = t('wingdrop.receivedOf', {done: formatBytes(Number(drop.received_bytes)), total: formatBytes(total)});
 			return drop.state === 'paused' ? t('wingdrop.receivedPaused', {received}) : received;
 		}
-		if (drop.state === 'pending' || drop.state === 'completed') return t('wingdrop.summary', {count, size: formatBytes(total)});
-		if (drop.state === 'expired') return t('wingdrop.notAnswered');
-		const reason = cancelReason(drop.cause, drop.reason);
-		return reason ? t('wingdrop.stoppedReason', {reason}) : t('wingdrop.stopped');
+		return t('wingdrop.summary', {count, size: formatBytes(total)});
 	};
 
 	return (
 		<section className="border-app-line bg-app-box rounded-xl border p-4" aria-label={t('wingdrop.incoming')}>
 			<h2 className="text-ink-dull mb-2 text-xs font-semibold">{t('wingdrop.incoming')}</h2>
 			<ul className="space-y-3">
-				{[...pending, ...receiving, ...ended].map((drop) => {
-					const active = drop.state === 'receiving' || drop.state === 'paused';
-					const Icon = drop.state === 'paused' ? PauseCircle : active || drop.state === 'pending' ? DownloadSimple : drop.state === 'completed' ? CheckCircle : XCircle;
+				{[...pending, ...receiving].map((drop) => {
+					const active = drop.state !== 'pending';
+					const Icon = drop.state === 'paused' ? PauseCircle : DownloadSimple;
 					const total = Number(drop.offer.total_bytes);
 					const percent = total > 0 ? Math.min(100, Math.round((Number(drop.received_bytes) / total) * 100)) : 0;
-					const [first] = drop.destinations;
 					return (
 						<li key={drop.offer.id} className="flex items-center gap-3">
 							<Icon className="text-ink-dull size-5 shrink-0" />
@@ -93,7 +80,7 @@ export function IncomingDrops() {
 								>
 									{t('wingdrop.review')}
 								</button>
-							) : active ? (
+							) : (
 								<button
 									type="button"
 									disabled={cancel.isPending}
@@ -102,20 +89,6 @@ export function IncomingDrops() {
 								>
 									{t('wingdrop.stop')}
 								</button>
-							) : (
-								drop.state === 'completed' &&
-								first &&
-								platform.revealFile && (
-									<button
-										type="button"
-										aria-label={t('wingdrop.showInFolder')}
-										title={t('wingdrop.showInFolder')}
-										onClick={() => void platform.revealFile?.(first)}
-										className="hover:bg-app-hover text-ink-dull rounded-lg p-2"
-									>
-										<FolderOpen size={16} />
-									</button>
-								)
 							)}
 						</li>
 					);

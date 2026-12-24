@@ -320,6 +320,11 @@ impl Core {
 			.integrations
 			.restore_drive_volumes(&loaded_libraries)
 			.await;
+		// Before any drop starts again, as each one is written down there.
+		let (wingdrop, dir) = (context.wingdrop.clone(), context.data_dir.clone());
+		if let Err(error) = tokio::task::spawn_blocking(move || wingdrop.history.load(&dir)).await {
+			warn!(%error, "Could not read the Wingdrop history");
+		}
 		// Cloud volumes are mounted now, so transfers a restart stopped can continue.
 		for library in &loaded_libraries {
 			library
@@ -327,6 +332,7 @@ impl Core {
 				.resume_transfers_interrupted_by_restart()
 				.await;
 		}
+		service::wingdrop::history::settle_interrupted(&context).await;
 		context
 			.integrations
 			.cloud_edits

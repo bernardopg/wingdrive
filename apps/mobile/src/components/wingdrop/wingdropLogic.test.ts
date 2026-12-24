@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { GenericProgress } from "@wingdrive/ts-client";
-import { drop, sendJob, sentDrop, sentTo } from "../../__fixtures__/wingdrop";
+import type { GenericProgress, WingdropHistoryEntry } from "@wingdrive/ts-client";
+import { drop, endedDrop, sendJob, sentDrop, sentTo } from "../../__fixtures__/wingdrop";
 import {
+	historyEnd,
 	IDLE_POLL_MS,
 	RECEIVING_POLL_MS,
 	incomingNotices,
@@ -138,6 +139,28 @@ describe("sends the core tracks", () => {
 		// The job of a tracked drop never makes a second row.
 		expect(transfers({ ...none, jobs: [sendJob("j")], sent: { j: sentTo("Desk") }, outgoing: [sentDrop("j")] })).toHaveLength(1);
 	});
+});
+
+test("the history says how a drop ended, seen from this phone", () => {
+	const end = (fields: Partial<WingdropHistoryEntry>) => {
+		const { detail, severity } = historyEnd(endedDrop("a", fields));
+		return [detail.key, severity];
+	};
+	expect(end({})).toEqual(["Delivered", "ok"]);
+	expect(end({ result: "cancelled", cause: "sender_cancelled" })).toEqual(["Cancelled", null]);
+	expect(end({ result: "cancelled", cause: "receiver_cancelled" })).toEqual(["{{name}} cancelled the transfer", "warning"]);
+	expect(end({ result: "declined" })).toEqual(["{{name}} declined the files", null]);
+	expect(end({ result: "expired", cause: "no_answer" })).toEqual(["{{name}} did not answer in time", "warning"]);
+	expect(end({ result: "failed", cause: "interrupted" })).toEqual(["WingDrive closed before the files were sent", "error"]);
+	const received = (fields: Partial<WingdropHistoryEntry>) => end({ direction: "received", ...fields });
+	expect(received({})).toEqual(["Received", "ok"]);
+	expect(received({ result: "declined" })).toEqual(["Declined", null]);
+	expect(received({ result: "expired" })).toEqual(["The offer expired", "warning"]);
+	expect(received({ result: "cancelled", cause: "sender_cancelled" })).toEqual(["Cancelled", null]);
+	expect(received({ result: "failed", cause: "unreachable", reason: "The sending device stopped responding" })).toEqual([
+		"The sending device stopped responding", "error",
+	]);
+	expect(received({ result: "failed" })).toEqual(["Not every file arrived", "error"]);
 });
 
 describe("transfer rows", () => {

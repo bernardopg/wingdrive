@@ -2042,3 +2042,197 @@ async fn a_drop_that_cannot_be_stored_is_refused_before_anybody_answers() -> Res
 	incoming_in_state(&drops.bob.core, "completed", "small.txt").await?;
 	Ok(())
 }
+
+/// The drops of `core` that ended, newest first.
+async fn history(core: &Arc<Core>) -> Result<Vec<Value>> {
+	let page = rpc(core, "query:network.wingdrop.history", json!({})).await?;
+	assert_eq!(page["next"], Value::Null);
+	let entries = page["entries"].as_array().cloned().unwrap_or_default();
+	assert_eq!(page["total"], entries.len());
+	Ok(entries)
+}
+
+/// Every way a drop ends is still known on both devices after a restart, and
+/// what a failed one did not deliver joins the files that arrived.
+#[tokio::test(flavor = "multi_thread")]
+async fn both_devices_remember_their_drops_and_send_what_is_missing() -> Result<()> {
+	let mut drops = drops().await?;
+	let small = drops.outbox.path().join("small.txt");
+	std::fs::write(&small, "hello")?;
+	let offer = |name: &'static str| {
+		let (alice, bob) = (&drops.alice, &drops.bob);
+		let (library, bob_id, path) = (drops.library, drops.bob_id, drops.outbox.path().join(name));
+		async move {
+			send_drop(alice, library, bob_id, &path).await?;
+			let received = incoming_in_state(&bob.core, "pending", name).await?;
+			Ok::<_, anyhow::Error>(received["offer"]["id"].clone())
+		}
+	};
+	let respond = |id: Value, accept: bool| {
+		rpc(
+			&drops.bob.core,
+			"action:network.wingdrop.respond.input",
+			json!({ "drop_id": id, "accept": accept }),
+		)
+	};
+
+	// Delivered.
+	drops.send_and_accept(&small).await?;
+	outgoing_in_state(&drops.alice.core, "completed").await?;
+	// Declined.
+	respond(offer("small.txt").await?, false).await?;
+	outgoing_in_state(&drops.alice.core, "declined").await?;
+	// Stopped by the sender.
+	offer("small.txt").await?;
+	let sent = outgoing_in_state(&drops.alice.core, "waiting").await?;
+	RpcServer::execute_json_operation(
+		"action:jobs.cancel.input",
+		Some(drops.library),
+		json!({ "job_id": sent["job_id"] }),
+		&drops.alice.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	outgoing_in_state(&drops.alice.core, "cancelled").await?;
+	incoming_in_state(&drops.bob.core, "cancelled", "small.txt").await?;
+	// Nobody answered.
+	drops
+		.bob
+		.core
+		.context
+		.wingdrop
+		.set_time_to_answer(Duration::from_secs(2));
+	offer("small.txt").await?;
+	outgoing_in_state(&drops.alice.core, "expired").await?;
+	drops
+		.bob
+		.core
+		.context
+		.wingdrop
+		.set_time_to_answer(Duration::from_secs(300));
+	// Failed after the first of three files.
+	let set = drops.outbox.path().join("set");
+	std::fs::create_dir(&set)?;
+	for name in ["a.txt", "b.txt", "c.txt"] {
+		std::fs::write(set.join(name), name)?;
+	}
+	let failed = offer("set").await?;
+	std::fs::remove_file(set.join("b.txt"))?;
+	respond(failed.clone(), true).await?;
+	outgoing_in_state(&drops.alice.core, "failed").await?;
+	incoming_in_state(&drops.bob.core, "cancelled", "set").await?;
+
+	let arrived = drops.inbox.path().join("set");
+	let first = written(&arrived.join("a.txt"))?;
+	assert_eq!(std::fs::read_dir(&arrived)?.count(), 1);
+
+	stop(&drops.alice.core).await?;
+	stop(&drops.bob.core).await?;
+	drops.alice = restart(drops.alice).await?;
+	drops.bob = restart(drops.bob).await?;
+	let expected = ["failed", "expired", "cancelled", "declined", "completed"];
+	for (core, direction, name) in [
+		(&drops.alice.core, "sent", "Bob"),
+		(&drops.bob.core, "received", "Alice"),
+	] {
+		let entries = history(core).await?;
+		let results: Vec<_> = entries.iter().map(|entry| &entry["result"]).collect();
+		assert_eq!(results, expected, "{direction}");
+		for entry in &entries {
+			assert_eq!(entry["direction"], direction);
+			assert_eq!(entry["device_name"], name);
+		}
+		assert_eq!(entries[0]["drop_id"], failed);
+		assert_eq!(
+			(&entries[0]["arrived_files"], &entries[0]["file_count"]),
+			(&json!(1), &json!(3))
+		);
+		assert_eq!(entries[2]["cause"], "sender_cancelled");
+		assert_eq!(entries[4]["arrived_files"], 1);
+	}
+	let files = |core: &Arc<Core>| {
+		let core = core.clone();
+		let input = json!({ "drop_id": failed });
+		async move {
+			let page = rpc(&core, "query:network.wingdrop.history_files", input).await?;
+			let names: Vec<_> = page["files"]
+				.as_array()
+				.cloned()
+				.unwrap_or_default()
+				.iter()
+				.map(|file| {
+					let name = file["name"].as_str().unwrap_or_default();
+					(name.replace('\\', "/"), file["arrived"] == true)
+				})
+				.collect();
+			Ok::<_, anyhow::Error>((names, page["unlisted"].clone()))
+		}
+	};
+	let (a, b, c) = ("set/a.txt", "set/b.txt", "set/c.txt");
+	assert_eq!(
+		files(&drops.alice.core).await?,
+		(
+			vec![(b.into(), false), (c.into(), false), (a.into(), true)],
+			json!(0)
+		)
+	);
+	// Bob never heard the names of the others.
+	assert_eq!(
+		files(&drops.bob.core).await?,
+		(vec![(a.into(), true)], json!(2))
+	);
+
+	// Only the two missing files go out, into the folder that is there.
+	std::fs::write(set.join("b.txt"), "b.txt")?;
+	let entries = history(&drops.alice.core).await?;
+	assert_eq!(entries[0]["can_retry"], true);
+	devices_until(&drops.alice.core, "connected", |devices| {
+		devices["devices"][0]["isConnected"] == true
+	})
+	.await?;
+	let retry = RpcServer::execute_json_operation(
+		"action:network.wingdrop.retry.input",
+		Some(drops.library),
+		json!({ "drop_id": failed }),
+		&drops.alice.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	assert_eq!(retry["gone_files"], 0);
+	let offer = incoming_in_state(&drops.bob.core, "pending", "set").await?;
+	assert_eq!(offer["offer"]["id"], retry["drop_id"]);
+	assert_eq!(offer["offer"]["file_count"], 2);
+	rpc(
+		&drops.bob.core,
+		"action:network.wingdrop.respond.input",
+		json!({ "drop_id": retry["drop_id"], "accept": true }),
+	)
+	.await?;
+	incoming_in_state(&drops.bob.core, "completed", "set").await?;
+	outgoing_in_state(&drops.alice.core, "completed").await?;
+	for name in ["a.txt", "b.txt", "c.txt"] {
+		assert_eq!(std::fs::read_to_string(arrived.join(name))?, name);
+	}
+	assert_eq!(std::fs::read_dir(&arrived)?.count(), 3);
+	assert_eq!(std::fs::read_dir(drops.inbox.path())?.count(), 2);
+	assert_eq!(written(&arrived.join("a.txt"))?, first);
+
+	// The newer drop takes over from the one it continues.
+	let entries = history(&drops.alice.core).await?;
+	assert_eq!(entries[0]["continues"], failed);
+	assert_eq!(entries[0]["result"], "completed");
+	assert!(entries[..2].iter().all(|entry| entry["can_retry"] == false));
+
+	// Forgetting is for one device alone, and leaves the files.
+	let cleared = rpc(
+		&drops.bob.core,
+		"action:network.wingdrop.clear_history.input",
+		json!({}),
+	)
+	.await?;
+	assert_eq!(cleared["removed"], 6);
+	assert_eq!(history(&drops.bob.core).await?, Vec::<Value>::new());
+	assert_eq!(std::fs::read_dir(&arrived)?.count(), 3);
+	assert_eq!(history(&drops.alice.core).await?.len(), 6);
+	Ok(())
+}

@@ -63,11 +63,35 @@ pub enum WingdropCause {
 	SourceChanged,
 	/// Every file was sent, but the receiving device did not confirm the drop
 	Unconfirmed,
+	/// WingDrive stopped on this device, and nothing continued the drop
+	Interrupted,
 	/// Anything else; the reason text says more
 	Other,
 }
 
 impl WingdropCause {
+	/// Whether files that had arrived stay on the receiving device. Both sides
+	/// decide it from the cause, so that they agree on what is missing.
+	pub fn keeps_arrived(self) -> bool {
+		matches!(
+			self,
+			Self::Unreachable
+				| Self::Refused
+				| Self::NotWritable
+				| Self::NoSpace
+				| Self::TransferFailed
+				| Self::SourceChanged
+		)
+	}
+
+	/// Whether something went wrong, unlike a drop that someone stopped.
+	pub fn is_failure(self) -> bool {
+		!matches!(
+			self,
+			Self::SenderCancelled | Self::ReceiverCancelled | Self::NoAnswer | Self::Other
+		)
+	}
+
 	/// The cause behind a text from either device. Versions up to 3.17 send
 	/// only the text.
 	pub fn of(reason: &str) -> Self {
@@ -233,6 +257,12 @@ impl WingdropState {
 			.cloned()
 			.partition(|drop| drop.state.is_active());
 		active.into_iter().chain(ended).collect()
+	}
+
+	/// A drop this device sends, or one of the last it sent.
+	pub fn outgoing_drop(&self, drop_id: Uuid) -> Option<WingdropOutgoing> {
+		let sent = self.sent.lock().unwrap();
+		sent.iter().find(|drop| drop.drop_id == drop_id).cloned()
 	}
 
 	/// Where a drop this device sends stands.
