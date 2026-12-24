@@ -4,14 +4,14 @@
 	--color-accent-faint: #bb6f4a;
 	--color-accent-deep: #944924;
 	--color-ink: #241523;
-	--color-ink-dull: #766c74;
-	--color-ink-faint: #736971;
+	--color-ink-dull: #665d64;
+	--color-ink-faint: #70676e;
 	--color-sidebar: #f3eae5;
 	--color-sidebar-box: #e2d9d6;
 	--color-sidebar-line: #dad0ce;
 	--color-sidebar-ink: #241523;
-	--color-sidebar-ink-dull: #71646b;
-	--color-sidebar-ink-faint: #8a7f83;
+	--color-sidebar-ink-dull: #5e5359;
+	--color-sidebar-ink-faint: #71676b;
 	--color-sidebar-divider: #dad0ce;
 	--color-sidebar-button: #e2d9d6;
 	--color-sidebar-selected: #e2c6b8;
@@ -38,14 +38,15 @@
 	--color-menu: #ece9e9;
 	--color-menu-line: #ddd2ce;
 	--color-menu-ink: #241523;
-	--color-menu-faint: #71676f;
+	--color-menu-faint: #70666e;
 	--color-menu-hover: #e1cfc6;
 	--color-menu-selected: #dbc0b3;
 	--color-menu-shade: #000000;
-	--color-status-success: #22a35a;
-	--color-status-warning: #c47709;
-	--color-status-error: #fb2c36;
+	--color-status-success: #1b8147;
+	--color-status-warning: #a26207;
+	--color-status-error: #e5040f;
 	--color-status-info: #ae552a;
+	--color-link: #a65128;
 }
 @media (prefers-color-scheme: dark) {
 	.ember-theme {
@@ -53,14 +54,14 @@
 		--color-accent-faint: #bc8665;
 		--color-accent-deep: #96603f;
 		--color-ink: #fffaff;
-		--color-ink-dull: #968e8f;
-		--color-ink-faint: #aba3a5;
+		--color-ink-dull: #bfbaba;
+		--color-ink-faint: #bab3b5;
 		--color-sidebar: #39281f;
 		--color-sidebar-box: #584943;
 		--color-sidebar-line: #7e716e;
 		--color-sidebar-ink: #fffaff;
-		--color-sidebar-ink-dull: #a49998;
-		--color-sidebar-ink-faint: #847774;
+		--color-sidebar-ink-dull: #c2bbba;
+		--color-sidebar-ink-faint: #9b908d;
 		--color-sidebar-divider: #7e716e;
 		--color-sidebar-button: #584943;
 		--color-sidebar-selected: #654330;
@@ -94,6 +95,8 @@
 		--color-status-success: #22a35a;
 		--color-status-warning: #fe9a00;
 		--color-status-error: #fb414a;
-		--color-status-info: #b0714a;
+		--color-status-info: #b77953;
+		--color-accent-ink: #0b0b10;
+		--color-link: #e3a88b;
 	}
 }

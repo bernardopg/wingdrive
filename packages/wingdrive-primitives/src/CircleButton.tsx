@@ -16,21 +16,30 @@ export const circleButtonStyles = cva(
 		variants: {
 			variant: {
 				default:
-					"bg-app-overlay/80 text-sidebar-inkDull hover:bg-app-box hover:text-sidebar-ink",
-				active: "bg-app-overlay text-sidebar-ink",
-				accent: "border-accent/30 bg-accent/20 text-accent",
+					"bg-app-overlay/80 hover:bg-app-box hover:text-sidebar-ink",
+				active: "bg-app-overlay",
+				accent: "border-accent/30 bg-accent/20 text-link",
 				solid:
-					"border-app-line bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink",
+					"border-app-line bg-app-box hover:bg-app-hover hover:text-ink",
 			},
 			size: {
 				sm: "h-7 w-7",
 				md: "h-8 w-8",
 				lg: "h-9 w-9",
 			},
+			labeled: {true: "", false: ""},
 		},
+		compoundVariants: [
+			{variant: "default", labeled: true, class: "text-sidebar-ink-dull"},
+			{variant: "active", labeled: true, class: "text-sidebar-ink"},
+			{variant: "solid", labeled: true, class: "text-ink-dull"},
+			{variant: ["default", "solid"], labeled: false, class: "text-symbol"},
+			{variant: "active", labeled: false, class: "text-symbol-active"},
+		],
 		defaultVariants: {
 			variant: "default",
 			size: "md",
+			labeled: false,
 		},
 	},
 );
@@ -38,7 +47,7 @@ export const circleButtonStyles = cva(
 export interface CircleButtonProps
 	extends
 		Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "size">,
-		VariantProps<typeof circleButtonStyles> {
+		Omit<VariantProps<typeof circleButtonStyles>, "labeled"> {
 	icon?: React.ElementType;
 	/** @deprecated Use variant="active" or variant="accent" instead */
 	active?: boolean;
@@ -72,6 +81,7 @@ export const CircleButton = forwardRef<HTMLButtonElement, CircleButtonProps>(
 					circleButtonStyles({
 						variant: resolvedVariant,
 						size,
+						labeled: Boolean(children),
 					}),
 					children && "w-auto gap-2 px-3",
 					className,

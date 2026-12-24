@@ -20,7 +20,7 @@ const MAX_FILES = 1000;
 const textButton =
 	'border-app-line hover:bg-app-hover focus-visible:ring-accent rounded-lg border px-3 py-1.5 text-xs font-medium outline-none focus-visible:ring-2 disabled:opacity-50';
 const iconButton =
-	'text-ink-dull hover:bg-app-hover focus-visible:ring-accent shrink-0 rounded-lg p-2 outline-none focus-visible:ring-2';
+	'hover:bg-app-hover focus-visible:ring-accent shrink-0 rounded-lg p-2 outline-none focus-visible:ring-2';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -75,7 +75,7 @@ export function WingdropHistory() {
 						</p>
 						<button
 							type="button"
-							className="text-accent focus-visible:ring-accent mt-1 rounded underline outline-none focus-visible:ring-2"
+							className="text-link focus-visible:ring-accent mt-1 rounded underline outline-none focus-visible:ring-2"
 							onClick={() => void refetch()}
 						>
 							{t('wingdrop.trust.retry')}
@@ -142,7 +142,7 @@ function HistoryEntry({entry, onRemove}: {entry: WingdropHistoryEntry; onRemove:
 			<div className="flex items-start gap-3">
 				<Icon
 					aria-hidden="true"
-					className={`mt-0.5 size-5 shrink-0 ${failed ? 'text-status-error' : result === 'completed' ? 'text-accent' : 'text-ink-dull'}`}
+					className={`mt-0.5 size-5 shrink-0 ${failed ? 'text-status-error' : result === 'completed' ? 'text-link' : 'text-symbol'}`}
 				/>
 				<div className="min-w-0 flex-1">
 					<p className="text-ink truncate text-sm font-medium" title={title}>{title}</p>
@@ -166,7 +166,7 @@ function HistoryEntry({entry, onRemove}: {entry: WingdropHistoryEntry; onRemove:
 							className="text-ink-dull hover:text-ink focus-visible:ring-accent flex items-center gap-1 rounded text-xs font-medium outline-none focus-visible:ring-2"
 							onClick={() => setOpen(!open)}
 						>
-							{open ? <CaretDown size={12} /> : <CaretRight size={12} />}
+							{open ? <CaretDown size={12} className="text-symbol" /> : <CaretRight size={12} className="text-symbol" />}
 							{t('wingdrop.history.files')}
 						</button>
 						{entry.can_retry && (
@@ -184,7 +184,7 @@ function HistoryEntry({entry, onRemove}: {entry: WingdropHistoryEntry; onRemove:
 						className={iconButton}
 						onClick={() => void reveal(there.path!)}
 					>
-						<FolderOpen size={16} />
+						<FolderOpen size={16} className="text-symbol" />
 					</button>
 				)}
 			</div>
@@ -247,10 +247,10 @@ function HistoryFiles({entry, label}: {entry: WingdropHistoryEntry; label: strin
 								type="button"
 								aria-label={`${t('wingdrop.showInFolder')}: ${file.name}`}
 								title={t('wingdrop.showInFolder')}
-								className="text-ink-dull hover:bg-app-hover focus-visible:ring-accent shrink-0 rounded p-1 outline-none focus-visible:ring-2"
+								className="hover:bg-app-hover focus-visible:ring-accent shrink-0 rounded p-1 outline-none focus-visible:ring-2"
 								onClick={() => void reveal(file.path)}
 							>
-								<FolderOpen size={14} />
+								<FolderOpen size={14} className="text-symbol" />
 							</button>
 						)}
 					</li>
@@ -263,7 +263,7 @@ function HistoryFiles({entry, label}: {entry: WingdropHistoryEntry; label: strin
 						<button
 							type="button"
 							disabled={isFetching}
-							className="text-accent focus-visible:ring-accent ml-2 rounded underline outline-none focus-visible:ring-2"
+							className="text-link focus-visible:ring-accent ml-2 rounded underline outline-none focus-visible:ring-2"
 							onClick={() => setLimit(Math.min(MAX_FILES, limit * 4))}
 						>
 							{t('wingdrop.history.showMore')}

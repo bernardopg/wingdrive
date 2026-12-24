@@ -9,6 +9,11 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 
 ### Added
 
+- Open WingDrive in its own colors. WingDrive Dark is the default on desktop, web, Android and iOS, and WingDrive Light is its pair for a light desktop. The blue themes are still there as Classic Dark and Classic Light.
+- Create your own themes in Settings > Appearance. The editor changes text, backgrounds, sidebar, menus, buttons, status and symbols, and previews each element while you edit. The app keeps its theme until you save.
+- Choose the colors of folders, files, drives and symbols, or keep the original drawings.
+- See when a color is hard to read on its background, with the measured contrast, and fix it with one click.
+- Export a theme to a file and import it on another computer.
 - Review incoming transfers and manage trusted senders on mobile, desktop, web and the command line (#776).
 - Open a device profile from Network to check alerts, send files and change how you receive them (#776).
 - Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too.
@@ -28,6 +33,9 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 
 ### Changed
 
+- WingDrive opens in WingDrive Dark after the update if you used the old Dark theme, and in WingDrive Light if you used Light. Pick Classic Dark or Classic Light in Settings > Appearance to go back.
+- Text, links, buttons and symbols reach the contrast limits of WCAG AA in every built-in theme.
+- The icons of the phone apps follow the brand colors, like the desktop.
 - Open the Wingdrop window on the paired devices and their offers when there is one. It used to open on sending without pairing.
 - Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on.
 - A trusted device now has to ask when its files would leave less than about 1 GB free.

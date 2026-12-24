@@ -231,7 +231,7 @@ function SelectDeviceStep({
   if (devices.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center space-y-4">
-        <DeviceMobile size={48} className="text-ink-faint" />
+        <DeviceMobile size={48} className="text-symbol" />
         <div className="text-center">
           <p className="text-ink-dull">{t("syncSetup.noPairedDevices")}</p>
           <p className="text-sm text-ink-faint">
@@ -260,7 +260,7 @@ function SelectDeviceStep({
                   <DeviceMobile size={20} />
                   <h3 className="font-medium text-ink">{device.name}</h3>
                   {device.isConnected && (
-                    <span className="rounded-full bg-green-500 px-2 py-0.5 text-xs text-white">
+                    <span className="rounded-full bg-status-success px-2 py-0.5 text-xs text-app">
                       {t("syncSetup.connected")}
                     </span>
                   )}
@@ -314,7 +314,7 @@ function ChooseActionStep({
   if (!isOnline) {
     return (
       <div className="flex h-full flex-col items-center justify-center space-y-4">
-        <DeviceMobile size={48} className="text-ink-faint" />
+        <DeviceMobile size={48} className="text-symbol" />
         <div className="text-center">
           <p className="text-ink-dull">{t("syncSetup.deviceOffline")}</p>
           <p className="text-sm text-ink-faint">
@@ -346,7 +346,7 @@ function ChooseActionStep({
           className="w-full rounded-lg border border-app-line bg-app-box p-4 text-left transition-colors hover:border-accent hover:bg-app-dark-box"
         >
           <div className="flex items-start gap-3">
-            <Share size={24} className="mt-1 text-accent" />
+            <Share size={24} className="mt-1 text-link" />
             <div className="flex-1">
               <h4 className="font-medium text-ink">
                 {t("syncSetup.shareMyLibrary")}
@@ -371,7 +371,7 @@ function ChooseActionStep({
                 className="w-full rounded-lg border border-app-line bg-app-box p-4 text-left transition-colors hover:border-accent hover:bg-app-dark-box"
               >
                 <div className="flex items-start gap-3">
-                  <SignIn size={24} className="mt-1 text-accent" />
+                  <SignIn size={24} className="mt-1 text-link" />
                   <div className="flex-1">
                     <h4 className="font-medium text-ink">{library.name}</h4>
                     <p className="mt-1 text-sm text-ink-dull">
@@ -444,8 +444,8 @@ function ConfirmStep({
         </div>
       </div>
 
-      <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/10 p-4">
-        <p className="text-sm text-yellow-200">
+      <div className="rounded-lg border border-status-warning/30 bg-status-warning/10 p-4">
+        <p className="text-sm text-status-warning">
           {action === "share"
             ? t("syncSetup.shareDescription")
             : t("syncSetup.joinDescription")}
@@ -484,7 +484,7 @@ function ExecutingStep({ isLoading, error }: ExecutingStepProps) {
   if (error) {
     return (
       <div className="flex h-full flex-col items-center justify-center space-y-4">
-        <div className="text-red-500">
+        <div className="text-status-error">
           <p className="font-medium">{t("syncSetup.failed")}</p>
           <p className="text-sm">{error}</p>
         </div>
@@ -494,7 +494,7 @@ function ExecutingStep({ isLoading, error }: ExecutingStepProps) {
 
   return (
     <div className="flex h-full flex-col items-center justify-center space-y-4">
-      <CheckCircle size={48} className="text-green-500" />
+      <CheckCircle size={48} className="text-status-success" />
       <div className="text-center">
         <p className="font-medium text-ink">{t("syncSetup.complete")}</p>
         <p className="text-sm text-ink-dull">{t("syncSetup.syncing")}</p>

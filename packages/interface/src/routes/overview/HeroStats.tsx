@@ -120,7 +120,6 @@ export function HeroStats({
 							src={DevicesIcon}
 							alt={t('overview.storage')}
 							className="size-10 opacity-80"
-							// style={{ filter: 'drop-shadow(0 0 4px rgba(217, 70, 239, 0.4))' }}
 						/>
 					}
 					label={t('overview.totalStorage')}
@@ -134,9 +133,9 @@ export function HeroStats({
 					}
 					subtitle={
 						<>
-							<span className="text-accent">
+							<span className="text-link">
 								{usedFormatted.value}{' '}
-								<span className="text-accent/70 text-[10px]">
+								<span className="text-link/80 text-[10px]">
 									{usedFormatted.unit}
 								</span>
 							</span>{' '}
@@ -144,7 +143,6 @@ export function HeroStats({
 						</>
 					}
 					progress={usagePercent}
-					color="from-accent to-cyan-500"
 				/>
 
 				{/* Files */}
@@ -159,7 +157,6 @@ export function HeroStats({
 					label={t('overview.filesIndexed')}
 					value={totalFiles.toLocaleString()}
 					subtitle={t('overview.uniqueFiles', {count: uniqueContentCount, formattedCount: uniqueContentCount.toLocaleString()})}
-					color="from-purple-500 to-pink-500"
 				/>
 
 				{/* Volume browse index */}
@@ -175,7 +172,6 @@ export function HeroStats({
 						label={t('overview.browsedFiles')}
 						value={browsedFileCount.toLocaleString()}
 						subtitle={t('overview.browsedFilesHint')}
-						color="from-sky-500 to-indigo-500"
 					/>
 				)}
 
@@ -191,7 +187,6 @@ export function HeroStats({
 					label={t('overview.connectedDevices')}
 					value={deviceCount}
 					subtitle={t('overview.registeredInLibrary')}
-					color="from-green-500 to-emerald-500"
 				/>
 
 				{/* Library Size (Database) */}
@@ -213,7 +208,6 @@ export function HeroStats({
 						</>
 					}
 					subtitle={t('overview.databaseOnDisk')}
-					color="from-blue-500 to-cyan-500"
 				/>
 
 				{/* Sidecar Storage */}
@@ -235,7 +229,6 @@ export function HeroStats({
 						</>
 					}
 					subtitle={t('overview.filesGenerated', {count: sidecarCount, formattedCount: sidecarCount.toLocaleString()})}
-					color="from-orange-500 to-red-500"
 				/>
 
 				{/* Locations */}
@@ -250,7 +243,6 @@ export function HeroStats({
 					label={t('sidebar.locations')}
 					value={locationCount}
 					subtitle={t('overview.indexedFolders')}
-					color="from-teal-500 to-green-500"
 				/>
 
 				{/* Tags */}
@@ -265,7 +257,6 @@ export function HeroStats({
 					label={t('sidebar.tags')}
 					value={tagCount}
 					subtitle={t('overview.organizationLabels')}
-					color="from-pink-500 to-rose-500"
 				/>
 			</div>
 
@@ -293,7 +284,6 @@ interface StatCardProps {
 	subtitle: React.ReactNode;
 	progress?: number;
 	pulse?: boolean;
-	color: string;
 	badge?: string;
 }
 
@@ -304,7 +294,6 @@ function StatCard({
 	subtitle,
 	progress: _progress,
 	pulse,
-	color: _color,
 	badge
 }: StatCardProps) {
 	return (

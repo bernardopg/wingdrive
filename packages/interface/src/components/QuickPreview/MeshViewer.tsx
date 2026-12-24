@@ -821,6 +821,7 @@ export function MeshViewerUI({
 					title={t("inspector.preview.settings")}
 					active={showSettings}
 					activeAccent={true}
+					className={showSettings ? "!bg-accent !text-accent-ink" : undefined}
 				/>
 				{onResetFocalPoint && (
 					<CircleButton
@@ -835,6 +836,7 @@ export function MeshViewerUI({
 					title={autoRotate ? t("inspector.preview.pause") : t("inspector.preview.play")}
 					active={autoRotate}
 					activeAccent={true}
+					className={autoRotate ? "!bg-accent !text-accent-ink" : undefined}
 				/>
 			</div>
 
@@ -1056,11 +1058,11 @@ export function MeshViewer({
 
 	if (!meshUrl || loading) {
 		return (
-			<div className="flex h-full w-full items-center justify-center">
+			<div className="flex h-full w-full items-center justify-center bg-black">
 				<div className="text-center">
 					<FileComponent.Thumb file={file} size={200} />
 					{loading && (
-						<div className="mt-4 text-sm text-ink-dull">
+						<div className="mt-4 text-sm text-white/70">
 							{t("ui.loading3dModel")}
 						</div>
 					)}

@@ -104,14 +104,14 @@ export function Wingdrop({onClose}: WingdropProps) {
 				<h1 className="flex items-center gap-2 text-sm font-semibold">
 					<PaperPlaneTilt
 						weight="fill"
-						className="text-accent size-5"
+						className="text-link size-5"
 					/>
 					Wingdrop
 				</h1>
 				{onClose && (
 					<button
 						type="button"
-						className="text-ink-dull hover:bg-app-hover rounded-md p-1.5"
+						className="text-symbol hover:bg-app-hover rounded-md p-1.5"
 						aria-label={t('common.close')}
 						onClick={onClose}
 					>
@@ -134,10 +134,10 @@ export function Wingdrop({onClose}: WingdropProps) {
 									disabled={busy && mode !== value}
 									aria-pressed={mode === value}
 									onClick={() => setChosen(value)}
-									className={`flex items-center justify-center gap-2 rounded-lg px-1 py-2 text-sm font-medium disabled:opacity-50 ${mode === value ? 'bg-accent text-white shadow-sm' : 'text-ink-dull hover:bg-app-hover'}`}
+									className={`flex items-center justify-center gap-2 rounded-lg px-1 py-2 text-sm font-medium disabled:opacity-50 ${mode === value ? 'bg-accent text-accent-ink shadow-sm' : 'text-ink-dull hover:bg-app-hover'}`}
 								>
 									<Icon
-										className="hidden size-4 sm:block"
+										className={`hidden size-4 sm:block ${mode === value ? '' : 'text-symbol'}`}
 										weight="bold"
 									/>
 									{t(`nearby.${value}`)}
@@ -264,7 +264,7 @@ function PairedDevices() {
 			<div className="border-app-line bg-app-box rounded-xl border p-5">
 				{devices.length === 0 ? (
 					<div className="py-6 text-center">
-						<Users size={40} className="text-ink-faint mx-auto mb-3" />
+						<Users size={40} className="text-symbol mx-auto mb-3" />
 						<h2 className="font-semibold">{t('wingdrop.noDevices')}</h2>
 						<p className="text-ink-dull mx-auto mt-2 max-w-xs text-sm">
 							{t('wingdrop.pairFirst')}
@@ -274,7 +274,7 @@ function PairedDevices() {
 					<>
 						{dropped.length > 0 ? (
 							<div className="bg-accent/10 mb-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm">
-								<FilePlus size={18} className="text-accent shrink-0" aria-hidden="true" />
+								<FilePlus size={18} className="text-link shrink-0" aria-hidden="true" />
 								<span role="status" className="min-w-0 flex-1">
 									{t('wingdrop.dropped', {count: dropped.length})}
 								</span>
@@ -388,7 +388,7 @@ function SendTarget({
 				className={`hover:enabled:bg-app-hover focus-visible:ring-accent flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left outline-none focus-visible:ring-2 ${active ? '' : 'disabled:opacity-60'}`}
 				onClick={onChoose}
 			>
-				<span className="text-accent bg-accent/10 flex size-10 shrink-0 items-center justify-center rounded-full font-semibold">
+				<span className="text-link bg-accent/10 flex size-10 shrink-0 items-center justify-center rounded-full font-semibold">
 					{state?.status === 'waiting' ? (
 						<HourglassMedium size={20} />
 					) : state?.status === 'paused' ? (
@@ -431,9 +431,9 @@ function SendTarget({
 				</span>
 				{canChoose &&
 					(needsPairing ? (
-						<ArrowsClockwise className="text-ink-dull size-4 shrink-0" />
+						<ArrowsClockwise className="text-symbol size-4 shrink-0" />
 					) : (
-						<PaperPlaneTilt className="text-ink-dull size-4 shrink-0" />
+						<PaperPlaneTilt className="text-symbol size-4 shrink-0" />
 					))}
 			</button>
 			{canCancel(state) && (
@@ -446,7 +446,7 @@ function SendTarget({
 					{t('common.cancel')}
 				</button>
 			)}
-			<DeviceMenuButton name={device.name} onClick={onMenu} className="text-ink-dull hover:bg-app-hover" />
+			<DeviceMenuButton name={device.name} onClick={onMenu} className="text-symbol hover:bg-app-hover" />
 		</li>
 	);
 }

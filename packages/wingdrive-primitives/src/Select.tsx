@@ -80,7 +80,7 @@ export const Select = forwardRef(
 						<RS.Value placeholder={props.placeholder} />
 					</span>
 					<RS.Icon className="ml-2">
-						<ChevronDouble className="text-ink-dull" />
+						<ChevronDouble className="text-symbol" />
 					</RS.Icon>
 				</RS.Trigger>
 
@@ -107,7 +107,7 @@ export function SelectOption(
 			defaultChecked={props.default}
 			className={clsx(
 				"relative flex h-6 cursor-pointer select-none items-center rounded pl-6 pr-3",
-				"text-sm text-ink radix-highlighted:text-white",
+				"text-sm text-ink radix-highlighted:text-accent-ink",
 				"focus:outline-none radix-disabled:opacity-50 radix-highlighted:bg-accent",
 			)}
 		>

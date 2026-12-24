@@ -18,7 +18,7 @@ export function SourcePathBar({
 		<div
 			className="border-app-line/50 bg-app-overlay/80 flex h-8 items-center gap-1.5 rounded-full border px-3 backdrop-blur-xl"
 		>
-			<Database size={14} className="text-ink-faint shrink-0" />
+			<Database size={14} className="text-symbol shrink-0" />
 
 			<button
 				onClick={() => navigate("/sources")}
@@ -27,7 +27,7 @@ export function SourcePathBar({
 				{t("ui.sources")}
 			</button>
 
-			<CaretRight size={12} className="text-ink-faint shrink-0 opacity-50" />
+			<CaretRight size={12} className="text-symbol shrink-0 opacity-50" />
 
 			<span className="text-sidebar-ink whitespace-nowrap text-xs font-medium">
 				{sourceName}

@@ -14,7 +14,7 @@ export function PeerList({ peers }: PeerListProps) {
   if (peers.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 px-4">
-        <Circle className="size-8 text-ink-faint mb-2" weight="duotone" />
+        <Circle className="size-8 text-symbol mb-2" weight="duotone" />
         <p className="text-sm text-ink-dull text-center">{t("sync.noPairedDevices")}</p>
         <p className="text-xs text-ink-faint text-center mt-1">
           {t("sync.pairToSync")}
@@ -47,7 +47,7 @@ function PeerCard({ peer }: { peer: SyncPeerActivity }) {
           <div
             className={clsx(
               "size-2 rounded-full",
-              peer.isOnline ? "bg-green-500" : "bg-ink-faint",
+              peer.isOnline ? "bg-status-success" : "bg-ink-faint",
             )}
           />
           <span className="text-sm font-medium text-ink">
@@ -56,7 +56,7 @@ function PeerCard({ peer }: { peer: SyncPeerActivity }) {
         </div>
 
         {peer.watermarkLagMs && peer.watermarkLagMs > 60000 && (
-          <Lightning className="size-4 text-yellow-500" weight="fill" />
+          <Lightning className="size-4 text-status-warning" weight="fill" />
         )}
         <span>
           {peer.isOnline ? t("sync.online") : t("sync.lastSeen", { time: timeAgo(peer.lastSeen) })}

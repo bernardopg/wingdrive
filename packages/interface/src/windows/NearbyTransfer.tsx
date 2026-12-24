@@ -36,7 +36,7 @@ type Props = {
 
 const button =
 	'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50';
-const primary = button + ' bg-accent text-white hover:bg-accent/90';
+const primary = button + ' bg-accent text-accent-ink hover:bg-accent/90';
 const secondary = button + ' border border-app-line hover:bg-app-hover';
 const field =
 	'w-full min-w-0 rounded-lg border border-app-line bg-app-input px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-accent';
@@ -348,7 +348,7 @@ export function NearbyTransfer({mode, api, onBusy}: Props) {
 					<p className="text-ink-dull flex items-start gap-2 px-1 text-xs leading-5">
 						<ShieldCheck
 							size={18}
-							className="text-accent shrink-0"
+							className="text-link shrink-0"
 						/>
 						{t('nearby.privacy')}
 					</p>

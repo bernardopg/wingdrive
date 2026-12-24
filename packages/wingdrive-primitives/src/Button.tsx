@@ -62,11 +62,11 @@ export const buttonStyles = cva(
 					"border border-app-line/50 hover:border-app-line/70 focus:ring-1 focus:ring-accent",
 				],
 				accent: [
-					"border-accent bg-accent text-white shadow-md shadow-app-shade/10 hover:brightness-110 focus:outline-none",
+					"border-accent bg-accent text-accent-ink shadow-md shadow-app-shade/10 hover:brightness-110 focus:outline-none",
 					"focus:ring-1 focus:ring-accent focus:ring-offset-2 focus:ring-offset-app-selected",
 				],
 				colored: [
-					"text-white shadow-sm hover:bg-opacity-90 active:bg-opacity-100",
+					"text-app shadow-sm hover:bg-opacity-90 active:bg-opacity-100",
 				],
 				bare: "",
 			},

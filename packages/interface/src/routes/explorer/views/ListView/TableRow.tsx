@@ -272,7 +272,7 @@ const NameCell = memo(function NameCell({
 				aria-label={isExpanded ? t('list.collapseFolder') : t('list.expandFolder')}
 				aria-expanded={canExpand ? isExpanded : undefined}
 				className={clsx(
-					'text-ink-faint hover:text-ink hover:bg-app-hover -mr-1 flex size-4 flex-shrink-0 items-center justify-center rounded-sm',
+					'group/button text-ink-faint hover:text-ink hover:bg-app-hover -mr-1 flex size-4 flex-shrink-0 items-center justify-center rounded-sm',
 					!canExpand && 'invisible'
 				)}
 				onClick={(e) => {
@@ -284,7 +284,7 @@ const NameCell = memo(function NameCell({
 				<CaretRight
 					size={10}
 					weight="bold"
-					className={clsx('transition-transform', isExpanded && 'rotate-90')}
+					className={clsx('text-symbol group-hover/button:text-ink transition-transform', isExpanded && 'rotate-90')}
 				/>
 			</button>
 

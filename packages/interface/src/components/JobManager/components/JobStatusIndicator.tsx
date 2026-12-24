@@ -91,7 +91,7 @@ export function JobStatusIndicator({ job }: JobStatusIndicatorProps) {
                 <PrevIcon
                   size={12}
                   weight="duotone"
-                  className="text-ink-faint opacity-30"
+                  className="text-symbol opacity-30"
                 />
               )}
 
@@ -100,7 +100,7 @@ export function JobStatusIndicator({ job }: JobStatusIndicatorProps) {
                 <CurrentIcon
                   size={16}
                   weight="duotone"
-                  className="text-ink-faint"
+                  className="text-symbol"
                 />
               )}
 
@@ -109,7 +109,7 @@ export function JobStatusIndicator({ job }: JobStatusIndicatorProps) {
                 <NextIcon
                   size={12}
                   weight="duotone"
-                  className="text-ink-faint opacity-30"
+                  className="text-symbol opacity-30"
                 />
               )}
             </motion.div>
@@ -123,7 +123,7 @@ export function JobStatusIndicator({ job }: JobStatusIndicatorProps) {
   const Icon = getJobIcon(job.name);
   return (
     <div className="flex-shrink-0 flex items-center justify-center w-10 h-full">
-      <Icon size={16} weight="duotone" className="text-ink-faint" />
+      <Icon size={16} weight="duotone" className="text-symbol" />
     </div>
   );
 }

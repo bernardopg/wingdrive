@@ -223,7 +223,7 @@ function CompareFoldersDialog(props: CompareFoldersDialogProps) {
 			dialog={dialog}
 			form={form}
 			title={t("compareFolders.title")}
-			icon={<GitDiff size={20} weight="fill" className="text-accent" />}
+			icon={<GitDiff size={20} weight="fill" className="text-link" />}
 			ctaLabel={planned.length > 0 ? t("compareFolders.mergeCount", { count: planned.length }) : t("compareFolders.merge")}
 			submitDisabled={planned.length === 0 || busy}
 			loading={busy}
@@ -240,7 +240,7 @@ function CompareFoldersDialog(props: CompareFoldersDialogProps) {
 					<p className="text-status-error text-sm">{String(error)}</p>
 				) : isLoading || !data ? (
 					<div className="text-ink-dull flex items-center gap-2 py-6 text-sm">
-						<CircleNotch className="animate-spin" size={16} />
+						<CircleNotch className="text-symbol animate-spin" size={16} />
 						{t("compareFolders.comparing")}
 					</div>
 				) : entries.length === 0 ? (

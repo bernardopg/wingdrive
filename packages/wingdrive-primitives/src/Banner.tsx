@@ -8,7 +8,7 @@ const bannerVariants = cva(
   {
     variants: {
       variant: {
-        default: 'border-accent/20 bg-accent/10 text-accent',
+        default: 'border-accent/20 bg-accent/10 text-link',
         info: 'border-status-info/20 bg-status-info/10 text-status-info',
         success: 'border-status-success/20 bg-status-success/10 text-status-success',
         warning: 'border-status-warning/20 bg-status-warning/10 text-status-warning',

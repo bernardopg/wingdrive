@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { fileDisplayName, type File, type TagTargets } from "@wingdrive/ts-client";
 import { useLibraryAction, useLibraryQuery } from "../../../client";
 import { fileTagCreateInput, fileTagOptions, fileTagSearchInput } from "./fileTags";
+import { colors } from "../../../theme/colors";
 
 export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () => void }) {
 	const { t } = useTranslation("common");
@@ -74,7 +75,7 @@ export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () =
 						<TextInput
 							accessibilityLabel={t("Search tags")}
 							placeholder={t("Search tags")}
-							placeholderTextColor="hsl(235, 10%, 55%)"
+							placeholderTextColor={colors.ink.faint}
 							value={search}
 							onChangeText={setSearch}
 							maxLength={64}
@@ -87,7 +88,7 @@ export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () =
 								className="min-h-12 justify-center px-3"
 								onPress={() => create.mutate(fileTagCreateInput(newName, targets))}
 							>
-								<Text className="text-accent">{t("Create tag {{name}}", { name: newName })}</Text>
+								<Text className="text-link">{t("Create tag {{name}}", { name: newName })}</Text>
 							</Pressable>
 						) : null}
 						<FlatList
@@ -110,7 +111,7 @@ export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () =
 											: apply.mutate({ targets, tag_ids: [tag.id], source: "User", confidence: null, applied_context: null, instance_attributes: null })
 										}
 									>
-										<Text className={checked ? "text-accent" : "text-ink-dull"}>{checked ? "✓" : "○"}</Text>
+										<Text className={checked ? "text-link" : "text-ink-dull"}>{checked ? "✓" : "○"}</Text>
 										<Text className="text-ink flex-1">{tag.display_name ?? tag.canonical_name}</Text>
 									</Pressable>
 								);

@@ -145,7 +145,7 @@ const {t} = useTranslation('navigation');
 									libraryName ||
 									t('overview.selectLibrary')}
 							</span>
-							<CaretDown size={12} weight="bold" />
+							<CaretDown size={12} weight="bold" className="text-symbol" />
 						</button>
 					</Popover.Trigger>
 					<Popover.Content className="min-w-[200px] p-2">
@@ -161,7 +161,7 @@ const {t} = useTranslation('navigation');
 											className={clsx(
 												'w-full cursor-pointer rounded-md px-3 py-2 text-left text-sm',
 												lib.id === currentLibraryId
-													? 'bg-accent text-white'
+													? 'bg-accent text-accent-ink'
 													: 'text-ink hover:bg-app-selected'
 											)}
 										>
@@ -254,7 +254,7 @@ t
 		() => (
 			<CircleButton
 				icon={Plus}
-				className="!bg-accent hover:!bg-accent-deep !text-white"
+				className="!bg-accent hover:!bg-accent-deep !text-accent-ink"
 				onClick={handleAddStorage}
 			>
 				{t('overview.addStorage')}

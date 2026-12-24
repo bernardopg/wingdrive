@@ -40,7 +40,7 @@ export default function TrashScreen() {
 					onPress={() => router.canGoBack() ? router.back() : router.replace("/browse")}
 					className="min-h-12 justify-center px-2"
 				>
-					<Text className="text-accent">{t("Go back")}</Text>
+					<Text className="text-link">{t("Go back")}</Text>
 				</Pressable>
 				<Text className="text-ink text-xl font-semibold">{t("Trash")}</Text>
 			</View>
@@ -63,7 +63,7 @@ export default function TrashScreen() {
 								className="min-h-12 justify-center px-2"
 								onPress={() => restore.mutate({ ids: [item.id] })}
 							>
-								<Text className="text-accent">{t("Restore")}</Text>
+								<Text className="text-link">{t("Restore")}</Text>
 							</Pressable>
 							<Pressable
 								accessibilityRole="button"
@@ -71,7 +71,7 @@ export default function TrashScreen() {
 								className="min-h-12 justify-center px-2"
 								onPress={() => confirmPurge(item)}
 							>
-								<Text className="text-red-500">{t("Delete permanently")}</Text>
+								<Text className="text-status-error">{t("Delete permanently")}</Text>
 							</Pressable>
 						</View>
 					</View>

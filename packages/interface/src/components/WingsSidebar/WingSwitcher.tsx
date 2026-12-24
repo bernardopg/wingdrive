@@ -32,7 +32,7 @@ export function WingSwitcher({
 				<SelectPill variant="sidebar" size="lg" className="shrink-0">
 					<div
 						className="size-2 rounded-full"
-						style={{backgroundColor: currentWing?.color || '#666'}}
+						style={{backgroundColor: currentWing?.color || 'var(--color-sidebar-ink-faint)'}}
 					/>
 					<span className="flex-1 truncate text-left">
 						{currentWing ? wingName(currentWing) : t('wing.select')}
@@ -48,7 +48,7 @@ export function WingSwitcher({
 								className={clsx(
 									'rounded-md px-2 py-1 text-sm',
 									wing.id === currentWing?.id
-										? 'bg-accent text-white'
+										? 'bg-accent text-accent-ink'
 										: 'text-sidebar-ink hover:bg-sidebar-selected'
 								)}
 							>

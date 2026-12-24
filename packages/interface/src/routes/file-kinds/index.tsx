@@ -1,5 +1,5 @@
 import {getIcon} from '@wingdrive/assets/util';
-import {useIsDarkTheme} from '../../hooks/useTheme';
+import {useIsDarkTheme, useThemedIcon} from '../../hooks/useTheme';
 import type {ContentKindStatsOutput, SearchFilters} from '@wingdrive/ts-client';
 import {useEffect, useMemo} from 'react';
 import {useNavigate, useParams} from 'react-router';
@@ -57,6 +57,7 @@ function formatFileCount(count: number): string {
 export function FileKindsView() {
 	const {t} = useTranslation('navigation');
 	const isDark = useIsDarkTheme();
+	const themed = useThemedIcon();
 	const navigate = useNavigate();
 	// Fetch content kind statistics
 	const {data: statsData, isLoading} = useNormalizedQuery<
@@ -151,7 +152,7 @@ export function FileKindsView() {
 								className="enabled:hover:bg-app-box/50 flex aspect-square flex-col items-center justify-center rounded-lg p-4 transition-colors disabled:cursor-default"
 							>
 								<img
-									src={icon}
+									src={themed(icon)}
 									alt={t(`fileKinds.types.${stat.name}`, {defaultValue: stat.name})}
 									className="mb-3 h-16 w-16"
 								/>

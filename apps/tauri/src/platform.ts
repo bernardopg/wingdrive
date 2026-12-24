@@ -128,6 +128,10 @@ export const platform: Platform = {
 		return result;
 	},
 
+	async saveTextFile(suggestedName, text, title) {
+		return invoke<boolean>('save_text_file', {suggestedName, text, title});
+	},
+
 	openLink(url: string) {
 		shellOpen(url);
 	},

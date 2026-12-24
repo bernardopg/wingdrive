@@ -37,7 +37,7 @@ import {
 } from "../components";
 import { ProviderLogo } from "./integrations/ProviderLogo";
 
-const primaryButton = `${buttonClass} bg-accent text-white hover:bg-accent-deep`;
+const primaryButton = `${buttonClass} bg-accent text-accent-ink hover:bg-accent-deep`;
 const secondaryButton = `${buttonClass} bg-app-button text-ink hover:bg-app-hover`;
 const dangerButton = `${buttonClass} bg-status-error/10 text-status-error hover:bg-status-error/20`;
 
@@ -264,7 +264,7 @@ function IntegrationCatalog({
 								<ProviderLogo provider={entry.provider} className="size-9 shrink-0 text-ink" />
 								<div className="flex flex-wrap justify-end gap-1">
 									{connected > 0 && (
-										<span className="rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent">
+										<span className="rounded-full bg-accent/15 px-2 py-0.5 text-xs text-link">
 											{t("integrations.catalog.accounts", { count: connected })}
 										</span>
 									)}
@@ -370,7 +370,7 @@ export function ConnectPanel({
 					<ul className="space-y-1.5">
 						{cons.map((line) => (
 							<li key={line} className="flex gap-2 text-sm text-ink">
-								<MinusCircle weight="fill" className="mt-0.5 size-4 shrink-0 text-ink-faint" aria-hidden />
+								<MinusCircle weight="fill" className="mt-0.5 size-4 shrink-0 text-symbol" aria-hidden />
 								<span>{line}</span>
 							</li>
 						))}
@@ -649,7 +649,7 @@ function AccountRow({
 						onError={() => setFailedPicture(account.picture ?? null)}
 					/>
 				) : (
-					<div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent/20 text-sm font-semibold text-accent">
+					<div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent/20 text-sm font-semibold text-link">
 						{(account.name ?? account.email).slice(0, 1).toUpperCase()}
 					</div>
 				)}

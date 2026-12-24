@@ -2,67 +2,81 @@
 	/* Remove all default Tailwind colors — we use our own semantic colors */
 	--color-*: initial;
 
+	/* WingDrive Dark. Keep equal to themes/dark.css, checked by themes.test.ts in packages/interface. */
+
 	/* Accent */
-	--color-accent: hsl(208, 100%, 57%);
-	--color-accent-faint: hsl(208, 100%, 64%);
-	--color-accent-deep: hsl(208, 100%, 47%);
+	--color-accent: #7c3aed;
+	--color-accent-faint: #8b5cf6;
+	--color-accent-deep: #6d28d9;
+	--color-accent-ink: #ffffff;
+	--color-link: #a78bfa;
 
 	/* Text */
-	--color-ink: hsl(235, 35%, 92%);
-	--color-ink-dull: hsl(235, 10%, 70%);
-	--color-ink-faint: hsl(235, 10%, 55%);
+	--color-ink: #eeebfb;
+	--color-ink-dull: #b5aed4;
+	--color-ink-faint: #9087b3;
+
+	/* Interface symbols */
+	--color-symbol: #b5aed4;
+	--color-symbol-active: #c4b5fd;
+
+	/* File icons. "original" keeps the art as drawn */
+	--color-icon-folder: #8b5cf6;
+	--color-icon-file: #5b4b94;
+	--color-icon-device: #8b5cf6;
 
 	/* App surfaces */
-	--color-app: hsl(235, 15%, 13%);
-	--color-app-box: hsl(235, 15%, 18%);
-	--color-app-dark-box: hsl(235, 15%, 15%);
-	--color-app-darker-box: hsl(235, 16%, 11%);
-	--color-app-light-box: hsl(235, 15%, 34%);
-	--color-app-overlay: hsl(235, 15%, 17%);
-	--color-app-input: hsl(235, 15%, 20%);
-	--color-app-focus: hsl(235, 15%, 10%);
-	--color-app-line: hsl(235, 15%, 23%);
-	--color-app-divider: hsl(235, 15%, 5%);
-	--color-app-button: hsl(235, 15%, 17%);
-	--color-app-selected: hsl(235, 15%, 24%);
-	--color-app-selected-item: hsl(235, 15%, 18%);
-	--color-app-hover: hsl(235, 15%, 19%);
-	--color-app-active: hsl(235, 15%, 30%);
-	--color-app-shade: hsl(235, 15%, 0%);
-	--color-app-frame: hsl(235, 15%, 25%);
-	--color-app-slider: hsl(235, 15%, 20%);
-	--color-app-explorer-scrollbar: hsl(235, 20%, 25%);
+	--color-app: #0f0a1f;
+	--color-app-box: #171030;
+	--color-app-dark-box: #120c25;
+	--color-app-darker-box: #0c0819;
+	--color-app-light-box: #3d2f78;
+	--color-app-overlay: #150f2c;
+	--color-app-input: #1b1338;
+	--color-app-focus: #0a0614;
+	--color-app-line: #292047;
+	--color-app-divider: #07040e;
+	--color-app-button: #1f1645;
+	--color-app-selected: #2a1f57;
+	--color-app-selected-item: #1e1640;
+	--color-app-hover: #1a1235;
+	--color-app-active: #33266a;
+	--color-app-shade: #000000;
+	--color-app-frame: #2e2455;
+	--color-app-slider: #1f1745;
+	--color-app-explorer-scrollbar: #3a2e6b;
 
 	/* Sidebar */
-	--color-sidebar: hsl(235, 15%, 7%);
-	--color-sidebar-box: hsl(235, 15%, 16%);
-	--color-sidebar-line: hsl(235, 15%, 23%);
-	--color-sidebar-ink: hsl(235, 15%, 92%);
-	--color-sidebar-ink-dull: hsl(235, 10%, 70%);
-	--color-sidebar-ink-faint: hsl(235, 10%, 55%);
-	--color-sidebar-divider: hsl(235, 15%, 17%);
-	--color-sidebar-button: hsl(235, 15%, 18%);
-	--color-sidebar-selected: hsl(235, 15%, 24%);
-	--color-sidebar-shade: hsl(235, 15%, 23%);
+	--color-sidebar: #0a0614;
+	--color-sidebar-box: #171030;
+	--color-sidebar-line: #292047;
+	--color-sidebar-ink: #eeebfb;
+	--color-sidebar-ink-dull: #b5aed4;
+	--color-sidebar-ink-faint: #9087b3;
+	--color-sidebar-symbol: #a78bfa;
+	--color-sidebar-divider: #1b1338;
+	--color-sidebar-button: #1b1338;
+	--color-sidebar-selected: #2a1f57;
+	--color-sidebar-shade: #292047;
 
 	/* Menu */
-	--color-menu: hsl(235, 15%, 10%);
-	--color-menu-line: hsl(235, 15%, 14%);
-	--color-menu-ink: hsl(235, 25%, 92%);
-	--color-menu-faint: hsl(235, 5%, 80%);
-	--color-menu-hover: hsl(235, 15%, 30%);
-	--color-menu-selected: hsl(235, 5%, 30%);
-	--color-menu-shade: hsl(235, 5%, 0%);
+	--color-menu: #120c25;
+	--color-menu-line: #241b40;
+	--color-menu-ink: #eeebfb;
+	--color-menu-faint: #c9c3e3;
+	--color-menu-hover: #2a1f57;
+	--color-menu-selected: #33266a;
+	--color-menu-shade: #000000;
 
 	/* Status */
-	--color-status-success: hsl(142, 76%, 36%);
-	--color-status-warning: hsl(38, 92%, 50%);
-	--color-status-error: hsl(0, 84%, 60%);
-	--color-status-info: hsl(208, 100%, 57%);
+	--color-status-success: #34d399;
+	--color-status-warning: #fbbf24;
+	--color-status-error: #f87171;
+	--color-status-info: #818cf8;
 
 	/* Black/White */
-	--color-black: hsl(0, 0%, 0%);
-	--color-white: hsl(0, 0%, 100%);
+	--color-black: #000000;
+	--color-white: #ffffff;
 
 	/* Border radius */
 	--radius-window: 10px;

@@ -15,7 +15,7 @@ const selectPillStyles = cva(
 					"hover:bg-app-box hover:text-ink",
 				],
 				sidebar: [
-					"border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-inkDull backdrop-blur-xl",
+					"border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-ink-dull backdrop-blur-xl",
 					"hover:bg-sidebar-box/30 hover:text-sidebar-ink",
 				],
 				ghost: [
@@ -53,7 +53,7 @@ export const SelectPill = forwardRef<HTMLButtonElement, SelectPillProps>(
 			{...props}
 		>
 			<span className="flex flex-1 items-center gap-1.5 truncate text-left">{children}</span>
-			{!hideCaret && <CaretDown className="size-3 shrink-0" weight="bold" />}
+			{!hideCaret && <CaretDown className={clsx("size-3 shrink-0", variant === "sidebar" ? "text-sidebar-symbol" : "text-symbol")} weight="bold" />}
 		</button>
 	),
 );

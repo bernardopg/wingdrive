@@ -130,7 +130,7 @@ export function QuickPreviewFullscreen({
 
 	// Get background style based on content type
 	const getBackgroundClass = () => {
-		if (!file) return "bg-black/90";
+		if (!file) return "bg-app/95";
 
 		switch (getContentKind(file)) {
 			case "video":
@@ -139,10 +139,25 @@ export function QuickPreviewFullscreen({
 				return "audio-gradient";
 			case "image":
 				return "bg-black/95";
-			default:
+			case "mesh":
 				return "bg-black/90";
+			default:
+				return "bg-app/95";
 		}
 	};
+
+	// Video, images and meshes sit on black in every theme; everything else follows the theme.
+	const overMedia =
+		!!file &&
+		["video", "image", "mesh"].includes(getContentKind(file) ?? "");
+	const chromeHover = overMedia
+		? "hover:bg-white/10 hover:text-white"
+		: "hover:bg-app-hover hover:text-ink";
+	const chromeIdle = overMedia ? "text-white/70" : "text-symbol";
+	const chromeActive = overMedia
+		? "bg-white/15 text-white"
+		: "bg-app-selected text-symbol-active";
+	const hintKey = overMedia ? "text-white/70" : "text-ink";
 
 	// Memoize TopBarItem children to prevent infinite re-renders
 	const navigationButtons = useMemo(
@@ -151,62 +166,62 @@ export function QuickPreviewFullscreen({
 				<button
 					onClick={onPrevious}
 					disabled={!hasPrevious}
-					className="rounded-md p-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
+					className={`rounded-md p-1.5 transition-colors disabled:opacity-30 ${chromeIdle} ${chromeHover}`}
 				>
 					<ArrowLeft size={16} weight="bold" />
 				</button>
 				<button
 					onClick={onNext}
 					disabled={!hasNext}
-					className="rounded-md p-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
+					className={`rounded-md p-1.5 transition-colors disabled:opacity-30 ${chromeIdle} ${chromeHover}`}
 				>
 					<ArrowRight size={16} weight="bold" />
 				</button>
-				<div className="h-4 w-px bg-white/20 mx-1" />
+				<div className={`h-4 w-px mx-1 ${overMedia ? "bg-white/20" : "bg-app-line"}`} />
 			</div>
 		),
-		[onPrevious, onNext, hasPrevious, hasNext]
+		[onPrevious, onNext, hasPrevious, hasNext, overMedia]
 	);
 
 	const filenameDisplay = useMemo(
 		() => (
-			<div className="truncate text-sm font-medium text-white/90">
+			<div className={`truncate text-sm font-medium ${overMedia ? "text-white/90" : "text-ink"}`}>
 				{file ? fileDisplayName(file) : null}
 			</div>
 		),
-		[file]
+		[file, overMedia]
 	);
 
 	const closeButton = useMemo(
 		() => (
 			<button
 				onClick={onClose}
-				className="rounded-md p-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+				className={`rounded-md p-1.5 transition-colors ${chromeIdle} ${chromeHover}`}
 			>
 				<X size={16} weight="bold" />
 			</button>
 		),
-		[onClose]
+		[onClose, overMedia]
 	);
 
 	const infoButton = useMemo(
 		() => (
 			<button
 				onClick={() => setShowMetadata((s) => !s)}
-				className={`rounded-md p-1.5 transition-colors hover:bg-white/10 hover:text-white ${showMetadata ? "bg-white/15 text-white" : "text-white/70"}`}
+				className={`rounded-md p-1.5 transition-colors ${chromeHover} ${showMetadata ? chromeActive : chromeIdle}`}
 title={t("inspector.preview.details")}
 			>
 				<Info size={16} weight="bold" />
 			</button>
 		),
-		[showMetadata]
+		[showMetadata, overMedia]
 	);
 
 	const slideshowButton = useMemo(
 		() => (
 			<button
 				onClick={() => setIsSlideshow((s) => !s)}
-				className={`rounded-md p-1.5 transition-colors hover:bg-white/10 hover:text-white ${isSlideshow ? "bg-white/15 text-white" : "text-white/70"}`}
+				className={`rounded-md p-1.5 transition-colors ${chromeHover} ${isSlideshow ? chromeActive : chromeIdle}`}
 title={isSlideshow ? t("inspector.preview.stopSlideshow") : t("inspector.preview.startSlideshow")}
 			>
 				{isSlideshow ? (
@@ -216,7 +231,7 @@ title={isSlideshow ? t("inspector.preview.stopSlideshow") : t("inspector.preview
 				)}
 			</button>
 		),
-		[isSlideshow]
+		[isSlideshow, overMedia]
 	);
 
 	if (!portalTarget) return null;
@@ -241,7 +256,7 @@ title={isSlideshow ? t("inspector.preview.stopSlideshow") : t("inspector.preview
 <div className="animate-pulse">{t("inspector.loading")}</div>
 						</div>
 					) : !file && error ? (
-						<div className="flex h-full items-center justify-center text-red-400">
+						<div className="flex h-full items-center justify-center text-status-error">
 							<div>
 								<div className="mb-2 text-lg font-medium">
 									{t("ui.errorLoadingFile")}
@@ -323,6 +338,7 @@ label={t("inspector.preview.close")}
 							>
 								<ContentRenderer
 									file={file}
+									overMedia={overMedia}
 									onZoomChange={setIsZoomed}
 									onVideoControlsStateChange={
 										setVideoControlsState
@@ -359,19 +375,19 @@ label={t("inspector.preview.close")}
 
 							{/* Footer with keyboard hints */}
 							<div className="absolute bottom-0 left-0 right-0 z-10 px-6 py-3">
-								<div className="text-center text-xs text-white/50">
-									<span className="text-white/70">ESC</span>{" "}
+								<div className={`text-center text-xs ${overMedia ? "text-white/50" : "text-ink-dull"}`}>
+									<span className={hintKey}>ESC</span>{" "}
 									{t("inspector.preview.hintOr")}{" "}
-									<span className="text-white/70">Space</span>{" "}
+									<span className={hintKey}>Space</span>{" "}
 									{t("inspector.preview.hintClose")}
 									{(hasPrevious || hasNext) && (
 										<>
 											{" · "}
-											<span className="text-white/70">
+											<span className={hintKey}>
 												←
 											</span>{" "}
 											/{" "}
-											<span className="text-white/70">
+											<span className={hintKey}>
 												→
 											</span>{" "}
 											{t("inspector.preview.hintNavigate")}

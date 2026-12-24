@@ -126,7 +126,7 @@ export function UpdatesSection({
             <button
               type="button"
               onClick={install}
-              className={clsx(buttonClass, "bg-accent text-white hover:bg-accent-deep")}
+              className={clsx(buttonClass, "bg-accent text-accent-ink hover:bg-accent-deep")}
             >
               {t("general.updates.install")}
             </button>

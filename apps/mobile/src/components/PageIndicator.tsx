@@ -1,5 +1,6 @@
 import React from "react";
 import { View } from "react-native";
+import { colors } from "../theme/colors";
 
 interface PageIndicatorProps {
 	currentIndex: number;
@@ -13,8 +14,8 @@ interface PageIndicatorProps {
 export function PageIndicator({
 	currentIndex,
 	totalPages,
-	activeColor = "hsl(208, 100%, 57%)",
-	inactiveColor = "hsl(235, 15%, 23%)",
+	activeColor = colors.accent.DEFAULT,
+	inactiveColor = colors.ink.faint,
 	pageColors,
 }: PageIndicatorProps) {
 	return (

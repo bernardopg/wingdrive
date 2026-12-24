@@ -131,7 +131,7 @@ export function TagAssignmentMode({ isActive, onExit }: TagAssignmentModeProps) 
 					<div className="flex items-center gap-3">
 						{/* Mode Label */}
 						<div className="flex items-center gap-2">
-							<TagIcon size={16} weight="bold" className="text-accent" />
+							<TagIcon size={16} weight="bold" className="text-link" />
 							<span className="text-sm font-semibold text-sidebar-ink">{t('tagMode.title')}</span>
 							{selectedFiles.length > 0 && (
 								<span className="text-xs text-sidebar-ink-dull">
@@ -162,7 +162,7 @@ export function TagAssignmentMode({ isActive, onExit }: TagAssignmentModeProps) 
 										}}
 									>
 										{/* Keyboard Number */}
-										<kbd className="px-1 py-0.5 text-[10px] font-bold rounded bg-black/20 min-w-[16px] text-center">
+										<kbd className="px-1 py-0.5 text-[10px] font-bold rounded bg-ink/10 min-w-[16px] text-center">
 											{number}
 										</kbd>
 

@@ -46,7 +46,7 @@ function ConfirmDialog(props: UseDialogProps & ConfirmDialogOptions & {onConfirm
 			formClassName={clsx(
 				'!max-w-[min(440px,94vw)]',
 				// `ctaDanger` leaves a single confirm button without a fill.
-				props.danger && '[&_button[type=submit]]:!border-red-500 [&_button[type=submit]]:!bg-red-500'
+				props.danger && '[&_button[type=submit]]:!border-status-error [&_button[type=submit]]:!bg-status-error'
 			)}
 		>
 			<div className="text-ink-dull space-y-2 text-sm leading-relaxed">{props.body}</div>

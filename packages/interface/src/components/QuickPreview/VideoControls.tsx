@@ -168,7 +168,7 @@ export function VideoControls({
 							onClick={callbacks.onLoopToggle}
 							className={`rounded-md p-2 transition-colors ${
 								state.loop
-									? "bg-accent/20 text-accent"
+									? "bg-accent text-accent-ink"
 									: "text-white hover:bg-white/10"
 							}`}
 title={t("inspector.preview.loop")}
@@ -191,7 +191,7 @@ title={t("inspector.preview.loop")}
 									onClick={callbacks.onSubtitlesToggle}
 									className={`rounded-md p-2 transition-colors ${
 										state.subtitlesEnabled
-											? "bg-accent/20 text-accent"
+											? "bg-accent text-accent-ink"
 											: "text-white hover:bg-white/10"
 									}`}
 title={t("inspector.preview.toggleSubtitles")}

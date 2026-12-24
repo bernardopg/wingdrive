@@ -77,7 +77,7 @@ function SidebarHistory() {
 	if (conversationsError) {
 		return (
 			<div className="px-3 py-2 text-xs">
-				<div className="text-red-400">{t('wingbot.loadConversationsFailed')}</div>
+				<div className="text-status-error">{t('wingbot.loadConversationsFailed')}</div>
 				<div className="text-sidebar-ink-dull mt-1 break-words font-mono text-[10px] leading-relaxed">
 					{conversationsError.message}
 				</div>
@@ -291,7 +291,7 @@ export function WingbotLayout() {
 									}`}
 								>
 									<Icon
-										className="mr-2 size-4"
+										className={`mr-2 size-4 ${isActive ? 'text-symbol-active' : 'text-sidebar-symbol'}`}
 										weight={isActive ? 'fill' : 'bold'}
 									/>
 									<span className="truncate">
@@ -308,7 +308,7 @@ export function WingbotLayout() {
 								<div className="text-sidebar-ink-dull text-[11px] font-semibold uppercase tracking-[0.16em]">
 										{t('wingbot.projects')}
 								</div>
-								<DotsThree className="text-sidebar-ink-dull size-4" />
+								<DotsThree className="text-sidebar-symbol size-4" />
 							</div>
 							<div className="space-y-1">
 								{projects.map((project) => (
@@ -344,7 +344,7 @@ export function WingbotLayout() {
 								<div className="text-sidebar-ink-dull text-[11px] font-semibold uppercase tracking-[0.16em]">
 										{t('wingbot.history')}
 								</div>
-								<ClockCounterClockwise className="text-sidebar-ink-dull size-4" />
+								<ClockCounterClockwise className="text-sidebar-symbol size-4" />
 							</div>
 							<div className="space-y-1">
 								<SidebarHistory />

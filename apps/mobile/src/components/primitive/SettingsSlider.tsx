@@ -3,6 +3,7 @@ import React from "react";
 import { View } from "react-native";
 import Slider from "@react-native-community/slider";
 import { SettingsRow, SettingsRowProps } from "./SettingsRow";
+import { colors } from "../../theme/colors";
 
 interface SettingsSliderProps extends Omit<SettingsRowProps, "trailing"> {
 	value: number;
@@ -30,9 +31,9 @@ export function SettingsSlider({
 						minimumValue={minimumValue}
 						maximumValue={maximumValue}
 						onValueChange={onValueChange}
-						minimumTrackTintColor="hsl(220, 90%, 56%)"
-						maximumTrackTintColor="hsl(235, 15%, 23%)"
-						thumbTintColor="hsl(220, 90%, 56%)"
+						minimumTrackTintColor={colors.accent.DEFAULT}
+						maximumTrackTintColor={colors.app.line}
+						thumbTintColor={colors.accent.DEFAULT}
 						style={{ flex: 1, height: 40 }}
 					/>
 					{showValue && (

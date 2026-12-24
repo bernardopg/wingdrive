@@ -26,7 +26,7 @@ import {
 	VideoCamera
 } from '@phosphor-icons/react';
 import {getIcon} from '@wingdrive/assets/util';
-import {useIsDarkTheme} from '../../../hooks/useTheme';
+import {useThemedIcon} from '../../../hooks/useTheme';
 import type {CloudWebLinkOutput, File, WingPath} from '@wingdrive/ts-client';
 import {WIRE_METHODS, fileDisplaySize, getContentKind} from '@wingdrive/ts-client';
 import {toast} from '@wingdrive/primitives';
@@ -326,10 +326,7 @@ const {t} = useTranslation('inspector');
 				onClick={handleFavorite}
 				disabled={setFavorite.isPending}
 				className={clsx(
-					'border-sidebar-line/30 bg-sidebar-box/20 hover:bg-sidebar-box/30 flex size-7 items-center justify-center rounded-full border transition-all active:scale-95 disabled:cursor-wait disabled:opacity-60',
-					isFavorite
-						? 'text-yellow-400'
-						: 'text-sidebar-ink-dull hover:text-sidebar-ink'
+					'group/icon border-sidebar-line/30 bg-sidebar-box/20 hover:bg-sidebar-box/30 flex size-7 items-center justify-center rounded-full border transition-all active:scale-95 disabled:cursor-wait disabled:opacity-60'
 				)}
 					title={
 						isFavorite ? t('inspector.preview.removeFavorite') : t('inspector.preview.addFavorite')
@@ -338,7 +335,15 @@ const {t} = useTranslation('inspector');
 						isFavorite ? t('inspector.preview.removeFavorite') : t('inspector.preview.addFavorite')
 					}
 			>
-				<Star size={14} weight={isFavorite ? 'fill' : 'regular'} />
+				<Star
+					size={14}
+					weight={isFavorite ? 'fill' : 'regular'}
+					className={
+						isFavorite
+							? 'text-status-warning'
+							: 'text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors'
+					}
+				/>
 			</button>
 			)}
 
@@ -347,10 +352,10 @@ const {t} = useTranslation('inspector');
 				<button
 					type="button"
 					onClick={() => explorer.openQuickPreview(file.id)}
-					className="border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-ink-dull hover:bg-sidebar-box/30 hover:text-sidebar-ink flex size-7 items-center justify-center rounded-full border transition-all active:scale-95"
+					className="border-sidebar-line/30 bg-sidebar-box/20 hover:bg-sidebar-box/30 group/icon flex size-7 items-center justify-center rounded-full border transition-all active:scale-95"
 title={t('inspector.file.quickPreview')}
 				>
-					<Eye size={14} weight="bold" />
+					<Eye size={14} weight="bold" className="text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" />
 				</button>
 			)}
 
@@ -359,10 +364,10 @@ title={t('inspector.file.quickPreview')}
 				<button
 					type="button"
 					onClick={handleShare}
-					className="border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-ink-dull hover:bg-sidebar-box/30 hover:text-sidebar-ink flex size-7 items-center justify-center rounded-full border transition-all active:scale-95"
+					className="border-sidebar-line/30 bg-sidebar-box/20 hover:bg-sidebar-box/30 group/icon flex size-7 items-center justify-center rounded-full border transition-all active:scale-95"
 title={t('inspector.file.share')}
 				>
-					<ShareNetwork size={14} weight="bold" />
+					<ShareNetwork size={14} weight="bold" className="text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" />
 				</button>
 			)}
 
@@ -371,10 +376,10 @@ title={t('inspector.file.share')}
 				<button
 					type="button"
 					onClick={(e) => jobsMenu.show(e)}
-					className="border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-ink-dull hover:bg-sidebar-box/30 hover:text-sidebar-ink flex size-7 items-center justify-center rounded-full border transition-all active:scale-95"
+					className="border-sidebar-line/30 bg-sidebar-box/20 hover:bg-sidebar-box/30 group/icon flex size-7 items-center justify-center rounded-full border transition-all active:scale-95"
 title={t('inspector.file.processingJobs')}
 				>
-					<Sparkle size={14} weight="bold" />
+					<Sparkle size={14} weight="bold" className="text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" />
 				</button>
 			)}
 		</div>
@@ -576,7 +581,7 @@ function MediaMetadataCard({file}: {file: File}) {
 						{mediaDate}
 					</div>
 					<div className="text-sidebar-ink-dull mt-0.5 flex items-center gap-1.5 text-xs">
-						<Image size={12} weight="bold" />
+						<Image size={12} weight="bold" className="text-sidebar-symbol" />
 						<span>{file.name}</span>
 					</div>
 				</div>
@@ -598,7 +603,7 @@ function MediaMetadataCard({file}: {file: File}) {
 									</span>
 								)}
 								{hasLocation && (
-									<span className="text-sidebar-ink-dull">
+									<span className="text-sidebar-symbol">
 										<MapPin size={14} weight="fill" />
 									</span>
 								)}
@@ -625,7 +630,7 @@ function MediaMetadataCard({file}: {file: File}) {
 						)}
 						{duration && (
 							<div className="text-sidebar-ink-dull flex items-center gap-1 text-xs">
-								<Timer size={12} weight="bold" />
+								<Timer size={12} weight="bold" className="text-sidebar-symbol" />
 								<span>{duration}</span>
 							</div>
 						)}
@@ -1425,7 +1430,7 @@ label={t('inspector.file.path')}
 						{hasText && (
 							<div className="bg-app-box/40 border-app-line/50 mt-2 rounded-lg border p-3">
 								<div className="mb-2 flex items-center gap-2">
-									<span className="text-accent">
+									<span className="text-link">
 										<TextAa size={16} weight="bold" />
 									</span>
 									<span className="text-sidebar-ink text-xs font-medium">
@@ -1503,7 +1508,7 @@ function SidecarItem({
 	platform: ReturnType<typeof usePlatform>;
 	libraryId: string | null;
 }) {
-	const isDark = useIsDarkTheme();
+	const themed = useThemedIcon();
 	const isImage =
 		(sidecar.kind === 'thumb' || sidecar.kind === 'thumbstrip') &&
 		(sidecar.format === 'webp' ||
@@ -1516,21 +1521,21 @@ function SidecarItem({
 
 		// PLY files (3D mesh) use Mesh icon
 		if (format === 'ply') {
-			return getIcon('Mesh', isDark);
+			return themed(getIcon('Mesh', true));
 		}
 
 		// Text files use Text icon
 		if (format === 'text' || format === 'txt' || format === 'srt') {
-			return getIcon('Text', isDark);
+			return themed(getIcon('Text', true));
 		}
 
 		// Thumbs/thumbstrips use Image icon
 		if (sidecar.kind === 'thumb' || sidecar.kind === 'thumbstrip') {
-			return getIcon('Image', isDark);
+			return themed(getIcon('Image', true));
 		}
 
 		// Default to Document icon
-		return getIcon('Document', isDark);
+		return themed(getIcon('Document', true));
 	};
 
 	const sidecarIcon = getSidecarIcon();
@@ -1801,7 +1806,7 @@ function CloudWebLinkButton({path}: {path: File['wing_path']}) {
 	return (
 		<button
 			type="button"
-			className="mx-2 mt-1 rounded-md px-2 py-1 text-left text-xs text-accent hover:bg-app-hover"
+			className="mx-2 mt-1 rounded-md px-2 py-1 text-left text-xs text-link hover:bg-app-hover"
 			onClick={() => void open()}
 		>
 			{t('inspector.file.openInBrowser')}
@@ -1971,7 +1976,7 @@ const {t} = useTranslation('inspector');
 							className={clsx(
 								'flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
 								msg.isAI
-									? 'bg-accent/20 text-accent'
+									? 'bg-accent/20 text-link'
 									: msg.isUser
 										? 'bg-sidebar-selected text-sidebar-ink'
 										: 'bg-app-box text-sidebar-ink-dull'
@@ -2003,7 +2008,7 @@ const {t} = useTranslation('inspector');
 										className={clsx(
 											'mb-0.5 text-[10px] font-semibold',
 											msg.isAI
-												? 'text-accent'
+												? 'text-link'
 												: 'text-sidebar-ink-dull'
 										)}
 									>
@@ -2026,10 +2031,10 @@ const {t} = useTranslation('inspector');
 			<div className="border-sidebar-line space-y-2 border-t p-2">
 				<div className="flex items-end gap-1.5">
 					<button
-						className="hover:bg-sidebar-selected text-sidebar-ink-dull hover:text-sidebar-ink rounded-lg p-1.5 transition-colors"
+						className="hover:bg-sidebar-selected group/icon rounded-lg p-1.5 transition-colors"
 						title={t('inspector.preview.attachFile')}
 					>
-						<Paperclip size={4} weight="bold" />
+						<Paperclip size={4} weight="bold" className="text-sidebar-symbol group-hover/icon:text-sidebar-ink transition-colors" />
 					</button>
 
 					<div className="bg-app-box border-app-line flex flex-1 items-center gap-1.5 rounded-lg border px-2 py-1.5">
@@ -2043,7 +2048,7 @@ const {t} = useTranslation('inspector');
 					</div>
 
 					<button
-						className="bg-accent hover:bg-accent/90 rounded-lg p-1.5 text-white transition-colors"
+						className="bg-accent hover:bg-accent/90 rounded-lg p-1.5 text-accent-ink transition-colors"
 						title={t('inspector.preview.sendMessage')}
 					>
 						<PaperPlaneRight size={4} weight="bold" />
@@ -2052,7 +2057,7 @@ const {t} = useTranslation('inspector');
 
 				<div className="flex gap-1">
 					<button className="text-sidebar-ink-dull hover:text-sidebar-ink bg-app-box/40 hover:bg-app-box/60 flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium transition-colors">
-						<Sparkle size={3} weight="bold" />
+						<Sparkle size={3} weight="bold" className="text-sidebar-symbol" />
 						Ask AI
 					</button>
 					<button className="text-sidebar-ink-dull hover:text-sidebar-ink bg-app-box/40 hover:bg-app-box/60 rounded-md px-2 py-1 text-[10px] font-medium transition-colors">
@@ -2093,7 +2098,7 @@ function ActivityTab() {
 						key={i}
 						className="hover:bg-app-box/40 flex items-start gap-3 rounded-lg p-2 transition-colors"
 					>
-						<span className="text-sidebar-ink-dull mt-0.5 shrink-0">
+						<span className="text-sidebar-symbol mt-0.5 shrink-0">
 							<ClockCounterClockwise size={16} weight="bold" />
 						</span>
 						<div className="min-w-0 flex-1">

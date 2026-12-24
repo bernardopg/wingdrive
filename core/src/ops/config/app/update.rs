@@ -7,7 +7,10 @@ use specta::Type;
 use tracing::info;
 
 use crate::{
-	config::{AppConfig, NotificationCategory},
+	config::{
+		theme::{custom_theme_id, is_theme_preference, BUILT_IN_THEMES},
+		AppConfig, NotificationCategory,
+	},
 	context::CoreContext,
 	infra::action::{error::ActionError, CoreAction, ValidationResult},
 };
@@ -217,6 +220,14 @@ impl UpdateAppConfigAction {
 		}
 
 		if let Some(theme) = self.input.theme.as_deref().map(str::to_lowercase) {
+			if let Some(id) = custom_theme_id(&theme) {
+				if !config.preferences.custom_themes.iter().any(|t| t.id == id) {
+					return Err(ActionError::Validation {
+						field: "theme".to_string(),
+						message: "This theme was deleted".to_string(),
+					});
+				}
+			}
 			if config.preferences.theme != theme {
 				config.preferences.theme = theme;
 				changes.push("theme");
@@ -528,36 +539,13 @@ impl CoreAction for UpdateAppConfigAction {
 
 		// Validate theme
 		if let Some(ref theme) = self.input.theme {
-			// Keep in sync with THEME_GROUPS in packages/interface/src/Settings/pages/AppearanceSettings.tsx
-			let valid_themes = [
-				"system",
-				"light",
-				"dark",
-				"midnight",
-				"noir",
-				"slate",
-				"nord",
-				"mocha",
-				"t3-code",
-				"t3-chat",
-				"grove",
-				"ocean",
-				"ember",
-				"iris",
-				"catppuccin",
-				"gruvbox",
-				"solarized",
-				"rose-pine",
-				"dracula",
-				"tokyo-night",
-			];
-			if !valid_themes.contains(&theme.to_lowercase().as_str()) {
+			if !is_theme_preference(&theme.to_lowercase()) {
 				return Err(ActionError::Validation {
 					field: "theme".to_string(),
 					message: format!(
 						"Invalid theme '{}'. Must be one of: {}",
 						theme,
-						valid_themes.join(", ")
+						BUILT_IN_THEMES.join(", ")
 					),
 				});
 			}

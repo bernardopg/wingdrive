@@ -323,7 +323,7 @@ function IndexingTab({location}: {location: Location}) {
 						))}
 					{policies?.indexing && (
 						<button
-							className="text-accent py-2 text-xs"
+							className="text-link py-2 text-xs"
 							disabled={!data}
 							onClick={() => void save(
 								location.index_mode,
@@ -587,7 +587,7 @@ function DeleteLocationDialog({ locationId, locationName, ...props }: DeleteLoca
 			form={form}
 			title={t("inspector.location.removeLocation")}
 			description={t("inspector.location.removeConfirm", { name: locationName })}
-			icon={<Trash className="text-red-400" weight="bold" />}
+			icon={<Trash className="text-status-error" weight="bold" />}
 			ctaLabel={t("inspector.location.removeLocation")}
 			ctaDanger
 			cancelLabel={t("inspector.location.cancel")}
@@ -641,7 +641,7 @@ label={t("inspector.location.lastScan")}
 				</p>
 				<button
 					onClick={() => openDeleteDialog(location.id, location.name)}
-					className="w-full px-3 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg text-sm font-medium text-red-400 transition-colors"
+					className="w-full px-3 py-2 bg-status-error/10 hover:bg-status-error/20 border border-status-error/30 rounded-lg text-sm font-medium text-status-error transition-colors"
 				>
 					<div className="flex items-center justify-center gap-2">
 						<Trash className="size-4" weight="bold" />
@@ -735,19 +735,19 @@ function JobConfigRow({
 				>
 					{enabled ? (
 						<ToggleRight
-							className="size-5 text-accent shrink-0"
+							className="size-5 text-symbol-active shrink-0"
 							weight="fill"
 						/>
 					) : (
 						<ToggleLeft
-							className="size-5 text-sidebar-ink-dull shrink-0 group-hover:text-sidebar-ink transition-colors"
+							className="size-5 text-sidebar-symbol shrink-0 group-hover:text-sidebar-ink transition-colors"
 							weight="fill"
 						/>
 					)}
 					<div className="flex items-center gap-2 flex-1 min-w-0">
 						{Icon && (
 							<Icon
-								className="size-4 text-sidebar-ink-dull shrink-0"
+								className="size-4 text-sidebar-symbol shrink-0"
 								weight="bold"
 							/>
 						)}

@@ -33,7 +33,7 @@ const switchStyles = cva(
 const thumbStyles = cva(
 	[
 		"inline-block size-4 transition",
-		"rounded-full bg-white",
+		"rounded-full bg-ink-dull radix-state-checked:bg-accent-ink",
 		"shadow-sm shadow-app-shade/40",
 	],
 	{

@@ -370,7 +370,7 @@ title={operation === 'copy' ? t("fileOperation.copyingFiles") : t("fileOperation
 				<div className="space-y-3 py-6">
 					<div className="flex items-center justify-center gap-3">
 						<CircleNotch
-							className="text-accent size-6 animate-spin"
+							className="text-link size-6 animate-spin"
 							weight="bold"
 						/>
 						<span className="text-ink text-sm">
@@ -404,7 +404,7 @@ title={operation === 'copy' ? t("fileOperation.copyingFiles") : t("fileOperation
 					<Warning
 						size={20}
 						weight="fill"
-						className={isError ? 'text-red-500' : 'text-amber-500'}
+						className={isError ? 'text-status-error' : 'text-status-warning'}
 					/>
 				}
 ctaLabel={t("common.close")}
@@ -443,7 +443,7 @@ ctaLabel={t("common.close")}
 				form={form}
 title={t("fileOperation.failed")}
 				icon={
-					<Warning size={20} weight="fill" className="text-red-500" />
+					<Warning size={20} weight="fill" className="text-status-error" />
 				}
 ctaLabel={t("common.close")}
 				// The call to action already closes; a cancel button showed a second "Close".
@@ -451,9 +451,9 @@ ctaLabel={t("common.close")}
 				onSubmit={form.handleSubmit(handleCancel)}
 			>
 				<div className="flex flex-col gap-4 py-4">
-					<div className="flex items-start gap-2 rounded-md border border-red-500/20 bg-red-500/10 p-3">
+					<div className="flex items-start gap-2 rounded-md border border-status-error/30 bg-status-error/10 p-3">
 						<Warning
-							className="mt-0.5 size-5 text-red-500"
+							className="mt-0.5 size-5 text-status-error"
 							weight="fill"
 						/>
 						<div className="flex-1">
@@ -518,7 +518,7 @@ title={t("fileOperation.title")}
 						) : (
 							<>
 								<Files
-									className="text-ink-dull size-20"
+									className="text-symbol size-20"
 									weight="fill"
 								/>
 								<div className="text-center">
@@ -536,7 +536,7 @@ title={t("fileOperation.title")}
 					{/* Arrow */}
 					<div className="flex-shrink-0">
 						<ArrowRight
-							className="text-accent size-6"
+							className="text-link size-6"
 							weight="bold"
 						/>
 					</div>
@@ -558,7 +558,7 @@ title={t("fileOperation.title")}
 						) : (
 							<>
 								<FolderOpen
-									className="text-accent size-20"
+									className="text-link size-20"
 									weight="fill"
 								/>
 								<div className="text-center">
@@ -592,26 +592,26 @@ title={t("fileOperation.title")}
 							onClick={() => setOperation('copy')}
 							className={`flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
 								operation === 'copy'
-									? 'bg-accent text-white'
+									? 'bg-accent text-accent-ink'
 									: 'bg-app-box text-ink hover:bg-app-hover'
 							}`}
 						>
 							<CopyIcon className="size-4" weight="bold" />
 							{t("fileOperation.copy")}
-							<span className="text-xs opacity-60">{modeShortcut('1')}</span>
+							<span className="text-xs">{modeShortcut('1')}</span>
 						</button>
 						<button
 							type="button"
 							onClick={() => setOperation('move')}
 							className={`flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
 								operation === 'move'
-									? 'bg-accent text-white'
+									? 'bg-accent text-accent-ink'
 									: 'bg-app-box text-ink hover:bg-app-hover'
 							}`}
 						>
 							<ArrowsLeftRight className="size-4" weight="bold" />
 							{t("fileOperation.move")}
-							<span className="text-xs opacity-60">{modeShortcut('2')}</span>
+							<span className="text-xs">{modeShortcut('2')}</span>
 						</button>
 					</div>
 				</div>

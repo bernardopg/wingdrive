@@ -41,7 +41,7 @@ export function SourceTypeIcon({
 
 	return (
 		<div
-			className={`bg-accent/10 text-accent flex shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-medium uppercase ${SIZE_CLASSES[size]}`}
+			className={`bg-accent/10 text-link flex shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-medium uppercase ${SIZE_CLASSES[size]}`}
 		>
 			{label}
 		</div>

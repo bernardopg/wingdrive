@@ -241,8 +241,8 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 	if (error || !source) {
 		return (
 			<div className="p-6">
-				<div className="rounded-lg border border-red-400/20 p-4">
-					<p className="text-sm text-red-400">
+				<div className="rounded-lg border border-status-error/30 p-4">
+					<p className="text-sm text-status-error">
 						{t("sources.sourceLoadFailed", {error: error ? String(error) : t("common.notFound")})}{" "}
 						{error ? String(error) : t("common.notFound")}
 					</p>
@@ -346,8 +346,8 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 			{syncMutation.error && (
 				<div className="border-app-line/30 space-y-2 border-b px-6 py-3">
 					{syncMutation.error && (
-						<div className="rounded-lg border border-red-400/20 p-3">
-							<p className="text-xs text-red-400">
+						<div className="rounded-lg border border-status-error/30 p-3">
+							<p className="text-xs text-status-error">
 								{t("sources.syncFailed", {error: String(syncMutation.error)})}
 							</p>
 							<button
@@ -464,7 +464,7 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 							{t("sources.deleteConfirm", {name: source.name})}
 						</p>
 						{deleteMutation.error && (
-							<p className="mt-2 text-xs text-red-400">
+							<p className="mt-2 text-xs text-status-error">
 								{String(deleteMutation.error)}
 							</p>
 						)}
@@ -486,7 +486,7 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 									)
 								}
 								disabled={deleteMutation.isPending}
-								className="rounded-lg bg-red-500 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-red-500/80 disabled:opacity-50"
+								className="rounded-lg bg-status-error px-3.5 py-1.5 text-sm font-medium text-app transition-colors hover:brightness-110 disabled:opacity-50"
 							>
 								{deleteMutation.isPending
 									? t("common.deleting")
@@ -536,7 +536,7 @@ function MoreActionsMenu({
 						disabled={isUpdating}
 						className="hover:bg-app-hover text-ink flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm disabled:opacity-40"
 					>
-						<ArrowSquareUp size={16} className="text-blue-400" />
+						<ArrowSquareUp size={16} className="text-status-info" />
 						{isUpdating ? t("common.updating") : t("sources.updateAdapter")}
 					</button>
 				)}
@@ -555,7 +555,7 @@ function MoreActionsMenu({
 						onDelete();
 						popover.setOpen(false);
 					}}
-					className="hover:bg-app-hover flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-red-400"
+					className="hover:bg-app-hover flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-status-error"
 				>
 									<Trash size={16} />
 									{t("sources.delete")}

@@ -29,7 +29,7 @@ export function FolderFilterBar({shown, total}: FolderFilterBarProps) {
 
 	return (
 		<div className="mx-3 mb-1.5 flex h-8 items-center gap-2 rounded-lg border border-app-line bg-app-box px-2.5">
-			<Funnel className="size-4 shrink-0 text-ink-faint" />
+			<Funnel className="size-4 shrink-0 text-symbol" />
 			<input
 				ref={inputRef}
 				autoFocus
@@ -57,9 +57,9 @@ export function FolderFilterBar({shown, total}: FolderFilterBarProps) {
 				onClick={() => setFolderFilter(null)}
 				title={t('filterBar.clear')}
 				aria-label={t('filterBar.clear')}
-				className="shrink-0 rounded-md p-0.5 text-ink-faint transition-colors hover:bg-app-hover hover:text-ink"
+				className="group/button shrink-0 rounded-md p-0.5 text-ink-faint transition-colors hover:bg-app-hover hover:text-ink"
 			>
-				<X className="size-3.5" />
+				<X className="size-3.5 text-symbol group-hover/button:text-ink" />
 			</button>
 		</div>
 	);

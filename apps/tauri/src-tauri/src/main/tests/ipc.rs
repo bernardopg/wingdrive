@@ -263,6 +263,7 @@ const REGISTERED: &[&str] = &[
 	"close_focused_explorer",
 	"sync_appearance",
 	"appearance_sync",
+	"save_text_file",
 	"get_apps_for_paths",
 	"open_path_default",
 	"open_path_with_app",

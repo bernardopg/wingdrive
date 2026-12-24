@@ -87,7 +87,7 @@ export function TaskList({
 									size={10}
 									weight="bold"
 									className={clsx(
-										"shrink-0 transition-transform",
+										"shrink-0 text-symbol transition-transform",
 										isOpen && "rotate-90",
 									)}
 								/>

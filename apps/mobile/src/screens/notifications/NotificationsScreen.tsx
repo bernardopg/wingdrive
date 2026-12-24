@@ -12,6 +12,7 @@ import {
 import { useCoreAction, useCoreQuery } from "../../client";
 import { SettingsGroup, SettingsLink, SettingsList, SettingsRow, SettingsToggle, Switch } from "../../components/primitive";
 import { useNotificationPermission } from "../../hooks/useNotificationPermission";
+import { colors } from "../../theme/colors";
 
 const CATEGORY_LABELS = {
 	transfers: "Copy and move",
@@ -56,7 +57,7 @@ export function NotificationsScreen() {
 					onPress={goBack}
 					className="min-h-[48px] min-w-[48px] items-center justify-center"
 				>
-					<ArrowLeft size={22} color="#fff" weight="bold" />
+					<ArrowLeft size={22} color={colors.ink.DEFAULT} weight="bold" />
 				</Pressable>
 				<Text accessibilityRole="header" numberOfLines={1} className="flex-1 text-ink text-xl font-semibold">
 					{t("Notifications")}

@@ -20,47 +20,15 @@ import {formatBytes} from '../../utils';
 import {useExplorerFiles} from '../../hooks/useExplorerFiles';
 import {i18n, useTranslation} from '../../../../i18n';
 
-// Cache for computed colors
-const colorCache = new Map<string, string>();
-
 // Gradient ID for folder bubbles
 const FOLDER_GRADIENT_ID = 'folder-accent-gradient';
 
 // Portal layer for fullscreen size view
 const SIZE_VIEW_LAYER_ID = 'size-view-layer';
 
-// Get computed color from Tailwind class
-function getTailwindColor(className: string): string {
-	if (colorCache.has(className)) {
-		return colorCache.get(className)!;
-	}
-
-	const div = document.createElement('div');
-	div.className = className;
-	div.style.display = 'none';
-	document.body.appendChild(div);
-	const color = getComputedStyle(div).backgroundColor;
-	document.body.removeChild(div);
-
-	colorCache.set(className, color);
-	return color;
-}
-
-// Get accent colors for gradient from CSS custom properties
-function getAccentColors(): {faint: string; base: string; deep: string} {
-	const root = document.documentElement;
-	const style = getComputedStyle(root);
-
-	// CSS variables store HSL values like "208, 100%, 57%"
-	const accentFaint = style.getPropertyValue('--color-accent-faint').trim();
-	const accent = style.getPropertyValue('--color-accent').trim();
-	const accentDeep = style.getPropertyValue('--color-accent-deep').trim();
-
-	return {
-		faint: accentFaint ? `hsl(${accentFaint})` : 'hsl(208, 100%, 64%)',
-		base: accent ? `hsl(${accent})` : 'hsl(208, 100%, 57%)',
-		deep: accentDeep ? `hsl(${accentDeep})` : 'hsl(208, 100%, 47%)'
-	};
+// Theme variable behind a background class, so bubbles follow theme changes
+function getThemeColor(className: string): string {
+	return `var(--color-${className.replace('bg-', '')})`;
 }
 
 function getFileColorClass(file: File): string {
@@ -110,7 +78,7 @@ function getFileColor(file: File): string {
 	if (file.kind === 'Directory') {
 		return `url(#${FOLDER_GRADIENT_ID})`;
 	}
-	return getTailwindColor(getFileColorClass(file));
+	return getThemeColor(getFileColorClass(file));
 }
 
 function getFileType(file: File): string {
@@ -501,7 +469,6 @@ export function SizeView() {
 
 			// Add gradient definition for folder bubbles
 			const defs = svg.append('defs');
-			const accentColors = getAccentColors();
 
 			const gradient = defs
 				.append('radialGradient')
@@ -514,17 +481,17 @@ export function SizeView() {
 			gradient
 				.append('stop')
 				.attr('offset', '0%')
-				.attr('stop-color', accentColors.faint);
+				.attr('stop-color', 'var(--color-accent-faint)');
 
 			gradient
 				.append('stop')
 				.attr('offset', '50%')
-				.attr('stop-color', accentColors.base);
+				.attr('stop-color', 'var(--color-accent)');
 
 			gradient
 				.append('stop')
 				.attr('offset', '100%')
-				.attr('stop-color', accentColors.deep);
+				.attr('stop-color', 'var(--color-accent-deep)');
 
 			g = svg.append('g');
 			gRef.current = g;
@@ -898,7 +865,7 @@ export function SizeView() {
 			.data((d) => [d])
 			.join('text')
 			.attr('text-anchor', 'middle')
-			.attr('fill', 'white')
+			.attr('fill', 'var(--color-ink)')
 			.attr('font-weight', '600')
 			.style('pointer-events', 'none');
 
@@ -989,7 +956,7 @@ export function SizeView() {
 		if (!svgRef.current) return;
 
 		const svg = d3.select(svgRef.current);
-		const accentColor = getTailwindColor('bg-accent');
+		const accentColor = getThemeColor('bg-accent');
 		const currentTransform = d3.zoomTransform(svgRef.current);
 		const scale = currentTransform.k;
 		const baseStrokeWidth = 4;

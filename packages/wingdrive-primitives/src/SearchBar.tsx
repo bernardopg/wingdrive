@@ -52,7 +52,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 				)}
 			>
 				<MagnifyingGlass
-					className="size-[18px] flex-shrink-0 text-ink-faint"
+					className="size-[18px] flex-shrink-0 text-symbol"
 					weight="bold"
 				/>
 				<input
@@ -64,7 +64,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 					placeholder={placeholder ?? labels.search}
 					className={clsx(
 						"min-w-0 flex-1 border-0 bg-transparent p-0 outline-none",
-						"text-xs font-medium text-sidebar-ink placeholder:text-sidebar-inkFaint",
+						"text-xs font-medium text-sidebar-ink placeholder:text-sidebar-ink-faint",
 						"focus:border-0 focus:outline-none focus:ring-0",
 					)}
 					{...props}
@@ -80,7 +80,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(
 						disabled={props.disabled || props.readOnly}
 						className="focus-visible:ring-2 focus-visible:ring-accent flex-shrink-0 rounded-full p-0.5 transition-colors hover:bg-sidebar-selected/40"
 					>
-						<X className="size-3 text-sidebar-inkDull" weight="bold" />
+						<X className="size-3 text-symbol" weight="bold" />
 					</button>
 				)}
 			</div>

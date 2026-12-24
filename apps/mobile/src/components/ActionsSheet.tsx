@@ -51,7 +51,7 @@ export function ActionsSheet({
 							>
 								<View className="w-6 items-center">{action.icon}</View>
 								<Text
-									className={`text-base ${action.destructive ? "text-red-500" : "text-ink"}`}
+									className={`text-base ${action.destructive ? "text-status-error" : "text-ink"}`}
 								>
 									{action.label}
 								</Text>

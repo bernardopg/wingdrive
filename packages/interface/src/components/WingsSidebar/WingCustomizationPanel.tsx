@@ -183,7 +183,7 @@ export function WingCustomizationPanel({
 									onClick={onClose}
 									className="p-1 rounded-md hover:bg-sidebar-selected/30 transition-colors"
 								>
-									<X size={14} className="text-sidebar-ink-dull" />
+									<X size={14} className="text-sidebar-symbol" />
 								</button>
 							</div>
 
@@ -212,7 +212,7 @@ export function WingCustomizationPanel({
 											onClick={() => setIsAddingGroup(true)}
 											className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-ink-dull hover:text-sidebar-ink hover:bg-sidebar-selected/30 transition-colors"
 										>
-											<Plus size={16} weight="bold" />
+											<Plus size={16} weight="bold" className="text-sidebar-symbol" />
 											<span>{t("groups.add")}</span>
 										</button>
 									) : (
@@ -266,7 +266,7 @@ export function WingCustomizationPanel({
 											<div className="flex gap-2">
 												<button
 													onClick={handleAddGroup}
-													className="flex-1 px-2 py-1 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors"
+													className="flex-1 px-2 py-1 rounded-md bg-accent text-accent-ink text-xs font-medium hover:bg-accent/90 transition-colors"
 												>
 															{t("common.add")}
 												</button>

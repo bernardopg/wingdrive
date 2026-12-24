@@ -53,7 +53,7 @@ export function PasteBar({
 				onPress={onPaste}
 				className={`min-h-12 justify-center px-4 rounded-lg ${disabled ? "bg-app-line" : "bg-accent"}`}
 			>
-				<NativeText className={`font-semibold ${disabled ? "text-ink-faint" : "text-white"}`}>
+				<NativeText className={`font-semibold ${disabled ? "text-ink-faint" : "text-accent-ink"}`}>
 					{t(pending ? "Pasting…" : "Paste")}
 				</NativeText>
 			</Pressable>

@@ -125,7 +125,7 @@ const { t } = useTranslation("dialogs");
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-app-line">
                   <div className="flex items-center gap-3">
-                    <DeviceMobile className="size-6 text-accent" weight="bold" />
+                    <DeviceMobile className="size-6 text-link" weight="bold" />
                     <div>
                       <Dialog.Title className="text-lg font-semibold text-ink">{peerName ? t("pairing.againTitle", { name: peerName }) : t("pairing.title")}</Dialog.Title>
                       <Dialog.Description className="text-xs text-ink-dull">{peerName ? t(isForgottenHere ? "pairing.callerDescription" : "pairing.againDescription", { name: peerName }) : t("pairing.description")}</Dialog.Description>
@@ -136,7 +136,7 @@ const { t } = useTranslation("dialogs");
                     aria-label={t("pairing.close")}
                     className="p-1.5 hover:bg-app-hover rounded-lg transition-colors"
                   >
-                    <X className="size-5 text-ink-dull" weight="bold" />
+                    <X className="size-5 text-symbol" weight="bold" />
                   </button>
                 </div>
 
@@ -147,7 +147,7 @@ const { t } = useTranslation("dialogs");
                     className={clsx(
                       "flex-1 px-6 py-3 text-sm font-medium transition-colors",
                       mode === "generate"
-                        ? "text-accent border-b-2 border-accent"
+                        ? "text-link border-b-2 border-accent"
                         : "text-ink-dull hover:text-ink"
                     )}
                   >
@@ -158,7 +158,7 @@ const { t } = useTranslation("dialogs");
                     className={clsx(
                       "flex-1 px-6 py-3 text-sm font-medium transition-colors",
                       mode === "join"
-                        ? "text-accent border-b-2 border-accent"
+                        ? "text-link border-b-2 border-accent"
                         : "text-ink-dull hover:text-ink"
                     )}
                   >
@@ -196,9 +196,9 @@ const { t } = useTranslation("dialogs");
                       animate={{ opacity: 1, y: 0 }}
                       className="flex items-center gap-3 p-4 bg-accent/10 border border-accent/30 rounded-lg"
                     >
-                      <Check className="size-5 text-accent" weight="bold" />
+                      <Check className="size-5 text-link" weight="bold" />
                       <div className="flex-1">
-                        <p className="text-sm font-medium text-accent">{t("pairing.success")}</p>
+                        <p className="text-sm font-medium text-link">{t("pairing.success")}</p>
                         <p className="text-xs text-ink-dull mt-0.5">
                           {joinPairing.data ? t("pairing.connectedTo", { name: joinPairing.data.device_name }) : t("pairing.devicePaired")}
                         </p>
@@ -242,7 +242,7 @@ function GenerateMode({
           <div className="space-y-4">
             <div className="flex items-start gap-3 p-4 bg-sidebar-box/40 rounded-lg border border-sidebar-line">
               <div className="size-10 rounded-full bg-accent/10 flex items-center justify-center shrink-0">
-                <QrCode className="size-5 text-accent" weight="bold" />
+                <QrCode className="size-5 text-link" weight="bold" />
               </div>
               <div className="flex-1">
                 <h3 className="text-sm font-medium text-ink">{t("pairing.howItWorks")}</h3>
@@ -261,7 +261,7 @@ function GenerateMode({
               "w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium transition-colors",
               isLoading
                 ? "bg-accent/50 cursor-not-allowed"
-                : "bg-accent hover:bg-accent/90 text-white"
+                : "bg-accent hover:bg-accent/90 text-accent-ink"
             )}
           >
             {isLoading && <ArrowsClockwise className="size-5 animate-spin" weight="bold" />}
@@ -294,7 +294,7 @@ function GenerateMode({
                   className="absolute top-2 right-2 p-2 bg-app-box hover:bg-app-hover border border-app-line rounded-md transition-colors"
                   title={t("pairing.copyCode")}
                 >
-                  <Copy className="size-4 text-ink-dull" weight="bold" />
+                  <Copy className="size-4 text-symbol" weight="bold" />
                 </button>
               </div>
             </div>
@@ -314,7 +314,7 @@ function GenerateMode({
                     className="absolute top-1.5 right-1.5 p-1.5 bg-app-box hover:bg-app-hover border border-app-line rounded-md transition-colors"
                     title={t("pairing.copyNodeId")}
                   >
-                    <Copy className="size-3 text-ink-dull" weight="bold" />
+                    <Copy className="size-3 text-symbol" weight="bold" />
                   </button>
                 </div>
                 <p className="text-xs text-ink-dull mt-1.5">
@@ -345,7 +345,7 @@ function GenerateMode({
               >
                 <span>{t("pairing.advanced")}</span>
                 <CaretDown
-                  className={clsx("size-3 transition-transform", showAdvanced && "rotate-180")}
+                  className={clsx("size-3 text-symbol transition-transform", showAdvanced && "rotate-180")}
                   weight="bold"
                 />
               </button>
@@ -367,7 +367,7 @@ function GenerateMode({
                             onClick={() => navigator.clipboard.writeText(generatePairing.data.session_id)}
                             className="p-1 hover:bg-app-hover rounded transition-colors"
                           >
-                            <Copy className="size-3 text-ink-dull" weight="bold" />
+                            <Copy className="size-3 text-symbol" weight="bold" />
                           </button>
                         </div>
                         <code className="text-xs text-ink font-mono break-all">
@@ -382,7 +382,7 @@ function GenerateMode({
                             onClick={copyQRJson}
                             className="p-1 hover:bg-app-hover rounded transition-colors"
                           >
-                            <Copy className="size-3 text-ink-dull" weight="bold" />
+                            <Copy className="size-3 text-symbol" weight="bold" />
                           </button>
                         </div>
                         <code className="text-xs text-ink font-mono break-all line-clamp-2">
@@ -414,10 +414,10 @@ function GenerateMode({
 
       {/* Error */}
       {generatePairing.isError && (
-        <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <Warning className="size-5 text-red-500 shrink-0 mt-0.5" weight="bold" />
+        <div className="flex items-start gap-2 p-3 bg-status-error/10 border border-status-error/30 rounded-lg">
+          <Warning className="size-5 text-status-error shrink-0 mt-0.5" weight="bold" />
           <div className="flex-1">
-            <p className="text-sm font-medium text-red-500">{t("pairing.generateFailed")}</p>
+            <p className="text-sm font-medium text-status-error">{t("pairing.generateFailed")}</p>
             <p className="text-xs text-ink-dull mt-0.5">{String(generatePairing.error)}</p>
           </div>
         </div>
@@ -446,7 +446,7 @@ function JoinMode({
         {/* Instructions */}
         <div className="flex items-start gap-3 p-4 bg-sidebar-box/40 rounded-lg border border-sidebar-line">
           <div className="size-10 rounded-full bg-accent/10 flex items-center justify-center shrink-0">
-            <QrCode className="size-5 text-accent" weight="bold" />
+            <QrCode className="size-5 text-link" weight="bold" />
           </div>
           <div className="flex-1">
             <h3 className="text-sm font-medium text-ink">{t("pairing.enterCode")}</h3>
@@ -534,8 +534,8 @@ function JoinMode({
               className={clsx(
                 "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-medium transition-colors",
                 isLoading || !joinCode.trim()
-                  ? "bg-accent/50 text-white/70 cursor-not-allowed"
-                  : "bg-accent hover:bg-accent/90 text-white"
+                  ? "bg-accent/50 text-accent-ink/70 cursor-not-allowed"
+                  : "bg-accent hover:bg-accent/90 text-accent-ink"
               )}
             >
               {isLoading && <ArrowsClockwise className="size-5 animate-spin" weight="bold" />}
@@ -547,10 +547,10 @@ function JoinMode({
 
       {/* Error */}
       {joinPairing.isError && (
-        <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <Warning className="size-5 text-red-500 shrink-0 mt-0.5" weight="bold" />
+        <div className="flex items-start gap-2 p-3 bg-status-error/10 border border-status-error/30 rounded-lg">
+          <Warning className="size-5 text-status-error shrink-0 mt-0.5" weight="bold" />
           <div className="flex-1">
-            <p className="text-sm font-medium text-red-500">{t("pairing.joinFailed")}</p>
+            <p className="text-sm font-medium text-status-error">{t("pairing.joinFailed")}</p>
             <p className="text-xs text-ink-dull mt-0.5">{String(joinPairing.error)}</p>
           </div>
         </div>

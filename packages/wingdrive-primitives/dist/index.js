@@ -61,11 +61,11 @@ var buttonStyles = cva(
           "border border-app-line/50 hover:border-app-line/70 focus:ring-1 focus:ring-accent"
         ],
         accent: [
-          "border-accent bg-accent text-white shadow-md shadow-app-shade/10 hover:brightness-110 focus:outline-none",
+          "border-accent bg-accent text-accent-ink shadow-md shadow-app-shade/10 hover:brightness-110 focus:outline-none",
           "focus:ring-1 focus:ring-accent focus:ring-offset-2 focus:ring-offset-app-selected"
         ],
         colored: [
-          "text-white shadow-sm hover:bg-opacity-90 active:bg-opacity-100"
+          "text-app shadow-sm hover:bg-opacity-90 active:bg-opacity-100"
         ],
         bare: ""
       },
@@ -142,7 +142,7 @@ var inputStyles = cva2(
         ]
       },
       error: {
-        true: "border-red-500 focus-within:border-red-500 focus-within:ring-red-400/30"
+        true: "border-status-error focus-within:border-status-error focus-within:ring-status-error/30"
       },
       size: inputSizes
     },
@@ -192,7 +192,7 @@ var Input = forwardRef2(
                   ),
                   children: isValidElement(icon) ? icon : createElement(icon, {
                     size: 18,
-                    className: "text-gray-350"
+                    className: "text-symbol"
                   })
                 }
               ),
@@ -310,7 +310,7 @@ import { forwardRef as forwardRef3, useId } from "react";
 import { jsx as jsx3, jsxs as jsxs2 } from "react/jsx-runtime";
 var styles = cva3(
   [
-    "form-check-input float-left mr-2 mt-1 size-4 appearance-none rounded-sm border border-gray-300 bg-white bg-contain bg-center bg-no-repeat align-top transition duration-200",
+    "form-check-input float-left mr-2 mt-1 size-4 appearance-none rounded-sm border border-app-line bg-app-input bg-contain bg-center bg-no-repeat align-top transition duration-200",
     "checked:border-accent checked:bg-accent checked:hover:bg-accent/80 focus-visible:ring-2 focus-visible:ring-accent"
   ],
   { variants: {} }
@@ -339,10 +339,10 @@ var RadixCheckbox = ({
     /* @__PURE__ */ jsx3(
       CheckboxPrimitive.Root,
       {
-        className: "flex size-[15px] shrink-0 items-center justify-center rounded-[4px] focus-visible:ring-2 focus-visible:ring-accent border border-gray-300/10 bg-app-selected radix-state-checked:bg-accent",
+        className: "flex size-[15px] shrink-0 items-center justify-center rounded-[4px] focus-visible:ring-2 focus-visible:ring-accent border border-app-line bg-app-selected radix-state-checked:bg-accent",
         ...props,
         id,
-        children: /* @__PURE__ */ jsx3(CheckboxPrimitive.Indicator, { className: "text-white", children: /* @__PURE__ */ jsx3(Check, { weight: "bold", size: 12 }) })
+        children: /* @__PURE__ */ jsx3(CheckboxPrimitive.Indicator, { className: "text-accent-ink", children: /* @__PURE__ */ jsx3(Check, { weight: "bold", size: 12 }) })
       }
     ),
     label && /* @__PURE__ */ jsx3(
@@ -385,7 +385,7 @@ var switchStyles = cva4(
 var thumbStyles = cva4(
   [
     "inline-block size-4 transition",
-    "rounded-full bg-white",
+    "rounded-full bg-ink-dull radix-state-checked:bg-accent-ink",
     "shadow-sm shadow-app-shade/40"
   ],
   {
@@ -478,7 +478,7 @@ var Item2 = ({ children, ...props }) => {
               "focus:outline-none focus:ring-0 focus:ring-offset-0 focus-visible:ring focus-visible:ring-accent focus-visible:ring-opacity-75 focus-visible:ring-offset-2"
             ),
             ...props,
-            children: /* @__PURE__ */ jsx6(RadioGroupPrimitive.Indicator, { className: "leading-0 absolute inset-0 flex items-center justify-center", children: /* @__PURE__ */ jsx6("div", { className: "size-1.5 rounded-full bg-white" }) })
+            children: /* @__PURE__ */ jsx6(RadioGroupPrimitive.Indicator, { className: "leading-0 absolute inset-0 flex items-center justify-center", children: /* @__PURE__ */ jsx6("div", { className: "size-1.5 rounded-full bg-accent-ink" }) })
           }
         ),
         /* @__PURE__ */ jsx6("label", { htmlFor: id, children })
@@ -502,7 +502,7 @@ function Loader(props) {
   return /* @__PURE__ */ jsx7(
     Puff,
     {
-      stroke: props.color || "#2599FF",
+      stroke: props.color || "var(--color-accent)",
       strokeOpacity: 4,
       strokeWidth: 5,
       speed: 1,
@@ -550,7 +550,7 @@ var Form = ({
   ) });
 };
 var errorStyles = cva5(
-  "flex justify-center gap-2 whitespace-normal break-words rounded border border-red-500/40 bg-red-800/40 px-3 py-2 text-white",
+  "flex justify-center gap-2 whitespace-normal break-words rounded border border-status-error/30 bg-status-error/10 px-3 py-2 text-status-error",
   {
     variants: {
       variant: {
@@ -750,7 +750,7 @@ function Dialog({
       size: "sm",
       variant: props.cancelDanger ? "colored" : "gray",
       onClick: typeof onCancelled === "function" ? onCancelled : void 0,
-      className: clsx6(props.cancelDanger && "border-red-500 bg-red-500"),
+      className: clsx6(props.cancelDanger && "border-status-error bg-status-error"),
       children: props.cancelLabel || labels.cancel
     }
   ) });
@@ -774,6 +774,7 @@ function Dialog({
       size: "sm",
       disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
       variant: props.ctaDanger ? "colored" : "accent",
+      className: clsx6(props.ctaDanger && "border-status-error bg-status-error"),
       onClick: (event) => submit(event),
       children: props.ctaLabel
     }
@@ -785,7 +786,7 @@ function Dialog({
         size: "sm",
         disabled: form.formState.isSubmitting || props.submitDisabled || disableCheck,
         variant: props.ctaDanger ? "colored" : "accent",
-        className: clsx6(props.ctaDanger && "border-red-500 bg-red-500"),
+        className: clsx6(props.ctaDanger && "border-status-error bg-status-error"),
         onClick: (event) => submit(event),
         children: props.ctaLabel
       }
@@ -926,7 +927,7 @@ var DialogContent = ({
       ...props,
       children: [
         children,
-        /* @__PURE__ */ jsxs6(RDialog.Close, { className: "absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-ink-dull", children: [
+        /* @__PURE__ */ jsxs6(RDialog.Close, { className: "absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-symbol", children: [
           /* @__PURE__ */ jsx9(X, { className: "size-4" }),
           /* @__PURE__ */ jsx9("span", { className: "sr-only", children: useControlLabels().close })
         ] })
@@ -1203,7 +1204,7 @@ var Item4 = forwardRef7(({ className, inset, ...props }, ref) => /* @__PURE__ */
     className: clsx10(
       "relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none",
       "text-menu-ink transition-colors",
-      "focus:bg-accent focus:text-white",
+      "focus:bg-accent focus:text-accent-ink",
       "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       inset && "pl-8",
       className
@@ -1219,7 +1220,7 @@ var CheckboxItem2 = forwardRef7(({ className, children, checked, ...props }, ref
     className: clsx10(
       "relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
       "text-menu-ink transition-colors",
-      "focus:bg-accent focus:text-white",
+      "focus:bg-accent focus:text-accent-ink",
       "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className
     ),
@@ -1239,7 +1240,7 @@ var RadioItem2 = forwardRef7(({ className, children, ...props }, ref) => /* @__P
     className: clsx10(
       "relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none",
       "text-menu-ink transition-colors",
-      "focus:bg-accent focus:text-white",
+      "focus:bg-accent focus:text-accent-ink",
       "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className
     ),
@@ -1279,8 +1280,8 @@ var SubTrigger2 = forwardRef7(({ className, inset, children, ...props }, ref) =>
     ref,
     className: clsx10(
       "flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none",
-      "text-menu-ink focus:bg-accent focus:text-white",
-      "data-[state=open]:bg-accent data-[state=open]:text-white",
+      "text-menu-ink focus:bg-accent focus:text-accent-ink",
+      "data-[state=open]:bg-accent data-[state=open]:text-accent-ink",
       inset && "pl-8",
       className
     ),
@@ -1427,19 +1428,18 @@ var contextMenuItemStyles = cva6(
   [
     "flex max-h-fit min-h-[26px] items-center space-x-2 overflow-hidden rounded px-2",
     "text-sm text-menu-ink",
-    "group-radix-highlighted:text-white",
     "group-radix-disabled:pointer-events-none group-radix-disabled:text-menu-ink/50",
-    "group-radix-state-open:bg-accent group-radix-state-open:text-white"
+    "group-radix-state-open:bg-accent group-radix-state-open:text-accent-ink"
   ],
   {
     variants: {
       variant: {
-        default: "group-radix-highlighted:bg-accent",
+        default: "group-radix-highlighted:bg-accent group-radix-highlighted:text-accent-ink",
         dull: "group-radix-highlighted:bg-app-selected/50 group-radix-highlighted:!text-menu-ink group-radix-state-open:bg-app-selected/50 group-radix-state-open:!text-ink",
         danger: [
-          "text-red-600 dark:text-red-400",
-          "group-radix-highlighted:text-white",
-          "group-radix-highlighted:bg-red-500"
+          "text-status-error",
+          "group-radix-highlighted:text-app",
+          "group-radix-highlighted:bg-status-error"
         ]
       }
     },
@@ -1511,13 +1511,13 @@ var ItemInternals = ({
   return /* @__PURE__ */ jsxs9(Fragment3, { children: [
     ItemIcon && /* @__PURE__ */ jsx14(ItemIcon, { size: 18, ...iconProps }),
     label && /* @__PURE__ */ jsx14("span", { className: "flex-1 truncate", children: label }),
-    keybind && /* @__PURE__ */ jsx14("span", { className: "text-xs font-medium group-radix-highlighted:text-white", children: keybind }),
+    keybind && /* @__PURE__ */ jsx14("span", { className: "text-xs font-medium", children: keybind }),
     rightArrow && /* @__PURE__ */ jsx14(
       CaretRight2,
       {
         weight: "fill",
         size: 12,
-        className: "text-menu-faint group-radix-highlighted:text-white group-radix-state-open:text-white"
+        className: "text-menu-faint group-radix-highlighted:text-accent-ink group-radix-state-open:text-accent-ink"
       }
     )
   ] });
@@ -1549,14 +1549,14 @@ var CaretDown = (props) => /* @__PURE__ */ jsxs10("svg", { width: "29", height: 
     "path",
     {
       d: "M0.214203 3.80705L4.02126 0L17.9805 13.9592L14.1734 17.7663L0.214203 3.80705Z",
-      fill: "#D9D9D9"
+      fill: "currentColor"
     }
   ),
   /* @__PURE__ */ jsx15(
     "path",
     {
       d: "M28.1356 3.80705L24.3286 0L10.3694 13.9592L14.1764 17.7663L28.1356 3.80705Z",
-      fill: "#D9D9D9"
+      fill: "currentColor"
     }
   )
 ] });
@@ -1569,7 +1569,7 @@ var itemStyles = cva7(
   {
     variants: {
       selected: {
-        true: "bg-accent text-white hover:!bg-accent",
+        true: "bg-accent text-accent-ink hover:!bg-accent",
         undefined: "hover:bg-sidebar-selected/40",
         false: "hover:bg-sidebar-selected/40"
       },
@@ -1635,7 +1635,7 @@ var Button2 = forwardRef8(
           /* @__PURE__ */ jsx15(
             CaretDown,
             {
-              className: "ml-2 w-[12px] shrink-0 translate-y-px text-ink-dull transition-transform ui-open:-translate-y-px ui-open:rotate-180 group-radix-state-open:-translate-y-px group-radix-state-open:rotate-180",
+              className: "ml-2 w-[12px] shrink-0 translate-y-px text-symbol transition-transform ui-open:-translate-y-px ui-open:rotate-180 group-radix-state-open:-translate-y-px group-radix-state-open:rotate-180",
               "aria-hidden": "true"
             }
           )
@@ -1762,7 +1762,7 @@ var Select = forwardRef9(
             }),
             children: [
               /* @__PURE__ */ jsx16("span", { className: "truncate", children: /* @__PURE__ */ jsx16(RS.Value, { placeholder: props.placeholder }) }),
-              /* @__PURE__ */ jsx16(RS.Icon, { className: "ml-2", children: /* @__PURE__ */ jsx16(ChevronDouble, { className: "text-ink-dull" }) })
+              /* @__PURE__ */ jsx16(RS.Icon, { className: "ml-2", children: /* @__PURE__ */ jsx16(ChevronDouble, { className: "text-symbol" }) })
             ]
           }
         ),
@@ -1779,7 +1779,7 @@ function SelectOption(props) {
       defaultChecked: props.default,
       className: clsx13(
         "relative flex h-6 cursor-pointer select-none items-center rounded pl-6 pr-3",
-        "text-sm text-ink radix-highlighted:text-white",
+        "text-sm text-ink radix-highlighted:text-accent-ink",
         "focus:outline-none radix-disabled:opacity-50 radix-highlighted:bg-accent"
       ),
       children: [
@@ -1931,7 +1931,7 @@ var selectPillStyles = cva9(
           "hover:bg-app-box hover:text-ink"
         ],
         sidebar: [
-          "border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-inkDull backdrop-blur-xl",
+          "border-sidebar-line/30 bg-sidebar-box/20 text-sidebar-ink-dull backdrop-blur-xl",
           "hover:bg-sidebar-box/30 hover:text-sidebar-ink"
         ],
         ghost: [
@@ -1961,7 +1961,7 @@ var SelectPill = forwardRef10(
       ...props,
       children: [
         /* @__PURE__ */ jsx17("span", { className: "flex flex-1 items-center gap-1.5 truncate text-left", children }),
-        !hideCaret && /* @__PURE__ */ jsx17(CaretDown2, { className: "size-3 shrink-0", weight: "bold" })
+        !hideCaret && /* @__PURE__ */ jsx17(CaretDown2, { className: clsx14("size-3 shrink-0", variant === "sidebar" ? "text-sidebar-symbol" : "text-symbol"), weight: "bold" })
       ]
     }
   )
@@ -2017,9 +2017,9 @@ var ToastComponent = forwardRef11(
           size: 16,
           weight: "fill",
           className: clsx15(
-            type === "success" && "text-green-500",
-            type === "error" && "text-red-500",
-            type === "warning" && "text-yellow-500"
+            type === "success" && "text-status-success",
+            type === "error" && "text-status-error",
+            type === "warning" && "text-status-warning"
           )
         }
       );
@@ -2313,15 +2313,15 @@ var CircularProgress = ({
   cut: _cut = 0,
   rotate = -90,
   strokeWidth = 20,
-  strokeColor = "indianred",
+  strokeColor = "var(--color-accent)",
   fillColor = "none",
   strokeLinecap = "round",
   transition = ".3s ease",
   pointerRadius = 0,
   pointerStrokeWidth = 20,
-  pointerStrokeColor = "indianred",
-  pointerFillColor = "white",
-  trackStrokeColor = "#e6e6e6",
+  pointerStrokeColor = "var(--color-accent)",
+  pointerFillColor = "var(--color-accent-ink)",
+  trackStrokeColor = "var(--color-app-line)",
   trackStrokeWidth = 20,
   trackStrokeLinecap = "round",
   trackTransition = ".3s ease",
@@ -2463,7 +2463,7 @@ var SearchBar = forwardRef12(
           /* @__PURE__ */ jsx22(
             MagnifyingGlass2,
             {
-              className: "size-[18px] flex-shrink-0 text-ink-faint",
+              className: "size-[18px] flex-shrink-0 text-symbol",
               weight: "bold"
             }
           ),
@@ -2478,7 +2478,7 @@ var SearchBar = forwardRef12(
               placeholder: placeholder ?? labels.search,
               className: clsx18(
                 "min-w-0 flex-1 border-0 bg-transparent p-0 outline-none",
-                "text-xs font-medium text-sidebar-ink placeholder:text-sidebar-inkFaint",
+                "text-xs font-medium text-sidebar-ink placeholder:text-sidebar-ink-faint",
                 "focus:border-0 focus:outline-none focus:ring-0"
               ),
               ...props
@@ -2495,7 +2495,7 @@ var SearchBar = forwardRef12(
               "aria-label": labels.clear,
               disabled: props.disabled || props.readOnly,
               className: "focus-visible:ring-2 focus-visible:ring-accent flex-shrink-0 rounded-full p-0.5 transition-colors hover:bg-sidebar-selected/40",
-              children: /* @__PURE__ */ jsx22(X3, { className: "size-3 text-sidebar-inkDull", weight: "bold" })
+              children: /* @__PURE__ */ jsx22(X3, { className: "size-3 text-symbol", weight: "bold" })
             }
           )
         ]
@@ -2541,20 +2541,29 @@ var circleButtonStyles = cva10(
   {
     variants: {
       variant: {
-        default: "bg-app-overlay/80 text-sidebar-inkDull hover:bg-app-box hover:text-sidebar-ink",
-        active: "bg-app-overlay text-sidebar-ink",
-        accent: "border-accent/30 bg-accent/20 text-accent",
-        solid: "border-app-line bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink"
+        default: "bg-app-overlay/80 hover:bg-app-box hover:text-sidebar-ink",
+        active: "bg-app-overlay",
+        accent: "border-accent/30 bg-accent/20 text-link",
+        solid: "border-app-line bg-app-box hover:bg-app-hover hover:text-ink"
       },
       size: {
         sm: "h-7 w-7",
         md: "h-8 w-8",
         lg: "h-9 w-9"
-      }
+      },
+      labeled: { true: "", false: "" }
     },
+    compoundVariants: [
+      { variant: "default", labeled: true, class: "text-sidebar-ink-dull" },
+      { variant: "active", labeled: true, class: "text-sidebar-ink" },
+      { variant: "solid", labeled: true, class: "text-ink-dull" },
+      { variant: ["default", "solid"], labeled: false, class: "text-symbol" },
+      { variant: "active", labeled: false, class: "text-symbol-active" }
+    ],
     defaultVariants: {
       variant: "default",
-      size: "md"
+      size: "md",
+      labeled: false
     }
   }
 );
@@ -2578,7 +2587,8 @@ var CircleButton = forwardRef13(
         className: clsx20(
           circleButtonStyles({
             variant: resolvedVariant,
-            size
+            size,
+            labeled: Boolean(children)
           }),
           children && "w-auto gap-2 px-3",
           className
@@ -2774,7 +2784,7 @@ import { Fragment as Fragment6, jsx as jsx27, jsxs as jsxs19 } from "react/jsx-r
 var shinyButtonVariants = cva11(
   [
     "focus-visible:ring-2 focus-visible:ring-accent noise with-rounded-2px-border-images inline-flex flex-row items-center justify-center gap-x-2 overflow-hidden",
-    "bg-gradient-to-b from-[#42B2FD] to-[#0078F0] [--border-image:linear-gradient(to_bottom,hsl(200_100%_77%/100%),hsl(200_0%_100%/5%)75%)]",
+    "bg-accent [--border-image:linear-gradient(to_bottom,var(--color-accent-faint),transparent_75%)]",
     "will-change-transform will-change-[box-shadow]",
     "transition-[box-shadow,filter,transform] duration-200 ease-out",
     "cursor-pointer"
@@ -2786,8 +2796,8 @@ var shinyButtonVariants = cva11(
         small: "rounded-xl px-3 py-1.5 text-sm"
       },
       glow: {
-        lg: "shadow-[0_0px_2.5rem_hsl(207_100%_65%/50%)] hover:shadow-[0_0px_3.5rem_hsl(207_100%_65%/70%)] hover:brightness-105",
-        sm: "shadow-[0_0.125rem_1.25rem_hsl(207_50%_65%/50%)] hover:shadow-[0_0.25rem_2rem_hsl(207_50%_65%/70%)] hover:brightness-105",
+        lg: "shadow-[0_0px_2.5rem_color-mix(in_srgb,var(--color-accent)_50%,transparent)] hover:shadow-[0_0px_3.5rem_color-mix(in_srgb,var(--color-accent)_70%,transparent)] hover:brightness-105",
+        sm: "shadow-[0_0.125rem_1.25rem_color-mix(in_srgb,var(--color-accent)_50%,transparent)] hover:shadow-[0_0.25rem_2rem_color-mix(in_srgb,var(--color-accent)_70%,transparent)] hover:brightness-105",
         none: ""
       }
     },
@@ -2829,14 +2839,15 @@ function ShinyButton({
               /* @__PURE__ */ jsx27(
                 "stop",
                 {
-                  stopColor: "hsl(0 100% 100% / 100%)",
+                  stopColor: "var(--color-accent-ink)",
                   offset: "0%"
                 }
               ),
               /* @__PURE__ */ jsx27(
                 "stop",
                 {
-                  stopColor: "hsl(0 100% 100% / 70%)",
+                  stopColor: "var(--color-accent-ink)",
+                  stopOpacity: 0.7,
                   offset: "100%"
                 }
               )
@@ -2849,7 +2860,7 @@ function ShinyButton({
       "span",
       {
         className: clsx23(
-          "text-center font-sans font-semibold leading-normal text-white drop-shadow-md will-change-transform",
+          "text-center font-sans font-semibold leading-normal text-accent-ink will-change-transform",
           size === "small" ? "text-sm" : "text-base"
         ),
         children
@@ -2904,7 +2915,7 @@ function ShinyToggle({
               motion2.div,
               {
                 layoutId: "shinyToggleActive",
-                className: "absolute inset-0 rounded-full border-2 border-[#42B2FD]/40 bg-gradient-to-b from-[#42B2FD]/80 to-[#0078F0]/80 shadow-[0_0_0.75rem_hsl(207_100%_65%/30%)]",
+                className: "absolute inset-0 rounded-full border-2 border-accent-faint/40 bg-accent shadow-[0_0_0.75rem_color-mix(in_srgb,var(--color-accent)_30%,transparent)]",
                 transition: {
                   type: "spring",
                   bounce: 0.2,
@@ -2915,7 +2926,7 @@ function ShinyToggle({
             /* @__PURE__ */ jsxs20(
               "span",
               {
-                className: `relative ${value === option.value ? "text-white" : "text-ink-dull"}`,
+                className: `relative ${value === option.value ? "text-accent-ink" : "text-ink-dull"}`,
                 children: [
                   option.label,
                   option.count !== void 0 && ` (${option.count})`
@@ -2940,8 +2951,8 @@ var infoBannerStyles = cva12(
       variant: {
         info: "border-accent/30 bg-accent/10",
         gray: "border-app-line/20 bg-app-box/10",
-        warning: "border-yellow-500/30 bg-yellow-500/10",
-        danger: "border-red-500/30 bg-red-500/10"
+        warning: "border-status-warning/30 bg-status-warning/10",
+        danger: "border-status-error/30 bg-status-error/10"
       }
     },
     defaultVariants: {
@@ -2952,10 +2963,10 @@ var infoBannerStyles = cva12(
 var infoBannerIconStyles = cva12("mt-0.5", {
   variants: {
     variant: {
-      info: "text-accent",
-      gray: "text-ink-dull",
-      warning: "text-yellow-500",
-      danger: "text-red-500"
+      info: "text-link",
+      gray: "text-symbol",
+      warning: "text-status-warning",
+      danger: "text-status-error"
     }
   },
   defaultVariants: {
@@ -3264,7 +3275,7 @@ var WingItem = forwardRef16(
         onContextMenu,
         className: clsx27(
           "focus-visible:ring-2 focus-visible:ring-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors relative cursor-default",
-          active ? "bg-sidebar-selected/30 text-sidebar-ink" : "text-sidebar-inkDull",
+          active ? "bg-sidebar-selected/30 text-sidebar-ink" : "text-sidebar-ink-dull",
           className
         ),
         children: [
@@ -3274,7 +3285,7 @@ var WingItem = forwardRef16(
               className: "size-4 shrink-0 rounded-full",
               style: { backgroundColor: color }
             }
-          ) : isImageUrl ? /* @__PURE__ */ jsx32("img", { src: icon, alt: "", width: 16, height: 16, className: "size-4 shrink-0" }) : Icon2 && /* @__PURE__ */ jsx32("span", { className: "shrink-0", children: /* @__PURE__ */ jsx32(Icon2, { size: 16, weight: "bold" }) }),
+          ) : isImageUrl ? /* @__PURE__ */ jsx32("img", { src: icon, alt: "", width: 16, height: 16, className: "size-4 shrink-0" }) : Icon2 && /* @__PURE__ */ jsx32("span", { className: clsx27("shrink-0", active ? "text-symbol-active" : "text-sidebar-symbol"), children: /* @__PURE__ */ jsx32(Icon2, { size: 16, weight: "bold" }) }),
           /* @__PURE__ */ jsx32("span", { className: "flex-1 truncate text-left", children: label }),
           right
         ]
@@ -3295,7 +3306,7 @@ var badgeVariants = cva13(
         default: "border border-app-line bg-app-button text-ink-dull",
         secondary: "border-transparent bg-app-box text-ink-dull",
         outline: "border-app-line text-ink-dull",
-        accent: "border-transparent bg-accent/10 text-accent",
+        accent: "border-transparent bg-accent/10 text-link",
         success: "border-transparent bg-status-success/10 text-status-success",
         warning: "border-transparent bg-status-warning/10 text-status-warning",
         error: "border-transparent bg-status-error/10 text-status-error",
@@ -3335,7 +3346,7 @@ var bannerVariants = cva14(
   {
     variants: {
       variant: {
-        default: "border-accent/20 bg-accent/10 text-accent",
+        default: "border-accent/20 bg-accent/10 text-link",
         info: "border-status-info/20 bg-status-info/10 text-status-info",
         success: "border-status-success/20 bg-status-success/10 text-status-success",
         warning: "border-status-warning/20 bg-status-warning/10 text-status-warning",
@@ -3422,7 +3433,7 @@ var ToggleGroup = forwardRef18(
               option.className
             ),
             children: [
-              option.icon && /* @__PURE__ */ jsx35(option.icon, { className: "size-4" }),
+              option.icon && /* @__PURE__ */ jsx35(option.icon, { className: clsx30("size-4", option.value === value ? "text-symbol-active" : "text-symbol") }),
               option.label
             ]
           },
@@ -3670,7 +3681,7 @@ var FilterButton = forwardRef21(
         "aria-pressed": active,
         className: clsx33(
           "inline-flex items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:ring-accent transition-colors",
-          active ? "bg-accent text-white" : "bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink",
+          active ? "bg-accent text-accent-ink" : "bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink",
           className
         ),
         ...props,
@@ -3751,7 +3762,7 @@ var SelectTriggerButton = forwardRef23(({ className, children, placeholder, ...p
       ...props,
       children: [
         /* @__PURE__ */ jsx40("span", { className: "flex-1 truncate text-left", children: children || placeholder }),
-        /* @__PURE__ */ jsx40(CaretDown3, { className: "size-3.5 shrink-0", weight: "bold" })
+        /* @__PURE__ */ jsx40(CaretDown3, { className: "size-3.5 shrink-0 text-symbol", weight: "bold" })
       ]
     }
   );

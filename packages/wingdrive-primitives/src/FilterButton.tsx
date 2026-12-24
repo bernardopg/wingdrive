@@ -16,7 +16,7 @@ const FilterButton = forwardRef<HTMLButtonElement, FilterButtonProps>(
         className={clsx(
           'inline-flex items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium focus-visible:ring-2 focus-visible:ring-accent transition-colors',
           active
-            ? 'bg-accent text-white'
+            ? 'bg-accent text-accent-ink'
             : 'bg-app-box text-ink-dull hover:bg-app-hover hover:text-ink',
           className
         )}

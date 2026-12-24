@@ -1363,7 +1363,7 @@ impl LibraryManager {
 			uuid: Set(wing_id),
 			name: Set("All Devices".to_string()),
 			icon: Set("Planet".to_string()),
-			color: Set("#3B82F6".to_string()),
+			color: Set("#8B5CF6".to_string()),
 			order: Set(0),
 			created_at: Set(now.into()),
 			updated_at: Set(now.into()),

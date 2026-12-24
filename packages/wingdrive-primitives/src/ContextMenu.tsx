@@ -125,19 +125,18 @@ const contextMenuItemStyles = cva(
 	[
 		"flex max-h-fit min-h-[26px] items-center space-x-2 overflow-hidden rounded px-2",
 		"text-sm text-menu-ink",
-		"group-radix-highlighted:text-white",
 		"group-radix-disabled:pointer-events-none group-radix-disabled:text-menu-ink/50",
-		"group-radix-state-open:bg-accent group-radix-state-open:text-white",
+		"group-radix-state-open:bg-accent group-radix-state-open:text-accent-ink",
 	],
 	{
 		variants: {
 			variant: {
-				default: "group-radix-highlighted:bg-accent",
+				default: "group-radix-highlighted:bg-accent group-radix-highlighted:text-accent-ink",
 				dull: "group-radix-highlighted:bg-app-selected/50 group-radix-highlighted:!text-menu-ink group-radix-state-open:bg-app-selected/50 group-radix-state-open:!text-ink",
 				danger: [
-					"text-red-600 dark:text-red-400",
-					"group-radix-highlighted:text-white",
-					"group-radix-highlighted:bg-red-500",
+					"text-status-error",
+					"group-radix-highlighted:text-app",
+					"group-radix-highlighted:bg-status-error",
 				],
 			},
 		},
@@ -248,7 +247,7 @@ const ItemInternals = ({
 			{label && <span className="flex-1 truncate">{label}</span>}
 
 			{keybind && (
-				<span className="text-xs font-medium group-radix-highlighted:text-white">
+				<span className="text-xs font-medium">
 					{keybind}
 				</span>
 			)}
@@ -256,7 +255,7 @@ const ItemInternals = ({
 				<CaretRight
 					weight="fill"
 					size={12}
-					className="text-menu-faint group-radix-highlighted:text-white group-radix-state-open:text-white"
+					className="text-menu-faint group-radix-highlighted:text-accent-ink group-radix-state-open:text-accent-ink"
 				/>
 			)}
 		</>

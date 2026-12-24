@@ -37,7 +37,7 @@ export function StorageAccessCard() {
 			</Text>
 			<View className="flex-row">
 				<Button variant="accent" onPress={openSettings}>
-					<Text className="text-white font-medium">Open settings</Text>
+					<Text className="text-accent-ink font-medium">Open settings</Text>
 				</Button>
 			</View>
 		</Card>

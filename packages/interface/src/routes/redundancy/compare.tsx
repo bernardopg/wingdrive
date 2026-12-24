@@ -181,7 +181,7 @@ export function CompareVolumes() {
 						</select>
 						<ArrowsLeftRight
 							size={16}
-							className="flex-shrink-0 text-ink-dull"
+							className="flex-shrink-0 text-symbol"
 						/>
 						<select
 							value={volumeB ?? ""}
@@ -227,7 +227,7 @@ export function CompareVolumes() {
 				<div className="flex-1 overflow-hidden">
 					{!hasBoth ? (
 						<div className="flex flex-col items-center justify-center gap-2 py-16 text-ink-dull">
-							<ShieldCheck size={48} weight="thin" />
+							<ShieldCheck size={48} weight="thin" className="text-symbol" />
 							<span className="text-sm">
 								{t("redundancy.selectTwoVolumes")}
 							</span>
@@ -254,7 +254,7 @@ function ModeButton({
 		<button
 			onClick={onClick}
 			className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-				active ? "bg-accent text-white" : "text-ink-dull hover:text-ink"
+				active ? "bg-accent text-accent-ink" : "text-ink-dull hover:text-ink"
 			}`}
 		>
 			{label}

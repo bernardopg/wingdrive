@@ -2653,6 +2653,7 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 		windows::close_focused_explorer,
 		appearance::sync_appearance,
 		appearance::appearance_sync,
+		appearance::save_text_file,
 		file_opening::get_apps_for_paths,
 		file_opening::open_path_default,
 		file_opening::open_path_with_app,

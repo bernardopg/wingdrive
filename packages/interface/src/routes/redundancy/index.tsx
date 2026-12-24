@@ -164,7 +164,7 @@ export function RedundancyDashboard() {
 							</div>
 							<ArrowRight
 								size={16}
-								className="flex-shrink-0 text-ink-dull"
+								className="flex-shrink-0 text-symbol"
 							/>
 						</button>
 					</div>

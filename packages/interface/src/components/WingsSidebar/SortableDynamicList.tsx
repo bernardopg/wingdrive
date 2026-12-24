@@ -39,8 +39,8 @@ function DynamicRow({groupId, itemId, ids, label, children}: {
 			<div className="min-w-0 flex-1">{children}</div>
 			<button ref={setActivatorNodeRef} type="button" {...attributes} {...listeners}
 				aria-label={t('sidebar.reorderItem', {name: label})}
-				className="cursor-grab rounded-md p-1 text-sidebar-ink-faint opacity-50 transition-opacity hover:text-sidebar-ink hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing">
-				<DotsSixVertical size={14} aria-hidden="true" />
+				className="group/icon cursor-grab rounded-md p-1 opacity-50 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing">
+				<DotsSixVertical size={14} className="text-sidebar-symbol group-hover/icon:text-sidebar-ink" aria-hidden="true" />
 			</button>
 		</div>
 	);

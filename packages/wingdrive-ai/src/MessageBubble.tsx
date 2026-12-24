@@ -30,7 +30,7 @@ export function MessageBubble({
 				className={clsx(
 					'max-w-[80%] rounded-2xl text-sm leading-6',
 					isUser
-						? 'bg-accent px-4 py-1 text-white'
+						? 'bg-accent px-4 py-1 text-accent-ink'
 						: 'text-ink border border-none bg-transparent'
 				)}
 			>

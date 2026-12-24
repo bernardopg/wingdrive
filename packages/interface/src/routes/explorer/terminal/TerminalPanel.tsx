@@ -234,11 +234,11 @@ export default function TerminalPanel({
 			/>
 			<div className="flex h-9 shrink-0 items-center justify-between border-b border-app-line bg-app-box/50 px-3">
 				<div className="flex items-center gap-2 text-xs font-medium text-ink-dull">
-					<TerminalWindow size={15} aria-hidden="true" />
+					<TerminalWindow size={15} className="text-symbol" aria-hidden="true" />
 					<span>{t('terminal.label')}</span>
 				</div>
-				<button type="button" onClick={onHide} aria-label={t('contextMenu.hideTerminalPanel')} title={t('contextMenu.hideTerminalPanel')} className="rounded-md p-1 text-ink-dull transition-colors hover:bg-app-box hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-					<X size={14} aria-hidden="true" />
+				<button type="button" onClick={onHide} aria-label={t('contextMenu.hideTerminalPanel')} title={t('contextMenu.hideTerminalPanel')} className="group/button rounded-md p-1 text-ink-dull transition-colors hover:bg-app-box hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+					<X size={14} className="text-symbol group-hover/button:text-ink" aria-hidden="true" />
 				</button>
 			</div>
 			<div

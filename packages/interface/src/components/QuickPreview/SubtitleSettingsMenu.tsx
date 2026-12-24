@@ -95,7 +95,7 @@ const { t } = useTranslation('inspector');
 										}
 										className={`flex-1 rounded-md px-3 py-2 text-sm transition-colors ${
 											settings.position === 'bottom'
-												? 'bg-accent text-white'
+												? 'bg-accent text-accent-ink'
 												: 'bg-sidebar-line/50 text-ink-dull hover:bg-sidebar-line'
 										}`}
 									>
@@ -110,7 +110,7 @@ const { t } = useTranslation('inspector');
 										}
 										className={`flex-1 rounded-md px-3 py-2 text-sm transition-colors ${
 											settings.position === 'top'
-												? 'bg-accent text-white'
+												? 'bg-accent text-accent-ink'
 												: 'bg-sidebar-line/50 text-ink-dull hover:bg-sidebar-line'
 										}`}
 									>

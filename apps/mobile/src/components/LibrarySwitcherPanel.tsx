@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useSidebarStore } from "../stores";
 import { QueryError } from "./QueryError";
 import { displayName } from "../utils/defaultNames";
+import { colors } from "../theme/colors";
 
 interface LibrarySwitcherPanelProps {
 	isOpen: boolean;
@@ -154,7 +155,7 @@ export function LibrarySwitcherPanel({
 										className={`p-4 rounded-lg border ${
 											currentLibraryId === lib.id
 												? "bg-accent/10 border-accent/30"
-												: "bg-app-darkBox border-app-line"
+												: "bg-app-dark-box border-app-line"
 										}`}
 									>
 										<Pressable
@@ -169,7 +170,7 @@ export function LibrarySwitcherPanel({
 														className={`font-semibold text-base ${
 															currentLibraryId ===
 															lib.id
-																? "text-accent"
+																? "text-link"
 																: "text-ink"
 														}`}
 													>
@@ -181,7 +182,7 @@ export function LibrarySwitcherPanel({
 													</Text>
 													{currentLibraryId ===
 														lib.id && (
-														<Text className="text-xs text-accent mt-1">
+														<Text className="text-xs text-link mt-1">
 															✓ Currently active
 														</Text>
 													)}
@@ -196,7 +197,7 @@ export function LibrarySwitcherPanel({
 														}
 														className="p-2 active:bg-app-hover rounded-lg ml-2"
 													>
-														<Text className="text-red-500 text-lg">
+														<Text className="text-status-error text-lg">
 															🗑
 														</Text>
 													</Pressable>
@@ -213,13 +214,13 @@ export function LibrarySwitcherPanel({
 								onPress={() => setShowCreateForm(true)}
 								className="flex-row items-center justify-center gap-2 p-4 border-2 border-dashed border-accent rounded-lg bg-accent/5 active:bg-accent/10"
 							>
-								<Text className="text-accent text-xl">+</Text>
-								<Text className="text-accent font-medium">
+								<Text className="text-link text-xl">+</Text>
+								<Text className="text-link font-medium">
 									Create New Library
 								</Text>
 							</Pressable>
 						) : (
-							<View className="p-4 bg-app-darkBox border border-app-line rounded-lg gap-4">
+							<View className="p-4 bg-app-dark-box border border-app-line rounded-lg gap-4">
 								<View>
 									<Text className="text-sm font-medium text-ink mb-2">
 										Library Name
@@ -228,7 +229,7 @@ export function LibrarySwitcherPanel({
 										value={newLibraryName}
 										onChangeText={setNewLibraryName}
 										placeholder={t("My Photos")}
-										placeholderTextColor="hsl(235, 10%, 55%)"
+										placeholderTextColor={colors.ink.faint}
 										className="px-4 py-3 bg-sidebar-box border border-sidebar-line rounded-lg text-ink"
 										autoFocus
 									/>
@@ -262,10 +263,10 @@ export function LibrarySwitcherPanel({
 										{createLibrary.isPending && (
 											<ActivityIndicator
 												size="small"
-												color="white"
+												color={colors.accent.ink}
 											/>
 										)}
-										<Text className="text-white font-medium">
+										<Text className="text-accent-ink font-medium">
 											{createLibrary.isPending
 												? "Creating..."
 												: "Create"}

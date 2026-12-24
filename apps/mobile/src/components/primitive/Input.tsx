@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import React, { forwardRef, useState } from "react";
 import { TextInputProps, TextInput, View, Pressable, type TextInputInstance } from "react-native";
 import { cn } from "~/utils/cn";
+import { colors } from "../../theme/colors";
 
 const input = cva("rounded-lg border text-ink bg-app-box", {
 	variants: {
@@ -39,8 +40,8 @@ export const Input = forwardRef<TextInputInstance, InputProps>(
 			<TextInput
 				ref={ref}
 				editable={editable ?? !disabled}
-				cursorColor="hsl(220, 90%, 56%)" // accent color
-				placeholderTextColor="hsl(235, 10%, 55%)" // ink-faint
+				cursorColor={colors.accent.DEFAULT}
+				placeholderTextColor={colors.ink.faint}
 				style={[style, { fontSize, lineHeight }]}
 				className={cn(input({ variant, size, disabled }), className)}
 				{...props}
@@ -76,8 +77,8 @@ export const PasswordInput = forwardRef<TextInputInstance, PasswordInputProps>(
 					secureTextEntry={!showPassword}
 					autoCorrect={false}
 					autoCapitalize="none"
-					cursorColor="hsl(220, 90%, 56%)" // accent color
-					placeholderTextColor="hsl(235, 10%, 55%)" // ink-faint
+					cursorColor={colors.accent.DEFAULT}
+					placeholderTextColor={colors.ink.faint}
 					style={[style, { fontSize, lineHeight }]}
 					className={cn(input({ variant, size, disabled }), "pr-12", className)}
 					{...props}

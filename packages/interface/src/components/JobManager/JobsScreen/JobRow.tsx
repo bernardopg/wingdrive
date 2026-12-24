@@ -151,13 +151,13 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 						className={clsx(
 							"inline-flex items-center px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap",
 							job.status === "running" &&
-								"bg-accent/10 text-accent",
+								"bg-accent/10 text-link",
 							job.status === "completed" &&
 								"bg-app-line/30 text-ink-dull",
 							job.status === "failed" &&
-								"bg-red-500/10 text-red-500",
+								"bg-status-error/10 text-status-error",
 							job.status === "paused" &&
-								"bg-yellow-500/10 text-yellow-500",
+								"bg-status-warning/10 text-status-warning",
 							job.status === "queued" &&
 								"bg-app-line/20 text-ink-dull",
 						)}
@@ -186,10 +186,10 @@ export function JobRow({ job, onPause, onResume, onCancel }: JobRowProps) {
 					{canCancel && (
 						<button
 							onClick={handleCancel}
-							className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-app-box hover:bg-red-500 transition-colors"
+							className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-app-box hover:bg-status-error transition-colors"
 							title={t("jobs.cancel")}
 						>
-							<X size={12} weight="bold" className="text-ink hover:text-white" />
+							<X size={12} weight="bold" className="text-ink hover:text-app" />
 						</button>
 					)}
 				</div>

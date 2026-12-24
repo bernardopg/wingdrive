@@ -130,9 +130,9 @@ const ToastComponent = forwardRef<HTMLDivElement, ToastProps>(
 					size={16}
 					weight="fill"
 					className={clsx(
-						type === "success" && "text-green-500",
-						type === "error" && "text-red-500",
-						type === "warning" && "text-yellow-500",
+						type === "success" && "text-status-success",
+						type === "error" && "text-status-error",
+						type === "warning" && "text-status-warning",
 					)}
 				/>
 			);

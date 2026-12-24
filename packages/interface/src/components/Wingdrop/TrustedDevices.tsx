@@ -24,7 +24,7 @@ export function TrustedDevices() {
 				</p>
 				<button
 					type="button"
-					className="text-accent focus-visible:ring-accent mt-1 rounded underline outline-none focus-visible:ring-2"
+					className="text-link focus-visible:ring-accent mt-1 rounded underline outline-none focus-visible:ring-2"
 					onClick={() => void refetch()}
 				>
 					{t('wingdrop.trust.retry')}

@@ -36,6 +36,13 @@ const lightByDarkUrl = new Map<string, string>(
 		]),
 );
 
+const nameByUrl = new Map<string, string>(
+	Object.entries(icons).map(([name, url]) => [url as string, name]),
+);
+
+/** The name of an icon image, such as `Folder_Light`, or undefined for any other URL. */
+export const iconNameOf = (url: string) => nameByUrl.get(url);
+
 /** The light-theme variant of an icon URL, or the URL itself when none exists. */
 export const toLightIcon = (url: string) => lightByDarkUrl.get(url) ?? url;
 

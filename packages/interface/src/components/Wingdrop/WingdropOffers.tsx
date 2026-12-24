@@ -254,7 +254,7 @@ function WingdropOfferDialog(props: UseDialogProps & {offer: WingdropOffer}) {
 			dialog={dialog}
 			form={form}
 			title={t('wingdrop.title', {name: offer.from_device_name})}
-			icon={<PaperPlaneTilt size={20} weight="fill" className="text-accent" />}
+			icon={<PaperPlaneTilt size={20} weight="fill" className="text-link" />}
 			ctaLabel={t('wingdrop.accept')}
 			closeLabel={t('wingdrop.decline')}
 			onSubmit={form.handleSubmit(async () => {

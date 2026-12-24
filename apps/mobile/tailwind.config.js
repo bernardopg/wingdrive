@@ -1,28 +1,15 @@
-const sharedColors = require('@wingdrive/tokens/raw-colors');
+const colors = require('@wingdrive/tokens/raw-colors');
 
-/**
- * Convert shared color format (HSL string) to NativeWind format (hsl() function)
- * Shared: '235, 15%, 13%'
- * NativeWind: 'hsl(235, 15%, 13%)'
- *
- * Also converts camelCase keys to kebab-case for NativeWind compatibility
- */
-function toHSL(colorValue) {
-	if (typeof colorValue === 'string') {
-		return `hsl(${colorValue})`;
-	}
-
-	// Handle nested objects (like accent.DEFAULT)
-	const result = {};
-	for (const [key, value] of Object.entries(colorValue)) {
-		// Preserve DEFAULT (must be uppercase for Tailwind)
-		// Convert camelCase to kebab-case for everything else
-		const kebabKey = key === 'DEFAULT'
-			? key
-			: key.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
-		result[kebabKey] = toHSL(value);
-	}
-	return result;
+/** Tailwind class names use kebab-case: `app.darkBox` is the color of `bg-app-dark-box`. */
+function toKebabKeys(value) {
+	if (typeof value === 'string') return value;
+	return Object.fromEntries(
+		Object.entries(value).map(([key, child]) => [
+			// Tailwind needs DEFAULT in upper case
+			key === 'DEFAULT' ? key : key.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase(),
+			toKebabKeys(child),
+		])
+	);
 }
 
 /** @type {import('tailwindcss').Config} */
@@ -30,14 +17,8 @@ module.exports = {
 	content: ["./src/**/*.{ts,tsx}", "./index.js"],
 	theme: {
 		extend: {
-			colors: {
-				// Use shared colors from @wingdrive/primitives
-				accent: toHSL(sharedColors.accent),
-				ink: toHSL(sharedColors.ink),
-				sidebar: toHSL(sharedColors.sidebar),
-				app: toHSL(sharedColors.app),
-				menu: toHSL(sharedColors.menu),
-			},
+			// WingDrive Dark, the same colors as the desktop. docs/react/ui/colors.mdx says when to use each one.
+			colors: toKebabKeys(colors),
 			fontSize: {
 				md: "16px",
 			},

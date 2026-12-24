@@ -5,13 +5,13 @@
 	--color-accent-deep: #ba2165;
 	--color-ink: #501854;
 	--color-ink-dull: #ac1668;
-	--color-ink-faint: #8b5f90;
+	--color-ink-faint: #855b8a;
 	--color-sidebar: #f2e1f4;
 	--color-sidebar-box: #f8f8f7;
 	--color-sidebar-line: #eceae9;
 	--color-sidebar-ink: #454554;
 	--color-sidebar-ink-dull: #ac1668;
-	--color-sidebar-ink-faint: #c15392;
+	--color-sidebar-ink-faint: #ab3e7c;
 	--color-sidebar-divider: #eceae9;
 	--color-sidebar-button: #f8f8f7;
 	--color-sidebar-selected: #f8f8f7;
@@ -42,10 +42,11 @@
 	--color-menu-hover: #f9d8e7;
 	--color-menu-selected: #f5c3d9;
 	--color-menu-shade: #000000;
-	--color-status-success: #22a35a;
-	--color-status-warning: #c97a1e;
-	--color-status-error: #f7086c;
-	--color-status-info: #db2777;
+	--color-status-success: #1b8147;
+	--color-status-warning: #a16218;
+	--color-status-error: #dc0760;
+	--color-status-info: #d42372;
+	--color-link: #d42372;
 }
 @media (prefers-color-scheme: dark) {
 	.t3-chat-theme {
@@ -54,7 +55,7 @@
 		--color-accent-deep: #8b0041;
 		--color-ink: #f9f8fb;
 		--color-ink-dull: #e7d0dd;
-		--color-ink-faint: #968d9f;
+		--color-ink-faint: #9e95a6;
 		--color-sidebar: #171018;
 		--color-sidebar-box: #261922;
 		--color-sidebar-line: #322028;
@@ -93,7 +94,8 @@
 		--color-menu-shade: #000000;
 		--color-status-success: #22a35a;
 		--color-status-warning: #f59e0b;
-		--color-status-error: #b14873;
-		--color-status-info: #a3004c;
+		--color-status-error: #c67395;
+		--color-status-info: #ff3593;
+		--color-link: #e45b98;
 	}
 }

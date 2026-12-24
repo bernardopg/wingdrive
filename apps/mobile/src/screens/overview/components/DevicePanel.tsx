@@ -362,7 +362,7 @@ function LocationsScroller({
 								>
 									<Text
 										className={`text-xs ${
-											isSelected ? "text-white" : "text-ink"
+											isSelected ? "text-accent-ink" : "text-ink"
 										}`}
 										numberOfLines={1}
 									>
@@ -475,7 +475,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 				onPress={onClose}
 			>
 				<Pressable
-					className="bg-app-darkBox rounded-t-2xl"
+					className="bg-app-dark-box rounded-t-2xl"
 					onPress={(e) => e.stopPropagation()}
 				>
 					<View className="px-4 py-6 gap-2">
@@ -506,7 +506,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
 							>
 								<Text className="text-2xl">🚫</Text>
-								<Text className="text-red-500 text-base flex-1">
+								<Text className="text-status-error text-base flex-1">
 									Untrack Volume
 								</Text>
 								{untrackVolume.isPending && (
@@ -700,10 +700,10 @@ function VolumeBar({ volume }: VolumeBarProps) {
 							)}
 							{indexingProgress ? (
 								<View className="px-1.5 py-0.5 bg-accent/20 border border-accent/30 rounded-sm">
-									<Text className="text-accent text-[10px] font-medium">
+									<Text className="text-link text-[10px] font-medium">
 										{indexingProgress.filesIndexed.toLocaleString()} files
 										{indexingProgress.rate > 0 && (
-											<Text className="text-accent/70 ml-1">
+											<Text className="text-link ml-1">
 												{" "}({Math.round(indexingProgress.rate)}/s)
 											</Text>
 										)}
@@ -712,7 +712,7 @@ function VolumeBar({ volume }: VolumeBarProps) {
 							) : (
 								volume.total_files != null && (
 									<View className="px-1.5 py-0.5 bg-accent/10 border border-accent/20 rounded-sm">
-										<Text className="text-accent text-[10px]">
+										<Text className="text-link text-[10px]">
 											{volume.total_files.toLocaleString()} files
 										</Text>
 									</View>
@@ -766,7 +766,7 @@ function VolumeBar({ volume }: VolumeBarProps) {
 						<View className="absolute inset-0 flex items-center justify-center">
 							<Text className="text-ink text-xs font-medium">
 								Indexing: {(indexingProgress.percentage * 100).toFixed(1)}%
-								<Text className="text-ink-dull ml-2">
+								<Text className="text-ink ml-2">
 									{" "}{formatBytes(indexingProgress.bytesIndexed)} / {formatBytes(totalCapacity)}
 								</Text>
 							</Text>

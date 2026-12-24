@@ -3,6 +3,7 @@ import { Modal, Pressable, TextInput, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { LocalizedText as Text } from "../i18n/LocalizedText";
 import { Button } from "./primitive";
+import { colors } from "../theme/colors";
 
 /** One-field text prompt; Android has no `Alert.prompt`. */
 export function RenameDialog({
@@ -41,7 +42,7 @@ export function RenameDialog({
 						onSelectionChange={() => selection && setSelection(undefined)}
 						maxLength={64}
 						className="h-12 px-4 rounded-xl border border-app-line text-ink"
-						placeholderTextColor="hsl(235, 10%, 55%)"
+						placeholderTextColor={colors.ink.faint}
 					/>
 					<View className="flex-row gap-3 mt-5">
 						<View className="flex-1">
@@ -55,7 +56,7 @@ export function RenameDialog({
 								disabled={!trimmed || trimmed === initialValue}
 								onPress={() => onSubmit(trimmed)}
 							>
-								<Text className="text-white font-medium">{t("Save")}</Text>
+								<Text className="text-accent-ink font-medium">{t("Save")}</Text>
 							</Button>
 						</View>
 					</View>

@@ -8,6 +8,7 @@ import Clipboard from "@react-native-clipboard/clipboard";
 import { useCoreAction, useCoreQuery } from "../client";
 import { useTranslation } from "react-i18next";
 import { joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+import { colors } from "../theme/colors";
 
 interface PairingPanelProps {
   isOpen: boolean;
@@ -173,7 +174,7 @@ export function PairingPanel({
             >
               <Text
                 className={`text-sm font-medium text-center ${
-                  mode === "generate" ? "text-accent" : "text-ink-dull"
+                  mode === "generate" ? "text-link" : "text-ink-dull"
                 }`}
               >
                 Generate Code
@@ -187,7 +188,7 @@ export function PairingPanel({
             >
               <Text
                 className={`text-sm font-medium text-center ${
-                  mode === "join" ? "text-accent" : "text-ink-dull"
+                  mode === "join" ? "text-link" : "text-ink-dull"
                 }`}
               >
                 Join with Code
@@ -233,9 +234,9 @@ export function PairingPanel({
             {/* Success State */}
             {isCompleted && (
               <View className="flex-row items-center gap-3 p-4 bg-accent/10 border border-accent/30 rounded-lg mt-6">
-                <Text className="text-accent text-xl">✓</Text>
+                <Text className="text-link text-xl">✓</Text>
                 <View className="flex-1">
-                  <Text className="text-sm font-medium text-accent">
+                  <Text className="text-sm font-medium text-link">
                     Pairing successful!
                   </Text>
                   <Text className="text-xs text-ink-dull mt-0.5">
@@ -271,7 +272,7 @@ function GenerateMode({
           {/* Info */}
           <View className="flex-row gap-3 p-4 bg-sidebar-box/40 rounded-lg border border-sidebar-line">
             <View className="w-10 h-10 rounded-full bg-accent/10 items-center justify-center">
-              <Text className="text-accent text-xl">◊</Text>
+              <Text className="text-link text-xl">◊</Text>
             </View>
             <View className="flex-1">
               <Text className="text-sm font-medium text-ink">How it works</Text>
@@ -290,8 +291,8 @@ function GenerateMode({
               isLoading ? "bg-accent/50" : "bg-accent active:bg-accent/90"
             }`}
           >
-            {isLoading && <ActivityIndicator size="small" color="white" />}
-            <Text className="text-white font-medium">
+            {isLoading && <ActivityIndicator size="small" color={colors.accent.ink} />}
+            <Text className="text-accent-ink font-medium">
               {isLoading ? "Generating..." : "Generate Pairing Code"}
             </Text>
           </Pressable>
@@ -358,10 +359,10 @@ function GenerateMode({
 
       {/* Error */}
       {generatePairing.isError && (
-        <View className="flex-row gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <Text className="text-red-500 text-xl">⚠</Text>
+        <View className="flex-row gap-2 p-3 bg-status-error/10 border border-status-error/30 rounded-lg">
+          <Text className="text-status-error text-xl">⚠</Text>
           <View className="flex-1">
-            <Text className="text-sm font-medium text-red-500">
+            <Text className="text-sm font-medium text-status-error">
               Failed to generate code
             </Text>
             <Text className="text-xs text-ink-dull mt-0.5">
@@ -394,7 +395,7 @@ function JoinMode({
       {/* Instructions */}
       <View className="flex-row gap-3 p-4 bg-sidebar-box/40 rounded-lg border border-sidebar-line">
         <View className="w-10 h-10 rounded-full bg-accent/10 items-center justify-center">
-          <Text className="text-accent text-xl">◊</Text>
+          <Text className="text-link text-xl">◊</Text>
         </View>
         <View className="flex-1">
           <Text className="text-sm font-medium text-ink">
@@ -418,14 +419,14 @@ function JoinMode({
       >
         <Text
           className={`text-xl ${
-            isLoading || state ? "text-ink-faint" : "text-accent"
+            isLoading || state ? "text-ink-faint" : "text-link"
           }`}
         >
           📷
         </Text>
         <Text
           className={`font-medium ${
-            isLoading || state ? "text-ink-faint" : "text-accent"
+            isLoading || state ? "text-ink-faint" : "text-link"
           }`}
         >
           Scan QR Code
@@ -441,7 +442,7 @@ function JoinMode({
           value={joinCode}
           onChangeText={setJoinCode}
           placeholder={t("brave-lion-sunset-river-eagle-mountain...")}
-          placeholderTextColor="hsl(235, 10%, 55%)"
+          placeholderTextColor={colors.ink.faint}
           editable={!isLoading && !state}
           multiline
           numberOfLines={3}
@@ -462,7 +463,7 @@ function JoinMode({
           value={joinNodeId}
           onChangeText={setJoinNodeId}
           placeholder={t("For cross-network pairing")}
-          placeholderTextColor="hsl(235, 10%, 55%)"
+          placeholderTextColor={colors.ink.faint}
           editable={!isLoading && !state}
           className="px-4 py-2.5 bg-sidebar-box border border-sidebar-line rounded-lg text-xs text-ink font-mono"
         />
@@ -470,8 +471,8 @@ function JoinMode({
 
       {/* Status */}
       {failure && (
-        <View className="p-3 bg-red-500/10 rounded-lg border border-red-500/30">
-          <Text className="text-sm text-red-400">
+        <View className="p-3 bg-status-error/10 rounded-lg border border-status-error/30">
+          <Text className="text-sm text-status-error">
             {t("Pairing failed: {{reason}}", { reason: failure })}
           </Text>
         </View>
@@ -523,8 +524,8 @@ function JoinMode({
                   : "bg-accent active:bg-accent/90"
               }`}
             >
-              {isLoading && <ActivityIndicator size="small" color="white" />}
-              <Text className="text-white font-medium">
+              {isLoading && <ActivityIndicator size="small" color={colors.accent.ink} />}
+              <Text className="text-accent-ink font-medium">
                 {isLoading ? "Joining..." : "Join"}
               </Text>
             </Pressable>
@@ -534,10 +535,10 @@ function JoinMode({
 
       {/* Error */}
       {joinPairing.isError && (
-        <View className="flex-row gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <Text className="text-red-500 text-xl">⚠</Text>
+        <View className="flex-row gap-2 p-3 bg-status-error/10 border border-status-error/30 rounded-lg">
+          <Text className="text-status-error text-xl">⚠</Text>
           <View className="flex-1">
-            <Text className="text-sm font-medium text-red-500">
+            <Text className="text-sm font-medium text-status-error">
               Failed to join
             </Text>
             <Text className="text-xs text-ink-dull mt-0.5">

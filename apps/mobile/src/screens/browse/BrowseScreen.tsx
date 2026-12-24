@@ -20,6 +20,7 @@ import { WingItem as WingItemComponent, WingGroupComponent } from "./components"
 import { SettingsGroup, SettingsLink } from "../../components/primitive";
 import { StorageAccessCard } from "../../components/StorageAccessCard";
 import { displayName } from "../../utils/defaultNames";
+import { colors } from "../../theme/colors";
 
 interface Wing {
 	id: string;
@@ -170,7 +171,7 @@ function CreateWingScreen({ wingCount }: { wingCount: number }) {
 				className="items-center"
 			>
 				<View className="w-16 h-16 rounded-full bg-accent/10 items-center justify-center mb-4">
-					<Text className="text-accent text-3xl">+</Text>
+					<Text className="text-link text-3xl">+</Text>
 				</View>
 				<Text className="text-xl font-bold text-ink mb-2">
 					Create New Wing
@@ -222,7 +223,7 @@ export function BrowseScreen() {
 	// Build page colors array - wing colors for wing pages, accent for create page
 	const pageColors = [
 		...wingsList.map((wing) => wing.color),
-		"hsl(208, 100%, 57%)", // Create page uses accent color
+		colors.accent.DEFAULT, // Create page uses accent color
 	];
 
 	return (

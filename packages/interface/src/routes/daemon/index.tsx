@@ -83,7 +83,7 @@ const { t } = useTranslation('navigation');
 
 	function getStatusColor() {
 		if (isLoading) return 'text-ink-faint';
-		return status?.is_running ? 'text-green-500' : 'text-red-500';
+		return status?.is_running ? 'text-status-success' : 'text-status-error';
 	}
 
 	function getStatusIcon() {
@@ -124,8 +124,8 @@ const { t } = useTranslation('navigation');
 				</div>
 
 				{error && (
-					<div className="bg-red-500/10 border border-red-500/20 rounded-md p-3 mb-4">
-						<p className="text-sm text-red-400">{error}</p>
+					<div className="bg-status-error/10 border border-status-error/30 rounded-md p-3 mb-4">
+						<p className="text-sm text-status-error">{error}</p>
 					</div>
 				)}
 
@@ -152,7 +152,7 @@ const { t } = useTranslation('navigation');
 
 				<button
 					onClick={checkDaemonStatus}
-					className="mt-4 w-full px-4 py-2 bg-accent hover:bg-accent-deep text-white rounded-md text-sm font-medium transition-colors"
+					className="mt-4 w-full px-4 py-2 bg-accent hover:bg-accent-deep text-accent-ink rounded-md text-sm font-medium transition-colors"
 				>
 					{t("ui.refreshStatus")}
 				</button>
@@ -178,8 +178,8 @@ const { t } = useTranslation('navigation');
 							}`}
 						>
 							<span
-								className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-									autoStart ? 'translate-x-6' : 'translate-x-1'
+								className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+									autoStart ? 'translate-x-6 bg-accent-ink' : 'translate-x-1 bg-ink-dull'
 								}`}
 							/>
 						</button>
@@ -200,8 +200,8 @@ const { t } = useTranslation('navigation');
 							}`}
 						>
 							<span
-								className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-									runInProcess ? 'translate-x-6' : 'translate-x-1'
+								className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+									runInProcess ? 'translate-x-6 bg-accent-ink' : 'translate-x-1 bg-ink-dull'
 								}`}
 							/>
 						</button>
@@ -212,7 +212,7 @@ const { t } = useTranslation('navigation');
 			{/* macOS Background Permission Notice */}
 			<div className="bg-sidebar-box border border-sidebar-line rounded-lg p-4">
 				<div className="flex items-start gap-3">
-					<Warning className="size-5 text-yellow-500 flex-shrink-0 mt-0.5" weight="fill" />
+					<Warning className="size-5 text-status-warning flex-shrink-0 mt-0.5" weight="fill" />
 					<div>
 						<h3 className="text-sm font-medium text-ink">{t('daemon.backgroundItems')}</h3>
 						<p className="text-xs text-ink-dull mt-1">
@@ -222,7 +222,7 @@ const { t } = useTranslation('navigation');
 						</p>
 						<button
 							onClick={handleOpenSettings}
-							className="mt-2 text-xs text-accent hover:text-accent-deep font-medium"
+							className="mt-2 text-xs text-link hover:text-link/80 font-medium"
 						>
 							Open System Settings →
 						</button>
@@ -235,7 +235,7 @@ const { t } = useTranslation('navigation');
 				<button
 					onClick={handleStartDaemon}
 					disabled={isRunning || isStarting || isLoading}
-					className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 disabled:bg-app-line disabled:text-ink-faint text-white rounded-md text-sm font-medium transition-colors"
+					className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-status-success hover:brightness-110 disabled:bg-app-line disabled:text-ink-faint text-app rounded-md text-sm font-medium transition-colors"
 				>
 					{isStarting ? (
 						<CircleNotch className="size-4 animate-spin" weight="bold" />
@@ -247,7 +247,7 @@ const { t } = useTranslation('navigation');
 				<button
 					onClick={handleStopDaemon}
 					disabled={!isRunning || isStopping || isLoading || !status?.started_by_us}
-					className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-red-500 hover:bg-red-600 disabled:bg-app-line disabled:text-ink-faint text-white rounded-md text-sm font-medium transition-colors"
+					className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-status-error hover:brightness-110 disabled:bg-app-line disabled:text-ink-faint text-app rounded-md text-sm font-medium transition-colors"
 				>
 					{isStopping ? (
 						<CircleNotch className="size-4 animate-spin" weight="bold" />

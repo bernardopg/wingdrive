@@ -216,7 +216,7 @@ export function GeneralSettings() {
               <button
                 type="submit"
                 disabled={updateDevice.isPending}
-                className={clsx(buttonClass, "bg-accent text-white hover:bg-accent-deep")}
+                className={clsx(buttonClass, "bg-accent text-accent-ink hover:bg-accent-deep")}
               >
                 {updateDevice.isPending ? t("saving") : t("saveChanges")}
               </button>
@@ -333,9 +333,9 @@ export function GeneralSettings() {
               disabled={!dataDir}
               title={t("general.dataDir.copy")}
               aria-label={t("general.dataDir.copy")}
-              className="rounded-md p-1.5 text-ink-dull hover:bg-app-hover hover:text-ink disabled:opacity-50"
+              className="group/button rounded-md p-1.5 text-ink-dull hover:bg-app-hover hover:text-ink disabled:opacity-50"
             >
-              <Copy className="size-4" />
+              <Copy className="size-4 text-symbol group-hover/button:text-ink" />
             </button>
             {platform.openPathDefault && (
               <button
@@ -344,9 +344,9 @@ export function GeneralSettings() {
                 disabled={!dataDir}
                 title={t("general.dataDir.open")}
                 aria-label={t("general.dataDir.open")}
-                className="rounded-md p-1.5 text-ink-dull hover:bg-app-hover hover:text-ink disabled:opacity-50"
+                className="group/button rounded-md p-1.5 text-ink-dull hover:bg-app-hover hover:text-ink disabled:opacity-50"
               >
-                <FolderOpen className="size-4" />
+                <FolderOpen className="size-4 text-symbol group-hover/button:text-ink" />
               </button>
             )}
           </div>
@@ -366,7 +366,7 @@ export function GeneralSettings() {
             type="button"
             onClick={handleResetData}
             disabled={resetData.isPending}
-            className={clsx(buttonClass, "shrink-0 bg-status-error text-white hover:bg-status-error/80")}
+            className={clsx(buttonClass, "shrink-0 bg-status-error text-app hover:brightness-110")}
           >
             {resetData.isPending ? t("general.reset.pending") : t("general.reset.button")}
           </button>

@@ -98,7 +98,7 @@ const {t} = useTranslation('navigation');
 						size={10}
 						weight="bold"
 						className={clsx(
-							'flex-shrink-0 transition-transform',
+							'text-sidebar-symbol flex-shrink-0 transition-transform',
 							isExpanded && 'rotate-90'
 						)}
 						onClick={(e) => {
@@ -259,7 +259,7 @@ const {t} = useTranslation('navigation');
 							onClick={() => setIsCreating(true)}
 							className="text-sidebar-ink-dull hover:bg-sidebar-box hover:text-sidebar-ink flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors"
 						>
-							<Plus size={12} weight="bold" />
+							<Plus size={12} weight="bold" className="text-sidebar-symbol" />
 			<span>{t('tags.new')}</span>
 						</button>
 					)}

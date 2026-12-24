@@ -47,7 +47,7 @@ const ToggleGroup = forwardRef<React.ElementRef<typeof ToggleGroupPrimitive.Root
               option.className,
             )}
           >
-            {option.icon && <option.icon className="size-4" />}
+            {option.icon && <option.icon className={clsx('size-4', option.value === value ? 'text-symbol-active' : 'text-symbol')} />}
             {option.label}
           </ToggleGroupPrimitive.Item>
         ))}

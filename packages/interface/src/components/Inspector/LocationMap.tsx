@@ -9,33 +9,11 @@ interface LocationMapProps {
 	className?: string;
 }
 
-// Convert HSL string to hex color
-function hslToHex(hslString: string): string {
-	const [h, s, l] = hslString
-		.split(',')
-		.map((v) => parseFloat(v.replace(/[^\d.]/g, '')));
-
-	const lightness = l / 100;
-	const saturation = s / 100;
-	const a = saturation * Math.min(lightness, 1 - lightness);
-
-	const f = (n: number) => {
-		const k = (n + h / 30) % 12;
-		const color = lightness - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-		return Math.round(255 * color)
-			.toString(16)
-			.padStart(2, '0');
-	};
-
-	return `#${f(0)}${f(8)}${f(4)}`;
-}
-
 // Custom vector map style matching WingDrive's color system
 function getMapStyle() {
 	const computedStyle = getComputedStyle(document.documentElement);
 	const getColor = (varName: string) => {
-		const hsl = computedStyle.getPropertyValue(varName).trim();
-		return hslToHex(`hsl(${hsl})`);
+		return computedStyle.getPropertyValue(varName).trim();
 	};
 
 	// Map WingDrive colors to map elements
@@ -353,9 +331,9 @@ export function LocationMap({ latitude, longitude, className }: LocationMapProps
 				<div className="relative h-[80vh] w-[80vw] overflow-hidden rounded-lg border border-app-line bg-app">
 					<button
 						onClick={() => setIsExpanded(false)}
-						className="absolute right-4 top-4 z-[1000] rounded-md bg-app-box/90 p-2 text-ink-dull backdrop-blur-sm transition-colors hover:bg-app-hover hover:text-ink"
+						className="absolute right-4 top-4 z-[1000] rounded-md bg-app-box/90 p-2 backdrop-blur-sm transition-colors hover:bg-app-hover group/icon"
 					>
-						<X size={20} weight="bold" />
+						<X size={20} weight="bold" className="text-symbol transition-colors group-hover/icon:text-ink" />
 					</button>
 					<div ref={mapContainerRef} className="h-full w-full" />
 					<div className="absolute bottom-4 left-4 z-[1000] rounded-md bg-app-box/90 px-3 py-2 text-xs text-ink-dull backdrop-blur-sm">
@@ -382,7 +360,7 @@ export function LocationMap({ latitude, longitude, className }: LocationMapProps
 			<div className="flex items-center justify-between border-t border-app-line/30 px-3 py-2">
 				<button
 					onClick={() => setIsExpanded(true)}
-					className="flex items-center gap-1.5 text-xs font-medium text-accent transition-opacity hover:opacity-80"
+					className="flex items-center gap-1.5 text-xs font-medium text-link transition-opacity hover:opacity-80"
 				>
 					<MapPin size={14} weight="fill" />
 					<span>
@@ -398,7 +376,7 @@ export function LocationMap({ latitude, longitude, className }: LocationMapProps
 							'_blank'
 						);
 					}}
-					className="text-xs font-medium text-accent opacity-60 transition-opacity hover:opacity-100"
+					className="text-xs font-medium text-link opacity-60 transition-opacity hover:opacity-100"
 				>
 					{t("ui.openInMaps")}
 				</button>

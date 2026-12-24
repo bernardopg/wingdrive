@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useIsDarkTheme } from '../../hooks/useTheme';
 
 // @ts-ignore - SCSS imports
 import oneDarkCss from './one-dark.css?url';
@@ -26,22 +26,8 @@ export const languageMapping = Object.entries({
 	return mapping;
 }, new Map());
 
+/** The syntax colors for the active theme, light or dark. */
 export function WithPrismTheme() {
-	const [isDark, setIsDark] = useState(() =>
-		window.matchMedia('(prefers-color-scheme: dark)').matches
-	);
-
-	useEffect(() => {
-		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-		const handleChange = (e: MediaQueryListEvent) => setIsDark(e.matches);
-
-		mediaQuery.addEventListener('change', handleChange);
-		return () => mediaQuery.removeEventListener('change', handleChange);
-	}, []);
-
-	return isDark ? (
-		<link rel="stylesheet" href={oneDarkCss} />
-	) : (
-		<link rel="stylesheet" href={oneLightCss} />
-	);
+	const isDark = useIsDarkTheme();
+	return <link rel="stylesheet" href={isDark ? oneDarkCss : oneLightCss} />;
 }

@@ -53,14 +53,18 @@ export interface WingItemProps {
 }
 
 // Icon component that handles both component icons and image icons
-function ItemIcon({ icon }: { icon: IconData }) {
+function ItemIcon({ icon, active }: { icon: IconData; active: boolean }) {
 	if (icon.type === "image") {
 		return <ThemedIcon src={icon.icon} alt="" className="size-4 shrink-0" />;
 	}
 	const IconComponent = icon.icon;
 	return (
 		<span className="shrink-0">
-			<IconComponent size={16} weight="bold" />
+			<IconComponent
+				size={16}
+				weight="bold"
+				className={active ? "text-symbol-active" : "text-sidebar-symbol"}
+			/>
 		</span>
 	);
 }
@@ -368,7 +372,7 @@ const WingItemBody = memo(function WingItemBody({
 							className="shrink-0"
 						/>
 					) : (
-						<ItemIcon icon={icon} />
+						<ItemIcon icon={icon} active={isActive} />
 					)}
 					<span className="flex-1 truncate text-left">{label}</span>
 					{rightComponent}
@@ -377,8 +381,8 @@ const WingItemBody = memo(function WingItemBody({
 				{sortable && (
 					<button ref={setActivatorNodeRef} type="button" {...sortableAttributes} {...sortableListeners}
 						aria-label={t("sidebar.reorderItem", {name: label})}
-						className="cursor-grab rounded-md p-1 text-sidebar-ink-faint opacity-50 transition-opacity hover:text-sidebar-ink hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing">
-						<DotsSixVertical size={14} aria-hidden="true" />
+						className="group/icon cursor-grab rounded-md p-1 opacity-50 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing">
+						<DotsSixVertical size={14} className="text-sidebar-symbol group-hover/icon:text-sidebar-ink" aria-hidden="true" />
 					</button>
 				)}
 			</div>

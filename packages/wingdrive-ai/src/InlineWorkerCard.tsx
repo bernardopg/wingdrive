@@ -58,13 +58,13 @@ function InlineWorkerCard({
 				>
 					<div className="mt-0.5 shrink-0">
 						{isRunning ? (
-							<Grid height={16} width={16} color="currentColor" ariaLabel="loading" wrapperClass="text-accent" />
+							<Grid height={16} width={16} color="currentColor" ariaLabel="loading" wrapperClass="text-link" />
 						) : isDone ? (
-							<div className="flex size-7 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+							<div className="flex size-7 items-center justify-center rounded-full bg-status-success/10 text-status-success">
 								<CheckCircle className="size-4" weight="fill" />
 							</div>
 						) : (
-							<div className="flex size-7 items-center justify-center rounded-full bg-app-hover text-ink-dull">
+							<div className="flex size-7 items-center justify-center rounded-full bg-app-hover text-symbol">
 								<Wrench className="size-4" weight="bold" />
 							</div>
 						)}
@@ -79,9 +79,9 @@ function InlineWorkerCard({
 								className={clsx(
 									'rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em]',
 									isRunning
-										? 'bg-accent/12 text-accent'
+										? 'bg-accent/12 text-link'
 										: isDone
-											? 'bg-emerald-500/12 text-emerald-400'
+											? 'bg-status-success/10 text-status-success'
 											: 'bg-app-hover text-ink-dull'
 								)}
 							>
@@ -98,7 +98,7 @@ function InlineWorkerCard({
 
 					<CaretDown
 						className={clsx(
-							'mt-1 size-4 shrink-0 text-ink-faint transition-transform',
+							'mt-1 size-4 shrink-0 text-symbol transition-transform',
 							expanded ? 'rotate-180' : ''
 						)}
 						weight="bold"
@@ -149,7 +149,7 @@ function InlineWorkerCard({
 						className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-dull hover:bg-app-hover hover:text-ink"
 						title="Copy logs"
 					>
-						<Copy className="size-3.5" />
+						<Copy className="size-3.5 text-symbol" />
 						Copy
 					</button>
 				)}
@@ -159,7 +159,7 @@ function InlineWorkerCard({
 						className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-dull hover:bg-app-hover hover:text-ink"
 						title="Cancel"
 					>
-						<Stop className="size-3.5" />
+						<Stop className="size-3.5 text-symbol" />
 						Cancel
 					</button>
 				)}

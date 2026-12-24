@@ -1,3 +1,4 @@
+/** WingDrive Dark. Every value is `#rrggbb`. */
 declare const rawColors: {
 	black: string;
 	white: string;
@@ -5,23 +6,22 @@ declare const rawColors: {
 		DEFAULT: string;
 		faint: string;
 		deep: string;
+		ink: string;
 	};
+	link: string;
 	ink: {
 		DEFAULT: string;
 		dull: string;
 		faint: string;
 	};
-	sidebar: {
+	symbol: {
 		DEFAULT: string;
-		box: string;
-		line: string;
-		ink: string;
-		inkDull: string;
-		inkFaint: string;
-		divider: string;
-		button: string;
-		selected: string;
-		shade: string;
+		active: string;
+	};
+	icon: {
+		folder: string;
+		file: string;
+		device: string;
 	};
 	app: {
 		DEFAULT: string;
@@ -35,14 +35,27 @@ declare const rawColors: {
 		line: string;
 		divider: string;
 		button: string;
-		hover: string;
 		selected: string;
 		selectedItem: string;
+		hover: string;
 		active: string;
 		shade: string;
 		frame: string;
 		slider: string;
 		explorerScrollbar: string;
+	};
+	sidebar: {
+		DEFAULT: string;
+		box: string;
+		line: string;
+		ink: string;
+		inkDull: string;
+		inkFaint: string;
+		symbol: string;
+		divider: string;
+		button: string;
+		selected: string;
+		shade: string;
 	};
 	menu: {
 		DEFAULT: string;

@@ -247,7 +247,7 @@ export function Dialog<S extends FieldValues>({
 				size="sm"
 				variant={props.cancelDanger ? "colored" : "gray"}
 				onClick={typeof onCancelled === "function" ? onCancelled : undefined}
-				className={clsx(props.cancelDanger && "border-red-500 bg-red-500")}
+				className={clsx(props.cancelDanger && "border-status-error bg-status-error")}
 			>
 				{props.cancelLabel || labels.cancel}
 			</Button>
@@ -283,6 +283,7 @@ export function Dialog<S extends FieldValues>({
 					form.formState.isSubmitting || props.submitDisabled || disableCheck
 				}
 				variant={props.ctaDanger ? "colored" : "accent"}
+				className={clsx(props.ctaDanger && "border-status-error bg-status-error")}
 				onClick={(event: React.MouseEvent<HTMLButtonElement>) => submit(event)}
 			>
 				{props.ctaLabel}
@@ -296,7 +297,7 @@ export function Dialog<S extends FieldValues>({
 						form.formState.isSubmitting || props.submitDisabled || disableCheck
 					}
 					variant={props.ctaDanger ? "colored" : "accent"}
-					className={clsx(props.ctaDanger && "border-red-500 bg-red-500")}
+					className={clsx(props.ctaDanger && "border-status-error bg-status-error")}
 					onClick={(event: React.MouseEvent<HTMLButtonElement>) => submit(event)}
 				>
 					{props.ctaLabel}
@@ -451,7 +452,7 @@ export const DialogContent = ({
 			{...props}
 		>
 			{children}
-			<RDialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-ink-dull">
+			<RDialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-app-dark-box transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-app-button data-[state=open]:text-symbol">
 				<X className="size-4" />
 				<span className="sr-only">{useControlLabels().close}</span>
 			</RDialog.Close>

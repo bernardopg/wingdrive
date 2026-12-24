@@ -113,11 +113,11 @@ const { t } = useTranslation("inspector");
 			exit={{ x: 40, opacity: 0 }}
 			transition={{ duration: 0.18, ease: "easeOut" }}
 			style={{ right: offsetRight }}
-			className="absolute top-0 z-20 flex h-full w-[300px] flex-col border-l border-white/10 bg-black/70 backdrop-blur-2xl"
+			className="absolute top-0 z-20 flex h-full w-[300px] flex-col border-l border-app-line bg-app/95 backdrop-blur-2xl"
 		>
 			{/* Header */}
-			<div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-				<div className="text-sm font-medium text-white/90">
+			<div className="flex items-center justify-between border-b border-app-line px-4 py-3">
+				<div className="text-sm font-medium text-ink">
 					{t("ui.details")}
 				</div>
 				<div className="flex items-center gap-1">
@@ -135,10 +135,10 @@ const { t } = useTranslation("inspector");
 								toast.error(t("favoriteFailed", { error: String(err) }));
 							}
 						}}
-						className={`rounded-md p-1.5 transition-colors hover:bg-white/10 ${
+						className={`rounded-md p-1.5 transition-colors hover:bg-app-hover ${
 							isFavorite
-								? "text-yellow-400"
-								: "text-white/60 hover:text-white"
+								? "text-status-warning"
+								: "text-symbol hover:text-ink"
 						}`}
 						title={isFavorite ? t("inspector.preview.removeFavorite") : t("inspector.preview.addFavorite")}
 					>
@@ -149,7 +149,7 @@ const { t } = useTranslation("inspector");
 					</button>
 					<button
 						onClick={onClose}
-						className="rounded-md p-1.5 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+						className="rounded-md p-1.5 text-symbol transition-colors hover:bg-app-hover hover:text-ink"
 					>
 						<X size={14} weight="bold" />
 					</button>
@@ -160,7 +160,7 @@ const { t } = useTranslation("inspector");
 			<div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 text-sm">
 				{/* Tags */}
 				<section className="space-y-2">
-					<SectionLabel icon={<Tag size={13} weight="fill" />}>
+					<SectionLabel icon={<Tag size={13} weight="fill" className="text-symbol" />}>
 						{t("ui.tags")}
 					</SectionLabel>
 					<div className="flex flex-wrap items-center gap-1.5">
@@ -218,8 +218,8 @@ const { t } = useTranslation("inspector");
 							fileId={file.id}
 							contentId={file.content_identity?.uuid}
 							trigger={
-								<button className="flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white">
-									<Plus size={10} weight="bold" />
+								<button className="flex items-center gap-1 rounded-full border border-app-line bg-app-box px-2 py-0.5 text-[11px] font-medium text-ink-dull transition-colors hover:bg-app-hover hover:text-ink">
+									<Plus size={10} weight="bold" className="text-symbol" />
 									{t("ui.addTags")}
 								</button>
 							}
@@ -231,7 +231,7 @@ const { t } = useTranslation("inspector");
 				{(dimensionLine || duration || videoCodec || audioCodec) && (
 					<section className="space-y-2">
 						<SectionLabel
-							icon={<Camera size={13} weight="fill" />}
+							icon={<Camera size={13} weight="fill" className="text-symbol" />}
 						>
 							{t("ui.media")}
 						</SectionLabel>
@@ -250,7 +250,7 @@ const { t } = useTranslation("inspector");
 							)}
 						</dl>
 						{camera && (
-							<div className="mt-2 flex items-center gap-2 text-white/70">
+							<div className="mt-2 flex items-center gap-2 text-ink-dull">
 								<span className="text-xs">{camera}</span>
 							</div>
 						)}
@@ -259,7 +259,7 @@ const { t } = useTranslation("inspector");
 								{exposure.map((part) => (
 									<span
 										key={part}
-										className="rounded-md bg-white/10 px-1.5 py-0.5 text-[11px] text-white/70"
+										className="rounded-md bg-app-box px-1.5 py-0.5 text-[11px] text-ink-dull"
 									>
 										{part}
 									</span>
@@ -272,7 +272,7 @@ const { t } = useTranslation("inspector");
 				{/* File facts */}
 				<section className="space-y-2">
 					<SectionLabel
-						icon={<HardDrive size={13} weight="fill" />}
+						icon={<HardDrive size={13} weight="fill" className="text-symbol" />}
 					>
 						{t("ui.file")}
 					</SectionLabel>
@@ -302,11 +302,11 @@ const { t } = useTranslation("inspector");
 				{physicalPath && (
 					<section className="space-y-2">
 						<SectionLabel
-							icon={<HardDrive size={13} weight="fill" />}
+							icon={<HardDrive size={13} weight="fill" className="text-symbol" />}
 						>
 							{t("ui.location")}
 						</SectionLabel>
-						<div className="break-all rounded-md bg-white/5 px-2.5 py-2 text-xs leading-relaxed text-white/60">
+						<div className="break-all rounded-md bg-app-box px-2.5 py-2 text-xs leading-relaxed text-ink-dull">
 							{physicalPath}
 						</div>
 					</section>
@@ -324,7 +324,7 @@ function SectionLabel({
 	children: React.ReactNode;
 }) {
 	return (
-		<div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/45">
+		<div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
 			{icon}
 			{children}
 		</div>
@@ -342,9 +342,9 @@ function Row({
 }) {
 	return (
 		<div className="flex items-baseline justify-between gap-3">
-			<dt className="flex-shrink-0 text-xs text-white/45">{label}</dt>
+			<dt className="flex-shrink-0 text-xs text-ink-faint">{label}</dt>
 			<dd
-				className={`truncate text-right text-xs text-white/85 ${mono ? "font-mono" : ""}`}
+				className={`truncate text-right text-xs text-ink ${mono ? "font-mono" : ""}`}
 			>
 				{children}
 			</dd>

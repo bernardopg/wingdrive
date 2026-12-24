@@ -442,7 +442,7 @@ function Editor({
 				))}
 			</div>
 			<div className="tool-row flex flex-wrap items-center gap-2">
-				<ClockCounterClockwise size={17} className="text-accent" />
+				<ClockCounterClockwise size={17} className="text-link" />
 				<label>
 					{t('search.libraryTools.history')}{' '}
 					<select

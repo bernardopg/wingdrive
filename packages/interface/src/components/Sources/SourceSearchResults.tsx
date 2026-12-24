@@ -47,7 +47,7 @@ export function SourceSearchResults({ query, hits }: SourceSearchResultsProps) {
 				onClick={() => setOpen((value) => !value)}
 				className="text-ink-dull hover:text-ink flex w-full items-center gap-1.5 px-4 py-2 text-left text-xs font-medium transition-colors"
 			>
-				{open ? <CaretDown className="size-3" weight="bold" /> : <CaretRight className="size-3" weight="bold" />}
+				{open ? <CaretDown className="text-symbol size-3" weight="bold" /> : <CaretRight className="text-symbol size-3" weight="bold" />}
 				{t("sourceResults.heading", { count: hits.length })}
 			</button>
 			{open && (
@@ -62,7 +62,7 @@ export function SourceSearchResults({ query, hits }: SourceSearchResultsProps) {
 								<button
 									type="button"
 									onClick={() => navigate(sourceItemLink(group.sourceId, query))}
-									className="text-accent hover:text-accent-deep shrink-0 text-xs transition-colors"
+									className="text-link hover:text-link/80 shrink-0 text-xs transition-colors"
 								>
 									{group.hidden > 0
 										? t("sourceResults.showAllMore", { count: group.hidden })
@@ -84,7 +84,7 @@ export function SourceSearchResults({ query, hits }: SourceSearchResultsProps) {
 														role="img"
 														title={t("sourceResults.flagged")}
 														aria-label={t("sourceResults.flagged")}
-														className="shrink-0 self-center text-yellow-500"
+														className="shrink-0 self-center text-status-warning"
 													>
 														<Warning className="size-3.5" weight="fill" />
 													</span>

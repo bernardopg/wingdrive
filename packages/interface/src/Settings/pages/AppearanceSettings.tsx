@@ -1,20 +1,20 @@
-import { Check, CircleHalf } from "@phosphor-icons/react";
+import { toast } from "@wingdrive/primitives";
 import clsx from "clsx";
 import { usePlatform, type AppearanceStatus } from "../../contexts/PlatformContext";
 import { useEffect, useId, useState } from "react";
-import { applyTheme, themePreviewClass } from "../../hooks/useTheme";
+import type { CustomTheme } from "@wingdrive/ts-client";
+import { useCoreMutation } from "../../contexts/WingDriveContext";
+import { applyTheme, findCustom, readColors, themePreviewClass } from "../../theme/apply";
+import { parseColor, toHex } from "../../theme/color";
+import { isDarkColor } from "../../theme/derive";
+import type { ThemeDraft } from "../../theme/themeFile";
+import { ADAPTIVE_THEMES, BUILT_IN_THEMES, DEFAULT_THEME, THEME_GROUPS } from "../../theme/themes";
+import type { ThemeColors, ThemeToken } from "../../theme/tokens";
+import { MyThemes } from "../theme/MyThemes";
+import { ThemeEditor } from "../theme/ThemeEditor";
+import { ThemeOption } from "../theme/ThemeOption";
 import { LANGUAGES, applyLanguage, useTranslation } from "../../i18n";
-import { SettingsUnavailable, SettingsHeader, SettingsRow, SettingsSection, inputClass, useAppConfig } from "../components";
-
-// Each entry's preview renders inside its own theme class, so swatches always
-// match the real colors. Adaptive themes follow the system light/dark setting.
-const THEME_GROUPS = [
-  { id: "wingdrive", themes: ["system", "light", "dark", "midnight", "noir", "slate", "nord", "mocha"] },
-  { id: "t3", themes: ["t3-code", "t3-chat", "grove", "ocean", "ember", "iris"] },
-  { id: "community", themes: ["catppuccin", "gruvbox", "solarized", "rose-pine", "dracula", "tokyo-night"] },
-];
-
-const ADAPTIVE = new Set(["system", "t3-code", "t3-chat", "grove", "ocean", "ember", "iris", "catppuccin", "gruvbox", "solarized", "rose-pine"]);
+import { SettingsUnavailable, SettingsHeader, SettingsRow, SettingsSection, errorMessage, inputClass, useAppConfig } from "../components";
 
 export function AppearanceSettings() {
   const { t } = useTranslation();
@@ -23,8 +23,14 @@ export function AppearanceSettings() {
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState("");
   const languageId = useId();
-  const theme = config?.preferences?.theme || "system";
+  const theme = config?.preferences?.theme || DEFAULT_THEME;
   const language = config?.preferences?.language || "en";
+  const customThemes = config?.preferences?.custom_themes ?? [];
+  // Other devices do not have the custom theme, so they get the built-in one it starts from.
+  const sharedTheme = findCustom(theme, customThemes)?.base ?? theme;
+  const saveTheme = useCoreMutation("config.themes.save");
+  const deleteTheme = useCoreMutation("config.themes.delete");
+  const [editing, setEditing] = useState<{ id: string | null; draft: ThemeDraft } | null>(null);
 
   const [status, setStatus] = useState<AppearanceStatus>("off");
   useEffect(() => {
@@ -49,7 +55,7 @@ export function AppearanceSettings() {
     setNotice("");
     try {
       const result = status === "off"
-        ? await appearanceSync("enable", {theme, language}, t("appearance.enable"))
+        ? await appearanceSync("enable", {theme: sharedTheme, language}, t("appearance.enable"))
         : await appearanceSync("disable");
       setStatus(result.status);
     } catch {
@@ -64,9 +70,9 @@ export function AppearanceSettings() {
     setBusy(true);
     setNotice("");
     try {
-      const profile = await syncAppearance(publish ? {theme,language} : null,t(publish ? "appearance.publish" : "appearance.import"));
+      const profile = await syncAppearance(publish ? {theme: sharedTheme, language} : null,t(publish ? "appearance.publish" : "appearance.import"));
       if (!profile) return;
-      if (!THEME_GROUPS.some(group=>group.themes.includes(profile.theme)) || !LANGUAGES.some(l=>l.id===profile.language)) {
+      if (!BUILT_IN_THEMES.includes(profile.theme) || !LANGUAGES.some(l=>l.id===profile.language)) {
         setNotice(t("appearance.failed"));
         return;
       }
@@ -80,7 +86,38 @@ export function AppearanceSettings() {
   };
 
   const handleThemeChange = async (themeId: string) => {
-    if (themeId !== theme && await save({ theme: themeId })) applyTheme(themeId);
+    if (themeId !== theme && await save({ theme: themeId })) applyTheme(themeId, customThemes);
+  };
+
+  const edit = (id: string | null, name: string, base: string, changed: ThemeColors = {}) => {
+    const colors = { ...builtInColors(base), ...changed };
+    setEditing({ id, draft: { name, base: isDarkColor(colors.app ?? "#000000") ? "dark" : "light", colors } });
+  };
+  const editActive = () => {
+    const custom = findCustom(theme, customThemes);
+    edit(null, t("appearance.custom.newName"), custom?.base ?? theme, custom?.colors);
+  };
+  const store = async (id: string | null, { name, base, colors }: ThemeDraft) => {
+    // The core keeps only what differs, so a better WingDrive Dark also reaches the themes made from it.
+    const inherited = builtInColors(base);
+    const changed = Object.fromEntries(
+      Object.entries(colors).filter(([token, value]) => value !== inherited[token as ThemeToken])
+    );
+    try {
+      await saveTheme.mutateAsync({ id, name, base, colors: changed, activate: true });
+      await refetch();
+      setEditing(null);
+    } catch (error) {
+      toast.error(t("saveFailed", { error: errorMessage(error) }));
+    }
+  };
+  const remove = async (custom: CustomTheme) => {
+    try {
+      await deleteTheme.mutateAsync({ id: custom.id });
+      await refetch();
+    } catch (error) {
+      toast.error(t("saveFailed", { error: errorMessage(error) }));
+    }
   };
   const handleLanguageChange = async (next: string) => {
     if (next !== language && await save({ language: next })) applyLanguage(next);
@@ -90,6 +127,18 @@ export function AppearanceSettings() {
     <div className="space-y-6">
       <SettingsHeader title={t("sections.appearance")} description={t("appearance.description")} />
       <SettingsUnavailable loading={isLoading} retry={() => void refetch()} />
+    </div>
+  );
+
+  if (editing) return (
+    <div className="space-y-6">
+      <SettingsHeader title={t(editing.id ? "appearance.editor.editTitle" : "appearance.editor.newTitle")} description={t("appearance.editor.description")} />
+      <ThemeEditor
+        draft={editing.draft}
+        isSaving={saveTheme.isPending}
+        onSave={(draft) => void store(editing.id, draft)}
+        onCancel={() => setEditing(null)}
+      />
     </div>
   );
 
@@ -120,7 +169,7 @@ export function AppearanceSettings() {
           <p className="text-ink-dull">{t("appearance.sharedHint")}</p>
           {appearanceSync && (
             <div className="flex flex-wrap items-center gap-3">
-              <button className="rounded-md bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-50"
+              <button className="rounded-md bg-accent px-3 py-1.5 font-medium text-accent-ink disabled:opacity-50"
                 disabled={busy || isSaving} onClick={() => void toggleSync()}>
                 {t(status === "off" ? "appearance.enable" : "appearance.disable")}
               </button>
@@ -138,71 +187,56 @@ export function AppearanceSettings() {
       {THEME_GROUPS.map((group) => (
         <section key={group.id} className="space-y-2">
           <h3 className="px-1 text-xs font-semibold uppercase tracking-wide text-ink-faint">
-            {group.id === "wingdrive" ? t("appearance.theme") : t(`appearance.themeGroups.${group.id}`)}
+            {t(`appearance.themeGroups.${group.id}`)}
           </h3>
-          <div role="group" aria-label={t(`appearance.themeGroups.${group.id}`)} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+          <div role="group" aria-label={t(`appearance.themeGroups.${group.id}`)} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-2">
             {group.themes.map((id) => (
               <ThemeOption
                 key={id}
                 id={id}
                 label={t(`appearance.themes.${id}`)}
-                adaptiveHint={ADAPTIVE.has(id) ? t("appearance.adaptive") : undefined}
+                hint={id === "dark" || id === "light" ? t("appearance.default") : undefined}
+                adaptiveHint={ADAPTIVE_THEMES.has(id) ? t("appearance.adaptive") : undefined}
                 selected={theme === id}
                 disabled={isSaving}
-              onSelect={() => void handleThemeChange(id)}
+                onSelect={() => void handleThemeChange(id)}
               />
             ))}
           </div>
+          {group.id === "wingdrive" && (
+            <div className="pt-4">
+              <MyThemes
+                themes={customThemes}
+                active={theme}
+                disabled={isSaving || saveTheme.isPending || deleteTheme.isPending}
+                onSelect={(preference) => void handleThemeChange(preference)}
+                onCreate={editActive}
+                onEdit={(custom, copy) =>
+                  edit(copy ? null : custom.id, copy ? t("appearance.custom.copyName", { name: custom.name }) : custom.name, custom.base, custom.colors)
+                }
+                onImport={(imported) => edit(null, imported.name, imported.base, imported.colors)}
+                onDelete={(custom) => void remove(custom)}
+              />
+            </div>
+          )}
         </section>
       ))}
     </div>
   );
 }
 
-function ThemeOption({
-  id,
-  label,
-  adaptiveHint,
-  selected,
-  onSelect,
-  disabled,
-}: {
-  id: string;
-  label: string;
-  adaptiveHint?: string;
-  selected: boolean;
-  onSelect: () => void;
-  disabled: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      disabled={disabled}
-      onClick={onSelect}
-      title={adaptiveHint ? `${label} · ${adaptiveHint}` : label}
-      className={clsx(
-        "group rounded-lg border disabled:opacity-60 p-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-        selected ? "border-accent bg-accent/10" : "border-app-line bg-app-box hover:border-ink-faint"
-      )}
-    >
-      <div className={clsx("flex h-14 overflow-hidden rounded-md border border-app-line", themePreviewClass(id))}>
-        <div className="w-1/4 space-y-1 border-r border-sidebar-line bg-sidebar p-1">
-          <div className="h-1.5 rounded-sm bg-sidebar-selected" />
-          <div className="h-1 w-3/4 rounded-sm bg-sidebar-ink-faint/50" />
-          <div className="h-1 w-1/2 rounded-sm bg-sidebar-ink-faint/50" />
-        </div>
-        <div className="flex flex-1 flex-col gap-1 bg-app p-1.5">
-          <div className="h-1 w-3/4 rounded-sm bg-ink-dull/60" />
-          <div className="h-1 w-1/2 rounded-sm bg-ink-faint/40" />
-          <div className="mt-auto h-2 w-1/3 rounded-sm bg-accent" />
-        </div>
-      </div>
-      <div className="mt-1.5 flex items-center gap-1 px-0.5">
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{label}</span>
-        {adaptiveHint && <CircleHalf className="size-3 shrink-0 text-ink-faint" aria-label={adaptiveHint} />}
-        {selected && <Check className="size-3 shrink-0 text-accent" weight="bold" />}
-      </div>
-    </button>
+/** The colors of a built-in theme as `#rrggbb`, read from the style sheet that draws it. */
+function builtInColors(theme: string): ThemeColors {
+  const probe = document.createElement("div");
+  probe.className = themePreviewClass(theme);
+  probe.hidden = true;
+  document.body.appendChild(probe);
+  const colors = readColors(probe);
+  probe.remove();
+  return Object.fromEntries(
+    Object.entries(colors).map(([token, value]) => {
+      const rgb = parseColor(value);
+      return [token, rgb ? toHex(rgb) : value];
+    })
   );
 }

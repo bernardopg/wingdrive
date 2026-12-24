@@ -218,10 +218,10 @@ describe('ToolCall details', () => {
 		let view = renderCall(pair('shell', {command: 'build'}, {exit_code: 2, stdout: 'out\n', stderr: 'boom\n'}));
 		expect(view.getByText('exit 2')).toBeTruthy();
 		expect(view.getByText('out')).toBeTruthy();
-		expect(view.getByText('boom').className).toContain('text-red-300/60');
+		expect(view.getByText('boom').className).toContain('text-status-error');
 		cleanup();
 		view = renderCall(pair('shell', {command: 'warn'}, {exit_code: 0, stderr: 'note'}));
-		expect(view.getByText('note').className).toContain('text-yellow-300/50');
+		expect(view.getByText('note').className).toContain('text-status-warning');
 		cleanup();
 		view = renderCall(pair('shell', {command: 'true'}, {exit_code: 0}));
 		expect(view.getByText('Completed with no output')).toBeTruthy();

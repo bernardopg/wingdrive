@@ -154,7 +154,7 @@ export function KnowledgeView() {
 				<div className="max-w-5xl space-y-6">
 					{/* Header */}
 					<div className="flex items-center gap-3">
-						<Sparkle className="size-8 text-accent" weight="fill" />
+						<Sparkle className="size-8 text-link" weight="fill" />
 						<div>
 							<h1 className="text-2xl font-semibold text-ink">
 								{t('knowledge.title')}
@@ -303,7 +303,7 @@ function Section({
 	return (
 		<div className="space-y-3">
 			<div className="flex items-center gap-2">
-				<Icon className="size-4 text-ink-dull" weight="bold" />
+				<Icon className="size-4 text-symbol" weight="bold" />
 				<h2 className="text-sm font-semibold text-ink">{title}</h2>
 			</div>
 			{children}
@@ -349,7 +349,7 @@ function ContentPile({
 				) : (
 					<div className="flex items-center justify-center w-full h-full">
 						<Icon
-							className="size-12 text-ink-faint"
+							className="size-12 text-symbol"
 							weight="thin"
 						/>
 					</div>
@@ -383,7 +383,7 @@ function ConversationCard({
 					{title}
 				</div>
 				<Sparkle
-					className="size-3 text-accent shrink-0"
+					className="size-3 text-link shrink-0"
 					weight="fill"
 				/>
 			</div>
@@ -408,7 +408,7 @@ function SidecarItem({
 	return (
 		<div className="flex items-start gap-3 p-3 rounded-lg bg-app-box/40 border border-app-line/50">
 			<div className="size-10 shrink-0 rounded-md bg-accent/10 border border-accent/20 flex items-center justify-center">
-				<Database className="size-5 text-accent" weight="bold" />
+				<Database className="size-5 text-link" weight="bold" />
 			</div>
 			<div className="flex-1 min-w-0">
 				<div className="text-xs font-medium text-ink">{kind}</div>
@@ -418,7 +418,7 @@ function SidecarItem({
 			<span
 				className={clsx(
 					"text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0",
-					status === "ready" && "bg-accent/20 text-accent",
+					status === "ready" && "bg-accent/20 text-link",
 					status === "pending" && "bg-ink-faint/20 text-ink-dull",
 				)}
 			>

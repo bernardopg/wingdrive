@@ -122,8 +122,8 @@ function SpeedGraphVisualization({
         <defs>
         {/* Gradient fill for area under curve */}
         <linearGradient id={`speed-gradient-${jobId}`} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="rgb(0, 122, 255)" stopOpacity="0.3" />
-          <stop offset="100%" stopColor="rgb(0, 122, 255)" stopOpacity="0.05" />
+          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity="0.3" />
+          <stop offset="100%" stopColor="var(--color-accent)" stopOpacity="0.05" />
         </linearGradient>
       </defs>
 
@@ -137,7 +137,7 @@ function SpeedGraphVisualization({
             y1={y}
             x2={width - padding.right}
             y2={y}
-            stroke="rgba(255, 255, 255, 0.05)"
+            stroke="color-mix(in srgb, var(--color-ink) 5%, transparent)"
             strokeWidth="1"
           />
         );
@@ -156,7 +156,7 @@ function SpeedGraphVisualization({
         <path
           d={linePath}
           fill="none"
-          stroke="rgb(0, 122, 255)"
+          stroke="var(--color-accent)"
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -169,7 +169,7 @@ function SpeedGraphVisualization({
           cx={points[points.length - 1].x}
           cy={points[points.length - 1].y}
           r="3"
-          fill="rgb(0, 122, 255)"
+          fill="var(--color-accent)"
           stroke="rgba(0, 0, 0, 0.3)"
           strokeWidth="1.5"
         />

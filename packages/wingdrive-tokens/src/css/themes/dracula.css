@@ -5,7 +5,7 @@
 	--color-accent-deep: #7d62a5;
 	--color-ink: #f8f8f2;
 	--color-ink-dull: #c9cbd8;
-	--color-ink-faint: #6272a4;
+	--color-ink-faint: #96a0c2;
 	--color-sidebar: #21222c;
 	--color-sidebar-box: #2f3241;
 	--color-sidebar-line: #44475a;
@@ -44,6 +44,8 @@
 	--color-menu-shade: #000000;
 	--color-status-success: #50fa7b;
 	--color-status-warning: #ffb86c;
-	--color-status-error: #ff5555;
+	--color-status-error: #ff6969;
 	--color-status-info: #8be9fd;
+	--color-accent-ink: #0b0b10;
+	--color-link: #ae95d1;
 }

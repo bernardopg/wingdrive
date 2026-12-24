@@ -153,7 +153,7 @@ export function ViewSettingsPanel({
 					)}
 				>
 					<motion.div
-						className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full"
+						className={clsx("absolute top-0.5 left-0.5 w-4 h-4 rounded-full", viewSettings.showFileSize ? "bg-accent-ink" : "bg-ink-dull")}
 						animate={{
 							x: viewSettings.showFileSize ? 16 : 0,
 						}}
@@ -182,7 +182,7 @@ export function ViewSettingsPanel({
 						)}
 					>
 						<motion.div
-							className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full"
+							className={clsx("absolute top-0.5 left-0.5 w-4 h-4 rounded-full", viewSettings.calculateFolderSizes ? "bg-accent-ink" : "bg-ink-dull")}
 							animate={{
 								x: viewSettings.calculateFolderSizes ? 16 : 0
 							}}
@@ -208,7 +208,7 @@ export function ViewSettingsPanel({
 					)}
 				>
 					<motion.div
-						className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full"
+						className={clsx("absolute top-0.5 left-0.5 w-4 h-4 rounded-full", viewSettings.foldersFirst ? "bg-accent-ink" : "bg-ink-dull")}
 						animate={{
 							x: viewSettings.foldersFirst ? 16 : 0,
 						}}
@@ -234,7 +234,7 @@ export function ViewSettingsPanel({
 					)}
 				>
 					<motion.div
-						className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full"
+						className={clsx("absolute top-0.5 left-0.5 w-4 h-4 rounded-full", viewSettings.groupItems ? "bg-accent-ink" : "bg-ink-dull")}
 						animate={{
 							x: viewSettings.groupItems ? 16 : 0,
 						}}
@@ -262,7 +262,7 @@ export function ViewSettingsPanel({
 					)}
 				>
 					<motion.div
-						className="absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full"
+						className={clsx("absolute top-0.5 left-0.5 w-4 h-4 rounded-full", viewSettings.showHiddenFiles ? "bg-accent-ink" : "bg-ink-dull")}
 						animate={{
 							x: viewSettings.showHiddenFiles ? 16 : 0,
 						}}

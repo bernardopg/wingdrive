@@ -284,7 +284,7 @@ function PickerControls({request}: {request: FilePickerRequest}) {
 						type="button"
 						onClick={() => void send(confirmReplace)}
 						disabled={busy}
-						className={clsx(buttonClass, 'bg-status-error text-white hover:bg-status-error/80')}
+						className={clsx(buttonClass, 'bg-status-error text-app hover:brightness-110')}
 					>
 						{t('filePicker.replace')}
 					</button>
@@ -293,7 +293,7 @@ function PickerControls({request}: {request: FilePickerRequest}) {
 						type="button"
 						onClick={submit}
 						disabled={busy}
-						className={clsx(buttonClass, 'bg-accent text-white hover:bg-accent-deep')}
+						className={clsx(buttonClass, 'bg-accent text-accent-ink hover:bg-accent-deep')}
 					>
 						{accept}
 					</button>

@@ -6,6 +6,7 @@ import type { WingdropOffer } from "@wingdrive/ts-client";
 import { PaperPlaneTilt } from "phosphor-react-native";
 import { formatBytes } from "../../utils/formatBytes";
 import { filesMessage, lastSegment } from "./wingdropLogic";
+import { colors } from "../../theme/colors";
 
 const SHOWN_ITEMS = 5;
 
@@ -50,7 +51,7 @@ export function WingdropOfferSheet({
 				style={{ paddingBottom: insets.bottom + 12 }}
 			>
 				<View className="flex-row items-center gap-3 mb-2">
-					<PaperPlaneTilt size={24} color="hsl(208, 100%, 57%)" weight="fill" />
+					<PaperPlaneTilt size={24} color={colors.link} weight="fill" />
 					<Text accessibilityRole="header" className="flex-1 text-ink text-lg font-semibold">
 						{t("{{name}} wants to send you files", { name: offer.from_device_name })}
 					</Text>
@@ -58,7 +59,7 @@ export function WingdropOfferSheet({
 				<Text className="text-ink-dull mb-3">
 					{`${t(files.key, { ...files.values })} · ${formatBytes(offer.total_bytes)}`}
 				</Text>
-				<ScrollView className="bg-app-darkBox border border-app-line rounded-xl px-3 py-2 mb-3">
+				<ScrollView className="bg-app-dark-box border border-app-line rounded-xl px-3 py-2 mb-3">
 					{offer.items.slice(0, SHOWN_ITEMS).map((item, index) => (
 						<View key={`${index}:${item.name}`} className="flex-row justify-between gap-3 py-1">
 							<Text className="flex-1 text-ink" numberOfLines={1}>
@@ -78,7 +79,7 @@ export function WingdropOfferSheet({
 				)}
 				<TimeLeft until={offer.expires_at} className="mb-3" />
 				{error && (
-					<Text accessibilityRole="alert" className="text-red-500 mb-3">
+					<Text accessibilityRole="alert" className="text-status-error mb-3">
 						{error}
 					</Text>
 				)}
@@ -88,6 +89,7 @@ export function WingdropOfferSheet({
 						busy={answering === "decline"}
 						disabled={!!answering}
 						className="bg-app-button border border-app-line"
+						textClassName="text-ink"
 						onPress={() => void answer(false)}
 					/>
 					<AnswerButton
@@ -95,6 +97,7 @@ export function WingdropOfferSheet({
 						busy={answering === "accept"}
 						disabled={!!answering}
 						className="bg-accent"
+						textClassName="text-accent-ink"
 						onPress={() => void answer(true)}
 					/>
 				</View>
@@ -130,12 +133,14 @@ function AnswerButton({
 	busy,
 	disabled,
 	className,
+	textClassName,
 	onPress,
 }: {
 	label: string;
 	busy: boolean;
 	disabled: boolean;
 	className: string;
+	textClassName: string;
 	onPress: () => void;
 }) {
 	return (
@@ -147,7 +152,7 @@ function AnswerButton({
 			onPress={onPress}
 			className={`flex-1 min-h-[48px] items-center justify-center rounded-xl ${className} ${disabled ? "opacity-60" : ""}`}
 		>
-			{busy ? <ActivityIndicator color="#fff" /> : <Text className="text-white text-base font-medium">{label}</Text>}
+			{busy ? <ActivityIndicator color={colors.accent.ink} /> : <Text className={`${textClassName} text-base font-medium`}>{label}</Text>}
 		</Pressable>
 	);
 }

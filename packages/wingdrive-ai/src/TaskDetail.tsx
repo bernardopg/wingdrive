@@ -57,7 +57,7 @@ export function TaskDetail({
 					<button
 						type="button"
 						onClick={onClose}
-						className="shrink-0 rounded p-1 text-ink-dull hover:bg-app-hover hover:text-ink"
+						className="shrink-0 rounded p-1 text-symbol hover:bg-app-hover hover:text-ink"
 					>
 						<X size={16} />
 					</button>
@@ -132,7 +132,7 @@ export function TaskDetail({
 									)}
 								>
 									{subtask.completed && (
-										<Check size={10} weight="bold" className="text-white" />
+										<Check size={10} weight="bold" className="text-accent-ink" />
 									)}
 								</span>
 								<span
@@ -211,7 +211,7 @@ export function TaskDetail({
 						<Button
 							variant="outline"
 							size="sm"
-							className="text-red-400 hover:text-red-300"
+							className="text-status-error hover:brightness-110"
 							onClick={() => onDelete(task)}
 						>
 							Delete

@@ -51,6 +51,9 @@ export type Platform = {
 		defaultPath?: string;
 	}): Promise<string | null>;
 
+	/** Ask where to save a small text file and write it (desktop). False when the person cancels. */
+	saveTextFile?(suggestedName: string, text: string, title: string): Promise<boolean>;
+
 	/** Open a URL in the default browser */
 	openLink(url: string): void;
 

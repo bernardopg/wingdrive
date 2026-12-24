@@ -101,7 +101,7 @@ const { t } = useTranslation("navigation");
 											<DeviceMenuButton
 												name={device.name}
 												onClick={actions.onMenuButton(device)}
-												className="text-sidebar-ink-faint hover:text-sidebar-ink hover:bg-sidebar-selected/20"
+												className="text-sidebar-symbol hover:text-sidebar-ink hover:bg-sidebar-selected/20"
 											/>
 										)
 									}

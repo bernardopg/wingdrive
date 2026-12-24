@@ -7,6 +7,7 @@ import {
 	isLiquidGlassSupported,
 } from "@callstack/liquid-glass";
 import type { ReactNode } from "react";
+import { colors, withAlpha } from "../theme/colors";
 
 export interface MenuItem {
 	label: string;
@@ -49,7 +50,7 @@ export function GlassContextMenu({
 						</View>
 					)}
 					<Text
-						className={`flex-1 text-ink ${item.active ? "text-accent font-medium" : ""}`}
+						className={`flex-1 ${item.active ? "text-link font-medium" : "text-ink"}`}
 					>
 						{item.label}
 					</Text>
@@ -126,7 +127,7 @@ export function GlassContextMenu({
 							tint="dark"
 							style={{
 								borderWidth: 1,
-								borderColor: "rgba(128, 128, 128, 0.3)",
+								borderColor: withAlpha(colors.ink.faint, 0.3),
 								borderRadius: 16,
 							}}
 						>

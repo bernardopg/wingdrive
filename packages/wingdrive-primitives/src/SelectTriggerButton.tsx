@@ -25,7 +25,7 @@ const SelectTriggerButton = forwardRef<
 			<span className="flex-1 truncate text-left">
 				{children || placeholder}
 			</span>
-			<CaretDown className="size-3.5 shrink-0" weight="bold" />
+			<CaretDown className="size-3.5 shrink-0 text-symbol" weight="bold" />
 		</button>
 	);
 });

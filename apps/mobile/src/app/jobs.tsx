@@ -10,6 +10,7 @@ import { useJobs, type ExtendedJobListItem } from "../hooks/useJobs";
 import { X } from "phosphor-react-native";
 import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs, type JobFilter } from "../components/jobLogic";
 import { useTranslation } from "react-i18next";
+import { colors } from "../theme/colors";
 
 interface JobCardProps {
 	job: ExtendedJobListItem;
@@ -28,13 +29,13 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 	const target = getJobTarget(job);
 
 	const statusColor = isRunning
-		? "text-accent"
+		? "text-link"
 		: isPaused
-		? "text-yellow-500"
+		? "text-status-warning"
 		: isCompleted
-		? "text-green-500"
+		? "text-status-success"
 		: isFailed
-		? "text-red-500"
+		? "text-status-error"
 		: "text-ink-dull";
 
 	return (
@@ -76,7 +77,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 					<ProgressBar
 						fraction={job.progress}
 						label={t(getJobDisplayName(job))}
-						className={isPaused ? "bg-yellow-500" : undefined}
+						className={isPaused ? "bg-status-warning" : undefined}
 					/>
 				</View>
 			)}
@@ -87,7 +88,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 					{isRunning && (
 						<Pressable
 							onPress={() => onPause(job.id)}
-							className="bg-app-darkBox rounded-lg px-4 py-2 flex-1"
+							className="bg-app-dark-box rounded-lg px-4 py-2 flex-1"
 						>
 							<Text className="text-ink-dull text-sm font-medium text-center">
 								Pause
@@ -99,16 +100,16 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 							onPress={() => onResume(job.id)}
 							className="bg-accent/20 rounded-lg px-4 py-2 flex-1"
 						>
-							<Text className="text-accent text-sm font-medium text-center">
+							<Text className="text-link text-sm font-medium text-center">
 								Resume
 							</Text>
 						</Pressable>
 					)}
 					<Pressable
 						onPress={() => onCancel(job.id)}
-						className="bg-app-darkBox rounded-lg px-4 py-2"
+						className="bg-app-dark-box rounded-lg px-4 py-2"
 					>
-						<Text className="text-red-400 text-sm font-medium">Cancel</Text>
+						<Text className="text-status-error text-sm font-medium">Cancel</Text>
 					</Pressable>
 				</View>
 			)}
@@ -134,7 +135,7 @@ export default function JobsScreen() {
 		>
 			<Text
 				className={`text-sm font-medium ${
-					filter === type ? "text-white" : "text-ink-dull"
+					filter === type ? "text-accent-ink" : "text-ink-dull"
 				}`}
 			>
 				{label}
@@ -160,7 +161,7 @@ export default function JobsScreen() {
 					</View>
 					<GlassButton
 						onPress={() => router.back()}
-						icon={<X size={20} color="hsl(235, 10%, 55%)" weight="bold" />}
+						icon={<X size={20} color={colors.symbol.DEFAULT} weight="bold" />}
 					/>
 				</View>
 
@@ -175,7 +176,7 @@ export default function JobsScreen() {
 			{/* Content */}
 			{isLoading ? (
 				<View className="flex-1 items-center justify-center">
-					<ActivityIndicator size="large" color="hsl(208, 100%, 57%)" />
+					<ActivityIndicator size="large" color={colors.link} />
 				</View>
 			) : error ? (
 				<QueryError error={error instanceof Error ? error : new Error(t("Could not load jobs"))} />

@@ -1,48 +1,12 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import { toLightIcon } from '@wingdrive/assets/util';
 import { useCoreQuery, useWingDriveClient } from '../contexts/WingDriveContext';
 import { applyLanguage } from '../i18n';
+import { applyTheme, readColors } from '../theme/apply';
+import { type IconColors, subscribeTints, tintedIcon, tintVersion } from '../theme/iconTint';
+import { DEFAULT_THEME } from '../theme/themes';
 
-const THEME_CLASS_MAP: Record<string, string> = {
-	light: 'vanilla-theme',
-	dark: '', // default, no class needed
-	midnight: 'midnight-theme',
-	noir: 'noir-theme',
-	slate: 'slate-theme',
-	nord: 'nord-theme',
-	mocha: 'mocha-theme',
-	't3-code': 't3-code-theme',
-	't3-chat': 't3-chat-theme',
-	grove: 'grove-theme',
-	ocean: 'ocean-theme',
-	ember: 'ember-theme',
-	iris: 'iris-theme',
-	catppuccin: 'catppuccin-theme',
-	gruvbox: 'gruvbox-theme',
-	solarized: 'solarized-theme',
-	'rose-pine': 'rose-pine-theme',
-	dracula: 'dracula-theme',
-	'tokyo-night': 'tokyo-night-theme',
-};
-
-function resolveTheme(theme: string) {
-	if (theme !== 'system') return theme;
-	if (typeof window === 'undefined') return 'dark';
-	return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
-/** Class that scopes a subtree to a theme's colors, for previews. */
-export function themePreviewClass(theme: string) {
-	return THEME_CLASS_MAP[resolveTheme(theme)] || 'dark-theme';
-}
-
-export function applyTheme(theme: string) {
-	const themeClass = THEME_CLASS_MAP[resolveTheme(theme)];
-	const classList = document.documentElement.classList;
-	classList.remove(...Object.values(THEME_CLASS_MAP).filter(Boolean));
-	// Dark is the default and needs no class
-	if (themeClass) classList.add(themeClass);
-}
+export { applyTheme, themePreviewClass } from '../theme/apply';
 
 export function useTheme() {
 	const client = useWingDriveClient();
@@ -50,9 +14,9 @@ export function useTheme() {
 
 	// Apply theme on mount and when config changes
 	useEffect(() => {
-		const theme = config?.preferences?.theme || 'system';
-		applyTheme(theme);
-	}, [config?.preferences?.theme]);
+		const theme = config?.preferences?.theme || DEFAULT_THEME;
+		applyTheme(theme, config?.preferences?.custom_themes);
+	}, [config?.preferences?.theme, config?.preferences?.custom_themes]);
 
 	useEffect(() => {
 		applyLanguage(config?.preferences?.language || 'en');
@@ -70,7 +34,7 @@ export function useTheme() {
 			if ('ConfigChanged' in event) {
 				console.log('[useTheme] Received ConfigChanged event:', event.ConfigChanged);
 				const configEvent = event.ConfigChanged;
-				if (configEvent?.field === 'theme' || configEvent?.field === 'language') {
+				if (['theme', 'custom_themes', 'language'].includes(configEvent?.field)) {
 					// Refetch config; the effects above apply the new theme and language
 					refetch();
 				}
@@ -100,7 +64,7 @@ export function useTheme() {
 
 	// Listen for system theme changes when theme is set to "system"
 	useEffect(() => {
-		const theme = config?.preferences?.theme || 'system';
+		const theme = config?.preferences?.theme || DEFAULT_THEME;
 
 		if (theme !== 'system') return;
 
@@ -117,8 +81,13 @@ export function useTheme() {
 	}, [config?.preferences?.theme]);
 }
 
-function readIsDark() {
-	if (typeof document === 'undefined') return true;
+interface ActiveTheme {
+	isDark: boolean;
+	icons: Partial<IconColors>;
+}
+
+function readActiveTheme(): ActiveTheme {
+	if (typeof document === 'undefined') return DARK;
 	// Themes are CSS classes (some switch with the system scheme), so measure the
 	// resolved app background instead of mapping theme ids to light or dark.
 	const probe = document.createElement('div');
@@ -126,20 +95,26 @@ function readIsDark() {
 	document.body.appendChild(probe);
 	const [r = 0, g = 0, b = 0] = (getComputedStyle(probe).backgroundColor.match(/[\d.]+/g) ?? []).map(Number);
 	probe.remove();
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+	return {
+		isDark: 0.2126 * r + 0.7152 * g + 0.0722 * b < 128,
+		icons: readColors(document.documentElement) as Partial<IconColors>
+	};
 }
 
+const DARK: ActiveTheme = { isDark: true, icons: {} };
+
 // Measured once per theme change, not per render: Explorer renders hundreds of icons
-let isDarkCache: boolean | null = null;
-const getIsDark = () => (isDarkCache ??= readIsDark());
+let activeCache: ActiveTheme | null = null;
+const getActiveTheme = () => (activeCache ??= readActiveTheme());
 
 function subscribeTheme(notify: () => void) {
 	const onChange = () => {
-		isDarkCache = readIsDark();
+		activeCache = readActiveTheme();
 		notify();
 	};
 	const observer = new MutationObserver(onChange);
-	observer.observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
+	// The class is the built-in theme and the style holds the colors of a custom one
+	observer.observe(document.documentElement, {attributes: true, attributeFilter: ['class', 'style']});
 	const media = window.matchMedia('(prefers-color-scheme: dark)');
 	media.addEventListener('change', onChange);
 	return () => {
@@ -148,13 +123,22 @@ function subscribeTheme(notify: () => void) {
 	};
 }
 
-/** Whether the active theme has a dark background; follows theme and system changes. */
-export function useIsDarkTheme() {
-	return useSyncExternalStore(subscribeTheme, getIsDark, () => true);
+/** Gives a preview its own colors instead of those of the window. */
+export const ThemePreviewContext = createContext<ActiveTheme | null>(null);
+
+function useActiveTheme() {
+	const active = useSyncExternalStore(subscribeTheme, getActiveTheme, () => DARK);
+	return useContext(ThemePreviewContext) ?? active;
 }
 
-/** Picks the light variant of an icon URL when the active theme is light. */
+/** Whether the active theme has a dark background; follows theme and system changes. */
+export function useIsDarkTheme() {
+	return useActiveTheme().isDark;
+}
+
+/** Picks the light variant of an icon URL when the active theme is light, in the icon colors of the theme. */
 export function useThemedIcon() {
-	const isDark = useIsDarkTheme();
-	return (url: string) => (isDark ? url : toLightIcon(url));
+	const { isDark, icons } = useActiveTheme();
+	useSyncExternalStore(subscribeTints, tintVersion, tintVersion);
+	return (url: string) => tintedIcon(isDark ? url : toLightIcon(url), icons);
 }

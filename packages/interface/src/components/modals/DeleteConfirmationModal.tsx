@@ -77,7 +77,7 @@ function DeleteConfirmationDialog(props: DeleteConfirmationDialogProps) {
 				<Trash
 					size={20}
 					weight="fill"
-					className="text-red-500"
+					className="text-status-error"
 				/>
 			}
 			ctaLabel={label}
@@ -98,9 +98,9 @@ function DeleteConfirmationDialog(props: DeleteConfirmationDialogProps) {
 				</div>
 
 				{/* Warning */}
-				<div className="flex items-start gap-2 rounded-md border border-red-500/20 bg-red-500/10 p-3">
+				<div className="flex items-start gap-2 rounded-md border border-status-error/30 bg-status-error/10 p-3">
 					<Warning
-						className="mt-0.5 size-5 flex-shrink-0 text-red-500"
+						className="mt-0.5 size-5 flex-shrink-0 text-status-error"
 						weight="fill"
 					/>
 					<div className="flex-1">
@@ -118,7 +118,7 @@ function DeleteConfirmationDialog(props: DeleteConfirmationDialogProps) {
 							</div>
 						)}
 						{props.permanent && (
-							<div className="mt-0.5 text-xs text-red-400">
+							<div className="mt-0.5 text-xs text-status-error">
 								{t("deleteConfirmation.permanentWarning")}
 							</div>
 						)}
@@ -153,7 +153,7 @@ function LastCopyNote({ files }: { files: FileType[] }) {
 	return (
 		<div className="mt-1.5 space-y-0.5 text-xs">
 			{lastCopies > 0 && (
-				<div className="text-red-400">
+				<div className="text-status-error">
 					{t("deleteConfirmation.lastCopies", { count: lastCopies })}
 				</div>
 			)}

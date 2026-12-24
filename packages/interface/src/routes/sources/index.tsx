@@ -83,7 +83,7 @@ export function SourcesHome() {
 									}
 								/>
 								{updates > 0 && (
-									<span className="pointer-events-none absolute -right-1 -top-1 rounded-full bg-blue-500 px-1 text-[9px] font-semibold leading-4 text-white">
+									<span className="pointer-events-none absolute -right-1 -top-1 rounded-full bg-accent px-1 text-[9px] font-semibold leading-4 text-accent-ink">
 										{updates}
 									</span>
 								)}
@@ -100,8 +100,8 @@ export function SourcesHome() {
 				)}
 
 				{error && (
-					<div className="rounded-lg border border-red-400/20 p-4">
-						<p className="text-sm text-red-400">
+					<div className="rounded-lg border border-status-error/30 p-4">
+						<p className="text-sm text-status-error">
 							{t('sources.loadFailed', {error: String(error)})}
 						</p>
 						<button
@@ -125,7 +125,7 @@ export function SourcesHome() {
 							onClick={() =>
 								createTab('Adapters', '/sources/adapters')
 							}
-							className="bg-accent hover:bg-accent-deep mt-4 rounded-lg px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
+							className="bg-accent hover:bg-accent-deep mt-4 rounded-lg px-3.5 py-1.5 text-sm font-medium text-accent-ink transition-colors"
 						>
 							{t('sources.add')}
 						</button>

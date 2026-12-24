@@ -54,7 +54,7 @@ export function WingdropTransfers({ deviceId }: { deviceId?: string }) {
 			<Text accessibilityRole="header" className="text-lg font-semibold text-ink mb-3">
 				{t("Transfers")}
 			</Text>
-			<View className="rounded-lg bg-app-card border border-app-divider px-4">
+			<View className="rounded-lg bg-app-box border border-app-divider px-4">
 				{rows.map((transfer, index) => (
 					<TransferRow
 						key={transfer.id}
@@ -132,7 +132,7 @@ function RowButton({ label, hint, onPress }: { label: string; hint: string; onPr
 			onPress={onPress}
 			className="min-h-[48px] min-w-[48px] items-center justify-center px-2"
 		>
-			<Text className="text-accent font-medium">{label}</Text>
+			<Text className="text-link font-medium">{label}</Text>
 		</Pressable>
 	);
 }

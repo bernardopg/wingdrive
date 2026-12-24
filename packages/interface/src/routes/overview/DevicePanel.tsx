@@ -254,7 +254,7 @@ export function DevicePanel({onLocationSelect}: DevicePanelProps = {}) {
 				{devices.length === 0 && (
 					<div className="bg-app-box border-app-line overflow-hidden rounded-xl border">
 						<div className="text-ink-faint py-12 text-center">
-							<HardDrive className="mx-auto mb-3 size-12 opacity-20" />
+							<HardDrive className="text-symbol mx-auto mb-3 size-12 opacity-20" />
 							<p className="text-sm">{t('devices.noneDetected')}</p>
 							<p className="mt-1 text-xs">
 								{t('devices.pairToStart')}
@@ -386,7 +386,7 @@ function DeviceCard({
 										title={t('devices.coresThreads', {cores: device.cpu_cores_physical, threads: device.cpu_cores_logical})}
 								>
 									<Cpu
-										className="size-3.5 opacity-50"
+										className="text-symbol size-3.5"
 										weight="duotone"
 									/>
 									<span>
@@ -403,7 +403,7 @@ function DeviceCard({
 									title={t('devices.totalMemory', {memory: ramInfo})}
 								>
 									<Memory
-										className="size-3.5 opacity-50"
+										className="text-symbol size-3.5"
 										weight="duotone"
 									/>
 									<span>{ramInfo}</span>
@@ -472,7 +472,7 @@ function DeviceCard({
 					) : (
 						<div className="flex flex-col items-center justify-center py-8 text-center">
 							<div className="text-ink-faint">
-								<HardDrive className="mx-auto mb-2 size-8 opacity-20" />
+								<HardDrive className="text-symbol mx-auto mb-2 size-8 opacity-20" />
 								<p className="text-xs">{t('volumes.empty')}</p>
 							</div>
 						</div>
@@ -576,7 +576,7 @@ function LocationsScroller({
 										className={clsx(
 											'inline-block max-w-full truncate rounded-md px-2 py-0.5 text-xs',
 											isSelected
-												? 'bg-accent text-white'
+												? 'bg-accent text-accent-ink'
 												: 'text-ink'
 										)}
 									>

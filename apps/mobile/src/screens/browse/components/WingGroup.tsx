@@ -8,6 +8,7 @@ import { DevicesGroup } from "./DevicesGroup";
 import { LocationsGroup } from "./LocationsGroup";
 import { VolumesGroup } from "./VolumesGroup";
 import { CaretDown, CaretRight } from "phosphor-react-native";
+import { colors } from "../../../theme/colors";
 
 interface WingGroupProps {
 	group: WingGroup;
@@ -51,9 +52,9 @@ export function WingGroupComponent({ group, items }: WingGroupProps) {
 					{group.name}
 				</Text>
 				{isCollapsed ? (
-					<CaretRight size={16} color="hsl(235, 10%, 55%)" weight="bold" />
+					<CaretRight size={16} color={colors.symbol.DEFAULT} weight="bold" />
 				) : (
-					<CaretDown size={16} color="hsl(235, 10%, 55%)" weight="bold" />
+					<CaretDown size={16} color={colors.symbol.DEFAULT} weight="bold" />
 				)}
 			</Pressable>
 

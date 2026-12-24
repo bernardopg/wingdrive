@@ -42,6 +42,8 @@ fn exchange(folder: &Path, publish: Option<Appearance>) -> Result<Appearance, St
 			"system"
 				| "dark"
 				| "light"
+				| "classic-dark"
+				| "classic-light"
 				| "midnight"
 				| "noir"
 				| "slate"
@@ -79,6 +81,37 @@ pub async fn sync_appearance<R: Runtime>(
 		.await
 		.map_err(|e| e.to_string())?
 		.map(Some)
+}
+
+/// A theme file has about 2 KB.
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+
+/// Writes a small text file, such as an exported theme, where the person chooses in the native dialog.
+/// The webview gives only the content and a suggested name, never the path.
+#[tauri::command]
+pub async fn save_text_file<R: Runtime>(
+	app: AppHandle<R>,
+	suggested_name: String,
+	text: String,
+	title: String,
+) -> Result<bool, String> {
+	if text.len() > MAX_TEXT_BYTES {
+		return Err("The file is too large".into());
+	}
+	let Some(selection) = app
+		.dialog()
+		.file()
+		.set_title(title)
+		.set_file_name(suggested_name)
+		.blocking_save_file()
+	else {
+		return Ok(false);
+	};
+	let path = selection.into_path().map_err(|e| e.to_string())?;
+	tokio::fs::write(path, text)
+		.await
+		.map_err(|e| e.to_string())?;
+	Ok(true)
 }
 
 const SHARED: &str = "wingdrive-appearance.json";

@@ -75,7 +75,7 @@ export function SourcesGroup({
 									/>
 								) : (
 									<Database
-										className="size-4 shrink-0"
+										className={`size-4 shrink-0 ${isActive ? "text-symbol-active" : "text-sidebar-symbol"}`}
 										weight={isActive ? "fill" : "bold"}
 									/>
 								)}
@@ -87,7 +87,7 @@ export function SourcesGroup({
 					{updates > 0 && (
 						<button
 							onClick={() => navigate("/sources/adapters")}
-							className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-medium text-blue-400 hover:text-blue-300"
+							className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-medium text-link hover:text-link/80"
 						>
 							<ArrowSquareUp className="size-4 shrink-0" weight="bold" />
 							<span className="truncate">

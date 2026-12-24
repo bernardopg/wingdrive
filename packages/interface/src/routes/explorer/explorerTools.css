@@ -75,11 +75,11 @@
 }
 .explorer-dialog button.primary {
 	background: var(--color-accent);
-	color: white;
+	color: var(--color-accent-ink);
 	border-color: transparent;
 }
 .explorer-dialog button.primary:enabled:hover {
-	background: color-mix(in srgb, var(--color-accent) 88%, black);
+	background: var(--color-accent-deep);
 }
 .explorer-dialog button.dismiss {
 	border: none;
@@ -100,7 +100,7 @@
 .explorer-dialog [role='alert'] {
 	padding: 10px 12px;
 	border-radius: 8px;
-	background: #f59e0b15;
+	background: color-mix(in srgb, var(--color-status-warning) 8%, transparent);
 	overflow-wrap: anywhere;
 }
 .explorer-dialog .subtle {
@@ -133,8 +133,8 @@
 	min-width: 0;
 }
 .explorer-dialog .review {
-	border: 1px solid #e3a23454;
-	background: #f59e0b0d;
+	border: 1px solid color-mix(in srgb, var(--color-status-warning) 33%, transparent);
+	background: color-mix(in srgb, var(--color-status-warning) 5%, transparent);
 	border-radius: 10px;
 	padding: 3px 12px;
 }
@@ -190,7 +190,7 @@
 	margin-bottom: 9px;
 }
 .explorer-dialog .tool-heading svg {
-	color: var(--color-accent);
+	color: var(--color-link);
 }
 .explorer-dialog .list-action {
 	flex: 1 1 160px;

@@ -128,15 +128,15 @@ export function CopyJobDetails({ job, speedHistory }: CopyJobDetailsProps) {
                 >
                   {/* Status icon */}
                   {file.status === "completed" ? (
-                    <CheckCircle size={14} weight="fill" className="text-ink-dull flex-shrink-0" />
+                    <CheckCircle size={14} weight="fill" className="text-symbol flex-shrink-0" />
                   ) : file.status === "copying" ? (
-                    <Spinner size={14} className="text-accent animate-spin flex-shrink-0" />
+                    <Spinner size={14} className="text-link animate-spin flex-shrink-0" />
                   ) : file.status === "failed" ? (
-                    <X size={14} weight="bold" className="text-red-500 flex-shrink-0" />
+                    <X size={14} weight="bold" className="text-status-error flex-shrink-0" />
                   ) : file.status === "skipped" ? (
-                    <Circle size={14} weight="bold" className="text-ink-dull flex-shrink-0" />
+                    <Circle size={14} weight="bold" className="text-symbol flex-shrink-0" />
                   ) : (
-                    <Circle size={14} className="text-ink-faint flex-shrink-0" />
+                    <Circle size={14} className="text-symbol flex-shrink-0" />
                   )}
 
                   {/* Thumbnail (if File object available) */}
@@ -155,7 +155,7 @@ export function CopyJobDetails({ job, speedHistory }: CopyJobDetailsProps) {
                       "text-xs font-medium truncate",
                       file.status === "completed" && "text-ink-dull",
                       file.status === "copying" && "text-ink",
-                      file.status === "failed" && "text-red-400",
+                      file.status === "failed" && "text-status-error",
                       file.status === "skipped" && "text-ink-dull",
                       file.status === "pending" && "text-ink"
                     )}>

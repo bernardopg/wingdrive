@@ -48,7 +48,7 @@ function SelectByPatternDialog(props: SelectByPatternDialogProps) {
 			dialog={dialog}
 			form={form}
 			title={t("selectByPattern.title")}
-			icon={<SelectionAll size={20} weight="fill" className="text-accent" />}
+			icon={<SelectionAll size={20} weight="fill" className="text-link" />}
 			ctaLabel={t("selectByPattern.select", { count: matches.length })}
 			submitDisabled={matches.length === 0}
 			closeLabel={t("common.cancel")}

@@ -64,12 +64,12 @@ export function SortMenuPanel({ sortBy, sortDirection, onSortChange, viewMode }:
               }}
               className={clsx(
                 "flex items-center gap-2.5 w-full px-3 py-2 hover:bg-app-hover transition-colors text-sm",
-                isActive ? "text-accent" : "text-ink"
+                isActive ? "text-link" : "text-ink"
               )}
             >
-              <Icon className="size-4" weight="bold" />
+              <Icon className={clsx("size-4", isActive && "text-symbol-active")} weight="bold" />
               <span className="flex-1 text-left">{option.label}</span>
-              {isActive && <ActiveIcon className="size-4" weight="bold" />}
+              {isActive && <ActiveIcon className="size-4 text-symbol-active" weight="bold" />}
             </button>
           );
         })}

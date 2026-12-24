@@ -13,11 +13,11 @@ const config: Record<
 	TaskStatus,
 	{ icon: React.ElementType; weight: "fill" | "bold"; color: string }
 > = {
-	done: { icon: CheckCircle, weight: "fill", color: "text-emerald-400" },
-	in_progress: { icon: CircleHalf, weight: "fill", color: "text-violet-400" },
-	ready: { icon: Circle, weight: "fill", color: "text-accent" },
-	pending_approval: { icon: Clock, weight: "fill", color: "text-amber-400" },
-	backlog: { icon: CircleDashed, weight: "bold", color: "text-ink-faint" },
+	done: { icon: CheckCircle, weight: "fill", color: "text-status-success" },
+	in_progress: { icon: CircleHalf, weight: "fill", color: "text-status-info" },
+	ready: { icon: Circle, weight: "fill", color: "text-link" },
+	pending_approval: { icon: Clock, weight: "fill", color: "text-status-warning" },
+	backlog: { icon: CircleDashed, weight: "bold", color: "text-symbol" },
 };
 
 export interface TaskStatusIconProps {

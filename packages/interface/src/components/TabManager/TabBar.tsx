@@ -219,10 +219,10 @@ const {t} = useTranslation('dialogs');
 			trailing={
 				<button
 					onClick={() => createTab()}
-					className="hover:bg-app-hover text-ink-dull hover:text-ink flex size-7 shrink-0 items-center justify-center rounded-full transition-colors"
+					className="hover:bg-app-hover group/icon flex size-7 shrink-0 items-center justify-center rounded-full transition-colors"
 title={t('tabs.newTab', {shortcut: keybindHint('global.newTab')})}
 				>
-					<Plus size={14} weight="bold" />
+					<Plus size={14} weight="bold" className="text-symbol transition-colors group-hover/icon:text-ink" />
 				</button>
 			}
 		>

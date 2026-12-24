@@ -87,8 +87,11 @@ impl Default for AdapterUpdatesConfigOutput {
 /// User preferences output
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct PreferencesOutput {
+	/// A built-in theme, or `custom:<id>` for one in `custom_themes`
 	pub theme: String,
 	pub language: String,
+	#[serde(default)]
+	pub custom_themes: Vec<crate::config::CustomTheme>,
 }
 
 /// Job logging configuration output
@@ -186,6 +189,7 @@ impl From<&AppConfig> for AppConfigOutput {
 			preferences: PreferencesOutput {
 				theme: config.preferences.theme.clone(),
 				language: config.preferences.language.clone(),
+				custom_themes: config.preferences.custom_themes.clone(),
 			},
 			job_logging: JobLoggingConfigOutput {
 				enabled: config.job_logging.enabled,
