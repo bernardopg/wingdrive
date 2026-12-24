@@ -768,6 +768,7 @@ async fn register_default_protocol_handlers(
 	// This ensures file transfers can only target directories that are managed by WingDrive.
 	file_transfer_handler.set_context(context.clone());
 	file_transfer_handler.sweep_abandoned_receives().await;
+	service::wingdrop::restore(&context).await;
 
 	// Get device ID for job activity handler
 	let device_id = context

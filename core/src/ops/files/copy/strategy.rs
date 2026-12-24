@@ -39,7 +39,7 @@
 
 use crate::{
 	domain::addressing::WingPath, infra::job::prelude::*, ops::files::copy::job::CopyPhase,
-	volume::VolumeManager,
+	service::network::core::FILE_TRANSFER_ALPN, volume::VolumeManager,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -347,6 +347,7 @@ impl RemoteTransferStrategy {
 			local_path,
 			dest_device_id,
 			destination_path,
+			0,
 			progress_callback,
 		)
 		.await
@@ -419,19 +420,14 @@ impl RemoteTransferStrategy {
 			})?;
 		drop(registry);
 
-		let endpoint = networking_guard
-			.endpoint()
-			.ok_or_else(|| anyhow::anyhow!("Networking endpoint not available"))?;
-
 		ctx.log(format!(
 			"Opening PULL connection to node {} (device {})",
 			node_id, source_device_id
 		));
 
 		// Connect to remote device
-		let node_addr = iroh::EndpointAddr::new(node_id);
-		let connection = endpoint
-			.connect(node_addr, b"wingdrive/filetransfer/1")
+		let connection = networking_guard
+			.dial(node_id, FILE_TRANSFER_ALPN)
 			.await
 			.map_err(|e| anyhow::anyhow!("Failed to connect to device: {}", e))?;
 
@@ -763,17 +759,34 @@ impl CopyStrategy for RemoteTransferStrategy {
 	}
 }
 
+/// The receiver answered that it does not take or keep a file, unlike a
+/// transfer that broke on the way.
+#[derive(Debug, thiserror::Error)]
+#[error("Receiver rejected the transfer ({error_type:?}): {message}")]
+pub(crate) struct ReceiverRefused {
+	pub(crate) error_type: crate::service::network::protocol::file_transfer::TransferErrorType,
+	pub(crate) message: String,
+}
+
 /// Sends one local file to `destination_path` on a paired device, checking
 /// its hash end to end. `progress_callback` gets the bytes sent so far.
+///
+/// `offset` is where the receiver said it wants the file from, a multiple of
+/// the chunk size; 0 sends all of it.
 pub(crate) async fn push_file_to_device<'a>(
 	ctx: &JobContext<'a>,
 	local_path: &Path,
 	dest_device_id: uuid::Uuid,
 	destination_path: String,
+	offset: u64,
 	progress_callback: Option<&ProgressCallback<'a>>,
 ) -> Result<u64> {
+	// Not the one of the context: a job resumed at startup is older than it.
 	let networking = ctx
-		.networking_service()
+		.library()
+		.core_context()
+		.get_networking()
+		.await
 		.ok_or_else(|| anyhow::anyhow!("Networking service not available"))?;
 
 	let metadata = tokio::fs::metadata(local_path).await?;
@@ -843,6 +856,8 @@ pub(crate) async fn push_file_to_device<'a>(
 		dest_device_id,
 		destination_path,
 		file_metadata,
+		offset,
+		&networking,
 		ctx,
 		progress_callback,
 	)
@@ -1390,6 +1405,25 @@ async fn calculate_file_checksum(path: &Path) -> Result<String> {
 		.map_err(|e| anyhow::anyhow!("Failed to generate content hash: {}", e))
 }
 
+/// Fills `buffer`, except at the end of the file: the receiver places a chunk
+/// by its index, so only the last one may be short.
+async fn read_chunk(
+	file: &mut (impl tokio::io::AsyncRead + Unpin),
+	buffer: &mut [u8],
+) -> std::io::Result<usize> {
+	use tokio::io::AsyncReadExt;
+
+	let mut filled = 0;
+	while filled < buffer.len() {
+		let read = file.read(&mut buffer[filled..]).await?;
+		if read == 0 {
+			break;
+		}
+		filled += read;
+	}
+	Ok(filled)
+}
+
 /// Stream file data in chunks to the remote device using a persistent connection
 async fn stream_file_data<'a>(
 	file_path: &Path,
@@ -1399,10 +1433,11 @@ async fn stream_file_data<'a>(
 	destination_device_id: uuid::Uuid,
 	destination_path: String,
 	file_metadata: crate::service::network::protocol::FileMetadata,
+	offset: u64,
+	networking: &crate::service::network::NetworkingService,
 	ctx: &JobContext<'a>,
 	progress_callback: Option<&ProgressCallback<'a>>,
 ) -> Result<()> {
-	use blake3::Hasher;
 	use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 	debug!(
@@ -1410,11 +1445,28 @@ async fn stream_file_data<'a>(
 		total_size, destination_device_id
 	);
 
-	let networking = ctx
-		.networking_service()
-		.ok_or_else(|| anyhow::anyhow!("Networking service not available"))?;
+	let changed = || anyhow::anyhow!("{} changed while it was being sent", file_path.display());
+	// The receiver agreed to `total_size` bytes; a file that is still growing
+	// is sent as it was when measured.
+	let mut file = tokio::fs::File::open(file_path).await?.take(total_size);
+	let mut buffer = vec![0u8; 64 * 1024];
+	let mut chunk_index = 0u32;
+	let mut bytes_transferred = 0u64;
+	let mut file_hasher = blake3::Hasher::new();
+	// The final hash covers what the receiver already has, too. Read before
+	// connecting, so the receiver does not wait for it.
+	while bytes_transferred < offset {
+		ctx.check_interrupt().await?;
+		let bytes_read = read_chunk(&mut file, &mut buffer).await?;
+		if bytes_read == 0 {
+			return Err(changed());
+		}
+		file_hasher.update(&buffer[..bytes_read]);
+		bytes_transferred += bytes_read as u64;
+		chunk_index += 1;
+	}
 
-	let networking_guard = &*networking;
+	let networking_guard = networking;
 
 	// Map device UUID to Iroh node_id for network routing.
 	let device_registry = networking_guard.device_registry();
@@ -1429,18 +1481,13 @@ async fn stream_file_data<'a>(
 		})?;
 	drop(registry);
 
-	let endpoint = networking_guard
-		.endpoint()
-		.ok_or_else(|| anyhow::anyhow!("Networking endpoint not available"))?;
-
 	ctx.log(format!(
 		"Opening persistent connection to node {} (device {}) for file transfer",
 		node_id, destination_device_id
 	));
 
-	let node_addr = iroh::EndpointAddr::new(node_id);
-	let connection = endpoint
-		.connect(node_addr, b"wingdrive/filetransfer/1")
+	let connection = networking_guard
+		.dial(node_id, FILE_TRANSFER_ALPN)
 		.await
 		.map_err(|e| anyhow::anyhow!("Failed to connect to device: {}", e))?;
 
@@ -1479,17 +1526,6 @@ async fn stream_file_data<'a>(
 
 	ctx.log("TransferRequest sent, now sending file chunks".to_string());
 
-	// The receiver agreed to `total_size` bytes; a file that is still growing
-	// is sent as it was when measured.
-	let mut file = tokio::fs::File::open(file_path).await?.take(total_size);
-
-	let chunk_size = 64 * 1024u64; // 64KB chunks
-	let total_chunks = (total_size + chunk_size - 1) / chunk_size;
-	let mut buffer = vec![0u8; chunk_size as usize];
-	let mut chunk_index = 0u32;
-	let mut bytes_transferred = 0u64;
-	let mut file_hasher = blake3::Hasher::new();
-
 	ctx.log(format!(
 		"Starting to stream {} chunks ({} bytes) to device {}",
 		total_chunks, total_size, destination_device_id
@@ -1498,15 +1534,7 @@ async fn stream_file_data<'a>(
 	loop {
 		ctx.check_interrupt().await?;
 
-		// The receiver places a chunk by its index, so only the last may be short.
-		let mut bytes_read = 0;
-		while bytes_read < buffer.len() {
-			let read = file.read(&mut buffer[bytes_read..]).await?;
-			if read == 0 {
-				break;
-			}
-			bytes_read += read;
-		}
+		let bytes_read = read_chunk(&mut file, &mut buffer).await?;
 		if bytes_read == 0 {
 			break;
 		}
@@ -1569,10 +1597,7 @@ async fn stream_file_data<'a>(
 	}
 
 	if bytes_transferred != total_size {
-		return Err(anyhow::anyhow!(
-			"{} changed while it was being sent",
-			file_path.display()
-		));
+		return Err(changed());
 	}
 
 	ctx.log(format!(
@@ -1639,7 +1664,7 @@ async fn stream_file_data<'a>(
 			ctx.log("Received TransferFinalAck from receiver - transfer confirmed!".to_string());
 		}
 		crate::service::network::protocol::file_transfer::FileTransferMessage::TransferError { error_type, message, .. } => {
-			return Err(anyhow::anyhow!("Receiver rejected the transfer ({:?}): {}", error_type, message));
+			return Err(ReceiverRefused { error_type, message }.into());
 		}
 		_ => {
 			return Err(anyhow::anyhow!("Expected TransferFinalAck, got different message type"));

@@ -83,7 +83,7 @@ export function WingdropOffers() {
 	useEffect(() => {
 		incoming.data?.forEach((drop) => {
 			if (drop.state === 'pending') open(drop.offer);
-			else if (drop.state === 'receiving') known.current.set(drop.offer.id, drop.offer);
+			else if (drop.state === 'receiving' || drop.state === 'paused') known.current.set(drop.offer.id, drop.offer);
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incoming.data]);
@@ -121,6 +121,8 @@ export function WingdropOffers() {
 			const {drop_id, status} = event.WingdropUpdated;
 			const offer = known.current.get(drop_id);
 			const from = offer?.from_device_name ?? '';
+			// Shown in the lists; the drop goes on.
+			if (status.status === 'paused' || status.status === 'resumed') return;
 			if (status.status !== 'accepted') {
 				known.current.delete(drop_id);
 				shown.current.delete(drop_id);

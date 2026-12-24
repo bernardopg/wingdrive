@@ -31,9 +31,6 @@ const STALE_CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Starts the reason of every request that ran out of time.
 const TIMED_OUT: &str = "Request timed out";
 
-/// Waits between attempts to tell a sender its offer was accepted on arrival.
-const DECISION_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(8)];
-
 /// Basic messaging protocol handler
 pub struct MessagingProtocolHandler {
 	/// Optional context for accessing libraries
@@ -1081,6 +1078,17 @@ impl MessagingProtocolHandler {
 	) -> std::result::Result<WingdropMessage, &'static str> {
 		let device_id = peer.device_id;
 		let is_offer = matches!(message, WingdropMessage::Offer(_));
+		let drop_id = wingdrop_id(&message);
+		// What was accepted from this device under an earlier pairing ended
+		// with that pairing.
+		if context
+			.wingdrop
+			.is_from_another_pairing(drop_id, &peer.pairing_id)
+		{
+			wingdrop::cancel(context, drop_id, Some(wingdrop::UNKNOWN_DEVICE.to_string())).await;
+			return Err(wingdrop::UNKNOWN_DEVICE);
+		}
+		let pairing_id = peer.pairing_id.clone();
 		// Kept until the offer is handled, so a revocation that returned
 		// covers every offer after it.
 		let mut trusted = None;
@@ -1122,6 +1130,9 @@ impl MessagingProtocolHandler {
 		drop(trusted);
 
 		if is_offer {
+			let state = context.wingdrop.clone();
+			let _ =
+				tokio::task::spawn_blocking(move || state.bind_pairing(drop_id, &pairing_id)).await;
 			// Unpaired while the offer was handled: end what it left behind.
 			let still_paired = self
 				.device_registry
@@ -1136,7 +1147,7 @@ impl MessagingProtocolHandler {
 			wingdrop::spawn_sweeper(context);
 		}
 		if let Some(auto) = auto {
-			spawn_send_decision(context.clone(), auto);
+			wingdrop::spawn_send_decision(context.clone(), auto);
 		}
 		Ok(reply)
 	}
@@ -1377,27 +1388,11 @@ fn wingdrop_id(message: &WingdropMessage) -> Uuid {
 		| Decision { drop_id, .. }
 		| Finished { drop_id, .. }
 		| Cancelled { drop_id, .. }
+		| Resume { drop_id, .. }
+		| ResumeFrom { drop_id, .. }
 		| Ack { drop_id }
 		| Rejected { drop_id, .. } => *drop_id,
 	}
-}
-
-/// Tells the sender an offer was accepted on arrival. The sender waits for it
-/// with nobody watching this device, so a lost connection is tried again.
-fn spawn_send_decision(context: Arc<crate::context::CoreContext>, auto: wingdrop::AutoAccepted) {
-	tokio::spawn(async move {
-		if let Err(error) = wingdrop::confirm_accepted(
-			&context,
-			auto.device_id,
-			auto.drop_id,
-			&auto.destinations,
-			&DECISION_RETRIES,
-		)
-		.await
-		{
-			tracing::warn!(drop_id = %auto.drop_id, %error, "Could not send an automatic Wingdrop decision");
-		}
-	});
 }
 
 #[cfg(test)]
@@ -1877,7 +1872,12 @@ mod tests {
 			message
 		};
 		assert!(matches!(
-			to_old(WingdropMessage::OfferReceived { drop_id, expires_in_secs: Some(300) }),
+			to_old(WingdropMessage::OfferReceived {
+				drop_id,
+				expires_in_secs: Some(300),
+				can_resume: true,
+				destinations: None,
+			}),
 			Wingdrop317::OfferReceived { drop_id: id } if id == drop_id
 		));
 		assert!(matches!(
@@ -1900,6 +1900,8 @@ mod tests {
 			from_old(Wingdrop317::OfferReceived { drop_id }),
 			WingdropMessage::OfferReceived {
 				expires_in_secs: None,
+				can_resume: false,
+				destinations: None,
 				..
 			}
 		));

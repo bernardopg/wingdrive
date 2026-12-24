@@ -269,6 +269,27 @@ describe('WingdropOffers', () => {
 		expect(daemon.callsTo(TRUST)).toEqual([]);
 	});
 
+	test('a pause does not look like an ending', async () => {
+		const received = offer();
+		const daemon = daemonWith([], {
+			'query:network.wingdrop.incoming': [
+				{offer: received, state: 'paused', destinations: [], received_bytes: 512, received_files: 0}
+			]
+		});
+		await mount(page(<WingdropOffers />), {daemon});
+		await waitFor(() => daemon.callsTo('query:network.wingdrop.incoming').length, 'the drops');
+		for (const status of ['paused', 'resumed'] as const) {
+			await run(() => daemon.emit({WingdropUpdated: {drop_id: received.id, status: {status}}}));
+		}
+		await settle();
+		expect(document.body.textContent).not.toContain('Phone');
+		// Known since the pause, so the ending still names the sender.
+		await run(() =>
+			daemon.emit({WingdropUpdated: {drop_id: received.id, status: {status: 'completed', paths: ['/tmp/photo.jpg']}}})
+		);
+		await waitForText('Received 1 file from Phone');
+	});
+
 	test('an offer accepted on arrival shows a toast and no prompt', async () => {
 		const daemon = daemonWith([peer({auto_accept: true})]);
 		await mount(page(<WingdropOffers />), {daemon});
@@ -308,6 +329,14 @@ describe('IncomingDrops', () => {
 		expect(bar.getAttribute('aria-valuenow')).toBe('25');
 		await click(button('Stop'));
 		expect(daemon.callsTo('action:network.wingdrop.cancel.input')).toEqual([{drop_id: drop.offer.id}]);
+	});
+
+	test('keeps a paused drop with its progress, and lets it be stopped', async () => {
+		const drop = incoming({state: 'paused'});
+		await mount(<IncomingDrops />, {daemon: fakeDaemon({'query:network.wingdrop.incoming': [drop]})});
+		await waitForText('Paused until the sender is back, 512 B of 2 KB');
+		expect(allByRole('progressbar', 'Receiving from Phone')[0]?.getAttribute('aria-valuenow')).toBe('25');
+		expect(button('Stop')).toBeTruthy();
 	});
 
 	test('says why a drop ended', async () => {

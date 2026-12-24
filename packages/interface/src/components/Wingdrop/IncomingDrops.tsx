@@ -1,4 +1,4 @@
-import {CheckCircle, DownloadSimple, FolderOpen, XCircle} from '@phosphor-icons/react';
+import {CheckCircle, DownloadSimple, FolderOpen, PauseCircle, XCircle} from '@phosphor-icons/react';
 import {toast} from '@wingdrive/primitives';
 import type {WingdropIncoming} from '@wingdrive/ts-client';
 
@@ -26,7 +26,7 @@ export function IncomingDrops() {
 	const {data, refetch} = useIncomingDrops();
 
 	const pending = data?.filter((drop) => drop.state === 'pending') ?? [];
-	const receiving = data?.filter((drop) => drop.state === 'receiving') ?? [];
+	const receiving = data?.filter((drop) => drop.state === 'receiving' || drop.state === 'paused') ?? [];
 	const ended = (data ?? [])
 		.filter((drop) => drop.state === 'completed' || drop.state === 'cancelled' || drop.state === 'expired')
 		.slice(0, RECENT);
@@ -43,8 +43,9 @@ export function IncomingDrops() {
 	const summary = (drop: WingdropIncoming) => {
 		const count = Number(drop.offer.file_count);
 		const total = Number(drop.offer.total_bytes);
-		if (drop.state === 'receiving') {
-			return t('wingdrop.receivedOf', {done: formatBytes(Number(drop.received_bytes)), total: formatBytes(total)});
+		if (drop.state === 'receiving' || drop.state === 'paused') {
+			const received = t('wingdrop.receivedOf', {done: formatBytes(Number(drop.received_bytes)), total: formatBytes(total)});
+			return drop.state === 'paused' ? t('wingdrop.receivedPaused', {received}) : received;
 		}
 		if (drop.state === 'pending' || drop.state === 'completed') return t('wingdrop.summary', {count, size: formatBytes(total)});
 		if (drop.state === 'expired') return t('wingdrop.notAnswered');
@@ -57,8 +58,8 @@ export function IncomingDrops() {
 			<h2 className="text-ink-dull mb-2 text-xs font-semibold">{t('wingdrop.incoming')}</h2>
 			<ul className="space-y-3">
 				{[...pending, ...receiving, ...ended].map((drop) => {
-					const active = drop.state === 'receiving';
-					const Icon = active || drop.state === 'pending' ? DownloadSimple : drop.state === 'completed' ? CheckCircle : XCircle;
+					const active = drop.state === 'receiving' || drop.state === 'paused';
+					const Icon = drop.state === 'paused' ? PauseCircle : active || drop.state === 'pending' ? DownloadSimple : drop.state === 'completed' ? CheckCircle : XCircle;
 					const total = Number(drop.offer.total_bytes);
 					const percent = total > 0 ? Math.min(100, Math.round((Number(drop.received_bytes) / total) * 100)) : 0;
 					const [first] = drop.destinations;

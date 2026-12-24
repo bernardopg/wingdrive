@@ -8,6 +8,7 @@ use crate::{
 	context::CoreContext,
 	domain::addressing::WingPath,
 	infra::query::{LibraryQuery, QueryError, QueryResult},
+	service::network::core::FILE_TRANSFER_ALPN,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -93,16 +94,11 @@ pub(crate) async fn remote_checksum(
 		.await
 		.get_node_by_device(peer)
 		.context("Device is unavailable")?;
-	let endpoint = network
-		.endpoint()
-		.context("Networking endpoint is unavailable")?;
 	let request = rmp_serde::to_vec(&FileTransferMessage::DigestRequest {
 		source_path: path.to_owned(),
 	})?;
 	let checksum = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-		let connection = endpoint
-			.connect(iroh::EndpointAddr::new(node), b"wingdrive/filetransfer/1")
-			.await?;
+		let connection = network.dial(node, FILE_TRANSFER_ALPN).await?;
 		let (mut sender, mut receiver) = connection.open_bi().await?;
 		sender.write_u8(0).await?;
 		sender.write_u32(u32::try_from(request.len())?).await?;

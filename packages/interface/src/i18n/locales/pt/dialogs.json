@@ -557,6 +557,10 @@
 		"timeLeft": "restam {{time}}",
 		"waitingForTime": "Aguardando {{name}} aceitar… restam {{time}}",
 		"sendingPercent": "Enviando… {{percent}}%",
+		"receivedPaused": "Em pausa até o remetente voltar, {{received}}",
+		"pausedAt": "Em pausa em {{percent}}%",
+		"pausedAway": "Em pausa em {{percent}}%. Continua quando {{name}} voltar.",
+		"waitingForReturn": "Aguardando {{name}} voltar",
 		"sendingTo": "Enviando para {{name}}",
 		"cancelSend": "Cancelar envio para {{name}}",
 		"stillRunning": "Ainda em andamento. Acompanhe na lista de tarefas.",
@@ -582,6 +586,7 @@
 			"networkingOff": "A rede está desligada neste dispositivo. Ative em Configurações, Serviços.",
 			"notPaired": "{{name}} não está mais pareado com este dispositivo. Pareie os dois de novo.",
 			"unconfirmed": "Os arquivos foram enviados, mas {{name}} não confirmou. Verifique lá antes de enviar de novo.",
+			"sourceChanged": "Os arquivos mudaram enquanto o envio estava em pausa, por isso ele parou. Envie de novo.",
 			"fileFailed": "Não foi possível enviar {{file}} para {{name}}: {{reason}}",
 			"refused": "{{name}} rejeitou os arquivos: {{reason}}",
 			"unknown": "A transferência falhou sem informar o motivo",
@@ -619,6 +624,7 @@
 			"always": "Sempre aceitar arquivos de {{name}}"
 		},
 		"reasons": {
+			"sourceChanged": "os arquivos mudaram no outro dispositivo",
 			"noResponse": "o outro dispositivo parou de responder",
 			"incomplete": "nem todos os arquivos chegaram",
 			"unpaired": "os dispositivos não estão mais pareados",

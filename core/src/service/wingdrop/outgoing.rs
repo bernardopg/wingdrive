@@ -20,6 +20,10 @@ pub const CANCELLED_BY_RECEIVER: &str = "Cancelled by the receiving device";
 pub const CANCELLED_BY_SENDER: &str = "Cancelled by the sending device";
 /// Said by either side when an offer ran out of time.
 pub const NO_ANSWER: &str = "No answer in time";
+/// What a receiver answers when a declined drop is offered again.
+pub const DECLINED: &str = "The files were declined";
+/// Said by the sender when the files are not the offered ones any more.
+pub const SOURCE_CHANGED: &str = "The files changed while the drop was paused";
 pub(super) const NO_LONGER_PAIRED: &str = "The devices are no longer paired";
 pub(super) const NETWORKING_OFF: &str = "networking is not running";
 pub(super) const STOPPED_RESPONDING: &str = "The sending device stopped responding";
@@ -51,6 +55,8 @@ pub enum WingdropCause {
 	TransferFailed,
 	/// The files that arrived are not the ones that were offered
 	Incomplete,
+	/// The files on the sending device changed while the drop was paused
+	SourceChanged,
 	/// Every file was sent, but the receiving device did not confirm the drop
 	Unconfirmed,
 	/// Anything else; the reason text says more
@@ -69,6 +75,8 @@ impl WingdropCause {
 			UNKNOWN_DEVICE | NO_LONGER_PAIRED => Self::NotPaired,
 			TURNED_OFF => Self::TurnedOff,
 			NETWORKING_OFF => Self::NetworkingOff,
+			SOURCE_CHANGED => Self::SourceChanged,
+			DECLINED => Self::Refused,
 			"The sender finished before every offered file arrived" => Self::Incomplete,
 			_ if reason.starts_with("Could not answer the sending device") => Self::Unreachable,
 			_ if reason.starts_with("Sending ") && reason.ends_with(" failed") => {
@@ -97,6 +105,9 @@ pub enum WingdropOutgoingState {
 	/// The offer arrived and waits for an answer there
 	Waiting,
 	Sending,
+	/// Accepted, and waiting for the other device to come back or for this
+	/// job to be resumed
+	Paused,
 	Completed,
 	Declined,
 	/// Nobody answered in time
@@ -107,7 +118,10 @@ pub enum WingdropOutgoingState {
 
 impl WingdropOutgoingState {
 	pub fn is_active(self) -> bool {
-		matches!(self, Self::Offering | Self::Waiting | Self::Sending)
+		matches!(
+			self,
+			Self::Offering | Self::Waiting | Self::Sending | Self::Paused
+		)
 	}
 }
 
@@ -152,8 +166,13 @@ impl WingdropState {
 		device_id: Uuid,
 	) -> (oneshot::Receiver<WingdropDecision>, StopSignal) {
 		let (tx, rx) = oneshot::channel();
-		let stopped = StopSignal::default();
-		self.outgoing.lock().unwrap().insert(
+		let mut outgoing = self.outgoing.lock().unwrap();
+		// A receiver may have stopped the drop while its job was paused.
+		let stopped = outgoing
+			.get(&drop_id)
+			.map(|drop| drop.stopped.clone())
+			.unwrap_or_default();
+		outgoing.insert(
 			drop_id,
 			Outgoing {
 				device_id,
@@ -162,6 +181,14 @@ impl WingdropState {
 			},
 		);
 		(rx, stopped)
+	}
+
+	/// Keeps listening to the receiver of a drop whose job is paused. An
+	/// answer is not kept: the job asks for it when it continues.
+	pub fn pause_outgoing(&self, drop_id: Uuid) {
+		if let Some(drop) = self.outgoing.lock().unwrap().get_mut(&drop_id) {
+			drop.decision = None;
+		}
 	}
 
 	pub fn forget_outgoing(&self, drop_id: Uuid) {
@@ -204,6 +231,14 @@ impl WingdropState {
 		active.into_iter().chain(ended).collect()
 	}
 
+	/// Where a drop this device sends stands.
+	pub fn outgoing_state(&self, drop_id: Uuid) -> Option<WingdropOutgoingState> {
+		let sent = self.sent.lock().unwrap();
+		sent.iter()
+			.find(|drop| drop.drop_id == drop_id)
+			.map(|drop| drop.state)
+	}
+
 	/// Whether the last drop to a device that ended did not arrive although
 	/// nobody stopped or declined it. The devices no longer being paired is a
 	/// state of its own.
@@ -221,9 +256,10 @@ impl WingdropState {
 			})
 	}
 
-	/// Remembers a drop that is about to be offered.
+	/// Remembers a drop that is about to be offered, or continues.
 	pub fn track_outgoing(&self, drop: WingdropOutgoing) {
 		let mut sent = self.sent.lock().unwrap();
+		sent.retain(|earlier| earlier.drop_id != drop.drop_id);
 		sent.push_front(drop);
 		forget_oldest(&mut sent);
 	}

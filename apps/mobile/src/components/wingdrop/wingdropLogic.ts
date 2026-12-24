@@ -68,6 +68,7 @@ const CAUSE_MESSAGES: Partial<Record<WingdropCause, string>> = {
 	turned_off: "{{name}} is not receiving files",
 	incomplete: "Not every file reached {{name}}",
 	unconfirmed: "The files were sent, but {{name}} did not confirm them",
+	source_changed: "The files changed while the transfer was paused. Send them again.",
 };
 
 /** The result of a drop the core tracks, or undefined while it runs. */
@@ -78,6 +79,7 @@ export function outgoingResult(drop: WingdropOutgoing | undefined): SendResult |
 		case "offering":
 		case "waiting":
 		case "sending":
+		case "paused":
 			return undefined;
 		case "completed":
 			return { status: "completed", outcome: state };
@@ -127,10 +129,11 @@ export interface Transfer {
 function incomingTransfer(drop: WingdropIncoming): Transfer {
 	const { offer, state } = drop;
 	const name = offer.from_device_name;
-	const receiving = state === "receiving";
+	const receiving = state === "receiving" || state === "paused";
 	const details: Record<WingdropIncoming["state"], Message | null> = {
 		pending: { key: "Waiting for your answer" },
 		receiving: null,
+		paused: { key: "Paused until {{name}} is back", values: { name } },
 		completed: { key: "Received" },
 		declined: { key: "Declined" },
 		expired: { key: "The offer expired" },
@@ -211,17 +214,20 @@ function outgoingTransfer(
 	}
 	if (drop) {
 		const { state, sent_bytes: done, total_bytes: total } = drop;
-		const sending = state === "sending";
+		const paused = state === "paused";
+		const sending = state === "sending" || paused;
 		return {
 			...base,
-			detail: sending
+			detail: paused
+				? { key: "Paused until {{name}} is back", values: { name: drop.device_name } }
+				: sending
 				? null
 				: state === "waiting"
 					? { key: "Waiting for {{name}} to accept", values: { name: drop.device_name } }
 					: { key: "Reaching {{name}}…", values: { name: drop.device_name } },
 			severity: null,
 			active: true,
-			expiresAt: drop.expires_at,
+			expiresAt: state === "waiting" ? drop.expires_at : null,
 			fraction: sending && total > 0 ? Math.min(1, done / total) : null,
 			bytes: sending && total > 0 ? { done, total } : null,
 		};

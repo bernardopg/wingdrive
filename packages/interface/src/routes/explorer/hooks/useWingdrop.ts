@@ -21,6 +21,8 @@ export type WingdropOutcome =
 export type WingdropStage = {jobId: string} & (
 	| {status: 'waiting'}
 	| {status: 'sending'; fraction: number}
+	/** Accepted, and waiting to continue */
+	| {status: 'paused'; fraction: number}
 );
 
 /** The devices paired with this one, connected or not. */

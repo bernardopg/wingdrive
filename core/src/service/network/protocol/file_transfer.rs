@@ -3,7 +3,7 @@
 use super::staged_receive::{self, StagedReceive};
 use crate::service::network::utils::logging::NetworkLogger;
 use crate::service::network::{NetworkingError, Result};
-use crate::service::wingdrop::{WingdropState, WriteGrant};
+use crate::service::wingdrop::{WingdropError, WingdropState, WriteGrant};
 use async_trait::async_trait;
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
@@ -423,8 +423,17 @@ impl FileTransferProtocolHandler {
 	}
 
 	/// Stage a push this device has accepted, so its chunks have a file to land in.
-	async fn stage_push(&self, transfer_id: Uuid, destination: &Path) -> Result<()> {
-		let staged = self.stage_receive(destination).await.map_err(|e| {
+	async fn stage_push(
+		&self,
+		transfer_id: Uuid,
+		destination: &Path,
+		grant: Option<&WriteGrant>,
+	) -> Result<()> {
+		let staged = match self.wingdrop().zip(grant.cloned()) {
+			Some((state, grant)) => StagedReceive::of_wingdrop(state, grant).await,
+			None => self.stage_receive(destination).await,
+		}
+		.map_err(|e| {
 			NetworkingError::file_system_error(format!("Failed to stage received file: {}", e))
 		})?;
 		let mut receives = self.staged.lock().unwrap();
@@ -477,7 +486,7 @@ impl FileTransferProtocolHandler {
 		let wingdrop = self.wingdrop().zip(session.wingdrop);
 		if let Some((state, grant)) = &wingdrop {
 			state
-				.record_bytes(grant, 0)
+				.check_grant(grant)
 				.map_err(|e| NetworkingError::Protocol(e.to_string()))?;
 		}
 		let staged = self
@@ -498,35 +507,31 @@ impl FileTransferProtocolHandler {
 				"Receive is no longer active".into(),
 			));
 		}
-		let landed = tokio::fs::metadata(staged.path())
-			.await
-			.map_err(|e| NetworkingError::file_system_error(e.to_string()))?
-			.len();
-		if landed != total_bytes || landed != session.file_metadata.size {
-			return Err(NetworkingError::Protocol(format!(
-				"Size mismatch: expected {} bytes, received {}",
-				session.file_metadata.size, landed
-			)));
-		}
-
-		if self.config.verify_checksums {
-			if final_checksum.is_empty() {
-				return Err(NetworkingError::Protocol("Missing final checksum".into()));
-			} else {
-				let received_checksum = self.calculate_integrity_checksum(staged.path()).await?;
-				if received_checksum != final_checksum {
-					return Err(NetworkingError::Protocol(format!(
-						"Final checksum mismatch: expected {}, got {}",
-						final_checksum, received_checksum
-					)));
-				}
-				tracing::debug!("File checksum verified: {}", received_checksum);
+		let verified = self
+			.verify_push(
+				staged.path(),
+				session.file_metadata.size,
+				final_checksum,
+				total_bytes,
+			)
+			.await;
+		if let Err(error) = verified {
+			// Continuing it would only fail again.
+			if let Some((state, grant)) = wingdrop {
+				let _ = tokio::task::spawn_blocking(move || state.discard_partial(&grant)).await;
 			}
+			return Err(error);
 		}
 
 		if let Some((state, grant)) = &wingdrop {
 			let (state, grant) = (state.clone(), grant.clone());
-			run_blocking(move || state.claim_destination(&grant)).await?;
+			// Something else has the name now, so continuing cannot help.
+			run_blocking(move || {
+				state
+					.claim_destination(&grant)
+					.inspect_err(|_| state.discard_partial(&grant))
+			})
+			.await?;
 		}
 		let committed = staged.commit(&destination).await.map_err(|e| {
 			NetworkingError::file_system_error(format!(
@@ -560,6 +565,41 @@ impl FileTransferProtocolHandler {
 			}
 		}
 		landed
+	}
+
+	/// Compares a complete partial with what the sender announced.
+	async fn verify_push(
+		&self,
+		partial: &Path,
+		size: u64,
+		final_checksum: &str,
+		total_bytes: u64,
+	) -> Result<()> {
+		let landed = tokio::fs::metadata(partial)
+			.await
+			.map_err(|e| NetworkingError::file_system_error(e.to_string()))?
+			.len();
+		if landed != total_bytes || landed != size {
+			return Err(NetworkingError::Protocol(format!(
+				"Size mismatch: expected {} bytes, received {}",
+				size, landed
+			)));
+		}
+		if !self.config.verify_checksums {
+			return Ok(());
+		}
+		if final_checksum.is_empty() {
+			return Err(NetworkingError::Protocol("Missing final checksum".into()));
+		}
+		let received_checksum = self.calculate_integrity_checksum(partial).await?;
+		if received_checksum != final_checksum {
+			return Err(NetworkingError::Protocol(format!(
+				"Final checksum mismatch: expected {}, got {}",
+				final_checksum, received_checksum
+			)));
+		}
+		tracing::debug!("File checksum verified: {}", received_checksum);
+		Ok(())
 	}
 
 	/// The Wingdrops of this device, when the core is attached.
@@ -966,7 +1006,10 @@ impl FileTransferProtocolHandler {
 			};
 
 			if accepted {
-				if let Err(e) = self.stage_push(transfer_id, &dest_path).await {
+				if let Err(e) = self
+					.stage_push(transfer_id, &dest_path, wingdrop.as_ref())
+					.await
+				{
 					return Ok(FileTransferMessage::TransferResponse {
 						transfer_id,
 						accepted: false,
@@ -1171,8 +1214,6 @@ impl FileTransferProtocolHandler {
 		chunk_index: u32,
 		data: &[u8],
 	) -> std::result::Result<(), String> {
-		use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-
 		let (destination, source_device, size, grant) = self
 			.sessions
 			.read()
@@ -1196,15 +1237,22 @@ impl FileTransferProtocolHandler {
 		}
 
 		let allowed = match (self.wingdrop(), &grant, source_device) {
-			(Some(state), Some(grant), _) => state.record_bytes(grant, data.len() as u64).is_ok(),
-			(Some(state), None, Some(sender)) => !state.is_revoked(sender, &destination),
-			_ => true,
+			(Some(state), Some(grant), _) => state.record_bytes(grant, offset, data.len() as u64),
+			(Some(state), None, Some(sender)) if state.is_revoked(sender, &destination) => {
+				Err(WingdropError::UnknownDrop)
+			}
+			_ => Ok(()),
 		};
-		if !allowed {
+		if let Err(error) = allowed {
 			// Nothing will complete this file, so its partial goes now rather
 			// than when the sender closes the stream.
 			self.staged.lock().unwrap().remove(transfer_id);
-			return Err("The receiving device cancelled this transfer".to_string());
+			return Err(match error {
+				WingdropError::UnknownDrop => {
+					"The receiving device cancelled this transfer".to_string()
+				}
+				error => error.to_string(),
+			});
 		}
 		// Chunks land in the transfer's partial, never at the destination, so
 		// a receive that stops early leaves the destination as it was.
@@ -1216,24 +1264,12 @@ impl FileTransferProtocolHandler {
 			.map(|staged| staged.path().to_path_buf())
 			.ok_or_else(|| "Transfer session not found".to_string())?;
 
-		let mut file = tokio::fs::OpenOptions::new()
-			.write(true)
-			.open(&file_path)
-			.await
-			.map_err(|e| format!("Failed to open file for writing: {}", e))?;
-
-		// Seek to the correct position and write the chunk
-		file.seek(std::io::SeekFrom::Start(offset))
-			.await
-			.map_err(|e| format!("Failed to seek in file: {}", e))?;
-		file.write_all(data)
-			.await
-			.map_err(|e| format!("Failed to write chunk data: {}", e))?;
-		file.flush()
-			.await
-			.map_err(|e| format!("Failed to flush file: {}", e))?;
-
-		Ok(())
+		let written = write_at(&file_path, offset, data).await;
+		if written.is_err() && grant.is_some() {
+			// What follows would leave a gap in a partial that is kept.
+			self.staged.lock().unwrap().remove(transfer_id);
+		}
+		written
 	}
 
 	/// Handle incoming transfer request
@@ -1270,7 +1306,8 @@ impl FileTransferProtocolHandler {
 		// the completion verifies, so a push that stops early leaves the old
 		// file intact. A zero-byte source sends no chunks and commits the
 		// empty partial.
-		self.stage_push(transfer_id, &dest_path_buf).await?;
+		self.stage_push(transfer_id, &dest_path_buf, wingdrop.as_ref())
+			.await?;
 
 		// Create new transfer session
 		let session = TransferSession {
@@ -2214,6 +2251,27 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 	}
 }
 
+async fn write_at(path: &Path, offset: u64, data: &[u8]) -> std::result::Result<(), String> {
+	use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+
+	let mut file = tokio::fs::OpenOptions::new()
+		.write(true)
+		.open(path)
+		.await
+		.map_err(|e| format!("Failed to open file for writing: {}", e))?;
+
+	// Seek to the correct position and write the chunk
+	file.seek(std::io::SeekFrom::Start(offset))
+		.await
+		.map_err(|e| format!("Failed to seek in file: {}", e))?;
+	file.write_all(data)
+		.await
+		.map_err(|e| format!("Failed to write chunk data: {}", e))?;
+	file.flush()
+		.await
+		.map_err(|e| format!("Failed to flush file: {}", e))
+}
+
 /// Runs a Wingdrop step that touches the disk off the async workers.
 async fn run_blocking<T: Send + 'static>(
 	step: impl FnOnce() -> std::result::Result<T, crate::service::wingdrop::WingdropError>
@@ -2265,7 +2323,7 @@ impl Drop for StreamReceives {
 		}
 		tracing::warn!(
 			count = abandoned.len(),
-			"Discarding partial receives from a stream that closed early"
+			"A stream closed before its receives were complete"
 		);
 	}
 }
@@ -2428,7 +2486,10 @@ mod tests {
 		let (_dir, root) = temp_root();
 		let (id, destination) = accept_push(&handler, &root, "existing", 3).await;
 		push_chunks(&handler, id, b"new").await;
-		assert!(handler.stage_push(id, &root.join("second")).await.is_err());
+		assert!(handler
+			.stage_push(id, &root.join("second"), None)
+			.await
+			.is_err());
 		let digest = blake3::hash(b"new").to_hex().to_string();
 		handler
 			.handle_incoming_transfer_complete(id, digest, 3)

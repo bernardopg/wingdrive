@@ -57,10 +57,6 @@ impl NetworkTransport for NetworkingService {
 			.map_err(|e| anyhow::anyhow!("Failed to serialize sync message: {}", e))?;
 
 		// 3. Get or create connection (with caching for massive performance improvement)
-		let endpoint = self
-			.endpoint()
-			.ok_or_else(|| anyhow::anyhow!("Network endpoint not initialized"))?;
-
 		let active_connections = self.active_connections();
 		let cache_key = (node_id, SYNC_ALPN.to_vec());
 
@@ -92,7 +88,7 @@ impl NetworkTransport for NetworkingService {
 				"Creating new connection (cache miss)"
 			);
 
-			let new_conn = endpoint.connect(node_id, SYNC_ALPN).await.map_err(|e| {
+			let new_conn = self.dial(node_id, SYNC_ALPN).await.map_err(|e| {
 				warn!(
 					device_uuid = %target_device,
 					node_id = %node_id,
@@ -188,10 +184,6 @@ impl NetworkTransport for NetworkingService {
 		);
 
 		// Get or create connection (with caching)
-		let endpoint = self
-			.endpoint()
-			.ok_or_else(|| anyhow::anyhow!("Network endpoint not initialized"))?;
-
 		let active_connections = self.active_connections();
 		let cache_key = (node_id, SYNC_ALPN.to_vec());
 
@@ -222,7 +214,7 @@ impl NetworkTransport for NetworkingService {
 				"Creating new connection for request"
 			);
 
-			let new_conn = endpoint.connect(node_id, SYNC_ALPN).await.map_err(|e| {
+			let new_conn = self.dial(node_id, SYNC_ALPN).await.map_err(|e| {
 				warn!(
 					device_uuid = %target_device,
 					node_id = %node_id,

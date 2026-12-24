@@ -8,7 +8,11 @@
 //! partial looks the same whichever path wrote it, and staying in the
 //! destination's directory keeps the rename on one filesystem.
 //!
-//! Peer transfers do not resume: a broken transfer is sent again from the
+//! A file of an accepted Wingdrop keeps its partial when its transfer stops,
+//! as the sender may continue it. The drop owns that partial and removes it
+//! with everything else when it ends, see `service::wingdrop::resume`.
+//!
+//! Other peer transfers do not resume: a broken transfer is sent again from the
 //! first byte under a new transfer id. A partial therefore has no use once its
 //! transfer stops. Dropping a `StagedReceive` that was never committed removes
 //! its partial, which covers errors, cancelled jobs and closed streams. A
@@ -17,22 +21,25 @@
 //! entries name on the next start.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio::fs;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::ops::files::copy::strategy::partial_path;
+use crate::service::wingdrop::{WingdropState, WriteGrant};
 
 /// Directory under the data directory that names every open partial.
 pub(crate) const JOURNAL_DIR: &str = "receiving";
 
 /// A partial file for one receive, removed unless it is committed.
-#[derive(Debug)]
 pub(crate) struct StagedReceive {
 	partial: PathBuf,
 	journal_entry: Option<PathBuf>,
 	settled: bool,
+	/// The Wingdrop that keeps the partial instead of removing it here
+	owner: Option<(Arc<WingdropState>, WriteGrant)>,
 }
 
 impl StagedReceive {
@@ -77,7 +84,27 @@ impl StagedReceive {
 			partial,
 			journal_entry,
 			settled: false,
+			owner: None,
 		})
+	}
+
+	/// The partial of a file of an accepted Wingdrop, continued when its sender
+	/// asked for that.
+	pub(crate) async fn of_wingdrop(
+		state: Arc<WingdropState>,
+		grant: WriteGrant,
+	) -> std::io::Result<Self> {
+		tokio::task::spawn_blocking(move || {
+			let partial = state.open_partial(&grant).map_err(std::io::Error::other)?;
+			Ok(Self {
+				partial,
+				journal_entry: None,
+				settled: false,
+				owner: Some((state, grant)),
+			})
+		})
+		.await
+		.map_err(std::io::Error::other)?
 	}
 
 	/// Where the received bytes are written until the commit.
@@ -128,6 +155,12 @@ impl StagedReceive {
 
 impl Drop for StagedReceive {
 	fn drop(&mut self) {
+		if let Some((state, grant)) = self.owner.take() {
+			if !self.settled {
+				state.close_partial(&grant);
+			}
+			return;
+		}
 		let partial = (!self.settled).then(|| std::mem::take(&mut self.partial));
 		let entry = self.journal_entry.take();
 		if partial.is_none() && entry.is_none() {

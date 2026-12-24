@@ -40,6 +40,9 @@ pub const SHARE_ALPN: &[u8] = wing_share_protocol::ALPN;
 /// initiator asking its user to confirm, so it is generous.
 const PAIRING_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// How long a pairing code waits for a relay. Without internet none answers.
+const RELAY_WAIT_FOR_CODE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long quitting waits for the connected devices to read the goodbye.
 const GOODBYE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -959,6 +962,20 @@ impl NetworkingService {
 		self.endpoint.as_ref()
 	}
 
+	/// Opens a new connection to a node, see [`liveness::dial`].
+	pub async fn dial(
+		&self,
+		node_id: EndpointId,
+		alpn: &'static [u8],
+	) -> Result<iroh::endpoint::Connection> {
+		let endpoint = self.endpoint.as_ref().ok_or_else(|| {
+			NetworkingError::ConnectionFailed("Networking endpoint not available".to_string())
+		})?;
+		liveness::dial(endpoint, &self.live, node_id, alpn)
+			.await
+			.map_err(|e| NetworkingError::ConnectionFailed(e.to_string()))
+	}
+
 	/// Get the active connections cache shared with the event loop
 	pub fn active_connections(
 		&self,
@@ -1320,13 +1337,24 @@ impl NetworkingService {
 			endpoint.set_user_data_for_address_lookup(Some(user_data));
 			tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 		}
-		if matches!(
-			self.transport,
-			NetworkTransport::Auto | NetworkTransport::RelayOnly
-		) {
-			endpoint.online().await;
+		let reaches_relay = match self.transport {
+			NetworkTransport::RelayOnly => {
+				endpoint.online().await;
+				true
+			}
+			// Without internet the code still works on the local network.
+			NetworkTransport::Auto => tokio::time::timeout(RELAY_WAIT_FOR_CODE, endpoint.online())
+				.await
+				.is_ok(),
+			_ => false,
+		};
+		if reaches_relay {
 			// Allow the DNS publication to propagate before returning the invitation.
 			tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+		} else if matches!(self.transport, NetworkTransport::Auto) {
+			self.logger
+				.info("No relay answers; the pairing code works on the local network only")
+				.await;
 		}
 		let expires_in = 300; // 5 minutes
 

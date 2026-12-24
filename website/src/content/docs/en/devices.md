@@ -121,6 +121,12 @@ wing network wingdrop accept <drop-id>
 wing network wingdrop incoming
 ```
 
+### When the connection breaks
+
+An accepted transfer continues by itself after a network change, a crash or a restart of either device. Files that arrived are not sent again, and nobody has to accept again. Until the other device is back, both show the transfer as paused. You can still stop it on either side.
+
+WingDrive keeps a paused transfer for 24 hours, then removes its partial files. If a file changes on the sending device meanwhile, the transfer stops and asks you to send the files again. Both devices need a version after 3.17.
+
 ### Trust one sender
 
 On the **receiving** device, enable automatic acceptance only for devices you control. Anyone using that sender can then save files without a prompt. Every other sender keeps asking. Check the current policy, grant permission, or revoke it with the corresponding command.

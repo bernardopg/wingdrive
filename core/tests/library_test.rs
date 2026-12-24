@@ -361,7 +361,7 @@ async fn interrupted_jobs_are_settled_on_library_open() {
 		.insert(&db)
 		.await
 		.unwrap();
-	row(&paused_not_resumable, "wingdrop_send", "paused")
+	row(&paused_not_resumable, "archive_compress", "paused")
 		.insert(&db)
 		.await
 		.unwrap();

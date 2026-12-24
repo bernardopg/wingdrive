@@ -373,6 +373,8 @@
 	"Networking is off on this phone": "A rede está desligada neste celular",
 	"Not every file reached {{name}}": "Nem todos os arquivos chegaram a {{name}}",
 	"The files were sent, but {{name}} did not confirm them": "Os arquivos foram enviados, mas {{name}} não confirmou",
+	"Paused until {{name}} is back": "Em pausa até {{name}} voltar",
+	"The files changed while the transfer was paused. Send them again.": "Os arquivos mudaram enquanto a transferência estava em pausa. Envie de novo.",
 	"Reaching {{name}}…": "Conectando a {{name}}…",
 	"Received": "Recebido",
 	"Delivered": "Entregue",

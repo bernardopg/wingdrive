@@ -45,6 +45,8 @@ export function useWingdropJob(job: JobListItem): string | null {
 			const file = currentFile(job);
 			return file ? t('jobs.wingdropSending', {file, name}) : t('wingdrop.sendingTo', {name});
 		}
+		case 'paused':
+			return t('wingdrop.waitingForReturn', {name});
 		default:
 			return null;
 	}

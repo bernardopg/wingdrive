@@ -4,13 +4,13 @@ use super::{
 	error::{JobError, JobResult},
 	handle::JobHandle,
 	progress::Progress,
-	types::{JobId, JobMetrics},
+	types::{JobId, JobMetrics, JobStatus},
 };
 use crate::{library::Library, service::network::NetworkingService};
 use sea_orm::DatabaseConnection;
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex, RwLock};
+use tokio::sync::{mpsc, watch, Mutex, RwLock};
 use tracing::{debug, info, warn};
 use wing_task_system::Interrupter;
 
@@ -26,6 +26,7 @@ pub struct JobContext<'a> {
 	pub(crate) networking: Option<Arc<NetworkingService>>,
 	pub(crate) volume_manager: Option<Arc<crate::volume::VolumeManager>>,
 	pub(crate) file_logger: Option<Arc<super::logger::FileJobLogger>>,
+	pub(crate) status: watch::Receiver<JobStatus>,
 }
 
 impl<'a> JobContext<'a> {
@@ -136,6 +137,12 @@ impl<'a> JobContext<'a> {
 			return Err(JobError::Interrupted);
 		}
 		Ok(())
+	}
+
+	/// Follows the job's status. Once an interruption arrived it tells a pause,
+	/// which the job may continue from, from a cancel.
+	pub fn status(&self) -> watch::Receiver<JobStatus> {
+		self.status.clone()
 	}
 
 	/// Create a checkpoint (job can be resumed from here)

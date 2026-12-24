@@ -94,11 +94,14 @@ function TransferRow({
 }) {
 	const { t } = useTranslation("common");
 	const title = t(transfer.title.key, { ...transfer.title.values });
-	const detail = transfer.detail
-		? t(transfer.detail.key, { ...transfer.detail.values })
-		: transfer.bytes
-			? `${formatBytes(transfer.bytes.done)} / ${formatBytes(transfer.bytes.total)}`
-			: null;
+	// A paused transfer has both: why it stands still, and how far it is.
+	const detail =
+		[
+			transfer.detail && t(transfer.detail.key, { ...transfer.detail.values }),
+			transfer.bytes && `${formatBytes(transfer.bytes.done)} / ${formatBytes(transfer.bytes.total)}`,
+		]
+			.filter(Boolean)
+			.join(", ") || null;
 	return (
 		<View className={`py-3 gap-2 ${first ? "" : "border-t border-app-line"}`}>
 			<View className="flex-row items-center gap-3">

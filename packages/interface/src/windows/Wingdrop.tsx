@@ -2,6 +2,7 @@ import {
 	ArrowsClockwise,
 	CheckCircle,
 	HourglassMedium,
+	Pause,
 	DownloadSimple,
 	PaperPlaneTilt,
 	Spinner,
@@ -47,14 +48,21 @@ function dropState(drop: WingdropOutgoing): SendState {
 	const jobId = drop.job_id;
 	if (drop.state === 'offering' || drop.state === 'completed') return {status: drop.state};
 	if (drop.state === 'waiting') return {status: 'waiting', jobId, expiresAt: drop.expires_at};
-	if (drop.state === 'sending') return {status: 'sending', jobId, fraction: sentFraction(drop)};
+	if (drop.state === 'sending' || drop.state === 'paused') {
+		return {status: drop.state, jobId, fraction: sentFraction(drop)};
+	}
 	const error = describeSentDrop(drop);
 	return error ? {status: 'failed', error} : {status: 'cancelled'};
 }
 
 /** Whether the drop has not ended, so the device takes no other one from here. */
 function isActive(state: SendState | undefined) {
-	return state?.status === 'offering' || state?.status === 'waiting' || state?.status === 'sending';
+	return state?.status === 'offering' || canCancel(state);
+}
+
+/** Whether the drop has a job to stop. */
+function canCancel(state: SendState | undefined): state is WingdropStage & SendState {
+	return state?.status === 'waiting' || state?.status === 'sending' || state?.status === 'paused';
 }
 
 function initials(name: string) {
@@ -335,7 +343,7 @@ function SendTarget({
 	const active = isActive(state);
 	const {needsPairing} = health;
 	const canChoose = (health.isConnected || needsPairing) && !active;
-	const percent = state?.status === 'sending' ? Math.round(state.fraction * 100) : 0;
+	const percent = state?.status === 'sending' || state?.status === 'paused' ? Math.round(state.fraction * 100) : 0;
 	const timeLeft = useTimeLeft(state?.status === 'waiting' ? state.expiresAt : null);
 	// What the person should know before choosing files; the last failed send says so itself.
 	const hasProblem = health.severity === 'error' || health.severity === 'warning';
@@ -351,6 +359,10 @@ function SendTarget({
 					: t('wingdrop.waitingFor', {name: device.name});
 			case 'sending':
 				return t('wingdrop.sendingPercent', {percent});
+			case 'paused':
+				return health.isConnected
+					? t('wingdrop.pausedAt', {percent})
+					: t('wingdrop.pausedAway', {name: device.name, percent});
 			case 'completed':
 				return t('wingdrop.delivered');
 			case 'cancelled':
@@ -377,6 +389,8 @@ function SendTarget({
 				<span className="text-accent bg-accent/10 flex size-10 shrink-0 items-center justify-center rounded-full font-semibold">
 					{state?.status === 'waiting' ? (
 						<HourglassMedium size={20} />
+					) : state?.status === 'paused' ? (
+						<Pause size={20} />
 					) : active ? (
 						<Spinner className="animate-spin" size={20} />
 					) : needsPairing || (!state && health.severity === 'error') ? (
@@ -400,7 +414,7 @@ function SendTarget({
 					>
 						{caption()}
 					</span>
-					{state?.status === 'sending' && (
+					{(state?.status === 'sending' || state?.status === 'paused') && (
 						<span
 							role="progressbar"
 							aria-label={t('wingdrop.sendingTo', {name: device.name})}
@@ -420,7 +434,7 @@ function SendTarget({
 						<PaperPlaneTilt className="text-ink-dull size-4 shrink-0" />
 					))}
 			</button>
-			{(state?.status === 'waiting' || state?.status === 'sending') && (
+			{canCancel(state) && (
 				<button
 					type="button"
 					aria-label={t('wingdrop.cancelSend', {name: device.name})}

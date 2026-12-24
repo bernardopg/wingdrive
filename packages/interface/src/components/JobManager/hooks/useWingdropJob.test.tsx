@@ -50,6 +50,11 @@ describe('useWingdropJob', () => {
 		await waitForText('Sending photo.jpg to Phone');
 	});
 
+	test('says that a paused drop waits for the device', async () => {
+		await show(job(), {[OUTGOING]: [drop({state: 'paused', sent_bytes: 40})]});
+		await waitForText('Waiting for Phone to come back');
+	});
+
 	test('says why it failed from the cause, without the text of the job', async () => {
 		const daemon = await show(job({status: 'failed'}), {
 			[OUTGOING]: [drop({state: 'failed', cause: 'turned_off', reason: 'x'})]

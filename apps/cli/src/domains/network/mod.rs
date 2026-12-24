@@ -471,6 +471,7 @@ fn describe_drop(drop: &WingdropIncoming) -> String {
 	let state = match drop.state {
 		WingdropIncomingState::Pending => "waiting for an answer",
 		WingdropIncomingState::Receiving => "receiving",
+		WingdropIncomingState::Paused => "paused until the sender is back",
 		WingdropIncomingState::Completed => "completed",
 		WingdropIncomingState::Declined => "declined",
 		WingdropIncomingState::Expired => "expired",
@@ -503,6 +504,9 @@ fn describe_sent(drop: &WingdropOutgoing) -> String {
 		(WingdropOutgoingState::Waiting, None) => "waiting for an answer".to_string(),
 		(WingdropOutgoingState::Sending, _) => {
 			format!("sending, {} of {} bytes", drop.sent_bytes, drop.total_bytes)
+		}
+		(WingdropOutgoingState::Paused, _) => {
+			format!("paused, {} of {} bytes", drop.sent_bytes, drop.total_bytes)
 		}
 		(WingdropOutgoingState::Completed, _) => {
 			format!("completed, {} bytes", drop.total_bytes)
@@ -600,6 +604,31 @@ async fn run_interactive_pair_join(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_paused_drop_says_how_far_it_is_on_both_sides() {
+		let id = uuid::Uuid::nil();
+		let sent: WingdropOutgoing = serde_json::from_value(serde_json::json!({
+			"drop_id": id, "job_id": id, "device_id": id, "device_name": "Phone", "state": "paused",
+			"cause": null, "reason": null, "file_count": 2, "total_bytes": 100, "sent_bytes": 40,
+			"expires_at": null, "started_at": "2026-12-24T10:00:00Z",
+		}))
+		.unwrap();
+		assert!(describe_sent(&sent).ends_with("to Phone: 2 files, paused, 40 of 100 bytes"));
+
+		let received: WingdropIncoming = serde_json::from_value(serde_json::json!({
+			"offer": {
+				"id": id, "from_device_id": id, "from_device_name": "Desk", "items": [],
+				"total_bytes": 100, "file_count": 2, "expires_at": "2026-12-24T10:05:00Z",
+			},
+			"state": "paused", "cause": null, "reason": null, "destinations": [],
+			"received_files": 1, "received_bytes": 40,
+		}))
+		.unwrap();
+		assert!(describe_drop(&received).ends_with(
+			"from Desk: paused until the sender is back, 1 of 2 files, 40 of 100 bytes"
+		));
+	}
 
 	#[test]
 	fn permission_text_says_whether_the_device_has_to_ask() {

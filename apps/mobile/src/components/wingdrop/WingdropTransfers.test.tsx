@@ -31,6 +31,12 @@ describe("Wingdrop transfers", () => {
 		expect(jobControls.cancel).toHaveBeenCalledWith("out");
 	});
 
+	test("a paused drop says why it stands still and how far it is", async () => {
+		queries.set("network.wingdrop.incoming", { data: [drop("in", "paused", { received_bytes: 1024 })] });
+		await screen.render(<WingdropTransfers />);
+		expect(screen.text()).toContain("Paused until Desk is back, 1.0 KB / 2.0 KB");
+	});
+
 	test("brings back an offer put aside", async () => {
 		queries.set("network.wingdrop.incoming", { data: [drop("a")] });
 		useWingdropStore.getState().snooze("a");

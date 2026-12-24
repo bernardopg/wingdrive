@@ -356,6 +356,9 @@ tokio::select! {
 // First to succeed wins, other is canceled
 ```
 
+Without internet no relay answers. The initiator then shows its code after 10 seconds, and it works on the local
+network only.
+
 This approach optimizes for speed on local networks while ensuring reliability across the internet.
 
 ### Relay Servers
