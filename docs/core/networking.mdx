@@ -117,11 +117,33 @@ these limits.
 
 ### Follow a drop
 
-The daemon sends the events `WingdropOffered`, `WingdropUpdated` and `WingdropTrustChanged`. A client that was
-closed or suspended reads `network.wingdrop.incoming`, which lists the drops that are waiting or arriving and
-the last 50 that ended since the daemon started.
+The receiving device sends the events `WingdropOffered`, `WingdropUpdated` and `WingdropTrustChanged`, and the
+sending one `WingdropSendUpdated`. They announce changes of state, not bytes. A client that was closed or
+suspended reads the same state from two queries: `network.wingdrop.incoming` for drops to this device and
+`network.wingdrop.outgoing` for drops from it. Each lists the active drops and the last 50 that ended since the
+daemon started. `WingdropOffered` carries `auto_accepted: true` when there is nothing to ask.
 
-`WingdropOffered` carries `auto_accepted: true` when there is nothing to ask.
+A sent drop is `offering`, `waiting` or `sending`, and then `completed`, `declined`, `expired`, `cancelled` or
+`failed`. While it waits, `expires_at` says when the receiver gives up, on the clock of the sending device. The
+receiver decides that moment and tells the sender. `sent_bytes` stays zero until the receiver accepts.
+
+A drop that ended without delivering has the same `cause` on both devices:
+
+| Cause | Meaning |
+| --- | --- |
+| `sender_cancelled`, `receiver_cancelled` | Someone stopped it on that side |
+| `no_answer` | Nobody answered in time |
+| `unreachable` | The other device could not be reached, or stopped responding |
+| `not_paired` | The other device does not know this one, or the pairing ended |
+| `turned_off` | Wingdrop is off on the receiving device |
+| `refused` | The receiver refused the offer |
+| `transfer_failed` | A file could not be read, sent or stored |
+| `incomplete` | The files that arrived are not the ones offered |
+| `unconfirmed` | Every file was sent, but the receiver did not confirm the drop |
+
+To stop a drop, the receiver calls `network.wingdrop.cancel` and the sender cancels its job (`job_id`). Either way
+nothing more is written and what the drop wrote is removed. The other device hears about it at once, or within
+about three minutes if it was out of reach. Version 3.17 sends only texts; the daemon derives the cause from them.
 
 ## Architecture
 

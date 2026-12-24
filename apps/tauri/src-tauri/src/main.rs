@@ -109,6 +109,7 @@ fn get_default_event_subscription() -> Vec<&'static str> {
 		// Wingdrop offers and their outcome
 		"WingdropOffered",
 		"WingdropUpdated",
+		"WingdropSendUpdated",
 		"WingdropTrustChanged",
 	]
 }

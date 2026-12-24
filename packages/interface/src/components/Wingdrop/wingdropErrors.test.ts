@@ -1,7 +1,9 @@
 import {beforeAll, describe, expect, test} from 'bun:test';
 
+import type {WingdropOutgoing} from '@wingdrive/ts-client';
+
 import {i18n} from '../../i18n';
-import {cancelReason, describeWingdropError} from './wingdropErrors';
+import {cancelReason, describeSentDrop, describeWingdropError} from './wingdropErrors';
 
 beforeAll(() => i18n.changeLanguage('en'));
 
@@ -34,4 +36,28 @@ test('cancelReason leaves out a text that only says the drop was cancelled', () 
 	expect(cancelReason(undefined)).toBeNull();
 	expect(cancelReason('The sending device stopped responding')).toBe('the other device stopped responding');
 	expect(cancelReason('No data for 30 minutes')).toBe('No data for 30 minutes');
+});
+
+describe('describeSentDrop', () => {
+	const drop = (fields: Partial<WingdropOutgoing>) =>
+		describeSentDrop({device_name: 'Phone', cause: null, reason: null, ...fields} as WingdropOutgoing);
+
+	test('has nothing to explain while a drop runs, when it arrived, or when it was cancelled here', () => {
+		for (const state of ['offering', 'waiting', 'sending', 'completed'] as const) expect(drop({state})).toBeNull();
+		expect(drop({state: 'cancelled', cause: 'sender_cancelled'})).toBeNull();
+	});
+
+	test.each([
+		[{state: 'declined'}, 'Phone declined the files'],
+		[{state: 'expired', cause: 'no_answer'}, 'Phone did not answer in time. Send again when someone is at that device.'],
+		[{state: 'cancelled', cause: 'receiver_cancelled'}, 'Phone stopped the transfer'],
+		[{state: 'failed', cause: 'not_paired', reason: 'Unknown device'}, 'Phone is not paired with this device any more. Pair them again.'],
+		[{state: 'failed', cause: 'refused', reason: 'disk full'}, 'Phone refused the files: disk full'],
+		[{state: 'failed', cause: 'transfer_failed', reason: 'a.pdf: Protocol error: no space left'}, 'Could not send a.pdf to Phone: no space left'],
+		[{state: 'failed', cause: 'transfer_failed', reason: 'Nothing to send'}, 'Nothing to send'],
+		[{state: 'failed', cause: 'unreachable', reason: 'networking is not running'}, 'Networking is off on this device. Turn it on in Settings, Services.'],
+		[{state: 'failed', cause: 'other', reason: null}, 'The transfer failed without giving a reason']
+	] as [Partial<WingdropOutgoing>, string][])('%j', (fields, shown) => {
+		expect(drop(fields)).toBe(shown);
+	});
 });

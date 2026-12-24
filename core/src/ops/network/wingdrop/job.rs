@@ -9,11 +9,22 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::context::CoreContext;
+use crate::infra::event::Event;
 use crate::infra::job::{generic_progress::GenericProgress, prelude::*};
 use crate::ops::files::copy::strategy::push_file_to_device;
 use crate::service::wingdrop::{
-	self, SendError, WingdropDecision, WingdropItem, WingdropMessage, WingdropOffer, OFFER_TTL,
+	self, SendError, WingdropCause, WingdropDecision, WingdropItem, WingdropMessage, WingdropOffer,
+	WingdropOutgoing, WingdropOutgoingState, OFFER_TTL,
 };
+
+/// How long past its own deadline a receiver may take to say that time is up.
+const ANSWER_GRACE: Duration = Duration::from_secs(15);
+
+/// The longest a receiver may keep this device waiting for an answer.
+const MAX_TIME_TO_ANSWER: Duration = Duration::from_secs(60 * 60);
+
+/// How long to wait for the receiver's cancel after it refused a file.
+const STOP_GRACE: Duration = Duration::from_secs(1);
 
 /// Sends `sources` to the paired device `device_id` once it accepts them.
 #[derive(Debug, Serialize, Deserialize, Job)]
@@ -127,27 +138,93 @@ fn plan(sources: &[PathBuf]) -> std::io::Result<Vec<PlannedItem>> {
 	Ok(items)
 }
 
-/// Tells the receiver the drop stopped unless it finished; runs on drop
-/// because a cancelled job's future is dropped, not resumed.
-struct CancelOnDrop {
+/// A drop on its way. Clients read its state from here, and the receiver hears
+/// how it ended unless it already knows.
+struct Sending {
 	context: Arc<CoreContext>,
 	device_id: Uuid,
 	drop_id: Uuid,
-	reason: Option<String>,
-	armed: bool,
+	/// Whether the receiver still counts on this drop
+	receiver_waits: bool,
 }
 
-impl Drop for CancelOnDrop {
+impl Sending {
+	fn update(&self, change: impl FnOnce(&mut WingdropOutgoing)) {
+		if let Some(drop) = self.context.wingdrop.update_outgoing(self.drop_id, change) {
+			self.context
+				.events
+				.emit(Event::WingdropSendUpdated { drop });
+		}
+	}
+
+	/// Ends the drop. `error` is the text of the failed job, `tell` what the
+	/// receiver hears when it still counts on the drop.
+	fn end(
+		&mut self,
+		state: WingdropOutgoingState,
+		cause: WingdropCause,
+		reason: Option<String>,
+		tell: Option<&str>,
+		error: String,
+	) -> JobError {
+		self.update(|drop| {
+			drop.state = state;
+			drop.cause = Some(cause);
+			drop.reason = reason;
+		});
+		if let Some(tell) = tell {
+			self.tell(tell);
+		}
+		self.receiver_waits = false;
+		JobError::execution(error)
+	}
+
+	/// Ends the drop because the receiver did.
+	fn stopped_by_receiver(&mut self, reason: Option<String>, receiver: &str) -> JobError {
+		let cause = reason
+			.as_deref()
+			.map_or(WingdropCause::ReceiverCancelled, WingdropCause::of);
+		let (state, error) = match cause {
+			WingdropCause::NoAnswer => (
+				WingdropOutgoingState::Expired,
+				format!("{receiver} did not answer in time"),
+			),
+			WingdropCause::ReceiverCancelled => (
+				WingdropOutgoingState::Cancelled,
+				format!("{receiver} cancelled the drop"),
+			),
+			_ => (
+				WingdropOutgoingState::Failed,
+				reason
+					.clone()
+					.unwrap_or_else(|| format!("{receiver} cancelled the drop")),
+			),
+		};
+		self.end(state, cause, reason, None, error)
+	}
+
+	fn tell(&self, reason: &str) {
+		wingdrop::notify_cancelled(
+			&self.context,
+			self.device_id,
+			self.drop_id,
+			Some(reason.to_string()),
+		);
+	}
+}
+
+/// Runs for every ending, as a cancelled job's future is dropped, not resumed.
+impl Drop for Sending {
 	fn drop(&mut self) {
 		self.context.wingdrop.forget_outgoing(self.drop_id);
-		if !self.armed {
-			return;
+		// Does nothing when the drop has ended.
+		self.update(|drop| {
+			drop.state = WingdropOutgoingState::Cancelled;
+			drop.cause = Some(WingdropCause::SenderCancelled);
+		});
+		if self.receiver_waits {
+			self.tell(wingdrop::CANCELLED_BY_SENDER);
 		}
-		let reason = self
-			.reason
-			.take()
-			.or_else(|| Some("Cancelled by the sending device".to_string()));
-		wingdrop::notify_cancelled(&self.context, self.device_id, self.drop_id, reason);
 	}
 }
 
@@ -172,27 +249,53 @@ impl JobHandler for WingdropSendJob {
 
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
 		let context = ctx.library().core_context().clone();
-		let sources = self.sources.clone();
-		let planned = tokio::task::spawn_blocking(move || plan(&sources))
-			.await
-			.map_err(|e| JobError::execution(e.to_string()))?
-			.map_err(|e| JobError::execution(format!("Cannot read the files to send: {e}")))?;
-		if planned.is_empty() {
-			return Err(JobError::execution("Nothing to send"));
-		}
 		let receiver = wingdrop::device_name(&context, self.device_id).await;
-
-		let (decision, receiver_cancelled) = context
-			.wingdrop
-			.register_outgoing(self.drop_id, self.device_id);
-		let mut guard = CancelOnDrop {
+		context.wingdrop.track_outgoing(WingdropOutgoing {
+			drop_id: self.drop_id,
+			job_id: ctx.id().0,
+			device_id: self.device_id,
+			device_name: receiver.clone(),
+			state: WingdropOutgoingState::Offering,
+			cause: None,
+			reason: None,
+			file_count: 0,
+			total_bytes: 0,
+			sent_bytes: 0,
+			expires_at: None,
+			started_at: crate::timestamp::Timestamp::now(),
+		});
+		let mut sending = Sending {
 			context: context.clone(),
 			device_id: self.device_id,
 			drop_id: self.drop_id,
-			reason: None,
-			armed: true,
+			receiver_waits: false,
 		};
 
+		let sources = self.sources.clone();
+		let planned = tokio::task::spawn_blocking(move || plan(&sources))
+			.await
+			.map_err(|e| e.to_string())
+			.and_then(|planned| planned.map_err(|e| e.to_string()));
+		let planned = match planned {
+			Ok(planned) if !planned.is_empty() => planned,
+			unusable => {
+				let error = match &unusable {
+					Err(error) => format!("Cannot read the files to send: {error}"),
+					Ok(_) => "Nothing to send".to_string(),
+				};
+				return Err(sending.end(
+					WingdropOutgoingState::Failed,
+					WingdropCause::TransferFailed,
+					Some(error.clone()),
+					None,
+					error,
+				));
+			}
+		};
+
+		let (decision, stopped) = context
+			.wingdrop
+			.register_outgoing(self.drop_id, self.device_id);
 		let items: Vec<WingdropItem> = planned.iter().map(|p| p.item.clone()).collect();
 		let total_bytes: u64 = items.iter().map(|item| item.size).sum();
 		let offer = WingdropOffer {
@@ -206,36 +309,65 @@ impl JobHandler for WingdropSendJob {
 			expires_at: crate::timestamp::Timestamp::now(),
 			auto_accepted: false,
 		};
+		sending.update(|drop| {
+			drop.file_count = offer.file_count;
+			drop.total_bytes = total_bytes;
+		});
 		ctx.log(format!(
 			"Offering {} items ({}) to {receiver}",
 			offer.items.len(),
 			human_bytes(total_bytes)
 		));
-		match wingdrop::send_message(&context, self.device_id, WingdropMessage::Offer(offer)).await
-		{
-			Ok(_) => {}
-			Err(SendError::Rejected(reason)) => {
-				guard.armed = false;
-				return Err(JobError::execution(format!(
-					"{receiver} refused the offer: {reason}"
-				)));
-			}
-			// The offer may have arrived without its reply, so the guard still
-			// withdraws it.
-			Err(SendError::Unreachable(reason)) => {
-				guard.reason = Some("The connection was lost".to_string());
-				return Err(JobError::execution(format!(
-					"Could not reach {receiver}. Check that it is on and WingDrive is open there ({reason})"
-				)));
-			}
-		}
+		// From here on the offer may arrive, even when its reply does not.
+		sending.receiver_waits = true;
+		let time_to_answer =
+			match wingdrop::send_message(&context, self.device_id, WingdropMessage::Offer(offer))
+				.await
+			{
+				Ok(WingdropMessage::OfferReceived {
+					expires_in_secs: Some(secs),
+					..
+				}) => Duration::from_secs(secs).min(MAX_TIME_TO_ANSWER),
+				Ok(_) => OFFER_TTL,
+				Err(SendError::Rejected(reason, cause)) => {
+					let error = format!("{receiver} refused the offer: {reason}");
+					return Err(sending.end(
+						WingdropOutgoingState::Failed,
+						cause,
+						Some(reason),
+						None,
+						error,
+					));
+				}
+				Err(SendError::Unreachable(reason)) => {
+					let error = format!(
+						"Could not reach {receiver}. Check that it is on and WingDrive is open there ({reason})"
+					);
+					return Err(sending.end(
+						WingdropOutgoingState::Failed,
+						WingdropCause::Unreachable,
+						Some(reason),
+						Some("The connection was lost"),
+						error,
+					));
+				}
+			};
 
+		sending.update(|drop| {
+			drop.state = WingdropOutgoingState::Waiting;
+			drop.expires_at = Some(
+				crate::timestamp::Timestamp::now()
+					+ ::time::Duration::try_from(time_to_answer).unwrap_or_default(),
+			);
+		});
 		ctx.progress(Progress::Generic(GenericProgress::new(
 			0.0,
 			"Waiting",
 			format!("Waiting for {receiver} to accept"),
 		)));
-		let deadline = Instant::now() + OFFER_TTL + Duration::from_secs(5);
+		// The receiver says when time is up. This only ends the wait for one
+		// that cannot say it.
+		let deadline = Instant::now() + time_to_answer + ANSWER_GRACE;
 		tokio::pin!(decision);
 		let decision = loop {
 			tokio::select! {
@@ -243,8 +375,13 @@ impl JobHandler for WingdropSendJob {
 				_ = tokio::time::sleep(Duration::from_millis(250)) => {
 					ctx.check_interrupt().await?;
 					if Instant::now() >= deadline {
-						guard.reason = Some("No answer in time".to_string());
-						return Err(JobError::execution(format!("{receiver} did not answer in time")));
+						return Err(sending.end(
+							WingdropOutgoingState::Expired,
+							WingdropCause::NoAnswer,
+							None,
+							Some(wingdrop::NO_ANSWER),
+							format!("{receiver} did not answer in time"),
+						));
 					}
 				}
 			}
@@ -253,31 +390,29 @@ impl JobHandler for WingdropSendJob {
 		let destinations = match decision {
 			Some(WingdropDecision::Accepted(destinations)) => destinations,
 			Some(WingdropDecision::Declined) => {
-				guard.armed = false;
+				sending.update(|drop| drop.state = WingdropOutgoingState::Declined);
+				sending.receiver_waits = false;
 				return Err(JobError::execution(format!(
 					"{receiver} declined the files"
 				)));
 			}
 			Some(WingdropDecision::Cancelled(reason)) => {
-				guard.armed = false;
-				return Err(JobError::execution(
-					reason.unwrap_or_else(|| format!("{receiver} cancelled the drop")),
-				));
+				return Err(sending.stopped_by_receiver(reason, &receiver));
 			}
-			None => {
-				guard.armed = false;
-				return Err(JobError::execution(format!(
-					"{receiver} cancelled the drop"
-				)));
-			}
+			None => return Err(sending.stopped_by_receiver(None, &receiver)),
 		};
 		if destinations.len() != planned.len() {
-			guard.reason = Some("Destinations do not match the offer".to_string());
-			return Err(JobError::execution(
-				"The receiver answered with a different item list",
+			let error = "The receiver answered with a different item list".to_string();
+			return Err(sending.end(
+				WingdropOutgoingState::Failed,
+				WingdropCause::Refused,
+				Some(error.clone()),
+				Some("Destinations do not match the offer"),
+				error,
 			));
 		}
 
+		sending.update(|drop| drop.state = WingdropOutgoingState::Sending);
 		ctx.progress(Progress::Generic(
 			GenericProgress::new(0.0, "Sending", "Preparing transfer").with_bytes(0, total_bytes),
 		));
@@ -286,11 +421,8 @@ impl JobHandler for WingdropSendJob {
 		let mut sent_files = 0u64;
 		for (planned_item, destination) in planned.iter().zip(&destinations) {
 			for (local, relative) in &planned_item.files {
-				if receiver_cancelled.load(Ordering::Relaxed) {
-					guard.armed = false;
-					return Err(JobError::execution(format!(
-						"{receiver} cancelled the drop"
-					)));
+				if let Some(reason) = stopped.get() {
+					return Err(sending.stopped_by_receiver(reason.clone(), &receiver));
 				}
 				ctx.check_interrupt().await?;
 
@@ -303,26 +435,20 @@ impl JobHandler for WingdropSendJob {
 				let progress_ctx = &ctx;
 				let counter = done.clone();
 				let to = receiver.as_str();
+				let (file, drops, drop_id) = (label.clone(), &context.wingdrop, self.drop_id);
 				let report = move |file_bytes: u64, _file_size: u64| {
 					let now = before + file_bytes;
 					counter.store(now, Ordering::Relaxed);
+					drops.update_outgoing(drop_id, |drop| drop.sent_bytes = now.min(total_bytes));
 					let fraction = if total_bytes > 0 {
 						(now as f64 / total_bytes as f64).min(1.0)
 					} else {
 						1.0
 					};
 					progress_ctx.progress(Progress::Generic(
-						GenericProgress::new(
-							fraction as f32,
-							"Sending",
-							format!("{label} to {to}"),
-						)
-						.with_bytes(now.min(total_bytes), total_bytes)
-						.with_performance(
-							0.0,
-							None,
-							Some(started.elapsed()),
-						),
+						GenericProgress::new(fraction as f32, "Sending", format!("{file} to {to}"))
+							.with_bytes(now.min(total_bytes), total_bytes)
+							.with_performance(0.0, None, Some(started.elapsed())),
 					));
 				};
 				let report: crate::ops::files::copy::strategy::ProgressCallback<'_> =
@@ -330,30 +456,26 @@ impl JobHandler for WingdropSendJob {
 				let push = push_file_to_device(&ctx, local, self.device_id, target, Some(&report));
 				// The receiver's cancel arrives as a message; stop mid-file then
 				// instead of streaming the rest into refused writes.
-				let stopped = async {
-					while !receiver_cancelled.load(Ordering::Relaxed) {
-						tokio::time::sleep(Duration::from_millis(200)).await;
-					}
-				};
 				let result = tokio::select! {
 					result = push => Some(result),
-					_ = stopped => None,
+					_ = until_stopped(&stopped) => None,
 				};
-				match result {
-					None => {
-						guard.armed = false;
-						return Err(JobError::execution(format!(
-							"{receiver} cancelled the drop"
-						)));
+				if let Some(Err(error)) = result {
+					// The copy took the signal when this job was cancelled, so asking
+					// the context again would find none.
+					if matches!(error.downcast_ref(), Some(JobError::Interrupted)) {
+						return Err(JobError::Interrupted);
 					}
-					Some(Err(error)) => {
-						guard.reason = Some(format!("Sending {} failed", local.display()));
-						return Err(JobError::execution(format!(
-							"Sending {} failed: {error}",
-							local.display()
-						)));
+					// A cancel refuses writes before its message arrives here.
+					let grace = tokio::time::timeout(STOP_GRACE, until_stopped(&stopped));
+					if grace.await.is_err() {
+						return Err(self
+							.end_after_failed_file(&mut sending, &context, local, &label, error)
+							.await);
 					}
-					Some(Ok(_)) => {}
+				}
+				if let Some(reason) = stopped.get() {
+					return Err(sending.stopped_by_receiver(reason.clone(), &receiver));
 				}
 				done.store(
 					before + std::fs::metadata(local).map(|m| m.len()).unwrap_or(0),
@@ -372,7 +494,7 @@ impl JobHandler for WingdropSendJob {
 					.map(move |dir| (index, portable(dir)))
 			})
 			.collect();
-		match wingdrop::send_message(
+		let finished = wingdrop::send_message(
 			&context,
 			self.device_id,
 			WingdropMessage::Finished {
@@ -380,24 +502,41 @@ impl JobHandler for WingdropSendJob {
 				empty_dirs,
 			},
 		)
-		.await
-		{
-			Ok(_) => guard.armed = false,
-			Err(SendError::Rejected(reason)) => {
-				guard.armed = false;
-				return Err(JobError::execution(format!(
-					"{receiver} did not keep the files: {reason}"
-				)));
+		.await;
+		// Every file was verified there, so nothing after this withdraws them.
+		sending.receiver_waits = false;
+		match finished {
+			Ok(_) => {}
+			Err(SendError::Rejected(reason, cause)) => {
+				if let Some(reason) = stopped.get() {
+					return Err(sending.stopped_by_receiver(reason.clone(), &receiver));
+				}
+				let error = format!("{receiver} did not keep the files: {reason}");
+				return Err(sending.end(
+					WingdropOutgoingState::Failed,
+					cause,
+					Some(reason),
+					None,
+					error,
+				));
 			}
-			// Every file was verified there; only the end of the drop is
-			// unconfirmed. Withdrawing it would delete them.
 			Err(SendError::Unreachable(reason)) => {
-				guard.armed = false;
-				return Err(JobError::execution(format!(
+				let error = format!(
 					"The files were sent, but {receiver} did not confirm the drop: {reason}"
-				)));
+				);
+				return Err(sending.end(
+					WingdropOutgoingState::Failed,
+					WingdropCause::Unconfirmed,
+					Some(reason),
+					None,
+					error,
+				));
 			}
 		}
+		sending.update(|drop| {
+			drop.state = WingdropOutgoingState::Completed;
+			drop.sent_bytes = total_bytes;
+		});
 		ctx.log(format!("Sent {sent_files} files to {receiver}"));
 		Ok(JobOutput::Custom(serde_json::json!({
 			"drop_id": self.drop_id,
@@ -405,6 +544,49 @@ impl JobHandler for WingdropSendJob {
 			"files": sent_files,
 			"bytes": total_bytes,
 		})))
+	}
+}
+
+impl WingdropSendJob {
+	/// Ends a drop whose file `local` did not arrive. Telling the receiver
+	/// shows whether it is still there, which the error of the file does not.
+	async fn end_after_failed_file(
+		&self,
+		sending: &mut Sending,
+		context: &CoreContext,
+		local: &Path,
+		name: &str,
+		error: impl std::fmt::Display,
+	) -> JobError {
+		let told = wingdrop::send_message(
+			context,
+			self.device_id,
+			WingdropMessage::Cancelled {
+				drop_id: self.drop_id,
+				reason: Some(format!("Sending {name} failed")),
+			},
+		)
+		.await;
+		let (cause, tell) = match told {
+			Err(SendError::Unreachable(_)) => {
+				(WingdropCause::Unreachable, Some("The connection was lost"))
+			}
+			_ => (WingdropCause::TransferFailed, None),
+		};
+		sending.end(
+			WingdropOutgoingState::Failed,
+			cause,
+			Some(format!("{name}: {error}")),
+			tell,
+			format!("Sending {} failed: {error}", local.display()),
+		)
+	}
+}
+
+/// Waits until the receiver stops the drop.
+async fn until_stopped(stopped: &wingdrop::StopSignal) {
+	while stopped.get().is_none() {
+		tokio::time::sleep(Duration::from_millis(200)).await;
 	}
 }
 

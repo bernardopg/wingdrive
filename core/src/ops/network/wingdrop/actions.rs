@@ -14,7 +14,9 @@ use crate::infra::event::Event;
 use crate::infra::job::handle::JobReceipt;
 use crate::infra::query::{CoreQuery, QueryError, QueryResult};
 use crate::service::network::{device::PairedPeer, NetworkingService};
-use crate::service::wingdrop::{self, WingdropIncoming, WingdropOffer, WingdropStatus};
+use crate::service::wingdrop::{
+	self, WingdropIncoming, WingdropOffer, WingdropOutgoing, WingdropStatus,
+};
 
 /// Input for sending files to a paired device
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -206,7 +208,7 @@ impl CoreAction for WingdropCancelAction {
 		let Some(sender) = context.wingdrop.incoming_sender(drop_id) else {
 			return Ok(WingdropCancelOutput { cancelled: false });
 		};
-		let reason = Some("Cancelled by the receiving device".to_string());
+		let reason = Some(wingdrop::CANCELLED_BY_RECEIVER.to_string());
 		let cancelled = wingdrop::cancel(&context, drop_id, reason.clone()).await;
 		if cancelled {
 			wingdrop::notify_cancelled(&context, sender, drop_id, reason);
@@ -265,6 +267,31 @@ impl CoreQuery for WingdropIncomingQuery {
 		_session: crate::infra::api::SessionContext,
 	) -> QueryResult<Self::Output> {
 		Ok(context.wingdrop.incoming_drops())
+	}
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropOutgoingInput;
+
+/// Drops this device is sending, then the last ones that ended, newest first.
+/// They are kept in memory, so a restart clears them.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropOutgoingQuery;
+
+impl CoreQuery for WingdropOutgoingQuery {
+	type Input = WingdropOutgoingInput;
+	type Output = Vec<WingdropOutgoing>;
+
+	fn from_input(_input: Self::Input) -> QueryResult<Self> {
+		Ok(Self)
+	}
+
+	async fn execute(
+		self,
+		context: Arc<CoreContext>,
+		_session: crate::infra::api::SessionContext,
+	) -> QueryResult<Self::Output> {
+		Ok(context.wingdrop.outgoing_drops())
 	}
 }
 
@@ -416,5 +443,6 @@ crate::register_core_action!(WingdropRespondAction, "network.wingdrop.respond");
 crate::register_core_action!(WingdropCancelAction, "network.wingdrop.cancel");
 crate::register_core_query!(WingdropPendingQuery, "network.wingdrop.pending");
 crate::register_core_query!(WingdropIncomingQuery, "network.wingdrop.incoming");
+crate::register_core_query!(WingdropOutgoingQuery, "network.wingdrop.outgoing");
 crate::register_core_query!(WingdropPeersQuery, "network.wingdrop.peers");
 crate::register_core_action!(WingdropTrustAction, "network.wingdrop.trust");

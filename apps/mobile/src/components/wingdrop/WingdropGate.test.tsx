@@ -33,6 +33,11 @@ function watchRefreshes() {
 	return spyOn(screenQueryClient, "invalidateQueries");
 }
 
+/** How many times the received drops were read again. */
+function offerReads(refreshes: ReturnType<typeof watchRefreshes>) {
+	return refreshes.mock.calls.filter(([filters]) => filters?.queryKey?.[1] === incoming[1]).length;
+}
+
 describe("Removed switch for every device", () => {
 	test("says once that every device asks again and trusts nobody", async () => {
 		queries.set("config.app.get", { data: { wingdrop: { review_senders: true, effective_destination: "/data" } } });
@@ -56,7 +61,7 @@ describe("Wingdrop offers", () => {
 			expect(refreshes).toHaveBeenCalledWith({ queryKey: incoming });
 			expect(screen.text()).toContain("Desk wants to send you files");
 			await changeAppState("active");
-			expect(refreshes).toHaveBeenCalledTimes(2);
+			expect(offerReads(refreshes)).toBe(2);
 		} finally {
 			refreshes.mockRestore();
 		}
@@ -164,11 +169,11 @@ describe("Wingdrop recovery", () => {
 			refreshes.mockClear();
 			await emit({ WingdropOffered: { offer: drop("a").offer } });
 			await emit({ WingdropUpdated: { drop_id: "a", status: { status: "expired" } } });
-			expect(refreshes).toHaveBeenCalledTimes(2);
+			expect(offerReads(refreshes)).toBe(2);
 			await changeAppState("background");
-			expect(refreshes).toHaveBeenCalledTimes(2);
+			expect(offerReads(refreshes)).toBe(2);
 			await changeAppState("active");
-			expect(refreshes).toHaveBeenCalledTimes(3);
+			expect(offerReads(refreshes)).toBe(3);
 			await emit({ WingdropTrustChanged: { device_id: "desk", auto_accept: true } });
 			expect(refreshes).toHaveBeenLastCalledWith({ queryKey: ["core", "network.wingdrop.peers"] });
 		} finally {

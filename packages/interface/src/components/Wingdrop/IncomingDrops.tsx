@@ -8,10 +8,16 @@ import {useEvent} from '../../hooks/useEvent';
 import {useTranslation} from '../../i18n';
 import {formatBytes} from '../../routes/explorer/utils';
 import {reviewOffer} from './WingdropOffers';
+import {useTimeLeft} from './useOutgoingDrops';
 import {cancelReason} from './wingdropErrors';
 
 /** Ended drops shown below the ones still arriving. */
 const RECENT = 3;
+
+function TimeLeft({until}: {until: string}) {
+	const {t} = useTranslation('dialogs');
+	return <> · {t('wingdrop.timeLeft', {time: useTimeLeft(until)})}</>;
+}
 
 /** Files arriving from paired devices, and how the last ones ended. */
 export function IncomingDrops() {
@@ -52,7 +58,7 @@ export function IncomingDrops() {
 		}
 		if (drop.state === 'pending' || drop.state === 'completed') return t('wingdrop.summary', {count, size: formatBytes(total)});
 		if (drop.state === 'expired') return t('wingdrop.notAnswered');
-		const reason = cancelReason(drop.reason);
+		const reason = cancelReason(drop.reason, drop.cause);
 		return reason ? t('wingdrop.stoppedReason', {reason}) : t('wingdrop.stopped');
 	};
 
@@ -71,7 +77,10 @@ export function IncomingDrops() {
 							<Icon className="text-ink-dull size-5 shrink-0" />
 							<div className="min-w-0 flex-1">
 								<p className="truncate text-sm font-medium">{drop.offer.from_device_name}</p>
-								<p className="text-ink-dull truncate text-xs" title={summary(drop)}>{summary(drop)}</p>
+								<p className="text-ink-dull truncate text-xs" title={summary(drop)}>
+									{summary(drop)}
+									{drop.state === 'pending' && <TimeLeft until={drop.offer.expires_at} />}
+								</p>
 								{active && (
 									<div
 										role="progressbar"

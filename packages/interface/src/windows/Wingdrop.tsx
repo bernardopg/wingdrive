@@ -8,12 +8,14 @@ import {
 	WarningCircle,
 	X
 } from '@phosphor-icons/react';
-import type {Device} from '@wingdrive/ts-client';
-import {useMemo, useState} from 'react';
+import type {Device, WingdropOutgoing} from '@wingdrive/ts-client';
+import {useMemo, useRef, useState} from 'react';
 import {usePlatform} from '../contexts/PlatformContext';
 import {useTranslation} from '../i18n';
 import {IncomingDrops} from '../components/Wingdrop/IncomingDrops';
 import {TrustedDevices} from '../components/Wingdrop/TrustedDevices';
+import {sentFraction, useOutgoingDrops, useTimeLeft} from '../components/Wingdrop/useOutgoingDrops';
+import {describeSentDrop} from '../components/Wingdrop/wingdropErrors';
 import {
 	useWingdrop,
 	type WingdropOutcome,
@@ -25,7 +27,20 @@ interface WingdropProps {
 	onClose?: () => void;
 }
 
-type SendState = {status: 'offering'} | WingdropStage | WingdropOutcome;
+type SendState = ({status: 'offering'} | WingdropStage | WingdropOutcome) & {
+	/** When the other device stops waiting for an answer */
+	expiresAt?: string | null;
+};
+
+/** What a row says about a drop the core tracks. */
+function dropState(drop: WingdropOutgoing): SendState {
+	const jobId = drop.job_id;
+	if (drop.state === 'offering' || drop.state === 'completed') return {status: drop.state};
+	if (drop.state === 'waiting') return {status: 'waiting', jobId, expiresAt: drop.expires_at};
+	if (drop.state === 'sending') return {status: 'sending', jobId, fraction: sentFraction(drop)};
+	const error = describeSentDrop(drop);
+	return error ? {status: 'failed', error} : {status: 'cancelled'};
+}
 
 /** Whether the drop has not ended, so the device takes no other one from here. */
 function isActive(state: SendState | undefined) {
@@ -138,12 +153,23 @@ function PairedDevices() {
 		[paired]
 	);
 
+	// The core knows every drop, also one started from another window. Those that ended
+	// before this window opened, or before the next send, are history.
+	const {data: sent} = useOutgoingDrops();
+	const history = useRef<Set<string>>(null);
+	const isOver = (drop: WingdropOutgoing) => !isActive(dropState(drop));
+	if (sent && !history.current) history.current = new Set(sent.filter(isOver).map((drop) => drop.drop_id));
+	const stateOf = (id: string): SendState | undefined => {
+		const drop = sent?.find((drop) => drop.device_id === id && !history.current?.has(drop.drop_id));
+		return drop ? dropState(drop) : states[id];
+	};
+
 	const update = (id: string, state: SendState) =>
 		setStates((states) => ({...states, [id]: state}));
 
 	const choose = async (device: Device) => {
 		if (!device.is_connected || !platform.openFilePickerDialog) return;
-		if (isActive(states[device.id])) return;
+		if (isActive(stateOf(device.id))) return;
 		const picked = await platform.openFilePickerDialog({
 			title: t('wingdrop.chooseFiles', {name: device.name}),
 			multiple: true
@@ -152,6 +178,7 @@ function PairedDevices() {
 			Array.isArray(picked) ? picked : picked ? [picked] : []
 		).filter(Boolean);
 		if (files.length === 0) return;
+		sent?.filter((drop) => drop.device_id === device.id && isOver(drop)).forEach((drop) => history.current?.add(drop.drop_id));
 		update(device.id, {status: 'offering'});
 		const outcome = await sendPaths(
 			device,
@@ -184,7 +211,7 @@ function PairedDevices() {
 								<SendTarget
 									key={device.id}
 									device={device}
-									state={states[device.id]}
+									state={stateOf(device.id)}
 									onChoose={() => void choose(device)}
 									onCancel={(jobId) => void cancelSend(jobId)}
 								/>
@@ -220,12 +247,15 @@ function SendTarget({
 	const {t} = useTranslation('dialogs');
 	const active = isActive(state);
 	const percent = state?.status === 'sending' ? Math.round(state.fraction * 100) : 0;
+	const timeLeft = useTimeLeft(state?.status === 'waiting' ? state.expiresAt : null);
 	const caption = () => {
 		switch (state?.status) {
 			case 'offering':
 				return t('wingdrop.offering');
 			case 'waiting':
-				return t('wingdrop.waitingFor', {name: device.name});
+				return timeLeft
+					? t('wingdrop.waitingForTime', {name: device.name, time: timeLeft})
+					: t('wingdrop.waitingFor', {name: device.name});
 			case 'sending':
 				return t('wingdrop.sendingPercent', {percent});
 			case 'completed':

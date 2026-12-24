@@ -76,7 +76,7 @@ export function WingdropOfferSheet({
 				{destination && (
 					<Text className="text-ink-dull text-sm">{t("Saved in {{folder}}", { folder: lastSegment(destination) })}</Text>
 				)}
-				<TimeLeft until={offer.expires_at} />
+				<TimeLeft until={offer.expires_at} className="mb-3" />
 				{error && (
 					<Text accessibilityRole="alert" className="text-red-500 mb-3">
 						{error}
@@ -112,7 +112,7 @@ export function WingdropOfferSheet({
 }
 
 /** Time left to answer. The offer ends on its own after it. */
-function TimeLeft({ until }: { until: string }) {
+export function TimeLeft({ until, className = "" }: { until: string; className?: string }) {
 	const { t } = useTranslation("common");
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
@@ -122,7 +122,7 @@ function TimeLeft({ until }: { until: string }) {
 	const seconds = Math.max(0, Math.ceil((Date.parse(until) - now) / 1000));
 	if (Number.isNaN(seconds)) return null;
 	const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-	return <Text className="text-ink-dull text-sm mb-3">{t("Time left to answer: {{time}}", { time })}</Text>;
+	return <Text className={`text-ink-dull text-sm ${className}`}>{t("Time left to answer: {{time}}", { time })}</Text>;
 }
 
 function AnswerButton({

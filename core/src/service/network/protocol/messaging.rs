@@ -995,13 +995,17 @@ impl MessagingProtocolHandler {
 	) -> Vec<u8> {
 		let drop_id = wingdrop_id(&message);
 		let reply = match (peer, self.context.as_ref()) {
-			(None, _) => Err("Unknown device"),
+			(None, _) => Err(wingdrop::UNKNOWN_DEVICE),
 			(_, None) => Err("This device is not ready to receive files"),
 			(Some(peer), Some(context)) => self.answer_wingdrop(context, peer, message).await,
 		}
 		.unwrap_or_else(|reason| WingdropMessage::Rejected {
 			drop_id,
 			reason: reason.to_string(),
+			cause: Some(match wingdrop::WingdropCause::of(reason) {
+				wingdrop::WingdropCause::Other => wingdrop::WingdropCause::Refused,
+				known => known,
+			}),
 		});
 		serde_json::to_vec(&Message::Wingdrop(reply)).unwrap_or_default()
 	}
@@ -1029,7 +1033,7 @@ impl MessagingProtocolHandler {
 				})?
 				.wingdrop;
 			if !config.enabled {
-				return Err("This device is not accepting Wingdrop files");
+				return Err(wingdrop::TURNED_OFF);
 			}
 			match context.wingdrop.trust.read(&context.key_manager).await {
 				Ok(grants) => {
@@ -1065,7 +1069,7 @@ impl MessagingProtocolHandler {
 				.is_some();
 			if !still_paired {
 				wingdrop::forget_device(context, device_id).await;
-				return Err("Unknown device");
+				return Err(wingdrop::UNKNOWN_DEVICE);
 			}
 			wingdrop::spawn_sweeper(context);
 		}
@@ -1305,7 +1309,7 @@ fn wingdrop_id(message: &WingdropMessage) -> Uuid {
 	use WingdropMessage::*;
 	match message {
 		Offer(offer) => offer.id,
-		OfferReceived { drop_id }
+		OfferReceived { drop_id, .. }
 		| Decision { drop_id, .. }
 		| Finished { drop_id, .. }
 		| Cancelled { drop_id, .. }
@@ -1673,14 +1677,14 @@ mod tests {
 		.await;
 		assert!(matches!(
 			reply,
-			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason }))
+			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason, .. }))
 				if id == drop_id && reason == "Unknown device"
 		));
 
 		let reply = exchange(&peer.handler, peer.node_id, &message).await;
 		assert!(matches!(
 			reply,
-			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason }))
+			Some(Message::Wingdrop(WingdropMessage::Rejected { drop_id: id, reason, .. }))
 				if id == drop_id && reason.contains("not ready")
 		));
 	}
@@ -1726,7 +1730,7 @@ mod tests {
 		let (first, reply) = offer(&peer, "first.txt").await;
 		assert!(matches!(
 			reply,
-			Some(Message::Wingdrop(WingdropMessage::OfferReceived { drop_id })) if drop_id == first
+			Some(Message::Wingdrop(WingdropMessage::OfferReceived { drop_id, .. })) if drop_id == first
 		));
 		assert!(!is_auto(first));
 		assert!(!inbox.exists());
@@ -1790,6 +1794,90 @@ mod tests {
 			Some(Message::Wingdrop(WingdropMessage::Rejected { .. }))
 		));
 		assert!(!inbox.join("fifth.txt").exists());
+	}
+
+	/// The Wingdrop messages as 3.17.0 reads and writes them.
+	#[derive(Debug, serde::Serialize, serde::Deserialize)]
+	enum Message317 {
+		Wingdrop(Wingdrop317),
+	}
+
+	#[derive(Debug, serde::Serialize, serde::Deserialize)]
+	enum Wingdrop317 {
+		OfferReceived {
+			drop_id: Uuid,
+		},
+		Cancelled {
+			drop_id: Uuid,
+			reason: Option<String>,
+		},
+		Rejected {
+			drop_id: Uuid,
+			reason: String,
+		},
+	}
+
+	#[test]
+	fn a_peer_on_3_17_understands_the_answers_and_is_understood() {
+		use crate::service::wingdrop::WingdropCause;
+
+		let drop_id = Uuid::new_v4();
+		let to_old = |message| -> Wingdrop317 {
+			let bytes = serde_json::to_vec(&Message::Wingdrop(message)).unwrap();
+			let Message317::Wingdrop(message) = serde_json::from_slice(&bytes).unwrap();
+			message
+		};
+		assert!(matches!(
+			to_old(WingdropMessage::OfferReceived { drop_id, expires_in_secs: Some(300) }),
+			Wingdrop317::OfferReceived { drop_id: id } if id == drop_id
+		));
+		assert!(matches!(
+			to_old(WingdropMessage::Rejected {
+				drop_id,
+				reason: "Unknown device".into(),
+				cause: Some(WingdropCause::NotPaired),
+			}),
+			Wingdrop317::Rejected { reason, .. } if reason == "Unknown device"
+		));
+
+		let from_old = |message| -> WingdropMessage {
+			let bytes = serde_json::to_vec(&Message317::Wingdrop(message)).unwrap();
+			match serde_json::from_slice(&bytes).unwrap() {
+				Message::Wingdrop(message) => message,
+				other => panic!("{other:?}"),
+			}
+		};
+		assert!(matches!(
+			from_old(Wingdrop317::OfferReceived { drop_id }),
+			WingdropMessage::OfferReceived {
+				expires_in_secs: None,
+				..
+			}
+		));
+		assert!(matches!(
+			from_old(Wingdrop317::Rejected {
+				drop_id,
+				reason: "Unknown device".into()
+			}),
+			WingdropMessage::Rejected { cause: None, .. }
+		));
+		assert!(matches!(
+			from_old(Wingdrop317::Cancelled {
+				drop_id,
+				reason: Some("Cancelled by the sending device".into())
+			}),
+			WingdropMessage::Cancelled { reason: Some(reason), .. }
+				if WingdropCause::of(&reason) == WingdropCause::SenderCancelled
+		));
+
+		// A cause added later is unknown here, but the refusal still arrives.
+		let newer = serde_json::json!({
+			"Rejected": { "drop_id": drop_id, "reason": "why", "cause": "added_later" }
+		});
+		assert!(matches!(
+			serde_json::from_value(newer).unwrap(),
+			WingdropMessage::Rejected { cause: None, .. }
+		));
 	}
 
 	#[tokio::test]

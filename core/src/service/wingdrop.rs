@@ -21,12 +21,20 @@
 //!    with the empty folders to create; `Cancelled` from either side stops
 //!    the drop and the receiver removes what the drop wrote.
 
+mod outgoing;
 pub mod trust;
+
+use outgoing::{known_cause, Outgoing, NO_LONGER_PAIRED, STOPPED_RESPONDING};
+pub use outgoing::{
+	StopSignal, WingdropCause, WingdropOutgoing, WingdropOutgoingState, CANCELLED_BY_RECEIVER,
+	CANCELLED_BY_SENDER, NO_ANSWER,
+};
+pub(crate) use outgoing::{TURNED_OFF, UNKNOWN_DEVICE};
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -143,6 +151,9 @@ pub struct WingdropIncoming {
 	pub state: WingdropIncomingState,
 	/// Why the drop was cancelled
 	pub reason: Option<String>,
+	/// The same as something a client can act on
+	#[serde(default)]
+	pub cause: Option<WingdropCause>,
 	/// Where the items land, in offer order; empty until accepted
 	pub destinations: Vec<String>,
 	/// Files completely received and verified
@@ -157,6 +168,10 @@ pub enum WingdropMessage {
 	Offer(WingdropOffer),
 	OfferReceived {
 		drop_id: Uuid,
+		/// How long the receiver waits for an answer. A duration, as the
+		/// clocks of two devices differ. 3.17 does not send it.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		expires_in_secs: Option<u64>,
 	},
 	/// One destination per offered item when accepted
 	Decision {
@@ -179,6 +194,13 @@ pub enum WingdropMessage {
 	Rejected {
 		drop_id: Uuid,
 		reason: String,
+		/// 3.17 sends only the text
+		#[serde(
+			default,
+			deserialize_with = "known_cause",
+			skip_serializing_if = "Option::is_none"
+		)]
+		cause: Option<WingdropCause>,
 	},
 }
 
@@ -231,7 +253,9 @@ enum EndReason {
 impl Receiving {
 	fn complete(&self, offer: &WingdropOffer) -> bool {
 		offer.items.iter().zip(&self.items).all(|(item, got)| {
-			got.files.len() as u64 == item.file_count && got.files.values().all(|file| file.landed)
+			got.files.len() as u64 == item.file_count
+				&& got.claimed_bytes == item.size
+				&& got.files.values().all(|file| file.landed)
 		})
 	}
 
@@ -288,18 +312,12 @@ impl Incoming {
 			offer: self.offer.clone(),
 			state,
 			reason: None,
+			cause: None,
 			destinations,
 			received_files,
 			received_bytes,
 		}
 	}
-}
-
-struct Outgoing {
-	device_id: Uuid,
-	decision: Option<oneshot::Sender<WingdropDecision>>,
-	/// Set when the receiver cancels mid-transfer
-	cancelled: Arc<AtomicBool>,
 }
 
 /// Drops this device is sending or receiving.
@@ -311,10 +329,13 @@ pub struct WingdropState {
 	/// The last drops that ended, newest first
 	ended: Mutex<VecDeque<WingdropIncoming>>,
 	outgoing: Mutex<HashMap<Uuid, Outgoing>>,
+	/// What clients see of the drops sent, newest first
+	sent: Mutex<VecDeque<WingdropOutgoing>>,
 	/// Destinations of cancelled drops, by sender, so a file it still pushes
 	/// there is refused even when the folder is also a library location
 	revoked: Mutex<VecDeque<(Uuid, PathBuf, Instant)>>,
 	sweeping: AtomicBool,
+	time_to_answer: OnceLock<Duration>,
 }
 
 /// Why an offer, a decision or a file was refused.
@@ -493,7 +514,7 @@ impl WingdropState {
 		offer.file_count = file_count;
 		offer.auto_accepted = false;
 		offer.expires_at = crate::timestamp::Timestamp::now()
-			+ ::time::Duration::try_from(OFFER_TTL).unwrap_or_default();
+			+ ::time::Duration::try_from(self.time_to_answer()).unwrap_or_default();
 
 		let mut incoming = self.incoming.lock().unwrap();
 		if let Some(existing) = incoming.get(&offer.id) {
@@ -559,6 +580,17 @@ impl WingdropState {
 		offers
 	}
 
+	/// How long an offer waits for an answer here.
+	fn time_to_answer(&self) -> Duration {
+		self.time_to_answer.get().copied().unwrap_or(OFFER_TTL)
+	}
+
+	/// Shortens or extends that, once, before the first offer. For tests.
+	#[doc(hidden)]
+	pub fn set_time_to_answer(&self, time: Duration) {
+		let _ = self.time_to_answer.set(time);
+	}
+
 	/// Every drop waiting or receiving, then the last ones that ended, each
 	/// group newest first.
 	pub fn incoming_drops(&self) -> Vec<WingdropIncoming> {
@@ -582,6 +614,15 @@ impl WingdropState {
 		reason: Option<String>,
 	) {
 		drop.state = state;
+		drop.cause = match state {
+			WingdropIncomingState::Cancelled => Some(
+				reason
+					.as_deref()
+					.map_or(WingdropCause::Other, WingdropCause::of),
+			),
+			WingdropIncomingState::Expired => Some(WingdropCause::NoAnswer),
+			_ => None,
+		};
 		drop.reason = reason;
 		drop.offer.items.truncate(MAX_ENDED_ITEMS);
 		drop.destinations.truncate(MAX_ENDED_ITEMS);
@@ -1064,7 +1105,7 @@ impl WingdropState {
 			}
 		})
 		.chain(idle.into_iter().filter_map(|(drop_id, device_id)| {
-			let reason = Some("The sending device stopped responding".to_string());
+			let reason = Some(STOPPED_RESPONDING.to_string());
 			let status = self.end_incoming(drop_id, Some(device_id), reason, EndReason::Idle)?;
 			Some(Swept {
 				drop_id,
@@ -1090,57 +1131,6 @@ impl WingdropState {
 		incoming.is_empty()
 	}
 
-	// ---- sending ----
-
-	/// Starts tracking a drop this device sends. The receiver resolves the
-	/// returned channel; the flag is set when the receiver cancels later.
-	pub fn register_outgoing(
-		&self,
-		drop_id: Uuid,
-		device_id: Uuid,
-	) -> (oneshot::Receiver<WingdropDecision>, Arc<AtomicBool>) {
-		let (tx, rx) = oneshot::channel();
-		let cancelled = Arc::new(AtomicBool::new(false));
-		self.outgoing.lock().unwrap().insert(
-			drop_id,
-			Outgoing {
-				device_id,
-				decision: Some(tx),
-				cancelled: cancelled.clone(),
-			},
-		);
-		(rx, cancelled)
-	}
-
-	pub fn forget_outgoing(&self, drop_id: Uuid) {
-		self.outgoing.lock().unwrap().remove(&drop_id);
-	}
-
-	/// Delivers a decision from `device_id`; ignored unless it is the device
-	/// the drop was sent to.
-	pub fn resolve_outgoing(
-		&self,
-		drop_id: Uuid,
-		device_id: Uuid,
-		decision: WingdropDecision,
-	) -> bool {
-		let mut outgoing = self.outgoing.lock().unwrap();
-		let Some(drop) = outgoing.get_mut(&drop_id) else {
-			return false;
-		};
-		if drop.device_id != device_id {
-			return false;
-		}
-		if matches!(decision, WingdropDecision::Cancelled(_)) {
-			drop.cancelled.store(true, Ordering::Relaxed);
-		}
-		match drop.decision.take() {
-			Some(tx) => tx.send(decision).is_ok(),
-			// Already accepted: a cancel only raises the flag.
-			None => true,
-		}
-	}
-
 	// ---- messages ----
 
 	/// Handles a message from the authenticated peer `from_device`; the
@@ -1160,8 +1150,12 @@ impl WingdropState {
 			WingdropMessage::Offer(offer) => {
 				let drop_id = offer.id;
 				// A retried request, even for a drop answered in between.
+				let received = |expires_in_secs| WingdropMessage::OfferReceived {
+					drop_id,
+					expires_in_secs,
+				};
 				if self.is_known(drop_id, from_device) {
-					return (WingdropMessage::OfferReceived { drop_id }, None);
+					return (received(None), None);
 				}
 				match self.receive_offer(offer, from_device, from_name) {
 					Ok(mut offer) => {
@@ -1172,7 +1166,7 @@ impl WingdropState {
 						if auto.is_some() {
 							emit_status(events, drop_id, WingdropStatus::Accepted);
 						}
-						(WingdropMessage::OfferReceived { drop_id }, auto)
+						(received(Some(self.time_to_answer().as_secs())), auto)
 					}
 					Err(error) => (rejected(drop_id, error), None),
 				}
@@ -1234,7 +1228,7 @@ impl WingdropState {
 				self.resolve_outgoing(drop_id, from_device, WingdropDecision::Cancelled(reason));
 				(WingdropMessage::Ack { drop_id }, None)
 			}
-			WingdropMessage::OfferReceived { drop_id }
+			WingdropMessage::OfferReceived { drop_id, .. }
 			| WingdropMessage::Ack { drop_id }
 			| WingdropMessage::Rejected { drop_id, .. } => (WingdropMessage::Ack { drop_id }, None),
 		}
@@ -1263,9 +1257,15 @@ impl WingdropState {
 }
 
 fn rejected(drop_id: Uuid, error: WingdropError) -> WingdropMessage {
+	let reason = error.to_string();
+	let cause = match error {
+		WingdropError::Incomplete => WingdropCause::Incomplete,
+		_ => WingdropCause::Refused,
+	};
 	WingdropMessage::Rejected {
 		drop_id,
-		reason: error.to_string(),
+		reason,
+		cause: Some(cause),
 	}
 }
 
@@ -1363,7 +1363,7 @@ pub struct AutoAccepted {
 pub enum SendError {
 	/// The peer answered, and refused
 	#[error("{0}")]
-	Rejected(String),
+	Rejected(String, WingdropCause),
 	/// No answer; the peer may or may not have the message
 	#[error("could not reach the device: {0}")]
 	Unreachable(String),
@@ -1380,8 +1380,20 @@ pub async fn send_message(
 		.await
 		.ok_or_else(|| SendError::Unreachable("networking is not running".to_string()))?;
 	match networking.send_wingdrop(device_id, message).await {
-		Ok(WingdropMessage::Rejected { reason, .. }) => Err(SendError::Rejected(reason)),
+		Ok(WingdropMessage::Rejected { reason, cause, .. }) => {
+			let cause = cause.unwrap_or_else(|| match WingdropCause::of(&reason) {
+				WingdropCause::Other => WingdropCause::Refused,
+				known => known,
+			});
+			Err(SendError::Rejected(reason, cause))
+		}
 		Ok(reply) => Ok(reply),
+		Err(crate::service::network::NetworkingError::DeviceNotFound(_)) => {
+			Err(SendError::Rejected(
+				"The device is not paired".to_string(),
+				WingdropCause::NotPaired,
+			))
+		}
 		Err(error) => Err(SendError::Unreachable(error.to_string())),
 	}
 }
@@ -1486,11 +1498,11 @@ pub async fn forget_device(context: &crate::context::CoreContext, device_id: Uui
 			tracing::warn!(%device_id, %error, "Could not remove the Wingdrop trust of an unpaired device")
 		}
 	}
-	const REASON: &str = "The devices are no longer paired";
 	let state = context.wingdrop.clone();
-	let cancelled = tokio::task::spawn_blocking(move || state.cancel_device(device_id, REASON))
-		.await
-		.unwrap_or_default();
+	let cancelled =
+		tokio::task::spawn_blocking(move || state.cancel_device(device_id, NO_LONGER_PAIRED))
+			.await
+			.unwrap_or_default();
 	for drop in cancelled {
 		emit_status(&context.events, drop.drop_id, drop.status);
 	}
@@ -1536,8 +1548,14 @@ pub fn spawn_sweeper(context: &Arc<crate::context::CoreContext>) {
 				.await
 				.unwrap_or_default();
 			for drop in swept {
-				if let WingdropStatus::Cancelled { reason } = &drop.status {
-					notify_cancelled(&context, drop.device_id, drop.drop_id, reason.clone());
+				let ended = match &drop.status {
+					WingdropStatus::Cancelled { reason } => Some(reason.clone()),
+					// The receiver decides when time is up, so it says so.
+					WingdropStatus::Expired => Some(Some(NO_ANSWER.to_string())),
+					_ => None,
+				};
+				if let Some(reason) = ended {
+					notify_cancelled(&context, drop.device_id, drop.drop_id, reason);
 				}
 				emit_status(&context.events, drop.drop_id, drop.status);
 			}
@@ -1548,8 +1566,17 @@ pub fn spawn_sweeper(context: &Arc<crate::context::CoreContext>) {
 	});
 }
 
-/// Tells a peer a drop stopped, without waiting. Best effort: the sender also
-/// stops when its next file is refused.
+/// How long to wait before telling an unreachable peer again that a drop ended.
+const NOTIFY_RETRIES: [Duration; 4] = [
+	Duration::from_secs(2),
+	Duration::from_secs(10),
+	Duration::from_secs(45),
+	Duration::from_secs(120),
+];
+
+/// Tells a peer a drop stopped, without waiting, and tries again while it is
+/// out of reach. A peer that never hears it still ends the drop by itself: the
+/// sender when its next file is refused, the receiver when nothing arrives.
 pub fn notify_cancelled(
 	context: &Arc<crate::context::CoreContext>,
 	device_id: Uuid,
@@ -1559,8 +1586,15 @@ pub fn notify_cancelled(
 	let context = context.clone();
 	tokio::spawn(async move {
 		let message = WingdropMessage::Cancelled { drop_id, reason };
-		if let Err(error) = send_message(&context, device_id, message).await {
-			tracing::warn!(%drop_id, %error, "Could not tell the peer a Wingdrop stopped");
+		let mut retries = NOTIFY_RETRIES.iter();
+		while let Err(error) = send_message(&context, device_id, message.clone()).await {
+			match (&error, retries.next()) {
+				(SendError::Unreachable(_), Some(wait)) => tokio::time::sleep(*wait).await,
+				_ => {
+					tracing::warn!(%drop_id, %error, "Could not tell the peer a Wingdrop stopped");
+					return;
+				}
+			}
 		}
 	});
 }
@@ -2326,7 +2360,7 @@ pub(crate) mod tests {
 		));
 		assert!(matches!(rx.try_recv(), Ok(WingdropDecision::Accepted(_))));
 		state.resolve_outgoing(drop_id, receiver, WingdropDecision::Cancelled(None));
-		assert!(cancelled.load(Ordering::Relaxed));
+		assert_eq!(cancelled.get(), Some(&None));
 	}
 
 	#[test]
@@ -2348,7 +2382,7 @@ pub(crate) mod tests {
 			answer.try_recv(),
 			Ok(WingdropDecision::Cancelled(_))
 		));
-		assert!(stopped.load(Ordering::Relaxed));
+		assert!(stopped.get().is_some());
 		assert!(dir.path().join("b").exists());
 	}
 

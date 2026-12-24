@@ -1,4 +1,10 @@
-import type { ExtendedJobListItem, WingdropIncoming } from "@wingdrive/ts-client";
+import type {
+	ExtendedJobListItem,
+	WingdropCause,
+	WingdropIncoming,
+	WingdropOutgoing,
+	WingdropOutgoingState,
+} from "@wingdrive/ts-client";
 import type { Severity } from "../StatusIndicator";
 
 export function lastSegment(path: string): string {
@@ -43,12 +49,41 @@ export function filesMessage(count: number): Message {
 export type SendFailure = "declined" | "unanswered" | "cancelled" | "failed";
 
 /** Why a send ended. A refusal is the other person's answer, not a fault to fix. */
-export function sendFailure(error: string | undefined): SendFailure {
+export function sendFailure({ outcome, cause, error }: Pick<SendResult, "outcome" | "cause" | "error">): SendFailure {
+	if (outcome === "declined") return "declined";
+	if (cause) return cause === "no_answer" ? "unanswered" : cause === "receiver_cancelled" ? "cancelled" : "failed";
+	// Only the text of the job is left when the typed result was missed.
 	if (!error) return "failed";
 	if (/declined the files/i.test(error)) return "declined";
 	if (/did not answer in time/i.test(error)) return "unanswered";
 	if (/cancelled the drop|cancelled by the receiving device/i.test(error)) return "cancelled";
 	return "failed";
+}
+
+/** What to do about a fault, for the causes that have an answer. */
+const CAUSE_MESSAGES: Partial<Record<WingdropCause, string>> = {
+	unreachable: "Could not reach {{name}}",
+	not_paired: "{{name}} no longer has this phone paired",
+	turned_off: "{{name}} is not receiving files",
+	incomplete: "Not every file reached {{name}}",
+	unconfirmed: "The files were sent, but {{name}} did not confirm them",
+};
+
+/** The result of a drop the core tracks, or undefined while it runs. */
+export function outgoingResult(drop: WingdropOutgoing | undefined): SendResult | undefined {
+	if (!drop) return undefined;
+	const { state, cause, reason } = drop;
+	switch (state) {
+		case "offering":
+		case "waiting":
+		case "sending":
+			return undefined;
+		case "completed":
+			return { status: "completed", outcome: state };
+		case "cancelled":
+			if (cause !== "receiver_cancelled") return { status: "cancelled", outcome: state };
+	}
+	return { status: "failed", outcome: state, cause: cause ?? undefined, error: reason ?? undefined };
 }
 
 export interface SentDrop {
@@ -62,6 +97,9 @@ export interface SentDrop {
 
 export interface SendResult {
 	status: "completed" | "failed" | "cancelled";
+	/** Missing when only the job told how it ended */
+	outcome?: WingdropOutgoingState;
+	cause?: WingdropCause;
 	error?: string;
 }
 
@@ -78,6 +116,8 @@ export interface Transfer {
 	pending: boolean;
 	/** From 0 to 1, or null when there is nothing to measure yet */
 	fraction: number | null;
+	/** When the wait for an answer ends */
+	expiresAt?: string | null;
 	bytes: { done: number; total: number } | null;
 	/** Where received items are on this phone */
 	paths: string[];
@@ -104,6 +144,7 @@ function incomingTransfer(drop: WingdropIncoming): Transfer {
 		severity: state === "completed" ? "ok" : state === "cancelled" || state === "expired" ? "warning" : null,
 		active: receiving,
 		pending: state === "pending",
+		expiresAt: state === "pending" ? offer.expires_at : null,
 		fraction: receiving && offer.total_bytes > 0 ? Math.min(1, drop.received_bytes / offer.total_bytes) : null,
 		bytes: receiving && offer.total_bytes > 0 ? { done: drop.received_bytes, total: offer.total_bytes } : null,
 		paths: state === "completed" ? drop.destinations : [],
@@ -122,8 +163,9 @@ export function sendResult(
 	return undefined;
 }
 
-function failureDetail(name: string, error: string | undefined): { detail: Message; severity: Severity | null } {
-	switch (sendFailure(error)) {
+function failureDetail(name: string, result: SendResult): { detail: Message; severity: Severity | null } {
+	const known = result.cause && CAUSE_MESSAGES[result.cause];
+	switch (sendFailure(result)) {
 		case "declined":
 			return { detail: { key: "{{name}} declined the files", values: { name } }, severity: null };
 		case "cancelled":
@@ -131,7 +173,10 @@ function failureDetail(name: string, error: string | undefined): { detail: Messa
 		case "unanswered":
 			return { detail: { key: "{{name}} did not answer in time", values: { name } }, severity: "warning" };
 		default:
-			return { detail: { key: error || "The files were not delivered" }, severity: "error" };
+			return {
+				detail: known ? { key: known, values: { name } } : { key: result.error || "The files were not delivered" },
+				severity: "error",
+			};
 	}
 }
 
@@ -140,14 +185,16 @@ function outgoingTransfer(
 	job: ExtendedJobListItem | undefined,
 	sent: SentDrop | undefined,
 	result: SendResult | undefined,
+	drop: WingdropOutgoing | undefined,
 ): Transfer {
-	const ended = sendResult(job, result);
+	const ended = outgoingResult(drop) ?? (drop ? undefined : sendResult(job, result));
+	const name = drop?.device_name ?? sent?.deviceName;
 	const base = {
 		id,
 		direction: "out" as const,
-		deviceId: sent?.deviceId,
-		title: sent
-			? { key: "To {{name}}", values: { name: sent.deviceName } }
+		deviceId: drop?.device_id ?? sent?.deviceId,
+		title: name !== undefined
+			? { key: "To {{name}}", values: { name } }
 			: { key: "Sending with Wingdrop" },
 		pending: false,
 		paths: [],
@@ -158,8 +205,25 @@ function outgoingTransfer(
 				? { detail: { key: "Delivered" }, severity: "ok" as const }
 				: ended.status === "cancelled"
 					? { detail: { key: "Cancelled" }, severity: null }
-					: failureDetail(sent?.deviceName ?? "", ended.error);
+					: failureDetail(name ?? "", ended);
 		return { ...base, ...outcome, active: false, fraction: null, bytes: null };
+	}
+	if (drop) {
+		const { state, sent_bytes: done, total_bytes: total } = drop;
+		const sending = state === "sending";
+		return {
+			...base,
+			detail: sending
+				? null
+				: state === "waiting"
+					? { key: "Waiting for {{name}} to accept", values: { name: drop.device_name } }
+					: { key: "Reaching {{name}}…", values: { name: drop.device_name } },
+			severity: null,
+			active: true,
+			expiresAt: drop.expires_at,
+			fraction: sending && total > 0 ? Math.min(1, done / total) : null,
+			bytes: sending && total > 0 ? { done, total } : null,
+		};
 	}
 	const progress = job?.generic_progress;
 	const sending = progress?.phase === "Sending";
@@ -179,17 +243,19 @@ function outgoingTransfer(
 }
 
 /**
- * Every drop to show, running ones first. Sends of an earlier session appear only while they run:
- * nothing says which device they went to.
+ * Every drop to show, running ones first. What the core says about a send wins over what this
+ * session remembers, so a send reads the same after the app restarts.
  */
 export function transfers({
 	drops = [],
+	outgoing = [],
 	jobs,
 	sent,
 	results,
 	deviceId,
 }: {
 	drops?: readonly WingdropIncoming[];
+	outgoing?: readonly WingdropOutgoing[];
 	jobs: readonly ExtendedJobListItem[];
 	sent: Readonly<Record<string, SentDrop>>;
 	results: Readonly<Record<string, SendResult>>;
@@ -197,15 +263,16 @@ export function transfers({
 	deviceId?: string;
 }): Transfer[] {
 	const sendJobs = new Map(jobs.filter((job) => job.name === SEND_JOB).map((job) => [job.id, job]));
-	const outgoing = [...new Set([...Object.keys(sent), ...sendJobs.keys()])]
+	const tracked = new Map(outgoing.map((drop) => [drop.job_id, drop]));
+	const sends = [...new Set([...tracked.keys(), ...Object.keys(sent), ...sendJobs.keys()])]
 		.map((id) => ({
-			startedAt: sent[id]?.startedAt ?? Date.parse(sendJobs.get(id)?.created_at ?? ""),
-			transfer: outgoingTransfer(id, sendJobs.get(id), sent[id], results[id]),
+			startedAt: sent[id]?.startedAt ?? Date.parse(tracked.get(id)?.started_at ?? sendJobs.get(id)?.created_at ?? ""),
+			transfer: outgoingTransfer(id, sendJobs.get(id), sent[id], results[id], tracked.get(id)),
 		}))
 		.filter(({ transfer }) => transfer.active || transfer.deviceId)
 		.sort((a, b) => b.startedAt - a.startedAt)
 		.map(({ transfer }) => transfer);
-	const all = [...drops.map(incomingTransfer), ...outgoing].filter(
+	const all = [...drops.map(incomingTransfer), ...sends].filter(
 		(transfer) => !deviceId || transfer.deviceId === deviceId,
 	);
 	const open = (transfer: Transfer) => transfer.active || transfer.pending;
@@ -313,7 +380,7 @@ export function sendNotice(jobId: string, drop: SentDrop, result: SendResult): N
 			values: { name, count: drop.fileCount },
 		};
 	}
-	const { detail, severity } = failureDetail(name, result.error);
-	if (sendFailure(result.error) !== "failed") return { id, severity: severity ?? "warning", ...detail };
+	const { detail, severity } = failureDetail(name, result);
+	if (sendFailure(result) !== "failed" || (result.cause && CAUSE_MESSAGES[result.cause])) return { id, severity: severity ?? "warning", ...detail };
 	return { id, severity: "error", key: "Could not send to {{name}}", values: { name }, detail: result.error };
 }

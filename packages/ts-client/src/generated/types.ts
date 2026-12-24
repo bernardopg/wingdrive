@@ -1503,6 +1503,13 @@ export type Event = "CoreStarted" | "CoreShutdown" | ({ LibraryCreated: {
 	drop_id: string,
 	status: WingdropStatus,
 } }) | 
+/**
+ *  A drop this device sends changed state. Bytes are not announced here;
+ *  the job reports them.
+ */
+({ WingdropSendUpdated: {
+	drop: WingdropOutgoing,
+} }) | 
 /**  Offers of a paired device are now accepted without asking, or no longer */
 ({ WingdropTrustChanged: {
 	device_id: string,
@@ -5920,6 +5927,31 @@ export type WingdropCancelOutput = {
 	cancelled: boolean,
 };
 
+/**  Why a drop ended without delivering, the same on both devices. */
+export type WingdropCause = 
+/**  Someone stopped it on the sending device */
+"sender_cancelled" | 
+/**  Someone stopped it on the receiving device */
+"receiver_cancelled" | 
+/**  Nobody answered the offer in time */
+"no_answer" | 
+/**  The other device could not be reached, or stopped responding */
+"unreachable" | 
+/**  The other device does not know this one, or the pairing ended */
+"not_paired" | 
+/**  Wingdrop is off on the receiving device */
+"turned_off" | 
+/**  The receiving device refused the offer or a file */
+"refused" | 
+/**  A file could not be read, sent or stored */
+"transfer_failed" | 
+/**  The files that arrived are not the ones that were offered */
+"incomplete" | 
+/**  Every file was sent, but the receiving device did not confirm the drop */
+"unconfirmed" | 
+/**  Anything else; the reason text says more */
+"other";
+
 /**  Wingdrop receiving configuration output */
 export type WingdropConfigOutput = {
 	enabled: boolean,
@@ -5941,6 +5973,8 @@ export type WingdropIncoming = {
 	state: WingdropIncomingState,
 	/**  Why the drop was cancelled */
 	reason?: string | null,
+	/**  The same as something a client can act on */
+	cause?: WingdropCause | null,
 	/**  Where the items land, in offer order; empty until accepted */
 	destinations: string[],
 	/**  Files completely received and verified */
@@ -5982,6 +6016,40 @@ export type WingdropOffer = {
 	 */
 	auto_accepted?: boolean,
 };
+
+/**  A drop this device sends or sent, for clients that missed events. */
+export type WingdropOutgoing = {
+	drop_id: string,
+	/**  The job that sends it; cancelling the job stops the drop */
+	job_id: string,
+	device_id: string,
+	device_name: string,
+	state: WingdropOutgoingState,
+	/**  Why the drop ended without delivering */
+	cause?: WingdropCause | null,
+	/**  Details of the cause in English, when there are any */
+	reason?: string | null,
+	file_count: number,
+	total_bytes: number,
+	sent_bytes: number,
+	/**
+	 *  When the receiving device gives up on an answer, on this device's
+	 *  clock; only while waiting
+	 */
+	expires_at?: string | null,
+	started_at: string,
+};
+
+export type WingdropOutgoingInput = null;
+
+/**  Where a drop this device sends stands. */
+export type WingdropOutgoingState = 
+/**  Reaching the other device */
+"offering" | 
+/**  The offer arrived and waits for an answer there */
+"waiting" | "sending" | "completed" | "declined" | 
+/**  Nobody answered in time */
+"expired" | "cancelled" | "failed";
 
 /**  A paired device and whether its offers skip the prompt */
 export type WingdropPeer = {
@@ -6184,6 +6252,7 @@ export type CoreQuery =
   |  { type: 'network.status'; input: NetworkStatusQueryInput; output: NetworkStatus }
   |  { type: 'network.sync_setup.discover'; input: DiscoverRemoteLibrariesInput; output: DiscoverRemoteLibrariesOutput }
   |  { type: 'network.wingdrop.incoming'; input: WingdropIncomingInput; output: WingdropIncoming[] }
+  |  { type: 'network.wingdrop.outgoing'; input: WingdropOutgoingInput; output: WingdropOutgoing[] }
   |  { type: 'network.wingdrop.peers'; input: WingdropPeersInput; output: WingdropPeer[] }
   |  { type: 'network.wingdrop.pending'; input: WingdropPendingInput; output: WingdropOffer[] }
   |  { type: 'services.getConfig'; input: GetServicesInput; output: ServiceConfigOutput }
@@ -6409,6 +6478,7 @@ export const WIRE_METHODS = {
     'network.status': 'query:network.status',
     'network.sync_setup.discover': 'query:network.sync_setup.discover',
     'network.wingdrop.incoming': 'query:network.wingdrop.incoming',
+    'network.wingdrop.outgoing': 'query:network.wingdrop.outgoing',
     'network.wingdrop.peers': 'query:network.wingdrop.peers',
     'network.wingdrop.pending': 'query:network.wingdrop.pending',
     'services.getConfig': 'query:services.getConfig',

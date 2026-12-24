@@ -515,6 +515,15 @@ fn summarize_event(event: &Event) -> String {
 		Event::WingdropUpdated { drop_id, status } => {
 			format!("Wingdrop {}: {:?}", drop_id, status)
 		}
+		Event::WingdropSendUpdated { drop } => format!(
+			"Wingdrop {} to {}: {:?}{}",
+			drop.drop_id,
+			drop.device_name,
+			drop.state,
+			drop.cause
+				.map(|cause| format!(" ({cause:?})"))
+				.unwrap_or_default()
+		),
 		Event::WingdropTrustChanged {
 			device_id,
 			auto_accept,

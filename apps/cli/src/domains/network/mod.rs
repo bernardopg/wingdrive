@@ -30,13 +30,16 @@ use wing_core::ops::network::{
 	status::NetworkStatusQuery,
 	stop::{NetworkStopInput, NetworkStopOutput},
 	wingdrop::{
-		WingdropCancelInput, WingdropCancelOutput, WingdropIncomingInput, WingdropPeer,
-		WingdropPeersInput, WingdropPendingInput, WingdropRespondInput, WingdropRespondOutput,
-		WingdropSendInput, WingdropTrustInput,
+		WingdropCancelInput, WingdropCancelOutput, WingdropIncomingInput, WingdropOutgoingInput,
+		WingdropPeer, WingdropPeersInput, WingdropPendingInput, WingdropRespondInput,
+		WingdropRespondOutput, WingdropSendInput, WingdropTrustInput,
 	},
 	DeviceRevokeInput,
 };
-use wing_core::service::wingdrop::{WingdropIncoming, WingdropIncomingState, WingdropOffer};
+use wing_core::service::wingdrop::{
+	WingdropCause, WingdropIncoming, WingdropIncomingState, WingdropOffer, WingdropOutgoing,
+	WingdropOutgoingState,
+};
 
 use self::args::*;
 use crate::domains::settings::REVIEW_SENDERS_NOTE;
@@ -376,6 +379,17 @@ async fn run_wingdrop(ctx: &Context, cmd: WingdropCmd) -> Result<()> {
 				}
 			});
 		}
+		WingdropCmd::Outgoing => {
+			let drops: Vec<WingdropOutgoing> = execute_core_query!(ctx, WingdropOutgoingInput);
+			print_output!(ctx, &drops, |drops: &Vec<WingdropOutgoing>| {
+				if drops.is_empty() {
+					println!("No drops.");
+				}
+				for drop in drops {
+					println!("{}", describe_sent(drop));
+				}
+			});
+		}
 		WingdropCmd::Peers => {
 			let peers: Vec<WingdropPeer> = execute_core_query!(ctx, WingdropPeersInput);
 			let config: AppConfigOutput = execute_core_query!(ctx, GetAppConfigQueryInput);
@@ -471,6 +485,38 @@ fn describe_drop(drop: &WingdropIncoming) -> String {
 			.as_ref()
 			.map(|reason| format!(" ({reason})"))
 			.unwrap_or_default()
+	)
+}
+
+fn describe_sent(drop: &WingdropOutgoing) -> String {
+	let state = match (drop.state, drop.expires_at) {
+		(WingdropOutgoingState::Offering, _) => "reaching the device".to_string(),
+		(WingdropOutgoingState::Waiting, Some(until)) => {
+			let left = (until - wing_core::timestamp::Timestamp::now())
+				.whole_seconds()
+				.max(0);
+			format!("waiting for an answer, {}:{:02} left", left / 60, left % 60)
+		}
+		(WingdropOutgoingState::Waiting, None) => "waiting for an answer".to_string(),
+		(WingdropOutgoingState::Sending, _) => {
+			format!("sending, {} of {} bytes", drop.sent_bytes, drop.total_bytes)
+		}
+		(WingdropOutgoingState::Completed, _) => {
+			format!("completed, {} bytes", drop.total_bytes)
+		}
+		(WingdropOutgoingState::Declined, _) => "declined".to_string(),
+		(WingdropOutgoingState::Expired, _) => "nobody answered in time".to_string(),
+		(WingdropOutgoingState::Cancelled, _) => match drop.cause {
+			Some(WingdropCause::ReceiverCancelled) => "stopped by the other device".to_string(),
+			_ => "stopped on this device".to_string(),
+		},
+		(WingdropOutgoingState::Failed, _) => {
+			format!("failed: {}", drop.reason.as_deref().unwrap_or("no details"))
+		}
+	};
+	format!(
+		"{}  to {}: {} files, {state}",
+		drop.drop_id, drop.device_name, drop.file_count
 	)
 }
 

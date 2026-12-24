@@ -1913,6 +1913,42 @@ async fn wingdrop_incoming_lists_every_state() {
 }
 
 #[tokio::test]
+async fn wingdrop_lists_sent_drops_in_every_state() {
+	let drops: Vec<Value> = [
+		("offering", None, None),
+		("waiting", None, Some("2026-12-22T10:00:00Z")),
+		("sending", None, None),
+		("completed", None, None),
+		("declined", None, None),
+		("expired", Some("no_answer"), None),
+		("cancelled", Some("receiver_cancelled"), None),
+		("failed", Some("not_paired"), None),
+	]
+	.into_iter()
+	.map(|(state, cause, expires_at)| {
+		json!({
+			"drop_id": TAG, "job_id": TAG, "device_id": TAG, "device_name": "Phone",
+			"state": state, "cause": cause, "reason": null,
+			"file_count": 1, "total_bytes": 3, "sent_bytes": 1,
+			"expires_at": expires_at, "started_at": "2026-12-22T09:55:00Z",
+		})
+	})
+	.collect();
+	for output in [json!(drops), json!([])] {
+		let (result, _) = run(
+			&["wing", "network", "wingdrop", "outgoing"],
+			OutputFormat::Human,
+			vec![
+				listing(),
+				success("query:network.wingdrop.outgoing", None, output),
+			],
+		)
+		.await;
+		result.unwrap();
+	}
+}
+
+#[tokio::test]
 async fn wingdrop_cancel_forwards_drop_id() {
 	let (result, req) = run(
 		&["wing", "network", "wingdrop", "cancel", TAG],

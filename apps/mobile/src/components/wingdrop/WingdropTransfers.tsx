@@ -10,6 +10,8 @@ import { formatBytes } from "../../utils/formatBytes";
 import { ProgressBar } from "../primitive";
 import { StatusIndicator } from "../StatusIndicator";
 import { INCOMING_QUERY_KEY, useWingdropIncoming } from "./useWingdropIncoming";
+import { useWingdropOutgoing } from "./useWingdropOutgoing";
+import { TimeLeft } from "./WingdropOfferSheet";
 import { transfers, type Transfer } from "./wingdropLogic";
 
 function parentFolder(path: string): string {
@@ -22,6 +24,7 @@ export function WingdropTransfers({ deviceId }: { deviceId?: string }) {
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const { data: drops } = useWingdropIncoming();
+	const { data: outgoing } = useWingdropOutgoing();
 	const { jobs, cancel: cancelJob } = useJobs();
 	const sent = useWingdropStore((state) => state.sent);
 	const results = useWingdropStore((state) => state.results);
@@ -29,7 +32,7 @@ export function WingdropTransfers({ deviceId }: { deviceId?: string }) {
 	const slug = status?.device_info.slug;
 	const { mutateAsync: cancelDrop } = useCoreAction("network.wingdrop.cancel");
 
-	const rows = transfers({ drops, jobs, sent, results, deviceId });
+	const rows = transfers({ drops, outgoing, jobs, sent, results, deviceId });
 	if (rows.length === 0) return null;
 
 	const cancel = async (transfer: Transfer) => {
@@ -106,6 +109,7 @@ function TransferRow({
 					) : (
 						detail && <Text className="text-ink-dull text-sm">{detail}</Text>
 					)}
+					{transfer.expiresAt && <TimeLeft until={transfer.expiresAt} />}
 				</View>
 				{transfer.active && <RowButton label={t("Cancel")} hint={title} onPress={onCancel} />}
 				{transfer.pending && <RowButton label={t("Review")} hint={title} onPress={onReview} />}

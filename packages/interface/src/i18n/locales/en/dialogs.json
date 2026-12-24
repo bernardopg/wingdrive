@@ -533,6 +533,8 @@
 		"offering": "Offering files…",
 		"waitingFor": "Waiting for {{name}} to accept…",
 		"waitingForDevice": "Waiting for the other device to accept…",
+		"timeLeft": "{{time}} left",
+		"waitingForTime": "Waiting for {{name}} to accept… {{time}} left",
 		"sendingPercent": "Sending… {{percent}}%",
 		"sendingTo": "Sending to {{name}}",
 		"cancelSend": "Cancel sending to {{name}}",
