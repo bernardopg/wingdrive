@@ -2,17 +2,21 @@ import {dialogManager, useDialog, type UseDialogProps} from '@wingdrive/primitiv
 
 import {PairingModal} from '../modals/PairingModal';
 
-/** Opens the pairing dialog for a device that is paired on one side only. */
-export function pairAgain(name: string): void {
-	void dialogManager.create((props: UseDialogProps) => <PairAgain {...props} name={name} />);
+/**
+ * Opens the pairing dialog for a device that is paired on one side only: on this one, or,
+ * with `isForgottenHere`, on the other one.
+ */
+export function pairAgain(name: string, isForgottenHere = false): void {
+	void dialogManager.create((props: UseDialogProps) => <PairAgain {...props} name={name} isForgottenHere={isForgottenHere} />);
 }
 
-function PairAgain(props: UseDialogProps & {name: string}) {
+function PairAgain(props: UseDialogProps & {name: string; isForgottenHere: boolean}) {
 	const dialog = useDialog(props);
 	return (
 		<PairingModal
 			isOpen={dialog.state.open}
 			peerName={props.name}
+			isForgottenHere={props.isForgottenHere}
 			onClose={() => {
 				dialogManager.setState(props.id, {open: false});
 				dialogManager.remove(props.id);

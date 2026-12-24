@@ -139,7 +139,7 @@ const { t } = useTranslation("navigation");
 							key={caller.nodeId}
 							type="button"
 							title={t("devices.caller", { name: caller.name })}
-							onClick={() => pairAgain(caller.name)}
+							onClick={() => pairAgain(caller.name, true)}
 							className="text-sidebar-ink-dull hover:bg-sidebar-selected/20 focus-visible:ring-accent flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2"
 						>
 							<WarningCircle size={14} weight="fill" className="text-status-error shrink-0" aria-hidden="true" />
