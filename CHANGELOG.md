@@ -23,6 +23,7 @@ WingDrop shows when a transfer needs approval. You can let a specific paired dev
 - Choose where a server saves received files with `WING_WINGDROP_DIR`. The container keeps them on its volume, in `/data/Wingdrop`. `wing status` and Settings > Services show the folder and its free space, with a warning when it cannot receive files or is lost with the container.
 - See the Wingdrop transfers that ended, in both directions, with the result of every file, also after a restart. The history stays on the device and can be cleared. Desktop, web, mobile and `wing network wingdrop history` show it.
 - Send only the files that did not arrive when a transfer failed halfway. They join the ones that are already on the other device.
+- Drive a whole Wingdrop transfer from a script. `wing network wingdrop send --wait` ends with the transfer, with a different exit code when it was declined, expired, was stopped or failed. Devices go by name, `accept --to` picks a folder for one transfer, and `list` shows both directions. `trust` now asks for confirmation, or needs `--yes` in a script.
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Changed

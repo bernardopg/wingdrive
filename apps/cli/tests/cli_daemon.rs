@@ -846,3 +846,224 @@ fn background_search_survives_client_exit_and_rejects_late_cancellation() {
 		false
 	);
 }
+
+/// Asks `question` until it has an answer.
+fn until<T>(what: &str, mut question: impl FnMut() -> Option<T>) -> T {
+	let deadline = Instant::now() + Duration::from_secs(60);
+	loop {
+		if let Some(answer) = question() {
+			return answer;
+		}
+		assert!(Instant::now() < deadline, "timed out: {what}");
+		thread::sleep(Duration::from_millis(100));
+	}
+}
+
+impl Daemon {
+	fn wingdrop(&self, args: &[&str]) -> serde_json::Value {
+		let args: Vec<_> = ["network", "wingdrop"]
+			.iter()
+			.chain(args)
+			.copied()
+			.collect();
+		let (out, value) = self.run_json(&args);
+		assert_success(&out);
+		value
+	}
+
+	/// The ID of the offer that waits for an answer here.
+	fn offered(&self) -> String {
+		until("an offer", || {
+			let pending = self.wingdrop(&["pending"]);
+			pending[0]["id"].as_str().map(str::to_string)
+		})
+	}
+
+	fn nothing_offered(&self) {
+		until("no offer", || {
+			(self.wingdrop(&["pending"]) == serde_json::json!([])).then_some(())
+		});
+	}
+
+	/// Starts a command that waits for the end of a drop.
+	fn start_send(&self, device: &str, path: &Path, options: &[&str]) -> Child {
+		Command::new(env!("CARGO_BIN_EXE_wing"))
+			.arg("--data-dir")
+			.arg(self.data_dir())
+			.args(["--instance", &self.instance, "--format", "json"])
+			.args(["network", "wingdrop", "send", device])
+			.arg(path)
+			.arg("--wait")
+			.args(options)
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.expect("run wing")
+	}
+}
+
+/// How a waiting command ended: its exit code, the drop on stdout, and stderr.
+fn ending(child: Child) -> (Option<i32>, serde_json::Value, String) {
+	let out = child.wait_with_output().unwrap();
+	let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+	let drop = serde_json::from_slice(&out.stdout)
+		.unwrap_or_else(|error| panic!("{error}: {:?}\n{stderr}", out.stdout));
+	(out.status.code(), drop, stderr)
+}
+
+fn signal(child: &Child, name: &str) {
+	let sent = Command::new("kill")
+		.args([name, &child.id().to_string()])
+		.status()
+		.unwrap();
+	assert!(sent.success());
+}
+
+#[test]
+fn a_script_sends_a_drop_and_reads_how_it_ended() {
+	let (alice, bob) = (Daemon::start(), Daemon::start());
+	create_library(&alice, "drops");
+	let folder = test_tempdir();
+	let (inbox, blocked) = (folder.path().join("inbox"), folder.path().join("blocked"));
+	fs::write(&blocked, "").unwrap();
+	let receive_in = |folder: &Path| {
+		let folder = folder.to_str().unwrap();
+		assert_success(&bob.run(&["settings", "set", "--wingdrop-destination", folder]));
+	};
+	receive_in(&inbox);
+	let file = folder.path().join("report.txt");
+	fs::write(&file, "report").unwrap();
+
+	let code = until("a pairing code", || {
+		let out = bob.run(&["--format", "json", "network", "pair", "generate"]);
+		let code: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+		code["qr_json"].as_str().map(str::to_string)
+	});
+	assert_success(&alice.run(&["network", "pair", "join", &code]));
+	let peer = until("a connected device", || {
+		let peer = alice.wingdrop(&["peers"])[0].clone();
+		(peer["is_connected"] == true).then_some(peer)
+	});
+	let (id, name) = (
+		peer["device_id"].as_str().unwrap(),
+		peer["device_name"].as_str().unwrap(),
+	);
+
+	// By name, into a folder named with the answer. One that is in the way of a
+	// file is refused, and the offer still waits.
+	let waiting = alice.start_send(name, &file, &["--timeout", "2m"]);
+	let drop_id = bob.offered();
+	let refused = bob.run(&[
+		"network",
+		"wingdrop",
+		"accept",
+		&drop_id,
+		"--to",
+		blocked.to_str().unwrap(),
+	]);
+	assert_eq!(refused.status.code(), Some(1));
+	assert!(assert_failure(&refused).contains("not a folder this device can write to"));
+	assert_eq!(bob.offered(), drop_id);
+	let chosen = folder.path().join("chosen/today");
+	let answer = bob.wingdrop(&["accept", &drop_id, "--to", chosen.to_str().unwrap()]);
+	let there = chosen.join("report.txt");
+	assert_eq!(
+		answer["destinations"],
+		serde_json::json!([there.to_str().unwrap()])
+	);
+	let (code, drop, progress) = ending(waiting);
+	assert_eq!((code, &drop["state"]), (Some(0), &"completed".into()));
+	assert_eq!(drop["drop_id"], drop_id.as_str());
+	assert!(progress.contains("Waiting for an answer on"), "{progress}");
+	assert_eq!(fs::read_to_string(there).unwrap(), "report");
+	assert!(!inbox.exists());
+
+	let waiting = alice.start_send(id, &file, &[]);
+	bob.wingdrop(&["decline", &bob.offered()]);
+	let (code, drop, _) = ending(waiting);
+	assert_eq!((code, &drop["state"]), (Some(3), &"declined".into()));
+
+	let waiting = alice.start_send(id, &file, &[]);
+	bob.wingdrop(&["cancel", &bob.offered()]);
+	let (code, drop, _) = ending(waiting);
+	assert_eq!((code, &drop["state"]), (Some(5), &"cancelled".into()));
+	assert_eq!(drop["cause"], "receiver_cancelled");
+
+	receive_in(&blocked);
+	let (code, drop, _) = ending(alice.start_send(id, &file, &[]));
+	assert_eq!((code, &drop["cause"]), (Some(6), &"not_writable".into()));
+	receive_in(&inbox);
+
+	// Whoever stops waiting hears that the drop goes on, and it does.
+	let waiting = alice.start_send(id, &file, &[]);
+	let drop_id = bob.offered();
+	signal(&waiting, "-INT");
+	let (code, drop, message) = ending(waiting);
+	assert_eq!((code, &drop["state"]), (Some(130), &"waiting".into()));
+	assert!(
+		message.contains("The drop goes on in the daemon"),
+		"{message}"
+	);
+	assert_eq!(bob.offered(), drop_id);
+	let going_on = alice.wingdrop(&["list", "--active"]);
+	assert_eq!(going_on["outgoing"][0]["drop_id"], drop_id.as_str());
+	assert_eq!(
+		alice.wingdrop(&["cancel", &drop_id]),
+		serde_json::json!({"cancelled": true})
+	);
+	bob.nothing_offered();
+
+	let waiting = alice.start_send(id, &file, &["--cancel-on-interrupt"]);
+	bob.offered();
+	signal(&waiting, "-TERM");
+	let (code, drop, message) = ending(waiting);
+	assert_eq!(
+		(code, &drop["cause"]),
+		(Some(143), &"sender_cancelled".into())
+	);
+	assert!(message.contains("The drop was stopped, too"), "{message}");
+	bob.nothing_offered();
+
+	let waiting = alice.start_send(id, &file, &["--timeout", "3s", "--cancel-on-interrupt"]);
+	let (code, drop, _) = ending(waiting);
+	assert_eq!((code, &drop["state"]), (Some(7), &"cancelled".into()));
+	bob.nothing_offered();
+
+	// Without a prompt, once the other device is trusted there.
+	let sender = bob.wingdrop(&["peers"])[0]["device_id"].clone();
+	let sender = sender.as_str().unwrap();
+	let asked = bob.run(&["network", "wingdrop", "trust", sender]);
+	assert!(assert_failure(&asked).contains("Add `--yes` to agree."));
+	assert_eq!(bob.wingdrop(&["trusted"]), serde_json::json!([]));
+	bob.wingdrop(&["trust", sender, "--yes"]);
+	assert_eq!(bob.wingdrop(&["trusted"])[0]["device_id"], sender);
+	let (code, ..) = ending(alice.start_send(id, &file, &[]));
+	assert_eq!(code, Some(0));
+	assert_eq!(
+		fs::read_to_string(inbox.join("report.txt")).unwrap(),
+		"report"
+	);
+
+	// Every drop that ended is in the list, newest first.
+	let listed = alice.wingdrop(&["list"]);
+	let results: Vec<_> = listed["ended"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|entry| entry["result"].as_str().unwrap())
+		.collect();
+	assert_eq!(
+		results,
+		[
+			"completed",
+			"cancelled",
+			"cancelled",
+			"cancelled",
+			"failed",
+			"cancelled",
+			"declined",
+			"completed"
+		]
+	);
+}

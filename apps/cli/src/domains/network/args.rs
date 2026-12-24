@@ -9,11 +9,12 @@ use wing_core::ops::network::{
 		generate::input::PairGenerateInput, join::input::PairJoinInput, vouch::PairVouchInput,
 	},
 	revoke::input::DeviceRevokeInput,
-	wingdrop::{WingdropHistoryInput, WingdropSendInput},
+	wingdrop::{WingdropRespondInput, WingdropSendInput},
 };
 
 use wing_core::timestamp::Timestamp;
 
+use super::wait::{WaitArgs, EXIT_CODES};
 use crate::domains::file::args::local_path;
 
 #[derive(Subcommand, Debug)]
@@ -128,14 +129,17 @@ impl PairCmd {
 #[derive(Subcommand, Debug)]
 pub enum WingdropCmd {
 	/// Send files or folders to a paired device; it has to accept them
+	#[command(after_help = EXIT_CODES)]
 	Send(WingdropSendArgs),
+	/// List the drops going on in both directions, then those that ended
+	List(WingdropListArgs),
 	/// List offers waiting for an answer on this device
 	Pending,
 	/// Accept an offer; files land in the Wingdrop folder
-	Accept { drop_id: Uuid },
+	Accept(WingdropAcceptArgs),
 	/// Decline an offer
 	Decline { drop_id: Uuid },
-	/// Stop a drop this device is receiving
+	/// Stop a drop this device is receiving or sending
 	Cancel { drop_id: Uuid },
 	/// List drops waiting, arriving and recently ended on this device
 	Incoming,
@@ -151,32 +155,82 @@ pub enum WingdropCmd {
 		yes: bool,
 	},
 	/// Offer again what a drop from this device did not deliver
-	Retry { drop_id: Uuid },
+	#[command(after_help = EXIT_CODES)]
+	Retry {
+		drop_id: Uuid,
+		#[command(flatten)]
+		wait: WaitArgs,
+	},
 	/// List paired devices and which have permission to skip the prompt
 	Peers,
+	/// List the devices that have permission to skip the prompt
+	Trusted,
 	/// Let one paired device skip the prompt, until `untrust` or until the
 	/// devices are unpaired
-	Trust { device_id: Uuid },
+	Trust {
+		/// Name or ID of a paired device
+		device: String,
+		/// Do not ask. Needed without a terminal
+		#[arg(long, short = 'y')]
+		yes: bool,
+	},
 	/// Remove the permission of one device, which has to ask again
-	Untrust { device_id: Uuid },
+	Untrust {
+		/// Name or ID of a paired device
+		device: String,
+	},
 }
 
 #[derive(Args, Debug, Clone)]
 pub struct WingdropSendArgs {
-	/// Paired device ID (see `wing network devices`)
-	pub device_id: Uuid,
+	/// Name or ID of a paired device (see `wing network wingdrop peers`)
+	pub device: String,
 	/// Files or folders to send
 	#[arg(required = true)]
 	pub paths: Vec<String>,
+	#[command(flatten)]
+	pub wait: WaitArgs,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WingdropAcceptArgs {
+	pub drop_id: Uuid,
+	/// Folder for the files of this drop, created when it does not exist. The
+	/// daemon checks it, on the device it runs on
+	#[arg(long, value_name = "FOLDER")]
+	pub to: Option<PathBuf>,
+}
+
+impl From<WingdropAcceptArgs> for WingdropRespondInput {
+	fn from(args: WingdropAcceptArgs) -> Self {
+		Self {
+			drop_id: args.drop_id,
+			accept: true,
+			// Relative to the shell's folder, not to the daemon's.
+			destination: args
+				.to
+				.map(|folder| std::path::absolute(&folder).unwrap_or(folder)),
+		}
+	}
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WingdropListArgs {
+	/// Only drops that wait, move or are paused
+	#[arg(long, conflicts_with = "limit")]
+	pub active: bool,
+	/// How many drops that ended, at most 500
+	#[arg(long, default_value_t = 50)]
+	pub limit: u32,
 }
 
 #[derive(Args, Debug, Clone)]
 pub struct WingdropHistoryArgs {
 	/// Show each file of this drop, those that did not arrive first
 	pub drop_id: Option<Uuid>,
-	/// Only drops from and to this device
-	#[arg(long, value_name = "DEVICE_ID", conflicts_with = "drop_id")]
-	pub device: Option<Uuid>,
+	/// Only drops from and to this device, by name or ID
+	#[arg(long, conflicts_with = "drop_id")]
+	pub device: Option<String>,
 	/// Only drops that ended before this time, as printed with `--format json`
 	#[arg(long, value_name = "TIME", conflicts_with = "drop_id")]
 	pub before: Option<Timestamp>,
@@ -185,30 +239,18 @@ pub struct WingdropHistoryArgs {
 	pub limit: u32,
 }
 
-impl From<&WingdropHistoryArgs> for WingdropHistoryInput {
-	fn from(args: &WingdropHistoryArgs) -> Self {
-		Self {
-			device_id: args.device,
-			before: args.before,
-			limit: Some(args.limit),
-		}
-	}
-}
-
-impl From<WingdropSendArgs> for WingdropSendInput {
-	fn from(args: WingdropSendArgs) -> Self {
+impl WingdropSendArgs {
+	/// What to send to the device that `device` turned out to be.
+	pub fn into_input(self, device_id: Uuid) -> WingdropSendInput {
 		// Same rules as the file commands: relative paths mean the shell's
 		// folder, not the daemon's, and `local://<device>/...` stays remote.
-		let paths = args
+		let paths = self
 			.paths
 			.into_iter()
 			.map(PathBuf::from)
 			.map(local_path)
 			.collect();
-		Self {
-			device_id: args.device_id,
-			paths,
-		}
+		WingdropSendInput { device_id, paths }
 	}
 }
 
@@ -349,8 +391,9 @@ mod tests {
 		])
 		.unwrap()
 		.args;
-		let input: WingdropSendInput = args.into();
-		assert_eq!(input.device_id, Uuid::parse_str(DEVICE).unwrap());
+		assert_eq!(args.device, DEVICE);
+		let input = args.into_input(Uuid::nil());
+		assert!(input.device_id.is_nil());
 		assert_eq!(
 			input.paths[0].as_local_path().unwrap(),
 			std::path::absolute("relative-file").unwrap()
@@ -360,9 +403,33 @@ mod tests {
 		);
 	}
 	#[test]
-	fn wingdrop_requires_a_valid_device_and_path() {
+	fn wingdrop_requires_a_path_and_waits_only_when_told() {
 		assert!(SendCli::try_parse_from(["wing", DEVICE]).is_err());
-		assert!(SendCli::try_parse_from(["wing", "invalid", "file"]).is_err());
+		for alone in [
+			&["--timeout", "5m"] as &[&str],
+			&["--cancel-on-interrupt"],
+			&["--wait", "--timeout", "5"],
+		] {
+			let args = ["wing", "Phone", "file"].iter().chain(alone);
+			assert!(SendCli::try_parse_from(args).is_err(), "{alone:?}");
+		}
+		let args = ["wing", "Phone", "file", "--wait", "--timeout", "5m"];
+		assert!(SendCli::try_parse_from(args).is_ok());
+	}
+
+	#[test]
+	fn a_folder_for_a_drop_is_relative_to_the_shell() {
+		let input = |to: Option<&str>| {
+			WingdropRespondInput::from(WingdropAcceptArgs {
+				drop_id: Uuid::nil(),
+				to: to.map(PathBuf::from),
+			})
+		};
+		assert_eq!(input(None).destination, None);
+		assert_eq!(
+			input(Some("inbox")).destination,
+			Some(std::path::absolute("inbox").unwrap())
+		);
 	}
 	#[test]
 	fn revoke_keeps_device_without_removing_library() {

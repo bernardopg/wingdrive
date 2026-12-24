@@ -54,7 +54,7 @@ Um dispositivo de confiança envia sem ninguém conectado à interface web. Qual
 ```bash
 docker exec wingdrive wing --data-dir /data network wingdrop pending
 docker exec wingdrive wing --data-dir /data network wingdrop accept <id-do-envio>
-docker exec wingdrive wing --data-dir /data network wingdrop trust <id-do-dispositivo>
+docker exec wingdrive wing --data-dir /data network wingdrop trust <dispositivo> --yes
 ```
 
 Quando a pasta não permite escrita ou o disco está cheio, o servidor recusa a oferta antes de qualquer envio, e quem envia vê o motivo. O `wing status` e Configurações, Serviços mostram a pasta e o espaço livre, com um aviso quando ela fica dentro do contêiner e se perderia com ele.

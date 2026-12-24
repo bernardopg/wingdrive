@@ -98,8 +98,10 @@ A configuração oferece três ações: `share-local` (compartilhar esta bibliot
 O Wingdrop envia arquivos para um dispositivo emparelhado:
 
 ```bash
-wing network wingdrop send <device-id> ./photo.jpg
+wing network wingdrop send "iPhone" ./photo.jpg
 ```
+
+Use `--wait` para o comando terminar junto com a transferência. O [código de saída](https://github.com/bernardopg/wingdrive/blob/main/docs/cli/overview.mdx#wingdrop-in-scripts) diz se os arquivos chegaram. Quando dois dispositivos têm o mesmo nome, o comando lista os IDs. Use o ID no lugar do nome.
 
 ### Enviar pelo computador ou pelo navegador
 
@@ -118,6 +120,7 @@ Em um servidor sem interface gráfica, liste as ofertas e aceite somente o ID co
 ```bash
 wing network wingdrop pending
 wing network wingdrop accept <id-da-oferta>
+wing network wingdrop accept <id-da-oferta> --to ~/Notas   # só esta transferência
 wing network wingdrop incoming
 ```
 
@@ -145,8 +148,8 @@ No dispositivo que **recebe** os arquivos, habilite a aceitação automática ap
 
 ```bash
 wing network wingdrop peers
-wing network wingdrop trust <id-do-dispositivo>
-wing network wingdrop untrust <id-do-dispositivo>
+wing network wingdrop trust "iPhone"
+wing network wingdrop untrust "iPhone"
 ```
 
 As versões até a 3.17 também tinham uma opção para aceitar arquivos de todos os dispositivos emparelhados. As versões seguintes a removem e não autorizam ninguém no lugar dela. Se a opção estava ativa, o WingDrive avisa uma vez, e cada dispositivo pede permissão até você autorizá-lo.

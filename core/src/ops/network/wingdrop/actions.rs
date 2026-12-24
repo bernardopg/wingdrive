@@ -1,5 +1,6 @@
 //! Wingdrop actions and queries.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,7 @@ use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
 use crate::infra::action::{error::ActionError, CoreAction, LibraryAction, ValidationResult};
 use crate::infra::event::Event;
-use crate::infra::job::handle::JobReceipt;
+use crate::infra::job::{handle::JobReceipt, types::JobId};
 use crate::infra::query::{CoreQuery, QueryError, QueryResult};
 use crate::service::network::{device::PairedPeer, NetworkingService};
 use crate::service::wingdrop::{
@@ -30,12 +31,21 @@ pub struct WingdropSendInput {
 	pub paths: Vec<WingPath>,
 }
 
+/// The job that sends a drop. Its fields are those of a job receipt, which is
+/// all that older clients read.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+pub struct WingdropSendOutput {
+	pub id: JobId,
+	pub job_name: String,
+	pub drop_id: Uuid,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WingdropSendAction {
 	input: WingdropSendInput,
 }
 
-fn local_sources(paths: &[WingPath]) -> Result<Vec<std::path::PathBuf>, ActionError> {
+fn local_sources(paths: &[WingPath]) -> Result<Vec<PathBuf>, ActionError> {
 	paths
 		.iter()
 		.map(|path| {
@@ -51,7 +61,7 @@ fn local_sources(paths: &[WingPath]) -> Result<Vec<std::path::PathBuf>, ActionEr
 
 impl LibraryAction for WingdropSendAction {
 	type Input = WingdropSendInput;
-	type Output = JobReceipt;
+	type Output = WingdropSendOutput;
 
 	fn from_input(input: Self::Input) -> Result<Self, String> {
 		Ok(Self { input })
@@ -90,18 +100,24 @@ impl LibraryAction for WingdropSendAction {
 		library: Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
+		let drop_id = Uuid::new_v4();
 		let job = WingdropSendJob {
-			drop_id: Uuid::new_v4(),
+			drop_id,
 			device_id: self.input.device_id,
 			sources: local_sources(&self.input.paths)?,
 			rest: None,
 		};
-		Ok(library
+		let JobReceipt { id, job_name } = library
 			.jobs()
 			.dispatch(job)
 			.await
 			.map_err(ActionError::Job)?
-			.into())
+			.into();
+		Ok(WingdropSendOutput {
+			id,
+			job_name,
+			drop_id,
+		})
 	}
 
 	fn action_kind(&self) -> &'static str {
@@ -200,6 +216,10 @@ impl LibraryAction for WingdropRetryAction {
 pub struct WingdropRespondInput {
 	pub drop_id: Uuid,
 	pub accept: bool,
+	/// The folder on the receiving device that gets the files of this drop,
+	/// instead of the usual one. A folder that does not exist is created.
+	#[serde(default)]
+	pub destination: Option<PathBuf>,
 }
 
 /// Where accepted items will land, in offer order
@@ -244,12 +264,16 @@ impl CoreAction for WingdropRespondAction {
 
 		let config = crate::config::AppConfig::load_from(&context.data_dir)
 			.map_err(|e| ActionError::Internal(format!("Could not read the settings: {e}")))?;
-		let root =
+		let chosen = self.input.destination;
+		let usual =
 			wingdrop::destination_root(config.wingdrop.destination.as_deref(), &context.data_dir);
-		let (sender, paths) = tokio::task::spawn_blocking(move || state.accept(drop_id, &root))
-			.await
-			.map_err(|e| ActionError::Internal(e.to_string()))?
-			.map_err(|e| ActionError::Internal(e.to_string()))?;
+		let (sender, paths) = tokio::task::spawn_blocking(move || match chosen {
+			Some(folder) => state.accept_into(drop_id, &folder),
+			None => state.accept(drop_id, &usual),
+		})
+		.await
+		.map_err(|e| ActionError::Internal(e.to_string()))?
+		.map_err(|e| ActionError::Internal(e.to_string()))?;
 		// Before the sender knows, as a small drop completes right after.
 		wingdrop::emit_status(&context.events, drop_id, WingdropStatus::Accepted);
 		wingdrop::confirm_accepted(&context, sender, drop_id, &paths, &[])

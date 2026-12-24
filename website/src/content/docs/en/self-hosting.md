@@ -54,7 +54,7 @@ A device you trust sends without anybody signed in. Any other offer waits up to 
 ```bash
 docker exec wingdrive wing --data-dir /data network wingdrop pending
 docker exec wingdrive wing --data-dir /data network wingdrop accept <drop-id>
-docker exec wingdrive wing --data-dir /data network wingdrop trust <device-id>
+docker exec wingdrive wing --data-dir /data network wingdrop trust <device> --yes
 ```
 
 When the folder is not writable or the disk is full, the server refuses the offer before anything is sent, and the sender sees why. `wing status` and Settings, Services show the folder and its free space, with a warning when it is inside the container and would be lost with it.

@@ -159,7 +159,7 @@ async fn network_sync_setup_reports_missing_names() {
 	assert!(result
 		.unwrap_err()
 		.to_string()
-		.contains("No paired device matches 'tablet'"));
+		.contains("No paired device is called \"tablet\""));
 
 	let (result, _) = run(
 		&[
