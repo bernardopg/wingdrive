@@ -74,6 +74,7 @@ WingDrive has its own look, and you can change it. Wingdrop now carries files be
 - Keep the free space and last seen time of permanently mounted volumes current, on this device and on your others. The volume monitor never started, so both stayed at the values of the day the volume was added.
 - Mark a removed drive as offline, and add external drives by themselves in libraries with "External Volumes" on. Both depended on the same monitor.
 - Play the completion sound once when several WingDrive windows are open.
+- Show an iPhone with the icon of a phone. It had the icon of a tablet. Settings names the model.
 
 ### Security
 
