@@ -135,8 +135,8 @@ jobs:
           persist-credentials: false
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
-      # A fresh Windows has no Visual C++ runtime, and the daemon, the command line and ONNX
-      # Runtime load it. The installers and the archive take every DLL of apps/.deps/bin.
+      # A fresh Windows has no Visual C++ runtime, and the daemon and the command line load it.
+      # The installers and the archive take every DLL of apps/.deps/bin.
       - name: Add the Visual C++ runtime to the bundled DLLs
         run: python release-tooling/scripts/release/windows_dlls.py add-vc-runtime apps/.deps/bin
       # Authenticode (REL-001): a tagged release signs the programs and installers through Azure

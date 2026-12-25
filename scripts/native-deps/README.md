@@ -15,6 +15,9 @@ at library load, so `wing` and `wing-daemon` died with SIGILL on processors with
 AMD Phenom II (#796). The patch builds for plain x86-64 and leaves vvenc out. Codecs keep their SSE4 and
 AVX code, because they choose it at run time. WingDrive never encodes VVC, and FFmpeg still decodes it.
 
+The patch also drops ONNX Runtime and the YOLOv8 model. No WingDrive crate loads them, ONNX Runtime
+needs SSE4.1 as well, and its 1.19.2 sources no longer build with the recipe.
+
 ## Changing the libraries
 
 1. Edit the patch or the recipe commit in the workflow, and open a draft pull request. The workflow builds

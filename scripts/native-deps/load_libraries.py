@@ -12,7 +12,6 @@ import os
 import sys
 from pathlib import Path
 
-# ONNX Runtime is in the archive, but WingDrive neither links nor ships it.
 LIBRARIES = [
     "libavutil.so",
     "libswresample.so",

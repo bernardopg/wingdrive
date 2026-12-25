@@ -5,7 +5,7 @@ Usage:
   windows_dlls.py add-vc-runtime <dll-dir>
   windows_dlls.py check <dir>
 
-wing-daemon.exe, wing.exe, wing-elevate.exe and onnxruntime.dll load the Visual C++ runtime
+wing-daemon.exe, wing.exe and wing-elevate.exe load the Visual C++ runtime
 (VCRUNTIME140.dll, MSVCP140.dll and their numbered siblings). A fresh Windows has none of
 them in System32, so the bundles carry their own copies next to the programs.
 

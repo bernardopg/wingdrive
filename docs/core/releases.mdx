@@ -257,7 +257,7 @@ and their DLLs as `wing-<v>-windows-x64.zip` and runs both from the extracted fo
 
 The Windows installers and the archive carry the Visual C++ runtime (`vcruntime140*.dll`,
 `msvcp140*.dll`) next to the programs, because a fresh Windows does not have it and
-`wing-daemon.exe`, `wing.exe`, `wing-elevate.exe` and `onnxruntime.dll` load it.
+`wing-daemon.exe`, `wing.exe` and `wing-elevate.exe` load it.
 `scripts/release/windows_dlls.py add-vc-runtime` copies it from the runner's Visual Studio into
 `apps/.deps/bin` before the build. The runner has the runtime in `System32`, so starting the
 programs there proves nothing: `windows_dlls.py check` reads the import tables of the installed
