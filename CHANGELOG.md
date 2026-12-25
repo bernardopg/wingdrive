@@ -9,72 +9,72 @@ WingDrive has its own look, and you can change it. Wingdrop now carries files be
 
 ### Highlights
 
-- WingDrive opens in its own dark theme, and a theme editor with a live preview lets you make yours, icons included (#789).
+- WingDrive opens in its own dark theme, and a theme editor with a live preview lets you make yours, icons included. Your themes also work on Android and iPhone (#789, #793).
 - Send files between desktop, server, Android and iPhone with Wingdrop. Each device decides who may send, and an interrupted transfer continues where it stopped (#776, #779, #785).
 - See one clear state for each device, with the reason and a way to repair a lost pairing (#781, #782).
 
 ### Added
 
-- Open WingDrive in its own colors. WingDrive Dark is the default on desktop, web, Android and iOS, and WingDrive Light is its light pair. The blue themes are still there as Classic Dark and Classic Light.
-- Create your own themes in Settings > Appearance. The editor changes text, backgrounds, sidebar, menus, buttons, status and symbols, and previews each element while you edit. The app keeps its theme until you save.
-- Choose the colors of folders, files, drives and symbols, or keep the original drawings.
-- See when a color is hard to read on its background, with the measured contrast, and fix it with one click.
-- Export a theme to a file and import it on another computer or on a phone.
-- Choose WingDrive Light, the system default or one of your own themes on Android and iOS, in Settings > Appearance. The app changes at once, without a restart.
-- Carry your own theme to your other computers with the shared appearance folder. A computer with an older version shows the brand theme that yours starts from.
+- Open WingDrive in its own colors. WingDrive Dark is the default on desktop, web, Android and iOS, and WingDrive Light is its light pair. The blue themes are still there as Classic Dark and Classic Light (#789).
+- Create your own themes in Settings > Appearance. The editor changes text, backgrounds, sidebar, menus, buttons, status and symbols, and previews each element while you edit. The app keeps its theme until you save (#789).
+- Choose the colors of folders, files, drives and symbols, or keep the original drawings (#789).
+- See when a color is hard to read on its background, with the measured contrast, and fix it with one click (#789).
+- Export a theme to a file and import it on another computer or on a phone (#789).
+- Choose WingDrive Light, the system default or one of your own themes on Android and iOS, in Settings > Appearance. The app changes at once, without a restart (#793).
+- Carry your own theme to your other computers with the shared appearance folder. A computer with an older version shows the brand theme that yours starts from (#793).
 - Review incoming transfers and manage trusted senders on mobile, desktop, web and the command line (#776).
 - Open a device profile from Network to check alerts, send files and change how you receive them (#776).
-- Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too.
-- See how long the other device still has to accept your files, and why a transfer was not delivered, also after you close and reopen the window. `wing network wingdrop outgoing` lists the same on the command line.
-- Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations.
-- See when only one of two devices remembers their pairing, and repair it with Pair Again on desktop, web, Android and iOS. `wing network devices` shows it too.
-- See one state per device, with every reason for it: a relay as the only route, little space or an unwritable folder on the other side, a failed transfer or a lost pairing. Desktop, web, mobile and `wing network devices` show the same, with the route and the latency.
-- Send files with Wingdrop from the browser. The page picks files that are on the server and lists the drops in both directions, like the Wingdrop window on desktop.
-- Drop files on the Wingdrop window and then choose the device that gets them.
-- Browse the files of a device, open the Wingdrop settings and see its state from one menu in the sidebar, the Overview and the Wingdrop window.
-- Continue an accepted Wingdrop transfer after a network change, a crash or a restart of either device, without asking again. Files that arrived stay, and the interrupted one goes on where it stopped. A paused transfer is kept for 24 hours. Both devices need this version.
-- Choose where a server saves received files with `WING_WINGDROP_DIR`. The container keeps them on its volume, in `/data/Wingdrop`. `wing status` and Settings > Services show the folder and its free space, with a warning when it cannot receive files or is lost with the container.
-- See the Wingdrop transfers that ended, in both directions, with the result of every file, also after a restart. The history stays on the device and can be cleared. Desktop, web, mobile and `wing network wingdrop history` show it.
-- Send only the files that did not arrive when a transfer failed halfway. They join the ones that are already on the other device.
-- Drive a whole Wingdrop transfer from a script. `wing network wingdrop send --wait` ends with the transfer, with a different exit code when it was declined, expired, was stopped or failed. Devices go by name, `accept --to` picks a folder for one transfer, and `list` shows both directions. `trust` now asks for confirmation, or needs `--yes` in a script.
+- Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too (#778).
+- See how long the other device still has to accept your files, and why a transfer was not delivered, also after you close and reopen the window. `wing network wingdrop outgoing` lists the same on the command line (#780).
+- Get a system notification on desktop, Android and iOS when a task ends or files arrive while WingDrive is in the background. On desktop this now covers every kind of task, not only file operations (#778).
+- See when only one of two devices remembers their pairing, and repair it with Pair Again on desktop, web, Android and iOS. `wing network devices` shows it too (#781).
+- See one state per device, with every reason for it: a relay as the only route, little space or an unwritable folder on the other side, a failed transfer or a lost pairing. Desktop, web, mobile and `wing network devices` show the same, with the route and the latency (#782).
+- Send files with Wingdrop from the browser. The page picks files that are on the server and lists the drops in both directions, like the Wingdrop window on desktop (#783).
+- Drop files on the Wingdrop window and then choose the device that gets them (#783).
+- Browse the files of a device, open the Wingdrop settings and see its state from one menu in the sidebar, the Overview and the Wingdrop window (#783).
+- Continue an accepted Wingdrop transfer after a network change, a crash or a restart of either device, without asking again. Files that arrived stay, and the interrupted one goes on where it stopped. A paused transfer is kept for 24 hours. Both devices need this version (#785).
+- Choose where a server saves received files with `WING_WINGDROP_DIR`. The container keeps them on its volume, in `/data/Wingdrop`. `wing status` and Settings > Services show the folder and its free space, with a warning when it cannot receive files or is lost with the container (#786).
+- See the Wingdrop transfers that ended, in both directions, with the result of every file, also after a restart. The history stays on the device and can be cleared. Desktop, web, mobile and `wing network wingdrop history` show it (#787).
+- Send only the files that did not arrive when a transfer failed halfway. They join the ones that are already on the other device (#787).
+- Drive a whole Wingdrop transfer from a script. `wing network wingdrop send --wait` ends with the transfer, with a different exit code when it was declined, expired, was stopped or failed. Devices go by name, `accept --to` picks a folder for one transfer, and `list` shows both directions. `trust` now asks for confirmation, or needs `--yes` in a script (#788).
 - Drag either side panel to resize it on desktop and web. Extra sidebar actions remain available on short screens (#776).
 
 ### Changed
 
-- WingDrive opens in WingDrive Dark after the update if you used the old Dark theme, and in WingDrive Light if you used Light. Pick Classic Dark or Classic Light in Settings > Appearance to go back.
-- Text, links, buttons and symbols reach the contrast limits of WCAG AA in every built-in theme.
-- The icons of the phone apps follow the brand colors, like the desktop.
-- Open the Wingdrop window on the paired devices and their offers when there is one. It used to open on sending without pairing.
-- Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on.
-- A trusted device now has to ask when its files would leave less than about 1 GB free.
-- An offer that cannot be stored is refused at once, and the sender sees whether the folder is not writable or the disk is full. It used to wait for an answer that could only fail.
-- A Wingdrop transfer that fails halfway keeps the files that arrived whole on the receiving device. It used to remove them all. Stopping a transfer still removes what it wrote.
+- WingDrive opens in WingDrive Dark after the update if you used the old Dark theme, and in WingDrive Light if you used Light. Pick Classic Dark or Classic Light in Settings > Appearance to go back (#789).
+- Text, links, buttons and symbols reach the contrast limits of WCAG AA in every built-in theme (#789).
+- The icons of the phone apps follow the brand colors, like the desktop (#789).
+- Open the Wingdrop window on the paired devices and their offers when there is one. It used to open on sending without pairing (#783).
+- Every paired device asks before it sends you files, unless you trust that device. The option that accepted files from all of them is gone, and nobody becomes trusted in its place. WingDrive tells you once after the update if you had it on (#779).
+- A trusted device now has to ask when its files would leave less than about 1 GB free (#779).
+- An offer that cannot be stored is refused at once, and the sender sees whether the folder is not writable or the disk is full. It used to wait for an answer that could only fail (#786).
+- A Wingdrop transfer that fails halfway keeps the files that arrived whole on the receiving device. It used to remove them all. Stopping a transfer still removes what it wrote (#787).
 
 ### Fixed
 
-- Stopping a transfer now reaches the other device even if it was briefly offline, and both devices show the same reason.
-- Keep your paired devices when one of their records cannot be read. The next change to any pairing used to drop such a device for good, and a storage error made this device refuse everyone it was paired with.
-- Tell a device that it was unpaired as soon as it connects again, if it was offline at the time.
-- Keep a device connected while any of its connections is alive. WingDrive followed only one of them, so it could show a device as offline while files still arrived.
-- Show a device as offline at once when WingDrive quits there. Its goodbye message never arrived in a form the other device could read.
-- Close the prompt of an offer in every window and on every client when you answer it in one of them.
-- Report a pairing as failed when it cannot be stored, instead of losing it at the next start.
-- `wing` inside the server container reaches the server started by the compose file, whose daemon has a port of its own. It used to look at the port of a desktop daemon on the same machine.
-- Show a pairing code without internet. WingDrive waited for a relay and never showed it, although two devices on the same network can pair without one.
-- Keep the network of a device going when another one vanishes while it connects. Everything else waited up to 30 seconds for it, so a device that quit was shown as connected and new connections hung.
-- Reach a device again right after it crashed and came back. New connections kept going to its old address, so transfers and sync could fail for minutes.
-- Keep each folder view at least 360 px wide when both side panels are open. In the split view the panels could squeeze it to half of that. In a window too narrow for two views and a panel, the panels step aside until there is room, and your widths come back with it.
-- Keep every button of the second folder view reachable on macOS. Its bar left room for window buttons that are not there, which pushed the last button out.
+- Stopping a transfer now reaches the other device even if it was briefly offline, and both devices show the same reason (#780).
+- Keep your paired devices when one of their records cannot be read. The next change to any pairing used to drop such a device for good, and a storage error made this device refuse everyone it was paired with (#781).
+- Tell a device that it was unpaired as soon as it connects again, if it was offline at the time (#781).
+- Keep a device connected while any of its connections is alive. WingDrive followed only one of them, so it could show a device as offline while files still arrived (#782).
+- Show a device as offline at once when WingDrive quits there. Its goodbye message never arrived in a form the other device could read (#782).
+- Close the prompt of an offer in every window and on every client when you answer it in one of them (#783).
+- Report a pairing as failed when it cannot be stored, instead of losing it at the next start (#781).
+- `wing` inside the server container reaches the server started by the compose file, whose daemon has a port of its own. It used to look at the port of a desktop daemon on the same machine (#786).
+- Show a pairing code without internet. WingDrive waited for a relay and never showed it, although two devices on the same network can pair without one (#785).
+- Keep the network of a device going when another one vanishes while it connects. Everything else waited up to 30 seconds for it, so a device that quit was shown as connected and new connections hung (#786).
+- Reach a device again right after it crashed and came back. New connections kept going to its old address, so transfers and sync could fail for minutes (#785).
+- Keep each folder view at least 360 px wide when both side panels are open. In the split view the panels could squeeze it to half of that. In a window too narrow for two views and a panel, the panels step aside until there is room, and your widths come back with it (#784).
+- Keep every button of the second folder view reachable on macOS. Its bar left room for window buttons that are not there, which pushed the last button out (#784).
 - Recover unanswered offers when the app reconnects and keep the device list visible during refreshes (#776).
 - Show when a sender is waiting for approval, allow another attempt after a storage error and keep verified files if the final message is lost (#776).
 - Keep incoming files on the persistent data volume in new Docker deployments (#776).
-- Stop the completion sound from playing every few minutes. Automatic indexing, thumbnail and cloud sync jobs now finish silently.
-- Stop rescanning unchanged locations each time a library sync overlaps with a recovery check.
-- Stop repeating a full library sync every minute with a device whose volumes have not changed in 25 days.
-- Keep the free space and last seen time of permanently mounted volumes current, on this device and on your others. The volume monitor never started, so both stayed at the values of the day the volume was added.
-- Mark a removed drive as offline, and add external drives by themselves in libraries with "External Volumes" on. Both depended on the same monitor.
-- Play the completion sound once when several WingDrive windows are open.
-- Show an iPhone with the icon of a phone. It had the icon of a tablet. Settings names the model.
+- Stop the completion sound from playing every few minutes. Automatic indexing, thumbnail and cloud sync jobs now finish silently (#778).
+- Stop rescanning unchanged locations each time a library sync overlaps with a recovery check (#778).
+- Stop repeating a full library sync every minute with a device whose volumes have not changed in 25 days (#778).
+- Keep the free space and last seen time of permanently mounted volumes current, on this device and on your others. The volume monitor never started, so both stayed at the values of the day the volume was added (#778).
+- Mark a removed drive as offline, and add external drives by themselves in libraries with "External Volumes" on. Both depended on the same monitor (#778).
+- Play the completion sound once when several WingDrive windows are open (#778).
+- Show an iPhone with the icon of a phone. It had the icon of a tablet. Settings names the model (#793).
 
 ### Security
 
