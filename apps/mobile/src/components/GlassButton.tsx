@@ -4,7 +4,8 @@ import {
 	LiquidGlassView,
 	isLiquidGlassSupported,
 } from "@callstack/liquid-glass";
-import { colors, withAlpha } from "../theme/colors";
+import { withAlpha } from "../theme/colors";
+import { useColors, useScheme } from "../theme/AppTheme";
 
 interface GlassButtonProps {
 	onPress?: () => void;
@@ -23,6 +24,8 @@ export function GlassButton({
 	className,
 	size = 40,
 }: GlassButtonProps) {
+	const colors = useColors();
+	const scheme = useScheme();
 	const iconSize = Math.round(size * 0.5);
 
 	const content = (
@@ -62,7 +65,7 @@ export function GlassButton({
 				<LiquidGlassView
 					interactive
 					effect="regular"
-					colorScheme="dark"
+					colorScheme={scheme}
 					tintColor={active ? withAlpha(colors.accent.DEFAULT, 0.15) : undefined}
 					style={{
 						width: size,

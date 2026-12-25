@@ -15,11 +15,13 @@ WingDrive has its own look, and you can change it. Wingdrop now carries files be
 
 ### Added
 
-- Open WingDrive in its own colors. WingDrive Dark is the default on desktop, web, Android and iOS, and WingDrive Light is its pair for a light desktop. The blue themes are still there as Classic Dark and Classic Light.
+- Open WingDrive in its own colors. WingDrive Dark is the default on desktop, web, Android and iOS, and WingDrive Light is its light pair. The blue themes are still there as Classic Dark and Classic Light.
 - Create your own themes in Settings > Appearance. The editor changes text, backgrounds, sidebar, menus, buttons, status and symbols, and previews each element while you edit. The app keeps its theme until you save.
 - Choose the colors of folders, files, drives and symbols, or keep the original drawings.
 - See when a color is hard to read on its background, with the measured contrast, and fix it with one click.
-- Export a theme to a file and import it on another computer.
+- Export a theme to a file and import it on another computer or on a phone.
+- Choose WingDrive Light, the system default or one of your own themes on Android and iOS, in Settings > Appearance. The app changes at once, without a restart.
+- Carry your own theme to your other computers with the shared appearance folder. A computer with an older version shows the brand theme that yours starts from.
 - Review incoming transfers and manage trusted senders on mobile, desktop, web and the command line (#776).
 - Open a device profile from Network to check alerts, send files and change how you receive them (#776).
 - Choose which tasks notify you and which play a sound in Settings > Notifications, on desktop, web, Android and iOS. Each kind of task has its own switches, and `wing settings set` changes them too.
@@ -72,6 +74,7 @@ WingDrive has its own look, and you can change it. Wingdrop now carries files be
 - Keep the free space and last seen time of permanently mounted volumes current, on this device and on your others. The volume monitor never started, so both stayed at the values of the day the volume was added.
 - Mark a removed drive as offline, and add external drives by themselves in libraries with "External Volumes" on. Both depended on the same monitor.
 - Play the completion sound once when several WingDrive windows are open.
+- Show an iPhone with the icon of a phone. It had the icon of a tablet. Settings names the model.
 
 ### Security
 

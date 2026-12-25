@@ -18,9 +18,8 @@ import { useNetworkPeers, type PeerWithStatus } from "./useNetworkPeers";
 import { usePeerActions } from "./usePeerActions";
 import { mustPairAgain } from "./peerStatus";
 import { useThisPhone } from "./useThisPhone";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
-const ICON = colors.symbol.DEFAULT;
 
 function PeerRow({
 	peer,
@@ -35,6 +34,7 @@ function PeerRow({
 	onSend: () => void;
 	onMore: () => void;
 }) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const status = t(peer.status.key, { ...peer.status.values });
 	const system = [peer.paired?.deviceType && t(peer.paired.deviceType), peer.paired?.osVersion]
@@ -70,13 +70,14 @@ function PeerRow({
 				onPress={onMore}
 				className="min-h-[48px] min-w-[48px] items-center justify-center"
 			>
-				<DotsThreeVertical size={22} color={ICON} weight="bold" />
+				<DotsThreeVertical size={22} color={colors.symbol.DEFAULT} weight="bold" />
 			</Pressable>
 		</View>
 	);
 }
 
 export function NetworkScreen() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
 	const router = useRouter();
@@ -98,7 +99,7 @@ export function NetworkScreen() {
 			? [
 					{
 						label: "Pair again",
-						icon: <ArrowsClockwise size={22} color={ICON} weight="bold" />,
+						icon: <ArrowsClockwise size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 						onPress: () => setPairingMode("generate"),
 					},
 				]
@@ -107,19 +108,19 @@ export function NetworkScreen() {
 			? [
 					{
 						label: "Send files",
-						icon: <PaperPlaneTilt size={22} color={ICON} weight="bold" />,
+						icon: <PaperPlaneTilt size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 						onPress: () => void pickAndSend(peer, { fromSheet: true }),
 					},
 				]
 			: []),
 		{
 			label: "Browse files",
-			icon: <FolderOpen size={22} color={ICON} weight="bold" />,
+			icon: <FolderOpen size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 			onPress: () => browse(peer),
 		},
 		{
 			label: "Device details",
-			icon: <Info size={22} color={ICON} weight="bold" />,
+			icon: <Info size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 			onPress: () => openProfile(peer),
 		},
 		{
@@ -195,7 +196,7 @@ export function NetworkScreen() {
 					className="min-h-[48px] flex-row items-center justify-between rounded-lg bg-app-box border border-app-divider px-4 mb-6 active:bg-app-hover"
 				>
 					<NativeText className="text-ink font-medium">{t("Wingdrop history")}</NativeText>
-					<CaretRight size={18} color={ICON} weight="bold" />
+					<CaretRight size={18} color={colors.symbol.DEFAULT} weight="bold" />
 				</Pressable>
 
 				<Text accessibilityRole="header" className="text-lg font-semibold text-ink mb-3">

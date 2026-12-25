@@ -197,6 +197,11 @@ export function SettingsScreen() {
 					onPress={chooseLanguage}
 				/>
 				<SettingsLink
+					label="Appearance"
+					description="Theme and colors"
+					onPress={() => router.push("/appearance")}
+				/>
+				<SettingsLink
 					label="Notifications"
 					description="Notifications and sounds, by kind of task"
 					onPress={() => router.push("/notifications")}

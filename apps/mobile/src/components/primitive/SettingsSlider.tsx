@@ -3,7 +3,7 @@ import React from "react";
 import { View } from "react-native";
 import Slider from "@react-native-community/slider";
 import { SettingsRow, SettingsRowProps } from "./SettingsRow";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 interface SettingsSliderProps extends Omit<SettingsRowProps, "trailing"> {
 	value: number;
@@ -21,6 +21,7 @@ export function SettingsSlider({
 	showValue = true,
 	...props
 }: SettingsSliderProps) {
+	const colors = useColors();
 	return (
 		<SettingsRow
 			{...props}

@@ -138,3 +138,37 @@ test('a local edit during remote I/O prevents applying a stale profile', async (
 	await waitFor(() => daemon.callsTo('query:config.app.get').length >= 2, 'recheck');
 	expect(daemon.callsTo('action:config.app.update.input')).toEqual([]);
 });
+
+test('a custom theme of another device is saved under its id and shared with its colors', async () => {
+	const id = '5f0c9f6e-3a5f-4b0e-9d0b-0a4f4f2f7c11';
+	const harbor = {id, name: 'Harbor', base: 'dark', colors: {accent: '#0f766e'}};
+	const preferences = {theme: 'dark', language: 'en', custom_themes: [] as (typeof harbor)[]};
+	const daemon = fakeDaemon({
+		'query:config.app.get': () => ({preferences: {...preferences}}),
+		'action:config.themes.save.input': () => {
+			preferences.custom_themes = [harbor];
+			preferences.theme = `custom:${id}`;
+			return {theme: harbor};
+		}
+	});
+	const ticks: unknown[] = [];
+	const platform = fakePlatform({
+		getCurrentWindowLabel: () => 'main',
+		appearanceSync: async (action, profile) => {
+			if (action === 'tick') ticks.push(profile);
+			return {status: 'pending', profile: action === 'tick' ? {theme: 'dark', language: 'en', custom: harbor} : null};
+		}
+	});
+	await mount(<Owner />, {platform, daemon});
+	const saves = () => daemon.callsTo('action:config.themes.save.input');
+	await waitFor(() => saves().length === 1, 'the theme to be saved');
+	expect(saves()).toEqual([{...harbor, activate: true, received: true}]);
+	expect(daemon.callsTo('action:config.app.update.input')).toEqual([]);
+	expect(ticks).toEqual([{theme: 'dark', language: 'en'}]);
+
+	await cleanup();
+	await mount(<Owner />, {platform, daemon});
+	await waitFor(() => ticks.length === 2, 'the next exchange');
+	expect(ticks[1]).toEqual({theme: 'dark', language: 'en', custom: harbor});
+	expect(saves().length).toBe(1);
+});

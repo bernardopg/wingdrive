@@ -109,7 +109,7 @@
 	},
 	"appearance": {
 		"portable": "Share appearance between devices",
-		"sharedHint": "Choose the same synced folder on each desktop. Automatic sync imports the existing theme and language or creates wingdrive-appearance.json. Publishing replaces that file.",
+		"sharedHint": "Choose the same synced folder on each desktop. Automatic sync imports the existing theme and language or creates wingdrive-appearance.json. Publishing replaces that file. A custom theme goes with it, and an older version of WingDrive shows the brand theme it starts from.",
 		"enable": "Enable automatic sync",
 		"disable": "Stop automatic sync",
 		"auto": {

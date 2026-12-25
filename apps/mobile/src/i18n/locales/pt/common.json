@@ -518,5 +518,19 @@
 	"and {{count}} more": "e mais {{count}}",
 	"WingDrive closed before the files were sent": "O WingDrive foi fechado antes de enviar os arquivos",
 	"WingDrive closed before the transfer ended": "O WingDrive foi fechado antes do fim da transferência",
-	"Not every file arrived": "Nem todos os arquivos chegaram"
+	"Not every file arrived": "Nem todos os arquivos chegaram",
+	"Appearance": "Aparência",
+	"Theme and colors": "Tema e cores",
+	"My themes": "Meus temas",
+	"System default follows the light or dark mode of the phone.": "O padrão do sistema segue o modo claro ou escuro do celular.",
+	"Make a theme in WingDrive on a computer, export it and open the file here.": "Crie um tema no WingDrive em um computador, exporte e abra o arquivo aqui.",
+	"Import a theme file": "Importar um arquivo de tema",
+	"Could not import the theme": "Não foi possível importar o tema",
+	"Delete the theme “{{name}}”?": "Excluir o tema “{{name}}”?",
+	"Delete {{name}}": "Excluir {{name}}",
+	"This file is too large to be a theme.": "Este arquivo é grande demais para ser um tema.",
+	"This file is not a WingDrive theme.": "Este arquivo não é um tema do WingDrive.",
+	"This theme needs a newer version of WingDrive.": "Este tema precisa de uma versão mais nova do WingDrive.",
+	"The theme in this file has no valid name.": "O tema deste arquivo não tem um nome válido.",
+	"This file has a color that WingDrive does not know.": "Este arquivo tem uma cor que o WingDrive não conhece."
 }

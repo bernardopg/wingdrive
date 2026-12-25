@@ -10,7 +10,7 @@ import { useJobs, type ExtendedJobListItem } from "../hooks/useJobs";
 import { X } from "phosphor-react-native";
 import { filterJobs, formatTimeAgo, getJobDisplayName, getJobSubtext, getJobTarget, sortJobs, type JobFilter } from "../components/jobLogic";
 import { useTranslation } from "react-i18next";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 interface JobCardProps {
 	job: ExtendedJobListItem;
@@ -118,6 +118,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 }
 
 export default function JobsScreen() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import React, { forwardRef, useState } from "react";
 import { TextInputProps, TextInput, View, Pressable, type TextInputInstance } from "react-native";
 import { cn } from "~/utils/cn";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 const input = cva("rounded-lg border text-ink bg-app-box", {
 	variants: {
@@ -31,6 +31,7 @@ type InputProps = VariantProps<typeof input> & TextInputProps;
 
 export const Input = forwardRef<TextInputInstance, InputProps>(
 	({ variant, size, disabled, className, editable, style, ...props }, ref) => {
+	const colors = useColors();
 	const { t } = useTranslation('common');
 		// Get proper font size and line height based on size
 		const fontSize = size === 'sm' ? 14 : size === 'lg' ? 18 : 16;
@@ -60,6 +61,7 @@ type PasswordInputProps = InputProps & {
 
 export const PasswordInput = forwardRef<TextInputInstance, PasswordInputProps>(
 	({ variant, size, disabled, isNewPassword = false, className, style, ...props }, ref) => {
+	const colors = useColors();
 	const { t } = useTranslation('common');
 		const [showPassword, setShowPassword] = useState(false);
 

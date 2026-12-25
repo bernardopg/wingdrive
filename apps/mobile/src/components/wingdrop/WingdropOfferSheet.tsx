@@ -6,7 +6,7 @@ import type { WingdropOffer } from "@wingdrive/ts-client";
 import { PaperPlaneTilt } from "phosphor-react-native";
 import { formatBytes } from "../../utils/formatBytes";
 import { filesMessage, lastSegment } from "./wingdropLogic";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 const SHOWN_ITEMS = 5;
 
@@ -24,6 +24,7 @@ export function WingdropOfferSheet({
 	onAnswer: (accept: boolean) => Promise<void>;
 	onLater: () => void;
 }) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
 	const [answering, setAnswering] = useState<"accept" | "decline" | null>(null);
@@ -143,6 +144,7 @@ function AnswerButton({
 	textClassName: string;
 	onPress: () => void;
 }) {
+	const colors = useColors();
 	return (
 		<Pressable
 			accessibilityRole="button"

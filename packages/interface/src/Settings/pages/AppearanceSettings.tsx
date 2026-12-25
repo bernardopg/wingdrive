@@ -7,6 +7,7 @@ import { useCoreMutation } from "../../contexts/WingDriveContext";
 import { applyTheme, findCustom, readColors, themePreviewClass } from "../../theme/apply";
 import { parseColor, toHex } from "../../theme/color";
 import { isDarkColor } from "../../theme/derive";
+import { takeAppearance, toAppearance } from "../../theme/portable";
 import type { ThemeDraft } from "../../theme/themeFile";
 import { ADAPTIVE_THEMES, BUILT_IN_THEMES, DEFAULT_THEME, THEME_GROUPS } from "../../theme/themes";
 import type { ThemeColors, ThemeToken } from "../../theme/tokens";
@@ -26,8 +27,7 @@ export function AppearanceSettings() {
   const theme = config?.preferences?.theme || DEFAULT_THEME;
   const language = config?.preferences?.language || "en";
   const customThemes = config?.preferences?.custom_themes ?? [];
-  // Other devices do not have the custom theme, so they get the built-in one it starts from.
-  const sharedTheme = findCustom(theme, customThemes)?.base ?? theme;
+  const local = toAppearance({ theme, language, custom_themes: customThemes });
   const saveTheme = useCoreMutation("config.themes.save");
   const deleteTheme = useCoreMutation("config.themes.delete");
   const [editing, setEditing] = useState<{ id: string | null; draft: ThemeDraft } | null>(null);
@@ -55,7 +55,7 @@ export function AppearanceSettings() {
     setNotice("");
     try {
       const result = status === "off"
-        ? await appearanceSync("enable", {theme: sharedTheme, language}, t("appearance.enable"))
+        ? await appearanceSync("enable", local, t("appearance.enable"))
         : await appearanceSync("disable");
       setStatus(result.status);
     } catch {
@@ -70,13 +70,16 @@ export function AppearanceSettings() {
     setBusy(true);
     setNotice("");
     try {
-      const profile = await syncAppearance(publish ? {theme: sharedTheme, language} : null,t(publish ? "appearance.publish" : "appearance.import"));
+      const profile = await syncAppearance(publish ? local : null, t(publish ? "appearance.publish" : "appearance.import"));
       if (!profile) return;
       if (!BUILT_IN_THEMES.includes(profile.theme) || !LANGUAGES.some(l=>l.id===profile.language)) {
         setNotice(t("appearance.failed"));
         return;
       }
-      if (!publish && !await save({theme:profile.theme,language:profile.language})) return;
+      if (!publish) {
+        if (!await takeAppearance(profile, local, saveTheme.mutateAsync, async (input) => ({ success: await save(input) }))) return;
+        await refetch();
+      }
       setNotice(t(publish ? "appearance.published" : "appearance.applied"));
     } catch {
       setNotice(t("appearance.failed"));

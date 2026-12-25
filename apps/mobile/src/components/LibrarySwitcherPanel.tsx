@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useSidebarStore } from "../stores";
 import { QueryError } from "./QueryError";
 import { displayName } from "../utils/defaultNames";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 interface LibrarySwitcherPanelProps {
 	isOpen: boolean;
@@ -18,6 +18,7 @@ export function LibrarySwitcherPanel({
 	isOpen,
 	onClose,
 }: LibrarySwitcherPanelProps) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
 	const client = useWingDriveClient();

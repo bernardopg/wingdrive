@@ -29,6 +29,9 @@ pub struct SaveThemeInput {
 	/// Also make it the active theme
 	#[serde(default)]
 	pub activate: bool,
+	/// The theme comes from another device: create it under `id` when this device does not have it
+	#[serde(default)]
+	pub received: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -58,7 +61,7 @@ impl CoreAction for SaveThemeAction {
 
 	fn from_input(input: Self::Input) -> Result<Self, String> {
 		Ok(Self {
-			is_new: input.id.is_none(),
+			is_new: input.id.is_none() || input.received,
 			activate: input.activate,
 			theme: CustomTheme {
 				id: input.id.unwrap_or_else(Uuid::new_v4),

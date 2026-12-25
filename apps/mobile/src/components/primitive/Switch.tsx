@@ -1,9 +1,10 @@
 import { LocalizedText as Text } from "../../i18n/LocalizedText";
 import React, { FC } from "react";
 import { Switch as RNSwitch, SwitchProps, View } from "react-native";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 export const Switch: FC<SwitchProps> = (props) => {
+	const colors = useColors();
 	return (
 		<RNSwitch
 			trackColor={{

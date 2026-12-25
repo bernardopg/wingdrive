@@ -6,9 +6,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { fileDisplayName, type File, type TagTargets } from "@wingdrive/ts-client";
 import { useLibraryAction, useLibraryQuery } from "../../../client";
 import { fileTagCreateInput, fileTagOptions, fileTagSearchInput } from "./fileTags";
-import { colors } from "../../../theme/colors";
+import { useColors } from "../../../theme/AppTheme";
 
 export function FileMetadataSheet({ file, onClose }: { file: File; onClose: () => void }) {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const insets = useSafeAreaInsets();
 	const client = useQueryClient();

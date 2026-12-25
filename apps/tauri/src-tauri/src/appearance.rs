@@ -2,7 +2,12 @@
 //!
 //! Share only language and theme through a folder selected in the native picker.
 //! A remote file must never supply a config patch, command or local path.
+//!
+//! The folder holds two files. [`SHARED`] names a built-in theme and the language, and every
+//! version reads it. A custom theme adds [`SHARED_THEME`], which older versions ignore: they
+//! show the built-in theme it starts from. It is also a theme file that Settings can import.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -10,32 +15,122 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
+/// What a device shows. With `custom`, `theme` is the built-in theme it starts from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Appearance {
 	theme: String,
 	language: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	custom: Option<SharedTheme>,
 }
 
-fn exchange(folder: &Path, publish: Option<Appearance>) -> Result<Appearance, String> {
-	let path = folder.join(SHARED);
-	if let Some(profile) = publish {
-		write_json(&path, &profile, true)?;
-		return Ok(profile);
-	}
+/// A theme that a person made, in the fields of `CustomTheme` of the core, which checks the
+/// colors when the interface saves it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SharedTheme {
+	id: uuid::Uuid,
+	name: String,
+	base: String,
+	colors: BTreeMap<String, String>,
+}
+
+/// The content of [`SHARED`]. Older versions refuse any other field.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+	theme: String,
+	language: String,
+}
+
+/// The content of [`SHARED_THEME`], in the format of an exported theme
+/// (packages/interface/src/theme/themeFile.ts).
+#[derive(Serialize, Deserialize)]
+struct ThemeFile {
+	format: String,
+	version: u32,
+	#[serde(flatten)]
+	theme: SharedTheme,
+}
+
+const THEME_FORMAT: &str = "wingdrive-theme";
+/// Raise it when a theme gets a color that this version does not know. Other devices then
+/// show the built-in theme until they are updated.
+const THEME_VERSION: u32 = 1;
+const MAX_PROFILE_BYTES: u64 = 1024;
+const MAX_THEME_BYTES: u64 = 16 * 1024;
+
+fn read_small(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 	let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
-	if !meta.is_file() || meta.len() > 1024 {
+	if !meta.is_file() || meta.len() > limit {
 		return Err("Invalid appearance file".into());
 	}
 	let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
 	let mut bytes = Vec::new();
-	file.take(1025)
+	file.take(limit + 1)
 		.read_to_end(&mut bytes)
 		.map_err(|e| e.to_string())?;
-	if bytes.len() > 1024 {
+	if bytes.len() as u64 > limit {
 		return Err("Invalid appearance size".into());
 	}
-	let value: Appearance = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+	Ok(bytes)
+}
+
+/// The custom theme beside the profile, if it belongs to the theme that the profile names.
+/// Another one was left there by a device that then chose a different theme in an older version.
+fn read_shared_theme(folder: &Path, base: &str) -> Result<Option<SharedTheme>, String> {
+	let path = folder.join(SHARED_THEME);
+	if !matches!(base, "dark" | "light") || !path.try_exists().map_err(|e| e.to_string())? {
+		return Ok(None);
+	}
+	let value: serde_json::Value =
+		serde_json::from_slice(&read_small(&path, MAX_THEME_BYTES)?).map_err(|e| e.to_string())?;
+	if value["format"] != THEME_FORMAT {
+		return Err("Invalid theme file".into());
+	}
+	if value["version"] != THEME_VERSION {
+		return Ok(None);
+	}
+	let file: ThemeFile = serde_json::from_value(value).map_err(|e| e.to_string())?;
+	Ok(Some(file.theme).filter(|theme| theme.base == base))
+}
+
+/// Writes the custom theme before the profile, so no device reads a profile that waits for it.
+fn publish_files(folder: &Path, appearance: &Appearance, replace: bool) -> Result<(), String> {
+	let theme_path = folder.join(SHARED_THEME);
+	if let Some(theme) = &appearance.custom {
+		if theme.base != appearance.theme {
+			return Err("The theme does not match its base".into());
+		}
+		let file = ThemeFile {
+			format: THEME_FORMAT.into(),
+			version: THEME_VERSION,
+			theme: theme.clone(),
+		};
+		write_json(&theme_path, &file, true)?;
+	}
+	let profile = Profile {
+		theme: appearance.theme.clone(),
+		language: appearance.language.clone(),
+	};
+	write_json(&folder.join(SHARED), &profile, replace)?;
+	if appearance.custom.is_none() {
+		match std::fs::remove_file(theme_path) {
+			Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+			_ => (),
+		}
+	}
+	Ok(())
+}
+
+fn exchange(folder: &Path, publish: Option<Appearance>) -> Result<Appearance, String> {
+	if let Some(appearance) = publish {
+		publish_files(folder, &appearance, true)?;
+		return Ok(appearance);
+	}
+	let value: Profile =
+		serde_json::from_slice(&read_small(&folder.join(SHARED), MAX_PROFILE_BYTES)?)
+			.map_err(|e| e.to_string())?;
 	if !matches!(value.language.as_str(), "en" | "pt")
 		|| !matches!(
 			value.theme.as_str(),
@@ -64,7 +159,11 @@ fn exchange(folder: &Path, publish: Option<Appearance>) -> Result<Appearance, St
 		) {
 		return Err("Invalid appearance".into());
 	}
-	Ok(value)
+	Ok(Appearance {
+		custom: read_shared_theme(folder, &value.theme)?,
+		theme: value.theme,
+		language: value.language,
+	})
 }
 
 #[tauri::command]
@@ -115,6 +214,7 @@ pub async fn save_text_file<R: Runtime>(
 }
 
 const SHARED: &str = "wingdrive-appearance.json";
+const SHARED_THEME: &str = "wingdrive-appearance.wingtheme.json";
 
 #[derive(Serialize, Deserialize)]
 struct Pair {
@@ -160,7 +260,7 @@ impl AutoSync {
 			exchange(&folder, None)?;
 		} else {
 			// Never replace a file that appeared while the picker was open.
-			write_json(&shared, &local, false)?;
+			publish_files(&folder, &local, false)?;
 		}
 		write_json(
 			&self.path,
@@ -191,23 +291,25 @@ impl AutoSync {
 			serde_json::from_slice(&std::fs::read(&self.path).map_err(|e| e.to_string())?)
 				.map_err(|e| e.to_string())?;
 		let remote = exchange(&pair.folder, None)?;
-		let merge = |base: &String, here: &String, there: &String| {
-			if here == base {
-				Some(there.clone())
-			} else if there == base || here == there {
-				Some(here.clone())
-			} else {
-				None
-			}
-		};
-		let (Some(theme), Some(language)) = (
-			merge(&pair.base.theme, &local.theme, &remote.theme),
-			merge(&pair.base.language, &local.language, &remote.language),
+		// A custom theme and the built-in one it starts from change together.
+		let theme_of =
+			|appearance: &Appearance| (appearance.theme.clone(), appearance.custom.clone());
+		let (Some((theme, custom)), Some(language)) = (
+			merge(theme_of(&pair.base), theme_of(&local), theme_of(&remote)),
+			merge(
+				pair.base.language.clone(),
+				local.language.clone(),
+				remote.language.clone(),
+			),
 		) else {
 			self.status = Status::Conflict;
 			return Ok(None);
 		};
-		let merged = Appearance { theme, language };
+		let merged = Appearance {
+			theme,
+			language,
+			custom,
+		};
 		if merged != remote {
 			if exchange(&pair.folder, None)? != remote {
 				return Ok(None);
@@ -225,6 +327,17 @@ impl AutoSync {
 		}
 		self.status = Status::Active;
 		Ok(None)
+	}
+}
+
+/// Takes the side that changed since `base`, or nothing when both changed to different values.
+fn merge<T: PartialEq>(base: T, here: T, there: T) -> Option<T> {
+	if here == base {
+		Some(there)
+	} else if there == base || here == there {
+		Some(here)
+	} else {
+		None
 	}
 }
 
@@ -363,6 +476,7 @@ mod tests {
 				Some(Appearance {
 					theme: theme.into(),
 					language: "pt".into(),
+					custom: None,
 				}),
 			)
 			.unwrap();
@@ -380,6 +494,105 @@ mod tests {
 		Appearance {
 			theme: theme.into(),
 			language: language.into(),
+			custom: None,
+		}
+	}
+
+	/// The accent tells two versions of the same theme apart.
+	fn custom(base: &str, accent: &str) -> Appearance {
+		Appearance {
+			custom: Some(SharedTheme {
+				id: uuid::Uuid::from_u128(7),
+				name: "Harbor".into(),
+				base: base.into(),
+				colors: BTreeMap::from([("accent".into(), accent.into())]),
+			}),
+			..profile(base, "en")
+		}
+	}
+
+	/// What a version without custom themes reads: only the first file, with no extra field.
+	fn older_version(folder: &Path) -> Profile {
+		serde_json::from_slice(&std::fs::read(folder.join(SHARED)).unwrap()).unwrap()
+	}
+
+	#[test]
+	fn a_custom_theme_travels_with_its_changes() {
+		let a = tempfile::tempdir().unwrap();
+		let b = tempfile::tempdir().unwrap();
+		let shared = tempfile::tempdir().unwrap();
+		let mut first = AutoSync::new(a.path());
+		let mut second = AutoSync::new(b.path());
+		let start = profile("dark", "en");
+		first.enable(shared.path().into(), start.clone()).unwrap();
+		second.enable(shared.path().into(), start.clone()).unwrap();
+		first.tick(start.clone()).unwrap();
+		second.tick(start.clone()).unwrap();
+
+		// The base stays "dark", so only the second file tells that the theme changed.
+		let harbor = custom("dark", "#0f766e");
+		first.tick(harbor.clone()).unwrap();
+		assert_eq!(second.tick(start.clone()).unwrap(), Some(harbor.clone()));
+		assert_eq!(second.tick(harbor.clone()).unwrap(), None);
+		assert_eq!(second.status, Status::Active);
+		assert_eq!(older_version(shared.path()).theme, "dark");
+
+		let edited = custom("dark", "#b45309");
+		second.tick(edited.clone()).unwrap();
+		assert_eq!(first.tick(harbor.clone()).unwrap(), Some(edited.clone()));
+		first.tick(edited.clone()).unwrap();
+
+		// Two different edits are a conflict, and nothing is overwritten.
+		first.tick(custom("dark", "#111111")).unwrap();
+		assert_eq!(second.tick(custom("dark", "#222222")).unwrap(), None);
+		assert_eq!(second.status, Status::Conflict);
+
+		first.tick(profile("nord", "en")).unwrap();
+		assert!(!shared.path().join(SHARED_THEME).exists());
+		assert_eq!(second.tick(edited).unwrap(), Some(profile("nord", "en")));
+	}
+
+	#[test]
+	fn an_older_version_can_change_the_theme_of_a_custom_one() {
+		let a = tempfile::tempdir().unwrap();
+		let shared = tempfile::tempdir().unwrap();
+		let mut sync = AutoSync::new(a.path());
+		let harbor = custom("light", "#0f766e");
+		sync.enable(shared.path().into(), harbor.clone()).unwrap();
+		assert_eq!(sync.tick(harbor.clone()).unwrap(), None);
+		assert_eq!(older_version(shared.path()).theme, "light");
+
+		let nord = Profile {
+			theme: "nord".into(),
+			language: "en".into(),
+		};
+		write_json(&shared.path().join(SHARED), &nord, true).unwrap();
+		assert_eq!(sync.tick(harbor).unwrap(), Some(profile("nord", "en")));
+	}
+
+	#[test]
+	fn a_theme_file_from_a_newer_version_gives_the_base_and_a_broken_one_waits() {
+		let shared = tempfile::tempdir().unwrap();
+		let path = shared.path().join(SHARED_THEME);
+		exchange(shared.path(), Some(custom("dark", "#0f766e"))).unwrap();
+		let text = std::fs::read_to_string(&path).unwrap();
+
+		let newer = text.replace("\"version\":1", "\"version\":2");
+		assert_ne!(newer, text);
+		std::fs::write(&path, newer).unwrap();
+		assert_eq!(
+			exchange(shared.path(), None).unwrap(),
+			profile("dark", "en")
+		);
+
+		for broken in [
+			"{".to_owned(),
+			"{}".to_owned(),
+			text.replace("Harbor", &"x".repeat(MAX_THEME_BYTES as usize)),
+			text.replace("\"id\"", "\"other\""),
+		] {
+			std::fs::write(&path, broken).unwrap();
+			assert!(exchange(shared.path(), None).is_err());
 		}
 	}
 

@@ -8,7 +8,7 @@ import Clipboard from "@react-native-clipboard/clipboard";
 import { useCoreAction, useCoreQuery } from "../client";
 import { useTranslation } from "react-i18next";
 import { joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 interface PairingPanelProps {
   isOpen: boolean;
@@ -261,6 +261,7 @@ function GenerateMode({
   onCancel,
   onCopyCode,
 }: any) {
+  const colors = useColors();
   const hasCode = generatePairing.data?.code;
   const isLoading = generatePairing.isPending;
   const state = currentSession?.state;
@@ -386,6 +387,7 @@ function JoinMode({
   onCancel,
   onOpenScanner,
 }: any) {
+  const colors = useColors();
   const { t } = useTranslation("common");
   const isLoading = joinPairing.isPending;
   const { failure, state } = joinSessionState(currentSession?.state);

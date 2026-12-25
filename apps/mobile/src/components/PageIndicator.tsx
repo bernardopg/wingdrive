@@ -1,6 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 interface PageIndicatorProps {
 	currentIndex: number;
@@ -14,16 +14,17 @@ interface PageIndicatorProps {
 export function PageIndicator({
 	currentIndex,
 	totalPages,
-	activeColor = colors.accent.DEFAULT,
-	inactiveColor = colors.ink.faint,
+	activeColor,
+	inactiveColor,
 	pageColors,
 }: PageIndicatorProps) {
+	const colors = useColors();
 	return (
 		<View className="flex-row justify-center gap-2">
 			{Array.from({ length: totalPages }).map((_, index) => {
 				const isActive = currentIndex === index;
 				const pageColor = pageColors?.[index];
-				const backgroundColor = pageColor || (isActive ? activeColor : inactiveColor);
+				const backgroundColor = pageColor || (isActive ? (activeColor ?? colors.accent.DEFAULT) : (inactiveColor ?? colors.ink.faint));
 
 				return (
 					<View

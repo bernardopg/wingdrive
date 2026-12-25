@@ -59,6 +59,10 @@ mkdir -p "$root/target/ios-ipa"
 cd apps/mobile/ios
 pod install
 
+app=build/linux-device/Build/Products/Release-iphoneos/WingDrive.app
+# The core comes in with `-l`, which the build does not track: without this the app keeps the old core.
+if [ "$root/$lib" -nt "$app/WingDrive" ]; then rm -f "$app/WingDrive"; fi
+
 # x86Sim's `xcodebuild` stand-in (Swift Build) cannot load Expo's macro plugin; `xcbuild` can.
 echo "building the app, log in $log"
 status=0
@@ -70,7 +74,6 @@ if [ "$status" -ne 0 ]; then
 	grep -E '(^| )error:|\*\* BUILD' "$log" | head -50 >&2 || true
 	exit "$status"
 fi
-app=build/linux-device/Build/Products/Release-iphoneos/WingDrive.app
 test -x "$app/WingDrive"
 # The build does not copy the pods' resource bundles again when only the .app lost them, and an app
 # without them builds, signs and installs all the same.

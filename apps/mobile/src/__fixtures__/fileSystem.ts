@@ -3,6 +3,8 @@
 import { mock } from "bun:test";
 import type { DocumentPickerResult } from "expo-document-picker";
 
+/** What a picked file holds, by path. */
+export const fileTexts = new Map<string, string>();
 /** Files that exist in the fake cache folder, by path. */
 export const diskFiles = new Set<string>();
 export const pickDocuments = mock<(options: unknown) => Promise<DocumentPickerResult>>();
@@ -31,6 +33,12 @@ class File {
 	constructor(...parts: (string | { uri: string })[]) {
 		this.uri = parts.length === 1 && typeof parts[0] === "string" ? parts[0] : join(parts);
 	}
+	async text() {
+		return fileTexts.get(this.uri) ?? "";
+	}
+	delete() {
+		diskFiles.delete(this.uri);
+	}
 	async move(target: File) {
 		if (moveError.current) throw moveError.current;
 		diskFiles.delete(this.uri);
@@ -55,6 +63,7 @@ export function pickNext(...names: string[]) {
 
 export function resetFileSystem() {
 	diskFiles.clear();
+	fileTexts.clear();
 	moveError.current = null;
 	pickDocuments.mockReset().mockResolvedValue({ canceled: true, assets: null });
 }

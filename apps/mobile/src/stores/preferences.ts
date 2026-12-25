@@ -15,8 +15,6 @@ const asyncStorageAdapter: StateStorage = {
 	},
 };
 
-export type ThemeMode = "dark" | "light" | "system";
-
 interface ViewPreferences {
 	viewMode: "grid" | "list" | "media";
 	gridSize: number;
@@ -24,10 +22,6 @@ interface ViewPreferences {
 }
 
 interface PreferencesStore {
-	// Theme
-	themeMode: ThemeMode;
-	setThemeMode: (mode: ThemeMode) => void;
-
 	// Haptics
 	hapticsEnabled: boolean;
 	setHapticsEnabled: (enabled: boolean) => void;
@@ -55,10 +49,6 @@ const defaultViewPreferences: ViewPreferences = {
 export const usePreferencesStore = create<PreferencesStore>()(
 	persist(
 		(set, get) => ({
-			// Theme
-			themeMode: "dark",
-			setThemeMode: (mode) => set({ themeMode: mode }),
-
 			// Haptics
 			hapticsEnabled: true,
 			setHapticsEnabled: (enabled) => set({ hapticsEnabled: enabled }),

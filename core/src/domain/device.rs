@@ -596,7 +596,38 @@ fn detect_hardware_model() -> Option<String> {
 		}
 	}
 
+	#[cfg(target_os = "ios")]
+	{
+		return ios_hardware_model();
+	}
+
+	#[cfg(not(target_os = "ios"))]
 	None
+}
+
+/// Reads the model identifier, for example `iPhone11,2` or `iPad13,1`.
+///
+/// The simulator reports the processor of the computer instead, which is not a model.
+#[cfg(target_os = "ios")]
+pub(crate) fn ios_hardware_model() -> Option<String> {
+	let mut buffer = [0u8; 64];
+	let mut length = buffer.len();
+	// SAFETY: the name ends with a null byte, and `length` holds the size of the writable buffer.
+	let status = unsafe {
+		libc::sysctlbyname(
+			c"hw.machine".as_ptr(),
+			buffer.as_mut_ptr().cast(),
+			&mut length,
+			std::ptr::null_mut(),
+			0,
+		)
+	};
+	if status != 0 {
+		return None;
+	}
+	let model = std::ffi::CStr::from_bytes_until_nul(&buffer).ok()?;
+	let model = model.to_str().ok()?;
+	model.starts_with("iP").then(|| model.to_string())
 }
 
 /// Extracts the build number from the output of `cmd /c ver`.

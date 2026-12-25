@@ -24,10 +24,9 @@ import { FileActionsSheet, type FileAction } from "../components/FileActionsShee
 import { FileMetadataSheet } from "../components/FileMetadataSheet";
 import { localPath, pasteBlocker } from "../fileLogic";
 import { canAddLocalLocation, fileDeleteInput, filePasteInput, isIndexedPath, locationInput } from "./fileActionInputs";
-import { colors } from "../../../theme/colors";
+import { useColors } from "../../../theme/AppTheme";
 
 const HAS_TRASH = Platform.OS === "android";
-const ICON = colors.symbol.DEFAULT;
 
 type Prompt = { kind: "rename"; file: File } | { kind: "newFolder"; parent: WingPath };
 
@@ -37,6 +36,7 @@ type Prompt = { kind: "rename"; file: File } | { kind: "newFolder"; parent: Wing
  * it in another folder. Listings refetch when an operation's job ends.
  */
 export function useFileActions() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const queryClient = useQueryClient();
 	const focused = useIsFocused();
@@ -141,7 +141,7 @@ export function useFileActions() {
 			if (indexed && !file.archive) {
 				actions.push({
 					label: "Favorites and tags",
-					icon: <Tag size={22} color={ICON} weight="bold" />,
+					icon: <Tag size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 					onPress: () => setMetadataFile(file),
 				});
 			}
@@ -149,12 +149,12 @@ export function useFileActions() {
 				actions.push(
 					{
 						label: "Open with",
-						icon: <ArrowSquareOut size={22} color={ICON} weight="bold" />,
+						icon: <ArrowSquareOut size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 						onPress: () => openFile(file, path),
 					},
 					{
 						label: "Share",
-						icon: <ShareNetwork size={22} color={ICON} weight="bold" />,
+						icon: <ShareNetwork size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 						onPress: () => {
 							try {
 								if (!WingMobileCore.shareFile(path)) {
@@ -180,22 +180,22 @@ export function useFileActions() {
 			actions.push(
 				{
 					label: "Send with Wingdrop",
-					icon: <PaperPlaneTilt size={22} color={ICON} weight="bold" />,
+					icon: <PaperPlaneTilt size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 					onPress: () => setSending({ path, name: fileDisplayName(file) }),
 				},
 				{
 					label: "Copy",
-					icon: <Copy size={22} color={ICON} weight="bold" />,
+					icon: <Copy size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 					onPress: () => hold("copy"),
 				},
 				{
 					label: "Move",
-					icon: <ArrowsLeftRight size={22} color={ICON} weight="bold" />,
+					icon: <ArrowsLeftRight size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 					onPress: () => hold("move"),
 				},
 				{
 					label: "Rename",
-					icon: <PencilSimple size={22} color={ICON} weight="bold" />,
+					icon: <PencilSimple size={22} color={colors.symbol.DEFAULT} weight="bold" />,
 					onPress: () => setPrompt({ kind: "rename", file }),
 				},
 				{
@@ -207,7 +207,7 @@ export function useFileActions() {
 			);
 			return actions;
 		},
-		[clipboard, confirmDelete, currentDeviceSlug, locationsData, openFile, showError, t],
+		[clipboard, colors, confirmDelete, currentDeviceSlug, locationsData, openFile, showError, t],
 	);
 
 	/** Whether a long press on this file has anything to offer. */

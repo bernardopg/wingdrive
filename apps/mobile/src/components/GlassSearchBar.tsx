@@ -8,7 +8,8 @@ import {
 import { useRouter } from "expo-router";
 import { MagnifyingGlass, X } from "phosphor-react-native";
 import { useTranslation } from "react-i18next";
-import { colors, withAlpha } from "../theme/colors";
+import { withAlpha } from "../theme/colors";
+import { useColors, useScheme } from "../theme/AppTheme";
 
 interface GlassSearchBarProps extends Omit<TextInputProps, 'style' | 'onChange' | 'onChangeText'> {
 	onPress?: () => void;
@@ -33,6 +34,8 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 		},
 		ref,
 	) => {
+		const colors = useColors();
+		const scheme = useScheme();
 		const router = useRouter();
 		const { t } = useTranslation('common');
 		const [internalValue, setInternalValue] = useState("");
@@ -140,7 +143,7 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 					<LiquidGlassView
 						interactive={interactive}
 						effect="regular"
-						colorScheme="dark"
+						colorScheme={scheme}
 						style={{
 							height: 48,
 							borderRadius: 24,
@@ -165,7 +168,7 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 			>
 				<BlurView
 					intensity={80}
-					tint="dark"
+					tint={scheme}
 					style={{
 						flex: 1,
 						borderWidth: 1,

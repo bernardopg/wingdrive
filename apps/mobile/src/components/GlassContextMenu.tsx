@@ -1,13 +1,17 @@
 import { LocalizedText as Text } from "../i18n/LocalizedText";
 import React, { useState, cloneElement, isValidElement } from "react";
-import { View, Pressable, Modal, StyleSheet } from "react-native";
+import { View, Pressable, Modal, Platform, StyleSheet } from "react-native";
 import { BlurView } from "expo-blur";
 import {
 	LiquidGlassView,
 	isLiquidGlassSupported,
 } from "@callstack/liquid-glass";
 import type { ReactNode } from "react";
-import { colors, withAlpha } from "../theme/colors";
+import { withAlpha } from "../theme/colors";
+import { useColors, useScheme } from "../theme/AppTheme";
+
+/** Fixed: with a minimum width, a label on two lines pushes the last item out of the menu. */
+const MENU_WIDTH = 232;
 
 export interface MenuItem {
 	label: string;
@@ -27,6 +31,8 @@ export function GlassContextMenu({
 	items,
 	className,
 }: GlassContextMenuProps) {
+	const colors = useColors();
+	const scheme = useScheme();
 	const [visible, setVisible] = useState(false);
 
 	const handleItemPress = (item: MenuItem) => {
@@ -35,7 +41,7 @@ export function GlassContextMenu({
 	};
 
 	const menuContent = (
-		<View className="py-2 min-w-[180]">
+		<View className="py-2">
 			{items.map((item, index) => (
 				<Pressable
 					key={index}
@@ -101,11 +107,11 @@ export function GlassContextMenu({
 						<LiquidGlassView
 							interactive
 							effect="regular"
-							colorScheme="dark"
+							colorScheme={scheme}
 							style={{
 								borderRadius: 16,
 								overflow: "hidden",
-								minWidth: 180,
+								width: MENU_WIDTH,
 							}}
 						>
 							{menuContent}
@@ -119,19 +125,20 @@ export function GlassContextMenu({
 							right: 16,
 							borderRadius: 16,
 							overflow: "hidden",
-							minWidth: 180,
+							width: MENU_WIDTH,
 						}}
 					>
 						<BlurView
 							intensity={80}
-							tint="dark"
+							tint={scheme}
 							style={{
 								borderWidth: 1,
 								borderColor: withAlpha(colors.ink.faint, 0.3),
 								borderRadius: 16,
 							}}
 						>
-							<View className="absolute inset-0 bg-app-box/20" />
+							{/* Android does not blur here, so the file names would show through the menu. */}
+							<View className={`absolute inset-0 ${Platform.OS === "android" ? "bg-menu" : "bg-app-box/20"}`} />
 							{menuContent}
 						</BlurView>
 					</View>

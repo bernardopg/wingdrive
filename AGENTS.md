@@ -970,7 +970,8 @@ macOS VM or write your own build commands for it; a macOS VM is needed only to t
   Tailwind palette or a hex value. People make their own themes, and a fixed color breaks them.
   `docs/react/ui/colors.mdx` says which token to use. `fixedColors.test.ts` fails on a new fixed color.
 - Draw file, folder and device art with `<ThemedIcon>` or `useThemedIcon()`, so that it follows the icon colors.
-  The phone app ships the drawings already recolored: run `bun apps/mobile/scripts/brand-icons.mjs` after a change to an icon.
+  In `apps/mobile`, use a class, or `useColors()` for a prop that takes a color. Never read a color at module level: the
+  theme changes while the app runs. The phone app ships the drawings already recolored: run `bun apps/mobile/scripts/brand-icons.mjs` after a change to an icon.
 - A new token needs a value in the brand themes, a label in both locales, an element in the preview of the theme editor
   and its contrast pairs in `contrast.ts`. The tests in `packages/interface/src/theme/` check all four.
 - Text needs a contrast of 4.5 and symbols 3. Do not lower it again with `opacity-*` on text.

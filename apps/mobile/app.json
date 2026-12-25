@@ -5,7 +5,7 @@
     "version": "3.18.0",
     "orientation": "portrait",
     "icon": "./icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "scheme": "wingdrive",
     "platforms": [
       "ios",

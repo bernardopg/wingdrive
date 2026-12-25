@@ -17,11 +17,12 @@ import type { File } from "@wingdrive/ts-client";
 import type { TextInputInstance } from "react-native";
 import { useTranslation } from "react-i18next";
 import { X } from "phosphor-react-native";
-import { colors } from "../theme/colors";
+import { useColors } from "../theme/AppTheme";
 
 type SearchViewMode = "list" | "grid";
 
 export default function SearchScreen() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();

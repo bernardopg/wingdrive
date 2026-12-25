@@ -13,7 +13,7 @@ import { filesMessage, historyEnd } from "../../components/wingdrop/wingdropLogi
 import { useWingdropStore } from "../../stores/wingdrop";
 import { formatBytes } from "../../utils/formatBytes";
 import { explorerPathHref } from "../explorer/explorerRoute";
-import { colors } from "../../theme/colors";
+import { useColors } from "../../theme/AppTheme";
 
 const PAGE = 20;
 const FILES = 50;
@@ -24,6 +24,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** Every drop this phone sent or received and how it ended. */
 export function WingdropHistoryScreen() {
+	const colors = useColors();
 	const { t } = useTranslation("common");
 	const router = useRouter();
 	const insets = useSafeAreaInsets();

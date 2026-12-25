@@ -1,9 +1,10 @@
 import { Platform } from 'react-native';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useTranslation } from 'react-i18next';
-import { colors } from '../../../theme/colors';
+import { useColors } from '../../../theme/AppTheme';
 
 export default function TabLayout() {
+  const colors = useColors();
   const { t } = useTranslation("common");
   return (
     <NativeTabs
