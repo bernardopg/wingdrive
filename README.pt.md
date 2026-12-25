@@ -40,7 +40,7 @@
 <p align="center">
   <a href="https://wingdrive.org/pt/#film"><img src="website/public/video/wingdrive-loop.webp" alt="Arquivos passam entre um celular, um notebook, um servidor doméstico e um disco com o WingDrive" width="900"/></a><br/>
   <strong>Uma foto, todos os seus dispositivos.</strong><br/>
-  <a href="website/public/video/wingdrive-hero.mp4">Ver o filme · 50 s</a> · <a href="website/public/video/wingdrive-wingdrop.mp4">Wingdrop</a> · <a href="website/public/video/wingdrive-themes.mp4">Temas</a> · <a href="website/public/video/wingdrive-vertical.mp4">Versão vertical</a> · <a href="media-kit/">Media kit</a>
+  <a href="website/public/video/wingdrive-hero.mp4">Ver o filme · 42 s</a> · <a href="website/public/video/wingdrive-wingdrop.mp4">Wingdrop</a> · <a href="website/public/video/wingdrive-themes.mp4">Temas</a> · <a href="website/public/video/wingdrive-vertical.mp4">Versão vertical</a> · <a href="media-kit/">Media kit</a>
 </p>
 
 O WingDrive reúne pastas locais, discos externos e volumes de nuvem em uma biblioteca. O índice guarda informações sobre os arquivos e mantém os originais no lugar. Você pode pesquisar e organizar arquivos locais sem uma conta do WingDrive.

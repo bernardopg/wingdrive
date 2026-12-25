@@ -89,11 +89,11 @@ const en = {
 	film: {
 		eyebrow: "Watch",
 		title: "One photo, every device you own.",
-		main: "WingDrive in 50 seconds",
+		main: "WingDrive in 42 seconds",
 		clips: {
-			wingdrop: "Send a file with Wingdrop",
+			wingdrop: "Send photos both ways with Wingdrop",
 			themes: "Make your own theme",
-			vertical: "Find it, check it, send it",
+			vertical: "Receive it, reach it, find it",
 		},
 	},
 	showcase: {
@@ -516,11 +516,11 @@ const pt: Strings = {
 	film: {
 		eyebrow: "Assista",
 		title: "Uma foto, todos os seus dispositivos.",
-		main: "O WingDrive em 50 segundos",
+		main: "O WingDrive em 42 segundos",
 		clips: {
-			wingdrop: "Envie um arquivo com o Wingdrop",
+			wingdrop: "Envie fotos nos dois sentidos com o Wingdrop",
 			themes: "Crie seu próprio tema",
-			vertical: "Encontre, confira, envie",
+			vertical: "Receba, acesse, encontre",
 		},
 	},
 	showcase: {

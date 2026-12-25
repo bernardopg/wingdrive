@@ -64,11 +64,11 @@ All three are open fonts (SIL OFL) on Google Fonts and Fontsource.
 
 | Film | Format | Download |
 | --- | --- | --- |
-| WingDrive | 1920 × 1080, 60 fps, 50 s, sound | [wingdrive-hero.mp4](../website/public/video/wingdrive-hero.mp4) |
-| Wingdrop | 1920 × 1080, 60 fps, 20 s, sound | [wingdrive-wingdrop.mp4](../website/public/video/wingdrive-wingdrop.mp4) |
-| Themes | 1080 × 1080, 60 fps, 16 s, sound | [wingdrive-themes.mp4](../website/public/video/wingdrive-themes.mp4) |
+| WingDrive | 1920 × 1080, 60 fps, 42 s, sound | [wingdrive-hero.mp4](../website/public/video/wingdrive-hero.mp4) |
+| Wingdrop | 1920 × 1080, 60 fps, 24 s, sound | [wingdrive-wingdrop.mp4](../website/public/video/wingdrive-wingdrop.mp4) |
+| Themes | 1080 × 1080, 60 fps, 18 s, sound | [wingdrive-themes.mp4](../website/public/video/wingdrive-themes.mp4) |
 | Vertical | 1080 × 1920, 60 fps, 24 s, sound | [wingdrive-vertical.mp4](../website/public/video/wingdrive-vertical.mp4) |
-| Loop | 1280 × 720, 8 s, silent | [wingdrive-loop.mp4](../website/public/video/wingdrive-loop.mp4), [wingdrive-loop.webp](../website/public/video/wingdrive-loop.webp) |
+| Loop | 1280 × 720, 60 fps, 6.5 s, silent | [wingdrive-loop.mp4](../website/public/video/wingdrive-loop.mp4), [wingdrive-loop.webp](../website/public/video/wingdrive-loop.webp) |
 
 The files live in `website/public/video/`, each with a poster. They are in English and in WingDrive Dark. The themes
 film also shows WingDrive Light.
