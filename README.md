@@ -40,7 +40,7 @@
 <p align="center">
   <a href="https://wingdrive.org/#film"><img src="website/public/video/wingdrive-loop.webp" alt="Files move between a phone, a laptop, a home server and a drive that run WingDrive" width="900"/></a><br/>
   <strong>One photo, every device you own.</strong><br/>
-  <a href="website/public/video/wingdrive-hero.mp4">Watch the film · 50 s</a> · <a href="website/public/video/wingdrive-wingdrop.mp4">Wingdrop</a> · <a href="website/public/video/wingdrive-themes.mp4">Themes</a> · <a href="website/public/video/wingdrive-vertical.mp4">Vertical cut</a> · <a href="media-kit/">Media kit</a>
+  <a href="website/public/video/wingdrive-hero.mp4">Watch the film · 42 s</a> · <a href="website/public/video/wingdrive-wingdrop.mp4">Wingdrop</a> · <a href="website/public/video/wingdrive-themes.mp4">Themes</a> · <a href="website/public/video/wingdrive-vertical.mp4">Vertical cut</a> · <a href="media-kit/">Media kit</a>
 </p>
 
 WingDrive brings folders, external drives and cloud volumes into one library. The index records file information while your originals stay in place. You can search and organize local files without a WingDrive account.

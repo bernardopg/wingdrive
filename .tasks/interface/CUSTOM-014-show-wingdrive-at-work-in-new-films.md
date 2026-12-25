@@ -8,7 +8,7 @@ priority: High
 milestone: M11
 sprint: S09
 tags: [docs, brand, website]
-last_updated: 2026-12-24
+last_updated: 2026-12-25
 ---
 
 ## Description
@@ -33,3 +33,11 @@ The films on the website and in the README show an old blue theme and little of 
 - Five films and a loop, 36 MB in total: H.264, faststart, -14 LUFS, a poster for each.
 - The Wingdrop scenes come from two isolated servers. The photo arrived with the same SHA-256.
 - `bun run build` made 89 pages. The section was checked at 1400 px and 400 px in English and Portuguese.
+
+### Second edit, 2026-12-25
+
+- The first edit showed phones only as 3D props and one transfer of 83 KB. The new films show the Android app in use, transfers of up to 798 MB with progress, and a theme change on Android and iPhone.
+- 42, 24, 24 and 18 s, and a loop of 6.5 s. 34 MB in total, 60 fps, -14 LUFS, title contrast of at least 5:1.
+- The hashes of the recorded transfers match. The transfer scenes are time lapse, so they do not show the real speed. The
+  phone in them is an Android phone. The way from the phone to the laptop in the main film is a 3D illustration, and so are the devices around the screens.
+- The recording found two bugs, now tasks: the icon colors on the phones, and the Media view in a narrow window.
