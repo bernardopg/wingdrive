@@ -1,0 +1,54 @@
+diff --git a/Dockerfile b/Dockerfile
+index 3b5fda3..cff2eff 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -339,12 +339,6 @@ RUN --mount=type=cache,target=/root/.cache `
+ 	--mount=type=bind,source=stages/45-vorbis.sh,target=/srv/stage.sh `
+ 	/srv/build.sh
+ 
+-FROM layer-25 AS layer-45-vvenc
+-
+-RUN --mount=type=cache,target=/root/.cache `
+-	--mount=type=bind,source=stages/45-vvenc.sh,target=/srv/stage.sh `
+-	/srv/build.sh
+-
+ FROM layer-25 AS layer-45
+ 
+ COPY --from=layer-45-dav1d "${PREFIX}/." "$PREFIX"
+@@ -353,7 +347,6 @@ COPY --from=layer-45-drm "${PREFIX}/." "$PREFIX"
+ COPY --from=layer-45-opencl "${PREFIX}/." "$PREFIX"
+ COPY --from=layer-45-sharpyuv "${PREFIX}/." "$PREFIX"
+ COPY --from=layer-45-vorbis "${PREFIX}/." "$PREFIX"
+-COPY --from=layer-45-vvenc "${PREFIX}/." "$PREFIX"
+ 
+ #--
+ 
+diff --git a/scripts/cc.sh b/scripts/cc.sh
+index 373af93..5125b27 100755
+--- a/scripts/cc.sh
++++ b/scripts/cc.sh
+@@ -390,10 +390,10 @@ case "${TARGET:-}" in
+       *)
+         case "$CMD" in
+           clang*)
+-            c_argv+=("-march=x86-64-v2${features}")
++            c_argv+=("-march=x86-64${features}")
+             ;;
+           *)
+-            c_argv+=("-march=x86_64_v2${features}")
++            c_argv+=("-march=x86_64${features}")
+             ;;
+         esac
+         ;;
+diff --git a/stages/99-ffmpeg.sh b/stages/99-ffmpeg.sh
+index b665f25..cc198ea 100644
+--- a/stages/99-ffmpeg.sh
++++ b/stages/99-ffmpeg.sh
+@@ -273,7 +273,6 @@ if ! ./configure \
+   --enable-libtheora \
+   --enable-libvorbis \
+   --enable-libvpx \
+-  --enable-libvvenc \
+   --enable-libx264 \
+   --enable-libx265 \
+   --enable-libzimg \
