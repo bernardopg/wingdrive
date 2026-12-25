@@ -20,8 +20,9 @@ permissions:
   contents: read
 
 env:
-  # spacedriveapp/native-deps v0.26, the source of the mirrored native-deps-v0.26 release.
-  RECIPE_COMMIT: 2c9a3fd241f60f0bc4bbc46d5be52134b83ff34a
+  # Sources of the recipe that built native-deps-v0.26, mirrored in that release.
+  RECIPE_URL: https://github.com/bernardopg/wingdrive/releases/download/native-deps-v0.26/native-deps-recipe-src.tar.xz
+  RECIPE_SHA256: 86d8083b87b424bd62f2de84b180f03e79a5ff1fdbe4b8cafbe5138a68342b59
   VERSION: 0.26.1
 
 jobs:
@@ -39,10 +40,13 @@ jobs:
           persist-credentials: false
       - name: Fetch the recipe and apply the baseline patch
         run: |
-          git init -q "$RUNNER_TEMP/recipe"
-          cd "$RUNNER_TEMP/recipe"
-          git fetch -q --depth 1 https://github.com/spacedriveapp/native-deps "$RECIPE_COMMIT"
-          git checkout -q FETCH_HEAD
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 5 -o recipe.tar.xz "$RECIPE_URL"
+          echo "$RECIPE_SHA256  recipe.tar.xz" | sha256sum --check
+          tar -xf recipe.tar.xz
+          cd recipe
+          # A repository of its own, so that git apply does not skip files outside this one.
+          git init -q
           git apply "$GITHUB_WORKSPACE/scripts/native-deps/x86-64-baseline.patch"
           if grep -rnE 'x86[-_]64[-_]v[2-4]|enable-libvvenc|layer-99-(onnx|yolo)' Dockerfile scripts stages; then exit 1; fi
       - name: Build
