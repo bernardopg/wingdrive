@@ -57,7 +57,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
 | M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 15 | 0% |
 | M10 — Wingdrop between all paired devices | Now | 9 | 1 | 8 | 50% |
-| M11 — Brand, themes and customization | Now | 13 | 2 | 0 | 87% |
+| M11 — Brand, themes and customization | Now | 15 | 0 | 0 | 100% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -68,10 +68,10 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
-| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 22/28 | 2 | 79% |
+| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 23/28 | 1 | 82% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 12/17 | 0 | 71% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/11 | 0 | 9% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 21/23 | 1 | 91% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 22/23 | 0 | 96% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
