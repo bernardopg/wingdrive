@@ -1,84 +1,110 @@
-//! WASM Extension System Integration Test
-//!
-//! Tests that we can actually load and run WASM extensions.
+//! Loading and unloading WASM extensions.
 
-use std::path::PathBuf;
+use serde_json::json;
 use tempfile::TempDir;
-use wing_core::Core;
+use wing_core::infra::extension::PluginError;
 
-#[tokio::test]
-async fn test_load_wasm_extension() {
-	// Initialize tracing for test output
-	let _ = tracing_subscriber::fmt()
-		.with_env_filter("debug,wasmer=info")
-		.with_test_writer()
-		.try_init();
+#[path = "helpers/wasm_guest.rs"]
+mod wasm_guest;
 
-	tracing::info!("Testing WASM extension loading");
+use wasm_guest::{guest, manifest, Host};
 
-	// 1. Initialize Core (same as other tests)
-	let temp_dir = TempDir::new().unwrap();
-	let core = Core::new(temp_dir.path().to_path_buf()).await.unwrap();
-
-	tracing::info!("Core initialized");
-
-	// 2. Copy test extension to Core's extensions directory
-	let source_extensions = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.parent()
-		.unwrap()
-		.join("extensions/test-extension");
-
-	let target_extensions = temp_dir.path().join("extensions/test-extension");
-	std::fs::create_dir_all(&target_extensions).unwrap();
-
-	// Copy manifest and WASM
-	std::fs::copy(
-		source_extensions.join("manifest.json"),
-		target_extensions.join("manifest.json"),
-	)
-	.unwrap();
-
-	std::fs::copy(
-		source_extensions.join("test_extension.wasm"),
-		target_extensions.join("test_extension.wasm"),
-	)
-	.unwrap();
-
-	tracing::info!("Extension files copied to temp directory");
-
-	// 3. Get plugin manager
-	let pm = core
-		.plugin_manager
-		.as_ref()
-		.expect("PluginManager should be initialized");
-
-	// 4. Load test extension
-	pm.write()
-		.await
-		.load_plugin("test-extension")
-		.await
-		.expect("Should load test-extension");
-
-	tracing::info!("Extension loaded!");
-
-	// 5. Verify it's in the list
-	let loaded = pm.read().await.list_plugins().await;
-	assert!(
-		loaded.contains(&"test-extension".to_string()),
-		"test-extension should be in loaded plugins list"
-	);
-
-	// 6. Get manifest
-	let manifest = pm
+async fn load_error(host: &Host, id: &str) -> PluginError {
+	host.plugins()
 		.read()
 		.await
-		.get_manifest("test-extension")
+		.load_plugin(id)
 		.await
-		.expect("Should have manifest");
+		.expect_err("the extension must not load")
+}
 
-	assert_eq!(manifest.id, "test-extension");
-	assert_eq!(manifest.name, "Test Extension");
+#[tokio::test]
+async fn an_extension_loads_unloads_and_loads_again() {
+	let data = TempDir::new().unwrap();
+	let host = Host::start(data.path()).await;
+	host.install_test_extension();
+	host.load("test-extension").await;
 
-	tracing::info!("All checks passed!");
-	tracing::info!("WASM extension system works!");
+	{
+		let plugins = host.plugins().read().await;
+		assert_eq!(plugins.list_plugins().await, ["test-extension"]);
+		let manifest = plugins.get_manifest("test-extension").await.unwrap();
+		assert_eq!(manifest.name, "Test Extension");
+		assert!(plugins.job_registry().has_job("test-extension:counter"));
+		assert!(matches!(
+			plugins.load_plugin("test-extension").await,
+			Err(PluginError::AlreadyLoaded(_))
+		));
+
+		plugins.reload_plugin("test-extension").await.unwrap();
+		assert!(plugins.job_registry().has_job("test-extension:counter"));
+
+		plugins.unload_plugin("test-extension").await.unwrap();
+		assert!(plugins.list_plugins().await.is_empty());
+		assert!(!plugins.job_registry().has_job("test-extension:counter"));
+		assert!(matches!(
+			plugins.unload_plugin("test-extension").await,
+			Err(PluginError::NotFound(_))
+		));
+	}
+	host.stop().await;
+}
+
+#[tokio::test]
+async fn an_extension_that_does_not_load_leaves_nothing_behind() {
+	let data = TempDir::new().unwrap();
+	let host = Host::start(data.path()).await;
+	let none = json!({ "methods": [] });
+	let good = guest("", "(i32.const 0)");
+
+	// The id decides about jobs and access, so another folder cannot claim it.
+	host.install("folder", &manifest("other", none.clone()), good.as_bytes());
+	let error = load_error(&host, "folder").await;
+	assert!(error.to_string().contains("'other'"), "{error}");
+
+	for id in ["../folder", "..", "", "a:b"] {
+		let error = load_error(&host, id).await;
+		assert!(error.to_string().contains("not an extension id"), "{error}");
+	}
+
+	let mut outside = manifest("outside", none.clone());
+	host.install("outside", &outside, good.as_bytes());
+	outside["wasm_file"] = json!("../folder/guest.wasm");
+	host.install("outside", &outside, good.as_bytes());
+	let error = load_error(&host, "outside").await;
+	assert!(
+		error.to_string().contains("next to the manifest"),
+		"{error}"
+	);
+
+	let failing = good.replace(
+		"(i32.const 16) (i32.const 3) (i32.const 16) (i32.const 3) (i32.const 1)))",
+		"(i32.const 16) (i32.const 3) (i32.const 16) (i32.const 3) (i32.const 1))\n(drop) (i32.const 7))",
+	);
+	for (id, wasm, expected) in [
+		("garbage", "not wasm", "compile"),
+		("empty", "(module)", "no memory"),
+		(
+			"no-init",
+			r#"(module (memory (export "memory") 1))"#,
+			"no plugin_init",
+		),
+		(
+			"unknown-import",
+			r#"(module (import "wingdrive" "format_disk" (func)))"#,
+			"format_disk",
+		),
+		("failing", failing.as_str(), "plugin_init returned 7"),
+	] {
+		host.install(id, &manifest(id, none.clone()), wasm.as_bytes());
+		let error = load_error(&host, id).await;
+		assert!(error.to_string().contains(expected), "{id}: {error}");
+	}
+
+	let plugins = host.plugins().read().await;
+	assert!(plugins.list_plugins().await.is_empty());
+	// `failing` had registered its job before it failed.
+	assert!(plugins.job_registry().list_all_jobs().is_empty());
+	drop(plugins);
+	host.stop().await;
 }

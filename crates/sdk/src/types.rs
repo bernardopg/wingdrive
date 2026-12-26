@@ -32,6 +32,11 @@ pub enum Error {
 
 	#[error("Not found")]
 	NotFound,
+
+	/// The host asked the job to pause or stop. Return it from a job as soon as
+	/// possible: the state is saved, and a paused job continues from it.
+	#[error("Interrupted")]
+	Interrupted,
 }
 
 /// Result type for SDK operations

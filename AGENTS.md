@@ -259,10 +259,10 @@ use wingdrive_sdk::prelude::*;
 struct TestExtension;
 
 #[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct CounterState {
     pub current: u32,
     pub target: u32,
-    pub processed: Vec<String>,
 }
 
 #[job(name = "counter")]
@@ -271,9 +271,9 @@ fn test_counter(ctx: &JobContext, state: &mut CounterState) -> Result<()> {
         state.current, state.target));
 
     while state.current < state.target {
-        if ctx.check_interrupt() {
-            ctx.checkpoint(state)?;
-            return Err(Error::OperationFailed("Interrupted".into()));
+        // The state is saved when a job returns this error.
+        if ctx.check_interrupt_sync() {
+            return Err(Error::Interrupted);
         }
 
         state.current += 1;

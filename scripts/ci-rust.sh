@@ -209,6 +209,8 @@ core_serial_tests=(
 	storage_class_test
 	typescript_bridge_test
 	volume_cloud_add_test
+	wasm_extension_test
+	wasm_job_execution_test
 )
 
 # Every test command below builds the same packages, so Cargo resolves one feature set

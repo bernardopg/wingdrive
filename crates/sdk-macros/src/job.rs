@@ -51,15 +51,25 @@ pub fn job_impl(args: TokenStream, input: TokenStream) -> TokenStream {
 
 	// Extract function info
 	let fn_name = &input_fn.sig.ident;
-	let fn_attrs = &input_fn.attrs;
 	let is_async = input_fn.sig.asyncness.is_some();
 
 	// Generate FFI export name
 	let export_name = syn::Ident::new(&format!("execute_{}", fn_name), fn_name.span());
 
-	// Extract state type from second parameter
-	// Expected signature: async fn name(ctx: &JobContext, state: &mut State) -> Result<()>
-	let state_type = extract_state_type(&input_fn);
+	// Expected signature: fn name(ctx: &JobContext, state: &mut State) -> Result<()>
+	let Some(state_type) = extract_state_type(&input_fn) else {
+		return syn::Error::new_spanned(
+			&input_fn.sig,
+			"a job takes (ctx: &JobContext, state: &mut State)",
+		)
+		.to_compile_error()
+		.into();
+	};
+	let call = if is_async {
+		quote!(::wingdrive_sdk::job_context::block_on(#fn_name(ctx, state)))
+	} else {
+		quote!(#fn_name(ctx, state))
+	};
 
 	// Generate registration function if job name is provided
 	let registration_fn = if let Some(ref name) = job_name {
@@ -79,14 +89,11 @@ pub fn job_impl(args: TokenStream, input: TokenStream) -> TokenStream {
 	};
 
 	let expanded = quote! {
-		// Keep original function for internal use
-		#(#fn_attrs)*
 		#input_fn
 
 		// Registration helper function
 		#registration_fn
 
-		// Generate FFI export
 		#[no_mangle]
 		pub extern "C" fn #export_name(
 			ctx_json_ptr: u32,
@@ -94,68 +101,15 @@ pub fn job_impl(args: TokenStream, input: TokenStream) -> TokenStream {
 			state_json_ptr: u32,
 			state_json_len: u32,
 		) -> i32 {
-			// Parse job context
-			let ctx_json = unsafe {
-				let slice = ::std::slice::from_raw_parts(
-					ctx_json_ptr as *const u8,
-					ctx_json_len as usize
-				);
-				::std::str::from_utf8(slice).unwrap_or("{}")
-			};
-
-			let job_ctx = match ::wingdrive_sdk::job_context::JobContext::from_params(ctx_json) {
-				Ok(ctx) => ctx,
-				Err(e) => {
-					::wingdrive_sdk::ffi::log_error(&format!("Failed to parse job context: {}", e));
-					return ::wingdrive_sdk::job_context::JobResult::Failed("Invalid context".into()).to_exit_code();
-				}
-			};
-
-			// Load or initialize state
-			let mut state: #state_type = if state_json_len > 0 {
-				let state_json = unsafe {
-					let slice = ::std::slice::from_raw_parts(
-						state_json_ptr as *const u8,
-						state_json_len as usize
-					);
-					::std::str::from_utf8(slice).unwrap_or("{}")
-				};
-
-				match ::serde_json::from_str(state_json) {
-					Ok(s) => s,
-					Err(e) => {
-						job_ctx.log_error(&format!("Failed to deserialize state: {}", e));
-						return ::wingdrive_sdk::job_context::JobResult::Failed("Invalid state".into()).to_exit_code();
-					}
-				}
-			} else {
-				<#state_type>::default()
-			};
-
-			// Execute user's function
-			// STUB: Real implementation needs proper async/await support in WASM FFI boundary
-			// For now, just return success as this is demonstration code
-			let _ = &#fn_name; // Keep function reference to avoid unused warnings
-			let result: ::std::result::Result<(), ::wingdrive_sdk::Error> = Ok(());
-
-			// Handle result
-			match result {
-				Ok(_) => {
-					job_ctx.log(&format!("Job {} completed successfully", stringify!(#fn_name)));
-					::wingdrive_sdk::job_context::JobResult::Completed.to_exit_code()
-				}
-				Err(e) => {
-					// Check if it's an interrupt
-					let error_str = e.to_string();
-					if error_str.contains("interrupt") || error_str.contains("Interrupt") {
-						job_ctx.log("Job interrupted, checkpoint saved");
-						let _ = job_ctx.checkpoint(&state);
-						::wingdrive_sdk::job_context::JobResult::Interrupted.to_exit_code()
-					} else {
-						job_ctx.log_error(&format!("Job failed: {}", e));
-						::wingdrive_sdk::job_context::JobResult::Failed(error_str).to_exit_code()
-					}
-				}
+			// The host allocated both arguments for this call.
+			unsafe {
+				::wingdrive_sdk::job_context::run_export::<#state_type>(
+					ctx_json_ptr,
+					ctx_json_len,
+					state_json_ptr,
+					state_json_len,
+					|ctx, state| #call,
+				)
 			}
 		}
 	};
@@ -163,17 +117,18 @@ pub fn job_impl(args: TokenStream, input: TokenStream) -> TokenStream {
 	TokenStream::from(expanded)
 }
 
-fn extract_state_type(input_fn: &ItemFn) -> Type {
-	// Get second parameter (state: &mut State)
-	if let Some(FnArg::Typed(pat_type)) = input_fn.sig.inputs.iter().nth(1) {
-		// Extract the inner type from &mut T
-		if let Type::Reference(type_ref) = &*pat_type.ty {
-			if let Type::Path(type_path) = &*type_ref.elem {
-				return Type::Path(type_path.clone());
-			}
-		}
+/// The `State` of the second parameter, `state: &mut State`.
+fn extract_state_type(input_fn: &ItemFn) -> Option<Type> {
+	if input_fn.sig.inputs.len() != 2 {
+		return None;
 	}
-
-	// Fallback to generic type
-	syn::parse_quote!(::serde_json::Value)
+	match input_fn.sig.inputs.last()? {
+		FnArg::Typed(state) => match &*state.ty {
+			Type::Reference(reference) if reference.mutability.is_some() => {
+				Some((*reference.elem).clone())
+			}
+			_ => None,
+		},
+		FnArg::Receiver(_) => None,
+	}
 }

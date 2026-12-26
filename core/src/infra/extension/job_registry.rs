@@ -106,8 +106,16 @@ impl ExtensionJobRegistry {
 			extension_id: registration.extension_id,
 			export_fn: registration.export_fn,
 			state_json,
-			is_resuming: false,
+			resumable: registration.resumable,
 		})
+	}
+
+	/// Whether the extension registered this export as a job. A stored job names its
+	/// export, and an update of the extension may have removed it.
+	pub fn has_export(&self, extension_id: &str, export_fn: &str) -> bool {
+		self.list_jobs_for_extension(extension_id)
+			.iter()
+			.any(|job| job.export_fn == export_fn)
 	}
 
 	/// List all registered jobs for an extension
@@ -213,7 +221,9 @@ mod tests {
 		assert_eq!(job.extension_id, "photos");
 		assert_eq!(job.export_fn, "execute_photos");
 		assert_eq!(job.state_json, "{\"count\":1}");
-		assert!(!job.is_resuming);
+		assert!(job.resumable);
+		assert!(registry.has_export("photos", "execute_photos"));
+		assert!(!registry.has_export("photos", "execute_scan"));
 		assert!(registry
 			.create_wasm_job("photos:missing", String::new())
 			.unwrap_err()

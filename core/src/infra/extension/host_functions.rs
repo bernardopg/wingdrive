@@ -1,27 +1,60 @@
-//! WASM host functions
+//! # Host Functions
 //!
-//! This module provides the bridge between WASM extensions and WingDrive's
-//! operation registry. The key function is `host_wingdrive_call()` which routes
-//! generic Wire method calls to the existing `execute_json_operation()` function
-//! used by daemon RPC.
+//! The calls that a guest can make, imported by it from the module `wingdrive`. Each one
+//! belongs to the invocation whose [`PluginEnv`] it receives, so a guest never names the
+//! job or the extension it acts for.
+//!
+//! The guest runs on a blocking thread, which is why these functions may wait for async
+//! operations. A guest that breaks the interface is stopped with a [`HostStop`]: it is
+//! broken, and going on would only hide that.
 
 use std::sync::Arc;
 
+use thiserror::Error;
+use tokio::runtime::Handle;
 use uuid::Uuid;
 use wasmer::{FunctionEnvMut, Memory, MemoryView, WasmPtr};
 
-use crate::{infra::daemon::rpc::RpcServer, Core};
+use super::{
+	job_control::{JobControl, LogLevel},
+	job_registry::ExtensionJobRegistry,
+	permissions::ExtensionPermissions,
+};
 
-use super::permissions::ExtensionPermissions;
+/// Longest text kept of a log line, a progress message or an error.
+const MAX_MESSAGE_BYTES: u32 = 4 * 1024;
 
-/// Environment passed to all host functions
-pub struct PluginEnv {
+/// A reason to stop the guest at a host call. The guest sees a trap.
+#[derive(Debug, Error)]
+pub(super) enum HostStop {
+	#[error("the guest passed memory that it does not own: {len} bytes at {ptr}")]
+	BadPointer { ptr: u32, len: u32 },
+	#[error("the guest passed text that is not UTF-8")]
+	NotText,
+	#[error("{0} is only allowed in a job")]
+	OutsideJob(&'static str),
+	#[error("register_job is only allowed while the extension loads")]
+	OutsideInit,
+}
+
+/// What the host knows about one invocation of a guest.
+pub(super) struct PluginEnv {
 	pub extension_id: String,
-	pub core_context: Arc<crate::context::CoreContext>, // Just context, not full Core!
-	pub api_dispatcher: Arc<crate::infra::api::ApiDispatcher>, // For creating sessions
+	pub core_context: Arc<crate::context::CoreContext>,
+	pub api_dispatcher: Arc<crate::infra::api::ApiDispatcher>,
 	pub permissions: ExtensionPermissions,
-	pub memory: Memory,
-	pub job_registry: Arc<super::job_registry::ExtensionJobRegistry>,
+	pub runtime: Handle,
+	pub job_registry: Arc<ExtensionJobRegistry>,
+	/// The job that this invocation runs. `None` while the extension loads.
+	pub job: Option<Arc<JobControl>>,
+	/// `None` until the module is instantiated, so a `start` function cannot use the host.
+	pub memory: Option<Memory>,
+}
+
+impl PluginEnv {
+	fn job(&self, call: &'static str) -> Result<&JobControl, HostStop> {
+		self.job.as_deref().ok_or(HostStop::OutsideJob(call))
+	}
 }
 
 /// THE MAIN HOST FUNCTION - Generic Wire RPC
@@ -36,7 +69,7 @@ pub struct PluginEnv {
 ///
 /// # Returns
 /// Pointer to result JSON string in WASM memory (or 0 on error)
-pub fn host_wingdrive_call(
+pub(super) fn wingdrive_call(
 	mut env: FunctionEnvMut<PluginEnv>,
 	method_ptr: WasmPtr<u8>,
 	method_len: u32,
@@ -47,7 +80,9 @@ pub fn host_wingdrive_call(
 	let (plugin_env, mut store) = env.data_and_store_mut();
 
 	// Get memory view from environment
-	let memory = &plugin_env.memory;
+	let Some(memory) = plugin_env.memory.clone() else {
+		return 0;
+	};
 	let memory_view = memory.view(&store);
 
 	// 1. Read method string from WASM memory
@@ -90,8 +125,9 @@ pub fn host_wingdrive_call(
 	};
 
 	// 4. Permission check
-	let auth_result = tokio::runtime::Handle::current()
-		.block_on(async { plugin_env.permissions.authorize(&method, library_id).await });
+	let auth_result = plugin_env
+		.runtime
+		.block_on(plugin_env.permissions.authorize(&method, library_id));
 
 	if let Err(e) = auth_result {
 		tracing::warn!(
@@ -111,7 +147,7 @@ pub fn host_wingdrive_call(
 	);
 
 	// 5. Call operation handlers directly (same as execute_json_operation does)
-	let result = tokio::runtime::Handle::current().block_on(async {
+	let result = plugin_env.runtime.block_on(async {
 		// Create base session
 		let base_session = match plugin_env.api_dispatcher.create_base_session() {
 			Ok(s) => s,
@@ -154,38 +190,6 @@ pub fn host_wingdrive_call(
 		}
 	}
 }
-
-/// Optional logging helper for extensions
-pub fn host_wingdrive_log(
-	mut env: FunctionEnvMut<PluginEnv>,
-	level: u32,
-	msg_ptr: WasmPtr<u8>,
-	msg_len: u32,
-) {
-	let (plugin_env, mut store) = env.data_and_store_mut();
-
-	// Get memory view from environment
-	let memory = &plugin_env.memory;
-	let memory_view = memory.view(&store);
-
-	let message = match read_string_from_wasm(&memory_view, msg_ptr, msg_len) {
-		Ok(msg) => msg,
-		Err(_) => {
-			tracing::error!("Failed to read log message from WASM");
-			return;
-		}
-	};
-
-	match level {
-		0 => tracing::debug!(extension = %plugin_env.extension_id, "{}", message),
-		1 => tracing::info!(extension = %plugin_env.extension_id, "{}", message),
-		2 => tracing::warn!(extension = %plugin_env.extension_id, "{}", message),
-		3 => tracing::error!(extension = %plugin_env.extension_id, "{}", message),
-		_ => tracing::info!(extension = %plugin_env.extension_id, "{}", message),
-	}
-}
-
-// === Memory Helpers ===
 
 fn read_string_from_wasm(
 	memory_view: &MemoryView,
@@ -268,197 +272,147 @@ fn write_error_to_memory(memory: &Memory, store: &mut wasmer::StoreMut, error: &
 	write_json_to_memory(memory, store, &error_json)
 }
 
-// === Job-Specific Host Functions ===
+/// Copies guest memory. The slice checks the range before anything is allocated.
+fn read_bytes(env: &FunctionEnvMut<PluginEnv>, ptr: u32, len: u32) -> Result<Vec<u8>, HostStop> {
+	let bad_pointer = || HostStop::BadPointer { ptr, len };
+	let memory = env.data().memory.as_ref().ok_or_else(bad_pointer)?;
+	WasmPtr::<u8>::new(ptr)
+		.slice(&memory.view(env), len)
+		.and_then(|slice| slice.read_to_vec())
+		.map_err(|_| bad_pointer())
+}
 
-/// Report job progress
-pub fn host_job_report_progress(
-	mut env: FunctionEnvMut<PluginEnv>,
-	job_id_ptr: WasmPtr<u8>,
+fn read_text(env: &FunctionEnvMut<PluginEnv>, ptr: u32, len: u32) -> Result<String, HostStop> {
+	String::from_utf8(read_bytes(env, ptr, len)?).map_err(|_| HostStop::NotText)
+}
+
+/// Reads a text for people. A long one is cut instead of refused.
+fn read_message(env: &FunctionEnvMut<PluginEnv>, ptr: u32, len: u32) -> Result<String, HostStop> {
+	let bytes = read_bytes(env, ptr, len.min(MAX_MESSAGE_BYTES))?;
+	Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Writes a line to the log of the job, or to the daemon log while the extension loads.
+pub(super) fn wingdrive_log(
+	env: FunctionEnvMut<PluginEnv>,
+	level: u32,
+	ptr: u32,
+	len: u32,
+) -> Result<(), HostStop> {
+	let message = read_message(&env, ptr, len)?;
+	let env = env.data();
+	let level = match level {
+		0 => LogLevel::Debug,
+		2 => LogLevel::Warning,
+		3 => LogLevel::Error,
+		_ => LogLevel::Info,
+	};
+	let extension = &env.extension_id;
+	match (&env.job, level) {
+		(Some(job), level) => job.log(level, message),
+		(None, LogLevel::Debug) => tracing::debug!(%extension, "{message}"),
+		(None, LogLevel::Info) => tracing::info!(%extension, "{message}"),
+		(None, LogLevel::Warning) => tracing::warn!(%extension, "{message}"),
+		(None, LogLevel::Error) => tracing::error!(%extension, "{message}"),
+	}
+	Ok(())
+}
+
+pub(super) fn job_report_progress(
+	env: FunctionEnvMut<PluginEnv>,
 	progress: f32,
-	message_ptr: WasmPtr<u8>,
-	message_len: u32,
-) {
-	let (plugin_env, mut store) = env.data_and_store_mut();
-	let memory = &plugin_env.memory;
-	let memory_view = memory.view(&store);
-
-	let job_id = match read_uuid_from_wasm(&memory_view, job_id_ptr) {
-		Ok(id) => id,
-		Err(e) => {
-			tracing::error!("Failed to read job ID: {}", e);
-			return;
-		}
-	};
-
-	let message = match read_string_from_wasm(&memory_view, message_ptr, message_len) {
-		Ok(msg) => msg,
-		Err(e) => {
-			tracing::error!("Failed to read message: {}", e);
-			return;
-		}
-	};
-
-	tracing::info!(
-		job_id = %job_id,
-		progress = %progress,
-		extension = %plugin_env.extension_id,
-		"{}",
-		message
-	);
-
-	// TODO: Forward to actual JobContext once registry is implemented
+	ptr: u32,
+	len: u32,
+) -> Result<(), HostStop> {
+	let message = read_message(&env, ptr, len)?;
+	let job = env.data().job("job_report_progress")?;
+	let progress = if progress.is_nan() { 0.0 } else { progress };
+	job.report().progress = Some((progress, message));
+	Ok(())
 }
 
-/// Save job checkpoint
-pub fn host_job_checkpoint(
-	mut env: FunctionEnvMut<PluginEnv>,
-	job_id_ptr: WasmPtr<u8>,
-	_state_ptr: WasmPtr<u8>,
-	_state_len: u32,
-) -> i32 {
-	let (plugin_env, mut store) = env.data_and_store_mut();
-	let memory = &plugin_env.memory;
-	let memory_view = memory.view(&store);
-
-	let job_id = match read_uuid_from_wasm(&memory_view, job_id_ptr) {
-		Ok(id) => id,
-		Err(e) => {
-			tracing::error!("Failed to read job ID: {}", e);
-			return 1; // Error
-		}
-	};
-
-	tracing::debug!(job_id = %job_id, extension = %plugin_env.extension_id, "Checkpoint saved");
-
-	// TODO: Actually save state to database
-	0 // Success
+/// Keeps the state of the job, as JSON. The job writes it to the database.
+pub(super) fn job_checkpoint(
+	env: FunctionEnvMut<PluginEnv>,
+	ptr: u32,
+	len: u32,
+) -> Result<i32, HostStop> {
+	let state = read_text(&env, ptr, len)?;
+	env.data().job("job_checkpoint")?.report().state = Some(state);
+	Ok(0)
 }
 
-/// Check if job should be interrupted
-pub fn host_job_check_interrupt(
-	mut env: FunctionEnvMut<PluginEnv>,
-	job_id_ptr: WasmPtr<u8>,
-) -> i32 {
-	let (plugin_env, mut store) = env.data_and_store_mut();
-	let memory = &plugin_env.memory;
-	let memory_view = memory.view(&store);
-
-	let _job_id = match read_uuid_from_wasm(&memory_view, job_id_ptr) {
-		Ok(id) => id,
-		Err(e) => {
-			tracing::error!("Failed to read job ID: {}", e);
-			return 0; // Continue
-		}
-	};
-
-	// TODO: Check actual interrupt status
-	0 // Not interrupted
+/// Answers 0 to go on, 1 when the job is being paused and 2 when it is being cancelled.
+pub(super) fn job_check_interrupt(env: FunctionEnvMut<PluginEnv>) -> Result<i32, HostStop> {
+	Ok(env.data().job("job_check_interrupt")?.stop_code())
 }
 
-/// Add job warning
-pub fn host_job_add_warning(
-	mut env: FunctionEnvMut<PluginEnv>,
-	job_id_ptr: WasmPtr<u8>,
-	message_ptr: WasmPtr<u8>,
-	message_len: u32,
-) {
-	let (plugin_env, mut store) = env.data_and_store_mut();
-	let memory = &plugin_env.memory;
-	let memory_view = memory.view(&store);
-
-	let job_id = match read_uuid_from_wasm(&memory_view, job_id_ptr) {
-		Ok(id) => id,
-		Err(_) => return,
-	};
-
-	let message = match read_string_from_wasm(&memory_view, message_ptr, message_len) {
-		Ok(msg) => msg,
-		Err(_) => return,
-	};
-
-	tracing::warn!(job_id = %job_id, extension = %plugin_env.extension_id, "Job warning: {}", message);
+pub(super) fn job_add_warning(
+	env: FunctionEnvMut<PluginEnv>,
+	ptr: u32,
+	len: u32,
+) -> Result<(), HostStop> {
+	let message = read_message(&env, ptr, len)?;
+	env.data()
+		.job("job_add_warning")?
+		.log(LogLevel::Warning, message);
+	Ok(())
 }
 
-/// Increment bytes processed
-pub fn host_job_increment_bytes(
-	mut env: FunctionEnvMut<PluginEnv>,
-	_job_id_ptr: WasmPtr<u8>,
+pub(super) fn job_increment_bytes(
+	env: FunctionEnvMut<PluginEnv>,
 	bytes: u64,
-) {
-	let (plugin_env, _store) = env.data_and_store_mut();
-	tracing::debug!(extension = %plugin_env.extension_id, "Processed {} bytes", bytes);
-	// TODO: Update metrics
+) -> Result<(), HostStop> {
+	let mut report = env.data().job("job_increment_bytes")?.report();
+	report.bytes = report.bytes.saturating_add(bytes);
+	Ok(())
 }
 
-/// Increment items processed
-pub fn host_job_increment_items(
-	mut env: FunctionEnvMut<PluginEnv>,
-	_job_id_ptr: WasmPtr<u8>,
-	count: u64,
-) {
-	let (plugin_env, _store) = env.data_and_store_mut();
-	tracing::debug!(extension = %plugin_env.extension_id, "Processed {} items", count);
-	// TODO: Update metrics
+pub(super) fn job_increment_items(
+	env: FunctionEnvMut<PluginEnv>,
+	items: u64,
+) -> Result<(), HostStop> {
+	let mut report = env.data().job("job_increment_items")?.report();
+	report.items = report.items.saturating_add(items);
+	Ok(())
 }
 
-// === Extension Registration Functions ===
+/// Tells why the job fails, before the export returns its exit code or traps.
+pub(super) fn job_fail(env: FunctionEnvMut<PluginEnv>, ptr: u32, len: u32) -> Result<(), HostStop> {
+	let message = read_message(&env, ptr, len)?;
+	match &env.data().job {
+		Some(job) => job.report().failure = Some(message),
+		None => {
+			tracing::error!(extension = %env.data().extension_id, "Extension failed to load: {message}")
+		}
+	}
+	Ok(())
+}
 
-/// Register a job type for an extension
-///
-/// Called from plugin_init() to register custom job types
-///
-/// # Arguments
-/// - `job_name_ptr`, `job_name_len`: Job name (e.g., "email_scan")
-/// - `export_fn_ptr`, `export_fn_len`: WASM export function (e.g., "execute_email_scan")
-/// - `resumable`: Whether the job supports resumption (1 = yes, 0 = no)
-///
-/// # Returns
-/// 0 on success, 1 on error
-pub fn host_register_job(
-	mut env: FunctionEnvMut<PluginEnv>,
-	job_name_ptr: WasmPtr<u8>,
-	job_name_len: u32,
-	export_fn_ptr: WasmPtr<u8>,
-	export_fn_len: u32,
+/// Registers a job type under `<extension id>:<job name>`. Answers 0, or 1 when the
+/// extension already has a job of that name.
+pub(super) fn register_job(
+	env: FunctionEnvMut<PluginEnv>,
+	name_ptr: u32,
+	name_len: u32,
+	export_ptr: u32,
+	export_len: u32,
 	resumable: u32,
-) -> i32 {
-	let (plugin_env, mut store) = env.data_and_store_mut();
-	let memory = &plugin_env.memory;
-	let memory_view = memory.view(&store);
-
-	// Read job name
-	let job_name = match read_string_from_wasm(&memory_view, job_name_ptr, job_name_len) {
-		Ok(name) => name,
-		Err(e) => {
-			tracing::error!("Failed to read job name: {}", e);
-			return 1; // Error
-		}
-	};
-
-	// Read export function name
-	let export_fn = match read_string_from_wasm(&memory_view, export_fn_ptr, export_fn_len) {
-		Ok(name) => name,
-		Err(e) => {
-			tracing::error!("Failed to read export function name: {}", e);
-			return 1; // Error
-		}
-	};
-
-	let is_resumable = resumable != 0;
-
-	// Register the job synchronously (no async needed)
-	let result = plugin_env.job_registry.register(
-		plugin_env.extension_id.clone(),
-		job_name,
-		export_fn,
-		is_resumable,
-	);
-
-	match result {
-		Ok(()) => 0, // Success
-		Err(e) => {
-			tracing::error!("Failed to register job: {}", e);
-			1 // Error
+) -> Result<i32, HostStop> {
+	if env.data().job.is_some() {
+		return Err(HostStop::OutsideInit);
+	}
+	let name = read_text(&env, name_ptr, name_len)?;
+	let export = read_text(&env, export_ptr, export_len)?;
+	let env = env.data();
+	let registered =
+		env.job_registry
+			.register(env.extension_id.clone(), name, export, resumable != 0);
+	match registered {
+		Ok(()) => Ok(0),
+		Err(error) => {
+			tracing::error!(extension = %env.extension_id, "Failed to register job: {error}");
+			Ok(1)
 		}
 	}
 }

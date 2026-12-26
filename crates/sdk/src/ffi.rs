@@ -13,6 +13,7 @@ extern "C" {
 		export_fn_len: u32,
 		resumable: u32,
 	) -> i32;
+	fn job_fail(msg_ptr: *const u8, msg_len: usize);
 }
 
 /// Log a message (info level)
@@ -43,21 +44,39 @@ pub fn log_error(message: &str) {
 	}
 }
 
-/// Memory allocator for host to write results
-/// Extension developers don't call this directly - host uses it
+/// Tells the host why the job failed.
+///
+/// The exit code of a job export has no room for a text, and a panic only
+/// reaches the host as an `unreachable` trap.
+pub fn report_failure(message: &str) {
+	unsafe {
+		job_fail(message.as_ptr(), message.len());
+	}
+}
+
+/// Reserves guest memory for the arguments the host passes to an export.
+///
+/// Returns null when the size is not positive or the memory is exhausted. The
+/// host reports both, so this must not panic.
 #[no_mangle]
 pub extern "C" fn wasm_alloc(size: i32) -> *mut u8 {
-	let layout = std::alloc::Layout::from_size_align(size as usize, 1).unwrap();
-	unsafe { std::alloc::alloc(layout) }
+	match guest_layout(size) {
+		Some(layout) => unsafe { std::alloc::alloc(layout) },
+		None => std::ptr::null_mut(),
+	}
 }
 
 /// Free memory allocated by wasm_alloc
 #[no_mangle]
 pub unsafe extern "C" fn wasm_free(ptr: *mut u8, size: i32) {
-	if !ptr.is_null() {
-		let layout = std::alloc::Layout::from_size_align(size as usize, 1).unwrap();
+	if let Some(layout) = guest_layout(size).filter(|_| !ptr.is_null()) {
 		unsafe { std::alloc::dealloc(ptr, layout) };
 	}
+}
+
+fn guest_layout(size: i32) -> Option<std::alloc::Layout> {
+	let size = usize::try_from(size).ok().filter(|size| *size > 0)?;
+	std::alloc::Layout::from_size_align(size, 1).ok()
 }
 
 /// Register a job with the extension system

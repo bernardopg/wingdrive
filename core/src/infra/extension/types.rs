@@ -92,14 +92,6 @@ impl Default for ManifestPermissions {
 	}
 }
 
-/// Loaded plugin instance
-#[derive(Debug)]
-pub struct LoadedPlugin {
-	pub id: String,
-	pub manifest: ExtensionManifest,
-	pub loaded_at: crate::timestamp::Timestamp,
-}
-
 /// Alias for consistency with other code
 pub type PluginManifest = ExtensionManifest;
 

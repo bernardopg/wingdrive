@@ -1,25 +1,102 @@
 //! Job execution context for extensions
 //!
 //! Provides the same capabilities as core jobs: progress, checkpoints, metrics, etc.
+//! `run_export` is the body of every export that `#[job]` generates. It lives here and
+//! not in the macro, so the macro only adapts the signature of the job function.
 
-use serde::Serialize;
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 
-use crate::types::Result;
+use serde::{de::DeserializeOwned, Serialize};
 
-/// Job-specific imports (will be implemented in core)
+use crate::types::{Error, Result};
+
+// The host binds these calls to the job that it started, so none of them names a job.
 #[link(wasm_import_module = "wingdrive")]
 extern "C" {
-	fn job_report_progress(
-		job_id_ptr: *const u8,
-		progress: f32,
-		message_ptr: *const u8,
-		message_len: usize,
-	);
-	fn job_checkpoint(job_id_ptr: *const u8, state_ptr: *const u8, state_len: usize) -> i32;
-	fn job_check_interrupt(job_id_ptr: *const u8) -> i32;
-	fn job_add_warning(job_id_ptr: *const u8, message_ptr: *const u8, message_len: usize);
-	fn job_increment_bytes(job_id_ptr: *const u8, bytes: u64);
-	fn job_increment_items(job_id_ptr: *const u8, count: u64);
+	fn job_report_progress(progress: f32, message_ptr: *const u8, message_len: usize);
+	fn job_checkpoint(state_ptr: *const u8, state_len: usize) -> i32;
+	fn job_check_interrupt() -> i32;
+	fn job_add_warning(message_ptr: *const u8, message_len: usize);
+	fn job_increment_bytes(bytes: u64);
+	fn job_increment_items(count: u64);
+}
+
+/// Runs a job function for the host and returns its exit code.
+///
+/// Called only by the exports that `#[job]` generates. The pointers come from the
+/// host, which wrote the job context and the state into memory it got from
+/// `wasm_alloc`. An interrupted job saves its state here, so a job function only
+/// has to return [`Error::Interrupted`].
+///
+/// # Safety
+///
+/// Each pointer and length must name memory that holds for the whole call.
+#[doc(hidden)]
+pub unsafe fn run_export<S>(
+	ctx_ptr: u32,
+	ctx_len: u32,
+	state_ptr: u32,
+	state_len: u32,
+	run: impl FnOnce(&JobContext, &mut S) -> Result<()>,
+) -> i32
+where
+	S: Serialize + DeserializeOwned + Default,
+{
+	std::panic::set_hook(Box::new(|panic| {
+		crate::ffi::report_failure(&panic.to_string())
+	}));
+
+	let ctx_json = unsafe { host_str(ctx_ptr, ctx_len) };
+	let state_json = unsafe { host_str(state_ptr, state_len) };
+	let result = ctx_json.and_then(|ctx_json| {
+		let ctx = JobContext::from_params(ctx_json)?;
+		let mut state = match state_json?.trim() {
+			"" | "null" => S::default(),
+			json => serde_json::from_str(json)
+				.map_err(|e| Error::Deserialization(format!("job state: {e}")))?,
+		};
+		let result = run(&ctx, &mut state);
+		if matches!(result, Err(Error::Interrupted)) {
+			ctx.checkpoint(&state)?;
+		}
+		result
+	});
+
+	match result {
+		Ok(()) => JobResult::Completed,
+		Err(Error::Interrupted) => JobResult::Interrupted,
+		Err(e) => {
+			let message = e.to_string();
+			crate::ffi::report_failure(&message);
+			JobResult::Failed(message)
+		}
+	}
+	.to_exit_code()
+}
+
+unsafe fn host_str<'a>(ptr: u32, len: u32) -> Result<&'a str> {
+	if len == 0 {
+		return Ok("");
+	}
+	let bytes = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
+	std::str::from_utf8(bytes).map_err(|e| Error::Deserialization(e.to_string()))
+}
+
+/// Runs an async job function to its end.
+///
+/// Every host call answers before it returns, so a job never has to wait and one
+/// poll is enough. A future that is still pending waits for something that nothing
+/// in the guest can finish.
+#[doc(hidden)]
+pub fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+	match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+		Poll::Ready(result) => result,
+		Poll::Pending => Err(Error::OperationFailed(
+			"the job awaited something that never completes in an extension".into(),
+		)),
+	}
 }
 
 /// Context for job execution
@@ -56,27 +133,19 @@ impl JobContext {
 	/// Report progress (0.0 to 1.0)
 	pub fn report_progress(&self, progress: f32, message: &str) {
 		unsafe {
-			job_report_progress(
-				self.job_id.as_ptr(),
-				progress,
-				message.as_ptr(),
-				message.len(),
-			);
+			job_report_progress(progress, message.as_ptr(), message.len());
 		}
 	}
 
 	/// Save checkpoint with current state
+	///
+	/// The host writes the newest state at most every 250 ms, and always before a
+	/// job pauses, so calling this often is cheap.
 	pub fn checkpoint<S: Serialize>(&self, state: &S) -> Result<()> {
 		let state_bytes = serde_json::to_vec(state)
 			.map_err(|e| crate::types::Error::Serialization(e.to_string()))?;
 
-		let result = unsafe {
-			job_checkpoint(
-				self.job_id.as_ptr(),
-				state_bytes.as_ptr(),
-				state_bytes.len(),
-			)
-		};
+		let result = unsafe { job_checkpoint(state_bytes.as_ptr(), state_bytes.len()) };
 
 		if result == 0 {
 			Ok(())
@@ -90,14 +159,15 @@ impl JobContext {
 	/// Check if job should pause or cancel
 	/// Returns true if interrupted
 	pub fn check_interrupt_sync(&self) -> bool {
-		let result = unsafe { job_check_interrupt(self.job_id.as_ptr()) };
-		result != 0
+		unsafe { job_check_interrupt() != 0 }
 	}
 
 	/// Check for interruption (async version)
+	///
+	/// Pass its error on with `?`. The host pauses or stops the job then.
 	pub async fn check_interrupt(&self) -> crate::types::Result<()> {
 		if self.check_interrupt_sync() {
-			Err(crate::types::Error::OperationFailed("Interrupted".into()))
+			Err(crate::types::Error::Interrupted)
 		} else {
 			Ok(())
 		}
@@ -106,21 +176,21 @@ impl JobContext {
 	/// Add a warning (non-fatal issue)
 	pub fn add_warning(&self, message: &str) {
 		unsafe {
-			job_add_warning(self.job_id.as_ptr(), message.as_ptr(), message.len());
+			job_add_warning(message.as_ptr(), message.len());
 		}
 	}
 
 	/// Track bytes processed (for metrics)
 	pub fn increment_bytes(&self, bytes: u64) {
 		unsafe {
-			job_increment_bytes(self.job_id.as_ptr(), bytes);
+			job_increment_bytes(bytes);
 		}
 	}
 
 	/// Track items processed (for metrics)
 	pub fn increment_items(&self, count: u64) {
 		unsafe {
-			job_increment_items(self.job_id.as_ptr(), count);
+			job_increment_items(count);
 		}
 	}
 
@@ -229,7 +299,7 @@ pub enum JobResult {
 }
 
 impl JobResult {
-	/// Return code for completed job
+	/// The code a job export returns to the host
 	pub fn to_exit_code(&self) -> i32 {
 		match self {
 			JobResult::Completed => 0,
