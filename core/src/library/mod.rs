@@ -10,6 +10,7 @@ pub mod device_removal;
 mod error;
 mod lock;
 mod manager;
+pub mod public_share;
 pub mod sharing;
 mod sync_helpers;
 
@@ -266,6 +267,11 @@ impl Library {
 			return Ok(());
 		}
 
+		// Before a peer can send a grant that this library forgot was revoked.
+		self.public_shares().reconcile().await.map_err(|e| {
+			LibraryError::Other(format!("Failed to check the public shares: {}", e))
+		})?;
+
 		let sync_service =
 			crate::service::sync::SyncService::new_from_library(self, device_id, network)
 				.await
@@ -289,6 +295,10 @@ impl Library {
 		// Ensure current device is synced as shared resource (one-time migration)
 		// This handles the transition from device-owned to shared sync for existing devices
 		self.ensure_device_synced_as_shared(device_id).await?;
+
+		self.public_shares().announce_pending().await.map_err(|e| {
+			LibraryError::Other(format!("Failed to announce the public shares: {}", e))
+		})?;
 
 		Ok(())
 	}

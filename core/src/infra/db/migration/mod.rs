@@ -57,6 +57,7 @@ mod m20261226_000001_add_storage_classes;
 mod m20261226_000002_add_sidecar_recipe;
 mod m20261226_000002_add_volume_physical_disk;
 mod m20261227_000001_location_disk_presence;
+mod m20261228_000003_create_public_shares;
 
 pub struct Migrator;
 
@@ -119,6 +120,7 @@ impl MigratorTrait for Migrator {
 			Box::new(m20261226_000002_add_volume_physical_disk::Migration),
 			Box::new(m20261226_000002_add_sidecar_recipe::Migration),
 			Box::new(m20261227_000001_location_disk_presence::Migration),
+			Box::new(m20261228_000003_create_public_shares::Migration),
 		]
 	}
 }

@@ -13,7 +13,10 @@ use keyring::{Entry, Error as KeyringError};
 use redb::ReadableDatabase;
 use redb::{backends::InMemoryBackend, Database, ReadableTable, TableDefinition};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{
+	atomic::{AtomicBool, Ordering},
+	Arc,
+};
 use thiserror::Error;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -64,6 +67,9 @@ pub enum KeyManagerError {
 	#[error("Key not found: {0}")]
 	KeyNotFound(String),
 
+	#[error("The key store is closed")]
+	Closed,
+
 	#[error("IO error: {0}")]
 	Io(#[from] std::io::Error),
 }
@@ -81,6 +87,9 @@ pub struct KeyManager {
 
 	/// File fallback path for device key (used in tests)
 	device_key_fallback: Option<PathBuf>,
+
+	/// Set by `close`, so that a secret that is out of reach does not look missing
+	closed: AtomicBool,
 }
 
 impl KeyManager {
@@ -140,6 +149,7 @@ impl KeyManager {
 			db,
 			device_key: Arc::new(RwLock::new(None)),
 			device_key_fallback,
+			closed: AtomicBool::new(false),
 		})
 	}
 
@@ -352,6 +362,9 @@ impl KeyManager {
 	/// Get a decrypted secret from the KV store
 	pub async fn get_secret(&self, key: &str) -> Result<Vec<u8>, KeyManagerError> {
 		let db = self.db.read().await;
+		if self.closed.load(Ordering::Relaxed) {
+			return Err(KeyManagerError::Closed);
+		}
 		let read_txn = db.begin_read()?;
 		// The table appears with the first secret written; until then no key has a value.
 		let table = match read_txn.open_table(SECRETS_TABLE) {
@@ -412,6 +425,7 @@ impl KeyManager {
 	/// process contends on.
 	pub async fn close(&self) -> Result<(), KeyManagerError> {
 		let mut db_guard = self.db.write().await;
+		self.closed.store(true, Ordering::Relaxed);
 		drop(std::mem::replace(
 			&mut *db_guard,
 			Database::builder().create_with_backend(InMemoryBackend::new())?,
@@ -614,8 +628,11 @@ mod tests {
 		assert!(!cwd.join(":memory:").exists());
 		assert_eq!(listing(temp_dir.path()), data_before);
 		assert!(
-			manager.get_secret("anything").await.is_err(),
-			"a closed manager holds nothing"
+			matches!(
+				manager.get_secret("anything").await,
+				Err(KeyManagerError::Closed)
+			),
+			"a closed manager does not say that a secret is missing"
 		);
 	}
 

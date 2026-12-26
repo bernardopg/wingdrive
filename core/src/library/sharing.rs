@@ -38,7 +38,7 @@ pub enum SharingPolicy {
 	Off,
 	/// Paired devices get copies, Wingdrops and library sync.
 	PairedDevices,
-	/// Also cloud services and unencrypted exports.
+	/// Also cloud services, unencrypted exports and public links.
 	Unrestricted,
 }
 
@@ -61,6 +61,8 @@ pub enum ShareTarget {
 	Cloud,
 	/// A file outside the library that holds decrypted index data or previews.
 	PlainExport,
+	/// Anyone who holds a public link.
+	PublicLink,
 }
 
 impl std::fmt::Display for ShareTarget {
@@ -69,6 +71,7 @@ impl std::fmt::Display for ShareTarget {
 			Self::PairedDevice => "sending content to paired devices",
 			Self::Cloud => "sending content to a cloud service",
 			Self::PlainExport => "writing unencrypted copies outside the library",
+			Self::PublicLink => "opening content with a public link",
 		})
 	}
 }
@@ -355,11 +358,14 @@ mod tests {
 	fn each_policy_allows_only_its_routes() {
 		use ShareTarget::*;
 		let allowed = |policy: SharingPolicy| {
-			[PairedDevice, Cloud, PlainExport].map(|target| policy.allows(target))
+			[PairedDevice, Cloud, PlainExport, PublicLink].map(|target| policy.allows(target))
 		};
-		assert_eq!(allowed(SharingPolicy::Off), [false, false, false]);
-		assert_eq!(allowed(SharingPolicy::PairedDevices), [true, false, false]);
-		assert_eq!(allowed(SharingPolicy::Unrestricted), [true, true, true]);
+		assert_eq!(allowed(SharingPolicy::Off), [false; 4]);
+		assert_eq!(
+			allowed(SharingPolicy::PairedDevices),
+			[true, false, false, false]
+		);
+		assert_eq!(allowed(SharingPolicy::Unrestricted), [true; 4]);
 	}
 
 	#[test]

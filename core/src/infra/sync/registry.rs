@@ -168,6 +168,7 @@ macro_rules! register_syncable_shared {
 					)
 					.with_fk_mappings(<$model as $crate::infra::sync::Syncable>::foreign_key_mappings)
 					.with_depends_on(<$model as $crate::infra::sync::Syncable>::sync_depends_on)
+					.with_joins(<$model as $crate::infra::sync::Syncable>::JOINS)
 				}
 			}
 		}
@@ -195,6 +196,7 @@ macro_rules! register_syncable_shared {
 					)
 					.with_fk_mappings(<$model as $crate::infra::sync::Syncable>::foreign_key_mappings)
 					.with_depends_on(<$model as $crate::infra::sync::Syncable>::sync_depends_on)
+					.with_joins(<$model as $crate::infra::sync::Syncable>::JOINS)
 					.with_post_backfill_rebuild(|db| Box::pin(async move {
 						<$model as $crate::infra::sync::Syncable>::post_backfill_rebuild(db.as_ref()).await
 					}))
@@ -341,6 +343,8 @@ pub struct SyncableModelRegistration {
 	pub sync_depends_on_fn: Option<SyncDependsOnFn>,
 	/// Post-backfill rebuild function (e.g., for closure tables)
 	pub post_backfill_rebuild_fn: Option<PostBackfillRebuildFn>,
+	/// Whether the model joins versions itself, see `Syncable::JOINS`
+	pub joins: bool,
 }
 
 impl SyncableModelRegistration {
@@ -367,6 +371,7 @@ impl SyncableModelRegistration {
 			fk_mappings_fn: None,
 			sync_depends_on_fn: None,
 			post_backfill_rebuild_fn: None,
+			joins: false,
 		}
 	}
 
@@ -391,6 +396,7 @@ impl SyncableModelRegistration {
 			fk_mappings_fn: None,
 			sync_depends_on_fn: None,
 			post_backfill_rebuild_fn: None,
+			joins: false,
 		}
 	}
 
@@ -416,6 +422,7 @@ impl SyncableModelRegistration {
 			fk_mappings_fn: None,
 			sync_depends_on_fn: None,
 			post_backfill_rebuild_fn: None,
+			joins: false,
 		}
 	}
 
@@ -443,6 +450,12 @@ impl SyncableModelRegistration {
 	/// Builder method to add sync dependencies function
 	pub fn with_depends_on(mut self, depends_on: SyncDependsOnFn) -> Self {
 		self.sync_depends_on_fn = Some(depends_on);
+		self
+	}
+
+	/// Builder method for models that join versions themselves
+	pub fn with_joins(mut self, joins: bool) -> Self {
+		self.joins = joins;
 		self
 	}
 
@@ -530,6 +543,15 @@ pub async fn is_device_owned(model_type: &str) -> bool {
 		.get(model_type)
 		.map(|reg| reg.is_device_owned)
 		.unwrap_or(false)
+}
+
+/// Whether a model joins versions of a record itself (`Syncable::JOINS`)
+pub async fn joins_versions(model_type: &str) -> bool {
+	SYNCABLE_REGISTRY
+		.read()
+		.await
+		.get(model_type)
+		.is_some_and(|reg| reg.joins)
 }
 
 /// Get foreign key mappings for a model type

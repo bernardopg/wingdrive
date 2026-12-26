@@ -460,6 +460,24 @@ pub struct Sidecar {
   all duplicate files.
 </Note>
 
+## PublicShare
+
+A grant that lets anyone with a link read one target. Rows of `public_shares` are private to `core/src/library/public_share.rs`. `library.public_shares().check(&token)` is the only way to learn whether a grant is valid.
+
+| Column | Meaning |
+| --- | --- |
+| `uuid` | Stable ID of the grant on every device |
+| `token_hash` | BLAKE3 hash of the token, unique in the library |
+| `owner_device` | The device that created the grant |
+| `target` | JSON: `{"wing": uuid}`, `{"entry": uuid}` or `{"path": WingPath}`. The UUIDs follow a rename or a move, a path names a place |
+| `password_required` | The visitor must also prove a password |
+| `expires_at` | Optional end. It only moves earlier |
+| `revoked_at`, `revoked_reason` | Set once. The reason is `owner` or `restored` |
+| `created_at`, `updated_at` | Times of the device that wrote the row |
+| `announced` | Local: the sync log has the last local change |
+
+[Library Sync](/docs/core/library-sync#public-share-grants) has the rules and limits.
+
 ## Extension Models
 
 Extensions create custom tables at runtime to store domain-specific data. These integrate seamlessly with core tagging and organization.
