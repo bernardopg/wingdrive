@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::{info, warn};
 
-use crate::infra::daemon::rpc::RpcServer;
+use crate::infra::daemon::rpc::{reserve_address, RpcServer};
 use crate::Core;
 
 /// Start a daemon server with a single Core instance
@@ -30,10 +30,10 @@ pub async fn start_server_until(
 	// Initialize basic tracing with file logging first
 	initialize_tracing_with_file_logging(&data_dir)?;
 
-	// The server listens only after the core has opened every library. Without this check, a
-	// daemon whose address is taken would hold the library locks for that long before it fails,
-	// and a login service that restarts it would keep them from the daemon that can run.
-	tokio::net::TcpListener::bind(&socket_addr)
+	// The server listens only after the core has opened every library. Unless it takes the address
+	// first, a daemon whose address is in use would hold the library locks for that long before it
+	// fails, and a login service that restarts it would keep them from the daemon that can run.
+	let socket = reserve_address(&socket_addr)
 		.await
 		.map_err(|e| format!("Cannot listen on {socket_addr}: {e}"))?;
 
@@ -69,7 +69,7 @@ pub async fn start_server_until(
 	let mut server = RpcServer::new(socket_addr, core.clone());
 
 	// Start the server, which will initialize event streaming
-	server.start_until(shutdown).await
+	server.start_until(socket, shutdown).await
 }
 
 /// Raises the soft file descriptor limit to the hard limit.

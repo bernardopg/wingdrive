@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpListener;
+use tokio::net::TcpSocket;
 use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 
@@ -106,6 +106,35 @@ struct Connection {
 	log_filter: Option<crate::infra::daemon::types::LogFilter>,
 }
 
+/// Takes `address` without accepting connections on it.
+///
+/// Clients read an accepted connection as "the daemon is ready", and the kernel
+/// accepts for any listener, even one dropped an instant later. So the address
+/// is only bound while the core opens, and the socket listens after that. Bind
+/// still fails when another daemon listens there.
+pub(super) async fn reserve_address(address: &str) -> std::io::Result<TcpSocket> {
+	let mut failure = std::io::Error::new(
+		std::io::ErrorKind::InvalidInput,
+		"the name resolves to no address",
+	);
+	for address in tokio::net::lookup_host(address).await? {
+		let socket = if address.is_ipv4() {
+			TcpSocket::new_v4()?
+		} else {
+			TcpSocket::new_v6()?
+		};
+		// Closed connections of a previous daemon would hold the port for a minute.
+		// On Windows the option lets two sockets share a port instead.
+		#[cfg(unix)]
+		socket.set_reuseaddr(true)?;
+		match socket.bind(address) {
+			Ok(()) => return Ok(socket),
+			Err(error) => failure = error,
+		}
+	}
+	Err(failure)
+}
+
 /// Minimal JSON-over-TCP RPC server with event streaming support
 pub struct RpcServer {
 	socket_addr: String,
@@ -138,16 +167,21 @@ impl RpcServer {
 	}
 
 	pub async fn start(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-		self.start_until(std::future::pending()).await
+		let socket = reserve_address(&self.socket_addr).await?;
+		self.start_until(socket, std::future::pending()).await
 	}
 
+	/// Serves on `socket`, the reserved `socket_addr`.
 	pub(super) async fn start_until(
 		&mut self,
+		socket: TcpSocket,
 		shutdown: impl std::future::Future<Output = ()>,
 	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 		tokio::pin!(shutdown);
 		tracing::info!("Starting RPC server...");
-		let listener = TcpListener::bind(&self.socket_addr).await?;
+		let listener = socket
+			.listen(1024)
+			.map_err(|e| format!("Cannot listen on {}: {e}", self.socket_addr))?;
 		tracing::info!("RPC server bound to: {}", self.socket_addr);
 
 		// Start event broadcaster
@@ -674,6 +708,25 @@ impl RpcServer {
 		let current = self.connection_count.load(Ordering::Relaxed);
 		let max = self.max_connections;
 		(current, max)
+	}
+}
+
+#[cfg(test)]
+mod address_tests {
+	use super::reserve_address;
+	use tokio::net::TcpStream;
+
+	#[tokio::test]
+	async fn a_reserved_address_refuses_clients_until_it_listens() {
+		let socket = reserve_address("127.0.0.1:0").await.unwrap();
+		let address = socket.local_addr().unwrap();
+		let refused = TcpStream::connect(address).await.unwrap_err();
+		assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+
+		let _listener = socket.listen(1).unwrap();
+		TcpStream::connect(address).await.unwrap();
+		let taken = reserve_address(&address.to_string()).await.unwrap_err();
+		assert_eq!(taken.kind(), std::io::ErrorKind::AddrInUse);
 	}
 }
 

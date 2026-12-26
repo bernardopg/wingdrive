@@ -280,7 +280,7 @@ async fn a_custom_theme_is_created_changed_and_deleted() {
 	assert_eq!(saved(&harness).preferences.theme, theme.preference());
 	assert_eq!(
 		saved(&harness).preferences.custom_themes,
-		[theme.clone()],
+		std::slice::from_ref(&theme),
 		"it survives a restart, because it is read from the file"
 	);
 
