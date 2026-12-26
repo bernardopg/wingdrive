@@ -564,6 +564,37 @@ async fn a_dropped_generation_leaves_nothing_and_frees_its_claim() -> Result<()>
 	f.finish().await
 }
 
+/// CI builds the core without FFmpeg. Run this one with `--features ffmpeg`.
+#[cfg(feature = "ffmpeg")]
+#[tokio::test]
+async fn a_requested_thumbstrip_is_made_once() -> Result<()> {
+	let f = Fixture::new("sidecar_thumbstrip").await?;
+	// The indexed clip is only a header, so put a real video in its place.
+	let clip = f.harness.temp_path().join("media/clip.mp4");
+	let made = std::process::Command::new("ffmpeg")
+		.env("PATH", &f.search_path)
+		.args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+		.arg("testsrc=size=320x240:rate=10:duration=4")
+		.args(["-pix_fmt", "yuv420p"])
+		.arg(&clip)
+		.status()?;
+	assert!(made.success());
+	let strip = (
+		SidecarKind::Thumbstrip,
+		"thumbstrip_mobile",
+		SidecarFormat::Webp,
+	);
+	let (first, second) = tokio::join!(f.ask(f.clip, &strip), f.ask(f.clip, &strip));
+	assert!(matches!(first, SidecarResult::Pending));
+	assert!(matches!(second, SidecarResult::Pending));
+	f.wait_until_ready(f.clip, &strip).await;
+	assert_eq!(f.jobs("thumbstrip_generation").await, 1);
+	image::open(f.file(f.clip, &strip).await)?;
+	assert_eq!(f.status(f.clip, &strip).await.as_deref(), Some("ready"));
+	assert_eq!(f.scratch(), [] as [PathBuf; 0]);
+	f.finish().await
+}
+
 #[tokio::test]
 async fn a_resumed_thumbnail_job_goes_on_with_the_next_batch() -> Result<()> {
 	let f = Fixture::new("sidecar_resume").await?;
