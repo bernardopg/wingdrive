@@ -7,12 +7,21 @@ version in the workspace manifests and the matching `v*` git tag.
 
 WingDrive starts on older 64-bit processors. The desktop app no longer mixes itself up with a WingDrive server on the same computer, says at once why its daemon did not start, and keeps the folder tree in step with large changes on disk.
 
+### Added
+
+- `wing library export` now writes a complete backup of an open library, and `wing library restore` restores it as a new library without a network. Password-protected libraries stay encrypted. A wrong password or a damaged backup changes nothing. Original files need their own backup (#805).
+- Search finds items of your sources while you type (`harn` finds `harness`), ranks every source on one scale, and shows when each source last synced or that its last sync failed. Searches in a folder tell how many items match in your sources, and the phone app lists them too (#813).
+- Locations can carry a storage class (hot, warm or cold), set in the location inspector or with `wing location set-class`. It records how you use the data and moves no file. Volumes also keep their detected medium while they are disconnected, and a medium the system does not report stays unknown (#814).
+
 ### Fixed
 
 - The command line, the server and the desktop app start on processors without SSE4.1, such as the AMD Phenom II. They used to stop at once with an illegal instruction (#796).
 - The desktop app opens your own files when a WingDrive server container runs on the same computer with host networking. It used to connect to the daemon of the container and show the folders of the container. Now it recognizes its own daemon and starts it on another port when the usual one is taken (#797).
 - When the daemon crashes while it starts, the app says so after about 3 seconds and names the signal, for example 4 (SIGILL). It used to wait 45 seconds and give no reason (#798).
 - The sidebar shows the folder you are in when it was created right after thousands of files changed. It used to stay out of the tree until you reloaded the window.
+- The photos in the Media view no longer overlap after you resize the window, you can scroll to the last row, and the same photos stay in view (#803).
+- A failed or interrupted source sync no longer counts as a refresh, shows a wrong item count or leaves the source syncing forever (#813).
+- The desktop app finds video proxies, OCR text, embeddings and 3D splats at the right path, a canceled video proxy no longer leaves a broken file, and previews from the web server stay out of shared caches (#815).
 
 ## 3.18.0 — 2026-12-24
 

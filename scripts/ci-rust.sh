@@ -168,6 +168,35 @@ if [ "$(uname -s)" = Linux ]; then
 	)
 fi
 
+# Suites whose cases run one at a time. Some share watcher and indexer timing. In the others each
+# case starts its own Core, which sets the process-wide current device ID; in parallel, one case
+# could resolve "local" paths against another case's device and find nothing.
+# One name per line, so that parallel branches do not conflict.
+core_serial_tests=(
+	file_move_test
+	file_queries_test
+	file_undo_test
+	files_cloud_delete_test
+	files_rpc_e2e_test
+	google_integration_test
+	indexing_database_reconciliation_test
+	indexing_test
+	library_encryption_test
+	library_lifecycle_rpc_test
+	library_manager_test
+	library_ops_rpc_test
+	library_restore_test
+	library_test
+	metadata_manager_test
+	microsoft_integration_test
+	network_rpc_test
+	sidecar_address_contract_test
+	source_search_test
+	storage_class_test
+	typescript_bridge_test
+	volume_cloud_add_test
+)
+
 # Every test command below builds the same packages, so Cargo resolves one feature set
 # and compiles each dependency once. Narrowing `-p` to one package resolves different
 # features for shared crates (wing-core gains `cli` from wing-cli; tokio, windows-sys and
@@ -252,13 +281,8 @@ run_full_tests() {
 		step "Test core libraries, indexing and file operations on a real filesystem"
 		local suites=()
 		for test in "${core_filesystem_tests[@]}"; do
-			case "$test" in
-				# These share watcher and indexer timing, so their cases run one at a time.
-				# Each case of file_queries_test, google_integration_test, the sidecar address suite
-				# and the metadata and cloud volume suites starts its own Core, which sets the
-				# process-wide current device ID; in parallel, one case could resolve "local" paths
-				# against another case's device and find nothing.
-				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | file_undo_test | typescript_bridge_test | library_lifecycle_rpc_test | library_encryption_test | library_restore_test | metadata_manager_test | volume_cloud_add_test | files_cloud_delete_test | files_rpc_e2e_test | network_rpc_test | storage_class_test | library_ops_rpc_test | source_search_test | microsoft_integration_test | sidecar_address_contract_test)
+			case " ${core_serial_tests[*]} " in
+				*" $test "*)
 					if [ -n "$artifacts" ]; then
 						suites+=("$test:serial")
 					else

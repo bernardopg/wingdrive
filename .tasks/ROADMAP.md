@@ -49,13 +49,13 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Next | 52 | 1 | 28 | 64% |
+| M3 — Reliable clients and distribution | Next | 53 | 1 | 30 | 63% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
-| M6 — Independent copies and storage policy | Next | 0 | 0 | 8 | 0% |
-| M7 — Recovery, privacy and controlled sharing | Next | 0 | 0 | 19 | 0% |
-| M8 — Storage providers and source imports | Later | 0 | 0 | 39 | 0% |
-| M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 15 | 0% |
+| M6 — Independent copies and storage policy | Next | 1 | 0 | 7 | 13% |
+| M7 — Recovery, privacy and controlled sharing | Next | 1 | 0 | 18 | 5% |
+| M8 — Storage providers and source imports | Later | 1 | 0 | 39 | 3% |
+| M9 — Derivatives, extensions and local assistance | Later | 1 | 0 | 15 | 6% |
 | M10 — Wingdrop between all paired devices | Now | 9 | 1 | 8 | 50% |
 | M11 — Brand, themes and customization | Now | 15 | 0 | 0 | 100% |
 
@@ -68,18 +68,18 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
-| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 23/28 | 1 | 82% |
+| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 23/29 | 1 | 79% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 12/17 | 0 | 71% |
-| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 1/11 | 0 | 9% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 22/25 | 0 | 88% |
+| [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 3/11 | 0 | 27% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 23/27 | 0 | 85% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
 | [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | 0/17 | 0 | 0% |
 | [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | 0/13 | 0 | 0% |
 | [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | 0/10 | 0 | 0% |
-| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 0/15 | 0 | 0% |
-| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 0/16 | 0 | 0% |
+| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 1/16 | 0 | 6% |
+| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 1/17 | 0 | 6% |
 <!-- board:end progress -->
 
 ## Done — M0: Inherited foundations
