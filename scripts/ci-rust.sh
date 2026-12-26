@@ -115,6 +115,8 @@ if [ "$(uname -s)" = Linux ]; then
 		job_shutdown_test
 		sidecar_lifecycle_test
 		sidecar_address_contract_test
+		sidecar_generation_test
+		sidecar_kill_test
 		ephemeral_bridge_test
 		typescript_bridge_test
 		typescript_search_bridge_test
@@ -146,6 +148,7 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_fingerprint_stability_test
 		volume_tracking_test
 		storage_class_test
+		redundancy_test
 		volume_tracking_with_test_volumes
 		wasm_extension_test
 		wasm_job_execution_test
@@ -197,7 +200,9 @@ core_serial_tests=(
 	metadata_manager_test
 	microsoft_integration_test
 	network_rpc_test
+	redundancy_test
 	sidecar_address_contract_test
+	sidecar_generation_test
 	source_search_test
 	storage_class_test
 	typescript_bridge_test

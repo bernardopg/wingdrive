@@ -117,6 +117,7 @@ fn volume(
 		} else {
 			DiskType::Unknown
 		},
+		physical_disk: None,
 		// Shared storage is a FUSE view over f2fs or ext4; cards are usually exFAT or FAT32.
 		file_system: FileSystem::Other("android".to_string()),
 		total_capacity,

@@ -256,6 +256,24 @@ with `--format json` the daemon's answer is still printed first.
 - Automatic cleanup of completed jobs
 - ️ Ctrl+C to exit gracefully
 
+### Redundancy
+
+```bash
+# Bytes and files by status, for the library and each volume
+wing redundancy summary
+
+# Files that only one physical disk holds
+wing redundancy at-risk
+
+# Files whose second disk is disconnected; also redundant, unknown-disk and unhashed
+wing redundancy at-risk --status offline-copy --volume <volume-uuid>
+
+# Files on volume A that are not on volume B; also unique-b and shared
+wing redundancy compare <volume-a> <volume-b> --mode unique-a
+```
+
+[Redundancy](/docs/core/redundancy) explains what counts as a copy.
+
 ### Search
 
 ```bash

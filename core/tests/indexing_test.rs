@@ -9,9 +9,15 @@
 
 mod helpers;
 
+use std::time::Duration;
+
 use anyhow::Result;
 use helpers::IndexingHarnessBuilder;
-use wing_core::location::IndexMode;
+use sea_orm::{sea_query::Expr, EntityTrait, TransactionTrait};
+use wing_core::{
+	infra::db::{begin_write, entities},
+	location::IndexMode,
+};
 
 #[tokio::test]
 async fn test_basic_indexing() -> Result<()> {
@@ -523,6 +529,41 @@ async fn test_shallow_vs_deep_indexing() -> Result<()> {
 	// Deep mode should generate content identities (tested in content hash tests)
 	// For now just verify both modes complete successfully
 
+	harness.shutdown().await?;
+	Ok(())
+}
+
+/// A scan of one location writes while the user adds the next one.
+#[tokio::test]
+async fn adding_a_location_waits_for_another_writer() -> Result<()> {
+	let harness = IndexingHarnessBuilder::new("location_waits")
+		.disable_watcher()
+		.build()
+		.await?;
+	let first = harness.create_test_location("first").await?;
+	first.index("First", IndexMode::Shallow).await?;
+	let second = harness.create_test_location("second").await?;
+	second.write_file("test.txt", "content").await?;
+
+	let db = harness.library.db().conn();
+	let writer = begin_write(db).await?;
+	entities::location::Entity::update_many()
+		.col_expr(entities::location::Column::Name, Expr::value("Renamed"))
+		.exec(&writer)
+		.await?;
+	// New connections, like the ones a busy library opens.
+	let mut busy = Vec::new();
+	for _ in 0..db.get_sqlite_connection_pool().num_idle() {
+		busy.push(db.begin().await?);
+	}
+	let release = async {
+		tokio::time::sleep(Duration::from_millis(300)).await;
+		writer.commit().await
+	};
+	let (added, released) = tokio::join!(second.index("Second", IndexMode::Shallow), release);
+	released?;
+	assert_eq!(added?.count_files().await?, 1);
+	drop(busy);
 	harness.shutdown().await?;
 	Ok(())
 }

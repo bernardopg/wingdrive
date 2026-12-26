@@ -12,6 +12,7 @@
  */
 import { i18n } from "../../i18n";
 import { wingPathFromParam } from "../../routes/explorer/wingPathParam";
+import { statusFromUrl } from "../../routes/redundancy/status";
 
 const ROUTE_TITLES: Record<string, string> = {
 	"/": "overview",
@@ -24,7 +25,6 @@ const ROUTE_TITLES: Record<string, string> = {
 	"/jobs": "jobs",
 	"/daemon": "daemon",
 	"/redundancy": "redundancy",
-	"/redundancy/at-risk": "atRisk",
 	"/redundancy/compare": "compare",
 	"/trash": "trash",
 	"/wingbot": "wingbot",
@@ -36,6 +36,10 @@ export function deriveTitleFromPath(
 ): string | null {
 	if (ROUTE_TITLES[pathname]) {
 		return i18n.t(`dialogs:tabs.routes.${ROUTE_TITLES[pathname]}`);
+	}
+
+	if (pathname === "/redundancy/at-risk") {
+		return i18n.t(`navigation:redundancy.files.${statusFromUrl(new URLSearchParams(search))}`);
 	}
 
 	// Title is set by TagView once the tag's name loads.

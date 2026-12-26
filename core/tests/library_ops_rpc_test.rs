@@ -183,6 +183,16 @@ async fn redundancy_summary_separates_at_risk_and_replicated_content() -> Result
 		)
 	};
 	let (first_id, second_id) = (volume_id(first).await?, volume_id(second).await?);
+	for (uuid, disk) in [(first, "disk-a"), (second, "disk-b")] {
+		entities::volume::Entity::update_many()
+			.col_expr(
+				entities::volume::Column::PhysicalDisk,
+				sea_orm::sea_query::Expr::value(disk),
+			)
+			.filter(entities::volume::Column::Uuid.eq(uuid))
+			.exec(db)
+			.await?;
+	}
 	// Put every entry on disk A, then the backup copy on disk B.
 	entities::entry::Entity::update_many()
 		.col_expr(
@@ -245,6 +255,7 @@ async fn redundancy_summary_separates_at_risk_and_replicated_content() -> Result
 	assert_eq!(scoped_volumes.len(), 1);
 	assert_eq!(scoped_volumes[0]["volume_uuid"], json!(second));
 	assert_eq!(scoped["library_totals"]["total_at_risk_bytes"], 0);
+	assert_eq!(scoped["library_totals"]["total_unique_content_bytes"], 10);
 	assert_eq!(scoped["library_totals"]["total_redundant_bytes"], 10);
 	assert_eq!(scoped["library_totals"]["replication_score"], 1.0);
 

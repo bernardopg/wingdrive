@@ -463,8 +463,12 @@ async fn redundancy_at_risk_forwards_volume_filter() {
 	)
 	.await;
 	result.unwrap();
-	assert_eq!(requests[1]["filters"]["at_risk"], true);
-	assert_eq!(requests[1]["filters"]["on_volumes"], json!([TAG]));
+	assert_eq!(requests[1]["filters"]["redundancy"], json!(["AtRisk"]));
+	assert_eq!(
+		requests[1]["filters"]["volumes"],
+		json!([TAG]),
+		"the copies on other volumes are not the files of this one"
+	);
 	assert_eq!(requests[1]["pagination"]["limit"], 3);
 }
 
@@ -493,8 +497,14 @@ async fn redundancy_compare_shared_requires_both_volumes() {
 	)
 	.await;
 	result.unwrap();
-	assert_eq!(requests[1]["filters"]["on_volumes"], json!([LIBRARY, TAG]));
-	assert_eq!(requests[1]["filters"]["min_volume_count"], 2);
+	let filters = &requests[1]["filters"];
+	assert_eq!(filters["volumes"], json!([LIBRARY, TAG]));
+	assert_eq!(filters["on_volumes"], json!([LIBRARY, TAG]));
+	assert_eq!(
+		filters["min_volume_count"],
+		Value::Null,
+		"two partitions of one disk share files too"
+	);
 }
 
 #[tokio::test]
@@ -971,9 +981,34 @@ async fn index_cache_displays_detailed_stats_and_paths() {
 	assert_eq!(requests[1]["path_filter"], "fixture");
 }
 
+/// A redundancy summary with one volume that has a different number for each status.
+fn redundancy_summary() -> Value {
+	json!({
+		"volumes": [{
+			"volume_uuid": TAG, "display_name": "fixture", "is_online": true,
+			"last_seen_at": "2026-12-26T00:00:00Z", "physical_disk": "0123456789abcdef",
+			"total_bytes": 2000, "total_file_count": 15,
+			"at_risk_bytes": 400, "at_risk_file_count": 2,
+			"redundant_bytes": 600, "redundant_file_count": 3,
+			"offline_copy_bytes": 700, "offline_copy_file_count": 4,
+			"unknown_disk_bytes": 200, "unknown_disk_file_count": 1,
+			"unhashed_bytes": 100, "unhashed_file_count": 5
+		}],
+		"library_totals": {
+			"total_unique_content_bytes": 1900, "total_file_count": 15,
+			"total_at_risk_bytes": 400, "at_risk_file_count": 2,
+			"total_redundant_bytes": 600, "redundant_file_count": 3,
+			"total_offline_copy_bytes": 700, "offline_copy_file_count": 4,
+			"total_unknown_disk_bytes": 200, "unknown_disk_file_count": 1,
+			"total_unhashed_bytes": 100, "unhashed_file_count": 5,
+			"files_without_volume": 0, "replication_score": 0.3
+		}
+	})
+}
+
 #[tokio::test]
 async fn redundancy_summary_renders_library_and_volume_totals() {
-	let response = json!({"volumes":[{"volume_uuid":TAG,"display_name":"fixture","total_bytes":1000,"at_risk_bytes":400,"at_risk_file_count":2,"redundant_bytes":600,"redundant_file_count":3,"total_file_count":5}],"library_totals":{"total_unique_content_bytes":1000,"total_at_risk_bytes":400,"total_redundant_bytes":600,"replication_score":0.6}});
+	let response = redundancy_summary();
 	let (result, requests) = run(
 		&["wing", "redundancy", "summary", "--volume", TAG],
 		OutputFormat::Human,

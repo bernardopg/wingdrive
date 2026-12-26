@@ -1433,9 +1433,26 @@ async fn test_search_routing_does_not_match_sibling_folder_prefixes() -> anyhow:
 	index_ephemeral(&harness, docs.clone(), IndexScope::Recursive).await?;
 	let mut loose = path_search(docs.clone());
 	loose.query = "loose".to_string();
-	let in_docs = execute_search(&harness, loose).await?;
+	let in_docs = execute_search(&harness, loose.clone()).await?;
 	assert_eq!(in_docs.index_type, IndexType::Ephemeral);
 	assert_eq!(in_docs.results.len(), 1);
+
+	// Nothing records the copies of a file outside the index, so no answer about them has it.
+	for filters in [
+		SearchFilters {
+			at_risk: Some(true),
+			..Default::default()
+		},
+		SearchFilters {
+			not_on_volumes: Some(vec![uuid::Uuid::new_v4()]),
+			..Default::default()
+		},
+	] {
+		loose.filters = filters;
+		let unproven = execute_search(&harness, loose.clone()).await?;
+		assert_eq!(unproven.index_type, IndexType::Ephemeral);
+		assert!(unproven.results.is_empty(), "{:?}", loose.filters);
+	}
 
 	harness.shutdown().await?;
 	Ok(())

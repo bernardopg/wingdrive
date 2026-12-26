@@ -54,6 +54,8 @@ mod m20261214_000001_search_vectors;
 mod m20261220_000001_search_workspace;
 mod m20261221_000001_location_scans;
 mod m20261226_000001_add_storage_classes;
+mod m20261226_000002_add_sidecar_recipe;
+mod m20261226_000002_add_volume_physical_disk;
 mod m20261227_000001_location_disk_presence;
 
 pub struct Migrator;
@@ -114,6 +116,8 @@ impl MigratorTrait for Migrator {
 			Box::new(m20261220_000001_search_workspace::Migration),
 			Box::new(m20261221_000001_location_scans::Migration),
 			Box::new(m20261226_000001_add_storage_classes::Migration),
+			Box::new(m20261226_000002_add_volume_physical_disk::Migration),
+			Box::new(m20261226_000002_add_sidecar_recipe::Migration),
 			Box::new(m20261227_000001_location_disk_presence::Migration),
 		]
 	}

@@ -97,64 +97,40 @@ pub(crate) async fn generate_thumbnail_variants(
 
 	for variant_config in variants {
 		// Keep an existing thumbnail unless a regeneration was requested
-		if !regenerate
-			&& sidecar_manager
-				.exists(
-					&library.id(),
-					content_uuid,
-					&SidecarKind::Thumb,
-					&variant_config.variant,
-					&variant_config.format(),
-				)
-				.await
-				.unwrap_or(false)
-		{
+		let Some(draft) = sidecar_manager
+			.begin(
+				library,
+				content_uuid,
+				&SidecarKind::Thumb,
+				&variant_config.variant,
+				&variant_config.format(),
+				regenerate,
+			)
+			.await
+			.map_err(|e| ThumbnailError::other(format!("Failed to start: {e:#}")))?
+		else {
 			debug!(
 				"Thumbnail already exists for {}: {}",
 				content_uuid,
 				variant_config.variant.as_str()
 			);
 			continue;
-		}
-
-		// Compute output path
-		let output_path = sidecar_manager
-			.compute_path(
-				&library.id(),
-				content_uuid,
-				&SidecarKind::Thumb,
-				&variant_config.variant,
-				&variant_config.format(),
-			)
-			.await
-			.map_err(|e| ThumbnailError::other(format!("Failed to compute path: {}", e)))?;
+		};
 
 		// Generate thumbnail
 		match generator
 			.generate(
 				source_path,
-				&output_path.absolute_path,
+				&draft.path(),
 				variant_config.size,
 				variant_config.quality,
 			)
 			.await
 		{
 			Ok(thumbnail_info) => {
-				// Record the sidecar in the database
-				if let Err(e) = sidecar_manager
-					.record_sidecar(
-						library,
-						content_uuid,
-						&SidecarKind::Thumb,
-						&variant_config.variant,
-						&variant_config.format(),
-						thumbnail_info.size_bytes as u64,
-						None,
-					)
-					.await
-				{
+				if let Err(e) = sidecar_manager.publish(library, draft).await {
 					warn!(
-						"Failed to record sidecar for {}: {}",
+						"Failed to store thumbnail {}: {:#}",
 						variant_config.variant.as_str(),
 						e
 					);
@@ -175,6 +151,7 @@ pub(crate) async fn generate_thumbnail_variants(
 					source_path.display(),
 					e
 				);
+				sidecar_manager.abandon(library, draft).await;
 			}
 		}
 	}
