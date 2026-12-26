@@ -126,6 +126,7 @@ if [ "$(uname -s)" = Linux ]; then
 		library_encryption_test
 		library_restore_test
 		library_ops_rpc_test
+		source_search_test
 		file_structure_test
 		resource_events_test
 		phase_snapshot_test
@@ -223,7 +224,7 @@ run_full_tests() {
 	# `wing adapter test` run. Its fixture adapter is a Python script.
 	if [ "$(uname -s)" = Linux ]; then
 		step "Test the adapter contract harness"
-		cargo test --locked -p wing-archive --lib --test harness_test
+		cargo test --locked -p wing-archive --lib --test harness_test --test source_search_test
 	fi
 
 	# ADAPT-027: an adapter update that adds a search field rebuilds the search index.
@@ -256,7 +257,7 @@ run_full_tests() {
 				# cloud volume suites starts its own Core, which sets the process-wide current
 				# device ID; in parallel, one case could resolve "local" paths against another
 				# case's device and find nothing.
-				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | file_undo_test | typescript_bridge_test | library_lifecycle_rpc_test | library_encryption_test | library_restore_test | metadata_manager_test | volume_cloud_add_test | files_cloud_delete_test | files_rpc_e2e_test | network_rpc_test | storage_class_test | library_ops_rpc_test | microsoft_integration_test)
+				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | file_undo_test | typescript_bridge_test | library_lifecycle_rpc_test | library_encryption_test | library_restore_test | metadata_manager_test | volume_cloud_add_test | files_cloud_delete_test | files_rpc_e2e_test | network_rpc_test | storage_class_test | library_ops_rpc_test | source_search_test | microsoft_integration_test)
 					if [ -n "$artifacts" ]; then
 						suites+=("$test:serial")
 					else

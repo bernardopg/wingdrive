@@ -268,7 +268,7 @@ prints new and changed records must print deletions itself. Keep enough state in
 ## Errors
 
 Exit with status 0 when the sync finished. Any other status marks the sync as failed, keeps what was
-already applied, and shows the last line the adapter wrote to stderr as the error. Write diagnostics
+already applied and the time of the last good sync, and shows the last line the adapter wrote to stderr as the error. Write diagnostics
 to stderr or as `log` lines, never as plain text on stdout: the daemon skips stdout lines that are
 not JSON and logs a warning for each.
 
@@ -279,19 +279,56 @@ the source's full-text index, and are embedded for semantic search.
 
 ## Search
 
-Each source keeps an FTS5 index over its `[search] search_fields`. The library query
+Each source keeps two FTS5 indexes over its `[search] search_fields`. The library query
 `sources.search` asks every source of the current library, or one with `source_id`, and returns
 the hits best match first, at most `limit` (50 by default, 200 at most). A hit carries the item's
 `id`, `external_id`, `title`, `subtitle`, `date` (from `date_field`), the first 280 characters of
 its `preview`, a `snippet` of the text around the match, the `source_id`, `source_name`,
 `adapter_id` and `data_type`, and `flagged` when the safety screening flagged the record. In the
 snippet, U+0002 and U+0003 wrap each matched term. `sources.get_item` returns one item with its
-whole preview.
+whole preview, or `null` when the source has no such item.
 
-The query is the text a person typed, not FTS5 syntax. Every word must match, as a prefix, and
-quotes, `-`, `*` and `OR` are searched as text. The index stems words with the `porter`
-tokenizer, so `garden` finds `gardens`, but a prefix is stemmed too: `harn` does not find
-`harness`, whose stem is `har`.
+The query is the text a person typed, not FTS5 syntax. Every word must match, and quotes, `-`, `*`
+and `OR` are searched as text. A word matches in either index. `search_index` stems words with the
+`porter` tokenizer, so `gardening` finds `gardens`. `search_prefix` keeps words as written, so
+`harn` finds `harness` while you type, which the stemmer stores as `har`.
+
+A source created by an earlier version has no `search_prefix`. The daemon builds both indexes again
+the first time it opens that source, in one transaction. If it stops halfway, the old index stays
+and the next open starts again. The sources of a protected library upgrade the same way, with the
+library's password.
+
+### Ranking
+
+Hits of all sources are ranked on one scale. The score of an item is the sum, over the words of the
+search, of two factors of BM25:
+
+- **How rare the word is**, counted over the items of all searched sources together. A word weighs
+  the same in every source.
+- **How often the item uses it**, with less gain for each repetition, and less for an item longer
+  than the average of its source.
+
+Equal scores keep the order of the sources by name and id, and inside a source the order in which
+items arrived. The same data and words always give the same order.
+
+### Freshness
+
+The answer also lists the `sources` the search asked, those without a match included. Each source is
+one account or folder of its service, so the list is the scope of the answer. An entry has:
+
+| Field | Meaning |
+| --- | --- |
+| `match_count` | Items that match, also those past `limit` |
+| `pending_count` | Items stored but not searchable yet, because the safety screening has not read them |
+| `failed` | The source could not be searched, so its matches are missing |
+| `source.item_count` | Items stored |
+| `source.last_synced` | End of the last sync that finished without an error |
+| `source.status` | `idle`, `syncing`, or `error` when the last sync failed or was interrupted |
+| `source.stale` | The last sync failed or none finished, so changes may be missing |
+
+A sync that fails leaves the items it had stored as pending until the next good sync. A daemon that
+stops during a sync marks that source as failed when it opens the library again. `sources.list` and
+`sources.get` return the same `source` fields.
 
 Only records the safety screening let into the index match: a quarantined record is stored but
 never returned. A deleted source returns no hits. A library that never had a source answers with
@@ -299,11 +336,14 @@ no hits and creates no archive.
 
 An adapter update may add models, fields and search fields; it may not remove or retype them. At
 the first sync after the update, the source adds the new tables and columns. When the update adds a
-search field, it also rebuilds the search index from the records already screened, so items synced
+search field, it also rebuilds the search indexes from the records already screened, so items synced
 before the update are found by the new field once the adapter writes it.
 
-The Explorer runs `sources.search` when you search with the Library scope and lists the hits
-above the files, grouped by source. Opening a hit shows its source with the same words searched
+The Explorer lists the hits above the files when you search with the Library scope, grouped by
+source with how current each one is. In a folder or location it shows how many items match, with a
+link to the Library scope. Results on screen refresh when a source sync ends. The mobile app lists
+the hits above the files of its library search. A phone does not run adapters, so it only finds
+items of sources its own library holds. Opening a hit shows its source with the same words searched
 and the item open beside the list (`/sources/<source id>?q=<words>&item=<item id>`). The search
 box of a source page searches that source's whole index, not only the items already loaded.
 

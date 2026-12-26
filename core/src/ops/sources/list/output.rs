@@ -1,11 +1,12 @@
 //! Source listing output
 
+use crate::infra::query::QueryError;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
 
 /// Information about a source
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 pub struct SourceInfo {
 	/// Source ID
 	pub id: Uuid,
@@ -17,30 +18,29 @@ pub struct SourceInfo {
 	pub adapter_id: String,
 	/// Number of items
 	pub item_count: i64,
-	/// Last sync timestamp
+	/// When the last sync that finished without an error ended; a failed one does not move it
 	pub last_synced: Option<String>,
-	/// Current status
+	/// `idle`, `syncing`, or `error` when the last sync failed or was interrupted
 	pub status: String,
+	/// The last sync failed or none ever finished, so changes may be missing
+	pub stale: bool,
 }
 
-impl SourceInfo {
-	pub fn new(
-		id: Uuid,
-		name: String,
-		data_type: String,
-		adapter_id: String,
-		item_count: i64,
-		last_synced: Option<String>,
-		status: String,
-	) -> Self {
-		Self {
+impl TryFrom<wing_archive::SourceInfo> for SourceInfo {
+	type Error = QueryError;
+
+	fn try_from(source: wing_archive::SourceInfo) -> Result<Self, Self::Error> {
+		let id = Uuid::parse_str(&source.id)
+			.map_err(|e| QueryError::Internal(format!("Invalid source ID: {e}")))?;
+		Ok(Self {
 			id,
-			name,
-			data_type,
-			adapter_id,
-			item_count,
-			last_synced,
-			status,
-		}
+			stale: source.is_stale(),
+			name: source.name,
+			data_type: source.data_type,
+			adapter_id: source.adapter_id,
+			item_count: source.item_count,
+			last_synced: source.last_synced,
+			status: source.status,
+		})
 	}
 }

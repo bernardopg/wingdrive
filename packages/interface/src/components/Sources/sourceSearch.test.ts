@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { SourceSearchHit } from "@wingdrive/ts-client";
-import { groupHitsBySource, hasSearchableWord, sourceItemLink, splitSnippet } from "./sourceSearch";
+import type { SearchedSource, SourceSearchHit } from "@wingdrive/ts-client";
+import { countMatches, groupHitsBySource, hasSearchableWord, incompleteSources, sourceItemLink, splitSnippet } from "./sourceSearch";
 
 function hit(id: string, sourceId: string, sourceName = sourceId): SourceSearchHit {
 	return {
@@ -16,6 +16,25 @@ function hit(id: string, sourceId: string, sourceName = sourceId): SourceSearchH
 		adapter_id: "obsidian",
 		data_type: "note",
 		flagged: false,
+	};
+}
+
+function searched(id: string, match_count: number, overrides: Partial<SearchedSource> = {}, stale = false): SearchedSource {
+	return {
+		source: {
+			id,
+			name: id.toUpperCase(),
+			data_type: "note",
+			adapter_id: "obsidian",
+			item_count: match_count,
+			last_synced: null,
+			status: stale ? "error" : "idle",
+			stale,
+		},
+		match_count,
+		pending_count: 0,
+		failed: false,
+		...overrides,
 	};
 }
 
@@ -37,22 +56,35 @@ describe("splitSnippet", () => {
 });
 
 describe("groupHitsBySource", () => {
-	test("keeps rank order, caps each source and counts the rest", () => {
-		const groups = groupHitsBySource(
-			[hit("1", "b", "Issues"), hit("2", "a", "Vault"), hit("3", "b"), hit("4", "b")],
-			2,
-		);
-		expect(groups.map((g) => g.sourceId)).toEqual(["b", "a"]);
-		expect(groups[0].sourceName).toBe("Issues");
-		expect(groups[0].hits.map((h) => h.id)).toEqual(["1", "3"]);
-		expect(groups[0].hidden).toBe(1);
-		expect(groups[1].hits.map((h) => h.id)).toEqual(["2"]);
-		expect(groups[1].hidden).toBe(0);
+	const found = {
+		hits: [hit("1", "b"), hit("2", "a"), hit("3", "b"), hit("4", "b")],
+		sources: [searched("a", 1), searched("b", 9), searched("c", 2), searched("d", 0)],
+	};
+
+	test("keeps rank order, caps each source and counts every other match", () => {
+		const groups = groupHitsBySource(found, 2);
+		expect(groups.map((g) => [g.searched.source.id, g.hits.map((h) => h.id), g.hidden])).toEqual([
+			["b", ["1", "3"], 7],
+			["a", ["2"], 0],
+			["c", [], 2],
+		]);
+		expect(countMatches(found)).toBe(12);
 	});
 
 	test("an empty search has no groups", () => {
-		expect(groupHitsBySource([], 5)).toEqual([]);
+		expect(groupHitsBySource({ hits: [], sources: [] }, 5)).toEqual([]);
+		expect(countMatches({ hits: [], sources: [] })).toBe(0);
 	});
+});
+
+test("only a source without a match that may lack items is incomplete", () => {
+	const sources = [
+		searched("fresh", 0),
+		searched("stale", 0, {}, true),
+		searched("shown", 1, {}, true),
+		searched("broken", 0, { failed: true }),
+	];
+	expect(incompleteSources({ hits: [], sources }).map((s) => s.source.id)).toEqual(["stale", "broken"]);
 });
 
 describe("sourceItemLink", () => {
