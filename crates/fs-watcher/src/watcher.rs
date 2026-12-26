@@ -6,9 +6,7 @@
 
 use crate::config::{WatchConfig, WatcherConfig};
 use crate::error::{Result, WatcherError};
-#[cfg(target_os = "linux")]
-use crate::event::RawEventKind;
-use crate::event::{FsEvent, RawNotifyEvent};
+use crate::event::{FsEvent, RawEventKind, RawNotifyEvent};
 use crate::platform::PlatformHandler;
 #[cfg(target_os = "linux")]
 use crate::prune;
@@ -162,6 +160,9 @@ impl Drop for WatchHandle {
 struct WatchState {
 	config: WatchConfig,
 	ref_count: usize,
+	/// A filesystem under this path was unmounted, which drops the OS watches on it. The next
+	/// holder has to register them again, or it would share a watch that reports nothing.
+	lost: bool,
 }
 
 /// Internal watcher state
@@ -193,9 +194,18 @@ struct FsWatcherInner {
 
 impl FsWatcherInner {
 	/// Add a watch with reference counting
-	async fn add_watch(&self, path: PathBuf, config: WatchConfig) -> Result<()> {
-		if Self::increment_ref(&mut *self.watched_paths.write().await, &path, &config) {
-			return Ok(());
+	async fn add_watch(&self, path: PathBuf, mut config: WatchConfig) -> Result<()> {
+		{
+			let mut watched = self.watched_paths.write().await;
+			if Self::increment_ref(&mut watched, &path, &config) {
+				return Ok(());
+			}
+			// Registering a lost watch again must not narrow it for the holders it already has.
+			if let Some(state) = watched.get(&path) {
+				if state.config.recursive && !config.recursive {
+					config = state.config.clone();
+				}
+			}
 		}
 
 		// Validate path exists
@@ -243,8 +253,9 @@ impl FsWatcherInner {
 		if let Some(state) = watched.get_mut(&path) {
 			state.config = config;
 			state.ref_count += 1;
+			state.lost = false;
 			debug!(
-				"Widened the watch of {} to recursive: {} holders",
+				"Registered the watch of {} again: {} holders",
 				path.display(),
 				state.ref_count
 			);
@@ -255,6 +266,7 @@ impl FsWatcherInner {
 			WatchState {
 				config,
 				ref_count: 1,
+				lost: false,
 			},
 		);
 
@@ -264,9 +276,9 @@ impl FsWatcherInner {
 
 	/// Count one more holder of an already watched path.
 	///
-	/// Returns false when the path is not watched yet, or when its watch is shallow and
-	/// `config` needs a recursive one: sharing it would miss changes below the first level.
-	/// The watch stays recursive until its last holder leaves.
+	/// Returns false when the path is not watched yet, when an unmount took its OS watches, or
+	/// when its watch is shallow and `config` needs a recursive one: sharing it would miss
+	/// changes below the first level. The watch stays recursive until its last holder leaves.
 	fn increment_ref(
 		watched: &mut HashMap<PathBuf, WatchState>,
 		path: &Path,
@@ -275,7 +287,7 @@ impl FsWatcherInner {
 		let Some(state) = watched.get_mut(path) else {
 			return false;
 		};
-		if config.recursive && !state.config.recursive {
+		if state.lost || (config.recursive && !state.config.recursive) {
 			return false;
 		}
 		state.ref_count += 1;
@@ -397,6 +409,17 @@ impl FsWatcherInner {
 		}
 
 		Ok(())
+	}
+
+	/// Note that the OS dropped the watches of `path`, whose filesystem was unmounted.
+	async fn mark_lost(&self, path: &Path) {
+		let mut watched = self.watched_paths.write().await;
+		for (root, state) in watched.iter_mut() {
+			if path.starts_with(root) && !state.lost {
+				debug!("Lost the watch of {}: unmounted", root.display());
+				state.lost = true;
+			}
+		}
 	}
 
 	/// Find the recursive root that contains a path, if any.
@@ -706,8 +729,16 @@ impl FsWatcher {
 						#[cfg(target_os = "linux")]
 						inner.maintain_tree_watch(&raw_event).await;
 
-						// Check if path should be filtered
-						let should_process = if let Some(path) = raw_event.primary_path() {
+						let unmounted = matches!(raw_event.kind, RawEventKind::Unmount);
+						if let Some(path) = raw_event.primary_path().filter(|_| unmounted) {
+							inner.mark_lost(path).await;
+						}
+
+						// Check if path should be filtered. A lost disk matters whatever the
+						// name of the folder that reported it.
+						let should_process = if unmounted {
+							true
+						} else if let Some(path) = raw_event.primary_path() {
 							let watched = inner.watched_paths.read().await;
 							// The filters of the deepest watch that holds the path
 							let config = closest_root(&watched, path, |_, _| true)
@@ -781,6 +812,7 @@ mod tests {
 				filters: crate::config::EventFilters::default(),
 			},
 			ref_count: 1,
+			lost: false,
 		}
 	}
 
@@ -1117,6 +1149,48 @@ mod tests {
 		watcher.unwatch(temp_dir.path()).await.unwrap();
 		assert_eq!(watcher.watched_paths().await.len(), 0);
 
+		watcher.stop().await.unwrap();
+	}
+
+	/// An unmount takes the OS watches while a holder still counts on the path. The next holder,
+	/// even one that needs less, gets the whole watch back.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn a_watch_lost_to_an_unmount_is_registered_again() {
+		let watcher = FsWatcher::new(WatcherConfig::default());
+		watcher.start().await.unwrap();
+		let temp_dir = TempDir::new().unwrap();
+		let root = temp_dir.path();
+		let nested = root.join("nested");
+		std::fs::create_dir(&nested).unwrap();
+		let all = crate::config::EventFilters::allow_all;
+		watcher
+			.watch_path(root, WatchConfig::recursive().with_filters(all()))
+			.await
+			.unwrap();
+
+		// What the kernel and notify do when the filesystem goes away.
+		{
+			let mut os = watcher.inner.notify_watcher.write().await;
+			let os = os.as_mut().unwrap();
+			os.unwatch(root).unwrap();
+			os.unwatch(&nested).unwrap();
+		}
+		watcher.inner.mark_lost(&nested).await;
+		assert!(watcher.inner.watched_paths.read().await[root].lost);
+
+		watcher
+			.watch_path(root, WatchConfig::shallow().with_filters(all()))
+			.await
+			.unwrap();
+		assert!(!watcher.inner.watched_paths.read().await[root].lost);
+		let mut events = watcher.subscribe();
+		let file = nested.join("note.txt");
+		std::fs::write(&file, b"x").unwrap();
+		let seen = async { while events.recv().await.unwrap().path != file {} };
+		tokio::time::timeout(Duration::from_secs(5), seen)
+			.await
+			.expect("the subfolder is watched again");
 		watcher.stop().await.unwrap();
 	}
 

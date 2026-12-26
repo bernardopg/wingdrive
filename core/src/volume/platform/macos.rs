@@ -139,6 +139,8 @@ pub async fn detect_non_apfs_volumes(
 					volume_type,
 					mount_type,
 					disk_type,
+					// diskutil numbers disks in the order they appear, which names no disk for long.
+					physical_disk: None,
 					file_system,
 					total_capacity: total_bytes,
 					available_space: available_bytes,

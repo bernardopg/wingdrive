@@ -85,6 +85,8 @@ if [ "$(uname -s)" = Linux ]; then
 		file_move_test
 		entry_move_integrity_test
 		location_remove_jobs_test
+		# Mounts ext4 images on loop devices, with sudo when the runner is not root.
+		location_unmount_test
 		copy_symlink_test
 		copy_conflict_test
 		delete_strategy_test
@@ -144,6 +146,7 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_fingerprint_stability_test
 		volume_tracking_test
 		storage_class_test
+		redundancy_test
 		volume_tracking_with_test_volumes
 		wasm_extension_test
 		wasm_job_execution_test
@@ -189,9 +192,11 @@ core_serial_tests=(
 	library_ops_rpc_test
 	library_restore_test
 	library_test
+	location_unmount_test
 	metadata_manager_test
 	microsoft_integration_test
 	network_rpc_test
+	redundancy_test
 	sidecar_address_contract_test
 	sidecar_generation_test
 	source_search_test

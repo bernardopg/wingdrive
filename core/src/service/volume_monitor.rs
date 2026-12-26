@@ -98,7 +98,7 @@ impl VolumeMonitorService {
 										// Update volume state if changed or due for a refresh
 										if tracked_volume_needs_update(
 											&tracked,
-											current_volume.is_mounted,
+											&current_volume,
 											volume_manager.device_id,
 											crate::timestamp::Timestamp::now(),
 										) {
@@ -220,22 +220,27 @@ impl VolumeMonitorService {
 const TRACKED_STATE_REFRESH_SECS: i64 = 60 * 60;
 
 /// Whether this device should write a detected volume's state again: it was mounted or
-/// unmounted, or its stored state is older than [`TRACKED_STATE_REFRESH_SECS`].
+/// unmounted, it is on another physical disk, or its stored state is older than
+/// [`TRACKED_STATE_REFRESH_SECS`].
+///
+/// The disk does not wait for the hour, because redundancy counts copies by it: a library from
+/// before `physical_disk` would call every copy unproven until then.
 fn tracked_volume_needs_update(
 	tracked: &crate::volume::types::TrackedVolume,
-	is_mounted: bool,
+	detected: &crate::volume::types::Volume,
 	device_id: uuid::Uuid,
 	now: crate::timestamp::Timestamp,
 ) -> bool {
-	if tracked.is_online != is_mounted {
+	if tracked.is_online != detected.is_mounted {
 		return true;
 	}
 	tracked.device_id == device_id
-		&& is_mounted
-		&& now
-			.signed_duration_since(tracked.last_seen_at)
-			.whole_seconds()
-			>= TRACKED_STATE_REFRESH_SECS
+		&& detected.is_mounted
+		&& (tracked.physical_disk != detected.physical_disk
+			|| now
+				.signed_duration_since(tracked.last_seen_at)
+				.whole_seconds()
+				>= TRACKED_STATE_REFRESH_SECS)
 }
 
 /// Whether a tracked volume that detection no longer returns should go offline.
@@ -325,6 +330,7 @@ mod tests {
 			is_network_drive: is_network_drive.then_some(true),
 			device_model: None,
 			disk_type: Default::default(),
+			physical_disk: None,
 			volume_type: "External".into(),
 			is_user_visible: None,
 			auto_track_eligible: None,
@@ -365,20 +371,39 @@ mod tests {
 		let fresh = volume.last_seen_at + time::Duration::minutes(5);
 		let old = volume.last_seen_at + time::Duration::hours(2);
 
-		assert!(!tracked_volume_needs_update(&volume, true, this, fresh));
-		assert!(tracked_volume_needs_update(&volume, false, this, fresh));
-		assert!(tracked_volume_needs_update(&volume, true, this, old));
-		assert!(!tracked_volume_needs_update(
+		let detected = |is_mounted: bool, disk: Option<&str>| {
+			let mut detected = crate::volume::types::Volume::new(
+				this,
+				VolumeFingerprint("usb".into()),
+				"USB".into(),
+				"/mnt/usb".into(),
+			);
+			detected.is_mounted = is_mounted;
+			detected.physical_disk = disk.map(Into::into);
+			detected
+		};
+		let needs = |tracked: &TrackedVolume, is_mounted, disk, now| {
+			tracked_volume_needs_update(tracked, &detected(is_mounted, disk), this, now)
+		};
+
+		assert!(!needs(&volume, true, None, fresh));
+		assert!(needs(&volume, false, None, fresh));
+		assert!(needs(&volume, true, None, old));
+		assert!(!needs(&tracked(peer, true, false), true, None, old));
+		assert!(!needs(&tracked(this, false, false), false, None, old));
+
+		// The disk is new information, or another disk is mounted at the same place.
+		assert!(needs(&volume, true, Some("disk-a"), fresh));
+		let mut known = volume.clone();
+		known.physical_disk = Some("disk-a".into());
+		assert!(!needs(&known, true, Some("disk-a"), fresh));
+		assert!(needs(&known, true, Some("disk-b"), fresh));
+		assert!(needs(&known, true, None, fresh));
+		assert!(!needs(
 			&tracked(peer, true, false),
 			true,
-			this,
-			old
-		));
-		assert!(!tracked_volume_needs_update(
-			&tracked(this, false, false),
-			false,
-			this,
-			old
+			Some("disk-a"),
+			fresh
 		));
 	}
 }

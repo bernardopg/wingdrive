@@ -317,6 +317,15 @@ impl IndexerJob {
 			}
 		}
 
+		// A disk that is away leaves an empty or failing folder. Scanning it would take every
+		// entry for deleted.
+		let mut presence = match self.config.location_id {
+			Some(id) if !self.config.is_ephemeral() && !self.config.path.is_cloud() => {
+				Some(location_presence(ctx, id).await?)
+			}
+			_ => None,
+		};
+
 		// Resolve volume backend for I/O operations and get capacity for progress
 		let mut volume_total_capacity: Option<u64> = None;
 		let volume_backend: Option<Arc<dyn crate::volume::VolumeBackend>> =
@@ -440,6 +449,12 @@ impl IndexerJob {
 						.await?;
 					}
 
+					if let Some(presence) = &mut presence {
+						if let Err(error) = presence.recheck().await {
+							return Err(disk_left(ctx, presence.location(), error.into()).await);
+						}
+					}
+
 					self.batch_info.0 = state.entry_batches.len() as u64;
 					self.batch_info.1 = state.entry_batches.iter().map(|b| b.len()).sum();
 
@@ -481,7 +496,8 @@ impl IndexerJob {
 							&self.config.mode,
 							root_path,
 							volume_backend.as_ref(),
-							!self.config.rule_toggles.exclude_globs.is_empty(),
+							&self.config.rule_toggles,
+							presence.as_mut(),
 						)
 						.await?;
 
@@ -534,6 +550,14 @@ impl IndexerJob {
 				}
 
 				Phase::Complete => break,
+			}
+		}
+
+		if let Some(presence) = &presence {
+			if let Err(error) = presence.remember(ctx.library_db()).await {
+				ctx.log(format!(
+					"Could not save the mounts of the location: {error}"
+				));
 			}
 		}
 
@@ -709,6 +733,31 @@ impl IndexerJob {
 			},
 		})
 	}
+}
+
+/// Presence of the disk under the root folder of a location, whatever part of it is indexed.
+async fn location_presence(ctx: &JobContext<'_>, id: Uuid) -> JobResult<super::presence::Presence> {
+	let location = entities::location::Entity::find()
+		.filter(entities::location::Column::Uuid.eq(id))
+		.one(ctx.library_db())
+		.await?
+		.ok_or_else(|| JobError::execution("Location not found"))?;
+	let entry_id = location
+		.entry_id
+		.ok_or_else(|| JobError::execution("Location has no entry_id"))?;
+	let root = PathResolver::get_directory_path(ctx.library_db(), entry_id).await?;
+	match super::presence::Presence::check(ctx.library(), id, Path::new(&root)).await {
+		Ok(presence) => Ok(presence),
+		Err(error) => Err(disk_left(ctx, id, error).await),
+	}
+}
+
+/// Ends a job whose disk is not there. The recovery service takes the location from here.
+async fn disk_left(ctx: &JobContext<'_>, id: Uuid, error: anyhow::Error) -> JobError {
+	if error.is::<super::presence::Unavailable>() {
+		crate::service::stale::disk_left(ctx.library(), id).await;
+	}
+	JobError::execution(error)
 }
 
 // JobHandler trait implementation

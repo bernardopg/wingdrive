@@ -565,6 +565,35 @@ async fn offline_recovery_batches_edits_across_shared_ancestors() -> Result<()> 
 	harness.shutdown().await
 }
 
+/// A scan of one level finds nothing below it. Those files are still there, and stay indexed.
+#[tokio::test]
+async fn a_scan_of_one_level_keeps_the_entries_below_it() -> Result<()> {
+	use wing_core::{domain::addressing::WingPath, ops::indexing::IndexerJob};
+	let harness = IndexingHarnessBuilder::new("one_level")
+		.disable_watcher()
+		.build()
+		.await?;
+	let tree = harness.create_test_location("tree").await?;
+	tree.write_file("album/deep/photo.txt", "photo").await?;
+	let gone = tree.write_file("gone.txt", "gone").await?;
+	let loc = tree.index("One level", IndexMode::Shallow).await?;
+	tokio::fs::remove_file(gone).await?;
+
+	let job = IndexerJob::ui_navigation(loc.uuid, WingPath::local(&loc.path));
+	harness.library.jobs().dispatch(job).await?.wait().await?;
+	let names: HashSet<_> = loc
+		.get_all_entries()
+		.await?
+		.into_iter()
+		.map(|entry| entry.name)
+		.collect();
+	assert_eq!(
+		names,
+		HashSet::from(["tree", "album", "deep", "photo"].map(String::from))
+	);
+	harness.shutdown().await
+}
+
 #[tokio::test]
 #[ignore = "timing comparison on a disposable tree"]
 async fn offline_recovery_benchmark() -> Result<()> {

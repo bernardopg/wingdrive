@@ -1582,7 +1582,7 @@ async fn redundancy_lists_at_risk_files_and_compares_each_side() {
 		.ok()
 		.has("No unique to");
 		let filters = &daemon.payload("query:search.files")["filters"];
-		assert_eq!(filters["on_volumes"], json!([on]), "{mode}");
+		assert_eq!(filters["volumes"], json!([on]), "{mode}");
 		assert_eq!(filters["not_on_volumes"], json!([not_on]), "{mode}");
 	}
 	let daemon = Script::with_library()
@@ -1593,31 +1593,70 @@ async fn redundancy_lists_at_risk_files_and_compares_each_side() {
 		.await
 		.ok()
 		.has("No redundant files found.");
+	let daemon = Script::with_library()
+		.ok("query:search.files", search_output(false))
+		.start()
+		.await;
+	human(
+		&daemon,
+		&["wing", "redundancy", "at-risk", "--status", "offline-copy"],
+	)
+	.await
+	.ok()
+	.has("No offline-copy files found.");
+	assert_eq!(
+		daemon.payload("query:search.files")["filters"]["redundancy"],
+		json!(["OfflineCopy"])
+	);
+}
+
+#[tokio::test]
+async fn redundancy_summary_keeps_what_it_cannot_prove_apart() {
+	let daemon = Script::with_library()
+		.ok("query:redundancy.summary", redundancy_summary())
+		.start()
+		.await;
+	let printed = human(&daemon, &["wing", "redundancy", "summary"]).await;
+	printed.ok();
+	for text in [
+		"400 B (20.0%), 2 files",
+		"600 B (30.0%), 3 files",
+		"700 B (35.0%), 4 files",
+		"200 B (10.0%), 1 files",
+		"100 B (5.0%), 5 files",
+		"15 (2 at-risk / 3 redundant)",
+		"disk 01234567",
+	] {
+		printed.has(text);
+	}
+	printed.lacks("Volume removed").lacks("offline)");
 }
 
 #[tokio::test]
 async fn redundancy_summary_handles_unnamed_and_missing_volumes() {
+	let mut summary = redundancy_summary();
+	let volume = &mut summary["volumes"][0];
+	volume["display_name"] = Value::Null;
+	volume["physical_disk"] = Value::Null;
+	volume["is_online"] = json!(false);
+	volume["at_risk_bytes"] = json!(0);
+	volume["total_bytes"] = json!(0);
+	summary["library_totals"]["files_without_volume"] = json!(7);
 	let daemon = Script::with_library()
-		.ok(
-			"query:redundancy.summary",
-			json!({"volumes":[{"volume_uuid":TAG,"display_name":null,"total_bytes":0,
-				"at_risk_bytes":0,"at_risk_file_count":0,"redundant_bytes":0,"redundant_file_count":0,
-				"total_file_count":0}],"library_totals":{"total_unique_content_bytes":0,
-				"total_at_risk_bytes":0,"total_redundant_bytes":0,"replication_score":0.0}}),
-		)
+		.ok("query:redundancy.summary", summary.clone())
 		.start()
 		.await;
 	human(&daemon, &["wing", "redundancy", "summary"])
 		.await
 		.ok()
-		.has(TAG)
-		.has("0 B (0%)");
+		.has(&format!("{TAG} (offline)"))
+		.has("unknown disk")
+		.has("0 B (0%)")
+		.has("Volume removed")
+		.has("7 files");
+	summary["volumes"] = json!([]);
 	let daemon = Script::with_library()
-		.ok(
-			"query:redundancy.summary",
-			json!({"volumes":[],"library_totals":{"total_unique_content_bytes":0,
-				"total_at_risk_bytes":0,"total_redundant_bytes":0,"replication_score":0.0}}),
-		)
+		.ok("query:redundancy.summary", summary)
 		.start()
 		.await;
 	human(&daemon, &["wing", "redundancy", "summary"])

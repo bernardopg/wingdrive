@@ -1,5 +1,5 @@
 /**
- * At-Risk / Redundant Files View
+ * Files of One Redundancy Status
  *
  * Enters the Explorer into "filtered" mode with a redundancy SearchFilters
  * payload, then delegates rendering to the real ExplorerView so users get
@@ -11,48 +11,23 @@ import { useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router";
 import { ArrowLeft, ShieldWarning } from "@phosphor-icons/react";
 import { CircleButton } from "@wingdrive/primitives";
-import type { SearchFilters } from "@wingdrive/ts-client";
 import { TopBarPortal, TopBarItem } from "../../TopBar";
 import { ExplorerView, useExplorer } from "../explorer";
 import { useTranslation } from "../../i18n";
-
-const EMPTY_FILTERS: SearchFilters = {
-	file_types: null,
-	tags: null,
-	date_range: null,
-	size_range: null,
-	locations: null,
-	content_types: null,
-	favorite: null,
-	include_hidden: null,
-	include_archived: null,
-	at_risk: null,
-	on_volumes: null,
-	not_on_volumes: null,
-	min_volume_count: null,
-	max_volume_count: null,
-};
+import { statusFilters, statusFromUrl } from "./status";
 
 export function AtRiskFiles() {
 	const { t } = useTranslation("navigation");
 	const navigate = useNavigate();
 	const [searchParams] = useSearchParams();
 	const volumeFilter = searchParams.get("volume");
-	const atRiskParam = searchParams.get("at_risk");
-	const isAtRisk = atRiskParam !== "false"; // default true
+	const status = statusFromUrl(searchParams);
 
-	const { enterFilteredMode, exitFilteredMode, setSortBy } = useExplorer();
+	const { enterFilteredMode, exitFilteredMode, sortBy, setSortBy } = useExplorer();
 
-	const label = isAtRisk ? t("redundancy.atRiskFiles") : t("redundancy.redundantFiles");
+	const label = t(`redundancy.files.${status}`);
 
-	const filters = useMemo<SearchFilters>(
-		() => ({
-			...EMPTY_FILTERS,
-			at_risk: isAtRisk,
-			on_volumes: volumeFilter ? [volumeFilter] : null,
-		}),
-		[isAtRisk, volumeFilter],
-	);
+	const filters = useMemo(() => statusFilters(status, volumeFilter), [status, volumeFilter]);
 
 	// Keep filtered mode in sync with current params
 	useEffect(() => {
@@ -66,8 +41,9 @@ export function AtRiskFiles() {
 	useEffect(() => {
 		if (didSetSort.current) return;
 		didSetSort.current = true;
-		setSortBy("size");
-	}, [setSortBy]);
+		// Choosing the current field again reverses it.
+		if (sortBy !== "size") setSortBy("size");
+	}, [sortBy, setSortBy]);
 
 	// Exit filtered mode only when the route unmounts
 	useEffect(() => {

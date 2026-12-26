@@ -63,6 +63,14 @@ fn get_volume_watch_paths() -> Vec<PathBuf> {
 	paths.into_iter().filter(|p: &PathBuf| p.exists()).collect()
 }
 
+/// Drops the cached volumes of the paths under a mount point.
+///
+/// A path looked up while its disk was away was cached as part of the disk below it, and kept
+/// that answer after the disk returned, so its location never came back.
+fn forget_paths_under(cache: &mut HashMap<PathBuf, VolumeFingerprint>, mount_point: &Path) {
+	cache.retain(|path, _| !path.starts_with(mount_point));
+}
+
 /// Central manager for volume detection, monitoring, and operations
 pub struct VolumeManager {
 	/// Device ID for this manager
@@ -445,6 +453,7 @@ impl VolumeManager {
 									volume_type: crate::volume::types::VolumeType::Cloud,
 									mount_type: crate::volume::types::MountType::Network,
 									disk_type: crate::volume::types::DiskType::Unknown,
+									physical_disk: None,
 									file_system: crate::volume::types::FileSystem::Other(format!(
 										"{:?}",
 										credential.service
@@ -906,7 +915,14 @@ impl VolumeManager {
 					let old_info = VolumeInfo::from(existing);
 					let new_info = VolumeInfo::from(&detected);
 
-					if old_info.is_mounted != new_info.is_mounted
+					let moved = existing.mount_point != detected.mount_point;
+					if moved {
+						forget_paths_under(&mut cache, &detected.mount_point);
+						cache.insert(detected.mount_point.clone(), fingerprint.clone());
+					}
+
+					if moved
+						|| old_info.is_mounted != new_info.is_mounted
 						|| old_info.total_bytes_available != new_info.total_bytes_available
 						|| old_info.error_status != new_info.error_status
 					{
@@ -969,6 +985,7 @@ impl VolumeManager {
 					info!("New volume discovered: {}", detected.name);
 
 					// Update cache for all mount points
+					forget_paths_under(&mut cache, &detected.mount_point);
 					cache.insert(detected.mount_point.clone(), fingerprint.clone());
 					for mount_point in &detected.mount_points {
 						cache.insert(mount_point.clone(), fingerprint.clone());
@@ -1600,6 +1617,7 @@ impl VolumeManager {
 			is_network_drive: Set(Some(is_network_drive)),
 			device_model: Set(volume.hardware_id.clone()),
 			disk_type: Set(volume.disk_type.to_stored()),
+			physical_disk: Set(volume.physical_disk.clone()),
 			// Save volume classification fields
 			volume_type: Set(Some(format!("{:?}", volume.volume_type))),
 			is_user_visible: Set(Some(volume.is_user_visible)),
@@ -1724,6 +1742,7 @@ impl VolumeManager {
 			is_network_drive: Set(Some(is_network_drive)),
 			device_model: Set(volume.hardware_id.clone()),
 			disk_type: Set(volume.disk_type.to_stored()),
+			physical_disk: Set(volume.physical_disk.clone()),
 			volume_type: Set(Some(format!("{:?}", volume.volume_type))),
 			is_user_visible: Set(Some(volume.is_user_visible)),
 			auto_track_eligible: Set(Some(volume.auto_track_eligible)),
@@ -1964,6 +1983,8 @@ impl VolumeManager {
 		active_model.total_capacity = Set(Some(volume.total_capacity as i64));
 		active_model.available_capacity = Set(Some(volume.available_space as i64));
 		active_model.disk_type = Set(volume.disk_type.to_stored());
+		// A mount point can hold another disk now, so an unknown disk replaces a known one.
+		active_model.physical_disk = Set(volume.physical_disk.clone());
 
 		let model = active_model
 			.update(db)
@@ -2468,6 +2489,30 @@ mod tests {
 
 	fn create_test_events() -> Arc<EventBus> {
 		Arc::new(EventBus::default())
+	}
+
+	/// Looked up while the disk was away, the path of a location was cached on the system disk,
+	/// so the location never came back when the disk did.
+	#[test]
+	fn a_mounted_disk_takes_its_paths_back() {
+		let system = VolumeFingerprint("system".into());
+		let mut cache: HashMap<PathBuf, VolumeFingerprint> = [
+			"/mnt/usb",
+			"/mnt/usb/photos",
+			"/mnt/usb2/photos",
+			"/home/ana",
+		]
+		.map(|path| (PathBuf::from(path), system.clone()))
+		.into();
+
+		forget_paths_under(&mut cache, Path::new("/mnt/usb"));
+
+		let mut kept: Vec<_> = cache.into_keys().collect();
+		kept.sort();
+		assert_eq!(
+			kept,
+			[Path::new("/home/ana"), Path::new("/mnt/usb2/photos")]
+		);
 	}
 
 	#[tokio::test]

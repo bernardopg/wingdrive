@@ -947,7 +947,8 @@ async fn file_comparison_commands() {
 		vec![success(
 			"query:files.unique_to_location",
 			lib(),
-			json!({"unique_files":[file()],"total_count":1,"total_size":2048}),
+			json!({"unique_files":[file()],"total_count":1,"total_size":2048,
+				"unhashed_count":2,"unhashed_size":10}),
 		)],
 	)
 	.await;

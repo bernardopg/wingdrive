@@ -2949,15 +2949,41 @@ export type LibraryOpenOutput = {
 	path: string,
 };
 
-/**  Library-wide redundancy totals */
+/**
+ *  Library-wide redundancy totals
+ * 
+ *  Bytes count each content once. File counts are paths, so they are the sums over the volumes.
+ *  With `volume_uuids` in the input, both cover only the files on those volumes.
+ */
 export type LibraryRedundancyTotals = {
-	/**  Total unique content bytes across the entire library (deduplicated) */
+	/**  Bytes of hashed content: at risk, redundant, offline copy and unknown disk together */
 	total_unique_content_bytes: number,
-	/**  Content bytes that exist on only one volume */
+	/**  Content bytes that only one physical disk holds */
 	total_at_risk_bytes: number,
-	/**  Content bytes that exist on two or more volumes */
+	/**  Content bytes on two or more physical disks that are connected */
 	total_redundant_bytes: number,
-	/**  Ratio of redundant to total content (0.0 = nothing replicated, 1.0 = everything replicated) */
+	/**  Content bytes whose second physical disk is disconnected */
+	total_offline_copy_bytes: number,
+	/**  Content bytes on several volumes whose physical disks are not all known */
+	total_unknown_disk_bytes: number,
+	/**  Bytes of files without a content hash, whose copies cannot be found */
+	total_unhashed_bytes: number,
+	at_risk_file_count: number,
+	redundant_file_count: number,
+	offline_copy_file_count: number,
+	unknown_disk_file_count: number,
+	unhashed_file_count: number,
+	/**  Every file on a tracked volume */
+	total_file_count: number,
+	/**
+	 *  Files left in the index by a volume that the library no longer tracks. No other number here
+	 *  includes them, and they count as a copy of nothing.
+	 */
+	files_without_volume: number,
+	/**
+	 *  Redundant bytes over every byte, hashed or not (0.0 = nothing replicated, 1.0 = everything
+	 *  replicated)
+	 */
 	replication_score: number | null,
 };
 
@@ -4175,13 +4201,36 @@ export type RecoveryStatus = {
 	needs_confirmation: boolean,
 };
 
+/**
+ *  What the library can prove about the copies of one file.
+ * 
+ *  Every indexed file on a tracked volume has exactly one status.
+ */
+export type RedundancyStatus = 
+/**  Every copy on record is on one physical disk. */
+"AtRisk" | 
+/**  Copies are on two or more physical disks that are connected now. */
+"Redundant" | 
+/**  Copies are on two or more physical disks, but fewer than two are connected now. */
+"OfflineCopy" | 
+/**  Copies are on two or more volumes, and the physical disk of at least one is unknown. */
+"UnknownDisk" | 
+/**  The file has no content hash, so its copies cannot be found. Empty files never have one. */
+"Unhashed";
+
 /**  Input for the redundancy summary query */
 export type RedundancySummaryInput = {
 	/**  Optional: restrict summary to specific volumes. None = all volumes. */
 	volume_uuids?: string[] | null,
 };
 
-/**  Complete redundancy summary for the library */
+/**
+ *  Complete redundancy summary for the library
+ * 
+ *  The numbers of one row follow `RedundancyStatus`: each file is in exactly one of at-risk,
+ *  redundant, offline-copy, unknown-disk and unhashed, and `search.files` with the `redundancy`
+ *  filter lists the same files.
+ */
 export type RedundancySummaryOutput = {
 	/**  Per-volume redundancy breakdown */
 	volumes: VolumeRedundancySummary[],
@@ -4474,16 +4523,29 @@ export type SearchFilters = {
 	include_archived?: boolean | null,
 	/**
 	 *  Only return files that are at risk (true) or redundant (false).
-	 *  At risk = content exists on exactly one volume.
+	 *  Short for `redundancy` with only that status, so the files that are neither match no value.
 	 */
 	at_risk?: boolean | null,
+	/**  Only return files with one of these statuses, the files that `redundancy.summary` counts. */
+	redundancy?: RedundancyStatus[] | null,
+	/**
+	 *  Only return entries stored on any of these volumes, folders included. `on_volumes` follows
+	 *  the content instead and also returns its copies elsewhere.
+	 */
+	volumes?: string[] | null,
 	/**  Only return files whose content is present on all of these volumes */
 	on_volumes?: string[] | null,
-	/**  Only return files whose content is NOT present on these volumes */
+	/**
+	 *  Only return files whose content is NOT present on these volumes. A file without a content
+	 *  hash cannot be compared and never matches.
+	 */
 	not_on_volumes?: string[] | null,
-	/**  Minimum number of distinct volumes the content must exist on */
+	/**
+	 *  Minimum number of physical disks known to hold the content, connected or not. Volumes on one
+	 *  disk count once, and a volume on an unknown disk adds nothing.
+	 */
 	min_volume_count?: number | null,
-	/**  Maximum number of distinct volumes the content can exist on */
+	/**  Maximum number of physical disks known to hold the content, counted as `min_volume_count` */
 	max_volume_count?: number | null,
 };
 
@@ -5335,6 +5397,13 @@ export type UniqueToLocationOutput = {
 	total_count: number,
 	/**  Total size of every unique file in bytes, before `limit` */
 	total_size: number,
+	/**
+	 *  Files of the location without a content hash. They are not in `unique_files`, because
+	 *  nothing can tell whether a copy exists elsewhere.
+	 */
+	unhashed_count: number,
+	/**  Size of the files without a content hash in bytes */
+	unhashed_size: number,
 };
 
 /**  A partition, or a whole disk with a filesystem, that could be mounted and is not. */
@@ -5680,6 +5749,13 @@ export type Volume = {
 	mount_type: MountType,
 	/**  Disk type (SSD, HDD, etc.) */
 	disk_type?: DiskType,
+	/**
+	 *  Digest that names the physical disk holding this volume.
+	 * 
+	 *  Two volumes with the same value are on one disk, in whichever computer it is plugged.
+	 *  None means unknown, which is not evidence that the volume has a disk of its own.
+	 */
+	physical_disk?: string | null,
 	/**  Filesystem type */
 	file_system?: FileSystem,
 	/**  Total capacity in bytes */
@@ -5820,16 +5896,37 @@ export type VolumeRedundancySummary = {
 	volume_uuid: string,
 	/**  Display name of the volume */
 	display_name?: string | null,
+	/**  Whether files on the volume can be read now, as far as this device can tell */
+	is_online: boolean,
+	/**  When the volume was last seen, which dates the numbers of a disconnected one */
+	last_seen_at: string,
+	/**
+	 *  Physical disk that holds the volume. Volumes with the same value share one disk; None
+	 *  means that the disk is unknown.
+	 */
+	physical_disk?: string | null,
 	/**  Total bytes of file content on this volume (deduplicated within volume) */
 	total_bytes: number,
-	/**  Bytes of content unique to this volume (at risk if volume is lost) */
+	/**  Bytes of content that only one physical disk holds */
 	at_risk_bytes: number,
-	/**  Number of files whose content only exists on this volume */
+	/**  Number of files whose content only one physical disk holds */
 	at_risk_file_count: number,
-	/**  Bytes of content that also exists on at least one other volume */
+	/**  Bytes of content on at least two physical disks that are connected */
 	redundant_bytes: number,
-	/**  Number of files whose content exists on other volumes too */
+	/**  Number of files whose content is on at least two physical disks that are connected */
 	redundant_file_count: number,
+	/**  Bytes of content whose second physical disk is disconnected */
+	offline_copy_bytes: number,
+	/**  Number of files whose content has its second physical disk disconnected */
+	offline_copy_file_count: number,
+	/**  Bytes of content on several volumes whose physical disks are not all known */
+	unknown_disk_bytes: number,
+	/**  Number of files whose content is on several volumes with an unknown physical disk */
+	unknown_disk_file_count: number,
+	/**  Bytes of files without a content hash, each counted on its own */
+	unhashed_bytes: number,
+	/**  Number of files without a content hash, empty files included */
+	unhashed_file_count: number,
 	/**  Total number of files on this volume */
 	total_file_count: number,
 };

@@ -38,6 +38,17 @@ async fn create_library(dir: &TempDir) -> Database {
 	db
 }
 
+/// Takes back `migration` and every one after it.
+async fn revert(db: &Database, migration: &str) {
+	let migrations = Migrator::migrations();
+	let position = migrations
+		.iter()
+		.position(|candidate| candidate.name() == migration)
+		.unwrap_or_else(|| panic!("Migration {migration} must exist"));
+	let steps = u32::try_from(migrations.len() - position).unwrap();
+	Migrator::down(db.conn(), Some(steps)).await.unwrap();
+}
+
 async fn migrate_until(db: &Database, next_migration: &str) {
 	let steps = Migrator::migrations()
 		.iter()
@@ -48,17 +59,6 @@ async fn migrate_until(db: &Database, next_migration: &str) {
 		.await
 		.unwrap();
 	tx.commit().await.unwrap();
-}
-
-/// Undoes a migration and every later one.
-async fn undo_from(db: &Database, migration: &str) {
-	let migrations = Migrator::migrations();
-	let position = migrations
-		.iter()
-		.position(|entry| entry.name() == migration)
-		.unwrap_or_else(|| panic!("Migration {migration} must exist"));
-	let steps = u32::try_from(migrations.len() - position).unwrap();
-	Migrator::down(db.conn(), Some(steps)).await.unwrap();
 }
 
 #[tokio::test]
@@ -219,7 +219,7 @@ async fn existing_sidecar_copies_start_without_a_recipe() {
 	assert_eq!((row.has, row.size, row.recipe), (true, Some(2048), None));
 	assert_foreign_keys_clean(db.conn()).await;
 
-	undo_from(&db, "m20261226_000002_add_sidecar_recipe").await;
+	revert(&db, "m20261226_000002_add_sidecar_recipe").await;
 	let schema = SchemaManager::new(db.conn());
 	assert!(!schema
 		.has_column("sidecar_availability", "recipe")
@@ -283,6 +283,10 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 		]
 	);
 	assert!(volumes.iter().all(|row| row.disk_type.is_none()));
+	assert!(
+		volumes.iter().all(|row| row.physical_disk.is_none()),
+		"an existing library has no evidence of which disk holds a volume"
+	);
 	let locations = location::Entity::find().all(db.conn()).await.unwrap();
 	assert_eq!(
 		locations
@@ -297,10 +301,65 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 	assert!(locations.iter().all(|row| row.logical_class.is_none()));
 	assert_foreign_keys_clean(db.conn()).await;
 
-	undo_from(&db, "m20261226_000001_add_storage_classes").await;
+	revert(&db, "m20261226_000001_add_storage_classes").await;
 	let schema = SchemaManager::new(db.conn());
 	assert!(!schema.has_column("volumes", "disk_type").await.unwrap());
 	assert_eq!(rows_as_text(&db).await, before);
+}
+
+/// An upgrade knows nothing about the disks of a location yet, and must not hide it.
+#[tokio::test]
+async fn the_disks_of_a_location_start_unknown_and_there() {
+	const NAME: &str = "m20261227_000001_location_disk_presence";
+	let dir = TempDir::new().unwrap();
+	let db = Database::create(&dir.path().join("library.db"))
+		.await
+		.unwrap();
+	migrate_until(&db, NAME).await;
+	let schema = SchemaManager::new(db.conn());
+	let columns = ["mounts", "available"];
+	for column in columns {
+		assert!(!schema
+			.has_column("location_watcher_state", column)
+			.await
+			.unwrap());
+	}
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
+			  is_online, last_seen_at, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000d1', 'Studio', 'studio', 'Linux', '[]', '{}',
+			  1, '2026-12-01T00:00:00Z', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+			 INSERT INTO locations (id, uuid, device_id, name, index_mode, scan_state,
+			  total_file_count, total_byte_size, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000b1', 1, 'USB', 'deep', 'completed',
+			  12, 4096, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');",
+		)
+		.await
+		.unwrap();
+
+	db.migrate().await.unwrap();
+	let row = db
+		.conn()
+		.query_one_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"SELECT mounts, available FROM location_watcher_state WHERE location_id=1",
+		))
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(row.try_get_by_index::<Option<String>>(0).unwrap(), None);
+	assert!(row.try_get_by_index::<bool>(1).unwrap());
+
+	revert(&db, NAME).await;
+	let schema = SchemaManager::new(db.conn());
+	for column in columns {
+		assert!(!schema
+			.has_column("location_watcher_state", column)
+			.await
+			.unwrap());
+	}
+	assert!(schema.has_table("location_watcher_state").await.unwrap());
 }
 
 /// The columns that volumes and locations had before the storage classes.

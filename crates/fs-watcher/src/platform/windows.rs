@@ -101,6 +101,7 @@ impl EventHandler for WindowsHandler {
 				*pending = Some((path, Instant::now()));
 				Ok(vec![])
 			}
+			RawEventKind::Unmount => Ok(vec![FsEvent::unmount(path)]),
 			RawEventKind::Modify => {
 				// Buffer modifications for stabilization
 				let mut updates = self.pending_updates.write().await;

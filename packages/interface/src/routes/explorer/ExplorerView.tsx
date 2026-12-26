@@ -75,12 +75,19 @@ export function ExplorerView() {
 		operationalPath,
 		setFolderFilter,
 		searchFilters,
+		setSearchPage,
  unfilteredFileCount,
 		listedFiles
 	} = useExplorer();
 
 	const {isVirtualView} = useVirtualListing();
-	const {error: listingError, isLoading: listingLoading} = useExplorerFiles();
+	const {
+		error: listingError,
+		isLoading: listingLoading,
+		hasMore,
+		page = 0,
+		totalFound
+	} = useExplorerFiles();
 	// A slow listing (a cloud folder) must not look like an empty folder.
 	const showListingLoading =
 		listingLoading &&
@@ -530,6 +537,8 @@ export function ExplorerView() {
 						/>
 					)}
 				<div
+					// A new page starts at its top.
+					key={mode.type === 'filtered' ? page : undefined}
 					className={clsx(
 						'flex-1',
 						viewMode === 'size'
@@ -583,6 +592,36 @@ export function ExplorerView() {
 						)}
 					</>
 				</div>
+				{mode.type === 'filtered' && (page > 0 || hasMore) && (
+					<nav
+						aria-label={t('pagination.filePages')}
+						className="text-ink flex items-center justify-center gap-3 p-2 text-sm"
+					>
+						<button
+							type="button"
+							disabled={page === 0 || listingLoading}
+							onClick={() => setSearchPage(page - 1)}
+						>
+							{t('pagination.previous')}
+						</button>
+						<span>{t('pagination.page', {count: page + 1})}</span>
+						{totalFound !== undefined && (
+							<span className="text-ink-dull">
+								{t('pagination.totalFiles', {
+									count: totalFound,
+									formattedCount: totalFound.toLocaleString()
+								})}
+							</span>
+						)}
+						<button
+							type="button"
+							disabled={!hasMore || listingLoading}
+							onClick={() => setSearchPage(page + 1)}
+						>
+							{t('pagination.next')}
+						</button>
+					</nav>
+				)}
 				{terminal.visible && (
 					<Suspense fallback={null}>
 						<TerminalPanel

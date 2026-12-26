@@ -227,6 +227,14 @@ impl ChangeDetector {
 			.collect()
 	}
 
+	/// Stops the matching entries from being recognized as the old name of a moved file.
+	///
+	/// A disk that is away makes its files look moved: their paths are missing, and another
+	/// filesystem can hand their inode numbers to unrelated new files.
+	pub(crate) fn never_moved(&mut self, matches: impl Fn(&Path) -> bool) {
+		self.inode_to_path.retain(|_, path| !matches(path));
+	}
+
 	/// Check if an entry has been modified
 	fn is_modified(&self, db_entry: &DatabaseEntry, metadata: &std::fs::Metadata) -> bool {
 		// Check size first (fast)
@@ -274,13 +282,16 @@ impl ChangeDetector {
 		self.path_to_entry.len()
 	}
 
-	/// Check if a path exists with caching to reduce filesystem calls
+	/// Check if a path exists with caching to reduce filesystem calls.
+	/// A path that cannot be read counts as existing: it is not known to be gone.
 	fn path_exists_cached(&mut self, path: &Path) -> bool {
 		if let Some(&cached_result) = self.existence_cache.get(path) {
 			return cached_result;
 		}
 
-		let exists = path.exists();
+		let exists = !path
+			.symlink_metadata()
+			.is_err_and(|error| super::handler::is_missing(&error));
 		self.existence_cache.insert(path.to_path_buf(), exists);
 		exists
 	}
@@ -312,6 +323,42 @@ mod tests {
 			Some(Change::New(path)) => assert_eq!(path, new_path),
 			_ => panic!("Expected new file detection"),
 		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_file_with_the_inode_of_an_away_disk_is_new() {
+		let dir = tempfile::tempdir().unwrap();
+		let new = dir.path().join("new.txt");
+		std::fs::write(&new, "x").unwrap();
+		let metadata = std::fs::metadata(&new).unwrap();
+		let old = dir.path().join("usb/photo.txt");
+		let detector = || {
+			let mut detector = ChangeDetector::new();
+			let entry = DatabaseEntry {
+				id: 7,
+				path: old.clone(),
+				kind: EntryKind::File,
+				size: 1,
+				modified: None,
+				inode: Some(12),
+			};
+			detector.path_to_entry.insert(old.clone(), entry);
+			detector.inode_to_path.insert(12, old.clone());
+			detector
+		};
+
+		let mut there = detector();
+		assert!(matches!(
+			there.check_path(&new, &metadata, Some(12)),
+			Some(Change::Moved { entry_id: 7, .. })
+		));
+		let mut away = detector();
+		away.never_moved(|path| path.starts_with(dir.path().join("usb")));
+		assert!(matches!(
+			away.check_path(&new, &metadata, Some(12)),
+			Some(Change::New(_))
+		));
 	}
 
 	#[test]

@@ -1,8 +1,8 @@
 //! Redundancy CLI domain
 //!
-//! Commands for inspecting data redundancy across volumes:
-//! - `summary` — per-volume at-risk vs redundant breakdown + replication score
-//! - `at-risk` — list files whose content lives on only one volume
+//! Commands for inspecting data redundancy across physical disks:
+//! - `summary` — bytes and files by redundancy status, per volume, and the replication score
+//! - `at-risk` — list the files of one status, by default those that only one disk holds
 //! - `compare` — diff two volumes (unique-to-A, unique-to-B, shared)
 
 mod args;
@@ -29,7 +29,7 @@ use self::args::*;
 pub enum RedundancyCmd {
 	/// Show redundancy summary (replication score + per-volume breakdown)
 	Summary(SummaryArgs),
-	/// List at-risk files (content that only lives on one volume)
+	/// List at-risk files (content that only one physical disk holds) or another status
 	AtRisk(AtRiskArgs),
 	/// Compare two volumes (unique-to-A, unique-to-B, or shared)
 	Compare(CompareArgs),
@@ -59,8 +59,8 @@ async fn run_at_risk(ctx: &Context, args: AtRiskArgs) -> Result<()> {
 		scope: SearchScope::Library,
 		mode: SearchMode::Fast,
 		filters: SearchFilters {
-			at_risk: Some(!args.redundant),
-			on_volumes: args.volume.map(|v| vec![v]),
+			redundancy: Some(vec![args.status().into()]),
+			volumes: args.volume.map(|v| vec![v]),
 			..Default::default()
 		},
 		sort: SortOptions {
@@ -74,11 +74,7 @@ async fn run_at_risk(ctx: &Context, args: AtRiskArgs) -> Result<()> {
 	};
 
 	let out: FileSearchOutput = execute_query!(ctx, input);
-	let label = if args.redundant {
-		"redundant"
-	} else {
-		"at-risk"
-	};
+	let label = args.status().label();
 
 	print_output!(ctx, &out, |o: &FileSearchOutput| {
 		render_file_list(o, label);
@@ -87,25 +83,20 @@ async fn run_at_risk(ctx: &Context, args: AtRiskArgs) -> Result<()> {
 }
 
 async fn run_compare(ctx: &Context, args: CompareArgs) -> Result<()> {
-	let (on, not_on, min_count, label) = match args.mode {
+	// The files listed are those stored on the volumes named by the mode. A third volume can hold
+	// the same content, but it is not part of the comparison.
+	let (stored_on, not_on, label) = match args.mode {
 		CompareMode::UniqueA => (
-			Some(vec![args.volume_a]),
+			vec![args.volume_a],
 			Some(vec![args.volume_b]),
-			None,
 			"unique to A",
 		),
 		CompareMode::UniqueB => (
-			Some(vec![args.volume_b]),
+			vec![args.volume_b],
 			Some(vec![args.volume_a]),
-			None,
 			"unique to B",
 		),
-		CompareMode::Shared => (
-			Some(vec![args.volume_a, args.volume_b]),
-			None,
-			Some(2u32),
-			"shared",
-		),
+		CompareMode::Shared => (vec![args.volume_a, args.volume_b], None, "shared"),
 	};
 
 	let input = FileSearchInput {
@@ -113,9 +104,9 @@ async fn run_compare(ctx: &Context, args: CompareArgs) -> Result<()> {
 		scope: SearchScope::Library,
 		mode: SearchMode::Fast,
 		filters: SearchFilters {
-			on_volumes: on,
+			volumes: Some(stored_on.clone()),
+			on_volumes: Some(stored_on),
 			not_on_volumes: not_on,
-			min_volume_count: min_count,
 			..Default::default()
 		},
 		sort: SortOptions {
@@ -152,28 +143,49 @@ fn render_summary(o: &RedundancySummaryOutput) {
 		Cell::new("Unique content"),
 		Cell::new(format_bytes_i64(totals.total_unique_content_bytes)),
 	]);
-	overview.add_row(vec![
-		Cell::new("At risk"),
-		Cell::new(format!(
-			"{} ({})",
-			format_bytes_i64(totals.total_at_risk_bytes),
-			percent_of(
-				totals.total_at_risk_bytes,
-				totals.total_unique_content_bytes
-			),
-		)),
-	]);
-	overview.add_row(vec![
-		Cell::new("Redundant"),
-		Cell::new(format!(
-			"{} ({})",
-			format_bytes_i64(totals.total_redundant_bytes),
-			percent_of(
-				totals.total_redundant_bytes,
-				totals.total_unique_content_bytes
-			),
-		)),
-	]);
+	let every_byte = totals.total_unique_content_bytes + totals.total_unhashed_bytes;
+	for (name, bytes, files) in [
+		(
+			"At risk",
+			totals.total_at_risk_bytes,
+			totals.at_risk_file_count,
+		),
+		(
+			"Redundant",
+			totals.total_redundant_bytes,
+			totals.redundant_file_count,
+		),
+		(
+			"Second copy offline",
+			totals.total_offline_copy_bytes,
+			totals.offline_copy_file_count,
+		),
+		(
+			"Disk unknown",
+			totals.total_unknown_disk_bytes,
+			totals.unknown_disk_file_count,
+		),
+		(
+			"No content hash",
+			totals.total_unhashed_bytes,
+			totals.unhashed_file_count,
+		),
+	] {
+		overview.add_row(vec![
+			Cell::new(name),
+			Cell::new(format!(
+				"{} ({}), {files} files",
+				format_bytes_i64(bytes),
+				percent_of(bytes, every_byte),
+			)),
+		]);
+	}
+	if totals.files_without_volume > 0 {
+		overview.add_row(vec![
+			Cell::new("Volume removed"),
+			Cell::new(format!("{} files", totals.files_without_volume)),
+		]);
+	}
 	overview.add_row(vec![
 		Cell::new("Replication score"),
 		Cell::new(format!(
@@ -193,51 +205,59 @@ fn render_summary(o: &RedundancySummaryOutput) {
 
 	let mut table = Table::new();
 	table.load_style(UTF8_BORDERS_ONLY);
-	table.set_header(vec![
-		Cell::new("Volume").add_attribute(Attribute::Bold),
-		Cell::new("Total").add_attribute(Attribute::Bold),
-		Cell::new("At-Risk").add_attribute(Attribute::Bold),
-		Cell::new("Redundant").add_attribute(Attribute::Bold),
-		Cell::new("Files").add_attribute(Attribute::Bold),
-	]);
+	table.set_header(
+		[
+			"Volume",
+			"Total",
+			"At-Risk",
+			"Redundant",
+			"Offline copy",
+			"Disk unknown",
+			"No hash",
+			"Files",
+		]
+		.map(|title| Cell::new(title).add_attribute(Attribute::Bold)),
+	);
 
 	for v in &o.volumes {
-		let name = v
+		let mut name = v
 			.display_name
-			.as_deref()
-			.map(|n| n.to_string())
+			.clone()
 			.unwrap_or_else(|| v.volume_uuid.to_string());
+		if !v.is_online {
+			name.push_str(" (offline)");
+		}
 
-		let at_risk = format!(
-			"{} ({})",
-			format_bytes_i64(v.at_risk_bytes),
-			percent_of(v.at_risk_bytes, v.total_bytes),
-		);
-		let redundant = format!(
-			"{} ({})",
-			format_bytes_i64(v.redundant_bytes),
-			percent_of(v.redundant_bytes, v.total_bytes),
-		);
-		let files = format!(
+		let mut row = vec![Cell::new(name), Cell::new(format_bytes_i64(v.total_bytes))];
+		for bytes in [
+			v.at_risk_bytes,
+			v.redundant_bytes,
+			v.offline_copy_bytes,
+			v.unknown_disk_bytes,
+			v.unhashed_bytes,
+		] {
+			row.push(Cell::new(format!(
+				"{} ({})",
+				format_bytes_i64(bytes),
+				percent_of(bytes, v.total_bytes),
+			)));
+		}
+		row.push(Cell::new(format!(
 			"{} ({} at-risk / {} redundant)",
 			v.total_file_count, v.at_risk_file_count, v.redundant_file_count
-		);
+		)));
+		table.add_row(row);
 
-		table.add_row(vec![
-			Cell::new(name),
-			Cell::new(format_bytes_i64(v.total_bytes)),
-			Cell::new(at_risk),
-			Cell::new(redundant),
-			Cell::new(files),
-		]);
-
-		// UUID on a subline for precision
+		// UUID on a subline for precision, with the disk to spot volumes that share one
+		let disk = v
+			.physical_disk
+			.as_deref()
+			.map_or("unknown disk".to_string(), |disk| {
+				format!("disk {}", disk.chars().take(8).collect::<String>())
+			});
 		table.add_row(vec![
 			Cell::new(format!("  {}", v.volume_uuid)),
-			Cell::new(""),
-			Cell::new(""),
-			Cell::new(""),
-			Cell::new(""),
+			Cell::new(disk),
 		]);
 	}
 
