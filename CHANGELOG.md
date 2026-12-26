@@ -21,6 +21,7 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 - The sidebar shows the folder you are in when it was created right after thousands of files changed. It used to stay out of the tree until you reloaded the window.
 - The photos in the Media view no longer overlap after you resize the window, you can scroll to the last row, and the same photos stay in view (#803).
 - A failed or interrupted source sync no longer counts as a refresh, shows a wrong item count or leaves the source syncing forever (#813).
+- The desktop app finds video proxies, OCR text, embeddings and 3D splats at the right path, a canceled video proxy no longer leaves a broken file, and previews from the web server stay out of shared caches (#815).
 
 ## 3.18.0 — 2026-12-24
 

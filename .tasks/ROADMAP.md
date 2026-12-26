@@ -55,7 +55,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M6 — Independent copies and storage policy | Next | 1 | 0 | 7 | 13% |
 | M7 — Recovery, privacy and controlled sharing | Next | 1 | 0 | 18 | 5% |
 | M8 — Storage providers and source imports | Later | 1 | 0 | 39 | 3% |
-| M9 — Derivatives, extensions and local assistance | Later | 0 | 0 | 16 | 0% |
+| M9 — Derivatives, extensions and local assistance | Later | 1 | 0 | 15 | 6% |
 | M10 — Wingdrop between all paired devices | Now | 9 | 1 | 8 | 50% |
 | M11 — Brand, themes and customization | Now | 15 | 0 | 0 | 100% |
 
@@ -78,7 +78,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S15](sprints/S15.md) | 2027-04-01 to 2027-04-14 | 0/17 | 0 | 0% |
 | [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | 0/13 | 0 | 0% |
 | [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | 0/10 | 0 | 0% |
-| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 0/16 | 0 | 0% |
+| [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 1/16 | 0 | 6% |
 | [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 1/17 | 0 | 6% |
 <!-- board:end progress -->
 
