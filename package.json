@@ -35,7 +35,7 @@
     "@types/node": ">18.18.x",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "react-hook-form": "^7.93.0",
+    "react-hook-form": "^7.94.0",
     "@contentlayer/cli": "=0.3.4",
     "tailwindcss-animate": "=1.0.7",
     "@sinclair/typebox": "^0.34.52",
