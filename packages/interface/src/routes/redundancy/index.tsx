@@ -19,7 +19,7 @@ export function RedundancyDashboard() {
 	const { t } = useTranslation("navigation");
 	const navigate = useNavigate();
 
-	const { data, isLoading } = useLibraryQuery({
+	const { data, error } = useLibraryQuery({
 		type: "redundancy.summary",
 		input: {},
 	});
@@ -48,7 +48,7 @@ export function RedundancyDashboard() {
 		[t],
 	);
 
-	if (isLoading || !data) {
+	if (!data) {
 		return (
 			<>
 				<TopBarPortal
@@ -62,8 +62,13 @@ export function RedundancyDashboard() {
 						</TopBarItem>
 					}
 				/>
-				<div className="flex h-full items-center justify-center text-ink-dull">
-					{t("redundancy.loading")}
+				<div
+					className="flex h-full items-center justify-center text-ink-dull"
+					role={error ? "alert" : "status"}
+				>
+					{error
+						? t("redundancy.loadFailed", { error: error.message })
+						: t("redundancy.loading")}
 				</div>
 			</>
 		);

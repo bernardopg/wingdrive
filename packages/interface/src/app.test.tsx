@@ -12,6 +12,7 @@ import type {
 import {allByRole, button, byText, cleanup, click, fileFixture, run, waitFor, waitForText} from './__tests__/harness';
 import {mountApp, wingLayoutFixture} from './__tests__/appHarness';
 import {deviceFixture, locationFixture} from './__tests__/fixtures';
+import {deriveTitleFromPath} from './components/TabManager/deriveTitle';
 import type {Platform} from './contexts/PlatformContext';
 
 afterEach(cleanup);
@@ -264,6 +265,7 @@ describe('redundancy', () => {
 		await waitForText('tax return');
 		expect(app.url()).toBe('/redundancy/at-risk?status=OfflineCopy');
 		expect(app.text()).toContain('Files with an Offline Copy');
+		expect(deriveTitleFromPath('/redundancy/at-risk', '?status=OfflineCopy')).toBe('Files with an Offline Copy');
 		expect(searches(app).at(-1)?.filters).toEqual({redundancy: ['OfflineCopy'], volumes: null});
 
 		await click(button('Back to Redundancy'));
@@ -275,6 +277,19 @@ describe('redundancy', () => {
 			'the files stored on that volume and not their copies elsewhere'
 		);
 		expect(searches(app).at(-1)?.filters).toEqual({redundancy: ['Unhashed'], volumes: ['volume-root']});
+	});
+
+	test('a failed summary says so instead of loading forever', async () => {
+		const app = await mountApp({
+			url: '/redundancy',
+			answers: {
+				'query:redundancy.summary': () => {
+					throw new Error('the library is locked');
+				}
+			}
+		});
+		await waitForText('Could not load redundancy data: ');
+		expect(app.text()).toContain('the library is locked');
 	});
 
 	test('an address from before the statuses keeps its meaning', async () => {

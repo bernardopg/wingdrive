@@ -331,6 +331,7 @@
 	"redundancy": {
 		"title": "Redundancy",
 		"loading": "Loading redundancy data...",
+		"loadFailed": "Could not load redundancy data: {{error}}",
 		"score": "Replication Score",
 		"uniqueContentTotal": "unique content total",
 		"atRiskFileCount_one": "{{formattedCount}} file at risk",

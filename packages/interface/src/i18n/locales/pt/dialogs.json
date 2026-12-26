@@ -165,7 +165,6 @@
 			"jobs": "Tarefas",
 			"daemon": "Daemon",
 			"redundancy": "Redundância",
-			"atRisk": "Arquivos em risco",
 			"compare": "Comparar volumes",
 			"trash": "Lixeira",
 			"wingbot": "Wingbot"

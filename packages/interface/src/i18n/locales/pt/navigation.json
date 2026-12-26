@@ -331,6 +331,7 @@
 	"redundancy": {
 		"title": "Redundância",
 		"loading": "Carregando dados de redundância...",
+		"loadFailed": "Não foi possível carregar os dados de redundância: {{error}}",
 		"score": "Pontuação de replicação",
 		"uniqueContentTotal": "conteúdo exclusivo total",
 		"atRiskFileCount_one": "{{formattedCount}} arquivo em risco",
