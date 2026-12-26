@@ -165,7 +165,6 @@
 			"jobs": "Jobs",
 			"daemon": "Daemon",
 			"redundancy": "Redundancy",
-			"atRisk": "At-Risk Files",
 			"compare": "Compare Volumes",
 			"trash": "Trash",
 			"wingbot": "Wingbot"

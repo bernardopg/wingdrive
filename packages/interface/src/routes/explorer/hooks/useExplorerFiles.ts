@@ -23,6 +23,8 @@ import { useStickyError } from "./useStickyError";
 import { useVirtualListing } from "./useVirtualListing";
 
 const RECENTS_PAGE_SIZE = 100;
+/** The most files the daemon returns for one page. */
+const FILTERED_PAGE_SIZE = 1000;
 
 export type FileSource =
 	"search" | "virtual" | "directory" | "recents" | "filtered" | "tag";
@@ -36,7 +38,7 @@ export interface ExplorerFilesResult {
 	page?: number;
 	/** The chosen search scope had no folder to search under, so the whole library was searched. */
 	searchScopeFallback?: boolean;
-	/** Match count of a search before pagination. */
+	/** Match count of a search or a filtered view before pagination. */
 	totalFound?: number;
 	searchPending?: boolean;
 	/** Search facets over the whole match set, for the refinement pills. */
@@ -145,14 +147,14 @@ export function useExplorerFiles(): ExplorerFilesResult {
 			mode: "Fast",
 			sort: {
 				field: searchSortField,
-				direction: "Desc",
+				direction: sortDirection,
 			},
 			pagination: {
-				limit: 1000,
-				offset: 0,
+				limit: FILTERED_PAGE_SIZE,
+				offset: searchPage * FILTERED_PAGE_SIZE,
 			},
 		};
-	}, [isFilteredMode, mode, sortBy]);
+	}, [isFilteredMode, mode, sortBy, sortDirection, searchPage]);
 
 	// Build recents query input
 	const recentsQueryInput = useMemo<FileSearchInput | null>(() => {
@@ -227,7 +229,8 @@ export function useExplorerFiles(): ExplorerFilesResult {
 			refetchOnResourceChange:
 				isFilteredMode &&
 				mode.type === "filtered" &&
-				mode.filters.favorite === true,
+				// Whether a file belongs here depends on other files too, such as its copies.
+				(mode.filters.favorite === true || !!mode.filters.redundancy || !!mode.filters.volumes),
 			enabled: isFilteredMode && !!filteredQueryInput,
 		},
 	);
@@ -434,6 +437,9 @@ export function useExplorerFiles(): ExplorerFilesResult {
 	const searchOutput = isSearchMode
 		? (searchQuery.data as FileSearchOutput | undefined)
 		: undefined;
+	const filteredOutput = isFilteredMode
+		? (filteredQuery.data as FileSearchOutput | undefined)
+		: undefined;
 
 	return {
 		files,
@@ -441,7 +447,11 @@ export function useExplorerFiles(): ExplorerFilesResult {
 		error,
 		source,
 		searchPending: isSearchMode && searchQuery.isFetching,
-		totalFound: searchOutput && !searchQuery.isFetching ? Number(searchOutput.total_found) : undefined,
+		totalFound: filteredOutput
+			? Number(filteredOutput.total_found)
+			: searchOutput && !searchQuery.isFetching
+				? Number(searchOutput.total_found)
+				: undefined,
 		facets: searchQuery.isFetching ? undefined : searchOutput?.facets,
 		vcsStatus:
 			source === "directory"
@@ -451,8 +461,8 @@ export function useExplorerFiles(): ExplorerFilesResult {
 			? ((recentsQuery.data as FileSearchOutput | undefined)?.files.length ?? 0) > RECENTS_PAGE_SIZE
 			: isSearchMode
 				? ((searchQuery.data as FileSearchOutput | undefined)?.files.length ?? 0) > SEARCH_PAGE_SIZE
-				: false,
-		page: isRecentsMode ? recentsPage : isSearchMode ? searchPage : undefined,
+				: Number(filteredOutput?.total_found ?? 0) > (searchPage + 1) * FILTERED_PAGE_SIZE,
+		page: isRecentsMode ? recentsPage : isSearchMode || isFilteredMode ? searchPage : undefined,
 		searchScopeFallback:
 			isSearchMode && mode.type === "search"
 				? (mode.scope === "folder" && !searchPath) ||

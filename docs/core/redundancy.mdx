@@ -1,0 +1,144 @@
+---
+title: Redundancy
+sidebarTitle: Redundancy
+---
+
+Redundancy answers one question: if a disk fails, which files are gone? WingDrive counts a copy as one physical disk that holds the content. Two paths on a volume are one copy, and so are two partitions of a disk.
+
+The definition lives in `core/src/ops/redundancy/copies.rs`. The summary, the search filters, the dashboard and the CLI all use it, so a number and the list of files behind it cannot disagree.
+
+## Status of a file
+
+Every indexed file on a tracked volume has one status:
+
+| Status | Meaning |
+| --- | --- |
+| `Redundant` | The content is on two or more known physical disks that are connected now |
+| `OfflineCopy` | The content is on two or more known physical disks, but fewer than two are connected now |
+| `UnknownDisk` | The content is on two or more volumes, and the physical disk of at least one is unknown |
+| `AtRisk` | Every copy on record is on one physical disk, or on one volume |
+| `Unhashed` | The file has no content hash, so nothing can find its copies |
+
+Only `Redundant` counts as protected. The others say what is missing: another disk, a connection, an identity or a hash.
+
+A few cases that are easy to get wrong:
+
+- **An empty file** never gets a content hash, so it stays `Unhashed`. It adds no bytes.
+- **A volume that was removed from the library** leaves its entries in the index. They count as no copy and appear only in `files_without_volume`.
+- **A hidden volume**, such as a system mount with a location in it, is in the summary like any other.
+- **A volume of another device** counts as connected while the device is. A removable one never does, because the owner does not publish whether it is plugged in. A copy there stays on record and is never proof.
+
+## The physical disk
+
+`volumes.physical_disk` names the disk that holds a volume. Two volumes with the same value share a disk, even when two computers indexed it. NULL means unknown.
+
+On Linux the value is a digest of the hardware identity that the disk reports in sysfs: the serial number of an NVMe drive, the CID of a card, the WWID of a SATA or SAS disk, or the USB serial number of a stick. Partitions, LUKS and LVM resolve to the disk below them. The digest leaves the computer with the volume row, and the serial number does not.
+
+The disk stays unknown when nothing can name a single one:
+
+- RAID, and a btrfs filesystem with more than one device
+- ZFS, network shares, iSCSI and cloud volumes
+- virtual machines, where two virtual disks can be files on one real disk
+- sticks and card readers without a serial number
+- macOS, Windows, Android and iOS, which do not detect it yet
+
+`device_model` and `disk_type` do not answer this question. The first holds a device path such as `/dev/sdb1`, which moves between disks. The second is the [medium](/docs/core/volumes#disk-types), and two SSDs are as independent as an SSD and a hard disk.
+
+A device can still hide what it is. A hardware RAID controller presents each logical volume as a disk, and some USB enclosures report their own serial number instead of the disk's. The first can make one set of disks look like two. The second makes two disks look like one, which only raises a false alarm.
+
+The daemon writes the disk on the next volume check, at most 30 seconds after it starts. Until then a library from an earlier version reports `UnknownDisk` for content on several volumes.
+
+## Summary
+
+`redundancy.summary` returns the bytes and the files of each status, for the library and for each volume:
+
+```bash
+wing redundancy summary
+wing redundancy summary --volume <volume-uuid>
+```
+
+- **Bytes** count each content once per volume, and once in the library totals.
+- **File counts** are paths. The library count is the sum of the volumes, and it is also the total of the matching list.
+- **`replication_score`** is the redundant bytes over every byte, with or without a hash.
+
+With `volume_uuids`, the totals cover the files on those volumes. The status of a file still comes from the whole library.
+
+## Lists
+
+`search.files` takes the same statuses as a filter:
+
+```json
+{
+	"redundancy": ["AtRisk"],
+	"volumes": ["<volume-uuid>"]
+}
+```
+
+| Filter | Files it returns |
+| --- | --- |
+| `redundancy` | Files with one of these statuses |
+| `at_risk` | `true` for `AtRisk`, `false` for `Redundant` |
+| `volumes` | Files stored on one of these volumes |
+| `on_volumes` | Files whose content is on all of these volumes, including the copies on others |
+| `not_on_volumes` | Files whose content is on none of these volumes. A file without a hash never matches |
+| `min_volume_count`, `max_volume_count` | Files whose content is on at least, or at most, this many known physical disks, connected or not |
+
+`min_volume_count` counts what is proven. Content on one known disk and one unknown disk counts 1. Set both to the same number for an exact count.
+
+```bash
+wing redundancy at-risk
+wing redundancy at-risk --status offline-copy --volume <volume-uuid>
+wing redundancy compare <volume-a> <volume-b> --mode shared
+```
+
+`files.unique_to_location` compares locations and not disks. A copy in another folder of the same disk is enough to leave that list.
+
+## What a match proves
+
+The content hash of a large file covers [samples of it](/docs/core/indexing), not every byte. `Redundant` therefore means that the disks are different, that they are connected and that the index recorded the same hash on both. It does not mean that anyone read the second copy today. Verify a copy before you delete the original.
+
+A tool that protects a file, such as a copy to a second disk, starts from `AtRisk`. Its destination is a volume with a `physical_disk` that is known and that differs from the disk of the source. The copy counts after the destination is indexed.
+
+## Cost with 100,000 entries
+
+The test library has 95,000 files and 5,000 folders on five volumes: 5,000 files without a hash, 45,000 with one copy on record and 45,000 in pairs. Each number is 20 runs with a warm page cache, on a virtual machine with four Xeon cores at 2.1 GHz. SQLite is compiled with optimizations and the rest of the core without them. A list includes its total, the first 100 files by size and their metadata.
+
+| Query | Min | Median | Max |
+| --- | --- | --- | --- |
+| Summary | 196 ms | 219 ms | 454 ms |
+| `AtRisk`, 52,500 files, first page | 241 ms | 283 ms | 389 ms |
+| `AtRisk`, 52,500 files, from file 50,000 | 243 ms | 310 ms | 452 ms |
+| `Redundant`, 12,500 files, first page | 191 ms | 254 ms | 321 ms |
+| `Redundant`, one volume, 6,250 files | 194 ms | 250 ms | 294 ms |
+| `Unhashed`, 5,000 files, first page | 91 ms | 119 ms | 144 ms |
+
+Both plans read the copies from `idx_entries_content_volume` on `entries(content_id, volume_id)`, already grouped by content. The summary reads it twice, once for the status and once for each volume, and joins the two in memory:
+
+```text
+MATERIALIZE placed
+  SEARCH entries USING INDEX idx_entries_content_volume (content_id>?)
+  MATERIALIZE content
+    SEARCH e USING INDEX idx_entries_content_volume (content_id>?)
+  BLOOM FILTER ON content (content_id=?)
+  SEARCH content USING AUTOMATIC COVERING INDEX (content_id=?)
+MATERIALIZE unhashed
+  SEARCH entries USING INDEX idx_entries_kind (kind=?)
+```
+
+A list finds the contents with the status, then sorts their files:
+
+```text
+SEARCH entries USING INDEX idx_entries_kind (kind=?)
+LIST SUBQUERY 1
+  SEARCH e USING INDEX idx_entries_content_volume (content_id>?)
+CREATE BLOOM FILTER
+USE TEMP B-TREE FOR ORDER BY
+```
+
+No index was added. An index that also covers `kind` and `size` saved nothing in the summary and 14 to 26 % in the lists, which does not pay for writing it on each indexed file. The unary plus in the SQL matters more: without it, SQLite reads the entries by volume and sorts them.
+
+Repeat the measurement, which also prints the plans:
+
+```bash
+cargo test -p wing-core --lib redundancy::summary -- --ignored --nocapture
+```

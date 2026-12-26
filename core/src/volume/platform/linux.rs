@@ -121,6 +121,7 @@ fn parse_df_line(
 
 	let mount_type = determine_mount_type(mount_point, filesystem_device);
 	let disk_type = detect_disk_type_linux(filesystem_device)?;
+	let physical_disk = detect_physical_disk(filesystem_device);
 	let file_system = utils::parse_filesystem_type(filesystem_type);
 	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
 		crate::volume::types::VolumeType::Secondary
@@ -167,6 +168,7 @@ fn parse_df_line(
 	volume.mount_type = mount_type;
 	volume.volume_type = volume_type;
 	volume.disk_type = disk_type;
+	volume.physical_disk = physical_disk;
 	volume.file_system = file_system;
 	volume.total_capacity = total_bytes;
 	volume.available_space = available_bytes;
@@ -275,6 +277,113 @@ fn parent_block_device(name: &str) -> &str {
 		Some(disk) if disk.ends_with(|c: char| c.is_ascii_digit()) => disk,
 		_ => without_number,
 	}
+}
+
+/// Digest that names the one physical disk behind a mounted device, or `None` when no single disk
+/// can be named.
+///
+/// Names such as `/dev/sdb1` move between disks, so the digest covers the serial number that the
+/// disk reports. It is the same on every computer the disk is plugged into, and peers receive the
+/// digest instead of the serial number. A wrong answer here would count one disk as two copies,
+/// so everything that hides its hardware stays unknown.
+fn detect_physical_disk(device: &str) -> Option<String> {
+	// /dev/mapper/home and /dev/disk/by-uuid/... are links to the device sysfs knows.
+	let path = std::fs::canonicalize(device).ok()?;
+	let name = path.strip_prefix("/dev").ok()?.to_str()?;
+	physical_disk_in(std::path::Path::new("/sys"), name)
+}
+
+fn physical_disk_in(sys: &std::path::Path, device_name: &str) -> Option<String> {
+	if spans_btrfs_devices(sys, device_name) {
+		return None;
+	}
+	let hardware = disk_hardware_id(&backing_disk(&sys.join("class/block"), device_name)?)?;
+	let digest = blake3::hash(format!("physical_disk_v1:{hardware}").as_bytes());
+	Some(digest.to_hex()[..32].to_string())
+}
+
+/// Whether a btrfs filesystem on this device also stores data on other devices. The mount table
+/// names only one of them.
+fn spans_btrfs_devices(sys: &std::path::Path, device_name: &str) -> bool {
+	std::fs::read_dir(sys.join("fs/btrfs"))
+		.into_iter()
+		.flatten()
+		.flatten()
+		.map(|filesystem| filesystem.path().join("devices"))
+		.filter(|devices| devices.join(device_name).exists())
+		.any(|devices| std::fs::read_dir(devices).is_ok_and(|list| list.count() > 1))
+}
+
+/// Sysfs directory of the disk that holds a block device, below partitions, LUKS and LVM.
+///
+/// `None` when the device spans several disks, as RAID does.
+fn backing_disk(class_block: &std::path::Path, device_name: &str) -> Option<PathBuf> {
+	let mut name = device_name.to_string();
+	// A partition in LVM in LUKS on a partition needs four. The limit only stops a malformed tree.
+	for _ in 0..16 {
+		let entry = class_block.join(&name).canonicalize().ok()?;
+		let disk = if entry.join("partition").exists() {
+			entry.parent()?.to_path_buf()
+		} else {
+			entry
+		};
+		let mut below = std::fs::read_dir(disk.join("slaves"))
+			.into_iter()
+			.flatten()
+			.flatten();
+		let Some(first) = below.next() else {
+			return Some(disk);
+		};
+		if below.next().is_some() {
+			return None;
+		}
+		name = first.file_name().to_str()?.to_string();
+	}
+	None
+}
+
+/// Serial number of a disk with the bus that reported it.
+fn disk_hardware_id(disk: &std::path::Path) -> Option<String> {
+	// Two network block devices, or two virtual disks, can be files on one physical disk.
+	if sysfs_path_has(disk, "session") {
+		return None;
+	}
+	let read = |path: &std::path::Path| {
+		let value = String::from_utf8_lossy(&std::fs::read(path).ok()?)
+			.replace('\0', " ")
+			.split_whitespace()
+			.collect::<Vec<_>>()
+			.join(" ");
+		(!value.is_empty()).then_some(value)
+	};
+	let device = |attribute: &str| read(&disk.join("device").join(attribute));
+
+	let model = device("model").unwrap_or_default();
+	let maker = format!("{} {model}", device("vendor").unwrap_or_default()).to_uppercase();
+	if ["QEMU", "VBOX", "VMWARE", "VIRTUAL"]
+		.iter()
+		.any(|name| maker.contains(name))
+	{
+		return None;
+	}
+
+	if let Some(cid) = device("cid") {
+		return Some(format!("mmc:{cid}"));
+	}
+	// The namespaces of one NVMe drive have different WWIDs, so the drive is named by its serial.
+	if let Some(serial) = device("serial") {
+		return Some(format!("nvme:{model}:{serial}"));
+	}
+	if let Some(wwid) = device("wwid") {
+		return Some(format!("scsi:{wwid}"));
+	}
+	// USB sticks often answer only at the USB level. Above the stick is its hub, whose serial
+	// number names no disk.
+	let path = disk.canonicalize().ok()?;
+	let usb = path.ancestors().find(|p| p.join("idVendor").exists())?;
+	let [vendor, product, serial] =
+		["idVendor", "idProduct", "serial"].map(|attribute| read(&usb.join(attribute)));
+	Some(format!("usb:{}:{}:{}", vendor?, product?, serial?))
 }
 
 // USB hard disks often report removable=0. Their sysfs path still identifies the bus.
@@ -403,6 +512,7 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 
 	let mount_type = determine_mount_type(&mount.mount_point, &mount.device);
 	let disk_type = detect_disk_type_linux(&mount.device)?;
+	let physical_disk = detect_physical_disk(&mount.device);
 	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
 		crate::volume::types::VolumeType::Secondary
 	} else {
@@ -445,6 +555,7 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 	volume.mount_type = mount_type;
 	volume.volume_type = volume_type;
 	volume.disk_type = disk_type;
+	volume.physical_disk = physical_disk;
 	volume.file_system = file_system;
 	volume.total_capacity = mount.total_bytes;
 	volume.available_space = mount.available_bytes;
@@ -652,6 +763,172 @@ mod tests {
 		assert_eq!(detect_disk_type_in(&block, "/dev/vda1"), DiskType::Unknown);
 		assert_eq!(detect_disk_type_in(&block, "/dev/loop3"), DiskType::Unknown);
 		assert_eq!(detect_disk_type_in(&block, "/dev/sda1"), DiskType::HDD);
+	}
+
+	/// A sysfs tree with the block devices of several computers.
+	struct FakeSys(tempfile::TempDir);
+
+	impl FakeSys {
+		fn new() -> Self {
+			let sys = Self(tempfile::tempdir().unwrap());
+			std::fs::create_dir_all(sys.0.path().join("class/block")).unwrap();
+			sys
+		}
+
+		fn write(&self, path: &str, contents: &[u8]) {
+			let path = self.0.path().join("devices").join(path);
+			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+			std::fs::write(path, contents).unwrap();
+		}
+
+		/// Add `<bus>/block/<name>` with the attributes that its disk reports.
+		fn disk(&self, bus: &str, name: &str, attributes: &[(&str, &str)]) {
+			let path = format!("{bus}/block/{name}");
+			self.write(&format!("{path}/size"), b"1");
+			for (attribute, value) in attributes {
+				self.write(&format!("{path}/device/{attribute}"), value.as_bytes());
+			}
+			self.link(&path, name);
+		}
+
+		fn partition(&self, bus: &str, disk: &str, name: &str) {
+			let path = format!("{bus}/block/{disk}/{name}");
+			self.write(&format!("{path}/partition"), b"1\n");
+			self.link(&path, name);
+		}
+
+		/// Add a mapper or RAID device on top of other block devices.
+		fn stacked(&self, name: &str, below: &[&str]) {
+			let path = format!("virtual/block/{name}");
+			self.write(&format!("{path}/size"), b"1");
+			for device in below {
+				self.write(&format!("{path}/slaves/{device}"), b"");
+			}
+			self.link(&path, name);
+		}
+
+		fn btrfs(&self, uuid: &str, devices: &[&str]) {
+			for device in devices {
+				let path = self.0.path().join("fs/btrfs").join(uuid).join("devices");
+				std::fs::create_dir_all(&path).unwrap();
+				std::fs::write(path.join(device), "").unwrap();
+			}
+		}
+
+		fn link(&self, device: &str, name: &str) {
+			std::os::unix::fs::symlink(
+				self.0.path().join("devices").join(device),
+				self.0.path().join("class/block").join(name),
+			)
+			.unwrap();
+		}
+
+		fn id(&self, name: &str) -> Option<String> {
+			physical_disk_in(self.0.path(), name)
+		}
+	}
+
+	#[test]
+	fn partitions_and_the_layers_above_them_share_the_disk_that_holds_them() {
+		let sys = FakeSys::new();
+		sys.disk("ata1", "sda", &[("wwid", "naa.5000c500a1b2c3d4\n")]);
+		sys.partition("ata1", "sda", "sda1");
+		sys.partition("ata1", "sda", "sda2");
+		sys.disk("ata2", "sdb", &[("wwid", "naa.5000c500ffffffff\n")]);
+		sys.partition("ata2", "sdb", "sdb1");
+		sys.stacked("dm-0", &["sda2"]);
+		sys.stacked("dm-1", &["dm-0"]);
+		sys.stacked("md0", &["sda1", "sdb1"]);
+
+		let disk = sys.id("sda1").expect("a disk with a WWID has a name");
+		assert_eq!(disk.len(), 32);
+		assert!(!disk.contains("5000c500"), "the serial number stays here");
+		for name in ["sda", "sda2", "dm-0", "dm-1"] {
+			assert_eq!(sys.id(name).as_ref(), Some(&disk), "{name}");
+		}
+		assert!(sys.id("sdb1").is_some_and(|other| other != disk));
+		assert_eq!(sys.id("md0"), None, "RAID spans two disks");
+		assert_eq!(sys.id("sdz1"), None);
+
+		sys.btrfs("one", &["sda1"]);
+		assert_eq!(sys.id("sda1").as_ref(), Some(&disk));
+		sys.btrfs("two", &["sda2", "sdb1"]);
+		assert_eq!(sys.id("sda2"), None, "the filesystem also uses sdb1");
+		assert_eq!(sys.id("sdb1"), None);
+	}
+
+	#[test]
+	fn a_disk_keeps_its_name_when_the_kernel_calls_it_something_else() {
+		let (home, office) = (FakeSys::new(), FakeSys::new());
+		home.disk("ata1", "sdb", &[("wwid", "naa.5000c500a1b2c3d4")]);
+		office.disk("ata7", "sde", &[("wwid", "naa.5000c500a1b2c3d4")]);
+		assert!(home.id("sdb").is_some());
+		assert_eq!(home.id("sdb"), office.id("sde"));
+
+		// Two namespaces of one NVMe drive, and the same drive with multipath enabled.
+		let nvme = |wwid| [("model", "Fast 1TB  "), ("serial", "S4X1 "), ("wwid", wwid)];
+		home.disk("nvme0", "nvme0n1", &nvme("eui.01"));
+		home.disk("nvme0", "nvme0n2", &nvme("eui.02"));
+		office.disk("virtual/nvme-subsys0", "nvme0n1", &nvme("eui.01"));
+		assert!(home.id("nvme0n1").is_some());
+		assert_eq!(home.id("nvme0n1"), home.id("nvme0n2"));
+		assert_eq!(home.id("nvme0n1"), office.id("nvme0n1"));
+
+		// Two cards of one model report the same serial length but never the same CID.
+		home.disk("mmc0", "mmcblk0", &[("cid", "03534453"), ("serial", "0x1")]);
+		home.disk("mmc1", "mmcblk1", &[("cid", "03534454"), ("serial", "0x1")]);
+		assert!(home.id("mmcblk0").is_some());
+		assert_ne!(home.id("mmcblk0"), home.id("mmcblk1"));
+	}
+
+	#[test]
+	fn a_usb_stick_without_a_wwid_is_named_by_its_own_serial_number() {
+		let sys = FakeSys::new();
+		for (attribute, value) in [("idVendor", "1d6b"), ("idProduct", "3"), ("serial", "hub")] {
+			sys.write(&format!("usb2/{attribute}"), value.as_bytes());
+		}
+		for (port, name, serial) in [("2-1", "sdb", Some("4C53")), ("2-2", "sdc", None)] {
+			let stick = format!("usb2/{port}");
+			sys.write(&format!("{stick}/idVendor"), b"0781");
+			sys.write(&format!("{stick}/idProduct"), b"5567");
+			if let Some(serial) = serial {
+				sys.write(&format!("{stick}/serial"), serial.as_bytes());
+			}
+			sys.disk(&stick, name, &[("model", "Cruzer Blade")]);
+		}
+		assert!(sys.id("sdb").is_some());
+		assert_eq!(sys.id("sdc"), None, "the hub's serial number is not a disk");
+	}
+
+	#[test]
+	fn a_device_that_hides_its_hardware_has_no_physical_disk() {
+		let sys = FakeSys::new();
+		sys.disk("virtio1", "vda", &[("vendor", "0x1af4")]);
+		sys.disk("virtual", "loop3", &[]);
+		sys.disk(
+			"ata1",
+			"sda",
+			&[("model", "QEMU HARDDISK"), ("wwid", "t10.ATA QEMU QM00001")],
+		);
+		sys.disk(
+			"nvme0",
+			"nvme0n1",
+			&[
+				("model", "VMware Virtual NVMe Disk"),
+				("serial", "VMWare_1"),
+			],
+		);
+		sys.disk(
+			"platform/host3/session1/target3",
+			"sdb",
+			&[("wwid", "naa.6001405")],
+		);
+		for name in ["vda", "loop3", "sda", "nvme0n1", "sdb"] {
+			assert_eq!(sys.id(name), None, "{name}");
+		}
+		for device in ["tmpfs", "//nas/share", "/dev/wing-test-none1", "/etc"] {
+			assert_eq!(detect_physical_disk(device), None, "{device}");
+		}
 	}
 
 	#[test]

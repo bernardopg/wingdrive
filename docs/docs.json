@@ -64,6 +64,7 @@
               "core/locations",
               "core/devices",
               "core/volumes",
+              "core/redundancy",
               "core/filesystems",
               "core/file-copy-operations",
               "core/tagging",

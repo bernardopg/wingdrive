@@ -356,6 +356,12 @@ pub async fn run(ctx: &Context, cmd: FileMoreCmd) -> Result<()> {
 					"{} file(s), {} bytes, exist only in this location",
 					o.total_count, o.total_size
 				);
+				if o.unhashed_count > 0 {
+					println!(
+						"{} file(s), {} bytes, have no content hash and were not compared",
+						o.unhashed_count, o.unhashed_size
+					);
+				}
 			});
 		}
 		FileMoreCmd::Kinds => {
