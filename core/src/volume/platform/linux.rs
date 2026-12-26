@@ -247,6 +247,9 @@ fn detect_disk_type_in(sys_block: &std::path::Path, device: &str) -> DiskType {
 		if let Ok(contents) = std::fs::read_to_string(rotational_path) {
 			return match contents.trim() {
 				"0" => DiskType::SSD,
+				// The kernel also answers 1 for a USB bridge that hides what is behind it, so
+				// flash drives and SSD enclosures looked like hard disks.
+				"1" if on_usb_bus(&sys_block.join(name)) => DiskType::Unknown,
 				"1" => DiskType::HDD,
 				_ => DiskType::Unknown,
 			};
@@ -279,14 +282,19 @@ fn removable_device(device: &str) -> bool {
 	};
 	let disk = std::path::Path::new("/sys/class/block").join(parent_block_device(name));
 	std::fs::read_to_string(disk.join("removable")).is_ok_and(|v| v.trim() == "1")
-		|| disk.canonicalize().is_ok_and(|path| {
-			path.iter().any(|p| {
-				p.to_str().is_some_and(|s| {
-					s.strip_prefix("usb")
-						.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-				})
+		|| on_usb_bus(&disk)
+}
+
+/// Whether the sysfs entry of a disk resolves to a device behind a USB controller.
+fn on_usb_bus(disk: &std::path::Path) -> bool {
+	disk.canonicalize().is_ok_and(|path| {
+		path.iter().any(|p| {
+			p.to_str().is_some_and(|s| {
+				s.strip_prefix("usb")
+					.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 			})
 		})
+	})
 }
 
 /// Determine mount type based on mount point and device
@@ -642,6 +650,21 @@ mod tests {
 			);
 		}
 		assert!(detect_disk_type_linux("/dev/wing-test-none1").is_ok());
+	}
+
+	#[test]
+	fn a_usb_disk_is_only_classified_when_the_kernel_knows_its_medium() {
+		let sys = tempfile::tempdir().unwrap();
+		let block = sys.path().join("block");
+		std::fs::create_dir(&block).unwrap();
+		for (disk, flag) in [("sdb", "1"), ("sdc", "0")] {
+			let device = sys.path().join("devices/usb2/2-1").join(disk);
+			std::fs::create_dir_all(device.join("queue")).unwrap();
+			std::fs::write(device.join("queue/rotational"), flag).unwrap();
+			std::os::unix::fs::symlink(&device, block.join(disk)).unwrap();
+		}
+		assert_eq!(detect_disk_type_in(&block, "/dev/sdb1"), DiskType::Unknown);
+		assert_eq!(detect_disk_type_in(&block, "/dev/sdc1"), DiskType::SSD);
 	}
 
 	#[test]

@@ -54,6 +54,44 @@ pub struct Location {
 	/// Job execution policies for this location
 	#[serde(default)]
 	pub job_policies: JobPolicies,
+
+	/// What the user wants from the data here. `None` when no class is set.
+	#[serde(default)]
+	pub logical_class: Option<LogicalClass>,
+}
+
+/// Storage intent of a location, chosen by the user.
+///
+/// It is independent of the medium the files are on
+/// ([`DiskType`](crate::domain::volume::DiskType)) and setting it moves nothing.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Type)]
+pub enum LogicalClass {
+	/// Used often: belongs on fast storage
+	Hot,
+
+	/// Used from time to time
+	Warm,
+
+	/// Kept, rarely opened: fits slow or detached storage
+	Cold,
+}
+
+impl LogicalClass {
+	/// Value for the library database and sync
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Hot => "hot",
+			Self::Warm => "warm",
+			Self::Cold => "cold",
+		}
+	}
+
+	/// Reads a stored value. A class written by a newer version reads as not set.
+	pub fn from_stored(value: &str) -> Option<Self> {
+		[Self::Hot, Self::Warm, Self::Cold]
+			.into_iter()
+			.find(|class| class.as_str() == value)
+	}
 }
 
 /// How deeply to index files in this location
@@ -137,6 +175,7 @@ impl Location {
 				".git".to_string(),         // Git
 			],
 			job_policies: JobPolicies::default(),
+			logical_class: None,
 		}
 	}
 
@@ -331,6 +370,10 @@ impl Location {
 				".git".to_string(),
 			],
 			job_policies,
+			logical_class: model
+				.logical_class
+				.as_deref()
+				.and_then(LogicalClass::from_stored),
 		}
 	}
 }
@@ -719,6 +762,7 @@ mod tests {
 			total_file_count: 40,
 			total_byte_size: 8192,
 			job_policies: Some("not json".into()),
+			logical_class: None,
 			created_at: at,
 			updated_at: at,
 		};
@@ -733,6 +777,19 @@ mod tests {
 		assert_eq!(location.last_scan_at, Some(at));
 		assert!(location.ignore_patterns.contains(&".git".to_string()));
 
+		for (class, expected) in [
+			(None, None),
+			(Some("hot"), Some(LogicalClass::Hot)),
+			(Some("warm"), Some(LogicalClass::Warm)),
+			(Some("cold"), Some(LogicalClass::Cold)),
+			(Some("frozen"), None),
+		] {
+			row.logical_class = class.map(String::from);
+			assert_eq!(
+				Location::from_db_model(&row, library, WingPath::local("/data")).logical_class,
+				expected
+			);
+		}
 		for (mode, expected) in [
 			("none", IndexMode::None),
 			("content", IndexMode::Content),

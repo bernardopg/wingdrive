@@ -1,7 +1,7 @@
 //! Volume entity
 
 use crate::infra::sync::Syncable;
-use crate::volume::types::TrackedVolume;
+use crate::volume::types::DiskType;
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,8 @@ pub struct Model {
 	pub cloud_identifier: Option<String>,
 	/// Cloud service configuration (JSON) - stores region, endpoint, etc.
 	pub cloud_config: Option<String>,
+	/// Medium that detection last reported (`DiskType`); NULL when it is unknown
+	pub disk_type: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -88,6 +90,11 @@ impl Model {
 			is_removable: self.is_removable,
 			is_network_drive: self.is_network_drive,
 			device_model: self.device_model.clone(),
+			disk_type: self
+				.disk_type
+				.as_deref()
+				.map(DiskType::from_string)
+				.unwrap_or_default(),
 			volume_type: self.volume_type.as_deref().unwrap_or("Unknown").to_string(),
 			is_user_visible: self.is_user_visible,
 			auto_track_eligible: self.auto_track_eligible,
@@ -326,6 +333,10 @@ impl Syncable for Model {
 				.get("cloud_config")
 				.and_then(|v| v.as_str())
 				.map(String::from)),
+			disk_type: Set(data
+				.get("disk_type")
+				.and_then(|v| v.as_str())
+				.map(String::from)),
 		};
 
 		Entity::insert(active)
@@ -353,6 +364,7 @@ impl Syncable for Model {
 						Column::AutoTrackEligible,
 						Column::CloudIdentifier,
 						Column::CloudConfig,
+						Column::DiskType,
 						Column::LastSeenAt,
 					])
 					.to_owned(),

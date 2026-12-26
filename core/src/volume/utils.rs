@@ -4,7 +4,7 @@ use crate::{
 	domain::volume::WingDriveVolumeId,
 	volume::{
 		error::{VolumeError, VolumeResult},
-		types::FileSystem,
+		types::{DiskType, FileSystem},
 	},
 };
 use std::path::Path;
@@ -230,6 +230,21 @@ pub fn parse_filesystem_type(fs_type: &str) -> FileSystem {
 	}
 }
 
+/// Medium in the output of `diskutil info`.
+///
+/// The `Solid State` field is present for every disk, with `Yes`, `No` or
+/// `Info not available`, so its name alone proves nothing.
+pub fn parse_diskutil_medium(info: &str) -> DiskType {
+	let field = info
+		.lines()
+		.find_map(|line| line.trim().strip_prefix("Solid State:"));
+	match field.map(str::trim) {
+		Some("Yes") => DiskType::SSD,
+		Some("No") => DiskType::HDD,
+		_ => DiskType::Unknown,
+	}
+}
+
 /// Read or create .wingdrive-volume-id file on external volumes (async version)
 /// This file provides persistent identification for removable drives
 /// Returns the UUID from the file, or None if the volume is read-only
@@ -291,6 +306,24 @@ pub fn read_or_create_dotfile_sync(
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn diskutil_names_the_medium_only_when_macos_knows_it() {
+		use crate::volume::types::DiskType;
+
+		for (value, expected) in [
+			("   Solid State:               Yes\n", DiskType::SSD),
+			("   Solid State:               No\n", DiskType::HDD),
+			(
+				"   Solid State:               Info not available\n",
+				DiskType::Unknown,
+			),
+			("", DiskType::Unknown),
+		] {
+			let info = format!("   Protocol:                  USB\n{value}");
+			assert_eq!(super::parse_diskutil_medium(&info), expected, "{value}");
+		}
+	}
+
 	#[test]
 	fn simultaneous_hosts_read_the_same_portable_marker() {
 		let volume = tempfile::tempdir().unwrap();

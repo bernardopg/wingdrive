@@ -111,7 +111,12 @@ fn volume(
 		mount_points: vec![mount_point],
 		volume_type,
 		mount_type,
-		disk_type: DiskType::SSD,
+		// Shared storage is built-in flash. A removable volume can be a card or a USB hard disk.
+		disk_type: if volume_type == VolumeType::Primary {
+			DiskType::SSD
+		} else {
+			DiskType::Unknown
+		},
 		// Shared storage is a FUSE view over f2fs or ext4; cards are usually exFAT or FAT32.
 		file_system: FileSystem::Other("android".to_string()),
 		total_capacity,
@@ -180,6 +185,8 @@ mod tests {
 		assert_eq!(volumes[0].mount_point, root.path().join("emulated/0"));
 		assert_eq!(volumes[0].volume_type, VolumeType::Primary);
 		assert_eq!(volumes[1].volume_type, VolumeType::External);
+		assert_eq!(volumes[0].disk_type, DiskType::SSD);
+		assert_eq!(volumes[1].disk_type, DiskType::Unknown);
 		assert_eq!(
 			(volumes[0].total_capacity, volumes[0].available_space),
 			(64, 16)
