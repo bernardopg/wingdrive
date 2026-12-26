@@ -1161,7 +1161,15 @@ export type DiscoverRemoteLibrariesOutput = {
 	isOnline: boolean,
 };
 
-/**  Disk type classification */
+/**
+ *  Physical class of a volume: the medium that detection reported.
+ * 
+ *  It says nothing about what the user wants from the data, which is
+ *  [`LogicalClass`](crate::domain::location::LogicalClass) on a location. A medium the
+ *  platform does not report stays `Unknown`, because later decisions about where data may
+ *  live cannot tell a guess from a fact. Provider storage also stays `Unknown`:
+ *  `VolumeType::Cloud` already identifies it, and its medium is not visible.
+ */
 export type DiskType = 
 /**  Solid State Drive */
 "SSD" | 
@@ -3189,6 +3197,8 @@ export type Location = {
 	ignore_patterns: string[],
 	/**  Job execution policies for this location */
 	job_policies?: JobPolicies,
+	/**  What the user wants from the data here. `None` when no class is set. */
+	logical_class?: LogicalClass | null,
 };
 
 export type LocationAddInput = {
@@ -3275,6 +3285,20 @@ export type LocationServicesInput = {
 	location_id: string,
 };
 
+export type LocationSetClassInput = {
+	/**  UUID of the location */
+	id: string,
+	/**  Class to set. `null` clears it. */
+	logical_class?: LogicalClass | null,
+};
+
+export type LocationSetClassOutput = {
+	/**  UUID of the location */
+	id: string,
+	/**  Class the location has now. Empty when none is set. */
+	logical_class?: LogicalClass | null,
+};
+
 export type LocationTriggerJobInput = {
 	/**  UUID of the location to run the job on */
 	location_id: string,
@@ -3319,6 +3343,20 @@ export type LocationsListQueryInput = null;
 export type LoggingConfigOutput = {
 	main_filter: string,
 };
+
+/**
+ *  Storage intent of a location, chosen by the user.
+ * 
+ *  It is independent of the medium the files are on
+ *  ([`DiskType`](crate::domain::volume::DiskType)) and setting it moves nothing.
+ */
+export type LogicalClass = 
+/**  Used often: belongs on fast storage */
+"Hot" | 
+/**  Used from time to time */
+"Warm" | 
+/**  Kept, rarely opened: fits slow or detached storage */
+"Cold";
 
 export type ManualCollection = {
 	name: string,
@@ -6528,6 +6566,7 @@ export type LibraryAction =
   |  { type: 'locations.import'; input: LocationImportInput; output: LocationImportOutput }
   |  { type: 'locations.remove'; input: LocationRemoveInput; output: LocationRemoveOutput }
   |  { type: 'locations.rescan'; input: LocationRescanInput; output: LocationRescanOutput }
+  |  { type: 'locations.set_class'; input: LocationSetClassInput; output: LocationSetClassOutput }
   |  { type: 'locations.triggerJob'; input: LocationTriggerJobInput; output: LocationTriggerJobOutput }
   |  { type: 'locations.triggerStaleDetection'; input: TriggerRecoveryInput; output: TriggerRecoveryOutput }
   |  { type: 'locations.update'; input: LocationUpdateInput; output: LocationUpdateOutput }
@@ -6760,6 +6799,7 @@ export const WIRE_METHODS = {
     'locations.import': 'action:locations.import.input',
     'locations.remove': 'action:locations.remove.input',
     'locations.rescan': 'action:locations.rescan.input',
+    'locations.set_class': 'action:locations.set_class.input',
     'locations.triggerJob': 'action:locations.triggerJob.input',
     'locations.triggerStaleDetection': 'action:locations.triggerStaleDetection.input',
     'locations.update': 'action:locations.update.input',

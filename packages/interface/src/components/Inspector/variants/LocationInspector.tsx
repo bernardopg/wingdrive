@@ -32,7 +32,7 @@ import {
 	TabContent,
 } from "../Inspector";
 import clsx from "clsx";
-import type { Location, ScanState } from "@wingdrive/ts-client";
+import type { Location, LogicalClass, ScanState } from "@wingdrive/ts-client";
 import { toast, Button, Dialog, dialogManager, useDialog, CircleButton, type UseDialogProps } from "@wingdrive/primitives";
 import { useLibraryMutation, useLibraryQuery } from "../../../contexts/WingDriveContext";
 import { useContextMenu } from "../../../hooks/useContextMenu";
@@ -227,7 +227,56 @@ label={t("inspector.location.mode")}
 					value={t(`inspector.location.${location.index_mode.toLowerCase()}`)}
                     />
 			</Section>
+
+			<StorageClass key={location.id} location={location} />
 		</div>
+	);
+}
+
+const storageClasses = [null, 'Hot', 'Warm', 'Cold'] as const;
+
+function StorageClass({location}: {location: Location}) {
+	const {t} = useTranslation('inspector');
+	const setClass = useLibraryMutation('locations.set_class');
+	const current = location.logical_class ?? null;
+	const save = async (logical_class: LogicalClass | null) => {
+		if (logical_class === current) return;
+		try {
+			await setClass.mutateAsync({id: location.id, logical_class});
+			toast.success(t('inspector.location.storageClassSaved'));
+		} catch (error) {
+			toast.error(
+				t('inspector.location.storageClassFailed', {error: String(error)})
+			);
+		}
+	};
+	return (
+		<Section title={t('inspector.location.storageClass')} icon={HardDrive}>
+			<p className="text-sidebar-ink-dull mb-3 text-xs">
+				{t('inspector.location.storageClassDescription')}
+			</p>
+			<fieldset
+				aria-label={t('inspector.location.storageClass')}
+				disabled={setClass.isPending}
+				className="space-y-2 disabled:opacity-60"
+			>
+				{storageClasses.map((value) => {
+					const key = value?.toLowerCase() ?? 'none';
+					return (
+						<RadioOption
+							key={key}
+							value={key}
+							label={t(`inspector.location.storageClasses.${key}`)}
+							description={t(
+								`inspector.location.storageClasses.${key}Description`
+							)}
+							checked={value === current}
+							onChange={() => void save(value)}
+						/>
+					);
+				})}
+			</fieldset>
+		</Section>
 	);
 }
 
