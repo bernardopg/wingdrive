@@ -133,6 +133,7 @@ packages/interface/src/components/modals/DuplicatesModal.test.tsx
 packages/ts-client/src/describeDaemonError.test.ts
 packages/ts-client/src/deviceIcons.test.ts
 packages/ts-client/src/fileUtils.test.ts
+packages/ts-client/src/sidecarUrl.test.ts
 packages/ts-client/src/hooks/__tests__/useClient.test.tsx
 packages/ts-client/src/hooks/__tests__/useMutation.test.tsx
 packages/ts-client/src/hooks/__tests__/useNormalizedQuery.coalesce.test.ts
@@ -165,6 +166,7 @@ packages/wingdrive-primitives/src/__tests__/Toast.test.tsx
 packages/interface/src/TopBar/TopBar.test.tsx
 packages/interface/src/TopBar/useOverflowCalculation.test.ts
 packages/interface/src/routes/explorer/File/Thumb.test.tsx
+packages/interface/src/contexts/ServerContext.test.tsx
 packages/interface/src/routes/explorer/components/pathBarWidth.test.ts
 packages/interface/src/routes/explorer/components/physicalPath.test.ts
 packages/interface/src/components/Devices/DeviceStatus.test.tsx
