@@ -342,7 +342,8 @@ own deadline. The service coordinator refreshes registrations every 30 seconds a
 settings when you save them. Only one automatic walk runs at a time in each library.
 The device that owns the location checks its disk. Recovery waits during sync backfill
 and catch-up, then publishes changes through library sync. A missing or replaced volume defers it until the expected volume
-returns. A location with at least one million indexed files or a gap longer than 30 days
+returns, and the return starts the check. See
+[When a disk goes away](/docs/core/locations#when-a-disk-goes-away). A location with at least one million indexed files or a gap longer than 30 days
 needs a manual check.
 
 The inspector reports how many folders skipped normal processing. A folder's timestamp
@@ -350,7 +351,9 @@ does not prove its descendants are unchanged. The recovery job checks names and 
 metadata, visits nested folders independently and skips database work for verified entries.
 It does not hash every unchanged file. A write that preserves size, timestamp and file
 identity may require a separate content check. If a directory cannot be read, recovery
-stops before the deletion sweep.
+stops before the deletion sweep. A regular rescan goes on and keeps the entries of that
+directory. Every scan deletes only entries whose path is missing or hidden by an indexing rule,
+and only after it confirms that the disk it started on is still mounted.
 
 On Unix, when names and file identities match, recovery can apply up to 16,384 in-place
 edits in one transaction. It processes 96 files per statement to stay within SQLite's
