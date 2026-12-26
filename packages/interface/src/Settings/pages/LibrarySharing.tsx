@@ -138,7 +138,11 @@ export function LibrarySharing({libraryId}: {libraryId: string}) {
 				{protection.encrypted_at_rest && (
 					<SettingsRow
 						label={t('library.sharing.unlocked')}
-						hint={t('library.sharing.unlockedHint')}
+						hint={t(
+							platform.platform === 'web'
+								? 'library.sharing.unlockedHintWeb'
+								: 'library.sharing.unlockedHint'
+						)}
 						fixedControl
 					>
 						<button

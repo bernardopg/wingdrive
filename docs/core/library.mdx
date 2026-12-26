@@ -85,6 +85,7 @@ Locking does not reach these:
 
 - **Original files** stay readable. They were never encrypted.
 - **`sidecars/`** in the library folder holds thumbnails, transcripts and recognized text as plain files. WingDrive does not serve them while the library is locked, but another program that can read the folder can.
+- **The Wingdrop history** of this device keeps the names and paths of files you sent for up to 90 days. You can clear it.
 - **Copies you made**, and data on other devices.
 
 ## Sharing Policy
@@ -144,6 +145,7 @@ These routes do not ask the policy:
 | `/sidecar`, `/rpc` and `/events` of `wing-server` and the desktop app | They serve a signed-in client of an unlocked library. The lock applies to them, the policy does not |
 | The local file route of the desktop app | It serves files of this computer to the app itself, with a token |
 | Editing a file that already is in a cloud | The upload goes back to where the file came from |
+| Wingbot, the clipboard, drag and drop, opening a file in another app | You hand something to a program on this computer. The core is not involved |
 | Adapters | They bring data in. WingDrive gives them their settings and last position, no library content |
 | Daemon logs | They stay on this device. They can hold folder paths, never passwords or file content |
 

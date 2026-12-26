@@ -114,6 +114,11 @@ describe('library sharing', () => {
 		expect(document.body.textContent).not.toContain('shares nothing until you choose');
 	});
 
+	test('a browser is told that it cannot unlock the library again', async () => {
+		await open({}, {}, {platform: 'web'});
+		await waitForText('The browser cannot unlock it');
+	});
+
 	test('the section is translated', async () => {
 		await open({}, {}, {}, 'pt');
 		await waitForText('não compartilha nada até você escolher uma política');
