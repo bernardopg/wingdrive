@@ -251,7 +251,7 @@ The dispatch TODO is still present at `dc579357f` (line 334). The line number wa
 
 ## Evidence (2026-12-26)
 
-Merged in #822 at @822@. Checked on Linux (Ubuntu 24.04).
+Merged in #822 at 5d0bd2546. Checked on Linux (Ubuntu 24.04).
 
 `SidecarManager::begin` claims a derivative and gives a scratch path. `publish` flushes the file, moves it into place and only then records it as ready. Thumbnails, thumbstrips, proxies, transcripts and splats all use it. Content, kind, variant and the version of the recipe name a request, and equal requests run once.
 
