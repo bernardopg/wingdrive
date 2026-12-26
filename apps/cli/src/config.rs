@@ -100,3 +100,103 @@ impl CliConfig {
 		self.save(data_dir)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn data_dir() -> (tempfile::TempDir, PathBuf) {
+		let root = tempfile::tempdir().unwrap();
+		let data_dir = root.path().join("data");
+		(root, data_dir)
+	}
+
+	fn write_config(data_dir: &PathBuf, json: &str) {
+		std::fs::create_dir_all(data_dir).unwrap();
+		std::fs::write(CliConfig::config_path(data_dir), json).unwrap();
+	}
+
+	#[test]
+	fn first_load_writes_the_defaults_to_a_new_data_directory() {
+		let (_root, data_dir) = data_dir();
+
+		let config = CliConfig::load(&data_dir).unwrap();
+
+		assert_eq!(config.current_library_id, None);
+		assert_eq!(config.update.repo, "bernardopg/wingdrive");
+		assert_eq!(config.update.channel, "stable");
+		let written: serde_json::Value =
+			serde_json::from_str(&std::fs::read_to_string(data_dir.join("cli.json")).unwrap())
+				.unwrap();
+		assert_eq!(written, serde_json::to_value(&config).unwrap());
+	}
+
+	#[test]
+	fn the_current_library_survives_a_reload_until_it_is_cleared() {
+		let (_root, data_dir) = data_dir();
+		let library_id = Uuid::new_v4();
+
+		CliConfig::load(&data_dir)
+			.unwrap()
+			.set_current_library(library_id, &data_dir)
+			.unwrap();
+		let mut reloaded = CliConfig::load(&data_dir).unwrap();
+		assert_eq!(reloaded.current_library_id, Some(library_id));
+
+		reloaded.clear_current_library(&data_dir).unwrap();
+		let reloaded = CliConfig::load(&data_dir).unwrap();
+		assert_eq!(reloaded.current_library_id, None);
+	}
+
+	#[test]
+	fn update_settings_change_one_at_a_time_and_keep_the_library() {
+		let (_root, data_dir) = data_dir();
+		let library_id = Uuid::new_v4();
+		let mut config = CliConfig::load(&data_dir).unwrap();
+		config.set_current_library(library_id, &data_dir).unwrap();
+
+		config
+			.set_update_repo("example/releases".to_string(), &data_dir)
+			.unwrap();
+		let mut reloaded = CliConfig::load(&data_dir).unwrap();
+		assert_eq!(reloaded.update.repo, "example/releases");
+		assert_eq!(reloaded.update.channel, "stable");
+
+		reloaded
+			.set_update_channel("beta".to_string(), &data_dir)
+			.unwrap();
+		let reloaded = CliConfig::load(&data_dir).unwrap();
+		assert_eq!(reloaded.update.repo, "example/releases");
+		assert_eq!(reloaded.update.channel, "beta");
+		assert_eq!(reloaded.current_library_id, Some(library_id));
+	}
+
+	#[test]
+	fn a_file_without_update_settings_gets_the_defaults() {
+		let (_root, data_dir) = data_dir();
+		let library_id = Uuid::new_v4();
+		write_config(
+			&data_dir,
+			&format!(r#"{{"current_library_id":"{library_id}"}}"#),
+		);
+
+		let config = CliConfig::load(&data_dir).unwrap();
+
+		assert_eq!(config.current_library_id, Some(library_id));
+		assert_eq!(config.update.repo, "bernardopg/wingdrive");
+		assert_eq!(config.update.channel, "stable");
+	}
+
+	#[test]
+	fn a_damaged_file_is_an_error_and_is_left_as_it_was() {
+		let (_root, data_dir) = data_dir();
+		let damaged = r#"{"current_library_id": "#;
+		write_config(&data_dir, damaged);
+
+		assert!(CliConfig::load(&data_dir).is_err());
+		assert_eq!(
+			std::fs::read_to_string(CliConfig::config_path(&data_dir)).unwrap(),
+			damaged
+		);
+	}
+}
