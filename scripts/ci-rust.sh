@@ -131,6 +131,7 @@ if [ "$(uname -s)" = Linux ]; then
 		library_lifecycle_rpc_test
 		library_encryption_test
 		library_sharing_test
+		public_share_test
 		library_lock_test
 		library_restore_test
 		library_ops_rpc_test
@@ -202,6 +203,7 @@ core_serial_tests=(
 	microsoft_integration_test
 	nested_locations_test
 	network_rpc_test
+	public_share_test
 	redundancy_test
 	sidecar_address_contract_test
 	sidecar_generation_test

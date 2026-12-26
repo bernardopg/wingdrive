@@ -362,6 +362,67 @@ async fn the_disks_of_a_location_start_unknown_and_there() {
 	assert!(schema.has_table("location_watcher_state").await.unwrap());
 }
 
+/// An existing library gets an empty table, and one token can name only one grant.
+#[tokio::test]
+async fn public_shares_are_added_to_an_existing_library_and_can_be_taken_back() {
+	const NAME: &str = "m20261228_000003_create_public_shares";
+	let insert = |uuid: &str, hash: &str| {
+		format!(
+			"INSERT INTO public_shares (uuid, token_hash, owner_device, target, password_required,
+			  created_at, updated_at, announced)
+			 VALUES (x'{uuid}', '{hash}', x'000000000000000000000000000000d1', '{{}}', 0,
+			  '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 1)"
+		)
+	};
+	let (first, second) = (
+		"000000000000000000000000000000a1",
+		"000000000000000000000000000000a2",
+	);
+	let dir = TempDir::new().unwrap();
+	let db = Database::create(&dir.path().join("library.db"))
+		.await
+		.unwrap();
+	migrate_until(&db, NAME).await;
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
+			  is_online, last_seen_at, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000d1', 'Studio', 'studio', 'Linux', '[]', '{}',
+			  1, '2026-12-01T00:00:00Z', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+			 INSERT INTO locations (id, uuid, device_id, name, index_mode, scan_state,
+			  total_file_count, total_byte_size, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000b1', 1, 'USB', 'deep', 'completed',
+			  12, 4096, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');",
+		)
+		.await
+		.unwrap();
+	let before = rows_as_text(&db).await;
+	assert_eq!(before.len(), 1);
+
+	for _ in 0..2 {
+		db.migrate().await.unwrap();
+		assert_eq!(rows_as_text(&db).await, before);
+		// Empty also the second time, so a grant cannot survive the way back.
+		let conn = db.conn();
+		conn.execute_unprepared(&insert(first, "one"))
+			.await
+			.unwrap();
+		for (uuid, hash) in [(second, "one"), (first, "two")] {
+			let refused = conn.execute_unprepared(&insert(uuid, hash)).await;
+			assert!(refused.unwrap_err().to_string().contains("UNIQUE"));
+		}
+		conn.execute_unprepared(&insert(second, "two"))
+			.await
+			.unwrap();
+		assert_foreign_keys_clean(conn).await;
+
+		revert(&db, NAME).await;
+		let schema = SchemaManager::new(db.conn());
+		assert!(!schema.has_table("public_shares").await.unwrap());
+		assert_eq!(rows_as_text(&db).await, before);
+	}
+}
+
 /// The columns that volumes and locations had before the storage classes.
 async fn rows_as_text(db: &Database) -> Vec<String> {
 	db.conn()
