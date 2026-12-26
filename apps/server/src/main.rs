@@ -143,6 +143,11 @@ fn probe_health(addr: SocketAddr) -> std::io::Result<bool> {
 /// SPA continues to work for deep links like `/explorer/foo/bar`.
 async fn serve_web(uri: Uri) -> Response {
 	let path = uri.path().trim_start_matches('/');
+	// A sidecar address with an empty part does not match the sidecar route. The
+	// app's page would answer it with a 200 that an <img> cannot tell from a hit.
+	if path.starts_with("sidecar/") {
+		return plain_status(StatusCode::NOT_FOUND, "incomplete sidecar address");
+	}
 	let lookup = if path.is_empty() { "index.html" } else { path };
 
 	if let Some(asset) = WebAssets::get(lookup) {
@@ -224,10 +229,9 @@ async fn serve_sidecar(
 	let Some((variant, ext)) = variant_and_ext.rsplit_once('.') else {
 		return plain_status(StatusCode::BAD_REQUEST, "variant must carry an extension");
 	};
-	// The variant is the only free-form path segment; keep it a single segment.
-	if variant.contains(['/', '\\']) || variant.contains("..") {
+	let Ok(variant) = SidecarVariant::parse(variant) else {
 		return plain_status(StatusCode::BAD_REQUEST, "invalid variant");
-	}
+	};
 	let Ok(format) = SidecarFormat::try_from(ext) else {
 		return plain_status(StatusCode::BAD_REQUEST, "invalid sidecar format");
 	};
@@ -236,12 +240,7 @@ async fn serve_sidecar(
 	};
 
 	let path = SidecarPathBuilder::new(&library_folder)
-		.build(
-			&content_uuid,
-			&kind,
-			&SidecarVariant::from(variant),
-			&format,
-		)
+		.build(&content_uuid, &kind, &variant, &format)
 		.absolute_path;
 
 	let Ok(file) = tokio::fs::File::open(&path).await else {
@@ -259,11 +258,15 @@ async fn serve_sidecar(
 
 	// Sidecar paths are content-addressed (uuid + variant), so clients may
 	// cache indefinitely; regenerated variants land at the same path only
-	// when the content itself is unchanged.
+	// when the content itself is unchanged. `private`, because `public` lets a
+	// shared proxy keep the answer to one signed-in request and give it to anyone.
 	let mut builder = Response::builder()
 		.status(StatusCode::OK)
 		.header(header::CONTENT_TYPE, content_type)
-		.header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+		.header(
+			header::CACHE_CONTROL,
+			"private, max-age=31536000, immutable",
+		)
 		.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
 	if let Some(len) = content_length {
 		builder = builder.header(header::CONTENT_LENGTH, len);
@@ -1294,7 +1297,7 @@ mod tests {
 		);
 		assert_eq!(
 			response.headers().get(header::CACHE_CONTROL).unwrap(),
-			"public, max-age=31536000, immutable"
+			"private, max-age=31536000, immutable"
 		);
 		assert_eq!(
 			response
@@ -1855,5 +1858,183 @@ mod tests {
 			);
 			assert_eq!(response_body_string(response).await, "payload");
 		}
+	}
+
+	/// Addresses shared with the core, the desktop host and the TypeScript client.
+	fn sidecar_fixture() -> serde_json::Value {
+		serde_json::from_str(include_str!(
+			"../../../packages/ts-client/src/__fixtures__/sidecar-addresses.json"
+		))
+		.unwrap()
+	}
+
+	fn get_request(uri: &str, login: Option<&str>) -> Request<Body> {
+		let mut request = Request::builder().uri(uri);
+		if let Some(login) = login {
+			request = request.header(header::AUTHORIZATION, login);
+		}
+		request.body(Body::empty()).unwrap()
+	}
+
+	// "sam:secret"
+	const LOGIN: &str = "Basic c2FtOnNlY3JldA==";
+
+	fn locked_app(data_dir: &Path) -> Router {
+		app_router(test_state(
+			HashMap::from([("sam".to_string(), SecStr::from("secret"))]),
+			data_dir.to_path_buf(),
+			"127.0.0.1:1".into(),
+		))
+	}
+
+	#[tokio::test]
+	async fn shared_sidecar_addresses_need_a_login_and_their_own_library() {
+		let tmp = tempfile::tempdir().unwrap();
+		write_library(tmp.path(), "One.winglibrary", "lib-1").await;
+		write_library(tmp.path(), "Two.winglibrary", "lib-2").await;
+		let app = locked_app(tmp.path());
+
+		for entry in sidecar_fixture()["accepted"].as_array().unwrap() {
+			let route = entry["route"].as_str().unwrap();
+			let file = tmp
+				.path()
+				.join("libraries/One.winglibrary")
+				.join(entry["file"].as_str().unwrap());
+			let uri = format!("/sidecar/lib-1/{route}");
+
+			// Still pending: the answer can be retried and is not cached.
+			let response = app
+				.clone()
+				.oneshot(get_request(&uri, Some(LOGIN)))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+			assert!(response.headers().get(header::CACHE_CONTROL).is_none());
+			assert_eq!(response_body_string(response).await, "sidecar not found");
+
+			tokio::fs::create_dir_all(file.parent().unwrap())
+				.await
+				.unwrap();
+			tokio::fs::write(&file, route).await.unwrap();
+
+			for login in [None, Some("Basic c2FtOndyb25n"), Some("Bearer x")] {
+				let response = app.clone().oneshot(get_request(&uri, login)).await.unwrap();
+				assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
+				assert_eq!(response_body_string(response).await, "Unauthorized");
+			}
+
+			let response = app
+				.clone()
+				.oneshot(get_request(&uri, Some(LOGIN)))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK, "{uri}");
+			assert_eq!(
+				response.headers()[header::CACHE_CONTROL],
+				"private, max-age=31536000, immutable"
+			);
+			assert_eq!(response_body_string(response).await, route);
+
+			// The content belongs to the first library only.
+			let response = app
+				.clone()
+				.oneshot(get_request(&format!("/sidecar/lib-2/{route}"), Some(LOGIN)))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+		}
+	}
+
+	#[tokio::test]
+	async fn incomplete_and_escaping_sidecar_addresses_are_refused_without_a_path() {
+		let tmp = tempfile::tempdir().unwrap();
+		write_library(tmp.path(), "One.winglibrary", "lib-1").await;
+		let app = locked_app(tmp.path());
+		let id = "550e8400-e29b-41d4-a716-446655440000";
+
+		let mut cases = vec![
+			(
+				format!("/sidecar//{id}/thumb/a.webp"),
+				StatusCode::NOT_FOUND,
+			),
+			("/sidecar/lib-1//thumb/a.webp".into(), StatusCode::NOT_FOUND),
+			(
+				format!("/sidecar/lib-1/{id}//a.webp"),
+				StatusCode::NOT_FOUND,
+			),
+			(format!("/sidecar/lib-1/{id}/thumb/"), StatusCode::NOT_FOUND),
+			(format!("/sidecar/lib-1/{id}"), StatusCode::NOT_FOUND),
+		];
+		for variant in sidecar_fixture()["rejected_variants"].as_array().unwrap() {
+			// Escape every byte, as a client that hides separators would.
+			let escaped: String = variant
+				.as_str()
+				.unwrap()
+				.bytes()
+				.map(|byte| format!("%{byte:02X}"))
+				.collect();
+			cases.push((
+				format!("/sidecar/lib-1/{id}/thumb/{escaped}.webp"),
+				StatusCode::BAD_REQUEST,
+			));
+		}
+		for (uri, status) in cases {
+			let response = app
+				.clone()
+				.oneshot(get_request(&uri, Some(LOGIN)))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), status, "{uri}");
+			let body = response_body_string(response).await;
+			assert!(!body.contains(tmp.path().to_str().unwrap()), "{body}");
+			assert!(!body.contains("<html"), "{uri}: {body}");
+		}
+	}
+
+	/// A client that closes the page mid-download must not leave the file open.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn dropping_a_sidecar_download_closes_the_file() {
+		let tmp = tempfile::tempdir().unwrap();
+		write_library(tmp.path(), "One.winglibrary", "lib-1").await;
+		let fixture = sidecar_fixture();
+		let entry = &fixture["accepted"][0];
+		let file = tmp
+			.path()
+			.join("libraries/One.winglibrary")
+			.join(entry["file"].as_str().unwrap());
+		tokio::fs::create_dir_all(file.parent().unwrap())
+			.await
+			.unwrap();
+		tokio::fs::write(&file, vec![7u8; 4 * 1024 * 1024])
+			.await
+			.unwrap();
+		let file = file.canonicalize().unwrap();
+		let is_open = || {
+			std::fs::read_dir("/proc/self/fd")
+				.unwrap()
+				.flatten()
+				.any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
+		};
+
+		let uri = format!("/sidecar/lib-1/{}", entry["route"].as_str().unwrap());
+		let response = locked_app(tmp.path())
+			.oneshot(get_request(&uri, Some(LOGIN)))
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		let mut body = response.into_body().into_data_stream();
+		assert!(!body.next().await.unwrap().unwrap().is_empty());
+		assert!(is_open());
+
+		drop(body);
+		// A read already handed to the blocking pool finishes first.
+		tokio::time::timeout(Duration::from_secs(10), async {
+			while is_open() {
+				tokio::time::sleep(Duration::from_millis(5)).await;
+			}
+		})
+		.await
+		.expect("the cancelled download still holds the file");
 	}
 }
