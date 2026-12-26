@@ -338,8 +338,8 @@ mod mounted {
 		let measured = found(&core, &library, &disk).await?;
 		let probe = signal(&measured, "Probe").context("no probe")?.clone();
 		assert!(probe["read_us"].is_u64() && probe["write_us"].is_u64());
-		let confidence = &measured["class_evidence"]["confidence"];
-		assert!(confidence == "Low" || confidence == "Unknown", "{measured}");
+		// The file cache behind the image answered, which says nothing about a disk.
+		assert_eq!(measured["disk_type"], volume["disk_type"], "{measured}");
 		assert_eq!(disk.files()?, files, "the probe left a file behind");
 
 		disk.unmount()?;

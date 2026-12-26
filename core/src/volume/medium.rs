@@ -172,7 +172,7 @@ impl ClassEvidence {
 const SPINNING_READ_US: u32 = 2_500;
 /// Reads this fast come from flash, or from the memory that every hard disk has.
 const FLASH_READ_US: u32 = 1_000;
-/// No flash answers this fast. The file cache of the system did, as it does for a disk image.
+/// No flash answers this fast. The file cache of the system did.
 const CACHED_READ_US: u32 = 20;
 /// A hard disk waits for the platter on every flushed write, whatever its memory holds.
 const FLASH_WRITE_US: u32 = 2_000;
@@ -183,10 +183,11 @@ const FLASH_WRITE_US: u32 = 2_000;
 pub fn conclude(signals: &[ClassSignal]) -> (DiskType, ClassConfidence) {
 	use ClassConfidence::{High, Low, Medium, Unknown};
 
-	// Behind these the rotational flag is what the kernel says when nobody answers.
-	let hidden = signals
+	let emulated = signals
 		.iter()
-		.any(|s| matches!(s, ClassSignal::UsbBridge | ClassSignal::VirtualDisk { .. }));
+		.any(|s| matches!(s, ClassSignal::VirtualDisk { .. }));
+	// Behind these the rotational flag is what the kernel says when nobody answers.
+	let hidden = emulated || signals.contains(&ClassSignal::UsbBridge);
 	let mut ceiling = High;
 	let mut found = None;
 	let mut measured = None;
@@ -216,6 +217,8 @@ pub fn conclude(signals: &[ClassSignal]) -> (DiskType, ClassConfidence) {
 			ClassSignal::Rotational => {
 				found.get_or_insert((DiskType::HDD, Medium));
 			}
+			// The host of a virtual disk or a disk image can answer from its own memory.
+			ClassSignal::Probe { .. } if emulated => {}
 			ClassSignal::Probe { read_us, write_us } => {
 				if *read_us >= SPINNING_READ_US {
 					measured = Some(DiskType::HDD);
@@ -322,13 +325,20 @@ mod tests {
 		// The memory of a hard disk answers fast too, but the flushed write gives it away.
 		assert_eq!(bridge(probe(200, 11_000)), (DiskType::Unknown, Unknown));
 		assert_eq!(bridge(probe(1_800, 400)), (DiskType::Unknown, Unknown));
-		// Regression: a disk image answered from the file cache in 4 µs and became an SSD.
 		assert_eq!(bridge(probe(4, 138)), (DiskType::Unknown, Unknown));
 
 		let nvme = Transport { name: name("NVMe") };
 		let known = |probe| conclude(&[nvme.clone(), NonRotational, probe]);
 		assert_eq!(known(probe(100, 100)), (DiskType::SSD, High));
 		assert_eq!(known(probe(1_800, 100)), (DiskType::SSD, High));
+		// Regression: a disk image became an SSD, because the file cache behind it answered.
+		let image = VirtualDisk { name: name("loop") };
+		for measured in [probe(30, 199), probe(9_000, 12_000)] {
+			assert_eq!(
+				conclude(&[image.clone(), Rotational, measured]),
+				(DiskType::Unknown, Unknown)
+			);
+		}
 		// It can weaken what the system says, not replace it.
 		assert_eq!(known(probe(9_000, 100)), (DiskType::SSD, Low));
 	}

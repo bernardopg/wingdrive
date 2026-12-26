@@ -111,7 +111,7 @@ On Linux and Android the test also times 4 KiB reads and flushed writes at scatt
 - A random read between 0.02 and 1 ms together with a flushed write of 2 ms or less suggests an SSD.
 - Anything else suggests nothing. Hard disks answer from their own memory too, cheap flash is slow to write, and a faster read came from the file cache.
 
-A measurement alone never gets more than low confidence. When it contradicts the system, the type stays and the confidence becomes low.
+On a virtual disk or a disk image the times suggest nothing, because the host can answer from its memory. A measurement alone never gets more than low confidence. When it contradicts the system, the type stays and the confidence becomes low.
 
 #### Choose the type yourself
 
