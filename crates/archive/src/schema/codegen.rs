@@ -147,60 +147,7 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 		}
 	}
 
-	let primary_table = pluralize(&schema.search.primary_model);
-	let fts_fields: Vec<&str> = schema
-		.search
-		.search_fields
-		.iter()
-		.filter(|f| !f.starts_with("_derived."))
-		.map(|f| f.as_str())
-		.collect();
-
-	if !fts_fields.is_empty() {
-		let fields_str = fts_fields.join(", ");
-		let fields_quoted: Vec<String> = fts_fields.iter().map(|f| format!("\"{f}\"")).collect();
-		let fields_quoted_str = fields_quoted.join(", ");
-
-		let sql = format!(
-			"CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(\n    \
-			 {fields_str},\n    \
-			 content=\"{primary_table}\",\n    \
-			 content_rowid=rowid,\n    \
-			 tokenize='porter unicode61'\n)"
-		);
-		statements.push(sql);
-
-		let field_refs: Vec<String> = fts_fields.iter().map(|f| format!("new.\"{f}\"")).collect();
-		let field_refs_old: Vec<String> =
-			fts_fields.iter().map(|f| format!("old.\"{f}\"")).collect();
-		let field_refs_str = field_refs.join(", ");
-		let field_refs_old_str = field_refs_old.join(", ");
-
-		statements.push(format!(
-			"CREATE TRIGGER IF NOT EXISTS search_index_ai AFTER INSERT ON \"{primary_table}\" BEGIN\n    \
-			 INSERT INTO search_index(rowid, {fields_quoted_str})\n    \
-			 SELECT new.rowid, {field_refs_str}\n    \
-			 WHERE new._safety_verdict IN ('safe', 'flagged');\n\
-			 END"
-		));
-
-		statements.push(search_delete_trigger(
-			&primary_table,
-			&fields_quoted_str,
-			&field_refs_old_str,
-		));
-
-		statements.push(format!(
-			"CREATE TRIGGER IF NOT EXISTS search_index_au AFTER UPDATE ON \"{primary_table}\" BEGIN\n    \
-			 INSERT INTO search_index(search_index, rowid, {fields_quoted_str})\n    \
-			 SELECT 'delete', old.rowid, {field_refs_old_str}\n    \
-			 WHERE old._safety_verdict IN ('safe', 'flagged');\n    \
-			 INSERT INTO search_index(rowid, {fields_quoted_str})\n    \
-			 SELECT new.rowid, {field_refs_str}\n    \
-			 WHERE new._safety_verdict IN ('safe', 'flagged');\n\
-			 END"
-		));
-	}
+	statements.extend(search_ddl(schema));
 
 	statements.push(
 		"CREATE TABLE IF NOT EXISTS _sync_state (\n    \
@@ -223,41 +170,60 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 	statements
 }
 
-/// The trigger that drops a deleted record from the FTS index.
-///
-/// Only records screened as safe or flagged are in the index; telling FTS5 to delete a row it
-/// never indexed corrupts the index, and SQLite then fails with "database disk image is
-/// malformed".
-fn search_delete_trigger(table: &str, fields_quoted: &str, old_refs: &str) -> String {
-	format!(
-		"CREATE TRIGGER IF NOT EXISTS search_index_ad AFTER DELETE ON \"{table}\" BEGIN\n    \
-		 INSERT INTO search_index(search_index, rowid, {fields_quoted})\n    \
-		 SELECT 'delete', old.rowid, {old_refs}\n    \
-		 WHERE old._safety_verdict IN ('safe', 'flagged');\n\
-		 END"
-	)
-}
+/// The full-text index of stemmed words: `garden` finds `gardens`.
+pub const STEM_INDEX: &str = "search_index";
+/// The full-text index of words as written. The stemmer also stems a prefix, and `harness` is
+/// stored as `har`, so a prefix such as `harn` only matches here.
+pub const PREFIX_INDEX: &str = "search_prefix";
 
-/// The current `search_index_ad` trigger for `schema`, for databases created before the trigger
-/// learned to skip records that were never indexed.
-pub fn search_delete_trigger_for(schema: &DataTypeSchema) -> Option<String> {
-	let fields: Vec<&str> = schema
-		.search
-		.search_fields
-		.iter()
-		.filter(|f| !f.starts_with("_derived."))
-		.map(|f| f.as_str())
-		.collect();
+/// The statements that create both full-text indexes of the primary model and their triggers;
+/// none when the schema names no search field.
+///
+/// Only records screened as safe or flagged are indexed. The triggers check the verdict for
+/// deletions too: telling FTS5 to delete a row it never indexed corrupts the index, and SQLite
+/// then fails with "database disk image is malformed".
+pub fn search_ddl(schema: &DataTypeSchema) -> Vec<String> {
+	let fields = schema.search.indexed_fields();
 	if fields.is_empty() {
-		return None;
+		return Vec::new();
 	}
-	let quoted: Vec<String> = fields.iter().map(|f| format!("\"{f}\"")).collect();
-	let old_refs: Vec<String> = fields.iter().map(|f| format!("old.\"{f}\"")).collect();
-	Some(search_delete_trigger(
-		&pluralize(&schema.search.primary_model),
-		&quoted.join(", "),
-		&old_refs.join(", "),
-	))
+	let table = pluralize(&schema.search.primary_model);
+	let list = |prefix: &str| {
+		let fields: Vec<String> = fields.iter().map(|f| format!("{prefix}\"{f}\"")).collect();
+		fields.join(", ")
+	};
+	let (columns, new, old) = (list(""), list("new."), list("old."));
+	let screened = |row: &str| format!("WHERE {row}._safety_verdict IN ('safe', 'flagged')");
+
+	let mut statements = Vec::new();
+	for (index, tokenizer) in [
+		(STEM_INDEX, "porter unicode61"),
+		(PREFIX_INDEX, "unicode61"),
+	] {
+		let insert = format!(
+			"INSERT INTO {index}(rowid, {columns}) SELECT new.rowid, {new} {};",
+			screened("new")
+		);
+		let delete = format!(
+			"INSERT INTO {index}({index}, rowid, {columns}) SELECT 'delete', old.rowid, {old} {};",
+			screened("old")
+		);
+		statements.push(format!(
+			"CREATE VIRTUAL TABLE IF NOT EXISTS {index} USING fts5({columns}, \
+			 content=\"{table}\", content_rowid=rowid, tokenize='{tokenizer}')"
+		));
+		for (suffix, event, body) in [
+			("ai", "INSERT", insert.clone()),
+			("ad", "DELETE", delete.clone()),
+			("au", "UPDATE", format!("{delete} {insert}")),
+		] {
+			statements.push(format!(
+				"CREATE TRIGGER IF NOT EXISTS {index}_{suffix} AFTER {event} ON \"{table}\" \
+				 BEGIN {body} END"
+			));
+		}
+	}
+	statements
 }
 
 #[cfg(test)]

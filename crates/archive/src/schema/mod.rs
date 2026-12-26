@@ -87,3 +87,14 @@ pub struct SearchContract {
 	/// Column on the primary model used for temporal filtering and date-sorting.
 	pub date_field: Option<String>,
 }
+
+impl SearchContract {
+	/// The search fields the full-text indexes hold; `_derived.` ones have no column.
+	pub fn indexed_fields(&self) -> Vec<&str> {
+		self.search_fields
+			.iter()
+			.filter(|field| !field.starts_with("_derived."))
+			.map(String::as_str)
+			.collect()
+	}
+}

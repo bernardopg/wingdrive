@@ -1,50 +1,46 @@
 //! FTS5 query utilities.
 
-/// Turns text a person typed into an FTS5 match expression, or `None` when it has no words.
+/// Turns text a person typed into FTS5 match expressions, one per word; empty when it has none.
 ///
 /// Every word becomes a quoted prefix term, so `tomat` finds `tomatoes`, and characters that mean
 /// something to FTS5 (`"`, `-`, `*`, `:`, `NOT`) are searched as text instead of failing the
-/// query. Words split where the `unicode61` tokenizer splits them, and all must match. Source
-/// indexes use the `porter` stemmer, which stems the prefix too: `harn` does not reach `harness`,
-/// whose stem is `har`.
-pub fn match_expression(text: &str) -> Option<String> {
-	let terms: Vec<String> = text
-		.split(|c: char| !c.is_alphanumeric())
-		.filter(|word| !word.is_empty())
-		.map(|word| format!("\"{word}\"*"))
-		.collect();
-	if terms.is_empty() {
-		None
-	} else {
-		Some(terms.join(" "))
+/// query. Words split where the `unicode61` tokenizer splits them. They stay apart because each
+/// may match in either index: with `gardens harn`, `gardens` finds `garden` by its stem and
+/// `harn` finds `harness` as a prefix.
+pub fn terms(text: &str) -> Vec<String> {
+	let mut terms: Vec<String> = Vec::new();
+	for word in text.split(|c: char| !c.is_alphanumeric()) {
+		let term = format!("\"{}\"*", word.to_lowercase());
+		if !word.is_empty() && !terms.contains(&term) {
+			terms.push(term);
+		}
 	}
+	terms
 }
 
 #[cfg(test)]
 mod tests {
-	use super::match_expression;
+	use super::terms;
 
 	#[test]
 	fn words_become_quoted_prefix_terms() {
-		assert_eq!(match_expression("harn").as_deref(), Some("\"harn\"*"));
-		assert_eq!(
-			match_expression("  Weekly   review ").as_deref(),
-			Some("\"Weekly\"* \"review\"*")
-		);
+		assert_eq!(terms("harn"), ["\"harn\"*"]);
+		assert_eq!(terms("  Weekly   review "), ["\"weekly\"*", "\"review\"*"]);
+		assert_eq!(terms("plan Plan"), ["\"plan\"*"]);
 	}
 
 	#[test]
 	fn fts_syntax_is_searched_as_text() {
 		assert_eq!(
-			match_expression("\"rust-lang\" OR title:*").as_deref(),
-			Some("\"rust\"* \"lang\"* \"OR\"* \"title\"*")
+			terms("\"rust-lang\" OR title:*"),
+			["\"rust\"*", "\"lang\"*", "\"or\"*", "\"title\"*"]
 		);
-		assert_eq!(match_expression("ação").as_deref(), Some("\"ação\"*"));
+		assert_eq!(terms("ação"), ["\"ação\"*"]);
 	}
 
 	#[test]
 	fn text_without_words_matches_nothing() {
-		assert_eq!(match_expression(""), None);
-		assert_eq!(match_expression(" -*\"() "), None);
+		assert!(terms("").is_empty());
+		assert!(terms(" -*\"() ").is_empty());
 	}
 }

@@ -288,7 +288,7 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 
 fn print_source(s: &SourceInfo) {
 	println!(
-		"{}  {}  {} via {}, {} item(s), {}{}",
+		"{}  {}  {} via {}, {} item(s), {}{}{}",
 		s.id,
 		s.name,
 		s.data_type,
@@ -298,7 +298,12 @@ fn print_source(s: &SourceInfo) {
 		s.last_synced
 			.as_deref()
 			.map(|d| format!(", synced {d}"))
-			.unwrap_or_default()
+			.unwrap_or_default(),
+		if s.stale {
+			", changes may be missing"
+		} else {
+			""
+		}
 	);
 }
 

@@ -1136,7 +1136,7 @@ async fn media_models_list_download_and_delete() {
 }
 
 fn source() -> Value {
-	json!({"id":TAG,"name":"Inbox","data_type":"email","adapter_id":"mail","item_count":3,"last_synced":"today","status":"ready"})
+	json!({"id":TAG,"name":"Inbox","data_type":"email","adapter_id":"mail","item_count":3,"last_synced":"today","status":"ready","stale":false})
 }
 
 fn item() -> Value {

@@ -54,4 +54,4 @@ pub use error::{Error, Result};
 pub use registry::{DataTypeInfo, NewSource, Registry, SourceInfo};
 pub use safety::{SafetyMode, SafetyPolicy, SafetyVerdict, TrustTier};
 pub use schema::{DataTypeSchema, FieldType, ModelDef};
-pub use search::{SearchFilter, SearchResult};
+pub use search::{SearchFilter, SearchOutcome, SearchResult, SearchedSource};

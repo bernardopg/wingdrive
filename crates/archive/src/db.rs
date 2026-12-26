@@ -1,9 +1,12 @@
 //! SourceDb: handle for reading/writing records in a source database.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::error::{Error, Result};
+use crate::schema::codegen::{search_ddl, PREFIX_INDEX, STEM_INDEX};
 use crate::schema::DataTypeSchema;
+use crate::search::rank::{fts5_rarity, SourceMatches};
 
 fn pluralize(name: &str) -> String {
 	format!("{name}s")
@@ -79,7 +82,6 @@ pub struct FtsHit {
 	pub title: String,
 	pub preview: Option<String>,
 	pub subtitle: Option<String>,
-	pub rank: f64,
 	pub date: Option<String>,
 	/// Text around the match, with each matched term between [`SNIPPET_MATCH_START`] and
 	/// [`SNIPPET_MATCH_END`], and `…` where text was cut.
@@ -145,87 +147,76 @@ impl SourceDb {
 			}
 		}
 
-		self.repair_search_delete_trigger().await
+		Ok(())
 	}
 
-	/// Rebuild the search index from the current schema; returns the records indexed.
+	/// Bring the full-text indexes to what `schema` asks for; returns the records indexed, or
+	/// `None` when they already match.
 	///
-	/// When an adapter update adds a search field, the migration adds its column to the primary
-	/// table, but `search_index` and its triggers keep the columns they were created with, so the
-	/// new field was stored and never searched. This drops both, creates them again from the
-	/// schema and indexes the records screened as safe or flagged, the ones the triggers index.
-	/// FTS5's own `'rebuild'` would also index records held back by screening.
-	pub async fn rebuild_search_index(&self) -> Result<u64> {
-		let primary_table = pluralize(&self.schema.search.primary_model);
-		let fields: Vec<String> = self
-			.schema
-			.search
-			.search_fields
-			.iter()
-			.filter(|f| !f.starts_with("_derived."))
-			.map(|f| format!("\"{f}\""))
-			.collect();
-
-		let mut tx = self.pool.begin().await?;
-		for statement in [
-			"DROP TRIGGER IF EXISTS search_index_ai",
-			"DROP TRIGGER IF EXISTS search_index_au",
-			"DROP TRIGGER IF EXISTS search_index_ad",
-			"DROP TABLE IF EXISTS search_index",
-		] {
-			sqlx::query(statement).execute(&mut *tx).await?;
+	/// The indexes are rebuilt when the stored statements differ: a source created before the
+	/// prefix index existed, an adapter update that added a search field, or a trigger an older
+	/// version wrote. Reading the state from the database, not from a version number, means a
+	/// rebuild that was interrupted runs again the next time the source opens. FTS5's own
+	/// `'rebuild'` would also index records held back by screening.
+	pub(crate) async fn refresh_search_indexes(
+		&self,
+		schema: &DataTypeSchema,
+	) -> Result<Option<u64>> {
+		let ddl = search_ddl(schema);
+		if ddl.is_empty() || self.has_statements(&ddl).await? {
+			return Ok(None);
 		}
-		if fields.is_empty() {
-			tx.commit().await?;
-			return Ok(0);
+		let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+		for index in [STEM_INDEX, PREFIX_INDEX] {
+			for sql in [
+				format!("DROP TRIGGER IF EXISTS {index}_ai"),
+				format!("DROP TRIGGER IF EXISTS {index}_au"),
+				format!("DROP TRIGGER IF EXISTS {index}_ad"),
+				format!("DROP TABLE IF EXISTS {index}"),
+			] {
+				sqlx::query(sqlx::AssertSqlSafe(sql))
+					.execute(&mut *tx)
+					.await?;
+			}
 		}
-		for sql in crate::schema::codegen::generate_ddl(&self.schema)
-			.into_iter()
-			.filter(|sql| sql.contains("search_index"))
-		{
+		for sql in ddl {
 			sqlx::query(sqlx::AssertSqlSafe(sql))
 				.execute(&mut *tx)
 				.await?;
 		}
+		let table = pluralize(&schema.search.primary_model);
+		let fields: Vec<String> = schema
+			.search
+			.indexed_fields()
+			.iter()
+			.map(|f| format!("\"{f}\""))
+			.collect();
 		let fields = fields.join(", ");
-		let indexed = sqlx::query(sqlx::AssertSqlSafe(format!(
-			"INSERT INTO search_index(rowid, {fields}) \
-			 SELECT rowid, {fields} FROM \"{primary_table}\" \
-			 WHERE _safety_verdict IN ('safe', 'flagged')"
-		)))
-		.execute(&mut *tx)
-		.await?
-		.rows_affected();
+		let mut indexed = 0;
+		for index in [STEM_INDEX, PREFIX_INDEX] {
+			indexed = sqlx::query(sqlx::AssertSqlSafe(format!(
+				"INSERT INTO {index}(rowid, {fields}) SELECT rowid, {fields} FROM \"{table}\" \
+				 WHERE _safety_verdict IN ('safe', 'flagged')"
+			)))
+			.execute(&mut *tx)
+			.await?
+			.rows_affected();
+		}
 		tx.commit().await?;
-		Ok(indexed)
+		Ok(Some(indexed))
 	}
 
-	/// Replace a `search_index_ad` trigger that deletes rows the FTS index never held.
-	async fn repair_search_delete_trigger(&self) -> Result<()> {
-		let current: Option<(String,)> = sqlx::query_as(
-			"SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'search_index_ad'",
-		)
-		.fetch_optional(&self.pool)
-		.await?;
-		let Some((sql,)) = current else {
-			return Ok(());
-		};
-		if sql.contains("_safety_verdict") {
-			return Ok(());
-		}
-		let Some(trigger) = crate::schema::codegen::search_delete_trigger_for(&self.schema) else {
-			return Ok(());
-		};
-		let mut tx = self.pool.begin().await?;
-		sqlx::query("DROP TRIGGER search_index_ad")
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query(sqlx::AssertSqlSafe(trigger))
-			.execute(&mut *tx)
-			.await?;
-		tx.commit().await?;
-		tracing::info!("replaced the search index delete trigger");
-		Ok(())
+	/// Whether the database holds exactly these `CREATE` statements.
+	async fn has_statements(&self, ddl: &[String]) -> Result<bool> {
+		let stored: Vec<(String,)> =
+			sqlx::query_as("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")
+				.fetch_all(&self.pool)
+				.await?;
+		// SQLite stores the statement as written, without this clause.
+		Ok(ddl.iter().all(|sql| {
+			let sql = sql.replacen("IF NOT EXISTS ", "", 1);
+			stored.iter().any(|(stored,)| *stored == sql)
+		}))
 	}
 
 	/// Resolve an external_id to an internal UUID.
@@ -561,14 +552,7 @@ impl SourceDb {
 	) -> Result<Vec<EmbeddingRecord>> {
 		let primary_table = pluralize(&self.schema.search.primary_model);
 
-		let search_fields: Vec<&str> = self
-			.schema
-			.search
-			.search_fields
-			.iter()
-			.filter(|f| !f.starts_with("_derived."))
-			.map(|f| f.as_str())
-			.collect();
+		let search_fields = self.schema.search.indexed_fields();
 
 		if search_fields.is_empty() {
 			return Ok(Vec::new());
@@ -628,14 +612,7 @@ impl SourceDb {
 	) -> Result<Vec<ScreeningRecord>> {
 		let primary_table = pluralize(&self.schema.search.primary_model);
 
-		let search_fields: Vec<&str> = self
-			.schema
-			.search
-			.search_fields
-			.iter()
-			.filter(|f| !f.starts_with("_derived."))
-			.map(|f| f.as_str())
-			.collect();
+		let search_fields = self.schema.search.indexed_fields();
 
 		if search_fields.is_empty() {
 			return Ok(Vec::new());
@@ -746,84 +723,142 @@ impl SourceDb {
 		Ok(row.map(ItemRow::from))
 	}
 
-	/// FTS5 search on the primary model.
-	pub async fn fts_search(
-		&self,
-		query: &str,
-		limit: usize,
-		temporal: Option<TemporalFilter<'_>>,
-	) -> Result<Vec<FtsHit>> {
-		let primary_table = pluralize(&self.schema.search.primary_model);
-
-		let mut sql = format!(
-			"SELECT t.id, t.external_id, COALESCE(CAST(t.\"{}\" AS TEXT), '') AS title, ",
-			self.schema.search.title
-		);
-
-		if self.schema.search.preview.starts_with("_derived.") {
-			sql.push_str("NULL AS preview, ");
-		} else {
-			sql.push_str(&format!(
-				"t.\"{}\" AS preview, ",
-				self.schema.search.preview
-			));
+	/// Records stored but not searchable yet, because the safety screening has not read them.
+	/// A sync that fails leaves the records it had already stored in this state.
+	pub async fn pending_count(&self) -> Result<i64> {
+		if self.schema.search.indexed_fields().is_empty() {
+			return Ok(0);
 		}
+		let table = pluralize(&self.schema.search.primary_model);
+		let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT COUNT(*) FROM \"{table}\" \
+			 WHERE _safety_verdict = 'unscreened' OR _safety_verdict IS NULL"
+		)))
+		.fetch_one(&self.pool)
+		.await?;
+		Ok(count)
+	}
 
-		if let Some(ref subtitle) = self.schema.search.subtitle {
-			sql.push_str(&format!("t.\"{}\" AS subtitle, ", subtitle));
-		} else {
-			sql.push_str("NULL AS subtitle, ");
+	/// The records that match each of `terms` (see [`crate::search::fts::terms`]), stemmed or as a
+	/// prefix, with the statistics that rank them against other sources.
+	pub async fn term_matches(&self, terms: &[String]) -> Result<SourceMatches> {
+		let mut matches = SourceMatches::default();
+		if self.schema.search.indexed_fields().is_empty() {
+			return Ok(matches);
 		}
-
-		sql.push_str("rank, ");
-
-		if let Some(ref date_field) = self.schema.search.date_field {
-			sql.push_str(&format!("CAST(t.\"{}\" AS TEXT) AS date, ", date_field));
-		} else {
-			sql.push_str("NULL AS date, ");
-		}
-
-		sql.push_str(
-			"snippet(search_index, -1, char(2), char(3), '…', 24) AS snippet, \
-			 t._safety_verdict, t._safety_score ",
-		);
-
-		sql.push_str(&format!(
-			"FROM \"{primary_table}\" t \
-			 JOIN search_index s ON s.rowid = t.rowid \
-			 WHERE search_index MATCH ? \
-			 AND t._safety_verdict IN ('safe', 'flagged')"
-		));
-
-		if let Some(ref temp) = temporal {
-			if let Some(date_field) = &self.schema.search.date_field {
-				if temp.date_after.is_some() {
-					sql.push_str(&format!(" AND t.\"{}\" >= ?", date_field));
-				}
-				if temp.date_before.is_some() {
-					sql.push_str(&format!(" AND t.\"{}\" <= ?", date_field));
+		// One transaction, so a sync writing at the same time cannot change the totals between
+		// two terms.
+		let mut tx = self.pool.begin().await?;
+		let (indexed,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT COUNT(*) FROM {STEM_INDEX}_docsize"
+		)))
+		.fetch_one(&mut *tx)
+		.await?;
+		matches.indexed = indexed as usize;
+		for term in terms {
+			let mut records = HashMap::new();
+			for index in [STEM_INDEX, PREFIX_INDEX] {
+				let rows: Vec<(i64, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+					"SELECT rowid, rank FROM {index} WHERE {index} MATCH ?"
+				)))
+				.bind(term)
+				.fetch_all(&mut *tx)
+				.await?;
+				let rarity = fts5_rarity(matches.indexed, rows.len());
+				for (rowid, rank) in rows {
+					let frequency = records.entry(rowid).or_insert(0.0_f64);
+					*frequency = frequency.max(-rank / rarity);
 				}
 			}
+			matches.terms.push(records);
+		}
+		Ok(matches)
+	}
+
+	/// The rowids of the primary model dated inside `range`; every record when the schema names
+	/// no date field.
+	pub async fn dated_within(&self, range: &TemporalFilter<'_>) -> Result<Option<HashSet<i64>>> {
+		let Some(date_field) = &self.schema.search.date_field else {
+			return Ok(None);
+		};
+		let table = pluralize(&self.schema.search.primary_model);
+		let rows: Vec<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT rowid FROM \"{table}\" \
+			 WHERE (?1 IS NULL OR \"{date_field}\" >= ?1) AND (?2 IS NULL OR \"{date_field}\" <= ?2)"
+		)))
+		.bind(range.date_after)
+		.bind(range.date_before)
+		.fetch_all(&self.pool)
+		.await?;
+		Ok(Some(rows.into_iter().map(|(rowid,)| rowid).collect()))
+	}
+
+	/// What a search shows of the records `rowids`, with the text around `terms`.
+	pub async fn hits(&self, rowids: &[i64], terms: &[String]) -> Result<HashMap<i64, FtsHit>> {
+		if rowids.is_empty() {
+			return Ok(HashMap::new());
+		}
+		let rowids = serde_json::to_string(rowids)?;
+		let any_term = terms.join(" OR ");
+		let mut snippets: HashMap<i64, String> = HashMap::new();
+		// The words as written win: they mark what the person typed.
+		for index in [STEM_INDEX, PREFIX_INDEX] {
+			// The `+` keeps FTS5 from running the whole match again for each rowid.
+			let rows: Vec<(i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+				"SELECT rowid, snippet({index}, -1, char(2), char(3), '…', 24) FROM {index} \
+				 WHERE {index} MATCH ? AND +rowid IN (SELECT value FROM json_each(?))"
+			)))
+			.bind(&any_term)
+			.bind(&rowids)
+			.fetch_all(&self.pool)
+			.await?;
+			snippets.extend(rows);
 		}
 
-		sql.push_str(" ORDER BY rank LIMIT ?");
-
-		let mut q = sqlx::query_as::<_, FtsHitRow>(sqlx::AssertSqlSafe(sql)).bind(query);
-
-		if let Some(ref temp) = temporal {
-			if self.schema.search.date_field.is_some() {
-				if let Some(after) = temp.date_after {
-					q = q.bind(after);
-				}
-				if let Some(before) = temp.date_before {
-					q = q.bind(before);
-				}
-			}
-		}
-
-		let rows = q.bind(limit as i64).fetch_all(&self.pool).await?;
-
-		Ok(rows.into_iter().map(|r| r.into()).collect())
+		let search = &self.schema.search;
+		let table = pluralize(&search.primary_model);
+		let preview = if search.preview.starts_with("_derived.") {
+			"NULL".to_string()
+		} else {
+			format!("t.\"{}\"", search.preview)
+		};
+		let subtitle = match &search.subtitle {
+			Some(field) => format!("t.\"{field}\""),
+			None => "NULL".to_string(),
+		};
+		let date = match &search.date_field {
+			Some(field) => format!("CAST(t.\"{field}\" AS TEXT)"),
+			None => "NULL".to_string(),
+		};
+		let rows: Vec<FtsHitRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT t.rowid AS row, t.id, t.external_id, \
+			 COALESCE(CAST(t.\"{}\" AS TEXT), '') AS title, {preview} AS preview, \
+			 {subtitle} AS subtitle, {date} AS date, t._safety_verdict, t._safety_score \
+			 FROM \"{table}\" t \
+			 WHERE t.rowid IN (SELECT value FROM json_each(?)) \
+			 AND t._safety_verdict IN ('safe', 'flagged')",
+			search.title
+		)))
+		.bind(&rowids)
+		.fetch_all(&self.pool)
+		.await?;
+		Ok(rows
+			.into_iter()
+			.map(|row| {
+				let hit = FtsHit {
+					id: row.id,
+					external_id: row.external_id,
+					title: row.title,
+					preview: row.preview,
+					subtitle: row.subtitle,
+					date: row.date,
+					snippet: snippets.remove(&row.row),
+					safety_verdict: row._safety_verdict,
+					safety_score: row._safety_score.map(|s| s as u8),
+				};
+				(row.row, hit)
+			})
+			.collect())
 	}
 }
 
@@ -840,31 +875,13 @@ fn json_to_sql_string(value: &serde_json::Value) -> String {
 
 #[derive(sqlx::FromRow)]
 struct FtsHitRow {
+	row: i64,
 	id: String,
 	external_id: String,
 	title: String,
 	preview: Option<String>,
 	subtitle: Option<String>,
-	rank: f64,
 	date: Option<String>,
-	snippet: Option<String>,
 	_safety_verdict: Option<String>,
 	_safety_score: Option<i32>,
-}
-
-impl From<FtsHitRow> for FtsHit {
-	fn from(row: FtsHitRow) -> Self {
-		Self {
-			id: row.id,
-			external_id: row.external_id,
-			title: row.title,
-			preview: row.preview,
-			subtitle: row.subtitle,
-			rank: row.rank,
-			date: row.date,
-			snippet: row.snippet,
-			safety_verdict: row._safety_verdict,
-			safety_score: row._safety_score.map(|s| s as u8),
-		}
-	}
 }
