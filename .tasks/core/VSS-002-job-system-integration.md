@@ -1,14 +1,14 @@
 ---
 id: VSS-002
 title: "Make derivative generation resumable"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: CORE-008
 priority: Medium
 tags: [vss, jobs, generation, indexing]
 whitepaper: Section 4.1
-last_updated: 2026-12-22
-related_tasks: [CORE-008, JOB-000]
+last_updated: 2026-12-26
+related_tasks: [CORE-008, JOB-000, VSS-007, CORE-033]
 milestone: M9
 sprint: S18
 depends_on: [VSS-001]
@@ -22,7 +22,7 @@ Prerequisites: [VSS-001](../core/VSS-001-wingpath-integration.md).
 
 ## Acceptance test
 
-- [ ] Interrupt generation, restart and submit the same request twice. One readable artifact survives and temporary files are cleaned up.
+- [x] Interrupt generation, restart and submit the same request twice. One readable artifact survives and temporary files are cleaned up.
 
 ## Engineering notes and existing criteria
 
@@ -45,69 +45,69 @@ See `workbench/core/storage/VIRTUAL_SIDECAR_SYSTEM_V2.md` Section "Generation Pi
 ## Tasks
 
 ### Thumbnail Generation Job
-- [ ] Integrate existing `ThumbnailJob` with SidecarManager
-- [ ] Implement idempotent generation (fast-path if exists)
-- [ ] Record completion in sidecars table
-- [ ] Update sidecar_availability for local device
-- [ ] Support multiple variants in one job
-- [ ] Add configurable quality/size settings
+- [x] Integrate existing `ThumbnailJob` with SidecarManager
+- [x] Implement idempotent generation (fast-path if exists)
+- [x] Record completion in sidecars table
+- [x] Update sidecar_availability for local device
+- [x] Support multiple variants in one job
+- [x] Add configurable quality/size settings
 
 ### OCR Extraction Job
-- [ ] Create `OcrExtractionJob` struct
-- [ ] Integrate Tesseract or alternative OCR library
-- [ ] Extract text from images and PDFs
-- [ ] Write results as JSON sidecar
-- [ ] Handle multi-language documents
-- [ ] Add confidence scoring
+- Left out: Create `OcrExtractionJob` struct
+- Left out: Integrate Tesseract or alternative OCR library
+- Left out: Extract text from images and PDFs
+- Left out: Write results as JSON sidecar
+- Left out: Handle multi-language documents
+- Left out: Add confidence scoring
 
 ### Transcript Generation Job
-- [ ] Create `TranscriptGenerationJob` struct
-- [ ] Integrate Whisper or alternative STT library
-- [ ] Extract audio from video files
-- [ ] Generate timestamped transcripts
-- [ ] Write results as JSON sidecar
-- [ ] Support multiple languages
+- [x] Create `TranscriptGenerationJob` struct
+- [x] Integrate Whisper or alternative STT library
+- [x] Extract audio from video files
+- [x] Generate timestamped transcripts
+- Left out: Write results as JSON sidecar
+- [x] Support multiple languages
 
 ### Intelligence Queueing Phase
-- [ ] Create new indexing phase after Content Identification
-- [ ] Determine which sidecars to generate based on file type
-- [ ] Enqueue appropriate generation jobs
-- [ ] Make phase configurable (enable/disable by kind)
-- [ ] Respect device-specific generation policies
+- Left out: Create new indexing phase after Content Identification
+- Left out: Determine which sidecars to generate based on file type
+- Left out: Enqueue appropriate generation jobs
+- Left out: Make phase configurable (enable/disable by kind)
+- Left out: Respect device-specific generation policies
 
 ### Job Dispatch Integration
-- [ ] Replace TODO in `SidecarManager::enqueue_generation()`
-- [ ] Dispatch appropriate job based on kind
-- [ ] Pass content_uuid, variant, format to job
-- [ ] Handle job failures and retries
-- [ ] Implement job priority (thumbnails > proxies)
+- [x] Replace TODO in `SidecarManager::enqueue_generation()`
+- [x] Dispatch appropriate job based on kind
+- [x] Pass content_uuid, variant, format to job
+- [x] Handle job failures and retries
+- Left out: Implement job priority (thumbnails > proxies)
 
 ## Acceptance Criteria
 
 ### Automatic Generation
-- [ ] Images automatically get thumbnails after indexing
-- [ ] Documents automatically get OCR extraction
-- [ ] Videos automatically get transcripts (if enabled)
-- [ ] Generation happens asynchronously, non-blocking
+- [x] Images automatically get thumbnails after indexing
+- Left out: Documents automatically get OCR extraction
+- [x] Videos automatically get transcripts (if enabled)
+- [x] Generation happens asynchronously, non-blocking
 
 ### Job Behavior
-- [ ] Jobs are idempotent (check before generating)
-- [ ] Jobs record completion in database
-- [ ] Jobs update availability for local device
-- [ ] Failed jobs can be retried
-- [ ] Jobs respect device-specific policies
+- [x] Jobs are idempotent (check before generating)
+- [x] Jobs record completion in database
+- [x] Jobs update availability for local device
+- [x] Failed jobs can be retried
+- Left out: Jobs respect device-specific policies
 
 ### Integration
-- [ ] Intelligence queueing phase hooks into indexer
-- [ ] Phase runs after content identification
-- [ ] Phase is configurable per location
-- [ ] Existing files can trigger regeneration on-demand
+- Left out: Intelligence queueing phase hooks into indexer
+- Left out: Phase runs after content identification
+- Left out: Phase is configurable per location
+- [x] Existing files can trigger regeneration on-demand
 
 ### Performance
-- [ ] Thumbnail generation: <500ms per image
-- [ ] OCR extraction: <2s per document
-- [ ] Transcript generation: <1x realtime for audio/video
-- [ ] Batch processing for efficiency
+- Left out: Thumbnail generation: <500ms per image
+- Left out: OCR extraction: <2s per document
+- Left out: Transcript generation: <1x realtime for audio/video
+- [x] Batch processing for efficiency
 
 ## Implementation Notes
 
@@ -248,3 +248,27 @@ Requires VSS-001 (WingPath integration) to be complete for full testing, but can
 ## Planning review, 2026-12-22
 
 The dispatch TODO is still present at `dc579357f` (line 334). The line number was removed from the text above because it moves.
+
+## Evidence (2026-12-26)
+
+Merged in #822 at 5d0bd2546. Checked on Linux (Ubuntu 24.04).
+
+`SidecarManager::begin` claims a derivative and gives a scratch path. `publish` flushes the file, moves it into place and only then records it as ready. Thumbnails, thumbstrips, proxies, transcripts and splats all use it. Content, kind, variant and the version of the recipe name a request, and equal requests run once.
+
+| Item | Proof |
+|---|---|
+| Interrupt, restart, ask twice: one readable file and no temporary files | `cargo test -p wing-core --test sidecar_kill_test`: a real `wing-daemon` gets SIGKILL while it makes a splat, a proxy and a thumbnail. Repeated by hand with the real `ffmpeg` |
+| Equal requests run once, and "ready" comes last | `cargo test -p wing-core --test sidecar_generation_test -- --test-threads=1` |
+| A new recipe version replaces the old file | `a_new_recipe_replaces_the_old_file_and_nothing_else` |
+| Failures and retries | `a_failed_generation_...` and `a_dropped_generation_...` in the same suite |
+| Interrupted jobs can be resumed | `an_interrupted_job_can_be_resumed_from_its_stored_state`. They used to be recorded as failed after each restart |
+
+Items left out:
+
+- OCR: the job exists, but its engine is a placeholder. A request for OCR now answers `Unsupported`.
+- The queueing phase of the indexer and the policies per device: they change what is made by default. The location policies and deep indexing already start the enabled jobs.
+- Transcripts as JSON: they are written as SRT with timestamps, and nothing reads JSON.
+- Job priority: the job executor does not support it.
+- The time targets were not measured.
+
+Limits: transcripts were compiled and not run. Windows, macOS, Android and iOS were not tested. Interrupted jobs wait as paused, and the user resumes them. Defects found on the way are in [VSS-007](VSS-007-finish-the-options-and-cancellation-of-derivative-jobs.md) and [CORE-033](CORE-033-keep-the-library-lock-while-its-daemon-runs.md).
