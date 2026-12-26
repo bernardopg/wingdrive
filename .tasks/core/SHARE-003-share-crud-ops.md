@@ -8,16 +8,18 @@ priority: Medium
 tags: [sharing, ops]
 milestone: M7
 sprint: S15
-last_updated: 2026-12-14
+last_updated: 2026-12-26
 whitepaper: Section 5.6
-depends_on: [SHARE-002]
+depends_on: [SHARE-002, LSYNC-026]
 ---
 
 ## Outcome
 
 Validate owner authority, scope and expiry before issuing a grant. Redact tokens from history and errors.
 
-Prerequisites: [SHARE-002](../core/SHARE-002-public-share-schema.md).
+Prerequisites: [SHARE-002](../core/SHARE-002-public-share-schema.md) and [LSYNC-026](../core/LSYNC-026-lose-no-change-of-a-peer-during-a-catch-up.md). A device that does not know grants stops catching up when it meets one, so the fix has to be in a release before this task ships.
+
+Decided by SHARE-002, and newer than the notes below: use `library.public_shares()`, which creates the token and derives the password key. An expiry can only move earlier, a password cannot change, and there are no permissions. Longer access or a new password takes a new grant.
 
 ## Acceptance test
 

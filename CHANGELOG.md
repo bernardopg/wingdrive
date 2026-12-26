@@ -13,6 +13,8 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 - Search finds items of your sources while you type (`harn` finds `harness`), ranks every source on one scale, and shows when each source last synced or that its last sync failed. Searches in a folder tell how many items match in your sources, and the phone app lists them too (#813).
 - Locations can carry a storage class (hot, warm or cold), set in the location inspector or with `wing location set-class`. It records how you use the data and moves no file. Volumes also keep their detected medium while they are disconnected, and a medium the system does not report stays unknown (#814).
 - Each library has a sharing policy: off, paired devices or unrestricted. A library with a password shares nothing until you choose one, in Settings > Library or with `wing library sharing`. After this update that also applies to the protected libraries you already have, and their sync pauses until then. `wing library lock` and **Lock now** close a protected library without a restart, and its previews are no longer served while it is locked (#820).
+- An item of a source shows the records related to it: the issue of a comment, the comments of an issue, the notes a note links to and the ones that link to it, the tools and files of a coding session. Each one opens in place, and going back restores your search and where you were (#827).
+- WingDrive says how sure it is about the type of a disk and why. Click the type of a volume in the overview, or run `wing volume list`, to see the signals, and choose the type yourself when WingDrive is wrong or cannot tell. Your choice stays when you unplug the disk or restart (#834).
 
 ### Fixed
 
@@ -28,10 +30,18 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 - Redundancy counts physical disks instead of volumes: two partitions of one disk are one copy, and copies on disconnected disks, on unknown disks and in files without a content hash have their own numbers and lists. On macOS, Windows and phones the disk is unknown for now (#817).
 - A thumbnail, video proxy, thumbstrip, transcript or 3D splat that a crash interrupts no longer stays as a broken file, its temporary files go away at the next start, and two requests for the same one run once. You can resume these jobs after a restart, which used to mark them as failed (#822).
 - The daemon accepts connections only once it can answer them. The web server and the desktop app could take a daemon that was still starting for a ready one, and their first request was refused (#818).
+- Deleting a source with a wrong ID no longer removes another folder. Before, an ID with `../` or a full path deleted that folder from the disk (#827).
+- A client of one library can no longer read the source of another by putting a path in the source ID (#827).
+- An adapter can delete a record that others belong to. It used to stay in the source for good (#827).
+- A library stays locked for as long as the app, daemon or server that opened it runs. After an hour a second one that used the same library folder could open it too, and delete previews that the first one was still making. Between two containers that could happen at once. After a crash the library still opens immediately. If several computers use one library folder, update all of them (#828).
+- Jobs of WASM extensions run in the sandbox instead of reporting success without doing anything. They show progress, pause, resume and cancel, and an extension reads only the folders it was given, within limits on memory, time and calls (#831).
+- WingDrive no longer writes a 10 MB test file to every disk when it starts or when you plug one in. The speed test runs only when you ask, and never on a read-only volume (#834).
 
 ### Internal
 
 - Update Bun to 1.5.0, Expo to 58.1.4, TypeScript to 7.1.2 and 30 Rust crates (#818).
+- Update notify to 9.0.1, react-hook-form to 7.94.0 and plist to 5.2.2, override domutils to 4.1.2 for six advisories in code that WingDrive does not reach, and keep Dependabot from moving packages held at an older TypeScript or Babel major (#829, #833).
+- Libraries can store grants for public links. A revoked or expired grant stays ended after old sync events, a device that missed the news or a restored backup, and neither the token nor the password is stored (#830).
 
 ## 3.18.0 — 2026-12-24
 

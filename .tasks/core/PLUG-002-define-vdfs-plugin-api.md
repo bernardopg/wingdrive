@@ -1,15 +1,16 @@
 ---
 id: PLUG-002
 title: "Expose a scoped VDFS bridge to WASM"
-status: To Do
+status: Done
 assignee: bernardopg
 parent: PLUG-000
 priority: Medium
 milestone: M9
 sprint: S18
-tags: [plugins, wasm, api, vdfs, wire, partial]
+tags: [plugins, wasm, api, vdfs, wire]
 whitepaper: Section 6.7
-last_updated: 2026-12-14
+related_tasks: [CORE-032, PLUG-004]
+last_updated: 2026-12-26
 ---
 
 ## Outcome
@@ -20,7 +21,7 @@ Resume from the evidence below. This work was partially complete in S09 and is q
 
 ## Acceptance test
 
-- [ ] Test allowed reads, a denied sibling, an expired handle and resource exhaustion. Verify no access survives revocation.
+- [x] Test allowed reads, a denied sibling, an expired handle and resource exhaustion. Verify no access survives revocation.
 
 ## Engineering notes and existing criteria
 
@@ -47,16 +48,16 @@ The key architectural insight: expose ONE generic `wingdrive_call()` function th
 
 ## Remaining Work
 
-- [ ] Complete host_wingdrive_call() implementation
-- [ ] Add WASM memory read/write helpers
-- [ ] Connect to RpcServer::execute_json_operation()
-- [ ] Add extension-specific operations (ai.ocr, credentials.store, vdfs.write_sidecar)
-- [ ] End-to-end integration testing
+- [x] Complete host_wingdrive_call() implementation
+- [x] Add WASM memory read/write helpers
+- Replaced: the bridge calls the handler of an allowed operation in the library of the job, not `RpcServer::execute_json_operation()`, which trusts its caller with the whole registry
+- Moved to [PLUG-004](PLUG-004-let-a-person-load-an-extension-and-choose-its-folders.md): extension-specific operations (ai.ocr, credentials.store, vdfs.write_sidecar)
+- [x] End-to-end integration testing
 
 ## Acceptance Criteria
 
 - [x] A clear API definition document is created.
-- [ ] A plugin can call a host function to interact with the VDFS (e.g., read a file).
+- [x] A plugin can call a host function to interact with the VDFS (e.g., read a file).
 - [x] The API enforces the principle of least privilege.
 
 ## Implementation Files
@@ -65,3 +66,21 @@ The key architectural insight: expose ONE generic `wingdrive_call()` function th
 - core/src/infra/extension/permissions.rs - Capability-based security
 - core/src/infra/extension/README.md - Architecture documentation
 - extensions/wingdrive-sdk/ - Guest-side SDK (referenced)
+
+## Evidence (2026-12-26)
+
+Merged in #831 at f57086a. Checked at 7b80f965f on Linux (Ubuntu 24.04).
+
+Each invocation belongs to the library of its job and starts with no access. A grant names folders for one extension and one library, and the manifest only narrows it. A guest opens, reads and lists files inside the grant, and every other operation of the registry is closed until it has a rule that ties its input to the grant.
+
+| Item | Proof |
+|---|---|
+| Allowed read. Denied: a sibling, `..`, a link, a neighbour with the same prefix | `cargo test -p wing-core --test wasm_bridge_test -- --test-threads=1`, `a_guest_reads_and_lists_only_what_it_was_given` |
+| Expired handle | `a_handle_ends_with_its_invocation` |
+| Exhaustion of memory, instructions, call rate and answer size | `a_guest_that_uses_up_a_resource_is_stopped_and_the_daemon_goes_on` |
+| No access after a revocation | `nothing_is_read_after_a_revocation_even_by_a_running_job` |
+| The library and the data of the daemon | `a_grant_belongs_to_one_library_and_never_covers_the_daemons_own_data` |
+
+The build without each protection, one at a time, fails a test. The committed `test_extension.wasm` was rebuilt in the review: the same functions, in another order.
+
+Limits: only Rust code loads an extension and grants it a folder, and an extension cannot write anything: [PLUG-004](PLUG-004-let-a-person-load-an-extension-and-choose-its-folders.md). The WASM suites ran on Linux only.
