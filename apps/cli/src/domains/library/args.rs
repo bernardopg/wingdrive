@@ -4,7 +4,9 @@ use clap::{Args, Subcommand};
 use uuid::Uuid;
 
 use wing_core::ops::config::library::UpdateLibraryConfigInput;
-use wing_core::ops::libraries::{export::input::LibraryExportInput, open::LibraryOpenInput};
+use wing_core::ops::libraries::{
+	export::input::LibraryExportInput, open::LibraryOpenInput, restore::LibraryRestoreInput,
+};
 
 use wing_core::ops::libraries::{
 	create::input::LibraryCreateInput, delete::input::LibraryDeleteInput,
@@ -89,15 +91,15 @@ pub struct LibraryRenameArgs {
 
 #[derive(Args, Debug)]
 pub struct LibraryExportArgs {
-	/// Folder to write the export into
+	/// New or empty folder to write the backup into
 	pub path: PathBuf,
 	/// Library to export; the current library if left out
 	#[arg(long)]
 	pub library_id: Option<Uuid>,
-	/// Include thumbnails
+	/// Include generated thumbnails and other sidecars (not encrypted)
 	#[arg(long)]
 	pub thumbnails: bool,
-	/// Include previews
+	/// Include generated previews (not encrypted)
 	#[arg(long)]
 	pub previews: bool,
 }
@@ -126,6 +128,24 @@ impl From<LibraryOpenArgs> for LibraryOpenInput {
 	fn from(args: LibraryOpenArgs) -> Self {
 		Self {
 			path: std::path::absolute(&args.path).unwrap_or(args.path),
+			password: None,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct LibraryRestoreArgs {
+	/// Prompt for the library password without echoing it.
+	#[arg(long)]
+	pub password: bool,
+	/// Backup folder written by `wing library export`
+	pub path: PathBuf,
+}
+
+impl From<LibraryRestoreArgs> for LibraryRestoreInput {
+	fn from(args: LibraryRestoreArgs) -> Self {
+		Self {
+			backup_path: std::path::absolute(&args.path).unwrap_or(args.path),
 			password: None,
 		}
 	}
