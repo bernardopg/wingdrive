@@ -136,6 +136,7 @@ if [ "$(uname -s)" = Linux ]; then
 		library_restore_test
 		library_ops_rpc_test
 		source_search_test
+		source_related_test
 		file_structure_test
 		resource_events_test
 		phase_snapshot_test
@@ -207,6 +208,7 @@ core_serial_tests=(
 	redundancy_test
 	sidecar_address_contract_test
 	sidecar_generation_test
+	source_related_test
 	source_search_test
 	storage_class_test
 	typescript_bridge_test
@@ -276,8 +278,11 @@ run_full_tests() {
 	fi
 
 	# ADAPT-027: an adapter update that adds a search field rebuilds the search index.
-	step "Test adapter source search migrations"
-	cargo test --locked -p wing-archive --test search_migration_test
+	# ADAPT-028: the records related to one, their bounds and who may read them; deleting a source
+	# never touches another folder.
+	step "Test adapter source search migrations, related records and deletion"
+	cargo test --locked -p wing-archive --test search_migration_test --test related_records_test \
+		--test delete_source_test
 
 	step "Test branding, key storage and legacy path resolution"
 	cargo test --locked -p wing-branding

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 
-use crate::schema::DataTypeSchema;
+use crate::schema::{DataTypeSchema, Junction};
 
 fn pluralize(name: &str) -> String {
 	format!("{name}s")
@@ -111,42 +111,7 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 		statements.push(sql);
 	}
 
-	let mut created_junctions: HashSet<String> = HashSet::new();
-	for model_name in &sorted {
-		let model = &schema.models[model_name];
-		for target in &model.relations.many_to_many {
-			let (a, b) = if model_name <= target {
-				(model_name.as_str(), target.as_str())
-			} else {
-				(target.as_str(), model_name.as_str())
-			};
-
-			let junction_name = format!("{a}_{b}");
-			if created_junctions.contains(&junction_name) {
-				continue;
-			}
-			created_junctions.insert(junction_name.clone());
-
-			let a_table = pluralize(a);
-			let b_table = pluralize(b);
-
-			let (a_col, b_col) = if a == b {
-				(format!("{a}_id"), format!("related_{a}_id"))
-			} else {
-				(format!("{a}_id"), format!("{b}_id"))
-			};
-
-			let sql = format!(
-				"CREATE TABLE IF NOT EXISTS \"{junction_name}\" (\n    \
-				 \"{a_col}\" TEXT NOT NULL REFERENCES \"{a_table}\"(id),\n    \
-				 \"{b_col}\" TEXT NOT NULL REFERENCES \"{b_table}\"(id),\n    \
-				 PRIMARY KEY (\"{a_col}\", \"{b_col}\")\n)"
-			);
-
-			statements.push(sql);
-		}
-	}
-
+	statements.extend(relation_ddl(schema).into_iter().map(|object| object.sql));
 	statements.extend(search_ddl(schema));
 
 	statements.push(
@@ -168,6 +133,67 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 	);
 
 	statements
+}
+
+/// The ids of deleted records that others may still name as their parent.
+pub const DELETED_PARENTS: &str = "_deleted_parents";
+
+/// A table or index that relations need, and the statement that creates it.
+pub struct RelationObject {
+	pub name: String,
+	pub sql: String,
+}
+
+/// The junction tables of `many_to_many`, the index that finds the records of a parent or a link
+/// without reading the whole table, and [`DELETED_PARENTS`].
+pub fn relation_ddl(schema: &DataTypeSchema) -> Vec<RelationObject> {
+	let mut objects: Vec<RelationObject> = Vec::new();
+	let mut add = |name: String, sql: String| {
+		if objects.iter().all(|object| object.name != name) {
+			objects.push(RelationObject { name, sql });
+		}
+	};
+	let index = |table: &str, column: &str| {
+		let name = format!("rel_{table}_{column}");
+		let sql = format!("CREATE INDEX IF NOT EXISTS \"{name}\" ON \"{table}\"(\"{column}\")");
+		(name, sql)
+	};
+	for (model, def) in &schema.models {
+		for target in &def.relations.many_to_many {
+			let junction = Junction::between(model, target);
+			let (table, a_col, b_col) = (&junction.table, &junction.column_a, &junction.column_b);
+			add(
+				table.clone(),
+				format!(
+					"CREATE TABLE IF NOT EXISTS \"{table}\" (\n    \
+					 \"{a_col}\" TEXT NOT NULL REFERENCES \"{}\"(id),\n    \
+					 \"{b_col}\" TEXT NOT NULL REFERENCES \"{}\"(id),\n    \
+					 PRIMARY KEY (\"{a_col}\", \"{b_col}\")\n)",
+					pluralize(&junction.model_a),
+					pluralize(&junction.model_b),
+				),
+			);
+			for column in [a_col, b_col] {
+				let (name, sql) = index(table, column);
+				add(name, sql);
+			}
+		}
+		for (column, _) in def.parent_columns(model) {
+			let (name, sql) = index(&pluralize(model), &column);
+			add(name, sql);
+		}
+	}
+	add(
+		DELETED_PARENTS.to_string(),
+		format!(
+			"CREATE TABLE IF NOT EXISTS {DELETED_PARENTS} (\n    \
+			 model TEXT NOT NULL,\n    \
+			 external_id TEXT NOT NULL,\n    \
+			 id TEXT NOT NULL,\n    \
+			 PRIMARY KEY (model, external_id)\n)"
+		),
+	);
+	objects
 }
 
 /// The full-text index of stemmed words: `garden` finds `gardens`.

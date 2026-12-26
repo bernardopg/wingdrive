@@ -1,5 +1,11 @@
-import { useParams, useNavigate, useSearchParams } from "react-router";
-import { useState, useEffect, useMemo, useRef } from "react";
+import {
+	useLocation,
+	useNavigate,
+	useNavigationType,
+	useParams,
+	useSearchParams,
+} from "react-router";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
 	ArrowLeft,
@@ -21,14 +27,24 @@ import { ExpandableSearchButton } from "../explorer/components/ExpandableSearchB
 import { SourcePathBar } from "../../components/Sources/SourcePathBar";
 import { SourceDataRow } from "../../components/Sources/SourceDataRow";
 import { useTranslation } from "../../i18n";
-import { SourceItemPanel } from "../../components/Sources/SourceItemPanel";
-import { hasSearchableWord } from "../../components/Sources/sourceSearch";
+import { SourceItemPanel, type PanelView } from "../../components/Sources/SourceItemPanel";
+import { hasSearchableWord, sourceItemLink } from "../../components/Sources/sourceSearch";
+import {
+	savedSourceView,
+	saveSourceView,
+	useRestoredScroll,
+} from "../../components/Sources/sourceViews";
 import type { SourceItem } from "@wingdrive/ts-client";
 import { ConfigureForm, Modal } from "./Adapters";
 
 const PAGE_SIZE = 100;
 /** Hits a search inside one source asks for. */
 const SEARCH_LIMIT = 200;
+
+/** State of a history entry opened from a related item: the title of the item it was opened from. */
+interface RelatedEntryState {
+	from: string;
+}
 
 /** A row of the item list: a listed item, or a search hit with the text around its match. */
 interface ItemRow {
@@ -54,7 +70,18 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 	const selectedId = searchParams.get("item");
 	const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 	const [editing, setEditing] = useState(false);
-	const [searchValue, setSearchValue] = useState(() => searchParams.get("q") ?? "");
+	// Set when the person comes back to an entry they left by opening a related item.
+	const location = useLocation();
+	const restored = savedSourceView(location.key);
+	const openedFrom = (location.state as RelatedEntryState | null)?.from;
+	const walked = useNavigationType() !== "REPLACE" && (openedFrom !== undefined || !!restored);
+	const [searchValue, setSearchValue] = useState(
+		() => restored?.query ?? searchParams.get("q") ?? "",
+	);
+	const restoredQuery = restored?.query;
+	useLayoutEffect(() => {
+		if (restoredQuery !== undefined) setSearchValue(restoredQuery);
+	}, [location.key, restoredQuery]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 
 	// Infinite scroll state
@@ -154,8 +181,20 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 				else next.delete("item");
 				return next;
 			},
-			{ replace: true },
+			{ replace: true, state: location.state },
 		);
+
+	const openRelated = (itemId: string, title: string, view: PanelView) => {
+		saveSourceView(location.key, {
+			...view,
+			query: searchValue,
+			listTop: scrollRef.current?.scrollTop ?? 0,
+		});
+		navigate(sourceItemLink(sourceId, searchValue, itemId), {
+			state: { from: title } satisfies RelatedEntryState,
+		});
+	};
+	const goBack = () => (openedFrom === undefined ? navigate("/sources") : navigate(-1));
 
 	// Virtualizer
 	const virtualizer = useVirtualizer({
@@ -204,8 +243,10 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 	const selectedIndex = selectedId
 		? filteredItems.findIndex((item) => item.id === selectedId)
 		: -1;
+	useRestoredScroll(scrollRef, restored?.listTop, `${location.key}:${Boolean(source)}`);
 	useEffect(() => {
-		if (selectedIndex >= 0) {
+		// Going back shows the list where it was, even with the open item out of view.
+		if (selectedIndex >= 0 && !restored) {
 			virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
 		}
 		// The virtualizer is a new object every render; scrolling once per index is enough.
@@ -273,7 +314,8 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 						>
 							<CircleButton
 								icon={ArrowLeft}
-								onClick={() => navigate("/sources")}
+								title={t("common.back")}
+								onClick={goBack}
 							/>
 						</TopBarItem>
 						<TopBarItem
@@ -368,69 +410,78 @@ function SourceDetailView({ sourceId }: { sourceId: string }) {
 			<div className="flex min-h-0 flex-1">
 			{/* Virtualized items list */}
 			<div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto">
-				{(itemsLoading || searchLoading) && (
-					<div className="text-ink-faint py-12 text-center text-sm">
-						{t("sources.loadingItems")}
-					</div>
-				)}
+				{/* One element that grows with the list, for `useRestoredScroll`. */}
+				<div>
+					{(itemsLoading || searchLoading) && (
+						<div className="text-ink-faint py-12 text-center text-sm">
+							{t("sources.loadingItems")}
+						</div>
+					)}
 
-				{!itemsLoading && !searchLoading && filteredItems.length === 0 && (
-					<div className="text-ink-faint py-12 text-center text-sm">
-						{searchValue
-							? t("sources.noMatchingItems")
-							: t("sources.noItems")}
-					</div>
-				)}
+					{!itemsLoading && !searchLoading && filteredItems.length === 0 && (
+						<div className="text-ink-faint py-12 text-center text-sm">
+							{searchValue
+								? t("sources.noMatchingItems")
+								: t("sources.noItems")}
+						</div>
+					)}
 
-				{filteredItems.length > 0 && (
-					<div
-						style={{
-							height: virtualizer.getTotalSize(),
-							position: "relative",
-						}}
-					>
-						{virtualizer.getVirtualItems().map((virtualRow) => {
-							const item = filteredItems[virtualRow.index];
-							if (!item) return null;
-							return (
-								<div
-									key={item.id}
-									style={{
-										position: "absolute",
-										top: 0,
-										left: 0,
-										right: 0,
-										height: virtualRow.size,
-										transform: `translateY(${virtualRow.start}px)`,
-									}}
-								>
-									<SourceDataRow
-										title={item.title}
-										preview={item.preview}
-										subtitle={item.subtitle}
-										date={item.date}
-										snippet={item.snippet}
-										selected={item.id === selectedId}
-										onSelect={() => selectItem(item.id)}
-									/>
-								</div>
-							);
-						})}
-					</div>
-				)}
+					{filteredItems.length > 0 && (
+						<div
+							style={{
+								height: virtualizer.getTotalSize(),
+								position: "relative",
+							}}
+						>
+							{virtualizer.getVirtualItems().map((virtualRow) => {
+								const item = filteredItems[virtualRow.index];
+								if (!item) return null;
+								return (
+									<div
+										key={item.id}
+										style={{
+											position: "absolute",
+											top: 0,
+											left: 0,
+											right: 0,
+											height: virtualRow.size,
+											transform: `translateY(${virtualRow.start}px)`,
+										}}
+									>
+										<SourceDataRow
+											title={item.title}
+											preview={item.preview}
+											subtitle={item.subtitle}
+											date={item.date}
+											snippet={item.snippet}
+											selected={item.id === selectedId}
+											onSelect={() => selectItem(item.id)}
+										/>
+									</div>
+								);
+							})}
+						</div>
+					)}
 
-				{loadingMore && (
-					<div className="text-ink-faint py-4 text-center text-xs">
-						{t("common.loadingMore")}
-					</div>
-				)}
+					{loadingMore && (
+						<div className="text-ink-faint py-4 text-center text-xs">
+							{t("common.loadingMore")}
+						</div>
+					)}
+				</div>
 			</div>
 			{selectedId && (
 				<SourceItemPanel
-					key={selectedId}
+					// An entry left by opening a related item comes back as it was, also when the
+					// entry after it shows the same item.
+					key={restored ? location.key : selectedId}
 					sourceId={source.id}
 					itemId={selectedId}
 					onClose={() => selectItem(null)}
+					onOpenRelated={openRelated}
+					back={openedFrom === undefined ? undefined : { title: openedFrom, onBack: goBack }}
+					restored={restored}
+					takeFocus={walked}
 				/>
 			)}
 			</div>

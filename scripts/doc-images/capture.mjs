@@ -123,6 +123,11 @@ const ISSUES = [
 	["issue:18", "Print view cuts the last row", "2026-11-20", "Print the Mountains album on A4. The last row is cut in half."],
 	["repo:aurora-site", "sam/aurora-site", "2026-11-18", "A small site for trip photos."],
 ].map(([external_id, title, date, preview], i) => ({ id: `sample-${i}`, external_id, title, subtitle: "sam/aurora-site", preview, date: `${date}T12:00:00+00:00` }));
+const COMMENTS = [
+	["ana", "2026-11-28T14:20:00+00:00", "Works with the photos of my phone too. Can the caption wrap to a second line?"],
+	["sam", "2026-11-28T15:05:00+00:00", "Yes, it wraps now."],
+].map(([title, date, preview], i) => ({ id: `comment-${i}`, external_id: `comment:${i}`, title, subtitle: null, preview, date }));
+const RELATED = [{ key: "child:comment.issue_id", direction: "child", model: "comment", label: "Comments", count: COMMENTS.length, count_capped: false, parent_deleted: false, items: COMMENTS, next_cursor: null }];
 async function sampleGitHub(route) {
 	const { method, payload } = Object.values(route.request().postDataJSON() ?? {})[0] ?? {};
 	const mine = payload?.source_id === GITHUB.id;
@@ -130,6 +135,7 @@ async function sampleGitHub(route) {
 	if (method === "query:sources.get" && mine) return answer(GITHUB);
 	if (method === "query:sources.list_items" && mine) return answer(payload.offset ? [] : ISSUES);
 	if (method === "query:sources.get_item" && mine) return answer(ISSUES.find((item) => item.id === payload.item_id));
+	if (method === "query:sources.related" && mine) return answer({ groups: payload.item_id === ISSUES[1].id ? RELATED : [] });
 	if (method === "query:adapters.list") {
 		const { adapters } = await rpc("Query", "query:adapters.store.list", {});
 		const { id, name, icon_svg } = adapters.find((adapter) => adapter.id === GITHUB.adapter_id);

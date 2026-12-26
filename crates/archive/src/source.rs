@@ -1,6 +1,9 @@
 //! SourceManager: manages source folders and their databases.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use sqlx::sqlite::SqliteConnectOptions;
 
 use crate::db::SourceDb;
 use crate::error::{Error, Result};
@@ -12,8 +15,8 @@ use crate::schema::DataTypeSchema;
 pub struct SourceManager {
 	sources_dir: PathBuf,
 	pool_options: sqlx::sqlite::SqlitePoolOptions,
-	/// Held while a source's search indexes are checked and rebuilt, so searches that open the
-	/// same source at once wait for one rebuild instead of failing on a locked database.
+	/// Held while a source's relations and search indexes are checked and rebuilt, so queries that
+	/// open the same source at once wait for one rebuild instead of failing on a locked database.
 	index_refresh: tokio::sync::Mutex<()>,
 }
 
@@ -33,14 +36,25 @@ impl SourceManager {
 		}
 	}
 
+	/// Connect to a source's database without enforcing foreign keys.
+	///
+	/// A record keeps the id of a parent that was deleted (see [`SourceDb::delete`]), which
+	/// SQLite would refuse. `SourceDb` resolves every id it writes, so no other can dangle.
+	async fn connect(&self, source_dir: &Path, mode: &str) -> Result<sqlx::SqlitePool> {
+		let url = format!(
+			"sqlite:{}?mode={mode}",
+			source_dir.join("data.db").display()
+		);
+		let options = SqliteConnectOptions::from_str(&url)?.foreign_keys(false);
+		Ok(self.pool_options.clone().connect_with(options).await?)
+	}
+
 	/// Create a new source folder with database.
 	pub async fn create(&self, source_id: &str, schema: &DataTypeSchema) -> Result<()> {
-		let source_dir = self.sources_dir.join(source_id);
+		let source_dir = self.source_dir(source_id)?;
 		std::fs::create_dir_all(&source_dir)?;
 
-		let db_path = source_dir.join("data.db");
-		let db_url = format!("sqlite:{}?mode=rwc", db_path.display());
-		let pool = self.pool_options.clone().connect(&db_url).await?;
+		let pool = self.connect(&source_dir, "rwc").await?;
 
 		// Apply DDL
 		let ddl = generate_ddl(schema);
@@ -70,14 +84,12 @@ impl SourceManager {
 
 	/// Open a source database.
 	pub async fn open(&self, source_id: &str) -> Result<SourceDb> {
-		let source_dir = self.sources_dir.join(source_id);
+		let source_dir = self.source_dir(source_id)?;
 		if !source_dir.exists() {
 			return Err(Error::SourceNotFound(source_id.to_string()));
 		}
 
-		let db_path = source_dir.join("data.db");
-		let db_url = format!("sqlite:{}?mode=rw", db_path.display());
-		let pool = self.pool_options.clone().connect(&db_url).await?;
+		let pool = self.connect(&source_dir, "rw").await?;
 
 		// Load current schema from _schema table
 		let row: Option<(String,)> = sqlx::query_as("SELECT schema_toml FROM _schema WHERE id = 1")
@@ -91,8 +103,7 @@ impl SourceManager {
 
 		let db = SourceDb::new(pool, schema);
 		db.ensure_system_columns().await?;
-		self.refresh_search_indexes(source_id, &db, db.schema())
-			.await?;
+		self.refresh_indexes(source_id, &db, db.schema()).await?;
 
 		Ok(db)
 	}
@@ -103,10 +114,8 @@ impl SourceManager {
 		source_id: &str,
 		current_schema: &DataTypeSchema,
 	) -> Result<(SourceDb, MigrationResult)> {
-		let source_dir = self.sources_dir.join(source_id);
-		let db_path = source_dir.join("data.db");
-		let db_url = format!("sqlite:{}?mode=rw", db_path.display());
-		let pool = self.pool_options.clone().connect(&db_url).await?;
+		let source_dir = self.source_dir(source_id)?;
+		let pool = self.connect(&source_dir, "rw").await?;
 
 		// Load stored schema
 		let row: Option<(String,)> = sqlx::query_as("SELECT schema_toml FROM _schema WHERE id = 1")
@@ -141,6 +150,10 @@ impl SourceManager {
 					let sql = format!("ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" TEXT");
 					sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await?;
 				}
+				crate::schema::migration::MigrationAction::AddRelation { .. } => {
+					// Added below by `ensure_relations`, which also mends sources that stored a
+					// schema with a relation their database lacks.
+				}
 				crate::schema::migration::MigrationAction::AddFtsColumn { column: _ } => {
 					// The search indexes keep the columns they were created with; they are
 					// rebuilt once below, after the system columns they filter on exist.
@@ -172,36 +185,44 @@ impl SourceManager {
 		} else {
 			current_schema
 		};
-		self.refresh_search_indexes(source_id, &db, indexed_schema)
-			.await?;
+		self.refresh_indexes(source_id, &db, indexed_schema).await?;
 
 		Ok((db, migration_result))
 	}
 
-	async fn refresh_search_indexes(
+	async fn refresh_indexes(
 		&self,
 		source_id: &str,
 		db: &SourceDb,
 		schema: &DataTypeSchema,
 	) -> Result<()> {
 		let _guard = self.index_refresh.lock().await;
+		db.ensure_relations(schema).await?;
 		if let Some(indexed) = db.refresh_search_indexes(schema).await? {
 			tracing::info!(source_id, indexed, "rebuilt the search indexes");
 		}
 		Ok(())
 	}
 
-	/// Delete a source folder.
+	/// Delete a source folder. One that is already gone counts as deleted.
 	pub async fn delete(&self, source_id: &str) -> Result<()> {
-		let source_dir = self.sources_dir.join(source_id);
-		if source_dir.exists() {
-			tokio::fs::remove_dir_all(&source_dir).await?;
+		match tokio::fs::remove_dir_all(self.source_dir(source_id)?).await {
+			Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+			_ => Ok(()),
 		}
-		Ok(())
 	}
 
-	/// Get the path to a source directory.
-	pub fn source_dir(&self, source_id: &str) -> PathBuf {
-		self.sources_dir.join(source_id)
+	/// The folder of a source. Every path of a source starts here.
+	///
+	/// Ids come from clients, and joining one as it is would leave the sources folder: `..` goes
+	/// up, an absolute path replaces the folder, and an empty id is the folder of all sources. So
+	/// an id is letters, digits, `-` and `_`, which holds the UUIDs of the registry and nothing
+	/// that Windows or a connection URL reads as more than a name.
+	pub fn source_dir(&self, source_id: &str) -> Result<PathBuf> {
+		let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+		if source_id.is_empty() || !source_id.chars().all(plain) {
+			return Err(Error::InvalidSourceId(source_id.to_string()));
+		}
+		Ok(self.sources_dir.join(source_id))
 	}
 }
