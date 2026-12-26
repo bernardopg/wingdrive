@@ -170,7 +170,8 @@ async fn a_peer_gets_one_tree_and_keeps_the_inner_part() -> Result<()> {
 		moved.keys().collect::<Vec<_>>(),
 		joined.keys().collect::<Vec<_>>()
 	);
-	let deep = root.join("job/deep").to_string_lossy().into_owned();
+	// Compared as text, so each part needs the separator of the platform.
+	let deep = root.join("job").join("deep").to_string_lossy().into_owned();
 	assert!(moved
 		.values()
 		.any(|(_, path, _, _)| path.as_ref() == Some(&deep)));

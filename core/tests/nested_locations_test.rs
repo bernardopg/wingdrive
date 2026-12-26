@@ -262,7 +262,10 @@ impl Library {
 
 	fn relative(&self, path: &Path) -> String {
 		let path = path.strip_prefix(&self.docs).unwrap_or(path);
-		path.to_string_lossy().into_owned()
+		let parts = path
+			.components()
+			.map(|part| part.as_os_str().to_string_lossy());
+		parts.collect::<Vec<_>>().join("/")
 	}
 
 	async fn location(&self, id: Uuid) -> Result<Option<location::Model>> {
@@ -566,7 +569,9 @@ async fn exclusions_stop_at_the_inner_location() -> Result<()> {
 	library.exclude(outer, &["work"]).await?;
 	assert_eq!(library.files().await?, names(&ALL));
 	let found = library
-		.query(FileByPathQuery::new(library.work().join("deep/c.txt")))
+		.query(FileByPathQuery::new(
+			library.work().join("deep").join("c.txt"),
+		))
 		.await?;
 	assert!(found.is_some(), "the outer location hides the file");
 	let tree = library.tree().await?;
