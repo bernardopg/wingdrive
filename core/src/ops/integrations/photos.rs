@@ -11,7 +11,10 @@ use crate::domain::addressing::WingPath;
 use crate::infra::action::{error::ActionError, LibraryAction};
 use crate::infra::job::prelude::*;
 use crate::infra::query::{LibraryQuery, QueryResult};
-use crate::library::Library;
+use crate::library::{
+	sharing::{self, ShareTarget},
+	Library,
+};
 use crate::service::integrations::google::photos::{PhotosAlbum, PickedMediaItem};
 
 /// Lists the albums WingDrive created in an account.
@@ -107,6 +110,14 @@ impl LibraryAction for PhotosUploadAction {
 		library: Arc<Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
+		let paths: Vec<PathBuf> = self
+			.input
+			.paths
+			.iter()
+			.filter_map(|p| p.as_local_path().map(Path::to_path_buf))
+			.collect();
+		// Before the album is created, which also reaches the service.
+		sharing::check_paths(&context, Some(&library), &paths, ShareTarget::Cloud).await?;
 		let client = context
 			.integrations
 			.photos_client(&library, &self.input.account_id)
@@ -122,12 +133,6 @@ impl LibraryAction for PhotosUploadAction {
 			),
 			_ => None,
 		};
-		let paths = self
-			.input
-			.paths
-			.iter()
-			.filter_map(|p| p.as_local_path().map(Path::to_path_buf))
-			.collect();
 		let job = PhotosUploadJob {
 			account_id: self.input.account_id,
 			paths,
@@ -221,6 +226,14 @@ impl JobHandler for PhotosUploadJob {
 
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
 		let library = ctx.library_arc();
+		sharing::check_paths(
+			library.core_context(),
+			Some(&library),
+			&self.paths,
+			ShareTarget::Cloud,
+		)
+		.await
+		.map_err(|denied| JobError::execution(denied.to_string()))?;
 		let client = library
 			.core_context()
 			.integrations

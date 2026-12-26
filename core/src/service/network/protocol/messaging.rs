@@ -219,6 +219,10 @@ impl MessagingProtocolHandler {
 				// Convert to discovery info
 				let mut library_infos = Vec::new();
 				for library in libraries {
+					// A library that does not share is not even mentioned.
+					if check_shared(&library).await.is_err() {
+						continue;
+					}
 					let library_id = library.id();
 					let name = library.name().await;
 					let config_guard = library.config().await;
@@ -306,6 +310,26 @@ impl MessagingProtocolHandler {
 					// All libraries
 					library_manager.list().await
 				};
+
+				let named = library_id.is_some();
+				let mut shared = Vec::with_capacity(libraries.len());
+				for library in libraries {
+					match check_shared(&library).await {
+						Ok(()) => shared.push(library),
+						Err(denied) if named => {
+							let response =
+								Message::Library(LibraryMessage::RegisterDeviceResponse {
+									request_id,
+									success: false,
+									message: Some(denied.for_peer()),
+								});
+							return serde_json::to_vec(&response)
+								.map_err(NetworkingError::Serialization);
+						}
+						Err(_) => {}
+					}
+				}
+				let libraries = shared;
 
 				// Register device in each library
 				use crate::infra::db::entities;
@@ -574,6 +598,17 @@ impl MessagingProtocolHandler {
 
 				// Check if library already exists
 				if let Some(existing_library) = library_manager.get_library(library_id).await {
+					if let Err(denied) = check_shared(&existing_library).await {
+						let response =
+							Message::Library(LibraryMessage::CreateSharedLibraryResponse {
+								request_id,
+								success: false,
+								message: Some(denied.for_peer()),
+								device_slug: None,
+							});
+						return serde_json::to_vec(&response)
+							.map_err(NetworkingError::Serialization);
+					}
 					tracing::info!("Library {} already exists, returning success", library_id);
 
 					// Get this device's slug in the library
@@ -670,6 +705,9 @@ impl MessagingProtocolHandler {
 					.ok_or_else(|| {
 						NetworkingError::Protocol(format!("Library {} not found", library_id))
 					})?;
+				if let Err(denied) = check_shared(&library).await {
+					return Err(NetworkingError::Protocol(denied.for_peer()));
+				}
 
 				let db = library.db();
 
@@ -1402,6 +1440,16 @@ impl ProtocolHandler for MessagingProtocolHandler {
 		// Basic messaging doesn't need special event handling
 		Ok(())
 	}
+}
+
+/// Whether paired devices may learn about a library and join it.
+async fn check_shared(
+	library: &crate::library::Library,
+) -> std::result::Result<(), crate::library::SharingDenied> {
+	library
+		.sharing_gate()
+		.check(crate::library::sharing::ShareTarget::PairedDevice)
+		.await
 }
 
 fn wingdrop_id(message: &WingdropMessage) -> Uuid {

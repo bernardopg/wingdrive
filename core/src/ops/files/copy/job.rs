@@ -203,6 +203,16 @@ impl JobHandler for FileCopyJob {
 		}
 
 		let resolved_sources = WingPathBatch::new(sources);
+		// Here as well as in the action: a resumed job, an extension or a service
+		// starts the job without the action, and the policy can change in between.
+		crate::library::sharing::check_copy(
+			ctx.library().core_context(),
+			ctx.library(),
+			&resolved_sources.paths,
+			&destination,
+		)
+		.await
+		.map_err(|denied| JobError::execution(denied.to_string()))?;
 		if resolved_sources
 			.paths
 			.iter()

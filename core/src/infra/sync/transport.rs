@@ -3,9 +3,12 @@
 //! Provides a trait-based abstraction layer between the sync system and networking layer,
 //! solving the circular dependency problem and enabling testability.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use uuid::Uuid;
 
+use crate::library::{sharing::ShareTarget, SharingGate};
 // Import sync message from network protocol module
 // (Network layer will implement this trait, but sync layer defines it)
 use crate::service::network::protocol::sync::messages::SyncMessage;
@@ -159,6 +162,59 @@ pub trait NetworkTransport: Send + Sync {
 	}
 }
 
+/// A transport that asks the sharing policy of the library before every send.
+///
+/// Sync has many senders: broadcasts, retries, catch-up, backfill, heartbeats.
+/// They share this one transport, so a library that shares nothing looks to all
+/// of them like one whose other devices are offline. The changes stay in its log
+/// and reach the other devices after the owner allows sharing.
+pub struct GatedTransport {
+	inner: Arc<dyn NetworkTransport>,
+	gate: SharingGate,
+}
+
+impl GatedTransport {
+	pub fn new(inner: Arc<dyn NetworkTransport>, gate: SharingGate) -> Self {
+		Self { inner, gate }
+	}
+}
+
+#[async_trait::async_trait]
+impl NetworkTransport for GatedTransport {
+	async fn send_sync_message(&self, target_device: Uuid, message: SyncMessage) -> Result<()> {
+		self.gate.check(ShareTarget::PairedDevice).await?;
+		self.inner.send_sync_message(target_device, message).await
+	}
+
+	async fn send_sync_request(
+		&self,
+		target_device: Uuid,
+		request: SyncMessage,
+	) -> Result<SyncMessage> {
+		self.gate.check(ShareTarget::PairedDevice).await?;
+		self.inner.send_sync_request(target_device, request).await
+	}
+
+	async fn get_connected_sync_partners(
+		&self,
+		library_id: Uuid,
+		db: &sea_orm::DatabaseConnection,
+	) -> Result<Vec<Uuid>> {
+		if self.gate.check(ShareTarget::PairedDevice).await.is_err() {
+			return Ok(Vec::new());
+		}
+		self.inner.get_connected_sync_partners(library_id, db).await
+	}
+
+	async fn is_device_reachable(&self, device_uuid: Uuid) -> bool {
+		self.inner.is_device_reachable(device_uuid).await
+	}
+
+	fn transport_name(&self) -> &'static str {
+		self.inner.transport_name()
+	}
+}
+
 /// Mock implementation for testing - collects messages without sending
 #[cfg(test)]
 pub struct MockNetworkTransport {
@@ -236,5 +292,39 @@ impl NetworkTransport for MockNetworkTransport {
 
 	fn transport_name(&self) -> &'static str {
 		"MockNetworkTransport"
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::library::SharingPolicy;
+
+	#[tokio::test]
+	async fn nothing_is_sent_for_a_library_that_does_not_share() {
+		let device = Uuid::new_v4();
+		let request = SyncMessage::SharedChangeRequest {
+			library_id: Uuid::new_v4(),
+			since_hlc: None,
+			limit: 1,
+		};
+		for (protected, policy, sends) in [
+			(true, None, false),
+			(true, Some(SharingPolicy::PairedDevices), true),
+			(false, Some(SharingPolicy::Off), false),
+			(false, None, true),
+		] {
+			let network = Arc::new(MockNetworkTransport::new());
+			let gated =
+				GatedTransport::new(network.clone(), SharingGate::for_tests(protected, policy));
+			let message = gated.send_sync_message(device, request.clone()).await;
+			let answer = gated.send_sync_request(device, request.clone()).await;
+			assert_eq!(message.is_ok(), sends);
+			assert_eq!(answer.is_ok(), sends);
+			assert_eq!(network.get_sent_messages().len(), if sends { 2 } else { 0 });
+			if let Err(error) = message {
+				assert!(error.to_string().contains("\"off\""), "{error}");
+			}
+		}
 	}
 }

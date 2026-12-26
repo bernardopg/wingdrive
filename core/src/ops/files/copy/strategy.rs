@@ -781,6 +781,15 @@ pub(crate) async fn push_file_to_device<'a>(
 	offset: u64,
 	progress_callback: Option<&ProgressCallback<'a>>,
 ) -> Result<u64> {
+	// Per file, so that a policy change or a lock stops a long send.
+	crate::library::sharing::check_paths(
+		ctx.library().core_context(),
+		Some(ctx.library()),
+		&[local_path.to_path_buf()],
+		crate::library::sharing::ShareTarget::PairedDevice,
+	)
+	.await?;
+
 	// Not the one of the context: a job resumed at startup is older than it.
 	let networking = ctx
 		.library()

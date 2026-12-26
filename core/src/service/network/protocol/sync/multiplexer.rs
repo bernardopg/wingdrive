@@ -98,6 +98,21 @@ impl SyncMultiplexer {
 			}));
 		};
 
+		// A library that does not share answers like one that is not here, so the
+		// peer backs off and its changes wait in its log.
+		if let Err(denied) = handler.check_sharing().await {
+			debug!(
+				library_id = %library_id,
+				from_device = %from_device,
+				policy = %denied.policy,
+				"Dropping sync message for a library that does not share with paired devices"
+			);
+			return Ok(message.is_request().then(|| SyncMessage::Error {
+				library_id,
+				message: denied.for_peer(),
+			}));
+		}
+
 		// Delegate to the library's sync protocol handler
 		handler.handle_sync_message(from_device, message).await
 	}

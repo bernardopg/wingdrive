@@ -4,7 +4,7 @@ use super::input::LibraryExportInput;
 use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, LibraryAction},
-	library::{backup::written_files, LibraryError},
+	library::{backup::written_files, sharing::ShareTarget, LibraryError},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -35,6 +35,14 @@ impl LibraryAction for LibraryExportAction {
 		library: std::sync::Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
+		// The databases in a backup keep the library password. Previews do not.
+		if library.is_protected() && (self.input.include_thumbnails || self.input.include_previews)
+		{
+			library
+				.sharing_gate()
+				.check(ShareTarget::PlainExport)
+				.await?;
+		}
 		let export_path = &self.input.export_path;
 		if let Some(parent) = export_path.parent() {
 			if !parent.exists() {

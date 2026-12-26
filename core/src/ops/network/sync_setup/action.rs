@@ -2,6 +2,7 @@
 
 use super::{input::LibrarySyncSetupInput, output::LibrarySyncSetupOutput, LibrarySyncAction};
 use crate::infra::action::{error::ActionError, CoreAction};
+use crate::library::sharing::ShareTarget;
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -65,6 +66,12 @@ impl CoreAction for LibrarySyncSetupAction {
 				field: "local_library_id".to_string(),
 				message: "Local library not found".to_string(),
 			})?;
+
+		// Both sharing and joining register the devices with each other and sync.
+		local_library
+			.sharing_gate()
+			.check(ShareTarget::PairedDevice)
+			.await?;
 
 		// Execute based on action type
 		match &self.input.action {

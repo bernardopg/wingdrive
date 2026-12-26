@@ -300,7 +300,7 @@ impl LibraryAction for FileCopyAction {
 
 	async fn validate(
 		&self,
-		_library: &std::sync::Arc<crate::library::Library>,
+		library: &std::sync::Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<ValidationResult, ActionError> {
 		use serde_json::json;
@@ -335,6 +335,14 @@ impl LibraryAction for FileCopyAction {
 				}
 			}
 		}
+
+		crate::library::sharing::check_copy(
+			&context,
+			library,
+			&self.sources.paths,
+			&self.destination,
+		)
+		.await?;
 
 		// Get strategy metadata for rich UI display
 		let first_source = &self.sources.paths[0];

@@ -14,6 +14,7 @@ use crate::infra::action::{error::ActionError, CoreAction, LibraryAction, Valida
 use crate::infra::event::Event;
 use crate::infra::job::{handle::JobReceipt, types::JobId};
 use crate::infra::query::{CoreQuery, QueryError, QueryResult};
+use crate::library::sharing::{self, ShareTarget};
 use crate::service::network::{device::PairedPeer, NetworkingService};
 use crate::service::wingdrop::{
 	self,
@@ -69,7 +70,7 @@ impl LibraryAction for WingdropSendAction {
 
 	async fn validate(
 		&self,
-		_library: &Arc<crate::library::Library>,
+		library: &Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<ValidationResult, ActionError> {
 		if self.input.paths.is_empty() {
@@ -92,6 +93,13 @@ impl LibraryAction for WingdropSendAction {
 				message: "Choose another device".to_string(),
 			});
 		}
+		sharing::check_paths(
+			&context,
+			Some(library),
+			&local_sources(&self.input.paths)?,
+			ShareTarget::PairedDevice,
+		)
+		.await?;
 		Ok(ValidationResult::Success { metadata: None })
 	}
 
@@ -165,6 +173,7 @@ impl LibraryAction for WingdropRetryAction {
 			field: "drop_id".to_string(),
 			message: message.to_string(),
 		};
+		let checked = context.clone();
 		let (missing, gone_files) = tokio::task::spawn_blocking(move || {
 			let mut missing = context.wingdrop.history.missing(continues)?;
 			let mut gone = 0;
@@ -185,6 +194,13 @@ impl LibraryAction for WingdropRetryAction {
 		if missing.sources.is_empty() || missing.only.as_ref().is_some_and(Vec::is_empty) {
 			return Err(refuse("The files are not on this device any more"));
 		}
+		sharing::check_paths(
+			&checked,
+			Some(&library),
+			&missing.sources,
+			ShareTarget::PairedDevice,
+		)
+		.await?;
 		let drop_id = Uuid::new_v4();
 		let job = library
 			.jobs()
