@@ -54,7 +54,7 @@ Before you begin, ensure you have the following installed:
 | Tool  | Version                        | Required For                    |
 | ----- | ------------------------------ | ------------------------------- |
 | Rust  | [`1.81+`](rust-toolchain.toml) | Core development                |
-| Bun   | 1.3+                           | Desktop app (Tauri) development |
+| Bun   | 1.4.3+                         | Desktop app (Tauri) development |
 | Xcode | Latest                         | iOS/macOS development           |
 | Git   | Any recent version             | Version control & submodules    |
 
@@ -300,7 +300,7 @@ The React Native mobile app provides cross-platform iOS and Android support with
 
 | Tool           | Version | Required For                               |
 | -------------- | ------- | ------------------------------------------ |
-| Bun            | 1.3+    | Package management                         |
+| Bun            | 1.4.3+  | Package management                         |
 | Xcode          | 26+     | iOS builds                                 |
 | Rust           | 1.81+   | Core compilation                           |
 | Go             | 1.20+   | Building aws-lc crypto library             |
@@ -467,7 +467,7 @@ In addition to the standard prerequisites, you need:
 
 | Tool | Version | Required For                  |
 | ---- | ------- | ----------------------------- |
-| Bun  | 1.3+    | Frontend build and dev server |
+| Bun  | 1.4.3+  | Frontend build and dev server |
 
 Install Bun from [bun.sh](https://bun.sh) if you don't have it.
 
