@@ -767,6 +767,30 @@ async fn volume_commands_reach_their_operations() {
 	)
 	.await;
 	assert_eq!(req[1]["fingerprint"], "fp1");
+	let volume = wing_core::domain::Volume::new(
+		TAG.parse().unwrap(),
+		wing_core::volume::VolumeFingerprint("fp1".into()),
+		"USB".into(),
+		"/mnt/usb".into(),
+	);
+	for (arg, class) in [
+		("ssd", json!("SSD")),
+		("hdd", json!("HDD")),
+		("network", json!("Network")),
+		("virtual", json!("Virtual")),
+		("none", Value::Null),
+	] {
+		let req = ok(
+			&["wing", "volume", "set-class", TAG, arg],
+			vec![success(
+				"action:volumes.set_class.input",
+				lib(),
+				json!({ "volume": &volume }),
+			)],
+		)
+		.await;
+		assert_eq!(req[1], json!({"volume_id":TAG,"class":class}));
+	}
 	let req = ok(
 		&["wing", "volume", "index", "fp1", "--scope", "current"],
 		vec![success(

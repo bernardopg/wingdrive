@@ -6,10 +6,44 @@ use wing_core::{
 		add_cloud::{CloudStorageConfig, VolumeAddCloudInput},
 		remove_cloud::VolumeRemoveCloudInput,
 		track::VolumeTrackInput,
-		IndexVolumeInput,
+		IndexVolumeInput, VolumeSetClassInput,
 	},
-	volume::{backend::CloudServiceType, VolumeFingerprint},
+	volume::{backend::CloudServiceType, DiskType, VolumeFingerprint},
 };
+
+#[derive(Args, Debug)]
+pub struct VolumeSetClassArgs {
+	/// Volume ID from `wing volume list`
+	pub volume_id: uuid::Uuid,
+
+	/// What the disk is, or none to go back to what WingDrive detects
+	#[arg(value_enum)]
+	pub class: VolumeClassArg,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+pub enum VolumeClassArg {
+	Ssd,
+	Hdd,
+	Network,
+	Virtual,
+	None,
+}
+
+impl From<VolumeSetClassArgs> for VolumeSetClassInput {
+	fn from(args: VolumeSetClassArgs) -> Self {
+		Self {
+			volume_id: args.volume_id,
+			class: match args.class {
+				VolumeClassArg::Ssd => Some(DiskType::SSD),
+				VolumeClassArg::Hdd => Some(DiskType::HDD),
+				VolumeClassArg::Network => Some(DiskType::Network),
+				VolumeClassArg::Virtual => Some(DiskType::Virtual),
+				VolumeClassArg::None => None,
+			},
+		}
+	}
+}
 
 #[derive(Args, Debug)]
 pub struct VolumeAddCloudArgs {
