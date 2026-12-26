@@ -4,7 +4,8 @@ use crate::{
 	domain::volume::WingDriveVolumeId,
 	volume::{
 		error::{VolumeError, VolumeResult},
-		types::{DiskType, FileSystem},
+		medium::ClassSignal,
+		types::FileSystem,
 	},
 };
 use std::path::Path;
@@ -114,6 +115,55 @@ pub fn is_virtual_filesystem(filesystem: &str) -> bool {
 			| "sockfs"
 	) || fs_lower.starts_with("map ")
 		|| fs_lower.contains("auto_")
+}
+
+/// Whether a mounted filesystem lives on another computer.
+pub fn is_network_filesystem(filesystem_type: &str) -> bool {
+	matches!(
+		filesystem_type.to_lowercase().as_str(),
+		"nfs"
+			| "nfs4"
+			| "cifs"
+			| "smb"
+			| "smb3"
+			| "smbfs"
+			| "afpfs"
+			| "afs"
+			| "ceph"
+			| "glusterfs"
+			| "davfs"
+			| "webdav"
+			| "ncpfs"
+			| "fuse.sshfs"
+			| "fuse.rclone"
+			| "fuse.glusterfs"
+			| "fuse.davfs2"
+			| "fuse.s3fs"
+	)
+}
+
+/// Whether the filesystem mounted here refuses every write right now.
+///
+/// A mount can turn read-only while the daemon runs, for example after a disk error, so callers
+/// that are about to write ask again.
+#[cfg(unix)]
+pub fn is_read_only_mount(mount_point: &Path) -> bool {
+	use std::os::unix::ffi::OsStrExt;
+
+	let Ok(path) = std::ffi::CString::new(mount_point.as_os_str().as_bytes()) else {
+		return false;
+	};
+	// SAFETY: `path` ends with NUL and `stats` is a plain C structure that the call fills.
+	unsafe {
+		let mut stats: libc::statvfs = std::mem::zeroed();
+		libc::statvfs(path.as_ptr(), &mut stats) == 0 && stats.f_flag & libc::ST_RDONLY != 0
+	}
+}
+
+/// Windows reports this per volume during detection.
+#[cfg(not(unix))]
+pub fn is_read_only_mount(_mount_point: &Path) -> bool {
+	false
 }
 
 /// Check if a Linux mount point is a known OS/system path that should be
@@ -258,19 +308,32 @@ pub fn parse_filesystem_type(fs_type: &str) -> FileSystem {
 	}
 }
 
-/// Medium in the output of `diskutil info`.
+/// What `diskutil info` says about the medium of a volume.
 ///
 /// The `Solid State` field is present for every disk, with `Yes`, `No` or
 /// `Info not available`, so its name alone proves nothing.
-pub fn parse_diskutil_medium(info: &str) -> DiskType {
-	let field = info
-		.lines()
-		.find_map(|line| line.trim().strip_prefix("Solid State:"));
-	match field.map(str::trim) {
-		Some("Yes") => DiskType::SSD,
-		Some("No") => DiskType::HDD,
-		_ => DiskType::Unknown,
-	}
+pub fn parse_diskutil_signals(info: &str) -> Vec<ClassSignal> {
+	let field = |name: &str| {
+		info.lines()
+			.find_map(|line| line.trim().strip_prefix(name))
+			.map(str::trim)
+	};
+	let answer = match field("Solid State:") {
+		Some("Yes") => ClassSignal::NonRotational,
+		Some("No") => ClassSignal::Rotational,
+		_ => ClassSignal::NoMetadata,
+	};
+	let bus = match field("Protocol:") {
+		Some("USB") => ClassSignal::UsbBridge,
+		Some("Disk Image") => ClassSignal::VirtualDisk {
+			name: "Disk Image".into(),
+		},
+		Some(name @ ("SATA" | "NVMe" | "PCI-Express" | "Apple Fabric")) => {
+			ClassSignal::Transport { name: name.into() }
+		}
+		_ => ClassSignal::UnknownTransport,
+	};
+	vec![bus, answer]
 }
 
 /// Read or create .wingdrive-volume-id file on external volumes (async version)
@@ -336,20 +399,39 @@ pub fn read_or_create_dotfile_sync(
 mod tests {
 	#[test]
 	fn diskutil_names_the_medium_only_when_macos_knows_it() {
-		use crate::volume::types::DiskType;
+		use crate::volume::{
+			medium::{conclude, ClassConfidence::*},
+			types::DiskType,
+		};
 
-		for (value, expected) in [
-			("   Solid State:               Yes\n", DiskType::SSD),
-			("   Solid State:               No\n", DiskType::HDD),
-			(
-				"   Solid State:               Info not available\n",
-				DiskType::Unknown,
-			),
-			("", DiskType::Unknown),
+		for (protocol, solid_state, expected) in [
+			("Apple Fabric", "Yes", (DiskType::SSD, High)),
+			("SATA", "No", (DiskType::HDD, Medium)),
+			("FireWire", "Yes", (DiskType::SSD, Medium)),
+			("USB", "Yes", (DiskType::SSD, Medium)),
+			("USB", "No", (DiskType::Unknown, Unknown)),
+			("USB", "Info not available", (DiskType::Unknown, Unknown)),
+			("Disk Image", "Yes", (DiskType::SSD, Low)),
 		] {
-			let info = format!("   Protocol:                  USB\n{value}");
-			assert_eq!(super::parse_diskutil_medium(&info), expected, "{value}");
+			let info = format!(
+				"   Protocol:                  {protocol}\n   Solid State:               {solid_state}\n"
+			);
+			let signals = super::parse_diskutil_signals(&info);
+			assert_eq!(conclude(&signals), expected, "{info}");
 		}
+		assert_eq!(
+			conclude(&super::parse_diskutil_signals("")),
+			(DiskType::Unknown, Unknown)
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_that_takes_writes_is_not_on_a_read_only_mount() {
+		let dir = tempfile::tempdir().unwrap();
+		assert!(!super::is_read_only_mount(dir.path()));
+		assert!(!super::is_read_only_mount(&dir.path().join("missing")));
+		assert!(!super::is_read_only_mount(std::path::Path::new("/nul\0")));
 	}
 
 	#[test]

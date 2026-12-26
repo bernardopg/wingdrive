@@ -1691,6 +1691,8 @@ impl CloudMount {
 			volume_type: crate::volume::types::VolumeType::Network,
 			mount_type: crate::volume::types::MountType::Network,
 			disk_type: crate::volume::types::DiskType::Unknown,
+			class_evidence: Default::default(),
+			user_class: None,
 			physical_disk: None,
 			file_system: crate::volume::types::FileSystem::Other(self.file_system.to_string()),
 			total_capacity: total,

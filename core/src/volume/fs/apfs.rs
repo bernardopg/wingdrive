@@ -6,6 +6,7 @@
 
 use crate::volume::{
 	error::{VolumeError, VolumeResult},
+	medium::{ClassEvidence, ClassSignal},
 	types::{
 		ApfsContainer, ApfsVolumeInfo, ApfsVolumeRole, DiskType, FileSystem, PathMapping, Volume,
 		VolumeDetectionConfig,
@@ -393,6 +394,9 @@ pub fn containers_to_volumes(
 				volume_info.name.clone()
 			};
 
+			let is_read_only =
+				volume_info.sealed || crate::volume::utils::is_read_only_mount(&mount_point);
+
 			let volume = Volume {
 				// Use fingerprint to generate stable UUID
 				id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, fingerprint.0.as_bytes()),
@@ -406,11 +410,16 @@ pub fn containers_to_volumes(
 				volume_type,
 				mount_type,
 				disk_type: DiskType::Unknown,
+				class_evidence: ClassEvidence {
+					confidence: Default::default(),
+					signals: vec![ClassSignal::NoMetadata],
+				},
+				user_class: None,
 				physical_disk: None,
 				file_system: FileSystem::APFS,
 				total_capacity: total_bytes,
 				available_space: available_bytes,
-				is_read_only: volume_info.sealed,
+				is_read_only,
 				is_mounted: true,
 				hardware_id: Some(volume_info.disk_id.clone()),
 				backend: None,

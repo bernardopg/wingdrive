@@ -1,34 +1,43 @@
-//! Volume speed testing functionality
+//! # Measuring a volume
+//!
+//! The speed test runs only when the user asks for it. It reports how fast a volume reads and
+//! writes, and a [`ClassSignal::Probe`] with the time of single small accesses, which can tell a
+//! moving head from flash where the system does not say what the disk is.
+//!
+//! The test writes to somebody's disk, so it stays small. [`SpeedTestConfig`] limits its bytes
+//! and its time, a read-only volume is refused before anything is opened, and the scratch file
+//! has no name while it is in use: the system frees it when the test ends, fails or is killed.
+
+use std::{
+	fs::File,
+	io::{Read, Seek, SeekFrom, Write},
+	path::{Path, PathBuf},
+	time::{Duration, Instant},
+};
+
+use tracing::{debug, instrument};
 
 use crate::volume::{
 	error::{VolumeError, VolumeResult},
-	types::{MountType, Volume, VolumeType},
+	medium::ClassSignal,
+	types::Volume,
+	utils,
 };
-use std::time::Instant;
-use tokio::{
-	fs::{File, OpenOptions},
-	io::{AsyncReadExt, AsyncWriteExt},
-	time::{timeout, Duration},
-};
-use tracing::{debug, instrument};
 
-/// Configuration for speed tests
+/// Limits of one test
 #[derive(Debug, Clone)]
 pub struct SpeedTestConfig {
-	/// Size of the test file in megabytes
-	pub file_size_mb: usize,
-	/// Timeout for the test in seconds
-	pub timeout_secs: u64,
-	/// Number of test iterations for averaging
-	pub iterations: usize,
+	/// Most bytes that the test writes. Below 68 KiB there is nothing to measure.
+	pub max_bytes: usize,
+	/// Longest time that the caller waits
+	pub max_time: Duration,
 }
 
 impl Default for SpeedTestConfig {
 	fn default() -> Self {
 		Self {
-			file_size_mb: 10,
-			timeout_secs: 30,
-			iterations: 1,
+			max_bytes: 10 * MIB,
+			max_time: Duration::from_secs(30),
 		}
 	}
 }
@@ -37,306 +46,325 @@ impl Default for SpeedTestConfig {
 #[derive(Debug, Clone)]
 pub struct SpeedTestResult {
 	/// Write speed in MB/s
-	pub write_speed_mbps: f64,
+	pub write_speed_mbps: u64,
 	/// Read speed in MB/s
-	pub read_speed_mbps: f64,
-	/// Total time taken for the test
-	pub duration_secs: f64,
+	pub read_speed_mbps: u64,
+	/// Times of single accesses. `None` where the file cache of the system cannot be avoided.
+	pub probe: Option<ClassSignal>,
 }
+
+const MIB: usize = 1024 * 1024;
+/// Size of a single access, the block of most filesystems.
+const BLOCK: usize = 4096;
+/// Flushed writes to time. Each one costs a hard disk a turn of the platter.
+const WRITE_SAMPLES: usize = 16;
+/// Random reads to time.
+const READ_SAMPLES: usize = 32;
 
 /// Run a speed test on the given volume
 #[instrument(skip(volume), fields(volume_name = %volume.name))]
-pub async fn run_speed_test(volume: &Volume) -> VolumeResult<(u64, u64)> {
+pub async fn run_speed_test(volume: &Volume) -> VolumeResult<SpeedTestResult> {
 	run_speed_test_with_config(volume, SpeedTestConfig::default()).await
 }
 
-/// Run a speed test with custom configuration
+/// Run a speed test with custom limits
+///
+/// A disk that hangs inside a system call can only be abandoned, so the caller gets
+/// `VolumeError::Timeout` on time and the thread ends when the disk answers.
 #[instrument(skip(volume, config), fields(volume_name = %volume.name))]
 pub async fn run_speed_test_with_config(
 	volume: &Volume,
 	config: SpeedTestConfig,
-) -> VolumeResult<(u64, u64)> {
+) -> VolumeResult<SpeedTestResult> {
 	if !volume.is_mounted {
 		return Err(VolumeError::NotMounted(volume.name.clone()));
 	}
-
-	if volume.is_read_only {
-		return Err(VolumeError::ReadOnly(volume.name.clone()));
+	if volume.is_cloud() {
+		return Err(VolumeError::Unsupported(
+			"a speed test needs a mounted disk".into(),
+		));
 	}
 
 	debug!("Starting speed test with config: {:?}", config);
-
-	let test_location = speed_test_file(&volume.mount_point, &volume.mount_type).await?;
-	let result = perform_speed_test(&test_location, &config).await?;
-
-	drop(test_location);
+	let known_read_only = volume.is_read_only;
+	let (name, root) = (volume.name.clone(), volume.mount_point.clone());
+	let SpeedTestConfig {
+		max_bytes,
+		max_time,
+	} = config;
+	let deadline = Instant::now() + max_time;
+	let test = tokio::task::spawn_blocking(move || {
+		// Detection can be half a minute old, and a mount turns read-only after a disk error.
+		if known_read_only || utils::is_read_only_mount(&root) {
+			return Err(VolumeError::ReadOnly(name));
+		}
+		measure(&root, max_bytes, deadline)
+	});
+	let result = tokio::time::timeout(max_time, test)
+		.await
+		.map_err(|_| VolumeError::Timeout)?
+		.map_err(std::io::Error::other)??;
 
 	debug!(
-		"Speed test completed: {:.2} MB/s write, {:.2} MB/s read",
+		"Speed test completed: {} MB/s write, {} MB/s read",
 		result.write_speed_mbps, result.read_speed_mbps
 	);
-
-	Ok((
-		result.read_speed_mbps as u64,
-		result.write_speed_mbps as u64,
-	))
+	Ok(result)
 }
 
-/// Concurrent measurements must never truncate each other's data or own a shared directory.
-async fn speed_test_file(
-	volume_path: &std::path::Path,
-	mount_type: &MountType,
-) -> VolumeResult<tempfile::TempPath> {
-	let dirs = if matches!(mount_type, MountType::System) {
-		vec![std::env::temp_dir()]
-	} else {
-		vec![
-			volume_path.to_owned(),
-			volume_path.join("tmp"),
-			volume_path.join(".wingdrive_temp"),
-		]
-	};
-	tokio::task::spawn_blocking(move || {
-		let mut last = None;
-		for dir in dirs {
-			match tempfile::Builder::new()
-				.prefix(".wingdrive-speed-")
-				.tempfile_in(dir)
-			{
-				Ok(file) => return Ok(file.into_temp_path()),
-				Err(err) => last = Some(err),
+/// Opens a file without a name on the filesystem mounted at `root`.
+///
+/// The top folder of a system volume belongs to root, so folders where the user can write are
+/// tried too, but only on the same filesystem. `/tmp` is often in memory, and a test there would
+/// describe another device.
+fn scratch_file(root: &Path) -> VolumeResult<File> {
+	let mut folders = vec![
+		root.to_owned(),
+		root.join("tmp"),
+		root.join(".wingdrive_temp"),
+	];
+	folders.extend(dirs::home_dir());
+	folders.extend([PathBuf::from("/var/tmp"), std::env::temp_dir()]);
+
+	let mut refused = None;
+	for folder in folders.iter().filter(|folder| is_on_volume(root, folder)) {
+		match tempfile::tempfile_in(folder) {
+			Ok(file) => return Ok(file),
+			Err(error) => {
+				refused.get_or_insert(error);
 			}
 		}
-		Err(VolumeError::Io(last.expect("at least one test directory")))
-	})
-	.await
-	.map_err(std::io::Error::other)?
+	}
+	Err(refused
+		.unwrap_or_else(|| std::io::ErrorKind::NotFound.into())
+		.into())
 }
 
-async fn perform_speed_test(
-	test_file: &std::path::Path,
-	config: &SpeedTestConfig,
-) -> VolumeResult<SpeedTestResult> {
-	let test_data = generate_test_data(config.file_size_mb);
-	let timeout_duration = Duration::from_secs(config.timeout_secs);
+#[cfg(unix)]
+fn is_on_volume(root: &Path, folder: &Path) -> bool {
+	use std::os::unix::fs::MetadataExt;
 
-	let mut write_speeds = Vec::new();
-	let mut read_speeds = Vec::new();
-	let overall_start = Instant::now();
+	let device = |path: &Path| std::fs::metadata(path).map(|info| info.dev());
+	matches!((device(root), device(folder)), (Ok(a), Ok(b)) if a == b)
+}
 
-	for iteration in 0..config.iterations {
-		debug!(
-			"Speed test iteration {}/{}",
-			iteration + 1,
-			config.iterations
-		);
+#[cfg(not(unix))]
+fn is_on_volume(root: &Path, folder: &Path) -> bool {
+	folder.starts_with(root)
+}
 
-		// Write test
-		let write_speed = timeout(timeout_duration, perform_write_test(test_file, &test_data))
-			.await
-			.map_err(|_| VolumeError::Timeout)??;
+/// Blocks of the file, so that the file and the flushed writes together stay within the limit.
+fn data_blocks(max_bytes: usize) -> usize {
+	(max_bytes / BLOCK).saturating_sub(WRITE_SAMPLES).max(1)
+}
 
-		write_speeds.push(write_speed);
+fn measure(root: &Path, max_bytes: usize, deadline: Instant) -> VolumeResult<SpeedTestResult> {
+	let in_time = || match Instant::now() < deadline {
+		true => Ok(()),
+		false => Err(VolumeError::Timeout),
+	};
+	in_time()?;
+	let mut file = scratch_file(root)?;
 
-		// Read test
-		let read_speed = timeout(
-			timeout_duration,
-			perform_read_test(test_file, test_data.len()),
-		)
-		.await
-		.map_err(|_| VolumeError::Timeout)??;
+	let blocks = data_blocks(max_bytes);
+	// Random bytes, because some filesystems and disks compress what they store.
+	let mut data = vec![0; blocks * BLOCK];
+	blake3::Hasher::new().finalize_xof().fill(&mut data);
 
-		read_speeds.push(read_speed);
+	let start = Instant::now();
+	for chunk in data.chunks(MIB) {
+		in_time()?;
+		file.write_all(chunk)?;
 	}
+	in_time()?;
+	file.sync_all()?;
+	let write_speed_mbps = speed(data.len(), start.elapsed());
 
-	let avg_write_speed = write_speeds.iter().sum::<f64>() / write_speeds.len() as f64;
-	let avg_read_speed = read_speeds.iter().sum::<f64>() / read_speeds.len() as f64;
+	// Without this the read comes from memory.
+	drop_cache(&file, false);
+	file.seek(SeekFrom::Start(0))?;
+	let start = Instant::now();
+	for chunk in data.chunks_mut(MIB) {
+		in_time()?;
+		file.read_exact(chunk)?;
+	}
+	let read_speed_mbps = speed(data.len(), start.elapsed());
+
+	// The stride is a prime, so the samples are far apart and do not repeat.
+	let position = |sample: usize| (sample * 7919 % blocks * BLOCK) as u64;
+	let block = &mut data[..BLOCK];
+	let mut writes = Vec::with_capacity(WRITE_SAMPLES);
+	for sample in 0..WRITE_SAMPLES {
+		in_time()?;
+		file.seek(SeekFrom::Start(position(sample)))?;
+		let start = Instant::now();
+		file.write_all(block)?;
+		file.sync_data()?;
+		writes.push(start.elapsed());
+	}
+	let mut reads = Vec::with_capacity(READ_SAMPLES);
+	if drop_cache(&file, true) {
+		for sample in 0..READ_SAMPLES.min(blocks) {
+			in_time()?;
+			file.seek(SeekFrom::Start(position(sample)))?;
+			let start = Instant::now();
+			file.read_exact(block)?;
+			reads.push(start.elapsed());
+		}
+	}
+	let probe = median(reads)
+		.zip(median(writes))
+		.map(|(read_us, write_us)| ClassSignal::Probe { read_us, write_us });
 
 	Ok(SpeedTestResult {
-		write_speed_mbps: avg_write_speed,
-		read_speed_mbps: avg_read_speed,
-		duration_secs: overall_start.elapsed().as_secs_f64(),
+		write_speed_mbps,
+		read_speed_mbps,
+		probe,
 	})
 }
 
-/// Generate test data for speed testing
-fn generate_test_data(size_mb: usize) -> Vec<u8> {
-	let size_bytes = size_mb * 1024 * 1024;
-
-	// Use a pattern instead of zeros to avoid compression optimizations
-	let pattern = b"WingDriveSpeedTest0123456789ABCDEF";
-	let mut data = Vec::with_capacity(size_bytes);
-
-	for i in 0..size_bytes {
-		data.push(pattern[i % pattern.len()]);
-	}
-
-	data
+/// Whole MB/s, at least 1 so that a slow disk does not look like one that was not measured.
+fn speed(bytes: usize, time: Duration) -> u64 {
+	let speed = bytes as f64 / MIB as f64 / time.as_secs_f64().max(f64::EPSILON);
+	(speed as u64).max(1)
 }
 
-/// Perform write speed test
-async fn perform_write_test(file_path: &std::path::Path, data: &[u8]) -> VolumeResult<f64> {
-	let start = Instant::now();
-
-	let mut file = OpenOptions::new()
-		.write(true)
-		.create(true)
-		.truncate(true)
-		.open(file_path)
-		.await?;
-
-	file.write_all(data).await?;
-	file.sync_all().await?; // Ensure data is written to disk
-
-	let duration = start.elapsed();
-	let speed_mbps = (data.len() as f64 / 1024.0 / 1024.0) / duration.as_secs_f64();
-
-	Ok(speed_mbps)
+/// Median in microseconds. One slow access of a busy disk does not move it.
+fn median(mut times: Vec<Duration>) -> Option<u32> {
+	times.sort();
+	times
+		.get(times.len() / 2)
+		.map(|time| u32::try_from(time.as_micros()).unwrap_or(u32::MAX))
 }
 
-/// Perform read speed test
-async fn perform_read_test(file_path: &std::path::Path, expected_size: usize) -> VolumeResult<f64> {
-	let start = Instant::now();
+/// Asks the system to forget the pages of a file, and with `scattered` not to read ahead.
+/// Returns whether the system has a way to ask.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn drop_cache(file: &File, scattered: bool) -> bool {
+	use std::os::fd::AsRawFd;
 
-	let mut file = File::open(file_path).await?;
-	let mut buffer = Vec::with_capacity(expected_size);
-	file.read_to_end(&mut buffer).await?;
-	if buffer.len() != expected_size {
-		return Err(std::io::Error::new(
-			std::io::ErrorKind::InvalidData,
-			"Speed test file size changed",
-		)
-		.into());
-	}
+	let advise = |advice| {
+		// SAFETY: the descriptor belongs to an open file, and advice changes no data.
+		unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, advice) == 0 }
+	};
+	advise(libc::POSIX_FADV_DONTNEED) && (!scattered || advise(libc::POSIX_FADV_RANDOM))
+}
 
-	let duration = start.elapsed();
-	let speed_mbps = (buffer.len() as f64 / 1024.0 / 1024.0) / duration.as_secs_f64();
-
-	Ok(speed_mbps)
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn drop_cache(_file: &File, _scattered: bool) -> bool {
+	false
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::volume::{
-		types::{DiskType, FileSystem},
-		VolumeFingerprint,
-	};
-	use tempfile::TempDir;
+	use crate::volume::{types::MountType, VolumeFingerprint};
 
-	#[tokio::test]
-	async fn test_speed_test_config() {
-		let config = SpeedTestConfig::default();
-		assert_eq!(config.file_size_mb, 10);
-		assert_eq!(config.timeout_secs, 30);
-		assert_eq!(config.iterations, 1);
-	}
-
-	#[tokio::test]
-	async fn test_generate_test_data() {
-		let data = generate_test_data(1); // 1MB
-		assert_eq!(data.len(), 1024 * 1024);
-
-		// Verify pattern is not all zeros
-		assert!(data.iter().any(|&b| b != 0));
-	}
-
-	#[tokio::test]
-	async fn test_writable_directory_external() {
-		let temp_dir = TempDir::new().unwrap();
-		let volume_path = temp_dir.path();
-
-		let shared = volume_path.join("tmp");
-		std::fs::create_dir(&shared).unwrap();
-		let sentinel = shared.join("test_write_permissions");
-		std::fs::write(&sentinel, b"keep").unwrap();
-		let first = speed_test_file(volume_path, &MountType::External)
-			.await
-			.unwrap();
-		let second = speed_test_file(volume_path, &MountType::External)
-			.await
-			.unwrap();
-		assert_ne!(first.to_path_buf(), second.to_path_buf());
-		assert!(first.starts_with(volume_path));
-		let path = first.to_path_buf();
-		drop(first);
-		assert!(!path.exists());
-		assert!(second.exists());
-		assert_eq!(std::fs::read(sentinel).unwrap(), b"keep");
-	}
-
-	#[tokio::test]
-	async fn test_writable_directory_system() {
-		let file = speed_test_file(std::path::Path::new("/"), &MountType::System)
-			.await
-			.unwrap();
-		assert!(file.exists());
-		assert!(file.starts_with(std::env::temp_dir()));
-	}
-
-	#[tokio::test]
-	async fn test_full_speed_test() {
-		let temp_dir = TempDir::new().unwrap();
-
+	fn volume(mount_point: &Path) -> Volume {
 		let device_id = uuid::Uuid::new_v4();
-		let mount_path = temp_dir.path().to_path_buf();
-		let fingerprint = VolumeFingerprint::from_primary_volume(&mount_path, device_id);
-		let now = crate::timestamp::Timestamp::now();
-
-		let volume = Volume {
-			id: uuid::Uuid::new_v4(),
-			fingerprint,
-			cloud_identifier: None,
-			cloud_config: None,
+		let mut volume = Volume::new(
 			device_id,
-			name: "Test Volume".to_string(),
-			library_id: None,
-			is_tracked: false,
-			mount_point: mount_path.clone(),
-			mount_points: vec![mount_path],
-			volume_type: VolumeType::External,
-			mount_type: MountType::External,
-			disk_type: DiskType::Unknown,
-			physical_disk: None,
-			file_system: FileSystem::Other("test".to_string()),
-			total_capacity: 1000000000,
-			available_space: 500000000,
-			is_read_only: false,
-			is_mounted: true,
-			hardware_id: None,
-			backend: None,
-			apfs_container: None,
-			container_volume_id: None,
-			path_mappings: Vec::new(),
-			is_user_visible: true,
-			auto_track_eligible: false,
-			read_speed_mbps: None,
-			write_speed_mbps: None,
-			created_at: now,
-			updated_at: now,
-			last_seen_at: now,
-			total_files: None,
-			total_directories: None,
-			last_stats_update: None,
-			display_name: Some("Test Volume".to_string()),
-			is_favorite: false,
-			color: None,
-			icon: None,
-			error_message: None,
-			supports_block_cloning: false,
-		};
+			VolumeFingerprint::from_primary_volume(mount_point, device_id),
+			"Test Volume".to_string(),
+			mount_point.to_path_buf(),
+		);
+		volume.mount_type = MountType::External;
+		volume
+	}
 
+	fn is_empty(folder: &Path) -> bool {
+		std::fs::read_dir(folder).unwrap().next().is_none()
+	}
+
+	fn small() -> SpeedTestConfig {
+		SpeedTestConfig {
+			max_bytes: MIB,
+			max_time: Duration::from_secs(20),
+		}
+	}
+
+	#[tokio::test]
+	async fn a_test_measures_the_volume_and_leaves_nothing_behind() {
+		let folder = tempfile::tempdir().unwrap();
+		let result = run_speed_test_with_config(&volume(folder.path()), small())
+			.await
+			.unwrap();
+		assert!(result.read_speed_mbps > 0 && result.write_speed_mbps > 0);
+		assert_eq!(result.probe.is_some(), cfg!(target_os = "linux"));
+		assert!(is_empty(folder.path()));
+	}
+
+	#[test]
+	fn the_scratch_file_has_no_name_that_a_crash_could_leave() {
+		let folder = tempfile::tempdir().unwrap();
+		let mut file = scratch_file(folder.path()).unwrap();
+		file.write_all(b"scratch").unwrap();
+		if cfg!(unix) {
+			assert!(is_empty(folder.path()));
+			assert!(is_on_volume(folder.path(), folder.path()));
+			assert!(!is_on_volume(folder.path(), &folder.path().join("missing")));
+		}
+		drop(file);
+		assert!(is_empty(folder.path()));
+	}
+
+	#[test]
+	fn the_file_and_the_flushed_writes_stay_within_the_limit() {
+		let written = |max_bytes| (data_blocks(max_bytes) + WRITE_SAMPLES) * BLOCK;
+		assert_eq!(written(SpeedTestConfig::default().max_bytes), 10 * MIB);
+		for limit in [68 << 10, 100_000, MIB + 1] {
+			assert!(written(limit) <= limit, "{limit}");
+		}
+		let folder = tempfile::tempdir().unwrap();
+		let deadline = Instant::now() + Duration::from_secs(20);
+		measure(folder.path(), 0, deadline).unwrap();
+	}
+
+	#[tokio::test]
+	async fn a_test_that_runs_out_of_time_fails_and_leaves_nothing_behind() {
+		let folder = tempfile::tempdir().unwrap();
 		let config = SpeedTestConfig {
-			file_size_mb: 1, // Small test file
-			timeout_secs: 10,
-			iterations: 1,
+			max_bytes: 64 * MIB,
+			max_time: Duration::from_millis(1),
 		};
+		let error = run_speed_test_with_config(&volume(folder.path()), config)
+			.await
+			.unwrap_err();
+		assert!(matches!(error, VolumeError::Timeout), "{error}");
+		assert!(is_empty(folder.path()));
 
-		let result = run_speed_test_with_config(&volume, config).await;
-		assert!(result.is_ok());
+		let late = measure(folder.path(), MIB, Instant::now()).unwrap_err();
+		assert!(matches!(late, VolumeError::Timeout), "{late}");
+		assert!(is_empty(folder.path()));
+	}
 
-		let (read_speed, write_speed) = result.unwrap();
-		assert!(read_speed > 0);
-		assert!(write_speed > 0);
+	#[tokio::test]
+	async fn a_volume_that_cannot_be_written_is_refused_before_anything_is_opened() {
+		let folder = tempfile::tempdir().unwrap();
+		let refuse = async |change: fn(&mut Volume)| {
+			let mut volume = volume(folder.path());
+			change(&mut volume);
+			run_speed_test_with_config(&volume, small())
+				.await
+				.unwrap_err()
+		};
+		let error = refuse(|volume| volume.is_read_only = true).await;
+		assert!(matches!(error, VolumeError::ReadOnly(_)), "{error}");
+		let error = refuse(|volume| volume.is_mounted = false).await;
+		assert!(matches!(error, VolumeError::NotMounted(_)), "{error}");
+		let error = refuse(|volume| volume.mount_point = "s3://bucket".into()).await;
+		assert!(matches!(error, VolumeError::Unsupported(_)), "{error}");
+		let error = refuse(|volume| volume.mount_point = "/wing-test-missing".into()).await;
+		assert!(matches!(error, VolumeError::Io(_)), "{error}");
+		assert!(is_empty(folder.path()));
+	}
+
+	#[test]
+	fn the_median_ignores_one_slow_access() {
+		let millis = |values: &[u64]| values.iter().map(|v| Duration::from_millis(*v)).collect();
+		assert_eq!(median(millis(&[1, 900, 2])), Some(2_000));
+		assert_eq!(median(Vec::new()), None);
+		assert_eq!(median(vec![Duration::from_secs(1 << 40)]), Some(u32::MAX));
+		assert_eq!(speed(MIB, Duration::from_secs(60)), 1);
 	}
 }

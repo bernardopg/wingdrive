@@ -93,6 +93,16 @@ describe("device storage panel", () => {
 		expect(select).toHaveBeenLastCalledWith(null);
 	});
 
+	test("shows the disk type that the user chose instead of the detected one", async () => {
+		storage();
+		await screen.render(<DevicePanel />);
+		expect(screen.text()).toContain("SSD");
+		queries.set("volumes.list", { data: { volumes: [{ ...volume, user_class: "HDD" }] } });
+		await screen.render(<DevicePanel />);
+		expect(screen.text()).toContain("HDD");
+		expect(screen.text()).not.toContain("SSD");
+	});
+
 	test("the header shows the state and the route of the device and opens its details", async () => {
 		storage();
 		await screen.render(<DevicePanel />);

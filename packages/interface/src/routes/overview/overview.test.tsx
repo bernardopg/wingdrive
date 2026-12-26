@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test} from 'bun:test';
-import type {Location} from '@wingdrive/ts-client';
+import type {Location, Volume} from '@wingdrive/ts-client';
 import {
 	allByRole,
 	button,
@@ -8,6 +8,7 @@ import {
 	cleanup,
 	click,
 	fakeDaemon,
+	run,
 	waitFor,
 	waitForText,
 	type Answer
@@ -141,6 +142,124 @@ describe('devices and volumes', () => {
 		await waitForText('Homelab');
 		await click(button('Refresh'));
 		expect(daemon.callsTo('action:volumes.refresh.input')).toEqual([{force: false}]);
+	});
+});
+
+describe('disk type of a volume', () => {
+	const usb = volumeFixture({
+		id: 'volume-usb',
+		fingerprint: 'fp-usb',
+		name: 'Backup',
+		disk_type: 'HDD',
+		class_evidence: {
+			confidence: 'Low',
+			signals: [
+				{type: 'FileSystem', name: 'exfat'},
+				{type: 'UsbBridge'},
+				{type: 'Rotational'},
+				{type: 'Probe', read_us: 9000, write_us: 12000}
+			]
+		}
+	});
+	const open = async (volume: Volume, answers: Record<string, Answer> = {}) => {
+		const result = await overview({'query:volumes.list': {volumes: [volume]}, ...answers});
+		await waitForText(volume.name);
+		return result;
+	};
+	const section = () => document.querySelector<HTMLElement>('section[aria-label^="Disk type of"]')!;
+
+	test('names the type, the confidence and every signal behind it', async () => {
+		await open(usb);
+		const badge = button('Hard disk · Low confidence');
+		expect(badge.getAttribute('aria-expanded')).toBe('false');
+		await click(badge);
+		expect(badge.getAttribute('aria-expanded')).toBe('true');
+		const text = section().textContent!;
+		expect(text).toContain('WingDrive detects: Hard disk. Low confidence.');
+		expect([...section().querySelectorAll('li')].map((item) => item.textContent)).toEqual([
+			'Filesystem: exfat',
+			'Connected by USB: the adapter can hide the disk',
+			'The system says that the disk spins',
+			'Measured: 9000 µs for a random read, 12000 µs for a flushed write'
+		]);
+		expect(button('Automatic').getAttribute('aria-pressed')).toBe('true');
+	});
+
+	test('says so when nothing is known, instead of naming a type', async () => {
+		await open({...usb, disk_type: undefined, class_evidence: undefined});
+		await click(button('Unknown disk type'));
+		expect(section().textContent).toContain('WingDrive cannot tell what this disk is.');
+		expect(section().textContent).toContain('There is no information about this disk.');
+	});
+
+	test('a choice wins over the suggestion, and removing it brings the suggestion back', async () => {
+		const chosen: Volume = {...usb, user_class: 'SSD'};
+		const {daemon} = await open(usb, {'action:volumes.set_class.input': {volume: chosen}});
+		await click(button('Hard disk · Low confidence'));
+		const update = (resource: Volume) =>
+			run(() => daemon.emit({ResourceChanged: {resource_type: 'volume', resource, metadata: null}}));
+
+		await click(button('SSD'));
+		await update(chosen);
+		await waitForText('SSD · Set by you');
+		expect(section().textContent).toContain('WingDrive detects: Hard disk. Low confidence.');
+		expect(button('SSD').getAttribute('aria-pressed')).toBe('true');
+		// The same choice again asks for nothing.
+		await click(button('SSD'));
+
+		await click(button('Automatic'));
+		await update({...usb, user_class: null});
+		await waitForText('Hard disk · Low confidence');
+		expect(daemon.callsTo('action:volumes.set_class.input')).toEqual([
+			{volume_id: 'volume-usb', class: 'SSD'},
+			{volume_id: 'volume-usb', class: null}
+		]);
+	});
+
+	test('measures only when asked, and says why it failed', async () => {
+		const {daemon, view} = await open(usb, {
+			'action:volumes.speed_test.input': () => Promise.reject(new Error('disk full'))
+		});
+		await click(button('Hard disk · Low confidence'));
+		expect(section().textContent).toContain('up to 10 MB');
+		expect(daemon.callsTo('action:volumes.speed_test.input')).toEqual([]);
+		await click(button('Measure the disk'));
+		await waitFor(() => document.body.textContent?.includes('disk full'));
+		expect(daemon.callsTo('action:volumes.speed_test.input')).toEqual([{fingerprint: 'fp-usb'}]);
+
+		daemon.answer('action:volumes.speed_test.input', {});
+		await click(button('Measure the disk'));
+		await waitFor(() => document.body.textContent?.includes('Measured Backup'));
+		expect(view.text()).toContain('Measure the disk');
+	});
+
+	test('a failed choice keeps the old one and says so', async () => {
+		await open(usb, {'action:volumes.set_class.input': () => Promise.reject(new Error('database is locked'))});
+		await click(button('Hard disk · Low confidence'));
+		await click(button('Virtual'));
+		await waitFor(() => document.body.textContent?.includes('database is locked'));
+		expect(button('Automatic').getAttribute('aria-pressed')).toBe('true');
+	});
+
+	test('offers neither the test on a read-only disk nor a choice that cannot be kept', async () => {
+		await open({...usb, is_read_only: true, is_tracked: false});
+		await click(button('Hard disk · Low confidence'));
+		expect(section().textContent).toContain('read-only, so WingDrive does not measure it');
+		expect(section().textContent).toContain('Track this volume to choose its type.');
+		expect(section().querySelectorAll('button')).toHaveLength(0);
+	});
+
+	test('the disk of another device is chosen there, and a cloud volume has no disk to name', async () => {
+		const bucket = volumeFixture({id: 'volume-s3', name: 'Bucket', cloud_identifier: 'bucket'});
+		const {view} = await overview({
+			'query:volumes.list': {volumes: [{...usb, device_id: 'device-homelab'}, bucket]}
+		});
+		await waitForText('Backup');
+		await click(button('Hard disk · Low confidence'));
+		expect(section().textContent).toContain('Choose the type on the device that has this disk.');
+		expect(section().querySelectorAll('button')).toHaveLength(0);
+		expect(view.text()).toContain('Bucket');
+		expect(view.text()).not.toContain('SSD ·');
 	});
 });
 

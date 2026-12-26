@@ -69,8 +69,66 @@ These URIs work identically to local volume paths and enable seamless operations
 ### Disk Types
 - **SSD** - Solid state drives with fast random access
 - **HDD** - Traditional spinning disks
-- **Network** - Remote storage over network
-- **Virtual** - RAM disks and virtual filesystems
+- **Network** - Remote storage over network. Detection never suggests it, you can choose it
+- **Virtual** - RAM disks and virtual filesystems. Detection never suggests it, you can choose it
+- **Unknown** - Nothing supports one of the others
+
+WingDrive suggests a type and says why. You see the type, the confidence and the signals behind them in the overview (click the type of a volume) and in `wing volume list`:
+
+```
+Backup
+   Medium: HDD (medium confidence)
+     - filesystem: ext4
+     - connected by USB: the bridge can hide the disk
+     - the disk reports 5400 rpm
+```
+
+The type follows from the signals on the screen and from nothing else (`core/src/volume/medium.rs`).
+
+| Confidence | When |
+|---|---|
+| High | The disk is connected by NVMe, SATA or a card reader and says what it is, or it is the built-in storage of a phone |
+| Medium | The system answered, but a USB bridge, a RAID controller or an unnamed connection stands before the disk. On Linux also a SATA disk with only the rotational flag, because the flag is on by default |
+| Low | A virtual disk, a volume on several disks, a disk that does not report its rotation speed, or only a measurement |
+| Unknown | Network folders and network disks, a USB bridge or a virtual disk that reports only the default, and a disk that reports nothing. The type is `Unknown` too |
+
+#### Where the signals come from
+
+| System | Source |
+|---|---|
+| Linux | sysfs: `queue/rotational`, the bus in the device path, the model, and the rotation speed that the disk states (`device/vpd_pgb1`). LUKS, LVM and partitions resolve to the disk below them |
+| macOS | `Solid State` and `Protocol` from `diskutil info`. APFS volumes stay unknown |
+| Windows | The seek penalty and the drive type. Windows does not name the bus here, so the confidence stays at medium |
+| Android, iOS | Built-in storage is flash. Cards and USB disks on Android stay unknown |
+
+#### Measure a disk
+
+A measurement can help where the system does not know. It runs only when you ask, with **Measure the disk** in the overview or `wing volume speed-test <fingerprint>`. It writes at most 10 MB and takes at most 30 seconds. The test file has no name while it is in use, so the system frees it when the test ends, fails or is killed. A read-only volume is refused before anything is written.
+
+On Linux and Android the test also times 4 KiB reads and flushed writes at scattered positions:
+
+- A random read of 2.5 ms or more suggests a hard disk, because a head had to move.
+- A random read between 0.02 and 1 ms together with a flushed write of 2 ms or less suggests an SSD.
+- Anything else suggests nothing. Hard disks answer from their own memory too, cheap flash is slow to write, and a faster read came from the file cache.
+
+On a virtual disk or a disk image the times suggest nothing, because the host can answer from its memory. A measurement alone never gets more than low confidence. When it contradicts the system, the type stays and the confidence becomes low.
+
+#### Choose the type yourself
+
+Your choice always wins over the suggestion. WingDrive keeps it in the library, so it is still there after you unplug the disk or restart, and it never overwrites it. The suggestion stays visible next to your choice, and **Automatic** (or `none`) brings it back.
+
+```bash
+wing volume set-class <volume-id> hdd    # ssd, hdd, network, virtual, or none for automatic
+```
+
+The volume has to be tracked, and only the device that has the disk can set the type. Its peers read it. Untracking a volume removes the choice. The choice belongs to the library: another library with the same volume has its own.
+
+| RPC | Kind | What it does |
+|---|---|---|
+| `volumes.set_class` | library action | Sets the type of a tracked volume, or removes the choice with `null` |
+| `volumes.speed_test` | library action | Measures a volume and adds the result to the signals |
+
+In the API a volume has `disk_type` (the suggestion), `class_evidence` (confidence and signals) and `user_class` (your choice). Use `Volume::class()` in Rust, or `user_class ?? disk_type` in a client.
 
 ### Filesystems
 WingDrive recognizes major filesystems including APFS, NTFS, Ext4, Btrfs, ZFS, FAT32, and ExFAT.
@@ -246,11 +304,11 @@ Cloud volumes automatically use efficient operations:
 
 ## Performance Monitoring
 
-Test volume read/write speeds:
+Test volume read/write speeds. This writes to the disk, so call it only when the user asks:
 
 ```rust
-let (read_mbps, write_mbps) = volume_manager
-    .run_speed_test(&fingerprint).await?;
+volume_manager.run_speed_test(&fingerprint).await?;
+let volume = volume_manager.get_volume(&fingerprint).await;
 ```
 
 ## Platform Detection

@@ -151,6 +151,8 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_fingerprint_stability_test
 		volume_tracking_test
 		storage_class_test
+		# Mounts ext4 images on loop devices, with sudo when the runner is not root.
+		volume_class_test
 		redundancy_test
 		volume_tracking_with_test_volumes
 		wasm_bridge_test
@@ -213,6 +215,7 @@ core_serial_tests=(
 	source_search_test
 	storage_class_test
 	typescript_bridge_test
+	volume_class_test
 	volume_cloud_add_test
 	wasm_bridge_test
 	wasm_extension_test

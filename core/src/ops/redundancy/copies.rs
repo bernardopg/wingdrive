@@ -250,6 +250,8 @@ mod tests {
 			cloud_identifier: None,
 			cloud_config: None,
 			disk_type: None,
+			class_evidence: None,
+			user_class: None,
 			physical_disk: Some("disk".into()),
 		}
 	}

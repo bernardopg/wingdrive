@@ -6,12 +6,12 @@ use clap::Subcommand;
 use crate::util::prelude::*;
 
 use crate::context::Context;
-use wing_core::domain::volume::VolumeFingerprint;
+use wing_core::domain::volume::{DiskType, Volume, VolumeFingerprint};
 use wing_core::ops::volumes::{
 	add_cloud::VolumeAddCloudOutput, remove_cloud::VolumeRemoveCloudOutput,
 	speed_test::action::VolumeSpeedTestInput, IndexVolumeInput, IndexVolumeOutput,
-	VolumeEjectInput, VolumeEjectOutput, VolumeRefreshOutput, VolumeSpeedTestOutput,
-	VolumeTrackOutput, VolumeUntrackOutput,
+	VolumeEjectInput, VolumeEjectOutput, VolumeRefreshOutput, VolumeSetClassInput,
+	VolumeSetClassOutput, VolumeSpeedTestOutput, VolumeTrackOutput, VolumeUntrackOutput,
 };
 use wing_core::ops::volumes::{
 	refresh::VolumeRefreshInput, track::VolumeTrackInput, untrack::VolumeUntrackInput,
@@ -59,8 +59,13 @@ pub enum VolumeCmd {
 		#[arg(long)]
 		force: bool,
 	},
-	/// Measure a volume's read and write speed
+	/// Measure a volume's read and write speed, writing at most 10 MB for at most 30 seconds
+	///
+	/// The result is one more signal for the class that `wing volume list` shows. It never runs
+	/// on its own, and never on a read-only volume.
 	SpeedTest { fingerprint: String },
+	/// Say what kind of disk holds a volume, for when WingDrive cannot tell
+	SetClass(VolumeSetClassArgs),
 	/// Index a whole volume without adding it as a location
 	Index(VolumeIndexArgs),
 }
@@ -190,6 +195,13 @@ pub async fn run(ctx: &Context, cmd: VolumeCmd) -> Result<()> {
 				println!("Write: {}", speed(o.write_speed_mbps));
 			});
 		}
+		VolumeCmd::SetClass(args) => {
+			let out: VolumeSetClassOutput = execute_action!(ctx, VolumeSetClassInput::from(args));
+			print_output!(ctx, &out, |o: &VolumeSetClassOutput| {
+				println!("{}", o.volume.display_name());
+				print!("{}", describe_class(&o.volume));
+			});
+		}
 		VolumeCmd::Index(args) => {
 			let out: IndexVolumeOutput = execute_action!(ctx, IndexVolumeInput::from(args));
 			print_output!(ctx, &out, |o: &IndexVolumeOutput| {
@@ -214,7 +226,7 @@ fn print_volume_list(output: &wing_core::ops::volumes::list::output::VolumeListO
 		println!("   ID: {}", volume.id);
 		println!("   Fingerprint: {}", volume.fingerprint);
 		println!("   Type: {:?}", volume.volume_type);
-		println!("   Medium: {}", volume.disk_type);
+		print!("{}", describe_class(volume));
 		println!("   Mount: {}", volume.mount_point.display());
 		println!(
 			"   Capacity: {} total, {} available",
@@ -227,6 +239,25 @@ fn print_volume_list(output: &wing_core::ops::volumes::list::output::VolumeListO
 		);
 		println!();
 	}
+}
+
+/// The class of a volume, where it comes from and the signals behind the suggestion.
+fn describe_class(volume: &Volume) -> String {
+	let evidence = &volume.class_evidence;
+	let source = match (&volume.user_class, &volume.disk_type) {
+		(None, DiskType::Unknown) => "not detected".to_string(),
+		(None, _) => format!("{} confidence", evidence.confidence),
+		(Some(_), DiskType::Unknown) => "set by you; not detected".to_string(),
+		(Some(_), detected) => format!(
+			"set by you; detected {detected}, {} confidence",
+			evidence.confidence
+		),
+	};
+	let mut text = format!("   Medium: {} ({source})\n", volume.class());
+	for signal in &evidence.signals {
+		text.push_str(&format!("     - {signal}\n"));
+	}
+	text
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -288,7 +319,41 @@ fn human_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-	use super::human_bytes;
+	use super::{describe_class, human_bytes, DiskType, Volume, VolumeFingerprint};
+	use wing_core::volume::medium::ClassSignal;
+
+	#[test]
+	fn a_volume_explains_its_class_and_a_choice_does_not_hide_the_suggestion() {
+		let mut volume = Volume::new(
+			uuid::Uuid::nil(),
+			VolumeFingerprint("fp".into()),
+			"USB".into(),
+			"/mnt/usb".into(),
+		);
+		volume.set_class_signals(vec![ClassSignal::UsbBridge, ClassSignal::NonRotational]);
+		let signals =
+			"     - connected by USB: the bridge can hide the disk\n     - rotational flag: off\n";
+		assert_eq!(
+			describe_class(&volume),
+			format!("   Medium: SSD (medium confidence)\n{signals}")
+		);
+		volume.user_class = Some(DiskType::HDD);
+		assert_eq!(
+			describe_class(&volume),
+			format!("   Medium: HDD (set by you; detected SSD, medium confidence)\n{signals}")
+		);
+
+		volume.set_class_signals(Vec::new());
+		assert_eq!(
+			describe_class(&volume),
+			"   Medium: HDD (set by you; not detected)\n"
+		);
+		volume.user_class = None;
+		assert_eq!(
+			describe_class(&volume),
+			"   Medium: Unknown (not detected)\n"
+		);
+	}
 
 	#[test]
 	fn drive_sizes_read_like_a_disk_label() {

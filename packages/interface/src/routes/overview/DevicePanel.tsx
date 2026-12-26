@@ -467,6 +467,7 @@ function DeviceCard({
 								key={volume.id}
 								volume={volume}
 								index={idx}
+								isLocal={device?.is_current === true}
 							/>
 						))
 					) : (

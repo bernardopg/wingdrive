@@ -13,10 +13,8 @@ use uuid::Uuid;
 
 use crate::volume::{
 	error::VolumeResult,
-	types::{
-		DiskType, FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint,
-		VolumeType,
-	},
+	medium::{conclude, ClassEvidence, ClassSignal},
+	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeType},
 };
 
 /// Where Android mounts shared and removable storage.
@@ -100,6 +98,13 @@ fn volume(
 ) -> Volume {
 	let fingerprint = VolumeFingerprint::from_primary_volume(&mount_point, device_id);
 	let now = crate::timestamp::Timestamp::now();
+	// Shared storage is built-in flash. A removable volume can be a card or a USB hard disk.
+	let signals = vec![match volume_type {
+		VolumeType::Primary => ClassSignal::BuiltInFlash,
+		_ => ClassSignal::NoMetadata,
+	}];
+	let (disk_type, confidence) = conclude(&signals);
+	let is_read_only = crate::volume::utils::is_read_only_mount(&mount_point);
 	Volume {
 		id: Uuid::new_v5(&Uuid::NAMESPACE_OID, fingerprint.0.as_bytes()),
 		fingerprint,
@@ -111,18 +116,18 @@ fn volume(
 		mount_points: vec![mount_point],
 		volume_type,
 		mount_type,
-		// Shared storage is built-in flash. A removable volume can be a card or a USB hard disk.
-		disk_type: if volume_type == VolumeType::Primary {
-			DiskType::SSD
-		} else {
-			DiskType::Unknown
+		disk_type,
+		class_evidence: ClassEvidence {
+			confidence,
+			signals,
 		},
+		user_class: None,
 		physical_disk: None,
 		// Shared storage is a FUSE view over f2fs or ext4; cards are usually exFAT or FAT32.
 		file_system: FileSystem::Other("android".to_string()),
 		total_capacity,
 		available_space,
-		is_read_only: false,
+		is_read_only,
 		is_mounted: true,
 		hardware_id: None,
 		backend: None,
@@ -167,6 +172,7 @@ fn capacity(path: &Path) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::volume::types::DiskType;
 
 	#[test]
 	fn shared_storage_and_cards_become_volumes() {

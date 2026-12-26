@@ -220,8 +220,8 @@ impl VolumeMonitorService {
 const TRACKED_STATE_REFRESH_SECS: i64 = 60 * 60;
 
 /// Whether this device should write a detected volume's state again: it was mounted or
-/// unmounted, it is on another physical disk, or its stored state is older than
-/// [`TRACKED_STATE_REFRESH_SECS`].
+/// unmounted, it is on another physical disk, its class rests on other signals, or its stored
+/// state is older than [`TRACKED_STATE_REFRESH_SECS`].
 ///
 /// The disk does not wait for the hour, because redundancy counts copies by it: a library from
 /// before `physical_disk` would call every copy unproven until then.
@@ -237,6 +237,7 @@ fn tracked_volume_needs_update(
 	tracked.device_id == device_id
 		&& detected.is_mounted
 		&& (tracked.physical_disk != detected.physical_disk
+			|| tracked.class_evidence != detected.class_evidence
 			|| now
 				.signed_duration_since(tracked.last_seen_at)
 				.whole_seconds()
@@ -330,6 +331,8 @@ mod tests {
 			is_network_drive: is_network_drive.then_some(true),
 			device_model: None,
 			disk_type: Default::default(),
+			class_evidence: Default::default(),
+			user_class: None,
 			physical_disk: None,
 			volume_type: "External".into(),
 			is_user_visible: None,
@@ -405,5 +408,10 @@ mod tests {
 			Some("disk-a"),
 			fresh
 		));
+
+		// So is another reason for its class.
+		let mut measured = detected(true, None);
+		measured.set_class_signals(vec![crate::volume::medium::ClassSignal::UsbBridge]);
+		assert!(tracked_volume_needs_update(&volume, &measured, this, fresh));
 	}
 }
