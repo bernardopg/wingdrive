@@ -11,11 +11,12 @@ import { useSelection } from "../../SelectionContext";
 import { useNormalizedQuery } from "../../../../contexts/WingDriveContext";
 import type { File } from "@wingdrive/ts-client";
 import { MediaViewItem } from "./MediaViewItem";
-import { DateHeader } from "./DateHeader";
+import { DateHeader, DATE_HEADER_HEIGHT } from "./DateHeader";
 import { formatDate, getItemDate, normalizeDateToMidnight } from "./utils";
 import { useExplorerFiles } from "../../hooks/useExplorerFiles";
 import { useFolderFilter } from "../../hooks/useFolderFilter";
 import {useTabScroll} from '../../hooks/useTabScroll';
+import { useKeepTopRow } from "./useKeepTopRow";
 import { useTranslation } from "../../../../i18n";
 import {usePaneFocusedRef} from "../../../../components/TabManager/PaneContext";
 
@@ -277,10 +278,19 @@ const {t} = useTranslation("explorer");
 	});
 	useTabScroll(parentRef, containerWidth > 0 ? rowCount : 0);
 
-	// Force remeasure synchronously when layout changes (before paint)
+	// The virtualizer caches row heights and does not see a new estimateSize. The tile size follows
+	// the width even while the column count stays the same, so it has to be here too.
 	useLayoutEffect(() => {
 		rowVirtualizer.measure();
-	}, [columns, gridSize, rowCount, rowVirtualizer]);
+	}, [columns, actualItemSize, rowCount, rowVirtualizer]);
+
+	const rowHeight = actualItemSize + gapSize;
+	useKeepTopRow(
+		parentRef,
+		{ columns, rowHeight, offset: DATE_HEADER_HEIGHT },
+		containerWidth > 0 &&
+			rowVirtualizer.getTotalSize() === rowCount * rowHeight,
+	);
 
 	const virtualRows = rowVirtualizer.getVirtualItems();
 

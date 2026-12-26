@@ -227,7 +227,7 @@ Self-hosted servers face different threats than desktop apps. Follow these guide
 
 **Run as non-root** user. The Docker image and systemd example both use dedicated users with minimal permissions. Never run the server as root.
 
-**Regular backups** of the data directory protect against corruption. The SQLite databases can be backed up while running using the `.backup` command or by copying the entire data directory when the server is stopped.
+**Regular backups** of the data directory protect against corruption. Copy it only while the server is stopped, or export each library with `wing library export` while it runs. See [Backup Strategy](#backup-strategy).
 
 ## Connecting Clients
 
@@ -289,9 +289,9 @@ The server handles multiple concurrent operations through the job system. Perfor
 
 Back up the data directory regularly to prevent data loss. The recommended approach depends on your infrastructure.
 
-**Systemd deployments** can use rsync or similar tools while the server is running. SQLite WAL mode ensures consistent reads during backup.
+**Running servers** should not be copied with rsync or similar tools. Recent changes can still be in a database's write-ahead log, and a copy taken between two files does not match. Use `wing library export <folder>` for each library, or stop the service first.
 
-**Docker deployments** should back up named volumes. Stop the container, copy the volume contents, then restart. Alternatively, use volume backup tools that handle running containers.
+**Docker deployments** should back up named volumes. Stop the container, copy the volume contents, then restart.
 
 **Cloud backups** of library databases are small enough for frequent uploads. Sidecar data can be regenerated from source files if needed, reducing backup size.
 

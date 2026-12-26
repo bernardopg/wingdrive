@@ -9,7 +9,10 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct LibraryExportInput {
 	pub library_id: Uuid,
+	/// A folder that does not exist yet or is empty
 	pub export_path: PathBuf,
+	/// Also copy generated thumbnails and other sidecars, which are not encrypted
 	pub include_thumbnails: bool,
+	/// Also copy generated previews, which are not encrypted
 	pub include_previews: bool,
 }

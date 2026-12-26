@@ -544,16 +544,15 @@ async fn library_export_and_info_describe_the_library() -> Result<()> {
 		.iter()
 		.map(|file| file.as_str().unwrap())
 		.collect();
-	// The config and the database dump are written; the media folders are only
-	// listed (copying them is still a TODO in the action).
-	for file in files.iter().filter(|file| !file.ends_with('/')) {
-		assert!(Path::new(file).exists(), "{file} was not written");
+	for file in &files {
+		assert!(Path::new(file).is_file(), "{file} was not written");
 	}
-	assert_eq!(files.iter().filter(|file| !file.ends_with('/')).count(), 2);
+	for name in ["library.json", "library.db", "jobs.db", "backup.json"] {
+		assert!(files.iter().any(|file| file.ends_with(name)), "{name}");
+	}
 	let config: Value =
 		serde_json::from_str(&tokio::fs::read_to_string(export_dir.join("library.json")).await?)?;
 	assert_eq!(config["id"], json!(harness.library.id()));
-	assert!(export_dir.join("database.sql").exists());
 
 	let error = rpc_error(
 		&harness,

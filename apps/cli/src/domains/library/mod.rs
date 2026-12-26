@@ -19,6 +19,7 @@ use wing_core::ops::libraries::{
 	export::output::LibraryExportOutput,
 	open::{LibraryOpenInput, LibraryOpenOutput},
 	rename::{action::LibraryRenameInput, output::LibraryRenameOutput},
+	restore::{LibraryRestoreInput, LibraryRestoreOutput},
 };
 use wing_core::ops::network::sync_setup::{
 	discovery::{output::DiscoverRemoteLibrariesOutput, query::DiscoverRemoteLibrariesInput},
@@ -42,10 +43,12 @@ pub enum LibraryCmd {
 	Delete(LibraryDeleteArgs),
 	/// Rename a library
 	Rename(LibraryRenameArgs),
-	/// Export a library's database and settings to a folder
+	/// Back up a library's databases and settings to a folder
 	Export(LibraryExportArgs),
 	/// Open a library folder from disk and add it to WingDrive
 	Open(LibraryOpenArgs),
+	/// Restore a library backup as a new library
+	Restore(LibraryRestoreArgs),
 	/// Show or change the current library's settings
 	#[command(subcommand)]
 	Config(LibraryConfigCmd),
@@ -265,6 +268,26 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 			print_output!(ctx, &out, |o: &LibraryOpenOutput| {
 				println!(
 					"Opened library {} ({}) at {}",
+					o.name,
+					o.library_id,
+					o.path.display()
+				);
+			});
+		}
+		LibraryCmd::Restore(args) => {
+			let encrypted = args.password;
+			let mut input = LibraryRestoreInput::from(args);
+			if encrypted {
+				input.password = Some(wing_core::infra::db::cipher::LibraryPassword::new(
+					inquire::Password::new("Library password:")
+						.without_confirmation()
+						.prompt()?,
+				));
+			}
+			let out: LibraryRestoreOutput = execute_core_action!(ctx, input);
+			print_output!(ctx, &out, |o: &LibraryRestoreOutput| {
+				println!(
+					"Restored library {} ({}) to {}",
 					o.name,
 					o.library_id,
 					o.path.display()
