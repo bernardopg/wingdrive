@@ -790,6 +790,57 @@ impl LibraryManager {
 		Ok(library)
 	}
 
+	/// Restores a backup written by [`Library::export_backup`] as a new library.
+	///
+	/// The backup is copied and checked in a hidden folder first. The library
+	/// gets a free name and is refused when this profile already has one with
+	/// the same ID, so a failed or repeated restore changes nothing on disk.
+	pub async fn restore_library(
+		&self,
+		backup: &Path,
+		context: Arc<CoreContext>,
+		password: Option<&crate::infra::db::cipher::LibraryPassword>,
+	) -> Result<Arc<Library>> {
+		// Two restores of one backup would both find the ID free.
+		static RESTORING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+		let _restoring = RESTORING.lock().await;
+
+		let manifest = super::backup::read_manifest(backup).await?;
+		let id = manifest.library_id;
+		if self.libraries.read().await.contains_key(&id) {
+			return Err(LibraryError::AlreadyOpen(id));
+		}
+		// A protected library stays closed after a restart, so look on disk too.
+		if let Some(existing) = self
+			.scan_for_libraries()
+			.await?
+			.into_iter()
+			.find(|library| library.config.id == id)
+		{
+			return Err(LibraryError::AlreadyExists(existing.path));
+		}
+
+		let base_path = self
+			.search_paths
+			.first()
+			.cloned()
+			.or_else(crate::branding::libraries_dir)
+			.ok_or_else(|| LibraryError::Other("No libraries folder".to_string()))?;
+		tokio::fs::create_dir_all(&base_path).await?;
+		let staging = tempfile::Builder::new()
+			.prefix(".wing-restore-")
+			.tempdir_in(&base_path)?;
+		let config = super::backup::stage(backup, &manifest, staging.path(), password).await?;
+
+		let library_path =
+			find_unique_library_path(&base_path, &sanitize_filename(&config.name)).await?;
+		let _creating = self.mark_creating(library_path.clone()).await;
+		super::backup::publish(staging, &library_path).await?;
+		info!("Restored library {} to {:?}", id, library_path);
+		self.open_library_with_password(&library_path, context, password)
+			.await
+	}
+
 	/// Close a library
 	pub async fn close_library(&self, id: Uuid) -> Result<()> {
 		let library = {
