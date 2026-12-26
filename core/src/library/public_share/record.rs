@@ -8,8 +8,9 @@
 //! A record is always written before the row it describes. A crash between the
 //! two leaves a record that knows more than the row, never the opposite.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
+use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use wing_share_protocol::{
@@ -157,7 +158,8 @@ impl Records {
 	///
 	/// Returns the change with everything this device knows already applied. A
 	/// device that missed a revocation can then send the grant again, even to a
-	/// library that lost its row, and it still arrives revoked.
+	/// library that lost its row, and it still arrives revoked. A change that this
+	/// device had to correct is not `announced`: see `pass_on`.
 	pub(crate) async fn learn(
 		&self,
 		mut entry: SharedChangeEntry,
@@ -173,11 +175,36 @@ impl Records {
 			})
 			.await?;
 		if let Some(record) = known {
+			let announced = record.lifecycle == said;
 			entry.data = incoming
 				.with(record.lifecycle)
 				.to_sync_json()
 				.map_err(|_| PublicShareError::Secret)?;
+			// Never part of a synced change, so whatever a peer put there is replaced.
+			entry.data["announced"] = announced.into();
 		}
 		Ok(entry)
 	}
+}
+
+/// Logs a grant whose row only changed because of what this device remembered.
+///
+/// The sync log keeps the change as the peer sent it. A catch-up that reads only the
+/// log would leave the peer, and everyone else, with a grant that ended here. `log`
+/// adds the row to the log. When it fails, the next start of sync tries again.
+pub(crate) async fn pass_on<F, Fut>(
+	db: &DatabaseConnection,
+	share: Uuid,
+	log: F,
+) -> anyhow::Result<()>
+where
+	F: FnOnce(serde_json::Value) -> Fut + Send,
+	Fut: Future<Output = anyhow::Result<()>> + Send,
+{
+	let row = row::by_id(db, share).await?;
+	if let Some(row) = row.filter(|row| !row.announced) {
+		log(row.to_sync_json()?).await?;
+		row::mark_announced(db, &row).await?;
+	}
+	Ok(())
 }
