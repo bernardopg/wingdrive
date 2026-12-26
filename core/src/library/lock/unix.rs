@@ -57,7 +57,7 @@ pub(super) fn attempt_with(
 	}
 	if !created {
 		match read_info(&file) {
-			Some(owner) if is_running(&owner, &file) => return Ok(None),
+			Some(owner) if is_running(&owner, &file, os_lock) => return Ok(None),
 			Some(owner) if owner.device_id != get_current_device_id() => warn!(
 				device_id = %owner.device_id,
 				"Another device left {} behind. If it still has the library open, close it there: \
@@ -98,10 +98,12 @@ pub(super) fn attempt_with(
 
 pub(super) fn is_locked(path: &Path) -> io::Result<bool> {
 	let file = File::open(path)?;
-	match file.try_lock_shared() {
-		Err(e) if is_taken(&e) => Ok(true),
-		_ => Ok(read_info(&file).is_some_and(|owner| is_running(&owner, &file))),
-	}
+	let is_free = match file.try_lock_shared() {
+		Ok(()) => true,
+		Err(e) if is_taken(&e) => return Ok(true),
+		Err(_) => false,
+	};
+	Ok(read_info(&file).is_some_and(|owner| is_running(&owner, &file, is_free)))
 }
 
 pub(super) fn release(file: File, path: &Path) {
@@ -147,10 +149,12 @@ fn is_same_file(file: &File, path: &Path) -> bool {
 	}
 }
 
-/// Whether the owner that a free lock file names still runs.
-fn is_running(owner: &LockInfo, file: &File) -> bool {
-	// It had the kernel lock, which is free now.
-	if owner.os_lock {
+/// Whether the owner that the lock file names still runs.
+///
+/// `is_free` says that this process got the kernel lock. Where it cannot ask for one,
+/// an owner that has it looks the same as an owner without.
+fn is_running(owner: &LockInfo, file: &File, is_free: bool) -> bool {
+	if owner.os_lock && is_free {
 		return false;
 	}
 	// Our own PID with another run's ID: an earlier run that had the same PID (a

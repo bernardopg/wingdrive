@@ -33,7 +33,7 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 - Deleting a source with a wrong ID no longer removes another folder. Before, an ID with `../` or a full path deleted that folder from the disk (#827).
 - A client of one library can no longer read the source of another by putting a path in the source ID (#827).
 - An adapter can delete a record that others belong to. It used to stay in the source for good (#827).
-- A library stays locked for as long as the app, daemon or server that opened it runs. After an hour a second one that used the same library folder could open it too, and delete previews that the first one was still making. Between two containers that could happen at once. After a crash the library still opens immediately. If several computers use one library folder, update all of them (#828).
+- A library stays locked for as long as the app, daemon or server that opened it runs. After an hour a second one that used the same library folder could open it too, and delete previews that the first one was still making. Between two containers that could happen at once. After a crash the library still opens immediately. If several computers use one library folder, update all of them (#828, #840).
 - Jobs of WASM extensions run in the sandbox instead of reporting success without doing anything. They show progress, pause, resume and cancel, and an extension reads only the folders it was given, within limits on memory, time and calls (#831).
 - WingDrive no longer writes a 10 MB test file to every disk when it starts or when you plug one in. The speed test runs only when you ask, and never on a read-only volume (#834).
 
@@ -41,7 +41,8 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 
 - Update Bun to 1.5.0, Expo to 58.1.4, TypeScript to 7.1.2 and 30 Rust crates (#818).
 - Update notify to 9.0.1, react-hook-form to 7.94.0 and plist to 5.2.2, override domutils to 4.1.2 for six advisories in code that WingDrive does not reach, and keep Dependabot from moving packages held at an older TypeScript or Babel major (#829, #833).
-- Libraries can store grants for public links. A revoked or expired grant stays ended after old sync events, a device that missed the news or a restored backup, and neither the token nor the password is stored (#830).
+- Libraries can store grants for public links. A revoked or expired grant stays ended after old sync events, a device that missed the news or a restored backup, and neither the token nor the password is stored. A device that still remembers a revocation after its library was restored tells the others with the next sync (#830, #840).
+- Wingbot reviews the code of pull requests, labels and merges them, and publishes releases on GitHub and Discord (#836, #837, #838, #839).
 
 ## 3.18.0 — 2026-12-24
 

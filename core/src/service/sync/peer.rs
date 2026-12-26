@@ -2669,14 +2669,55 @@ impl PeerSync {
 		&self,
 		mut entry: SharedChangeEntry,
 	) -> Result<(), ApplyError> {
-		if entry.model_type == public_share::SYNC_MODEL {
-			entry = self
-				.share_records
-				.learn(entry)
-				.await
-				.map_err(|e| ApplyError::DatabaseError(e.to_string()))?;
+		if entry.model_type != public_share::SYNC_MODEL {
+			return crate::infra::sync::apply_shared_change(entry, self.db.clone()).await;
 		}
-		crate::infra::sync::apply_shared_change(entry, self.db.clone()).await
+		entry = self
+			.share_records
+			.learn(entry)
+			.await
+			.map_err(|e| ApplyError::DatabaseError(e.to_string()))?;
+		let (share, hlc) = (entry.record_uuid, entry.hlc);
+		crate::infra::sync::apply_shared_change(entry, self.db.clone()).await?;
+		// The peer needs what this device added to its change.
+		let passed_on = public_share::pass_on(&self.db, share, |data| async move {
+			self.log_own_change(public_share::SYNC_MODEL, share, data, hlc)
+				.await
+		});
+		if let Err(error) = passed_on.await {
+			warn!(%share, %error, "Could not pass on what this device knows about a public share yet");
+		}
+		Ok(())
+	}
+
+	/// Logs an update that this device makes in answer to the change `after`, and
+	/// leaves the broadcast to the event listener, so that no apply waits for a peer.
+	async fn log_own_change(
+		&self,
+		model_type: &str,
+		record_uuid: Uuid,
+		data: serde_json::Value,
+		after: HLC,
+	) -> Result<()> {
+		let hlc = {
+			let generator = self.hlc_generator.lock().await;
+			generator.update(after);
+			generator.next()
+		};
+		let entry = SharedChangeEntry {
+			hlc,
+			model_type: model_type.to_string(),
+			record_uuid,
+			change_type: crate::infra::sync::ChangeType::Update,
+			data,
+		};
+		self.peer_log.append(entry.clone()).await?;
+		self.sync_events
+			.emit(crate::infra::sync::SyncEvent::SharedChange {
+				library_id: self.library_id,
+				entry,
+			});
+		Ok(())
 	}
 
 	/// Record ACK from peer and prune
