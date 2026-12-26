@@ -37,6 +37,13 @@ Digite a senha quando o terminal pedir. A senha fica oculta e o WingDrive não p
 Arquivos originais, prévias e configurações ficam fora desses bancos.
 Outros clientes podem usar a biblioteca enquanto ela estiver aberta no daemon.
 
+```bash
+wing library export ~/Backups/arquivo              # cria o backup de uma biblioteca aberta em uma pasta nova
+wing library restore ~/Backups/arquivo --password  # restaura como uma biblioteca nova, sem internet
+```
+
+A restauração nunca sobrescreve uma biblioteca e recusa um backup danificado ou uma senha errada. O backup guarda o índice, as tags e o histórico de tarefas, não os seus arquivos. Faça o backup deles separadamente.
+
 ## Indexação e pesquisa
 
 ```bash

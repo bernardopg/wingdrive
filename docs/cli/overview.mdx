@@ -451,7 +451,8 @@ still waits. A relative folder starts at the current folder of the shell.
 
 ```bash
 wing library rename "Work"                  # The current library, or --library-id <id>
-wing library export ~/Backups/work --thumbnails
+wing library export ~/Backups/work          # Back up; --thumbnails and --previews add generated images
+wing library restore ~/Backups/work         # As a new library; --password for a protected one
 wing library open ~/Libraries/Work.winglibrary
 wing library config show
 wing library config set --sync true --no-hidden false

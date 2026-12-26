@@ -37,6 +37,13 @@ Enter the password at the hidden prompt. WingDrive cannot recover it.
 Original files, previews and configuration remain outside these databases.
 Other clients can use the library while the daemon has it open.
 
+```bash
+wing library export ~/Backups/archive              # back up an open library to a new folder
+wing library restore ~/Backups/archive --password  # restore it as a new library, offline
+```
+
+A restore never overwrites a library, and refuses a damaged backup or a wrong password. The backup holds the index, tags and job history, not your files. Back those up separately.
+
 ## Indexing and search
 
 ```bash
