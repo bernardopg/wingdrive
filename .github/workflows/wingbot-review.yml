@@ -1,0 +1,152 @@
+# Wingbot reviews the code of pull requests: one summary comment that every push updates, and one
+# thread per serious finding. Later pushes resolve the threads whose problem they fixed.
+#
+# It reads every push to an own, non-draft pull request that a person opened. For any other pull
+# request (forks, drafts, Dependabot) a maintainer comments `/wingbot review`. It is not a required
+# check; an open thread holds the merge until someone fixes or resolves it.
+#
+# Three jobs keep the parts apart. `pick` has no secret. `review` runs the model with read-only tools
+# on the default branch and gets the pull request only as the text of its diff: no code from it is
+# checked out or run, and the job cannot write anything. `post` holds Wingbot's key and publishes a
+# file that scripts/wingbot/review.py has checked. The secrets live in the `wingbot` environment,
+# which only accepts the default branch.
+name: Wingbot review
+
+on: # zizmor: ignore[dangerous-triggers] runs the default branch; the pull request is only data
+  workflow_run:
+    workflows: [Secret Scan]
+    types: [requested]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  pick:
+    name: Pick the pull request
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' ||
+      github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/wingbot review')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pick.outputs.number }}
+      sha: ${{ steps.pick.outputs.sha }}
+      base: ${{ steps.pick.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/wingbot
+          persist-credentials: false
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/wingbot/review.py pick
+
+  review:
+    name: Review the diff
+    needs: pick
+    if: needs.pick.outputs.number != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    # A newer push makes the review of the older one useless.
+    concurrency:
+      group: wingbot-review-${{ needs.pick.outputs.number }}
+      cancel-in-progress: true
+    environment:
+      name: wingbot
+      deployment: false # a review is not a deployment
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      empty: ${{ steps.prepare.outputs.empty }}
+    env:
+      PR: ${{ needs.pick.outputs.number }}
+      HEAD_SHA: ${{ needs.pick.outputs.sha }}
+      BASE_SHA: ${{ needs.pick.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Write the prompt
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet origin "$HEAD_SHA" "$BASE_SHA"
+          python3 -I scripts/wingbot/review.py prepare "$RUNNER_TEMP/review"
+      - name: Install the reviewer
+        if: steps.prepare.outputs.empty != 'true'
+        run: npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code@2.1.358
+      - name: Review
+        if: steps.prepare.outputs.empty != 'true'
+        timeout-minutes: 15
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          MODEL: ${{ vars.WINGBOT_REVIEW_MODEL || 'claude-sonnet-5-6' }}
+        # The answer goes to a file: the log of a public repository is public. `check` reports errors.
+        run: |
+          claude -p --restricted --tools "Read,Grep,Glob" --strict-mcp-config --no-session-persistence \
+            --model "$MODEL" --output-format json --json-schema "$(cat "$RUNNER_TEMP/review/schema.json")" \
+            < "$RUNNER_TEMP/review/prompt.txt" > "$RUNNER_TEMP/review/answer.json" || true
+      - name: Check the answer
+        if: steps.prepare.outputs.empty != 'true'
+        run: python3 -I scripts/wingbot/review.py check "$RUNNER_TEMP/review"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.empty != 'true'
+        with:
+          name: wingbot-review
+          path: ${{ runner.temp }}/review/review.json
+          retention-days: 7
+
+  post:
+    name: Publish the review
+    needs: [pick, review]
+    if: always() && needs.pick.outputs.number != '' && needs.review.result != 'cancelled' && needs.review.outputs.empty != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: wingbot
+      deployment: false # a review is not a deployment
+    env:
+      PR: ${{ needs.pick.outputs.number }}
+      HEAD_SHA: ${{ needs.pick.outputs.sha }}
+    steps:
+      - name: Wingbot token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.WINGBOT_APP_ID }}
+          private-key: ${{ secrets.WINGBOT_PRIVATE_KEY }}
+          permission-contents: write # GitHub asks for it to resolve a thread
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.review.result == 'success'
+        with:
+          sparse-checkout: scripts/wingbot
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.review.result == 'success'
+        with:
+          name: wingbot-review
+          path: review
+      - name: Post
+        if: needs.review.result == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 -I scripts/wingbot/review.py post review
+      - name: Say that the review failed
+        if: needs.review.result == 'failure' && github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent \
+            -f body="I could not finish the review. [The run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) has the reason."

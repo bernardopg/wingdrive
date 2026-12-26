@@ -3,8 +3,8 @@ name: Website
 # Builds wingdrive.org from website/ and deploys it to Hostinger over SSH.
 # The download page and changelog are generated at build time from the latest
 # GitHub release and CHANGELOG.md. release.yml dispatches this workflow on main
-# after it publishes, because a release made with GITHUB_TOKEN does not trigger
-# `release` events. The site also redeploys on every change to the site or the
+# after it publishes, so the `release` event of a release that a bot made is
+# skipped here; it covers releases made or edited by hand. The site also redeploys on every change to the site or the
 # changelog, and daily as a safety net. Pull requests only build.
 
 on:
@@ -36,6 +36,7 @@ concurrency:
 jobs:
   build:
     name: Build
+    if: github.event_name != 'release' || github.event.sender.type != 'Bot'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
