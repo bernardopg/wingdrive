@@ -415,7 +415,7 @@ impl SourceDb {
 	/// Delete a record by external ID, with the many_to_many links that point at it.
 	///
 	/// Records that belong to it stay and keep its id, however many they are; the adapter deletes
-	/// those that are gone too. See [`Self::resolve_parent`].
+	/// those that are gone too.
 	pub async fn delete(&self, model: &str, external_id: &str) -> Result<()> {
 		let table = pluralize(model);
 		let mut tx = self.pool.begin().await?;
