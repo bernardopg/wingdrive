@@ -30,6 +30,13 @@ pub async fn start_server_until(
 	// Initialize basic tracing with file logging first
 	initialize_tracing_with_file_logging(&data_dir)?;
 
+	// The server listens only after the core has opened every library. Without this check, a
+	// daemon whose address is taken would hold the library locks for that long before it fails,
+	// and a login service that restarts it would keep them from the daemon that can run.
+	tokio::net::TcpListener::bind(&socket_addr)
+		.await
+		.map_err(|e| format!("Cannot listen on {socket_addr}: {e}"))?;
+
 	// Before Core::new: library pools, watchers and the network endpoint open
 	// descriptors under whatever limit the process has at that moment.
 	#[cfg(unix)]

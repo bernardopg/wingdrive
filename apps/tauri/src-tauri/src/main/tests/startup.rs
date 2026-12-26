@@ -190,7 +190,7 @@ async fn startup_state_follows_the_instance_directory() {
 		app_state.current_library_id.read().await.as_deref(),
 		Some("lib")
 	);
-	assert_eq!(app_state.connection_pool.socket_addr, socket_addr);
+	assert_eq!(app_state.connection_pool.address(), socket_addr);
 	// Settings come from the instance, not from the base directory.
 	assert!(!background::keeps_running(app.handle()));
 	assert!(app.try_state::<crate::drag::DragCoordinator>().is_some());
@@ -234,6 +234,7 @@ fn quick_launch() -> DaemonLaunch {
 		daemon_path: Err("no daemon binary in tests".into()),
 		startup_timeout: Duration::from_millis(300),
 		validation_delay: Duration::ZERO,
+		fallback_addresses: &[],
 	}
 }
 
@@ -442,7 +443,7 @@ fn closing_main_hides_it_while_the_app_runs_in_the_background() {
 
 #[test]
 fn the_app_gives_a_cold_daemon_ten_minutes() {
-	let launch = DaemonLaunch::for_this_app();
+	let launch = DaemonLaunch::for_this_app(None);
 	// A daemon binds its socket only after opening every library.
 	assert_eq!(launch.startup_timeout, Duration::from_secs(600));
 	assert_eq!(launch.validation_delay, Duration::from_secs(1));

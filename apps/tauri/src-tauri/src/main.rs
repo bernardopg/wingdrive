@@ -132,24 +132,55 @@ struct DaemonState {
 	#[allow(dead_code)]
 	server_shutdown: Option<tokio::sync::mpsc::Sender<()>>,
 	daemon_process: Option<std::sync::Arc<tokio::sync::Mutex<Option<std::process::Child>>>>,
-	/// Exit code of a daemon this app started that stopped before it answered. The process is
-	/// gone by then, so the "Daemon Did Not Start" screen has no other way to learn it.
-	startup_exit_code: Option<i32>,
+	/// How a daemon this app started stopped before it answered. The process is gone by
+	/// then, so the "Daemon Did Not Start" screen has no other way to learn it.
+	startup_exit: Option<DaemonExit>,
+	/// Whether the daemon at `socket_addr` was found to serve `data_dir`. Until then a daemon
+	/// that answers there may belong to another installation.
+	identified: std::sync::atomic::AtomicBool,
+}
+
+impl DaemonState {
+	/// Uses the daemon at `socket_addr` from now on.
+	fn use_address(&mut self, socket_addr: &str) {
+		self.socket_addr = socket_addr.to_string();
+		*self.identified.get_mut() = false;
+	}
+}
+
+/// How a daemon process ended: with an exit code, or on Unix by a signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DaemonExit {
+	code: Option<i32>,
+	signal: Option<i32>,
+}
+
+impl From<std::process::ExitStatus> for DaemonExit {
+	fn from(status: std::process::ExitStatus) -> Self {
+		#[cfg(unix)]
+		let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+		#[cfg(not(unix))]
+		let signal = None;
+		Self {
+			code: status.code(),
+			signal,
+		}
+	}
 }
 
 /// Why a daemon this app started is not running.
 #[derive(Debug)]
 struct DaemonStartError {
 	message: String,
-	/// Exit code of a daemon that stopped during startup.
-	exit_code: Option<i32>,
+	/// How a daemon that stopped during startup ended.
+	exit: Option<DaemonExit>,
 }
 
 impl DaemonStartError {
 	fn new(message: impl Into<String>) -> Self {
 		Self {
 			message: message.into(),
-			exit_code: None,
+			exit: None,
 		}
 	}
 }
@@ -168,6 +199,14 @@ impl From<DaemonStartError> for String {
 
 const DATA_DIR_ENV: &str = "WINGDRIVE_DATA_DIR";
 const INSTANCE_ENV: &str = "WINGDRIVE_INSTANCE";
+
+/// Where the daemon that runs without an instance name listens.
+const DEFAULT_DAEMON_ADDRESS: &str = "127.0.0.1:6969";
+
+/// Where this app's daemon listens when a daemon of another installation holds
+/// `DEFAULT_DAEMON_ADDRESS`. The list is fixed so the next launch finds a daemon left there.
+/// Named instances use the ports from 6970 up.
+const FALLBACK_DAEMON_ADDRESSES: &[&str] = &["127.0.0.1:6968", "127.0.0.1:6967", "127.0.0.1:6966"];
 
 struct DaemonRuntimeConfig {
 	base_data_dir: PathBuf,
@@ -234,7 +273,7 @@ fn daemon_runtime_config_for(
 				format!("127.0.0.1:{port}"),
 			)
 		}
-		None => (base_data_dir.clone(), "127.0.0.1:6969".to_string()),
+		None => (base_data_dir.clone(), DEFAULT_DAEMON_ADDRESS.to_string()),
 	};
 
 	Ok(DaemonRuntimeConfig {
@@ -279,7 +318,7 @@ mod daemon_runtime_config_tests {
 /// Multiplexes Subscribe/Unsubscribe messages over a single TCP connection
 #[allow(dead_code)]
 struct DaemonConnectionPool {
-	socket_addr: String,
+	socket_addr: std::sync::RwLock<String>,
 	writer: Arc<tokio::sync::Mutex<Option<tokio::net::tcp::OwnedWriteHalf>>>,
 	subscriptions: Arc<RwLock<HashMap<u64, ()>>>,
 	counter: std::sync::atomic::AtomicU64,
@@ -290,12 +329,26 @@ struct DaemonConnectionPool {
 impl DaemonConnectionPool {
 	fn new(socket_addr: String) -> Self {
 		Self {
-			socket_addr,
+			socket_addr: std::sync::RwLock::new(socket_addr),
 			writer: Arc::new(tokio::sync::Mutex::new(None)),
 			subscriptions: Arc::new(RwLock::new(HashMap::new())),
 			counter: std::sync::atomic::AtomicU64::new(0),
 			initialized: Arc::new(tokio::sync::Mutex::new(false)),
 		}
+	}
+
+	fn address(&self) -> String {
+		self.socket_addr
+			.read()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.clone()
+	}
+
+	fn set_address(&self, socket_addr: &str) {
+		*self
+			.socket_addr
+			.write()
+			.unwrap_or_else(std::sync::PoisonError::into_inner) = socket_addr.to_string();
 	}
 
 	async fn reset(&self) {
@@ -318,7 +371,7 @@ impl DaemonConnectionPool {
 		use tokio::io::{AsyncBufReadExt, BufReader};
 		use tokio::net::TcpStream;
 
-		let stream = TcpStream::connect(&self.socket_addr)
+		let stream = TcpStream::connect(self.address())
 			.await
 			.map_err(|e| format!("Failed to connect to daemon: {}", e))?;
 
@@ -545,6 +598,8 @@ struct DaemonStatusResponse {
 	/// `0xC0000135` (-1073741515) means a DLL it needs is missing and it stopped before
 	/// writing a log line.
 	exit_code: Option<i32>,
+	/// Signal that ended a daemon this app started, which then has no exit code. Unix only.
+	exit_signal: Option<i32>,
 	/// Folder holding the daemon's log files.
 	logs_folder: PathBuf,
 }
@@ -1228,15 +1283,15 @@ async fn get_daemon_status(
 	state: tauri::State<'_, Arc<RwLock<DaemonState>>>,
 ) -> Result<DaemonStatusResponse, String> {
 	let daemon_state = state.read().await;
-	let is_running = is_daemon_running(&daemon_state.socket_addr).await;
-	let exit_code = if is_running {
+	let is_running = is_own_daemon_running(&daemon_state).await;
+	let exit = if is_running {
 		None
 	} else {
 		match &daemon_state.daemon_process {
-			Some(process) => exited_code(process.lock().await.as_mut()),
+			Some(process) => exit_of(process.lock().await.as_mut()),
 			None => None,
 		}
-		.or(daemon_state.startup_exit_code)
+		.or(daemon_state.startup_exit)
 	};
 
 	Ok(DaemonStatusResponse {
@@ -1245,18 +1300,15 @@ async fn get_daemon_status(
 		server_url: daemon_state.server_url.clone(),
 		server_token: daemon_state.server_token.clone(),
 		started_by_us: daemon_state.started_by_us,
-		exit_code,
+		exit_code: exit.and_then(|exit| exit.code),
+		exit_signal: exit.and_then(|exit| exit.signal),
 		logs_folder: background::logs_folder_in(&daemon_state.data_dir),
 	})
 }
 
-/// The exit code of a daemon child that has stopped, without waiting for one still running.
-fn exited_code(child: Option<&mut std::process::Child>) -> Option<i32> {
-	child?
-		.try_wait()
-		.ok()
-		.flatten()
-		.and_then(|status| status.code())
+/// How a daemon child that has stopped ended, without waiting for one still running.
+fn exit_of(child: Option<&mut std::process::Child>) -> Option<DaemonExit> {
+	child?.try_wait().ok().flatten().map(DaemonExit::from)
 }
 
 /// Opens the daemon's log folder in the system file manager.
@@ -1283,12 +1335,25 @@ async fn start_daemon_process<R: Runtime>(
 	app: tauri::AppHandle<R>,
 	state: tauri::State<'_, Arc<RwLock<DaemonState>>>,
 ) -> Result<(), String> {
-	let socket_addr = state.read().await.socket_addr.clone();
+	let (primary, data_dir, instance) = {
+		let state = state.read().await;
+		(
+			state.socket_addr.clone(),
+			state.data_dir.clone(),
+			state.instance.clone(),
+		)
+	};
+	let fallbacks = fallback_addresses(instance.as_deref());
 
 	// Check if already running
-	if is_daemon_running(&socket_addr).await {
-		return Err("Daemon is already running".to_string());
-	}
+	let socket_addr = match locate_daemon(&primary, fallbacks, &data_dir).await {
+		DaemonAddress::Running(address) => {
+			use_daemon_address(&app, &state, &address).await;
+			return Err("Daemon is already running".to_string());
+		}
+		DaemonAddress::Free(address) => address,
+		DaemonAddress::Blocked => return Err(blocked_message(&primary)),
+	};
 
 	// A daemon we started that crashed stays a zombie until it is waited on,
 	// and its PID still owns the library lock, so the new daemon would open
@@ -1296,29 +1361,27 @@ async fn start_daemon_process<R: Runtime>(
 	let previous = state.write().await.daemon_process.take();
 	if let Some(process_arc) = previous {
 		if let Some(mut child) = process_arc.lock().await.take() {
-			terminate_daemon(&mut child, &socket_addr);
+			terminate_daemon(&mut child, &primary);
 		}
 	}
+	use_daemon_address(&app, &state, &socket_addr).await;
 
 	// Emit starting event
 	let _ = app.emit("daemon-starting", ());
 
 	// Start the daemon
-	let (base_data_dir, instance) = {
-		let state = state.read().await;
-		(state.base_data_dir.clone(), state.instance.clone())
-	};
+	let base_data_dir = state.read().await.base_data_dir.clone();
 	let child = match start_daemon(&base_data_dir, instance.as_deref(), &socket_addr).await {
 		Ok(child) => child,
 		Err(error) => {
-			state.write().await.startup_exit_code = error.exit_code;
+			state.write().await.startup_exit = error.exit;
 			return Err(error.into());
 		}
 	};
 
 	// Store the process handle
 	let mut daemon_state = state.write().await;
-	daemon_state.startup_exit_code = None;
+	daemon_state.startup_exit = None;
 	daemon_state.started_by_us = true;
 	daemon_state.daemon_process = Some(std::sync::Arc::new(tokio::sync::Mutex::new(Some(child))));
 	let _ = app.emit("daemon-connected", ());
@@ -1388,6 +1451,18 @@ async fn check_daemon_installed() -> Result<bool, String> {
 	}
 }
 
+/// The login service always listens on the instance's own address, so it cannot run while the
+/// daemon of another installation holds that address.
+fn refuse_service_beside_another_daemon(state: &DaemonState) -> Result<(), String> {
+	if FALLBACK_DAEMON_ADDRESSES.contains(&state.socket_addr.as_str()) {
+		return Err(format!(
+			"Another WingDrive installation uses {DEFAULT_DAEMON_ADDRESS}. Stop it or give it \
+			 another port (WING_DAEMON_PORT) before installing the daemon as a service"
+		));
+	}
+	Ok(())
+}
+
 /// Stops the daemon this app spawned so the service can start its own.
 ///
 /// Both would otherwise compete for the same socket and library lock. Returns
@@ -1428,6 +1503,7 @@ async fn install_daemon_service<R: Runtime>(
 	daemon_state: tauri::State<'_, Arc<RwLock<DaemonState>>>,
 	app_state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
+	refuse_service_beside_another_daemon(&*daemon_state.read().await)?;
 	let (data_dir, socket_addr) = prepare_service_install(&app, &daemon_state).await;
 
 	#[cfg(target_os = "macos")]
@@ -1746,6 +1822,139 @@ async fn is_daemon_running(socket_addr: &str) -> bool {
 	}
 }
 
+/// What answers at a daemon address.
+#[derive(Debug, PartialEq, Eq)]
+enum DaemonOwner {
+	Nobody,
+	/// A daemon of this data directory, or one that does not say which it serves.
+	Ours,
+	/// A daemon of another data directory, for example a server container on the host network.
+	Other,
+}
+
+/// Tells a daemon of `data_dir` from one of another installation on the same address.
+///
+/// Every data directory has a random device ID in `device.json`, written before its daemon
+/// listens, and `core.status` reports the ID of the running one. Paths would not do: a container
+/// and its host can use the same path for different folders.
+async fn daemon_owner(socket_addr: &str, data_dir: &Path) -> DaemonOwner {
+	if !is_daemon_running(socket_addr).await {
+		return DaemonOwner::Nobody;
+	}
+	let Some(running) = daemon_device_id(socket_addr).await else {
+		return DaemonOwner::Ours;
+	};
+	match std::fs::read(data_dir.join("device.json")) {
+		Ok(config) => match serde_json::from_slice::<serde_json::Value>(&config) {
+			Ok(config) if config["id"].as_str() != Some(&running) => DaemonOwner::Other,
+			_ => DaemonOwner::Ours,
+		},
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => DaemonOwner::Other,
+		Err(_) => DaemonOwner::Ours,
+	}
+}
+
+/// The device ID of the daemon at `socket_addr`, when it reports one.
+async fn daemon_device_id(socket_addr: &str) -> Option<String> {
+	use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+	let request = serde_json::json!({
+		"Query": {"method": "query:core.status", "library_id": null, "payload": null}
+	});
+	let answer = async {
+		let mut stream = tokio::net::TcpStream::connect(socket_addr).await.ok()?;
+		stream
+			.write_all(format!("{request}\n").as_bytes())
+			.await
+			.ok()?;
+		let mut line = String::new();
+		BufReader::new(stream).read_line(&mut line).await.ok()?;
+		let status: serde_json::Value = serde_json::from_str(&line).ok()?;
+		Some(status["JsonOk"]["device_info"]["id"].as_str()?.to_string())
+	};
+	tokio::time::timeout(std::time::Duration::from_secs(5), answer)
+		.await
+		.ok()
+		.flatten()
+}
+
+/// Whether the daemon of this app's data directory answers at the address in `state`.
+async fn is_own_daemon_running(state: &DaemonState) -> bool {
+	use std::sync::atomic::Ordering;
+
+	if state.identified.load(Ordering::Relaxed) {
+		let running = is_daemon_running(&state.socket_addr).await;
+		// Another daemon can take the address once this one stops.
+		state.identified.store(running, Ordering::Relaxed);
+		return running;
+	}
+	let ours = daemon_owner(&state.socket_addr, &state.data_dir).await == DaemonOwner::Ours;
+	state.identified.store(ours, Ordering::Relaxed);
+	ours
+}
+
+/// Where this app's daemon is, or where it can start.
+#[derive(Debug, PartialEq, Eq)]
+enum DaemonAddress {
+	Running(String),
+	Free(String),
+	/// Daemons of other installations hold every address.
+	Blocked,
+}
+
+/// Looks for the daemon of `data_dir` at `primary`. Only when a daemon of another installation
+/// answers there does it look at `fallbacks`.
+async fn locate_daemon(primary: &str, fallbacks: &[&str], data_dir: &Path) -> DaemonAddress {
+	match daemon_owner(primary, data_dir).await {
+		DaemonOwner::Ours => return DaemonAddress::Running(primary.to_string()),
+		DaemonOwner::Nobody => return DaemonAddress::Free(primary.to_string()),
+		DaemonOwner::Other => tracing::warn!(
+			socket_addr = primary,
+			?data_dir,
+			"The daemon at this address belongs to another installation, using another address"
+		),
+	}
+	let mut free = None;
+	for address in fallbacks {
+		match daemon_owner(address, data_dir).await {
+			DaemonOwner::Ours => return DaemonAddress::Running(address.to_string()),
+			DaemonOwner::Nobody if free.is_none() => {
+				// Another program may hold the port.
+				if tokio::net::TcpListener::bind(address).await.is_ok() {
+					free = Some(address.to_string());
+				}
+			}
+			DaemonOwner::Nobody | DaemonOwner::Other => {}
+		}
+	}
+	free.map_or(DaemonAddress::Blocked, DaemonAddress::Free)
+}
+
+/// The addresses an instance may use besides its own. The daemon takes another port only
+/// without an instance name.
+fn fallback_addresses(instance: Option<&str>) -> &'static [&'static str] {
+	match instance {
+		None => FALLBACK_DAEMON_ADDRESSES,
+		Some(_) => &[],
+	}
+}
+
+fn blocked_message(socket_addr: &str) -> String {
+	format!("Another WingDrive installation uses {socket_addr} and no other port is free")
+}
+
+/// Points the app's state and its event connection at the daemon at `socket_addr`.
+async fn use_daemon_address<R: Runtime>(
+	app: &AppHandle<R>,
+	state: &RwLock<DaemonState>,
+	socket_addr: &str,
+) {
+	state.write().await.use_address(socket_addr);
+	if let Some(app_state) = app.try_state::<AppState>() {
+		app_state.connection_pool.set_address(socket_addr);
+	}
+}
+
 /// Find the daemon binary, checking for Tauri's target-triple-suffixed name first
 fn find_daemon_binary() -> Result<std::path::PathBuf, String> {
 	let exe_path =
@@ -1792,6 +2001,7 @@ fn build_daemon_command(
 	daemon_path: &Path,
 	base_data_dir: &PathBuf,
 	instance: Option<&str>,
+	socket_addr: &str,
 ) -> std::process::Command {
 	let mut command = std::process::Command::new(daemon_path);
 	// The daemon finds its bundled libraries through its RUNPATH; the bundle's
@@ -1800,7 +2010,10 @@ fn build_daemon_command(
 	file_opening_linux::use_host_environment(&mut command);
 	command.arg("--data-dir").arg(base_data_dir);
 	if let Some(instance) = instance {
+		// The daemon derives the port from the name.
 		command.arg("--instance").arg(instance);
+	} else if let Some((_, port)) = socket_addr.rsplit_once(':') {
+		command.env("WING_DAEMON_PORT", port);
 	}
 	hide_console_window(&mut command);
 	command
@@ -2062,7 +2275,7 @@ async fn spawn_daemon(
 ) -> Result<std::process::Child, DaemonStartError> {
 	tracing::info!(?daemon_path, ?base_data_dir, ?instance, "Starting daemon");
 
-	let mut child = build_daemon_command(daemon_path, base_data_dir, instance)
+	let mut child = build_daemon_command(daemon_path, base_data_dir, instance, socket_addr)
 		.stdout(std::process::Stdio::inherit())
 		.stderr(std::process::Stdio::inherit())
 		.spawn()
@@ -2079,7 +2292,7 @@ async fn spawn_daemon(
 		{
 			return Err(DaemonStartError {
 				message: format!("Packaged daemon exited during startup: {status}"),
-				exit_code: status.code(),
+				exit: Some(status.into()),
 			});
 		}
 		tokio::time::sleep(tokio::time::Duration::from_millis(25)).await;
@@ -2162,11 +2375,17 @@ mod daemon_exit_tests {
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 		let mut code = None;
 		while code.is_none() && std::time::Instant::now() < deadline {
-			code = exited_code(Some(&mut child));
+			code = exit_of(Some(&mut child));
 			std::thread::sleep(std::time::Duration::from_millis(20));
 		}
-		assert_eq!(code, Some(3));
-		assert_eq!(exited_code(None), None);
+		assert_eq!(
+			code,
+			Some(DaemonExit {
+				code: Some(3),
+				signal: None
+			})
+		);
+		assert_eq!(exit_of(None), None);
 		child.wait().unwrap();
 	}
 }
@@ -2239,11 +2458,16 @@ mod start_daemon_integration_tests {
 			daemon_runtime_config_for(base_data_dir.path().to_path_buf(), Some(instance.clone()))
 				.expect("valid runtime configuration");
 
-		let mut child = build_daemon_command(&daemon_path, &config.base_data_dir, Some(&instance))
-			.stdout(std::process::Stdio::null())
-			.stderr(std::process::Stdio::null())
-			.spawn()
-			.expect("failed to spawn wing-daemon");
+		let mut child = build_daemon_command(
+			&daemon_path,
+			&config.base_data_dir,
+			Some(&instance),
+			&config.socket_addr,
+		)
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null())
+		.spawn()
+		.expect("failed to spawn wing-daemon");
 
 		let reachable = wait_for_port(&config.socket_addr, Duration::from_secs(20));
 		let stopping = Instant::now();
@@ -2900,6 +3124,7 @@ fn main() {
 			}
 			#[cfg(target_os = "linux")]
 			file_chooser::attach(app.handle(), file_chooser_broker);
+			let launch = DaemonLaunch::for_this_app(runtime.instance.as_deref());
 			let daemon_state = manage_app_state(app.handle(), runtime);
 			// Some desktops have no tray host; the app still works, only hiding is lost.
 			if let Err(error) = background::create_tray(app.handle()) {
@@ -2907,11 +3132,7 @@ fn main() {
 			}
 
 			// Initialize daemon connection in background
-			tauri::async_runtime::spawn(connect_daemon(
-				app.handle().clone(),
-				daemon_state,
-				DaemonLaunch::for_this_app(),
-			));
+			tauri::async_runtime::spawn(connect_daemon(app.handle().clone(), daemon_state, launch));
 
 			if let Some(window) = app.get_webview_window("main") {
 				windows::fit_to_work_area(&window);
@@ -2992,7 +3213,8 @@ fn manage_app_state<R: Runtime>(
 		server_token: None,
 		server_shutdown: None,
 		daemon_process: None,
-		startup_exit_code: None,
+		startup_exit: None,
+		identified: Default::default(),
 	}));
 	let app_state = AppState {
 		current_library_id: Arc::new(RwLock::new(load_persisted_library_id(&data_dir))),
@@ -3042,6 +3264,8 @@ fn load_persisted_library_id(data_dir: &Path) -> Option<String> {
 struct DaemonLaunch {
 	/// Whether the login service is starting a daemon for the given instance.
 	service_active: fn(Option<&str>) -> bool,
+	/// Where the daemon may listen when another installation holds its address.
+	fallback_addresses: &'static [&'static str],
 	daemon_path: Result<PathBuf, String>,
 	/// How long a spawned or service-started daemon may take to answer.
 	startup_timeout: std::time::Duration,
@@ -3050,12 +3274,13 @@ struct DaemonLaunch {
 }
 
 impl DaemonLaunch {
-	fn for_this_app() -> Self {
+	fn for_this_app(instance: Option<&str>) -> Self {
 		Self {
 			#[cfg(target_os = "linux")]
 			service_active: daemon_service_active,
 			#[cfg(not(target_os = "linux"))]
 			service_active: |_| false,
+			fallback_addresses: fallback_addresses(instance),
 			daemon_path: find_daemon_binary(),
 			startup_timeout: DAEMON_STARTUP_TIMEOUT,
 			// Lets a daemon that just answered finish opening its libraries.
@@ -3067,23 +3292,39 @@ impl DaemonLaunch {
 /// Finds a running daemon or starts one.
 ///
 /// Returns whether this app started it, with its process. When no daemon became available it
-/// returns the exit code of the daemon it started, if that one stopped during startup.
+/// returns how the daemon it started ended, if that one stopped during startup.
 ///
-/// That exit code goes into `state` as soon as the daemon stops, before the wait for a daemon
-/// started elsewhere: the wait lasts up to `launch.startup_timeout`, and the "Daemon Did Not
-/// Start" screen shows long before it ends.
+/// That goes into `state` as soon as the daemon stops, before the wait for a daemon started
+/// elsewhere: the wait lasts up to `launch.startup_timeout`, and the "Daemon Did Not Start"
+/// screen shows long before it ends. The address goes there too when it is not `socket_addr`,
+/// because another installation's daemon answers there.
 async fn acquire_daemon(
 	socket_addr: &str,
 	base_data_dir: &PathBuf,
 	instance: Option<&str>,
 	launch: &DaemonLaunch,
 	state: &RwLock<DaemonState>,
-) -> Result<(bool, Option<std::process::Child>), Option<i32>> {
-	if is_daemon_running(socket_addr).await {
-		tracing::info!("Daemon already running, connecting to existing instance");
+) -> Result<(bool, Option<std::process::Child>), Option<DaemonExit>> {
+	let data_dir = state.read().await.data_dir.clone();
+	let primary = socket_addr;
+	let located = locate_daemon(primary, launch.fallback_addresses, &data_dir).await;
+	let (DaemonAddress::Running(address) | DaemonAddress::Free(address)) = &located else {
+		tracing::error!("{}", blocked_message(primary));
+		return Err(None);
+	};
+	let socket_addr = address.as_str();
+	if socket_addr != primary {
+		state.write().await.use_address(socket_addr);
+	}
+	if matches!(located, DaemonAddress::Running(_)) {
+		tracing::info!(
+			socket_addr,
+			"Daemon already running, connecting to existing instance"
+		);
 		return Ok((false, None));
 	}
-	if (launch.service_active)(instance) {
+	// The service only listens on the primary address, which is taken when they differ.
+	if socket_addr == primary && (launch.service_active)(instance) {
 		tracing::info!("Daemon service is starting, waiting for it");
 		if !wait_for_daemon_within(socket_addr, launch.startup_timeout).await {
 			tracing::error!("Daemon service did not become available");
@@ -3113,10 +3354,10 @@ async fn acquire_daemon(
 		// the library lock. Connect to that one once it is ready.
 		Err(e) => {
 			tracing::warn!("Failed to start daemon: {}; waiting for a running one", e);
-			state.write().await.startup_exit_code = e.exit_code;
+			state.write().await.startup_exit = e.exit;
 			if !wait_for_daemon_within(socket_addr, launch.startup_timeout).await {
 				tracing::error!("No daemon became available");
-				return Err(e.exit_code);
+				return Err(e.exit);
 			}
 			Ok((false, None))
 		}
@@ -3168,14 +3409,17 @@ async fn connect_daemon<R: Runtime>(
 	.await
 	{
 		Ok(acquired) => acquired,
-		Err(exit_code) => {
-			daemon_state.write().await.startup_exit_code = exit_code;
+		Err(exit) => {
+			daemon_state.write().await.startup_exit = exit;
 			return;
 		}
 	};
 	{
 		let mut state = daemon_state.write().await;
-		state.startup_exit_code = None;
+		app.state::<AppState>()
+			.connection_pool
+			.set_address(&state.socket_addr);
+		state.startup_exit = None;
 		state.started_by_us = started_by_us;
 		state.daemon_process =
 			child_process.map(|child| Arc::new(tokio::sync::Mutex::new(Some(child))));
