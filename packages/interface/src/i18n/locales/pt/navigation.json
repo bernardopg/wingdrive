@@ -220,6 +220,59 @@
 			"Cloud": "Nuvem",
 			"Virtual": "Virtual"
 		},
+		"class": {
+			"title": "Tipo de disco",
+			"details": "Tipo de disco de {{name}}",
+			"notDetected": "Tipo de disco desconhecido",
+			"types": {
+				"SSD": "SSD",
+				"HDD": "Disco rígido",
+				"Network": "Rede",
+				"Virtual": "Virtual",
+				"Unknown": "Desconhecido"
+			},
+			"chosen": "Escolhido por você",
+			"confidence": {
+				"High": "Confiança alta",
+				"Medium": "Confiança média",
+				"Low": "Confiança baixa",
+				"Unknown": "Sem confiança"
+			},
+			"detected": "O WingDrive detecta: {{type}}. {{confidence}}.",
+			"cannotTell": "O WingDrive não consegue identificar este disco.",
+			"noSignals": "Não há informações sobre este disco.",
+			"signals": {
+				"FileSystem": "Sistema de arquivos: {{name}}",
+				"NetworkMount": "Pasta de rede ({{name}}): o servidor não informa qual é o disco",
+				"BuiltInFlash": "Armazenamento interno, que é sempre flash",
+				"Transport": "Conectado por {{name}}",
+				"Controller": "Conectado por {{name}}: um controlador pode responder pelo disco",
+				"UsbBridge": "Conectado por USB: o adaptador pode esconder o disco",
+				"VirtualDisk": "Disco virtual ({{name}}): o disco real fica escondido",
+				"NetworkDisk": "Disco de rede ({{name}}): o servidor não informa qual é o disco",
+				"UnknownTransport": "O sistema não informa como o disco está conectado",
+				"NonRotational": "O sistema informa que o disco não tem partes móveis",
+				"Rotational": "O sistema informa que o disco gira",
+				"SolidState": "O disco informa que não tem partes móveis",
+				"RotationRate": "O disco informa {{rpm}} rpm",
+				"SilentDisk": "O disco não informa a velocidade de rotação",
+				"SpansDisks": "O volume usa vários discos",
+				"NoMetadata": "O sistema não informa nada sobre o disco",
+				"Probe": "Medido: {{read_us}} µs por leitura aleatória, {{write_us}} µs por gravação confirmada"
+			},
+			"measure": "Medir o disco",
+			"measuring": "Medindo...",
+			"measureHint": "Grava um arquivo de teste de até 10 MB, lê e remove. Leva no máximo 30 segundos.",
+			"measureReadOnly": "Este volume é somente leitura, então o WingDrive não o mede.",
+			"measured": "{{name}} foi medido",
+			"measureFailed": "Não foi possível medir {{name}}: {{error}}",
+			"choose": "Escolher o tipo",
+			"automatic": "Automático",
+			"chooseTracked": "Rastreie este volume para escolher o tipo.",
+			"chooseThere": "Escolha o tipo no dispositivo que tem este disco.",
+			"saved": "Tipo de disco salvo",
+			"saveFailed": "Não foi possível salvar o tipo de disco: {{error}}"
+		},
 		"indexingTitle": "Indexação: {{indexed}} / {{total}} ({{percent}}%)"
 	},
 	"drives": {

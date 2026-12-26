@@ -220,6 +220,59 @@
 			"Cloud": "Cloud",
 			"Virtual": "Virtual"
 		},
+		"class": {
+			"title": "Disk type",
+			"details": "Disk type of {{name}}",
+			"notDetected": "Unknown disk type",
+			"types": {
+				"SSD": "SSD",
+				"HDD": "Hard disk",
+				"Network": "Network",
+				"Virtual": "Virtual",
+				"Unknown": "Unknown"
+			},
+			"chosen": "Set by you",
+			"confidence": {
+				"High": "High confidence",
+				"Medium": "Medium confidence",
+				"Low": "Low confidence",
+				"Unknown": "No confidence"
+			},
+			"detected": "WingDrive detects: {{type}}. {{confidence}}.",
+			"cannotTell": "WingDrive cannot tell what this disk is.",
+			"noSignals": "There is no information about this disk.",
+			"signals": {
+				"FileSystem": "Filesystem: {{name}}",
+				"NetworkMount": "Network folder ({{name}}): the server does not name its disk",
+				"BuiltInFlash": "Built-in storage, which is always flash",
+				"Transport": "Connected by {{name}}",
+				"Controller": "Connected by {{name}}: a controller can answer for the disk",
+				"UsbBridge": "Connected by USB: the adapter can hide the disk",
+				"VirtualDisk": "Virtual disk ({{name}}): the real disk is hidden",
+				"NetworkDisk": "Network disk ({{name}}): the server does not name its disk",
+				"UnknownTransport": "The system does not say how the disk is connected",
+				"NonRotational": "The system says that the disk has no moving parts",
+				"Rotational": "The system says that the disk spins",
+				"SolidState": "The disk reports that it has no moving parts",
+				"RotationRate": "The disk reports {{rpm}} rpm",
+				"SilentDisk": "The disk does not report a rotation speed",
+				"SpansDisks": "The volume uses several disks",
+				"NoMetadata": "The system reports nothing about the disk",
+				"Probe": "Measured: {{read_us}} µs for a random read, {{write_us}} µs for a flushed write"
+			},
+			"measure": "Measure the disk",
+			"measuring": "Measuring...",
+			"measureHint": "Writes a test file of up to 10 MB, reads it and removes it. It takes at most 30 seconds.",
+			"measureReadOnly": "This volume is read-only, so WingDrive does not measure it.",
+			"measured": "Measured {{name}}",
+			"measureFailed": "Could not measure {{name}}: {{error}}",
+			"choose": "Choose the type",
+			"automatic": "Automatic",
+			"chooseTracked": "Track this volume to choose its type.",
+			"chooseThere": "Choose the type on the device that has this disk.",
+			"saved": "Disk type saved",
+			"saveFailed": "Could not save the disk type: {{error}}"
+		},
 		"indexingTitle": "Indexing: {{indexed}} / {{total}} ({{percent}}%)"
 	},
 	"drives": {

@@ -643,14 +643,7 @@ function VolumeBar({ volume }: VolumeBarProps) {
 
 	// Convert enum values to strings for safe rendering
 	const fileSystem = fileSystemLabel(volume.file_system);
-	const diskType = filterUnknown(
-		volume.disk_type
-			? typeof volume.disk_type === "string"
-				? volume.disk_type
-				: (volume.disk_type as any)?.Other ||
-					JSON.stringify(volume.disk_type)
-			: null
-	);
+	const diskType = filterUnknown(volume.user_class ?? volume.disk_type ?? null);
 
 	const iconSrc = getVolumeIcon(volume.volume_type, volume.name);
 	// "Primary" and friends become words the user knows, translated by LocalizedText (MOB-017).

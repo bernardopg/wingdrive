@@ -2,7 +2,7 @@ import {ArrowDown, ArrowUp, DotsThree, EyeSlash} from '@phosphor-icons/react';
 import type {Volume} from '@wingdrive/ts-client';
 import {CircleButton} from '@wingdrive/primitives';
 import {motion} from 'framer-motion';
-import {useEffect, useState} from 'react';
+import {useEffect, useId, useState} from 'react';
 import {useVolumeContextMenu} from '../../components/WingsSidebar/hooks/useVolumeContextMenu';
 import {
 	useWingDriveClient
@@ -11,14 +11,13 @@ import {useVolumeIndexingStore} from '../../stores/volumeIndexingStore';
 import {formatBytes, getVolumeIcon} from './DevicePanel';
 import {useTranslation} from '../../i18n';
 import { ThemedIcon } from '../../components/ThemedIcon';
-
-function getDiskTypeLabel(diskType: string): string {
-	return diskType === 'SSD' ? 'SSD' : diskType === 'HDD' ? 'HDD' : diskType;
-}
+import {useVolumeClassLabel, VolumeClass} from './VolumeClass';
 
 interface VolumeBarProps {
 	volume: Volume;
 	index: number;
+	/** Whether the volume belongs to the device this interface runs on. */
+	isLocal: boolean;
 }
 
 interface IndexingProgress {
@@ -28,8 +27,11 @@ interface IndexingProgress {
 	rate: number;
 }
 
-export function VolumeBar({volume, index}: VolumeBarProps) {
+export function VolumeBar({volume, index, isLocal}: VolumeBarProps) {
 	const {t} = useTranslation('navigation');
+	const classLabel = useVolumeClassLabel(volume);
+	const classId = useId();
+	const [showClass, setShowClass] = useState(false);
 	const [indexingProgress, setIndexingProgress] =
 		useState<IndexingProgress | null>(null);
 	const client = useWingDriveClient();
@@ -155,14 +157,6 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 					JSON.stringify(volume.file_system)
 			: null
 	);
-	const diskType = filterUnknown(
-		volume.disk_type
-			? typeof volume.disk_type === 'string'
-				? volume.disk_type
-				: (volume.disk_type as any)?.Other ||
-					JSON.stringify(volume.disk_type)
-			: null
-	);
 
 	const iconSrc = getVolumeIcon(volume.volume_type, volume.name);
 	const volumeTypeStr = filterUnknown(
@@ -211,10 +205,17 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 								{fileSystem}
 							</span>
 						)}
-						{diskType && (
-							<span className="bg-app-box border-app-line rounded border px-1.5 py-0.5">
-								{getDiskTypeLabel(diskType)}
-							</span>
+						{/* A provider does not say what holds its data. */}
+						{!volume.cloud_identifier && (
+							<button
+								type="button"
+								aria-expanded={showClass}
+								aria-controls={classId}
+								onClick={() => setShowClass((shown) => !shown)}
+								className="bg-app-box border-app-line hover:bg-app-hover flex-shrink-0 rounded border px-1.5 py-0.5"
+							>
+								{classLabel}
+							</button>
 						)}
 						{volumeTypeStr && (
 							<span className="bg-app-box border-app-line rounded border px-1.5 py-0.5">
@@ -274,6 +275,8 @@ export function VolumeBar({volume, index}: VolumeBarProps) {
 					title={t('volumes.actions')}
 				/>
 			</div>
+
+			{showClass && <VolumeClass id={classId} volume={volume} isLocal={isLocal} />}
 
 			{/* Bottom: Full-width capacity bar with padding */}
 			<div className="px-3 pb-3 pt-1">

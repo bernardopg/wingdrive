@@ -317,6 +317,60 @@ export type CategoryAlerts = {
 
 export type Change = "CreateDirectory" | "Copy" | "Replace" | "Remove" | "TypeConflict" | { Excluded: string };
 
+/**  How much the signals support the suggested class. */
+export type ClassConfidence = 
+/**  Nothing supports a class. The suggestion is `Unknown`. */
+"Unknown" | 
+/**  Something between WingDrive and the disk can be the one that answered. */
+"Low" | 
+/**  The system answered, and nothing confirms that it asked the disk itself. */
+"Medium" | 
+/**  The disk is connected directly and says what it is. */
+"High";
+
+/**  Why detection suggests the class of a volume. */
+export type ClassEvidence = {
+	confidence: ClassConfidence,
+	signals: ClassSignal[],
+};
+
+/**  One fact behind the suggested class of a volume. */
+export type ClassSignal = 
+/**  Filesystem of the volume. It decides nothing and helps to recognize the disk. */
+{ type: "FileSystem"; name: string } | 
+/**  Filesystem served by another computer, which does not say what holds the data. */
+{ type: "NetworkMount"; name: string } | 
+/**  Storage soldered into a phone or tablet. */
+{ type: "BuiltInFlash" } | 
+/**  Bus on which the disk answers for itself: NVMe, SATA or a card reader. */
+{ type: "Transport"; name: string } | 
+/**  Controller, possibly RAID, that answers for the disks behind it. */
+{ type: "Controller"; name: string } | 
+/**  USB bridge or stick, which often does not pass on what the disk is. */
+{ type: "UsbBridge" } | 
+/**  Disk of a virtual machine, or a file that acts as a disk. */
+{ type: "VirtualDisk"; name: string } | 
+/**  Block device served by another computer. */
+{ type: "NetworkDisk"; name: string } | 
+/**  The system does not say how the disk is connected. */
+{ type: "UnknownTransport" } | 
+/**  The system flags the disk as one without moving parts. */
+{ type: "NonRotational" } | 
+/**  The system flags the disk as rotating. Linux also does so when it does not know. */
+{ type: "Rotational" } | 
+/**  The disk itself reports that nothing in it rotates. */
+{ type: "SolidState" } | 
+/**  The disk itself reports its rotation speed. */
+{ type: "RotationRate"; rpm: number } | 
+/**  The disk was asked for its rotation speed and did not report one. */
+{ type: "SilentDisk" } | 
+/**  The volume spans several disks. */
+{ type: "SpansDisks" } | 
+/**  The system reports nothing about the disk. */
+{ type: "NoMetadata" } | 
+/**  Median times of the probe that the user asked for, for 4 KiB at scattered positions. */
+{ type: "Probe"; read_us: number; write_us: number };
+
 /**  Uploads pending changes and removes the local copy. */
 export type CloudEditCloseInput = {
 	id: string,
@@ -1162,13 +1216,14 @@ export type DiscoverRemoteLibrariesOutput = {
 };
 
 /**
- *  Physical class of a volume: the medium that detection reported.
+ *  Physical class of a volume: the medium that holds its data.
  * 
  *  It says nothing about what the user wants from the data, which is
  *  [`LogicalClass`](crate::domain::location::LogicalClass) on a location. A medium the
  *  platform does not report stays `Unknown`, because later decisions about where data may
  *  live cannot tell a guess from a fact. Provider storage also stays `Unknown`:
- *  `VolumeType::Cloud` already identifies it, and its medium is not visible.
+ *  `VolumeType::Cloud` already identifies it, and its medium is not visible. The user can
+ *  choose a class for any volume, see [`Volume::class`].
  */
 export type DiskType = 
 /**  Solid State Drive */
@@ -5799,8 +5854,17 @@ export type Volume = {
 	volume_type?: VolumeType,
 	/**  Mount type classification */
 	mount_type: MountType,
-	/**  Disk type (SSD, HDD, etc.) */
+	/**
+	 *  Disk type that detection suggests. `user_class` wins over it when there is one.
+	 * 
+	 *  Always sent, like `user_class`: clients merge an update into the volume that they show, so
+	 *  a missing field would leave the old value there.
+	 */
 	disk_type?: DiskType,
+	/**  Why detection suggests `disk_type`, and how sure it is. */
+	class_evidence?: ClassEvidence,
+	/**  Disk type that the user chose for this volume. */
+	user_class?: DiskType | null,
 	/**
 	 *  Digest that names the physical disk holding this volume.
 	 * 
@@ -6001,6 +6065,18 @@ export type VolumeRemoveCloudInput = {
 
 export type VolumeRemoveCloudOutput = {
 	fingerprint: VolumeFingerprint,
+};
+
+export type VolumeSetClassInput = {
+	/**  UUID of a tracked volume of this device */
+	volume_id: string,
+	/**  Class to set. `null` removes the choice. */
+	class?: DiskType | null,
+};
+
+export type VolumeSetClassOutput = {
+	/**  The volume with the choice, the suggestion that it wins over and the evidence for that. */
+	volume: Volume,
 };
 
 export type VolumeSpeedTestInput = {
@@ -6787,6 +6863,7 @@ export type LibraryAction =
   |  { type: 'volumes.index'; input: IndexVolumeInput; output: IndexVolumeOutput }
   |  { type: 'volumes.refresh'; input: VolumeRefreshInput; output: VolumeRefreshOutput }
   |  { type: 'volumes.remove_cloud'; input: VolumeRemoveCloudInput; output: VolumeRemoveCloudOutput }
+  |  { type: 'volumes.set_class'; input: VolumeSetClassInput; output: VolumeSetClassOutput }
   |  { type: 'volumes.speed_test'; input: VolumeSpeedTestInput; output: VolumeSpeedTestOutput }
   |  { type: 'volumes.track'; input: VolumeTrackInput; output: VolumeTrackOutput }
   |  { type: 'volumes.untrack'; input: VolumeUntrackInput; output: VolumeUntrackOutput }
@@ -7024,6 +7101,7 @@ export const WIRE_METHODS = {
     'volumes.index': 'action:volumes.index.input',
     'volumes.refresh': 'action:volumes.refresh.input',
     'volumes.remove_cloud': 'action:volumes.remove_cloud.input',
+    'volumes.set_class': 'action:volumes.set_class.input',
     'volumes.speed_test': 'action:volumes.speed_test.input',
     'volumes.track': 'action:volumes.track.input',
     'volumes.untrack': 'action:volumes.untrack.input',
