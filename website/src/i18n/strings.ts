@@ -256,7 +256,7 @@ const en = {
 		},
 		source: {
 			t: "Build from source",
-			d: "Needs the Rust toolchain pinned in rust-toolchain.toml, Bun 1.3+ and just.",
+			d: "Needs the Rust toolchain pinned in rust-toolchain.toml, Bun 1.4.3+ and just.",
 		},
 		after: "After installing, WingDrive can open folders for xdg-open and “Show in folder” in other apps, start with your session and stay in the tray.",
 	},
@@ -683,7 +683,7 @@ const pt: Strings = {
 		},
 		source: {
 			t: "Compilar pelo código-fonte",
-			d: "Precisa do toolchain Rust fixado em rust-toolchain.toml, Bun 1.3+ e just.",
+			d: "Precisa do toolchain Rust fixado em rust-toolchain.toml, Bun 1.4.3+ e just.",
 		},
 		after: "Depois de instalar, o WingDrive pode abrir pastas para o xdg-open e o “Mostrar na pasta” de outros apps, iniciar com a sessão e ficar na bandeja.",
 	},

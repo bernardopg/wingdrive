@@ -137,7 +137,7 @@ On Windows, `wing-*-windows-x64.zip` holds `wing.exe` and `wing-daemon.exe` for 
 
 ## Build from source
 
-You need the Rust toolchain pinned in `rust-toolchain.toml` (installed by [rustup](https://rustup.rs/)), [Bun](https://bun.sh) 1.3+, [just](https://github.com/casey/just) and Python 3.9+ (for adapters).
+You need the Rust toolchain pinned in `rust-toolchain.toml` (installed by [rustup](https://rustup.rs/)), [Bun](https://bun.sh) 1.4.3+, [just](https://github.com/casey/just) and Python 3.9+ (for adapters).
 
 ```bash
 git clone https://github.com/bernardopg/wingdrive
