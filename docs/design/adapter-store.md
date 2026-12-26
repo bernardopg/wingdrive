@@ -177,7 +177,7 @@ Wingbot is a GitHub App owned by the author's account (ADAPT-016). Workflows min
 token for it with `actions/create-github-app-token`, so comments and labels come from
 `wingdrive-wingbot[bot]`. It also merges and publishes releases, so it may write contents, issues and
 pull requests, but never workflow files. Its key lives in the `wingbot` environment, which only accepts
-`main`, and it cannot sign an index: that key stays in `registry-publish`, whose job has no write access.
+`main` (and `v*` tags in the app repository, for its releases), and it cannot sign an index: that key stays in `registry-publish`, whose job has no write access.
 All logic runs in GitHub Actions; there is no server.
 
 | Group | Check | Fails when |
@@ -202,12 +202,13 @@ says, whether the data it reads is reasonable for its purpose, and naming. The g
 
 Commands in a pull request comment: `/wingbot help` for everyone, and `/wingbot recheck`,
 `/wingbot review`, `/wingbot publish` and `/wingbot reject <reason>` for maintainers. Anyone else's
-command is ignored with a reply.
+command is ignored with a reply. The app repository has only `/wingbot review`, and ignores it without a
+reply when it does not come from a maintainer.
 
 ### Code review by Wingbot
 
 Both repositories run `wingbot-review.yml` with the same `scripts/wingbot/review.py`. It reads every push
-to an own, non-draft pull request; a maintainer starts it for forks. The text of a pull request can try to
+to an own, non-draft pull request that a person opened; a maintainer starts it for forks, drafts and bots. The text of a pull request can try to
 give the model orders, so the work is split into jobs:
 
 1. `pick` chooses the pull request and has no secret.

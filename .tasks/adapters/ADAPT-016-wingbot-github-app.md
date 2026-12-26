@@ -36,7 +36,7 @@ there is no server to run.
 
 ## Implementation Steps
 
-- [x] Create the GitHub App "Wingbot" with the smallest permissions: pull requests and issues write, contents and metadata read, no organization or account permission, no webhook. It has no contents write: merges and releases stay with the workflow token, so the App key cannot publish an index (2026-12-26)
+- [x] Create the GitHub App "Wingbot" with the smallest permissions: pull requests and issues write, contents and metadata read, no organization or account permission, no webhook. It has no contents write: merges and releases stay with the workflow token, so the App key cannot publish an index (2026-12-26). Replaced the same day, see "Contents write added" below
 - [x] Installed on `bernardopg/wingdrive` and `bernardopg/wingdrive-adapters` only (confirmed with an installation token, 2026-12-26)
 - [x] App ID as a variable, private key as a secret. In `wingdrive` both live in the `wingbot` environment, which only accepts `main`
 - [x] A backup of the key is in the author's password manager (compared by hash, 2026-12-26)
