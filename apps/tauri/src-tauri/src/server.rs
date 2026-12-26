@@ -80,26 +80,56 @@ pub struct SidecarQuery {
 	token: String,
 }
 
-/// Whether the sidecar path segments name one file under a content folder.
+/// Path of a sidecar inside its library folder, or `None` for an invalid address.
 ///
-/// `starts_with` on the joined path is lexical, so `..` segments in the
-/// variant (the wildcard) used to pass it and reach any file the user can read.
-pub(crate) fn valid_sidecar_segments(
+/// The desktop shell does not link the core, so this repeats the layout of
+/// `SidecarPathBuilder`; `sidecar-addresses.json` keeps the two in agreement. The
+/// parts become path components, so anything that could leave the content folder
+/// is refused before joining.
+pub(crate) fn sidecar_relative_path(
 	content_uuid: &str,
 	kind: &str,
 	variant_and_ext: &str,
-) -> bool {
-	let plain = |segment: &str| {
-		!segment.is_empty()
-			&& segment
-				.chars()
-				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@' | '.'))
-			&& !segment.contains("..")
+) -> Option<PathBuf> {
+	// Hyphenated and lowercase, as the folders are named.
+	let content_uuid = uuid::Uuid::parse_str(content_uuid)
+		.ok()?
+		.hyphenated()
+		.to_string();
+	let kind_dir = match kind {
+		"thumb" => "thumbs",
+		"thumbstrip" => "thumbstrips",
+		"proxy" => "proxies",
+		"embeddings" => "embeddings",
+		"ocr" => "ocr",
+		"transcript" => "transcript",
+		"gaussian_splat" => "gaussian_splats",
+		_ => return None,
 	};
-	uuid::Uuid::parse_str(content_uuid).is_ok()
-		&& !kind.is_empty()
-		&& kind.chars().all(|c| c.is_ascii_lowercase())
-		&& plain(variant_and_ext)
+	let (variant, format) = variant_and_ext.rsplit_once('.')?;
+	if variant.is_empty()
+		|| format.is_empty()
+		|| variant_and_ext.contains("..")
+		|| variant_and_ext.contains(['/', '\\', ':'])
+		|| variant_and_ext.contains(char::is_control)
+	{
+		return None;
+	}
+	// Records and addresses name the format; the file carries its extension.
+	let extension = match format {
+		"text" => "txt",
+		"message_pack" | "messagepack" => "msgpack",
+		other => other,
+	};
+	Some(
+		PathBuf::from("sidecars")
+			.join("content")
+			.join(&content_uuid[0..2])
+			.join(&content_uuid[2..4])
+			.join(&content_uuid)
+			.join(kind_dir)
+			.join(format!("{variant}.{extension}")),
+	)
 }
 
 /// Serve a sidecar file (e.g., thumbnail)
@@ -111,33 +141,13 @@ async fn serve_sidecar(
 	if query.token != *state.token {
 		return Err(StatusCode::FORBIDDEN);
 	}
-	if !valid_sidecar_segments(&content_uuid, &kind, &variant_and_ext) {
-		return Err(StatusCode::BAD_REQUEST);
-	}
+	let relative_path = sidecar_relative_path(&content_uuid, &kind, &variant_and_ext)
+		.ok_or(StatusCode::BAD_REQUEST)?;
 
 	// Find the actual library folder (might be named differently than the ID)
 	let library_folder = find_library_folder(&state.data_dir, &library_id).await?;
 
-	// Actual path structure: sidecars/content/{first2}/{next2}/{uuid}/{kind}s/{variant}.{ext}
-	// Example: sidecars/content/0c/c0/0cc0b48f-a475-53ec-a580-bc7d47b486a9/thumbs/detail@1x.webp
-	let first_two = &content_uuid[0..2];
-	let next_two = &content_uuid[2..4];
-
-	// Special case: "transcript" stays singular (not "transcripts")
-	let kind_dir = if kind == "transcript" {
-		kind.to_string()
-	} else {
-		format!("{}s", kind) // "thumb" -> "thumbs"
-	};
-
-	let sidecar_path = library_folder
-		.join("sidecars")
-		.join("content")
-		.join(first_two)
-		.join(next_two)
-		.join(&content_uuid)
-		.join(&kind_dir)
-		.join(&variant_and_ext);
+	let sidecar_path = library_folder.join(relative_path);
 
 	// Security: prevent directory traversal
 	let sidecars_root = state.data_dir.join("libraries");
@@ -673,20 +683,6 @@ mod tests {
 
 	use super::*;
 	use tokio::io::AsyncWriteExt;
-
-	#[test]
-	fn sidecar_segments_reject_traversal() {
-		let uuid = "0cc0b48f-a475-53ec-a580-bc7d47b486a9";
-		assert!(valid_sidecar_segments(uuid, "thumb", "detail@1x.webp"));
-		assert!(!valid_sidecar_segments(
-			uuid,
-			"thumb",
-			"../../../../etc/passwd"
-		));
-		assert!(!valid_sidecar_segments(uuid, "thumb", "a/b.webp"));
-		assert!(!valid_sidecar_segments(uuid, "..", "detail@1x.webp"));
-		assert!(!valid_sidecar_segments("../x", "thumb", "detail@1x.webp"));
-	}
 
 	#[tokio::test]
 	async fn server_starts_and_rejects_unauthenticated_files() {

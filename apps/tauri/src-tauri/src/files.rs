@@ -120,36 +120,15 @@ async fn sidecar_path_in(
 	format: &str,
 ) -> Result<String, String> {
 	let content_uuid = canonical_sidecar_uuid(content_uuid)?;
-	// The segments become path components, so reject `..` and separators before joining.
-	if !crate::server::valid_sidecar_segments(&content_uuid, &kind, &format!("{variant}.{format}"))
-	{
-		return Err("Invalid sidecar path segment".to_string());
-	}
+	let relative_path =
+		crate::server::sidecar_relative_path(&content_uuid, &kind, &format!("{variant}.{format}"))
+			.ok_or("Invalid sidecar path segment")?;
 	// Find the actual library folder (might be named differently than the ID)
 	let library_folder = find_library_folder(data_dir, library_id)
 		.await
 		.map_err(|e| format!("Failed to find library folder: {:?}", e))?;
 
-	// Actual path structure: sidecars/content/{first2}/{next2}/{uuid}/{kind}s/{variant}.{format}
-	// Example: sidecars/content/35/3c/353c7043-8d28-56ec-a424-7ab8932b1ffe/thumbs/detail@1x.webp
-	let first_two = &content_uuid[0..2];
-	let next_two = &content_uuid[2..4];
-
-	// Special case: "transcript" stays singular (not "transcripts")
-	let kind_dir = if kind == "transcript" {
-		kind
-	} else {
-		format!("{}s", kind) // "thumb" -> "thumbs"
-	};
-
-	let sidecar_path = library_folder
-		.join("sidecars")
-		.join("content")
-		.join(first_two)
-		.join(next_two)
-		.join(&content_uuid)
-		.join(&kind_dir)
-		.join(format!("{}.{}", variant, format));
+	let sidecar_path = library_folder.join(relative_path);
 
 	Ok(sidecar_path.to_string_lossy().to_string())
 }
