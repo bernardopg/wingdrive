@@ -7,7 +7,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::indexing::processor::ProcessorEntry,
+	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -121,6 +121,16 @@ impl Job for ThumbstripJob {
 impl DynJob for ThumbstripJob {
 	fn job_name(&self) -> &'static str {
 		Self::NAME
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let variants: Vec<_> = self.config.variants.iter().map(|v| &v.variant).collect();
+		let settings = (variants, self.config.regenerate);
+		request_key(
+			&SidecarKind::Thumbstrip,
+			self.entry_ids.as_deref(),
+			&settings,
+		)
 	}
 }
 

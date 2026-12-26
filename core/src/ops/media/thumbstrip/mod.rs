@@ -93,89 +93,33 @@ pub async fn generate_thumbstrip_for_file(
 			content_uuid
 		);
 
-		// Check if already exists
-		let exists_result = sidecar_manager
-			.exists(
-				&library.id(),
+		let Some(draft) = sidecar_manager
+			.begin(
+				library,
 				content_uuid,
 				&SidecarKind::Thumbstrip,
 				&variant_config.variant,
 				&variant_config.format(),
-			)
-			.await;
-
-		match exists_result {
-			Ok(true) if !regenerate => {
-				info!(
-					"Thumbstrip already exists for {}: {}, skipping",
-					content_uuid,
-					variant_config.variant.as_str()
-				);
-				continue;
-			}
-			Ok(false) => {
-				info!(
-					"Thumbstrip does not exist for {}: {}, will generate",
-					content_uuid,
-					variant_config.variant.as_str()
-				);
-			}
-			Ok(true) => {
-				info!(
-					"Thumbstrip exists but regenerate=true for {}: {}, will regenerate",
-					content_uuid,
-					variant_config.variant.as_str()
-				);
-			}
-			Err(e) => {
-				warn!(
-					"Failed to check thumbstrip existence for {}: {}, will attempt generation anyway: {}",
-					content_uuid,
-					variant_config.variant.as_str(),
-					e
-				);
-			}
-		}
-
-		// Compute output path
-		let output_path = sidecar_manager
-			.compute_path(
-				&library.id(),
-				content_uuid,
-				&SidecarKind::Thumbstrip,
-				&variant_config.variant,
-				&variant_config.format(),
+				regenerate,
 			)
 			.await
-			.map_err(|e| ThumbstripError::other(format!("Failed to compute path: {}", e)))?;
-
-		// Ensure parent directory exists
-		if let Some(parent) = output_path.absolute_path.parent() {
-			tokio::fs::create_dir_all(parent).await?;
-		}
+			.map_err(|e| ThumbstripError::other(format!("Failed to start: {e:#}")))?
+		else {
+			info!(
+				"Thumbstrip already exists for {}: {}, skipping",
+				content_uuid,
+				variant_config.variant.as_str()
+			);
+			continue;
+		};
 
 		// Generate thumbstrip using generator
 		let generator = ThumbstripGenerator::new(variant_config.clone());
-		match generator
-			.generate(video_path, &output_path.absolute_path)
-			.await
-		{
+		match generator.generate(video_path, draft.path()).await {
 			Ok(thumbstrip_info) => {
-				// Record the sidecar
-				if let Err(e) = sidecar_manager
-					.record_sidecar(
-						library,
-						content_uuid,
-						&SidecarKind::Thumbstrip,
-						&variant_config.variant,
-						&variant_config.format(),
-						thumbstrip_info.size_bytes as u64,
-						None,
-					)
-					.await
-				{
+				if let Err(e) = sidecar_manager.publish(library, draft).await {
 					warn!(
-						"Failed to record sidecar for {}: {}",
+						"Failed to store thumbstrip {}: {:#}",
 						variant_config.variant.as_str(),
 						e
 					);
@@ -198,6 +142,7 @@ pub async fn generate_thumbstrip_for_file(
 					video_path.display(),
 					e
 				);
+				sidecar_manager.abandon(library, draft).await;
 			}
 		}
 	}

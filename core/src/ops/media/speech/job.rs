@@ -6,7 +6,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::indexing::processor::ProcessorEntry,
+	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -361,6 +361,15 @@ impl From<SpeechToTextJobOutput> for JobOutput {
 impl DynJob for SpeechToTextJob {
 	fn job_name(&self) -> &'static str {
 		"Speech Transcription"
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let settings = (&self.config.model, &self.config.language);
+		request_key(
+			&SidecarKind::Transcript,
+			self.config.entry_uuid.as_ref().map(std::slice::from_ref),
+			&settings,
+		)
 	}
 }
 

@@ -2,7 +2,10 @@
 
 use crate::{
 	infra::job::prelude::*,
-	ops::sidecar::types::{SidecarKind, SidecarStatus, SidecarVariant},
+	ops::{
+		media::request_key,
+		sidecar::types::{SidecarKind, SidecarStatus, SidecarVariant},
+	},
 };
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -191,6 +194,16 @@ impl crate::infra::job::traits::DynJob for ThumbnailJob {
 
 	fn should_persist(&self) -> bool {
 		!self.config.run_in_background
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let variants: Vec<_> = self.config.variants.iter().map(|v| &v.variant).collect();
+		let settings = (
+			variants,
+			self.config.regenerate,
+			self.config.run_in_background,
+		);
+		request_key(&SidecarKind::Thumb, self.entry_ids.as_deref(), &settings)
 	}
 }
 
@@ -388,6 +401,11 @@ impl ThumbnailJob {
 			.await
 			.ok_or_else(|| JobError::execution("SidecarManager not available"))?;
 
+		let outdated = sidecar_manager
+			.outdated(library, &SidecarKind::Thumb)
+			.await
+			.map_err(|e| JobError::execution(format!("Cannot read sidecar records: {e}")))?;
+
 		let mut skipped_no_content = 0;
 		let mut skipped_no_uuid = 0;
 
@@ -426,16 +444,18 @@ impl ThumbnailJob {
 			if !config.regenerate {
 				let mut all_exist = true;
 				for variant_config in &config.variants {
-					if !sidecar_manager
-						.exists(
-							&library.id(),
-							&content_uuid,
-							&SidecarKind::Thumb,
-							&variant_config.variant,
-							&variant_config.format(),
-						)
-						.await
-						.unwrap_or(false)
+					let name = variant_config.variant.as_str().to_string();
+					if outdated.contains(&(content_uuid, name))
+						|| !sidecar_manager
+							.exists(
+								&library.id(),
+								&content_uuid,
+								&SidecarKind::Thumb,
+								&variant_config.variant,
+								&variant_config.format(),
+							)
+							.await
+							.unwrap_or(false)
 					{
 						all_exist = false;
 						break;
@@ -508,9 +528,17 @@ impl ThumbnailJob {
 		let batches = state.batches.clone(); // Clone to avoid borrowing issues
 		let total_batches = batches.len();
 		let workers = decode_workers(config.max_concurrent, available_memory());
+		let sidecar_manager = ctx
+			.library()
+			.core_context()
+			.get_sidecar_manager()
+			.await
+			.ok_or_else(|| JobError::execution("SidecarManager not available"))?;
 		ctx.log(format!("Generating up to {workers} thumbnails at once"));
 
-		for (batch_idx, batch) in batches.iter().enumerate() {
+		// A job that was paused goes on with the batch after the last finished one.
+		let done = state.current_batch_index;
+		for (batch_idx, batch) in batches.iter().enumerate().skip(done) {
 			ctx.check_interrupt().await?;
 
 			ctx.log_debug(format!(
@@ -534,6 +562,8 @@ impl ThumbnailJob {
 			// Process results
 			for (entry, result) in batch.iter().zip(results.iter()) {
 				match result {
+					// Another job made them first, or the file type has no thumbnails.
+					Ok(0) => state.record_skipped(),
 					Ok(thumbnail_size) => {
 						state.record_generated(*thumbnail_size);
 						ctx.log_debug(format!("Generated thumbnail for {}", entry.relative_path));
@@ -547,9 +577,21 @@ impl ThumbnailJob {
 						ctx.add_non_critical_error(crate::infra::job::error::JobError::execution(
 							error_msg,
 						));
+						for config in &config.variants {
+							sidecar_manager
+								.record_failure(
+									ctx.library(),
+									&entry.content_uuid,
+									&SidecarKind::Thumb,
+									&config.variant,
+								)
+								.await;
+						}
 					}
 				}
 			}
+
+			state.current_batch_index = batch_idx + 1;
 
 			// Update progress with generic progress
 			let progress = ThumbnailProgress {
@@ -647,6 +689,26 @@ impl ThumbnailJob {
 			|| path.starts_with("spaces://")
 	}
 
+	/// Whether this job makes thumbnails of files with this extension.
+	pub(crate) fn supports(extension: Option<&str>) -> bool {
+		Self::mime_type(extension).is_some()
+	}
+
+	/// The type that selects the generator. `None` for files without thumbnails.
+	fn mime_type(extension: Option<&str>) -> Option<&'static str> {
+		match extension?.to_lowercase().as_str() {
+			"jpg" | "jpeg" => Some("image/jpeg"),
+			"png" => Some("image/png"),
+			"gif" => Some("image/gif"),
+			"webp" => Some("image/webp"),
+			"bmp" => Some("image/bmp"),
+			"pdf" => Some("application/pdf"),
+			#[cfg(feature = "ffmpeg")]
+			"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v" => Some("video/mp4"),
+			_ => None,
+		}
+	}
+
 	/// Generate thumbnails for a single entry
 	async fn generate_thumbnails_for_entry_static(
 		entry: &ThumbnailEntry,
@@ -664,30 +726,9 @@ impl ThumbnailJob {
 			.await
 			.ok_or_else(|| ThumbnailError::other("SidecarManager not available"))?;
 
-		// Determine MIME type from extension
-		let mime_type =
-			entry
-				.extension
-				.as_ref()
-				.and_then(|ext| match ext.to_lowercase().as_str() {
-					"jpg" | "jpeg" => Some("image/jpeg"),
-					"png" => Some("image/png"),
-					"gif" => Some("image/gif"),
-					"webp" => Some("image/webp"),
-					"bmp" => Some("image/bmp"),
-					"pdf" => Some("application/pdf"),
-					#[cfg(feature = "ffmpeg")]
-					"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v" => Some("video/mp4"),
-					_ => None,
-				});
-
 		// Skip files with unsupported extensions
-		let mime_type = match mime_type {
-			Some(mt) => mt,
-			None => {
-				// Skip unsupported file types
-				return Ok(0);
-			}
+		let Some(mime_type) = Self::mime_type(entry.extension.as_deref()) else {
+			return Ok(0);
 		};
 
 		// Create appropriate generator for the file type
@@ -734,9 +775,12 @@ impl ThumbnailJob {
 				})?;
 
 				// Write to temporary file
-				let mut temp = tempfile::NamedTempFile::new().map_err(|e| {
-					ThumbnailError::other(format!("Failed to create temp file: {}", e))
-				})?;
+				let mut temp = sidecar_manager
+					.scratch_file(&library.id())
+					.await
+					.map_err(|e| {
+						ThumbnailError::other(format!("Failed to create temp file: {}", e))
+					})?;
 
 				use std::io::Write;
 				temp.write_all(&file_data).map_err(|e| {
@@ -772,61 +816,34 @@ impl ThumbnailJob {
 			ThumbnailUtils::validate_thumbnail_params(variant_config.size, variant_config.quality)?;
 
 			// Skip if thumbnail already exists (unless regenerating)
-			if !config.regenerate
-				&& sidecar_manager
-					.exists(
-						&library.id(),
-						&entry.content_uuid,
-						&SidecarKind::Thumb,
-						&variant_config.variant,
-						&variant_config.format(),
-					)
-					.await
-					.unwrap_or(false)
-			{
-				continue;
-			}
-
-			// Compute sidecar path
-			let sidecar_path = sidecar_manager
-				.compute_path(
-					&library.id(),
-					&entry.content_uuid,
-					&SidecarKind::Thumb,
-					&variant_config.variant,
-					&variant_config.format(),
-				)
-				.await
-				.map_err(|e| ThumbnailError::other(format!("Path computation failed: {}", e)))?;
-
-			let thumbnail_path = sidecar_path.absolute_path;
-
-			// Ensure directory exists
-			ThumbnailUtils::ensure_thumbnail_dirs(&thumbnail_path).await?;
-
-			// Generate the thumbnail
-			let thumbnail_info = generator
-				.generate(
-					&source_path,
-					&thumbnail_path,
-					variant_config.size,
-					variant_config.quality,
-				)
-				.await?;
-
-			// Record the sidecar in the database
-			sidecar_manager
-				.record_sidecar(
+			let Some(draft) = sidecar_manager
+				.begin(
 					library,
 					&entry.content_uuid,
 					&SidecarKind::Thumb,
 					&variant_config.variant,
 					&variant_config.format(),
-					thumbnail_info.size_bytes as u64,
-					None, // checksum
+					config.regenerate,
 				)
 				.await
-				.map_err(|e| ThumbnailError::other(format!("Failed to record sidecar: {}", e)))?;
+				.map_err(|e| ThumbnailError::other(format!("Failed to start: {e:#}")))?
+			else {
+				continue;
+			};
+
+			// Generate the thumbnail
+			let thumbnail_info = generator
+				.generate(
+					&source_path,
+					&draft.path(),
+					variant_config.size,
+					variant_config.quality,
+				)
+				.await?;
+			sidecar_manager
+				.publish(library, draft)
+				.await
+				.map_err(|e| ThumbnailError::other(format!("Failed to store: {e:#}")))?;
 
 			total_thumbnail_size += thumbnail_info.size_bytes as u64;
 

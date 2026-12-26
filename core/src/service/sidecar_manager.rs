@@ -1,12 +1,18 @@
+mod draft;
+mod request;
+
+pub use draft::SidecarDraft;
+pub(crate) use draft::SCRATCH_DIR;
+
 use std::{
-	collections::HashMap,
+	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
 	sync::Arc,
 };
 
 use anyhow::Result;
 
-use sea_orm::{entity::prelude::*, ActiveValue, QueryFilter, QuerySelect, TransactionTrait};
+use sea_orm::{entity::prelude::*, ActiveValue, Condition, QueryFilter, QuerySelect, TransactionTrait};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -22,12 +28,37 @@ use crate::{
 	},
 	library::Library,
 	ops::sidecar::{
-		SidecarFormat, SidecarKind, SidecarPath, SidecarPathBuilder, SidecarStatus, SidecarVariant,
+		SidecarFormat, SidecarKind, SidecarPath, SidecarPathBuilder, SidecarRecipe, SidecarStatus,
+		SidecarVariant,
 	},
 };
+use draft::Claims;
+use request::Generator;
 
-/// Library, content, kind and variant of one sidecar.
-type SidecarKey = (Uuid, Uuid, &'static str, String);
+/// One sidecar file of one library.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SidecarKey {
+	library: Uuid,
+	content: Uuid,
+	kind: &'static str,
+	variant: String,
+}
+
+impl SidecarKey {
+	fn new(
+		library: &Library,
+		content_uuid: &Uuid,
+		kind: &SidecarKind,
+		variant: &SidecarVariant,
+	) -> Self {
+		Self {
+			library: library.id(),
+			content: *content_uuid,
+			kind: kind.as_str(),
+			variant: variant.as_str().to_string(),
+		}
+	}
+}
 
 /// Manages the Virtual Sidecar System
 pub struct SidecarManager {
@@ -38,6 +69,9 @@ pub struct SidecarManager {
 	/// when that job is cancelled or fails, so the row alone cannot tell whether
 	/// anything is still working on it.
 	generation_jobs: Mutex<HashMap<SidecarKey, JobId>>,
+	claims: Claims,
+	/// Names the scratch folder of this run of the app.
+	run: String,
 }
 
 impl SidecarManager {
@@ -47,6 +81,8 @@ impl SidecarManager {
 			context,
 			path_builders: RwLock::new(HashMap::new()),
 			generation_jobs: Mutex::new(HashMap::new()),
+			claims: Claims::default(),
+			run: Uuid::new_v4().to_string(),
 		}
 	}
 
@@ -72,6 +108,7 @@ impl SidecarManager {
 				);
 				e
 			})?;
+		self.remove_stale_scratch(&sidecars_dir).await;
 
 		// Create path builder
 		let builder = Arc::new(SidecarPathBuilder::new(&library_path));
@@ -131,6 +168,62 @@ impl SidecarManager {
 			.compute_path(library_id, content_uuid, kind, variant, format)
 			.await?;
 		Ok(tokio::fs::try_exists(&path.absolute_path).await?)
+	}
+
+	/// Whether this device has the file, made by the recipe of this build.
+	async fn is_current(
+		&self,
+		library: &Library,
+		path: &SidecarPath,
+		content_uuid: &Uuid,
+		kind: &SidecarKind,
+		variant: &SidecarVariant,
+	) -> Result<bool> {
+		if !tokio::fs::try_exists(&path.absolute_path).await? {
+			return Ok(false);
+		}
+		let Some(recipe) = SidecarRecipe::for_kind(kind) else {
+			return Ok(true);
+		};
+		let recorded = self
+			.local_availability(library, content_uuid, kind, variant)
+			.await?
+			.and_then(|row| row.recipe);
+		Ok(recipe.made(recorded.as_deref()))
+	}
+
+	/// The sidecars of a kind that this device made with an older recipe.
+	///
+	/// A batch job reads this once instead of asking for every file.
+	pub async fn outdated(
+		&self,
+		library: &Library,
+		kind: &SidecarKind,
+	) -> Result<HashSet<(Uuid, String)>> {
+		let Some(recipe) = SidecarRecipe::for_kind(kind) else {
+			return Ok(HashSet::new());
+		};
+		let device_uuid = self.context.device_manager.current_device().await.id;
+		let rows: Vec<(Uuid, String, Option<String>)> = SidecarAvailability::find()
+			.select_only()
+			.column(sidecar_availability::Column::ContentUuid)
+			.column(sidecar_availability::Column::Variant)
+			.column(sidecar_availability::Column::Recipe)
+			.filter(sidecar_availability::Column::DeviceUuid.eq(device_uuid))
+			.filter(sidecar_availability::Column::Kind.eq(kind.as_str()))
+			.filter(
+				Condition::any()
+					.add(sidecar_availability::Column::Recipe.is_null())
+					.add(sidecar_availability::Column::Recipe.ne(recipe.to_string())),
+			)
+			.into_tuple()
+			.all(library.db().conn())
+			.await?;
+		Ok(rows
+			.into_iter()
+			.filter(|(_, _, recorded)| !recipe.made(recorded.as_deref()))
+			.map(|(content, variant, _)| (content, variant))
+			.collect())
 	}
 
 	/// Get sidecar presence for multiple content items
@@ -225,9 +318,10 @@ impl SidecarManager {
 
 	/// Get a sidecar, or enqueue its generation.
 	///
-	/// `Pending` is always recoverable: a call that finds no live job for a missing
-	/// file starts one, whether the last job was cancelled, failed, or belonged to
-	/// a daemon that has since restarted.
+	/// Content, kind, variant and the recipe of this build identify a request, and equal
+	/// requests share one job. `Pending` is always recoverable: a call that finds nothing
+	/// working on a missing or outdated file starts a job, whether the last one was
+	/// cancelled, failed, or belonged to a daemon that has since restarted.
 	pub async fn get_or_enqueue(
 		&self,
 		library: &Library,
@@ -239,35 +333,25 @@ impl SidecarManager {
 		let path = self
 			.compute_path(&library.id(), content_uuid, kind, variant, format)
 			.await?;
+		let key = SidecarKey::new(library, content_uuid, kind, variant);
 
-		// Check if it exists locally
-		if tokio::fs::try_exists(&path.absolute_path).await? {
+		if self
+			.is_current(library, &path, content_uuid, kind, variant)
+			.await?
+		{
+			if let Some(_claim) = self.claims.try_claim(&key) {
+				if let Err(e) = self
+					.record_found(library, &path, content_uuid, kind, variant, format)
+					.await
+				{
+					warn!("Could not record {}: {}", path.relative_path.display(), e);
+				}
+			}
 			return Ok(SidecarResult::Ready(path.relative_path));
 		}
 
 		// Held through the dispatch so two callers cannot start the same work.
 		let mut jobs = self.generation_jobs.lock().await;
-
-		let existing = Sidecar::find()
-			.filter(sidecar::Column::ContentUuid.eq(*content_uuid))
-			.filter(sidecar::Column::Kind.eq(kind.as_str()))
-			.filter(sidecar::Column::Variant.eq(variant.as_str()))
-			.one(library.db().conn())
-			.await?;
-
-		if existing
-			.as_ref()
-			.is_some_and(|row| row.source_entry_id.is_some() && row.status == "ready")
-		{
-			return Ok(SidecarResult::Ready(path.relative_path));
-		}
-
-		let key = (
-			library.id(),
-			*content_uuid,
-			kind.as_str(),
-			variant.as_str().to_string(),
-		);
 		if let Some(id) = jobs.get(&key) {
 			let job = library.jobs().get_job(*id).await;
 			if job.is_some_and(|job| !job.status().is_terminal()) {
@@ -275,7 +359,36 @@ impl SidecarManager {
 			}
 			jobs.remove(&key);
 		}
+		// Whoever holds the claim is making this sidecar, for example a batch job.
+		let Some(_claim) = self.claims.try_claim(&key) else {
+			return Ok(SidecarResult::Pending);
+		};
+		// It can have been published between the first check and the claim.
+		if self
+			.is_current(library, &path, content_uuid, kind, variant)
+			.await?
+		{
+			return Ok(SidecarResult::Ready(path.relative_path));
+		}
+		let existing = self.find_row(library, content_uuid, kind, variant).await?;
+		if existing
+			.as_ref()
+			.is_some_and(|row| row.source_entry_id.is_some() && row.status == "ready")
+		{
+			return Ok(SidecarResult::Ready(path.relative_path));
+		}
 
+		let old_file = tokio::fs::try_exists(&path.absolute_path).await?;
+		let job =
+			match request::find_generator(library, content_uuid, kind, variant, format).await? {
+				// Nothing can replace the file of an older recipe, so it stays the answer.
+				Generator::Unsupported | Generator::NoSource if old_file => {
+					return Ok(SidecarResult::Ready(path.relative_path));
+				}
+				Generator::Unsupported => return Ok(SidecarResult::Unsupported),
+				Generator::NoSource => None,
+				Generator::Job(job) => Some(job),
+			};
 		self.record_pending(
 			library,
 			content_uuid,
@@ -286,11 +399,13 @@ impl SidecarManager {
 			existing,
 		)
 		.await?;
-		if let Some(id) = self
-			.dispatch_generation(library, content_uuid, kind, variant, format)
-			.await?
-		{
-			jobs.insert(key, id);
+		if let Some(job) = job {
+			let handle = job
+				.dispatch(library.jobs())
+				.await
+				.map_err(|e| anyhow::anyhow!("Failed to dispatch a job for {kind}: {e}"))?;
+			info!(job = %handle.id(), "Making the {kind} sidecar {variant} of {content_uuid}");
+			jobs.insert(key, handle.id());
 		}
 		Ok(SidecarResult::Pending)
 	}
@@ -342,65 +457,66 @@ impl SidecarManager {
 		Ok(())
 	}
 
-	/// Start the job that generates a sidecar, for the kinds that have one.
-	async fn dispatch_generation(
+	async fn find_row(
 		&self,
 		library: &Library,
 		content_uuid: &Uuid,
 		kind: &SidecarKind,
 		variant: &SidecarVariant,
-		format: &SidecarFormat,
-	) -> Result<Option<JobId>> {
-		use crate::infra::db::entities::{content_identity, entry};
-		use crate::ops::media::thumbnail::{ThumbnailJob, ThumbnailJobConfig, ThumbnailVariants};
-
-		if *kind != SidecarKind::Thumb {
-			// TODO: Implement dispatch for OCR, transcripts, etc.
-			info!(
-				"Enqueued sidecar generation: {} {} {} for {} (no job dispatch yet)",
-				kind.as_str(),
-				variant.as_str(),
-				format.as_str(),
-				content_uuid
-			);
-			return Ok(None);
-		}
-
-		let entry_with_content = entry::Entity::find()
-			.find_also_related(content_identity::Entity)
-			.filter(content_identity::Column::Uuid.eq(*content_uuid))
+	) -> Result<Option<sidecar::Model>> {
+		Ok(Sidecar::find()
+			.filter(sidecar::Column::ContentUuid.eq(*content_uuid))
+			.filter(sidecar::Column::Kind.eq(kind.as_str()))
+			.filter(sidecar::Column::Variant.eq(variant.as_str()))
 			.one(library.db().conn())
-			.await?;
-		let Some(entry_uuid) = entry_with_content.and_then(|(entry, _)| entry.uuid) else {
-			return Ok(None);
-		};
+			.await?)
+	}
 
-		let mut variants = ThumbnailVariants::defaults();
-		if !variants.iter().any(|config| config.variant == *variant) {
-			variants.extend(
-				ThumbnailVariants::all()
-					.into_iter()
-					.filter(|config| config.variant == *variant),
-			);
+	/// Records a finished file that has no "ready" row.
+	///
+	/// The app can stop between the move to the final path and the record. The caller
+	/// holds the claim, so no generator is about to record the same file.
+	async fn record_found(
+		&self,
+		library: &Library,
+		path: &SidecarPath,
+		content_uuid: &Uuid,
+		kind: &SidecarKind,
+		variant: &SidecarVariant,
+		format: &SidecarFormat,
+	) -> Result<()> {
+		let row = self.find_row(library, content_uuid, kind, variant).await?;
+		if row.is_some_and(|row| row.status == "ready") {
+			return Ok(());
 		}
-		let job = ThumbnailJob::for_entries(
-			vec![entry_uuid],
-			ThumbnailJobConfig::with_variants(variants),
-		);
-		let handle = library
-			.jobs()
-			.dispatch(job)
+		let size = tokio::fs::metadata(&path.absolute_path).await?.len();
+		self.record_sidecar(library, content_uuid, kind, variant, format, size, None)
 			.await
-			.map_err(|e| anyhow::anyhow!("Failed to dispatch thumbnail job: {}", e))?;
+	}
 
-		info!(
-			"Dispatched thumbnail job for {} {} {} (content: {})",
-			kind.as_str(),
-			variant.as_str(),
-			format.as_str(),
-			content_uuid
-		);
-		Ok(Some(handle.id()))
+	/// Marks a pending request as failed, so that it does not look like work in progress.
+	///
+	/// A "ready" row stays: it describes the previous file or a copy that a peer has.
+	pub(crate) async fn record_failure(
+		&self,
+		library: &Library,
+		content_uuid: &Uuid,
+		kind: &SidecarKind,
+		variant: &SidecarVariant,
+	) {
+		let update = Sidecar::update_many()
+			.col_expr(sidecar::Column::Status, Expr::value("failed"))
+			.col_expr(
+				sidecar::Column::UpdatedAt,
+				Expr::value(crate::timestamp::Timestamp::now()),
+			)
+			.filter(sidecar::Column::ContentUuid.eq(*content_uuid))
+			.filter(sidecar::Column::Kind.eq(kind.as_str()))
+			.filter(sidecar::Column::Variant.eq(variant.as_str()))
+			.filter(sidecar::Column::Status.eq("pending"));
+		if let Err(e) = update.exec(library.db().conn()).await {
+			warn!("Could not record the failed {kind} sidecar {variant} of {content_uuid}: {e}");
+		}
 	}
 
 	/// Create a reference sidecar that links to an existing entry
@@ -448,6 +564,7 @@ impl SidecarManager {
 			true,
 			Some(size),
 			checksum,
+			None,
 		)
 		.await?;
 
@@ -553,7 +670,7 @@ impl SidecarManager {
 		size: u64,
 		checksum: Option<String>,
 	) -> Result<()> {
-		self.record_sidecar_internal(
+		self.record(
 			library,
 			content_uuid,
 			kind,
@@ -561,12 +678,15 @@ impl SidecarManager {
 			format,
 			size,
 			checksum,
-			true,
+			None,
 		)
 		.await
 	}
 
-	async fn record_sidecar_internal(
+	/// Records a sidecar as ready. `recipe` is how this device made it, or `None` when
+	/// that is not known and an earlier record must stay.
+	#[allow(clippy::too_many_arguments)]
+	async fn record(
 		&self,
 		library: &Library,
 		content_uuid: &Uuid,
@@ -575,12 +695,25 @@ impl SidecarManager {
 		format: &SidecarFormat,
 		size: u64,
 		checksum: Option<String>,
-		emit_events: bool,
+		recipe: Option<SidecarRecipe>,
 	) -> Result<()> {
 		let db = library.db();
 		let path = self
 			.compute_path(&library.id(), content_uuid, kind, variant, format)
 			.await?;
+
+		// Before the row, so that a "ready" row is the last thing written.
+		self.update_local_availability(
+			library,
+			content_uuid,
+			kind,
+			variant,
+			true,
+			Some(size),
+			None,
+			recipe,
+		)
+		.await?;
 
 		// Upsert sidecar record
 		let sidecar = sidecar::ActiveModel {
@@ -600,12 +733,7 @@ impl SidecarManager {
 		};
 
 		// Use upsert to handle both insert and update cases
-		let result = Sidecar::find()
-			.filter(sidecar::Column::ContentUuid.eq(*content_uuid))
-			.filter(sidecar::Column::Kind.eq(kind.as_str()))
-			.filter(sidecar::Column::Variant.eq(variant.as_str()))
-			.one(db.conn())
-			.await?;
+		let result = self.find_row(library, content_uuid, kind, variant).await?;
 
 		if let Some(existing) = result {
 			let mut active: sidecar::ActiveModel = existing.into();
@@ -619,56 +747,43 @@ impl SidecarManager {
 			sidecar.insert(db.conn()).await?;
 		}
 
-		// Update local availability
-		self.update_local_availability(
-			library,
-			content_uuid,
-			kind,
-			variant,
-			true,
-			Some(size),
-			None,
-		)
-		.await?;
-
 		// Emit ResourceChanged event for the sidecar
 		// The resource manager will map sidecar → file automatically
-		// Skip during bootstrap to avoid spamming frontend with thousands of events
-		if emit_events {
-			use crate::domain::ResourceManager;
-			use crate::infra::db::entities::sidecar;
-			use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-			// Find the sidecar record we just created/updated to get its UUID
-			let sidecar_record = sidecar::Entity::find()
-				.filter(sidecar::Column::ContentUuid.eq(*content_uuid))
-				.filter(sidecar::Column::Kind.eq(kind.as_str()))
-				.filter(sidecar::Column::Variant.eq(variant.as_str()))
-				.one(db.conn())
-				.await?;
-
-			if let Some(sc) = sidecar_record {
-				let resource_manager = ResourceManager::new(
-					std::sync::Arc::new(db.conn().clone()),
-					library.event_bus().clone(),
-				);
-
-				// Emit sidecar event - ResourceManager will map to affected Files
-				if let Err(e) = resource_manager
-					.emit_resource_events("sidecar", vec![sc.uuid])
-					.await
-				{
-					tracing::warn!("Failed to emit resource events for sidecar creation: {}", e);
-				} else {
-					tracing::debug!("Emitted sidecar resource event (will map to File updates)");
-				}
+		if let Some(row) = self.find_row(library, content_uuid, kind, variant).await? {
+			let resource_manager = crate::domain::ResourceManager::new(
+				Arc::new(db.conn().clone()),
+				library.event_bus().clone(),
+			);
+			if let Err(e) = resource_manager
+				.emit_resource_events("sidecar", vec![row.uuid])
+				.await
+			{
+				warn!("Failed to emit resource events for sidecar creation: {}", e);
 			}
 		}
 
 		Ok(())
 	}
 
+	async fn local_availability(
+		&self,
+		library: &Library,
+		content_uuid: &Uuid,
+		kind: &SidecarKind,
+		variant: &SidecarVariant,
+	) -> Result<Option<sidecar_availability::Model>> {
+		let device_uuid = self.context.device_manager.current_device().await.id;
+		Ok(SidecarAvailability::find()
+			.filter(sidecar_availability::Column::ContentUuid.eq(*content_uuid))
+			.filter(sidecar_availability::Column::Kind.eq(kind.as_str()))
+			.filter(sidecar_availability::Column::Variant.eq(variant.as_str()))
+			.filter(sidecar_availability::Column::DeviceUuid.eq(device_uuid))
+			.one(library.db().conn())
+			.await?)
+	}
+
 	/// Update local device availability
+	#[allow(clippy::too_many_arguments)]
 	async fn update_local_availability(
 		&self,
 		library: &Library,
@@ -678,29 +793,18 @@ impl SidecarManager {
 		has: bool,
 		size: Option<u64>,
 		checksum: Option<String>,
+		recipe: Option<SidecarRecipe>,
 	) -> Result<()> {
 		let db = library.db();
-		let device_uuid = self.context.device_manager.current_device().await.id;
-
-		let availability = sidecar_availability::ActiveModel {
-			content_uuid: ActiveValue::Set(*content_uuid),
-			kind: ActiveValue::Set(kind.as_str().to_string()),
-			variant: ActiveValue::Set(variant.as_str().to_string()),
-			device_uuid: ActiveValue::Set(device_uuid),
-			has: ActiveValue::Set(has),
-			size: ActiveValue::Set(size.map(|s| s as i64)),
-			checksum: ActiveValue::Set(checksum.clone()),
-			last_seen_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
-			..Default::default()
+		let recipe = match recipe {
+			Some(recipe) => ActiveValue::Set(Some(recipe.to_string())),
+			None if has => ActiveValue::NotSet,
+			None => ActiveValue::Set(None),
 		};
 
 		// Try to update existing record
-		let existing = SidecarAvailability::find()
-			.filter(sidecar_availability::Column::ContentUuid.eq(*content_uuid))
-			.filter(sidecar_availability::Column::Kind.eq(kind.as_str()))
-			.filter(sidecar_availability::Column::Variant.eq(variant.as_str()))
-			.filter(sidecar_availability::Column::DeviceUuid.eq(device_uuid))
-			.one(db.conn())
+		let existing = self
+			.local_availability(library, content_uuid, kind, variant)
 			.await?;
 
 		if let Some(existing) = existing {
@@ -709,8 +813,25 @@ impl SidecarManager {
 			active.size = ActiveValue::Set(size.map(|s| s as i64));
 			active.checksum = ActiveValue::Set(checksum);
 			active.last_seen_at = ActiveValue::Set(crate::timestamp::Timestamp::now());
+			if recipe.is_set() {
+				active.recipe = recipe;
+			}
 			active.update(db.conn()).await?;
 		} else {
+			let availability = sidecar_availability::ActiveModel {
+				content_uuid: ActiveValue::Set(*content_uuid),
+				kind: ActiveValue::Set(kind.as_str().to_string()),
+				variant: ActiveValue::Set(variant.as_str().to_string()),
+				device_uuid: ActiveValue::Set(
+					self.context.device_manager.current_device().await.id,
+				),
+				has: ActiveValue::Set(has),
+				size: ActiveValue::Set(size.map(|s| s as i64)),
+				checksum: ActiveValue::Set(checksum),
+				last_seen_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
+				recipe,
+				..Default::default()
+			};
 			availability.insert(db.conn()).await?;
 		}
 
@@ -736,8 +857,17 @@ impl SidecarManager {
 			.await?;
 
 		// Update availability
-		self.update_local_availability(library, content_uuid, kind, variant, false, None, None)
-			.await?;
+		self.update_local_availability(
+			library,
+			content_uuid,
+			kind,
+			variant,
+			false,
+			None,
+			None,
+			None,
+		)
+		.await?;
 
 		Ok(())
 	}
@@ -892,6 +1022,8 @@ pub enum SidecarResult {
 	Ready(PathBuf),
 	/// Sidecar is being generated
 	Pending,
+	/// No job makes this sidecar for this content, so asking again changes nothing
+	Unsupported,
 }
 
 /// Sidecar presence information

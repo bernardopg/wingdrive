@@ -7,7 +7,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::indexing::processor::ProcessorEntry,
+	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,10 @@ use uuid::Uuid;
 pub struct ProxyJob {
 	config: ProxyJobConfig,
 	state: ProxyState,
+	/// Entries to process (if None, process all videos). Last, because older
+	/// MessagePack checkpoints omit it.
+	#[serde(default)]
+	entry_ids: Option<Vec<Uuid>>,
 }
 
 impl ProxyJob {
@@ -28,6 +32,15 @@ impl ProxyJob {
 		Self {
 			config,
 			state: ProxyState::new(),
+			entry_ids: None,
+		}
+	}
+
+	/// Create a proxy job for specific entry IDs
+	pub fn for_entries(entry_ids: Vec<Uuid>, config: ProxyJobConfig) -> Self {
+		Self {
+			entry_ids: Some(entry_ids),
+			..Self::new(config)
 		}
 	}
 
@@ -46,11 +59,15 @@ impl ProxyJob {
 		let db = ctx.library_db();
 
 		// Query for video entries with content
-		let results = entry::Entity::find()
+		let mut query = entry::Entity::find()
 			.filter(entry::Column::Kind.eq(0)) // Files only
 			.join(JoinType::InnerJoin, entry::Relation::ContentIdentity.def())
 			.filter(content_identity::Column::KindId.eq(2)) // Video kind
-			.filter(content_identity::Column::Uuid.is_not_null())
+			.filter(content_identity::Column::Uuid.is_not_null());
+		if let Some(ids) = &self.entry_ids {
+			query = query.filter(entry::Column::Uuid.is_in(ids.clone()));
+		}
+		let results = query
 			.all(db)
 			.await
 			.map_err(|e| JobError::execution(format!("Database query failed: {}", e)))?;
@@ -86,6 +103,12 @@ impl Job for ProxyJob {
 impl DynJob for ProxyJob {
 	fn job_name(&self) -> &'static str {
 		Self::NAME
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let variants: Vec<_> = self.config.variants.iter().map(|v| &v.variant).collect();
+		let settings = (variants, self.config.regenerate);
+		request_key(&SidecarKind::Proxy, self.entry_ids.as_deref(), &settings)
 	}
 }
 
@@ -134,10 +157,18 @@ impl JobHandler for ProxyJob {
 			self.state.entries.len()
 		));
 
-		// Create processor instance
-		let processor = ProxyProcessor::new(ctx.library_arc())
-			.with_enabled(true) // Enable for job execution
-			.with_hardware_accel(self.config.use_hardware_accel);
+		// One processor per variant, enabled for job execution
+		let processors: Vec<_> = self
+			.config
+			.variants
+			.iter()
+			.map(|variant| {
+				ProxyProcessor::new(ctx.library_arc())
+					.with_variant(variant.clone())
+					.with_enabled(true)
+					.with_hardware_accel(self.config.use_hardware_accel)
+			})
+			.collect();
 
 		let total = self.state.entries.len();
 
@@ -171,8 +202,11 @@ impl JobHandler for ProxyJob {
 				mime_type: mime_type.clone(),
 			};
 
-			// Check if processor should run
-			if !processor.should_process(&proc_entry) {
+			// Check if the processors should run
+			if !processors
+				.iter()
+				.all(|processor| processor.should_process(&proc_entry))
+			{
 				self.state.processed += 1;
 				continue;
 			}
@@ -180,25 +214,29 @@ impl JobHandler for ProxyJob {
 			// Time the encoding
 			let start = std::time::Instant::now();
 
-			// Process entry using processor
-			match processor.process(ctx.library_db(), &proc_entry).await {
-				Ok(result) if result.success => {
+			let mut created = 0;
+			let mut failure = None;
+			for processor in &processors {
+				match processor.process(ctx.library_db(), &proc_entry).await {
+					Ok(result) if result.success => created += result.artifacts_created,
+					Ok(result) => failure = Some(result.error.unwrap_or_default()),
+					Err(e) => failure = Some(e.to_string()),
+				}
+			}
+			match failure {
+				None => {
 					let encoding_time = start.elapsed().as_secs();
 					self.state.total_encoding_time_secs += encoding_time;
 
 					ctx.log(format!(
 						"Generated {} proxy variants for {} in {}s",
-						result.artifacts_created,
+						created,
 						path.display(),
 						encoding_time
 					));
 					self.state.success_count += 1;
 				}
-				Ok(_) => {
-					warn!("Proxy generation failed for {}", path.display());
-					self.state.error_count += 1;
-				}
-				Err(e) => {
+				Some(e) => {
 					ctx.log(format!("ERROR: Proxy error for {}: {}", path.display(), e));
 					self.state.error_count += 1;
 				}

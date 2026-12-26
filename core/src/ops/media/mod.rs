@@ -36,3 +36,18 @@ pub use speech::{SpeechToTextJob, SpeechToTextProcessor};
 pub use thumbnail::ThumbnailJob;
 #[cfg(feature = "ffmpeg")]
 pub use thumbstrip::{ThumbstripJob, ThumbstripProcessor};
+
+/// Names the work of a job that makes one kind of sidecar for one file, for
+/// `DynJob::dedup_key`: a request that is dispatched twice runs once.
+///
+/// A job for many files has no key. Two of them can cover different files, and
+/// `SidecarManager::begin` already keeps them from making the same file twice.
+pub(crate) fn request_key(
+	kind: &crate::ops::sidecar::SidecarKind,
+	entry_ids: Option<&[uuid::Uuid]>,
+	settings: &dyn std::fmt::Debug,
+) -> Option<String> {
+	let [entry] = entry_ids? else { return None };
+	let recipe = crate::ops::sidecar::SidecarRecipe::for_kind(kind)?;
+	Some(format!("{entry} {recipe} {settings:?}"))
+}
