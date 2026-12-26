@@ -876,7 +876,7 @@ Corrected two source paths that moved. No code for nested locations was found in
 
 ## Evidence (2026-12-26)
 
-Merged in #821 at @821@. Checked on Linux.
+Merged in #821 at 850d9b65a. Checked on Linux.
 
 A folder has one entry per device, and a location points at it (`core/src/location/nesting.rs`). The innermost location that indexes a path decides its mode, exclusions and job policies, and handles its events. Removing a location removes only the entries that no other location needs. The design notes above are older than the code: the outer scan stops at the inner folder, and only the innermost watcher handles an event.
 
