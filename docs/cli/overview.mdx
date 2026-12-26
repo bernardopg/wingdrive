@@ -544,7 +544,8 @@ wing volume track <fingerprint> --name "USB"
 wing volume untrack <volume-id>
 wing volume eject <fingerprint>
 wing volume refresh
-wing volume speed-test <fingerprint>
+wing volume speed-test <fingerprint>         # Writes at most 10 MB, only when you run it
+wing volume set-class <volume-id> hdd       # ssd, hdd, network, virtual, or none for automatic
 wing volume index <fingerprint>
 
 wing job active
