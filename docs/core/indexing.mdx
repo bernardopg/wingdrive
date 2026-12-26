@@ -153,6 +153,8 @@ Changes are processed in batch transactions. Each batch inserts closure table ro
 
 The processing phase validates that the indexing path stays within location boundaries, preventing catastrophic cross-location deletion if watcher routing bugs send events for the wrong path.
 
+A scan does not enter the folder of a [nested location](/docs/core/locations#nested-locations). That location has scans of its own, with its own mode and exclusions, and the deletion sweep skips its entries.
+
 ### Phase 3: Aggregation
 **Used by: Persistent Only**
 

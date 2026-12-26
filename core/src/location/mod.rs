@@ -2,11 +2,15 @@
 
 pub mod backfill;
 pub mod manager;
+pub mod nesting;
 
 use crate::{
 	domain::addressing::WingPath,
 	infra::{
-		db::entities::{self, entry::EntryKind},
+		db::{
+			begin_write,
+			entities::{self, entry::EntryKind},
+		},
 		event::{Event, EventBus},
 		job::{handle::JobHandle, output::IndexedOutput, types::JobStatus},
 		sync::ChangeType,
@@ -18,7 +22,7 @@ use crate::{
 use sea_orm::{
 	ActiveModelTrait,
 	ActiveValue::{NotSet, Set},
-	ColumnTrait, EntityTrait, QueryFilter, TransactionTrait,
+	ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
@@ -133,6 +137,104 @@ pub enum LocationError {
 
 pub type LocationResult<T> = Result<T, LocationError>;
 
+/// The entry a new location points at.
+pub(crate) struct ClaimedRoot {
+	pub entry: entities::entry::Model,
+	pub created: bool,
+}
+
+impl ClaimedRoot {
+	fn change_type(&self) -> ChangeType {
+		match self.created {
+			true => ChangeType::Insert,
+			false => ChangeType::Update,
+		}
+	}
+}
+
+/// Finds the entry a new location points at, or creates it.
+///
+/// A folder has one entry per device. When an outer location already indexed it,
+/// the new location shares that entry with everything below it, tags included.
+/// Otherwise the entry starts without a parent, and the scan of an outer location
+/// joins it to its own tree when it reaches the folder.
+///
+/// Two locations may point at one folder only while at most one of them indexes
+/// it: a new library starts with shortcuts to the usual home folders in mode
+/// `none`, and adding one of those for real must work.
+pub(crate) async fn claim_root_entry<C: ConnectionTrait>(
+	db: &C,
+	device_id: i32,
+	name: &str,
+	path: &str,
+	index_mode: IndexMode,
+	inode: Option<u64>,
+	volume_id: Option<i32>,
+) -> LocationResult<ClaimedRoot> {
+	let taken = nesting::Roots::load(db, device_id)
+		.await?
+		.iter()
+		.any(|root| {
+			root.path() == std::path::Path::new(path)
+				&& (index_mode == IndexMode::None || root.indexes())
+		});
+	if taken {
+		return Err(LocationError::LocationExists { path: path.into() });
+	}
+
+	if let Some(entry) = nesting::folder_entry(db, device_id, path).await? {
+		info!("Location at {path} shares entry {} with another", entry.id);
+		if let (Some(volume_id), true) = (volume_id, index_mode != IndexMode::None) {
+			nesting::set_volume(db, entry.id, volume_id).await?;
+		}
+		let entry = entities::entry::Entity::find_by_id(entry.id)
+			.one(db)
+			.await?
+			.unwrap_or(entry);
+		return Ok(ClaimedRoot {
+			entry,
+			created: false,
+		});
+	}
+
+	let now = crate::timestamp::Timestamp::now();
+	let entry = entities::entry::ActiveModel {
+		uuid: Set(Some(Uuid::new_v4())),
+		name: Set(name.to_string()),
+		kind: Set(EntryKind::Directory as i32),
+		size: Set(0),
+		aggregate_size: Set(0),
+		child_count: Set(0),
+		file_count: Set(0),
+		created_at: Set(now),
+		modified_at: Set(now),
+		indexed_at: Set(Some(now)), // CRITICAL: Must be set for sync to work (enables StateChange emission)
+		inode: Set(inode.map(|i| i as i64)),
+		parent_id: Set(None),
+		volume_id: Set(volume_id),
+		..Default::default()
+	}
+	.insert(db)
+	.await?;
+	entities::entry_closure::ActiveModel {
+		ancestor_id: Set(entry.id),
+		descendant_id: Set(entry.id),
+		depth: Set(0),
+	}
+	.insert(db)
+	.await?;
+	entities::directory_paths::ActiveModel {
+		entry_id: Set(entry.id),
+		path: Set(path.to_string()),
+	}
+	.insert(db)
+	.await?;
+	Ok(ClaimedRoot {
+		entry,
+		created: true,
+	})
+}
+
 /// Create a new location and start indexing (simplified for tests - use LocationManager in production)
 pub async fn create_location(
 	library: Arc<Library>,
@@ -156,16 +258,6 @@ pub async fn create_location(
 		));
 	}
 
-	// Begin transaction to ensure atomicity
-	let txn = library
-		.db()
-		.conn()
-		.begin()
-		.await
-		.map_err(|e| LocationError::DatabaseError(e.to_string()))?;
-
-	// First, check if an entry already exists for this path
-	// We need to create a root entry for the location directory
 	let directory_name = args
 		.path
 		.file_name()
@@ -173,73 +265,20 @@ pub async fn create_location(
 		.unwrap_or("Unknown")
 		.to_string();
 
-	// Create entry for the location directory
-	let now = crate::timestamp::Timestamp::now();
-	let entry_model = entities::entry::ActiveModel {
-		uuid: Set(Some(Uuid::new_v4())),
-		name: Set(directory_name.clone()),
-		kind: Set(EntryKind::Directory as i32),
-		extension: Set(None),
-		metadata_id: Set(None),
-		content_id: Set(None),
-		size: Set(0),
-		aggregate_size: Set(0),
-		child_count: Set(0),
-		file_count: Set(0),
-		created_at: Set(now),
-		modified_at: Set(now),
-		accessed_at: Set(None),
-		indexed_at: Set(Some(now)), // CRITICAL: Must be set for sync to work (enables StateChange emission)
-		permissions: Set(None),
-		inode: Set(None),
-		parent_id: Set(None), // Location root has no parent
-		volume_id: Set(None), // Use LocationManager::add_location for volume detection
-		..Default::default()
-	};
-
-	let entry_record = entry_model
-		.insert(&txn)
+	let txn = begin_write(library.db().conn())
 		.await
 		.map_err(|e| LocationError::DatabaseError(e.to_string()))?;
-	let entry_id = entry_record.id;
-
-	// Add self-reference to closure table
-	let self_closure = entities::entry_closure::ActiveModel {
-		ancestor_id: Set(entry_id),
-		descendant_id: Set(entry_id),
-		depth: Set(0),
-		..Default::default()
-	};
-	self_closure
-		.insert(&txn)
-		.await
-		.map_err(|e| LocationError::DatabaseError(e.to_string()))?;
-
-	// Add to directory_paths table
-	let dir_path_entry = entities::directory_paths::ActiveModel {
-		entry_id: Set(entry_id),
-		path: Set(path_str.to_string()),
-		..Default::default()
-	};
-	dir_path_entry
-		.insert(&txn)
-		.await
-		.map_err(|e| LocationError::DatabaseError(e.to_string()))?;
-
-	// Check if a location already exists for this entry
-	let existing = entities::location::Entity::find()
-		.filter(entities::location::Column::EntryId.eq(entry_id))
-		.one(&txn)
-		.await
-		.map_err(|e| LocationError::DatabaseError(e.to_string()))?;
-
-	if existing.is_some() {
-		// Rollback transaction
-		txn.rollback()
-			.await
-			.map_err(|e| LocationError::DatabaseError(e.to_string()))?;
-		return Err(LocationError::LocationExists { path: args.path });
-	}
+	let root = claim_root_entry(
+		&txn,
+		device_id,
+		&directory_name,
+		path_str,
+		args.index_mode,
+		None,
+		None, // Use LocationManager::add_location for volume detection
+	)
+	.await?;
+	let entry_id = root.entry.id;
 
 	// Create location record
 	let location_id = Uuid::new_v4();
@@ -292,7 +331,7 @@ pub async fn create_location(
 	// arrived before its root entry. The root goes first so it syncs before
 	// its children and the location that points at it.
 	library
-		.sync_model_with_db(&entry_record, ChangeType::Insert, library.db().conn())
+		.sync_model_with_db(&root.entry, root.change_type(), library.db().conn())
 		.await
 		.map_err(|e| {
 			LocationError::DatabaseError(format!(
@@ -445,15 +484,7 @@ pub(crate) async fn monitor_indexing_job(
 
 			// Parse output to get statistics
 			if let Some(indexer_output) = output.as_indexed() {
-				// Update location stats
-				if let Err(e) = update_location_stats(
-					library.clone(),
-					location_db_id,
-					indexer_output.total_files,
-					indexer_output.total_bytes,
-				)
-				.await
-				{
+				if let Err(e) = refresh_location_totals(&library, location_uuid).await {
 					error!("Failed to update location stats: {}", e);
 				}
 
@@ -574,26 +605,32 @@ async fn update_location_scan_state(
 	Ok(())
 }
 
-/// Update location statistics
-async fn update_location_stats(
-	library: Arc<Library>,
-	location_id: i32,
-	file_count: u64,
-	total_size: u64,
-) -> LocationResult<()> {
-	let location = entities::location::Entity::find_by_id(location_id)
-		.one(library.db().conn())
-		.await?
-		.ok_or_else(|| LocationError::LocationNotFound { id: Uuid::nil() })?;
-
-	let uuid = location.uuid;
-	let mut active_location: entities::location::ActiveModel = location.into();
-	active_location.total_file_count = Set(file_count as i64);
-	active_location.total_byte_size = Set(total_size as i64);
-	active_location.updated_at = Set(crate::timestamp::Timestamp::now());
-
-	active_location.update(library.db().conn()).await?;
-	emit_location_changed(&library, uuid).await;
+/// Recounts a location after its scan, and the locations around it.
+///
+/// A scan does not enter the folders of nested locations, so its own counters
+/// miss their files. The entries hold all of them.
+async fn refresh_location_totals(library: &Library, location: Uuid) -> LocationResult<()> {
+	let db = library.db().conn();
+	let roots = nesting::Roots::beside(db, location).await?;
+	let Some(scanned) = roots.get(location) else {
+		return Err(LocationError::LocationNotFound { id: location });
+	};
+	for root in roots
+		.iter()
+		.filter(|root| scanned.path().starts_with(root.path()))
+	{
+		let (files, bytes) = nesting::totals(db, root.entry_id).await?;
+		entities::location::ActiveModel {
+			id: Set(root.id),
+			total_file_count: Set(files),
+			total_byte_size: Set(bytes),
+			updated_at: Set(crate::timestamp::Timestamp::now()),
+			..Default::default()
+		}
+		.update(db)
+		.await?;
+		emit_location_changed(library, root.uuid).await;
+	}
 	Ok(())
 }
 

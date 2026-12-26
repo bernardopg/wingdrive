@@ -10,6 +10,7 @@ use super::types::{ChangeType, EntryRef};
 use crate::context::CoreContext;
 use crate::infra::db::entities;
 use crate::infra::job::prelude::{JobContext, JobError, JobResult};
+use crate::location::nesting;
 use crate::ops::indexing::persistence::IndexPersistence;
 use crate::ops::indexing::state::{DirEntry, EntryKind};
 use anyhow::Result;
@@ -62,6 +63,9 @@ impl DatabaseAdapter {
 		let location_root_entry_id = location_record
 			.entry_id
 			.ok_or_else(|| anyhow::anyhow!("Location {} has no root entry", location_id))?;
+		// Files move between a nested location and the one around it, so paths are
+		// looked up in the whole tree they share.
+		let location_root_entry_id = nesting::tree_top(&db, location_root_entry_id).await?;
 
 		let volume_id = location_record.volume_id.ok_or_else(|| {
 			anyhow::anyhow!(
@@ -261,6 +265,33 @@ impl DatabaseAdapter {
 		}
 	}
 
+	/// Takes the folders other locations point at out of a tree that is about to be
+	/// deleted. Returns true when `entry` is one of them, which leaves nothing to
+	/// delete: only removing a location removes its folder.
+	async fn release_locations(&self, entry: &EntryRef) -> Result<bool> {
+		let Some(before) = entities::entry::Entity::find_by_id(entry.id)
+			.one(&self.db)
+			.await?
+		else {
+			return Ok(false);
+		};
+		let is_root = entities::location::Entity::find()
+			.filter(entities::location::Column::EntryId.eq(entry.id))
+			.one(&self.db)
+			.await?
+			.is_some();
+		if is_root {
+			self.shift_entry_totals(&before, -1).await;
+		}
+		let txn = crate::infra::db::begin_write(&self.db).await?;
+		let removal = nesting::release_roots(&txn, entry.id).await?;
+		txn.commit().await?;
+		if let Some(library) = self.context.get_library(self.library_id).await {
+			removal.sync(&library).await;
+		}
+		Ok(is_root)
+	}
+
 	/// Sends a content link made by the watcher to peers, in the order the indexing
 	/// job uses: the new mime type, then the content identity, then the entry that
 	/// points to it. An entry whose content identity a peer lacks waits there for
@@ -378,9 +409,7 @@ impl ChangeHandler for DatabaseAdapter {
 			state
 				.entry_id_cache
 				.insert(parent_path.to_path_buf(), parent_id);
-		} else if let Some(parent_id) =
-			DatabaseStorage::resolve_parent_id(&self.db, parent_path).await?
-		{
+		} else if let Some(parent_id) = self.resolve_directory_entry_id(parent_path).await? {
 			// Cache the parent ID for future lookups
 			state
 				.entry_id_cache
@@ -470,9 +499,7 @@ impl ChangeHandler for DatabaseAdapter {
 			state
 				.entry_id_cache
 				.insert(new_parent_path.to_path_buf(), parent_id);
-		} else if let Ok(Some(parent_id)) =
-			DatabaseStorage::resolve_parent_id(&self.db, new_parent_path).await
-		{
+		} else if let Ok(Some(parent_id)) = self.resolve_directory_entry_id(new_parent_path).await {
 			state
 				.entry_id_cache
 				.insert(new_parent_path.to_path_buf(), parent_id);
@@ -513,6 +540,9 @@ impl ChangeHandler for DatabaseAdapter {
 	}
 
 	async fn delete(&mut self, entry: &EntryRef) -> Result<()> {
+		if entry.is_directory() && self.release_locations(entry).await? {
+			return Ok(());
+		}
 		let mut to_delete_ids: Vec<i32> = vec![entry.id];
 
 		if let Ok(rows) = entities::entry_closure::Entity::find()

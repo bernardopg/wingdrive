@@ -41,13 +41,16 @@ where
 		.filter(entities::location::Column::DeviceId.eq(device.id))
 		.all(db)
 		.await?;
+	// Every row goes before the entries: a nested location that is still there
+	// would keep its part of the tree.
+	entities::location::Entity::delete_many()
+		.filter(entities::location::Column::DeviceId.eq(device.id))
+		.exec(db)
+		.await?;
 	for location in &locations {
 		if let Some(entry_id) = location.entry_id {
-			crate::ops::indexing::DatabaseStorage::delete_subtree_in_txn(entry_id, db).await?;
+			crate::location::nesting::remove_tree(db, entry_id).await?;
 		}
-		entities::location::Entity::delete_by_id(location.id)
-			.exec(db)
-			.await?;
 	}
 
 	let volumes = entities::volume::Entity::delete_many()

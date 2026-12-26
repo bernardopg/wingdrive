@@ -12,15 +12,18 @@
 
 use crate::{
 	infra::{
-		db::entities::{self, entry_closure},
+		db::{
+			begin_write,
+			entities::{self, entry_closure},
+		},
 		job::generic_progress::ToGenericProgress,
 		job::prelude::{JobContext, JobError, Progress},
 	},
 	ops::indexing::state::{IndexPhase, IndexerProgress, IndexerState, Phase},
 };
 use sea_orm::{
-	ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DbBackend, DbErr,
-	EntityTrait, FromQueryResult, QueryFilter, QueryOrder, Statement,
+	ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+	DbBackend, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, Statement,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -139,20 +142,9 @@ pub async fn run_aggregation_phase(
 		};
 		ctx.progress(Progress::generic(indexer_progress.to_generic_progress()));
 
-		match aggregator.aggregate_directory(&directory).await {
+		let directory_name = directory.name.clone();
+		match aggregator.store_totals(directory, root_entry_id).await {
 			Ok((aggregate_size, child_count, file_count)) => {
-				let directory_name = directory.name.clone();
-				let mut active_dir: entities::entry::ActiveModel = directory.into();
-				active_dir.aggregate_size = Set(aggregate_size);
-				active_dir.child_count = Set(child_count);
-				active_dir.file_count = Set(file_count);
-				// Bump indexed_at so sync picks up aggregate changes.
-				active_dir.indexed_at = Set(Some(crate::timestamp::Timestamp::now()));
-
-				active_dir.update(ctx.library_db()).await.map_err(|e| {
-					JobError::execution(format!("Failed to update directory aggregates: {}", e))
-				})?;
-
 				ctx.log(format!(
 					"Aggregated {}: {} bytes, {} children, {} files",
 					directory_name, aggregate_size, child_count, file_count
@@ -161,7 +153,7 @@ pub async fn run_aggregation_phase(
 			Err(e) => {
 				ctx.add_non_critical_error(format!(
 					"Failed to aggregate directory {}: {}",
-					directory.name, e
+					directory_name, e
 				));
 			}
 		}
@@ -200,6 +192,54 @@ impl DirectoryAggregator {
 			.unwrap_or_default()
 	}
 
+	/// Computes the totals of a directory and saves them.
+	///
+	/// Reading the children and writing the sum is one step, because the scan of a
+	/// nested location adds its own totals to the same folders. That is what the
+	/// scanned root does here: the folders above it belong to an outer location,
+	/// which may not scan again for hours.
+	async fn store_totals(
+		&self,
+		directory: entities::entry::Model,
+		scanned_root: i32,
+	) -> Result<(i64, i32, i32), DbErr> {
+		let txn = begin_write(&self.db).await?;
+		let (aggregate_size, child_count, file_count) =
+			self.aggregate_directory(&txn, &directory).await?;
+		let now = crate::timestamp::Timestamp::now();
+		if directory.id == scanned_root {
+			txn.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"UPDATE entries AS above
+				 SET aggregate_size = above.aggregate_size + ?1 - root.aggregate_size,
+				     file_count = above.file_count + ?2 - root.file_count, indexed_at = ?3
+				 FROM entries root JOIN entry_closure c ON c.descendant_id = root.id AND c.depth > 0
+				 WHERE root.id = ?4 AND above.id = c.ancestor_id
+				   AND (root.aggregate_size <> ?1 OR root.file_count <> ?2)",
+				[
+					aggregate_size.into(),
+					file_count.into(),
+					now.into(),
+					scanned_root.into(),
+				],
+			))
+			.await?;
+		}
+		entities::entry::ActiveModel {
+			id: Set(directory.id),
+			aggregate_size: Set(aggregate_size),
+			child_count: Set(child_count),
+			file_count: Set(file_count),
+			// Bump indexed_at so sync picks up aggregate changes.
+			indexed_at: Set(Some(now)),
+			..Default::default()
+		}
+		.update(&txn)
+		.await?;
+		txn.commit().await?;
+		Ok((aggregate_size, child_count, file_count))
+	}
+
 	/// Computes aggregate values by summing direct children only.
 	///
 	/// Files contribute their size directly. Subdirectories contribute their already-computed
@@ -210,13 +250,14 @@ impl DirectoryAggregator {
 	/// links add are subtracted. Stored child totals already had their own overcount removed,
 	/// so it is added back before the parent's overcount, which covers links that
 	/// span sibling subtrees, is subtracted once.
-	async fn aggregate_directory(
+	async fn aggregate_directory<C: ConnectionTrait>(
 		&self,
+		db: &C,
 		directory: &entities::entry::Model,
 	) -> Result<(i64, i32, i32), DbErr> {
 		let children = entities::entry::Entity::find()
 			.filter(entities::entry::Column::ParentId.eq(directory.id))
-			.all(&self.db)
+			.all(db)
 			.await?;
 
 		let mut aggregate_size = 0i64;
@@ -396,20 +437,9 @@ pub async fn migrate_directory_sizes(db: &DatabaseConnection) -> Result<(), DbEr
 		let aggregator = DirectoryAggregator::new(db.clone(), overcounts);
 
 		for directory in directories {
-			match aggregator.aggregate_directory(&directory).await {
-				Ok((aggregate_size, child_count, file_count)) => {
-					let mut active_dir: entities::entry::ActiveModel = directory.into();
-					active_dir.aggregate_size = Set(aggregate_size);
-					active_dir.child_count = Set(child_count);
-					active_dir.file_count = Set(file_count);
-					// Bump indexed_at so sync picks up aggregate changes.
-					active_dir.indexed_at = Set(Some(crate::timestamp::Timestamp::now()));
-
-					active_dir.update(db).await?;
-				}
-				Err(e) => {
-					tracing::warn!("Failed to aggregate directory {}: {}", directory.name, e);
-				}
+			let name = directory.name.clone();
+			if let Err(e) = aggregator.store_totals(directory, root_entry_id).await {
+				tracing::warn!("Failed to aggregate directory {}: {}", name, e);
 			}
 		}
 	}

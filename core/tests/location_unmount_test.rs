@@ -528,6 +528,140 @@ async fn a_disk_inside_a_location_keeps_its_entries_while_it_is_away() -> Result
 	harness.shutdown().await
 }
 
+/// A location on its own disk, inside a location on the system disk (INDEX-008). The outer
+/// one never judges the entries of the inner one, and neither loses anything while the disk
+/// is away, whatever is left of its mount point.
+#[tokio::test]
+async fn a_location_on_its_own_disk_inside_another_survives_an_unmount() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let dir = tempfile::tempdir()?;
+	let root = dir.path().canonicalize()?.join("location");
+	write(&root, &["here.txt", "gone/a.txt"])?;
+	let mount_point = root.join("disk");
+	std::fs::create_dir(&mount_point)?;
+	let harness = harness("nested_location_disk").await?;
+	// The outer location only knows the empty mount point.
+	let outer = index(&harness, &root).await?;
+	let disk = Disk::at(dir, mount_point.clone())?;
+	write(&mount_point, &FILES)?;
+	harness.core.volumes.refresh_volumes().await?;
+	let inner = index(&harness, &mount_point).await?;
+	let db = harness.library.db().conn();
+	assert_eq!(count(db, DUPLICATES).await?, 0);
+	let one = entry::Entity::find()
+		.filter(entry::Column::Name.eq("one"))
+		.one(db)
+		.await?
+		.context("one.txt is not indexed")?;
+	tag(&harness, one.id).await?;
+	let tags = "SELECT COUNT(*) FROM user_metadata_tag t
+		JOIN user_metadata m ON m.id=t.user_metadata_id
+		JOIN entries e ON e.uuid=m.entry_uuid WHERE e.name='one'";
+	let before = entries(db).await?;
+	let attached = "SELECT COUNT(*) FROM entry_closure c JOIN directory_paths p
+		ON p.entry_id=c.descendant_id WHERE c.depth=1 AND p.path LIKE '%/location/disk'";
+
+	disk.unmount()?;
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, inner.uuid, &before).await?;
+	reindex(&harness.library, outer.uuid, &root).await?;
+	// A scan of the folder by the outer location is handed to the inner one, which refuses.
+	let handed = reindex(&harness.library, outer.uuid, &mount_point).await;
+	assert!(handed.is_err(), "scanned the empty mount point");
+	assert_kept(db, inner.uuid, &before).await?;
+	assert!(!is_available(db, inner.uuid).await?);
+	assert!(is_available(db, outer.uuid).await?);
+
+	// Automounters remove the mount point, too.
+	std::fs::remove_dir(&mount_point)?;
+	tokio::time::sleep(REACT).await;
+	reindex(&harness.library, outer.uuid, &root).await?;
+	assert_kept(db, inner.uuid, &before).await?;
+	assert_eq!(count(db, attached).await?, 1, "the inner tree was detached");
+	assert_eq!(count(db, tags).await?, 1);
+
+	// The outer location goes on.
+	std::fs::remove_dir_all(root.join("gone"))?;
+	write(&root, &["new.txt"])?;
+	eventually("the outer location to follow the system disk", || async {
+		Ok(has_entry(db, "new").await? && !has_entry(db, "gone").await?)
+	})
+	.await?;
+
+	disk.edit_elsewhere(|path| {
+		write(path, &["album/added.txt"])?;
+		Ok(std::fs::remove_file(path.join("album/two.txt"))?)
+	})?;
+	std::fs::create_dir_all(&mount_point)?;
+	disk.mount()?;
+	eventually("the inner location to catch up", || async {
+		Ok(has_entry(db, "added").await? && !has_entry(db, "two").await?)
+	})
+	.await?;
+	watched(&harness, &mount_point, true).await?;
+	write(&mount_point, &["album/live.txt"])?;
+	write(&root, &["outside.txt"])?;
+	eventually("both locations to be watched", || async {
+		Ok(has_entry(db, "live").await? && has_entry(db, "outside").await?)
+	})
+	.await?;
+	assert_eq!(count(db, DUPLICATES).await?, 0);
+	assert_eq!(count(db, tags).await?, 1);
+	harness.shutdown().await
+}
+
+/// Folders with more than one entry.
+const DUPLICATES: &str =
+	"SELECT COUNT(*) FROM (SELECT path FROM directory_paths GROUP BY path HAVING COUNT(*)>1)";
+
+/// The inner location is removed while its disk is away. Its entries stay with the outer
+/// one, which must not take the empty folder for deleted files.
+#[tokio::test]
+async fn an_outer_location_takes_over_the_entries_of_a_disk_that_is_away() -> Result<()> {
+	use wing_core::ops::locations::remove::action::{LocationRemoveAction, LocationRemoveInput};
+
+	if !can_mount() {
+		return Ok(());
+	}
+	let dir = tempfile::tempdir()?;
+	let root = dir.path().canonicalize()?.join("location");
+	write(&root, &["here.txt"])?;
+	let mount_point = root.join("disk");
+	std::fs::create_dir(&mount_point)?;
+	let harness = harness("nested_location_handover").await?;
+	let outer = index(&harness, &root).await?;
+	let disk = Disk::at(dir, mount_point.clone())?;
+	write(&mount_point, &FILES)?;
+	harness.core.volumes.refresh_volumes().await?;
+	let inner = index(&harness, &mount_point).await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+
+	disk.unmount()?;
+	tokio::time::sleep(REACT).await;
+	let input = LocationRemoveInput {
+		location_id: inner.uuid,
+	};
+	LocationRemoveAction::new(input)
+		.execute(harness.library.clone(), harness.core.context.clone())
+		.await?;
+	assert!(find_location(db, inner.uuid).await?.is_none());
+	tokio::time::sleep(REACT).await;
+	reindex(&harness.library, outer.uuid, &root).await?;
+	reindex(&harness.library, outer.uuid, &mount_point).await?;
+	let kept = entries(db).await?;
+	assert_eq!(kept, before, "entries of the disk were deleted");
+
+	disk.edit_elsewhere(|path| write(path, &["album/added.txt"]))?;
+	disk.mount()?;
+	eventually("the outer location to catch up", || has_entry(db, "added")).await?;
+	write(&mount_point, &["album/live.txt"])?;
+	eventually("the disk to be watched again", || has_entry(db, "live")).await?;
+	harness.shutdown().await
+}
+
 /// A disk pulled out while mounted: the mount is still there and every read fails.
 #[tokio::test]
 async fn a_disk_that_fails_to_read_deletes_nothing() -> Result<()> {

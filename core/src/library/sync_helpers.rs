@@ -276,6 +276,15 @@ impl Library {
 			.await
 	}
 
+	/// Announces entries that are already deleted from the database.
+	pub(crate) async fn sync_deleted_entries(&self, uuids: Vec<Uuid>) -> Result<()> {
+		self.sync_device_owned_deletions(
+			crate::infra::db::entities::entry::Model::SYNC_MODEL,
+			uuids,
+		)
+		.await
+	}
+
 	// ============ Internal Helpers ============
 
 	/// Announce deleted device-owned records to peers.

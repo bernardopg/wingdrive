@@ -6,6 +6,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
+	location::nesting,
 	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -293,10 +294,13 @@ impl SpeechToTextJob {
 		}
 
 		// Batch mode - discover all eligible entries
-		let entries = entry::Entity::find()
+		let mut entries = entry::Entity::find()
 			.filter(entry::Column::ContentId.is_not_null())
 			.all(db)
 			.await?;
+		if let Some(location_id) = self.config.location_id {
+			nesting::keep_own_entries(db, location_id, &mut entries).await?;
+		}
 
 		ctx.log(format!("Found {} entries with content", entries.len()));
 

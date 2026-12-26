@@ -482,7 +482,11 @@ impl ServiceCoordinator {
 			.await
 			.filter(|w| w.is_running())
 		{
-			let registered = watcher.watched_locations().await.iter().any(|m| m.id == id);
+			let watched = watcher.watched_locations().await;
+			let watched = watched.iter().find(|m| m.id == id);
+			let registered = watched.is_some();
+			// A scan can find the folder of a location at a new path.
+			let restart = restart || watched.map(|m| &m.root_path) != path.as_ref();
 			let available = there && enabled && cfg.watcher_enabled;
 			if registered && (!available || restart) {
 				watcher.unwatch_location(id).await?;

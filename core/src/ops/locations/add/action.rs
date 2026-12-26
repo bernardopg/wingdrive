@@ -9,7 +9,7 @@ use crate::{
 		LibraryAction,
 	},
 	infra::db::entities,
-	location::manager::LocationManager,
+	location::{manager::LocationManager, LocationError},
 	ops::indexing::IndexMode,
 };
 use async_trait::async_trait;
@@ -111,6 +111,8 @@ impl LibraryAction for LocationAddAction {
 			.job_policies
 			.as_ref()
 			.and_then(|jp| serde_json::to_string(jp).ok());
+		let rules =
+			crate::domain::location::JobPolicies::indexing_rules(job_policies_json.as_deref());
 
 		let (location_id, job_id_string) = location_manager
 			.add_location(
@@ -124,7 +126,13 @@ impl LibraryAction for LocationAddAction {
 				&context.volume_manager,
 			)
 			.await
-			.map_err(|e| ActionError::Internal(e.to_string()))?;
+			.map_err(|e| match e {
+				LocationError::LocationExists { .. } => ActionError::Validation {
+					field: "path".to_string(),
+					message: e.to_string(),
+				},
+				e => ActionError::Internal(e.to_string()),
+			})?;
 
 		// Register the new location with the filesystem watcher so changes
 		// (creates, deletes, renames) are detected in real-time.
@@ -142,7 +150,10 @@ impl LibraryAction for LocationAddAction {
 					id: location_id,
 					library_id: library.id(),
 					root_path,
-					rule_toggles: library.config().await.settings.indexer.into(),
+					rule_toggles: match rules {
+						Some(rules) => rules,
+						None => library.config().await.settings.indexer.into(),
+					},
 				};
 				if let Err(e) = fs_watcher.watch_location(meta).await {
 					tracing::warn!("Failed to register location with watcher: {}", e);
@@ -258,9 +269,6 @@ impl LibraryAction for LocationAddAction {
 				});
 			}
 		}
-
-		// Check for duplicate locations
-		// TODO: Implement proper duplicate detection for both Physical and Cloud paths
 
 		Ok(crate::infra::action::ValidationResult::Success { metadata: None })
 	}

@@ -3,8 +3,14 @@
 use super::output::LocationRemoveOutput;
 use crate::{
 	context::CoreContext,
+	domain::addressing::WingPath,
 	infra::action::{error::ActionError, LibraryAction},
-	location::manager::LocationManager,
+	library::Library,
+	location::{
+		manager::LocationManager,
+		nesting::{Root, Roots},
+	},
+	ops::indexing::IndexerJob,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -68,19 +74,53 @@ impl LibraryAction for LocationRemoveAction {
 			);
 		}
 
+		// The outer location, if one takes the folder over, is found by path.
+		let roots = Roots::beside(library.db().conn(), self.input.location_id)
+			.await
+			.map_err(ActionError::SeaOrm)?;
 		let location_manager = LocationManager::new(context.events.as_ref().clone());
-		location_manager
+		let kept = location_manager
 			.remove_location(&library, self.input.location_id)
 			.await
 			.map_err(|e| ActionError::Internal(e.to_string()))?;
 
 		library.recovery.remove_worker(self.input.location_id).await;
+		let removed = roots.get(self.input.location_id);
+		if let Some(removed) = removed.filter(|removed| kept && removed.indexes()) {
+			if let Err(e) = take_over(&library, &roots, removed).await {
+				tracing::warn!(
+					"Failed to rescan {} for its outer location: {e}",
+					removed.path
+				);
+			}
+		}
 		Ok(LocationRemoveOutput::new(self.input.location_id, None))
 	}
 
 	fn action_kind(&self) -> &'static str {
 		"locations.remove"
 	}
+}
+
+/// Scans the folder of a removed location for the one around it, whose mode and
+/// exclusions apply there from now on.
+async fn take_over(library: &Library, roots: &Roots, removed: &Root) -> anyhow::Result<()> {
+	let Some(outer) = roots
+		.iter()
+		.filter(|root| root.id != removed.id && root.indexes())
+		.filter(|root| removed.path().starts_with(root.path()))
+		.max_by_key(|root| root.path().components().count())
+	else {
+		return Ok(());
+	};
+	let mut job = IndexerJob::from_location(
+		outer.uuid,
+		WingPath::local(removed.path().to_path_buf()),
+		outer.mode(),
+	);
+	job.config.rule_toggles = outer.rules(library).await;
+	library.jobs().dispatch(job).await?;
+	Ok(())
 }
 
 // Register action

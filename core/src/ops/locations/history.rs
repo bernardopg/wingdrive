@@ -17,6 +17,7 @@ use crate::{
 		query::{LibraryQuery, QueryError, QueryResult},
 	},
 	library::Library,
+	location::nesting::Boundaries,
 	ops::indexing::rules::exclusions,
 	service::stale,
 };
@@ -109,6 +110,8 @@ async fn review(
 		"Scan in progress"
 	);
 	let set = exclusions(patterns)?;
+	// Nested locations have exclusions of their own; these do not remove their files.
+	let nested = Boundaries::load(library.db().conn(), loc.uuid, &root).await?;
 	let mut digest = blake3::Hasher::new();
 	digest.update(&serde_json::to_vec(&(
 		loc.uuid,
@@ -142,6 +145,9 @@ async fn review(
 				Some(ext) => format!("{}.{ext}", row.name),
 				None => row.name,
 			});
+			if nested.hide(&path) {
+				continue;
+			}
 			let relative = path.strip_prefix(&root)?;
 			if relative
 				.ancestors()

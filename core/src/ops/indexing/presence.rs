@@ -109,6 +109,11 @@ impl Presence {
 				.into());
 			}
 			missing = indexed.map(|disks| disks.nested).unwrap_or_default();
+			for disk in inner_disks(library.db().conn(), location, root).await? {
+				if !missing.iter().any(|known| known.point == disk.point) {
+					missing.push(disk);
+				}
+			}
 			missing.retain(|disk| !seen.nested.iter().any(|(_, seen)| disk.is(seen)));
 		}
 		Ok(Self {
@@ -229,6 +234,38 @@ async fn expected(db: &DatabaseConnection, location: Uuid) -> Result<Expected> {
 	.one(db)
 	.await?
 	.context("Location not found")
+}
+
+/// Disks inside `root` that the locations nested there were indexed from.
+///
+/// The scan of the outer location stops at a nested one, so it may never have seen its disk.
+async fn inner_disks(db: &DatabaseConnection, location: Uuid, root: &Path) -> Result<Vec<Disk>> {
+	let rows = db
+		.query_all_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"SELECT dp.path, w.mounts FROM locations l
+			 JOIN location_watcher_state w ON w.location_id=l.id
+			 JOIN directory_paths dp ON dp.entry_id=l.entry_id
+			 WHERE w.mounts IS NOT NULL AND l.index_mode<>'none'
+			 AND l.device_id=(SELECT device_id FROM locations WHERE uuid=?)",
+			[location.into()],
+		))
+		.await?;
+	let mut disks = Vec::new();
+	for row in rows {
+		let path: String = row.try_get("", "path")?;
+		if Path::new(&path) == root || !Path::new(&path).starts_with(root) {
+			continue;
+		}
+		let mounts: String = row.try_get("", "mounts")?;
+		if let Ok(inner) = serde_json::from_str::<IndexedDisks>(&mounts) {
+			disks.push(inner.root);
+			disks.extend(inner.nested);
+		}
+	}
+	// A nested folder on the disk of the outer location adds nothing.
+	disks.retain(|disk| disk.point != root && disk.point.starts_with(root));
+	Ok(disks)
 }
 
 /// Why the disk that holds `root` now is not the one its index came from.

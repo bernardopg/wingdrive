@@ -8,6 +8,7 @@ use crate::{
 		job::{handle::JobHandle, types::JobId},
 	},
 	library::Library,
+	location::nesting::Roots,
 	ops::{
 		files::copy::{
 			action::FileConflictResolution,
@@ -369,20 +370,26 @@ impl FileSyncService {
 		let Some(location) = &destination.location else {
 			return Ok(());
 		};
-		let config = IndexerJobConfig::new(
+		// A scan stops at nested locations, and the sync wrote into those too.
+		let roots = Roots::beside(self.library.db().conn(), location.uuid).await?;
+		let nested = roots
+			.below(&destination.path)
+			.map(|root| (root.uuid, root.path().to_path_buf(), root.mode()));
+		let own = (
 			location.uuid,
-			WingPath::local(destination.path.clone()),
+			destination.path.clone(),
 			index_mode(&location.index_mode),
 		);
-		self.library
-			.jobs()
-			.dispatch(IndexerJob::new(config))
-			.await?
-			.wait()
-			.await
-			.map_err(|e| {
-				anyhow::anyhow!("reindexing {} failed: {e}", destination.path.display())
-			})?;
+		for (location, path, mode) in std::iter::once(own).chain(nested) {
+			let config = IndexerJobConfig::new(location, WingPath::local(path.clone()), mode);
+			self.library
+				.jobs()
+				.dispatch(IndexerJob::new(config))
+				.await?
+				.wait()
+				.await
+				.map_err(|e| anyhow::anyhow!("reindexing {} failed: {e}", path.display()))?;
+		}
 		Ok(())
 	}
 
