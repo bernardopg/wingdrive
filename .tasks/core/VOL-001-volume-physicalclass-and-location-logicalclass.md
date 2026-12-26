@@ -41,7 +41,7 @@ Implement the `PhysicalClass` for Volumes and `LogicalClass` for Locations. This
 
 ## Evidence (2026-12-26)
 
-Merged in #814 at MERGE814. Checked at b46643c7c on Linux (Ubuntu 24.04).
+Merged in #814 at d09ca5d11. Checked at b46643c7c on Linux (Ubuntu 24.04).
 
 | Item | Proof |
 |---|---|
