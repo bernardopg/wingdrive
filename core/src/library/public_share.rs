@@ -656,6 +656,13 @@ mod tests {
 			refusal(&records, &row, at(1)).await,
 			Some(Refusal::Restored)
 		);
+
+		// A key store that is closed is not one that forgot.
+		manager.close().await.unwrap();
+		assert!(matches!(
+			decide(&records, &row, at(1)).await,
+			Err(PublicShareError::KeyStore(KeyManagerError::Closed))
+		));
 	}
 
 	#[tokio::test]
