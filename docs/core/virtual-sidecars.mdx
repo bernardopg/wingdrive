@@ -76,6 +76,14 @@ The VSS uses two tables in the WingDrive database:
 - Devices exchange availability information
 - Missing sidecars can be transferred from peers instead of regenerating
 
+### Pending sidecars
+
+`SidecarManager::get_or_enqueue` returns `Pending` until the file exists on this device. You can always ask again. If no live job is working on the sidecar, because the last one was cancelled, failed or belonged to a daemon that has restarted, the call starts a new one. A row that says "ready" for a file that is not on this device counts as missing.
+
+`SidecarManager::get_presence` reports `local: false` and no path for a sidecar that only peers have, with the IDs of those devices.
+
+Video proxies are encoded in a scratch folder and moved to their final path when they are complete, so a file at the final path is always whole. Cancelling the job stops the encoder.
+
 ## Current Implementation Status
 
 The VSS is partially implemented. Here is a summary of the current status:
@@ -84,11 +92,12 @@ The VSS is partially implemented. Here is a summary of the current status:
   - The core `SidecarManager` service.
   - Filesystem layout and path generation.
   - Database schema and queries for `sidecars` and `sidecar_availability`.
-  - Enqueueing of sidecar generation jobs.
+  - Enqueueing of sidecar generation, with a job for thumbnails. See [Pending sidecars](#pending-sidecars).
   - A `bootstrap_scan` function to synchronize the database with the filesystem.
   - Reference sidecars, which allow tracking files as sidecars without moving them.
 - **To-Do:**
-  - **Job Dispatch and Execution:** The system for actually executing the generation jobs is not yet implemented. This is the most critical missing piece.
+  - **Generation on request:** Only thumbnails start a job when a sidecar is requested. Proxies, transcripts, OCR text and embeddings come from their own jobs or are not generated yet.
+  - **Resolution of `sidecar://` addresses:** File operations refuse them, and nothing transfers a sidecar from a peer.
   - **Filesystem Watcher:** A watcher for the `sidecars` directory is needed for real-time updates.
   - **Checksumming:** Checksumming of sidecar files for integrity verification is not yet implemented.
 
