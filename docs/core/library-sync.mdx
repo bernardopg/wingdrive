@@ -539,7 +539,8 @@ A check compares both copies too, so an old library opens nothing while it is of
 - Another device serves a grant until it learns about the revocation. A peer that was away gets it with the next catch-up. If its clock or that of the revoking device was behind, it gets it with the full reconciliation, at most seven days later.
 - A copy of the whole computer, or of the data folder together with the library, brings both memories back in time. Offline nothing can tell. A peer that knows about the revocation ends the grant when it syncs.
 - If every device that knew about a revocation is lost or was put back in time, it is lost too.
-- A device cannot tell the right time. If its clock is set back to a moment after its last check of a grant, the grant lasts that much longer. If the clock is behind the last check, or behind the creation of the grant, by more than five minutes, every grant with an expiry is refused until the clock is right.
+- A device cannot tell the right time. If its clock is set back to a moment after its last check of a grant, the grant lasts that much longer. If the clock is more than five minutes behind the last check or the creation of a grant with an expiry, that grant is refused until the clock is right.
+- A clock that jumps ahead for a moment ends each grant whose expiry it passes, if the device checks it then. This holds on that device only.
 - A member device runs its own code. Nothing here stops a modified one from serving a grant.
 
 Run `cargo test -p wing-core --test public_share_test -- --test-threads=1` to check the rules.
