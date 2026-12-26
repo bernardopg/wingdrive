@@ -96,7 +96,7 @@ Each library has a policy for content that leaves it. A password does not decide
 | --- | --- |
 | `off` | Nothing leaves this device |
 | `paired_devices` | Copies and moves to paired devices, Wingdrop, files that paired devices read, library sync, job progress |
-| `unrestricted` | Also cloud services and unencrypted exports |
+| `unrestricted` | Also cloud services, unencrypted exports and public links |
 
 Until you choose a policy, a protected library uses `off` and any other library uses `unrestricted`.
 
@@ -129,6 +129,7 @@ The core checks the policy at each of these points. A client cannot skip the che
 | Library list, state and joining for paired devices | `paired_devices` | The library message handler. The library is not listed |
 | Job progress on paired devices | `paired_devices` | Before an event is forwarded |
 | Upload to a cloud volume (`files.copy`) | `unrestricted` | The action and the job |
+| Creating a public share grant, and each check of one | `unrestricted` | `PublicShares::create` and `PublicShares::check` in the core. No operation or route uses them yet |
 | Cloud folder sync that uploads (`cloud_sync.*`) | `unrestricted` | The action and each run |
 | Google Photos upload | `unrestricted` | The action and the job |
 | Backup with previews (`libraries.export`), protected libraries | `unrestricted` | The action |
@@ -210,6 +211,7 @@ SQLite writes each database copy from one read transaction. The copy of a protec
 | `library.db`: files, content identities, tags, locations, devices, search vectors | Always | Same rows and UUIDs |
 | `jobs.db`: job queue and history | Always | Same history. Interrupted jobs do not start by themselves |
 | `sync.db`: changes for paired devices | When the library has one | Kept. Devices must be paired again |
+| `library.db`: [public share grants](/docs/core/library-sync#public-share-grants), without any token or password key | Always | On the same device, revocations and expiries made after the backup still count. On another device every grant ends |
 | `archive/registry.db` and each source's `data.db` | When the library has them | Kept. Source embeddings and adapters are not |
 | `library.json`: name, settings, statistics | Always, as plain text | Kept |
 | `sidecars/`, `thumbnails/` | With `--thumbnails`, not encrypted. A protected library needs the `unrestricted` [sharing policy](#sharing-policy) | Without them, run the thumbnail job again |
