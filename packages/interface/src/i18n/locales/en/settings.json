@@ -363,7 +363,29 @@
 		"systemVolumes": "System Volumes",
 		"systemVolumesHint": "Track internal drives when the library opens",
 		"externalVolumes": "External Volumes",
-		"externalVolumesHint": "Automatically track external drives when connected"
+		"externalVolumesHint": "Automatically track external drives when connected",
+		"sharing": {
+			"title": "Sharing",
+			"description": "Where this library may send its content.",
+			"notChosen": "This library has a password, so it shares nothing until you choose a policy.",
+			"off": "Off",
+			"offHint": "Nothing leaves this device: no copies to other devices, no Wingdrop, no library sync, no cloud uploads.",
+			"pairedDevices": "Paired devices",
+			"pairedDevicesHint": "Copies, Wingdrop and library sync work with devices you paired. Cloud uploads and unencrypted exports are refused.",
+			"unrestricted": "Unrestricted",
+			"unrestrictedHint": "Paired devices, cloud services and unencrypted exports are all allowed.",
+			"protection": "Protection",
+			"atRest": "Encrypted on disk",
+			"atRestHint": "The databases need the library password. Original files and previews are not encrypted.",
+			"notAtRestHint": "This library has no password. Anyone who can read its folder can read its databases.",
+			"yes": "Yes",
+			"no": "No",
+			"unlocked": "Unlocked in this session",
+			"unlockedHint": "Every app connected to WingDrive on this device can use the library until you lock it or restart.",
+			"lock": "Lock now",
+			"locked": "{{name}} is locked. Open it with its password to use it again.",
+			"lockFailed": "Could not lock the library: {{error}}"
+		}
 	},
 	"indexer": {
 		"description": "Configure what files are indexed in your library.",

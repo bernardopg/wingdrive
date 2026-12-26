@@ -11,6 +11,7 @@ import {
 	dialogManager,
 	Input,
 	Label,
+	toast,
 	useDialog
 } from '@wingdrive/primitives';
 import {
@@ -220,6 +221,13 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 			// Call the callback if provided
 			if (props.onLibraryCreated) {
 				props.onLibraryCreated(result.library_id);
+			}
+
+			// Said once at every unlock until the owner chooses, also for a library
+			// that an older version created and let share everything.
+			const protection = 'protection' in result ? result.protection : null;
+			if (protection?.encrypted_at_rest && !protection.sharing_chosen) {
+				toast.info(t('createLibrary.sharingOff', {name: result.name}));
 			}
 
 			if (opening || alreadyReceived) {
