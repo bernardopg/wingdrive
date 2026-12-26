@@ -55,8 +55,16 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/recipe"
           docker buildx create --use --driver docker-container
-          docker buildx build --progress plain --build-arg TARGET="$TARGET" --build-arg OS_IPHONE=0 \
-            --build-arg VERSION="$VERSION" -o . .
+          # The recipe downloads from about ten hosts, and one that is briefly away fails the build.
+          # The builder keeps the finished layers, so another attempt continues from there.
+          built=
+          for attempt in 1 2 3; do
+            if docker buildx build --progress plain --build-arg TARGET="$TARGET" --build-arg OS_IPHONE=0 \
+              --build-arg VERSION="$VERSION" -o . .; then built=1; break; fi
+            echo "::warning::Attempt $attempt failed"
+            sleep 60
+          done
+          test -n "$built"
           mkdir -p "$GITHUB_WORKSPACE/dist"
           mv out/src.tar.xz "$GITHUB_WORKSPACE/dist/native-deps-$TARGET-src.tar.xz"
           XZ_OPT='-T0 -7' tar -cJf "$GITHUB_WORKSPACE/dist/native-deps-$TARGET.tar.xz" -C out .
