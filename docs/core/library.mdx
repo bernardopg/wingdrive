@@ -3,7 +3,7 @@ title: Library
 sidebarTitle: Library
 ---
 
-Libraries are self-contained directories that store all your data, metadata, and thumbnails in one place. Each library lives in a single folder with a `.winglibrary` extension. You can move libraries between machines, back them up to external drives, or share them with others by copying the directory. When you open a library, WingDrive loads its database and configuration into memory and locks it to prevent corruption from concurrent access.
+Libraries are self-contained directories that store all your data, metadata, and thumbnails in one place. Each library lives in a single folder with a `.winglibrary` extension. You can move a closed library between machines, and [back up](#backup-and-restore) one that is open. When you open a library, WingDrive loads its database and configuration into memory and locks it to prevent corruption from concurrent access.
 
 ## Structure
 
@@ -86,7 +86,62 @@ The `library.json` file stores all library settings:
 
 ## Portability
 
-Self-contained libraries work immediately after copying to a new location with zero configuration. Copy the entire folder to create a complete backup. Store libraries on external drives, network shares, or cloud-synced folders for automatic backup.
+A closed library is one folder that you can move to another location or drive. Do not copy the folder while the library is open: recent changes can still be in a write-ahead log. Use a backup instead.
+
+## Backup and Restore
+
+`libraries.export` writes a backup of an open library to a new or empty folder. `libraries.restore` turns that folder into a new library in the current profile. Neither needs a network.
+
+```bash
+wing library export ~/Backups/archive
+wing library restore ~/Backups/archive --password
+```
+
+SQLite writes each database copy from one read transaction. The copy of a protected library is encrypted with the same password. `backup.json` records the format version, the library ID and name, and the size and BLAKE3 digest of every file.
+
+### What a Backup Holds
+
+| Data | In the backup | After a restore |
+| --- | --- | --- |
+| `library.db`: files, content identities, tags, locations, devices, search vectors | Always | Same rows and UUIDs |
+| `jobs.db`: job queue and history | Always | Same history. Interrupted jobs do not start by themselves |
+| `sync.db`: changes for paired devices | When the library has one | Kept. Devices must be paired again |
+| `archive/registry.db` and each source's `data.db` | When the library has them | Kept. Source embeddings and adapters are not |
+| `library.json`: name, settings, statistics | Always, as plain text | Kept |
+| `sidecars/`, `thumbnails/` | With `--thumbnails`, not encrypted | Without them, run the thumbnail job again |
+| `previews/` | With `--previews`, not encrypted | Kept when copied |
+| Original files | **Never** | Back them up separately |
+| Library key, cloud credentials, adapter secrets, device identity | **Never** | Connect cloud accounts and enter adapter secrets again |
+| Mirror schedules, job logs | **Never** | Create the schedules again |
+
+A backup proves which files you had, not their content. Entries point to paths on the device that indexed them. A restore in the same profile finds those files again. A new profile has a new device ID, so restored locations still belong to the original device. The restore does not reassign them.
+
+Cloud credentials in `library.db` are encrypted with a key from the original profile's secret store. That key stays out of the backup, so the restored rows cannot be read.
+
+Mirror schedules stay out so that a restored copy never writes to folders the original still mirrors.
+
+### When a Restore Is Refused
+
+WingDrive copies the backup to a hidden `.wing-restore-` folder beside your libraries. There it checks each digest, opens every database with the password, reads every page and upgrades the schema. Only then does it rename the folder into place. The rename fails if something has that name.
+
+| Problem | Result |
+| --- | --- |
+| Wrong or missing password | Refused |
+| Truncated, missing or changed file, or a damaged `backup.json` | Refused |
+| Backup from a newer format or schema | Refused |
+| This profile already has the library, open or closed | Refused |
+| Another library has the same name | Restored under the next free name |
+
+A refused restore does not change the backup, the original library or any library in the profile. If the computer loses power, a `.wing-restore-` or `.wing-backup-` folder can stay behind. WingDrive never opens it, and you can delete it when no backup or restore is running.
+
+The digests detect damage. They do not prove who wrote a backup without a password. SQLCipher also authenticates each page of a protected database.
+
+### Limits
+
+- Each database is consistent on its own. A change made while the backup runs can be in one and not in another.
+- The password cannot be changed or recovered. Restoring does not remove it.
+- Archive source embeddings are not copied. Keyword search in those sources works after a restore, similarity search misses a record until it changes and syncs again.
+- A folder copied by hand has no `backup.json`, so `restore` does not accept it. Copy it into your libraries folder and open it with `wing library open`. That path cannot detect a truncated copy.
 
 <Info>
 Future versions will add new directories for features like search indexes and version history without breaking existing libraries.

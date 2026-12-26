@@ -4,6 +4,7 @@
 //! Each library is a self-contained directory with its own database,
 //! thumbnails, and other data.
 
+pub mod backup;
 pub(crate) mod config;
 pub mod device_removal;
 mod error;

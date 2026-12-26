@@ -39,6 +39,10 @@ pub enum LibraryError {
 	#[error("Configuration error: {0}")]
 	ConfigError(String),
 
+	/// A backup that cannot be written or restored
+	#[error("Backup error: {0}")]
+	Backup(String),
+
 	/// Database error
 	#[error("Database error: {0}")]
 	DatabaseError(#[from] sea_orm::DbErr),

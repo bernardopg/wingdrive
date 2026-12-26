@@ -36,8 +36,8 @@ updates:
       cargo-minor-patch:
         update-types: [minor, patch]
     ignore:
-      # core pins wasmer to =7.1.0: from 7.4 its Store holds a non-Send callback, which breaks
-      # tokio::spawn over Arc<Core>, and 7.5 drops Cranelift on Windows. CORE-027 tracks the upgrade.
+      # core pins wasmer to =7.1.0: from 7.2.0 its Store is not Send, which breaks tokio::spawn over
+      # Arc<Core>, and 7.3.0 drops Cranelift on Windows. See docs/ci/wasmer-upgrade-2026-12-26.md.
       - dependency-name: wasmer
 
   # bun.lock is Bun's own format. The npm ecosystem only edits package.json and
