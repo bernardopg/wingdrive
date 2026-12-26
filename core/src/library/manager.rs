@@ -4,6 +4,7 @@ use super::{
 	config::{LibraryConfig, LibrarySettings, LibraryStatistics, ThumbnailMetadata},
 	error::{LibraryError, Result},
 	lock::LibraryLock,
+	sharing::{effective, LibraryProtection},
 	Library, LIBRARY_CONFIG_VERSION, LIBRARY_EXTENSION,
 };
 
@@ -15,7 +16,7 @@ use crate::{
 	context::CoreContext,
 	device::DeviceManager,
 	infra::{
-		db::{entities, Database},
+		db::{entities, is_encrypted, Database},
 		event::{Event, EventBus, LibraryCreationSource},
 		job::manager::JobManager,
 	},
@@ -841,6 +842,100 @@ impl LibraryManager {
 			.await
 	}
 
+	/// Locks an open library: closes it, so that opening it needs its password.
+	///
+	/// Requests that arrive from now on do not find the library. Work that
+	/// already reads from it is stopped, or ends on its closed databases. The
+	/// databases were encrypted on disk all along, so nothing is written here.
+	/// A library without a password is refused, because the next start of the
+	/// daemon would open it again.
+	pub async fn lock_library(&self, id: Uuid) -> Result<LibraryProtection> {
+		let library = self
+			.get_library(id)
+			.await
+			.ok_or_else(|| LibraryError::NotFound(id.to_string()))?;
+		let mut protection = library.protection().await;
+		if !protection.encrypted_at_rest {
+			return Err(LibraryError::NotProtected(protection.name));
+		}
+		drop(library);
+		self.close_library(id).await?;
+		protection.unlocked = false;
+		Ok(protection)
+	}
+
+	/// The protection of every library this daemon has open or finds on disk.
+	pub async fn protection(&self) -> Result<Vec<LibraryProtection>> {
+		let mut found = Vec::new();
+		for library in self.list().await {
+			found.push(library.protection().await);
+		}
+		for closed in self.scan_for_libraries().await? {
+			let config = closed.config;
+			if found.iter().any(|open| open.library_id == config.id) {
+				continue;
+			}
+			let encrypted = match is_encrypted(&closed.path.join(LIBRARY_DB_FILENAME)).await {
+				Ok(encrypted) => encrypted,
+				Err(e) => {
+					warn!(
+						"Failed to read the database header of {:?}: {}",
+						closed.path, e
+					);
+					continue;
+				}
+			};
+			let (sharing_policy, sharing_chosen) = effective(encrypted, config.settings.sharing);
+			found.push(LibraryProtection {
+				library_id: config.id,
+				name: config.name,
+				path: closed.path,
+				encrypted_at_rest: encrypted,
+				unlocked: false,
+				sharing_policy,
+				sharing_chosen,
+			});
+		}
+		Ok(found)
+	}
+
+	/// Why requests for a library that is not open fail, when a password would help.
+	pub async fn locked_reason(&self, id: Uuid) -> Option<String> {
+		let library = self
+			.protection()
+			.await
+			.ok()?
+			.into_iter()
+			.find(|library| library.library_id == id)?;
+		(library.encrypted_at_rest && !library.unlocked).then(|| {
+			format!(
+				"Library \"{}\" is locked. Open it with its password to use it.",
+				library.name
+			)
+		})
+	}
+
+	/// Stops the services outside the library that read from it for others.
+	async fn detach_library(&self, library: &Library) {
+		let context = library.core_context();
+		if let Some(networking) = context.get_networking().await {
+			networking
+				.sync_multiplexer()
+				.unregister_library(library.id())
+				.await;
+		}
+		if let Some(watcher) = context.get_fs_watcher().await {
+			for location in watcher.watched_locations().await {
+				if location.library_id != library.id() {
+					continue;
+				}
+				if let Err(e) = watcher.unwatch_location(location.id).await {
+					warn!("Failed to stop watching location {}: {}", location.id, e);
+				}
+			}
+		}
+	}
+
 	/// Close a library
 	pub async fn close_library(&self, id: Uuid) -> Result<()> {
 		let library = {
@@ -850,11 +945,17 @@ impl LibraryManager {
 
 		if let Some(library) = library {
 			let name = library.name().await;
+			self.detach_library(&library).await;
 
 			// Shutdown the library gracefully
 			if let Err(e) = library.shutdown().await {
 				error!("Error during library shutdown: {}", e);
 				// Continue with close even if shutdown has errors
+			}
+			if library.is_protected() {
+				let copies = super::protected_cache_root(&library.core_context().data_dir)
+					.join(id.to_string());
+				remove_plain_copies(&copies).await;
 			}
 
 			// Emit event
@@ -2157,6 +2258,15 @@ impl LibraryManager {
 	/// Set the core context (needed for opening libraries in watcher)
 	pub async fn set_context(&self, context: Arc<CoreContext>) {
 		*self.context.write().await = Some(context);
+	}
+}
+
+/// Removes temporary readable copies of protected libraries.
+pub(crate) async fn remove_plain_copies(folder: &Path) {
+	match tokio::fs::remove_dir_all(folder).await {
+		Ok(()) => {}
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+		Err(e) => warn!("Failed to remove temporary copies in {:?}: {}", folder, e),
 	}
 }
 

@@ -164,17 +164,17 @@ impl LibraryAction for CloudPreviewAction {
 
 	async fn execute(
 		self,
-		_library: Arc<Library>,
+		library: Arc<Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
 		let (backend, remote_path) =
 			crate::ops::cloud_sync::resolve_remote(&context, &self.input.path)
 				.await
 				.map_err(ActionError::InvalidInput)?;
-		let local = context
-			.integrations
-			.cloud_edits
-			.preview_copy(&self.input.path, backend.as_ref(), &remote_path)
+		let edits = &context.integrations.cloud_edits;
+		let cache = library.plain_cache_dir(edits.preview_root());
+		let local = edits
+			.preview_copy(&cache, &self.input.path, backend.as_ref(), &remote_path)
 			.await
 			.map_err(|e| ActionError::Internal(e.to_string()))?;
 		Ok(CloudPreviewOutput {

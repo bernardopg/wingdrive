@@ -128,7 +128,12 @@ impl CloudEditService {
 		&self.root
 	}
 
-	/// Downloads a read-only copy of a cloud file for Quick Preview.
+	/// Folder that holds the copies for Quick Preview.
+	pub fn preview_root(&self) -> PathBuf {
+		self.root.join(PREVIEW_DIR)
+	}
+
+	/// Downloads a read-only copy of a cloud file into `cache` for Quick Preview.
 	///
 	/// The copy is cached by path and revision, so previewing the same file
 	/// twice downloads it once, and a file changed in the cloud is fetched
@@ -136,6 +141,7 @@ impl CloudEditService {
 	/// starts a multi-gigabyte download.
 	pub async fn preview_copy(
 		&self,
+		cache: &Path,
 		path: &WingPath,
 		backend: &dyn VolumeBackend,
 		remote_path: &Path,
@@ -165,7 +171,7 @@ impl CloudEditService {
 			)
 			.as_bytes(),
 		);
-		let folder = self.root.join(PREVIEW_DIR).join(hex::encode(&key[..16]));
+		let folder = cache.join(hex::encode(&key[..16]));
 		let local = folder.join(file_name);
 		if tokio::fs::metadata(&local).await.is_ok() {
 			return Ok(local);
@@ -664,19 +670,34 @@ mod tests {
 		);
 		let service = CloudEditService::new(cache.path().to_path_buf());
 		let first = service
-			.preview_copy(&cloud_path("a.txt"), &backend, Path::new("a.txt"))
+			.preview_copy(
+				&service.preview_root(),
+				&cloud_path("a.txt"),
+				&backend,
+				Path::new("a.txt"),
+			)
 			.await
 			.unwrap();
 		assert_eq!(std::fs::read_to_string(&first).unwrap(), "one");
 		std::fs::write(remote.path().join("a.txt"), "two").unwrap();
 		let cached = service
-			.preview_copy(&cloud_path("a.txt"), &backend, Path::new("a.txt"))
+			.preview_copy(
+				&service.preview_root(),
+				&cloud_path("a.txt"),
+				&backend,
+				Path::new("a.txt"),
+			)
 			.await
 			.unwrap();
 		assert_eq!(cached, first, "same revision reuses the download");
 		*backend.1.lock().unwrap() = "r2".into();
 		let fresh = service
-			.preview_copy(&cloud_path("a.txt"), &backend, Path::new("a.txt"))
+			.preview_copy(
+				&service.preview_root(),
+				&cloud_path("a.txt"),
+				&backend,
+				Path::new("a.txt"),
+			)
 			.await
 			.unwrap();
 		assert_ne!(fresh, first);

@@ -209,6 +209,10 @@ impl Core {
 		// Set filesystem watcher in context so it can be accessed by jobs (for ephemeral watch registration)
 		context.set_fs_watcher(services.fs_watcher.clone()).await;
 
+		// Every protected library is locked at this point. A crash or a kill can
+		// have left readable copies that locking would have removed.
+		library::remove_plain_copies(&library::protected_cache_root(&data_dir)).await;
+
 		// Scan for .winglibrary directories before attempting to load
 		info!("Scanning for library directories...");
 		let library_dir_count = libraries.count_library_directories().await;
@@ -790,6 +794,7 @@ async fn register_default_protocol_handlers(
 		networking.active_connections(),
 		device_id,
 		None, // No library filter for now
+		Some(context.job_owners.clone()),
 	);
 
 	let protocol_registry = networking.protocol_registry();

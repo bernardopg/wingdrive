@@ -327,6 +327,18 @@ impl JobManager {
 		)))
 	}
 
+	/// Settings for a job's log file, or `None` when it must not have one.
+	///
+	/// The file is plain text next to the job database and names the files a job
+	/// works on. A protected library encrypts those names, and its own job
+	/// history keeps errors and results, so its jobs write no log file.
+	fn file_logging(&self, library: &Library) -> Option<crate::config::JobLoggingConfig> {
+		if library.is_protected() {
+			return None;
+		}
+		self.context.job_logging_config.clone()
+	}
+
 	/// Helper method to dispatch an erased job (extracted from dispatch_by_name)
 	async fn dispatch_erased_job(
 		&self,
@@ -479,19 +491,13 @@ impl JobManager {
 		let (persistence_complete_tx, persistence_complete_rx) = tokio::sync::oneshot::channel();
 
 		// Only enable job file logging for persistent jobs (or if explicitly configured)
-		let job_logging_config = if should_persist
-			|| self
-				.context
-				.job_logging_config
-				.as_ref()
-				.map(|c| c.log_ephemeral_jobs)
-				.unwrap_or(false)
-		{
-			self.context.job_logging_config.clone()
-		} else {
-			None
-		};
+		let job_logging_config = self
+			.file_logging(&library)
+			.filter(|config| should_persist || config.log_ephemeral_jobs);
 
+		self.context
+			.job_owners
+			.record(job_id, library.sharing_gate());
 		// Create executor using the erased job
 		let location_scope = erased_job.location_scope();
 		let executor = erased_job.create_executor(
@@ -951,19 +957,13 @@ impl JobManager {
 		let (persistence_complete_tx, persistence_complete_rx) = tokio::sync::oneshot::channel();
 
 		// Only enable job file logging for persistent jobs (or if explicitly configured)
-		let job_logging_config = if should_persist
-			|| self
-				.context
-				.job_logging_config
-				.as_ref()
-				.map(|c| c.log_ephemeral_jobs)
-				.unwrap_or(false)
-		{
-			self.context.job_logging_config.clone()
-		} else {
-			None
-		};
+		let job_logging_config = self
+			.file_logging(&library)
+			.filter(|config| should_persist || config.log_ephemeral_jobs);
 
+		self.context
+			.job_owners
+			.record(job_id, library.sharing_gate());
 		// Create executor
 		let executor = JobExecutor::new(
 			job,
@@ -1736,6 +1736,10 @@ impl JobManager {
 						let (persistence_complete_tx, persistence_complete_rx) =
 							tokio::sync::oneshot::channel();
 
+						let job_logging_config = self.file_logging(&library);
+						self.context
+							.job_owners
+							.record(job_id, library.sharing_gate());
 						// Create executor using the erased job
 						// Resumed jobs are always persistent (loaded from database)
 						let location_scope = erased_job.location_scope();
@@ -1753,7 +1757,7 @@ impl JobManager {
 							handle.output.clone(),
 							networking,
 							volume_manager,
-							self.context.job_logging_config.clone(),
+							job_logging_config,
 							self.context.job_logs_dir.clone(),
 							Some(persistence_complete_tx),
 							true,
@@ -2323,6 +2327,10 @@ impl JobManager {
 			let (persistence_complete_tx, persistence_complete_rx) =
 				tokio::sync::oneshot::channel();
 
+			let job_logging_config = self.file_logging(&library);
+			self.context
+				.job_owners
+				.record(job_id, library.sharing_gate());
 			// Create executor
 			// Resumed jobs are always persistent (loaded from database)
 			let location_scope = erased_job.location_scope();
@@ -2340,7 +2348,7 @@ impl JobManager {
 				handle.output.clone(),
 				networking,
 				volume_manager,
-				self.context.job_logging_config.clone(),
+				job_logging_config,
 				self.context.job_logs_dir.clone(),
 				Some(persistence_complete_tx),
 				true,

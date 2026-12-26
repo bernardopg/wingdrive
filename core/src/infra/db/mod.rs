@@ -60,6 +60,17 @@ async fn close_within(conn: DatabaseConnection, limit: Duration) -> Result<(), D
 	}
 }
 
+/// Whether a database file lacks the header every readable SQLite file has.
+///
+/// SQLCipher replaces the header with its salt, so this answers without the
+/// password. A damaged header looks the same.
+pub async fn is_encrypted(path: &Path) -> std::io::Result<bool> {
+	use tokio::io::AsyncReadExt;
+	let mut header = [0; 16];
+	let mut file = tokio::fs::File::open(path).await?;
+	Ok(file.read_exact(&mut header).await.is_ok() && &header != b"SQLite format 3\0")
+}
+
 /// Database wrapper for WingDrive
 pub struct Database {
 	pub(crate) password: Option<LibraryPassword>,
@@ -163,17 +174,14 @@ impl Database {
 			)));
 		}
 
-		if password.is_none() {
-			use tokio::io::AsyncReadExt;
-			let mut file = tokio::fs::File::open(path)
+		if password.is_none()
+			&& is_encrypted(path)
 				.await
-				.map_err(|e| DbErr::Custom(e.to_string()))?;
-			let mut header = [0; 16];
-			if file.read_exact(&mut header).await.is_ok() && &header != b"SQLite format 3\0" {
-				return Err(DbErr::Custom(
-					"Library password required or database header damaged".into(),
-				));
-			}
+				.map_err(|e| DbErr::Custom(e.to_string()))?
+		{
+			return Err(DbErr::Custom(
+				"Library password required or database header damaged".into(),
+			));
 		}
 		let db_url = format!("sqlite://{}", path.display());
 

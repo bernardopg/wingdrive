@@ -45,6 +45,11 @@ impl EventBuffer {
 	pub async fn add_event(&self, event: Event) {
 		let mut events = self.events.write().await;
 
+		// Events from before it can name files of a library that is locked now.
+		if matches!(event, Event::LibraryClosed { .. }) {
+			events.clear();
+		}
+
 		events.push_back(BufferedEvent {
 			event: Arc::new(event),
 			timestamp: Instant::now(),
@@ -173,6 +178,26 @@ mod tests {
 		// Verify only last 100 events are kept
 		let events = buffer.events.read().await;
 		assert_eq!(events.len(), 100);
+	}
+
+	#[tokio::test]
+	async fn closing_a_library_forgets_the_events_before_it() {
+		let buffer = EventBuffer::new();
+		buffer.add_event(Event::CoreStarted).await;
+		buffer
+			.add_event(Event::LibraryClosed {
+				id: uuid::Uuid::nil(),
+				name: "Taxes".into(),
+			})
+			.await;
+		buffer.add_event(Event::CoreShutdown).await;
+		let names: Vec<_> = buffer
+			.get_matching_events(&[], &None)
+			.await
+			.iter()
+			.map(|event| event.variant_name())
+			.collect();
+		assert_eq!(names, ["LibraryClosed", "CoreShutdown"]);
 	}
 
 	#[tokio::test]
