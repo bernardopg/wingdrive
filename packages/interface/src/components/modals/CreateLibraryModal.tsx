@@ -181,7 +181,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 
 		try {
 			// Avoid retaining passwords in the mutation cache.
-			const result = opening
+			const result: LibraryOpenOutput = opening
 				? await client.execute<LibraryOpenInput, LibraryOpenOutput>(
 						WIRE_METHODS.coreActions['libraries.open'],
 						{path: data.path ?? '', password}
@@ -225,8 +225,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 
 			// Said once at every unlock until the owner chooses, also for a library
 			// that an older version created and let share everything.
-			const protection = 'protection' in result ? result.protection : null;
-			if (protection?.encrypted_at_rest && !protection.sharing_chosen) {
+			if (result.protection?.encrypted_at_rest && !result.protection.sharing_chosen) {
 				toast.info(t('createLibrary.sharingOff', {name: result.name}));
 			}
 
