@@ -377,6 +377,17 @@ async fn library_rename_export_open_and_config() {
 	)
 	.await;
 	assert_eq!(req[1]["path"], abs("/libs/Work.winglibrary"));
+	let req = ok(
+		&["wing", "library", "restore", "/backups/work"],
+		vec![success(
+			"action:libraries.restore.input",
+			None,
+			json!({"library_id":TAG,"name":"Work","path":"/libs/Work.winglibrary"}),
+		)],
+	)
+	.await;
+	assert_eq!(req[1]["backup_path"], abs("/backups/work"));
+	assert!(req[1].get("password").is_none());
 	let settings = json!({"generate_thumbnails":true,"thumbnail_quality":80,"enable_ai_tagging":false,"sync_enabled":true,"encryption_enabled":false,"auto_track_system_volumes":true,"auto_track_external_volumes":false,"indexer":{"no_system_files":true,"no_git":true,"no_dev_dirs":true,"no_hidden":false,"gitignore":true,"only_images":false}});
 	ok(
 		&["wing", "library", "config", "show"],

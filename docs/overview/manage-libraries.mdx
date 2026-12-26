@@ -193,49 +193,38 @@ Understanding sync helps avoid confusion:
 
 ## Back Up Libraries
 
-Protect your organizational work:
+A backup holds what you organized: the index, tags, search data and job history. It does not hold your files. Back up the folders you index separately.
 
 <Steps>
-<Step title="Locate Library Database">
-Find your library file:
-- macOS: `~/Library/Application Support/wingdrive/libraries/[id]/library.db`
-- Windows: `%APPDATA%\wingdrive\libraries\[id]\library.db`
-- Linux: `~/.config/wingdrive/libraries/[id]/library.db`
+<Step title="Write a Backup">
+Keep the library open and choose a new or empty folder:
+
+```bash
+wing library export ~/Backups/personal-2026-12-26
+```
+
+Add `--thumbnails` and `--previews` to copy generated images too. They are not encrypted, even when the library has a password.
 </Step>
-<Step title="Create Backup">
-Copy the entire library folder to backup location. Include all `.db` files and thumbnails directory.
+<Step title="Copy It Elsewhere">
+Copy the whole folder to another disk. Keep `backup.json` with it: restore uses it to detect a truncated or damaged copy.
 </Step>
-<Step title="Automate Backups">
-Set up automated backups using:
-- Time Machine (macOS)
-- File History (Windows)  
-- rsync scripts (Linux)
-- Cloud backup services
+<Step title="Keep the Password">
+A backup of a protected library needs the same password. WingDrive cannot recover a lost one.
 </Step>
 </Steps>
-
-<Tip>
-Name backup files with date stamps: `library-personal-2024-01-15.db`
-</Tip>
 
 ## Restore Libraries
 
-Recover from backups when needed:
+Restore creates a new library. It never writes over an existing one and does not change the backup.
 
-<Steps>
-<Step title="Close WingDrive">
-Quit the app completely. Ensure daemon stops.
-</Step>
-<Step title="Replace Library Files">
-Copy backup files to the library directory, overwriting existing files.
-</Step>
-<Step title="Restart WingDrive">
-Launch app. The restored library appears in the switcher.
-</Step>
-<Step title="Verify Restoration">
-Check recent files and tags to confirm successful restore.
-</Step>
-</Steps>
+```bash
+wing library restore ~/Backups/personal-2026-12-26
+wing library restore ~/Backups/personal-2026-12-26 --password   # protected library
+```
+
+No network is needed. WingDrive refuses to restore when the password is wrong or missing, a file is damaged, or this profile already has the library. In each case nothing changes on disk.
+
+See [Backup and Restore](/core/library#backup-and-restore) for what a backup holds and what you set up again afterwards.
 
 ## Delete Libraries
 
@@ -270,7 +259,7 @@ Library deletion cannot be undone. Back up important libraries before deleting.
 - Check disk space for database
 - Verify file permissions
 - Try recovery mode (hold Shift on launch)
-- Restore from backup if corrupted
+- Restore from a backup if corrupted. Delete the damaged library first, or restore in another profile
 
 ### Sync not working
 - Confirm both devices online

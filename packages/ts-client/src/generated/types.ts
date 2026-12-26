@@ -2895,8 +2895,11 @@ export type LibraryDeleteOutput = {
 /**  Input for exporting a library */
 export type LibraryExportInput = {
 	library_id: string,
+	/**  A folder that does not exist yet or is empty */
 	export_path: string,
+	/**  Also copy generated thumbnails and other sidecars, which are not encrypted */
 	include_thumbnails: boolean,
+	/**  Also copy generated previews, which are not encrypted */
 	include_previews: boolean,
 };
 
@@ -2959,6 +2962,22 @@ export type LibraryRenameOutput = {
 	library_id: string,
 	old_name: string,
 	new_name: string,
+};
+
+export type LibraryRestoreInput = {
+	/**  Passphrase of a protected backup, for this session only. */
+	password?: string | null,
+	/**  Folder written by `libraries.export` */
+	backup_path: string,
+};
+
+export type LibraryRestoreOutput = {
+	/**  ID of the restored library, the same as in the backup */
+	library_id: string,
+	/**  Name of the restored library */
+	name: string,
+	/**  New folder of the library */
+	path: string,
 };
 
 /**  Library-specific settings */
@@ -6474,6 +6493,7 @@ export type CoreAction =
   |  { type: 'libraries.create'; input: LibraryCreateInput; output: LibraryCreateOutput }
   |  { type: 'libraries.delete'; input: LibraryDeleteInput; output: LibraryDeleteOutput }
   |  { type: 'libraries.open'; input: LibraryOpenInput; output: LibraryOpenOutput }
+  |  { type: 'libraries.restore'; input: LibraryRestoreInput; output: LibraryRestoreOutput }
   |  { type: 'models.whisper.delete'; input: DeleteWhisperModelInput; output: DeleteWhisperModelOutput }
   |  { type: 'models.whisper.download'; input: DownloadWhisperModelInput; output: DownloadWhisperModelOutput }
   |  { type: 'network.device.revoke'; input: DeviceRevokeInput; output: DeviceRevokeOutput }
@@ -6706,6 +6726,7 @@ export const WIRE_METHODS = {
     'libraries.create': 'action:libraries.create.input',
     'libraries.delete': 'action:libraries.delete.input',
     'libraries.open': 'action:libraries.open.input',
+    'libraries.restore': 'action:libraries.restore.input',
     'models.whisper.delete': 'action:models.whisper.delete.input',
     'models.whisper.download': 'action:models.whisper.download.input',
     'network.device.revoke': 'action:network.device.revoke.input',

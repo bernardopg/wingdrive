@@ -4,6 +4,7 @@ use super::input::LibraryExportInput;
 use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, LibraryAction},
+	library::{backup::written_files, LibraryError},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -34,8 +35,8 @@ impl LibraryAction for LibraryExportAction {
 		library: std::sync::Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
-		// Ensure parent directory exists
-		if let Some(parent) = self.input.export_path.parent() {
+		let export_path = &self.input.export_path;
+		if let Some(parent) = export_path.parent() {
 			if !parent.exists() {
 				return Err(ActionError::Validation {
 					field: "export_path".to_string(),
@@ -44,58 +45,31 @@ impl LibraryAction for LibraryExportAction {
 			}
 		}
 
-		// Create export directory
-		let export_dir = &self.input.export_path;
-		tokio::fs::create_dir_all(&export_dir).await.map_err(|e| {
-			ActionError::Internal(format!("Failed to create export directory: {}", e))
-		})?;
-
-		// Export library config
-		let config = library.config().await;
-		let config_path = export_dir.join("library.json");
-		let config_json = serde_json::to_string_pretty(&config)
-			.map_err(|e| ActionError::Internal(format!("Failed to serialize config: {}", e)))?;
-		tokio::fs::write(&config_path, config_json)
+		let manifest = library
+			.export_backup(
+				export_path,
+				self.input.include_thumbnails,
+				self.input.include_previews,
+			)
 			.await
-			.map_err(|e| ActionError::Internal(format!("Failed to write config: {}", e)))?;
-
-		// Export database (as SQL dump for portability)
-		// TODO: Implement actual database export
-		let db_export_path = export_dir.join("database.sql");
-		tokio::fs::write(&db_export_path, "-- Database export not yet implemented")
-			.await
-			.map_err(|e| {
-				ActionError::Internal(format!("Failed to write database export: {}", e))
+			.map_err(|e| match e {
+				LibraryError::Backup(_) | LibraryError::AlreadyExists(_) => {
+					ActionError::Validation {
+						field: "export_path".to_string(),
+						message: e.to_string(),
+					}
+				}
+				other => ActionError::Internal(other.to_string()),
 			})?;
 
-		let mut exported_files = vec![
-			config_path.to_string_lossy().to_string(),
-			db_export_path.to_string_lossy().to_string(),
-		];
-
-		// Optionally export thumbnails
-		if self.input.include_thumbnails {
-			let thumbnails_src = library.path().join("thumbnails");
-			if thumbnails_src.exists() {
-				// TODO: Copy thumbnails directory
-				exported_files.push("thumbnails/".to_string());
-			}
-		}
-
-		// Optionally export previews
-		if self.input.include_previews {
-			let previews_src = library.path().join("previews");
-			if previews_src.exists() {
-				// TODO: Copy previews directory
-				exported_files.push("previews/".to_string());
-			}
-		}
-
 		Ok(super::output::LibraryExportOutput {
-			library_id: library.id(),
-			library_name: config.name.clone(),
+			library_id: manifest.library_id,
+			library_name: manifest.library_name.clone(),
+			exported_files: written_files(export_path, &manifest)
+				.iter()
+				.map(|path| path.to_string_lossy().to_string())
+				.collect(),
 			export_path: self.input.export_path,
-			exported_files,
 		})
 	}
 
