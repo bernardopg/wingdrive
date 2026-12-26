@@ -496,6 +496,17 @@ pub async fn own_entries<C: ConnectionTrait>(db: &C, location: Uuid) -> Result<V
 	.collect()
 }
 
+/// Drops the entries `location` does not decide about, for a media job it started.
+pub(crate) async fn keep_own_entries<C: ConnectionTrait>(
+	db: &C,
+	location: Uuid,
+	entries: &mut Vec<entry::Model>,
+) -> Result<(), DbErr> {
+	let own: HashSet<Uuid> = own_entries(db, location).await?.into_iter().collect();
+	entries.retain(|entry| entry.uuid.is_some_and(|uuid| own.contains(&uuid)));
+	Ok(())
+}
+
 /// Files of a location that no scan hashed yet, with their paths. Empty files
 /// have no content to identify.
 pub(crate) async fn unidentified_files<C: ConnectionTrait>(
@@ -1030,6 +1041,14 @@ mod tests {
 		let mut own = own_entries(db, Uuid::from_u128(1001)).await.unwrap();
 		own.sort();
 		assert_eq!(own, [1, 2, 3, 4].map(Uuid::from_u128));
+
+		let mut entries = entry::Entity::find().all(db).await.unwrap();
+		keep_own_entries(db, Uuid::from_u128(1002), &mut entries)
+			.await
+			.unwrap();
+		let mut ids: Vec<i32> = entries.iter().map(|entry| entry.id).collect();
+		ids.sort();
+		assert_eq!(ids, [5, 6]);
 
 		db.execute_unprepared("PRAGMA foreign_keys = OFF")
 			.await

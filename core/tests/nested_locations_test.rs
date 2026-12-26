@@ -1019,7 +1019,7 @@ async fn moving_the_inner_folder_moves_the_location() -> Result<()> {
 
 		// The inner rules hold at the new place.
 		if watcher {
-			wait_watched(&library, &[moved.clone()]).await?;
+			wait_watched(&library, std::slice::from_ref(&moved)).await?;
 			tokio::time::sleep(Duration::from_secs(1)).await;
 		}
 		tokio::fs::write(moved.join("deep/skip.md"), "skip").await?;

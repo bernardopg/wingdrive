@@ -983,7 +983,7 @@ mod tests {
 			let mut events = watcher.subscribe();
 			let new = inner.join("new");
 			std::fs::create_dir(&new).unwrap();
-			expect_events(&mut events, &[new.clone()]).await;
+			expect_events(&mut events, std::slice::from_ref(&new)).await;
 			let is_watched = async || {
 				let dirs = watcher.inner.watched_dirs.read().await;
 				dirs.values().any(|dirs| dirs.contains(&new))

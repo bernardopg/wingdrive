@@ -200,6 +200,59 @@ async fn a_peer_gets_one_tree_and_keeps_the_inner_part() -> Result<()> {
 	Ok(())
 }
 
+/// Bob was offline while the inner tree joined the outer one and the inner location
+/// went away. All he hears about the inner location is its removal, so he drops the
+/// tree he still holds under it. The catch-up has to bring every entry of it back.
+#[tokio::test]
+async fn a_peer_that_missed_the_join_gets_the_inner_tree_again() -> Result<()> {
+	let harness = TwoDeviceHarnessBuilder::new("nested_locations_offline")
+		.await?
+		.build()
+		.await?;
+	let files = fixture()?;
+	let root = files.path().to_path_buf();
+	let inner = harness
+		.add_and_index_location_alice(root.join("work").to_str().unwrap(), "inner")
+		.await?;
+	harness
+		.add_and_index_location_alice(root.to_str().unwrap(), "outer")
+		.await?;
+	same_on_both(&harness, "both locations").await?;
+	// A full comparison would hide what the incremental catch-up below misses.
+	reconcile(&harness).await?;
+	let since = wing_core::timestamp::Timestamp::now();
+
+	let bob = harness.library_bob.db().conn();
+	let folder = roots(bob).await?[&inner].context("no inner root")?;
+	bob.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"DELETE FROM entry_closure
+		 WHERE ancestor_id = (SELECT parent_id FROM entries WHERE uuid = ?1)
+		   AND descendant_id IN (SELECT descendant_id FROM entry_closure
+			WHERE ancestor_id = (SELECT id FROM entries WHERE uuid = ?1))",
+		[folder.into()],
+	))
+	.await?;
+	bob.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"UPDATE entries SET parent_id = NULL WHERE uuid = ?",
+		[folder.into()],
+	))
+	.await?;
+
+	remove(&harness.library_alice, inner).await?;
+	harness
+		.library_bob
+		.sync_service()
+		.context("Bob does not sync")?
+		.backfill_manager()
+		.catch_up_from_peer(harness.device_alice_id, Some(since), None)
+		.await?;
+	let whole = same_on_both(&harness, "inner location removed").await?;
+	assert_eq!(whole.len(), 6);
+	Ok(())
+}
+
 /// The location rows arrive before the entries they point at, and the inner one
 /// before the outer one: Bob holds them back and ends with the same tree.
 #[tokio::test]
