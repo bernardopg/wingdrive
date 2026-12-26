@@ -71,6 +71,39 @@ def warn_if_fallback():
         )
 
 
+def changes_workflows(number):
+    for page in range(1, 31):
+        files = api(f"pulls/{number}/files?per_page=100&page={page}")
+        if any(
+            name.startswith(".github/workflows/")
+            for file in files
+            for name in (file["filename"], file.get("previous_filename", ""))
+        ):
+            return True
+        if len(files) < 100:
+            return False
+    return True  # GitHub lists at most 3000 files, so the rest is unknown
+
+
+def enable_auto_merge(number, sha, enabled_by):
+    """Wingbot merges, except when the pull request changes workflows: its App may not write those."""
+    wingbot = os.environ.get("WINGBOT_TOKEN")
+    env = dict(os.environ)
+    if wingbot and not changes_workflows(number):
+        env["GH_TOKEN"] = wingbot
+    else:
+        warn_if_fallback()
+    command = ["gh", "pr", "merge", str(number), "-R", os.environ["GITHUB_REPOSITORY"]]
+    if enabled_by:
+        # Only a pull request that Wingbot can no longer merge changes hands.
+        if enabled_by["type"] != "Bot" or env["GH_TOKEN"] == wingbot:
+            return
+        subprocess.run([*command, "--disable-auto"], env=env, check=True)
+    subprocess.run(
+        [*command, "--auto", "--merge", "--match-head-commit", sha], env=env, check=True
+    )
+
+
 def merge_stack(number, sha):
     warn_if_fallback()
     path = f"pulls/{number}/merge-async"
@@ -93,7 +126,7 @@ def merge_stack(number, sha):
         result = api(f"{path}/{receipt}")
 
 
-def process(number, sha, continuation):
+def process(number, sha, continuation, pushed=False):
     repo = os.environ["GITHUB_REPOSITORY"]
     owner = repo.split("/")[0]
     pr = api(f"pulls/{number}")
@@ -113,23 +146,11 @@ def process(number, sha, continuation):
     ):
         return
     if not pr.get("stack"):
-        if not continuation and not pr.get("auto_merge"):
-            warn_if_fallback()
-            subprocess.run(
-                [
-                    "gh",
-                    "pr",
-                    "merge",
-                    str(number),
-                    "-R",
-                    repo,
-                    "--auto",
-                    "--merge",
-                    "--match-head-commit",
-                    sha,
-                ],
-                check=True,
-            )
+        if not continuation:
+            enabled_by = (pr.get("auto_merge") or {}).get("enabled_by")
+            # A push never turns on again what someone turned off to hold the pull request.
+            if enabled_by or not pushed:
+                enable_auto_merge(number, sha, enabled_by)
         return
     # GitHub includes every open layer below the requested PR. Only the bottom
     # layer targets the default branch. The server also enforces its ruleset.
@@ -160,7 +181,9 @@ def main(event):
                 process(candidate["number"], run["head_sha"], True)
     else:
         pr = event["pull_request"]
-        process(pr["number"], pr["head"]["sha"], False)
+        process(
+            pr["number"], pr["head"]["sha"], False, event.get("action") == "synchronize"
+        )
 
 
 if __name__ == "__main__":

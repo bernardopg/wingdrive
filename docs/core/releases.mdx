@@ -351,7 +351,7 @@ starting a new one. Both `release.yml` and `server.yml` trigger from the same ta
 
 ## Discord
 
-`discord.yml` posts to the WingDrive Discord server. Each push to `main` lists its commits in `#commits`. `release.yml` calls it once its publish job succeeds, and it posts that release's notes to `#changelog`, which is an announcement channel other servers can follow. The release is created with `GITHUB_TOKEN`, which fires no `release` event for other workflows, and only `release.yml` knows which tag it published. Verification runs and AUR-only reruns skip publish, so they post nothing, and an AUR failure after publish does not hold the post back. Run `discord.yml` by hand with a `tag` to post a release again.
+`discord.yml` posts to the WingDrive Discord server. Each push to `main` lists its commits in `#commits`. `release.yml` calls it once its publish job succeeds, and it posts that release's notes to `#changelog`, which is an announcement channel other servers can follow. Wingbot, the project's GitHub App, creates the release (`github-actions[bot]` when the App's key does not work), and only `release.yml` knows which tag it published. Verification runs and AUR-only reruns skip publish, so they post nothing, and an AUR failure after publish does not hold the post back. Run `discord.yml` by hand with a `tag` to post a release again.
 
 The `#commits` feed relies on merges to `main` triggering push workflows. Auto-merge does so when `AUTO_MERGE_TOKEN` is set; its `GITHUB_TOKEN` fallback triggers no push workflows, so those merges skip CI on `main` and this feed alike.
 

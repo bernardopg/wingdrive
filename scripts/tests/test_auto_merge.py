@@ -92,6 +92,35 @@ class AutoMergeTests(unittest.TestCase):
             self.assertEqual(self.run_cmd.call_count, 1)
             self.assertEqual(api.call_count, 2)
 
+    def test_wingbot_merges_what_it_may_write(self):
+        plain = {**self.pr, "stack": None}
+        by_bot = {"enabled_by": {"type": "Bot"}}
+        code, workflow = [{"filename": "a.rs"}], [{"filename": ".github/workflows/ci.yml"}]
+        moved = [{"filename": "a.yml", "previous_filename": ".github/workflows/a.yml"}]
+        for pr, files, tokens in [
+            (plain, code, ["wingbot"]),
+            (plain, workflow, ["owner"]),
+            (plain, moved, ["owner"]),
+            ({**plain, "auto_merge": by_bot}, code, []),
+            # A later push added a workflow: the owner's token takes over.
+            ({**plain, "auto_merge": by_bot}, workflow, ["owner", "owner"]),
+            ({**plain, "auto_merge": {"enabled_by": {"type": "User"}}}, workflow, []),
+        ]:
+            self.run_cmd.reset_mock()
+            with (
+                self.subTest(files=files, tokens=tokens),
+                patch.dict(os.environ, WINGBOT_TOKEN="wingbot"),
+                patch.object(merge, "api", side_effect=[pr, files]),
+            ):
+                merge.main({"pull_request": self.pr})
+                used = [c.kwargs["env"]["GH_TOKEN"] for c in self.run_cmd.call_args_list]
+                self.assertEqual(used, tokens)
+
+    def test_a_push_does_not_undo_a_hold(self):
+        with patch.object(merge, "api", return_value={**self.pr, "stack": None}):
+            merge.main({"action": "synchronize", "pull_request": self.pr})
+            self.run_cmd.assert_not_called()
+
     def test_ready_stack_uses_sha_and_verifies_receipt(self):
         with patch.object(
             merge,
