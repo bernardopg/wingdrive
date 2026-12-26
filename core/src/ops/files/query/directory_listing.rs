@@ -12,6 +12,7 @@ use crate::{
 		video_media_data,
 	},
 	infra::query::LibraryQuery,
+	location::nesting,
 	ops::search::input::SortDirection,
 };
 use sea_orm::ExprTrait;
@@ -1219,40 +1220,12 @@ impl DirectoryListingQuery {
 }
 
 impl DirectoryListingQuery {
-	/// Check if the location containing this path has IndexMode::None
-	/// Returns Some(true) if should use ephemeral, Some(false) if indexed, None if location not found
+	/// Whether this path has to be listed from the filesystem: `Some(true)` when every
+	/// location that contains it is in mode `none`, `Some(false)` when one indexes it,
+	/// `None` when no location contains it.
 	async fn check_location_index_mode(&self, db: &DatabaseConnection) -> Option<bool> {
-		use crate::infra::db::entities::location;
-
 		match &self.input.path {
-			WingPath::Physical { device_slug, path } => {
-				// Find all locations for this device
-				let path_str = path.to_string_lossy().to_string();
-
-				// Get all locations and find the one that is a parent of this path
-				if let Ok(locations) = location::Entity::find().all(db).await {
-					for loc in locations {
-						// Get the location's root path
-						if let Some(entry_id) = loc.entry_id {
-							if let Ok(Some(dir_path)) =
-								directory_paths::Entity::find_by_id(entry_id).one(db).await
-							{
-								// Check if this location's path is a parent of the requested path
-								if path_str.starts_with(&dir_path.path) {
-									// Check if index_mode is "none"
-									return Some(loc.index_mode == "none");
-								}
-							}
-						}
-					}
-				}
-				None
-			}
-			WingPath::Cloud { .. } => {
-				// Similar logic for cloud paths
-				// For now, assume cloud paths should check their location too
-				None
-			}
+			WingPath::Physical { path, .. } => nesting::is_unindexed(db, path).await.ok()?,
 			_ => None,
 		}
 	}

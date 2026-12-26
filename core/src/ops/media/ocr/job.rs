@@ -6,6 +6,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
+	location::nesting,
 	ops::indexing::processor::ProcessorEntry,
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -272,15 +273,13 @@ impl OcrJob {
 		}
 
 		// Batch mode - build query for entries that support OCR
-		let mut query = entry::Entity::find().filter(entry::Column::ContentId.is_not_null());
-
-		// Filter by location if specified
+		let mut entries = entry::Entity::find()
+			.filter(entry::Column::ContentId.is_not_null())
+			.all(db)
+			.await?;
 		if let Some(location_id) = self.config.location_id {
-			// TODO: Add location scoping via entry_closure
-			info!("Location filtering not yet implemented, processing all entries");
+			nesting::keep_own_entries(db, location_id, &mut entries).await?;
 		}
-
-		let entries = query.all(db).await?;
 
 		ctx.log(format!("Found {} entries with content", entries.len()));
 

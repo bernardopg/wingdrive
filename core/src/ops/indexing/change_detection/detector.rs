@@ -136,6 +136,15 @@ impl ChangeDetector {
 		Ok(())
 	}
 
+	/// Leaves out what is inside nested locations: this scan did not look there,
+	/// so a missing path says nothing.
+	pub(crate) fn skip_nested(&mut self, nested: &crate::location::nesting::Boundaries) {
+		if !nested.is_empty() {
+			self.path_to_entry.retain(|path, _| !nested.hide(path));
+			self.inode_to_path.retain(|_, path| !nested.hide(path));
+		}
+	}
+
 	/// Check if a path represents a change.
 	///
 	/// Returns Some(Change) if the path is new, modified, or moved.

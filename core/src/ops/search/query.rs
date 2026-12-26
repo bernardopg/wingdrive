@@ -1638,37 +1638,10 @@ impl FileSearchQuery {
 		path: &WingPath,
 		db: &DatabaseConnection,
 	) -> Option<bool> {
-		use crate::infra::db::entities::location;
-
 		match path {
-			WingPath::Physical {
-				device_slug: _,
-				path,
-			} => {
-				// Find the innermost location whose root contains this path. Compare
-				// whole path components: `/docs` does not contain `/docs-archive`.
-				let mut innermost: Option<(usize, bool)> = None;
-				if let Ok(locations) = location::Entity::find().all(db).await {
-					for loc in locations {
-						// Get the location's root path
-						if let Some(entry_id) = loc.entry_id {
-							if let Ok(Some(dir_path)) =
-								directory_paths::Entity::find_by_id(entry_id).one(db).await
-							{
-								let root = std::path::Path::new(&dir_path.path);
-								if path.starts_with(root) {
-									let depth = root.components().count();
-									if innermost.is_none_or(|(deepest, _)| depth > deepest) {
-										// Check if index_mode is "none"
-										innermost = Some((depth, loc.index_mode == "none"));
-									}
-								}
-							}
-						}
-					}
-				}
-				innermost.map(|(_, not_indexed)| not_indexed)
-			}
+			WingPath::Physical { path, .. } => crate::location::nesting::is_unindexed(db, path)
+				.await
+				.ok()?,
 			_ => None,
 		}
 	}

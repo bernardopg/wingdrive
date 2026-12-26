@@ -9,11 +9,10 @@ use crate::{
 		LibraryAction,
 	},
 	infra::db::entities,
+	location::nesting::own_entries,
 };
 use async_trait::async_trait;
-use sea_orm::{
-	ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
-};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
@@ -110,8 +109,10 @@ impl LibraryAction for LocationTriggerJobAction {
 					});
 				}
 
-				// Query entries for this location to avoid processing all database entries
-				let entry_uuids = query_location_entry_uuids(db, self.input.location_id).await?;
+				// Only what this location decides about: nested ones have their own policies
+				let entry_uuids = own_entries(db, self.input.location_id)
+					.await
+					.map_err(ActionError::SeaOrm)?;
 
 				let config = job_policies.thumbnail.to_job_config();
 				let job = if entry_uuids.is_empty() {
@@ -136,8 +137,10 @@ impl LibraryAction for LocationTriggerJobAction {
 					});
 				}
 
-				// Query entries for this location to avoid processing all database entries
-				let entry_uuids = query_location_entry_uuids(db, self.input.location_id).await?;
+				// Only what this location decides about: nested ones have their own policies
+				let entry_uuids = own_entries(db, self.input.location_id)
+					.await
+					.map_err(ActionError::SeaOrm)?;
 
 				let config = job_policies.thumbstrip.to_job_config();
 				let job = if entry_uuids.is_empty() {
@@ -273,55 +276,6 @@ impl ActionContextProvider for LocationTriggerJobAction {
 	{
 		"locations.triggerJob"
 	}
-}
-
-/// Helper function to query entry UUIDs for a specific location
-async fn query_location_entry_uuids(
-	db: &DatabaseConnection,
-	location_id: Uuid,
-) -> Result<Vec<Uuid>, ActionError> {
-	use crate::infra::db::entities::{entry, location};
-
-	// Find the location's entry_id (root entry)
-	let location_record = location::Entity::find()
-		.filter(location::Column::Uuid.eq(location_id))
-		.one(db)
-		.await
-		.map_err(ActionError::SeaOrm)?
-		.ok_or_else(|| ActionError::LocationNotFound(location_id))?;
-
-	let root_entry_id = location_record
-		.entry_id
-		.ok_or_else(|| ActionError::Internal("Location has no root entry".to_string()))?;
-
-	// Query all entry IDs that are descendants of this location's root entry
-	// using the entry_closure table
-	let entry_ids: Vec<i32> = db
-		.query_all_raw(Statement::from_sql_and_values(
-			sea_orm::DbBackend::Sqlite,
-			"SELECT descendant_id FROM entry_closure WHERE ancestor_id = ?",
-			vec![root_entry_id.into()],
-		))
-		.await
-		.map_err(ActionError::SeaOrm)?
-		.iter()
-		.filter_map(|row| row.try_get_by_index::<i32>(0).ok())
-		.collect();
-
-	if entry_ids.is_empty() {
-		return Ok(Vec::new());
-	}
-
-	// Now get the UUIDs for these entry IDs
-	let entry_models = entry::Entity::find()
-		.filter(entry::Column::Id.is_in(entry_ids))
-		.all(db)
-		.await
-		.map_err(ActionError::SeaOrm)?;
-
-	let uuids: Vec<Uuid> = entry_models.into_iter().filter_map(|e| e.uuid).collect();
-
-	Ok(uuids)
 }
 
 // Register action

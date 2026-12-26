@@ -14,6 +14,7 @@ use crate::{
 		job::generic_progress::ToGenericProgress,
 		job::prelude::{JobContext, JobError, Progress},
 	},
+	location::nesting::{self, Boundaries},
 	ops::indexing::{
 		change_detection::{is_missing, should_filter_path, Change, ChangeDetector},
 		database_storage::DatabaseStorage,
@@ -75,6 +76,46 @@ async fn resolve_location_volume(
 	.map_err(|e| JobError::execution(format!("Failed to set location volume: {}", e)))?;
 	ctx.log(format!("Resolved location volume: {}", volume.name));
 	Ok(Some(volume_id))
+}
+
+/// Loads the folders of nested locations below a scan.
+async fn load_boundaries(
+	ctx: &JobContext<'_>,
+	location_id: Uuid,
+	scan_root: &Path,
+) -> Result<Boundaries, JobError> {
+	Boundaries::load(ctx.library_db(), location_id, scan_root)
+		.await
+		.map_err(|e| JobError::execution(format!("Failed to load nested locations: {}", e)))
+}
+
+/// Queues the files another location indexed without looking at their content.
+///
+/// A location that takes over a folder finds its entries in place and unchanged,
+/// so change detection alone would leave them at the depth of the other location.
+async fn queue_unidentified_files(
+	state: &mut IndexerState,
+	ctx: &JobContext<'_>,
+	location_id: Uuid,
+	scan_root: &Path,
+) -> Result<(), JobError> {
+	let queued: std::collections::HashSet<i32> = state
+		.entries_for_content
+		.iter()
+		.map(|(entry_id, _)| *entry_id)
+		.collect();
+	let files = nesting::unidentified_files(ctx.library_db(), location_id)
+		.await
+		.map_err(|e| JobError::execution(format!("Failed to find unhashed files: {}", e)))?;
+	for (entry_id, path) in files {
+		if !queued.contains(&entry_id)
+			&& path.starts_with(scan_root)
+			&& !state.boundaries.hide(&path)
+		{
+			state.entries_for_content.push((entry_id, path));
+		}
+	}
+	Ok(())
 }
 
 /// Paths judged together. The disk is looked at once more after each batch.
@@ -362,6 +403,9 @@ pub async fn run_processing_phase(
 		change_detector.entry_count()
 	));
 
+	// Discovery can have taken minutes, and a location added meanwhile owns its folder.
+	state.boundaries = load_boundaries(ctx, location_id, location_root_path).await?;
+	change_detector.skip_nested(&state.boundaries);
 	if let Some(presence) = &presence {
 		change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
 	}
@@ -376,6 +420,7 @@ pub async fn run_processing_phase(
 	while let Some(batch) = state.entry_batches.pop() {
 		all_entries.extend(batch);
 	}
+	all_entries.retain(|entry| !state.boundaries.hide(&entry.path));
 
 	all_entries.sort_by(|a, b| {
 		let a_depth = a.path.components().count();
@@ -481,6 +526,10 @@ pub async fn run_processing_phase(
 				return Err(e);
 			}
 
+			// An outer folder found at a new path brings the nested ones along.
+			if state.boundaries.hide(&entry.path) {
+				continue;
+			}
 			state.seen_paths.insert(entry.path.clone());
 
 			// Cloud backends can't use std::fs::Metadata for change detection since files don't
@@ -547,6 +596,16 @@ pub async fn run_processing_phase(
 									"Entry already exists (created by watcher): {}",
 									entry.path.display()
 								));
+								// Without its ID the files below would be stored with no parent,
+								// next to the entries they already have.
+								if entry.kind == EntryKind::Directory {
+									DatabaseStorage::cache_existing_directory(
+										state,
+										&entry.path,
+										&txn,
+									)
+									.await?;
+								}
 							} else {
 								let error_msg = format!(
 									"Failed to create entry for {}: {}",
@@ -619,6 +678,7 @@ pub async fn run_processing_phase(
 							));
 							total_processed += 1;
 							updated_entry_ids.push(entry_id);
+							state.boundaries.moved(&old_path, &new_path);
 
 							if *mode >= IndexMode::Content && entry.kind == EntryKind::File {
 								state.entries_for_content.push((entry_id, new_path));
@@ -929,7 +989,8 @@ pub async fn run_processing_phase(
 		seen_paths.insert(location_root_path.to_path_buf());
 
 		if recovery || reconcile_exclusions {
-			crate::service::stale::check_root(ctx.library(), location_id, location_root_path)
+			// The scan can cover one folder of the location; the check is about its root.
+			crate::service::stale::check_root(ctx.library(), location_id, &location_actual_path)
 				.await
 				.map_err(|e| JobError::execution(e.to_string()))?;
 		}
@@ -943,11 +1004,16 @@ pub async fn run_processing_phase(
 				_ => None,
 			})
 			.collect();
-		let mut sweep = Sweep::new(unseen, state, recovery, rule_toggles, location_root_path);
+		let mut sweep = Sweep::new(unseen, state, recovery, rule_toggles, &location_actual_path);
 		if !sweep.is_empty() {
 			ctx.log(format!("{} entries were not found", sweep.len()));
 			while let Some(deleted) = sweep.next_deleted(presence.as_deref_mut()).await? {
+				// A location added since the scan started looks after its own folder.
+				let nested = load_boundaries(ctx, location_id, location_root_path).await?;
 				for (path, entry_id) in deleted {
+					if nested.hide(&path) {
+						continue;
+					}
 					ctx.log(format!(
 						"Deleting missing entry from database: {} (id: {})",
 						path.display(),
@@ -957,99 +1023,19 @@ pub async fn run_processing_phase(
 					// Check for interruption before deletion
 					ctx.check_interrupt().await?;
 
-					// Collect all entry IDs in the subtree
-					let mut to_delete_ids: Vec<i32> = vec![entry_id];
-					match entities::entry_closure::Entity::find()
-						.filter(entities::entry_closure::Column::AncestorId.eq(entry_id))
-						.all(ctx.library_db())
-						.await
-					{
-						Ok(rows) => {
-							to_delete_ids.extend(rows.into_iter().map(|r| r.descendant_id));
-						}
-						Err(e) => {
-							let msg = format!(
-								"Failed to query closure table for subtree of {}: {}",
-								entry_id, e
-							);
-							ctx.add_non_critical_error(msg);
-						}
-					}
-
-					to_delete_ids.sort_unstable();
-					to_delete_ids.dedup();
-
-					// Fetch all entry models that will be deleted
-					let entries_to_delete = if !to_delete_ids.is_empty() {
-						let mut all_entries = Vec::new();
-						for chunk in to_delete_ids.chunks(900) {
-							let batch = entities::entry::Entity::find()
-								.filter(entities::entry::Column::Id.is_in(chunk.to_vec()))
-								.all(ctx.library_db())
-								.await
-								.map_err(|e| {
-									JobError::execution(format!("Failed to fetch entries: {}", e))
-								})?;
-							all_entries.extend(batch);
-						}
-						all_entries
-					} else {
-						Vec::new()
-					};
-
-					// Use sync_models_batch to handle sync tombstones AND event emission
-					// Called before actual deletion so sync can create tombstones
-					if !entries_to_delete.is_empty() {
-						if let Err(e) = ctx
-							.library()
-							.sync_models_batch(
-								&entries_to_delete,
-								crate::infra::sync::ChangeType::Delete,
-								ctx.library_db(),
-							)
-							.await
-						{
-							ctx.add_non_critical_error(format!("Failed to sync deletions: {}", e));
-						}
-					}
-
-					// Step 4: Perform the actual database deletion
+					// Nested locations keep their part of the tree. Finding and deleting the
+					// rest in one write transaction leaves no gap to add another one in.
 					let txn = begin_write(ctx.library_db()).await.map_err(|e| {
 						JobError::execution(format!("Failed to begin deletion transaction: {}", e))
 					})?;
-
-					if !to_delete_ids.is_empty() {
-						use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-						let _ = entities::entry_closure::Entity::delete_many()
-							.filter(
-								entities::entry_closure::Column::DescendantId
-									.is_in(to_delete_ids.clone()),
-							)
-							.exec(&txn)
-							.await;
-						let _ = entities::entry_closure::Entity::delete_many()
-							.filter(
-								entities::entry_closure::Column::AncestorId
-									.is_in(to_delete_ids.clone()),
-							)
-							.exec(&txn)
-							.await;
-						let _ = entities::directory_paths::Entity::delete_many()
-							.filter(
-								entities::directory_paths::Column::EntryId
-									.is_in(to_delete_ids.clone()),
-							)
-							.exec(&txn)
-							.await;
-						let _ = entities::entry::Entity::delete_many()
-							.filter(entities::entry::Column::Id.is_in(to_delete_ids))
-							.exec(&txn)
-							.await;
-					}
-
+					let removal = nesting::remove_tree(&txn, entry_id).await.map_err(|e| {
+						JobError::execution(format!("Failed to delete entries: {}", e))
+					})?;
 					txn.commit().await.map_err(|e| {
 						JobError::execution(format!("Failed to commit deletion transaction: {}", e))
 					})?;
+					// Tombstones for peers, and deletion events for the UI
+					removal.sync(ctx.library()).await;
 
 					// Update in-memory caches
 					state.entry_id_cache.remove(&path);
@@ -1063,6 +1049,12 @@ pub async fn run_processing_phase(
 				));
 			}
 		}
+	}
+
+	if *mode >= IndexMode::Content
+		&& (location_record.last_scan_at.is_none() || location_root_path != location_actual_path)
+	{
+		queue_unidentified_files(state, ctx, location_id, location_root_path).await?;
 	}
 
 	ctx.log(format!(

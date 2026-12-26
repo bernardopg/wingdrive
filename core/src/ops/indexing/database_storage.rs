@@ -44,6 +44,7 @@ use crate::library::Library;
 use crate::{
 	filetype::FileTypeRegistry,
 	infra::db::entities::{self, directory_paths, entry_closure},
+	location::nesting,
 };
 use sea_orm::{
 	ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -367,6 +368,31 @@ impl DatabaseStorage {
 		out_self_closures: &mut Vec<entry_closure::ActiveModel>,
 		out_dir_paths: &mut Vec<directory_paths::ActiveModel>,
 	) -> Result<entities::entry::Model, JobError> {
+		// Parent ID should already be resolved and cached by the caller (writer layer).
+		// This keeps DBWriter focused on pure database operations without cache management.
+		let parent_id = entry
+			.path
+			.parent()
+			.and_then(|parent_path| state.entry_id_cache.get(parent_path).copied());
+
+		// A location that was added first already holds this folder. Its tree joins
+		// this one, so its files keep their UUIDs and with them their tags.
+		if let (EntryKind::Directory, Some(parent_id)) = (entry.kind, parent_id) {
+			let failed = |e| JobError::execution(format!("Failed to join nested location: {e}"));
+			if let Some(root) = nesting::detached_root(conn, volume_id, &entry.path)
+				.await
+				.map_err(failed)?
+			{
+				let joined = nesting::attach(conn, root, parent_id)
+					.await
+					.map_err(failed)?;
+				state
+					.entry_id_cache
+					.insert(normalize_cloud_dir_path(&entry.path), root);
+				return Ok(joined);
+			}
+		}
+
 		// Extensions keep their case and drop the leading dot: paths are rebuilt from
 		// name and extension, and "IMG.jpg" does not open "IMG.JPG" on Linux. Searches
 		// compare extensions without case instead. Directories never have extensions
@@ -427,13 +453,6 @@ impl DatabaseStorage {
 		} else {
 			Some(Uuid::new_v4())
 		};
-
-		// Parent ID should already be resolved and cached by the caller (writer layer).
-		// This keeps DBWriter focused on pure database operations without cache management.
-		let parent_id = entry
-			.path
-			.parent()
-			.and_then(|parent_path| state.entry_id_cache.get(parent_path).copied());
 
 		let now = crate::timestamp::Timestamp::now();
 		tracing::debug!(
@@ -528,6 +547,34 @@ impl DatabaseStorage {
 		Ok(result)
 	}
 
+	/// Caches the ID of a directory another writer created first.
+	pub(crate) async fn cache_existing_directory<C: ConnectionTrait>(
+		state: &mut IndexerState,
+		path: &Path,
+		conn: &C,
+	) -> Result<(), JobError> {
+		let parent_id = path
+			.parent()
+			.and_then(|parent| state.entry_id_cache.get(parent).copied());
+		let name = path.file_name().map(|name| name.to_string_lossy());
+		let (Some(parent_id), Some(name)) = (parent_id, name) else {
+			return Ok(());
+		};
+		let existing = entities::entry::Entity::find()
+			.filter(entities::entry::Column::ParentId.eq(parent_id))
+			.filter(entities::entry::Column::Name.eq(name.as_ref()))
+			.filter(entities::entry::Column::Kind.eq(Self::entry_kind_to_int(EntryKind::Directory)))
+			.one(conn)
+			.await
+			.map_err(|e| JobError::execution(format!("Failed to find directory: {}", e)))?;
+		if let Some(existing) = existing {
+			state
+				.entry_id_cache
+				.insert(normalize_cloud_dir_path(path), existing.id);
+		}
+		Ok(())
+	}
+
 	/// Create an entry, starting and committing its own transaction (single insert)
 	pub async fn create_entry(
 		state: &mut IndexerState,
@@ -537,8 +584,9 @@ impl DatabaseStorage {
 		volume_id: i32,
 		location_root_path: &Path,
 	) -> Result<i32, JobError> {
-		let txn = db
-			.begin()
+		// The lookup of a nested location reads before the insert writes, which a
+		// deferred transaction only survives while no one else commits in between.
+		let txn = crate::infra::db::begin_write(db)
 			.await
 			.map_err(|e| JobError::execution(format!("Failed to begin transaction: {}", e)))?;
 
@@ -792,30 +840,16 @@ impl DatabaseStorage {
 					JobError::execution(format!("Failed to get old directory path: {}", e))
 				})?;
 
-			let mut dir_path_active = directory_paths::Entity::find_by_id(entry_id)
-				.one(txn)
-				.await
-				.map_err(|e| JobError::execution(format!("Failed to find directory path: {}", e)))?
-				.ok_or_else(|| JobError::execution("Directory path not found".to_string()))?
-				.into_active_model();
-			dir_path_active.path = Set(new_directory_path.clone());
-			dir_path_active.update(txn).await.map_err(|e| {
-				JobError::execution(format!("Failed to update directory path: {}", e))
-			})?;
-
-			// Cascade path updates to all descendant directories. Moving "/home/user/docs" to
-			// "/backup/docs" requires rewriting paths for every child, which can be thousands
-			// of directories. This runs in the same transaction to maintain consistency.
-			if let Err(e) = PathResolver::update_descendant_paths(
+			// Moving "/home/user/docs" to "/backup/docs" rewrites the path of every folder
+			// below it, in the same transaction to maintain consistency.
+			PathResolver::move_directory_path(
 				txn,
 				entry_id,
 				&old_directory_path,
 				&new_directory_path,
 			)
 			.await
-			{
-				tracing::error!("Failed to update descendant paths: {}", e);
-			}
+			.map_err(|e| JobError::execution(format!("Failed to update directory paths: {}", e)))?;
 		}
 
 		// Update cache
@@ -1026,7 +1060,10 @@ impl DatabaseStorage {
 		})
 	}
 
-	/// Simple move entry within existing transaction (no directory path cascade updates)
+	/// Moves an entry a scan found at a new path, within an existing transaction.
+	///
+	/// Unlike [`Self::move_entry_in_conn`] this also takes the size and dates the
+	/// scan saw, and finds the parent in the database when the cache misses it.
 	pub async fn simple_move_entry_in_conn(
 		state: &mut IndexerState,
 		entry_id: i32,
@@ -1043,6 +1080,7 @@ impl DatabaseStorage {
 			.ok_or_else(|| JobError::execution("Entry not found for move".to_string()))?;
 
 		let is_file = db_entry.kind == Self::entry_kind_to_int(EntryKind::File);
+		let is_directory = db_entry.kind == Self::entry_kind_to_int(EntryKind::Directory);
 		let mut entry_active: entities::entry::ActiveModel = db_entry.into();
 
 		// An offline rename can include an edit or reuse a deleted file's inode.
@@ -1103,6 +1141,7 @@ impl DatabaseStorage {
 			None
 		};
 
+		let old_parent_id = *entry_active.parent_id.as_ref();
 		entry_active.parent_id = Set(new_parent_id);
 
 		let (name, extension) = stored_name_and_extension(new_path, is_file);
@@ -1115,6 +1154,26 @@ impl DatabaseStorage {
 			.update(txn)
 			.await
 			.map_err(|e| JobError::execution(format!("Failed to update entry: {}", e)))?;
+
+		let failed = |e| JobError::execution(format!("Failed to move entry {entry_id}: {e}"));
+		if old_parent_id != new_parent_id {
+			nesting::relink(txn, entry_id, new_parent_id)
+				.await
+				.map_err(failed)?;
+		}
+		// Locations find their folder through the stored path, and so does the next
+		// scan. A subfolder arrives here after its parent already rewrote its path.
+		if is_directory {
+			let stored = PathResolver::get_directory_path(txn, entry_id)
+				.await
+				.map_err(failed)?;
+			let path = new_path.to_string_lossy();
+			if stored != path {
+				PathResolver::move_directory_path(txn, entry_id, &stored, &path)
+					.await
+					.map_err(failed)?;
+			}
+		}
 
 		state.entry_id_cache.remove(old_path);
 		state
@@ -1215,50 +1274,24 @@ impl DatabaseStorage {
 
 	/// Deletes an entry and all its descendants from the database.
 	///
+	/// Folders another location points at stay, with what that location needs
+	/// (see [`crate::location::nesting`]).
+	///
 	/// This is a raw database operation that does NOT:
 	/// - Create tombstones for sync
 	/// - Emit events for UI updates
 	/// - Run any processors
 	///
-	/// Use cases:
-	/// - Applying remote tombstones (deletion already synced)
-	/// - Cascade deletes from entity relationships
-	/// - Database cleanup operations
-	///
-	/// For watcher-triggered deletions that need sync/events, use
+	/// Use it to apply a remote tombstone, whose deletion is already synced. For
+	/// watcher-triggered deletions that need sync/events, use
 	/// `DatabaseAdapter::delete()` instead.
 	pub async fn delete_subtree(
 		entry_id: i32,
 		db: &sea_orm::DatabaseConnection,
 	) -> Result<(), sea_orm::DbErr> {
-		use sea_orm::TransactionTrait;
-
-		let txn = db.begin().await?;
-		Self::delete_subtree_in_txn(entry_id, &txn).await?;
-		txn.commit().await?;
-		Ok(())
-	}
-
-	/// Deletes a subtree within an existing transaction.
-	///
-	/// Traverses via entry_closure to find all descendants, then deletes
-	/// closure links, directory_paths, and entries in the correct order.
-	pub async fn delete_subtree_in_txn<C>(entry_id: i32, db: &C) -> Result<(), sea_orm::DbErr>
-	where
-		C: sea_orm::ConnectionTrait,
-	{
-		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-
-		let mut to_delete_ids: Vec<i32> = vec![entry_id];
-		let rows = entities::entry_closure::Entity::find()
-			.filter(entities::entry_closure::Column::AncestorId.eq(entry_id))
-			.all(db)
-			.await?;
-		to_delete_ids.extend(rows.into_iter().map(|r| r.descendant_id));
-		to_delete_ids.sort_unstable();
-		to_delete_ids.dedup();
-
-		Self::delete_entries_by_id(&to_delete_ids, db).await
+		let txn = crate::infra::db::begin_write(db).await?;
+		crate::location::nesting::remove_tree(&txn, entry_id).await?;
+		txn.commit().await
 	}
 
 	/// Deletes entries with their closure links and directory paths.
@@ -1367,6 +1400,44 @@ mod delete_subtree_tests {
 		assert_eq!(count(db, "entries").await, 0);
 		assert_eq!(count(db, "entry_closure").await, 0);
 		assert_eq!(count(db, "directory_paths").await, 0);
+	}
+}
+
+#[cfg(test)]
+mod existing_directory_tests {
+	use super::*;
+	use crate::domain::addressing::WingPath;
+
+	/// The watcher indexed a folder while a scan was on its way to it. The scan has
+	/// to store the files of the folder under that entry, not without a parent.
+	#[tokio::test]
+	async fn a_folder_created_by_another_writer_is_found_by_its_parent() {
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		db.execute_unprepared(
+			"INSERT INTO entries (id, name, kind, size, aggregate_size, child_count, file_count, created_at, modified_at, parent_id)
+			 VALUES (1, 'docs', 1, 0, 0, 0, 0, '2026-12-26', '2026-12-26', NULL),
+				(2, 'new', 1, 0, 0, 0, 0, '2026-12-26', '2026-12-26', 1);",
+		)
+		.await
+		.unwrap();
+		let mut state = IndexerState::new(&WingPath::local("/docs"));
+		let new = Path::new("/docs/new");
+
+		DatabaseStorage::cache_existing_directory(&mut state, new, db)
+			.await
+			.unwrap();
+		assert!(state.entry_id_cache.is_empty(), "the parent is unknown");
+
+		state.entry_id_cache.insert("/docs".into(), 1);
+		DatabaseStorage::cache_existing_directory(&mut state, new, db)
+			.await
+			.unwrap();
+		assert_eq!(state.entry_id_cache.get(new), Some(&2));
 	}
 }
 

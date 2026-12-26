@@ -381,26 +381,66 @@ impl FsWatcherInner {
 		if should_unwatch {
 			watched.remove(path);
 
+			// Watches nest, and the OS keeps one per directory. Whoever still watches
+			// a directory keeps it: a recursive root around it, or a watch of its own.
+			let covered = |dir: &Path| {
+				watched.contains_key(dir)
+					|| closest_root(&watched, dir, |_, state| state.config.recursive).is_some()
+			};
+
 			// Drop the per-directory watches of a pruned recursive root.
 			#[cfg(target_os = "linux")]
 			let tree_dirs: Vec<PathBuf> = {
 				let mut dirs = self.watched_dirs.write().await;
-				dirs.remove(&path.to_path_buf())
-					.map(|set| set.into_iter().collect())
-					.unwrap_or_default()
+				let released = dirs.remove(&path.to_path_buf()).unwrap_or_default();
+				let mut unused = Vec::new();
+				for dir in released {
+					match closest_root(&watched, &dir, |_, state| state.config.recursive) {
+						// Only the released root may know a directory that appeared later.
+						Some((root, _)) => {
+							dirs.entry(root.clone()).or_default().insert(dir);
+						}
+						None if !covered(&dir) => unused.push(dir),
+						None => {}
+					}
+				}
+				unused
 			};
 
 			if self.is_running.load(Ordering::SeqCst) {
 				let mut watcher = self.notify_watcher.write().await;
 				if let Some(watcher) = watcher.as_mut() {
-					if let Err(e) = watcher.unwatch(path) {
-						warn!("Failed to unwatch {}: {}", path.display(), e);
+					// Only Linux shares the watch of this path with the roots around it.
+					if !cfg!(target_os = "linux") || !covered(path) {
+						if let Err(e) = watcher.unwatch(path) {
+							warn!("Failed to unwatch {}: {}", path.display(), e);
+						}
 					}
 					#[cfg(target_os = "linux")]
 					for dir in tree_dirs {
 						if let Err(e) = watcher.unwatch(&dir) {
 							trace!("Stale tree watch {}: {}", dir.display(), e);
 						}
+					}
+				}
+			}
+
+			// The OS watch of a folder that was moved inside this tree also answers to
+			// its old path, so the loop above can have closed watches of a nested root.
+			#[cfg(target_os = "linux")]
+			if self.is_running.load(Ordering::SeqCst) {
+				let nested: Vec<(PathBuf, WatchConfig)> = watched
+					.iter()
+					// The disk of a lost one is away. Its next holder registers it again.
+					.filter(|(root, state)| {
+						state.config.recursive && !state.lost && root.starts_with(path)
+					})
+					.map(|(root, state)| (root.clone(), state.config.clone()))
+					.collect();
+				drop(watched);
+				for (root, config) in nested {
+					if let Err(e) = self.register_os_watch(&root, &config).await {
+						warn!("Failed to keep watching {}: {}", root.display(), e);
 					}
 				}
 			}
@@ -941,6 +981,74 @@ mod tests {
 		watcher.stop().await.unwrap();
 	}
 
+	/// Reads events until one arrives for each of `expected`.
+	#[cfg(target_os = "linux")]
+	async fn expect_events(events: &mut broadcast::Receiver<FsEvent>, expected: &[PathBuf]) {
+		let mut missing: HashSet<PathBuf> = expected.iter().cloned().collect();
+		let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+		while !missing.is_empty() {
+			match tokio::time::timeout_at(deadline, events.recv()).await {
+				Ok(event) => {
+					missing.remove(&event.unwrap().path);
+				}
+				Err(_) => panic!("no event for {missing:?}"),
+			}
+		}
+	}
+
+	/// Two nested roots share one OS watch per directory. Releasing either must
+	/// leave the other with its whole tree, also with folders that appeared later
+	/// and were registered under the inner root only.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn releasing_a_nested_root_keeps_the_watches_of_the_other() {
+		for release_inner in [true, false] {
+			let temp = TempDir::new().unwrap();
+			let outer = temp.path().join("outer");
+			let inner = outer.join("inner");
+			let old = inner.join("old");
+			std::fs::create_dir_all(&old).unwrap();
+			let config =
+				|| WatchConfig::recursive().with_filters(crate::config::EventFilters::allow_all());
+
+			let watcher = FsWatcher::default();
+			watcher.start().await.unwrap();
+			watcher.watch_path(&outer, config()).await.unwrap();
+			watcher.watch_path(&inner, config()).await.unwrap();
+			let mut events = watcher.subscribe();
+			let new = inner.join("new");
+			std::fs::create_dir(&new).unwrap();
+			expect_events(&mut events, std::slice::from_ref(&new)).await;
+			let is_watched = async || {
+				let dirs = watcher.inner.watched_dirs.read().await;
+				dirs.values().any(|dirs| dirs.contains(&new))
+			};
+			for _ in 0..100 {
+				if is_watched().await {
+					break;
+				}
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+			assert!(is_watched().await);
+
+			let (released, kept) = match release_inner {
+				true => (&inner, &outer),
+				false => (&outer, &inner),
+			};
+			watcher.unwatch(released).await.unwrap();
+			let files = [&inner, &old, &new].map(|dir| dir.join("file.txt"));
+			for file in &files {
+				std::fs::write(file, b"x").unwrap();
+			}
+			expect_events(&mut events, &files).await;
+
+			// The last one takes every watch along.
+			watcher.unwatch(kept).await.unwrap();
+			assert!(watcher.inner.watched_dirs.read().await.is_empty());
+			watcher.stop().await.unwrap();
+		}
+	}
+
 	#[cfg(target_os = "linux")]
 	#[tokio::test]
 	async fn recursive_watch_does_not_follow_directory_symlinks() {
@@ -1191,6 +1299,57 @@ mod tests {
 		tokio::time::timeout(Duration::from_secs(5), seen)
 			.await
 			.expect("the subfolder is watched again");
+		watcher.stop().await.unwrap();
+	}
+
+	/// An unmount took the watches of a nested root. Releasing the root around it must not
+	/// watch the empty mount point instead: its next holder brings the watch back.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn releasing_the_outer_root_leaves_a_lost_one_alone() {
+		let watcher = FsWatcher::new(WatcherConfig::default());
+		watcher.start().await.unwrap();
+		let temp_dir = TempDir::new().unwrap();
+		let outer = temp_dir.path().join("outer");
+		let inner = outer.join("inner");
+		let other = temp_dir.path().join("other");
+		std::fs::create_dir_all(&inner).unwrap();
+		std::fs::create_dir(&other).unwrap();
+		let config =
+			|| WatchConfig::recursive().with_filters(crate::config::EventFilters::allow_all());
+		for root in [&outer, &inner, &other] {
+			watcher.watch_path(root, config()).await.unwrap();
+		}
+
+		// What the kernel and notify do when the filesystem goes away.
+		let mut os = watcher.inner.notify_watcher.write().await;
+		os.as_mut().unwrap().unwatch(&inner).unwrap();
+		drop(os);
+		watcher.inner.mark_lost(&inner).await;
+		watcher.unwatch(&outer).await.unwrap();
+
+		let mut events = watcher.subscribe();
+		std::fs::write(inner.join("stray.txt"), b"x").unwrap();
+		// The events of one watcher arrive in order, so this one ends the wait.
+		let marker = other.join("marker.txt");
+		std::fs::write(&marker, b"x").unwrap();
+		let seen = async {
+			loop {
+				let path = events.recv().await.unwrap().path;
+				assert!(!path.starts_with(&inner), "the mount point is watched");
+				if path == marker {
+					break;
+				}
+			}
+		};
+		tokio::time::timeout(Duration::from_secs(5), seen)
+			.await
+			.expect("the other root is still watched");
+
+		watcher.watch_path(&inner, config()).await.unwrap();
+		let file = inner.join("back.txt");
+		std::fs::write(&file, b"x").unwrap();
+		expect_events(&mut events, &[file]).await;
 		watcher.stop().await.unwrap();
 	}
 

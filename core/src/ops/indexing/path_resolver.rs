@@ -187,27 +187,28 @@ impl PathResolver {
 		Ok(results)
 	}
 
-	/// Bulk-updates descendant directory paths after moving a directory tree.
+	/// Rewrites the stored path of a moved directory and of every directory below it.
 	///
-	/// Uses a single SQL REPLACE to rewrite all paths under the moved directory's old prefix.
-	/// Should be called after updating the moved directory's entry.parent_id and directory_paths.path.
-	pub async fn update_descendant_paths<C: ConnectionTrait>(
+	/// Only this tree changes. Other devices, and other libraries' copies of the same
+	/// folder, can hold equal paths, so matching by path text alone would move them too.
+	/// Call it once the closure rows inside the moved tree are in place.
+	pub async fn move_directory_path<C: ConnectionTrait>(
 		db: &C,
 		moved_directory_id: i32,
 		old_path: &str,
 		new_path: &str,
 	) -> Result<u64, DbErr> {
-		let sql = r#"
-            UPDATE directory_paths
-            SET path = REPLACE(path, ?, ?)
-            WHERE path LIKE ? || '/%'
-        "#;
-
 		let result = db
 			.execute_raw(Statement::from_sql_and_values(
 				db.get_database_backend(),
-				sql,
-				vec![old_path.into(), new_path.into(), old_path.into()],
+				r#"
+				UPDATE directory_paths
+				SET path = ?1 || substr(path, length(?2) + 1)
+				WHERE (entry_id = ?3
+				    OR entry_id IN (SELECT descendant_id FROM entry_closure WHERE ancestor_id = ?3))
+				  AND substr(path, 1, length(?2)) = ?2
+				"#,
+				vec![new_path.into(), old_path.into(), moved_directory_id.into()],
 			))
 			.await?;
 
@@ -273,24 +274,27 @@ impl PathResolver {
 			.all(db)
 			.await?;
 
+		// Comparing components keeps a location `/loc` from claiming paths under
+		// `/loc2`. The innermost location goes first: an outer one that excludes its
+		// folder does not reach the entries below it.
+		let mut roots = Vec::new();
 		for location in locations {
 			let Some(entry_id) = location.entry_id else {
 				continue;
 			};
+			let root = Self::get_full_path(db, entry_id).await?;
+			if path.starts_with(&root) {
+				roots.push((root.components().count(), entry_id, root));
+			}
+		}
+		roots.sort_by_key(|(depth, ..)| std::cmp::Reverse(*depth));
 
-			// Get location root path from directory_paths
-			let location_path = Self::get_full_path(db, entry_id).await?;
-
-			// Check if target path is within this location. Comparing components
-			// keeps a location `/loc` from claiming paths under `/loc2`.
-			if path.starts_with(&location_path) {
-				// Exact match - return location root
-				if path == &location_path {
-					return entry::Entity::find_by_id(entry_id).one(db).await;
-				}
-
-				// Find entry by traversing path
-				return Self::find_entry_by_path(db, entry_id, path, &location_path).await;
+		for (_, entry_id, root) in roots {
+			if path == &root {
+				return entry::Entity::find_by_id(entry_id).one(db).await;
+			}
+			if let Some(entry) = Self::find_entry_by_path(db, entry_id, path, &root).await? {
+				return Ok(Some(entry));
 			}
 		}
 

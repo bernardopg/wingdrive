@@ -1,16 +1,17 @@
 //! Location Manager - Orchestrates location lifecycle and indexing
 
-use super::{IndexMode, LocationError, LocationResult, ManagedLocation};
+use super::{claim_root_entry, nesting, IndexMode, LocationError, LocationResult, ManagedLocation};
 use crate::{
 	domain::addressing::WingPath,
 	infra::{
-		db::entities::{self, entry::EntryKind},
+		db::{begin_write, entities},
 		event::{Event, EventBus},
 		job::{manager::JobManager, traits::Job},
 	},
 	library::Library,
 	ops::indexing::{
 		job::{IndexerJob, IndexerJobConfig},
+		presence::Presence,
 		PathResolver,
 	},
 };
@@ -185,53 +186,20 @@ impl LocationManager {
 			}
 		};
 
-		// Take the write lock up front: a scan of another location writes meanwhile, and a
-		// deferred transaction then fails with "database is locked". It starts after
-		// the volume is stored, which uses its own connection.
-		let txn = crate::infra::db::begin_write(library.db().conn()).await?;
-
-		let now = crate::timestamp::Timestamp::now();
-		let entry_model = entities::entry::ActiveModel {
-			uuid: Set(Some(Uuid::new_v4())),
-			name: Set(directory_name.clone()),
-			kind: Set(EntryKind::Directory as i32),
-			extension: Set(None),
-			metadata_id: Set(None),
-			content_id: Set(None),
-			size: Set(0),
-			aggregate_size: Set(0),
-			child_count: Set(0),
-			file_count: Set(0),
-			created_at: Set(now),
-			modified_at: Set(now),
-			accessed_at: Set(None),
-			indexed_at: Set(Some(now)), // Record when location root was created
-			permissions: Set(None),
-			inode: Set(inode.map(|i| i as i64)), // Use extracted inode
-			parent_id: Set(None),                // Location root has no parent
-			volume_id: Set(Some(volume_id)),     // Volume is required for all locations
-			..Default::default()
-		};
-
-		let entry_record = entry_model.insert(&txn).await?;
-		let entry_id = entry_record.id;
-
-		// Add self-reference to closure table
-		let self_closure = entities::entry_closure::ActiveModel {
-			ancestor_id: Set(entry_id),
-			descendant_id: Set(entry_id),
-			depth: Set(0),
-			..Default::default()
-		};
-		self_closure.insert(&txn).await?;
-
-		// Add to directory_paths table
-		let dir_path_entry = entities::directory_paths::ActiveModel {
-			entry_id: Set(entry_id),
-			path: Set(path_str.clone()),
-			..Default::default()
-		};
-		dir_path_entry.insert(&txn).await?;
+		// One write transaction from the lookup to the insert: a scan of an outer
+		// location could otherwise create this folder's entry in between.
+		let txn = begin_write(library.db().conn()).await?;
+		let root = claim_root_entry(
+			&txn,
+			device_id,
+			&directory_name,
+			&path_str,
+			index_mode,
+			inode,
+			Some(volume_id),
+		)
+		.await?;
+		let entry_id = root.entry.id;
 
 		// Create the location record
 		let location_id = Uuid::new_v4();
@@ -266,7 +234,7 @@ impl LocationManager {
 		// Location references entry_id, so entry must exist in sync system before location is synced
 		use crate::infra::sync::ChangeType;
 		library
-			.sync_model_with_db(&entry_record, ChangeType::Insert, library.db().conn())
+			.sync_model_with_db(&root.entry, root.change_type(), library.db().conn())
 			.await
 			.map_err(|e| {
 				warn!("Failed to sync location root entry: {}", e);
@@ -594,20 +562,47 @@ impl LocationManager {
 		Ok(())
 	}
 
-	/// Remove a location
+	/// Tells the enclosing location which disks a nested one was indexed from.
+	///
+	/// That record goes with the row of the nested location. While such a disk is away
+	/// its folder looks emptied, and the outer location is about to scan it.
+	async fn hand_over_disks(&self, library: &Library, location_id: Uuid) -> LocationResult<()> {
+		let db = library.db().conn();
+		let roots = nesting::Roots::beside(db, location_id).await?;
+		let Some(outer) = roots
+			.get(location_id)
+			.and_then(|root| roots.enclosing(root.path()))
+		else {
+			return Ok(());
+		};
+		// An outer location whose own disk is away does not scan at all.
+		if let Ok(presence) = Presence::check(library, outer.uuid, outer.path()).await {
+			if let Err(e) = presence.remember(db).await {
+				warn!("Failed to save the disks of location {}: {}", outer.uuid, e);
+			}
+		}
+		Ok(())
+	}
+
+	/// Removes a location and the entries no other location needs.
+	///
+	/// Entries an enclosing location indexes stay as they are, and the trees of
+	/// locations nested in this one stand on their own afterwards. Returns whether
+	/// an enclosing location kept the entries, because its rules now apply to them.
 	pub async fn remove_location(
 		&self,
 		library: &Library,
 		location_id: Uuid,
-	) -> LocationResult<()> {
+	) -> LocationResult<bool> {
 		use sea_orm::{ActiveValue::NotSet, Set};
 
 		info!("Removing location {}", location_id);
+		self.hand_over_disks(library, location_id).await?;
 
 		// Take the write lock up front: the transaction reads before it writes,
 		// and a deferred one fails with "database is locked" as soon as an
 		// indexer commits in between.
-		let txn = crate::infra::db::begin_write(library.db().conn()).await?;
+		let txn = begin_write(library.db().conn()).await?;
 
 		// Find the location
 		let location = entities::location::Entity::find()
@@ -616,17 +611,21 @@ impl LocationManager {
 			.await?
 			.ok_or_else(|| LocationError::LocationNotFound { id: location_id })?;
 
-		// Delete the root entry tree first if it exists (within the same transaction to avoid lock contention)
-		if let Some(entry_id) = location.entry_id {
-			crate::ops::indexing::DatabaseStorage::delete_subtree_in_txn(entry_id, &txn)
-				.await
-				.map_err(|e| LocationError::Other(format!("Failed to delete entry tree: {}", e)))?;
-		}
-
-		// Delete the location record
+		// The row goes first, so that it no longer counts as a user of its entries.
 		entities::location::Entity::delete_by_id(location.id)
 			.exec(&txn)
 			.await?;
+
+		let removal = match location.entry_id {
+			Some(entry_id) => {
+				let removal = nesting::remove_location_tree(&txn, entry_id).await?;
+				if removal.is_none() && location.index_mode != "none" {
+					nesting::touch_tree(&txn, entry_id).await?;
+				}
+				removal
+			}
+			None => Some(Default::default()),
+		};
 
 		// Create tombstone for the location
 		let tombstone = entities::device_state_tombstone::ActiveModel {
@@ -654,6 +653,12 @@ impl LocationManager {
 		// Commit transaction
 		txn.commit().await?;
 
+		// Peers delete the rest of the tree themselves when they get the tombstone.
+		let kept = removal.is_none();
+		if let Some(removal) = removal {
+			removal.sync_released(library).await;
+		}
+
 		// Emit legacy event
 		self.events.emit(Event::LocationRemoved {
 			library_id: library.id(),
@@ -665,7 +670,7 @@ impl LocationManager {
 		Location::emit_deleted(location_id, &self.events);
 
 		info!("Successfully removed location {}", location_id);
-		Ok(())
+		Ok(kept)
 	}
 
 	/// List all locations for a library

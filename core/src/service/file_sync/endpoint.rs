@@ -5,7 +5,9 @@
 //!
 //! - the location holding the folder belongs to another device (its entries
 //!   arrive through library sync, and file jobs here cannot reach its disk);
-//! - the location is still being scanned, or its last scan failed.
+//! - the location, or one nested in the folder, is still being scanned, or its last
+//!   scan failed. Files of a nested location that are missing from the index would
+//!   look deleted.
 //!
 //! A folder outside every location (an entry created by hand, as some tests do)
 //! has nothing to check and is accepted.
@@ -17,6 +19,7 @@ use sea_orm::{prelude::*, DatabaseConnection, QueryOrder};
 
 use crate::{
 	infra::db::entities::{device, entry_closure, location},
+	location::nesting::Roots,
 	ops::indexing::path_resolver::PathResolver,
 };
 
@@ -25,7 +28,7 @@ use crate::{
 pub struct Endpoint {
 	pub entry_id: i32,
 	pub path: PathBuf,
-	/// The nearest location that holds this folder, if any.
+	/// The nearest location that indexes this folder, or that holds it, if any.
 	pub location: Option<location::Model>,
 }
 
@@ -46,16 +49,34 @@ impl Endpoint {
 		let Some(location) = &self.location else {
 			return Ok(());
 		};
-		let name = location
-			.name
-			.clone()
-			.unwrap_or_else(|| self.path.display().to_string());
-
 		let current = current_device_db_id(db).await?;
 		anyhow::ensure!(
 			Some(location.device_id) == current,
-			"{name} is on another device; folder sync between devices is not supported yet"
+			"{} is on another device; folder sync between devices is not supported yet",
+			self.name_of(location)
 		);
+		self.ensure_scanned(location)?;
+		let roots = Roots::load(db, location.device_id).await?;
+		let nested: Vec<i32> = roots.below(&self.path).map(|root| root.id).collect();
+		for location in location::Entity::find()
+			.filter(location::Column::Id.is_in(nested))
+			.all(db)
+			.await?
+		{
+			self.ensure_scanned(&location)?;
+		}
+		Ok(())
+	}
+
+	fn name_of(&self, location: &location::Model) -> String {
+		location
+			.name
+			.clone()
+			.unwrap_or_else(|| self.path.display().to_string())
+	}
+
+	fn ensure_scanned(&self, location: &location::Model) -> Result<()> {
+		let name = self.name_of(location);
 		match location.scan_state.as_str() {
 			"completed" => Ok(()),
 			"error" => anyhow::bail!(
@@ -74,7 +95,7 @@ impl Endpoint {
 }
 
 /// The location whose root is the closest ancestor of `entry_id` (or the
-/// entry itself).
+/// entry itself). One that indexes the folder goes before a closer shortcut.
 async fn nearest_location(
 	db: &DatabaseConnection,
 	entry_id: i32,
@@ -94,12 +115,14 @@ async fn nearest_location(
 		.filter(location::Column::EntryId.is_in(candidates.clone()))
 		.all(db)
 		.await?;
-	Ok(candidates.into_iter().find_map(|id| {
-		locations
-			.iter()
-			.find(|location| location.entry_id == Some(id))
-			.cloned()
-	}))
+	let nearest = |indexes: bool| {
+		candidates.iter().find_map(|id| {
+			locations.iter().find(|location| {
+				location.entry_id == Some(*id) && (!indexes || location.index_mode != "none")
+			})
+		})
+	};
+	Ok(nearest(true).or_else(|| nearest(false)).cloned())
 }
 
 async fn current_device_db_id(db: &DatabaseConnection) -> Result<Option<i32>> {

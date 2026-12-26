@@ -8,6 +8,7 @@
 use crate::{
 	infra::job::generic_progress::ToGenericProgress,
 	infra::job::prelude::{JobContext, JobError, Progress},
+	location::nesting::Boundaries,
 	ops::indexing::{
 		database_storage::DatabaseStorage,
 		rules::{build_default_ruler, RuleToggles, RulerDecision},
@@ -27,6 +28,13 @@ impl crate::ops::indexing::rules::MetadataForIndexerRules for SimpleMetadata {
 	fn is_dir(&self) -> bool {
 		self.is_dir
 	}
+}
+
+/// The folder the rules are relative to: the root of the location, also when the scan
+/// covers one folder of it.
+fn rules_root(state: &IndexerState, scan_root: &Path) -> PathBuf {
+	let root = state.rules_root.as_deref();
+	root.unwrap_or(scan_root).to_path_buf()
 }
 
 /// Runs parallel directory discovery or falls back to sequential for concurrency = 1.
@@ -107,6 +115,8 @@ async fn run_parallel_discovery(
 	let pending_work = Arc::new(AtomicUsize::new(0));
 	let skipped_count = Arc::new(AtomicU64::new(0));
 	let shutdown = Arc::new(AtomicBool::new(false));
+	let boundaries = Arc::new(state.boundaries.clone());
+	let rules_root = rules_root(state, root_path);
 
 	// Shared across all workers to prevent duplicate processing when symlinks create cycles
 	// or multiple paths (e.g., /home/user/docs and /mnt/docs) lead to the same directory.
@@ -129,9 +139,10 @@ async fn run_parallel_discovery(
 		let skipped_count = Arc::clone(&skipped_count);
 		let shutdown = Arc::clone(&shutdown);
 		let seen_paths = Arc::clone(&seen_paths);
-		let root_path = root_path.to_path_buf();
+		let rules_root = rules_root.clone();
 		let volume_backend = volume_backend.cloned();
 		let cloud_url_base = cloud_url_base.clone();
+		let boundaries = Arc::clone(&boundaries);
 
 		let rule_toggles = rule_toggles.clone();
 		let worker = tokio::spawn(async move {
@@ -144,10 +155,11 @@ async fn run_parallel_discovery(
 				skipped_count,
 				shutdown,
 				seen_paths,
-				root_path,
+				rules_root,
 				rule_toggles,
 				volume_backend,
 				cloud_url_base,
+				boundaries,
 			)
 			.await
 		});
@@ -305,10 +317,11 @@ async fn discovery_worker_rayon(
 	skipped_count: Arc<AtomicU64>,
 	shutdown: Arc<AtomicBool>,
 	seen_paths: Arc<parking_lot::RwLock<std::collections::HashSet<PathBuf>>>,
-	root_path: PathBuf,
+	rules_root: PathBuf,
 	rule_toggles: RuleToggles,
 	volume_backend: Option<Arc<dyn crate::volume::VolumeBackend>>,
 	cloud_url_base: Option<String>,
+	boundaries: Arc<Boundaries>,
 ) {
 	loop {
 		if shutdown.load(Ordering::Acquire) {
@@ -334,7 +347,7 @@ async fn discovery_worker_rayon(
 			}
 		}
 
-		let dir_ruler = build_default_ruler(rule_toggles.clone(), &root_path, &dir_path).await;
+		let dir_ruler = build_default_ruler(rule_toggles.clone(), &rules_root, &dir_path).await;
 
 		match read_directory(
 			&dir_path,
@@ -374,11 +387,13 @@ async fn discovery_worker_rayon(
 					match entry.kind {
 						EntryKind::Directory => {
 							local_stats.dirs += 1;
-							// Increment BEFORE enqueuing so the monitor never sees pending_work=0 while
-							// work is in flight. Decrement only happens after processing completes.
-							pending_work.fetch_add(1, Ordering::Release);
-							if work_tx.send(entry.path.clone()).await.is_err() {
-								pending_work.fetch_sub(1, Ordering::Release);
+							if !boundaries.contains(&entry.path) {
+								// Increment BEFORE enqueuing so the monitor never sees pending_work=0 while
+								// work is in flight. Decrement only happens after processing completes.
+								pending_work.fetch_add(1, Ordering::Release);
+								if work_tx.send(entry.path.clone()).await.is_err() {
+									pending_work.fetch_sub(1, Ordering::Release);
+								}
 							}
 							let _ = result_tx.send(DiscoveryResult::Entry(entry)).await;
 						}
@@ -444,7 +459,7 @@ pub(crate) async fn recover(
 			tracing::warn!(%error, "Recovery cache unavailable, walking every directory");
 			Default::default()
 		});
-	let mut scan = super::recovery::Scan::new(cache);
+	let mut scan = super::recovery::Scan::new(cache, state.boundaries.clone());
 	run_discovery_phase_sequential(state, ctx, root, rules, backend, None, Some(&mut scan)).await?;
 	if !state.errors.is_empty() {
 		return Err(JobError::execution(
@@ -475,6 +490,7 @@ async fn run_discovery_phase_sequential(
 	));
 
 	let mut skipped_count = 0u64;
+	let rules_root = rules_root(state, root_path);
 
 	while let Some(dir_path) = state.dirs_to_walk.pop_front() {
 		ctx.check_interrupt().await?;
@@ -498,7 +514,7 @@ async fn run_discovery_phase_sequential(
 				continue;
 			}
 		}
-		let dir_ruler = build_default_ruler(rule_toggles.clone(), root_path, &dir_path).await;
+		let dir_ruler = build_default_ruler(rule_toggles.clone(), &rules_root, &dir_path).await;
 
 		let indexer_progress = IndexerProgress {
 			phase: IndexPhase::Discovery {
@@ -546,7 +562,9 @@ async fn run_discovery_phase_sequential(
 
 					match entry.kind {
 						EntryKind::Directory => {
-							state.dirs_to_walk.push_back(entry.path.clone());
+							if !state.boundaries.contains(&entry.path) {
+								state.dirs_to_walk.push_back(entry.path.clone());
+							}
 							state.stats.dirs += 1;
 							state.pending_entries.push(entry);
 							added_count += 1;

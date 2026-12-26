@@ -605,6 +605,9 @@ impl Model {
 		}
 
 		let now = crate::timestamp::Timestamp::now();
+		let moved = existing
+			.as_ref()
+			.is_some_and(|entry| entry.parent_id != parent_id);
 
 		let entry_id = if let Some(existing_entry) = existing {
 			// A discovery-phase state can arrive after the content-phase state that linked
@@ -671,7 +674,15 @@ impl Model {
 		// backfill apply loop — in that case the post_backfill_rebuild hook
 		// does a single bulk rebuild at the end, so per-entry work is wasted.
 		if !crate::infra::sync::is_in_backfill() {
-			Self::rebuild_entry_closure(entry_id, parent_id, db).await?;
+			if moved {
+				// The rows below came with the old parent; they move along, or a location
+				// joined to an outer one would still look empty from there.
+				let txn = crate::infra::db::begin_write(db).await?;
+				crate::location::nesting::relink(&txn, entry_id, parent_id).await?;
+				txn.commit().await?;
+			} else {
+				Self::rebuild_entry_closure(entry_id, parent_id, db).await?;
+			}
 		}
 
 		// If this is a directory, create or update its entry in the directory_paths table
@@ -684,14 +695,22 @@ impl Model {
 						entry_id: Set(entry_id),
 						path: Set(path_str.to_string()),
 					};
+					let stored = super::directory_paths::Entity::find_by_id(entry_id)
+						.one(db)
+						.await?;
 
-					// Try insert, fall back to update if exists
-					match dir_path.clone().insert(db).await {
-						Ok(_) => true,
-						Err(_) => {
-							// Already exists, update it
-							dir_path.update(db).await.is_ok()
-						}
+					match stored {
+						None => dir_path.insert(db).await.is_ok(),
+						Some(stored) if stored.path == path_str => true,
+						// The owner only sends the folder that moved, not the ones below it.
+						Some(stored) => crate::ops::indexing::PathResolver::move_directory_path(
+							db,
+							entry_id,
+							&stored.path,
+							path_str,
+						)
+						.await
+						.is_ok(),
 					}
 				} else {
 					false

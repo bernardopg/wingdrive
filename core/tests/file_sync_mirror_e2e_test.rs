@@ -533,3 +533,55 @@ async fn manual_rpc_approvals_are_single_use_and_shared() -> Result<()> {
 	assert!(a.path().join("sent.txt").exists() && b.path().join("sent.txt").exists());
 	h.shutdown().await
 }
+
+/// The target folder holds a location of its own. The sync writes into it, and both
+/// the outer and the inner index have to know the new files before the result counts
+/// as verified.
+#[tokio::test]
+async fn mirror_sync_indexes_locations_nested_in_the_target() -> Result<()> {
+	let _device = MIRROR_DEVICE.lock().await;
+	let harness = IndexingHarnessBuilder::new("mirror_sync_nested")
+		.disable_watcher()
+		.build()
+		.await?;
+	harness.library.init_file_sync_service()?;
+
+	let source = harness.create_test_location("source").await?;
+	source.write_file("a.txt", "a").await?;
+	source.write_file("docs/new.txt", "new").await?;
+	let target = harness.create_test_location("target").await?;
+	target.write_file("docs/stale.txt", "remove me").await?;
+	let source_handle = source.index("Source", IndexMode::Shallow).await?;
+	let target_handle = target.index("Target", IndexMode::Shallow).await?;
+	let nested = harness
+		.add_and_index_location(target.path().join("docs"), "Docs", IndexMode::Shallow)
+		.await?;
+
+	let service = harness.library.file_sync_service().unwrap();
+	let conduit = service
+		.conduit_manager()
+		.create_conduit(
+			source_handle.entry_id.expect("source root entry"),
+			target_handle.entry_id.expect("target root entry"),
+			SyncMode::Mirror,
+			"manual".into(),
+		)
+		.await?;
+	let preview = service.preview_mirror(conduit.id).await?;
+	service
+		.commit_mirror(preview, Cleanup::RetainAndRemove)
+		.await?;
+
+	assert!(target.path().join("docs/new.txt").exists());
+	let generation = last_generation(&harness.library, conduit.id).await?;
+	assert_eq!(generation.verification_status, "verified");
+	let names: Vec<String> = nested
+		.get_all_entries()
+		.await?
+		.into_iter()
+		.filter(|entry| entry.kind == 0)
+		.map(|entry| entry.name)
+		.collect();
+	assert_eq!(names, ["new"]);
+	harness.shutdown().await
+}

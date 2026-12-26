@@ -85,6 +85,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_move_test
 		entry_move_integrity_test
 		location_remove_jobs_test
+		nested_locations_test
 		# Mounts ext4 images on loop devices, with sudo when the runner is not root.
 		location_unmount_test
 		copy_symlink_test
@@ -199,6 +200,7 @@ core_serial_tests=(
 	location_unmount_test
 	metadata_manager_test
 	microsoft_integration_test
+	nested_locations_test
 	network_rpc_test
 	redundancy_test
 	sidecar_address_contract_test
@@ -249,7 +251,8 @@ run_full_tests() {
 	local build_args=(--no-run --lib --bin WingDrive --bin wing
 		"${cli_test_flags[@]}" "${core_test_flags[@]}"
 		--test branding_legacy_paths --test sync_metrics_test --test sync_realtime_test
-		--test sync_backfill_test --test sync_absent_device_test)
+		--test sync_backfill_test --test sync_absent_device_test
+		--test sync_nested_locations_test)
 	local artifacts=""
 	if [ "${WING_PARALLEL_TESTS:-0}" = 1 ] && [ "$(uname -s)" = Linux ]; then
 		artifacts=$(mktemp)
@@ -332,7 +335,8 @@ run_full_tests() {
 		--test sync_metrics_test \
 		--test sync_realtime_test \
 		--test sync_backfill_test \
-		--test sync_absent_device_test
+		--test sync_absent_device_test \
+		--test sync_nested_locations_test
 }
 
 # The TypeScript client is generated from Rust types; a stale copy compiles but sends or
