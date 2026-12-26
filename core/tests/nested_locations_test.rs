@@ -36,10 +36,12 @@ use wing_core::{
 		query::LibraryQuery,
 	},
 	ops::{
+		files::query::file_by_path::FileByPathQuery,
 		indexing::{IndexerJob, RuleToggles},
 		locations::{
 			add::action::{LocationAddAction, LocationAddInput},
 			enable_indexing::action::{EnableIndexingAction, EnableIndexingInput},
+			history::{ExclusionReview, History, ScanHistoryInput},
 			remove::action::{LocationRemoveAction, LocationRemoveInput},
 			rescan::action::{LocationRescanAction, LocationRescanInput},
 			update::{LocationUpdateAction, LocationUpdateInput},
@@ -54,6 +56,7 @@ use wing_core::{
 			files_by_tag::{GetFilesByTagInput, GetFilesByTagQuery},
 		},
 	},
+	service::file_sync::endpoint::Endpoint,
 };
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -289,14 +292,29 @@ impl Library {
 		let mut input = FileSearchInput::simple(name.into());
 		input.scope = scope;
 		input.mode = SearchMode::Normal;
-		let output = FileSearchQuery::new(input)
-			.execute(self.harness.core.context.clone(), self.session())
-			.await?;
+		let output = self.query(FileSearchQuery::new(input)).await?;
 		Ok(output
 			.results
 			.into_iter()
 			.map(|result| result.file.id)
 			.collect())
+	}
+
+	async fn query<Q: LibraryQuery>(&self, query: Q) -> Result<Q::Output> {
+		let context = self.harness.core.context.clone();
+		Ok(query.execute(context, self.session()).await?)
+	}
+
+	async fn review(&self, location: Uuid, patterns: &[&str]) -> Result<ExclusionReview> {
+		let input = ScanHistoryInput {
+			location_id: location,
+			before: None,
+			patterns: Some(patterns.iter().map(|p| p.to_string()).collect()),
+		};
+		self.query(History::from_input(input)?)
+			.await?
+			.review
+			.context("no review")
 	}
 
 	async fn tag(&self, entry: &entry::Model, name: &str) -> Result<Uuid> {
@@ -322,9 +340,7 @@ impl Library {
 			include_children: false,
 			min_confidence: 0.0,
 		};
-		let output = GetFilesByTagQuery::from_input(input)?
-			.execute(self.harness.core.context.clone(), self.session())
-			.await?;
+		let output = self.query(GetFilesByTagQuery::from_input(input)?).await?;
 		Ok(output.files.into_iter().map(|file| file.id).collect())
 	}
 
@@ -425,6 +441,15 @@ async fn either_order_gives_every_file_one_entry() -> Result<()> {
 			assert_eq!(library.search("b.txt", scope).await?, [uuid]);
 		}
 		assert_eq!(library.tagged(tag).await?, [uuid]);
+
+		// The library total counts a file of both locations once.
+		library.harness.library.recalculate_statistics().await?;
+		library
+			.eventually("the library total", async || {
+				let total = library.harness.library.config().await.statistics.total_size;
+				Ok(total == 45)
+			})
+			.await?;
 		library.harness.shutdown().await?;
 	}
 	Ok(())
@@ -528,9 +553,19 @@ async fn exclusions_stop_at_the_inner_location() -> Result<()> {
 		names(&["work/b.txt", "work/debug.log", "work/deep/c.txt"])
 	);
 
+	// A review of new exclusions for the outer location counts only its own files.
+	let review = library.review(outer, &["**/*.txt"]).await?;
+	assert_eq!(review.matches, 0, "{:?}", review.examples);
+	let review = library.review(inner, &["**/*.txt"]).await?;
+	assert_eq!(review.matches, 2, "{:?}", review.examples);
+
 	// The whole folder leaves the outer tree, and the inner location keeps it.
 	library.exclude(outer, &["work"]).await?;
 	assert_eq!(library.files().await?, names(&ALL));
+	let found = library
+		.query(FileByPathQuery::new(library.work().join("deep/c.txt")))
+		.await?;
+	assert!(found.is_some(), "the outer location hides the file");
 	let tree = library.tree().await?;
 	assert_eq!(tree[&library.work()].parent_id, None);
 	assert_eq!(tree[&library.docs].file_count, 2);
@@ -856,6 +891,61 @@ async fn one_location_handles_each_event() -> Result<()> {
 		library.harness.shutdown().await?;
 	}
 	Ok(())
+}
+
+/// Turning off the watcher of the inner location also holds inside an outer one
+/// that is still watched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unwatched_inner_location_stays_unwatched() -> Result<()> {
+	let library = Library::new("nested_unwatched", true).await?;
+	let work = library.work();
+	library.add(&library.docs, IndexMode::Shallow, &[]).await?;
+	let inner = library.add(&work, IndexMode::Shallow, &[]).await?;
+	wait_watched(&library, &[library.docs.clone(), work.clone()]).await?;
+	library
+		.db()
+		.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE location_watcher_state SET watcher_enabled = 0
+			 WHERE location_id = (SELECT id FROM locations WHERE uuid = ?)",
+			[inner.into()],
+		))
+		.await?;
+	let watcher = library.harness.core.context.get_fs_watcher().await.unwrap();
+	watcher.unwatch_location(inner).await?;
+	tokio::time::sleep(Duration::from_secs(1)).await;
+
+	tokio::fs::write(work.join("unseen.txt"), "x").await?;
+	tokio::time::sleep(Duration::from_millis(500)).await;
+	tokio::fs::write(library.docs.join("seen.txt"), "x").await?;
+	library
+		.eventually("the outer file", async || {
+			Ok(library.files().await?.contains("seen.txt"))
+		})
+		.await?;
+	assert!(!library.files().await?.contains("work/unseen.txt"));
+	library.harness.shutdown().await
+}
+
+/// A folder sync plans from the index. While a location nested in the folder is
+/// still scanned, its missing files would look deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn folder_sync_waits_for_nested_scans() -> Result<()> {
+	let library = Library::new("nested_sync_ready", false).await?;
+	library.add(&library.docs, IndexMode::Shallow, &[]).await?;
+	let inner = library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
+	let root = library.tree().await?[&library.docs].id;
+	let endpoint = Endpoint::resolve(library.db(), root).await?;
+	endpoint.ensure_ready(library.db()).await?;
+
+	let mut row: location::ActiveModel = library.location(inner).await?.unwrap().into();
+	row.scan_state = Set("scanning".into());
+	row.update(library.db()).await?;
+	let error = endpoint.ensure_ready(library.db()).await.unwrap_err();
+	assert!(error.to_string().contains("not up to date"), "{error}");
+	library.harness.shutdown().await
 }
 
 /// A file moved between the outer and the inner folder is the same file.

@@ -21,9 +21,11 @@ use std::{collections::BTreeMap, path::Path};
 use tokio::time::{Duration, Instant};
 use uuid::Uuid;
 use wing_core::{
+	domain::addressing::WingPath,
 	infra::{db::entities::location, sync::Syncable},
 	library::Library,
 	location::LocationManager,
+	ops::indexing::{IndexMode, IndexerJob},
 	service::sync::state::StateChangeMessage,
 };
 
@@ -118,6 +120,13 @@ async fn remove(library: &std::sync::Arc<Library>, location: Uuid) -> Result<()>
 	Ok(())
 }
 
+async fn rescan(library: &std::sync::Arc<Library>, location: Uuid, root: &Path) -> Result<()> {
+	let job = IndexerJob::from_location(location, WingPath::local(root), IndexMode::Content);
+	let handle = library.jobs().dispatch(job).await?;
+	tokio::time::timeout(LIMIT, handle.wait()).await??;
+	Ok(())
+}
+
 async fn reconcile(harness: &TwoDeviceHarness) -> Result<()> {
 	harness
 		.library_bob
@@ -151,6 +160,20 @@ async fn a_peer_gets_one_tree_and_keeps_the_inner_part() -> Result<()> {
 	for uuid in before.keys() {
 		assert!(joined.contains_key(uuid), "an entry was replaced");
 	}
+
+	// The inner folder moves inside the outer one. Alice sends that one folder, and
+	// Bob moves the paths below it too.
+	std::fs::rename(root.join("work"), root.join("job"))?;
+	rescan(&harness.library_alice, outer, &root).await?;
+	let moved = same_on_both(&harness, "inner folder moved").await?;
+	assert_eq!(
+		moved.keys().collect::<Vec<_>>(),
+		joined.keys().collect::<Vec<_>>()
+	);
+	let deep = root.join("job/deep").to_string_lossy().into_owned();
+	assert!(moved
+		.values()
+		.any(|(_, path, _, _)| path.as_ref() == Some(&deep)));
 
 	// Bob applies the removal of the outer location with the same rule.
 	remove(&harness.library_alice, outer).await?;
