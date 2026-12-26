@@ -42,7 +42,7 @@ Raised to High because RED-001, which is High and in the same sprint, depends on
 
 ## Evidence (2026-12-26)
 
-Merged in #817 at @817@. Checked on Linux (Ubuntu 24.04).
+Merged in #817 at 0e32e5594. Checked on Linux (Ubuntu 24.04).
 
 A copy is now a known physical disk. Every file on a tracked volume has one status: redundant, offline copy, unknown disk, at risk or without a hash. Only two known disks that are connected count as redundant. One definition (`core/src/ops/redundancy/copies.rs`) serves the summary, the filters, the dashboard and the command line.
 
