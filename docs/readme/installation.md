@@ -1,6 +1,6 @@
 # Installation Guide
 
-WingDrive builds with the Rust toolchain pinned in `rust-toolchain.toml` (installed by [rustup](https://rustup.rs/)), [Bun](https://bun.sh) 1.3+, [just](https://github.com/casey/just), and Python 3.9+ (for adapters).
+WingDrive builds with the Rust toolchain pinned in `rust-toolchain.toml` (installed by [rustup](https://rustup.rs/)), [Bun](https://bun.sh) 1.4.3+, [just](https://github.com/casey/just), and Python 3.9+ (for adapters).
 
 ## Option 1: Prebuilt release (recommended)
 

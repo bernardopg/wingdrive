@@ -137,7 +137,7 @@ No Windows, o `wing-*-windows-x64.zip` traz o `wing.exe` e o `wing-daemon.exe` p
 
 ## Compile a partir do código-fonte
 
-Você precisa da toolchain Rust fixada em `rust-toolchain.toml` (instalada pelo [rustup](https://rustup.rs/)), [Bun](https://bun.sh) 1.3+, [just](https://github.com/casey/just) e Python 3.9+ (para adaptadores).
+Você precisa da toolchain Rust fixada em `rust-toolchain.toml` (instalada pelo [rustup](https://rustup.rs/)), [Bun](https://bun.sh) 1.4.3+, [just](https://github.com/casey/just) e Python 3.9+ (para adaptadores).
 
 ```bash
 git clone https://github.com/bernardopg/wingdrive

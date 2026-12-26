@@ -33,6 +33,7 @@ Sync uses two protocols based on data ownership:
 | Wings          | Shared       | HLC-ordered log | Per-model strategy  |
 | Media Metadata | Shared       | HLC-ordered log | Per-model strategy  |
 | Content IDs    | Shared       | HLC-ordered log | Per-model strategy  |
+| Public shares  | Shared       | HLC-ordered log | Joined, see [Public Share Grants](#public-share-grants) |
 
 ## Data Ownership
 
@@ -504,7 +505,45 @@ impl Syncable for YourModel {
 }
 ```
 
-Currently, all models use the default LWW strategy. Custom strategies can be added per-model as needed without changes to the sync infrastructure.
+All models but one use the default LWW strategy. A model that sets `Syncable::JOINS` to `true` joins two versions of a record itself. Sync then hands it every change, also one with an older clock than the last change of the record, and every row of a backfill snapshot. Such a model must give the same result in any order and for repeated changes.
+
+### Public Share Grants
+
+A `public_share` record is a grant that lets anyone with a link read one Wing, file or folder. Last write wins does not fit it. An edit from a device that missed a revocation is newer than the revocation, and a revocation made with a slow clock looks older than the grant.
+
+So a grant only moves toward less access. Two copies join like this:
+
+| Field | Joined value |
+| --- | --- |
+| Expiry | The earlier one. It can never move later or go away |
+| Revocation | The first one. It never goes away |
+| ID, token hash, owner device, target, whether it has a password | The values of the row that is already there |
+
+The order of events, repeated events and their clocks no longer matter. A row is never deleted, because a deleted row could not refuse an older insert. A `Delete` change counts as a revocation.
+
+**What syncs.** Everything in the row, so that each device of the library can recognise a link and refuse it. The row has a hash of the token, never the token. The password key does not sync: whoever has it and the token can open the share, and the log would keep it in every `sync.db`. Only the device that created a grant with a password can check that password. The other devices refuse it.
+
+**What each device remembers.** Joining needs a second copy. A restored backup has only its own, from before the revocation. Each device keeps the expiry and the revocation of every grant in its key store, outside the library folder and its backups. It writes there first, then to the library. `PublicShares::reconcile` compares both before sync starts:
+
+| The device | Result |
+| --- | --- |
+| Remembers more than the library | The library takes the revocation or earlier expiry back and logs it for the other devices |
+| Does not remember a grant that looks valid | The library was restored or moved here. The grant is revoked for good, with the reason `restored`, on every device |
+
+A check compares both copies too, so an old library opens nothing while it is offline. A grant that arrives from a peer is joined with what this device remembers before it is stored.
+
+**Changes without sync.** `announced` marks a row whose last local change is not in the log yet, for example a revocation while networking was off. It goes to the log when sync starts.
+
+**Limits.**
+
+- Another device serves a grant until it learns about the revocation. A peer that was away gets it with the next catch-up. If its clock or that of the revoking device was behind, it gets it with the full reconciliation, at most seven days later.
+- A copy of the whole computer, or of the data folder together with the library, brings both memories back in time. Offline nothing can tell. A peer that knows about the revocation ends the grant when it syncs.
+- If every device that knew about a revocation is lost or was put back in time, it is lost too.
+- A device cannot tell the right time. If its clock is set back to a moment after its last check of a grant, the grant lasts that much longer. If the clock is more than five minutes behind the last check or the creation of a grant with an expiry, that grant is refused until the clock is right.
+- A clock that jumps ahead for a moment ends each grant whose expiry it passes, if the device checks it then. This holds on that device only.
+- A member device runs its own code. Nothing here stops a modified one from serving a grant.
+
+Run `cargo test -p wing-core --test public_share_test -- --test-threads=1` to check the rules.
 
 ### Dependency Resolution Algorithm
 

@@ -128,7 +128,7 @@ impl SearchSourcesQuery {
 }
 
 /// The first `max` characters of `text`, with `…` when it was longer.
-fn truncate_chars(text: &str, max: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
 	match text.char_indices().nth(max) {
 		Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
 		None => text.to_string(),

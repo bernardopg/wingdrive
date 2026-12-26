@@ -90,6 +90,7 @@ packages/interface/src/routes/explorer/explorerUtils.test.ts
 packages/interface/src/hooks/useWaitForJob.test.tsx
 packages/interface/src/hooks/useUndo.test.tsx
 packages/interface/src/components/Sources/sourceSearch.test.ts
+packages/interface/src/routes/sources/SourceDetail.test.tsx
 apps/tauri/src/stubs/wingbot-api-client.test.js
 apps/tauri/src/stubs/wingbot-live.test.js
 packages/interface/src/components/dropTarget.test.ts

@@ -1,13 +1,13 @@
 ---
 id: INDEX-008
 title: "Define ownership for nested indexed folders"
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Medium
 tags: [indexing, locations, architecture, sync]
-last_updated: 2026-12-22
+last_updated: 2026-12-26
 parent: INDEX-000
-related_tasks: [CORE-001, LSYNC-010, LOC-000]
+related_tasks: [CORE-001, LSYNC-010, LOC-000, INDEX-015, INDEX-016]
 milestone: M6
 sprint: S10
 whitepaper: Section 4.3
@@ -22,7 +22,7 @@ Prerequisites: [INDEX-009](../core/INDEX-009-stale-file-detection.md).
 
 ## Acceptance test
 
-- [ ] Add parent and child in either order, change exclusions, then remove each independently. Counts, search results and tags must agree after restart.
+- [x] Add parent and child in either order, change exclusions, then remove each independently. Counts, search results and tags must agree after restart.
 
 ## Engineering notes and existing criteria
 
@@ -780,18 +780,18 @@ The flexibility is already built in!
 
 ## Acceptance Criteria
 
-- [ ] Can create nested location pointing to existing entry
-- [ ] No entry duplication when nesting locations
-- [ ] Entry tree maintains correct parent/child relationships
-- [ ] Nested location inherits entry tree from parent location
-- [ ] Innermost watcher handles events (or both handle idempotently)
-- [ ] Deleting parent location preserves entries used by nested location
-- [ ] Moving nested location's root entry updates location reference
-- [ ] Nested locations sync correctly (defer if entry not yet synced)
-- [ ] Cannot create nested location across devices
-- [ ] Index mode of innermost location applies
-- [ ] All tests pass
-- [ ] Documentation updated
+- [x] Can create nested location pointing to existing entry
+- [x] No entry duplication when nesting locations
+- [x] Entry tree maintains correct parent/child relationships
+- [x] Nested location inherits entry tree from parent location
+- [x] Innermost watcher handles events (or both handle idempotently)
+- [x] Deleting parent location preserves entries used by nested location
+- [x] Moving nested location's root entry updates location reference
+- [x] Nested locations sync correctly (defer if entry not yet synced)
+- [x] Cannot create nested location across devices
+- [x] Index mode of innermost location applies
+- [x] All tests pass
+- [x] Documentation updated
 
 ## Migration Strategy
 
@@ -873,3 +873,23 @@ Photos (/Users/jamespine/Pictures)
 ## Planning review, 2026-12-22
 
 Corrected two source paths that moved. No code for nested locations was found in `core/src/location` or `core/src/ops/locations`.
+
+## Evidence (2026-12-26)
+
+Merged in #821 at 850d9b65a. Checked on Linux.
+
+A folder has one entry per device, and a location points at it (`core/src/location/nesting.rs`). The innermost location that indexes a path decides its mode, exclusions and job policies, and handles its events. Removing a location removes only the entries that no other location needs. The design notes above are older than the code: the outer scan stops at the inner folder, and only the innermost watcher handles an event.
+
+| Item | Proof |
+|---|---|
+| Either order, other exclusions, each one removed; counts, search and tags after a restart | `cargo test -p wing-core --test nested_locations_test -- --test-threads=1` |
+| One entry per path and a right hierarchy | Every case of that suite |
+| One event is handled once | `one_location_handles_each_event`, and `releasing_a_nested_root_keeps_the_watches_of_the_other` in `wing-fs-watcher` |
+| Moving the nested root moves the location | `moving_the_inner_folder_moves_the_location`, live and with the app closed |
+| Sync, also when the location arrives before its entries | `cargo test -p wing-core --test sync_nested_locations_test` |
+| No nesting across devices | `folders_of_another_device_stay_apart` |
+| An inner location on its own disk, unmounted (with WATCH-009) | `a_location_on_its_own_disk_inside_another_survives_an_unmount` and `an_outer_location_takes_over_the_entries_of_a_disk_that_is_away` in `location_unmount_test`, on real mounts |
+
+A location in mode `none` decides nothing. Two locations that both index one folder are refused.
+
+Limits: nothing is merged in a library that already holds a folder twice, and the interface does not show nesting: [INDEX-016](INDEX-016-merge-the-duplicate-trees-of-older-libraries.md). A file moved between the outer and the inner folder while the app is closed is a deletion and a new file. A peer with an older version still deletes the inner tree when the outer location is removed, until its next full comparison. macOS and nested cloud locations were not tested, and Windows only in CI, without `nested_locations_test`. Three rules were read and have no test: the sweep reads the nested locations again for each batch, a disk that is away is reported for the location that owns the paths, and the watch restarts when the stored folder of a location changed ([INDEX-015](INDEX-015-fix-the-scan-defects-found-with-nested-locations.md)).

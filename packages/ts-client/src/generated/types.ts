@@ -4368,6 +4368,58 @@ export type RegistryInfo = {
 	adapters: number,
 };
 
+/**  The records of one relation. */
+export type RelatedSourceGroup = {
+	/**  Tells the groups of a record apart. */
+	key: string,
+	direction: SourceRelationDirection,
+	/**  The model of the group's records, as the adapter's manifest names it, such as `comment`. */
+	model: string,
+	/**  The model's name for a person, from the manifest: `Issue` for a parent, `Comments` for many. */
+	label: string,
+	/**  Records of the relation, also those past the limit. Counting stops at 1,000. */
+	count: number,
+	/**  There are more records than `count`. */
+	count_capped: boolean,
+	/**  The record belongs to one that was deleted. `items` is empty. */
+	parent_deleted: boolean,
+	/**  In the order the records arrived. */
+	items: RelatedSourceItem[],
+	/**  Pass it as `cursor` to read more of this group. */
+	next_cursor?: string | null,
+};
+
+/**  A related record, short enough for a row; `sources.get_item` returns it whole. */
+export type RelatedSourceItem = {
+	id: string,
+	/**  The record's id in the service it came from. */
+	external_id: string,
+	title: string,
+	subtitle?: string | null,
+	/**  The start of the record's text. */
+	preview?: string | null,
+	/**  The record's date as the adapter stored it, if any. */
+	date?: string | null,
+};
+
+export type RelatedSourceItemsInput = {
+	source_id: string,
+	/**  The record's id in its source, as the other `sources` queries return it. */
+	item_id: string,
+	/**
+	 *  Most records in each group, 10 when absent, at most 100. One answer holds at most 200
+	 *  records over all its groups.
+	 */
+	limit?: number | null,
+	/**  A group's `next_cursor`, to read more of that group only. */
+	cursor?: string | null,
+};
+
+export type RelatedSourceItemsOutput = {
+	/**  Relations that have records: parents, children, links from the record, links to it. */
+	groups: RelatedSourceGroup[],
+};
+
 /**  State of a job running on a remote device */
 export type RemoteJobState = {
 	job_id: string,
@@ -4835,7 +4887,7 @@ export type SharingPolicy =
 "off" | 
 /**  Paired devices get copies, Wingdrops and library sync. */
 "paired_devices" | 
-/**  Also cloud services and unencrypted exports. */
+/**  Also cloud services, unencrypted exports and public links. */
 "unrestricted";
 
 /**  Domain representation of a sidecar */
@@ -4930,6 +4982,17 @@ export type SourceItem = {
 	/**  The item's date as the adapter stored it (`[search] date_field`, usually RFC 3339), if any. */
 	date?: string | null,
 };
+
+/**  How the records of a group relate to the record asked about. */
+export type SourceRelationDirection = 
+/**  The record belongs to them, as a comment to its issue. */
+"parent" | 
+/**  They belong to the record. */
+"child" | 
+/**  The record links to them. */
+"links_to" | 
+/**  They link to the record. */
+"linked_from";
 
 /**  One item of a source that matched the search. */
 export type SourceSearchHit = {
@@ -6958,6 +7021,7 @@ export type LibraryQuery =
   |  { type: 'sources.get_item'; input: GetSourceItemInput; output: SourceItem | null }
   |  { type: 'sources.list'; input: ListSourcesInput; output: SourceInfo[] }
   |  { type: 'sources.list_items'; input: ListSourceItemsInput; output: SourceItem[] }
+  |  { type: 'sources.related'; input: RelatedSourceItemsInput; output: RelatedSourceItemsOutput | null }
   |  { type: 'sources.search'; input: SearchSourcesInput; output: SearchSourcesOutput }
   |  { type: 'sync.activity'; input: GetSyncActivityInput; output: GetSyncActivityOutput }
   |  { type: 'sync.eventLog'; input: GetSyncEventLogInput; output: GetSyncEventLogOutput }
@@ -7196,6 +7260,7 @@ export const WIRE_METHODS = {
     'sources.get_item': 'query:sources.get_item',
     'sources.list': 'query:sources.list',
     'sources.list_items': 'query:sources.list_items',
+    'sources.related': 'query:sources.related',
     'sources.search': 'query:sources.search',
     'sync.activity': 'query:sync.activity',
     'sync.eventLog': 'query:sync.eventLog',

@@ -140,7 +140,7 @@ const DOWNGRADE: &str = "DROP TRIGGER search_prefix_ai; DROP TRIGGER search_pref
 
 async fn has_prefix_index(sources: &SourceManager, source: &SourceInfo) -> bool {
 	// Read around `open`, which would upgrade the source.
-	let path = sources.source_dir(&source.id).join("data.db");
+	let path = sources.source_dir(&source.id).unwrap().join("data.db");
 	let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}", path.display()))
 		.await
 		.unwrap();
@@ -233,6 +233,7 @@ async fn an_interrupted_rebuild_keeps_the_old_index_and_runs_again() {
 		.engine
 		.sources()
 		.source_dir(&source.id)
+		.unwrap()
 		.join("data.db");
 	let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}", path.display()))
 		.await

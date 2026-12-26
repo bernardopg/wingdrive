@@ -71,6 +71,8 @@ Under the name of each source you see when it last synced. If its last sync fail
 
 Click a match to open its source with the item open beside the list: its date, its ID in the service it came from and its whole text. **Open source** shows every match of that source. The search box of a source page searches all of the source's items, not only the ones on screen.
 
+Below its text, an item lists the records related to it: the comments of an issue, the notes a note links to, the notes that link to it. An item that belongs to another shows that one above the text. Click a record to open it in place, and use the arrow at the top of the item to go back to where you were.
+
 <figure class="shot">
 <a href="/img/adapters/item-open-en.webp"><img src="/img/adapters/item-open-en.webp" width="1960" height="1350" loading="lazy" alt="A GitHub issue opened from its source, with its date, its ID issue:24 and its text"></a>
 <figcaption>An item opened from the search.</figcaption>

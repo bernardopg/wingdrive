@@ -1242,6 +1242,9 @@ impl BackfillManager {
 									"Applying current state snapshot for pre-sync data"
 								);
 
+								let joins =
+									crate::infra::sync::registry::joins_versions(&model_type).await;
+
 								// Collect successfully applied UUIDs for batch event emission
 								let mut applied_snapshot_uuids: Vec<Uuid> = Vec::new();
 
@@ -1255,12 +1258,14 @@ impl BackfillManager {
 													// Snapshot rows carry no HLC, so preserve any versioned row
 													// that is still here. A versioned record whose row is gone
 													// (lost before 3.8.1) has nothing to preserve: insert it.
-													if self
-														.peer_sync
-														.peer_log()
-														.get_latest_hlc_for_record(record_uuid)
-														.await?
-														.is_some()
+													// A model that joins versions preserves its own row.
+													if !joins
+														&& self
+															.peer_sync
+															.peer_log()
+															.get_latest_hlc_for_record(record_uuid)
+															.await?
+															.is_some()
 														&& self
 															.snapshot_row_exists(
 																&model_type,
@@ -1289,11 +1294,15 @@ impl BackfillManager {
 														data: data.clone(),
 													};
 
-													let db = self.peer_sync.db().clone();
-													match crate::infra::sync::registry::apply_shared_change(entry.clone(), db.clone()).await {
+													match self
+														.peer_sync
+														.apply_to_model(entry.clone())
+														.await
+													{
 														Ok(()) => {
 															// Track successfully applied UUID for batch event emission
-															applied_snapshot_uuids.push(record_uuid);
+															applied_snapshot_uuids
+																.push(record_uuid);
 
 															// Resolve any state changes waiting for this shared resource
 															let waiting_updates = self
@@ -1327,9 +1336,7 @@ impl BackfillManager {
 																		}
 																		super::state::BufferedUpdate::SharedChange(dependent_entry) => {
 																			// Retry the shared change now that its dependency exists
-																			let entry_clone = dependent_entry.clone();
-																			let db = self.peer_sync.db().clone();
-																			if let Err(e) = crate::infra::sync::registry::apply_shared_change(entry_clone, db).await {
+																			if let Err(e) = self.peer_sync.apply_to_model(dependent_entry.clone()).await {
 																				tracing::warn!(
 																					error = %e,
 																					record_uuid = %dependent_entry.record_uuid,
@@ -1345,9 +1352,11 @@ impl BackfillManager {
 															let error_str = e.to_string();
 
 															// Check if this is a FK dependency error
-															if error_str.contains("Sync dependency missing")
-																|| error_str.contains("FOREIGN KEY constraint failed")
-															{
+															if error_str
+																.contains("Sync dependency missing")
+																|| error_str.contains(
+																	"FOREIGN KEY constraint failed",
+																) {
 																// Try to extract the missing UUID from the error message
 																if let Some(missing_uuid) =
 																	super::dependency::extract_missing_dependency_uuid(&error_str)

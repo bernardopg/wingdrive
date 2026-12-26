@@ -231,7 +231,7 @@ Each line on stdout is one JSON object. The daemon applies lines as it reads the
 | Line | Effect |
 |---|---|
 | `{"upsert": "note", "external_id": "a1", "fields": {...}}` | Insert or update a record; fields not in the model are ignored |
-| `{"delete": "note", "external_id": "a1"}` | Delete a record and its links |
+| `{"delete": "note", "external_id": "a1"}` | Delete a record and its links; records that belong to it stay (see [Related records](#related-records)) |
 | `{"link": "note", "id": "a1", "to": "note", "to_id": "b2"}` | Add a `many_to_many` link; both records must exist |
 | `{"unlink": "note", "id": "a1", "to": "note", "to_id": "b2"}` | Remove that link |
 | `{"cursor": "..."}` | Store the cursor the next sync receives |
@@ -239,7 +239,8 @@ Each line on stdout is one JSON object. The daemon applies lines as it reads the
 
 `external_id` is the adapter's own stable key for a record; derive it from something that survives
 a restart, such as a relative path or a message id. For a `belongs_to` relation, put the parent's
-`external_id` in the `<parent>_id` field; the parent must be upserted first.
+`external_id` in the `<parent>_id` field; the parent must be upserted first. A model may belong to
+itself, as a message answers another: `belongs_to = ["message"]` and the field `message_id`.
 
 Print the cursor last, after every record it covers. If the run dies before that line, the next
 sync starts from the previous cursor and sends the same records again, which upserts make harmless.
@@ -334,8 +335,8 @@ Only records the safety screening let into the index match: a quarantined record
 never returned. A deleted source returns no hits. A library that never had a source answers with
 no hits and creates no archive.
 
-An adapter update may add models, fields and search fields; it may not remove or retype them. At
-the first sync after the update, the source adds the new tables and columns. When the update adds a
+An adapter update may add models, fields, relations and search fields; it may not remove or retype
+them. At the first sync after the update, the source adds the new tables and columns. When the update adds a
 search field, it also rebuilds the search indexes from the records already screened, so items synced
 before the update are found by the new field once the adapter writes it.
 
@@ -346,6 +347,67 @@ the hits above the files of its library search. A phone does not run adapters, s
 items of sources its own library holds. Opening a hit shows its source with the same words searched
 and the item open beside the list (`/sources/<source id>?q=<words>&item=<item id>`). The search
 box of a source page searches that source's whole index, not only the items already loaded.
+
+## Related records
+
+The library query `sources.related` returns the records next to one record. The open item of a
+source shows them, and each one opens in its place. The button at the top of the item goes back,
+with the same search, scroll position and item.
+
+Every relation is a group with a `direction`:
+
+| `direction` | Relation in the manifest | Example |
+| --- | --- | --- |
+| `parent` | `belongs_to` on the record's model | The issue of a comment |
+| `child` | `belongs_to` on the other model | The comments of an issue |
+| `links_to` | `many_to_many` on the record's model | The notes a note links to |
+| `linked_from` | `many_to_many` on the other model | The notes that link to a note |
+
+When both models declare the same `many_to_many`, they share one table that does not say who
+linked whom, and both sides show `links_to`. A relation without records has no group, and a record
+that points at itself is not related to itself.
+
+A group also carries the `model`, a `label`, a `count` and its first `items` in the order they
+arrived. The label is the model's name in words: `pull_request` gives `Pull requests`. The app
+translates common names, such as `comment` and `file`, and shows the others as the label has them.
+
+Records of every model open, not only those of the primary one. `[search]` names the fields that
+show a record of the primary model. For the others, WingDrive takes the first field of each list
+that the model has, then the first one of the type:
+
+| Shown as | Names | Type |
+| --- | --- | --- |
+| Title | `title`, `name`, `subject`, `label`, `author`, `path` | `string` |
+| Text | `body`, `text`, `content` | `text` |
+| Date | `date`, `created`, `created_at`, `time` | `datetime` |
+
+A record without a title shows the first line of its text, or its `external_id`.
+
+### Bounds
+
+The query reads one step and never follows a second, so a thread that loops ends there. A group
+returns `limit` items (10 by default, 100 at most) and a `next_cursor` that reads the rest of that
+group only. One answer holds at most 200 items over all its groups and counts at most 1,000 records
+of each; `count_capped` says that there are more. An index on each relation finds the items, so a
+record with 100,000 children costs as much as one with ten.
+
+### Scope
+
+Relations stay inside their source, because an adapter only names records of its own. The query
+answers for sources of the library that the session has open. Any other source fails as one that
+does not exist, with no title, text or count, and so do `sources.get_item`, `sources.list_items`
+and `sources.delete`. A source id is a name, never a path: WingDrive refuses one with any character
+other than letters, digits, `-` and `_`.
+
+Deleting a source removes its folder first and its entry in the library last. If WingDrive stops in
+between, the source stays in the list without some or all of its items. Delete it again to finish.
+
+### Deleted parents
+
+Deleting a record keeps the records that belong to it. Their `parent` group has `parent_deleted`
+set and no items, and the app says that the parent was deleted. Print a `delete` line for the
+children that are gone too, in any order. A child may still be updated or added under a deleted
+parent, and a parent that comes back with the same `external_id` finds its children again.
 
 ## Testing
 

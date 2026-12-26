@@ -19,6 +19,7 @@ pub enum MigrationAction {
 	AddTable { name: String },
 	AddColumn { table: String, column: String },
 	AddFtsColumn { column: String },
+	AddRelation { model: String, to: String },
 }
 
 /// Compare two schemas and generate migration actions.
@@ -42,6 +43,18 @@ pub fn diff_schemas(old: &DataTypeSchema, new: &DataTypeSchema) -> MigrationResu
 					});
 				}
 			}
+			let old_parents = old_model.parent_columns(name);
+			let new_parents = new_model.parent_columns(name);
+			let parents = new_parents
+				.iter()
+				.filter(|parent| !old_parents.contains(parent))
+				.map(|(_, model)| model);
+			let links = (new_model.relations.many_to_many.iter())
+				.filter(|to| !old_model.relations.many_to_many.contains(to));
+			applied.extend(parents.chain(links).map(|to| MigrationAction::AddRelation {
+				model: name.clone(),
+				to: to.clone(),
+			}));
 		}
 	}
 

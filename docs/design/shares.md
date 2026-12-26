@@ -30,7 +30,7 @@ This document specifies the wire contracts and lifecycle. UX (`SHARE-009` / `SHA
   3. Viewer SPA served at `wingdrive.app/s/{token}`
   4. User accounts that bind one or more device keys to an `account_id`
 - **Core responsibilities** (this repo):
-  1. `PublicShare` entity, sync across owner devices
+  1. Stored grants and their rules, sync across owner devices ([Stored grants](#stored-grants))
   2. Share CRUD library actions
   3. Guest protocol handler on a new ALPN
   4. Heartbeat + revoke calls to the wingdrive.app registry
@@ -66,7 +66,7 @@ sequenceDiagram
   participant Reg as wingdrive.app registry
   UI->>Core: CreateShareAction { target, password?, expires_at? }
   Core->>Core: generate 128-bit token, argon2id(password)
-  Core->>Core: persist PublicShare row, mark dirty for sync
+  Core->>Core: persist grant with a hash of the token, key store keeps K, log for sync
   Core->>Reg: POST /api/shares { token, node_id, relay_url, public_metadata, password_required, expires_at } (device-signed)
   Reg-->>Core: 201 Created
   Core-->>UI: { url: "https://wingdrive.app/s/{token}" }
@@ -277,7 +277,7 @@ The visitor replies:
 
 where `K = argon2id(password, salt = sha256(token_text)[:16], params = OWASP-2024, output = 32 bytes)` derived locally in the browser. `token_text` is the canonical lowercase token. The password itself never leaves the visitor.
 
-The core's stored value for the share **is** `K`: `password_hash` is the raw argon2id output bytes, not a self-contained PHC string with random salt. Using a token-derived salt lets the visitor compute the same `K` without an extra round-trip for salt fetch. The core verifies by recomputing `hmac_sha256(stored_K, nonce)` and comparing in constant time.
+The core's stored value for the share **is** `K`: the raw argon2id output bytes, not a self-contained PHC string with random salt. Using a token-derived salt lets the visitor compute the same `K` without an extra round-trip for salt fetch. The core verifies by recomputing `hmac_sha256(stored_K, nonce)` and comparing in constant time.
 
 Core responds:
 
@@ -356,11 +356,21 @@ path the same way.
 
 ## Password handling
 
-- **Storage on core**: `K = argon2id(password, salt = sha256(token)[:16], params)` with `params` per OWASP 2024 (`m=19456 KiB, t=2, p=1`). The token-derived salt is what lets the visitor compute the same `K` without a salt-fetch round-trip; per-share entropy comes from the token itself. `params` are stored in `password_kdf_params` so defaults can be rotated without breaking existing shares.
-- **Guest handshake** (see Handshake section above): challenge–response with `hmac_sha256(K, nonce)`. The stored `K` is both the verifier and the MAC key. Anyone who reads the DB row can authenticate to that share, but the password is not recoverable from `K` (argon2id one-way). The HMAC nonce gives single-use proofs, so a proof leaked in transit (compromised browser extension etc.) can't be replayed.
+- **Storage on core**: `K = argon2id(password, salt = sha256(token)[:16], params)` with `params` per OWASP 2024 (`m=19456 KiB, t=2, p=1`), in the key store of the device that created the share. It is not in the library, its backups or the sync log. The token-derived salt is what lets the visitor compute the same `K` without a salt-fetch round-trip; per-share entropy comes from the token itself. `params` are stored beside `K` so defaults can be rotated without breaking existing shares.
+- **Guest handshake** (see Handshake section above): challenge–response with `hmac_sha256(K, nonce)`. The stored `K` is both the verifier and the MAC key. Anyone who reads `K` and knows the token can authenticate to that share. The library holds neither, and its token hash does not reveal the salt, so a copy of the library does not allow a dictionary attack on the password. The HMAC nonce gives single-use proofs, so a proof leaked in transit (compromised browser extension etc.) can't be replayed.
 - **Owner-side preview** (the owner verifies their own password before showing it back, etc.): identical computation on a hello-world plaintext.
 - **Brute-force resistance**: argon2id memory cost + per-share salt + per-handshake nonce. Core additionally rate-limits handshake failures at 5/minute/token; further failures get `session_denied { reason: "rate_limited" }`.
-- **Why not store a separate verifier from the MAC key**: would require a salt-fetch round trip (token → salt) or threading the salt through the wingdrive.app registry bootstrap. The token already carries 128 bits of entropy; using a token-derived salt achieves the same uniqueness without that round trip. The stored `K` being a bearer secret is no worse than any password-verifier scheme. DB exfiltration is a "game over" event regardless of construction.
+- **Why not store a separate verifier from the MAC key**: would require a salt-fetch round trip (token → salt) or threading the salt through the wingdrive.app registry bootstrap. The token already carries 128 bits of entropy; using a token-derived salt achieves the same uniqueness without that round trip. `K` is a bearer secret, like any password verifier, which is why it stays out of the library and out of sync.
+
+## Stored grants
+
+SHARE-002 stores grants in `core/src/library/public_share.rs`. The rules, what syncs, how a restored backup is detected and the limits are in [Public Share Grants](../core/library-sync.mdx). Later tasks have to work with these decisions:
+
+- **One check.** `library.public_shares().check(&token)` decides whether a grant is valid: sharing policy, revocation, expiry, clock, restored library and password key. The rows are private to that module. Ask before each read, because an answer is only as fresh as the call.
+- **Policy.** A public link needs the `unrestricted` sharing policy. Without it no grant can be created, and existing grants are refused until the policy allows them again. Revoking always works.
+- **A grant never gets wider.** The expiry can move earlier, not later. The target, the token and the password do not change. Longer access or another password takes a new share.
+- **Only the hash of the token is stored.** `create` returns the token once. The heartbeat and `DELETE` calls to the registry need the token itself, so the device that publishes a share must keep it in its key store, as it does with `K` (SHARE-008). Other devices can revoke the grant, and the publishing device tells the registry when it learns about it.
+- **Restored libraries.** On the device that made the changes, a restored library takes its revocations back. On any other computer all grants of a restored library end.
 
 ## Public metadata
 
@@ -383,7 +393,7 @@ Owner identity (name, email, account_id) is **not** exposed by default. Optional
 - **Registry outage**: shares already cached by visitors continue to work (the SPA caches `node_id` + `relay_url` for the session). New visitors get the platform error page.
 - **Relay outage in one region**: visitor falls back to next-best relay via Iroh's relay map. Owner's next heartbeat publishes the new region.
 - **Token collision at create time**: re-roll. With 128 bits this is practically impossible (10^-15 at 10^9 active shares) but the DB unique constraint catches it deterministically.
-- **Owner device rotation**: the share is library-scoped and replicates via Sync, so any owner device can serve it. The first device online wins the heartbeat; the registry tracks the most recent `(node_id, relay_url)`. Cross-device handoff is a function of which device's heartbeat is freshest.
+- **Owner device rotation**: the share is library-scoped and replicates via Sync, so any owner device can serve it. A share with a password is the exception: only the device that created it has `K`. The first device online wins the heartbeat; the registry tracks the most recent `(node_id, relay_url)`. Cross-device handoff is a function of which device's heartbeat is freshest.
 
 ## Reserved identifiers
 
@@ -422,7 +432,7 @@ Owner identity (name, email, account_id) is **not** exposed by default. Optional
 - Library actions register with `register_library_action!`; the reserved `shares.*` names do not
   collide with existing operations.
 - Shared library models sync through `infra/sync` (`Syncable`); `public_share` is a shared model so
-  every owner device can serve and revoke a share (SHARE-002).
+  every owner device can revoke a share, and serve one without a password (SHARE-002).
 
 ## Versioning
 

@@ -7,7 +7,7 @@ Libraries are self-contained directories that store all your data, metadata, and
 
 ## Structure
 
-Each library contains `library.json` for configuration and metadata, `library.db` for the index, `jobs.db` for jobs, `sync.db` for synchronization, and a `thumbnails/` directory with two-level sharding for performance. The thumbnails directory includes `metadata.json` for generation settings. A `.winglibrary.lock` file appears when the library is open to prevent multiple processes from accessing it simultaneously.
+Each library contains `library.json` for configuration and metadata, `library.db` for the index, `jobs.db` for jobs, `sync.db` for synchronization, and a `thumbnails/` directory with two-level sharding for performance. The thumbnails directory includes `metadata.json` for generation settings. A `.winglibrary.lock` file is there while the library is open. See [One Process at a Time](#one-process-at-a-time).
 
 Future directories include `previews/` for full-size previews, `indexes/` for search indexes, and `exports/` for temporary exports.
 
@@ -17,9 +17,39 @@ The **LibraryManager** creates, opens, and discovers libraries on your system. E
 
 ## Working with Libraries
 
-Create a library with `create_library("My Photos", None)`. Omit the path to use your default libraries directory. Open an existing library with `open_library()` by providing its path. The manager checks for lock files and loads configuration before returning the instance.
+Create a library with `create_library("My Photos", None)`. Omit the path to use your default libraries directory. Open an existing library with `open_library()` by providing its path. The manager takes the library lock and loads configuration before returning the instance.
 
 Scan your system for libraries with `scan_for_libraries()`. This searches common locations and returns metadata without opening each library.
+
+## One Process at a Time
+
+Only one process can have a library open. A second daemon, server or app that tries gets "Library is already in use by another process", for as long as the first one runs. It does not matter how long ago the library was opened. A second daemon on the same data folder does not start at all.
+
+The operating system keeps this lock, on the file `.winglibrary.lock` in the library folder: `flock` on Linux, macOS, Android and iOS, and a share mode on Windows. The system releases the lock when the process ends, also after a crash, `kill -9` or `docker kill`. The library then opens again at once. A lock file that stays behind after a crash locks nothing, and you do not have to delete it.
+
+<Warning>
+Do not delete the lock file of a library in use. On Linux and macOS that lets a second process in, and the two overwrite each other's work. Windows refuses to delete it.
+</Warning>
+
+The file names the process, the device and the time, so you can find out who has the library.
+
+### Libraries on Network Folders and Other Filesystems
+
+| Where the library is | Who is refused |
+| --- | --- |
+| Local disk, Docker volume or bind mount | Every other process on the computer, in containers too |
+| NFS or SMB mount whose server keeps locks | Every other process, on other computers too |
+| Mount that keeps locks on one computer only, such as `sshfs`, NFS with `nolock` or a folder that Docker Desktop shares with its virtual machine | Processes on the same computer or virtual machine. Another one is **not** noticed |
+| Filesystem that refuses `flock` | Processes on the same computer outside containers, by the content of the lock file. Another computer or container is **not** noticed |
+| Filesystem that refuses every lock, such as NFS without a lock service | The library does not open. SQLite needs locks too and answers "database is locked" |
+
+In the last two cases the daemon log has the warning "has no file locks" with the path. If a computer finds a lock file that another device left behind, it logs a warning too, because the mount may not share locks. Where another computer is not noticed, open the library on one computer at a time.
+
+After a computer loses its connection or power, a file server can keep its lock for a while. NFS version 4 servers usually wait about 90 seconds.
+
+### Next to an Older Version
+
+Versions up to 3.18 only wrote the file. They take over a library whose file is more than an hour old, and one container can take it from another at any time. This version still recognizes a running older daemon on the same computer and leaves its library alone, but not one in another container. An older daemon that starts second can still take the library from this version in the same way, except on Windows. Do not run two versions on one library.
 
 ## Password-protected libraries
 
@@ -96,7 +126,7 @@ Each library has a policy for content that leaves it. A password does not decide
 | --- | --- |
 | `off` | Nothing leaves this device |
 | `paired_devices` | Copies and moves to paired devices, Wingdrop, files that paired devices read, library sync, job progress |
-| `unrestricted` | Also cloud services and unencrypted exports |
+| `unrestricted` | Also cloud services, unencrypted exports and public links |
 
 Until you choose a policy, a protected library uses `off` and any other library uses `unrestricted`.
 
@@ -129,6 +159,7 @@ The core checks the policy at each of these points. A client cannot skip the che
 | Library list, state and joining for paired devices | `paired_devices` | The library message handler. The library is not listed |
 | Job progress on paired devices | `paired_devices` | Before an event is forwarded |
 | Upload to a cloud volume (`files.copy`) | `unrestricted` | The action and the job |
+| Creating a public share grant, and each check of one | `unrestricted` | `PublicShares::create` and `PublicShares::check` in the core. No operation or route uses them yet |
 | Cloud folder sync that uploads (`cloud_sync.*`) | `unrestricted` | The action and each run |
 | Google Photos upload | `unrestricted` | The action and the job |
 | Backup with previews (`libraries.export`), protected libraries | `unrestricted` | The action |
@@ -210,6 +241,7 @@ SQLite writes each database copy from one read transaction. The copy of a protec
 | `library.db`: files, content identities, tags, locations, devices, search vectors | Always | Same rows and UUIDs |
 | `jobs.db`: job queue and history | Always | Same history. Interrupted jobs do not start by themselves |
 | `sync.db`: changes for paired devices | When the library has one | Kept. Devices must be paired again |
+| `library.db`: [public share grants](/docs/core/library-sync#public-share-grants), without any token or password key | Always | On the same device, revocations and expiries made after the backup still count. On another device every grant ends |
 | `archive/registry.db` and each source's `data.db` | When the library has them | Kept. Source embeddings and adapters are not |
 | `library.json`: name, settings, statistics | Always, as plain text | Kept |
 | `sidecars/`, `thumbnails/` | With `--thumbnails`, not encrypted. A protected library needs the `unrestricted` [sharing policy](#sharing-policy) | Without them, run the thumbnail job again |

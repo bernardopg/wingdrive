@@ -71,6 +71,8 @@ Abaixo do nome de cada fonte aparece quando ela sincronizou pela última vez. Se
 
 Clique em um resultado para abrir a fonte com o item aberto ao lado da lista: a data, o ID no serviço de origem e o texto inteiro. **Abrir fonte** mostra todos os resultados daquela fonte. A caixa de busca da página de uma fonte busca em todos os itens dela, não só nos que estão na tela.
 
+Abaixo do texto, um item lista os registros relacionados a ele: os comentários de uma issue, as notas para as quais uma nota aponta, as notas que apontam para ela. Um item que pertence a outro mostra esse outro acima do texto. Clique em um registro para abri-lo no mesmo lugar e use a seta no topo do item para voltar aonde você estava.
+
 <figure class="shot">
 <a href="/img/adapters/item-open-pt.webp"><img src="/img/adapters/item-open-pt.webp" width="1960" height="1350" loading="lazy" alt="Uma issue do GitHub aberta na fonte dela, com a data, o ID issue:24 e o texto"></a>
 <figcaption>Um item aberto pela busca.</figcaption>

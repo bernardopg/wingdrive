@@ -4,11 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::error::{Error, Result};
-use crate::schema::codegen::{search_ddl, PREFIX_INDEX, STEM_INDEX, VERDICT_INDEX};
-use crate::schema::DataTypeSchema;
+use crate::schema::codegen::{
+	relation_ddl, search_ddl, DELETED_PARENTS, PREFIX_INDEX, STEM_INDEX, VERDICT_INDEX,
+};
+use crate::schema::{DataTypeSchema, Junction};
 use crate::search::rank::{fts5_rarity, SourceMatches};
 
-fn pluralize(name: &str) -> String {
+pub(crate) fn pluralize(name: &str) -> String {
 	format!("{name}s")
 }
 
@@ -40,37 +42,33 @@ pub struct ScreeningRecord {
 	pub content: String,
 }
 
-/// An item row from the primary model table.
-#[derive(Debug, Clone)]
+/// A record as a list or a panel shows it.
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ItemRow {
 	pub id: String,
 	pub external_id: String,
 	pub title: String,
 	pub preview: Option<String>,
 	pub subtitle: Option<String>,
-	/// The value of the manifest's `[search] date_field`, as stored; `None` when the adapter names none.
+	/// The value of the model's date field, as stored; `None` when it has none.
 	pub date: Option<String>,
 }
 
-type ItemRowTuple = (
-	String,
-	String,
-	String,
-	Option<String>,
-	Option<String>,
-	Option<String>,
-);
-
-impl From<ItemRowTuple> for ItemRow {
-	fn from((id, external_id, title, preview, subtitle, date): ItemRowTuple) -> Self {
-		Self {
-			id,
-			external_id,
-			title,
-			preview,
-			subtitle,
-			date,
+impl ItemRow {
+	/// A record without a title takes the start of its text, or its id in the service, so that
+	/// no row is blank.
+	pub(crate) fn titled(mut self) -> Self {
+		if self.title.trim().is_empty() {
+			let line = self
+				.preview
+				.as_deref()
+				.and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()));
+			self.title = match line {
+				Some(line) => line.chars().take(80).collect(),
+				None => self.external_id.clone(),
+			};
 		}
+		self
 	}
 }
 
@@ -147,6 +145,44 @@ impl SourceDb {
 			}
 		}
 
+		Ok(())
+	}
+
+	/// Add the relation columns, junction tables and indexes that `schema` declares and the
+	/// database lacks: an adapter update may add a relation to a model that exists, and sources
+	/// of earlier versions have no index on theirs.
+	pub(crate) async fn ensure_relations(&self, schema: &DataTypeSchema) -> Result<()> {
+		let known: HashSet<(String, Option<String>)> =
+			sqlx::query_as::<_, (String, Option<String>)>(
+				"SELECT m.name, c.name FROM sqlite_master m \
+			 LEFT JOIN pragma_table_info(m.name) c ON m.type = 'table' \
+			 WHERE m.type IN ('table', 'index')",
+			)
+			.fetch_all(&self.pool)
+			.await?
+			.into_iter()
+			.collect();
+		for (model, def) in &schema.models {
+			let table = pluralize(model);
+			for (column, parent) in def.parent_columns(model) {
+				if known.contains(&(table.clone(), Some(column.clone()))) {
+					continue;
+				}
+				sqlx::query(sqlx::AssertSqlSafe(format!(
+					"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" TEXT REFERENCES \"{}\"(id)",
+					pluralize(&parent)
+				)))
+				.execute(&self.pool)
+				.await?;
+			}
+		}
+		for object in relation_ddl(schema) {
+			if !known.iter().any(|(name, _)| *name == object.name) {
+				sqlx::query(sqlx::AssertSqlSafe(object.sql))
+					.execute(&self.pool)
+					.await?;
+			}
+		}
 		Ok(())
 	}
 
@@ -240,6 +276,37 @@ impl SourceDb {
 		})
 	}
 
+	/// Resolve the `external_id` a record names as its parent.
+	///
+	/// A deleted parent resolves too. Its children keep its id, so the app can say that the
+	/// parent was deleted, and a child that changes afterwards is still stored.
+	async fn resolve_parent(&self, model: &str, external_id: &str) -> Result<String> {
+		let table = pluralize(model);
+		let row: Option<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT id FROM \"{table}\" WHERE external_id = ?1 \
+			 UNION ALL SELECT id FROM {DELETED_PARENTS} WHERE model = ?2 AND external_id = ?1 \
+			 LIMIT 1"
+		)))
+		.bind(external_id)
+		.bind(model)
+		.fetch_optional(&self.pool)
+		.await?;
+		row.map(|(id,)| id).ok_or_else(|| {
+			Error::Other(format!(
+				"parent not found: {model} with external_id {external_id}"
+			))
+		})
+	}
+
+	/// Whether records of any model may name one of `model` as their parent.
+	fn is_parent(&self, model: &str) -> bool {
+		self.schema.models.iter().any(|(child, def)| {
+			def.parent_columns(child)
+				.iter()
+				.any(|(_, parent)| parent == model)
+		})
+	}
+
 	/// Insert or update a record by external ID.
 	pub async fn upsert(
 		&self,
@@ -258,7 +325,15 @@ impl SourceDb {
 
 		let mut columns = vec!["\"id\"".to_string(), "\"external_id\"".to_string()];
 		let mut placeholders = vec!["?".to_string(), "?".to_string()];
-		let mut values: Vec<String> = vec![id.clone(), external_id.to_string()];
+		let mut values: Vec<String> = vec![id, external_id.to_string()];
+		if self.is_parent(model) {
+			// A parent that comes back takes its old id, which its children still hold.
+			placeholders[0] = format!(
+				"COALESCE((SELECT id FROM {DELETED_PARENTS} \
+				 WHERE model = ? AND external_id = ?), ?)"
+			);
+			values.splice(0..0, [model.to_string(), external_id.to_string()]);
+		}
 
 		let fields_map = fields
 			.as_object()
@@ -278,8 +353,7 @@ impl SourceDb {
 				let ext_id = ext_id_value
 					.as_str()
 					.ok_or_else(|| Error::Other(format!("{fk_col} must be a string")))?;
-				let target_table = pluralize(target);
-				let internal_id = self.resolve_external_id(&target_table, ext_id).await?;
+				let internal_id = self.resolve_parent(target, ext_id).await?;
 				columns.push(format!("\"{fk_col}\""));
 				placeholders.push("?".to_string());
 				values.push(internal_id);
@@ -292,7 +366,7 @@ impl SourceDb {
 					let ext_id = ext_id_value
 						.as_str()
 						.ok_or_else(|| Error::Other(format!("{col} must be a string or null")))?;
-					let internal_id = self.resolve_external_id(&table, ext_id).await?;
+					let internal_id = self.resolve_parent(model, ext_id).await?;
 					columns.push(format!("\"{col}\""));
 					placeholders.push("?".to_string());
 					values.push(internal_id);
@@ -340,8 +414,8 @@ impl SourceDb {
 
 	/// Delete a record by external ID, with the many_to_many links that point at it.
 	///
-	/// Junction rows reference the record by foreign key, so they go first; otherwise SQLite
-	/// refuses to delete a record that is still linked.
+	/// Records that belong to it stay and keep its id, however many they are; the adapter deletes
+	/// those that are gone too.
 	pub async fn delete(&self, model: &str, external_id: &str) -> Result<()> {
 		let table = pluralize(model);
 		let mut tx = self.pool.begin().await?;
@@ -350,6 +424,16 @@ impl SourceDb {
 				"DELETE FROM \"{junction}\" WHERE \"{column}\" IN \
 				 (SELECT id FROM \"{table}\" WHERE external_id = ?)"
 			)))
+			.bind(external_id)
+			.execute(&mut *tx)
+			.await?;
+		}
+		if self.is_parent(model) {
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"INSERT OR REPLACE INTO {DELETED_PARENTS} (model, external_id, id) \
+				 SELECT ?, external_id, id FROM \"{table}\" WHERE external_id = ?"
+			)))
+			.bind(model)
 			.bind(external_id)
 			.execute(&mut *tx)
 			.await?;
@@ -378,20 +462,18 @@ impl SourceDb {
 				if owner != model && target != model {
 					continue;
 				}
-				let (a, b) = if owner <= target {
-					(owner.as_str(), target.as_str())
-				} else {
-					(target.as_str(), owner.as_str())
-				};
-				let junction = format!("{a}_{b}");
-				let pairs = if a == b {
-					vec![format!("{a}_id"), format!("related_{a}_id")]
-				} else {
-					vec![format!("{model}_id")]
-				};
-				for column in pairs {
-					if !columns.contains(&(junction.clone(), column.clone())) {
-						columns.push((junction.clone(), column));
+				let junction = Junction::between(owner, target);
+				let mut columns_of_model = Vec::new();
+				if junction.model_a == model {
+					columns_of_model.push(junction.column_a);
+				}
+				if junction.model_b == model {
+					columns_of_model.push(junction.column_b);
+				}
+				for column in columns_of_model {
+					let entry = (junction.table.clone(), column);
+					if !columns.contains(&entry) {
+						columns.push(entry);
 					}
 				}
 			}
@@ -412,19 +494,17 @@ impl SourceDb {
 		let id_a = self.resolve_external_id(&table_a, ext_id_a).await?;
 		let id_b = self.resolve_external_id(&table_b, ext_id_b).await?;
 
-		let (a, b) = if model_a <= model_b {
-			(model_a, model_b)
+		let Junction {
+			table: junction,
+			model_a: first,
+			column_a: col_a,
+			column_b: col_b,
+			..
+		} = Junction::between(model_a, model_b);
+		let (val_a, val_b) = if first == model_a {
+			(&id_a, &id_b)
 		} else {
-			(model_b, model_a)
-		};
-		let junction = format!("{a}_{b}");
-
-		let (col_a, col_b, val_a, val_b) = if model_a == model_b {
-			(format!("{a}_id"), format!("related_{a}_id"), &id_a, &id_b)
-		} else if model_a <= model_b {
-			(format!("{a}_id"), format!("{b}_id"), &id_a, &id_b)
-		} else {
-			(format!("{a}_id"), format!("{b}_id"), &id_b, &id_a)
+			(&id_b, &id_a)
 		};
 
 		sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -451,19 +531,17 @@ impl SourceDb {
 		let id_a = self.resolve_external_id(&table_a, ext_id_a).await?;
 		let id_b = self.resolve_external_id(&table_b, ext_id_b).await?;
 
-		let (a, b) = if model_a <= model_b {
-			(model_a, model_b)
+		let Junction {
+			table: junction,
+			model_a: first,
+			column_a: col_a,
+			column_b: col_b,
+			..
+		} = Junction::between(model_a, model_b);
+		let (val_a, val_b) = if first == model_a {
+			(&id_a, &id_b)
 		} else {
-			(model_b, model_a)
-		};
-		let junction = format!("{a}_{b}");
-
-		let (col_a, col_b, val_a, val_b) = if model_a == model_b {
-			(format!("{a}_id"), format!("related_{a}_id"), &id_a, &id_b)
-		} else if model_a <= model_b {
-			(format!("{a}_id"), format!("{b}_id"), &id_a, &id_b)
-		} else {
-			(format!("{a}_id"), format!("{b}_id"), &id_b, &id_a)
+			(&id_b, &id_a)
 		};
 
 		sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -673,59 +751,76 @@ impl SourceDb {
 		Ok(())
 	}
 
-	/// The `SELECT` that reads items of the primary model as [`ItemRow`] columns, up to `FROM`.
-	fn item_select(&self) -> String {
-		let primary_table = pluralize(&self.schema.search.primary_model);
-		let title_col = &self.schema.search.title;
-		let preview_col = &self.schema.search.preview;
-
-		let mut sql = String::from("SELECT t.\"id\" AS id, t.\"external_id\" AS external_id, ");
-		let _ = write!(sql, "t.\"{title_col}\" AS title, ");
-
-		if preview_col.starts_with("_derived.") {
-			sql.push_str("NULL AS preview, ");
-		} else {
-			let _ = write!(sql, "t.\"{preview_col}\" AS preview, ");
-		}
-
-		if let Some(ref subtitle_col) = self.schema.search.subtitle {
-			let _ = write!(sql, "t.\"{subtitle_col}\" AS subtitle, ");
-		} else {
-			sql.push_str("NULL AS subtitle, ");
-		}
-
-		if let Some(ref date_col) = self.schema.search.date_field {
-			let _ = write!(sql, "CAST(t.\"{date_col}\" AS TEXT) AS date ");
-		} else {
-			sql.push_str("NULL AS date ");
-		}
-
-		let _ = write!(sql, "FROM \"{primary_table}\" t ");
-		sql
+	/// The columns of an [`ItemRow`] for a record `t` of `model`. `cut` keeps only the first
+	/// characters of the title and the preview.
+	pub(crate) fn shown_columns(&self, model: &str, cut: Option<(usize, usize)>) -> String {
+		let shown = self.schema.shown_fields(model);
+		let text = |field: Option<&str>, cut: Option<usize>| match (field, cut) {
+			(None, _) => "NULL".to_string(),
+			(Some(field), None) => format!("CAST(t.\"{field}\" AS TEXT)"),
+			(Some(field), Some(length)) => {
+				format!("substr(CAST(t.\"{field}\" AS TEXT), 1, {length})")
+			}
+		};
+		format!(
+			"t.\"id\" AS id, t.\"external_id\" AS external_id, COALESCE({}, '') AS title, \
+			 {} AS preview, {} AS subtitle, {} AS date",
+			text(shown.title, cut.map(|(title, _)| title)),
+			text(shown.preview, cut.map(|(_, preview)| preview)),
+			text(shown.subtitle, None),
+			text(shown.date, None),
+		)
 	}
 
 	/// List items from the primary model table, newest first.
 	pub async fn list_items(&self, limit: usize, offset: usize) -> Result<Vec<ItemRow>> {
-		let sql = format!(
-			"{}ORDER BY t.rowid DESC LIMIT ? OFFSET ?",
-			self.item_select()
-		);
-		let rows = sqlx::query_as::<_, ItemRowTuple>(sqlx::AssertSqlSafe(sql))
-			.bind(limit as i64)
-			.bind(offset as i64)
-			.fetch_all(&self.pool)
-			.await?;
-		Ok(rows.into_iter().map(ItemRow::from).collect())
+		let model = &self.schema.search.primary_model;
+		let rows: Vec<ItemRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT {} FROM \"{}\" t ORDER BY t.rowid DESC LIMIT ? OFFSET ?",
+			self.shown_columns(model, None),
+			pluralize(model)
+		)))
+		.bind(limit as i64)
+		.bind(offset as i64)
+		.fetch_all(&self.pool)
+		.await?;
+		Ok(rows.into_iter().map(ItemRow::titled).collect())
 	}
 
-	/// One item of the primary model by its id, or `None` when the source has no such item.
+	/// One record of any model by its id, or `None` when the source has no such record.
 	pub async fn get_item(&self, id: &str) -> Result<Option<ItemRow>> {
-		let sql = format!("{}WHERE t.\"id\" = ?", self.item_select());
-		let row = sqlx::query_as::<_, ItemRowTuple>(sqlx::AssertSqlSafe(sql))
+		let Some(model) = self.model_of(id).await? else {
+			return Ok(None);
+		};
+		let row: Option<ItemRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+			"SELECT {} FROM \"{}\" t WHERE t.\"id\" = ?",
+			self.shown_columns(&model, None),
+			pluralize(&model)
+		)))
+		.bind(id)
+		.fetch_optional(&self.pool)
+		.await?;
+		Ok(row.map(ItemRow::titled))
+	}
+
+	/// The model of the record `id`. Ids are unique across the models of a source, so a link to
+	/// a record does not need to name its model. Most records asked for are of the primary one.
+	pub(crate) async fn model_of(&self, id: &str) -> Result<Option<String>> {
+		let primary = &self.schema.search.primary_model;
+		let others = self.schema.models.keys().filter(|model| *model != primary);
+		for model in std::iter::once(primary).chain(others) {
+			let found: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+				"SELECT 1 FROM \"{}\" WHERE id = ?",
+				pluralize(model)
+			)))
 			.bind(id)
 			.fetch_optional(&self.pool)
 			.await?;
-		Ok(row.map(ItemRow::from))
+			if found.is_some() {
+				return Ok(Some(model.clone()));
+			}
+		}
+		Ok(None)
 	}
 
 	/// Records stored but not searchable yet, because the safety screening has not read them.

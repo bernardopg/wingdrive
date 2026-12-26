@@ -99,7 +99,15 @@ pub struct CloudCredential {
 
 **Note**: Cloud credentials are stored in the library database, but encrypted using library keys from KeyManager.
 
-### 4. Arbitrary Secrets
+### 4. Public Share Records
+
+What this device remembers about each public share grant of a library: its expiry, its revocation, the latest time the device saw while the grant existed and, on the device that created it, the password key.
+
+**Key format**: `public_share/{library_uuid}/{share_uuid}`
+
+These records stay when a library is deleted. They keep a restored backup from reopening a grant that was revoked after the backup. The password key is erased when the grant is revoked. See [Public Share Grants](/docs/core/library-sync#public-share-grants).
+
+### 5. Arbitrary Secrets
 
 General-purpose encrypted storage for application or extension needs:
 

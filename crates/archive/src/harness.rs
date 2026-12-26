@@ -200,7 +200,11 @@ pub async fn run_case(adapter_dir: &Path, case_dir: &Path) -> Result<CaseReport>
 	if let Some(object) = run_config.as_object_mut() {
 		object.insert(
 			"_data_dir".to_string(),
-			serde_json::Value::String(sources.source_dir("harness").to_string_lossy().into_owned()),
+			sources
+				.source_dir("harness")?
+				.to_string_lossy()
+				.into_owned()
+				.into(),
 		);
 	}
 

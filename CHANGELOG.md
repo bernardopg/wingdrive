@@ -12,6 +12,7 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 - `wing library export` now writes a complete backup of an open library, and `wing library restore` restores it as a new library without a network. Password-protected libraries stay encrypted. A wrong password or a damaged backup changes nothing. Original files need their own backup (#805).
 - Search finds items of your sources while you type (`harn` finds `harness`), ranks every source on one scale, and shows when each source last synced or that its last sync failed. Searches in a folder tell how many items match in your sources, and the phone app lists them too (#813).
 - Locations can carry a storage class (hot, warm or cold), set in the location inspector or with `wing location set-class`. It records how you use the data and moves no file. Volumes also keep their detected medium while they are disconnected, and a medium the system does not report stays unknown (#814).
+- Each library has a sharing policy: off, paired devices or unrestricted. A library with a password shares nothing until you choose one, in Settings > Library or with `wing library sharing`. After this update that also applies to the protected libraries you already have, and their sync pauses until then. `wing library lock` and **Lock now** close a protected library without a restart, and its previews are no longer served while it is locked (#820).
 
 ### Fixed
 
@@ -22,6 +23,15 @@ WingDrive starts on older 64-bit processors. The desktop app no longer mixes its
 - The photos in the Media view no longer overlap after you resize the window, you can scroll to the last row, and the same photos stay in view (#803).
 - A failed or interrupted source sync no longer counts as a refresh, shows a wrong item count or leaves the source syncing forever (#813).
 - The desktop app finds video proxies, OCR text, embeddings and 3D splats at the right path, a canceled video proxy no longer leaves a broken file, and previews from the web server stay out of shared caches (#815).
+- Unmounting or unplugging a disk no longer deletes the locations on it, their index and tags, here and on your paired devices. The location shows as offline and catches up by itself when the disk returns (#819).
+- A folder inside another location, or around one, is no longer indexed twice. Each file has one entry, so its tags, search results and counts are the same whichever folder you add first. The innermost location decides the index mode and exclusions, and removing one location keeps what the other needs (#821).
+- Redundancy counts physical disks instead of volumes: two partitions of one disk are one copy, and copies on disconnected disks, on unknown disks and in files without a content hash have their own numbers and lists. On macOS, Windows and phones the disk is unknown for now (#817).
+- A thumbnail, video proxy, thumbstrip, transcript or 3D splat that a crash interrupts no longer stays as a broken file, its temporary files go away at the next start, and two requests for the same one run once. You can resume these jobs after a restart, which used to mark them as failed (#822).
+- The daemon accepts connections only once it can answer them. The web server and the desktop app could take a daemon that was still starting for a ready one, and their first request was refused (#818).
+
+### Internal
+
+- Update Bun to 1.5.0, Expo to 58.1.4, TypeScript to 7.1.2 and 30 Rust crates (#818).
 
 ## 3.18.0 — 2026-12-24
 
