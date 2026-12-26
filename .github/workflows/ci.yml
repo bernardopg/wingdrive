@@ -174,19 +174,20 @@ jobs:
 
       - name: Test critical frontend behavior
         shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ -z "$BASE_SHA" ]; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             scripts/ci-frontend-tests.sh
             exit 0
           fi
+          # Not the base.sha of the event: it can be older than the base of this merge commit,
+          # and a checkout of depth 2 does not have it then.
+          base=$(git rev-parse 'HEAD^1')
           scripts/coverage-frontend.sh coverage/shared --shared-only
           python3 scripts/coverage-artifacts.py record shared coverage/shared "$GITHUB_SHA"
           python3 scripts/coverage-report.py coverage/pr --shared-only coverage/shared/*/lcov.info
           python3 scripts/coverage-ratchet.py check --shared-only --expected-commit "$GITHUB_SHA" \
             --floors scripts/coverage-floors.json --summary coverage/pr/summary.json \
-            --lcov coverage/pr/merged.lcov --diff-base "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            --lcov coverage/pr/merged.lcov --diff-base "$base" | tee -a "$GITHUB_STEP_SUMMARY"
           # packages/ts-client/tests/integration needs a live daemon: typescript_bridge_test in the Rust job runs it.
 
   linux:
