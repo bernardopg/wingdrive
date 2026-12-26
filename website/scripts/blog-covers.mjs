@@ -76,3 +76,4 @@ ${lockup}
 const kept = { left: 102, top: 152, width: 1756, height: 756 };
 await releaseCover("3.17.0", "public/img/releases/317-grid.webp", kept);
 await releaseCover("3.18.0", "../docs/public/WingThemeEditor.webp", kept);
+await releaseCover("3.19.0", "../docs/public/WingOverview.webp", kept);

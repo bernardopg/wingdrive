@@ -3,9 +3,15 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## Unreleased
+## 3.19.0 — 2026-12-26
 
-WingDrive starts on older 64-bit processors. The desktop app no longer mixes itself up with a WingDrive server on the same computer, says at once why its daemon did not start, and keeps the folder tree in step with large changes on disk.
+WingDrive starts on older 64-bit processors. The desktop app no longer mixes itself up with a WingDrive server on the same computer, says at once why its daemon did not start, and keeps the folder tree in step with large changes on disk. If you have a library with a password, choose its sharing policy after the update: its sync pauses until then.
+
+### Highlights
+
+- Decide what leaves each library. One with a password shares nothing until you choose (#820).
+- Back up a whole library with one command, and restore it without a network (#805).
+- Unplugging a disk no longer deletes its locations, index and tags (#819).
 
 ### Added
 
