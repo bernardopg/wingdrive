@@ -57,6 +57,15 @@ pub trait Syncable: Serialize + Clone {
 	/// Examples: "album", "tag", "entry", "location"
 	const SYNC_MODEL: &'static str;
 
+	/// Whether the model joins two versions of a record itself
+	///
+	/// Sync normally drops a change whose clock is not newer than the last one of
+	/// the record, and never lets a backfill snapshot replace a logged row. A model
+	/// whose changes only add up, like a revocation, would lose one that was made
+	/// with a slow clock. It sets this to `true`, sees every change, and must give
+	/// the same result in any order and for repeated changes.
+	const JOINS: bool = false;
+
 	/// Get the globally unique ID for this resource
 	///
 	/// This ID must be consistent across all devices syncing this resource.
@@ -540,6 +549,7 @@ mod tests {
 		assert!(PlainModel::sync_depends_on().is_empty());
 		assert!(PlainModel::foreign_key_mappings().is_empty());
 		assert_eq!(model.version(), 1);
+		assert!(!PlainModel::JOINS);
 	}
 
 	#[tokio::test]

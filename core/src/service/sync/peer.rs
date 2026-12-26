@@ -81,11 +81,11 @@ use crate::{
 	infra::{
 		event::{Event, EventBus},
 		sync::{
-			transport::GatedTransport, HLCGenerator, NetworkTransport, PeerLog, PeerLogError,
-			ResourceWatermarkStore, SharedChangeEntry, SystemTimeSource, HLC,
+			transport::GatedTransport, ApplyError, HLCGenerator, NetworkTransport, PeerLog,
+			PeerLogError, ResourceWatermarkStore, SharedChangeEntry, SystemTimeSource, HLC,
 		},
 	},
-	library::{Library, SharingGate},
+	library::{public_share, Library, SharingGate},
 	service::network::protocol::sync::messages::SyncMessage,
 };
 use anyhow::Result;
@@ -122,6 +122,9 @@ pub struct PeerSync {
 
 	/// Whether the library may sync with paired devices
 	sharing: SharingGate,
+
+	/// What this device remembers about public shares, whatever the library says
+	share_records: public_share::Records,
 
 	/// Sync state machine
 	pub(super) state: Arc<RwLock<DeviceSyncState>>,
@@ -212,6 +215,10 @@ impl PeerSync {
 			db: Arc::new(library.db().conn().clone()),
 			network,
 			sharing,
+			share_records: public_share::Records::new(
+				library_id,
+				library.core_context().key_manager.clone(),
+			),
 			state: Arc::new(RwLock::new(initial_state)),
 			buffer: Arc::new(BufferQueue::new()),
 			last_realtime_activity: Arc::new(RwLock::new(None)),
@@ -2480,10 +2487,12 @@ impl PeerSync {
 		);
 
 		// HLC conflict resolution: check if we already have a more recent change for this record
+		let joins = crate::infra::sync::registry::joins_versions(&entry.model_type).await;
 		if let Some(existing_hlc) = self
 			.peer_log
 			.get_latest_hlc_for_record(entry.record_uuid)
 			.await?
+			.filter(|_| !joins)
 		{
 			if entry.hlc <= existing_hlc {
 				debug!(
@@ -2496,24 +2505,21 @@ impl PeerSync {
 			}
 		}
 
-		// Use the registry to route to the appropriate apply function
-		crate::infra::sync::apply_shared_change(entry.clone(), self.db.clone())
-			.await
-			.map_err(|e| {
-				// Record error metrics (spawn async task)
-				let metrics = self.metrics.clone();
-				let model_type = entry.model_type.clone();
-				let error_msg = format!("Failed to apply shared change: {}", e);
-				tokio::spawn(async move {
-					let _ = metrics
-						.record_error(
-							super::metrics::ErrorEvent::new("apply".to_string(), error_msg)
-								.with_model_type(model_type),
-						)
-						.await;
-				});
-				anyhow::anyhow!("Failed to apply shared change: {}", e)
-			})?;
+		self.apply_to_model(entry.clone()).await.map_err(|e| {
+			// Record error metrics (spawn async task)
+			let metrics = self.metrics.clone();
+			let model_type = entry.model_type.clone();
+			let error_msg = format!("Failed to apply shared change: {}", e);
+			tokio::spawn(async move {
+				let _ = metrics
+					.record_error(
+						super::metrics::ErrorEvent::new("apply".to_string(), error_msg)
+							.with_model_type(model_type),
+					)
+					.await;
+			});
+			anyhow::anyhow!("Failed to apply shared change: {}", e)
+		})?;
 
 		// Record this change in our peer log (track what we've applied)
 		self.peer_log
@@ -2652,6 +2658,25 @@ impl PeerSync {
 		}
 
 		Ok(())
+	}
+
+	/// Hands a shared change to its model through the registry.
+	///
+	/// Every path that applies one goes through here. What a peer says about a
+	/// public share is first joined with what this device remembers, which a
+	/// library restored from a backup no longer knows.
+	pub(super) async fn apply_to_model(
+		&self,
+		mut entry: SharedChangeEntry,
+	) -> Result<(), ApplyError> {
+		if entry.model_type == public_share::SYNC_MODEL {
+			entry = self
+				.share_records
+				.learn(entry)
+				.await
+				.map_err(|e| ApplyError::DatabaseError(e.to_string()))?;
+		}
+		crate::infra::sync::apply_shared_change(entry, self.db.clone()).await
 	}
 
 	/// Record ACK from peer and prune
