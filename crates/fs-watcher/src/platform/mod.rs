@@ -126,6 +126,7 @@ impl EventHandler for DefaultHandler {
 			RawEventKind::Create => FsEvent::create(path),
 			RawEventKind::Modify => FsEvent::modify(path),
 			RawEventKind::Remove => FsEvent::remove(path),
+			RawEventKind::Unmount => FsEvent::unmount(path),
 			RawEventKind::Rename => {
 				// Without platform-specific handling, treat rename as modify
 				FsEvent::modify(path)

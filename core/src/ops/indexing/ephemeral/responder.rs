@@ -42,7 +42,7 @@ pub fn find_ephemeral_root_for_events(
 		.flat_map(|e| match &e.kind {
 			FsEventKind::Create => vec![e.path.as_path()],
 			FsEventKind::Modify => vec![e.path.as_path()],
-			FsEventKind::Remove => vec![e.path.as_path()],
+			FsEventKind::Remove | FsEventKind::Unmount => vec![e.path.as_path()],
 			FsEventKind::Rename { from, to } => vec![from.as_path(), to.as_path()],
 		})
 		.collect();
@@ -83,6 +83,7 @@ pub async fn apply_batch(
 		rule_toggles,
 		location_root: root_path,
 		volume_backend: None, // Ephemeral paths typically don't use volume backends
+		away: &[],
 	};
 
 	change_detection::apply_batch(&mut writer, events, &config).await

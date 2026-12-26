@@ -7,6 +7,7 @@
 use crate::context::CoreContext;
 use crate::library::Library;
 use crate::ops::indexing::handlers::{EphemeralEventHandler, LocationMeta, PersistentEventHandler};
+use crate::ops::indexing::presence::Presence;
 
 use crate::service::Service;
 use anyhow::Result;
@@ -278,13 +279,10 @@ impl FsWatcherService {
 				continue;
 			}
 
-			// Check if path exists
-			if !path.exists() {
-				warn!(
-					"Location {} path does not exist: {}",
-					loc.uuid,
-					path.display()
-				);
+			// An empty mount point exists too. The recovery service starts the watch when the
+			// disk is back.
+			if let Err(e) = Presence::check(library, loc.uuid, &path).await {
+				warn!("Not watching location {}: {}", loc.uuid, e);
 				continue;
 			}
 

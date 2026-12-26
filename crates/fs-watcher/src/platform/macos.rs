@@ -453,6 +453,12 @@ impl EventHandler for MacOsHandler {
 				};
 				self.process_remove(path).await
 			}
+			RawEventKind::Unmount => Ok(event
+				.primary_path()
+				.cloned()
+				.map(FsEvent::unmount)
+				.into_iter()
+				.collect()),
 			RawEventKind::Modify => {
 				let Some(path) = event.primary_path().cloned() else {
 					return Ok(vec![]);

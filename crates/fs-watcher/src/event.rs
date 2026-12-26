@@ -76,6 +76,11 @@ impl FsEvent {
 		Self::new(path, FsEventKind::Remove)
 	}
 
+	/// Create an unmount event
+	pub fn unmount(path: PathBuf) -> Self {
+		Self::new(path, FsEventKind::Unmount)
+	}
+
 	/// Create a rename event
 	pub fn rename(from: PathBuf, to: PathBuf) -> Self {
 		Self {
@@ -123,6 +128,11 @@ pub enum FsEventKind {
 		/// The new path
 		to: PathBuf,
 	},
+	/// The filesystem that held this watched directory was unmounted.
+	///
+	/// Nothing was deleted: the files are on a disk that is no longer there. The operating
+	/// system has dropped the watch, so the path must be watched again when the disk returns.
+	Unmount,
 }
 
 impl FsEventKind {
@@ -144,6 +154,11 @@ impl FsEventKind {
 	/// Check if this is a rename event
 	pub fn is_rename(&self) -> bool {
 		matches!(self, Self::Rename { .. })
+	}
+
+	/// Check if this is an unmount event
+	pub fn is_unmount(&self) -> bool {
+		matches!(self, Self::Unmount)
 	}
 }
 
@@ -169,6 +184,8 @@ pub enum RawEventKind {
 	Remove,
 	/// Rename event (platform-specific semantics)
 	Rename,
+	/// The filesystem of a watched path was unmounted
+	Unmount,
 	/// Other/unknown event type
 	Other(String),
 }
@@ -176,10 +193,17 @@ pub enum RawEventKind {
 impl RawNotifyEvent {
 	/// Create from a notify event
 	pub fn from_notify(event: notify::Event) -> Self {
-		use notify::event::{ModifyKind, RenameMode};
+		use notify::event::{ModifyKind, RemoveKind, RenameMode};
 		use notify::EventKind;
 
 		let kind = match event.kind {
+			// notify reports a lost filesystem as a removal and tells the two apart only by this
+			// text: "unmount" from inotify, "mount" from FSEvents.
+			EventKind::Remove(RemoveKind::Other)
+				if matches!(event.info(), Some("unmount" | "mount")) =>
+			{
+				RawEventKind::Unmount
+			}
 			EventKind::Create(_) => RawEventKind::Create,
 			EventKind::Modify(ModifyKind::Name(RenameMode::Any)) => RawEventKind::Rename,
 			EventKind::Modify(ModifyKind::Name(RenameMode::From)) => RawEventKind::Rename,
@@ -221,6 +245,36 @@ mod tests {
 
 		let event = FsEvent::remove(path.clone());
 		assert!(event.kind.is_remove());
+	}
+
+	#[test]
+	fn an_unmounted_filesystem_is_not_a_removal() {
+		use notify::event::{EventKind, RemoveKind};
+
+		let path = PathBuf::from("/mnt/disk");
+		let raw = |kind, info: Option<&str>| {
+			let mut event = notify::Event::new(EventKind::Remove(kind)).add_path(path.clone());
+			if let Some(info) = info {
+				event = event.set_info(info);
+			}
+			RawNotifyEvent::from_notify(event).kind
+		};
+
+		for info in ["unmount", "mount"] {
+			assert!(matches!(
+				raw(RemoveKind::Other, Some(info)),
+				RawEventKind::Unmount
+			));
+		}
+		assert!(matches!(raw(RemoveKind::Other, None), RawEventKind::Remove));
+		assert!(matches!(
+			raw(RemoveKind::Folder, None),
+			RawEventKind::Remove
+		));
+
+		let event = FsEvent::unmount(path);
+		assert!(event.kind.is_unmount());
+		assert!(!event.kind.is_remove());
 	}
 
 	#[test]

@@ -547,6 +547,16 @@ impl ChangeHandler for DatabaseAdapter {
 		let entries_to_delete = if !to_delete_ids.is_empty() {
 			let mut all_entries = Vec::new();
 			for chunk in to_delete_ids.chunks(900) {
+				// The row of a location goes with its root entry, and only the user removes one.
+				let root = entities::location::Entity::find()
+					.filter(entities::location::Column::EntryId.is_in(chunk.to_vec()))
+					.one(&self.db)
+					.await?;
+				anyhow::ensure!(
+					root.is_none(),
+					"{} holds the root of a location, which a change on disk never deletes",
+					entry.path.display()
+				);
 				let batch = entities::entry::Entity::find()
 					.filter(entities::entry::Column::Id.is_in(chunk.to_vec()))
 					.all(&self.db)

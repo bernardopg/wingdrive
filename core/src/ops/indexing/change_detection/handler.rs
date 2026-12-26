@@ -5,6 +5,7 @@
 //! (in-memory) handlers implement this trait.
 
 use super::types::{ChangeConfig, ChangeType, EntryRef};
+use crate::ops::indexing::presence::{is_away, is_on_away_disk};
 use crate::ops::indexing::rules::{build_default_ruler, RuleToggles, RulerDecision};
 use crate::ops::indexing::state::{DirEntry, EntryKind};
 use anyhow::Result;
@@ -17,6 +18,15 @@ use std::sync::Arc;
 #[derive(Debug, thiserror::Error)]
 #[error("parent directory {} is not indexed", .0.display())]
 pub struct ParentNotIndexed(pub PathBuf);
+
+/// Whether `error` says that a path is not there. Any other error says nothing about the path: a
+/// failing disk and a share that dropped answer with one for files they still hold.
+pub(crate) fn is_missing(error: &std::io::Error) -> bool {
+	matches!(
+		error.kind(),
+		std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+	)
+}
 
 /// True when `error` comes from a path that disappeared, which is routine for
 /// temporary files deleted right after they are created.
@@ -281,6 +291,8 @@ pub async fn apply_batch<H: ChangeHandler>(
 			FsEventKind::Modify => modifies.push(event.path),
 			FsEventKind::Remove => removes.push(event.path),
 			FsEventKind::Rename { from, to } => renames.push((from, to)),
+			// The files left with their disk. Whoever watches the path reacts to that.
+			FsEventKind::Unmount => {}
 		}
 	}
 
@@ -302,7 +314,7 @@ pub async fn apply_batch<H: ChangeHandler>(
 
 	// Process in order: removes, renames, creates, modifies
 	for path in removes {
-		if let Err(e) = retry_busy!(handle_remove(handler, &path)) {
+		if let Err(e) = retry_busy!(handle_remove(handler, &path, config)) {
 			tracing::error!("Failed to handle remove for {}: {}", path.display(), e);
 		}
 	}
@@ -348,6 +360,9 @@ async fn find_move_source<H: ChangeHandler>(
 	};
 	if existing.path == metadata.path
 		|| existing.kind != metadata.kind
+		// Every filesystem numbers its own inodes, so a file elsewhere can share the number of
+		// one whose disk is away.
+		|| is_on_away_disk(&existing.path, config.away)
 		|| existing.path == config.location_root
 		|| !existing.path.starts_with(config.location_root)
 		|| !matches!(
@@ -569,8 +584,24 @@ pub async fn handle_modify<H: ChangeHandler>(
 }
 
 /// Handle a remove event.
-pub async fn handle_remove<H: ChangeHandler>(handler: &mut H, path: &Path) -> Result<()> {
+///
+/// The root of a location stays whatever happens to its folder: only the user removes a location,
+/// and its row goes with the root entry. An entry whose disk is away stays too.
+pub async fn handle_remove<H: ChangeHandler>(
+	handler: &mut H,
+	path: &Path,
+	config: &ChangeConfig<'_>,
+) -> Result<()> {
 	tracing::debug!("Remove: {}", path.display());
+
+	if path == config.location_root {
+		tracing::info!("Kept the root of a location: {}", path.display());
+		return Ok(());
+	}
+	if is_away(path, config.away) {
+		tracing::info!("Kept entries of a disk that is away: {}", path.display());
+		return Ok(());
+	}
 
 	if let Some(entry) = handler.find_by_path(path).await? {
 		handler.delete(&entry).await?;
@@ -628,10 +659,16 @@ pub async fn handle_rename<H: ChangeHandler>(
 			"Destination path is filtered, removing entry: {}",
 			to.display()
 		);
-		return handle_remove(handler, from).await;
+		return handle_remove(handler, from, config).await;
 	}
 
-	if let Some(entry) = handler.find_by_path(from).await? {
+	// The name moved, the disk that was mounted under it did not.
+	let source = if is_on_away_disk(from, config.away) {
+		None
+	} else {
+		handler.find_by_path(from).await?
+	};
+	if let Some(entry) = source {
 		handler
 			.move_entry(&entry, from, to, to.parent().unwrap_or(Path::new("/")))
 			.await?;
@@ -748,6 +785,7 @@ mod tests {
 			rule_toggles: RuleToggles::default(),
 			location_root: root.path(),
 			volume_backend: None,
+			away: &[],
 		};
 
 		handle_create(&mut EmptyIndex, &file, &config)
@@ -831,12 +869,153 @@ mod tests {
 			rule_toggles: RuleToggles::default(),
 			location_root: root.path(),
 			volume_backend: None,
+			away: &[],
 		};
 
 		handle_modify(&mut index, &live, &config).await.unwrap();
 
 		assert!(!index.moved);
 		assert!(index.updated);
+	}
+
+	/// An index where every path has an entry; it notes what a batch did to it.
+	#[derive(Default)]
+	struct Recorder {
+		/// Path of the entry any inode belongs to.
+		inode_of: PathBuf,
+		deleted: Vec<PathBuf>,
+		moved: Vec<PathBuf>,
+		created: Vec<PathBuf>,
+	}
+
+	fn entry_at(path: &Path) -> EntryRef {
+		EntryRef {
+			id: 1,
+			uuid: None,
+			path: path.to_path_buf(),
+			kind: EntryKind::File,
+		}
+	}
+
+	#[async_trait::async_trait]
+	impl ChangeHandler for Recorder {
+		async fn find_by_path(&self, path: &Path) -> Result<Option<EntryRef>> {
+			Ok((!path.exists()).then(|| entry_at(path)))
+		}
+		async fn find_by_inode(&self, _inode: u64) -> Result<Option<EntryRef>> {
+			Ok(Some(entry_at(&self.inode_of)))
+		}
+		async fn create(&mut self, metadata: &DirEntry, _parent_path: &Path) -> Result<EntryRef> {
+			self.created.push(metadata.path.clone());
+			Ok(entry_at(&metadata.path))
+		}
+		async fn update(&mut self, _entry: &EntryRef, _metadata: &DirEntry) -> Result<()> {
+			Ok(())
+		}
+		async fn move_entry(
+			&mut self,
+			entry: &EntryRef,
+			_old_path: &Path,
+			_new_path: &Path,
+			_new_parent_path: &Path,
+		) -> Result<()> {
+			self.moved.push(entry.path.clone());
+			Ok(())
+		}
+		async fn delete(&mut self, entry: &EntryRef) -> Result<()> {
+			self.deleted.push(entry.path.clone());
+			Ok(())
+		}
+		async fn run_processors(&self, _entry: &EntryRef, _is_new: bool) -> Result<()> {
+			Ok(())
+		}
+		async fn emit_change_event(
+			&self,
+			_entry: &EntryRef,
+			_change_type: ChangeType,
+		) -> Result<()> {
+			Ok(())
+		}
+		async fn handle_new_directory(&self, _path: &Path) -> Result<()> {
+			Ok(())
+		}
+	}
+
+	/// Only a removal below the root, on a disk that is there, takes entries out of the index.
+	#[tokio::test]
+	async fn an_unmounted_disk_and_the_location_root_delete_nothing() {
+		use wing_fs_watcher::FsEvent;
+
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path().join("location");
+		std::fs::create_dir(&root).unwrap();
+		let away = [root.join("disks/usb")];
+		let config = ChangeConfig {
+			rule_toggles: RuleToggles::default(),
+			location_root: &root,
+			volume_backend: None,
+			away: &away,
+		};
+		let mut index = Recorder::default();
+
+		let events = vec![
+			FsEvent::unmount(root.clone()),
+			FsEvent::unmount(root.join("album")),
+			FsEvent::remove(root.clone()),
+			FsEvent::remove(root.join("disks/usb/photo.jpg")),
+			FsEvent::remove(root.join("disks/usb")),
+			FsEvent::remove(root.join("disks")),
+			FsEvent::remove(root.join("album")),
+		];
+		apply_batch(&mut index, events, &config).await.unwrap();
+
+		assert_eq!(index.deleted, [root.join("album")]);
+	}
+
+	/// Inode numbers repeat between disks: a new file must not take over the entry of a file on
+	/// a disk that is away.
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_new_file_is_not_the_moved_file_of_a_disk_that_is_away() {
+		use wing_fs_watcher::FsEvent;
+
+		let root = tempfile::tempdir().unwrap();
+		let new = root.path().join("new.txt");
+		std::fs::write(&new, "x").unwrap();
+		let away = [root.path().join("usb")];
+		let config = |away| ChangeConfig {
+			rule_toggles: RuleToggles::default(),
+			location_root: root.path(),
+			volume_backend: None,
+			away,
+		};
+		let index = || Recorder {
+			inode_of: root.path().join("usb/photo.jpg"),
+			..Default::default()
+		};
+		let created = || vec![FsEvent::create(new.clone())];
+
+		let mut there = index();
+		apply_batch(&mut there, created(), &config(&[]))
+			.await
+			.unwrap();
+		assert_eq!(there.moved, [root.path().join("usb/photo.jpg")]);
+
+		let mut gone = index();
+		apply_batch(&mut gone, created(), &config(&away))
+			.await
+			.unwrap();
+		assert!(gone.moved.is_empty());
+		assert_eq!(gone.created, [new.clone()]);
+
+		// The empty mount point was renamed. The files of the disk did not follow it.
+		let mut renamed = index();
+		let event = FsEvent::rename(root.path().join("usb"), new.clone());
+		apply_batch(&mut renamed, vec![event], &config(&away))
+			.await
+			.unwrap();
+		assert!(renamed.moved.is_empty());
+		assert_eq!(renamed.created, [new]);
 	}
 
 	#[test]
