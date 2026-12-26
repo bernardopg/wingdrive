@@ -441,6 +441,7 @@ export const platform: Platform = {
 			server_token?: string | null;
 			started_by_us: boolean;
 			exit_code?: number | null;
+			exit_signal?: number | null;
 			logs_folder?: string;
 		}>('get_daemon_status');
 	},

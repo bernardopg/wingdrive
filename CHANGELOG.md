@@ -3,6 +3,15 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+The desktop app no longer mixes itself up with a WingDrive server on the same computer, and it says at once why its daemon did not start.
+
+### Fixed
+
+- The desktop app opens your own files when a WingDrive server container runs on the same computer with host networking. It used to connect to the daemon of the container and show the folders of the container. Now it recognizes its own daemon and starts it on another port when the usual one is taken (#797).
+- When the daemon crashes while it starts, the app says so after about 3 seconds and names the signal, for example 4 (SIGILL). It used to wait 45 seconds and give no reason (#798).
+
 ## 3.18.0 — 2026-12-24
 
 WingDrive has its own look, and you can change it. Wingdrop now carries files between all your paired devices, asks before anything arrives and continues after the network drops.

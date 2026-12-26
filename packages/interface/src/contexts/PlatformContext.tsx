@@ -248,6 +248,8 @@ export type Platform = {
 		started_by_us: boolean;
 		/** Exit code of a daemon the app started that has already stopped */
 		exit_code?: number | null;
+		/** Signal that ended that daemon, which then has no exit code (Linux and macOS) */
+		exit_signal?: number | null;
 		/** Folder holding the daemon's log files */
 		logs_folder?: string;
 	}>;

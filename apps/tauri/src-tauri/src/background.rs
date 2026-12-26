@@ -1105,7 +1105,8 @@ mod tests {
 				server_token: None,
 				server_shutdown: None,
 				daemon_process: None,
-				startup_exit_code: None,
+				startup_exit: None,
+				identified: Default::default(),
 			}));
 			app.manage(state.clone());
 			tauri::async_runtime::block_on(crate::open_daemon_logs_folder(app.state())).unwrap();
