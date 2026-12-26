@@ -6,9 +6,9 @@ type SummaryField = keyof VolumeRedundancySummary;
 export const STATUSES = [
 	{status: 'Redundant', color: 'bg-status-success/70', bytes: 'redundant_bytes', files: 'redundant_file_count'},
 	{status: 'OfflineCopy', color: 'bg-status-info/70', bytes: 'offline_copy_bytes', files: 'offline_copy_file_count'},
-	{status: 'UnknownDisk', color: 'bg-ink-faint/60', bytes: 'unknown_disk_bytes', files: 'unknown_disk_file_count'},
+	{status: 'UnknownDisk', color: 'bg-ink-dull/80', bytes: 'unknown_disk_bytes', files: 'unknown_disk_file_count'},
 	{status: 'AtRisk', color: 'bg-status-warning/70', bytes: 'at_risk_bytes', files: 'at_risk_file_count'},
-	{status: 'Unhashed', color: 'bg-app-line', bytes: 'unhashed_bytes', files: 'unhashed_file_count'}
+	{status: 'Unhashed', color: 'bg-ink-faint/60', bytes: 'unhashed_bytes', files: 'unhashed_file_count'}
 ] as const satisfies readonly {status: RedundancyStatus; color: string; bytes: SummaryField; files: SummaryField}[];
 
 /** Address of the list of files that a number of the summary counts. */
