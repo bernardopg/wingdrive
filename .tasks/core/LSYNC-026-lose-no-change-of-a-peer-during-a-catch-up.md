@@ -1,0 +1,34 @@
+---
+id: LSYNC-026
+title: "Lose no change of a peer during a catch-up"
+status: To Do
+assignee: bernardopg
+parent: LSYNC-000
+priority: High
+milestone: M7
+sprint: S10
+tags: [sync, network, bug]
+related_tasks: [LSYNC-009, LSYNC-024, SHARE-002, SHARE-003]
+last_updated: 2026-12-26
+---
+
+## Description
+
+SHARE-002 read the sync code and found three defects. All three were confirmed in the code on 2026-12-26 and none was reproduced with devices:
+
+- A log entry of a model that this version does not know fails the whole catch-up with that peer, again and again (`core/src/service/sync/backfill.rs`). Once SHARE-003 can create a grant, a device on 3.18 or older stops catching up until it updates. So the release that skips unknown models has to come before the release that ships SHARE-003.
+- The catch-up asks a peer for changes after the greatest clock received from any peer (`core/src/service/sync/peer.rs`). A change that one peer made offline is skipped when another peer already sent a newer one. It arrives with the full reconciliation, by default after 7 days.
+- `HLC::generate` goes back when the clock of the computer goes back (`core/src/infra/sync/hlc.rs`), and `docs/core/library-sync.mdx` says that it does not. A change made then sorts before older ones and can lose against them.
+
+## Implementation Steps
+
+- [ ] Skip an entry of an unknown model, keep it for a later version, and go on with the rest
+- [ ] Ask each peer for what this device has not received from that peer
+- [ ] Never give a clock value that is not greater than the last one
+
+## Acceptance Criteria
+
+- [ ] A device that does not know a model still receives every other change of the same batch, and gets the skipped ones after an update
+- [ ] With three devices, a change made offline arrives at the next connection, also when another peer already sent newer changes
+- [ ] A change made after the clock went back wins over the older change of the same record
+- [ ] The first item is in a published release before a release can create a public share
