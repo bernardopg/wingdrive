@@ -1,35 +1,14 @@
+import clsx from "clsx";
 import { useNavigate } from "react-router";
 import { useAdapterIcons } from "../../hooks/useAdapterIcons";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { SourceStatusBadge } from "./SourceStatusBadge";
-import { i18n, useTranslation } from "../../i18n";
-import {uiLocale} from "../../i18n";
+import type { SourceInfo } from "@wingdrive/ts-client";
+import { useTranslation } from "../../i18n";
+import { freshnessText } from "./sourceFreshness";
 
 interface SourceCardProps {
-	source: {
-		id: string;
-		name: string;
-		data_type: string;
-		adapter_id: string;
-		status: string;
-		item_count: number;
-		last_synced?: string | null;
-	};
-}
-
-function formatRelative(iso: string): string {
-	const date = new Date(iso);
-	const now = new Date();
-	const diffMs = now.getTime() - date.getTime();
-	const diffMin = Math.floor(diffMs / 60000);
-	const diffHr = Math.floor(diffMin / 60);
-	const diffDay = Math.floor(diffHr / 24);
-
-	if (diffMin < 1) return i18n.t("dialogs:sources.justNow");
-	if (diffMin < 60) return i18n.t("dialogs:sources.minutesAgo", { minutes: diffMin });
-	if (diffHr < 24) return i18n.t("dialogs:sources.hoursAgo", { hours: diffHr });
-	if (diffDay < 30) return i18n.t("dialogs:sources.daysAgo", { days: diffDay });
-	return date.toLocaleDateString(uiLocale());
+	source: SourceInfo;
 }
 
 export function SourceCard({ source }: SourceCardProps) {
@@ -53,14 +32,12 @@ export function SourceCard({ source }: SourceCardProps) {
 				<SourceStatusBadge status={source.status} />
 			</div>
 
-			<div className="text-ink-faint flex items-center justify-between text-xs">
-				<span>
+			<div className="text-ink-faint flex items-center justify-between gap-3 text-xs">
+				<span className="shrink-0">
 					{t("sources.itemCount", { count: source.item_count, formattedCount: source.item_count.toLocaleString() })}
 				</span>
-				<span>
-					{source.last_synced
-						? formatRelative(source.last_synced)
-						: t("sources.neverSynced")}
+				<span className={clsx("min-w-0 text-right", source.stale && "text-status-warning")}>
+					{freshnessText(source)}
 				</span>
 			</div>
 		</button>

@@ -5,6 +5,8 @@ packages/interface/src/Settings/pages/NotificationsSettings.test.tsx
 packages/ts-client/src/jobAlerts.test.ts
 packages/interface/src/components/AdapterUpdates/AdapterUpdateNotifier.test.tsx
 packages/interface/src/components/Sources/SourceSyncWatcher.test.tsx
+packages/interface/src/components/Sources/SourceCard.test.tsx
+packages/interface/src/routes/explorer/views/SearchView/SearchView.test.tsx
 packages/interface/src/hooks/useEvent.test.tsx
 packages/interface/src/components/AdapterUpdates/adapterUpdateNotification.test.ts
 packages/interface/src/routes/explorer/hooks/useCreateFolder.test.ts

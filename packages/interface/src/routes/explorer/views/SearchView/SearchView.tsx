@@ -11,7 +11,7 @@ import { KnowledgeView } from '../KnowledgeView';
 import { useTranslation } from '../../../../i18n';
 import { useLibraryQuery } from '../../../../contexts/WingDriveContext';
 import { SourceSearchResults } from '../../../../components/Sources/SourceSearchResults';
-import { hasSearchableWord } from '../../../../components/Sources/sourceSearch';
+import { countMatches, hasSearchableWord } from '../../../../components/Sources/sourceSearch';
 
 /** Source hits one library search asks for, across every source. */
 const SOURCE_HIT_LIMIT = 60;
@@ -35,9 +35,9 @@ export function SearchView() {
 	const explorer = useExplorer();
 	const { viewMode, mode, setSearchPage } = explorer;
 	const { files, isLoading, error, hasMore, page = 0 } = useExplorerFiles();
-	// Only a library search reaches sources: folder and location scopes are places on disk.
-	const sourceQuery =
-		mode.type === 'search' && mode.scope === 'library' ? mode.query.trim() : '';
+	// Folder and location scopes are places on disk, so they show no source hits, only how many a
+	// library search would add.
+	const sourceQuery = mode.type === 'search' ? mode.query.trim() : '';
 	const sourceSearch = useLibraryQuery(
 		{
 			type: 'sources.search',
@@ -48,7 +48,8 @@ export function SearchView() {
 				sourceQuery.length >= MIN_SEARCH_LENGTH && hasSearchableWord(sourceQuery)
 		}
 	);
-	const sourceHits = sourceQuery ? (sourceSearch.data?.hits ?? []) : [];
+	const found = sourceQuery ? sourceSearch.data : undefined;
+	const sourceMatches = found ? countMatches(found) : 0;
 
 	// Only render if we're in search mode
 	if (mode.type !== 'search') {
@@ -89,7 +90,18 @@ export function SearchView() {
 
 	return (
 		<div className="flex h-full flex-col">
-			{page === 0 && <SourceSearchResults query={sourceQuery} hits={sourceHits} />}
+			{page === 0 && found && mode.scope === 'library' && (
+				<SourceSearchResults query={sourceQuery} found={found} />
+			)}
+			{mode.scope !== 'library' && sourceMatches > 0 && (
+				<button
+					type="button"
+					onClick={() => explorer.enterSearchMode(mode.query, 'library')}
+					className="text-link hover:text-link/80 border-sidebar-line/30 shrink-0 border-b px-4 py-2 text-left text-xs transition-colors"
+				>
+					{t('sourceResults.inLibrary', { count: sourceMatches })}
+				</button>
+			)}
 			<div key={page} className="relative min-h-0 flex-1">
 				{view}
 			</div>
@@ -103,7 +115,7 @@ export function SearchView() {
 					{t(
 						page > 0
 							? 'search.noResultsThisPage'
-							: sourceHits.length > 0
+							: mode.scope === 'library' && sourceMatches > 0
 								? 'search.noFileResults'
 								: 'search.noResults'
 					)}
