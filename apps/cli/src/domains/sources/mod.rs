@@ -170,6 +170,14 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 						println!("    {snippet}");
 					}
 				}
+				for searched in &o.sources {
+					let name = &searched.source.name;
+					if searched.failed {
+						println!("Could not search {name}");
+					} else if searched.source.stale {
+						println!("{name} did not finish its last sync, newer items may be missing");
+					}
+				}
 			});
 		}
 		SourcesCmd::Add(args) => {
