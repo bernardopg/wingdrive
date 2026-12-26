@@ -3,6 +3,14 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+The folder tree in the sidebar keeps up with large changes on disk.
+
+### Fixed
+
+- The sidebar shows the folder you are in when it was created right after thousands of files changed. It used to stay out of the tree until you reloaded the window.
+
 ## 3.18.0 — 2026-12-24
 
 WingDrive has its own look, and you can change it. Wingdrop now carries files between all your paired devices, asks before anything arrives and continues after the network drops.

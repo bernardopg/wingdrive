@@ -23,7 +23,7 @@ import {useOpenInNewTabAction} from '../../../routes/explorer/OpenFileProvider';
 import {wingPathFromParam} from '../../../routes/explorer/wingPathParam';
 import {explorerUrlForDirectory} from '../../TabManager/LaunchRequestSync';
 import {GroupHeader} from '../GroupHeader';
-import {ancestorsWithin, normalizeFolder, rootFor} from './folderTreePaths';
+import {ancestorsWithin, isWithin, normalizeFolder, rootFor} from './folderTreePaths';
 
 /** Sidebar collapse key; the section is not a wing group stored by the daemon. */
 const SECTION_ID = 'folder-tree';
@@ -36,6 +36,16 @@ const INDENT = 12;
 const EXPAND_BATCH = 50;
 /** Polls while a folder the indexer has not seen yet still lists empty. */
 const WARMUP_POLLS = 6;
+/**
+ * Reads again while the folder the active tab shows is missing from its parent. The daemon handles
+ * file system events in order, so a folder made after thousands of other changes arrives late: 5 s
+ * after 10,000 deletions, more on a slow machine. The wait grows by half a second per read, up to 5 s,
+ * and the reads stop after about a minute.
+ */
+const MISSING_POLL_MS = 1_000;
+const MISSING_POLL_STEP_MS = 500;
+const MISSING_POLL_MAX_MS = 5_000;
+const MISSING_POLLS = 16;
 
 interface Root {
 	path: string;
@@ -224,7 +234,7 @@ function FolderNode({
 	const isCurrent = follows && current === path;
 	const wingPath: WingPath = {Physical: {device_slug: 'local', path}};
 
-	const {data} = useNormalizedQuery({
+	const {data, refetch} = useNormalizedQuery({
 		query: 'files.directory_listing',
 		input: {
 			path: wingPath,
@@ -252,6 +262,28 @@ function FolderNode({
 	const children = ((data as {files: File[]} | undefined)?.files ?? []).filter(
 		(file) => file.kind === 'Directory' && 'Physical' in file.wing_path
 	);
+	const missesCurrent =
+		isOpen &&
+		follows &&
+		!!data &&
+		!!current &&
+		current !== path &&
+		isWithin(current, path) &&
+		!children.some((child) => 'Physical' in child.wing_path && isWithin(current, child.wing_path.Physical.path));
+	useEffect(() => {
+		if (!missesCurrent) return;
+		let polls = 0;
+		let timer: ReturnType<typeof setTimeout>;
+		const schedule = () => {
+			const wait = Math.min(MISSING_POLL_MS + polls * MISSING_POLL_STEP_MS, MISSING_POLL_MAX_MS);
+			timer = setTimeout(() => {
+				void refetch();
+				if (++polls < MISSING_POLLS) schedule();
+			}, wait);
+		};
+		schedule();
+		return () => clearTimeout(timer);
+	}, [missesCurrent, current, refetch]);
 	const isLeaf = isOpen && !!data && children.length === 0;
 	useEffect(() => (isLeaf ? undefined : registerVisible(path)), [isLeaf, path, registerVisible]);
 	const RowIcon = icon ?? (isOpen ? FolderOpen : Folder);
