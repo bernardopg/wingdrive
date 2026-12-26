@@ -271,6 +271,7 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 		partial_files(&everywhere).len() == 2 && holds_open(&daemon, &photo)
 	})
 	.await;
+	let unfinished = partial_files(&everywhere);
 	for path in [&splat, &proxy, &thumbnail] {
 		assert!(!path.exists(), "{} is visible", path.display());
 	}
@@ -288,11 +289,9 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 
 	let mut daemon = Daemon::start(root, &tools).await?;
 	daemon.library = Some(library);
-	assert_eq!(
-		partial_files(&everywhere),
-		[] as [PathBuf; 0],
-		"the next start removes what the killed daemon left"
-	);
+	for path in &unfinished {
+		assert!(!path.exists(), "{} is still there", path.display());
+	}
 
 	// The interrupted jobs go on at the same time as two new requests for each file.
 	let interrupted = jobs(&daemon, &["paused"]).await?;

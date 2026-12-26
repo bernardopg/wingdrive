@@ -111,7 +111,7 @@ pub(super) async fn find_generator(
 				ThumbnailJob::supports(file.extension.as_deref())
 			}))
 			.map(|(requested, file)| {
-				// The default ones are wanted soon, and decoding the source is the slow part.
+				// Whoever shows one size of a file soon needs the others.
 				let mut variants = ThumbnailVariants::defaults();
 				if !variants.iter().any(|config| config.variant == *variant) {
 					variants.push(requested);

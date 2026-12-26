@@ -90,7 +90,7 @@ These kinds start a job on request:
 
 | Kind | Variants | Source |
 | --- | --- | --- |
-| `thumb` | The six standard sizes | Images, PDF, and videos in builds with FFmpeg |
+| `thumb` | `icon`, `grid` and `detail`, each `@1x` and `@2x` | JPEG, PNG, GIF, WebP, BMP and PDF, and videos in builds with FFmpeg |
 | `thumbstrip` | `thumbstrip_preview`, `thumbstrip_detailed`, `thumbstrip_mobile` | Videos, in builds with FFmpeg |
 | `proxy` | `proxy_scrub`, `proxy_ultra`, `proxy_quick`, `proxy_edit` | Videos up to 5 GB |
 | `transcript` | `srt` | Audio and video, in builds with speech-to-text |
@@ -99,6 +99,8 @@ These kinds start a job on request:
 `ocr` and `embeddings` answer `Unsupported`. The OCR job has no engine yet and keeps its text in the database, and nothing makes embedding sidecars.
 
 `SidecarManager::get_presence` reports `local: false` and no path for a sidecar that only peers have, with the IDs of those devices.
+
+An interrupted job is paused after a restart, like other resumable jobs, until you resume or cancel it. You do not have to: a new request starts its own job.
 
 ### One run for equal requests
 
@@ -125,7 +127,7 @@ A cancelled job stops at its next file. It finishes the current one first.
 
 A recipe is the name and version of the way to make one kind of sidecar, for example `webp-thumbnail@1`. The list is in `core/src/ops/sidecar/recipe.rs`.
 
-Raise the version when the same source and settings must give a different file. The next request or batch job that meets a file of an older version makes it again, and the old file stays readable until the new one replaces it. This costs every user CPU time, so do it only when the old files are wrong or much worse.
+Raise the version when the same source and settings must give a different file. The next request or batch job that meets a file of an older version makes it again, and the old file stays readable until the new one replaces it. This costs every user CPU time, so do it only when the old files are wrong or much worse. The web and desktop servers let a browser cache sidecars for a year, so a client can go on showing the old file.
 
 Files from before recipes were recorded count as version 1. An upgrade makes nothing again. Settings such as the thumbnail quality of a location are not part of the recipe, so a new setting only applies to files made after it.
 
