@@ -1,14 +1,14 @@
 ---
 id: WATCH-009
 title: Keep a location when its disk is unmounted
-status: To Do
+status: Done
 assignee: bernardopg
 parent: WATCH-000
 priority: High
 milestone: M3
 sprint: S08
 tags: [watcher, indexing, volume, sync, data-loss, bug]
-related_tasks: [VOL-001, DESK-099]
+related_tasks: [VOL-001, DESK-099, WATCH-010, INDEX-015]
 last_updated: 2026-12-26
 ---
 
@@ -26,16 +26,34 @@ The path comes from reading the code:
 
 ## Implementation Steps
 
-- [ ] Reproduce it on `main` with a test that fails
-- [ ] Keep the unmount information in the watcher event, and treat it as an offline volume
-- [ ] Never delete the root of a location from a watcher event. Mark the location as unavailable
-- [ ] Publish no deletion for entries of a volume that went away
-- [ ] Watch the location again when the volume returns
+- [x] Reproduce it on `main` with a test that fails
+- [x] Keep the unmount information in the watcher event, and treat it as an offline volume
+- [x] Never delete the root of a location from a watcher event. Mark the location as unavailable
+- [x] Publish no deletion for entries of a volume that went away
+- [x] Watch the location again when the volume returns
 
 ## Acceptance Criteria
 
-- [ ] After `umount` with the daemon running, the location, its entries, tags, class and policies are still there
-- [ ] A paired device keeps the same entries
-- [ ] After mounting again, the location updates without a manual rescan
-- [ ] Deleting a folder inside the location still removes its entries
-- [ ] Checked with a USB disk, by safe eject and by pulling it out
+- [x] After `umount` with the daemon running, the location, its entries, tags, class and policies are still there
+- [x] A paired device keeps the same entries
+- [x] After mounting again, the location updates without a manual rescan
+- [x] Deleting a folder inside the location still removes its entries
+
+## Evidence (2026-12-26)
+
+Merged in #819 at eb697520d. Checked at 366f013b8 on Linux (Ubuntu 24.04, kernel 6.18) with ext4 images on loop devices and debug builds.
+
+The check with a real USB disk was not done, because the machine has none. It moved to [WATCH-010](WATCH-010-prove-disk-removal-on-real-hardware-and-other-systems.md), with NFS, SMB, macOS and Windows.
+
+| Item | Proof |
+|---|---|
+| Reproduced on `main` | `cargo test -p wing-core --test location_unmount_test` on d3badb034: all 8 cases fail. Live, 8 s after `umount` the library had no location, no entries and 5 tombstones |
+| The location, its entries, tags, class and policies stay after `umount` | `an_unmounted_disk_keeps_its_location_and_the_location_catches_up_when_it_returns`, and a live check with `wing-daemon`: no tombstones |
+| A lazy unmount, a daemon that starts without the disk, a disk that fails to read, another disk at the mount point, a disk inside a location | One case each in the same suite |
+| A paired device keeps the same entries | `a_paired_device_keeps_the_entries_of_an_unmounted_disk` (two cores in one process) |
+| The location updates by itself after mounting | The same suite. Live it took 1.6 s for a disk and 5 to 24 s for a FUSE share |
+| Deleting a folder inside the location still removes its entries | The same suite, after the disk returned |
+
+`core/src/ops/indexing/presence.rs` decides whether a disk is there. It asks the kernel for the mount table and compares it with the disks the index was read from, which are saved per location. A rescan of a location whose disk is away now fails. A scan deletes an entry only when its path is missing or a rule hides it.
+
+Limits: macOS and Windows have no mount table to read, so an empty mount point would still be scanned there. Two fixed disks that take turns at one mount point look the same. Other defects that the session found are in WATCH-010 and [INDEX-015](INDEX-015-fix-the-scan-defects-found-with-nested-locations.md).
