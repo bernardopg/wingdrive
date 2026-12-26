@@ -39,7 +39,9 @@ there is no server to run.
 - [x] Create the GitHub App "Wingbot" with the smallest permissions: pull requests and issues write, contents and metadata read, no organization or account permission, no webhook. It has no contents write: merges and releases stay with the workflow token, so the App key cannot publish an index (2026-12-26)
 - [x] Installed on `bernardopg/wingdrive` and `bernardopg/wingdrive-adapters` only (confirmed with an installation token, 2026-12-26)
 - [x] App ID as a variable, private key as a secret. In `wingdrive` both live in the `wingbot` environment, which only accepts `main`
-- [ ] Record the backup of the key in the author's password manager
+- [x] A backup of the key is in the author's password manager (compared by hash, 2026-12-26)
+- [x] Contents write added: Wingbot merges, and releases the registry's index and the app. The signing job has no write access, so the App's key alone still cannot sign an index. No workflows permission (bernardopg/wingdrive-adapters#25, #837)
+- [x] Code review of pull requests in both repositories (`wingbot-review.yml`, `scripts/wingbot/review.py`; #837)
 - [x] One comment per pull request, posted or updated by `review.yml` in the registry
 - [x] Slash commands in pull request comments from maintainers only: `/wingbot recheck`, `/wingbot publish`, `/wingbot reject <reason>` (`.github/workflows/commands.yml` in the registry (bernardopg/wingdrive-adapters#6))
 - [x] Same identity for the labels of pull requests in the app repository (`.github/workflows/labeler.yml`), with `github-actions[bot]` as the fallback
