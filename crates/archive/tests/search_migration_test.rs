@@ -2,7 +2,9 @@
 //! in sources created before the update.
 
 use serde_json::json;
+use wing_archive::db::SourceDb;
 use wing_archive::schema::parser::parse;
+use wing_archive::search::fts::terms;
 use wing_archive::source::SourceManager;
 use wing_archive::DataTypeSchema;
 
@@ -85,6 +87,14 @@ async fn old_source(dir: &std::path::Path) -> SourceManager {
 	sources
 }
 
+/// `external_id` of the records that match `text`.
+async fn found(db: &SourceDb, text: &str) -> Vec<String> {
+	let terms = terms(text);
+	let matches = db.term_matches(&terms).await.expect("search");
+	let hits = db.hits(&matches.rowids(), &terms).await.expect("hits");
+	hits.into_values().map(|hit| hit.external_id).collect()
+}
+
 async fn search_index_sql(sources: &SourceManager) -> String {
 	let db = sources.open("github").await.expect("open");
 	let (sql,): (String,) =
@@ -108,8 +118,7 @@ async fn an_update_that_adds_a_search_field_makes_it_searchable() {
 	assert!(!migration.applied.is_empty());
 
 	// Records indexed before the update are still found.
-	let hits = db.fts_search("harness", 10, None).await.expect("search");
-	assert_eq!(hits.len(), 1);
+	assert_eq!(found(&db, "harness").await, ["issue:1"]);
 
 	// The next sync writes the comments; the word only they hold now finds the issue.
 	let id = db
@@ -124,9 +133,11 @@ async fn an_update_that_adds_a_search_field_makes_it_searchable() {
 	db.mark_screened(&id, 0, "safe", "test")
 		.await
 		.expect("screen");
-	let hits = db.fts_search("wobbly", 10, None).await.expect("search");
-	assert_eq!(hits.len(), 1, "comments are not in the search index");
-	assert_eq!(hits[0].external_id, "issue:1");
+	assert_eq!(
+		found(&db, "wobbly").await,
+		["issue:1"],
+		"comments are not in the search index"
+	);
 }
 
 #[tokio::test]
@@ -147,13 +158,7 @@ async fn records_held_back_by_screening_stay_out_of_the_rebuilt_index() {
 		.open_with_migration("github", &schema(WITH_SEARCH_FIELD))
 		.await
 		.expect("migrate");
-	let hits = db.fts_search("harness", 10, None).await.expect("search");
-	assert_eq!(
-		hits.iter()
-			.map(|h| h.external_id.as_str())
-			.collect::<Vec<_>>(),
-		["issue:1"]
-	);
+	assert_eq!(found(&db, "harness").await, ["issue:1"]);
 }
 
 #[tokio::test]
@@ -167,13 +172,7 @@ async fn an_update_without_new_search_fields_leaves_the_index_alone() {
 		.await
 		.expect("migrate");
 	assert!(!migration.applied.is_empty());
-	assert_eq!(
-		db.fts_search("harness", 10, None)
-			.await
-			.expect("search")
-			.len(),
-		1
-	);
+	assert_eq!(found(&db, "harness").await, ["issue:1"]);
 	db.pool().close().await;
 	assert_eq!(search_index_sql(&sources).await, before);
 }

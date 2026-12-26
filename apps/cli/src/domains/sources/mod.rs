@@ -170,6 +170,14 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 						println!("    {snippet}");
 					}
 				}
+				for searched in &o.sources {
+					let name = &searched.source.name;
+					if searched.failed {
+						println!("Could not search {name}");
+					} else if searched.source.stale {
+						println!("{name} did not finish its last sync, newer items may be missing");
+					}
+				}
 			});
 		}
 		SourcesCmd::Add(args) => {
@@ -288,7 +296,7 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 
 fn print_source(s: &SourceInfo) {
 	println!(
-		"{}  {}  {} via {}, {} item(s), {}{}",
+		"{}  {}  {} via {}, {} item(s), {}{}{}",
 		s.id,
 		s.name,
 		s.data_type,
@@ -298,7 +306,12 @@ fn print_source(s: &SourceInfo) {
 		s.last_synced
 			.as_deref()
 			.map(|d| format!(", synced {d}"))
-			.unwrap_or_default()
+			.unwrap_or_default(),
+		if s.stale {
+			", changes may be missing"
+		} else {
+			""
+		}
 	);
 }
 

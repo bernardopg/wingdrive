@@ -1147,7 +1147,7 @@ async fn media_models_list_download_and_delete() {
 }
 
 fn source() -> Value {
-	json!({"id":TAG,"name":"Inbox","data_type":"email","adapter_id":"mail","item_count":3,"last_synced":"today","status":"ready"})
+	json!({"id":TAG,"name":"Inbox","data_type":"email","adapter_id":"mail","item_count":3,"last_synced":"today","status":"ready","stale":false})
 }
 
 fn item() -> Value {
@@ -1182,10 +1182,21 @@ async fn sources_read_commands() {
 		.await;
 	}
 	let hit = json!({"id":"i1","external_id":"e1","title":"Hello","subtitle":null,"preview":null,"snippet":"he said hello","date":null,"source_id":TAG,"source_name":"Inbox","adapter_id":"mail","data_type":"email","flagged":false});
+	let mut stale = source();
+	stale["stale"] = json!(true);
+	let sources = json!([
+		{"source":source(),"match_count":1,"pending_count":0,"failed":false},
+		{"source":stale,"match_count":0,"pending_count":2,"failed":false},
+		{"source":source(),"match_count":0,"pending_count":0,"failed":true},
+	]);
 	for hits in [json!([hit]), json!([])] {
 		ok(
 			&["wing", "sources", "search", "hello"],
-			vec![success("query:sources.search", lib(), json!({"hits":hits}))],
+			vec![success(
+				"query:sources.search",
+				lib(),
+				json!({"hits":hits,"sources":sources}),
+			)],
 		)
 		.await;
 	}

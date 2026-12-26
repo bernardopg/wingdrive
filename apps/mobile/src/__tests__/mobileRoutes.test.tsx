@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import type { ExtendedJobListItem, TrashEntry } from "@wingdrive/ts-client";
+import type { ExtendedJobListItem, SearchSourcesOutput, SourceInfo, TrashEntry } from "@wingdrive/ts-client";
 import { alert, router, screen, screenQueryClient } from "../__fixtures__/screenTest";
-import { registerScreenTest, jobControls, jobsData, jobsHook, mutate, queries, refetch, searchData, searchHook, settleAction } from "../__fixtures__/screenClient";
+import { registerScreenTest, jobControls, jobsData, jobsHook, mutate, queries, query, refetch, searchData, searchHook, settleAction } from "../__fixtures__/screenClient";
 import { file, physical } from "../__fixtures__/files";
 import { nativeModule } from "../__fixtures__/nativeModule";
 import { useSearchStore } from "../screens/explorer/context/SearchContext";
@@ -66,6 +66,74 @@ describe("Mobile search route", () => {
 		nativeModule.openFile.mockClear();
 		await screen.press("plan.txt");
 		expect(nativeModule.openFile).not.toHaveBeenCalled();
+	});
+
+	describe("source hits", () => {
+		const source = (name: string, overrides: Partial<SourceInfo> = {}): SourceInfo => ({
+			id: name, name, data_type: "note", adapter_id: "obsidian", item_count: 1,
+			last_synced: new Date().toISOString(), status: "idle", stale: false, ...overrides,
+		});
+		const hit = (id: string, source_id: string): SearchSourcesOutput["hits"][number] => ({
+			id, external_id: id, title: `Harness ${id}`, subtitle: null, preview: null,
+			snippet: "the \u0002harness\u0003 plan", date: null, source_id, source_name: source_id,
+			adapter_id: "obsidian", data_type: "note", flagged: false,
+		});
+		const show = async (found: SearchSourcesOutput) => {
+			queries.set("sources.search", { data: found });
+			await screen.render(<Search />);
+			await screen.enter("Search library", "harn");
+		};
+
+		test("lists the items of each source above the files, with how current it is", async () => {
+			searchData.files = [file({ id: "f", name: "harness", extension: "txt" })];
+			await show({
+				hits: [hit("home", "Home"), hit("work", "Work")],
+				sources: [
+					{ source: source("Home"), match_count: 1, pending_count: 0, failed: false },
+					{
+						source: source("Work", {
+							status: "error", stale: true, last_synced: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+						}),
+						match_count: 41, pending_count: 2, failed: false,
+					},
+				],
+			});
+			expect(query).toHaveBeenCalledWith(
+				"sources.search", { query: "harn", source_id: null, limit: 30 }, { enabled: true },
+			);
+			const text = screen.text();
+			expect(text).toContain("In your sources");
+			expect(text).toContain("Harness home");
+			expect(text).toContain("the harness plan");
+			expect(text).toContain("Updated: Today");
+			expect(text).toContain("Last sync failed. Last good sync: 3 days ago");
+			expect(text).toContain("Matches: 41");
+			expect(text).toContain("Items not searchable yet: 2");
+			expect(text).toContain("harness.txt");
+		});
+
+		test("says that no file matches when only sources do, and names a source it could not search", async () => {
+			await show({
+				hits: [hit("home", "Home")],
+				sources: [
+					{ source: source("Home", { status: "syncing" }), match_count: 1, pending_count: 0, failed: false },
+					{ source: source("Mail"), match_count: 0, pending_count: 0, failed: true },
+					{ source: source("New", { stale: true, last_synced: null }), match_count: 0, pending_count: 0, failed: false },
+				],
+			});
+			const text = screen.text();
+			expect(text).toContain("No files match");
+			expect(text).not.toContain("No results found");
+			expect(text).toContain("Syncing now");
+			expect(text).toContain("Could not search this source");
+			expect(text).toContain("No successful sync yet");
+		});
+
+		test("current sources without a match take no room", async () => {
+			await show({ hits: [], sources: [{ source: source("Home"), match_count: 0, pending_count: 0, failed: false }] });
+			expect(screen.text()).not.toContain("In your sources");
+			expect(screen.text()).toContain("No results found for harn");
+		});
 	});
 
 	test("offers only library search when the route has no folder or location context", async () => {
