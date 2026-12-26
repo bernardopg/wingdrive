@@ -1,8 +1,9 @@
-//! Query to find files that exist only in a specific location (not backed up elsewhere)
+//! Query to find files that exist only in a specific location
 //!
 //! This query uses content identity to identify files that are unique to a given location,
-//! meaning their content hash doesn't appear in any other location. This is useful for
-//! backup purposes to identify files that need to be backed up.
+//! meaning their content hash doesn't appear in any other location. It compares locations and not
+//! disks: a copy in another folder of the same disk is enough to leave this list, so use
+//! `redundancy.summary` to know which files a disk failure would take.
 
 use crate::infra::query::{QueryError, QueryResult};
 use crate::{
@@ -37,6 +38,11 @@ pub struct UniqueToLocationOutput {
 	pub total_count: u32,
 	/// Total size of every unique file in bytes, before `limit`
 	pub total_size: u64,
+	/// Files of the location without a content hash. They are not in `unique_files`, because
+	/// nothing can tell whether a copy exists elsewhere.
+	pub unhashed_count: u32,
+	/// Size of the files without a content hash in bytes
+	pub unhashed_size: u64,
 }
 
 /// Query to find files unique to a location
@@ -91,14 +97,7 @@ impl LibraryQuery for UniqueToLocationQuery {
 		let db = library.db().conn();
 
 		// Execute the query to find unique files
-		let (unique_files, total_count, total_size) =
-			self.find_unique_files_in_location(db).await?;
-
-		Ok(UniqueToLocationOutput {
-			unique_files,
-			total_count,
-			total_size,
-		})
+		self.find_unique_files_in_location(db).await
 	}
 }
 
@@ -106,20 +105,27 @@ impl UniqueToLocationQuery {
 	/// Lists the files under the location whose content has no copy outside it.
 	///
 	/// The location's subtree is the set of closure descendants of its root entry.
-	/// Every entry outside that set counts as a copy elsewhere, including entries
-	/// of indexed volumes, so a file backed up anywhere in the library is not listed.
+	/// Every file outside that set counts as a copy elsewhere, including files of
+	/// indexed volumes. Files left behind by a volume that was removed from the
+	/// library do not count.
 	/// Totals cover every unique file; `limit` only shortens the returned list.
 	async fn find_unique_files_in_location(
 		&self,
 		db: &DatabaseConnection,
-	) -> QueryResult<(Vec<File>, u32, u64)> {
+	) -> QueryResult<UniqueToLocationOutput> {
 		let location_model = location::Entity::find()
 			.filter(location::Column::Uuid.eq(self.input.location_id))
 			.one(db)
 			.await?
 			.ok_or_else(|| QueryError::Internal("Location not found".to_string()))?;
 		let Some(root_entry_id) = location_model.entry_id else {
-			return Ok((Vec::new(), 0, 0));
+			return Ok(UniqueToLocationOutput {
+				unique_files: Vec::new(),
+				total_count: 0,
+				total_size: 0,
+				unhashed_count: 0,
+				unhashed_size: 0,
+			});
 		};
 		let device_slug = device::Entity::find_by_id(location_model.device_id)
 			.one(db)
@@ -136,6 +142,7 @@ impl UniqueToLocationQuery {
 				FROM entries e
 				JOIN content_identities ci ON ci.id = e.content_id
 				WHERE e.kind = 0
+				  AND e.volume_id IN (SELECT id FROM volumes)
 				  AND e.id NOT IN (SELECT id FROM in_location)
 			)
 			SELECT e.id AS entry_id, e.size AS size, dp.path AS parent_path
@@ -200,7 +207,27 @@ impl UniqueToLocationQuery {
 			})
 			.collect();
 
-		Ok((files, rows.len() as u32, total_size))
+		let unhashed = db
+			.query_one_raw(Statement::from_sql_and_values(
+				sea_orm::DatabaseBackend::Sqlite,
+				r#"
+				SELECT COUNT(*) AS files, COALESCE(SUM(e.size), 0) AS bytes
+				FROM entry_closure ec
+				JOIN entries e ON e.id = ec.descendant_id
+				WHERE ec.ancestor_id = ?1 AND e.kind = 0 AND e.content_id IS NULL
+				"#,
+				[root_entry_id.into()],
+			))
+			.await?
+			.ok_or_else(|| QueryError::Internal("COUNT returned no row".to_string()))?;
+
+		Ok(UniqueToLocationOutput {
+			unique_files: files,
+			total_count: rows.len() as u32,
+			total_size,
+			unhashed_count: unhashed.try_get::<i64>("", "files")?.max(0) as u32,
+			unhashed_size: unhashed.try_get::<i64>("", "bytes")?.max(0) as u64,
+		})
 	}
 }
 

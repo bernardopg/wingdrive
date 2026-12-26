@@ -142,6 +142,7 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_fingerprint_stability_test
 		volume_tracking_test
 		storage_class_test
+		redundancy_test
 		volume_tracking_with_test_volumes
 		wasm_extension_test
 		wasm_job_execution_test
@@ -190,6 +191,7 @@ core_serial_tests=(
 	metadata_manager_test
 	microsoft_integration_test
 	network_rpc_test
+	redundancy_test
 	sidecar_address_contract_test
 	source_search_test
 	storage_class_test
