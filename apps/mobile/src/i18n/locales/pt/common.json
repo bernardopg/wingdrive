@@ -532,5 +532,14 @@
 	"This file is not a WingDrive theme.": "Este arquivo não é um tema do WingDrive.",
 	"This theme needs a newer version of WingDrive.": "Este tema precisa de uma versão mais nova do WingDrive.",
 	"The theme in this file has no valid name.": "O tema deste arquivo não tem um nome válido.",
-	"This file has a color that WingDrive does not know.": "Este arquivo tem uma cor que o WingDrive não conhece."
+	"This file has a color that WingDrive does not know.": "Este arquivo tem uma cor que o WingDrive não conhece.",
+	"In your sources": "Nas suas fontes",
+	"Matches: {{count}}": "Resultados: {{count}}",
+	"Could not search this source": "Não foi possível pesquisar nesta fonte",
+	"Syncing now": "Sincronizando agora",
+	"Updated: {{when}}": "Última atualização: {{when}}",
+	"Last sync failed. Last good sync: {{when}}": "A última sincronização falhou. Última concluída: {{when}}",
+	"No successful sync yet": "Nenhuma sincronização concluída ainda",
+	"Items not searchable yet: {{count}}": "Itens que ainda não aparecem na pesquisa: {{count}}",
+	"No files match": "Nenhum arquivo corresponde"
 }

@@ -60,7 +60,9 @@ To change a source later, open it and choose **Edit source** in its menu. A toke
 
 ## Search your sources
 
-Search with the **Library** scope finds the items of your sources next to your files. In the Explorer, type in the search box and pick **Library** under *Search in*. Matches from sources appear above the files, grouped by source, with the words you searched highlighted. *This Folder* and *Location* search only files.
+Search with the **Library** scope finds the items of your sources next to your files. In the Explorer, type in the search box and pick **Library** under *Search in*. Matches from sources appear above the files, grouped by source, with the words you searched highlighted. *This Folder* and *Location* list only files, with a link that tells how many items match in your sources.
+
+Under the name of each source you see when it last synced. If its last sync failed, the line says so and keeps the time of the last good one, because newer items may be missing. An open search refreshes when a sync ends.
 
 <figure class="shot">
 <a href="/img/adapters/search-en.webp"><img src="/img/adapters/search-en.webp" width="1960" height="1350" loading="lazy" alt="A library search for garden: matches from a GitHub source and an Obsidian vault above the matching files"></a>

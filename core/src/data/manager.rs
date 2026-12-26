@@ -467,7 +467,7 @@ impl SourceManager {
 		query: &str,
 		source_id: Option<String>,
 		limit: usize,
-	) -> Result<Vec<wing_archive::SearchResult>, String> {
+	) -> Result<wing_archive::SearchOutcome, String> {
 		self.engine
 			.search(
 				query,
@@ -910,6 +910,7 @@ search_fields = ["title", "body"]
 			.search("harness", None, 10)
 			.await
 			.unwrap()
+			.results
 			.is_empty());
 
 		let mut sources = Vec::new();
@@ -922,7 +923,7 @@ search_fields = ["title", "body"]
 			sources.push(source);
 		}
 
-		let hits = manager.search("harness", None, 10).await.unwrap();
+		let hits = manager.search("harness", None, 10).await.unwrap().results;
 		let mut found: Vec<_> = hits
 			.iter()
 			.map(|hit| (hit.source_name.as_str(), hit.external_id.as_str()))
@@ -941,13 +942,22 @@ search_fields = ["title", "body"]
 		let one = manager
 			.search("harness", Some(sources[0].id.clone()), 10)
 			.await
-			.unwrap();
+			.unwrap()
+			.results;
 		assert_eq!(one.len(), 1);
 		assert_eq!(one[0].source_id, sources[0].id);
-		assert_eq!(manager.search("harness", None, 1).await.unwrap().len(), 1);
+		assert_eq!(
+			manager
+				.search("harness", None, 1)
+				.await
+				.unwrap()
+				.results
+				.len(),
+			1
+		);
 
 		manager.delete_source(&sources[1].id).await.unwrap();
-		let hits = manager.search("harness", None, 10).await.unwrap();
+		let hits = manager.search("harness", None, 10).await.unwrap().results;
 		assert_eq!(hits.len(), 1);
 		assert_eq!(hits[0].source_name, "Vault");
 	}

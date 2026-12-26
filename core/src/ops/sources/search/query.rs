@@ -2,9 +2,10 @@
 //!
 //! `sources.search` finds items of the library's sources by the words a person typed, so the
 //! library search reaches notes, issues and sessions that adapters archived, not only files.
-//! Each source keeps its own FTS5 index; the archive engine asks every one of them and merges
-//! the hits best match first. Only records the safety screening let into the index can match,
-//! so a quarantined record is never returned.
+//! Each source keeps its own FTS5 indexes; the archive engine asks every one of them and ranks
+//! the hits on one scale. Only records the safety screening let into the index can match, so a
+//! quarantined record is never returned. The answer also names every source it asked, with how
+//! current it is, because a source that failed to sync still answers with what it had.
 //!
 //! ## Example
 //! ```rust,no_run
@@ -22,6 +23,7 @@
 use crate::{
 	context::CoreContext,
 	infra::query::{LibraryQuery, QueryError, QueryResult},
+	ops::sources::list::SourceInfo,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -36,7 +38,7 @@ pub const SOURCE_HIT_PREVIEW_CHARS: usize = 280;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct SearchSourcesInput {
-	/// Words to find. Every word must match, as a prefix; FTS5 syntax is searched as text.
+	/// Words to find. Every word must match, by its stem or as a prefix; FTS5 syntax is searched as text.
 	pub query: String,
 	/// Search one source only.
 	pub source_id: Option<String>,
@@ -68,10 +70,47 @@ pub struct SourceSearchHit {
 	pub flagged: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 pub struct SearchSourcesOutput {
 	/// Best match first, across every searched source.
 	pub hits: Vec<SourceSearchHit>,
+	/// The sources the search asked, by name, those without a match included. Each source is one
+	/// account or folder of its service, so this is the scope of the answer.
+	pub sources: Vec<SearchedSource>,
+}
+
+/// One source a search asked: what it found there and how current it is.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+pub struct SearchedSource {
+	pub source: SourceInfo,
+	/// Items that match, including those past the search's limit.
+	pub match_count: u32,
+	/// Items stored but not searchable yet, because the safety screening has not read them.
+	pub pending_count: u32,
+	/// The source could not be searched, so its matches are missing.
+	pub failed: bool,
+}
+
+impl TryFrom<wing_archive::SearchOutcome> for SearchSourcesOutput {
+	type Error = QueryError;
+
+	fn try_from(outcome: wing_archive::SearchOutcome) -> QueryResult<Self> {
+		Ok(Self {
+			hits: hits_from_results(outcome.results),
+			sources: outcome
+				.sources
+				.into_iter()
+				.map(|searched| {
+					Ok(SearchedSource {
+						source: searched.source.try_into()?,
+						match_count: searched.matches as u32,
+						pending_count: searched.pending as u32,
+						failed: searched.failed,
+					})
+				})
+				.collect::<QueryResult<_>>()?,
+		})
+	}
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,8 +181,8 @@ impl LibraryQuery for SearchSourcesQuery {
 		context: Arc<CoreContext>,
 		session: crate::infra::api::SessionContext,
 	) -> QueryResult<Self::Output> {
-		if wing_archive::search::fts::match_expression(&self.input.query).is_none() {
-			return Ok(SearchSourcesOutput { hits: Vec::new() });
+		if wing_archive::search::fts::terms(&self.input.query).is_empty() {
+			return Ok(SearchSourcesOutput::default());
 		}
 		let library_id = session
 			.current_library_id
@@ -158,7 +197,7 @@ impl LibraryQuery for SearchSourcesQuery {
 		if library.source_manager().is_none() {
 			// A library that never had a source has no archive; searching files must not create one.
 			if !library.path().join("archive").join("registry.db").exists() {
-				return Ok(SearchSourcesOutput { hits: Vec::new() });
+				return Ok(SearchSourcesOutput::default());
 			}
 			library
 				.init_source_manager()
@@ -170,13 +209,11 @@ impl LibraryQuery for SearchSourcesQuery {
 			.ok_or_else(|| QueryError::Internal("Source manager not available".to_string()))?;
 
 		let limit = self.limit();
-		let results = source_manager
+		source_manager
 			.search(&self.input.query, self.input.source_id, limit)
 			.await
-			.map_err(QueryError::Internal)?;
-		Ok(SearchSourcesOutput {
-			hits: hits_from_results(results),
-		})
+			.map_err(QueryError::Internal)?
+			.try_into()
 	}
 }
 
@@ -194,7 +231,7 @@ mod tests {
 			preview: preview.into(),
 			subtitle: Some(" ".into()),
 			snippet: Some("…the \u{2}harness\u{3} work…".into()),
-			rank: -1.5,
+			score: 1.5,
 			source_id: "source".into(),
 			source_name: "Vault".into(),
 			adapter_id: "obsidian".into(),

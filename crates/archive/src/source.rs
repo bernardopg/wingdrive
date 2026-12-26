@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::db::SourceDb;
 use crate::error::{Error, Result};
-use crate::schema::codegen::generate_ddl;
+use crate::schema::codegen::{generate_ddl, search_ddl};
 use crate::schema::migration::{diff_schemas, MigrationResult};
 use crate::schema::DataTypeSchema;
 
@@ -12,6 +12,9 @@ use crate::schema::DataTypeSchema;
 pub struct SourceManager {
 	sources_dir: PathBuf,
 	pool_options: sqlx::sqlite::SqlitePoolOptions,
+	/// Held while a source's search indexes are checked and rebuilt, so searches that open the
+	/// same source at once wait for one rebuild instead of failing on a locked database.
+	index_refresh: tokio::sync::Mutex<()>,
 }
 
 impl SourceManager {
@@ -26,6 +29,7 @@ impl SourceManager {
 		Self {
 			sources_dir,
 			pool_options,
+			index_refresh: tokio::sync::Mutex::new(()),
 		}
 	}
 
@@ -87,6 +91,8 @@ impl SourceManager {
 
 		let db = SourceDb::new(pool, schema);
 		db.ensure_system_columns().await?;
+		self.refresh_search_indexes(source_id, &db, db.schema())
+			.await?;
 
 		Ok(db)
 	}
@@ -116,14 +122,16 @@ impl SourceManager {
 		let migration_result = diff_schemas(&stored_schema, current_schema);
 
 		// Apply safe migrations
-		let mut rebuild_search = false;
 		for action in &migration_result.applied {
 			match action {
 				crate::schema::migration::MigrationAction::AddTable { name: _ } => {
 					// Regenerate full DDL — SQLite doesn't support CREATE TABLE IF NOT EXISTS
 					// for adding new tables, so we run the full DDL and let it no-op for existing tables
+					// The search indexes are left out: created here they would be empty, and
+					// look complete to the check below.
+					let search = search_ddl(current_schema);
 					let ddl = generate_ddl(current_schema);
-					for sql in &ddl {
+					for sql in ddl.iter().filter(|sql| !search.contains(sql)) {
 						sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
 							.execute(&pool)
 							.await?;
@@ -134,9 +142,8 @@ impl SourceManager {
 					sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await?;
 				}
 				crate::schema::migration::MigrationAction::AddFtsColumn { column: _ } => {
-					// The search index keeps the columns it was created with; it is rebuilt
-					// once below, after the system columns it filters on exist.
-					rebuild_search = true;
+					// The search indexes keep the columns they were created with; they are
+					// rebuilt once below, after the system columns they filter on exist.
 				}
 			}
 		}
@@ -158,16 +165,30 @@ impl SourceManager {
 
 		let db = SourceDb::new(pool, current_schema.clone());
 		db.ensure_system_columns().await?;
-		if rebuild_search {
-			let indexed = db.rebuild_search_index().await?;
-			tracing::info!(
-				source_id,
-				indexed,
-				"rebuilt the search index for new search fields"
-			);
-		}
+		// The indexes follow the stored schema, which `open` reads; comparing them with a schema
+		// that was not stored would rebuild them at every open.
+		let indexed_schema = if migration_result.applied.is_empty() {
+			&stored_schema
+		} else {
+			current_schema
+		};
+		self.refresh_search_indexes(source_id, &db, indexed_schema)
+			.await?;
 
 		Ok((db, migration_result))
+	}
+
+	async fn refresh_search_indexes(
+		&self,
+		source_id: &str,
+		db: &SourceDb,
+		schema: &DataTypeSchema,
+	) -> Result<()> {
+		let _guard = self.index_refresh.lock().await;
+		if let Some(indexed) = db.refresh_search_indexes(schema).await? {
+			tracing::info!(source_id, indexed, "rebuilt the search indexes");
+		}
+		Ok(())
 	}
 
 	/// Delete a source folder.

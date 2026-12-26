@@ -666,7 +666,12 @@ async fn engine_with_notes_adapter(root: &Path) -> wing_archive::Engine {
 async fn search_spans_sources_and_drops_deleted_ones() {
 	let tmp = tempfile::tempdir().unwrap();
 	let engine = engine_with_notes_adapter(tmp.path()).await;
-	assert!(engine.search("harness", None).await.unwrap().is_empty());
+	assert!(engine
+		.search("harness", None)
+		.await
+		.unwrap()
+		.results
+		.is_empty());
 
 	let first = engine
 		.create_source("Vault", "notes", serde_json::json!({}))
@@ -680,7 +685,7 @@ async fn search_spans_sources_and_drops_deleted_ones() {
 		assert_eq!(engine.sync(&source.id).await.unwrap().error, None);
 	}
 
-	let hits = engine.search("harness", None).await.unwrap();
+	let hits = engine.search("harness", None).await.unwrap().results;
 	assert_eq!(hits.len(), 2, "a word matches in both sources: {hits:?}");
 	for hit in &hits {
 		assert_eq!(hit.external_id, "weekly");
@@ -711,18 +716,37 @@ async fn search_spans_sources_and_drops_deleted_ones() {
 	assert_eq!(names, ["Archive", "Vault"]);
 
 	// A word prefix matches, every word must match, and FTS5 operators are plain text.
-	assert_eq!(engine.search("sprin", None).await.unwrap().len(), 2);
-	assert_eq!(engine.search("weekly sprint", None).await.unwrap().len(), 2);
+	assert_eq!(engine.search("sprin", None).await.unwrap().results.len(), 2);
+	assert_eq!(
+		engine
+			.search("weekly sprint", None)
+			.await
+			.unwrap()
+			.results
+			.len(),
+		2
+	);
 	assert!(engine
 		.search("weekly tomatoes", None)
 		.await
 		.unwrap()
+		.results
 		.is_empty());
 	assert_eq!(
-		engine.search("\"rust-lang\" *", None).await.unwrap().len(),
+		engine
+			.search("\"rust-lang\" *", None)
+			.await
+			.unwrap()
+			.results
+			.len(),
 		2
 	);
-	assert!(engine.search("  -*() ", None).await.unwrap().is_empty());
+	assert!(engine
+		.search("  -*() ", None)
+		.await
+		.unwrap()
+		.results
+		.is_empty());
 
 	let only_first = engine
 		.search(
@@ -733,12 +757,13 @@ async fn search_spans_sources_and_drops_deleted_ones() {
 			}),
 		)
 		.await
-		.unwrap();
+		.unwrap()
+		.results;
 	assert_eq!(only_first.len(), 1);
 	assert_eq!(only_first[0].source_id, first.id);
 
 	engine.delete_source(&second.id).await.unwrap();
-	let hits = engine.search("harness", None).await.unwrap();
+	let hits = engine.search("harness", None).await.unwrap().results;
 	assert_eq!(hits.len(), 1);
 	assert_eq!(hits[0].source_id, first.id);
 }
@@ -753,18 +778,29 @@ async fn search_skips_quarantined_records() {
 		.await
 		.unwrap();
 	assert_eq!(engine.sync(&source.id).await.unwrap().error, None);
-	assert_eq!(engine.search("tomatoes", None).await.unwrap().len(), 1);
+	assert_eq!(
+		engine.search("tomatoes", None).await.unwrap().results.len(),
+		1
+	);
 
 	let db = engine.sources().open(&source.id).await.unwrap();
 	sqlx::query("UPDATE notes SET _safety_verdict = 'quarantined' WHERE external_id = 'garden'")
 		.execute(db.pool())
 		.await
 		.unwrap();
-	assert!(engine.search("tomatoes", None).await.unwrap().is_empty());
-	assert_eq!(engine.search("weekly", None).await.unwrap().len(), 1);
+	assert!(engine
+		.search("tomatoes", None)
+		.await
+		.unwrap()
+		.results
+		.is_empty());
+	assert_eq!(
+		engine.search("weekly", None).await.unwrap().results.len(),
+		1
+	);
 }
 
-/// Hits from several sources come best match first: FTS5 ranks are lower for better matches.
+/// Hits from several sources come best match first.
 #[tokio::test]
 async fn search_orders_hits_best_match_first() {
 	let tmp = tempfile::tempdir().unwrap();
@@ -788,8 +824,8 @@ async fn search_orders_hits_best_match_first() {
 		.await
 		.unwrap();
 
-	let hits = engine.search("garden", None).await.unwrap();
+	let hits = engine.search("garden", None).await.unwrap().results;
 	assert_eq!(hits.len(), 2);
 	assert_eq!(hits[0].external_id, "garden", "{hits:?}");
-	assert!(hits[0].rank <= hits[1].rank);
+	assert!(hits[0].score >= hits[1].score);
 }

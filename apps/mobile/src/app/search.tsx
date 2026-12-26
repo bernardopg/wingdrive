@@ -4,6 +4,8 @@ import { View, Platform, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
 import { GlassSearchBar } from "../components/GlassSearchBar";
+import { SourceSearchResults } from "../components/SourceSearchResults";
+import { useLibraryQuery } from "../client";
 import { SearchToolbar } from "../components/SearchToolbar";
 import { ListView } from "../screens/explorer/views/ListView";
 import { GridView } from "../screens/explorer/views/GridView";
@@ -18,6 +20,9 @@ import type { TextInputInstance } from "react-native";
 import { useTranslation } from "react-i18next";
 import { X } from "phosphor-react-native";
 import { useColors } from "../theme/AppTheme";
+
+/** Source hits one search asks for, across every source. */
+const SOURCE_HIT_LIMIT = 30;
 
 type SearchViewMode = "list" | "grid";
 
@@ -39,6 +44,14 @@ export default function SearchScreen() {
 		scope: "library",
 		enabled: isSearchMode && query.length >= 2,
 	});
+
+	const searching = isSearchMode && query.length >= 2;
+	const { data: found } = useLibraryQuery(
+		"sources.search",
+		{ query, source_id: null, limit: SOURCE_HIT_LIMIT },
+		{ enabled: searching },
+	);
+	const sourceMatches = searching && found?.hits.length ? found.hits.length : 0;
 
 	// Auto-focus search input on mount
 	useEffect(() => {
@@ -123,6 +136,7 @@ export default function SearchScreen() {
 			</View>
 
 			{/* Content */}
+			{searching && found && <SourceSearchResults found={found} />}
 			{isSearchMode && query.length < 2 ? (
 				<View className="flex-1 items-center justify-center p-8">
 					<Text className="text-ink-dull text-sm text-center">
@@ -138,7 +152,9 @@ export default function SearchScreen() {
 			) : files.length === 0 && query.length >= 2 ? (
 				<View className="flex-1 items-center justify-center p-8">
 					<Text className="text-ink-dull text-sm text-center">
-						{t("No results found for {{query}}", { query })}
+						{sourceMatches > 0
+							? t("No files match")
+							: t("No results found for {{query}}", { query })}
 					</Text>
 				</View>
 			) : (

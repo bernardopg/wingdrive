@@ -411,10 +411,10 @@ enum TargetLang {
 
 /// Extract the generator-facing type reference from a full Rust type path.
 ///
-/// Only the outermost generic constructor drives formatting: `Option<T>`
-/// unwraps to `T` because both clients treat missing values as nullable
-/// output, and `Vec<T>` formats as an array per `lang`. Nested generics
-/// recurse, so `Option<Vec<T>>` still produces the array form.
+/// Only the outermost generic constructor drives formatting: `Vec<T>` formats
+/// as an array per `lang`, and nested generics recurse. `Option<T>` becomes
+/// `T | null` in TypeScript, so a caller has to handle a missing value. Swift
+/// keeps `T`: its reference is also used as `T.self`, where `T?` is invalid.
 fn format_type_name(full_type_name: &str, lang: TargetLang) -> String {
 	if full_type_name == "()" {
 		return "Empty".to_string();
@@ -423,11 +423,23 @@ fn format_type_name(full_type_name: &str, lang: TargetLang) -> String {
 	if let Some((ctor, args)) = split_outer_generic(full_type_name) {
 		let ctor_name = ctor.rsplit("::").next().unwrap_or(ctor);
 		return match ctor_name {
-			"Option" => format_type_name(args, lang),
+			"Option" => {
+				let inner = format_type_name(args, lang);
+				match lang {
+					TargetLang::TypeScript if !inner.ends_with(" | null") => {
+						format!("{inner} | null")
+					}
+					_ => inner,
+				}
+			}
 			"Vec" => {
 				let inner = format_type_name(args, lang);
 				match lang {
 					TargetLang::Swift => format!("[{inner}]"),
+					// `T | null[]` would make the array nullable, not its items.
+					TargetLang::TypeScript if inner.ends_with(" | null") => {
+						format!("({inner})[]")
+					}
 					TargetLang::TypeScript => format!("{inner}[]"),
 				}
 			}
@@ -605,13 +617,13 @@ mod tests {
 			extract_type_name_typescript(
 				"alloc::vec::Vec<core::option::Option<alloc::string::String>>"
 			),
-			"String[]"
+			"(String | null)[]"
 		);
 		assert_eq!(
 			extract_type_name_typescript(
 				"core::option::Option<alloc::vec::Vec<core::domain::Device>>"
 			),
-			"Device[]"
+			"Device[] | null"
 		);
 		assert_eq!(
 			extract_type_name_swift("core::option::Option<alloc::vec::Vec<core::domain::Device>>"),
@@ -621,8 +633,29 @@ mod tests {
 		// nested `Option` inside `Vec` used to corrupt the parse.
 		assert_eq!(
 			extract_type_name_typescript("alloc::vec::Vec<core::option::Option<u8>>"),
-			"u8[]"
+			"(u8 | null)[]"
 		);
+	}
+
+	#[test]
+	fn an_optional_output_is_nullable_in_typescript_only() {
+		let item = "core::option::Option<wing_core::ops::sources::SourceItem>";
+		assert_eq!(extract_type_name_typescript(item), "SourceItem | null");
+		assert_eq!(extract_type_name_swift(item), "SourceItem");
+		assert_eq!(
+			extract_type_name_typescript(&format!("core::option::Option<{item}>")),
+			"SourceItem | null"
+		);
+
+		let (_, queries, _) = generate_wingdrive_api();
+		let output = |identifier: &str| {
+			queries
+				.iter()
+				.find(|query| query.identifier == identifier)
+				.map(|query| query.output_type_name_ts.as_str())
+		};
+		assert_eq!(output("sources.get_item"), Some("SourceItem | null"));
+		assert_eq!(output("files.by_id"), Some("File | null"));
 	}
 
 	#[test]

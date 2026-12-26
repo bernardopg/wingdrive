@@ -685,6 +685,11 @@
 	},
 	"sourceResults": {
 		"title": "Resultados nas suas fontes",
+		"inLibrary_one": "{{count}} resultado nas suas fontes. Pesquise na biblioteca para ver",
+		"inLibrary_other": "{{count}} resultados nas suas fontes. Pesquise na biblioteca para ver",
+		"pending_one": "{{count}} item ainda não aparece na pesquisa",
+		"pending_other": "{{count}} itens ainda não aparecem na pesquisa",
+		"incomplete": "Itens mais novos podem faltar em {{names}}",
 		"heading_one": "{{count}} resultado nas suas fontes",
 		"heading_other": "{{count}} resultados nas suas fontes",
 		"openSource": "Abrir fonte",
