@@ -218,12 +218,12 @@ export function VolumeBar({volume, index, isLocal}: VolumeBarProps) {
 							</button>
 						)}
 						{volumeTypeStr && (
-							<span className="bg-app-box border-app-line rounded border px-1.5 py-0.5">
+							<span className="bg-app-box border-app-line truncate rounded border px-1.5 py-0.5">
 								{t(`volumes.types.${volumeTypeStr}`, {defaultValue: volumeTypeStr})}
 							</span>
 						)}
 						{indexingProgress ? (
-							<span className="bg-accent/20 border-accent/30 text-link rounded border px-1.5 py-0.5 font-medium">
+							<span className="bg-accent/20 border-accent/30 text-link truncate rounded border px-1.5 py-0.5 font-medium">
 								{t('volumes.files', {count: indexingProgress.filesIndexed, formattedCount: indexingProgress.filesIndexed.toLocaleString()})}
 								{indexingProgress.rate > 0 && (
 									<span className="text-link/80 ml-1">
@@ -233,7 +233,7 @@ export function VolumeBar({volume, index, isLocal}: VolumeBarProps) {
 							</span>
 						) : (
 							volume.total_files != null && (
-								<span className="bg-accent/10 border-accent/20 text-link rounded border px-1.5 py-0.5">
+								<span className="bg-accent/10 border-accent/20 text-link truncate rounded border px-1.5 py-0.5">
 									{t('volumes.files', {count: volume.total_files, formattedCount: volume.total_files.toLocaleString()})}
 								</span>
 							)
