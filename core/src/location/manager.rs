@@ -97,9 +97,6 @@ impl LocationManager {
 			}
 		}
 
-		// Begin transaction
-		let txn = library.db().conn().begin().await?;
-
 		// Get directory name, path string, and inode from WingPath
 		let (directory_name, path_str, inode) = match &wing_path {
 			crate::domain::addressing::WingPath::Physical { path, .. } => {
@@ -187,6 +184,11 @@ impl LocationManager {
 				)));
 			}
 		};
+
+		// Take the write lock up front: a scan of another location writes meanwhile, and a
+		// deferred transaction then fails with "database is locked". It starts after
+		// the volume is stored, which uses its own connection.
+		let txn = crate::infra::db::begin_write(library.db().conn()).await?;
 
 		let now = crate::timestamp::Timestamp::now();
 		let entry_model = entities::entry::ActiveModel {
