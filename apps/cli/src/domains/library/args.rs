@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use uuid::Uuid;
 
+use wing_core::library::SharingPolicy;
 use wing_core::ops::config::library::UpdateLibraryConfigInput;
 use wing_core::ops::libraries::{
 	export::input::LibraryExportInput, open::LibraryOpenInput, restore::LibraryRestoreInput,
@@ -131,6 +132,44 @@ impl From<LibraryOpenArgs> for LibraryOpenInput {
 			password: None,
 		}
 	}
+}
+
+#[derive(Args, Debug)]
+pub struct LibraryLockArgs {
+	/// Library to lock; the current library if left out
+	#[arg(long)]
+	pub library_id: Option<Uuid>,
+}
+
+/// Sharing policy accepted by `wing library sharing`.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharingPolicyArg {
+	/// Nothing leaves this device
+	Off,
+	/// Copies, Wingdrop and library sync with paired devices, nothing else
+	PairedDevices,
+	/// Also cloud services and unencrypted exports
+	Unrestricted,
+}
+
+impl From<SharingPolicyArg> for SharingPolicy {
+	fn from(policy: SharingPolicyArg) -> Self {
+		match policy {
+			SharingPolicyArg::Off => Self::Off,
+			SharingPolicyArg::PairedDevices => Self::PairedDevices,
+			SharingPolicyArg::Unrestricted => Self::Unrestricted,
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct LibrarySharingArgs {
+	/// The policy to choose; shows the current one if left out
+	#[arg(value_enum)]
+	pub policy: Option<SharingPolicyArg>,
+	/// Library to show or change; the current library if left out
+	#[arg(long)]
+	pub library_id: Option<Uuid>,
 }
 
 #[derive(Args, Debug)]

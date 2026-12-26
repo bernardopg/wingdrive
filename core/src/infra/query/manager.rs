@@ -82,13 +82,16 @@ impl QueryManager {
 		);
 
 		// 1. Get library (query-specific validation)
-		let library = self
-			.context
-			.libraries()
-			.await
-			.get_library(library_id)
-			.await
-			.ok_or(QueryError::LibraryNotFound(library_id))?;
+		let libraries = self.context.libraries().await;
+		let Some(library) = libraries.get_library(library_id).await else {
+			return Err(match libraries.locked_reason(library_id).await {
+				Some(reason) => QueryError::PermissionDenied {
+					query: query_type.to_string(),
+					reason,
+				},
+				None => QueryError::LibraryNotFound(library_id),
+			});
+		};
 
 		// 2. Validate the query
 		query

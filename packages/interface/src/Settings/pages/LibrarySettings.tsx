@@ -1,4 +1,5 @@
 import { LibraryActions } from "./LibraryActions";
+import { LibrarySharing } from "./LibrarySharing";
 import { useTranslation } from "../../i18n";
 import { LibraryGate, SettingsUnavailable, SettingsHeader, SettingsSection, SwitchRow, useLibraryConfig } from "../components";
 
@@ -25,6 +26,7 @@ export function LibrarySettings() {
       <SettingsHeader title={t("sections.library")} description={t("library.description")} />
 
       <LibraryActions key={libraryId} active={libraryId} />
+      <LibrarySharing key={`sharing-${libraryId}`} libraryId={libraryId} />
       <SettingsSection title={t("library.autoTracking")}>
         <SwitchRow
           label={t("library.systemVolumes")}

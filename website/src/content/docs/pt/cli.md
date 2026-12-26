@@ -35,7 +35,16 @@ Use `wing library create Arquivo --password` para criar uma biblioteca com banco
 Depois de reiniciar o daemon, execute `wing library open /caminho/Arquivo.winglibrary --password`.
 Digite a senha quando o terminal pedir. A senha fica oculta e o WingDrive não pode recuperá-la.
 Arquivos originais, prévias e configurações ficam fora desses bancos.
-Outros clientes podem usar a biblioteca enquanto ela estiver aberta no daemon.
+Outros clientes podem usar a biblioteca enquanto ela estiver aberta no daemon. `wing library lock` fecha a biblioteca, e o próximo `open` pede a senha de novo.
+
+Uma biblioteca com senha não compartilha nada até você escolher uma política:
+
+```bash
+wing library sharing                  # mostra a política e se a biblioteca está bloqueada
+wing library sharing paired-devices   # cópias, Wingdrop e sincronização com os dispositivos pareados
+wing library sharing unrestricted     # também serviços de nuvem e exportações sem criptografia
+wing library sharing off
+```
 
 ```bash
 wing library export ~/Backups/arquivo              # cria o backup de uma biblioteca aberta em uma pasta nova

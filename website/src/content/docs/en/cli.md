@@ -35,7 +35,16 @@ Use `wing library create Archive --password` for a new library with encrypted da
 After the daemon restarts, run `wing library open /path/to/Archive.winglibrary --password`.
 Enter the password at the hidden prompt. WingDrive cannot recover it.
 Original files, previews and configuration remain outside these databases.
-Other clients can use the library while the daemon has it open.
+Other clients can use the library while the daemon has it open. `wing library lock` closes it, and the next `open` needs the password again.
+
+A library with a password shares nothing until you choose a policy:
+
+```bash
+wing library sharing                  # show the policy and the lock state
+wing library sharing paired-devices   # copies, Wingdrop and sync with your paired devices
+wing library sharing unrestricted     # also cloud services and unencrypted exports
+wing library sharing off
+```
 
 ```bash
 wing library export ~/Backups/archive              # back up an open library to a new folder

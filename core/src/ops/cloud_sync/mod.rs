@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 pub use engine::{SyncMode, SyncReport};
 
+use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
 use crate::infra::db::entities::cloud_sync_pair;
 use crate::volume::backend::{CloudServiceType, VolumeBackend};
@@ -96,6 +97,26 @@ pub fn remote_path_of(model: &cloud_sync_pair::Model) -> WingPath {
 		identifier: model.remote_identifier.clone(),
 		path: model.remote_path.clone(),
 	}
+}
+
+/// Refuses a pair that would upload files a library keeps to itself.
+pub async fn check_sharing(
+	context: &CoreContext,
+	library: &crate::library::Library,
+	local_path: &str,
+	mode: SyncMode,
+) -> Result<(), crate::library::SharingDenied> {
+	use crate::library::sharing::{check_paths, ShareTarget};
+	if mode == SyncMode::Download {
+		return Ok(());
+	}
+	check_paths(
+		context,
+		Some(library),
+		&[local_path.into()],
+		ShareTarget::Cloud,
+	)
+	.await
 }
 
 /// Finds the backend of a cloud path among the volumes this daemon has mounted.

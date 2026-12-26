@@ -633,7 +633,7 @@ impl DatabaseStorage {
 
 		// Sync entry to other devices
 		if let Some(library) = library {
-			tracing::info!(
+			tracing::debug!(
 				"ENTRY_SYNC: About to sync entry name={} uuid={:?}",
 				entry_model.name,
 				entry_model.uuid
@@ -651,7 +651,7 @@ impl DatabaseStorage {
 					e
 				);
 			} else {
-				tracing::info!(
+				tracing::debug!(
 					"ENTRY_SYNC: Successfully synced entry name={} uuid={:?}",
 					entry_model.name,
 					entry_model.uuid

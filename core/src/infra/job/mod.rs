@@ -12,6 +12,7 @@ pub mod handle;
 pub mod logger;
 pub mod manager;
 pub mod output;
+pub mod owners;
 pub mod progress;
 pub mod registry;
 pub mod traits;

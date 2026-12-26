@@ -80,9 +80,8 @@ Configure basic options:
 </Step>
 <Step title="Privacy Settings">
 Control library privacy:
-- **Encryption**: Enable database encryption
-- **Network Visibility**: Hide from network discovery
-- **Sync Permissions**: Limit which devices can sync
+- **Sharing**: Choose where the library may send its content: nowhere, to paired devices, or anywhere. A library with a password shares nothing until you choose
+- **Protection**: See whether the databases are encrypted on disk, and lock an open library
 </Step>
 <Step title="Advanced Options">
 Fine-tune behavior:
@@ -203,7 +202,7 @@ Keep the library open and choose a new or empty folder:
 wing library export ~/Backups/personal-2026-12-26
 ```
 
-Add `--thumbnails` and `--previews` to copy generated images too. They are not encrypted, even when the library has a password.
+Add `--thumbnails` and `--previews` to copy generated images too. They are not encrypted, even when the library has a password, so a protected library needs the `unrestricted` [sharing policy](/core/library#sharing-policy) for them.
 </Step>
 <Step title="Copy It Elsewhere">
 Copy the whole folder to another disk. Keep `backup.json` with it: restore uses it to detect a truncated or damaged copy.

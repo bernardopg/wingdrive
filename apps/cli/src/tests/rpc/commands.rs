@@ -424,6 +424,70 @@ async fn library_rename_export_open_and_config() {
 	assert!(result.is_err());
 }
 
+#[tokio::test]
+async fn library_lock_and_sharing_policy() {
+	let protection = |unlocked: bool, policy: &str, chosen: bool| json!({"library_id":LIBRARY,"name":"Taxes","path":"/libs/Taxes.winglibrary","encrypted_at_rest":true,"unlocked":unlocked,"sharing_policy":policy,"sharing_chosen":chosen});
+	let req = ok(
+		&["wing", "library", "lock"],
+		vec![success(
+			"action:libraries.lock.input",
+			None,
+			protection(false, "off", false),
+		)],
+	)
+	.await;
+	assert_eq!(req[1]["library_id"], LIBRARY);
+
+	// Without a policy it only asks, also about a library that is locked.
+	let req = ok(
+		&["wing", "library", "sharing", "--library-id", TAG],
+		vec![success(
+			"query:libraries.protection",
+			None,
+			json!([protection(false, "off", false)]),
+		)],
+	)
+	.await;
+	assert_eq!(req[1]["library_id"], TAG);
+	let (result, _) = run(
+		&["wing", "library", "sharing"],
+		OutputFormat::Human,
+		vec![
+			listing(),
+			success("query:libraries.protection", None, json!([])),
+		],
+	)
+	.await;
+	assert!(result.unwrap_err().to_string().contains("not found"));
+
+	for (argument, policy) in [
+		("off", "off"),
+		("paired-devices", "paired_devices"),
+		("unrestricted", "unrestricted"),
+	] {
+		let req = ok(
+			&["wing", "library", "sharing", argument],
+			vec![success(
+				"action:libraries.set_sharing.input",
+				lib(),
+				protection(true, policy, true),
+			)],
+		)
+		.await;
+		assert_eq!(req[1]["policy"], policy);
+	}
+
+	ok(
+		&["wing", "library", "open", "/libs/Taxes.winglibrary"],
+		vec![success(
+			"action:libraries.open.input",
+			None,
+			json!({"library_id":TAG,"name":"Taxes","path":"/libs/Taxes.winglibrary","protection":protection(true, "off", false)}),
+		)],
+	)
+	.await;
+}
+
 pub(super) fn app_config(token: Value) -> Value {
 	json!({"version":1,"data_dir":"/data","log_level":"info","telemetry_enabled":false,
 		"preferences":{"theme":"dark","language":"pt"},

@@ -528,6 +528,8 @@ pub(crate) async fn monitor_indexing_job(
 				}
 			}
 		}
+		// The library closed while the job was paused, which is not a failure.
+		Err(_) if !job_handle.status().is_terminal() => {}
 		Err(e) => {
 			error!("Indexing failed for {}: {}", path.display(), e);
 

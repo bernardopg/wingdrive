@@ -10,12 +10,15 @@ pub mod device_removal;
 mod error;
 mod lock;
 mod manager;
+pub mod sharing;
 mod sync_helpers;
 
 pub use config::{LibraryConfig, LibrarySettings, LibraryStatistics};
 pub use error::{LibraryError, Result};
 pub use lock::LibraryLock;
+pub(crate) use manager::remove_plain_copies;
 pub use manager::{DiscoveredLibrary, LibraryManager};
+pub use sharing::{LibraryProtection, SharingDenied, SharingGate, SharingPolicy};
 
 /// Filename for the library database
 pub(crate) const LIBRARY_DB_FILENAME: &str = "library.db";
@@ -34,6 +37,11 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+/// Where temporary readable copies of protected libraries live.
+pub(crate) fn protected_cache_root(data_dir: &Path) -> PathBuf {
+	data_dir.join("cache").join("protected")
+}
 
 /// Represents an open WingDrive library
 pub struct Library {
@@ -105,6 +113,46 @@ impl Library {
 	/// Get the database
 	pub fn db(&self) -> &Arc<Database> {
 		&self.db
+	}
+
+	/// Whether the databases on disk need a password.
+	///
+	/// This library is open, so its content is readable either way.
+	pub fn is_protected(&self) -> bool {
+		self.db.password.is_some()
+	}
+
+	/// Decides whether content of this library may leave.
+	pub fn sharing_gate(&self) -> SharingGate {
+		SharingGate::new(self.is_protected(), self.config.clone())
+	}
+
+	/// What this open library is protected against.
+	pub async fn protection(&self) -> LibraryProtection {
+		let (sharing_policy, sharing_chosen) = self.sharing_gate().policy().await;
+		LibraryProtection {
+			library_id: self.id,
+			name: self.name().await,
+			path: self.path.clone(),
+			encrypted_at_rest: self.is_protected(),
+			unlocked: true,
+			sharing_policy,
+			sharing_chosen,
+		}
+	}
+
+	/// Folder for temporary readable copies that belong to a feature's cache.
+	///
+	/// The copies of a protected library get a folder of their own, which goes
+	/// away when it is locked and when the daemon starts.
+	pub(crate) fn plain_cache_dir(&self, shared: PathBuf) -> PathBuf {
+		if !self.is_protected() {
+			return shared;
+		}
+		let name = shared.file_name().unwrap_or_default().to_os_string();
+		protected_cache_root(&self.core_context.data_dir)
+			.join(self.id.to_string())
+			.join(name)
 	}
 
 	/// Get the general event bus (for UI, jobs, volumes, etc)
@@ -301,11 +349,10 @@ impl Library {
 	/// Reload library configuration from disk
 	pub async fn reload_config(&self) -> Result<()> {
 		let config_path = self.path.join("library.json");
-		let json = tokio::fs::read_to_string(config_path).await?;
-		let config: LibraryConfig = serde_json::from_str(&json)?;
-
+		// Read under the lock: an update that lands in between must not be undone.
 		let mut current_config = self.config.write().await;
-		*current_config = config;
+		let json = tokio::fs::read_to_string(config_path).await?;
+		*current_config = serde_json::from_str(&json)?;
 
 		// Note: Cannot call self.id() here as we still hold the write lock
 		// The caller should log this if needed
@@ -528,9 +575,27 @@ impl Library {
 		// Shutdown the job manager, which will pause all running jobs
 		self.jobs.shutdown().await?;
 
-		// Save config to ensure any updates are persisted
-		let config = self.config.read().await;
-		self.save_config(&*config).await?;
+		if let Some(sync_service) = self.sync_service() {
+			sync_service.close_log().await;
+		}
+
+		// The archive databases use the library password too.
+		if let Some(sources) = self.source_manager() {
+			let pool = sources.engine().registry().pool().clone();
+			if tokio::time::timeout(std::time::Duration::from_secs(5), pool.close())
+				.await
+				.is_err()
+			{
+				warn!("Timed out closing the archive registry");
+			}
+		}
+
+		// Save config to ensure any updates are persisted. A failure is reported
+		// at the end, because the databases have to close either way.
+		let saved = {
+			let config = self.config.read().await;
+			self.save_config(&config).await
+		};
 
 		// Close library database connection properly
 		debug!("Closing library database connection");
@@ -573,7 +638,7 @@ impl Library {
 			}
 		}
 
-		Ok(())
+		saved
 	}
 
 	/// Delete the library, including all data
@@ -828,16 +893,16 @@ impl Library {
 			"Calculated library statistics"
 		);
 
-		// Write the live config, not the snapshot this task started from: a
-		// config update made meanwhile would otherwise be lost. The lock is
-		// not held across the write because `Library::id` only tries it.
+		// Write the live config, not the snapshot this task started from, and hold
+		// the lock until it is on disk. A setting saved between the two would
+		// otherwise be replaced by the older copy, sharing policy included.
+		let config_path = path.join("library.json");
 		{
 			let mut cached_config = config_lock.write().await;
 			cached_config.statistics = stats.clone();
 			config = cached_config.clone();
+			config.save(&config_path).await?;
 		}
-		let config_path = path.join("library.json");
-		config.save(&config_path).await?;
 
 		debug!(
 			library_id = %library_id,

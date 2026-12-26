@@ -143,6 +143,10 @@ pub struct SyncService {
 
 	/// Shutdown signal
 	shutdown_tx: Arc<Mutex<Option<tokio::sync::broadcast::Sender<()>>>>,
+
+	/// Periodic tasks. They never end by themselves and hold the databases of
+	/// the library, so stopping the service has to end them.
+	tasks: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 impl SyncService {
@@ -265,7 +269,19 @@ impl SyncService {
 			batch_aggregator,
 			is_running: Arc::new(AtomicBool::new(false)),
 			shutdown_tx: Arc::new(Mutex::new(None)),
+			tasks: Default::default(),
 		})
+	}
+
+	/// Closes the log of changes for other devices.
+	///
+	/// Separate from `stop`: the last jobs of the library still write to the log
+	/// after sync has stopped.
+	pub async fn close_log(&self) {
+		let conn = self.peer_sync.peer_log().conn().clone();
+		if let Err(e) = crate::infra::db::close_with_timeout(conn).await {
+			warn!("Failed to close the sync log: {}", e);
+		}
 	}
 
 	/// Get the current sync configuration
@@ -812,13 +828,13 @@ impl crate::service::Service for SyncService {
 		let config_clone = self.config.clone();
 		let peer_sync_clone = self.peer_sync.clone();
 		let event_logger_clone = self.event_logger.clone();
-		tokio::spawn(async move {
+		let pruning = tokio::spawn(async move {
 			Self::run_pruning_task(config_clone, peer_sync_clone, event_logger_clone).await;
 		});
 
 		// Spawn batch aggregator periodic flush task (runs every 30s)
 		let batch_aggregator_clone = self.batch_aggregator.clone();
-		tokio::spawn(async move {
+		let flushing = tokio::spawn(async move {
 			batch_aggregator_clone.run_periodic_flush().await;
 		});
 
@@ -826,15 +842,19 @@ impl crate::service::Service for SyncService {
 		let metrics = self.metrics.clone();
 		let library_id = self.peer_sync.library_id();
 		let db = self.peer_sync.db().clone();
-		tokio::spawn(async move {
+		let metrics = tokio::spawn(async move {
 			run_metrics_persistence_task(metrics, library_id, db).await;
 		});
 
 		// Spawn activity aggregator task (runs every second for real-time events)
 		let activity_aggregator = self.activity_aggregator.clone();
-		tokio::spawn(async move {
+		let activity = tokio::spawn(async move {
 			activity_aggregator.run().await;
 		});
+		self.tasks
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.extend([pruning, flushing, metrics, activity].map(|task| task.abort_handle()));
 
 		info!("Peer sync service started (with pruning task)");
 
@@ -854,6 +874,15 @@ impl crate::service::Service for SyncService {
 		// Send shutdown signal
 		if let Some(shutdown_tx) = self.shutdown_tx.lock().await.as_ref() {
 			let _ = shutdown_tx.send(());
+		}
+
+		for task in self
+			.tasks
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.drain(..)
+		{
+			task.abort();
 		}
 
 		// Mark as stopped

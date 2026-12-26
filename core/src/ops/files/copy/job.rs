@@ -17,7 +17,7 @@ use std::{
 	sync::{Arc, Mutex},
 	time::{Duration, Instant},
 };
-use tracing::info;
+use tracing::debug;
 use uuid::Uuid;
 
 /// Tracks transfer speed with exponential moving average for stable ETA calculation.
@@ -203,6 +203,16 @@ impl JobHandler for FileCopyJob {
 		}
 
 		let resolved_sources = WingPathBatch::new(sources);
+		// Here as well as in the action: a resumed job, an extension or a service
+		// starts the job without the action, and the policy can change in between.
+		crate::library::sharing::check_copy(
+			ctx.library().core_context(),
+			ctx.library(),
+			&resolved_sources.paths,
+			&destination,
+		)
+		.await
+		.map_err(|denied| JobError::execution(denied.to_string()))?;
 		if resolved_sources
 			.paths
 			.iter()
@@ -577,7 +587,7 @@ impl JobHandler for FileCopyJob {
 			// Store strategy metadata for progress updates
 			progress_aggregator.set_strategy_metadata(strategy_metadata);
 
-			info!(
+			debug!(
 				"[JOB] About to execute strategy for {} -> {}",
 				resolved_source.display(),
 				final_destination.display()

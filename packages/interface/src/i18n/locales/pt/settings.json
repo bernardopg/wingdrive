@@ -363,7 +363,31 @@
 		"systemVolumes": "Volumes do sistema",
 		"systemVolumesHint": "Rastrear unidades internas quando a biblioteca abrir",
 		"externalVolumes": "Volumes externos",
-		"externalVolumesHint": "Rastrear automaticamente unidades externas quando conectadas"
+		"externalVolumesHint": "Rastrear automaticamente unidades externas quando conectadas",
+		"sharing": {
+			"title": "Compartilhamento",
+			"description": "Para onde esta biblioteca pode enviar o conteúdo.",
+			"notChosen": "Esta biblioteca tem senha, então não compartilha nada até você escolher uma política.",
+			"off": "Desativado",
+			"offHint": "Nada sai deste dispositivo: sem cópias para outros dispositivos, sem Wingdrop, sem sincronização e sem envios para a nuvem.",
+			"pairedDevices": "Dispositivos pareados",
+			"pairedDevicesHint": "Cópias, Wingdrop e sincronização funcionam com os dispositivos que você pareou. Envios para a nuvem e exportações sem criptografia são recusados.",
+			"unrestricted": "Sem restrição",
+			"unrestrictedHint": "Dispositivos pareados, serviços de nuvem e exportações sem criptografia são permitidos.",
+			"protection": "Proteção",
+			"atRest": "Criptografada no disco",
+			"atRestHint": "Os bancos de dados exigem a senha da biblioteca. Os arquivos originais e as prévias não são criptografados.",
+			"notAtRestHint": "Esta biblioteca não tem senha. Quem consegue ler a pasta dela consegue ler os bancos de dados.",
+			"yes": "Sim",
+			"no": "Não",
+			"unlocked": "Desbloqueada nesta sessão",
+			"unlockedHint": "Todos os apps conectados ao WingDrive neste dispositivo podem usar a biblioteca até você bloquear ou reiniciar.",
+			"unlockedHintWeb": "Todos os apps conectados ao WingDrive neste dispositivo podem usar a biblioteca até você bloquear ou reiniciar. O navegador não desbloqueia: use o app para desktop ou o comando wing.",
+			"lockedHint": "Abra a biblioteca com a senha para usar de novo.",
+			"lock": "Bloquear agora",
+			"locked": "{{name}} está bloqueada. Abra com a senha para usar de novo.",
+			"lockFailed": "Não foi possível bloquear a biblioteca: {{error}}"
+		}
 	},
 	"indexer": {
 		"description": "Configure quais arquivos são indexados na sua biblioteca.",

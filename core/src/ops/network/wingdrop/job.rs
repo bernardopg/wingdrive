@@ -18,6 +18,7 @@ use crate::context::CoreContext;
 use crate::domain::addressing::WingPath;
 use crate::infra::event::Event;
 use crate::infra::job::{generic_progress::GenericProgress, prelude::*};
+use crate::library::sharing::{self, ShareTarget, SharingDenied};
 use crate::ops::files::copy::strategy::{push_file_to_device, ReceiverRefused};
 use crate::service::network::core::NetworkEvent;
 use crate::service::network::protocol::file_transfer::TransferErrorType;
@@ -659,6 +660,26 @@ impl JobHandler for WingdropSendJob {
 			));
 		}
 
+		// Before the offer, which already carries the names. A resumed job did not
+		// pass through the action, and the policy can have changed since.
+		if let Err(denied) = sharing::check_paths(
+			&context,
+			Some(ctx.library()),
+			&self.sources,
+			ShareTarget::PairedDevice,
+		)
+		.await
+		{
+			let error = denied.to_string();
+			return Err(sending.end(
+				WingdropOutgoingState::Failed,
+				WingdropCause::TransferFailed,
+				Some(error.clone()),
+				Some("The sender does not share these files any more"),
+				error,
+			));
+		}
+
 		let (sources, rest) = (self.sources.clone(), self.rest.clone());
 		let planned = tokio::task::spawn_blocking(move || {
 			plan(&sources).map(|mut planned| {
@@ -931,6 +952,7 @@ impl JobHandler for WingdropSendJob {
 				};
 				if !state.can_resume
 					|| refused.is_some() && !damaged
+					|| error.is::<SharingDenied>()
 					|| futile >= MAX_FUTILE_ATTEMPTS
 				{
 					return Err(self

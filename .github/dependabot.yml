@@ -132,6 +132,11 @@ updates:
     groups:
       standalone-bun-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # `astro check` in /website stops with "does not currently support TypeScript 7.0", because
+      # TypeScript 7 has no JavaScript API. /website stays on 6 until Astro's checker runs without it.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directories:

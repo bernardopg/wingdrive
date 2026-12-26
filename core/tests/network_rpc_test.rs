@@ -18,6 +18,7 @@ use uuid::Uuid;
 use wing_core::{
 	domain::addressing::WingPath,
 	infra::{daemon::rpc::RpcServer, sync::NetworkTransport},
+	library::SharingPolicy,
 	ops::files::delete::{strategy::FileDeleteMessage, DeleteMode},
 	service::network::{
 		device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
@@ -276,6 +277,21 @@ async fn an_unreachable_paired_device_is_listed_refused_and_revoked() -> Result<
 	)
 	.await;
 	assert!(!error.is_empty());
+
+	// The sharing policy answers before the other device is asked.
+	library
+		.update_config(|config| config.settings.sharing = Some(SharingPolicy::Off))
+		.await?;
+	let error = rpc_error(
+		core,
+		"action:network.sync_setup.input",
+		setup(
+			device_id,
+			json!({ "type": "shareLocalLibrary", "libraryName": "Notes" }),
+		),
+	)
+	.await;
+	assert!(error.contains("\"Notes\" is \"off\""), "{error}");
 
 	// Revoking an unreachable device still forgets it locally.
 	let revoked = tokio::time::timeout(

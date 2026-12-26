@@ -66,6 +66,23 @@ describe('create library', () => {
 		expect(daemon.callsTo('action:libraries.open.input')).toEqual([{path: '/tmp/Archive.winglibrary', password: 'test-only'}]);
 	});
 
+	test('unlocking says when the owner has not chosen a sharing policy yet', async () => {
+		const protection = {encrypted_at_rest: true, unlocked: true, sharing_policy: 'off', sharing_chosen: false};
+		for (const [chosen, shown] of [[false, true], [true, false]]) {
+			await open({'action:libraries.open.input': {library_id: 'reopened', name: 'Archive', protection: {...protection, sharing_chosen: chosen}}});
+			await click(button('Open encrypted library'));
+			await type(input('path'), '/tmp/Archive.winglibrary');
+			await type(input('password'), 'test-only');
+			await click(button('Open encrypted library'));
+			if (shown) await waitForText('Archive shares nothing until you choose a sharing policy');
+			else {
+				await waitFor(() => !document.body.querySelector('[role=dialog]'), 'the dialog to close');
+				expect(document.body.textContent).not.toContain('shares nothing until');
+			}
+			cleanup();
+		}
+	});
+
 	test('web clients do not offer a library password prompt', async () => {
 		await open({}, {platform: 'web'});
 		expect(input('encrypt')).toBeNull();
