@@ -4,7 +4,13 @@
 //! `wing-daemon` runs them, and checks what a client sees: replies to one-shot
 //! requests, errors for bad input, and the event and log streams.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+	sync::{
+		atomic::{AtomicBool, Ordering},
+		Arc,
+	},
+	time::{Duration, Instant},
+};
 
 use serde_json::json;
 use tempfile::TempDir;
@@ -18,6 +24,7 @@ use uuid::Uuid;
 use wing_core::{
 	infra::{
 		daemon::{
+			bootstrap::start_server_until,
 			client::DaemonClient,
 			rpc::RpcServer,
 			types::{DaemonError, DaemonRequest, DaemonResponse, EventFilter, LogFilter},
@@ -139,6 +146,58 @@ const ERROR_FIXTURE: &str = concat!(
 	env!("CARGO_MANIFEST_DIR"),
 	"/../packages/ts-client/src/__fixtures__/daemon-errors.json"
 );
+
+/// `wing-server`, the desktop app and the CLI tests wait for the daemon by connecting until
+/// it works once, so its address must refuse everyone until a core can answer. The check for
+/// a free address used to listen for an instant, and a client let in then found no daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_daemon_that_has_no_core_yet_accepts_no_connection() -> TestResult {
+	const STARTS: usize = 200;
+	let temp = TempDir::new()?;
+	// A file in place of the data folder ends each start right after it took its address.
+	let data_dir = temp.path().join("core");
+	tokio::fs::write(&data_dir, "").await?;
+	let address = {
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+		listener.local_addr()?
+	};
+
+	let stop = Arc::new(AtomicBool::new(false));
+	let client = tokio::task::spawn_blocking({
+		let stop = stop.clone();
+		// The deadline ends the client when a start below panics.
+		let deadline = Instant::now() + Duration::from_secs(30);
+		move || {
+			let (mut accepted, mut refused) = (0, 0);
+			while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+				match std::net::TcpStream::connect(address) {
+					Ok(_) => accepted += 1,
+					Err(_) => refused += 1,
+				}
+			}
+			(accepted, refused)
+		}
+	});
+	let mut without_core = 0;
+	for _ in 0..STARTS {
+		let start = start_server_until(
+			address.to_string(),
+			data_dir.clone(),
+			false,
+			std::future::pending(),
+		);
+		let error = start.await.unwrap_err().to_string();
+		without_core += usize::from(error.contains("Failed to create core"));
+	}
+	stop.store(true, Ordering::Relaxed);
+	let (accepted, refused) = client.await?;
+
+	// The first start in a process also sets up the log files, and stops there.
+	assert!(without_core >= STARTS - 1, "{without_core} starts");
+	assert!(refused > 0);
+	assert_eq!(accepted, 0, "connections accepted with no daemon behind");
+	Ok(())
+}
 
 /// Each bad request in the shared fixture gets exactly the recorded reply.
 ///
