@@ -71,6 +71,21 @@ impl SidecarVariant {
 		Self(variant.into())
 	}
 
+	/// Builds a variant from untrusted text, such as a URI, a request or JSON.
+	///
+	/// The variant becomes one file name under the content folder, so anything
+	/// that could name another folder, or another drive on Windows, is refused.
+	pub fn parse(value: &str) -> Result<Self, String> {
+		if value.is_empty()
+			|| value.contains("..")
+			|| value.contains(['/', '\\', ':'])
+			|| value.contains(char::is_control)
+		{
+			return Err("Invalid sidecar variant".to_string());
+		}
+		Ok(Self(value.to_string()))
+	}
+
 	pub fn as_str(&self) -> &str {
 		&self.0
 	}
