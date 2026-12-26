@@ -315,6 +315,26 @@ mod unix {
 		}
 	}
 
+	/// The owner has a kernel lock that this process cannot test, as over another
+	/// mount of the same share.
+	#[test]
+	fn an_owner_whose_lock_cannot_be_tested_keeps_its_library() {
+		let (_dir, library, path) = library();
+		let owner = hold(&library);
+		let info = LibraryLock::read_lock_info(&library).unwrap().unwrap();
+		assert!(info.os_lock);
+		assert!(matches!(
+			LibraryLock::acquire_with(&library, without_locks),
+			Err(LibraryError::AlreadyInUse)
+		));
+		assert!(path.exists(), "the file of a live owner was removed");
+		assert_in_use(&library);
+
+		// Its end frees the library here too.
+		owner.kill();
+		LibraryLock::acquire_with(&library, without_locks).unwrap();
+	}
+
 	#[test]
 	fn another_failure_of_the_lock_is_an_error() {
 		let (_dir, library, _path) = library();

@@ -407,6 +407,56 @@ async fn a_device_that_missed_the_revocation_cannot_bring_the_grant_back() {
 	.await;
 }
 
+/// Most catch-ups only fetch the log, so what Alice remembers must be in hers.
+#[tokio::test]
+async fn a_revocation_that_only_this_device_remembers_reaches_the_log() {
+	within_limit(async {
+		let dir = TempDir::new().unwrap();
+		let mut alice = Device::start(&dir.path().join("alice"), None).await;
+		let bob = Device::start(&dir.path().join("bob"), Some(alice.library.id())).await;
+		let path = alice.close().await;
+		let folder = dir.path().join("folder");
+		copy_folder(&path, &folder);
+		alice.open(&path).await;
+
+		let (to_bob, to_alice) = MockTransport::new_pair(alice.id, bob.id);
+		bob.connect(&to_alice, &alice, "Alice").await;
+		alice.connect(&to_bob, &bob, "Bob").await;
+		let shares = alice.library.public_shares();
+		let share = shares.create(entry(), None, None).await.unwrap();
+		bob.catch_up(&alice).await;
+		shares.revoke(share.id).await.unwrap();
+
+		// Alice's library forgets the grant, and Bob, who missed the news, sends it.
+		alice.roll_back(&folder).await;
+		alice.connect(&to_bob, &bob, "Bob").await;
+		bob.library
+			.public_shares()
+			.expire_at(share.id, in_seconds(1800))
+			.await
+			.unwrap();
+		let edit = bob.events().await.pop().unwrap();
+		assert!(edit.data["revoked_at"].is_null());
+		alice.receive(edit.clone()).await;
+		assert_eq!(alice.check(&share.token).await, Err(Refusal::Revoked));
+
+		let events = alice.events().await;
+		let news = events.last().unwrap();
+		assert_eq!((news.record_uuid, news.hlc.device_id), (share.id, alice.id));
+		assert!(news.hlc > edit.hlc && !news.data["revoked_at"].is_null());
+		bob.receive(news.clone()).await;
+		assert_eq!(bob.check(&share.token).await, Err(Refusal::Revoked));
+
+		// Both know the same now, so an old change starts no new exchange.
+		alice.receive(edit).await;
+		// The log can have dropped the news, because Bob acknowledged it.
+		for device in [&alice, &bob] {
+			assert!(device.events().await.iter().all(|e| e.hlc <= news.hlc));
+		}
+	})
+	.await;
+}
+
 #[tokio::test]
 async fn a_revocation_counts_whatever_its_clock_and_route() {
 	within_limit(async {

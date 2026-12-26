@@ -530,9 +530,9 @@ The order of events, repeated events and their clocks no longer matter. A row is
 | Remembers more than the library | The library takes the revocation or earlier expiry back and logs it for the other devices |
 | Does not remember a grant that looks valid | The library was restored or moved here. The grant is revoked for good, with the reason `restored`, on every device |
 
-A check compares both copies too, so an old library opens nothing while it is offline. A grant that arrives from a peer is joined with what this device remembers before it is stored.
+A check compares both copies too, so an old library opens nothing while it is offline. A grant that arrives from a peer is joined with what this device remembers before it is stored. If that changes the grant, this device logs the result as its own change. The peer and the others then get it with the next catch-up, not only with a full reconciliation.
 
-**Changes without sync.** `announced` marks a row whose last local change is not in the log yet, for example a revocation while networking was off. It goes to the log when sync starts.
+**Changes without sync.** `announced` marks a row whose last local change is not in the log yet, for example a revocation while networking was off, or an answer to a peer that could not be logged. It goes to the log when sync starts.
 
 **Limits.**
 

@@ -40,7 +40,7 @@ use uuid::Uuid;
 
 pub use record::PasswordKey;
 use record::Record;
-pub(crate) use record::Records;
+pub(crate) use record::{pass_on, Records};
 pub use wing_share_protocol::token::ShareToken;
 
 use super::{

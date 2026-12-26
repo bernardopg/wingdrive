@@ -40,7 +40,7 @@ The file names the process, the device and the time, so you can find out who has
 | Local disk, Docker volume or bind mount | Every other process on the computer, in containers too |
 | NFS or SMB mount whose server keeps locks | Every other process, on other computers too |
 | Mount that keeps locks on one computer only, such as `sshfs`, NFS with `nolock` or a folder that Docker Desktop shares with its virtual machine | Processes on the same computer or virtual machine. Another one is **not** noticed |
-| Filesystem that refuses `flock` | Processes on the same computer outside containers, by the content of the lock file. Another computer or container is **not** noticed |
+| Filesystem that refuses `flock` | Processes on the same computer outside containers, by the content of the lock file, also when the owner got a lock that this process cannot test. Another computer or container is **not** noticed |
 | Filesystem that refuses every lock, such as NFS without a lock service | The library does not open. SQLite needs locks too and answers "database is locked" |
 
 In the last two cases the daemon log has the warning "has no file locks" with the path. If a computer finds a lock file that another device left behind, it logs a warning too, because the mount may not share locks. Where another computer is not noticed, open the library on one computer at a time.
