@@ -105,7 +105,7 @@ jobs:
           # The page on GitHub has the downloads. What stays is cut between two entries, and a heading
           # left without entries goes too.
           payload=$(jq '
-          def notes: (.body | gsub("\r"; "") | split("\n## ")[0] | sub("\\s+\\z"; "")) as $notes
+          def notes: (.body | gsub("\r"; "") | split("\n## ")[0] // "" | sub("\\s+\\z"; "")) as $notes
             | if ($notes | length) <= 3800 then $notes
               else ($notes[0:3800] | (if contains("\n- ") then "\n- " else "\n" end) as $end | split($end)[:-1] | join($end) | sub("(\\s*\n#+ [^\n]*)*\\s*\\z"; "")) + "\n\n…"
               end;
