@@ -42,7 +42,7 @@ The job system consists of several interconnected parts:
 
 **Job Manager** coordinates all job operations. It maintains the job database, tracks running jobs, and handles lifecycle transitions. Located at `core/src/infra/job/manager.rs`.
 
-**Job Registry** enables automatic job discovery. Jobs register themselves at compile time using the derive macro. The registry creates jobs dynamically from saved state. See `core/src/infra/job/registry.rs`.
+**Job Registry** enables automatic job discovery. Jobs register themselves at compile time using the derive macro. The registry creates jobs dynamically from saved state. A job without `#[derive(Job)]` still runs, but the registry does not know it, so a restart records it as failed whatever its `RESUMABLE` says. See `core/src/infra/job/registry.rs`.
 
 **Job Context** provides execution environment. Jobs access the database, report progress, and interact with services through context. Implementation in `core/src/infra/job/context.rs`.
 
@@ -56,7 +56,7 @@ Jobs implement two traits: `Job` for metadata and `JobHandler` for execution log
 use wing_task_system::TaskId;
 use serde::{Serialize, Deserialize};
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 struct ProcessFilesJob {
     location_id: i32,
     files: Vec<PathBuf>,

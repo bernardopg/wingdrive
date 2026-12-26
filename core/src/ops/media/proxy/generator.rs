@@ -68,6 +68,9 @@ impl ProxyGenerator {
 	}
 
 	/// Generate a proxy video
+	///
+	/// Encoding takes minutes and `output` is incomplete until this returns, so pass a
+	/// scratch path that nothing reads.
 	pub async fn generate(
 		&self,
 		input: impl AsRef<Path>,
@@ -83,21 +86,12 @@ impl ProxyGenerator {
 			output.display()
 		);
 
-		let (Some(parent), Some(file_name)) = (output.parent(), output.file_name()) else {
-			return Err(ProxyError::other("The proxy path has no folder"));
-		};
-		tokio::fs::create_dir_all(parent).await?;
-
-		// Encoding takes minutes, and any file at the final path counts as a finished
-		// proxy: clients cache it for a year. Encode beside it and move it at the end.
-		// The scratch folder deletes itself when the encode fails or is cancelled.
-		let scratch = tempfile::Builder::new()
-			.prefix(".encoding-")
-			.tempdir_in(parent)?;
-		let encoded = scratch.path().join(file_name);
+		if let Some(parent) = output.parent() {
+			tokio::fs::create_dir_all(parent).await?;
+		}
 
 		// Build FFmpeg command
-		let args = self.build_ffmpeg_args(input, &encoded)?;
+		let args = self.build_ffmpeg_args(input, output)?;
 
 		// Spawn FFmpeg process
 		let mut cmd = Command::new("ffmpeg");
@@ -140,7 +134,6 @@ impl ProxyGenerator {
 			return Err(ProxyError::FFmpegProcessFailed(code));
 		}
 
-		tokio::fs::rename(&encoded, output).await?;
 		let encoding_time = start_time.elapsed();
 
 		// Get output file size
@@ -467,11 +460,11 @@ mod tests {
 		assert!(info.size_bytes > 0);
 	}
 
-	/// Cancelling a job drops the future that encodes the proxy. The encoder must go
-	/// with it, and nothing may sit at the final path before the encode ends.
+	/// A daemon that shuts down drops the future that encodes the proxy. The encoder must
+	/// go with it. `sidecar_generation_test` checks what readers see meanwhile.
 	#[cfg(target_os = "linux")]
 	#[tokio::test]
-	async fn a_cancelled_proxy_stops_the_encoder_and_leaves_nothing_behind() {
+	async fn a_dropped_proxy_stops_the_encoder() {
 		use std::io::Write;
 
 		let dir = tempfile::tempdir().unwrap();
@@ -496,8 +489,7 @@ mod tests {
 			.status()
 			.unwrap()
 			.success());
-		let folder = dir.path().join("proxies");
-		let output = folder.join("scrubbing.mp4");
+		let output = dir.path().join("proxies/scrubbing.mp4");
 		let encoders = || {
 			std::fs::read_dir("/proc")
 				.unwrap()
@@ -507,10 +499,6 @@ mod tests {
 					String::from_utf8_lossy(cmdline).contains(source.to_str().unwrap())
 				})
 				.count()
-		};
-		let scratch_file = || {
-			let scratch = std::fs::read_dir(&folder).ok()?.flatten().next()?.path();
-			std::fs::read_dir(scratch).ok()?.flatten().next()
 		};
 
 		let (task_source, task_output) = (source.clone(), output.clone());
@@ -535,13 +523,12 @@ mod tests {
 		.await
 		.unwrap();
 		tokio::time::timeout(Duration::from_secs(30), async {
-			while scratch_file().is_none() && !output.exists() {
+			while !output.exists() {
 				tokio::time::sleep(Duration::from_millis(10)).await;
 			}
 		})
 		.await
 		.expect("the encoder never wrote its output");
-		assert!(!output.exists(), "a partial proxy is visible");
 		assert_eq!(encoders(), 1);
 
 		encode.abort();
@@ -554,6 +541,5 @@ mod tests {
 		.await
 		.expect("the encoder outlived the cancelled proxy");
 		drop(pipe);
-		assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 	}
 }

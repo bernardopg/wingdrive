@@ -217,11 +217,8 @@ impl From<FileSearchArgs> for FileSearchInput {
 			favorite: None,
 			include_hidden: Some(args.include_hidden),
 			include_archived: Some(args.include_archived),
-			at_risk: None,
-			on_volumes: None,
-			not_on_volumes: None,
-			min_volume_count: None,
-			max_volume_count: None,
+			// `wing redundancy` has the filters about volumes and copies.
+			..Default::default()
 		};
 
 		let sort = SortOptions {

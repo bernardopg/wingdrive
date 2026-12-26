@@ -223,13 +223,15 @@ function uiReducer(state: UIState, action: UIAction): UIState {
 					type: 'filtered',
 					filters: action.filters,
 					label: action.label
-				}
+				},
+				searchPage: 0
 			};
 
 		case 'EXIT_FILTERED_MODE':
 			return {
 				...state,
-				mode: {type: 'browse'}
+				mode: {type: 'browse'},
+				searchPage: 0
 			};
 
 		case 'ENTER_TAG_MODE':
@@ -575,7 +577,7 @@ export function ExplorerProvider({
 			: uiState.mode.type === 'tag'
 				? uiState.mode.tagId
 				: uiState.mode.type === 'filtered'
-					? uiState.mode.label
+					? `${uiState.mode.label}:${uiState.searchPage}`
 					: ''
 	].join('|');
 	const collectionKeyRef = useRef(collectionKey);

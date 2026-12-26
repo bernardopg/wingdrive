@@ -226,6 +226,8 @@ pub struct TrackedVolume {
 	pub device_model: Option<String>,
 	/// Medium reported while the volume was last connected
 	pub disk_type: DiskType,
+	/// Disk that held the volume while it was last connected
+	pub physical_disk: Option<String>,
 	pub volume_type: String,
 	pub is_user_visible: Option<bool>,
 	pub auto_track_eligible: Option<bool>,
@@ -334,6 +336,13 @@ pub struct Volume {
 	/// Disk type (SSD, HDD, etc.)
 	#[serde(default, skip_serializing_if = "is_unknown_disk_type")]
 	pub disk_type: DiskType,
+
+	/// Digest that names the physical disk holding this volume.
+	///
+	/// Two volumes with the same value are on one disk, in whichever computer it is plugged.
+	/// None means unknown, which is not evidence that the volume has a disk of its own.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub physical_disk: Option<String>,
 
 	/// Filesystem type
 	#[serde(default, skip_serializing_if = "is_unknown_file_system")]
@@ -692,6 +701,7 @@ impl Volume {
 			volume_type: VolumeType::Unknown,
 			mount_type: MountType::System,
 			disk_type: DiskType::Unknown,
+			physical_disk: None,
 			file_system: FileSystem::Other("Unknown".to_string()),
 			total_capacity: 0,
 			available_space: 0,
@@ -962,6 +972,7 @@ impl TrackedVolume {
 			},
 			mount_type: MountType::External,
 			disk_type: self.disk_type.clone(),
+			physical_disk: self.physical_disk.clone(),
 			file_system: FileSystem::from_string(
 				&self
 					.file_system
@@ -1311,6 +1322,7 @@ mod tests {
 				is_network_drive: None,
 				device_model: Some("Portable SSD".into()),
 				disk_type: DiskType::SSD,
+				physical_disk: Some("disk-a".into()),
 				volume_type: kind.to_string(),
 				is_user_visible: None,
 				auto_track_eligible: Some(true),
@@ -1320,6 +1332,7 @@ mod tests {
 			};
 			let offline = tracked.to_offline_volume();
 			assert_eq!(offline.disk_type, DiskType::SSD);
+			assert_eq!(offline.physical_disk.as_deref(), Some("disk-a"));
 			assert_eq!(offline.volume_type, kind);
 			assert_eq!(offline.name, "Unknown");
 			assert_eq!(offline.mount_point, PathBuf::from("Not connected"));

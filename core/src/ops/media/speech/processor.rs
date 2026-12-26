@@ -93,77 +93,44 @@ impl SpeechToTextProcessor {
 			.await
 			.ok_or_else(|| anyhow::anyhow!("SidecarManager not available"))?;
 
-		// Check if transcript already exists
-		if sidecar_manager
-			.exists(
-				&self.library.id(),
-				&content_uuid,
-				&SidecarKind::Transcript,
-				&SidecarVariant::new("srt"),
-				&SidecarFormat::Text,
-			)
-			.await
-			.unwrap_or(false)
-		{
-			debug!("Transcript already exists for {}", content_uuid);
-			return Ok(ProcessorResult::success(0, 0));
-		}
-
-		// Compute sidecar path
-		let sidecar_path = sidecar_manager
-			.compute_path(
-				&self.library.id(),
-				&content_uuid,
-				&SidecarKind::Transcript,
-				&SidecarVariant::new("srt"),
-				&SidecarFormat::Text,
-			)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to compute path: {}", e))?;
-
-		// Transcribe audio
-		let data_dir = crate::config::default_data_dir()
-			.map_err(|e| anyhow::anyhow!("Failed to get data dir: {}", e))?;
-
-		let srt_content = super::transcribe_audio_file(
-			&entry.path,
-			&self.model,
-			self.language.as_deref(),
-			&data_dir,
-		)
-		.await?;
-
-		debug!("Transcription complete: {} bytes", srt_content.len());
-
-		// Ensure sidecar directory exists
-		if let Some(parent) = sidecar_path.absolute_path.parent() {
-			tokio::fs::create_dir_all(parent).await?;
-		}
-
-		// Write SRT file
-		tokio::fs::write(&sidecar_path.absolute_path, &srt_content).await?;
-
-		debug!(
-			"✓ Generated subtitle file: {} ({} bytes)",
-			sidecar_path.relative_path.display(),
-			srt_content.len()
-		);
-
-		// Register sidecar in database
-		sidecar_manager
-			.record_sidecar(
+		let Some(draft) = sidecar_manager
+			.begin(
 				&self.library,
 				&content_uuid,
 				&SidecarKind::Transcript,
 				&SidecarVariant::new("srt"),
 				&SidecarFormat::Text,
-				srt_content.len() as u64,
-				None,
+				false,
 			)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to record sidecar: {}", e))?;
+			.await?
+		else {
+			debug!("Transcript already exists for {}", content_uuid);
+			return Ok(ProcessorResult::success(0, 0));
+		};
 
-		Ok(ProcessorResult::success(1, srt_content.len() as u64))
+		// Transcribe audio
+		let data_dir = crate::config::default_data_dir()
+			.map_err(|e| anyhow::anyhow!("Failed to get data dir: {}", e))?;
+
+		let transcribed = async {
+			let srt = super::transcribe_audio_file(
+				&entry.path,
+				&self.model,
+				self.language.as_deref(),
+				&data_dir,
+			)
+			.await?;
+			tokio::fs::write(draft.path(), &srt).await?;
+			anyhow::Ok(())
+		};
+		if let Err(e) = transcribed.await {
+			sidecar_manager.abandon(&self.library, draft).await;
+			return Err(e);
+		}
+		let size = sidecar_manager.publish(&self.library, draft).await?;
+		debug!("✓ Generated subtitles for {content_uuid} ({size} bytes)");
+
+		Ok(ProcessorResult::success(1, size))
 	}
 
 	pub fn name(&self) -> &'static str {

@@ -29,6 +29,25 @@ use std::sync::Arc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+/// Videos above this size are too slow to encode for a preview.
+pub(crate) const MAX_FILE_SIZE_GB: u64 = 5;
+
+/// Check if a file can have a proxy, from its extension or MIME type and its size
+pub(crate) fn is_proxy_supported(
+	file_type: Option<&str>,
+	size: u64,
+	max_file_size_gb: u64,
+) -> bool {
+	size / (1024 * 1024 * 1024) <= max_file_size_gb
+		&& file_type.is_some_and(|file_type| {
+			file_type.starts_with("video/")
+				|| matches!(
+					file_type.to_lowercase().as_str(),
+					"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v"
+				)
+		})
+}
+
 /// Generate proxy for a single video file
 ///
 /// This function generates proxy variants for a single file and registers
@@ -65,43 +84,25 @@ pub async fn generate_proxy_for_file(
 	let mut generated_count = 0;
 
 	for variant_config in variants {
-		// Check if already exists
-		if !regenerate
-			&& sidecar_manager
-				.exists(
-					&library.id(),
-					content_uuid,
-					&SidecarKind::Proxy,
-					&variant_config.variant,
-					&variant_config.format(),
-				)
-				.await
-				.unwrap_or(false)
-		{
+		let Some(draft) = sidecar_manager
+			.begin(
+				library,
+				content_uuid,
+				&SidecarKind::Proxy,
+				&variant_config.variant,
+				&variant_config.format(),
+				regenerate,
+			)
+			.await
+			.map_err(|e| ProxyError::other(format!("Failed to start: {e:#}")))?
+		else {
 			debug!(
 				"Proxy already exists for {}: {}",
 				content_uuid,
 				variant_config.variant.as_str()
 			);
 			continue;
-		}
-
-		// Compute output path
-		let output_path = sidecar_manager
-			.compute_path(
-				&library.id(),
-				content_uuid,
-				&SidecarKind::Proxy,
-				&variant_config.variant,
-				&variant_config.format(),
-			)
-			.await
-			.map_err(|e| ProxyError::other(format!("Failed to compute path: {}", e)))?;
-
-		// Ensure parent directory exists
-		if let Some(parent) = output_path.absolute_path.parent() {
-			tokio::fs::create_dir_all(parent).await?;
-		}
+		};
 
 		// Generate proxy using generator
 		let generator = ProxyGenerator::new(
@@ -110,26 +111,11 @@ pub async fn generate_proxy_for_file(
 			use_hardware_accel,
 		);
 
-		match generator
-			.generate(video_path, &output_path.absolute_path)
-			.await
-		{
+		match generator.generate(video_path, draft.path()).await {
 			Ok(proxy_info) => {
-				// Record the sidecar
-				if let Err(e) = sidecar_manager
-					.record_sidecar(
-						library,
-						content_uuid,
-						&SidecarKind::Proxy,
-						&variant_config.variant,
-						&variant_config.format(),
-						proxy_info.size_bytes,
-						None,
-					)
-					.await
-				{
+				if let Err(e) = sidecar_manager.publish(library, draft).await {
 					warn!(
-						"Failed to record sidecar for {}: {}",
+						"Failed to store proxy {}: {:#}",
 						variant_config.variant.as_str(),
 						e
 					);
@@ -151,6 +137,7 @@ pub async fn generate_proxy_for_file(
 					video_path.display(),
 					e
 				);
+				sidecar_manager.abandon(library, draft).await;
 			}
 		}
 	}

@@ -23,6 +23,10 @@ pub struct Model {
 	pub checksum: Option<String>,
 
 	pub last_seen_at: crate::timestamp::Timestamp,
+
+	/// How this device made its copy, see `ops::sidecar::SidecarRecipe`. `None` for
+	/// a file from before recipes were recorded.
+	pub recipe: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

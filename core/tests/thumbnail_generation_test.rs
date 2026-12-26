@@ -5,6 +5,8 @@ mod helpers;
 
 use std::time::Duration;
 
+#[cfg(unix)]
+use helpers::media_tools::files_below;
 use helpers::{IndexingHarness, IndexingHarnessBuilder};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
@@ -702,9 +704,8 @@ async fn gaussian_splats_are_made_once_by_the_sharp_command() -> anyhow::Result<
 		..image.clone()
 	};
 	assert!(processor.process(db, &failed).await.is_err());
-	assert!(!std::env::temp_dir()
-		.join(format!("wing_splat_{}", broken.content_uuid))
-		.exists());
+	let scratch = harness.library.path().join("sidecars/.generating");
+	assert_eq!(files_below(&[&scratch]), [] as [std::path::PathBuf; 0]);
 
 	// The action queues a job for one image; the splat is stored as a sidecar.
 	let output = GenerateSplatAction::new(GenerateSplatInput {

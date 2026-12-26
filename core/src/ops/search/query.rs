@@ -311,7 +311,7 @@ impl FileSearchQuery {
 			.column(content_identity::Column::KindId)
 			.join(JoinType::LeftJoin, entry::Relation::ContentIdentity.def())
 			.filter(entry::Column::Id.is_in(fts_results.iter().map(|(id, _)| *id)))
-			.filter(self.structured_filters());
+			.filter(self.structured_filters(db).await?);
 		let ordered = !matches!(self.input.sort.field, SortField::Relevance);
 		if ordered {
 			matching_entries = self.order_entries(matching_entries);
@@ -683,9 +683,9 @@ impl FileSearchQuery {
 	}
 
 	/// Entry-column filters shared by the FTS and empty-query paths.
-	fn structured_filters(&self) -> Condition {
+	async fn structured_filters(&self, db: &DatabaseConnection) -> QueryResult<Condition> {
 		let filters = &self.input.filters;
-		crate::ops::search::filters::FilterBuilder::new()
+		let builder = crate::ops::search::filters::FilterBuilder::new()
 			.file_types(&filters.file_types)
 			.date_range(&filters.date_range)
 			.size_range(&filters.size_range)
@@ -693,12 +693,15 @@ impl FileSearchQuery {
 			.content_types(&filters.content_types)
 			.favorite(&filters.favorite)
 			.include_hidden(&filters.include_hidden)
-			.at_risk(&filters.at_risk)
+			.volumes(&filters.volumes)
 			.on_volumes(&filters.on_volumes)
-			.not_on_volumes(&filters.not_on_volumes)
-			.min_volume_count(&filters.min_volume_count)
-			.max_volume_count(&filters.max_volume_count)
-			.build()
+			.not_on_volumes(&filters.not_on_volumes);
+		Ok(if filters.counts_copies() {
+			let copies = crate::ops::redundancy::copies::CopyIndex::load(db).await?;
+			builder.copies(filters, &copies).build()
+		} else {
+			builder.build()
+		})
 	}
 
 	/// Root entry of the location a `Location` scope names, `None` for other scopes.
@@ -1011,7 +1014,7 @@ impl FileSearchQuery {
 	async fn no_fts_query(&self, db: &DatabaseConnection) -> QueryResult<Select<entry::Entity>> {
 		let mut query = entry::Entity::find().filter(entry::Column::VolumeId.is_not_null());
 
-		query = query.filter(self.structured_filters());
+		query = query.filter(self.structured_filters(db).await?);
 		if let SearchScope::Path { path } = &self.input.scope {
 			let path = path
 				.path()

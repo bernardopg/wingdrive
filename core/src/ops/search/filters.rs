@@ -2,6 +2,7 @@
 
 use super::input::*;
 use crate::domain::ContentKind;
+use crate::ops::redundancy::copies::{CopyIndex, RedundancyStatus};
 use sea_orm::{sea_query::Expr, ColumnTrait, Condition};
 use uuid::Uuid;
 
@@ -113,19 +114,48 @@ impl FilterBuilder {
 		self
 	}
 
-	/// Filter by redundancy status: at_risk=true means content on exactly 1 volume
-	pub fn at_risk(mut self, at_risk: &Option<bool>) -> Self {
-		if let Some(is_at_risk) = at_risk {
-			let having = if *is_at_risk { "= 1" } else { "> 1" };
-			self.condition = self.condition.add(Expr::cust(format!(
-				"entries.content_id IN (\
-				    SELECT e2.content_id FROM entries e2 \
-				    WHERE e2.content_id IS NOT NULL AND e2.volume_id IS NOT NULL \
-				    GROUP BY e2.content_id \
-				    HAVING COUNT(DISTINCT e2.volume_id) {}\
-				)",
-				having
-			)));
+	/// Filter by redundancy status and by number of independent copies.
+	///
+	/// The SQL comes from the [`CopyIndex`] that the redundancy summary uses, so a drill-down
+	/// lists the files that the summary counted.
+	pub fn copies(mut self, filters: &SearchFilters, copies: &CopyIndex) -> Self {
+		let mut conditions = Vec::new();
+		match filters.at_risk {
+			Some(true) => {
+				conditions.push(copies.status_condition_sql(&[RedundancyStatus::AtRisk]));
+			}
+			Some(false) => {
+				conditions.push(copies.status_condition_sql(&[RedundancyStatus::Redundant]));
+			}
+			None => {}
+		}
+		if let Some(statuses) = filters.redundancy.as_ref().filter(|s| !s.is_empty()) {
+			conditions.push(copies.status_condition_sql(statuses));
+		}
+		if filters.min_volume_count.is_some() || filters.max_volume_count.is_some() {
+			conditions.push(
+				copies.copies_condition_sql(filters.min_volume_count, filters.max_volume_count),
+			);
+		}
+		for condition in conditions {
+			self.condition = self.condition.add(Expr::cust(condition));
+		}
+		self
+	}
+
+	/// Filter to files stored on any of the given volumes.
+	pub fn volumes(mut self, volumes: &Option<Vec<Uuid>>) -> Self {
+		if let Some(uuids) = volumes {
+			if !uuids.is_empty() {
+				self.condition = self.condition.add(Expr::cust(format!(
+					"entries.volume_id IN (SELECT id FROM volumes WHERE uuid IN ({}))",
+					uuids
+						.iter()
+						.map(uuid_to_sqlite_blob_literal)
+						.collect::<Vec<_>>()
+						.join(",")
+				)));
+			}
 		}
 		self
 	}
@@ -163,38 +193,6 @@ impl FilterBuilder {
 					uuid_list
 				)));
 			}
-		}
-		self
-	}
-
-	/// Filter by minimum number of volumes content exists on
-	pub fn min_volume_count(mut self, min_count: &Option<u32>) -> Self {
-		if let Some(min) = min_count {
-			self.condition = self.condition.add(Expr::cust(format!(
-				"entries.content_id IN (\
-				    SELECT e2.content_id FROM entries e2 \
-				    WHERE e2.content_id IS NOT NULL AND e2.volume_id IS NOT NULL \
-				    GROUP BY e2.content_id \
-				    HAVING COUNT(DISTINCT e2.volume_id) >= {}\
-				)",
-				min
-			)));
-		}
-		self
-	}
-
-	/// Filter by maximum number of volumes content exists on
-	pub fn max_volume_count(mut self, max_count: &Option<u32>) -> Self {
-		if let Some(max) = max_count {
-			self.condition = self.condition.add(Expr::cust(format!(
-				"entries.content_id IN (\
-				    SELECT e2.content_id FROM entries e2 \
-				    WHERE e2.content_id IS NOT NULL AND e2.volume_id IS NOT NULL \
-				    GROUP BY e2.content_id \
-				    HAVING COUNT(DISTINCT e2.volume_id) <= {}\
-				)",
-				max
-			)));
 		}
 		self
 	}

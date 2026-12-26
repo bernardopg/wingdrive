@@ -58,7 +58,7 @@ enum OcrPhase {
 	Complete,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct OcrJob {
 	config: OcrJobConfig,
 	state: OcrJobState,

@@ -7,7 +7,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::indexing::processor::ProcessorEntry,
+	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 /// Thumbstrip generation job
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct ThumbstripJob {
 	/// Entry IDs to process for thumbstrips (if None, process all suitable entries)
 	pub entry_ids: Option<Vec<Uuid>>,
@@ -121,6 +121,11 @@ impl Job for ThumbstripJob {
 impl DynJob for ThumbstripJob {
 	fn job_name(&self) -> &'static str {
 		Self::NAME
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let files = self.entry_ids.as_deref();
+		request_key(&SidecarKind::Thumbstrip, files, &self.config)
 	}
 }
 
