@@ -6,9 +6,9 @@ use uuid::Uuid;
 
 /// Complete redundancy summary for the library
 ///
-/// The numbers of one row follow [`RedundancyStatus`](crate::ops::redundancy::copies::RedundancyStatus):
-/// each file is in exactly one of at-risk, redundant, offline-copy, unknown-disk and unhashed, and
-/// `search.files` with the `redundancy` filter lists the same files.
+/// The numbers of one row follow `RedundancyStatus`: each file is in exactly one of at-risk,
+/// redundant, offline-copy, unknown-disk and unhashed, and `search.files` with the `redundancy`
+/// filter lists the same files.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct RedundancySummaryOutput {
 	/// Per-volume redundancy breakdown

@@ -26,7 +26,9 @@ export function RedundancyDashboard() {
 
 	const scorePercent = useMemo(() => {
 		if (!data) return 0;
-		return Math.round((data.library_totals.replication_score ?? 0) * 100);
+		const score = data.library_totals.replication_score ?? 0;
+		// 99.9% must not read as if every file were safe.
+		return score < 1 ? Math.min(99, Math.round(score * 100)) : 100;
 	}, [data]);
 
 	const scoreColor =

@@ -241,12 +241,14 @@ describe('redundancy', () => {
 						offline_copy_file_count: 0,
 						unknown_disk_file_count: 0,
 						unhashed_file_count: 0,
-						files_without_volume: 0
+						files_without_volume: 0,
+						replication_score: 0.999
 					}
 				}
 			}
 		});
 		await waitForText('No volumes with indexed content found');
+		expect(app.text()).toContain('99%');
 		expect(app.text()).toContain('on two or more connected disks');
 		expect(app.text()).not.toContain('disconnected disk');
 		expect(app.text()).not.toContain('left the library');
