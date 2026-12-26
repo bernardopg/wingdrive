@@ -46,7 +46,7 @@ with the [address type](../../core/src/domain/addressing.rs).
 
 ## Evidence (2026-12-26)
 
-Merged in #815 at MERGE815. Checked on Linux (Ubuntu 24.04), branch merged with `main` at f646d62; the core, server and TypeScript suites again at bd0f8e8fc.
+Merged in #815 at 0eb321505. Checked on Linux (Ubuntu 24.04), branch merged with `main` at f646d62; the core, server and TypeScript suites again at bd0f8e8fc.
 
 The core, the TypeScript client, `wing-server` and the desktop preview server built these addresses on their own and did not agree. `packages/ts-client/src/__fixtures__/sidecar-addresses.json` now lists each kind and format as an address, a URI, a route and a file, and the tests of all four read it. The serialized format did not change.
 
