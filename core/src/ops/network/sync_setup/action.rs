@@ -2,6 +2,7 @@
 
 use super::{input::LibrarySyncSetupInput, output::LibrarySyncSetupOutput, LibrarySyncAction};
 use crate::infra::action::{error::ActionError, CoreAction};
+use crate::library::sharing::ShareTarget;
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -69,6 +70,10 @@ impl CoreAction for LibrarySyncSetupAction {
 		// Execute based on action type
 		match &self.input.action {
 			LibrarySyncAction::ShareLocalLibrary { library_name } => {
+				local_library
+					.sharing_gate()
+					.check(ShareTarget::PairedDevice)
+					.await?;
 				self.execute_share_local(context.clone(), &local_library, library_name.clone())
 					.await
 			}

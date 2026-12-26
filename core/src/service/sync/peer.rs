@@ -81,11 +81,11 @@ use crate::{
 	infra::{
 		event::{Event, EventBus},
 		sync::{
-			HLCGenerator, NetworkTransport, PeerLog, PeerLogError, ResourceWatermarkStore,
-			SharedChangeEntry, SystemTimeSource, HLC,
+			transport::GatedTransport, HLCGenerator, NetworkTransport, PeerLog, PeerLogError,
+			ResourceWatermarkStore, SharedChangeEntry, SystemTimeSource, HLC,
 		},
 	},
-	library::Library,
+	library::{Library, SharingGate},
 	service::network::protocol::sync::messages::SyncMessage,
 };
 use anyhow::Result;
@@ -117,8 +117,11 @@ pub struct PeerSync {
 	/// Database connection
 	db: Arc<DatabaseConnection>,
 
-	/// Network transport for sending sync messages
+	/// Network transport for sending sync messages, behind the sharing policy
 	network: Arc<dyn NetworkTransport>,
+
+	/// Whether the library may sync with paired devices
+	sharing: SharingGate,
 
 	/// Sync state machine
 	pub(super) state: Arc<RwLock<DeviceSyncState>>,
@@ -200,11 +203,15 @@ impl PeerSync {
 		// A library that already finished its backfill starts Ready; the metrics would
 		// otherwise report Uninitialized until the next full backfill.
 		*metrics.metrics().state.current_state.write().await = initial_state;
+		let sharing = library.sharing_gate();
+		let network: Arc<dyn NetworkTransport> =
+			Arc::new(GatedTransport::new(network, sharing.clone()));
 		Ok(Self {
 			library_id,
 			device_id,
 			db: Arc::new(library.db().conn().clone()),
 			network,
+			sharing,
 			state: Arc::new(RwLock::new(initial_state)),
 			buffer: Arc::new(BufferQueue::new()),
 			last_realtime_activity: Arc::new(RwLock::new(None)),
@@ -245,6 +252,11 @@ impl PeerSync {
 	/// Get database connection
 	pub fn db(&self) -> &Arc<DatabaseConnection> {
 		&self.db
+	}
+
+	/// Decides whether this library may sync with paired devices
+	pub fn sharing(&self) -> &SharingGate {
+		&self.sharing
 	}
 
 	/// Get network transport

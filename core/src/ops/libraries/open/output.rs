@@ -15,6 +15,12 @@ pub struct LibraryOpenOutput {
 
 	/// Path where the library is located
 	pub path: PathBuf,
+
+	/// What protects the library. Clients use it to say, at the moment a
+	/// protected library is unlocked, that its owner has not chosen a sharing
+	/// policy yet. An older daemon leaves it out.
+	#[serde(default)]
+	pub protection: Option<crate::library::LibraryProtection>,
 }
 
 impl LibraryOpenOutput {
@@ -23,6 +29,7 @@ impl LibraryOpenOutput {
 			library_id,
 			name,
 			path,
+			protection: None,
 		}
 	}
 }

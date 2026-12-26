@@ -27,6 +27,10 @@ pub enum LibraryError {
 	#[error("Library not found: {0}")]
 	NotFound(String),
 
+	/// Locking needs a password to unlock with
+	#[error("Library \"{0}\" has no password, so it cannot be locked")]
+	NotProtected(String),
+
 	/// Invalid library name
 	#[error("Invalid library name: {0}")]
 	InvalidName(String),

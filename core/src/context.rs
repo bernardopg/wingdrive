@@ -35,6 +35,8 @@ pub struct CoreContext {
 	pub fs_watcher: Arc<RwLock<Option<Arc<FsWatcherService>>>>,
 	// Ephemeral index cache for unmanaged paths
 	pub ephemeral_index_cache: Arc<EphemeralIndexCache>,
+	// Which library each recent job belongs to; job events do not say
+	pub job_owners: Arc<crate::infra::job::owners::JobOwners>,
 	// Remote job cache for cross-device job visibility
 	pub remote_job_cache: Arc<RemoteJobCache>,
 	// File type registry (loaded once at startup, never changes)
@@ -79,6 +81,7 @@ impl CoreContext {
 			ephemeral_index_cache: Arc::new(
 				EphemeralIndexCache::new().expect("Failed to create ephemeral index cache"),
 			),
+			job_owners: Arc::default(),
 			remote_job_cache: Arc::new(RemoteJobCache::new()),
 			file_type_registry: Arc::new(FileTypeRegistry::new()),
 			job_logging_config: None,
@@ -110,6 +113,21 @@ impl CoreContext {
 	/// Get a library by ID
 	pub async fn get_library(&self, id: uuid::Uuid) -> Option<Arc<crate::library::Library>> {
 		self.libraries().await.get_library(id).await
+	}
+
+	/// The error for a library that is not open: locked and missing are different.
+	pub async fn library_unavailable(
+		&self,
+		id: uuid::Uuid,
+	) -> crate::infra::action::error::ActionError {
+		use crate::infra::action::error::ActionError;
+		match self.libraries().await.locked_reason(id).await {
+			Some(reason) => ActionError::PermissionDenied {
+				action: "library".to_string(),
+				reason,
+			},
+			None => ActionError::LibraryNotFound(id),
+		}
 	}
 
 	/// Get the primary library

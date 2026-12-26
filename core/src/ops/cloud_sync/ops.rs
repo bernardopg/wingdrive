@@ -142,6 +142,7 @@ impl LibraryAction for CloudSyncCreateAction {
 		context: Arc<CoreContext>,
 	) -> Result<crate::infra::action::ValidationResult, ActionError> {
 		validate_interval(self.input.interval_minutes)?;
+		super::check_sharing(&context, library, &self.input.local_path, self.input.mode).await?;
 		super::resolve_remote(&context, &self.input.remote)
 			.await
 			.map_err(|message| ActionError::Validation {
@@ -381,9 +382,11 @@ impl LibraryAction for CloudSyncRunAction {
 	async fn execute(
 		self,
 		library: Arc<Library>,
-		_context: Arc<CoreContext>,
+		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
 		let pair = find_pair(&library, self.input.id).await?;
+		let mode = SyncMode::parse(&pair.mode).unwrap_or(SyncMode::TwoWay);
+		super::check_sharing(&context, &library, &pair.local_path, mode).await?;
 		if super::is_running(self.input.id) {
 			return Err(ActionError::InvalidInput(
 				"This sync pair is already running".to_string(),

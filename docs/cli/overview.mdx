@@ -454,6 +454,9 @@ wing library rename "Work"                  # The current library, or --library-
 wing library export ~/Backups/work          # Back up; --thumbnails and --previews add generated images
 wing library restore ~/Backups/work         # As a new library; --password for a protected one
 wing library open ~/Libraries/Work.winglibrary
+wing library lock                           # Close a protected library; `open --password` unlocks it
+wing library sharing                        # Show encryption, lock state and sharing policy
+wing library sharing paired-devices         # Or off, unrestricted
 wing library config show
 wing library config set --sync true --no-hidden false
 

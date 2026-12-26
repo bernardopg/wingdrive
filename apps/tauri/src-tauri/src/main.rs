@@ -3386,7 +3386,14 @@ async fn connect_daemon<R: Runtime>(
 	tracing::info!("Socket address: {:?}", socket_addr);
 
 	// Start HTTP server for serving files/sidecars
-	match server::start_server(data_dir.clone()).await {
+	let daemon_lookup: server::DaemonLookup = {
+		let state = daemon_state.clone();
+		Arc::new(move || {
+			let state = state.clone();
+			Box::pin(async move { state.read().await.socket_addr.clone() })
+		})
+	};
+	match server::start_server(data_dir.clone(), daemon_lookup).await {
 		Ok((server_url, server_token, shutdown_tx)) => {
 			tracing::info!("HTTP server started at {}", server_url);
 			let mut state = daemon_state.write().await;

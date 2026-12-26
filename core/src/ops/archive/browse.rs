@@ -198,11 +198,11 @@ impl LibraryAction for ArchiveOpenMemberAction {
 
 	async fn execute(
 		self,
-		_library: Arc<crate::library::Library>,
+		library: Arc<crate::library::Library>,
 		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
 		let path = super::job::local(&self.input.path, "path")?;
-		let cache = cache_root(&context);
+		let cache = library.plain_cache_dir(cache_root(&context));
 		static PRUNED: OnceLock<()> = OnceLock::new();
 		let prune_first = PRUNED.set(()).is_ok();
 		let opened = tokio::task::spawn_blocking(move || {

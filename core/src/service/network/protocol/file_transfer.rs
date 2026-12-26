@@ -28,6 +28,10 @@ use sha2::Sha256;
 /// checked before the buffer is allocated; a chunk takes about 128 KiB.
 pub(crate) const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 
+/// How many chunks of a pull go out between two checks that the peer may still
+/// read the file: 16 MiB with the default chunk size.
+const ACCESS_CHECK_CHUNKS: u32 = 256;
+
 /// Offset between chunks of a push.
 const PUSH_CHUNK_SIZE: u64 = 64 * 1024;
 
@@ -1459,30 +1463,60 @@ impl FileTransferProtocolHandler {
 	/// Validate that a path is safe to access for PULL requests.
 	/// Prevents directory traversal attacks and enforces access boundaries.
 	/// SECURITY: Only allows access to files within registered locations.
-	async fn validate_path_access(&self, path: &std::path::Path, _requested_by: Uuid) -> bool {
+	///
+	/// The error is what the peer may read.
+	async fn validate_path_access(
+		&self,
+		path: &std::path::Path,
+		_requested_by: Uuid,
+	) -> std::result::Result<(), String> {
+		let refused = || Err("Access denied".to_string());
 		// Normalize path to prevent directory traversal.
 		// canonicalize() resolves all symlinks and `..` components.
 		let normalized = match path.canonicalize() {
 			Ok(p) => p,
-			Err(_) => return false, // Path doesn't exist or can't be accessed
+			Err(_) => return refused(), // Path doesn't exist or can't be accessed
 		};
 
 		// Verify the path exists and is a file (not a directory for file transfers)
 		if !normalized.exists() || normalized.is_dir() {
-			return false;
+			return refused();
 		}
 
+		self.may_leave(&normalized).await
+	}
+
+	/// Whether a paired device may read a file of an open library.
+	///
+	/// Also asked while a file is on its way, so a file that is gone by then
+	/// does not count as refused.
+	async fn may_leave(&self, path: &std::path::Path) -> std::result::Result<(), String> {
 		// Validate path is within allowed locations
 		// This prevents arbitrary file read attacks from malicious peers.
-		if !self.is_path_allowed(&normalized).await {
+		if !self.is_path_allowed(path).await {
 			tracing::warn!(
 				"Path access denied: {:?} is not within allowed locations",
 				path
 			);
-			return false;
+			return Err("Access denied".to_string());
 		}
 
-		true
+		// Inside a location, but the library of that location may not share.
+		if let Some(context) = &self.core_context {
+			if let Err(denied) = crate::library::sharing::check_paths(
+				context,
+				None,
+				&[path.to_path_buf()],
+				crate::library::sharing::ShareTarget::PairedDevice,
+			)
+			.await
+			{
+				tracing::warn!("Refused a file to a paired device: {denied}");
+				return Err(denied.for_peer());
+			}
+		}
+
+		Ok(())
 	}
 
 	async fn digest_for_peer(&self, peer: Uuid, source_path: &Path) -> Option<String> {
@@ -1496,7 +1530,7 @@ impl FileTransferProtocolHandler {
 					| DeviceState::Disconnected { .. }
 			)
 		);
-		if !paired || !self.validate_path_access(source_path, peer).await {
+		if !paired || self.validate_path_access(source_path, peer).await.is_err() {
 			return None;
 		}
 		crate::ops::files::query::file_checksum::checksum_local_file(source_path)
@@ -1532,7 +1566,7 @@ impl FileTransferProtocolHandler {
 			.await;
 
 		// Security validation
-		if !self.validate_path_access(&source_path, requested_by).await {
+		if let Err(reason) = self.validate_path_access(&source_path, requested_by).await {
 			self.logger
 				.warn(&format!(
 					"PULL request {} rejected: access denied for path {}",
@@ -1545,7 +1579,7 @@ impl FileTransferProtocolHandler {
 				transfer_id,
 				file_metadata: None,
 				accepted: false,
-				error: Some("Access denied".to_string()),
+				error: Some(reason),
 			};
 
 			let response_data = rmp_serde::to_vec(&response)
@@ -1675,6 +1709,23 @@ impl FileTransferProtocolHandler {
 
 			if bytes_read == 0 {
 				break;
+			}
+
+			// Locking the library or turning sharing off stops a long read as well.
+			if chunk_index > 0 && chunk_index % ACCESS_CHECK_CHUNKS == 0 {
+				if let Err(message) = self.may_leave(source_path).await {
+					write_message(
+						send,
+						&FileTransferMessage::TransferError {
+							transfer_id,
+							error_type: TransferErrorType::AccessDenied,
+							message: message.clone(),
+							recoverable: false,
+						},
+					)
+					.await?;
+					return Err(NetworkingError::Protocol(message));
+				}
 			}
 
 			let chunk_data = &buffer[..bytes_read];
@@ -2249,6 +2300,24 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 		}
 		Ok(())
 	}
+}
+
+/// Writes one message of a pull stream: type, length, body.
+async fn write_message(
+	send: &mut (dyn tokio::io::AsyncWrite + Send + Unpin),
+	message: &FileTransferMessage,
+) -> Result<()> {
+	use tokio::io::AsyncWriteExt;
+
+	let data = rmp_serde::to_vec(message)
+		.map_err(|e| NetworkingError::Protocol(format!("Serialization failed: {}", e)))?;
+	let failed = |e| NetworkingError::Protocol(format!("Failed to write message: {}", e));
+	send.write_u8(0).await.map_err(failed)?;
+	send.write_all(&(data.len() as u32).to_be_bytes())
+		.await
+		.map_err(failed)?;
+	send.write_all(&data).await.map_err(failed)?;
+	send.flush().await.map_err(failed)
 }
 
 async fn write_at(path: &Path, offset: u64, data: &[u8]) -> std::result::Result<(), String> {

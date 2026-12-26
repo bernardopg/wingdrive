@@ -107,7 +107,12 @@ impl<'a> JobContext<'a> {
 
 		// Don't send progress updates for errors - they reset the progress bar
 		// Just log the error and increment the count
-		tracing::warn!("Non-critical job error: {}", error_msg);
+		if self.library.is_protected() {
+			warn!(job_id = %self.id, "Non-critical job error, see the debug log");
+			debug!(job_id = %self.id, "Non-critical job error: {}", error_msg);
+		} else {
+			warn!("Non-critical job error: {}", error_msg);
+		}
 
 		// Increment error count
 		if let Ok(mut metrics) = self.metrics.try_lock() {
@@ -191,9 +196,16 @@ impl<'a> JobContext<'a> {
 	}
 
 	/// Log a message
+	///
+	/// Jobs name files in their messages, and the daemon log is a plain file.
+	/// Those of a protected library only get there at debug level.
 	pub fn log(&self, message: impl Into<String>) {
 		let msg = message.into();
-		info!(job_id = %self.id, "{}", msg);
+		if self.library.is_protected() {
+			debug!(job_id = %self.id, "{}", msg);
+		} else {
+			info!(job_id = %self.id, "{}", msg);
+		}
 
 		// Also log to file if enabled
 		if let Some(logger) = &self.file_logger {

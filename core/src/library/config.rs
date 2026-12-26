@@ -69,6 +69,11 @@ pub struct LibrarySettings {
 	/// Indexer settings (rule toggles and related)
 	#[serde(default)]
 	pub indexer: IndexerSettings,
+
+	/// Where the content may go. Empty until the owner chooses: then a protected
+	/// library shares nothing and any other library is not restricted.
+	#[serde(default)]
+	pub sharing: Option<super::sharing::SharingPolicy>,
 }
 
 impl LibraryConfig {
@@ -139,6 +144,7 @@ impl Default for LibrarySettings {
 			auto_track_system_volumes: true,               // Default to true for user convenience
 			auto_track_external_volumes: false,            // Default to false for privacy
 			indexer: IndexerSettings::default(),
+			sharing: None,
 		}
 	}
 }

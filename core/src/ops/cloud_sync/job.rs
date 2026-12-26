@@ -71,7 +71,13 @@ impl CloudSyncJob {
 
 		let context = ctx.library().core_context().clone();
 		let remote = super::remote_path_of(&pair);
-		let outcome = match super::resolve_remote(&context, &remote).await {
+		let mode = SyncMode::parse(&pair.mode).unwrap_or(SyncMode::TwoWay);
+		let resolved =
+			match super::check_sharing(&context, ctx.library(), &pair.local_path, mode).await {
+				Ok(()) => super::resolve_remote(&context, &remote).await,
+				Err(denied) => Err(denied.to_string()),
+			};
+		let outcome = match resolved {
 			Ok((backend, remote_root)) => {
 				let manifest: Manifest = pair
 					.manifest
@@ -95,15 +101,9 @@ impl CloudSyncJob {
 						ctx.log_debug(format!("Syncing {path}"));
 					}
 				};
-				engine::run(
-					&target,
-					SyncMode::parse(&pair.mode).unwrap_or(SyncMode::TwoWay),
-					pair.propagate_deletes,
-					&manifest,
-					&progress,
-				)
-				.await
-				.map_err(|e| e.to_string())
+				engine::run(&target, mode, pair.propagate_deletes, &manifest, &progress)
+					.await
+					.map_err(|e| e.to_string())
 			}
 			Err(error) => Err(error),
 		};

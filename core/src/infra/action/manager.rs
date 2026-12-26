@@ -78,11 +78,9 @@ impl ActionManager {
 		let library_id =
 			library_id.ok_or(ActionError::LibraryNotFound(library_id.unwrap_or_default()))?;
 		// Get and validate library exists
-		let library = self
-			.context
-			.get_library(library_id)
-			.await
-			.ok_or_else(|| ActionError::LibraryNotFound(library_id))?;
+		let Some(library) = self.context.get_library(library_id).await else {
+			return Err(self.context.library_unavailable(library_id).await);
+		};
 
 		// Create audit log entry (capture values before move)
 		let action_kind = action.action_kind();
@@ -142,11 +140,9 @@ impl ActionManager {
 		let library_id =
 			library_id.ok_or(ActionError::LibraryNotFound(library_id.unwrap_or_default()))?;
 		// Get and validate library exists
-		let library = self
-			.context
-			.get_library(library_id)
-			.await
-			.ok_or_else(|| ActionError::LibraryNotFound(library_id))?;
+		let Some(library) = self.context.get_library(library_id).await else {
+			return Err(self.context.library_unavailable(library_id).await);
+		};
 
 		// Validate the action
 		action.validate(&library, self.context.clone()).await
