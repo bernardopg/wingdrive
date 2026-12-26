@@ -50,6 +50,7 @@ packages/interface/src/components/FilePicker/filePicker.test.ts
 packages/interface/src/components/FilePicker/FilePickerBar.test.tsx
 packages/interface/src/routes/explorer/components/statusBar.test.ts
 packages/interface/src/routes/explorer/views/ListView/useTable.test.tsx
+packages/interface/src/routes/explorer/views/MediaView/MediaView.test.tsx
 packages/interface/src/routes/explorer/components/vcsStatus.test.ts
 packages/interface/src/routes/explorer/views/grouping.test.ts
 packages/interface/src/routes/explorer/hooks/useContextActions.test.ts
