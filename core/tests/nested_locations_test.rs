@@ -77,7 +77,10 @@ impl Library {
 		if !watcher {
 			builder = builder.disable_watcher();
 		}
-		let harness = builder.build().await?;
+		Self::on(builder.build().await?).await
+	}
+
+	async fn on(harness: IndexingHarness) -> Result<Self> {
 		let tree = harness.create_test_location("docs").await?;
 		for (path, content) in [
 			("a.txt", "outer file"),
@@ -1073,6 +1076,58 @@ async fn deleting_the_inner_folder_keeps_the_location() -> Result<()> {
 				&& tree.contains_key(&work.join("back.txt")))
 		})
 		.await?;
+	library.harness.shutdown().await
+}
+
+/// The recovery scan after an offline period compares the disk with the index
+/// without reading unchanged folders. For the outer location it stops at the inner
+/// one, whose files it can neither add nor delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recovery_scan_stops_at_the_inner_location() -> Result<()> {
+	use wing_core::service::stale;
+
+	let harness = IndexingHarnessBuilder::new("nested_recovery")
+		.enable_recovery()
+		.disable_watcher()
+		.build()
+		.await?;
+	let library = Library::on(harness).await?;
+	let outer = library
+		.add(&library.docs, IndexMode::Shallow, &["**/*.md"])
+		.await?;
+	let inner = library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
+	let before = library.tree().await?;
+	let recover = async |location: Uuid| -> Result<()> {
+		stale::trigger(&library.harness.library, location).await?;
+		library
+			.eventually("the recovery scan", async || {
+				let status = stale::status(&library.harness.library, location)
+					.await?
+					.status;
+				ensure!(status.as_deref() != Some("failed"), "recovery failed");
+				Ok(status.as_deref() == Some("completed"))
+			})
+			.await?;
+		library.settle().await
+	};
+
+	tokio::fs::write(library.work().join("deep/new.md"), "inner").await?;
+	tokio::fs::remove_file(library.work().join("deep/c.txt")).await?;
+	tokio::fs::write(library.docs.join("notes/late.txt"), "outer").await?;
+	recover(outer).await?;
+	let mut expected = names(&ALL);
+	expected.insert("notes/late.txt".into());
+	assert_eq!(library.files().await?, expected);
+
+	recover(inner).await?;
+	expected.remove("work/deep/c.txt");
+	expected.insert("work/deep/new.md".into());
+	assert_eq!(library.files().await?, expected);
+	let tree = library.tree().await?;
+	assert_eq!(tree[&library.work()].uuid, before[&library.work()].uuid);
+	assert_eq!(tree[&library.docs].file_count, 6);
 	library.harness.shutdown().await
 }
 

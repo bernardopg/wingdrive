@@ -1404,6 +1404,44 @@ mod delete_subtree_tests {
 }
 
 #[cfg(test)]
+mod existing_directory_tests {
+	use super::*;
+	use crate::domain::addressing::WingPath;
+
+	/// The watcher indexed a folder while a scan was on its way to it. The scan has
+	/// to store the files of the folder under that entry, not without a parent.
+	#[tokio::test]
+	async fn a_folder_created_by_another_writer_is_found_by_its_parent() {
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		db.execute_unprepared(
+			"INSERT INTO entries (id, name, kind, size, aggregate_size, child_count, file_count, created_at, modified_at, parent_id)
+			 VALUES (1, 'docs', 1, 0, 0, 0, 0, '2026-12-26', '2026-12-26', NULL),
+				(2, 'new', 1, 0, 0, 0, 0, '2026-12-26', '2026-12-26', 1);",
+		)
+		.await
+		.unwrap();
+		let mut state = IndexerState::new(&WingPath::local("/docs"));
+		let new = Path::new("/docs/new");
+
+		DatabaseStorage::cache_existing_directory(&mut state, new, db)
+			.await
+			.unwrap();
+		assert!(state.entry_id_cache.is_empty(), "the parent is unknown");
+
+		state.entry_id_cache.insert("/docs".into(), 1);
+		DatabaseStorage::cache_existing_directory(&mut state, new, db)
+			.await
+			.unwrap();
+		assert_eq!(state.entry_id_cache.get(new), Some(&2));
+	}
+}
+
+#[cfg(test)]
 mod stored_name_tests {
 	use super::stored_name_and_extension;
 	use std::path::Path;
