@@ -15,10 +15,10 @@
 //! ```rust,no_run
 //! # async fn show(db: &wing_archive::db::SourceDb, id: &str) -> wing_archive::Result<()> {
 //! for group in db.related(id, 10, None).await?.unwrap_or_default() {
-//! 	tracing::info!(label = group.label, count = group.count, "related");
-//! 	if let Some(cursor) = &group.next_cursor {
-//! 		db.related(id, 50, Some(cursor)).await?;
-//! 	}
+//!     tracing::info!(label = group.label, count = group.count, "related");
+//!     if let Some(cursor) = &group.next_cursor {
+//!         db.related(id, 50, Some(cursor)).await?;
+//!     }
 //! }
 //! # Ok(())
 //! # }

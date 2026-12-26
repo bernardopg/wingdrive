@@ -17,10 +17,10 @@
 //! use wing_core::ops::sources::{RelatedSourceItemsInput, RelatedSourceItemsQuery};
 //!
 //! let query = RelatedSourceItemsQuery::from_input(RelatedSourceItemsInput {
-//! 	source_id: "6f1c…".to_string(),
-//! 	item_id: "b20a…".to_string(),
-//! 	limit: Some(20),
-//! 	cursor: None,
+//!     source_id: "6f1c…".to_string(),
+//!     item_id: "b20a…".to_string(),
+//!     limit: Some(20),
+//!     cursor: None,
 //! })?;
 //! # Ok::<(), wing_core::infra::query::QueryError>(())
 //! ```
