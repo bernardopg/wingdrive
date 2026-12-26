@@ -537,6 +537,9 @@ async fn a_disk_that_fails_to_read_deletes_nothing() -> Result<()> {
 	let disk = Disk::new()?;
 	let root = disk.mount_point.clone();
 	write(&root, &FILES)?;
+	// The journal keeps fresh changes in memory, where they outlive the disk.
+	disk.unmount()?;
+	disk.mount()?;
 	let harness = harness("dead_disk").await?;
 	let handle = index(&harness, &root).await?;
 	let db = harness.library.db().conn();
@@ -549,7 +552,10 @@ async fn a_disk_that_fails_to_read_deletes_nothing() -> Result<()> {
 		.set_len(0)?;
 	root_command(&["sh", "-c", "echo 3 > /proc/sys/vm/drop_caches"])?;
 	assert!(
-		std::fs::metadata(root.join("album")).is_err(),
+		!matches!(
+			std::fs::read_dir(&root).map(|mut dir| dir.next()),
+			Ok(Some(Ok(_)))
+		),
 		"the disk should not answer"
 	);
 	let rescan = reindex(&harness.library, handle.uuid, &root).await;

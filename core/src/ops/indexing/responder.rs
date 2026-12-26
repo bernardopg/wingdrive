@@ -6,6 +6,7 @@
 
 use crate::context::CoreContext;
 use crate::ops::indexing::change_detection::{self, ChangeConfig, DatabaseAdapter};
+use crate::ops::indexing::presence::Presence;
 use crate::ops::indexing::rules::RuleToggles;
 use anyhow::Result;
 use std::path::Path;
@@ -43,6 +44,10 @@ pub async fn apply(
 /// Creates a `DatabaseAdapter` and delegates to the unified
 /// `change_detection::apply_batch` which handles deduplication, ordering,
 /// and correct processing sequence (removes, renames, creates, modifies).
+///
+/// Fails with [`Unavailable`](crate::ops::indexing::presence::Unavailable) and changes nothing
+/// when the disk of the location is not there: events that were still queued when it left
+/// describe files nobody can look at anymore. The scan after its return sees what they meant.
 pub async fn apply_batch(
 	context: &Arc<CoreContext>,
 	library_id: Uuid,
@@ -62,6 +67,12 @@ pub async fn apply_batch(
 		location_id
 	);
 
+	let library = context
+		.get_library(library_id)
+		.await
+		.ok_or_else(|| anyhow::anyhow!("Library not found: {}", library_id))?;
+	let presence = Presence::check(&library, location_id, location_root).await?;
+
 	let mut handler = DatabaseAdapter::new(
 		context.clone(),
 		library_id,
@@ -75,6 +86,7 @@ pub async fn apply_batch(
 		rule_toggles,
 		location_root,
 		volume_backend,
+		away: presence.away(),
 	};
 
 	change_detection::apply_batch(&mut handler, events, &config).await

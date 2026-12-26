@@ -45,8 +45,10 @@ impl LibraryQuery for LocationsListQuery {
 		let rows = db
 			.query_all_raw(Statement::from_string(
 				DbBackend::Sqlite,
-				"SELECT l.*, e.id AS root_key, p.path AS root_path, d.slug AS device_slug
+				"SELECT l.*, e.id AS root_key, p.path AS root_path, d.slug AS device_slug,
+             w.available AS disk_available
              FROM locations l
+             LEFT JOIN location_watcher_state w ON w.location_id = l.id
              LEFT JOIN entries e ON e.id = l.entry_id
              LEFT JOIN directory_paths p ON p.entry_id = e.id
              LEFT JOIN devices d ON d.id = l.device_id",
@@ -78,11 +80,12 @@ impl LibraryQuery for LocationsListQuery {
 				})?;
 			let wing_path = WingPath::from_stored_location(&slug, &path);
 
-			out.push(Location::from_db_model(
-				&location_model,
-				library_id,
-				wing_path,
-			));
+			out.push(Location {
+				is_available: row
+					.try_get::<Option<bool>>("", "disk_available")?
+					.unwrap_or(true),
+				..Location::from_db_model(&location_model, library_id, wing_path)
+			});
 		}
 
 		Ok(LocationsListOutput { locations: out })

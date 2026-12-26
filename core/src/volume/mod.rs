@@ -11,6 +11,7 @@ pub mod drives;
 pub mod error;
 pub mod fs;
 pub mod manager;
+pub mod mounts;
 pub mod platform;
 pub mod speed;
 pub mod types;
