@@ -80,15 +80,19 @@ impl LibraryAction for VolumeSpeedTestAction {
 			})?;
 
 		// The measurement can change the suggested class, which the library keeps and peers read.
-		match context
+		volume = match context
 			.volume_manager
 			.update_tracked_volume_state(&library, &self.input.fingerprint, &volume)
 			.await
 		{
+			Ok(row) => volume.in_library(library.id(), &row.to_tracked_volume()),
 			// A volume that no library tracks keeps the result until the daemon stops.
-			Ok(()) | Err(VolumeError::NotTracked(_)) => {}
-			Err(error) => tracing::warn!(%error, "The measurement of a volume is not stored"),
-		}
+			Err(VolumeError::NotTracked(_)) => volume,
+			Err(error) => {
+				tracing::warn!(%error, "The measurement of a volume is not stored");
+				volume
+			}
+		};
 
 		// Update volume timestamps to match what was saved to database
 		volume.updated_at = crate::timestamp::Timestamp::now();

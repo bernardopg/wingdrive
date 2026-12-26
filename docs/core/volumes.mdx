@@ -108,8 +108,8 @@ A measurement can help where the system does not know. It runs only when you ask
 On Linux and Android the test also times 4 KiB reads and flushed writes at scattered positions:
 
 - A random read of 2.5 ms or more suggests a hard disk, because a head had to move.
-- A random read of 1 ms or less together with a flushed write of 2 ms or less suggests an SSD.
-- Anything else suggests nothing. Hard disks answer from their own memory too, and cheap flash is slow to write.
+- A random read between 0.02 and 1 ms together with a flushed write of 2 ms or less suggests an SSD.
+- Anything else suggests nothing. Hard disks answer from their own memory too, cheap flash is slow to write, and a faster read came from the file cache.
 
 A measurement alone never gets more than low confidence. When it contradicts the system, the type stays and the confidence becomes low.
 

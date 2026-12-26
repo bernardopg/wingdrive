@@ -348,6 +348,30 @@ mod mounted {
 		let again = found(&core, &library, &disk).await?;
 		assert_eq!(signal(&again, "Probe"), Some(&probe));
 		core.shutdown().await.unwrap();
+		drop((library, core));
+
+		// The disk is there before the library opens. Regression: the update went out with an id
+		// that no client knew, so the overview showed the disk twice and never the result.
+		let (core, library) = start(&data).await;
+		let mut events = core.events.subscribe();
+		let payload = json!({ "fingerprint": volume["fingerprint"] });
+		rpc(&core, &library, method, payload).await?;
+		let mut updates = 0;
+		while let Ok(event) = events.try_recv() {
+			let Event::ResourceChanged { resource, .. } = event else {
+				continue;
+			};
+			if signal(&resource, "Probe").is_some() {
+				assert_eq!(resource["id"], volume["id"]);
+				assert_eq!(resource["is_tracked"], true);
+				updates += 1;
+			}
+		}
+		assert!(updates > 0, "nobody heard of the result");
+		let set = set_class(&core, &library, &volume["id"], json!("SSD")).await?;
+		assert_eq!(set["volume"]["id"], volume["id"]);
+		assert_eq!(set["volume"]["is_tracked"], true);
+		core.shutdown().await.unwrap();
 		Ok(())
 	}
 }

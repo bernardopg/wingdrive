@@ -172,6 +172,8 @@ impl ClassEvidence {
 const SPINNING_READ_US: u32 = 2_500;
 /// Reads this fast come from flash, or from the memory that every hard disk has.
 const FLASH_READ_US: u32 = 1_000;
+/// No flash answers this fast. The file cache of the system did, as it does for a disk image.
+const CACHED_READ_US: u32 = 20;
 /// A hard disk waits for the platter on every flushed write, whatever its memory holds.
 const FLASH_WRITE_US: u32 = 2_000;
 
@@ -217,7 +219,9 @@ pub fn conclude(signals: &[ClassSignal]) -> (DiskType, ClassConfidence) {
 			ClassSignal::Probe { read_us, write_us } => {
 				if *read_us >= SPINNING_READ_US {
 					measured = Some(DiskType::HDD);
-				} else if *read_us <= FLASH_READ_US && *write_us <= FLASH_WRITE_US {
+				} else if (CACHED_READ_US..=FLASH_READ_US).contains(read_us)
+					&& *write_us <= FLASH_WRITE_US
+				{
 					measured = Some(DiskType::SSD);
 				}
 			}
@@ -318,6 +322,8 @@ mod tests {
 		// The memory of a hard disk answers fast too, but the flushed write gives it away.
 		assert_eq!(bridge(probe(200, 11_000)), (DiskType::Unknown, Unknown));
 		assert_eq!(bridge(probe(1_800, 400)), (DiskType::Unknown, Unknown));
+		// Regression: a disk image answered from the file cache in 4 µs and became an SSD.
+		assert_eq!(bridge(probe(4, 138)), (DiskType::Unknown, Unknown));
 
 		let nvme = Transport { name: name("NVMe") };
 		let known = |probe| conclude(&[nvme.clone(), NonRotational, probe]);

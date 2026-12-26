@@ -748,6 +748,18 @@ impl Volume {
 		}
 	}
 
+	/// The detected volume as one library knows it.
+	///
+	/// Detection runs before a library opens and gives the volume an id of its own. Clients know
+	/// the volume by the id in the library, and would show one with another id as a second volume.
+	pub fn in_library(mut self, library_id: Uuid, row: &TrackedVolume) -> Self {
+		self.id = row.uuid;
+		self.is_tracked = true;
+		self.library_id = Some(library_id);
+		self.user_class = row.user_class.clone();
+		self
+	}
+
 	/// Medium of the volume: what the user chose, or else what detection suggests.
 	pub fn class(&self) -> &DiskType {
 		self.user_class.as_ref().unwrap_or(&self.disk_type)
@@ -1390,6 +1402,12 @@ mod tests {
 			assert!(offline.is_tracked && !offline.is_mounted);
 			assert!(offline.is_user_visible && offline.auto_track_eligible);
 			assert_eq!(offline.hardware_id.as_deref(), Some("Portable SSD"));
+
+			let library = Uuid::from_u128(9);
+			let known = sample_volume().in_library(library, &tracked);
+			assert_eq!((known.id, known.library_id), (tracked.uuid, Some(library)));
+			assert!(known.is_tracked && known.is_mounted);
+			assert_eq!(known.class(), &DiskType::HDD);
 		}
 	}
 

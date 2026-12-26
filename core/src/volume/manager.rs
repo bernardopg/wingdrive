@@ -1447,9 +1447,8 @@ impl VolumeManager {
 		let stored = row.to_tracked_volume();
 		let mut volume = stored.to_offline_volume();
 		if let Some(live) = self.volumes.write().await.get_mut(&stored.fingerprint) {
-			live.user_class = stored.user_class;
-			volume = live.clone();
-			volume.id = stored.uuid;
+			live.user_class = stored.user_class.clone();
+			volume = live.clone().in_library(library.id(), &stored);
 		}
 		use crate::domain::resource::EventEmitter;
 		if let Err(error) = volume.emit_changed(&self.events) {
@@ -1998,13 +1997,13 @@ impl VolumeManager {
 		Ok(count > 0)
 	}
 
-	/// Update tracked volume state during refresh
+	/// Update tracked volume state during refresh, and return the new row
 	pub async fn update_tracked_volume_state(
 		&self,
 		library: &crate::library::Library,
 		fingerprint: &VolumeFingerprint,
 		volume: &Volume,
-	) -> VolumeResult<()> {
+	) -> VolumeResult<entities::volume::Model> {
 		let db = library.db().conn();
 
 		let mut active_model: entities::volume::ActiveModel = entities::volume::Entity::find()
@@ -2038,7 +2037,7 @@ impl VolumeManager {
 			}
 		}
 
-		Ok(())
+		Ok(model)
 	}
 
 	/// Marks this device's tracked volume offline after detection lost it.
