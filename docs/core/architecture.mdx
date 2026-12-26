@@ -134,7 +134,7 @@ Database encryption protects data at rest. RPC authentication prevents unauthori
 
 ## Extension System
 
-WingDrive provides a comprehensive SDK for building extensions that integrate seamlessly with core functionality. Extensions run in sandboxed WASM environments while maintaining full access to WingDrive's capabilities.
+Extensions run in a WASM sandbox inside the daemon. Today they can run jobs and read the files and folders that you give them. The rest of this section describes the design.
 
 The SDK enables developers to:
 

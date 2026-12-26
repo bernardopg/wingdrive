@@ -14,6 +14,8 @@ use super::{
 	types::{ActionContextInfo, ErasedJob, JobId, JobInfo, JobPriority, JobStatus},
 };
 use crate::infra::action::context::ActionContext;
+#[cfg(feature = "wasm")]
+use crate::infra::extension::WasmJob;
 use crate::{
 	context::CoreContext,
 	infra::event::{Event, EventBus},
@@ -86,6 +88,31 @@ struct RunningJob {
 	job_name: String,
 	action_context: Option<crate::infra::action::context::ActionContext>,
 	should_emit_events: bool,
+}
+
+/// Whether the job of a stored row can continue. `None` for a job type that this build does
+/// not know.
+///
+/// The registry holds the job types of the core. A job of an extension is stored under the
+/// name that the extension gave it, and its row tells whether it can continue: at startup no
+/// extension is loaded yet that could answer.
+fn row_resumable(job_name: &str, state: &[u8]) -> Option<bool> {
+	#[cfg(feature = "wasm")]
+	if let Some(job) = WasmJob::from_row(job_name, state) {
+		return Some(job.resumable);
+	}
+	#[cfg(not(feature = "wasm"))]
+	let _ = state;
+	REGISTRY.resumable(job_name)
+}
+
+/// Restores the job of a stored row.
+fn job_from_row(job_name: &str, state: &[u8]) -> JobResult<Box<dyn ErasedJob>> {
+	#[cfg(feature = "wasm")]
+	if let Some(job) = WasmJob::from_row(job_name, state) {
+		return Ok(Box::new(job));
+	}
+	REGISTRY.deserialize_job(job_name, state)
 }
 
 /// Job logs untouched for this long are deleted when the library opens. Every
@@ -209,7 +236,7 @@ impl JobManager {
 					continue;
 				}
 			}
-			match REGISTRY.resumable(&record.name) {
+			match row_resumable(&record.name, &record.state) {
 				Some(true) if record.status == JobStatus::Paused.to_string() => {}
 				Some(true) => {
 					if AUTO_RESUME_AFTER_RESTART.contains(&record.name.as_str()) {
@@ -1580,7 +1607,7 @@ impl JobManager {
 		}
 		for job_record in interrupted {
 			if let Ok(job_id) = job_record.id.parse::<Uuid>().map(JobId) {
-				match REGISTRY.resumable(&job_record.name) {
+				match row_resumable(&job_record.name, &job_record.state) {
 					None => {
 						self.mark_unresumed(
 							job_id,
@@ -1598,7 +1625,7 @@ impl JobManager {
 				}
 
 				info!("Resuming job {}: {}", job_id, job_record.name);
-				match REGISTRY.deserialize_job(&job_record.name, &job_record.state) {
+				match job_from_row(&job_record.name, &job_record.state) {
 					Ok(erased_job) => {
 						debug!("Successfully deserialized job {}", job_id);
 						info!(
@@ -2179,6 +2206,23 @@ impl JobManager {
 		cancelled
 	}
 
+	/// Refuses to resume a job whose extension is not loaded. The job would fail at once and
+	/// lose its checkpoint; refused, it stays paused until the extension is back.
+	#[cfg(feature = "wasm")]
+	async fn require_extension(&self, job_name: &str) -> JobResult<()> {
+		let Some(extension) = WasmJob::extension_of(job_name) else {
+			return Ok(());
+		};
+		if let Some(plugin_manager) = self.context.get_plugin_manager().await {
+			if plugin_manager.read().await.is_loaded(extension).await {
+				return Ok(());
+			}
+		}
+		Err(JobError::invalid_state(format!(
+			"Load the extension '{extension}' before you resume this job"
+		)))
+	}
+
 	/// Resume a paused job
 	pub async fn resume_job(&self, job_id: JobId) -> JobResult<()> {
 		// First check if job exists in running jobs
@@ -2193,6 +2237,8 @@ impl JobManager {
 						current_status
 					)));
 				}
+				#[cfg(feature = "wasm")]
+				self.require_extension(&running_job.job_name).await?;
 				None // Job is already in memory, just needs status update
 			} else {
 				// Job might be in database but not in memory
@@ -2211,6 +2257,8 @@ impl JobManager {
 						job_record.status
 					)));
 				}
+				#[cfg(feature = "wasm")]
+				self.require_extension(&job_record.name).await?;
 
 				// Deserialize action context from database if available
 				let action_context = if let Some(context_data) = &job_record.action_context {
@@ -2238,7 +2286,7 @@ impl JobManager {
 				job_id,
 				job_state.len()
 			);
-			let erased_job = REGISTRY.deserialize_job(&job_name, &job_state)?;
+			let erased_job = job_from_row(&job_name, &job_state)?;
 			info!("RESUME_STATE_LOAD: Job {} successfully deserialized {} bytes of state (manual resume)",
 				job_id, job_state.len());
 

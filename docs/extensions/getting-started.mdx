@@ -3,14 +3,119 @@ title: Getting Started
 sidebarTitle: Getting Started
 ---
 
-## Setting Up Your Development Environment
+This guide builds a small extension that counts the words of files you give it. An extension is a Rust crate that
+compiles to WebAssembly.
 
-This guide will walk you through the process of setting up your development environment for building WingDrive extensions.
+<Note>
+	No screen or command installs an extension yet. The last step loads it from Rust code, for example from a test.
+</Note>
 
-*This section is a placeholder and will be expanded with detailed instructions on setting up the toolchain, building the SDK, and running your first extension.*
+## Prerequisites
 
-### Prerequisites
+- The Rust toolchain of this repository, pinned in `rust-toolchain.toml`
+- The WebAssembly target: `rustup target add wasm32-unknown-unknown`
 
-- Rust 1.81+
-- WingDrive CLI
-- WASM toolchain (`wasm-pack`)
+## Write the extension
+
+Create a library crate in `extensions/word-count` with this `Cargo.toml`:
+
+```toml
+[package]
+name    = "word-count"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde         = { version = "1.0", features = ["derive"] }
+wingdrive-sdk = { path = "../../crates/sdk" }
+```
+
+And this `src/lib.rs`:
+
+```rust
+use wingdrive_sdk::prelude::*;
+use wingdrive_sdk::{extension, job};
+
+#[extension(id = "word-count", name = "Word Count", version = "0.1.0", jobs = [count_words])]
+struct WordCount;
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Paths {
+    pub paths: Vec<String>,
+    pub done: usize,
+    pub words: usize,
+}
+
+#[job(name = "count")]
+fn count_words(ctx: &JobContext, state: &mut Paths) -> Result<()> {
+    while let Some(path) = state.paths.get(state.done) {
+        if ctx.check_interrupt_sync() {
+            return Err(Error::Interrupted);
+        }
+        let content = ctx.vdfs().read_file(path)?;
+        state.words += String::from_utf8_lossy(&content).split_whitespace().count();
+        state.done += 1;
+        ctx.checkpoint(state)?;
+        ctx.report_progress(
+            state.done as f32 / state.paths.len() as f32,
+            &format!("{} words", state.words),
+        );
+    }
+    Ok(())
+}
+```
+
+The second parameter is the state of the job. It starts from the parameters of the job, and a paused job continues from
+its last checkpoint.
+
+## Describe what it needs
+
+Create `manifest.json`:
+
+```json
+{
+	"id": "word-count",
+	"name": "Word Count",
+	"version": "0.1.0",
+	"description": "Counts words",
+	"author": "Sam",
+	"wasm_file": "word_count.wasm",
+	"permissions": {
+		"methods": ["vdfs.read"],
+		"max_memory_mb": 64
+	}
+}
+```
+
+The manifest asks for the right to read files. It does not give any. See
+[Security and Sync](/docs/extensions/security-and-sync) for permissions and limits.
+
+## Build and run
+
+```bash
+cargo build --target wasm32-unknown-unknown --release
+```
+
+Copy `manifest.json` and `target/wasm32-unknown-unknown/release/word_count.wasm` to `<data dir>/extensions/word-count/`.
+The folder must have the name of the extension's `id`. Then load the extension, give it a folder and run the job:
+
+```rust
+let plugins = core.plugin_manager.as_ref().unwrap().read().await;
+plugins.load_plugin("word-count").await?;
+plugins
+    .grant_access("word-count", library.id(), vec!["/home/sam/Notes".into()])
+    .await?;
+
+library
+    .jobs()
+    .dispatch_by_name("word-count:count", json!({ "paths": ["/home/sam/Notes/today.md"] }))
+    .await?;
+```
+
+`extensions/test-extension` is a complete extension, and `core/tests/wasm_job_execution_test.rs` shows how to run one.

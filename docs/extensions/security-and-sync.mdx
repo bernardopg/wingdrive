@@ -3,9 +3,50 @@ title: Security and Sync
 sidebarTitle: Security & Sync
 ---
 
-## A Secure and Synchronized Ecosystem
+An extension runs in a WebAssembly sandbox. It has no access to files, the network or your libraries, except through the
+calls that WingDrive offers it, and each of these checks what the extension may do.
 
-WingDrive extensions are designed to be powerful, but also secure and well-behaved citizens of the user's digital ecosystem. This is achieved through a multi-layered security model and deep integration with WingDrive's native sync capabilities.
+## Access to files
+
+An extension starts with no access. It reads a file only when all of this is true:
+
+- Its manifest asks for the call, `vdfs.read` for files and `query:files.directory_listing` for folders.
+- Its manifest allows the library, by id or with `"*"`.
+- You gave it the folder or the file for that library.
+- The real path is inside. `..`, a symbolic link, and a folder with a similar name (`/notes` and `/notes-old`) do not lead
+  out of it. The data directory of WingDrive is never inside.
+
+Access belongs to one library and lasts until WingDrive restarts, the extension is unloaded, or you take it back. Taking it
+back works at once, also for a job that is running. Extensions cannot write files.
+
+## Limits
+
+An extension that passes a limit is stopped, and its job fails with the reason. WingDrive and other jobs go on. A
+manifest can lower these limits and not raise them above the highest value.
+
+| Limit | Field in `permissions` | Default | Highest |
+| --- | --- | --- | --- |
+| Memory of one job, in MiB | `max_memory_mb` | 512 | 512 |
+| Instructions between two calls to WingDrive | `max_fuel` | 2,000,000,000 | 2,000,000,000 |
+| Reading calls in a minute | `rate_limits.requests_per_minute` | 1000 | 60,000 |
+| Bytes that one call returns | `max_response_bytes` | 1,048,576 | 16,777,216 |
+
+```json
+{
+	"permissions": {
+		"methods": ["vdfs.read", "query:files.directory_listing"],
+		"libraries": ["*"],
+		"rate_limits": { "requests_per_minute": 1000 },
+		"max_memory_mb": 64
+	}
+}
+```
+
+## Planned
+
+<Warning>
+	The rest of this page describes the design. Extensions have no database tables and nothing of theirs syncs yet.
+</Warning>
 
 ### Migration Security
 
@@ -14,25 +55,6 @@ When an extension needs to change its database schema, it does so through a migr
 - **SQL Validation**: All migration SQL is parsed and validated before execution. An extension can only modify its own tables (i.e., those prefixed with `ext_{extension_id}_`).
 - **Restricted Operations**: Extensions are only allowed to perform a specific set of DDL operations (`CREATE TABLE`, `ALTER TABLE`, etc.). Any attempts to modify core tables or other extensions' tables are blocked.
 - **Sandboxed Execution**: Migrations are run in a restricted database connection that uses an authorizer to enforce these rules at a low level.
-
-### Permission System
-
-Extensions must declare their required permissions in their manifest file. Users are prompted to grant these permissions upon installation and can scope them to specific locations in their library.
-
-```json
-{
-  "id": "photos",
-  "permissions": {
-    "tables": {
-      "own": ["ext_photos_*"]
-      "read": ["entries", "content_identities"],
-      "write": []
-    }
-  }
-}
-```
-
-This ensures that users have full control over what data an extension can access.
 
 ### SQL Injection Prevention
 

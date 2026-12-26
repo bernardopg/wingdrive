@@ -32,6 +32,16 @@ pub enum Error {
 
 	#[error("Not found")]
 	NotFound,
+
+	/// The file was opened by an earlier run of the job, or the access to it was taken
+	/// back. Open it again.
+	#[error("The file handle has expired")]
+	ExpiredHandle,
+
+	/// The host asked the job to pause or stop. Return it from a job as soon as
+	/// possible: the state is saved, and a paused job continues from it.
+	#[error("Interrupted")]
+	Interrupted,
 }
 
 /// Result type for SDK operations

@@ -71,7 +71,7 @@ struct Photo {
 | Macro | Status | Notes |
 |-------|--------|-------|
 | `#[extension]` | Working | Generates plugin_init(), job registration |
-| `#[job]` | Working | FFI exports (proven in test-extension) |
+| `#[job]` | Working | The export runs the function, sync or async (`core/tests/wasm_job_execution_test.rs`) |
 | `#[model]` | Enhanced | Handles field attributes! |
 | `#[agent]` | Pass-through | Needs impl block handling |
 | `#[agent_memory]` | Working | Generates AgentMemory trait |
@@ -114,13 +114,6 @@ struct PhotoAnalysis {
 ---
 
 ## What's Next
-
-### For Full Compilation
-
-Photos extension needs:
-1. Convert async jobs to sync (match test-extension pattern)
-2. OR: Enhance `#[job]` macro to support async
-3. OR: Keep as aspirational reference
 
 ### For Full Functionality
 

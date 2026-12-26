@@ -28,8 +28,8 @@ pub struct ExtensionManifest {
 /// Permission declaration in manifest
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManifestPermissions {
-	/// Wire methods this extension can call (prefix matching)
-	/// e.g., ["vdfs.", "ai.ocr", "credentials.store"]
+	/// Calls this extension can make, e.g. ["vdfs.read", "query:files.directory_listing"].
+	/// An entry that ends with `:` or `.` names all calls that start with it.
 	pub methods: Vec<String>,
 
 	/// Libraries this extension can access
@@ -41,13 +41,25 @@ pub struct ManifestPermissions {
 	#[serde(default)]
 	pub rate_limits: RateLimits,
 
-	/// Network access (for HTTP proxy)
+	/// Network access (for HTTP proxy). No host function uses the network yet.
 	#[serde(default)]
 	pub network_access: Vec<String>,
 
-	/// Resource limits
-	#[serde(default)]
+	/// The most memory one invocation can use. The host caps it, like the limits below.
+	#[serde(default = "default_max_memory_mb")]
 	pub max_memory_mb: usize,
+
+	/// Instructions the guest may run between two host calls
+	#[serde(default)]
+	pub max_fuel: Option<u64>,
+
+	/// The most bytes that one host call returns
+	#[serde(default)]
+	pub max_response_bytes: Option<usize>,
+}
+
+fn default_max_memory_mb() -> usize {
+	512
 }
 
 fn default_all_libraries() -> Vec<String> {
@@ -59,6 +71,7 @@ pub struct RateLimits {
 	#[serde(default = "default_requests_per_minute")]
 	pub requests_per_minute: usize,
 
+	/// Read but not enforced: the job system runs one job per worker.
 	#[serde(default = "default_concurrent_jobs")]
 	pub concurrent_jobs: usize,
 }
@@ -87,17 +100,11 @@ impl Default for ManifestPermissions {
 			libraries: vec!["*".to_string()],
 			rate_limits: RateLimits::default(),
 			network_access: vec![],
-			max_memory_mb: 512,
+			max_memory_mb: default_max_memory_mb(),
+			max_fuel: None,
+			max_response_bytes: None,
 		}
 	}
-}
-
-/// Loaded plugin instance
-#[derive(Debug)]
-pub struct LoadedPlugin {
-	pub id: String,
-	pub manifest: ExtensionManifest,
-	pub loaded_at: crate::timestamp::Timestamp,
 }
 
 /// Alias for consistency with other code
@@ -124,6 +131,8 @@ mod tests {
 		assert_eq!(manifest.permissions.rate_limits.requests_per_minute, 1000);
 		assert_eq!(manifest.permissions.rate_limits.concurrent_jobs, 10);
 		assert!(manifest.permissions.network_access.is_empty());
+		assert_eq!(manifest.permissions.max_memory_mb, 512);
+		assert!(manifest.permissions.max_fuel.is_none());
 		assert!(manifest.config_schema.is_none());
 
 		let limits: RateLimits = serde_json::from_value(serde_json::json!({})).unwrap();

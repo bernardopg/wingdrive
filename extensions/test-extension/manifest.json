@@ -8,8 +8,8 @@
 	"wasm_file": "test_extension.wasm",
 	"permissions": {
 		"methods": [
-			"query:",
-			"action:"
+			"vdfs.read",
+			"query:files.directory_listing"
 		],
 		"libraries": [
 			"*"
