@@ -125,6 +125,8 @@ if [ "$(uname -s)" = Linux ]; then
 		files_rpc_e2e_test
 		library_lifecycle_rpc_test
 		library_encryption_test
+		library_sharing_test
+		library_lock_test
 		library_restore_test
 		library_ops_rpc_test
 		source_search_test
@@ -183,9 +185,11 @@ core_serial_tests=(
 	indexing_test
 	library_encryption_test
 	library_lifecycle_rpc_test
+	library_lock_test
 	library_manager_test
 	library_ops_rpc_test
 	library_restore_test
+	library_sharing_test
 	library_test
 	metadata_manager_test
 	microsoft_integration_test
