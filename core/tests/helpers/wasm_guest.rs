@@ -137,10 +137,7 @@ impl Host {
 			.dispatch_by_name(job, state)
 			.await
 			.expect("job dispatches");
-		RunningJob {
-			id: handle.id(),
-			events,
-		}
+		self.follow(handle.id(), events)
 	}
 
 	/// Runs a job to its end. Returns its last progress message, or its error.
@@ -149,10 +146,31 @@ impl Host {
 	}
 
 	/// Resumes a job and follows it. It may be over before the call returns.
+	///
+	/// `pause_job` returns when the job knows about the pause, and the task system finds the
+	/// task only once the guest has stopped. So this tries again until then.
 	pub async fn resume(&self, id: JobId) -> Result<RunningJob, JobError> {
 		let events = self.core.events.subscribe();
-		in_time("resume the job", self.library.jobs().resume_job(id)).await?;
-		Ok(RunningJob { id, events })
+		in_time("resume the job", async {
+			loop {
+				match self.library.jobs().resume_job(id).await {
+					Err(JobError::Other(error)) if error.contains("task not found") => {
+						tokio::time::sleep(Duration::from_millis(20)).await;
+					}
+					result => return result,
+				}
+			}
+		})
+		.await?;
+		Ok(self.follow(id, events))
+	}
+
+	fn follow(&self, id: JobId, events: EventSubscriber) -> RunningJob {
+		RunningJob {
+			id,
+			events,
+			log: self.library.job_logs_dir().join(format!("{id}.log")),
+		}
 	}
 
 	/// Cancels a job and waits until its guest returned, which is when its task ends.
@@ -165,12 +183,13 @@ impl Host {
 
 pub struct RunningJob {
 	pub id: JobId,
+	pub log: PathBuf,
 	events: EventSubscriber,
 }
 
 /// The guest's own message in a progress event. A job that was resumed from the database
 /// has it only in the text form of its progress.
-fn message(event: Event) -> Result<String, Event> {
+fn message(event: Event) -> Result<String, Box<Event>> {
 	match event {
 		Event::JobProgress {
 			generic_progress: Some(progress),
@@ -180,7 +199,7 @@ fn message(event: Event) -> Result<String, Event> {
 			message: Some(message),
 			..
 		} => Ok(message),
-		other => Err(other),
+		other => Err(Box::new(other)),
 	}
 }
 
@@ -215,16 +234,26 @@ impl RunningJob {
 	}
 
 	/// The last progress message, or the error of the job.
+	///
+	/// The message comes from the log of the job. The event bus skips progress that arrives
+	/// within 100 ms or together with the end. A job that was resumed after a restart has no
+	/// log, so its message is empty.
 	pub async fn finish(&mut self) -> Result<String, String> {
-		let mut last = String::new();
 		loop {
-			match message(self.next_event().await) {
-				Ok(progress) => last = progress,
-				Err(Event::JobCompleted { .. }) => return Ok(last),
-				Err(Event::JobFailed { error, .. }) => return Err(error),
-				Err(other) => panic!("unexpected end of the job: {other:?}"),
+			match self.next_event().await {
+				Event::JobProgress { .. } => {}
+				Event::JobCompleted { .. } => break,
+				Event::JobFailed { error, .. } => return Err(error),
+				other => panic!("unexpected end of the job: {other:?}"),
 			}
 		}
+		let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+		let last = log.lines().rfind(|line| line.contains(" PROGRESS "));
+		Ok(last
+			.and_then(|line| line.split_once(&format!("{}: ", self.id)))
+			.and_then(|(_, message)| message.rsplit_once(" - "))
+			.map(|(message, _)| message.to_string())
+			.unwrap_or_default())
 	}
 }
 

@@ -1,252 +1,172 @@
-//! Permission and security system for WASM extensions
+//! # Extension Permissions
+//!
+//! What the manifest of an extension allows. It is a request by whoever wrote the extension,
+//! so it can only narrow what a grant gives; see [`super::grants`] for the access itself.
 
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use thiserror::Error;
-use tokio::sync::RwLock;
+use std::{
+	collections::VecDeque,
+	sync::{Arc, Mutex, PoisonError},
+	time::{Duration, Instant},
+};
+
 use uuid::Uuid;
 
 use super::types::ManifestPermissions;
 
-#[derive(Error, Debug)]
-pub enum PermissionError {
-	#[error("Extension not authorized: {0}")]
-	Unauthorized(String),
+/// The most reading calls that a manifest can ask for, per minute.
+const MAX_REQUESTS_PER_MINUTE: usize = 60_000;
 
-	#[error("Method not allowed: {0}")]
-	MethodNotAllowed(String),
-
-	#[error("Library access denied: {0}")]
-	LibraryAccessDenied(String),
-
-	#[error("Rate limit exceeded: {0}")]
-	RateLimitExceeded(String),
+/// Counts events in a sliding window of one minute.
+pub(super) struct CallRate {
+	per_minute: usize,
+	recent: VecDeque<Instant>,
 }
 
-/// Runtime permission checker with rate limiting
+impl CallRate {
+	pub(super) fn new(per_minute: usize) -> Self {
+		Self {
+			per_minute,
+			recent: VecDeque::new(),
+		}
+	}
+
+	/// Counts one more event. `false` when the limit for this minute is reached.
+	pub(super) fn take(&mut self) -> bool {
+		self.take_at(Instant::now())
+	}
+
+	fn take_at(&mut self, now: Instant) -> bool {
+		while self
+			.recent
+			.front()
+			.is_some_and(|event| now.duration_since(*event) >= Duration::from_secs(60))
+		{
+			self.recent.pop_front();
+		}
+		if self.recent.len() >= self.per_minute {
+			return false;
+		}
+		self.recent.push_back(now);
+		true
+	}
+}
+
+/// The permissions of one loaded extension. Clones share the call rate, so an extension
+/// does not get more calls by running more jobs.
 #[derive(Clone)]
 pub struct ExtensionPermissions {
-	extension_id: String,
-
-	/// Methods this extension can call (prefix matching)
 	allowed_methods: Vec<String>,
 
 	/// Libraries this extension can access ("*" or specific UUIDs)
 	allowed_libraries: Vec<String>,
 
-	/// Rate limiting state
-	rate_limiter: Arc<RwLock<RateLimiter>>,
-
-	/// Resource limits
-	pub max_memory_mb: usize,
-	pub max_concurrent_jobs: usize,
-}
-
-struct RateLimiter {
 	requests_per_minute: usize,
-	recent_requests: Vec<Instant>,
+	calls: Arc<Mutex<CallRate>>,
 }
 
 impl ExtensionPermissions {
 	/// Create permissions from manifest
-	pub fn from_manifest(extension_id: String, manifest_perms: &ManifestPermissions) -> Self {
+	pub fn from_manifest(manifest_perms: &ManifestPermissions) -> Self {
+		let requests_per_minute = manifest_perms
+			.rate_limits
+			.requests_per_minute
+			.min(MAX_REQUESTS_PER_MINUTE);
 		Self {
-			extension_id,
 			allowed_methods: manifest_perms.methods.clone(),
 			allowed_libraries: manifest_perms.libraries.clone(),
-			rate_limiter: Arc::new(RwLock::new(RateLimiter {
-				requests_per_minute: manifest_perms.rate_limits.requests_per_minute,
-				recent_requests: Vec::new(),
-			})),
-			max_memory_mb: manifest_perms.max_memory_mb,
-			max_concurrent_jobs: manifest_perms.rate_limits.concurrent_jobs,
+			requests_per_minute,
+			calls: Arc::new(Mutex::new(CallRate::new(requests_per_minute))),
 		}
 	}
 
-	/// Check if extension can call this Wire method
+	/// Whether the manifest names this method, or a group of methods that holds it.
+	///
+	/// Only an entry that ends with a separator is a group. Otherwise `vdfs.read` would
+	/// also allow a later `vdfs.read_secrets`.
 	pub fn can_call(&self, method: &str) -> bool {
-		// Check if any allowed prefix matches
-		self.allowed_methods
-			.iter()
-			.any(|prefix| method.starts_with(prefix))
+		self.allowed_methods.iter().any(|allowed| {
+			method == allowed || (allowed.ends_with([':', '.']) && method.starts_with(allowed))
+		})
 	}
 
 	/// Check if extension can access this library
 	pub fn can_access_library(&self, library_id: Uuid) -> bool {
-		// "*" means all libraries
-		if self.allowed_libraries.iter().any(|id| id == "*") {
-			return true;
-		}
-
-		// Check if specific library UUID is allowed
 		self.allowed_libraries
 			.iter()
-			.any(|id| id.parse::<Uuid>().ok() == Some(library_id))
+			.any(|id| id == "*" || id.parse() == Ok(library_id))
 	}
 
-	/// Check rate limit and record request
-	pub async fn check_rate_limit(&self) -> Result<(), PermissionError> {
-		let mut limiter = self.rate_limiter.write().await;
-
-		let now = Instant::now();
-		let one_minute_ago = now - Duration::from_secs(60);
-
-		// Remove requests older than 1 minute
-		limiter
-			.recent_requests
-			.retain(|&timestamp| timestamp > one_minute_ago);
-
-		// Check if under limit
-		if limiter.recent_requests.len() >= limiter.requests_per_minute {
-			return Err(PermissionError::RateLimitExceeded(format!(
-				"Extension {} exceeded {} requests/minute",
-				self.extension_id, limiter.requests_per_minute
-			)));
+	/// Counts a call. Fails with the limit when it is over it.
+	pub(super) fn count_call(&self) -> Result<(), usize> {
+		let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+		if calls.take() {
+			Ok(())
+		} else {
+			Err(self.requests_per_minute)
 		}
-
-		// Record this request
-		limiter.recent_requests.push(now);
-
-		Ok(())
-	}
-
-	/// Full permission check for a Wire operation
-	pub async fn authorize(
-		&self,
-		method: &str,
-		library_id: Option<Uuid>,
-	) -> Result<(), PermissionError> {
-		// Check method permission
-		if !self.can_call(method) {
-			return Err(PermissionError::MethodNotAllowed(format!(
-				"Extension {} not allowed to call {}",
-				self.extension_id, method
-			)));
-		}
-
-		// Check library access if specified
-		if let Some(lib_id) = library_id {
-			if !self.can_access_library(lib_id) {
-				return Err(PermissionError::LibraryAccessDenied(format!(
-					"Extension {} cannot access library {}",
-					self.extension_id, lib_id
-				)));
-			}
-		}
-
-		// Check rate limit
-		self.check_rate_limit().await?;
-
-		Ok(())
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn test_method_permission() {
-		let perms = ExtensionPermissions {
-			extension_id: "test".to_string(),
-			allowed_methods: vec!["vdfs.".to_string(), "ai.ocr".to_string()],
-			allowed_libraries: vec!["*".to_string()],
-			rate_limiter: Arc::new(RwLock::new(RateLimiter {
-				requests_per_minute: 1000,
-				recent_requests: Vec::new(),
-			})),
-			max_memory_mb: 512,
-			max_concurrent_jobs: 10,
-		};
-
-		assert!(perms.can_call("vdfs.create_entry"));
-		assert!(perms.can_call("vdfs.write_sidecar"));
-		assert!(perms.can_call("ai.ocr"));
-		assert!(!perms.can_call("credentials.delete")); // Not allowed
-	}
-
-	#[test]
-	fn test_library_permission() {
-		let lib_id = Uuid::new_v4();
-
-		let perms_all = ExtensionPermissions {
-			extension_id: "test".to_string(),
-			allowed_methods: vec![],
-			allowed_libraries: vec!["*".to_string()],
-			rate_limiter: Arc::new(RwLock::new(RateLimiter {
-				requests_per_minute: 1000,
-				recent_requests: Vec::new(),
-			})),
-			max_memory_mb: 512,
-			max_concurrent_jobs: 10,
-		};
-
-		assert!(perms_all.can_access_library(lib_id));
-
-		let perms_specific = ExtensionPermissions {
-			extension_id: "test".to_string(),
-			allowed_methods: vec![],
-			allowed_libraries: vec![lib_id.to_string()],
-			rate_limiter: Arc::new(RwLock::new(RateLimiter {
-				requests_per_minute: 1000,
-				recent_requests: Vec::new(),
-			})),
-			max_memory_mb: 512,
-			max_concurrent_jobs: 10,
-		};
-
-		assert!(perms_specific.can_access_library(lib_id));
-		assert!(!perms_specific.can_access_library(Uuid::new_v4()));
-	}
+	use crate::infra::extension::types::RateLimits;
 
 	fn permissions(
 		methods: &[&str],
 		libraries: &[&str],
-		per_minute: usize,
+		requests_per_minute: usize,
 	) -> ExtensionPermissions {
-		let manifest = ManifestPermissions {
+		ExtensionPermissions::from_manifest(&ManifestPermissions {
 			methods: methods.iter().map(|m| m.to_string()).collect(),
 			libraries: libraries.iter().map(|l| l.to_string()).collect(),
-			rate_limits: crate::infra::extension::types::RateLimits {
-				requests_per_minute: per_minute,
-				concurrent_jobs: 3,
+			rate_limits: RateLimits {
+				requests_per_minute,
+				..Default::default()
 			},
-			network_access: vec![],
-			max_memory_mb: 64,
-		};
-		ExtensionPermissions::from_manifest("finance".into(), &manifest)
+			..Default::default()
+		})
 	}
 
-	#[tokio::test]
-	async fn authorize_checks_method_library_and_rate() {
-		let allowed = Uuid::from_u128(1);
-		let perms = permissions(&["vdfs."], &[&allowed.to_string(), "not-a-uuid"], 2);
-		assert_eq!(perms.max_memory_mb, 64);
-		assert_eq!(perms.max_concurrent_jobs, 3);
+	#[test]
+	fn a_method_matches_whole_or_by_its_group() {
+		let perms = permissions(&["vdfs.", "query:files.directory_listing"], &["*"], 10);
+		assert!(perms.can_call("vdfs.read"));
+		assert!(perms.can_call("query:files.directory_listing"));
+		assert!(!perms.can_call("query:files.directory_listing_of_others"));
+		assert!(!perms.can_call("query:files"));
+		assert!(!perms.can_call("credentials.delete"));
+		assert!(!permissions(&[], &["*"], 10).can_call("vdfs.read"));
+		assert!(!permissions(&[""], &["*"], 10).can_call("vdfs.read"));
+	}
 
-		let denied = perms.authorize("credentials.read", None).await.unwrap_err();
-		assert!(matches!(denied, PermissionError::MethodNotAllowed(_)));
-		assert!(denied.to_string().contains("credentials.read"));
+	#[test]
+	fn a_library_matches_by_its_id_or_the_wildcard() {
+		let library = Uuid::from_u128(1);
+		assert!(permissions(&[], &["*"], 10).can_access_library(library));
+		let perms = permissions(&[], &[&library.to_string(), "not-a-uuid"], 10);
+		assert!(perms.can_access_library(library));
+		assert!(!perms.can_access_library(Uuid::from_u128(2)));
+	}
 
-		let denied = perms
-			.authorize("vdfs.list", Some(Uuid::from_u128(2)))
-			.await
-			.unwrap_err();
-		assert!(matches!(denied, PermissionError::LibraryAccessDenied(_)));
-
-		perms.authorize("vdfs.list", Some(allowed)).await.unwrap();
-		perms.authorize("vdfs.read", None).await.unwrap();
-		// The third request inside a minute goes over the limit of two.
-		let limited = perms.authorize("vdfs.read", None).await.unwrap_err();
-		assert!(matches!(limited, PermissionError::RateLimitExceeded(_)));
-		assert!(limited.to_string().contains("2 requests/minute"));
-		// Clones share the limiter.
-		assert!(perms.clone().check_rate_limit().await.is_err());
+	#[test]
+	fn clones_share_the_call_rate_and_a_manifest_cannot_raise_the_highest() {
+		let perms = permissions(&[], &[], 2);
+		assert_eq!(perms.count_call(), Ok(()));
+		assert_eq!(perms.clone().count_call(), Ok(()));
+		assert_eq!(perms.count_call(), Err(2));
 		assert_eq!(
-			PermissionError::Unauthorized("x".into()).to_string(),
-			"Extension not authorized: x"
+			permissions(&[], &[], usize::MAX).requests_per_minute,
+			MAX_REQUESTS_PER_MINUTE
 		);
+	}
+
+	#[test]
+	fn the_rate_recovers_after_a_minute() {
+		let mut rate = CallRate::new(1);
+		let start = Instant::now();
+		assert!(rate.take_at(start));
+		assert!(!rate.take_at(start + Duration::from_secs(59)));
+		assert!(rate.take_at(start + Duration::from_secs(60)));
 	}
 }

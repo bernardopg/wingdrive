@@ -26,7 +26,7 @@ use wing_core::{
 #[path = "helpers/wasm_guest.rs"]
 mod wasm_guest;
 
-use wasm_guest::{guest, in_time, Host, RunningJob};
+use wasm_guest::{guest, in_time, Host};
 
 const COUNTER: &str = "test-extension:counter";
 
@@ -76,18 +76,6 @@ async fn row(library: &Library, id: JobId) -> Option<jobs::Model> {
 		.unwrap()
 }
 
-/// Pauses a job and waits until its state is stored.
-async fn pause(host: &Host, job: &RunningJob) {
-	let before = row(&host.library, job.id).await.unwrap().state;
-	host.library.jobs().pause_job(job.id).await.unwrap();
-	in_time("the paused state", async {
-		while row(&host.library, job.id).await.unwrap().state == before {
-			tokio::time::sleep(Duration::from_millis(20)).await;
-		}
-	})
-	.await;
-}
-
 #[tokio::test]
 async fn the_counter_counts_to_its_target() {
 	let data = TempDir::new().unwrap();
@@ -97,8 +85,7 @@ async fn the_counter_counts_to_its_target() {
 	assert_eq!(job.finish().await.unwrap(), "Counted 25/25");
 
 	// The guest's own log lines land in the log of its job.
-	let log = std::fs::read_to_string(host.library.job_logs_dir().join(format!("{}.log", job.id)))
-		.unwrap();
+	let log = std::fs::read_to_string(&job.log).unwrap();
 	assert!(
 		log.contains("Starting counter (current: 0, target: 25)"),
 		"{log}"
@@ -177,7 +164,7 @@ async fn a_paused_job_continues_from_its_checkpoint() {
 
 	let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
 	let reached = counted(&job.progress().await);
-	pause(&host, &job).await;
+	host.library.jobs().pause_job(job.id).await.unwrap();
 	let mut job = host.resume(job.id).await.unwrap();
 	assert!(counted(&job.progress().await) > reached);
 	host.cancel(job.id).await;
@@ -190,7 +177,7 @@ async fn a_paused_job_continues_from_its_checkpoint() {
 	.await;
 	let mut job = host.dispatch("waits:run", json!("")).await;
 	assert_eq!(job.progress().await, "working");
-	pause(&host, &job).await;
+	host.library.jobs().pause_job(job.id).await.unwrap();
 	let mut job = host.resume(job.id).await.unwrap();
 	assert_eq!(job.finish().await.unwrap(), "continued");
 	host.stop().await;
@@ -234,7 +221,13 @@ async fn a_job_continues_from_its_last_checkpoint_after_a_crash() {
 	let id = job.id;
 	let dispatched = row(&host.library, id).await.unwrap().state;
 	let reached = counted(&job.progress().await);
-	pause(&host, &job).await;
+	host.library.jobs().pause_job(job.id).await.unwrap();
+	in_time("the paused state", async {
+		while row(&host.library, id).await.unwrap().state == dispatched {
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await;
 
 	// A crash leaves the row as it was while the job ran: running, with its first state.
 	jobs::ActiveModel {

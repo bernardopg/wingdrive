@@ -101,6 +101,8 @@ fn row_resumable(job_name: &str, state: &[u8]) -> Option<bool> {
 	if let Some(job) = WasmJob::from_row(job_name, state) {
 		return Some(job.resumable);
 	}
+	#[cfg(not(feature = "wasm"))]
+	let _ = state;
 	REGISTRY.resumable(job_name)
 }
 

@@ -14,7 +14,7 @@ use wingdrive_sdk::{extension, job};
 	id = "test-extension",
 	name = "Test Extension",
 	version = "0.1.0",
-	jobs = [test_counter],
+	jobs = [test_counter, count_words, list_folder],
 )]
 struct TestExtension;
 
@@ -81,5 +81,36 @@ fn test_counter(ctx: &JobContext, state: &mut CounterState) -> Result<()> {
 
 	ctx.log(&format!("Completed counting to {}", state.target));
 
+	Ok(())
+}
+
+// Reading Files
+// Paths go into the state of the job. The user has to give the extension access to them.
+// A job function can be async, as long as it only awaits the SDK.
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct PathState {
+	pub path: String,
+}
+
+#[job(name = "count_words")]
+async fn count_words(ctx: &JobContext, state: &mut PathState) -> Result<()> {
+	ctx.check_interrupt().await?;
+	let content = ctx.vdfs().read_file(&state.path)?;
+	ctx.increment_bytes(content.len() as u64);
+	let words = String::from_utf8_lossy(&content).split_whitespace().count();
+	ctx.report_progress(1.0, &format!("{words} words"));
+	Ok(())
+}
+
+#[job(name = "list_folder")]
+fn list_folder(ctx: &JobContext, state: &mut PathState) -> Result<()> {
+	let names: Vec<_> = ctx
+		.vdfs()
+		.list_directory(&state.path)?
+		.into_iter()
+		.map(|entry| entry.name)
+		.collect();
+	ctx.report_progress(1.0, &names.join(", "));
 	Ok(())
 }

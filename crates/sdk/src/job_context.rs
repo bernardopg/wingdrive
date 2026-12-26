@@ -44,10 +44,7 @@ pub unsafe fn run_export<S>(
 where
 	S: Serialize + DeserializeOwned + Default,
 {
-	std::panic::set_hook(Box::new(|panic| {
-		crate::ffi::report_failure(&panic.to_string())
-	}));
-
+	crate::ffi::report_panics();
 	let ctx_json = unsafe { host_str(ctx_ptr, ctx_len) };
 	let state_json = unsafe { host_str(state_ptr, state_len) };
 	let result = ctx_json.and_then(|ctx_json| {

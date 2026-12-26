@@ -1,14 +1,129 @@
-//! VDFS operations - queries, models, tags, collections
+//! VDFS operations - files, queries, models, tags, collections
 //!
-//! Stubs for type-checking. Implementation will call WASM host functions.
+//! `open`, `read_file` and `list_directory` work on the folders that the user gave to the
+//! extension. Everything else is a stub for type-checking and panics when it is called.
 
 use crate::types::*;
 use serde::{de::DeserializeOwned, Serialize};
+
+/// Bytes read per call. Below the default answer limit of the host.
+const READ_BYTES: usize = 256 * 1024;
+
+/// A file that is open for reading. It ends with the run of the job, so keep the path in the
+/// state of the job and not the file.
+pub struct OpenFile {
+	handle: i64,
+}
+
+impl OpenFile {
+	/// The size of the file when it was opened
+	pub fn size(&self) -> Result<u64> {
+		crate::ffi::file_size(self.handle)
+	}
+
+	/// Reads into `buffer` and returns the number of bytes, 0 at the end of the file.
+	///
+	/// A buffer larger than `max_response_bytes` in the manifest ends the job.
+	pub fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize> {
+		crate::ffi::read_file(self.handle, offset, buffer)
+	}
+}
+
+impl Drop for OpenFile {
+	fn drop(&mut self) {
+		crate::ffi::close_file(self.handle);
+	}
+}
+
+/// An entry of a listed folder
+#[derive(Debug, Clone)]
+pub struct DirectoryEntry {
+	/// The file name with its extension
+	pub name: String,
+	/// The path to open or list it with
+	pub path: String,
+	pub kind: EntryKind,
+	/// Size in bytes
+	pub size: u64,
+}
+
+/// The part of the host's `File` that a listing needs. Its `name` has no extension, so the
+/// name comes from the path.
+#[derive(serde::Deserialize)]
+struct ListedFile {
+	wing_path: ListedPath,
+	kind: EntryKind,
+	size: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct ListedPath {
+	#[serde(rename = "Physical")]
+	physical: PhysicalPath,
+}
+
+#[derive(serde::Deserialize)]
+struct PhysicalPath {
+	path: String,
+}
+
+impl From<ListedFile> for DirectoryEntry {
+	fn from(file: ListedFile) -> Self {
+		let path = file.wing_path.physical.path;
+		Self {
+			// The guest does not know the separator of the host.
+			name: path.rsplit(['/', '\\']).next().unwrap_or_default().into(),
+			path,
+			kind: file.kind,
+			size: file.size,
+		}
+	}
+}
 
 /// VDFS context for querying and manipulating data
 pub struct VdfsContext;
 
 impl VdfsContext {
+	/// Opens a file inside the folders that the user gave to the extension.
+	///
+	/// The manifest needs `vdfs.read`. The path is absolute. Any other file, also one behind a
+	/// link, gives [`Error::PermissionDenied`].
+	pub fn open(&self, path: &str) -> Result<OpenFile> {
+		crate::ffi::open_file(path).map(|handle| OpenFile { handle })
+	}
+
+	/// Reads a whole file into memory, 256 KiB per call. Use [`Self::open`] for a large one.
+	pub fn read_file(&self, path: &str) -> Result<Vec<u8>> {
+		let file = self.open(path)?;
+		let mut content = Vec::new();
+		let mut chunk = vec![0; READ_BYTES];
+		loop {
+			match file.read_at(content.len() as u64, &mut chunk)? {
+				0 => return Ok(content),
+				read => content.extend_from_slice(&chunk[..read]),
+			}
+		}
+	}
+
+	/// Lists a folder, sorted by name. Returns its first 1000 entries, without hidden ones.
+	///
+	/// The manifest needs `query:files.directory_listing`.
+	pub fn list_directory(&self, path: &str) -> Result<Vec<DirectoryEntry>> {
+		let mut answer = crate::ffi::call(
+			"query:files.directory_listing",
+			&serde_json::json!({
+				"path": { "Physical": { "device_slug": "local", "path": path } },
+				"limit": null,
+				"include_hidden": false,
+				"sort_by": "name",
+				"folders_first": false,
+			}),
+		)?;
+		let files: Vec<ListedFile> = serde_json::from_value(answer["files"].take())
+			.map_err(|e| Error::Deserialization(e.to_string()))?;
+		Ok(files.into_iter().map(Into::into).collect())
+	}
+
 	/// Query entries (files/directories)
 	pub fn query_entries(&self) -> EntryQuery {
 		EntryQuery::default()

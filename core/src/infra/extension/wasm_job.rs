@@ -130,7 +130,12 @@ impl JobHandler for WasmJob {
 		let run = plugin_manager
 			.read()
 			.await
-			.prepare_job(&self.extension_id, &self.export_fn, control.clone())
+			.prepare_job(
+				&self.extension_id,
+				&self.export_fn,
+				ctx.library().id(),
+				control.clone(),
+			)
 			.await
 			.map_err(|e| JobError::ExecutionFailed(e.to_string()))?;
 		let context_json = serde_json::json!({
@@ -171,7 +176,12 @@ impl JobHandler for WasmJob {
 			Ok(EXIT_COMPLETED) => Ok(JobOutput::Success),
 			// The guest was asked to stop, so how it stopped does not matter. The job goes on
 			// from its last checkpoint when it was a pause.
-			_ if interrupted => Err(JobError::Interrupted),
+			outcome if interrupted => {
+				if let Err(stop) = outcome {
+					ctx.log(format!("The guest did not end by itself: {stop}"));
+				}
+				Err(JobError::Interrupted)
+			}
 			Ok(EXIT_INTERRUPTED) => Err(JobError::ExecutionFailed(
 				"the guest stopped without being asked to".into(),
 			)),

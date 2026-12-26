@@ -133,6 +133,7 @@ pub fn extension_impl(args: TokenStream, input: TokenStream) -> TokenStream {
 		// Generate plugin_init with auto-registration
 		#[no_mangle]
 		pub extern "C" fn plugin_init() -> i32 {
+			::wingdrive_sdk::ffi::report_panics();
 			::wingdrive_sdk::ffi::log_info(&format!(
 				"{} v{} initializing...",
 				#ext_name,
