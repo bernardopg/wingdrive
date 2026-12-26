@@ -406,6 +406,7 @@ pub fn containers_to_volumes(
 				volume_type,
 				mount_type,
 				disk_type: DiskType::Unknown,
+				physical_disk: None,
 				file_system: FileSystem::APFS,
 				total_capacity: total_bytes,
 				available_space: available_bytes,

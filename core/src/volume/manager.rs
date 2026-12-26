@@ -445,6 +445,7 @@ impl VolumeManager {
 									volume_type: crate::volume::types::VolumeType::Cloud,
 									mount_type: crate::volume::types::MountType::Network,
 									disk_type: crate::volume::types::DiskType::Unknown,
+									physical_disk: None,
 									file_system: crate::volume::types::FileSystem::Other(format!(
 										"{:?}",
 										credential.service
@@ -1600,6 +1601,7 @@ impl VolumeManager {
 			is_network_drive: Set(Some(is_network_drive)),
 			device_model: Set(volume.hardware_id.clone()),
 			disk_type: Set(volume.disk_type.to_stored()),
+			physical_disk: Set(volume.physical_disk.clone()),
 			// Save volume classification fields
 			volume_type: Set(Some(format!("{:?}", volume.volume_type))),
 			is_user_visible: Set(Some(volume.is_user_visible)),
@@ -1724,6 +1726,7 @@ impl VolumeManager {
 			is_network_drive: Set(Some(is_network_drive)),
 			device_model: Set(volume.hardware_id.clone()),
 			disk_type: Set(volume.disk_type.to_stored()),
+			physical_disk: Set(volume.physical_disk.clone()),
 			volume_type: Set(Some(format!("{:?}", volume.volume_type))),
 			is_user_visible: Set(Some(volume.is_user_visible)),
 			auto_track_eligible: Set(Some(volume.auto_track_eligible)),
@@ -1964,6 +1967,8 @@ impl VolumeManager {
 		active_model.total_capacity = Set(Some(volume.total_capacity as i64));
 		active_model.available_capacity = Set(Some(volume.available_space as i64));
 		active_model.disk_type = Set(volume.disk_type.to_stored());
+		// A mount point can hold another disk now, so an unknown disk replaces a known one.
+		active_model.physical_disk = Set(volume.physical_disk.clone());
 
 		let model = active_model
 			.update(db)

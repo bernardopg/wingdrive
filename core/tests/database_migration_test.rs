@@ -50,6 +50,18 @@ async fn migrate_until(db: &Database, next_migration: &str) {
 	tx.commit().await.unwrap();
 }
 
+/// Undo a migration and every later one.
+async fn revert_to_before(db: &Database, migration: &str) {
+	let steps = Migrator::migrations()
+		.iter()
+		.rev()
+		.position(|candidate| candidate.name() == migration)
+		.unwrap_or_else(|| panic!("Migration {migration} must exist"));
+	Migrator::down(db.conn(), Some(u32::try_from(steps + 1).unwrap()))
+		.await
+		.unwrap();
+}
+
 #[tokio::test]
 async fn fresh_database_has_current_schema_and_seed_data() {
 	let dir = TempDir::new().unwrap();
@@ -220,6 +232,10 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 		]
 	);
 	assert!(volumes.iter().all(|row| row.disk_type.is_none()));
+	assert!(
+		volumes.iter().all(|row| row.physical_disk.is_none()),
+		"an existing library has no evidence of which disk holds a volume"
+	);
 	let locations = location::Entity::find().all(db.conn()).await.unwrap();
 	assert_eq!(
 		locations
@@ -234,7 +250,7 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 	assert!(locations.iter().all(|row| row.logical_class.is_none()));
 	assert_foreign_keys_clean(db.conn()).await;
 
-	Migrator::down(db.conn(), Some(1)).await.unwrap();
+	revert_to_before(&db, "m20261226_000001_add_storage_classes").await;
 	let schema = SchemaManager::new(db.conn());
 	assert!(!schema.has_column("volumes", "disk_type").await.unwrap());
 	assert_eq!(rows_as_text(&db).await, before);
