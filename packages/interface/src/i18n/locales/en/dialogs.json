@@ -422,6 +422,7 @@
 		"startingWingDrive": "Starting WingDrive",
 		"actionFailed": "That did not work: {{error}}",
 		"exitedWithCode": "The daemon stopped with exit code {{code}}.",
+		"exitedBySignal": "The daemon was stopped by signal {{signal}}.",
 		"exitedMissingDll": "The daemon stopped with code {{code}}: Windows could not find a DLL it needs. Reinstall WingDrive.",
 		"logsFolder": "Logs: {{path}}",
 		"openLogsFolder": "Open Logs Folder"

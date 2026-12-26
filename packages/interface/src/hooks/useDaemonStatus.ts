@@ -9,10 +9,14 @@ export interface DaemonStatus {
 	isStarting: boolean;
 	/** Startup waited longer than STARTUP_TIMEOUT_MS without a connection. */
 	startupTimedOut: boolean;
+	/** The daemon the app started stopped during startup and no other one answered. */
+	startupFailed: boolean;
 	/** Why the last start, install or uninstall failed; null after one that worked. */
 	lastError: string | null;
 	/** Exit code of a daemon the app started that stopped; null while none did. */
 	exitCode: number | null;
+	/** Signal that ended that daemon, which then has no exit code (Linux and macOS). */
+	exitSignal: number | null;
 	/** Folder holding the daemon's log files, once the app reported it. */
 	logsFolder: string | null;
 }
@@ -29,6 +33,29 @@ export function formatExitCode(code: number): string {
 export function isMissingDll(code: number): boolean {
 	return code >>> 0 === STATUS_DLL_NOT_FOUND;
 }
+
+/** Signals whose number is the same on Linux and macOS. SIGBUS is not. */
+const SIGNAL_NAMES: Record<number, string> = {
+	4: 'SIGILL',
+	5: 'SIGTRAP',
+	6: 'SIGABRT',
+	8: 'SIGFPE',
+	9: 'SIGKILL',
+	11: 'SIGSEGV',
+	15: 'SIGTERM'
+};
+
+/** A signal as its number and, when known, its name: `4 (SIGILL)`. */
+export function formatSignal(signal: number): string {
+	const name = SIGNAL_NAMES[signal];
+	return name ? `${signal} (${name})` : String(signal);
+}
+
+/**
+ * How long the startup screen stays after the daemon stopped. A daemon also stops when another
+ * one, started at the same time, already opened the library; that one usually answers by then.
+ */
+export const STARTUP_EXIT_GRACE_MS = 3_000;
 
 /**
  * How long the startup screen waits for the daemon. After that the app shows
@@ -58,8 +85,10 @@ export function useDaemonStatus() {
 		isInstalled: false,
 		isStarting: isTauri, // Only Tauri starts in "starting" state
 		startupTimedOut: false,
+		startupFailed: false,
 		lastError: null,
 		exitCode: null,
+		exitSignal: null,
 		logsFolder: null,
 	});
 
@@ -74,7 +103,20 @@ export function useDaemonStatus() {
 		}, STARTUP_TIMEOUT_MS);
 		return () => clearTimeout(timer);
 	}, [status.isStarting, status.isConnected]);
-	
+
+	const hasExited = status.exitCode !== null || status.exitSignal !== null;
+	useEffect(() => {
+		if (!status.isStarting || status.isConnected || !hasExited) return;
+		const timer = setTimeout(() => {
+			setStatus((prev) =>
+				prev.isConnected
+					? prev
+					: patchStatus(prev, {isStarting: false, isChecking: false, startupFailed: true}),
+			);
+		}, STARTUP_EXIT_GRACE_MS);
+		return () => clearTimeout(timer);
+	}, [status.isStarting, status.isConnected, hasExited]);
+
 	// Track if we've ever been connected - once connected, isStarting stays false
 	const hasEverConnected = useRef(!isTauri);
 
@@ -107,7 +149,9 @@ export function useDaemonStatus() {
 					// Clear isStarting once we're connected
 					isStarting: isRunning ? false : prev.isStarting,
 					startupTimedOut: isRunning ? false : prev.startupTimedOut,
+					startupFailed: isRunning ? false : prev.startupFailed,
 					exitCode: isRunning ? null : (daemonStatus?.exit_code ?? null),
+					exitSignal: isRunning ? null : (daemonStatus?.exit_signal ?? null),
 					logsFolder: daemonStatus?.logs_folder ?? prev.logsFolder,
 				}));
 				}
@@ -130,6 +174,7 @@ export function useDaemonStatus() {
 					isChecking: false,
 					isStarting: false, // No longer starting once connected
 					startupTimedOut: false,
+					startupFailed: false,
 				}));
 				}
 			});

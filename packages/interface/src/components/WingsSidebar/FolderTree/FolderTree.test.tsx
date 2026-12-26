@@ -1,5 +1,5 @@
 import {GlobalRegistrator} from '@happy-dom/global-registrator';
-import {afterEach, expect, mock, test} from 'bun:test';
+import {afterEach, expect, jest, mock, test} from 'bun:test';
 
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
@@ -9,12 +9,14 @@ const navigate = mock((url: string) => { current = url; });
 const openTab = mock(() => {});
 const toggled = mock(() => {});
 const collapsedGroups = new Set<string>();
+const rootFolders = ['/Alpha', '/Beta.v2'];
+const refetch = mock(async () => {});
 const path = (name: string) => ({Physical: {path: name, device_slug: 'local'}});
 mock.module('@wingdrive/ts-client', () => ({
 	useSidebarStore: () => ({collapsedGroups, toggleGroup: toggled}),
 	useNormalizedQuery: ({enabled, pathScope}: {enabled: boolean; pathScope: ReturnType<typeof path>}) => {
-		const names = pathScope.Physical.path === '/' ? ['/Alpha', '/Beta.v2'] : [];
-		return {data: enabled ? {files: names.map(name => ({kind: 'Directory', wing_path: path(name)}))} : undefined};
+		const names = pathScope.Physical.path === '/' ? rootFolders : [];
+		return {data: enabled ? {files: names.map(name => ({kind: 'Directory', wing_path: path(name)}))} : undefined, refetch};
 	}
 }));
 mock.module('@tanstack/react-query', () => ({useQuery: () => ({data: undefined})}));
@@ -48,6 +50,9 @@ afterEach(async () => {
 	await act(async () => root.render(null));
 	current = '/';
 	navigate.mockClear();
+	refetch.mockClear();
+	rootFolders.splice(2);
+	jest.useRealTimers();
 });
 
 for (const [locale, title, computer, expand, collapse] of [
@@ -109,4 +114,36 @@ test('header actions, pointer navigation and opening in another tab keep their o
 	expect(openTab).toHaveBeenCalledWith('/Alpha', 'Alpha');
 	await click('header button');
 	expect(toggled).toHaveBeenCalledWith('folder-tree');
+});
+
+test('a folder the listing does not have yet is asked for until it appears', async () => {
+	jest.useFakeTimers();
+	current = '/New/inside';
+	await render();
+	expect(rows().some(row => row.getAttribute('aria-label') === 'New')).toBe(false);
+	const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+	await wait(2_500);
+	expect(refetch).toHaveBeenCalledTimes(2);
+
+	rootFolders.push('/New');
+	await render();
+	expect(rows().some(row => row.getAttribute('aria-label') === 'New')).toBe(true);
+	refetch.mockClear();
+	await render();
+	expect(host.querySelector('[title="/New"]')).not.toBeNull();
+});
+
+test('a folder that never appears stops the reads, and a listed one starts none', async () => {
+	jest.useFakeTimers();
+	const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+	current = '/.hidden';
+	await render();
+	await wait(120_000);
+	expect(refetch).toHaveBeenCalledTimes(16);
+
+	refetch.mockClear();
+	current = '/Alpha';
+	await render();
+	await wait(60_000);
+	expect(refetch).not.toHaveBeenCalled();
 });

@@ -4,6 +4,7 @@ import { Copy } from "@phosphor-icons/react";
 import {
 	STARTUP_TIMEOUT_MS,
 	formatExitCode,
+	formatSignal,
 	isMissingDll,
 	useDaemonStatus,
 } from "../../hooks/useDaemonStatus";
@@ -55,8 +56,10 @@ export function DaemonDisconnectedOverlay({
 		installAndStartDaemon,
 		uninstallDaemon,
 		startupTimedOut,
+		startupFailed,
 		lastError,
 		exitCode,
+		exitSignal,
 		logsFolder,
 		canOpenLogsFolder,
 		openLogsFolder,
@@ -123,7 +126,7 @@ export function DaemonDisconnectedOverlay({
 
 							<div className="flex flex-col items-center gap-2 text-center">
 								<h1 className="text-2xl font-bold text-ink">
-									{startupTimedOut
+									{startupTimedOut || startupFailed
 					? t("daemon.didNotStart")
 					: t("daemon.disconnectedTitle")}
 								</h1>
@@ -145,7 +148,15 @@ export function DaemonDisconnectedOverlay({
 											: t("daemon.exitedWithCode", { code: formatExitCode(exitCode) })}
 									</p>
 								)}
-								{startupTimedOut && logsFolder && (
+								{exitSignal !== null && (
+									<p
+										role="alert"
+										className="max-w-xs text-sm leading-relaxed text-status-error"
+									>
+										{t("daemon.exitedBySignal", { signal: formatSignal(exitSignal) })}
+									</p>
+								)}
+								{(startupTimedOut || startupFailed) && logsFolder && (
 									<p className="max-w-xs break-all text-xs leading-relaxed text-ink-dull">
 										{t("daemon.logsFolder", { path: logsFolder })}
 									</p>

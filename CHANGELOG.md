@@ -5,11 +5,14 @@ version in the workspace manifests and the matching `v*` git tag.
 
 ## Unreleased
 
-WingDrive starts on older 64-bit processors.
+WingDrive starts on older 64-bit processors. The desktop app no longer mixes itself up with a WingDrive server on the same computer, says at once why its daemon did not start, and keeps the folder tree in step with large changes on disk.
 
 ### Fixed
 
 - The command line, the server and the desktop app start on processors without SSE4.1, such as the AMD Phenom II. They used to stop at once with an illegal instruction (#796).
+- The desktop app opens your own files when a WingDrive server container runs on the same computer with host networking. It used to connect to the daemon of the container and show the folders of the container. Now it recognizes its own daemon and starts it on another port when the usual one is taken (#797).
+- When the daemon crashes while it starts, the app says so after about 3 seconds and names the signal, for example 4 (SIGILL). It used to wait 45 seconds and give no reason (#798).
+- The sidebar shows the folder you are in when it was created right after thousands of files changed. It used to stay out of the tree until you reloaded the window.
 
 ## 3.18.0 — 2026-12-24
 

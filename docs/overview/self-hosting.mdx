@@ -131,6 +131,8 @@ The server accepts configuration via environment variables or command-line flags
 
 **Port configuration** defaults to 8080. Change with `--port` flag or `PORT` environment variable. `WING_HOST` (or `--host`) sets the address the web UI binds to; the default `::` listens on every interface. Peer-to-peer sync uses a UDP port chosen at start, not a fixed one. `WING_DAEMON_PORT` (default 6969) is the loopback port of the server's embedded daemon; the compose file sets 6979, because with host networking the desktop app's daemon may already own 6969 on the same machine. `wing` reads the variable too, so `docker exec` reaches the server and not the desktop.
 
+**Desktop app on the same machine.** The desktop app compares the device ID in its own data directory with the one the daemon on port 6969 reports. When they differ, it leaves that daemon alone and starts its own on port 6968, 6967 or 6966. The background service still needs port 6969, so the app refuses to install it until the server uses another port. The `wing` command line always talks to 6969: set `WING_DAEMON_PORT` to the port of the daemon you want.
+
 **Received files** go to the folder that `WING_WINGDROP_DIR` names, `/data/Wingdrop` in the container, unless the settings name another one. Point it at a mounted volume the server can write to. The server logs the folder at startup and shows it in `wing status`, with a warning when it cannot receive or when the folder is lost with the container. An offer that cannot be stored is refused before anything is sent. See [Networking](/core/networking) for who may send without an answer.
 
 <Warning>

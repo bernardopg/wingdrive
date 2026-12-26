@@ -2,7 +2,7 @@ import {afterEach, describe, expect, mock, test} from 'bun:test';
 import {allByRole, button, cleanup, click, fakePlatform, mount, run, waitFor, waitForText} from '../../__tests__/harness';
 import type {Platform} from '../../contexts/PlatformContext';
 
-const {useDaemonStatus} = await import('../../hooks/useDaemonStatus');
+const {STARTUP_EXIT_GRACE_MS, useDaemonStatus} = await import('../../hooks/useDaemonStatus');
 const {DaemonDisconnectedOverlay} = await import('./DaemonDisconnectedOverlay');
 
 afterEach(cleanup);
@@ -98,6 +98,36 @@ describe('connection state', () => {
 		await waitForText('Daemon Disconnected');
 		expect(status.isConnected).toBe(false);
 	});
+});
+
+describe('a daemon that stops during startup', () => {
+	test('a crash ends the startup screen long before the timeout and names the signal', async () => {
+		const desktop = host({
+			getDaemonStatus: async () => ({is_running: false, exit_code: null, exit_signal: 4, logs_folder: '/data/logs'})
+		} as unknown as Partial<Platform>);
+		await mount(<Screen />, {platform: desktop.platform});
+		await waitForText('stopped by signal 4 (SIGILL)');
+		// Another daemon may still answer during the grace period.
+		expect(status.isStarting).toBe(true);
+
+		await waitFor(() => !status.isStarting, 'the startup screen to end', STARTUP_EXIT_GRACE_MS + 2000);
+		expect(status.startupFailed).toBe(true);
+		expect(status.startupTimedOut).toBe(false);
+		await waitForText('Daemon Did Not Start');
+		await waitForText('/data/logs');
+	}, 10_000);
+
+	test('a daemon started elsewhere still connects and clears the failure', async () => {
+		let answer: object = {is_running: false, exit_code: 1};
+		const desktop = host({getDaemonStatus: async () => answer} as unknown as Partial<Platform>);
+		await mount(<Screen />, {platform: desktop.platform});
+		await waitFor(() => status.startupFailed, 'the failure', STARTUP_EXIT_GRACE_MS + 2000);
+
+		answer = {is_running: true};
+		await waitFor(() => status.isConnected, 'the other daemon');
+		expect(status.startupFailed).toBe(false);
+		expect(status.exitCode).toBeNull();
+	}, 10_000);
 });
 
 describe('controls', () => {

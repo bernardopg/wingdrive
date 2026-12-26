@@ -422,6 +422,7 @@
 		"startingWingDrive": "Iniciando o WingDrive",
 		"actionFailed": "Não funcionou: {{error}}",
 		"exitedWithCode": "O daemon parou com o código de saída {{code}}.",
+		"exitedBySignal": "O daemon foi encerrado pelo sinal {{signal}}.",
 		"exitedMissingDll": "O daemon parou com o código {{code}}: o Windows não encontrou uma DLL de que ele precisa. Reinstale o WingDrive.",
 		"logsFolder": "Logs: {{path}}",
 		"openLogsFolder": "Abrir pasta de logs"
