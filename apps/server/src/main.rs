@@ -143,8 +143,8 @@ fn probe_health(addr: SocketAddr) -> std::io::Result<bool> {
 /// SPA continues to work for deep links like `/explorer/foo/bar`.
 async fn serve_web(uri: Uri) -> Response {
 	let path = uri.path().trim_start_matches('/');
-	// A sidecar address with an empty part does not match the sidecar route. The
-	// app's page would answer it with a 200 that an <img> cannot tell from a hit.
+	// A sidecar address that lacks its last parts does not match the sidecar route.
+	// The app's page would answer it with a 200, as if the sidecar existed.
 	if path.starts_with("sidecar/") {
 		return plain_status(StatusCode::NOT_FOUND, "incomplete sidecar address");
 	}
@@ -1957,10 +1957,13 @@ mod tests {
 				format!("/sidecar//{id}/thumb/a.webp"),
 				StatusCode::NOT_FOUND,
 			),
-			("/sidecar/lib-1//thumb/a.webp".into(), StatusCode::NOT_FOUND),
+			(
+				"/sidecar/lib-1//thumb/a.webp".into(),
+				StatusCode::BAD_REQUEST,
+			),
 			(
 				format!("/sidecar/lib-1/{id}//a.webp"),
-				StatusCode::NOT_FOUND,
+				StatusCode::BAD_REQUEST,
 			),
 			(format!("/sidecar/lib-1/{id}/thumb/"), StatusCode::NOT_FOUND),
 			(format!("/sidecar/lib-1/{id}"), StatusCode::NOT_FOUND),

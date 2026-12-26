@@ -19,8 +19,8 @@ const segment = (value: string) =>
  * Builds the preview URL that wing-server and the desktop host serve a sidecar at.
  *
  * Every part is escaped, because a `#`, `?` or `%` in a variant would otherwise cut
- * or change the path. Returns null when part of the identity is missing: the URL
- * would name another route and the web server would answer it with the app's page.
+ * or change the path. Returns null when part of the identity is missing, because
+ * both servers refuse such an address.
  */
 export function sidecarUrl(
 	serverUrl: string | null,
