@@ -561,18 +561,39 @@ impl Engine {
 		limit: usize,
 		offset: usize,
 	) -> Result<Vec<crate::db::ItemRow>> {
-		let db = self.sources.open(source_id).await?;
+		let db = self.open_registered(source_id).await?;
 		db.list_items(limit, offset).await
 	}
 
-	/// One item of a source's primary model by its id.
+	/// Open a source that this library registered.
+	///
+	/// The id comes from a client. Without the registry, `../` in it would reach the folder of
+	/// another library's source, and a folder left behind by a removed source would still answer.
+	async fn open_registered(&self, source_id: &str) -> Result<crate::db::SourceDb> {
+		let source = self.registry.get_source(source_id).await?;
+		self.sources.open(&source.id).await
+	}
+
+	/// One record of a source by its id.
 	pub async fn get_item(
 		&self,
 		source_id: &str,
 		item_id: &str,
 	) -> Result<Option<crate::db::ItemRow>> {
-		let db = self.sources.open(source_id).await?;
+		let db = self.open_registered(source_id).await?;
 		db.get_item(item_id).await
+	}
+
+	/// The records related to one of a source, see [`crate::db::SourceDb::related`].
+	pub async fn related_items(
+		&self,
+		source_id: &str,
+		item_id: &str,
+		limit: usize,
+		cursor: Option<&str>,
+	) -> Result<Option<Vec<crate::related::RelatedGroup>>> {
+		let db = self.open_registered(source_id).await?;
+		db.related(item_id, limit, cursor).await
 	}
 
 	/// Get config fields for an adapter (from its manifest).
