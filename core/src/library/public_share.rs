@@ -726,6 +726,63 @@ mod tests {
 		assert!(!error.contains("not a date"), "{error}");
 	}
 
+	#[tokio::test]
+	async fn stored_rows_keep_what_was_created_and_are_listed_in_pages() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		db.migrate().await.unwrap();
+		let db = db.conn();
+		let mut rows = Vec::new();
+		for minute in [1, 2, 2, 3] {
+			let row = row::Model {
+				token_hash: Uuid::new_v4().to_string(),
+				updated_at: at(minute),
+				..row(Some(at(60)))
+			};
+			rows.push(row::join(db, row).await.unwrap());
+		}
+		rows.sort_by_key(|row| (row.updated_at, row.uuid));
+
+		let mut listed = Vec::new();
+		let mut cursor = None;
+		loop {
+			let page = row::Model::query_for_sync(None, None, cursor, 1, db)
+				.await
+				.unwrap();
+			let Some((uuid, _, updated_at)) = page.into_iter().next() else {
+				break;
+			};
+			cursor = Some((updated_at, uuid));
+			listed.push(uuid);
+		}
+		assert_eq!(listed, rows.iter().map(|row| row.uuid).collect::<Vec<_>>());
+		let recent = row::Model::query_for_sync(None, Some(at(3)), None, 10, db)
+			.await
+			.unwrap();
+		assert_eq!(recent.len(), 1);
+
+		// A change can end a grant and nothing else.
+		let stored = rows[0].clone();
+		let forged = row::Model {
+			token_hash: "another token".into(),
+			target: serde_json::to_string(&PublicShareTarget::Wing(Uuid::nil())).unwrap(),
+			owner_device: Uuid::new_v4(),
+			expires_at: None,
+			..stored.clone()
+		};
+		assert_eq!(row::join(db, forged.clone()).await.unwrap(), stored);
+		let ending = forged.with(Lifecycle::revoked(at(5), "owner"));
+		let ended = row::join(db, ending).await.unwrap();
+		assert_eq!(ended.revoked_at, Some(at(5)));
+		assert_eq!(ended.expires_at, stored.expires_at);
+		assert_eq!(
+			(ended.token_hash, ended.target, ended.owner_device),
+			(stored.token_hash, stored.target, stored.owner_device)
+		);
+	}
+
 	#[test]
 	fn the_stored_hash_hides_the_token_and_the_password_salt() {
 		let token = ShareToken::from_bytes([9; 16]);
