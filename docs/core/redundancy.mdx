@@ -98,3 +98,47 @@ wing redundancy compare <volume-a> <volume-b> --mode shared
 The content hash of a large file covers [samples of it](/docs/core/indexing), not every byte. `Redundant` therefore means that the disks are different, that they are connected and that the index recorded the same hash on both. It does not mean that anyone read the second copy today. Verify a copy before you delete the original.
 
 A tool that protects a file, such as a copy to a second disk, starts from `AtRisk`. Its destination is a volume with a `physical_disk` that is known and that differs from the disk of the source. The copy counts after the destination is indexed.
+
+## Cost with 100,000 entries
+
+The test library has 95,000 files and 5,000 folders on five volumes: 5,000 files without a hash, 45,000 with one copy on record and 45,000 in pairs. Each number is 20 runs with a warm page cache, on a virtual machine with four Xeon cores at 2.1 GHz. SQLite is compiled with optimizations and the rest of the core without them. A list includes its total, the first 100 files by size and their metadata.
+
+| Query | Min | Median | Max |
+| --- | --- | --- | --- |
+| Summary | 196 ms | 219 ms | 454 ms |
+| `AtRisk`, 52,500 files, first page | 241 ms | 283 ms | 389 ms |
+| `AtRisk`, 52,500 files, from file 50,000 | 243 ms | 310 ms | 452 ms |
+| `Redundant`, 12,500 files, first page | 191 ms | 254 ms | 321 ms |
+| `Redundant`, one volume, 6,250 files | 194 ms | 250 ms | 294 ms |
+| `Unhashed`, 5,000 files, first page | 91 ms | 119 ms | 144 ms |
+
+Both plans read the copies from `idx_entries_content_volume` on `entries(content_id, volume_id)`, already grouped by content. The summary reads it twice, once for the status and once for each volume, and joins the two in memory:
+
+```text
+MATERIALIZE placed
+  SEARCH entries USING INDEX idx_entries_content_volume (content_id>?)
+  MATERIALIZE content
+    SEARCH e USING INDEX idx_entries_content_volume (content_id>?)
+  BLOOM FILTER ON content (content_id=?)
+  SEARCH content USING AUTOMATIC COVERING INDEX (content_id=?)
+MATERIALIZE unhashed
+  SEARCH entries USING INDEX idx_entries_kind (kind=?)
+```
+
+A list finds the contents with the status, then sorts their files:
+
+```text
+SEARCH entries USING INDEX idx_entries_kind (kind=?)
+LIST SUBQUERY 1
+  SEARCH e USING INDEX idx_entries_content_volume (content_id>?)
+CREATE BLOOM FILTER
+USE TEMP B-TREE FOR ORDER BY
+```
+
+No index was added. An index that also covers `kind` and `size` saved nothing in the summary and 14 to 26 % in the lists, which does not pay for writing it on each indexed file. The unary plus in the SQL matters more: without it, SQLite reads the entries by volume and sorts them.
+
+Repeat the measurement, which also prints the plans:
+
+```bash
+cargo test -p wing-core --lib redundancy::summary -- --ignored --nocapture
+```
