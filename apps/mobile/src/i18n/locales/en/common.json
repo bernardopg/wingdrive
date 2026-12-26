@@ -532,5 +532,14 @@
 	"This file is not a WingDrive theme.": "This file is not a WingDrive theme.",
 	"This theme needs a newer version of WingDrive.": "This theme needs a newer version of WingDrive.",
 	"The theme in this file has no valid name.": "The theme in this file has no valid name.",
-	"This file has a color that WingDrive does not know.": "This file has a color that WingDrive does not know."
+	"This file has a color that WingDrive does not know.": "This file has a color that WingDrive does not know.",
+	"In your sources": "In your sources",
+	"Matches: {{count}}": "Matches: {{count}}",
+	"Could not search this source": "Could not search this source",
+	"Syncing now": "Syncing now",
+	"Updated: {{when}}": "Updated: {{when}}",
+	"Last sync failed. Last good sync: {{when}}": "Last sync failed. Last good sync: {{when}}",
+	"No successful sync yet": "No successful sync yet",
+	"Items not searchable yet: {{count}}": "Items not searchable yet: {{count}}",
+	"No files match": "No files match"
 }
