@@ -13,9 +13,12 @@ use uuid::Uuid;
 
 use crate::{
 	context::CoreContext,
-	infra::db::entities::{
-		sidecar::{self, Entity as Sidecar},
-		sidecar_availability::{self, Entity as SidecarAvailability},
+	infra::{
+		db::entities::{
+			sidecar::{self, Entity as Sidecar},
+			sidecar_availability::{self, Entity as SidecarAvailability},
+		},
+		job::types::JobId,
 	},
 	library::Library,
 	ops::sidecar::{
@@ -23,13 +26,18 @@ use crate::{
 	},
 };
 
+/// Library, content, kind and variant of one sidecar.
+type SidecarKey = (Uuid, Uuid, &'static str, String);
+
 /// Manages the Virtual Sidecar System
 pub struct SidecarManager {
 	context: Arc<CoreContext>,
 	/// Path builders per library
 	path_builders: RwLock<HashMap<Uuid, Arc<SidecarPathBuilder>>>,
-	/// Active generation tasks
-	active_tasks: Mutex<HashMap<(Uuid, String, String), tokio::task::JoinHandle<()>>>,
+	/// The job generating each requested sidecar. A pending row outlives its job
+	/// when that job is cancelled or fails, so the row alone cannot tell whether
+	/// anything is still working on it.
+	generation_jobs: Mutex<HashMap<SidecarKey, JobId>>,
 }
 
 impl SidecarManager {
@@ -38,7 +46,7 @@ impl SidecarManager {
 		Self {
 			context,
 			path_builders: RwLock::new(HashMap::new()),
-			active_tasks: Mutex::new(HashMap::new()),
+			generation_jobs: Mutex::new(HashMap::new()),
 		}
 	}
 
@@ -106,6 +114,7 @@ impl SidecarManager {
 		format: &SidecarFormat,
 	) -> Result<SidecarPath> {
 		let builder = self.get_path_builder(library_id).await?;
+		SidecarVariant::parse(variant.as_str()).map_err(anyhow::Error::msg)?;
 		Ok(builder.build(content_uuid, kind, variant, format))
 	}
 
@@ -164,11 +173,16 @@ impl SidecarManager {
 				)
 				.await?;
 
+			// Rows sync between devices, so a "ready" row can describe a file that
+			// only a peer has. Reference sidecars live at their source entry instead.
+			let local = sidecar.source_entry_id.is_some()
+				|| tokio::fs::try_exists(&path.absolute_path).await?;
+
 			entry.insert(
 				sidecar.variant.clone(),
 				SidecarPresence {
-					local: true,
-					path: Some(path.relative_path),
+					local,
+					path: local.then_some(path.relative_path),
 					status: sidecar
 						.status
 						.as_str()
@@ -209,7 +223,11 @@ impl SidecarManager {
 		Ok(presence_map)
 	}
 
-	/// Get or enqueue a sidecar
+	/// Get a sidecar, or enqueue its generation.
+	///
+	/// `Pending` is always recoverable: a call that finds no live job for a missing
+	/// file starts one, whether the last job was cancelled, failed, or belonged to
+	/// a daemon that has since restarted.
 	pub async fn get_or_enqueue(
 		&self,
 		library: &Library,
@@ -227,50 +245,83 @@ impl SidecarManager {
 			return Ok(SidecarResult::Ready(path.relative_path));
 		}
 
-		// Check database
-		let db = library.db();
+		// Held through the dispatch so two callers cannot start the same work.
+		let mut jobs = self.generation_jobs.lock().await;
+
 		let existing = Sidecar::find()
 			.filter(sidecar::Column::ContentUuid.eq(*content_uuid))
 			.filter(sidecar::Column::Kind.eq(kind.as_str()))
 			.filter(sidecar::Column::Variant.eq(variant.as_str()))
-			.one(db.conn())
+			.one(library.db().conn())
 			.await?;
 
-		if let Some(sidecar) = existing {
-			match sidecar.status.as_str() {
-				"ready" => Ok(SidecarResult::Ready(path.relative_path)),
-				"pending" => Ok(SidecarResult::Pending),
-				"failed" => {
-					// Re-enqueue failed sidecars
-					self.enqueue_generation(library, content_uuid, kind, variant, format)
-						.await?;
-					Ok(SidecarResult::Pending)
-				}
-				_ => Ok(SidecarResult::Pending),
-			}
-		} else {
-			// Enqueue for generation
-			self.enqueue_generation(library, content_uuid, kind, variant, format)
-				.await?;
-			Ok(SidecarResult::Pending)
+		if existing
+			.as_ref()
+			.is_some_and(|row| row.source_entry_id.is_some() && row.status == "ready")
+		{
+			return Ok(SidecarResult::Ready(path.relative_path));
 		}
+
+		let key = (
+			library.id(),
+			*content_uuid,
+			kind.as_str(),
+			variant.as_str().to_string(),
+		);
+		if let Some(id) = jobs.get(&key) {
+			let job = library.jobs().get_job(*id).await;
+			if job.is_some_and(|job| !job.status().is_terminal()) {
+				return Ok(SidecarResult::Pending);
+			}
+			jobs.remove(&key);
+		}
+
+		self.record_pending(
+			library,
+			content_uuid,
+			kind,
+			variant,
+			format,
+			&path,
+			existing,
+		)
+		.await?;
+		if let Some(id) = self
+			.dispatch_generation(library, content_uuid, kind, variant, format)
+			.await?
+		{
+			jobs.insert(key, id);
+		}
+		Ok(SidecarResult::Pending)
 	}
 
-	/// Enqueue sidecar generation
-	async fn enqueue_generation(
+	/// Make sure a row describes the sidecar being generated.
+	///
+	/// A failed row goes back to pending in place, because content, kind and
+	/// variant are unique. A "ready" row keeps its status: it may describe a
+	/// peer's copy, and rows sync between devices.
+	#[allow(clippy::too_many_arguments)]
+	async fn record_pending(
 		&self,
 		library: &Library,
 		content_uuid: &Uuid,
 		kind: &SidecarKind,
 		variant: &SidecarVariant,
 		format: &SidecarFormat,
+		path: &SidecarPath,
+		existing: Option<sidecar::Model>,
 	) -> Result<()> {
 		let db = library.db();
-		let path = self
-			.compute_path(&library.id(), content_uuid, kind, variant, format)
-			.await?;
+		if let Some(row) = existing {
+			if row.status == "failed" {
+				let mut active: sidecar::ActiveModel = row.into();
+				active.status = ActiveValue::Set("pending".to_string());
+				active.updated_at = ActiveValue::Set(crate::timestamp::Timestamp::now());
+				active.update(db.conn()).await?;
+			}
+			return Ok(());
+		}
 
-		// Insert pending record
 		let sidecar = sidecar::ActiveModel {
 			uuid: ActiveValue::Set(Uuid::new_v4()), // Generate UUID for sync
 			content_uuid: ActiveValue::Set(*content_uuid),
@@ -287,62 +338,69 @@ impl SidecarManager {
 			updated_at: ActiveValue::Set(crate::timestamp::Timestamp::now()),
 			..Default::default()
 		};
-
 		sidecar.insert(db.conn()).await?;
+		Ok(())
+	}
 
-		// Dispatch to job system based on sidecar kind
-		match kind {
-			#[cfg(feature = "ffmpeg")]
-			SidecarKind::Thumb => {
-				// For thumbnails, we need to find the entry and dispatch a thumbnail job
-				// We'll dispatch a job for this specific content_uuid
-				use crate::infra::db::entities::{content_identity, entry};
-				use crate::ops::media::thumbnail::{
-					ThumbnailJob, ThumbnailJobConfig, ThumbnailVariants,
-				};
-				use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+	/// Start the job that generates a sidecar, for the kinds that have one.
+	async fn dispatch_generation(
+		&self,
+		library: &Library,
+		content_uuid: &Uuid,
+		kind: &SidecarKind,
+		variant: &SidecarVariant,
+		format: &SidecarFormat,
+	) -> Result<Option<JobId>> {
+		use crate::infra::db::entities::{content_identity, entry};
+		use crate::ops::media::thumbnail::{ThumbnailJob, ThumbnailJobConfig, ThumbnailVariants};
 
-				// Find an entry with this content_uuid
-				let entry_with_content = entry::Entity::find()
-					.find_also_related(content_identity::Entity)
-					.filter(content_identity::Column::Uuid.eq(*content_uuid))
-					.one(db.conn())
-					.await?;
-
-				if let Some((entry_model, _)) = entry_with_content {
-					if let Some(entry_uuid) = entry_model.uuid {
-						// Dispatch thumbnail job for this specific entry
-						let config = ThumbnailJobConfig::default();
-						let job = ThumbnailJob::for_entries(vec![entry_uuid], config);
-
-						library.jobs().dispatch(job).await.map_err(|e| {
-							anyhow::anyhow!("Failed to dispatch thumbnail job: {}", e)
-						})?;
-
-						info!(
-							"Dispatched thumbnail job for {} {} {} (content: {})",
-							kind.as_str(),
-							variant.as_str(),
-							format.as_str(),
-							content_uuid
-						);
-					}
-				}
-			}
-			_ => {
-				// For other sidecar types, just log for now
-				// TODO: Implement dispatch for OCR, transcripts, etc.
-				info!(
-					"Enqueued sidecar generation: {} {} {} for {} (no job dispatch yet)",
-					kind.as_str(),
-					variant.as_str(),
-					format.as_str(),
-					content_uuid
-				);
-			}
+		if *kind != SidecarKind::Thumb {
+			// TODO: Implement dispatch for OCR, transcripts, etc.
+			info!(
+				"Enqueued sidecar generation: {} {} {} for {} (no job dispatch yet)",
+				kind.as_str(),
+				variant.as_str(),
+				format.as_str(),
+				content_uuid
+			);
+			return Ok(None);
 		}
 
-		Ok(())
+		let entry_with_content = entry::Entity::find()
+			.find_also_related(content_identity::Entity)
+			.filter(content_identity::Column::Uuid.eq(*content_uuid))
+			.one(library.db().conn())
+			.await?;
+		let Some(entry_uuid) = entry_with_content.and_then(|(entry, _)| entry.uuid) else {
+			return Ok(None);
+		};
+
+		let mut variants = ThumbnailVariants::defaults();
+		if !variants.iter().any(|config| config.variant == *variant) {
+			variants.extend(
+				ThumbnailVariants::all()
+					.into_iter()
+					.filter(|config| config.variant == *variant),
+			);
+		}
+		let job = ThumbnailJob::for_entries(
+			vec![entry_uuid],
+			ThumbnailJobConfig::with_variants(variants),
+		);
+		let handle = library
+			.jobs()
+			.dispatch(job)
+			.await
+			.map_err(|e| anyhow::anyhow!("Failed to dispatch thumbnail job: {}", e))?;
+
+		info!(
+			"Dispatched thumbnail job for {} {} {} (content: {})",
+			kind.as_str(),
+			variant.as_str(),
+			format.as_str(),
+			content_uuid
+		);
+		Ok(Some(handle.id()))
 	}
 
 	/// Create a reference sidecar that links to an existing entry

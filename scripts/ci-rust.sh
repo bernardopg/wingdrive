@@ -112,6 +112,7 @@ if [ "$(uname -s)" = Linux ]; then
 		event_system_test
 		job_shutdown_test
 		sidecar_lifecycle_test
+		sidecar_address_contract_test
 		ephemeral_bridge_test
 		typescript_bridge_test
 		typescript_search_bridge_test
@@ -253,11 +254,11 @@ run_full_tests() {
 		for test in "${core_filesystem_tests[@]}"; do
 			case "$test" in
 				# These share watcher and indexer timing, so their cases run one at a time.
-				# Each case of file_queries_test, google_integration_test and the metadata and
-				# cloud volume suites starts its own Core, which sets the process-wide current
-				# device ID; in parallel, one case could resolve "local" paths against another
-				# case's device and find nothing.
-				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | file_undo_test | typescript_bridge_test | library_lifecycle_rpc_test | library_encryption_test | library_restore_test | metadata_manager_test | volume_cloud_add_test | files_cloud_delete_test | files_rpc_e2e_test | network_rpc_test | storage_class_test | library_ops_rpc_test | source_search_test | microsoft_integration_test)
+				# Each case of file_queries_test, google_integration_test, the sidecar address suite
+				# and the metadata and cloud volume suites starts its own Core, which sets the
+				# process-wide current device ID; in parallel, one case could resolve "local" paths
+				# against another case's device and find nothing.
+				indexing_test | indexing_database_reconciliation_test | library_test | library_manager_test | file_queries_test | google_integration_test | file_move_test | file_undo_test | typescript_bridge_test | library_lifecycle_rpc_test | library_encryption_test | library_restore_test | metadata_manager_test | volume_cloud_add_test | files_cloud_delete_test | files_rpc_e2e_test | network_rpc_test | storage_class_test | library_ops_rpc_test | source_search_test | microsoft_integration_test | sidecar_address_contract_test)
 					if [ -n "$artifacts" ]; then
 						suites+=("$test:serial")
 					else
