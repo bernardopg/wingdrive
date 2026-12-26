@@ -243,13 +243,11 @@ async fn a_cancelled_generation_closes_its_files_and_can_be_requested_again() ->
 		.arg(&source)
 		.status()?
 		.success());
-	assert!(matches!(request().await?, SidecarResult::Pending));
-	let pipe = source.clone();
-	let writer = tokio::time::timeout(
-		Duration::from_secs(30),
-		tokio::task::spawn_blocking(move || std::fs::OpenOptions::new().write(true).open(pipe)),
-	)
-	.await???;
+	// Opening both ends never blocks, so a job that does not start fails the test, not hangs it.
+	let writer = std::fs::OpenOptions::new()
+		.read(true)
+		.write(true)
+		.open(&source)?;
 	let held = || {
 		std::fs::read_dir("/proc/self/fd")
 			.unwrap()
@@ -257,7 +255,14 @@ async fn a_cancelled_generation_closes_its_files_and_can_be_requested_again() ->
 			.filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == source))
 			.count()
 	};
-	assert_eq!(held(), 2, "the job and this test hold the pipe");
+	assert!(matches!(request().await?, SidecarResult::Pending));
+	tokio::time::timeout(Duration::from_secs(30), async {
+		while held() < 2 {
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await
+	.expect("the job never opened the source");
 
 	// Asking again while the job lives does not start a second one.
 	assert!(matches!(request().await?, SidecarResult::Pending));
