@@ -1,9 +1,13 @@
-//! Locking a protected library in the real `wing-daemon`.
+//! The two locks of a library, in the real `wing-daemon`.
 //!
 //! The daemon runs as its own process, so its log files are the ones a user
 //! gets, `SIGKILL` leaves behind what a crash would, and a restart is a new
-//! process. Each case ends with a search of every file below the daemon's home,
-//! data folder and temporary folder for text that only the library knew.
+//! process.
+//!
+//! The cases that lock a protected library end with a search of every file below
+//! the daemon's home, data folder and temporary folder for text that only the
+//! library knew. The others run two daemons that see the same libraries folder:
+//! only one of them may have a library open.
 #![cfg(unix)]
 
 use std::{
@@ -41,6 +45,23 @@ struct Daemon {
 
 impl Daemon {
 	fn start(root: &Path) -> Self {
+		Self::start_with(root, |_| {})
+	}
+
+	fn start_with(root: &Path, configure: impl FnOnce(&mut Command)) -> Self {
+		let mut daemon = Self::spawn(root, configure);
+		let deadline = Instant::now() + Duration::from_secs(60);
+		while std::net::TcpStream::connect(("127.0.0.1", daemon.port)).is_err() {
+			if let Some(status) = daemon.child.try_wait().unwrap() {
+				panic!("the daemon exited with {status}");
+			}
+			assert!(Instant::now() < deadline, "the daemon never listened");
+			std::thread::sleep(Duration::from_millis(100));
+		}
+		daemon
+	}
+
+	fn spawn(root: &Path, configure: impl FnOnce(&mut Command)) -> Self {
 		let port = std::net::TcpListener::bind("127.0.0.1:0")
 			.unwrap()
 			.local_addr()
@@ -55,7 +76,8 @@ impl Daemon {
 			.append(true)
 			.open(root.join("output.log"))
 			.unwrap();
-		let child = Command::new(env!("CARGO_BIN_EXE_wing-daemon"))
+		let mut command = Command::new(env!("CARGO_BIN_EXE_wing-daemon"));
+		command
 			.arg("--data-dir")
 			.arg(root.join("data"))
 			.env("HOME", &home)
@@ -67,23 +89,14 @@ impl Daemon {
 			.env_remove("RUST_LOG")
 			.stdin(Stdio::null())
 			.stdout(output)
-			.stderr(Stdio::null())
-			.spawn()
-			.expect("wing-daemon starts");
-		let mut daemon = Self {
+			.stderr(Stdio::null());
+		configure(&mut command);
+		let child = command.spawn().expect("wing-daemon starts");
+		Self {
 			root: root.to_path_buf(),
 			port,
 			child,
-		};
-		let deadline = Instant::now() + Duration::from_secs(60);
-		while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-			if let Some(status) = daemon.child.try_wait().unwrap() {
-				panic!("the daemon exited with {status}");
-			}
-			assert!(Instant::now() < deadline, "the daemon never listened");
-			std::thread::sleep(Duration::from_millis(100));
 		}
-		daemon
 	}
 
 	fn client(&self) -> Client {
@@ -563,4 +576,189 @@ async fn a_library_without_a_password_is_not_locked() {
 		.await
 		.unwrap();
 	daemon.terminate();
+}
+
+/// Longer than any age at which a lock file ever counted as abandoned.
+const TWO_HOURS: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// Makes a file look as if nobody had written to it for two hours.
+fn backdate(path: &Path) {
+	std::fs::OpenOptions::new()
+		.write(true)
+		.open(path)
+		.unwrap()
+		.set_modified(std::time::SystemTime::now() - TWO_HOURS)
+		.unwrap();
+}
+
+/// Two homes for daemons whose libraries folder is the same, as on a shared volume.
+fn two_roots(temp: &Path) -> (PathBuf, PathBuf) {
+	let temp = temp.canonicalize().unwrap();
+	let roots = (temp.join("first"), temp.join("second"));
+	std::fs::create_dir(temp.join("libraries")).unwrap();
+	for root in [&roots.0, &roots.1] {
+		std::fs::create_dir_all(root.join("data")).unwrap();
+		std::os::unix::fs::symlink(temp.join("libraries"), root.join("data/libraries")).unwrap();
+	}
+	roots
+}
+
+impl Client {
+	/// The folder and ID of the only library, whether this daemon has it open or not.
+	async fn only_library(&self) -> (PathBuf, Uuid) {
+		let all = self
+			.call(None, "query:libraries.protection", json!({}))
+			.await
+			.unwrap();
+		assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+		(
+			all[0]["path"].as_str().unwrap().into(),
+			all[0]["library_id"].as_str().unwrap().parse().unwrap(),
+		)
+	}
+
+	async fn has_open(&self, library: Uuid) -> bool {
+		self.call(Some(library), "query:libraries.info", json!(null))
+			.await
+			.is_ok()
+	}
+}
+
+/// The second daemon finds a lock file older than any time limit.
+///
+/// Whoever opens a library treats the unfinished work in it as left by a crash.
+/// A second daemon that got in would delete what the first one is writing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_belongs_to_the_first_daemon_until_its_process_ends() {
+	let temp = tempfile::tempdir().unwrap();
+	let (root, other_root) = two_roots(temp.path());
+	let first = Daemon::start(&root);
+	let (path, id) = first.client().only_library().await;
+	let lock = path.join(".winglibrary.lock");
+	let library = path.to_str().unwrap();
+	let draft = path.join("sidecars/.generating/run-of-the-first/draft.webp");
+	std::fs::create_dir_all(draft.parent().unwrap()).unwrap();
+	std::fs::write(&draft, "half a picture").unwrap();
+	backdate(&lock);
+
+	let second = Daemon::start(&other_root);
+	let client = second.client();
+	assert!(
+		!client.has_open(id).await,
+		"the second daemon opened the library at its start"
+	);
+	let refused = client.unlock(library, None).await.unwrap_err();
+	assert!(refused.contains("already in use"), "{refused}");
+	assert!(first.client().has_open(id).await);
+	assert!(draft.exists(), "the second daemon deleted unfinished work");
+	let info: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+	assert_eq!(info["process_id"], first.child.id());
+
+	// One on the same data folder does not even start, as the secrets have a lock too.
+	let mut same_folder = Daemon::spawn(&root, |_| {});
+	let deadline = Instant::now() + Duration::from_secs(60);
+	let status = loop {
+		if let Some(status) = same_folder.child.try_wait().unwrap() {
+			break status;
+		}
+		assert!(Instant::now() < deadline, "two daemons on one data folder");
+		std::thread::sleep(Duration::from_millis(50));
+	};
+	assert!(!status.success());
+
+	// The kernel frees the library with the process, so nobody waits for a timeout.
+	first.kill();
+	assert!(lock.exists(), "a killed daemon cannot remove its lock file");
+	client.unlock(library, None).await.unwrap();
+	assert!(!draft.exists(), "work of a dead daemon stays behind");
+
+	second.kill();
+	let restarted = Daemon::start(&root);
+	assert!(restarted.client().has_open(id).await);
+	restarted.terminate();
+	assert!(!lock.exists(), "a clean stop left the lock file");
+}
+
+/// Makes every `flock` of a daemon fail as on a mount whose server keeps no locks.
+#[cfg(target_os = "linux")]
+fn without_file_locks(command: &mut Command) {
+	use std::os::unix::process::CommandExt;
+
+	let step = |code: u32, skip_if_false: u8, k: u32| libc::sock_filter {
+		code: code as u16,
+		jt: 0,
+		jf: skip_if_false,
+		k,
+	};
+	let program = [
+		// The number of the system call is the first field that the filter sees.
+		step(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
+		step(
+			libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+			1,
+			libc::SYS_flock as u32,
+		),
+		step(
+			libc::BPF_RET | libc::BPF_K,
+			0,
+			libc::SECCOMP_RET_ERRNO | libc::ENOLCK as u32,
+		),
+		step(libc::BPF_RET | libc::BPF_K, 0, libc::SECCOMP_RET_ALLOW),
+	];
+	// SAFETY: between fork and exec it only makes two system calls, on data of its own.
+	unsafe {
+		command.pre_exec(move || {
+			let filter = libc::sock_fprog {
+				len: program.len() as u16,
+				filter: program.as_ptr().cast_mut(),
+			};
+			if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+				|| libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &filter) != 0
+			{
+				return Err(std::io::Error::last_os_error());
+			}
+			Ok(())
+		});
+	}
+}
+
+/// On a filesystem without locks the file alone decides, and the log says so.
+///
+/// To a daemon that has locks, the first one looks like an older version of
+/// WingDrive: it has the library open and holds nothing in the kernel.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn without_file_locks_a_second_daemon_is_still_refused() {
+	let temp = tempfile::tempdir().unwrap();
+	let (root, other_root) = two_roots(temp.path());
+	let first = Daemon::start_with(&root, without_file_locks);
+	let (path, id) = first.client().only_library().await;
+	let lock = path.join(".winglibrary.lock");
+	backdate(&lock);
+
+	for has_locks in [false, true] {
+		let second = Daemon::start_with(&other_root, |command| {
+			if !has_locks {
+				without_file_locks(command);
+			}
+		});
+		let client = second.client();
+		assert!(!client.has_open(id).await, "opened, has_locks: {has_locks}");
+		let refused = client.unlock(path.to_str().unwrap(), None).await;
+		let refused = refused.unwrap_err();
+		assert!(refused.contains("already in use"), "{refused}");
+		second.kill();
+	}
+	assert!(first.client().has_open(id).await);
+	let info: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+	assert_eq!(info["process_id"], first.child.id());
+	assert_eq!(info["os_lock"], false);
+	let log = std::fs::read_to_string(root.join("output.log")).unwrap();
+	assert!(log.contains("has no file locks"), "nobody was warned");
+
+	first.kill();
+	let third = Daemon::start_with(&root, without_file_locks);
+	assert!(third.client().has_open(id).await);
+	third.terminate();
+	assert!(!lock.exists());
 }
