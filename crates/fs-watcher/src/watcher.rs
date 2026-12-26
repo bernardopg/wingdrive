@@ -1302,6 +1302,57 @@ mod tests {
 		watcher.stop().await.unwrap();
 	}
 
+	/// An unmount took the watches of a nested root. Releasing the root around it must not
+	/// watch the empty mount point instead: its next holder brings the watch back.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn releasing_the_outer_root_leaves_a_lost_one_alone() {
+		let watcher = FsWatcher::new(WatcherConfig::default());
+		watcher.start().await.unwrap();
+		let temp_dir = TempDir::new().unwrap();
+		let outer = temp_dir.path().join("outer");
+		let inner = outer.join("inner");
+		let other = temp_dir.path().join("other");
+		std::fs::create_dir_all(&inner).unwrap();
+		std::fs::create_dir(&other).unwrap();
+		let config =
+			|| WatchConfig::recursive().with_filters(crate::config::EventFilters::allow_all());
+		for root in [&outer, &inner, &other] {
+			watcher.watch_path(root, config()).await.unwrap();
+		}
+
+		// What the kernel and notify do when the filesystem goes away.
+		let mut os = watcher.inner.notify_watcher.write().await;
+		os.as_mut().unwrap().unwatch(&inner).unwrap();
+		drop(os);
+		watcher.inner.mark_lost(&inner).await;
+		watcher.unwatch(&outer).await.unwrap();
+
+		let mut events = watcher.subscribe();
+		std::fs::write(inner.join("stray.txt"), b"x").unwrap();
+		// The events of one watcher arrive in order, so this one ends the wait.
+		let marker = other.join("marker.txt");
+		std::fs::write(&marker, b"x").unwrap();
+		let seen = async {
+			loop {
+				let path = events.recv().await.unwrap().path;
+				assert!(!path.starts_with(&inner), "the mount point is watched");
+				if path == marker {
+					break;
+				}
+			}
+		};
+		tokio::time::timeout(Duration::from_secs(5), seen)
+			.await
+			.expect("the other root is still watched");
+
+		watcher.watch_path(&inner, config()).await.unwrap();
+		let file = inner.join("back.txt");
+		std::fs::write(&file, b"x").unwrap();
+		expect_events(&mut events, &[file]).await;
+		watcher.stop().await.unwrap();
+	}
+
 	#[tokio::test]
 	async fn test_reference_counting() {
 		let watcher = FsWatcher::new(WatcherConfig::default());
