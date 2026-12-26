@@ -1,7 +1,7 @@
 //! Volume entity
 
 use crate::infra::sync::Syncable;
-use crate::volume::types::DiskType;
+use crate::volume::{medium::ClassEvidence, types::DiskType};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -46,8 +46,12 @@ pub struct Model {
 	pub cloud_identifier: Option<String>,
 	/// Cloud service configuration (JSON) - stores region, endpoint, etc.
 	pub cloud_config: Option<String>,
-	/// Medium that detection last reported (`DiskType`); NULL when it is unknown
+	/// Medium that detection last suggested (`DiskType`); NULL when it is unknown
 	pub disk_type: Option<String>,
+	/// Confidence and signals behind `disk_type`, as the JSON of `ClassEvidence`
+	pub class_evidence: Option<String>,
+	/// Medium that the user chose, which wins over `disk_type`; NULL without a choice
+	pub user_class: Option<String>,
 	/// Digest of the hardware identity of the disk that holds the volume; NULL when it is unknown
 	pub physical_disk: Option<String>,
 }
@@ -97,6 +101,8 @@ impl Model {
 				.as_deref()
 				.map(DiskType::from_string)
 				.unwrap_or_default(),
+			class_evidence: ClassEvidence::from_stored(self.class_evidence.as_deref()),
+			user_class: self.user_class.as_deref().map(DiskType::from_string),
 			physical_disk: self.physical_disk.clone(),
 			volume_type: self.volume_type.as_deref().unwrap_or("Unknown").to_string(),
 			is_user_visible: self.is_user_visible,
@@ -340,6 +346,14 @@ impl Syncable for Model {
 				.get("disk_type")
 				.and_then(|v| v.as_str())
 				.map(String::from)),
+			class_evidence: Set(data
+				.get("class_evidence")
+				.and_then(|v| v.as_str())
+				.map(String::from)),
+			user_class: Set(data
+				.get("user_class")
+				.and_then(|v| v.as_str())
+				.map(String::from)),
 			physical_disk: Set(data
 				.get("physical_disk")
 				.and_then(|v| v.as_str())
@@ -372,6 +386,8 @@ impl Syncable for Model {
 						Column::CloudIdentifier,
 						Column::CloudConfig,
 						Column::DiskType,
+						Column::ClassEvidence,
+						Column::UserClass,
 						Column::PhysicalDisk,
 						Column::LastSeenAt,
 					])

@@ -214,6 +214,8 @@ pub async fn create_test_volume(
 		cloud_identifier: Set(None),
 		cloud_config: Set(None),
 		disk_type: Set(None),
+		class_evidence: Set(None),
+		user_class: Set(None),
 		physical_disk: Set(None),
 	};
 

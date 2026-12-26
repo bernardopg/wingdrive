@@ -79,6 +79,15 @@ impl LibraryAction for VolumeSpeedTestAction {
 				ActionError::InvalidInput(format!("Failed to save speed test results: {}", e))
 			})?;
 
+		// The measurement can change the suggested class, which the library keeps and peers read.
+		if let Err(error) = context
+			.volume_manager
+			.update_tracked_volume_state(&library, &self.input.fingerprint, &volume)
+			.await
+		{
+			tracing::debug!(%error, "The measurement of a volume is not stored");
+		}
+
 		// Update volume timestamps to match what was saved to database
 		volume.updated_at = crate::timestamp::Timestamp::now();
 

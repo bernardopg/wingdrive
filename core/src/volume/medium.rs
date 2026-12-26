@@ -1,0 +1,405 @@
+//! # Medium of a volume
+//!
+//! Detection collects [`ClassSignal`]s, the facts that a person can read, and [`conclude`] turns
+//! them into a [`DiskType`] with a [`ClassConfidence`]. Nothing else takes part, so the signals on
+//! the screen are the whole reason for the suggestion. The choice of the user is not a signal: it
+//! lives in [`Volume::user_class`](crate::domain::Volume) and wins without touching the suggestion.
+//!
+//! A disk behind a USB bridge or in a virtual machine may never have been asked what it is. The
+//! kernel then answers with a default, so an answer counts only as much as the connection allows.
+//!
+//! ## Example
+//! ```rust
+//! use wing_core::volume::{
+//! 	medium::{conclude, ClassConfidence, ClassSignal},
+//! 	DiskType,
+//! };
+//!
+//! let bridge = [ClassSignal::UsbBridge, ClassSignal::Rotational];
+//! assert_eq!(conclude(&bridge), (DiskType::Unknown, ClassConfidence::Unknown));
+//! ```
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use super::types::DiskType;
+
+/// How much the signals support the suggested class.
+#[derive(
+	Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type,
+)]
+pub enum ClassConfidence {
+	/// Nothing supports a class. The suggestion is `Unknown`.
+	#[default]
+	Unknown,
+	/// Something between WingDrive and the disk can be the one that answered.
+	Low,
+	/// The system answered, and nothing confirms that it asked the disk itself.
+	Medium,
+	/// The disk is connected directly and says what it is.
+	High,
+}
+
+impl fmt::Display for ClassConfidence {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(match self {
+			Self::Unknown => "unknown",
+			Self::Low => "low",
+			Self::Medium => "medium",
+			Self::High => "high",
+		})
+	}
+}
+
+/// One fact behind the suggested class of a volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type")]
+pub enum ClassSignal {
+	/// Filesystem of the volume. It decides nothing and helps to recognize the disk.
+	FileSystem { name: String },
+	/// Filesystem served by another computer, which does not say what holds the data.
+	NetworkMount { name: String },
+	/// Storage soldered into a phone or tablet.
+	BuiltInFlash,
+	/// Bus on which the disk answers for itself: NVMe, SATA or a card reader.
+	Transport { name: String },
+	/// Controller, possibly RAID, that answers for the disks behind it.
+	Controller { name: String },
+	/// USB bridge or stick, which often does not pass on what the disk is.
+	UsbBridge,
+	/// Disk of a virtual machine, or a file that acts as a disk.
+	VirtualDisk { name: String },
+	/// Block device served by another computer.
+	NetworkDisk { name: String },
+	/// The system does not say how the disk is connected.
+	UnknownTransport,
+	/// The system flags the disk as one without moving parts.
+	NonRotational,
+	/// The system flags the disk as rotating. Linux also does so when it does not know.
+	Rotational,
+	/// The disk itself reports that nothing in it rotates.
+	SolidState,
+	/// The disk itself reports its rotation speed.
+	RotationRate { rpm: u16 },
+	/// The disk was asked for its rotation speed and did not report one.
+	SilentDisk,
+	/// The volume spans several disks.
+	SpansDisks,
+	/// The system reports nothing about the disk.
+	NoMetadata,
+	/// Median times of the probe that the user asked for, for 4 KiB at scattered positions.
+	Probe { read_us: u32, write_us: u32 },
+}
+
+impl fmt::Display for ClassSignal {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::FileSystem { name } => write!(f, "filesystem: {name}"),
+			Self::NetworkMount { name } => {
+				write!(
+					f,
+					"network mount ({name}): the server does not name its disk"
+				)
+			}
+			Self::BuiltInFlash => write!(f, "built-in storage, which is always flash"),
+			Self::Transport { name } => write!(f, "connected by {name}"),
+			Self::Controller { name } => {
+				write!(
+					f,
+					"connected by {name}: a controller can answer for the disk"
+				)
+			}
+			Self::UsbBridge => write!(f, "connected by USB: the bridge can hide the disk"),
+			Self::VirtualDisk { name } => {
+				write!(f, "virtual disk ({name}): the real disk is hidden")
+			}
+			Self::NetworkDisk { name } => {
+				write!(
+					f,
+					"network disk ({name}): the server does not name its disk"
+				)
+			}
+			Self::UnknownTransport => write!(f, "the system does not name the connection"),
+			Self::NonRotational => write!(f, "rotational flag: off"),
+			Self::Rotational => write!(f, "rotational flag: on"),
+			Self::SolidState => write!(f, "the disk reports no moving parts"),
+			Self::RotationRate { rpm } => write!(f, "the disk reports {rpm} rpm"),
+			Self::SilentDisk => write!(f, "the disk does not report a rotation speed"),
+			Self::SpansDisks => write!(f, "the volume spans several disks"),
+			Self::NoMetadata => write!(f, "the system reports nothing about the disk"),
+			Self::Probe { read_us, write_us } => write!(
+				f,
+				"measured: {read_us} µs for a random read, {write_us} µs for a flushed write"
+			),
+		}
+	}
+}
+
+/// Why detection suggests the class of a volume.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ClassEvidence {
+	pub confidence: ClassConfidence,
+	pub signals: Vec<ClassSignal>,
+}
+
+impl ClassEvidence {
+	/// Reads what [`Self::to_stored`] wrote. A signal that a newer version added is not readable
+	/// here, and no evidence is better than a part of it.
+	pub fn from_stored(stored: Option<&str>) -> Self {
+		stored
+			.and_then(|json| serde_json::from_str(json).ok())
+			.unwrap_or_default()
+	}
+
+	/// Value for the library database, where NULL means that no signal was collected.
+	pub fn to_stored(&self) -> Option<String> {
+		(!self.signals.is_empty())
+			.then(|| serde_json::to_string(self).ok())
+			.flatten()
+	}
+
+	/// The last measurement, if the user ever asked for one.
+	pub fn probe(&self) -> Option<&ClassSignal> {
+		self.signals
+			.iter()
+			.find(|signal| matches!(signal, ClassSignal::Probe { .. }))
+	}
+}
+
+/// A head has to move for a random read this slow: half a turn takes 4.2 ms at 7200 rpm.
+const SPINNING_READ_US: u32 = 2_500;
+/// Reads this fast come from flash, or from the memory that every hard disk has.
+const FLASH_READ_US: u32 = 1_000;
+/// A hard disk waits for the platter on every flushed write, whatever its memory holds.
+const FLASH_WRITE_US: u32 = 2_000;
+
+/// The class that the signals suggest, and how much they support it.
+///
+/// `Unknown` always comes with `ClassConfidence::Unknown`, and only then.
+pub fn conclude(signals: &[ClassSignal]) -> (DiskType, ClassConfidence) {
+	use ClassConfidence::{High, Low, Medium, Unknown};
+
+	// Behind these the rotational flag is what the kernel says when nobody answers.
+	let hidden = signals
+		.iter()
+		.any(|s| matches!(s, ClassSignal::UsbBridge | ClassSignal::VirtualDisk { .. }));
+	let mut ceiling = High;
+	let mut found = None;
+	let mut measured = None;
+	for signal in signals {
+		match signal {
+			// Neither metadata nor latency says anything about a disk in another computer.
+			ClassSignal::NetworkMount { .. } | ClassSignal::NetworkDisk { .. } => {
+				return (DiskType::Unknown, Unknown)
+			}
+			ClassSignal::FileSystem { .. }
+			| ClassSignal::Transport { .. }
+			| ClassSignal::NoMetadata => {}
+			ClassSignal::Controller { .. }
+			| ClassSignal::UsbBridge
+			| ClassSignal::UnknownTransport => ceiling = ceiling.min(Medium),
+			ClassSignal::VirtualDisk { .. } | ClassSignal::SilentDisk | ClassSignal::SpansDisks => {
+				ceiling = Low
+			}
+			ClassSignal::BuiltInFlash | ClassSignal::SolidState => {
+				found = Some((DiskType::SSD, High))
+			}
+			ClassSignal::RotationRate { .. } => found = Some((DiskType::HDD, High)),
+			ClassSignal::NonRotational => {
+				found.get_or_insert((DiskType::SSD, High));
+			}
+			ClassSignal::Rotational if hidden => {}
+			ClassSignal::Rotational => {
+				found.get_or_insert((DiskType::HDD, Medium));
+			}
+			ClassSignal::Probe { read_us, write_us } => {
+				if *read_us >= SPINNING_READ_US {
+					measured = Some(DiskType::HDD);
+				} else if *read_us <= FLASH_READ_US && *write_us <= FLASH_WRITE_US {
+					measured = Some(DiskType::SSD);
+				}
+			}
+		}
+	}
+	match (found, measured) {
+		// Slow flash and a busy disk look alike, so a measurement never earns more than low.
+		(None, Some(medium)) => (medium, Low),
+		(None, None) => (DiskType::Unknown, Unknown),
+		(Some((medium, _)), Some(other)) if medium != other => (medium, Low),
+		(Some((medium, confidence)), _) => (medium, confidence.min(ceiling)),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{ClassConfidence::*, ClassSignal::*, *};
+
+	fn name(name: &str) -> String {
+		name.to_string()
+	}
+
+	#[test]
+	fn a_disk_that_answers_for_itself_gives_a_confident_class() {
+		let nvme = Transport { name: name("NVMe") };
+		let sata = Transport { name: name("SATA") };
+		assert_eq!(conclude(&[nvme, NonRotational]), (DiskType::SSD, High));
+		assert_eq!(
+			conclude(&[sata.clone(), RotationRate { rpm: 7200 }]),
+			(DiskType::HDD, High)
+		);
+		// The flag alone is also the default of the kernel.
+		assert_eq!(
+			conclude(&[sata.clone(), Rotational]),
+			(DiskType::HDD, Medium)
+		);
+		assert_eq!(
+			conclude(&[sata, Rotational, SilentDisk]),
+			(DiskType::HDD, Low)
+		);
+		assert_eq!(conclude(&[BuiltInFlash]), (DiskType::SSD, High));
+	}
+
+	#[test]
+	fn whatever_stands_before_the_disk_limits_the_confidence() {
+		let raid = Controller { name: name("SCSI") };
+		let qemu = VirtualDisk { name: name("QEMU") };
+		for (signals, expected) in [
+			(vec![UsbBridge, Rotational], (DiskType::Unknown, Unknown)),
+			(vec![UsbBridge, NonRotational], (DiskType::SSD, Medium)),
+			(
+				vec![UsbBridge, RotationRate { rpm: 5400 }],
+				(DiskType::HDD, Medium),
+			),
+			(vec![qemu.clone(), Rotational], (DiskType::Unknown, Unknown)),
+			(vec![qemu, SolidState], (DiskType::SSD, Low)),
+			(vec![raid, NonRotational], (DiskType::SSD, Medium)),
+			(
+				vec![UnknownTransport, NonRotational],
+				(DiskType::SSD, Medium),
+			),
+			(
+				vec![UnknownTransport, NonRotational, SpansDisks],
+				(DiskType::SSD, Low),
+			),
+			(vec![NoMetadata], (DiskType::Unknown, Unknown)),
+			(vec![], (DiskType::Unknown, Unknown)),
+		] {
+			assert_eq!(conclude(&signals), expected, "{signals:?}");
+		}
+	}
+
+	#[test]
+	fn a_disk_in_another_computer_stays_unknown_whatever_was_measured() {
+		let fast = Probe {
+			read_us: 200,
+			write_us: 300,
+		};
+		for remote in [
+			NetworkMount { name: name("nfs4") },
+			NetworkDisk {
+				name: name("iSCSI"),
+			},
+		] {
+			assert_eq!(
+				conclude(&[remote, NonRotational, fast.clone()]),
+				(DiskType::Unknown, Unknown)
+			);
+		}
+	}
+
+	#[test]
+	fn a_measurement_fills_a_gap_but_never_earns_confidence() {
+		let probe = |read_us, write_us| Probe { read_us, write_us };
+		let bridge = |probe| conclude(&[UsbBridge, Rotational, probe]);
+		assert_eq!(bridge(probe(9_000, 12_000)), (DiskType::HDD, Low));
+		assert_eq!(bridge(probe(200, 400)), (DiskType::SSD, Low));
+		// The memory of a hard disk answers fast too, but the flushed write gives it away.
+		assert_eq!(bridge(probe(200, 11_000)), (DiskType::Unknown, Unknown));
+		assert_eq!(bridge(probe(1_800, 400)), (DiskType::Unknown, Unknown));
+
+		let nvme = Transport { name: name("NVMe") };
+		let known = |probe| conclude(&[nvme.clone(), NonRotational, probe]);
+		assert_eq!(known(probe(100, 100)), (DiskType::SSD, High));
+		assert_eq!(known(probe(1_800, 100)), (DiskType::SSD, High));
+		// It can weaken what the system says, not replace it.
+		assert_eq!(known(probe(9_000, 100)), (DiskType::SSD, Low));
+	}
+
+	#[test]
+	fn evidence_survives_the_database_and_unreadable_evidence_is_none() {
+		let evidence = ClassEvidence {
+			confidence: Low,
+			signals: vec![
+				FileSystem {
+					name: name("exFAT"),
+				},
+				UsbBridge,
+				Probe {
+					read_us: 9_000,
+					write_us: 1,
+				},
+			],
+		};
+		let stored = evidence.to_stored().unwrap();
+		assert_eq!(ClassEvidence::from_stored(Some(&stored)), evidence);
+		assert!(evidence.probe().is_some());
+		assert_eq!(ClassEvidence::default().to_stored(), None);
+		for unreadable in [
+			None,
+			Some(""),
+			Some(r#"{"confidence":"High","signals":[{"type":"Telepathy"}]}"#),
+		] {
+			assert_eq!(
+				ClassEvidence::from_stored(unreadable),
+				ClassEvidence::default()
+			);
+		}
+	}
+
+	#[test]
+	fn every_signal_reads_as_a_sentence_of_its_own() {
+		let named: [fn(String) -> ClassSignal; 6] = [
+			|name| FileSystem { name },
+			|name| NetworkMount { name },
+			|name| Transport { name },
+			|name| Controller { name },
+			|name| VirtualDisk { name },
+			|name| NetworkDisk { name },
+		];
+		let mut texts: Vec<String> = named
+			.iter()
+			.map(|signal| signal(name("xyz")).to_string())
+			.collect();
+		assert!(texts.iter().all(|text| text.contains("xyz")), "{texts:?}");
+		texts.extend(
+			[
+				BuiltInFlash,
+				UsbBridge,
+				UnknownTransport,
+				NonRotational,
+				Rotational,
+				SolidState,
+				SilentDisk,
+				SpansDisks,
+				NoMetadata,
+				RotationRate { rpm: 5400 },
+				Probe {
+					read_us: 1,
+					write_us: 2,
+				},
+			]
+			.iter()
+			.map(ToString::to_string),
+		);
+		let count = texts.len();
+		texts.sort();
+		texts.dedup();
+		assert_eq!(texts.len(), count);
+		assert_eq!(
+			[Unknown, Low, Medium, High].map(|c| c.to_string()),
+			["unknown", "low", "medium", "high"]
+		);
+	}
+}

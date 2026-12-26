@@ -3,7 +3,8 @@
 use crate::volume::{
 	classification::{get_classifier, VolumeDetectionInfo},
 	error::{VolumeError, VolumeResult},
-	types::{DiskType, FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
+	medium::{conclude, ClassEvidence, ClassSignal},
+	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
 	utils,
 };
 use std::path::PathBuf;
@@ -82,7 +83,9 @@ pub async fn detect_non_apfs_volumes(
 					MountType::System
 				};
 
-				let disk_type = detect_disk_type(&mount_path).unwrap_or(DiskType::Unknown);
+				let signals = detect_class_signals(filesystem, &mount_path);
+				let (disk_type, confidence) = conclude(&signals);
+				let is_read_only = utils::is_read_only_mount(&mount_path);
 				let file_system = detect_filesystem(&mount_path)
 					.unwrap_or(FileSystem::Other("Unknown".to_string()));
 
@@ -139,12 +142,17 @@ pub async fn detect_non_apfs_volumes(
 					volume_type,
 					mount_type,
 					disk_type,
+					class_evidence: ClassEvidence {
+						confidence,
+						signals,
+					},
+					user_class: None,
 					// diskutil numbers disks in the order they appear, which names no disk for long.
 					physical_disk: None,
 					file_system,
 					total_capacity: total_bytes,
 					available_space: available_bytes,
-					is_read_only: false,
+					is_read_only,
 					is_mounted: true,
 					hardware_id: Some(filesystem.to_string()),
 					backend: None,
@@ -217,18 +225,26 @@ fn extract_volume_name(mount_path: &PathBuf) -> String {
 	}
 }
 
-/// Detect disk type (SSD vs HDD) using diskutil
-fn detect_disk_type(mount_point: &PathBuf) -> VolumeResult<DiskType> {
-	// Try to detect SSD vs HDD using diskutil
+/// What `diskutil` says about the disk behind a mounted filesystem.
+fn detect_class_signals(filesystem: &str, mount_point: &PathBuf) -> Vec<ClassSignal> {
+	// df names a share as //user@nas/share and an export as nas:/export.
+	for (is_remote, name) in [
+		(filesystem.starts_with("//"), "smbfs"),
+		(filesystem.contains(":/"), "nfs"),
+	] {
+		if is_remote {
+			return vec![ClassSignal::NetworkMount { name: name.into() }];
+		}
+	}
 	let output = Command::new("diskutil")
 		.args(["info", mount_point.to_str().unwrap_or("/")])
 		.output();
 
 	match output {
-		Ok(output) if output.status.success() => Ok(utils::parse_diskutil_medium(
-			&String::from_utf8_lossy(&output.stdout),
-		)),
-		_ => Ok(DiskType::Unknown),
+		Ok(output) if output.status.success() => {
+			utils::parse_diskutil_signals(&String::from_utf8_lossy(&output.stdout))
+		}
+		_ => vec![ClassSignal::NoMetadata],
 	}
 }
 

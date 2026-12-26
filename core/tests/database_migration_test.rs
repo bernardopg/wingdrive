@@ -287,6 +287,12 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 		volumes.iter().all(|row| row.physical_disk.is_none()),
 		"an existing library has no evidence of which disk holds a volume"
 	);
+	assert!(
+		volumes
+			.iter()
+			.all(|row| row.class_evidence.is_none() && row.user_class.is_none()),
+		"nobody chose a class yet, and nothing supports one"
+	);
 	let locations = location::Entity::find().all(db.conn()).await.unwrap();
 	assert_eq!(
 		locations
@@ -303,7 +309,9 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 
 	revert(&db, "m20261226_000001_add_storage_classes").await;
 	let schema = SchemaManager::new(db.conn());
-	assert!(!schema.has_column("volumes", "disk_type").await.unwrap());
+	for column in ["disk_type", "class_evidence", "user_class"] {
+		assert!(!schema.has_column("volumes", column).await.unwrap());
+	}
 	assert_eq!(rows_as_text(&db).await, before);
 }
 

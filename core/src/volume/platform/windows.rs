@@ -6,7 +6,8 @@
 use crate::volume::{
 	classification::{get_classifier, VolumeDetectionInfo},
 	error::{VolumeError, VolumeResult},
-	types::{DiskType, FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
+	medium::ClassSignal,
+	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
 	utils,
 };
 use std::path::PathBuf;
@@ -56,11 +57,7 @@ pub async fn detect_volumes(
 
 			let file_system = utils::parse_filesystem_type(&fs_name);
 			let mount_type = determine_mount_type_windows(&mount_point);
-			let disk_type = match disk.kind() {
-				sysinfo::DiskKind::SSD => DiskType::SSD,
-				sysinfo::DiskKind::HDD => DiskType::HDD,
-				_ => DiskType::Unknown,
-			};
+			let class_signals = class_signals(&fs_name, is_removable, disk.kind());
 
 			let volume_type =
 				classify_volume(&mount_point, &file_system, &name, is_removable, total_space);
@@ -87,11 +84,11 @@ pub async fn detect_volumes(
 
 			volume.mount_type = mount_type;
 			volume.volume_type = volume_type;
-			volume.disk_type = disk_type;
+			volume.set_class_signals(class_signals);
 			volume.file_system = file_system;
 			volume.total_capacity = total_space;
 			volume.available_space = available_space;
-			volume.is_read_only = false;
+			volume.is_read_only = disk.is_read_only();
 
 			if should_include_volume(&volume, &config) {
 				debug!(
@@ -108,6 +105,31 @@ pub async fn detect_volumes(
 	})
 	.await
 	.map_err(|e| VolumeError::platform(format!("Task join error: {}", e)))?
+}
+
+/// What Windows says about the disk behind a volume.
+///
+/// A USB enclosure with a hard disk counts as a fixed drive, and sysinfo does not report the
+/// bus, so only a removable drive is known to be behind a bridge.
+fn class_signals(
+	file_system: &str,
+	is_removable: bool,
+	kind: sysinfo::DiskKind,
+) -> Vec<ClassSignal> {
+	vec![
+		ClassSignal::FileSystem {
+			name: file_system.to_string(),
+		},
+		match is_removable {
+			true => ClassSignal::UsbBridge,
+			false => ClassSignal::UnknownTransport,
+		},
+		match kind {
+			sysinfo::DiskKind::SSD => ClassSignal::NonRotational,
+			sysinfo::DiskKind::HDD => ClassSignal::Rotational,
+			_ => ClassSignal::NoMetadata,
+		},
+	]
 }
 
 /// Classify a volume using the platform-specific classifier

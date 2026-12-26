@@ -4,6 +4,7 @@
 //! with database tracking and user preferences. Supports local, network, and cloud volumes.
 
 use crate::domain::resource::Identifiable;
+use crate::volume::medium::{conclude, ClassEvidence, ClassSignal};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -224,8 +225,12 @@ pub struct TrackedVolume {
 	pub is_removable: Option<bool>,
 	pub is_network_drive: Option<bool>,
 	pub device_model: Option<String>,
-	/// Medium reported while the volume was last connected
+	/// Medium suggested while the volume was last connected
 	pub disk_type: DiskType,
+	/// Confidence and signals behind `disk_type`
+	pub class_evidence: ClassEvidence,
+	/// Medium that the user chose
+	pub user_class: Option<DiskType>,
 	/// Disk that held the volume while it was last connected
 	pub physical_disk: Option<String>,
 	pub volume_type: String,
@@ -284,11 +289,6 @@ impl Default for VolumeDetectionConfig {
 	}
 }
 
-/// Helper function to skip serializing Unknown disk types
-fn is_unknown_disk_type(disk_type: &DiskType) -> bool {
-	matches!(disk_type, DiskType::Unknown)
-}
-
 /// Helper function to skip serializing Unknown volume types
 fn is_unknown_volume_type(volume_type: &VolumeType) -> bool {
 	matches!(volume_type, VolumeType::Unknown)
@@ -333,9 +333,20 @@ pub struct Volume {
 	/// Mount type classification
 	pub mount_type: MountType,
 
-	/// Disk type (SSD, HDD, etc.)
-	#[serde(default, skip_serializing_if = "is_unknown_disk_type")]
+	/// Disk type that detection suggests. `user_class` wins over it when there is one.
+	///
+	/// Always sent, like `user_class`: clients merge an update into the volume that they show, so
+	/// a missing field would leave the old value there.
+	#[serde(default)]
 	pub disk_type: DiskType,
+
+	/// Why detection suggests `disk_type`, and how sure it is.
+	#[serde(default)]
+	pub class_evidence: ClassEvidence,
+
+	/// Disk type that the user chose for this volume.
+	#[serde(default)]
+	pub user_class: Option<DiskType>,
 
 	/// Digest that names the physical disk holding this volume.
 	///
@@ -532,13 +543,14 @@ impl MountType {
 	}
 }
 
-/// Physical class of a volume: the medium that detection reported.
+/// Physical class of a volume: the medium that holds its data.
 ///
 /// It says nothing about what the user wants from the data, which is
 /// [`LogicalClass`](crate::domain::location::LogicalClass) on a location. A medium the
 /// platform does not report stays `Unknown`, because later decisions about where data may
 /// live cannot tell a guess from a fact. Provider storage also stays `Unknown`:
-/// `VolumeType::Cloud` already identifies it, and its medium is not visible.
+/// `VolumeType::Cloud` already identifies it, and its medium is not visible. The user can
+/// choose a class for any volume, see [`Volume::class`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Type)]
 pub enum DiskType {
 	/// Solid State Drive
@@ -701,6 +713,8 @@ impl Volume {
 			volume_type: VolumeType::Unknown,
 			mount_type: MountType::System,
 			disk_type: DiskType::Unknown,
+			class_evidence: ClassEvidence::default(),
+			user_class: None,
 			physical_disk: None,
 			file_system: FileSystem::Other("Unknown".to_string()),
 			total_capacity: 0,
@@ -732,6 +746,29 @@ impl Volume {
 			error_message: None,
 			supports_block_cloning: false,
 		}
+	}
+
+	/// Medium of the volume: what the user chose, or else what detection suggests.
+	pub fn class(&self) -> &DiskType {
+		self.user_class.as_ref().unwrap_or(&self.disk_type)
+	}
+
+	/// Replace the signals behind the suggested medium, and the suggestion with them.
+	pub fn set_class_signals(&mut self, signals: Vec<ClassSignal>) {
+		let (disk_type, confidence) = conclude(&signals);
+		self.disk_type = disk_type;
+		self.class_evidence = ClassEvidence {
+			confidence,
+			signals,
+		};
+	}
+
+	/// Weigh a new measurement in place of the previous one.
+	pub fn set_probe(&mut self, probe: ClassSignal) {
+		let mut signals = std::mem::take(&mut self.class_evidence.signals);
+		signals.retain(|signal| !matches!(signal, ClassSignal::Probe { .. }));
+		signals.push(probe);
+		self.set_class_signals(signals);
 	}
 
 	/// Mark volume as tracked
@@ -863,7 +900,7 @@ impl Volume {
 
 	/// Get the optimal chunk size for copying to/from this volume
 	pub fn optimal_chunk_size(&self) -> usize {
-		match self.disk_type {
+		match self.class() {
 			DiskType::SSD => 1024 * 1024, // 1MB for SSDs
 			DiskType::HDD => 256 * 1024,  // 256KB for HDDs
 			_ => 64 * 1024,               // 64KB default
@@ -972,6 +1009,8 @@ impl TrackedVolume {
 			},
 			mount_type: MountType::External,
 			disk_type: self.disk_type.clone(),
+			class_evidence: self.class_evidence.clone(),
+			user_class: self.user_class.clone(),
 			physical_disk: self.physical_disk.clone(),
 			file_system: FileSystem::from_string(
 				&self
@@ -1073,6 +1112,7 @@ impl std::fmt::Display for FileSystem {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::volume::medium::ClassConfidence;
 	use std::path::PathBuf;
 
 	#[test]
@@ -1322,6 +1362,11 @@ mod tests {
 				is_network_drive: None,
 				device_model: Some("Portable SSD".into()),
 				disk_type: DiskType::SSD,
+				class_evidence: ClassEvidence {
+					confidence: ClassConfidence::Medium,
+					signals: vec![ClassSignal::UsbBridge, ClassSignal::NonRotational],
+				},
+				user_class: Some(DiskType::HDD),
 				physical_disk: Some("disk-a".into()),
 				volume_type: kind.to_string(),
 				is_user_visible: None,
@@ -1332,6 +1377,8 @@ mod tests {
 			};
 			let offline = tracked.to_offline_volume();
 			assert_eq!(offline.disk_type, DiskType::SSD);
+			assert_eq!(offline.class_evidence, tracked.class_evidence);
+			assert_eq!(offline.class(), &DiskType::HDD);
 			assert_eq!(offline.physical_disk.as_deref(), Some("disk-a"));
 			assert_eq!(offline.volume_type, kind);
 			assert_eq!(offline.name, "Unknown");
@@ -1407,10 +1454,42 @@ mod tests {
 		assert_eq!(volume.optimal_chunk_size(), 256 * 1024);
 		volume.disk_type = DiskType::Network;
 		assert_eq!(volume.optimal_chunk_size(), 64 * 1024);
+		volume.user_class = Some(DiskType::SSD);
+		assert_eq!(volume.optimal_chunk_size(), 1024 * 1024);
 		volume.file_system = FileSystem::ZFS;
 		assert!(volume.supports_fast_copy());
 		volume.file_system = FileSystem::Ext4;
 		assert!(!volume.supports_fast_copy());
+	}
+
+	#[test]
+	fn a_choice_and_a_measurement_change_the_class_and_can_be_taken_back() {
+		let mut volume = sample_volume();
+		volume.set_class_signals(vec![ClassSignal::UsbBridge, ClassSignal::Rotational]);
+		assert_eq!(volume.class(), &DiskType::Unknown);
+
+		volume.user_class = Some(DiskType::SSD);
+		volume.set_probe(ClassSignal::Probe {
+			read_us: 9_000,
+			write_us: 12_000,
+		});
+		assert_eq!(volume.disk_type, DiskType::HDD);
+		assert_eq!(volume.class(), &DiskType::SSD, "the user wins");
+		volume.user_class = None;
+		assert_eq!(volume.class(), &DiskType::HDD);
+
+		// The second measurement replaces the first one, with everything that it suggested.
+		volume.set_probe(ClassSignal::Probe {
+			read_us: 1_500,
+			write_us: 1_500,
+		});
+		assert_eq!(volume.class(), &DiskType::Unknown);
+		assert_eq!(volume.class_evidence.signals.len(), 3);
+
+		// A client keeps the old value of a field that an update leaves out.
+		let sent = serde_json::to_value(&volume).unwrap();
+		assert_eq!(sent["disk_type"], "Unknown");
+		assert!(sent["user_class"].is_null() && sent.get("user_class").is_some());
 	}
 
 	#[test]

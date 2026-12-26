@@ -3,7 +3,8 @@
 use crate::volume::{
 	classification::{get_classifier, VolumeDetectionInfo},
 	error::{VolumeError, VolumeResult},
-	types::{DiskType, FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
+	medium::ClassSignal,
+	types::{FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint},
 	utils,
 };
 use std::path::PathBuf;
@@ -120,7 +121,6 @@ fn parse_df_line(
 	};
 
 	let mount_type = determine_mount_type(mount_point, filesystem_device);
-	let disk_type = detect_disk_type_linux(filesystem_device)?;
 	let physical_disk = detect_physical_disk(filesystem_device);
 	let file_system = utils::parse_filesystem_type(filesystem_type);
 	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
@@ -167,12 +167,12 @@ fn parse_df_line(
 
 	volume.mount_type = mount_type;
 	volume.volume_type = volume_type;
-	volume.disk_type = disk_type;
+	volume.set_class_signals(detect_class_signals(filesystem_device, filesystem_type));
 	volume.physical_disk = physical_disk;
 	volume.file_system = file_system;
 	volume.total_capacity = total_bytes;
 	volume.available_space = available_bytes;
-	volume.is_read_only = false;
+	volume.is_read_only = utils::is_read_only_mount(&volume.mount_point);
 	volume.hardware_id = Some(filesystem_device.to_string());
 	volume.is_user_visible = is_user_visible;
 	volume.auto_track_eligible = auto_track_eligible;
@@ -227,43 +227,106 @@ fn classify_volume(
 	classifier.classify(&detection_info)
 }
 
-/// Detect disk type (SSD vs HDD) using Linux /sys filesystem
-fn detect_disk_type_linux(device: &str) -> VolumeResult<DiskType> {
-	Ok(detect_disk_type_in(
-		std::path::Path::new("/sys/block"),
-		device,
-	))
+/// What the system says about the disk behind a mounted device.
+fn detect_class_signals(device: &str, filesystem_type: &str) -> Vec<ClassSignal> {
+	if device.starts_with("//") || utils::is_network_filesystem(filesystem_type) {
+		return vec![ClassSignal::NetworkMount {
+			name: filesystem_type.to_string(),
+		}];
+	}
+	// /dev/mapper/home and /dev/disk/by-uuid/... are links to the device sysfs knows.
+	let path = std::fs::canonicalize(device).unwrap_or_else(|_| device.into());
+	let name = path
+		.strip_prefix("/dev")
+		.ok()
+		.and_then(|name| name.to_str());
+	let mut signals = vec![ClassSignal::FileSystem {
+		name: filesystem_type.to_string(),
+	}];
+	signals.extend(match name {
+		Some(name) => class_signals_in(std::path::Path::new("/sys"), name),
+		None => vec![ClassSignal::NoMetadata],
+	});
+	signals
 }
 
-/// Read `<sys_block>/<disk>/queue/rotational` for the disk that holds `device`.
-///
-/// Whole disks (`nvme0n1`, `md0`, `dm-0`) have their own entry, so the device name is
-/// tried before the parent disk of a partition.
-fn detect_disk_type_in(sys_block: &std::path::Path, device: &str) -> DiskType {
-	let Some(device_name) = device.strip_prefix("/dev/") else {
-		return DiskType::Unknown;
+fn class_signals_in(sys: &std::path::Path, device_name: &str) -> Vec<ClassSignal> {
+	let class_block = sys.join("class/block");
+	let single = backing_disk(&class_block, device_name);
+	let spans_disks = single.is_none() || spans_btrfs_devices(sys, device_name);
+	// The kernel summarizes the disks of an array on the array itself.
+	let Some(disk) = single.or_else(|| class_block.join(device_name).canonicalize().ok()) else {
+		return vec![ClassSignal::NoMetadata];
 	};
 
-	for name in [device_name, parent_block_device(device_name)] {
-		let rotational_path = sys_block.join(name).join("queue").join("rotational");
-		if let Ok(contents) = std::fs::read_to_string(rotational_path) {
-			return match contents.trim() {
-				"0" => DiskType::SSD,
-				// 1 is also what the kernel answers when it does not know. USB bridges, virtual
-				// machines and disk images hide their medium, so there it proves nothing.
-				"1" if ["usb", "virtio", "loop"]
-					.iter()
-					.any(|kind| sysfs_path_has(&sys_block.join(name), kind)) =>
-				{
-					DiskType::Unknown
-				}
-				"1" => DiskType::HDD,
-				_ => DiskType::Unknown,
-			};
-		}
-	}
+	let bus = bus_signal(&disk);
+	let rate = rotation_rate(&disk);
+	let answer = match rate {
+		Some(1) => ClassSignal::SolidState,
+		Some(rpm) if rpm > 0x400 => ClassSignal::RotationRate { rpm },
+		_ => match attribute(&disk.join("queue/rotational")).as_deref() {
+			Some("0") => ClassSignal::NonRotational,
+			Some("1") => ClassSignal::Rotational,
+			_ => ClassSignal::NoMetadata,
+		},
+	};
+	let silent = rate == Some(0) && answer == ClassSignal::Rotational;
+	let bus = bus.or((answer != ClassSignal::NoMetadata).then_some(ClassSignal::UnknownTransport));
+	bus.into_iter()
+		.chain([answer])
+		.chain(silent.then_some(ClassSignal::SilentDisk))
+		.chain(spans_disks.then_some(ClassSignal::SpansDisks))
+		.collect()
+}
 
-	DiskType::Unknown
+/// How a disk is connected, which decides whether its answers are its own.
+fn bus_signal(disk: &std::path::Path) -> Option<ClassSignal> {
+	let device = disk.file_name()?.to_str()?;
+	let is = |prefix: &str| device.starts_with(prefix);
+	let on = |bus: &str| sysfs_path_has(disk, bus);
+
+	let hypervisor = virtual_disk_name(disk)
+		.or_else(|| on("virtio").then(|| "virtio".into()))
+		.or_else(|| is("loop").then(|| "loop".into()));
+	if let Some(name) = hypervisor {
+		return Some(ClassSignal::VirtualDisk { name });
+	}
+	let remote = [
+		(on("session"), "iSCSI"),
+		(is("nbd"), "NBD"),
+		(is("rbd"), "RBD"),
+		(
+			disk.iter().any(|part| part == "nvme-fabrics"),
+			"NVMe over Fabrics",
+		),
+	];
+	if let Some((_, name)) = remote.into_iter().find(|(found, _)| *found) {
+		return Some(ClassSignal::NetworkDisk { name: name.into() });
+	}
+	if on("usb") {
+		return Some(ClassSignal::UsbBridge);
+	}
+	let direct = [
+		(is("nvme"), "NVMe"),
+		(is("mmcblk"), "MMC"),
+		(on("ata"), "SATA"),
+	];
+	if let Some((_, name)) = direct.into_iter().find(|(found, _)| *found) {
+		return Some(ClassSignal::Transport { name: name.into() });
+	}
+	on("host").then(|| ClassSignal::Controller {
+		name: "SCSI".into(),
+	})
+}
+
+/// Rotation speed from the page where a SCSI or SATA disk describes itself: 0 when it reports
+/// none, 1 without moving parts, and rpm above 0x400. The kernel does not ask most USB sticks,
+/// and older kernels do not show the page.
+fn rotation_rate(disk: &std::path::Path) -> Option<u16> {
+	match std::fs::read(disk.join("device/vpd_pgb1")).ok()?[..] {
+		[_, 0xb1, _, _, high, low, ..] => Some(u16::from_be_bytes([high, low])),
+		_ => None,
+	}
 }
 
 /// Name of the disk that holds a partition: `sda1` -> `sda`, `nvme0n1p2` -> `nvme0n1`.
@@ -342,30 +405,40 @@ fn backing_disk(class_block: &std::path::Path, device_name: &str) -> Option<Path
 	None
 }
 
+/// Text of a sysfs attribute with its padding collapsed, or `None` when it is empty.
+fn attribute(path: &std::path::Path) -> Option<String> {
+	let value = String::from_utf8_lossy(&std::fs::read(path).ok()?)
+		.replace('\0', " ")
+		.split_whitespace()
+		.collect::<Vec<_>>()
+		.join(" ");
+	(!value.is_empty()).then_some(value)
+}
+
+/// Name of a disk that a hypervisor emulates.
+fn virtual_disk_name(disk: &std::path::Path) -> Option<String> {
+	let maker = ["vendor", "model"]
+		.iter()
+		.filter_map(|name| attribute(&disk.join("device").join(name)))
+		.collect::<Vec<_>>()
+		.join(" ");
+	["QEMU", "VBOX", "VMWARE", "VIRTUAL"]
+		.iter()
+		.any(|name| maker.to_uppercase().contains(name))
+		.then_some(maker)
+}
+
 /// Serial number of a disk with the bus that reported it.
 fn disk_hardware_id(disk: &std::path::Path) -> Option<String> {
 	// Two network block devices, or two virtual disks, can be files on one physical disk.
 	if sysfs_path_has(disk, "session") {
 		return None;
 	}
-	let read = |path: &std::path::Path| {
-		let value = String::from_utf8_lossy(&std::fs::read(path).ok()?)
-			.replace('\0', " ")
-			.split_whitespace()
-			.collect::<Vec<_>>()
-			.join(" ");
-		(!value.is_empty()).then_some(value)
-	};
-	let device = |attribute: &str| read(&disk.join("device").join(attribute));
-
-	let model = device("model").unwrap_or_default();
-	let maker = format!("{} {model}", device("vendor").unwrap_or_default()).to_uppercase();
-	if ["QEMU", "VBOX", "VMWARE", "VIRTUAL"]
-		.iter()
-		.any(|name| maker.contains(name))
-	{
+	let device = |name: &str| attribute(&disk.join("device").join(name));
+	if virtual_disk_name(disk).is_some() {
 		return None;
 	}
+	let model = device("model").unwrap_or_default();
 
 	if let Some(cid) = device("cid") {
 		return Some(format!("mmc:{cid}"));
@@ -382,7 +455,7 @@ fn disk_hardware_id(disk: &std::path::Path) -> Option<String> {
 	let path = disk.canonicalize().ok()?;
 	let usb = path.ancestors().find(|p| p.join("idVendor").exists())?;
 	let [vendor, product, serial] =
-		["idVendor", "idProduct", "serial"].map(|attribute| read(&usb.join(attribute)));
+		["idVendor", "idProduct", "serial"].map(|name| attribute(&usb.join(name)));
 	Some(format!("usb:{}:{}:{}", vendor?, product?, serial?))
 }
 
@@ -511,7 +584,6 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 	};
 
 	let mount_type = determine_mount_type(&mount.mount_point, &mount.device);
-	let disk_type = detect_disk_type_linux(&mount.device)?;
 	let physical_disk = detect_physical_disk(&mount.device);
 	let volume_type = if mount_type == MountType::System && mount_path.starts_with("/mnt") {
 		crate::volume::types::VolumeType::Secondary
@@ -554,12 +626,12 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 
 	volume.mount_type = mount_type;
 	volume.volume_type = volume_type;
-	volume.disk_type = disk_type;
+	volume.set_class_signals(detect_class_signals(&mount.device, &mount.filesystem_type));
 	volume.physical_disk = physical_disk;
 	volume.file_system = file_system;
 	volume.total_capacity = mount.total_bytes;
 	volume.available_space = mount.available_bytes;
-	volume.is_read_only = false;
+	volume.is_read_only = utils::is_read_only_mount(&volume.mount_point);
 	volume.hardware_id = Some(mount.device);
 	volume.is_user_visible = is_user_visible;
 	volume.auto_track_eligible = auto_track_eligible;
@@ -570,7 +642,10 @@ pub fn create_volume_from_mount(mount: MountInfo, device_id: Uuid) -> VolumeResu
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::volume::types::VolumeType;
+	use crate::volume::{
+		medium::{conclude, ClassConfidence},
+		types::{DiskType, VolumeType},
+	};
 	use std::path::Path;
 
 	fn config(include_system: bool, include_virtual: bool) -> VolumeDetectionConfig {
@@ -713,58 +788,6 @@ mod tests {
 		}
 	}
 
-	#[test]
-	fn disk_type_reads_the_rotational_flag_of_the_parent_disk() {
-		let sys = tempfile::tempdir().unwrap();
-		for (disk, flag) in [("sda", "1"), ("nvme0n1", "0"), ("mmcblk0", "x")] {
-			let queue = sys.path().join(disk).join("queue");
-			std::fs::create_dir_all(&queue).unwrap();
-			std::fs::write(queue.join("rotational"), format!("{flag}\n")).unwrap();
-		}
-		let cases = [
-			("/dev/sda1", DiskType::HDD),
-			("/dev/sda", DiskType::HDD),
-			// Regression: NVMe partitions looked up "nvme0n1p" and found nothing.
-			("/dev/nvme0n1p2", DiskType::SSD),
-			("/dev/nvme0n1", DiskType::SSD),
-			("/dev/mmcblk0p1", DiskType::Unknown),
-			("/dev/sdz1", DiskType::Unknown),
-			("tmpfs", DiskType::Unknown),
-		];
-		for (device, expected) in cases {
-			assert_eq!(
-				detect_disk_type_in(sys.path(), device),
-				expected,
-				"{device}"
-			);
-		}
-		assert!(detect_disk_type_linux("/dev/wing-test-none1").is_ok());
-	}
-
-	#[test]
-	fn a_disk_that_hides_its_medium_is_only_classified_by_a_positive_answer() {
-		let sys = tempfile::tempdir().unwrap();
-		let block = sys.path().join("block");
-		std::fs::create_dir(&block).unwrap();
-		for (parent, disk, flag) in [
-			("usb2/2-1", "sdb", "1"),
-			("usb2/2-2", "sdc", "0"),
-			("virtio1/block", "vda", "1"),
-			("virtual/block", "loop3", "1"),
-			("ata1/block", "sda", "1"),
-		] {
-			let device = sys.path().join("devices").join(parent).join(disk);
-			std::fs::create_dir_all(device.join("queue")).unwrap();
-			std::fs::write(device.join("queue/rotational"), flag).unwrap();
-			std::os::unix::fs::symlink(&device, block.join(disk)).unwrap();
-		}
-		assert_eq!(detect_disk_type_in(&block, "/dev/sdb1"), DiskType::Unknown);
-		assert_eq!(detect_disk_type_in(&block, "/dev/sdc1"), DiskType::SSD);
-		assert_eq!(detect_disk_type_in(&block, "/dev/vda1"), DiskType::Unknown);
-		assert_eq!(detect_disk_type_in(&block, "/dev/loop3"), DiskType::Unknown);
-		assert_eq!(detect_disk_type_in(&block, "/dev/sda1"), DiskType::HDD);
-	}
-
 	/// A sysfs tree with the block devices of several computers.
 	struct FakeSys(tempfile::TempDir);
 
@@ -826,6 +849,187 @@ mod tests {
 		fn id(&self, name: &str) -> Option<String> {
 			physical_disk_in(self.0.path(), name)
 		}
+
+		fn rotational(&self, bus: &str, name: &str, flag: &str) {
+			let path = format!("{bus}/block/{name}/queue/rotational");
+			self.write(&path, format!("{flag}\n").as_bytes());
+		}
+
+		/// The page where the disk states its rotation speed.
+		fn rotation_page(&self, bus: &str, name: &str, rate: u16) {
+			let [high, low] = rate.to_be_bytes();
+			let path = format!("{bus}/block/{name}/device/vpd_pgb1");
+			self.write(&path, &[0, 0xb1, 0, 0x3c, high, low, 0, 0]);
+		}
+
+		fn class(&self, name: &str) -> (DiskType, ClassConfidence) {
+			conclude(&class_signals_in(self.0.path(), name))
+		}
+	}
+
+	#[test]
+	fn the_class_reads_the_rotational_flag_of_the_disk_that_holds_the_partition() {
+		let sys = FakeSys::new();
+		for (bus, disk, partition, flag) in [
+			("ata1", "sda", "sda1", "1"),
+			("nvme0", "nvme0n1", "nvme0n1p2", "0"),
+			("mmc0", "mmcblk0", "mmcblk0p1", "x"),
+		] {
+			sys.disk(bus, disk, &[]);
+			sys.partition(bus, disk, partition);
+			sys.rotational(bus, disk, flag);
+		}
+		let hdd = (DiskType::HDD, ClassConfidence::Medium);
+		let ssd = (DiskType::SSD, ClassConfidence::High);
+		let unknown = (DiskType::Unknown, ClassConfidence::Unknown);
+		for (device, expected) in [
+			("sda1", &hdd),
+			("sda", &hdd),
+			// Regression: NVMe partitions looked up "nvme0n1p" and found nothing.
+			("nvme0n1p2", &ssd),
+			("nvme0n1", &ssd),
+			("mmcblk0p1", &unknown),
+			("sdz1", &unknown),
+		] {
+			assert_eq!(&sys.class(device), expected, "{device}");
+		}
+		assert_eq!(
+			class_signals_in(sys.0.path(), "nvme0n1p2"),
+			[
+				ClassSignal::Transport {
+					name: "NVMe".into()
+				},
+				ClassSignal::NonRotational
+			]
+		);
+		assert_eq!(
+			class_signals_in(sys.0.path(), "sdz1"),
+			[ClassSignal::NoMetadata]
+		);
+	}
+
+	#[test]
+	fn a_disk_that_hides_its_medium_is_only_classified_by_a_positive_answer() {
+		let sys = FakeSys::new();
+		for (bus, disk, flag) in [
+			("usb2/2-1", "sdb", "1"),
+			("usb2/2-2", "sdc", "0"),
+			("virtio1", "vda", "1"),
+			("virtio2", "vdb", "0"),
+			("virtual", "loop3", "1"),
+			("ata1", "sda", "1"),
+			("pci0/host3/port-3:0", "sdd", "0"),
+		] {
+			sys.disk(bus, disk, &[]);
+			sys.rotational(bus, disk, flag);
+		}
+		sys.disk(
+			"ata2",
+			"sde",
+			&[("vendor", "ATA"), ("model", "QEMU HARDDISK")],
+		);
+		sys.rotational("ata2", "sde", "1");
+
+		let unknown = (DiskType::Unknown, ClassConfidence::Unknown);
+		for hidden in ["sdb", "vda", "loop3", "sde"] {
+			assert_eq!(sys.class(hidden), unknown, "{hidden}");
+		}
+		assert_eq!(sys.class("sdc"), (DiskType::SSD, ClassConfidence::Medium));
+		assert_eq!(sys.class("vdb"), (DiskType::SSD, ClassConfidence::Low));
+		assert_eq!(sys.class("sda"), (DiskType::HDD, ClassConfidence::Medium));
+		assert_eq!(sys.class("sdd"), (DiskType::SSD, ClassConfidence::Medium));
+		assert_eq!(
+			class_signals_in(sys.0.path(), "sdb"),
+			[ClassSignal::UsbBridge, ClassSignal::Rotational]
+		);
+		assert_eq!(
+			class_signals_in(sys.0.path(), "sde")[0],
+			ClassSignal::VirtualDisk {
+				name: "ATA QEMU HARDDISK".into()
+			}
+		);
+	}
+
+	#[test]
+	fn a_disk_that_states_its_rotation_speed_is_believed_over_the_flag() {
+		let sys = FakeSys::new();
+		for (bus, disk, rate) in [
+			("ata1", "sda", 7200),
+			("ata2", "sdb", 0),
+			("usb2/2-1", "sdc", 5400),
+			("usb2/2-2", "sdd", 1),
+			("usb2/2-3", "sde", 0),
+		] {
+			sys.disk(bus, disk, &[]);
+			sys.rotational(bus, disk, "1");
+			sys.rotation_page(bus, disk, rate);
+		}
+		use ClassConfidence::{High, Low, Medium, Unknown};
+		assert_eq!(sys.class("sda"), (DiskType::HDD, High));
+		assert_eq!(sys.class("sdb"), (DiskType::HDD, Low), "the disk is silent");
+		assert_eq!(sys.class("sdc"), (DiskType::HDD, Medium));
+		assert_eq!(sys.class("sdd"), (DiskType::SSD, Medium));
+		assert_eq!(sys.class("sde"), (DiskType::Unknown, Unknown));
+	}
+
+	#[test]
+	fn encrypted_and_combined_volumes_take_the_class_of_the_disks_below() {
+		let sys = FakeSys::new();
+		for (bus, disk, flag) in [("nvme0", "nvme0n1", "0"), ("ata1", "sda", "1")] {
+			sys.disk(bus, disk, &[]);
+			sys.rotational(bus, disk, flag);
+		}
+		sys.partition("nvme0", "nvme0n1", "nvme0n1p3");
+		sys.stacked("dm-0", &["nvme0n1p3"]);
+		sys.stacked("md0", &["nvme0n1", "sda"]);
+		sys.rotational("virtual", "md0", "1");
+		assert_eq!(sys.class("dm-0"), (DiskType::SSD, ClassConfidence::High));
+		assert_eq!(sys.class("md0"), (DiskType::HDD, ClassConfidence::Low));
+
+		sys.btrfs("pool", &["nvme0n1p3", "sda"]);
+		assert_eq!(
+			sys.class("nvme0n1p3"),
+			(DiskType::SSD, ClassConfidence::Low),
+			"the filesystem also uses sda"
+		);
+	}
+
+	#[test]
+	fn a_disk_in_another_computer_has_no_class() {
+		for (device, filesystem) in [
+			("//nas/share", "cifs"),
+			("nas:/export", "nfs4"),
+			("ana@nas:/", "fuse.sshfs"),
+		] {
+			let signals = detect_class_signals(device, filesystem);
+			assert_eq!(
+				signals,
+				[ClassSignal::NetworkMount {
+					name: filesystem.into()
+				}]
+			);
+			assert_eq!(conclude(&signals).0, DiskType::Unknown);
+		}
+
+		let sys = FakeSys::new();
+		for (bus, disk) in [
+			("platform/host3/session1/target3", "sdb"),
+			("virtual", "nbd0"),
+			("virtual/nvme-fabrics/ctl/nvme1", "nvme1n1"),
+		] {
+			sys.disk(bus, disk, &[]);
+			sys.rotational(bus, disk, "0");
+			assert_eq!(sys.class(disk).0, DiskType::Unknown, "{disk}");
+		}
+
+		// Neither a device of this computer nor a server.
+		assert_eq!(
+			detect_class_signals("tank/data", "zfs"),
+			[
+				ClassSignal::FileSystem { name: "zfs".into() },
+				ClassSignal::NoMetadata
+			]
+		);
 	}
 
 	#[test]

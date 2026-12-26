@@ -9,7 +9,7 @@ use crate::volume::{
 	drives::{self, UnmountedDrive},
 	error::{VolumeError, VolumeResult},
 	types::{
-		TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeInfo,
+		DiskType, TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeInfo,
 		WingDriveVolumeId,
 	},
 	VolumeExt,
@@ -69,6 +69,12 @@ fn get_volume_watch_paths() -> Vec<PathBuf> {
 /// that answer after the disk returned, so its location never came back.
 fn forget_paths_under(cache: &mut HashMap<PathBuf, VolumeFingerprint>, mount_point: &Path) {
 	cache.retain(|path, _| !path.starts_with(mount_point));
+}
+
+/// What a library knows about a volume that detection found.
+struct TrackedRow {
+	library_id: Uuid,
+	volume: TrackedVolume,
 }
 
 /// Central manager for volume detection, monitoring, and operations
@@ -453,6 +459,8 @@ impl VolumeManager {
 									volume_type: crate::volume::types::VolumeType::Cloud,
 									mount_type: crate::volume::types::MountType::Network,
 									disk_type: crate::volume::types::DiskType::Unknown,
+									class_evidence: Default::default(),
+									user_class: None,
 									physical_disk: None,
 									file_system: crate::volume::types::FileSystem::Other(format!(
 										"{:?}",
@@ -585,7 +593,6 @@ impl VolumeManager {
 					&events,
 					&config,
 					&library_manager,
-					None,
 				)
 				.await
 				{
@@ -642,7 +649,6 @@ impl VolumeManager {
 					&events,
 					&config,
 					&library_manager,
-					None,
 				)
 				.await
 				{
@@ -745,7 +751,6 @@ impl VolumeManager {
 								&events,
 								&config,
 								&library_manager,
-								None,
 							)
 							.await
 							{
@@ -793,7 +798,6 @@ impl VolumeManager {
 			&self.events,
 			&self.config,
 			&self.library_manager,
-			Some(self.clone()),
 		)
 		.await
 	}
@@ -806,7 +810,6 @@ impl VolumeManager {
 		events: &Arc<EventBus>,
 		config: &VolumeDetectionConfig,
 		library_manager: &RwLock<Option<Weak<LibraryManager>>>,
-		manager: Option<Arc<VolumeManager>>,
 	) -> VolumeResult<()> {
 		debug!("Refreshing volumes for device {}", device_id);
 
@@ -825,10 +828,7 @@ impl VolumeManager {
 		}
 
 		// Query database for tracked volumes to merge metadata
-		let mut tracked_volumes_map: HashMap<
-			VolumeFingerprint,
-			(Uuid, Uuid, Option<String>, Option<u64>, Option<u64>),
-		> = HashMap::new();
+		let mut tracked_volumes_map: HashMap<VolumeFingerprint, TrackedRow> = HashMap::new();
 		if let Some(lib_mgr) = library_manager.read().await.as_ref() {
 			if let Some(lib_mgr) = lib_mgr.upgrade() {
 				let libraries = lib_mgr.get_open_libraries().await;
@@ -853,16 +853,17 @@ impl VolumeManager {
 							let fingerprint = VolumeFingerprint(db_vol.fingerprint.clone());
 							debug!("DB_MERGE: Found tracked volume - fingerprint: {}, display_name: {:?}, read_speed: {:?}, write_speed: {:?}",
 								fingerprint.short_id(), db_vol.display_name, db_vol.read_speed_mbps, db_vol.write_speed_mbps);
-							tracked_volumes_map.insert(
-								fingerprint,
-								(
-									library.id(),
-									db_vol.uuid,
-									db_vol.display_name,
-									db_vol.read_speed_mbps.map(|s| s as u64),
-									db_vol.write_speed_mbps.map(|s| s as u64),
-								),
-							);
+							let mut row = TrackedRow {
+								library_id: library.id(),
+								volume: db_vol.to_tracked_volume(),
+							};
+							// Every open library shares the detected volume. One without a choice
+							// must not hide the choice made in another.
+							if let Some(other) = tracked_volumes_map.remove(&fingerprint) {
+								row.volume.user_class =
+									row.volume.user_class.or(other.volume.user_class);
+							}
+							tracked_volumes_map.insert(fingerprint, row);
 						}
 					} else {
 						debug!(
@@ -890,15 +891,28 @@ impl VolumeManager {
 			seen_fingerprints.insert(fingerprint.clone());
 
 			// Merge tracked volume metadata from database
-			if let Some((library_id, db_uuid, display_name, read_speed, write_speed)) =
-				tracked_volumes_map.get(&fingerprint)
-			{
-				detected.id = *db_uuid;
+			let tracked = tracked_volumes_map.get(&fingerprint);
+			if let Some(TrackedRow { library_id, volume }) = tracked {
+				detected.id = volume.uuid;
 				detected.is_tracked = true;
 				detected.library_id = Some(*library_id);
-				detected.display_name = display_name.clone();
-				detected.read_speed_mbps = *read_speed;
-				detected.write_speed_mbps = *write_speed;
+				detected.display_name = volume.display_name.clone();
+				detected.read_speed_mbps = volume.read_speed_mbps.map(u64::from);
+				detected.write_speed_mbps = volume.write_speed_mbps.map(u64::from);
+				detected.user_class = volume.user_class.clone();
+			}
+			// Detection starts from nothing each time, and only the user can ask for a probe.
+			let existing = current_volumes.get(&fingerprint);
+			let stored = tracked.map(|row| (&row.volume.class_evidence, &row.volume.physical_disk));
+			let known = existing.map(|volume| (&volume.class_evidence, &volume.physical_disk));
+			let probe = [known, stored]
+				.into_iter()
+				.flatten()
+				// Another disk can be mounted at the same place now.
+				.filter(|(_, disk)| **disk == detected.physical_disk)
+				.find_map(|(evidence, _)| evidence.probe().cloned());
+			if let Some(probe) = probe {
+				detected.set_probe(probe);
 			}
 
 			debug!(
@@ -925,12 +939,15 @@ impl VolumeManager {
 						|| old_info.is_mounted != new_info.is_mounted
 						|| old_info.total_bytes_available != new_info.total_bytes_available
 						|| old_info.error_status != new_info.error_status
+						|| existing.is_read_only != detected.is_read_only
+						|| existing.user_class != detected.user_class
+						|| existing.class_evidence != detected.class_evidence
 					{
 						// Update the volume - prefer DB UUID for stability, fall back to cache ID
 						let mut updated_volume = detected.clone();
 						updated_volume.id = tracked_volumes_map
 							.get(&fingerprint)
-							.map(|(_, db_uuid, ..)| *db_uuid)
+							.map(|row| row.volume.uuid)
 							.unwrap_or(existing.id);
 						updated_volume.update_info(new_info.clone());
 						current_volumes.insert(fingerprint.clone(), updated_volume.clone());
@@ -948,27 +965,6 @@ impl VolumeManager {
 								fingerprint: fingerprint.clone(),
 								is_mounted: new_info.is_mounted,
 							});
-
-							// Auto-run speed test when volume is mounted
-							if new_info.is_mounted
-								&& updated_volume.is_user_visible
-								&& !updated_volume.is_read_only
-							{
-								if let Some(ref mgr) = manager {
-									let mgr = mgr.clone();
-									let fp = fingerprint.clone();
-									let vol_name = updated_volume.name.clone();
-									tokio::spawn(async move {
-										info!(
-											"Auto-running speed test for mounted volume: {}",
-											vol_name
-										);
-										if let Err(e) = mgr.run_speed_test(&fp).await {
-											warn!("Auto speed test failed: {}", e);
-										}
-									});
-								}
-							}
 						}
 
 						// Emit ResourceChanged event for UI reactivity (only for user-visible volumes)
@@ -995,21 +991,6 @@ impl VolumeManager {
 
 					// Emit volume added event
 					events.emit(Event::VolumeAdded(detected.clone()));
-
-					// Auto-run speed test for newly discovered mounted volumes
-					if detected.is_mounted && detected.is_user_visible && !detected.is_read_only {
-						if let Some(ref mgr) = manager {
-							let mgr = mgr.clone();
-							let fp = fingerprint.clone();
-							let vol_name = detected.name.clone();
-							tokio::spawn(async move {
-								info!("Auto-running speed test for new volume: {}", vol_name);
-								if let Err(e) = mgr.run_speed_test(&fp).await {
-									warn!("Auto speed test failed: {}", e);
-								}
-							});
-						}
-					}
 
 					// Emit ResourceChanged event for UI reactivity (only for user-visible volumes)
 					if detected.is_user_visible {
@@ -1364,7 +1345,7 @@ impl VolumeManager {
 		let mut by_filesystem = HashMap::new();
 
 		for volume in volumes.values() {
-			*by_type.entry(volume.disk_type.clone()).or_insert(0) += 1;
+			*by_type.entry(volume.class().clone()).or_insert(0) += 1;
 			*by_filesystem.entry(volume.file_system.clone()).or_insert(0) += 1;
 		}
 
@@ -1378,48 +1359,95 @@ impl VolumeManager {
 		}
 	}
 
-	/// Run speed test on a specific volume
+	/// Measure a volume because the user asked for it. Nothing else calls this.
+	///
+	/// The measurement writes a scratch file, so it stays within the limits of
+	/// [`SpeedTestConfig`](crate::volume::speed::SpeedTestConfig) and refuses a read-only volume.
 	#[instrument(skip(self))]
 	pub async fn run_speed_test(&self, fingerprint: &VolumeFingerprint) -> VolumeResult<()> {
-		let mut volumes = self.volumes.write().await;
+		let volume = self
+			.get_volume(fingerprint)
+			.await
+			.ok_or_else(|| VolumeError::NotFound(fingerprint.to_string()))?;
+		info!("Running speed test on volume: {}", volume.name);
 
-		if let Some(volume) = volumes.get_mut(fingerprint) {
-			info!("Running speed test on volume: {}", volume.name);
-
-			match crate::volume::speed::run_speed_test(volume).await {
-				Ok((read_speed, write_speed)) => {
-					volume.read_speed_mbps = Some(read_speed);
-					volume.write_speed_mbps = Some(write_speed);
-
-					// Emit speed test event
-					self.events.emit(Event::VolumeSpeedTested {
-						fingerprint: fingerprint.clone(),
-						read_speed_mbps: read_speed,
-						write_speed_mbps: write_speed,
-					});
-
-					info!(
-						"Speed test completed: {}MB/s read, {}MB/s write",
-						read_speed, write_speed
-					);
-
-					Ok(())
+		// The lock is free meanwhile: a slow disk must not hold back the volume list.
+		match crate::volume::speed::run_speed_test(&volume).await {
+			Ok(result) => {
+				if let Some(volume) = self.volumes.write().await.get_mut(fingerprint) {
+					volume.read_speed_mbps = Some(result.read_speed_mbps);
+					volume.write_speed_mbps = Some(result.write_speed_mbps);
+					if let Some(probe) = result.probe {
+						volume.set_probe(probe);
+					}
 				}
-				Err(e) => {
-					error!("Speed test failed for volume {}: {}", volume.name, e);
 
-					// Emit error event
-					self.events.emit(Event::VolumeError {
-						fingerprint: fingerprint.clone(),
-						error: format!("Speed test failed: {}", e),
-					});
-
-					Err(e)
-				}
+				self.events.emit(Event::VolumeSpeedTested {
+					fingerprint: fingerprint.clone(),
+					read_speed_mbps: result.read_speed_mbps,
+					write_speed_mbps: result.write_speed_mbps,
+				});
+				info!(
+					"Speed test completed: {}MB/s read, {}MB/s write",
+					result.read_speed_mbps, result.write_speed_mbps
+				);
+				Ok(())
 			}
-		} else {
-			Err(VolumeError::NotFound(fingerprint.to_string()))
+			Err(e) => {
+				error!("Speed test failed for volume {}: {}", volume.name, e);
+				self.events.emit(Event::VolumeError {
+					fingerprint: fingerprint.clone(),
+					error: format!("Speed test failed: {}", e),
+				});
+				Err(e)
+			}
 		}
+	}
+
+	/// Set the medium that the user says a volume has, or remove that choice with `None`.
+	///
+	/// The library keeps the choice, so it outlives an unplugged disk and a restart. Only the
+	/// device that holds the volume can set it: peers would lose their change on its next update.
+	pub async fn set_user_class(
+		&self,
+		library: &crate::library::Library,
+		volume_id: Uuid,
+		class: Option<DiskType>,
+	) -> VolumeResult<Volume> {
+		let db = library.db().conn();
+		let database = |e: sea_orm::DbErr| VolumeError::Database(e.to_string());
+		let row = entities::volume::Entity::find()
+			.filter(entities::volume::Column::Uuid.eq(volume_id))
+			.one(db)
+			.await
+			.map_err(database)?
+			.ok_or_else(|| VolumeError::NotTracked(volume_id.to_string()))?;
+		if row.device_id != self.device_id {
+			return Err(VolumeError::Unsupported(
+				"the volume is on another device, set its class there".into(),
+			));
+		}
+
+		let mut active: entities::volume::ActiveModel = row.into();
+		active.user_class = Set(class.as_ref().and_then(DiskType::to_stored));
+		let row = active.update(db).await.map_err(database)?;
+		// The choice is saved either way. Peers read it with the next state of the volume.
+		if let Err(error) = library.sync_model(&row, ChangeType::Update).await {
+			warn!(%error, volume = %volume_id, "Failed to sync the class of a volume");
+		}
+
+		let stored = row.to_tracked_volume();
+		let mut volume = stored.to_offline_volume();
+		if let Some(live) = self.volumes.write().await.get_mut(&stored.fingerprint) {
+			live.user_class = stored.user_class;
+			volume = live.clone();
+			volume.id = stored.uuid;
+		}
+		use crate::domain::resource::EventEmitter;
+		if let Err(error) = volume.emit_changed(&self.events) {
+			warn!(%error, "Failed to emit volume ResourceChanged");
+		}
+		Ok(volume)
 	}
 
 	/// Clear the path cache (useful after major volume changes)
@@ -1617,6 +1645,7 @@ impl VolumeManager {
 			is_network_drive: Set(Some(is_network_drive)),
 			device_model: Set(volume.hardware_id.clone()),
 			disk_type: Set(volume.disk_type.to_stored()),
+			class_evidence: Set(volume.class_evidence.to_stored()),
 			physical_disk: Set(volume.physical_disk.clone()),
 			// Save volume classification fields
 			volume_type: Set(Some(format!("{:?}", volume.volume_type))),
@@ -1742,6 +1771,7 @@ impl VolumeManager {
 			is_network_drive: Set(Some(is_network_drive)),
 			device_model: Set(volume.hardware_id.clone()),
 			disk_type: Set(volume.disk_type.to_stored()),
+			class_evidence: Set(volume.class_evidence.to_stored()),
 			physical_disk: Set(volume.physical_disk.clone()),
 			volume_type: Set(Some(format!("{:?}", volume.volume_type))),
 			is_user_visible: Set(Some(volume.is_user_visible)),
@@ -1983,6 +2013,7 @@ impl VolumeManager {
 		active_model.total_capacity = Set(Some(volume.total_capacity as i64));
 		active_model.available_capacity = Set(Some(volume.available_space as i64));
 		active_model.disk_type = Set(volume.disk_type.to_stored());
+		active_model.class_evidence = Set(volume.class_evidence.to_stored());
 		// A mount point can hold another disk now, so an unknown disk replaces a known one.
 		active_model.physical_disk = Set(volume.physical_disk.clone());
 

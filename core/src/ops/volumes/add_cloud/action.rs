@@ -416,6 +416,8 @@ impl LibraryAction for VolumeAddCloudAction {
 			volume_type: crate::volume::types::VolumeType::Cloud,
 			mount_type: crate::volume::types::MountType::Network,
 			disk_type: crate::volume::types::DiskType::Unknown,
+			class_evidence: Default::default(),
+			user_class: None,
 			physical_disk: None,
 			file_system: crate::volume::types::FileSystem::Other(format!(
 				"{:?}",

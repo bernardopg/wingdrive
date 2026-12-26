@@ -214,6 +214,7 @@ impl LibraryQuery for VolumeListQuery {
 						live_vol.id = tracked_vol.uuid;
 						live_vol.is_tracked = true;
 						live_vol.library_id = Some(library_id);
+						live_vol.user_class = tracked_vol.to_tracked_volume().user_class;
 						volumes.push(live_vol);
 					} else {
 						// Volume is offline or on another device

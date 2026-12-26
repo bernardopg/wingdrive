@@ -10,6 +10,7 @@
 
 use crate::volume::{
 	error::{VolumeError, VolumeResult},
+	medium::{ClassConfidence, ClassEvidence, ClassSignal},
 	types::{
 		DiskType, FileSystem, MountType, Volume, VolumeDetectionConfig, VolumeFingerprint,
 		VolumeType,
@@ -181,7 +182,13 @@ pub async fn detect_volumes(
 		mount_points: vec![storage_info.documents_dir.clone()],
 		volume_type: VolumeType::Primary,
 		mount_type: MountType::System,
-		disk_type: DiskType::SSD, // All iOS devices use flash storage
+		// All iOS devices use flash storage.
+		disk_type: DiskType::SSD,
+		class_evidence: ClassEvidence {
+			confidence: ClassConfidence::High,
+			signals: vec![ClassSignal::BuiltInFlash],
+		},
+		user_class: None,
 		physical_disk: None,
 		file_system: FileSystem::APFS, // iOS uses APFS since iOS 10.3
 		total_capacity: storage_info.total_capacity,
