@@ -428,7 +428,7 @@
     },
     "node-forge": "^1.4.5",
     "parse5": "8.1.1",
-    "plist": "5.2.1",
+    "plist": "^5.2.2",
     "postcss-selector-parser": "^7.2.1",
     "react-devtools-core": {
       "ws": "^7.5.14",
@@ -3537,7 +3537,7 @@
 
     "playwright-core": ["playwright-core@1.66.0", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=="],
 
-    "plist": ["plist@5.2.1", "", { "dependencies": { "@xmldom/xmldom": "^0.9.10", "xmlbuilder": "^15.1.1" } }, "sha512-16UDfJ4jONJdA8I7uRp4V4xiMerSL2phRgTS333BrabbWCxdvkYftvwNRV5oZjBeg+eg+yW+4izLHj1xILOXew=="],
+    "plist": ["plist@5.2.2", "", { "dependencies": { "@xmldom/xmldom": "^0.9.10", "xmlbuilder": "^15.1.1" } }, "sha512-RbXXDtOw7DlOUi2yDP0b9TBF67AV1LHDp6uR6hCLxJ08WI4TKCt7PqcFNKtOWNG9t3la1CEZ6cn0GMcnYXFBaA=="],
 
     "pngjs": ["pngjs@5.0.0", "", {}, "sha512-40QW5YalBNfQo5yRYmiw7Yz6TKKVr3h6970B2YE+3fQpsWcrbj1PzJgxeJ19DRQjhMbKPIuMY8rFaXc8moolVw=="],
 
