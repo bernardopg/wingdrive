@@ -324,6 +324,7 @@ mod tests {
 			is_removable: Some(true),
 			is_network_drive: is_network_drive.then_some(true),
 			device_model: None,
+			disk_type: Default::default(),
 			volume_type: "External".into(),
 			is_user_visible: None,
 			auto_track_eligible: None,

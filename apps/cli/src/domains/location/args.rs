@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use wing_core::{
-	domain::addressing::WingPath,
+	domain::{addressing::WingPath, location::LogicalClass},
 	ops::{
 		indexing::job::IndexMode,
 		locations::{
 			add::action::LocationAddInput, export::LocationExportInput,
 			import::LocationImportInput, remove::action::LocationRemoveInput,
 			rescan::action::LocationRescanInput, EnableIndexingInput, JobType,
-			LocationTriggerJobInput, LocationUpdateInput,
+			LocationSetClassInput, LocationTriggerJobInput, LocationUpdateInput,
 		},
 	},
 };
@@ -68,6 +68,41 @@ impl From<LocationRenameArgs> for LocationUpdateInput {
 			name: Some(args.name),
 			index_mode: None,
 			job_policies: None,
+		}
+	}
+}
+
+/// Class that `wing location set-class` takes.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogicalClassArg {
+	/// Used often
+	Hot,
+	/// Used from time to time
+	Warm,
+	/// Kept, rarely opened
+	Cold,
+	/// Clear the class
+	None,
+}
+
+#[derive(Args, Debug)]
+pub struct LocationSetClassArgs {
+	pub location_id: Uuid,
+	/// What you want from the data in this location. It moves no file
+	#[arg(value_enum)]
+	pub class: LogicalClassArg,
+}
+
+impl From<LocationSetClassArgs> for LocationSetClassInput {
+	fn from(args: LocationSetClassArgs) -> Self {
+		Self {
+			id: args.location_id,
+			logical_class: match args.class {
+				LogicalClassArg::Hot => Some(LogicalClass::Hot),
+				LogicalClassArg::Warm => Some(LogicalClass::Warm),
+				LogicalClassArg::Cold => Some(LogicalClass::Cold),
+				LogicalClassArg::None => None,
+			},
 		}
 	}
 }

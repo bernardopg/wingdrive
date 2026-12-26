@@ -214,6 +214,7 @@ fn print_volume_list(output: &wing_core::ops::volumes::list::output::VolumeListO
 		println!("   ID: {}", volume.id);
 		println!("   Fingerprint: {}", volume.fingerprint);
 		println!("   Type: {:?}", volume.volume_type);
+		println!("   Medium: {}", volume.disk_type);
 		println!("   Mount: {}", volume.mount_point.display());
 		println!(
 			"   Capacity: {} total, {} available",

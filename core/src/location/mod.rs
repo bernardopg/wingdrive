@@ -265,6 +265,7 @@ pub async fn create_location(
 		total_file_count: Set(0),
 		total_byte_size: Set(0),
 		job_policies: Set(None), // Use defaults
+		logical_class: Set(None),
 		created_at: Set(crate::timestamp::Timestamp::now()),
 		updated_at: Set(crate::timestamp::Timestamp::now()),
 	};
