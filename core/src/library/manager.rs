@@ -537,8 +537,12 @@ impl LibraryManager {
 			return Err(LibraryError::NotALibrary(path.to_path_buf()));
 		}
 
-		// Acquire lock
-		let lock = match LibraryLock::acquire(path) {
+		// A lock on a network filesystem waits for the answer of the server.
+		let library_path = path.to_path_buf();
+		let acquired = tokio::task::spawn_blocking(move || LibraryLock::acquire(&library_path))
+			.await
+			.map_err(std::io::Error::other)?;
+		let lock = match acquired {
 			Ok(lock) => lock,
 			// This process holds the lock of every library it has open, so a second
 			// open of one of them reports that instead of blaming another process.
@@ -1267,14 +1271,10 @@ impl LibraryManager {
 		let config_data = tokio::fs::read_to_string(&config_path).await?;
 		let config: LibraryConfig = serde_json::from_str(&config_data)?;
 
-		// Check if locked (but ignore stale locks)
-		let lock_path = path.join(".winglibrary.lock");
-		let is_locked = if lock_path.exists() {
-			// Use the LibraryLock's stale detection logic
-			!LibraryLock::is_lock_stale(&lock_path).unwrap_or(true)
-		} else {
-			false
-		};
+		let library_path = path.to_path_buf();
+		let is_locked = tokio::task::spawn_blocking(move || LibraryLock::is_locked(&library_path))
+			.await
+			.map_err(std::io::Error::other)?;
 
 		Ok(DiscoveredLibrary {
 			path: path.to_path_buf(),

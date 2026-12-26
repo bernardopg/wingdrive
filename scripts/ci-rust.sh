@@ -231,6 +231,7 @@ non_linux_lib_tests=(
 	ops::files::query::templates
 	ops::files::create_entry
 	domain::content_identity::tests
+	library::lock::tests
 	recipe::
 )
 
