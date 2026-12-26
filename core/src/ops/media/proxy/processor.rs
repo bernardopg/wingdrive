@@ -26,7 +26,7 @@ impl ProxyProcessor {
 			library,
 			variant: ProxyVariants::scrubbing(), // Only scrubbing proxy
 			enabled: false,                      // Disabled by default
-			max_file_size_gb: 5,
+			max_file_size_gb: super::MAX_FILE_SIZE_GB,
 			use_hardware_accel: true,
 			preset: "ultrafast".to_string(),
 			regenerate: false,
@@ -35,6 +35,11 @@ impl ProxyProcessor {
 
 	pub fn with_enabled(mut self, enabled: bool) -> Self {
 		self.enabled = enabled;
+		self
+	}
+
+	pub fn with_variant(mut self, variant: ProxyVariantConfig) -> Self {
+		self.variant = variant;
 		self
 	}
 
@@ -87,25 +92,20 @@ impl ProxyProcessor {
 			return false;
 		}
 
-		// Check file size limit (skip huge files)
-		let size_gb = entry.size / (1024 * 1024 * 1024);
-		if size_gb > self.max_file_size_gb {
+		// Check both MIME type and extension
+		let supported = super::is_proxy_supported(
+			entry.mime_type.as_deref(),
+			entry.size,
+			self.max_file_size_gb,
+		);
+		if !supported {
 			debug!(
-				"Skipping proxy generation for {}: file too large ({} GB)",
+				"Skipping proxy generation for {}: not a video or too large ({} bytes)",
 				entry.path.display(),
-				size_gb
+				entry.size
 			);
-			return false;
 		}
-
-		// Only video files - check both MIME type and extension
-		entry.mime_type.as_ref().map_or(false, |m| {
-			m.starts_with("video/")
-				|| matches!(
-					m.to_lowercase().as_str(),
-					"mp4" | "mov" | "avi" | "mkv" | "webm" | "flv" | "wmv" | "m4v"
-				)
-		})
+		supported
 	}
 
 	pub async fn process(
@@ -136,7 +136,11 @@ impl ProxyProcessor {
 			));
 		};
 
-		debug!("→ Generating scrubbing proxy for: {}", entry.path.display());
+		debug!(
+			"→ Generating proxy {} for: {}",
+			self.variant.variant,
+			entry.path.display()
+		);
 
 		// Call shared generation function
 		let count = super::generate_proxy_for_file(
@@ -152,7 +156,11 @@ impl ProxyProcessor {
 		.map_err(|e| anyhow::anyhow!("Proxy generation failed: {}", e))?;
 
 		if count > 0 {
-			debug!("✓ Generated scrubbing proxy for: {}", entry.path.display());
+			debug!(
+				"✓ Generated proxy {} for: {}",
+				self.variant.variant,
+				entry.path.display()
+			);
 		}
 
 		Ok(ProcessorResult::success(count, 0))

@@ -6,7 +6,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::indexing::processor::ProcessorEntry,
+	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,7 @@ enum SpeechPhase {
 	Complete,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct SpeechToTextJob {
 	config: SpeechToTextJobConfig,
 	state: SpeechJobState,
@@ -361,6 +361,11 @@ impl From<SpeechToTextJobOutput> for JobOutput {
 impl DynJob for SpeechToTextJob {
 	fn job_name(&self) -> &'static str {
 		"Speech Transcription"
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let file = self.config.entry_uuid.as_ref().map(std::slice::from_ref);
+		request_key(&SidecarKind::Transcript, file, &self.config)
 	}
 }
 

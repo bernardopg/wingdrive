@@ -1467,6 +1467,10 @@ impl Library {
 		let mut entries = tokio::fs::read_dir(&path).await?;
 
 		while let Some(entry) = entries.next_entry().await? {
+			// Not sidecars yet, and they can disappear while this reads them.
+			if entry.file_name() == crate::service::sidecar_manager::SCRATCH_DIR {
+				continue;
+			}
 			let file_type = entry.file_type().await?;
 			if file_type.is_dir() {
 				let (sub_count, sub_size) =

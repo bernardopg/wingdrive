@@ -12,8 +12,8 @@ use uuid::Uuid;
 use wing_core::infra::{
 	db::{
 		entities::{
-			content_identity, entry, entry_closure, image_media_data, location, video_media_data,
-			volume,
+			content_identity, entry, entry_closure, image_media_data, location,
+			sidecar_availability, video_media_data, volume,
 		},
 		migration::Migrator,
 		Database,
@@ -173,6 +173,58 @@ async fn upgrades_existing_media_rows_and_keeps_content_links() {
 	assert_eq!(video_contents.len(), 1);
 	assert_eq!(video_contents[0].content_hash, "video-fixture");
 	assert_foreign_keys_clean(db.conn()).await;
+}
+
+#[tokio::test]
+async fn existing_sidecar_copies_start_without_a_recipe() {
+	let dir = TempDir::new().unwrap();
+	let path = dir.path().join("legacy-sidecars.db");
+	let db = Database::create(&path).await.unwrap();
+	migrate_until(&db, "m20261226_000002_add_sidecar_recipe").await;
+	let schema = SchemaManager::new(db.conn());
+	assert!(!schema
+		.has_column("sidecar_availability", "recipe")
+		.await
+		.unwrap());
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
+			  is_online, last_seen_at, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000d1', 'Studio', 'studio', 'Linux', '[]', '{}',
+			  1, '2026-12-01T00:00:00Z', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+			 INSERT INTO content_identities
+			 (uuid, content_hash, kind_id, total_size, first_seen_at, last_verified_at)
+			 VALUES (x'0000000000000000000000000000000a', 'image-fixture', 1, 71,
+			  '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+			 INSERT INTO sidecar_availability
+			 (id, content_uuid, kind, variant, device_uuid, has, size, last_seen_at)
+			 VALUES (4, x'0000000000000000000000000000000a', 'thumb', 'grid@1x',
+			  x'000000000000000000000000000000d1', 1, 2048, '2026-12-01T00:00:00Z');",
+		)
+		.await
+		.unwrap();
+	drop(db);
+
+	let db = Database::open(&path).await.unwrap();
+	db.migrate().await.unwrap();
+	let row = sidecar_availability::Entity::find_by_id(4)
+		.one(db.conn())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(
+		(row.content_uuid, row.device_uuid, row.variant.as_str()),
+		(Uuid::from_u128(0xa), Uuid::from_u128(0xd1), "grid@1x")
+	);
+	assert_eq!((row.has, row.size, row.recipe), (true, Some(2048), None));
+	assert_foreign_keys_clean(db.conn()).await;
+
+	revert(&db, "m20261226_000002_add_sidecar_recipe").await;
+	let schema = SchemaManager::new(db.conn());
+	assert!(!schema
+		.has_column("sidecar_availability", "recipe")
+		.await
+		.unwrap());
 }
 
 #[tokio::test]

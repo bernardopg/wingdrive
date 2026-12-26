@@ -8,6 +8,8 @@
 
 pub mod event_collector;
 pub mod indexing_harness;
+#[cfg(unix)]
+pub mod media_tools;
 pub mod snapshot;
 pub mod sync_harness;
 pub mod sync_transport;

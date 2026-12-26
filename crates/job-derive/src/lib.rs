@@ -104,6 +104,10 @@ pub fn derive_job(input: TokenStream) -> TokenStream {
 					.map_err(|e| crate::infra::job::error::JobError::serialization(format!("{}", e)))
 			}
 
+			fn location_scope(&self) -> Option<uuid::Uuid> {
+				<#name as crate::infra::job::traits::Job>::location_scope(self)
+			}
+
 			fn should_persist(&self) -> bool {
 				<#name as crate::infra::job::traits::DynJob>::should_persist(self)
 			}

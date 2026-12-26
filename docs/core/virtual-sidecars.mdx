@@ -44,6 +44,8 @@ A typical path looks like this:
         proxies/{profile}.mp4
         transcript/{variant}.srt
         ocr/default.json
+    .generating/
+      {run}/                  # files that are not finished yet
 ```
 
 - `{h0}/{h1}`: These are the first two byte-pairs of the content UUID, used for sharding the directory structure to ensure good filesystem performance at scale.
@@ -55,7 +57,7 @@ A typical path looks like this:
 The VSS uses two tables in the WingDrive database:
 
 - `sidecars`: This table tracks all the sidecars that have been generated or are pending generation. It stores information like the content UUID, kind, variant, format, path, size, and status.
-- `sidecar_availability`: This table tracks which devices in your library have a copy of a particular sidecar. This is used to avoid regenerating sidecars that already exist on another device.
+- `sidecar_availability`: This table tracks which devices in your library have a copy of a particular sidecar. This is used to avoid regenerating sidecars that already exist on another device. Its `recipe` column says how this device made its copy. See [Recipes](#recipes).
 
 ### Sidecar Lifecycle
 
@@ -78,11 +80,56 @@ The VSS uses two tables in the WingDrive database:
 
 ### Pending sidecars
 
-`SidecarManager::get_or_enqueue` returns `Pending` until the file exists on this device. You can always ask again. If no live job is working on the sidecar, because the last one was cancelled, failed or belonged to a daemon that has restarted, the call starts a new one. A row that says "ready" for a file that is not on this device counts as missing.
+`SidecarManager::get_or_enqueue` answers one of three things:
+
+- `Ready`: the file is on this device, made by the current recipe.
+- `Pending`: the file is not there yet. You can always ask again. If no live job is working on the sidecar, because the last one was cancelled, failed or belonged to a daemon that has restarted, the call starts a new one. A row that says "ready" for a file that is not on this device counts as missing.
+- `Unsupported`: no job makes this sidecar for this content, for example a proxy of a text file or a variant that does not exist. The call starts nothing and leaves no row.
+
+These kinds start a job on request:
+
+| Kind | Variants | Source |
+| --- | --- | --- |
+| `thumb` | `icon`, `grid` and `detail`, each `@1x` and `@2x` | JPEG, PNG, GIF, WebP, BMP and PDF, and videos in builds with FFmpeg |
+| `thumbstrip` | `thumbstrip_preview`, `thumbstrip_detailed`, `thumbstrip_mobile` | Videos, in builds with FFmpeg |
+| `proxy` | `proxy_scrub`, `proxy_ultra`, `proxy_quick`, `proxy_edit` | Videos up to 5 GB |
+| `transcript` | `srt` | Audio and video, in builds with speech-to-text |
+| `gaussian_splat` | `ply` | JPEG, PNG, WebP, BMP and TIFF images |
+
+`ocr` and `embeddings` answer `Unsupported`. The OCR job has no engine yet and keeps its text in the database, and nothing makes embedding sidecars.
 
 `SidecarManager::get_presence` reports `local: false` and no path for a sidecar that only peers have, with the IDs of those devices.
 
-Video proxies are encoded in a scratch folder and moved to their final path when they are complete, so a file at the final path is always whole. Cancelling the job stops the encoder.
+An interrupted job is paused after a restart, like other resumable jobs, until you resume or cancel it. You do not have to: a new request starts its own job.
+
+### One run for equal requests
+
+Content, kind, variant and recipe identify a request. Equal requests share one run:
+
+- A job for one file has a dedup key made of the file, the recipe and its configuration. If you dispatch the same job again while it is live, you get the live one.
+- Everything that writes a sidecar calls `SidecarManager::begin` first. It waits while another job, watcher or action makes the same file, and returns nothing when the file is already made. A job that you resume after a restart and a new request for the same file therefore make it once.
+
+### Scratch files
+
+A generator never writes to the final path. `begin` gives it a scratch folder, and `SidecarManager::publish` finishes the work in this order:
+
+1. Flush the scratch file to disk.
+2. Rename it to the final path and flush the folder.
+3. Record the recipe and size, and mark the row "ready".
+
+A file at the final path is always whole, and a row says "ready" only after the file is there. If the app stops between steps 2 and 3, the next request records the file.
+
+Scratch folders are in `sidecars/.generating/{run}/`, where `{run}` is a new ID each time the app starts. A generation that fails or is cancelled deletes its folder. A killed app cannot, so opening the library deletes the folders of earlier runs.
+
+A cancelled job stops at its next file. It finishes the current one first.
+
+### Recipes
+
+A recipe is the name and version of the way to make one kind of sidecar, for example `webp-thumbnail@1`. The list is in `core/src/ops/sidecar/recipe.rs`.
+
+Raise the version when the same source and settings must give a different file. The next request or batch job that meets a file of an older version makes it again, and the old file stays readable until the new one replaces it. This costs every user CPU time, so do it only when the old files are wrong or much worse. The web and desktop servers let a browser cache sidecars for a year, so a client can go on showing the old file.
+
+Files from before recipes were recorded count as version 1. An upgrade makes nothing again. Settings such as the thumbnail quality of a location are not part of the recipe, so a new setting only applies to files made after it.
 
 ## Current Implementation Status
 
@@ -92,11 +139,12 @@ The VSS is partially implemented. Here is a summary of the current status:
   - The core `SidecarManager` service.
   - Filesystem layout and path generation.
   - Database schema and queries for `sidecars` and `sidecar_availability`.
-  - Enqueueing of sidecar generation, with a job for thumbnails. See [Pending sidecars](#pending-sidecars).
+  - Generation on request for thumbnails, thumbstrips, proxies, transcripts and Gaussian splats. See [Pending sidecars](#pending-sidecars).
+  - Atomic publication, one run for equal requests, and recipes with versions.
   - A `bootstrap_scan` function to synchronize the database with the filesystem.
   - Reference sidecars, which allow tracking files as sidecars without moving them.
 - **To-Do:**
-  - **Generation on request:** Only thumbnails start a job when a sidecar is requested. Proxies, transcripts, OCR text and embeddings come from their own jobs or are not generated yet.
+  - **OCR and embeddings:** Neither kind has a generator.
   - **Resolution of `sidecar://` addresses:** File operations refuse them, and nothing transfers a sidecar from a peer.
   - **Filesystem Watcher:** A watcher for the `sidecars` directory is needed for real-time updates.
   - **Checksumming:** Checksumming of sidecar files for integrity verification is not yet implemented.

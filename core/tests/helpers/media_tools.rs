@@ -1,0 +1,135 @@
+//! Stand-ins for the `sharp` and `ffmpeg` programs that make splats and proxies.
+//!
+//! Each one writes the first half of its file, waits while the test holds it, and then
+//! writes the second half, so a test can look at or interrupt a generation in the middle.
+
+use std::{
+	ffi::OsString,
+	os::unix::fs::PermissionsExt,
+	path::{Path, PathBuf},
+	time::Duration,
+};
+
+const FIRST_HALF: &str = "first half";
+const SECOND_HALF: &str = "second half";
+
+/// The first bytes of an MP4 file: enough for type detection, not for decoding.
+pub const MP4_HEADER: &[u8] =
+	b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2\x00\x00\x00\x08mdat";
+
+pub struct MediaTools {
+	dir: tempfile::TempDir,
+}
+
+impl MediaTools {
+	pub fn new() -> std::io::Result<Self> {
+		let tools = Self {
+			dir: tempfile::tempdir()?,
+		};
+		// `sharp predict -i <image> -o <folder>` names the file after the image.
+		tools.write(
+			"sharp",
+			"[ \"$1\" = --help ] && exit 0\nname=$(basename \"$3\")\nout=\"$5/${name%.*}.ply\"",
+		)?;
+		// `ffmpeg ... <output>`, and `ffmpeg -encoders` to look for hardware.
+		tools.write(
+			"ffmpeg",
+			"case \"$*\" in *-encoders*) exit 0 ;; esac\nfor out; do :; done",
+		)?;
+		Ok(tools)
+	}
+
+	fn write(&self, name: &str, find_output: &str) -> std::io::Result<()> {
+		let dir = self.dir.path().display();
+		let script = format!(
+			"#!/bin/sh\n{find_output}\n\
+			 echo run >> '{dir}/{name}.runs'\n\
+			 echo '{FIRST_HALF}' > \"$out\"\n\
+			 i=0\n\
+			 while [ -e '{dir}/hold' ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n\
+			 [ -e '{dir}/fail' ] && exit 3\n\
+			 echo '{SECOND_HALF}' >> \"$out\"\n"
+		);
+		let path = self.dir.path().join(name);
+		std::fs::write(&path, script)?;
+		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+	}
+
+	/// A search path where these programs come first.
+	pub fn search_path(&self) -> OsString {
+		let mut dirs = vec![self.dir.path().to_path_buf()];
+		dirs.extend(std::env::split_paths(
+			&std::env::var_os("PATH").unwrap_or_default(),
+		));
+		std::env::join_paths(dirs).unwrap()
+	}
+
+	fn set(&self, flag: &str, on: bool) {
+		let path = self.dir.path().join(flag);
+		if on {
+			std::fs::write(path, "").unwrap();
+		} else {
+			let _ = std::fs::remove_file(path);
+		}
+	}
+
+	/// While held, every program stops after the first half of its file.
+	pub fn hold(&self, on: bool) {
+		self.set("hold", on);
+	}
+
+	pub fn fail(&self, on: bool) {
+		self.set("fail", on);
+	}
+
+	/// How often a program made a file.
+	pub fn runs(&self, name: &str) -> usize {
+		std::fs::read_to_string(self.dir.path().join(format!("{name}.runs")))
+			.map_or(0, |runs| runs.lines().count())
+	}
+}
+
+/// Whether a program wrote its whole file.
+pub fn is_whole(path: &Path) -> bool {
+	std::fs::read_to_string(path).is_ok_and(|text| text == format!("{FIRST_HALF}\n{SECOND_HALF}\n"))
+}
+
+/// Every file below these folders that a program started and did not finish.
+pub fn partial_files(folders: &[&Path]) -> Vec<PathBuf> {
+	files_below(folders)
+		.into_iter()
+		.filter(|path| {
+			std::fs::read_to_string(path).is_ok_and(|text| text == format!("{FIRST_HALF}\n"))
+		})
+		.collect()
+}
+
+pub fn files_below(folders: &[&Path]) -> Vec<PathBuf> {
+	let mut pending: Vec<PathBuf> = folders.iter().map(|path| path.to_path_buf()).collect();
+	let mut files = Vec::new();
+	while let Some(folder) = pending.pop() {
+		for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+			match entry.file_type() {
+				Ok(kind) if kind.is_dir() => pending.push(entry.path()),
+				Ok(kind) if kind.is_file() => files.push(entry.path()),
+				_ => {}
+			}
+		}
+	}
+	files
+}
+
+/// Waits for a condition, and fails the test instead of hanging it.
+pub async fn eventually(what: &str, mut condition: impl AsyncFnMut() -> bool) {
+	let waiting = async {
+		while !condition().await {
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	};
+	if tokio::time::timeout(Duration::from_secs(60), waiting)
+		.await
+		.is_err()
+	{
+		panic!("timed out waiting until {what}");
+	}
+}

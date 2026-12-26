@@ -6,7 +6,7 @@ use crate::{
 		db::entities::entry,
 		job::{prelude::*, traits::DynJob},
 	},
-	ops::indexing::processor::ProcessorEntry,
+	ops::{indexing::processor::ProcessorEntry, media::request_key, sidecar::types::SidecarKind},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ enum SplatPhase {
 	Complete,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct GaussianSplatJob {
 	config: GaussianSplatJobConfig,
 	state: SplatJobState,
@@ -336,6 +336,11 @@ impl From<GaussianSplatJobOutput> for JobOutput {
 impl DynJob for GaussianSplatJob {
 	fn job_name(&self) -> &'static str {
 		"Gaussian Splat Generation"
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		let file = self.config.entry_uuid.as_ref().map(std::slice::from_ref);
+		request_key(&SidecarKind::GaussianSplat, file, &self.config)
 	}
 }
 

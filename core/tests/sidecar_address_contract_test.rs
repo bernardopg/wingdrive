@@ -350,7 +350,7 @@ async fn missing_derivatives_are_generated_again_whatever_their_row_says() -> an
 		assert_eq!(row.uuid, uuid, "{status}");
 	}
 
-	// A kind without a generator stays pending and can be asked for again.
+	// A kind without a generator says so, instead of a pending state that never ends.
 	for _ in 0..2 {
 		let result = manager
 			.get_or_enqueue(
@@ -361,7 +361,7 @@ async fn missing_derivatives_are_generated_again_whatever_their_row_says() -> an
 				&SidecarFormat::Json,
 			)
 			.await?;
-		assert!(matches!(result, SidecarResult::Pending));
+		assert!(matches!(result, SidecarResult::Unsupported));
 	}
 	// Content that no entry holds has nothing to generate from.
 	let orphan = Uuid::new_v4();

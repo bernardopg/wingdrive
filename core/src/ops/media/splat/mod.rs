@@ -43,7 +43,9 @@ pub async fn generate_splat_from_image(
 		.arg("-i")
 		.arg(source_path)
 		.arg("-o")
-		.arg(output_dir);
+		.arg(output_dir)
+		// Otherwise SHARP goes on writing to a folder that its caller deleted.
+		.kill_on_drop(true);
 
 	// Add model path if provided
 	if let Some(model) = model_path {

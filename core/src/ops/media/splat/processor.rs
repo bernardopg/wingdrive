@@ -83,87 +83,36 @@ impl GaussianSplatProcessor {
 			.await
 			.ok_or_else(|| anyhow::anyhow!("SidecarManager not available"))?;
 
-		// Check if splat already exists
-		if sidecar_manager
-			.exists(
-				&self.library.id(),
-				&content_uuid,
-				&SidecarKind::GaussianSplat,
-				&SidecarVariant::new("ply"),
-				&SidecarFormat::Ply,
-			)
-			.await
-			.unwrap_or(false)
-		{
-			debug!("Gaussian splat already exists for {}", content_uuid);
-			return Ok(ProcessorResult::success(0, 0));
-		}
-
-		// Compute sidecar path
-		let sidecar_path = sidecar_manager
-			.compute_path(
-				&self.library.id(),
-				&content_uuid,
-				&SidecarKind::GaussianSplat,
-				&SidecarVariant::new("ply"),
-				&SidecarFormat::Ply,
-			)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to compute path: {}", e))?;
-
-		// Create temporary output directory
-		let temp_dir = std::env::temp_dir().join(format!("wing_splat_{}", content_uuid));
-		tokio::fs::create_dir_all(&temp_dir).await?;
-
-		// Generate splat using SHARP
-		let model_path_ref = self.model_path.as_ref().map(|s| std::path::Path::new(s));
-		let ply_path =
-			match super::generate_splat_from_image(&entry.path, &temp_dir, model_path_ref).await {
-				Ok(path) => path,
-				Err(e) => {
-					let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-					return Err(anyhow::anyhow!("Failed to generate Gaussian splat: {}", e));
-				}
-			};
-
-		// Read generated PLY file
-		let ply_data = tokio::fs::read(&ply_path).await?;
-		let ply_size = ply_data.len();
-
-		debug!("Generated splat: {} bytes", ply_size);
-
-		// Ensure sidecar directory exists
-		if let Some(parent) = sidecar_path.absolute_path.parent() {
-			tokio::fs::create_dir_all(parent).await?;
-		}
-
-		// Copy PLY to sidecar location
-		tokio::fs::copy(&ply_path, &sidecar_path.absolute_path).await?;
-
-		// Clean up temp directory
-		let _ = tokio::fs::remove_dir_all(&temp_dir).await;
-
-		debug!(
-			"✓ Generated Gaussian splat: {} ({} bytes)",
-			sidecar_path.relative_path.display(),
-			ply_size
-		);
-
-		// Register sidecar in database
-		sidecar_manager
-			.record_sidecar(
+		let Some(draft) = sidecar_manager
+			.begin(
 				&self.library,
 				&content_uuid,
 				&SidecarKind::GaussianSplat,
 				&SidecarVariant::new("ply"),
 				&SidecarFormat::Ply,
-				ply_size as u64,
-				None,
+				false,
 			)
-			.await
-			.map_err(|e| anyhow::anyhow!("Failed to record sidecar: {}", e))?;
+			.await?
+		else {
+			debug!("Gaussian splat already exists for {}", content_uuid);
+			return Ok(ProcessorResult::success(0, 0));
+		};
 
-		Ok(ProcessorResult::success(1, ply_size as u64))
+		// SHARP names the file after its input.
+		let generated = async {
+			let model = self.model_path.as_deref().map(std::path::Path::new);
+			let ply = super::generate_splat_from_image(&entry.path, draft.folder(), model).await?;
+			tokio::fs::rename(ply, draft.path()).await?;
+			anyhow::Ok(())
+		};
+		if let Err(e) = generated.await {
+			sidecar_manager.abandon(&self.library, draft).await;
+			return Err(anyhow::anyhow!("Failed to generate Gaussian splat: {}", e));
+		}
+		let size = sidecar_manager.publish(&self.library, draft).await?;
+		debug!("✓ Generated Gaussian splat for {content_uuid} ({size} bytes)");
+
+		Ok(ProcessorResult::success(1, size))
 	}
 
 	pub fn name(&self) -> &'static str {
