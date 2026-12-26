@@ -105,6 +105,8 @@ class Answer(unittest.TestCase):
         self.assertTrue(text.startswith(review.MARK))
         self.assertIn("**1 problem to look at**", text)
         self.assertIn("**Small**", text)
+        # With no room for another thread, the summary tells the problem.
+        self.assertIn("**T**", review.summary({"summary": "S.", "findings": [self.finding()]}, "a" * 40, review.MAX_THREADS))
         self.assertIn("2 earlier threads are", review.summary({"summary": "S.", "findings": []}, "a" * 40, 2))
 
 
