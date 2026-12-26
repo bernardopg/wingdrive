@@ -439,6 +439,16 @@ pub async fn run_processing_phase(
 									"Entry already exists (created by watcher): {}",
 									entry.path.display()
 								));
+								// Without its ID the files below would be stored with no parent,
+								// next to the entries they already have.
+								if entry.kind == EntryKind::Directory {
+									DatabaseStorage::cache_existing_directory(
+										state,
+										&entry.path,
+										&txn,
+									)
+									.await?;
+								}
 							} else {
 								let error_msg = format!(
 									"Failed to create entry for {}: {}",

@@ -547,6 +547,34 @@ impl DatabaseStorage {
 		Ok(result)
 	}
 
+	/// Caches the ID of a directory another writer created first.
+	pub(crate) async fn cache_existing_directory<C: ConnectionTrait>(
+		state: &mut IndexerState,
+		path: &Path,
+		conn: &C,
+	) -> Result<(), JobError> {
+		let parent_id = path
+			.parent()
+			.and_then(|parent| state.entry_id_cache.get(parent).copied());
+		let name = path.file_name().map(|name| name.to_string_lossy());
+		let (Some(parent_id), Some(name)) = (parent_id, name) else {
+			return Ok(());
+		};
+		let existing = entities::entry::Entity::find()
+			.filter(entities::entry::Column::ParentId.eq(parent_id))
+			.filter(entities::entry::Column::Name.eq(name.as_ref()))
+			.filter(entities::entry::Column::Kind.eq(Self::entry_kind_to_int(EntryKind::Directory)))
+			.one(conn)
+			.await
+			.map_err(|e| JobError::execution(format!("Failed to find directory: {}", e)))?;
+		if let Some(existing) = existing {
+			state
+				.entry_id_cache
+				.insert(normalize_cloud_dir_path(path), existing.id);
+		}
+		Ok(())
+	}
+
 	/// Create an entry, starting and committing its own transaction (single insert)
 	pub async fn create_entry(
 		state: &mut IndexerState,

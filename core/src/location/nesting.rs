@@ -189,6 +189,11 @@ impl Boundaries {
 		let Some(outer) = roots.get(location) else {
 			return Ok(Self::default());
 		};
+		// A cloud scan walks keys relative to its volume and always covers the location.
+		let scan_root = match outer.path.contains("://") {
+			true => outer.path(),
+			false => scan_root,
+		};
 		let mut boundaries = HashSet::new();
 		for root in roots.below(scan_root) {
 			if root.uuid != location && !has_own_copy(db, outer, root).await? {
