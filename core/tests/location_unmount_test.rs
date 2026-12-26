@@ -629,6 +629,39 @@ async fn another_disk_at_the_same_mount_point_is_not_the_location() -> Result<()
 	closed
 }
 
+/// Only the user removes a location. Its folder can be renamed, and come back, or be deleted.
+#[tokio::test]
+async fn a_renamed_or_deleted_root_folder_keeps_the_location() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let root = dir.path().canonicalize()?.join("photos");
+	write(&root, &FILES)?;
+	let harness = harness("root_folder").await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+
+	let renamed = root.with_file_name("photos 2026");
+	std::fs::rename(&root, &renamed)?;
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	watched(&harness, &root, false).await?;
+	assert!(!is_available(db, handle.uuid).await?);
+
+	write(&renamed, &["added.txt"])?;
+	std::fs::rename(&renamed, &root)?;
+	eventually("the location to catch up", || has_entry(db, "added")).await?;
+	assert_kept(db, handle.uuid, &before).await?;
+
+	watched(&harness, &root, true).await?;
+	std::fs::remove_dir_all(&root)?;
+	tokio::time::sleep(REACT).await;
+	let kept = find_location(db, handle.uuid).await?;
+	let entry_id = kept.context("the location was deleted")?.entry_id;
+	let root_entry = entry::Entity::find_by_id(entry_id.context("no root")?);
+	assert!(root_entry.one(db).await?.is_some());
+	harness.shutdown().await
+}
+
 /// The deletions went to paired devices as well.
 #[tokio::test]
 async fn a_paired_device_keeps_the_entries_of_an_unmounted_disk() -> Result<()> {

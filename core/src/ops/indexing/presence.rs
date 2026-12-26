@@ -24,8 +24,9 @@ use crate::{
 	volume::mounts::{Mount, MountTable},
 };
 
-/// How long the root folder may take to answer. A share whose server left can block for good.
-const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// How long the root folder may take to answer. A sleeping hard disk needs several seconds, and a
+/// share whose server left can block for good.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 
 /// The root folder of a location cannot be trusted to show what it holds.
 #[derive(Debug, thiserror::Error)]
@@ -255,13 +256,13 @@ fn mismatch(
 
 /// Reads one name of the folder, then the mount table: the folder answered while it was mounted.
 fn read_root(root: &Path) -> io::Result<Option<Seen>> {
-	let real = root.canonicalize()?;
-	if let Some(first) = std::fs::read_dir(&real)?.next() {
+	if let Some(first) = std::fs::read_dir(root)?.next() {
 		first?;
 	}
 	let Some(table) = MountTable::read() else {
 		return Ok(None);
 	};
+	let real = root.canonicalize()?;
 	let with_disk = |mount: &Mount| {
 		let disk = Disk {
 			point: mount.point.clone(),

@@ -589,7 +589,7 @@ async fn a_scan_of_one_level_keeps_the_entries_below_it() -> Result<()> {
 		.collect();
 	assert_eq!(
 		names,
-		["tree", "album", "deep", "photo"].map(String::from).into()
+		HashSet::from(["tree", "album", "deep", "photo"].map(String::from))
 	);
 	harness.shutdown().await
 }
