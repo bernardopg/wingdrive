@@ -45,11 +45,11 @@ pub use thumbstrip::{ThumbstripJob, ThumbstripProcessor};
 pub(crate) fn request_key(
 	kind: &crate::ops::sidecar::SidecarKind,
 	entry_ids: Option<&[uuid::Uuid]>,
-	settings: &dyn std::fmt::Debug,
+	config: &dyn std::fmt::Debug,
 ) -> Option<String> {
 	let [entry] = entry_ids? else { return None };
 	let recipe = crate::ops::sidecar::SidecarRecipe::for_kind(kind)?;
-	Some(format!("{entry} {recipe} {settings:?}"))
+	Some(format!("{entry} {recipe} {config:?}"))
 }
 
 #[cfg(test)]
@@ -129,22 +129,24 @@ mod tests {
 	#[test]
 	fn only_equal_requests_for_one_file_share_a_key() {
 		let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
-		let thumbnails = |files: Vec<Uuid>, regenerate| {
-			ThumbnailJob::for_entries(
-				files,
-				ThumbnailJobConfig {
-					regenerate,
-					..Default::default()
-				},
-			)
-			.dedup_key()
+		let thumbnails = |files: Vec<Uuid>, change: fn(&mut ThumbnailJobConfig)| {
+			let mut config = ThumbnailJobConfig::default();
+			change(&mut config);
+			ThumbnailJob::for_entries(files, config).dedup_key()
 		};
-		let key = thumbnails(vec![a], false).unwrap();
+		let key = thumbnails(vec![a], |_| {}).unwrap();
 		assert!(key.contains("webp-thumbnail@1"), "{key}");
-		assert_eq!(thumbnails(vec![a], false), Some(key.clone()));
-		assert_ne!(thumbnails(vec![a], true), Some(key.clone()));
-		assert_ne!(thumbnails(vec![b], false), Some(key));
-		assert_eq!(thumbnails(vec![a, b], false), None);
+		assert_eq!(thumbnails(vec![a], |_| {}), Some(key.clone()));
+		let changes: [fn(&mut ThumbnailJobConfig); 3] = [
+			|config| config.regenerate = true,
+			|config| config.variants[0].quality = 10,
+			|config| config.variants.truncate(1),
+		];
+		for change in changes {
+			assert_ne!(thumbnails(vec![a], change), Some(key.clone()));
+		}
+		assert_ne!(thumbnails(vec![b], |_| {}), Some(key));
+		assert_eq!(thumbnails(vec![a, b], |_| {}), None);
 
 		let proxy = |variant| {
 			ProxyJob::for_entries(

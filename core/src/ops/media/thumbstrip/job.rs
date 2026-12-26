@@ -124,13 +124,8 @@ impl DynJob for ThumbstripJob {
 	}
 
 	fn dedup_key(&self) -> Option<String> {
-		let variants: Vec<_> = self.config.variants.iter().map(|v| &v.variant).collect();
-		let settings = (variants, self.config.regenerate);
-		request_key(
-			&SidecarKind::Thumbstrip,
-			self.entry_ids.as_deref(),
-			&settings,
-		)
+		let files = self.entry_ids.as_deref();
+		request_key(&SidecarKind::Thumbstrip, files, &self.config)
 	}
 }
 

@@ -197,13 +197,8 @@ impl crate::infra::job::traits::DynJob for ThumbnailJob {
 	}
 
 	fn dedup_key(&self) -> Option<String> {
-		let variants: Vec<_> = self.config.variants.iter().map(|v| &v.variant).collect();
-		let settings = (
-			variants,
-			self.config.regenerate,
-			self.config.run_in_background,
-		);
-		request_key(&SidecarKind::Thumb, self.entry_ids.as_deref(), &settings)
+		let files = self.entry_ids.as_deref();
+		request_key(&SidecarKind::Thumb, files, &self.config)
 	}
 }
 

@@ -339,11 +339,8 @@ impl DynJob for GaussianSplatJob {
 	}
 
 	fn dedup_key(&self) -> Option<String> {
-		request_key(
-			&SidecarKind::GaussianSplat,
-			self.config.entry_uuid.as_ref().map(std::slice::from_ref),
-			&self.config.model_path,
-		)
+		let file = self.config.entry_uuid.as_ref().map(std::slice::from_ref);
+		request_key(&SidecarKind::GaussianSplat, file, &self.config)
 	}
 }
 

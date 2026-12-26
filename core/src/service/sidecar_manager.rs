@@ -206,6 +206,12 @@ impl SidecarManager {
 			return Ok(HashSet::new());
 		};
 		let device_uuid = self.context.device_manager.current_device().await.id;
+		// SQL never matches NULL here, which keeps a whole library of older files out.
+		let mut other =
+			Condition::any().add(sidecar_availability::Column::Recipe.ne(recipe.to_string()));
+		if !recipe.made(None) {
+			other = other.add(sidecar_availability::Column::Recipe.is_null());
+		}
 		let rows: Vec<(Uuid, String, Option<String>)> = SidecarAvailability::find()
 			.select_only()
 			.column(sidecar_availability::Column::ContentUuid)
@@ -213,11 +219,7 @@ impl SidecarManager {
 			.column(sidecar_availability::Column::Recipe)
 			.filter(sidecar_availability::Column::DeviceUuid.eq(device_uuid))
 			.filter(sidecar_availability::Column::Kind.eq(kind.as_str()))
-			.filter(
-				Condition::any()
-					.add(sidecar_availability::Column::Recipe.is_null())
-					.add(sidecar_availability::Column::Recipe.ne(recipe.to_string())),
-			)
+			.filter(other)
 			.into_tuple()
 			.all(library.db().conn())
 			.await?;

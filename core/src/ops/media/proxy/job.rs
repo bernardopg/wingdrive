@@ -106,9 +106,8 @@ impl DynJob for ProxyJob {
 	}
 
 	fn dedup_key(&self) -> Option<String> {
-		let variants: Vec<_> = self.config.variants.iter().map(|v| &v.variant).collect();
-		let settings = (variants, self.config.regenerate);
-		request_key(&SidecarKind::Proxy, self.entry_ids.as_deref(), &settings)
+		let files = self.entry_ids.as_deref();
+		request_key(&SidecarKind::Proxy, files, &self.config)
 	}
 }
 

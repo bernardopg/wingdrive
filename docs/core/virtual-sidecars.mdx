@@ -106,7 +106,7 @@ An interrupted job is paused after a restart, like other resumable jobs, until y
 
 Content, kind, variant and recipe identify a request. Equal requests share one run:
 
-- A job for one file has a dedup key made of the file, the recipe and the variants. If you dispatch the same job again while it is live, you get the live one.
+- A job for one file has a dedup key made of the file, the recipe and its configuration. If you dispatch the same job again while it is live, you get the live one.
 - Everything that writes a sidecar calls `SidecarManager::begin` first. It waits while another job, watcher or action makes the same file, and returns nothing when the file is already made. A job that you resume after a restart and a new request for the same file therefore make it once.
 
 ### Scratch files

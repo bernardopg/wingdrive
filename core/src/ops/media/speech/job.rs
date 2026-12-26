@@ -364,12 +364,8 @@ impl DynJob for SpeechToTextJob {
 	}
 
 	fn dedup_key(&self) -> Option<String> {
-		let settings = (&self.config.model, &self.config.language);
-		request_key(
-			&SidecarKind::Transcript,
-			self.config.entry_uuid.as_ref().map(std::slice::from_ref),
-			&settings,
-		)
+		let file = self.config.entry_uuid.as_ref().map(std::slice::from_ref);
+		request_key(&SidecarKind::Transcript, file, &self.config)
 	}
 }
 
