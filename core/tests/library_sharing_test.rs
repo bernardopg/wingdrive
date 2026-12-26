@@ -10,6 +10,7 @@ use std::{
 	time::Duration,
 };
 
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
@@ -19,9 +20,19 @@ use wing_core::{
 	crypto::key_manager::KeyManager,
 	device::DeviceManager,
 	domain::addressing::{WingPath, WingPathBatch},
-	infra::{daemon::rpc::RpcServer, db::cipher::LibraryPassword, sync::NetworkTransport},
+	infra::{
+		daemon::rpc::RpcServer,
+		db::{cipher::LibraryPassword, entities::cloud_sync_pair},
+		job::handle::JobHandle,
+		sync::NetworkTransport,
+	},
 	library::Library,
-	ops::files::copy::{input::FileCopyInput, FileCopyJob},
+	ops::{
+		cloud_sync::job::CloudSyncJob,
+		files::copy::{input::FileCopyInput, FileCopyJob},
+		integrations::photos::PhotosUploadJob,
+		network::wingdrop::job::WingdropSendJob,
+	},
 	service::network::{
 		protocol::{
 			file_transfer::FileTransferMessage,
@@ -315,23 +326,80 @@ async fn only_encrypted_copies_leave_a_protected_library_by_export() {
 	f.core.shutdown().await.unwrap();
 }
 
+/// The error a job ends with.
+async fn job_error(handle: JobHandle) -> String {
+	tokio::time::timeout(LIMIT, handle.wait())
+		.await
+		.expect("the job ends")
+		.unwrap_err()
+		.to_string()
+}
+
 /// A job can start without its action: resumed, by an extension or a service.
 #[tokio::test]
-async fn a_copy_job_checks_the_policy_by_itself() {
+async fn jobs_check_the_policy_by_themselves() {
 	let f = fixture().await;
+	let source = f.folder.join("report.jpg");
 	for library in [f.protected.id(), f.plain] {
 		let library = f.core.libraries.get_library(library).await.unwrap();
-		let job = FileCopyJob::new(
-			WingPathBatch::new(vec![WingPath::local(f.folder.join("report.jpg"))]),
+		let now = wing_core::timestamp::Timestamp::now();
+		let pair = Uuid::new_v4();
+		cloud_sync_pair::ActiveModel {
+			uuid: Set(pair),
+			name: Set("Backup".into()),
+			local_path: Set(f.folder.to_string_lossy().into_owned()),
+			remote_service: Set("gdrive".into()),
+			remote_identifier: Set("nobody".into()),
+			remote_path: Set("backup".into()),
+			mode: Set("upload".into()),
+			propagate_deletes: Set(false),
+			enabled: Set(true),
+			paused_by_reconnect: Set(false),
+			created_at: Set(now),
+			updated_at: Set(now),
+			..Default::default()
+		}
+		.insert(library.db().conn())
+		.await
+		.unwrap();
+
+		let jobs = library.jobs();
+		let copy = FileCopyJob::new(
+			WingPathBatch::new(vec![WingPath::local(&source)]),
 			other_device(),
 		);
-		let handle = library.jobs().dispatch(job).await.unwrap();
-		let error = tokio::time::timeout(LIMIT, handle.wait())
+		let drop = WingdropSendJob {
+			drop_id: Uuid::new_v4(),
+			device_id: Uuid::new_v4(),
+			sources: vec![source.clone()],
+			rest: None,
+		};
+		let photos = PhotosUploadJob {
+			account_id: "nobody".into(),
+			paths: vec![source.clone()],
+			album_id: None,
+			done: Vec::new(),
+		};
+		for (name, handle) in [
+			("copy", jobs.dispatch(copy).await.unwrap()),
+			("wingdrop", jobs.dispatch(drop).await.unwrap()),
+			("photos", jobs.dispatch(photos).await.unwrap()),
+			(
+				"cloud sync",
+				jobs.dispatch(CloudSyncJob::new(pair)).await.unwrap(),
+			),
+		] {
+			let error = job_error(handle).await;
+			assert!(error.contains("\"Taxes\" is \"off\""), "{name}: {error}");
+		}
+		// The pair remembers why it did not run.
+		let pair = cloud_sync_pair::Entity::find()
+			.one(library.db().conn())
 			.await
-			.expect("the job ends")
-			.unwrap_err()
-			.to_string();
-		assert!(error.contains("\"Taxes\" is \"off\""), "{error}");
+			.unwrap()
+			.unwrap();
+		assert_eq!(pair.last_status.as_deref(), Some("failed"));
+		assert!(pair.last_error.unwrap().contains("sharing policy"));
 	}
 	f.core.shutdown().await.unwrap();
 }
