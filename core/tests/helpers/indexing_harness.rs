@@ -301,6 +301,33 @@ impl IndexingHarness {
 		})
 	}
 
+	/// Stops the core and starts it again on the same data, as an app restart does
+	pub async fn restart(self) -> anyhow::Result<Self> {
+		let library_id = self.library.id();
+		let data_dir = self.core.context.data_dir.clone();
+		self.core.libraries.close_library(library_id).await?;
+		drop(self.library);
+		self.core
+			.shutdown()
+			.await
+			.map_err(|e| anyhow::anyhow!("Failed to shutdown core: {}", e))?;
+		drop(self.core);
+
+		let core = Core::new(data_dir)
+			.await
+			.map_err(|e| anyhow::anyhow!("Failed to restart core: {}", e))?;
+		let library = core
+			.libraries
+			.get_library(library_id)
+			.await
+			.context("Library not open after the restart")?;
+		Ok(Self {
+			core: Arc::new(core),
+			library,
+			..self
+		})
+	}
+
 	/// Shutdown the harness
 	pub async fn shutdown(self) -> anyhow::Result<()> {
 		let lib_id = self.library.id();

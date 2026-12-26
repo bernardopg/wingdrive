@@ -156,7 +156,10 @@ async fn a_peer_gets_one_tree_and_keeps_the_inner_part() -> Result<()> {
 	remove(&harness.library_alice, outer).await?;
 	reconcile(&harness).await?;
 	let kept = same_on_both(&harness, "outer location removed").await?;
-	assert_eq!(kept.keys().collect::<Vec<_>>(), before.keys().collect::<Vec<_>>());
+	assert_eq!(
+		kept.keys().collect::<Vec<_>>(),
+		before.keys().collect::<Vec<_>>()
+	);
 
 	// Joined again and removed from the inside: the outer tree is whole on both.
 	let outer = add(&root, "outer").await?;

@@ -167,7 +167,9 @@ impl Library {
 				.all(self.db())
 				.await?
 				.iter()
-				.any(|location| location.index_mode != "none" && location.scan_state != "completed");
+				.any(|location| {
+					location.index_mode != "none" && location.scan_state != "completed"
+				});
 			quiet = if busy { 0 } else { quiet + 1 };
 		}
 		Ok(())
@@ -409,7 +411,10 @@ async fn either_order_gives_every_file_one_entry() -> Result<()> {
 			let row = library.location(location).await?.unwrap();
 			assert_eq!((row.total_file_count, row.total_byte_size), (files, bytes));
 			let entry = &library.tree().await?[folder];
-			assert_eq!((entry.file_count as i64, entry.aggregate_size), (files, bytes));
+			assert_eq!(
+				(entry.file_count as i64, entry.aggregate_size),
+				(files, bytes)
+			);
 		}
 		let uuid = tagged.uuid.unwrap();
 		for scope in [
@@ -430,7 +435,9 @@ async fn either_order_gives_every_file_one_entry() -> Result<()> {
 async fn three_levels_join_into_one_tree() -> Result<()> {
 	let library = Library::new("nested_levels", false).await?;
 	let deep = library.work().join("deep");
-	let middle = library.add(&library.work(), IndexMode::Shallow, &[]).await?;
+	let middle = library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
 	let inner = library.add(&deep, IndexMode::Shallow, &[]).await?;
 	let outer = library.add(&library.docs, IndexMode::Shallow, &[]).await?;
 	assert_eq!(library.files().await?, names(&ALL));
@@ -456,7 +463,9 @@ async fn removing_one_location_keeps_what_the_other_needs() -> Result<()> {
 	for remove_outer in [true, false] {
 		let library = Library::new(&format!("nested_remove_{remove_outer}"), false).await?;
 		let outer = library.add(&library.docs, IndexMode::Content, &[]).await?;
-		let inner = library.add(&library.work(), IndexMode::Content, &[]).await?;
+		let inner = library
+			.add(&library.work(), IndexMode::Content, &[])
+			.await?;
 		let before = library.tree().await?;
 		let kept = before[&library.work().join("deep/c.txt")].clone();
 		let tag = library.tag(&kept, "keep").await?;
@@ -503,9 +512,13 @@ async fn removing_one_location_keeps_what_the_other_needs() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exclusions_stop_at_the_inner_location() -> Result<()> {
 	let library = Library::new("nested_exclusions", false).await?;
-	let outer = library.add(&library.docs, IndexMode::Shallow, &["**/*.log"]).await?;
+	let outer = library
+		.add(&library.docs, IndexMode::Shallow, &["**/*.log"])
+		.await?;
 	assert!(!library.files().await?.contains("work/debug.log"));
-	let inner = library.add(&library.work(), IndexMode::Shallow, &[]).await?;
+	let inner = library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
 	assert_eq!(library.files().await?, names(&ALL), "the inner rules apply");
 	let before = library.tree().await?;
 
@@ -531,7 +544,10 @@ async fn exclusions_stop_at_the_inner_location() -> Result<()> {
 	library.exclude(outer, &["**/*.log"]).await?;
 	let tree = library.tree().await?;
 	assert_eq!(library.files().await?, names(&ALL));
-	assert_eq!(tree[&library.work()].parent_id, Some(tree[&library.docs].id));
+	assert_eq!(
+		tree[&library.work()].parent_id,
+		Some(tree[&library.docs].id)
+	);
 	assert_eq!(tree[&library.docs].file_count, 5);
 
 	library.exclude(inner, &["deep"]).await?;
@@ -594,7 +610,9 @@ async fn a_location_that_does_not_index_shares_its_folder() -> Result<()> {
 	assert_eq!(library.folder_of(shortcut).await?, library.work());
 
 	// The folder itself can still be added for real, and then decides.
-	let real = library.add(&library.work(), IndexMode::Content, &["*.log"]).await?;
+	let real = library
+		.add(&library.work(), IndexMode::Content, &["*.log"])
+		.await?;
 	let mut without_log = names(&ALL);
 	without_log.remove("work/debug.log");
 	assert_eq!(library.files().await?, without_log);
@@ -657,7 +675,9 @@ async fn folders_of_another_device_stay_apart() -> Result<()> {
 	row.update(library.db()).await?;
 	let theirs = library.tree().await?[&library.work()].uuid;
 
-	let mine = library.add(&library.work(), IndexMode::Shallow, &[]).await?;
+	let mine = library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
 	let entry = library.location(mine).await?.unwrap().entry_id.unwrap();
 	let entry = entry::Entity::find_by_id(entry)
 		.one(library.db())
@@ -747,7 +767,9 @@ async fn duplicate_trees_of_old_libraries_keep_working() -> Result<()> {
 	assert_eq!(notes.len(), 2);
 
 	// From here on the library holds one tree, also after adding the folder again.
-	library.add(&library.work(), IndexMode::Shallow, &[]).await?;
+	library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
 	assert_eq!(library.files().await?.len(), ALL.len() + 1);
 	library.harness.shutdown().await
 }
@@ -790,7 +812,9 @@ async fn one_location_handles_each_event() -> Result<()> {
 	for remove_outer in [true, false] {
 		let library = Library::new(&format!("nested_watch_{remove_outer}"), true).await?;
 		let work = library.work();
-		let outer = library.add(&library.docs, IndexMode::Shallow, &["**/*.log"]).await?;
+		let outer = library
+			.add(&library.docs, IndexMode::Shallow, &["**/*.log"])
+			.await?;
 		let inner = library.add(&work, IndexMode::Content, &["**/*.md"]).await?;
 		wait_watched(&library, &[library.docs.clone(), work.clone()]).await?;
 		tokio::time::sleep(Duration::from_secs(1)).await;
@@ -888,7 +912,10 @@ async fn moving_the_inner_folder_moves_the_location() -> Result<()> {
 			.await?;
 		let tree = library.tree().await?;
 		assert_eq!(tree.len(), before.len());
-		assert_eq!(tree[&moved.join("deep/c.txt")].uuid, before[&work.join("deep/c.txt")].uuid);
+		assert_eq!(
+			tree[&moved.join("deep/c.txt")].uuid,
+			before[&work.join("deep/c.txt")].uuid
+		);
 		assert_eq!(tree[&moved].uuid, before[&work].uuid);
 
 		// The inner rules hold at the new place.
@@ -955,8 +982,12 @@ async fn deleting_the_inner_folder_keeps_the_location() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_folder_scan_runs_for_the_innermost_location() -> Result<()> {
 	let library = Library::new("nested_job", false).await?;
-	let outer = library.add(&library.docs, IndexMode::Content, &["**/*.log"]).await?;
-	library.add(&library.work(), IndexMode::Shallow, &[]).await?;
+	let outer = library
+		.add(&library.docs, IndexMode::Content, &["**/*.log"])
+		.await?;
+	library
+		.add(&library.work(), IndexMode::Shallow, &[])
+		.await?;
 	let folder = library.work().join("deep");
 	tokio::fs::write(folder.join("trace.log"), "a line").await?;
 
