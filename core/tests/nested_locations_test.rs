@@ -875,9 +875,18 @@ async fn one_location_handles_each_event() -> Result<()> {
 			})
 			.await?;
 		assert!(!library.files().await?.contains("work/deep/new.md"));
-		assert!(last_event(&library, inner).await?.is_some());
+		// The time and the folder totals are written after the entry.
+		library
+			.eventually("the inner location recorded the events", async || {
+				Ok(last_event(&library, inner).await?.is_some())
+			})
+			.await?;
 		assert_eq!(last_event(&library, outer).await?, None);
-		assert_eq!(library.tree().await?[&library.docs].file_count, 7);
+		library
+			.eventually("the outer folder counts the files", async || {
+				Ok(library.tree().await?[&library.docs].file_count == 7)
+			})
+			.await?;
 
 		library
 			.remove(if remove_outer { outer } else { inner })
