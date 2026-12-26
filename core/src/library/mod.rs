@@ -990,20 +990,17 @@ impl Library {
 	async fn calculate_file_statistics_static(
 		db: &sea_orm::DatabaseConnection,
 	) -> Result<(u64, u64)> {
-		use crate::infra::db::entities::{entry, entry_closure, location};
+		use crate::infra::db::entities::entry;
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 
 		debug!("Starting file statistics calculation");
 
-		// Get all location root entry IDs for this library
+		// The size of an outer location already includes the ones nested in it.
 		debug!("Fetching location root entry IDs");
-		let locations = location::Entity::find().all(db).await?;
-		let location_root_entry_ids: Vec<i32> =
-			locations.iter().filter_map(|l| l.entry_id).collect();
+		let location_root_entry_ids = crate::location::nesting::outermost_roots(db).await?;
 		debug!(
-			location_count = locations.len(),
-			"Found {} locations",
-			locations.len()
+			location_count = location_root_entry_ids.len(),
+			"Found the outermost locations"
 		);
 
 		if location_root_entry_ids.is_empty() {
@@ -1144,9 +1141,7 @@ impl Library {
 	/// Rows that changed are saved and announced to clients.
 	async fn refresh_location_totals(db: &Arc<Database>, event_bus: &Arc<EventBus>) -> Result<()> {
 		use crate::infra::db::entities::location;
-		use sea_orm::{
-			ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, Statement,
-		};
+		use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 
 		let conn = db.conn();
 		let mut changed = Vec::new();
@@ -1154,20 +1149,7 @@ impl Library {
 			let Some(root) = model.entry_id else {
 				continue;
 			};
-			let row = conn
-				.query_one_raw(Statement::from_sql_and_values(
-					sea_orm::DatabaseBackend::Sqlite,
-					"SELECT COUNT(*) AS files, COALESCE(SUM(e.size), 0) AS bytes \
-					 FROM entry_closure ec JOIN entries e ON e.id = ec.descendant_id \
-					 WHERE ec.ancestor_id = ? AND e.kind = 0",
-					[root.into()],
-				))
-				.await?;
-			let Some(row) = row else {
-				continue;
-			};
-			let files: i64 = row.try_get("", "files")?;
-			let bytes: i64 = row.try_get("", "bytes")?;
+			let (files, bytes) = crate::location::nesting::totals(conn, root).await?;
 			if files == model.total_file_count && bytes == model.total_byte_size {
 				continue;
 			}

@@ -109,7 +109,11 @@ impl LibraryAction for IndexingAction {
 					let location = locations
 						.iter()
 						.filter(|location| path.starts_with(&location.path))
-						.max_by_key(|location| location.path.components().count())
+						.max_by_key(|location| {
+							// A location in mode `none` leaves its folder to the one around it.
+							let indexes = location.index_mode != crate::location::IndexMode::None;
+							(indexes, location.path.components().count())
+						})
 						.ok_or_else(|| ActionError::Validation {
 							field: "paths".to_string(),
 							message: format!(

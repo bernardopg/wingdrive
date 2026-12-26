@@ -9,11 +9,12 @@ use crate::{
 	domain::addressing::WingPath,
 	infra::db::entities,
 	infra::job::{prelude::*, traits::DynJob},
+	location::nesting::{self, Boundaries},
 };
 
 // Re-export IndexMode from domain for backwards compatibility
 pub use crate::domain::location::IndexMode;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{
@@ -403,6 +404,16 @@ impl IndexerJob {
 			let current_phase = state.phase.clone();
 			match current_phase {
 				Phase::Discovery => {
+					if let Some(id) = self
+						.config
+						.location_id
+						.filter(|_| !self.config.is_ephemeral())
+					{
+						state.boundaries = Boundaries::load(ctx.library_db(), id, root_path)
+							.await
+							.map_err(|e| JobError::execution(e.to_string()))?;
+					}
+
 					let cloud_url_base =
 						if let Some((service, identifier, _)) = self.config.path.as_cloud() {
 							Some(format!("{}://{}/", service.scheme(), identifier))
@@ -568,130 +579,38 @@ impl IndexerJob {
 
 			ctx.log("Deep mode enabled - dispatching thumbnail generation job");
 
-			// Query entry UUIDs for this location to avoid processing all database entries
-			let entry_uuids = if let Some(location_id) = self.config.location_id {
-				use crate::infra::db::entities::{entry, location};
-
-				// Find the location's entry_id (root entry)
-				let db = ctx.library_db();
-				let location_record = location::Entity::find()
-					.filter(location::Column::Uuid.eq(location_id))
-					.one(db)
-					.await;
-
-				match location_record {
-					Ok(Some(loc)) => {
-						if let Some(root_entry_id) = loc.entry_id {
-							// Query all entry IDs that are descendants of this location's root entry
-							// using the entry_closure table
-							let entry_ids_result: Result<Vec<i32>, _> = db
-								.query_all_raw(Statement::from_sql_and_values(
-									sea_orm::DbBackend::Sqlite,
-									"SELECT descendant_id FROM entry_closure WHERE ancestor_id = ?",
-									vec![root_entry_id.into()],
-								))
-								.await
-								.map(|rows| {
-									rows.iter()
-										.filter_map(|row| row.try_get_by_index::<i32>(0).ok())
-										.collect()
-								});
-
-							match entry_ids_result {
-								Ok(entry_ids) => {
-									if entry_ids.is_empty() {
-										ctx.log(
-											"No entries found in location for thumbnail generation",
-										);
-										None
-									} else {
-										// Now get the UUIDs for these entry IDs
-										let entries_result = entry::Entity::find()
-											.filter(entry::Column::Id.is_in(entry_ids))
-											.all(db)
-											.await;
-
-										match entries_result {
-											Ok(entry_models) => {
-												let uuids: Vec<Uuid> = entry_models
-													.into_iter()
-													.filter_map(|e| e.uuid)
-													.collect();
-
-												if !uuids.is_empty() {
-													ctx.log(format!(
-														"Found {} entries in location {} for thumbnail generation",
-														uuids.len(),
-														location_id
-													));
-													Some(uuids)
-												} else {
-													ctx.log("No entry UUIDs found in location for thumbnail generation");
-													None
-												}
-											}
-											Err(e) => {
-												ctx.add_warning(format!(
-													"Failed to query entry UUIDs for location: {}",
-													e
-												));
-												None
-											}
-										}
-									}
-								}
-								Err(e) => {
-									ctx.log(format!(
-										"Warning: Failed to query entry closure for location: {}",
-										e
-									));
-									None
-								}
-							}
-						} else {
-							ctx.log("Location has no root entry, skipping thumbnail generation");
-							None
-						}
-					}
-					Ok(None) => {
-						ctx.add_warning(format!(
-							"Location {} not found, dispatching thumbnail job for all entries",
-							location_id
-						));
-						None
-					}
-					Err(e) => {
-						ctx.log(format!(
-							"Warning: Failed to query location: {}, dispatching thumbnail job for all entries",
-							e
-						));
-						None
-					}
-				}
-			} else {
-				ctx.log("No location_id in config, dispatching thumbnail job for all entries");
-				None
-			};
-
 			let mut thumbnail_config = ThumbnailJobConfig::default();
 			// Inherit background flag from the indexer job
 			thumbnail_config.run_in_background = self.config.run_in_background;
 
-			let mut thumbnail_job = if let Some(uuids) = entry_uuids {
-				ThumbnailJob::for_entries(uuids, thumbnail_config)
-			} else {
-				ThumbnailJob::new(thumbnail_config)
-			};
-			if let Some(location_id) = self.config.location_id {
-				thumbnail_job = thumbnail_job.for_location(location_id);
-			}
-
-			match ctx.library().jobs().dispatch(thumbnail_job).await {
-				Ok(_handle) => {
-					ctx.log("Successfully dispatched thumbnail generation job");
+			// Nested locations have a mode of their own, which may not want thumbnails.
+			let location_id = self
+				.config
+				.location_id
+				.ok_or_else(|| JobError::execution("Missing location id"))?;
+			match nesting::own_entries(ctx.library_db(), location_id).await {
+				Ok(uuids) if uuids.is_empty() => {
+					ctx.log("No entries found in location for thumbnail generation");
+				}
+				Ok(uuids) => {
+					ctx.log(format!(
+						"Found {} entries in location {} for thumbnail generation",
+						uuids.len(),
+						location_id
+					));
+					let thumbnail_job = ThumbnailJob::for_entries(uuids, thumbnail_config)
+						.for_location(location_id);
+					match ctx.library().jobs().dispatch(thumbnail_job).await {
+						Ok(_handle) => {
+							ctx.log("Successfully dispatched thumbnail generation job");
+						}
+						Err(e) => {
+							ctx.add_warning(format!("Failed to dispatch thumbnail job: {}", e));
+						}
+					}
 				}
 				Err(e) => {
-					ctx.add_warning(format!("Failed to dispatch thumbnail job: {}", e));
+					ctx.add_warning(format!("Failed to query entries for thumbnails: {}", e));
 				}
 			}
 		}
@@ -713,6 +632,32 @@ impl IndexerJob {
 
 // JobHandler trait implementation
 impl IndexerJob {
+	/// Runs the job for the innermost location that indexes its path.
+	///
+	/// The watcher and folder actions queue a scan for the location they know,
+	/// which can be the one around a nested location that owns the folder.
+	async fn hand_to_inner_location(&mut self, ctx: &JobContext<'_>) -> JobResult<()> {
+		if self.config.is_ephemeral() || self.config.mode.uses_mtime_pruning() {
+			return Ok(());
+		}
+		let (Some(id), Some(path)) = (self.config.location_id, self.config.path.as_local_path())
+		else {
+			return Ok(());
+		};
+		if let Some(owner) = nesting::inner_owner(ctx.library_db(), id, path)
+			.await
+			.map_err(|e| JobError::execution(e.to_string()))?
+		{
+			ctx.log(format!("Location {} owns this folder", owner.uuid));
+			self.config.location_id = Some(owner.uuid);
+			self.config.rule_toggles = owner.rules(ctx.library()).await;
+			if !self.config.is_current_scope() {
+				self.config.mode = owner.mode();
+			}
+		}
+		Ok(())
+	}
+
 	/// Reconcile scan-time v4 UUIDs with persistent entries in the background.
 	///
 	/// Runs after ephemeral indexing completes (or a snapshot is restored) so
@@ -780,6 +725,7 @@ impl JobHandler for IndexerJob {
 	type Output = IndexerOutput;
 
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
+		self.hand_to_inner_location(&ctx).await?;
 		if let Some(id) = self
 			.config
 			.location_id

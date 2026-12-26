@@ -20,6 +20,7 @@ use crate::{
 		db::{begin_write, entities::entry},
 		job::prelude::{JobContext, JobError},
 	},
+	location::nesting::Boundaries,
 	ops::indexing::state::{DirEntry, EntryKind, IndexerState, Phase},
 };
 
@@ -71,7 +72,11 @@ impl Snapshot {
 
 	// Only children of verified parents may be inspected. Bound both the number of
 	// blocking tasks and the work done between indexer interruption checks.
-	async fn verify_tree(&mut self, root: PathBuf) -> Result<Verified, JobError> {
+	async fn verify_tree(
+		&mut self,
+		root: PathBuf,
+		boundaries: &Boundaries,
+	) -> Result<Verified, JobError> {
 		let mut result = Verified::default();
 		let mut stack = vec![root];
 		let mut budget = 256;
@@ -110,7 +115,10 @@ impl Snapshot {
 					result.directories.push(dir);
 					result.edits.extend(children.edits);
 					for (path, kind, size) in children.paths {
-						if kind == 1 {
+						if boundaries.contains(&path) {
+							// The scan of the nested location looks inside.
+							result.nested.push(path);
+						} else if kind == 1 {
 							stack.push(path);
 						} else {
 							result.files.push(path);
@@ -130,6 +138,7 @@ struct Verified {
 	edits: Vec<Edit>,
 	directories: Vec<PathBuf>,
 	dirty: Vec<PathBuf>,
+	nested: Vec<PathBuf>,
 	files: Vec<PathBuf>,
 	bytes: u64,
 }
@@ -150,14 +159,16 @@ struct CheckedDirectory {
 pub(super) struct Scan {
 	edits: Vec<Edit>,
 	cache: Snapshot,
+	boundaries: Boundaries,
 	pub scanned: i64,
 	pub pruned: i64,
 }
 
 impl Scan {
-	pub(super) fn new(cache: Snapshot) -> Self {
+	pub(super) fn new(cache: Snapshot, boundaries: Boundaries) -> Self {
 		Self {
 			cache,
+			boundaries,
 			edits: Vec::new(),
 			scanned: 0,
 			pruned: 0,
@@ -173,14 +184,18 @@ impl Scan {
 		if !self.cache.0.contains_key(path) {
 			return Ok(false);
 		}
-		let result = self.cache.verify_tree(path.to_owned()).await?;
+		let result = self
+			.cache
+			.verify_tree(path.to_owned(), &self.boundaries)
+			.await?;
 		if result.directories.is_empty() {
 			return Ok(false);
 		}
 		self.edits.extend(result.edits);
 		self.scanned -= 1;
 		self.pruned += result.directories.len() as i64;
-		state.stats.dirs += (result.directories.len() - 1 + result.dirty.len()) as u64;
+		state.stats.dirs +=
+			(result.directories.len() - 1 + result.dirty.len() + result.nested.len()) as u64;
 		state.stats.files += result.files.len() as u64;
 		state.stats.bytes += result.bytes;
 		// A complete, verified root never enters the deletion sweep.
@@ -190,6 +205,7 @@ impl Scan {
 			|| !self.edits.is_empty()
 		{
 			state.seen_paths.extend(result.directories);
+			state.seen_paths.extend(result.nested);
 			state.seen_paths.extend(result.files);
 		}
 		state.dirs_to_walk.extend(result.dirty);
@@ -507,7 +523,7 @@ mod tests {
 		};
 		let mut state = IndexerState::new(&WingPath::local(root.path()));
 		state.dirs_to_walk.clear();
-		let mut scan = Scan::new(snapshot());
+		let mut scan = Scan::new(snapshot(), Boundaries::default());
 		assert!(scan.prune(root.path(), &mut state).await.unwrap());
 		assert!(state.dirs_to_walk.is_empty());
 		assert_eq!((scan.pruned, scan.scanned), (2, 0));
@@ -515,7 +531,7 @@ mod tests {
 		// An absent directory snapshot cannot establish that the subtree is unchanged.
 		let mut partial = snapshot();
 		partial.0.remove(&nested);
-		let mut scan = Scan::new(partial);
+		let mut scan = Scan::new(partial, Boundaries::default());
 		assert!(scan.prune(root.path(), &mut state).await.unwrap());
 		assert_eq!(
 			state.dirs_to_walk.into_iter().collect::<Vec<_>>(),

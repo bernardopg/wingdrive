@@ -358,7 +358,7 @@ impl Syncable for Model {
 		Ok(())
 	}
 
-	/// Apply deletion by UUID (cascades to entry tree)
+	/// Apply deletion by UUID (cascades to the entries no other location needs)
 	async fn apply_deletion(uuid: Uuid, db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
 		// Find location by UUID
 		let location = match Entity::find().filter(Column::Uuid.eq(uuid)).one(db).await? {
@@ -366,14 +366,15 @@ impl Syncable for Model {
 			None => return Ok(()), // Already deleted, idempotent
 		};
 
-		// Delete root entry tree first if it exists
-		// Use delete_subtree_internal to avoid creating tombstones (we're applying a tombstone)
+		// The row goes first, so that it no longer counts as a user of its entries.
+		// The same rule as on the owner decides which entries other locations keep,
+		// and no tombstones are created (we're applying one).
+		let txn = crate::infra::db::begin_write(db).await?;
+		Entity::delete_by_id(location.id).exec(&txn).await?;
 		if let Some(entry_id) = location.entry_id {
-			crate::ops::indexing::DatabaseStorage::delete_subtree(entry_id, db).await?;
+			crate::location::nesting::remove_location_tree(&txn, entry_id).await?;
 		}
-
-		// Delete location record
-		Entity::delete_by_id(location.id).exec(db).await?;
+		txn.commit().await?;
 
 		Ok(())
 	}

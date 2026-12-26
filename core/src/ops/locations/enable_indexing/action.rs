@@ -190,6 +190,20 @@ impl LibraryAction for EnableIndexingAction {
 				),
 			});
 		}
+		let roots = crate::location::nesting::Roots::load(db, location.device_id)
+			.await
+			.map_err(ActionError::SeaOrm)?;
+		if let Some(own) = roots.get(location.uuid) {
+			if roots
+				.iter()
+				.any(|root| root.indexes() && root.path() == own.path())
+			{
+				return Err(ActionError::Validation {
+					field: "id".to_string(),
+					message: format!("Another location already indexes {}", own.path),
+				});
+			}
+		}
 
 		Ok(crate::infra::action::ValidationResult::Success { metadata: None })
 	}

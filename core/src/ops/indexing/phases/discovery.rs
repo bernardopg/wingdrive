@@ -8,6 +8,7 @@
 use crate::{
 	infra::job::generic_progress::ToGenericProgress,
 	infra::job::prelude::{JobContext, JobError, Progress},
+	location::nesting::Boundaries,
 	ops::indexing::{
 		database_storage::DatabaseStorage,
 		rules::{build_default_ruler, RuleToggles, RulerDecision},
@@ -107,6 +108,7 @@ async fn run_parallel_discovery(
 	let pending_work = Arc::new(AtomicUsize::new(0));
 	let skipped_count = Arc::new(AtomicU64::new(0));
 	let shutdown = Arc::new(AtomicBool::new(false));
+	let boundaries = Arc::new(state.boundaries.clone());
 
 	// Shared across all workers to prevent duplicate processing when symlinks create cycles
 	// or multiple paths (e.g., /home/user/docs and /mnt/docs) lead to the same directory.
@@ -132,6 +134,7 @@ async fn run_parallel_discovery(
 		let root_path = root_path.to_path_buf();
 		let volume_backend = volume_backend.cloned();
 		let cloud_url_base = cloud_url_base.clone();
+		let boundaries = Arc::clone(&boundaries);
 
 		let rule_toggles = rule_toggles.clone();
 		let worker = tokio::spawn(async move {
@@ -148,6 +151,7 @@ async fn run_parallel_discovery(
 				rule_toggles,
 				volume_backend,
 				cloud_url_base,
+				boundaries,
 			)
 			.await
 		});
@@ -309,6 +313,7 @@ async fn discovery_worker_rayon(
 	rule_toggles: RuleToggles,
 	volume_backend: Option<Arc<dyn crate::volume::VolumeBackend>>,
 	cloud_url_base: Option<String>,
+	boundaries: Arc<Boundaries>,
 ) {
 	loop {
 		if shutdown.load(Ordering::Acquire) {
@@ -374,11 +379,13 @@ async fn discovery_worker_rayon(
 					match entry.kind {
 						EntryKind::Directory => {
 							local_stats.dirs += 1;
-							// Increment BEFORE enqueuing so the monitor never sees pending_work=0 while
-							// work is in flight. Decrement only happens after processing completes.
-							pending_work.fetch_add(1, Ordering::Release);
-							if work_tx.send(entry.path.clone()).await.is_err() {
-								pending_work.fetch_sub(1, Ordering::Release);
+							if !boundaries.contains(&entry.path) {
+								// Increment BEFORE enqueuing so the monitor never sees pending_work=0 while
+								// work is in flight. Decrement only happens after processing completes.
+								pending_work.fetch_add(1, Ordering::Release);
+								if work_tx.send(entry.path.clone()).await.is_err() {
+									pending_work.fetch_sub(1, Ordering::Release);
+								}
 							}
 							let _ = result_tx.send(DiscoveryResult::Entry(entry)).await;
 						}
@@ -444,7 +451,7 @@ pub(crate) async fn recover(
 			tracing::warn!(%error, "Recovery cache unavailable, walking every directory");
 			Default::default()
 		});
-	let mut scan = super::recovery::Scan::new(cache);
+	let mut scan = super::recovery::Scan::new(cache, state.boundaries.clone());
 	run_discovery_phase_sequential(state, ctx, root, rules, backend, None, Some(&mut scan)).await?;
 	if !state.errors.is_empty() {
 		return Err(JobError::execution(
@@ -546,7 +553,9 @@ async fn run_discovery_phase_sequential(
 
 					match entry.kind {
 						EntryKind::Directory => {
-							state.dirs_to_walk.push_back(entry.path.clone());
+							if !state.boundaries.contains(&entry.path) {
+								state.dirs_to_walk.push_back(entry.path.clone());
+							}
 							state.stats.dirs += 1;
 							state.pending_entries.push(entry);
 							added_count += 1;

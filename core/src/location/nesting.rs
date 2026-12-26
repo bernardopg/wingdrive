@@ -827,7 +827,9 @@ mod tests {
 	async fn below(db: &DatabaseConnection, entry: i32) -> Vec<i32> {
 		numbers(
 			db,
-			&format!("SELECT descendant_id FROM entry_closure WHERE ancestor_id = {entry} ORDER BY 1"),
+			&format!(
+				"SELECT descendant_id FROM entry_closure WHERE ancestor_id = {entry} ORDER BY 1"
+			),
 		)
 		.await
 	}
@@ -963,7 +965,9 @@ mod tests {
 		assert_eq!(numbers(db, "SELECT COUNT(*) FROM entries").await, [6]);
 
 		// Once nothing indexes the tree, the last location takes it along.
-		db.execute_unprepared("DELETE FROM locations").await.unwrap();
+		db.execute_unprepared("DELETE FROM locations")
+			.await
+			.unwrap();
 		remove_location_tree(db, 1).await.unwrap().unwrap();
 		assert_eq!(numbers(db, "SELECT COUNT(*) FROM entries").await, [0]);
 	}
@@ -1022,7 +1026,9 @@ mod tests {
 		own.sort();
 		assert_eq!(own, [1, 2, 3, 4].map(Uuid::from_u128));
 
-		db.execute_unprepared("PRAGMA foreign_keys = OFF").await.unwrap();
+		db.execute_unprepared("PRAGMA foreign_keys = OFF")
+			.await
+			.unwrap();
 		set_volume(db, 1, 7).await.unwrap();
 		assert_eq!(
 			numbers(db, "SELECT id FROM entries WHERE volume_id = 7 ORDER BY id").await,

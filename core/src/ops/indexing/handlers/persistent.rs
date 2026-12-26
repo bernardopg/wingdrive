@@ -7,13 +7,18 @@
 //!
 //! - **Recursive watching**: Processes events for entire directory trees
 //! - **Batching**: Events are collected and processed in batches for efficiency
-//! - **Location-scoped**: Events are routed to the appropriate location's worker
+//! - **Location-scoped**: Events are routed to the worker of the innermost watched
+//!   location, once per library. Which location's settings apply is decided when the
+//!   batch runs, from the database: the watched set lags behind a location that was
+//!   just added, removed, moved or whose watcher is off.
 
 use crate::context::CoreContext;
+use crate::location::nesting::{Root, Roots};
 use crate::ops::indexing::responder;
 use crate::ops::indexing::rules::RuleToggles;
 use crate::service::watcher::FsWatcherService;
 use anyhow::Result;
+use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,8 +72,8 @@ pub struct PersistentEventHandler {
 	context: Arc<CoreContext>,
 	/// Reference to the filesystem watcher service (set via connect())
 	fs_watcher: RwLock<Option<Arc<FsWatcherService>>>,
-	/// Registered locations (root_path -> meta)
-	locations: Arc<RwLock<HashMap<PathBuf, LocationMeta>>>,
+	/// Registered locations. Two libraries can hold the same folder.
+	locations: Arc<RwLock<HashMap<Uuid, LocationMeta>>>,
 	/// Per-location worker channels
 	workers: Arc<RwLock<HashMap<Uuid, mpsc::Sender<FsEvent>>>>,
 	/// Whether the handler is running
@@ -123,7 +128,7 @@ impl PersistentEventHandler {
 		// Add to locations map
 		{
 			let mut locations = self.locations.write().await;
-			locations.insert(root_path.clone(), meta.clone());
+			locations.insert(location_id, meta.clone());
 			debug!(
 				"Added location to map. Total locations: {}",
 				locations.len()
@@ -201,22 +206,13 @@ impl PersistentEventHandler {
 
 		// Find and remove the location
 		let root_path = {
-			let mut locations = self.locations.write().await;
-			let path = locations
-				.iter()
-				.find(|(_, meta)| meta.id == location_id)
-				.map(|(path, _)| path.clone());
-
-			if let Some(path) = &path {
-				let removed = locations.remove(path);
-				drop(locations);
-				if let Some(meta) = removed {
-					if let Some(lib) = self.context.get_library(meta.library_id).await {
-						crate::service::stale::watcher_registration(&lib, location_id, false).await;
-					}
+			let removed = self.locations.write().await.remove(&location_id);
+			if let Some(meta) = &removed {
+				if let Some(lib) = self.context.get_library(meta.library_id).await {
+					crate::service::stale::watcher_registration(&lib, location_id, false).await;
 				}
 			}
-			path
+			removed.map(|meta| meta.root_path)
 		};
 
 		// Remove worker
@@ -387,10 +383,10 @@ impl PersistentEventHandler {
 		Ok(())
 	}
 
-	/// Route an event to the appropriate location worker
+	/// Route an event to the innermost watched location of each library
 	async fn route_event(
 		event: &FsEvent,
-		locations: &Arc<RwLock<HashMap<PathBuf, LocationMeta>>>,
+		locations: &Arc<RwLock<HashMap<Uuid, LocationMeta>>>,
 		workers: &Arc<RwLock<HashMap<Uuid, mpsc::Sender<FsEvent>>>>,
 	) -> Result<()> {
 		let locs = locations.read().await;
@@ -402,57 +398,38 @@ impl PersistentEventHandler {
 			locs.len()
 		);
 
-		// Find the best matching location (longest prefix match)
-		let mut best_match: Option<&LocationMeta> = None;
-		let mut longest_len = 0;
-
-		for (root_path, meta) in locs.iter() {
-			trace!(
-				"  Checking location {} at {} for path {}",
-				meta.id,
-				root_path.display(),
-				event.path.display()
-			);
-			if event.path.starts_with(root_path) {
-				let len = root_path.as_os_str().len();
-				if len > longest_len {
-					longest_len = len;
-					best_match = Some(meta);
-				}
-			}
-		}
-
-		let Some(location) = best_match else {
+		let targets = innermost_per_library(locs.values(), &event.path);
+		if targets.is_empty() {
 			debug!(
 				"Event not under any location: {} (registered locations: {:?})",
 				event.path.display(),
 				locs.keys().collect::<Vec<_>>()
 			);
 			return Ok(());
-		};
+		}
 
-		debug!(
-			"Routing {:?} event for {} to location {}",
-			event.kind,
-			event.path.display(),
-			location.id
-		);
-
-		// Send to worker
 		let workers_map = workers.read().await;
-		if let Some(tx) = workers_map.get(&location.id) {
-			if let Err(e) = tx.send(event.clone()).await {
+		for location in targets {
+			debug!(
+				"Routing {:?} event for {} to location {}",
+				event.kind,
+				event.path.display(),
+				location.id
+			);
+			if let Some(tx) = workers_map.get(&location.id) {
+				if let Err(e) = tx.send(event.clone()).await {
+					warn!(
+						"Failed to send event to worker for location {}: {}",
+						location.id, e
+					);
+				}
+			} else {
 				warn!(
-					"Failed to send event to worker for location {}: {}",
-					location.id, e
+					"No worker found for location {} (workers: {:?})",
+					location.id,
+					workers_map.keys().collect::<Vec<_>>()
 				);
 			}
-		} else {
-			warn!(
-				"No worker found for location {} (workers: {:?})",
-				location.id,
-				workers_map.keys().collect::<Vec<_>>()
-			);
 		}
 
 		Ok(())
@@ -567,27 +544,106 @@ impl PersistentEventHandler {
 				continue;
 			}
 
-			// Pass FsEvent batch directly to responder
-			let applied = responder::apply_batch(
-				&context,
-				meta.library_id,
-				meta.id,
-				final_batch,
-				meta.rule_toggles.clone(),
-				&meta.root_path,
-				None, // volume_backend - TODO: resolve from context
-			)
-			.await;
-			if let Some(lib) = context.get_library(meta.library_id).await {
-				crate::service::stale::watcher_event(lib.db().conn(), meta.id, applied.is_err())
-					.await;
-			}
-			if let Err(e) = applied {
-				error!("Failed to apply batch for location {}: {}", meta.id, e);
-			}
+			Self::apply_events(&context, &meta, final_batch).await;
 		}
 
 		info!("Location worker stopped for {}", meta.id);
+		Ok(())
+	}
+
+	/// Hands each event to the responder with the settings of the location that
+	/// owns its path, then follows locations whose folder moved.
+	async fn apply_events(context: &Arc<CoreContext>, meta: &LocationMeta, events: Vec<FsEvent>) {
+		let Some(library) = context.get_library(meta.library_id).await else {
+			return;
+		};
+		let db = library.db().conn();
+		let roots = match Roots::beside(db, meta.id).await {
+			Ok(roots) => roots,
+			Err(e) => {
+				error!("Failed to load locations around {}: {}", meta.id, e);
+				crate::service::stale::watcher_event(db, meta.id, true).await;
+				return;
+			}
+		};
+		let may_move = events
+			.iter()
+			.any(|event| event.kind.is_rename() || event.kind.is_create());
+
+		for (owner, events) in group_by_owner(&roots, events) {
+			// Nobody watches a location whose watcher is off, not even the one around it.
+			if !owner.watcher_enabled {
+				continue;
+			}
+			let rules = match owner.uuid == meta.id {
+				true => meta.rule_toggles.clone(),
+				false => owner.rules(&library).await,
+			};
+			let applied = responder::apply_batch(
+				context,
+				meta.library_id,
+				owner.uuid,
+				events,
+				rules,
+				owner.path(),
+				None, // volume_backend - TODO: resolve from context
+			)
+			.await;
+			crate::service::stale::watcher_event(db, owner.uuid, applied.is_err()).await;
+			if let Err(e) = applied {
+				error!("Failed to apply batch for location {}: {}", owner.uuid, e);
+			}
+		}
+
+		if may_move {
+			if let Err(e) = Self::follow_moved_roots(context, &library).await {
+				warn!("Failed to follow moved locations: {}", e);
+			}
+		}
+	}
+
+	/// Watches locations at their current folder after it moved.
+	///
+	/// A location has no path of its own: moving the entry of its root moves it. The
+	/// watcher still holds the path from when the location was registered.
+	///
+	/// Boxed because registering a location spawns a worker, which calls this.
+	fn follow_moved_roots<'a>(
+		context: &'a Arc<CoreContext>,
+		library: &'a crate::library::Library,
+	) -> BoxFuture<'a, Result<()>> {
+		Box::pin(Self::rewatch_moved_roots(context, library))
+	}
+
+	async fn rewatch_moved_roots(
+		context: &Arc<CoreContext>,
+		library: &crate::library::Library,
+	) -> Result<()> {
+		let Some(watcher) = context.get_fs_watcher().await else {
+			return Ok(());
+		};
+		for meta in watcher.watched_locations().await {
+			if meta.library_id != library.id() {
+				continue;
+			}
+			let roots = Roots::beside(library.db().conn(), meta.id).await?;
+			let Some(root) = roots.get(meta.id) else {
+				continue;
+			};
+			if root.path() != meta.root_path {
+				info!(
+					"Location {} moved from {} to {}",
+					meta.id,
+					meta.root_path.display(),
+					root.path
+				);
+				let root_path = root.path().to_path_buf();
+				watcher.unwatch_location(meta.id).await?;
+				watcher
+					.watch_location(LocationMeta { root_path, ..meta })
+					.await?;
+			}
+		}
 		Ok(())
 	}
 
@@ -787,9 +843,87 @@ impl PersistentEventHandler {
 	}
 }
 
+/// The innermost of `locations` that holds `path`, for every library.
+fn innermost_per_library<'a>(
+	locations: impl Iterator<Item = &'a LocationMeta>,
+	path: &std::path::Path,
+) -> Vec<&'a LocationMeta> {
+	let depth = |meta: &LocationMeta| meta.root_path.components().count();
+	let mut innermost: HashMap<Uuid, &LocationMeta> = HashMap::new();
+	for meta in locations.filter(|meta| path.starts_with(&meta.root_path)) {
+		innermost
+			.entry(meta.library_id)
+			.and_modify(|best| {
+				if depth(meta) > depth(best) {
+					*best = meta;
+				}
+			})
+			.or_insert(meta);
+	}
+	innermost.into_values().collect()
+}
+
+/// Splits a batch by the location that decides about each event, in order.
+/// Events in folders no location indexes are dropped.
+fn group_by_owner(roots: &Roots, events: Vec<FsEvent>) -> Vec<(&Root, Vec<FsEvent>)> {
+	let mut groups: Vec<(&Root, Vec<FsEvent>)> = Vec::new();
+	for event in events {
+		let Some(owner) = roots.event_owner(&event.path) else {
+			continue;
+		};
+		match groups.iter_mut().find(|(root, _)| root.id == owner.id) {
+			Some((_, group)) => group.push(event),
+			None => groups.push((owner, vec![event])),
+		}
+	}
+	groups
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn meta(library: u128, path: &str) -> LocationMeta {
+		LocationMeta {
+			id: Uuid::new_v4(),
+			library_id: Uuid::from_u128(library),
+			root_path: path.into(),
+			rule_toggles: RuleToggles::default(),
+		}
+	}
+
+	#[test]
+	fn an_event_reaches_one_location_of_each_library() {
+		let watched = [
+			meta(1, "/docs"),
+			meta(1, "/docs/work"),
+			meta(2, "/docs"),
+			meta(1, "/docs/worker"),
+		];
+		let targets = |path: &str| {
+			let mut roots: Vec<_> =
+				innermost_per_library(watched.iter(), std::path::Path::new(path))
+					.iter()
+					.map(|meta| {
+						(
+							meta.library_id.as_u128(),
+							meta.root_path.display().to_string(),
+						)
+					})
+					.collect();
+			roots.sort();
+			roots
+		};
+		assert_eq!(
+			targets("/docs/work/a.txt"),
+			[(1, "/docs/work".to_string()), (2, "/docs".to_string())]
+		);
+		assert_eq!(
+			targets("/docs/a.txt"),
+			[(1, "/docs".to_string()), (2, "/docs".to_string())]
+		);
+		assert!(targets("/music/a.mp3").is_empty());
+	}
 
 	#[test]
 	fn test_config_default() {

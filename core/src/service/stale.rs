@@ -384,8 +384,12 @@ impl ServiceCoordinator {
 			.await
 			.filter(|w| w.is_running())
 		{
-			let registered = watcher.watched_locations().await.iter().any(|m| m.id == id);
+			let watched = watcher.watched_locations().await;
+			let watched = watched.iter().find(|m| m.id == id);
+			let registered = watched.is_some();
 			let path = root(library, loc).await.ok();
+			// A scan can find the folder of a location at a new path.
+			let restart = restart || watched.map(|m| &m.root_path) != path.as_ref();
 			let available = match &path {
 				Some(path) if enabled && cfg.watcher_enabled => {
 					check_volume(library, id, path).await.is_ok()
