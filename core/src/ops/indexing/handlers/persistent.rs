@@ -14,6 +14,7 @@
 
 use crate::context::CoreContext;
 use crate::location::nesting::{Root, Roots};
+use crate::ops::indexing::presence::{Presence, Unavailable};
 use crate::ops::indexing::responder;
 use crate::ops::indexing::rules::RuleToggles;
 use crate::service::watcher::FsWatcherService;
@@ -125,79 +126,100 @@ impl PersistentEventHandler {
 			root_path.display()
 		);
 
-		// Add to locations map
-		{
+		let known = {
 			let mut locations = self.locations.write().await;
-			locations.insert(location_id, meta.clone());
+			let known = locations
+				.insert(location_id, meta.clone())
+				.is_some_and(|before| before.root_path == root_path);
 			debug!(
 				"Added location to map. Total locations: {}",
 				locations.len()
 			);
-		}
+			known
+		};
 
-		// Create worker if handler is running
-		if self.is_running.load(Ordering::SeqCst) {
+		if !self.is_running.load(Ordering::SeqCst) {
 			debug!(
-				"Handler is running, creating worker for location {}",
+				"Handler not running yet, location {} will be watched on start",
 				location_id
 			);
-			self.ensure_worker(meta.clone()).await?;
-		} else {
-			debug!(
-				"Handler not running yet, worker will be created on start for location {}",
-				location_id
-			);
+			return Ok(());
 		}
-
-		// Register path with FsWatcher if connected
-		if let Some(fs_watcher) = self.fs_watcher.read().await.as_ref() {
-			// OS-level registration walks the tree and can take minutes on
-			// large locations, so it never blocks the caller: the daemon must
-			// answer RPCs while the watches settle.
-			let fs_watcher = fs_watcher.clone();
-			let context = self.context.clone();
-			let library_id = meta.library_id;
-			let root_path = root_path.clone();
-			let is_running = self.is_running.clone();
-			tokio::spawn(async move {
-				if !is_running.load(Ordering::SeqCst) {
-					debug!(
-						"Handler stopped before watch registration for location {}",
-						location_id
-					);
-					return;
-				}
-				if let Err(e) = fs_watcher
-					.watch_path(&root_path, wing_fs_watcher::WatchConfig::recursive())
-					.await
-				{
-					error!(
-						"Watch registration failed for location {} at {}: {}",
-						location_id,
-						root_path.display(),
-						e
-					);
-				} else {
-					if let Some(library) = context.get_library(library_id).await {
-						crate::service::stale::watcher_registration(&library, location_id, true)
-							.await;
-					}
-					info!(
-						"Watch registered for location {} at {}",
-						location_id,
-						root_path.display()
-					);
-				}
-			});
-		} else {
-			debug!(
-				"FsWatcher not yet connected, deferring watch for path {} location {} (will register on start)",
-				root_path.display(),
-				location_id
-			);
+		self.ensure_worker(meta.clone()).await?;
+		if known {
+			// A second registration would outlive `remove_location`, and with it a watch that an
+			// unmount broke.
+			debug!("Location {} is already registered", location_id);
+			return Ok(());
 		}
-
+		self.register_watch(meta).await;
 		Ok(())
+	}
+
+	/// Registers the OS watches of a location on a background task.
+	///
+	/// OS-level registration walks the tree and can take minutes on large locations, so it never
+	/// blocks the caller: the daemon must answer RPCs while the watches settle.
+	async fn register_watch(&self, meta: LocationMeta) {
+		let Some(fs_watcher) = self.fs_watcher.read().await.clone() else {
+			debug!("FsWatcher not yet connected, not watching {}", meta.id);
+			return;
+		};
+		let context = self.context.clone();
+		// Removing the location, or registering it anew, drops the only sender.
+		let registration = self
+			.workers
+			.read()
+			.await
+			.get(&meta.id)
+			.map(mpsc::Sender::downgrade);
+		tokio::spawn(async move {
+			let library = context.get_library(meta.library_id).await;
+			let before = match &library {
+				Some(library) => Presence::check(library, meta.id, &meta.root_path)
+					.await
+					.ok(),
+				None => None,
+			};
+			if let Err(e) = fs_watcher
+				.watch_path(&meta.root_path, wing_fs_watcher::WatchConfig::recursive())
+				.await
+			{
+				error!(
+					"Watch registration failed for location {} at {}: {}",
+					meta.id,
+					meta.root_path.display(),
+					e
+				);
+				return;
+			}
+			if registration.is_none_or(|worker| worker.upgrade().is_none()) {
+				debug!("Location {} left while its watch was registered", meta.id);
+				if let Err(e) = fs_watcher.unwatch_path(&meta.root_path).await {
+					warn!("Failed to unwatch {}: {}", meta.root_path.display(), e);
+				}
+				return;
+			}
+			info!(
+				"Watch registered for location {} at {}",
+				meta.id,
+				meta.root_path.display()
+			);
+			let Some(library) = library else {
+				return;
+			};
+			crate::service::stale::watcher_registration(&library, meta.id, true).await;
+			let Some(mut presence) = before else {
+				return;
+			};
+			// The walk watched folders by path. A disk that came or went meanwhile leaves watches
+			// on the wrong folders, and no event tells.
+			if presence.recheck().await.is_err() {
+				crate::service::stale::disk_left(&library, meta.id).await;
+			} else if let Err(e) = presence.remember(library.db().conn()).await {
+				debug!("Could not save the disks of location {}: {}", meta.id, e);
+			}
+		});
 	}
 
 	/// Unregister a location
@@ -254,49 +276,12 @@ impl PersistentEventHandler {
 
 		debug!("Starting PersistentEventHandler");
 
-		// Create workers for all registered locations AND register paths with FsWatcher
-		// This is critical: locations may have been added before start() was called,
-		// when the FsWatcher wasn't connected yet, so we need to register them now.
-		// OS-level registration happens on background tasks: it walks the
-		// watched tree and can take minutes, and daemon startup (including
-		// RPC bind) may never wait for the walk to finish.
+		// Locations may have been added before start() was called, when the FsWatcher wasn't
+		// connected yet.
 		let locations: Vec<LocationMeta> = self.locations.read().await.values().cloned().collect();
-		for meta in &locations {
+		for meta in locations {
 			self.ensure_worker(meta.clone()).await?;
-
-			let fs_watcher = fs_watcher.clone();
-			let meta = meta.clone();
-			let context = self.context.clone();
-			let is_running = self.is_running.clone();
-			tokio::spawn(async move {
-				if !is_running.load(Ordering::SeqCst) {
-					debug!(
-						"Handler stopped before watch registration for location {}",
-						meta.id
-					);
-					return;
-				}
-				if let Err(e) = fs_watcher
-					.watch_path(&meta.root_path, wing_fs_watcher::WatchConfig::recursive())
-					.await
-				{
-					error!(
-						"Watch registration failed for location {} at {}: {}",
-						meta.id,
-						meta.root_path.display(),
-						e
-					);
-				} else {
-					if let Some(library) = context.get_library(meta.library_id).await {
-						crate::service::stale::watcher_registration(&library, meta.id, true).await;
-					}
-					info!(
-						"Watch registered for location {} at {}",
-						meta.id,
-						meta.root_path.display()
-					);
-				}
-			});
+			self.register_watch(meta).await;
 		}
 
 		// Start the event routing task
@@ -497,6 +482,16 @@ impl PersistentEventHandler {
 				}
 			};
 
+			let (unmounted, batch): (Vec<_>, Vec<_>) =
+				batch.into_iter().partition(|event| event.kind.is_unmount());
+			if !unmounted.is_empty() {
+				info!(
+					"A disk under location {} was unmounted, its index is kept",
+					meta.id
+				);
+				Self::report_disk_left(&context, &meta).await;
+			}
+
 			// Check if worker should stop (channel disconnected and no pending removes)
 			if batch.is_empty() && pending_removes.is_empty() {
 				if rx.is_closed() {
@@ -591,7 +586,13 @@ impl PersistentEventHandler {
 			.await;
 			crate::service::stale::watcher_event(db, owner.uuid, applied.is_err()).await;
 			if let Err(e) = applied {
-				error!("Failed to apply batch for location {}: {}", owner.uuid, e);
+				// The disk of the location that owns the paths is the one that matters.
+				if e.is::<Unavailable>() {
+					info!("Set aside changes of location {}: {}", owner.uuid, e);
+					crate::service::stale::disk_left(&library, owner.uuid).await;
+				} else {
+					error!("Failed to apply batch for location {}: {}", owner.uuid, e);
+				}
 			}
 		}
 
@@ -645,6 +646,14 @@ impl PersistentEventHandler {
 			}
 		}
 		Ok(())
+	}
+
+	/// Hands the location over to the recovery service, which watches it again and looks for
+	/// missed changes once its disk is back.
+	async fn report_disk_left(context: &Arc<CoreContext>, meta: &LocationMeta) {
+		if let Some(library) = context.get_library(meta.library_id).await {
+			crate::service::stale::disk_left(&library, meta.id).await;
+		}
 	}
 
 	/// Detect renames by matching Remove+Create pairs using database inodes.

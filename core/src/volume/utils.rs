@@ -213,6 +213,34 @@ pub fn should_hide_by_mount_path(_mount_point: &Path) -> bool {
 	false
 }
 
+/// Undo the octal escapes the kernel writes in /proc/mounts (`\040` for a space).
+///
+/// Without this, "/media/alice/My Drive" was looked up as "/media/alice/My\040Drive",
+/// which statvfs cannot find.
+pub(crate) fn unescape_mount_field(field: &str) -> String {
+	let bytes = field.as_bytes();
+	let mut out = Vec::with_capacity(bytes.len());
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'\\' && i + 4 <= bytes.len() {
+			let octal = &bytes[i + 1..i + 4];
+			if octal.iter().all(|b| (b'0'..=b'7').contains(b)) {
+				let value = octal
+					.iter()
+					.fold(0u16, |acc, digit| acc * 8 + u16::from(digit - b'0'));
+				if let Ok(value) = u8::try_from(value) {
+					out.push(value);
+					i += 4;
+					continue;
+				}
+			}
+		}
+		out.push(bytes[i]);
+		i += 1;
+	}
+	String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Parse filesystem type from string to FileSystem enum
 pub fn parse_filesystem_type(fs_type: &str) -> FileSystem {
 	match fs_type.to_lowercase().as_str() {

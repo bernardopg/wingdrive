@@ -16,8 +16,10 @@ use crate::{
 	},
 	location::nesting::{self, Boundaries},
 	ops::indexing::{
-		change_detection::{Change, ChangeDetector},
+		change_detection::{is_missing, should_filter_path, Change, ChangeDetector},
 		database_storage::DatabaseStorage,
+		presence::{is_on_away_disk, Presence},
+		rules::RuleToggles,
 		state::{DirEntry, EntryKind, IndexError, IndexPhase, IndexerProgress, IndexerState},
 		IndexMode,
 	},
@@ -26,7 +28,12 @@ use sea_orm::{
 	ColumnTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
 	TransactionTrait,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+	collections::HashSet,
+	ffi::OsString,
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -111,6 +118,151 @@ async fn queue_unidentified_files(
 	Ok(())
 }
 
+/// Paths judged together. The disk is looked at once more after each batch.
+const SWEEP_BATCH: usize = 256;
+
+/// The entries a scan did not find, and the search for those that are really gone.
+///
+/// Not being found has many reasons: a folder that could not be read, a disk that left, a file
+/// that an indexing rule hides. Only a missing path and a hidden one leave the index.
+struct Sweep<'a> {
+	/// Parents before their children.
+	unseen: std::vec::IntoIter<(PathBuf, i32)>,
+	unreadable: HashSet<PathBuf>,
+	deleted: HashSet<PathBuf>,
+	/// The names in the folder looked at last. `None` when it could not be listed.
+	listing: (PathBuf, Option<HashSet<OsString>>),
+	kept: usize,
+	recovery: bool,
+	rule_toggles: &'a RuleToggles,
+	root: &'a Path,
+}
+
+impl<'a> Sweep<'a> {
+	fn new(
+		mut unseen: Vec<(PathBuf, i32)>,
+		state: &IndexerState,
+		recovery: bool,
+		rule_toggles: &'a RuleToggles,
+		root: &'a Path,
+	) -> Self {
+		unseen.sort();
+		let unreadable = state
+			.errors
+			.iter()
+			.filter_map(|error| match error {
+				IndexError::ReadDir { path, .. } | IndexError::FilterCheck { path, .. } => {
+					Some(PathBuf::from(path))
+				}
+				_ => None,
+			})
+			.collect();
+		Self {
+			unseen: unseen.into_iter(),
+			unreadable,
+			deleted: HashSet::new(),
+			listing: Default::default(),
+			kept: 0,
+			recovery,
+			rule_toggles,
+			root,
+		}
+	}
+
+	fn len(&self) -> usize {
+		self.unseen.len()
+	}
+
+	fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+
+	/// The next entries to delete, possibly none, or `None` after the last batch.
+	///
+	/// The look at the disk comes last: when it still is the one the scan started on, the paths
+	/// were missing on it, and not on the empty folder it leaves behind.
+	async fn next_deleted(
+		&mut self,
+		presence: Option<&mut Presence>,
+	) -> Result<Option<Vec<(PathBuf, i32)>>, JobError> {
+		let batch: Vec<_> = self.unseen.by_ref().take(SWEEP_BATCH).collect();
+		if batch.is_empty() {
+			return Ok(None);
+		}
+		let total = batch.len();
+		let mut gone = Vec::new();
+		for (path, entry_id) in batch {
+			let away = presence.as_ref().is_some_and(|p| p.is_away(&path));
+			if !away && self.is_gone(&path).await {
+				self.deleted.insert(path.clone());
+				gone.push((path, entry_id));
+			}
+		}
+		if let Some(presence) = presence.filter(|_| !gone.is_empty()) {
+			presence.recheck().await.map_err(JobError::execution)?;
+			gone.retain(|(path, _)| !presence.is_away(path));
+		}
+		self.kept += total - gone.len();
+		Ok(Some(gone))
+	}
+
+	async fn is_gone(&mut self, path: &Path) -> bool {
+		if path.ancestors().any(|dir| self.unreadable.contains(dir)) {
+			return false;
+		}
+		if path
+			.ancestors()
+			.skip(1)
+			.any(|dir| self.deleted.contains(dir))
+		{
+			return true;
+		}
+		match tokio::fs::symlink_metadata(path).await {
+			Err(error) => is_missing(&error),
+			// A watcher can add a path between discovery and this sweep.
+			Ok(_) if self.recovery => false,
+			Ok(metadata) => {
+				let kind = metadata.file_type();
+				!(kind.is_dir() || kind.is_file() || kind.is_symlink())
+					|| crate::config::is_own_data(path)
+					|| should_filter_path(path, self.rule_toggles.clone(), self.root, None)
+						.await
+						.unwrap_or(false)
+					|| !self.is_listed(path).await
+			}
+		}
+	}
+
+	/// Whether the folder of `path` lists it under exactly this name. A filesystem that ignores
+	/// case still finds a renamed file by its old name, and a folder that became a link still
+	/// leads to the old files.
+	async fn is_listed(&mut self, path: &Path) -> bool {
+		let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+			return true;
+		};
+		if self.listing.0 != folder {
+			let read = folder.to_path_buf();
+			let names = tokio::task::spawn_blocking(move || {
+				if !read.symlink_metadata()?.is_dir() {
+					return Ok(HashSet::new());
+				}
+				std::fs::read_dir(read)?
+					.map(|entry| entry.map(|entry| entry.file_name()))
+					.collect::<std::io::Result<_>>()
+			})
+			.await;
+			self.listing = (
+				folder.to_path_buf(),
+				names.ok().and_then(|names| names.ok()),
+			);
+		}
+		self.listing
+			.1
+			.as_ref()
+			.is_none_or(|names| names.contains(name))
+	}
+}
+
 /// Processes discovered entries into database records with change detection and UUID preservation.
 ///
 /// Sorts all entries by depth (parents before children) to ensure hierarchy integrity, applies
@@ -124,8 +276,10 @@ pub async fn run_processing_phase(
 	requested_mode: &IndexMode,
 	location_root_path: &Path,
 	volume_backend: Option<&Arc<dyn crate::volume::VolumeBackend>>,
-	reconcile_exclusions: bool,
+	rule_toggles: &RuleToggles,
+	mut presence: Option<&mut Presence>,
 ) -> Result<(), JobError> {
+	let reconcile_exclusions = !rule_toggles.exclude_globs.is_empty();
 	let mode = requested_mode.inner_mode();
 	let recovery = requested_mode.uses_mtime_pruning();
 	let total_batches = state.entry_batches.len();
@@ -252,6 +406,9 @@ pub async fn run_processing_phase(
 	// Discovery can have taken minutes, and a location added meanwhile owns its folder.
 	state.boundaries = load_boundaries(ctx, location_id, location_root_path).await?;
 	change_detector.skip_nested(&state.boundaries);
+	if let Some(presence) = &presence {
+		change_detector.never_moved(|path| is_on_away_disk(path, presence.away()));
+	}
 
 	state.entry_id_cache.extend(change_detector.directory_ids());
 
@@ -837,34 +994,26 @@ pub async fn run_processing_phase(
 				.await
 				.map_err(|e| JobError::execution(e.to_string()))?;
 		}
-		let deleted = change_detector.find_deleted(&seen_paths);
-		let nested = load_boundaries(ctx, location_id, location_root_path).await?;
-
-		if !deleted.is_empty() {
-			ctx.log(format!("Found {} deleted entries", deleted.len()));
-			for change in deleted {
-				if let Change::Deleted { path, entry_id } = change {
-					// A location added since the scan started looks after its own folder.
+		let unseen = change_detector
+			.find_deleted(&seen_paths)
+			.into_iter()
+			.filter_map(|change| match change {
+				Change::Deleted { path, entry_id } if entry_id != location_entry_id => {
+					Some((path, entry_id))
+				}
+				_ => None,
+			})
+			.collect();
+		let mut sweep = Sweep::new(unseen, state, recovery, rule_toggles, &location_actual_path);
+		if !sweep.is_empty() {
+			ctx.log(format!("{} entries were not found", sweep.len()));
+			while let Some(deleted) = sweep.next_deleted(presence.as_deref_mut()).await? {
+				// A location added since the scan started looks after its own folder.
+				let nested = load_boundaries(ctx, location_id, location_root_path).await?;
+				for (path, entry_id) in deleted {
 					if nested.hide(&path) {
 						continue;
 					}
-					// A watcher can add a path between discovery and the deletion sweep.
-					if recovery {
-						match tokio::fs::symlink_metadata(&path).await {
-							Ok(_) => continue,
-							Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
-							Err(err) => return Err(JobError::execution(err.to_string())),
-						}
-					}
-					// Skip deleting the location root entry - it shouldn't be deleted during indexing
-					if entry_id == location_entry_id {
-						ctx.log(format!(
-							"Skipping deletion of location root entry (id: {})",
-							entry_id
-						));
-						continue;
-					}
-
 					ctx.log(format!(
 						"Deleting missing entry from database: {} (id: {})",
 						path.display(),
@@ -893,6 +1042,12 @@ pub async fn run_processing_phase(
 					ctx.log(format!("Deleted entry {} (and subtree if any)", entry_id));
 				}
 			}
+			if sweep.kept > 0 {
+				ctx.log(format!(
+					"Kept {} entries that are not known to be deleted",
+					sweep.kept
+				));
+			}
 		}
 	}
 
@@ -908,4 +1063,105 @@ pub async fn run_processing_phase(
 	));
 	state.phase = crate::ops::indexing::state::Phase::Aggregation;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::domain::addressing::WingPath;
+
+	/// Every deletion the sweep decides on, for entries at `paths` that a scan of `root` with
+	/// `errors` did not find.
+	async fn swept(
+		root: &Path,
+		paths: &[&str],
+		errors: Vec<IndexError>,
+		recovery: bool,
+	) -> Vec<String> {
+		let mut state = IndexerState::new(&WingPath::local(root));
+		for error in errors {
+			state.add_error(error);
+		}
+		let unseen = paths
+			.iter()
+			.enumerate()
+			.map(|(id, path)| (root.join(path), id as i32))
+			.collect();
+		let toggles = RuleToggles::default();
+		let mut sweep = Sweep::new(unseen, &state, recovery, &toggles, root);
+		let mut deleted = Vec::new();
+		while let Some(batch) = sweep.next_deleted(None).await.unwrap() {
+			deleted.extend(batch.into_iter().map(|(path, _)| {
+				let path = path.strip_prefix(root).unwrap();
+				path.to_string_lossy().into_owned()
+			}));
+		}
+		assert_eq!(sweep.kept, paths.len() - deleted.len());
+		deleted
+	}
+
+	fn unreadable(path: PathBuf) -> IndexError {
+		IndexError::ReadDir {
+			path: path.to_string_lossy().into_owned(),
+			error: "Input/output error".into(),
+		}
+	}
+
+	/// A folder that fails to read says nothing about its files, however missing they look.
+	#[tokio::test]
+	async fn a_folder_that_could_not_be_read_keeps_its_entries() {
+		let root = tempfile::tempdir().unwrap();
+		let errors = vec![unreadable(root.path().join("bad"))];
+		let paths = ["bad/a.txt", "bad/deep/b.txt", "badge.txt", "gone/c.txt"];
+		assert_eq!(
+			swept(root.path(), &paths, errors, false).await,
+			["badge.txt", "gone/c.txt"]
+		);
+		let all = vec![unreadable(root.path().to_path_buf())];
+		assert!(swept(root.path(), &paths, all, false).await.is_empty());
+	}
+
+	/// The scan can miss a file that is there: one that answered late, or below the only level it
+	/// was asked for. A rule hides others on purpose.
+	#[tokio::test]
+	async fn a_file_that_exists_leaves_the_index_only_when_a_rule_hides_it() {
+		let root = tempfile::tempdir().unwrap();
+		for path in ["docs/a.txt", "node_modules/lib/index.js"] {
+			let path = root.path().join(path);
+			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+			std::fs::write(path, "x").unwrap();
+		}
+		let paths = [
+			"docs/a.txt",
+			"docs/b.txt",
+			"node_modules",
+			"node_modules/lib/index.js",
+		];
+		assert_eq!(
+			swept(root.path(), &paths, Vec::new(), false).await,
+			["docs/b.txt", "node_modules", "node_modules/lib/index.js"]
+		);
+		// Offline recovery leaves rules to a regular scan.
+		assert_eq!(
+			swept(root.path(), &paths, Vec::new(), true).await,
+			["docs/b.txt"]
+		);
+	}
+
+	/// Old paths can still lead to a file: through a link that took the place of a folder, or by
+	/// a name in another case. Neither is an entry of the location anymore.
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_path_that_only_resolves_to_a_file_is_not_that_entry() {
+		let root = tempfile::tempdir().unwrap();
+		let elsewhere = tempfile::tempdir().unwrap();
+		std::fs::write(elsewhere.path().join("a.txt"), "x").unwrap();
+		std::os::unix::fs::symlink(elsewhere.path(), root.path().join("album")).unwrap();
+		let socket = root.path().join("socket");
+		let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+		assert_eq!(
+			swept(root.path(), &["album/a.txt", "socket"], Vec::new(), false).await,
+			["album/a.txt", "socket"]
+		);
+	}
 }

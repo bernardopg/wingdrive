@@ -308,7 +308,10 @@ impl Identifiable for Location {
 
 			let wing_path = WingPath::from_stored_location(&device_model.slug, &dir_path.path);
 
-			results.push(Location::from_db_model(&loc, library_id, wing_path));
+			results.push(Location {
+				is_available: crate::service::stale::is_available(db, loc.uuid).await?,
+				..Location::from_db_model(&loc, library_id, wing_path)
+			});
 		}
 
 		Ok(results)

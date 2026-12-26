@@ -107,6 +107,7 @@ impl EventHandler for LinuxHandler {
 		match event.kind {
 			RawEventKind::Create => Ok(vec![FsEvent::create(path)]),
 			RawEventKind::Remove => Ok(vec![FsEvent::remove(path)]),
+			RawEventKind::Unmount => Ok(vec![FsEvent::unmount(path)]),
 			RawEventKind::Modify => {
 				// Buffer modifications for stabilization
 				let mut updates = self.pending_updates.write().await;
@@ -196,6 +197,20 @@ mod tests {
 		let events = handler.process(event).await.unwrap();
 		assert_eq!(events.len(), 1);
 		assert!(events[0].kind.is_remove());
+	}
+
+	#[tokio::test]
+	async fn an_unmount_stays_an_unmount() {
+		let events = LinuxHandler::new()
+			.process(RawNotifyEvent {
+				kind: RawEventKind::Unmount,
+				paths: vec![PathBuf::from("/mnt/disk")],
+				timestamp: std::time::SystemTime::now(),
+			})
+			.await
+			.unwrap();
+		assert_eq!(events.len(), 1);
+		assert!(events[0].kind.is_unmount());
 	}
 
 	#[tokio::test]

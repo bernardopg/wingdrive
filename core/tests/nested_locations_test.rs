@@ -579,7 +579,9 @@ async fn exclusions_stop_at_the_inner_location() -> Result<()> {
 	assert_eq!(library.folder_of(inner).await?, library.work());
 
 	// It comes back into the outer tree with the same entries.
-	library.exclude(outer, &["**/*.log"]).await?;
+	library
+		.exclude(outer, &["**/*.log", "work/deep/secret"])
+		.await?;
 	let tree = library.tree().await?;
 	assert_eq!(library.files().await?, names(&ALL));
 	assert_eq!(
@@ -594,7 +596,11 @@ async fn exclusions_stop_at_the_inner_location() -> Result<()> {
 		names(&["a.txt", "notes/n.txt", "work/b.txt", "work/debug.log"])
 	);
 
-	// Without the inner location, the rules of the outer one apply to the folder.
+	// Without the inner location, the rules of the outer one apply to the folder. They
+	// stay relative to the outer root.
+	let secret = library.work().join("deep/secret");
+	tokio::fs::create_dir(&secret).await?;
+	tokio::fs::write(secret.join("key.txt"), "secret").await?;
 	library.remove(inner).await?;
 	assert_eq!(
 		library.files().await?,
@@ -1042,8 +1048,9 @@ async fn moving_the_inner_folder_moves_the_location() -> Result<()> {
 	Ok(())
 }
 
-/// Deleting the inner folder on disk removes its files and not the location, which
-/// is there again when the folder comes back.
+/// Deleting the inner folder on disk takes it out of the outer tree. The location stays
+/// with its index, like any location whose folder is missing, and catches up when the
+/// folder is there again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleting_the_inner_folder_keeps_the_location() -> Result<()> {
 	let library = Library::new("nested_delete", true).await?;
@@ -1056,12 +1063,8 @@ async fn deleting_the_inner_folder_keeps_the_location() -> Result<()> {
 
 	tokio::fs::remove_dir_all(&work).await?;
 	library
-		.eventually("the files are gone", async || {
-			let tree = library.tree().await?;
-			Ok(tree[&work].parent_id.is_none()
-				&& !tree
-					.keys()
-					.any(|path| path != &work && path.starts_with(&work)))
+		.eventually("the folder leaves the outer tree", async || {
+			Ok(library.tree().await?[&work].parent_id.is_none())
 		})
 		.await?;
 	assert_eq!(library.folder_of(inner).await?, work);
@@ -1069,11 +1072,11 @@ async fn deleting_the_inner_folder_keeps_the_location() -> Result<()> {
 	tokio::fs::create_dir(&work).await?;
 	tokio::fs::write(work.join("back.txt"), "back").await?;
 	library
-		.eventually("the folder joins again", async || {
+		.eventually("the folder joins again and catches up", async || {
 			let tree = library.tree().await?;
 			Ok(tree[&work].uuid == root
 				&& tree[&work].parent_id == Some(tree[&library.docs].id)
-				&& tree.contains_key(&work.join("back.txt")))
+				&& library.files().await? == names(&["a.txt", "notes/n.txt", "work/back.txt"]))
 		})
 		.await?;
 	library.harness.shutdown().await
@@ -1113,9 +1116,11 @@ async fn a_recovery_scan_stops_at_the_inner_location() -> Result<()> {
 		library.settle().await
 	};
 
+	// Deleting last keeps the inode of the deleted file from being reused, which the
+	// totals would take for a hard link until the next scan.
 	tokio::fs::write(library.work().join("deep/new.md"), "inner").await?;
-	tokio::fs::remove_file(library.work().join("deep/c.txt")).await?;
 	tokio::fs::write(library.docs.join("notes/late.txt"), "outer").await?;
+	tokio::fs::remove_file(library.work().join("deep/c.txt")).await?;
 	recover(outer).await?;
 	let mut expected = names(&ALL);
 	expected.insert("notes/late.txt".into());
@@ -1127,7 +1132,12 @@ async fn a_recovery_scan_stops_at_the_inner_location() -> Result<()> {
 	assert_eq!(library.files().await?, expected);
 	let tree = library.tree().await?;
 	assert_eq!(tree[&library.work()].uuid, before[&library.work()].uuid);
-	assert_eq!(tree[&library.docs].file_count, 6);
+	let counts = |folder: &str| tree[&library.docs.join(folder)].file_count;
+	assert_eq!(
+		["", "notes", "work", "work/deep"].map(counts),
+		[6, 2, 3, 1],
+		"files below docs, notes, work and deep"
+	);
 	library.harness.shutdown().await
 }
 

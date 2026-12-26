@@ -32,6 +32,7 @@ pub mod metrics;
 pub mod path_resolver;
 pub mod persistence;
 pub mod phases;
+pub mod presence;
 pub mod processor;
 pub mod progress;
 pub mod responder;

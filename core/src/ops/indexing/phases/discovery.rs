@@ -30,6 +30,13 @@ impl crate::ops::indexing::rules::MetadataForIndexerRules for SimpleMetadata {
 	}
 }
 
+/// The folder the rules are relative to: the root of the location, also when the scan
+/// covers one folder of it.
+fn rules_root(state: &IndexerState, scan_root: &Path) -> PathBuf {
+	let root = state.rules_root.as_deref();
+	root.unwrap_or(scan_root).to_path_buf()
+}
+
 /// Runs parallel directory discovery or falls back to sequential for concurrency = 1.
 ///
 /// Spawns worker tasks that walk the directory tree, apply filtering rules, and collect
@@ -109,6 +116,7 @@ async fn run_parallel_discovery(
 	let skipped_count = Arc::new(AtomicU64::new(0));
 	let shutdown = Arc::new(AtomicBool::new(false));
 	let boundaries = Arc::new(state.boundaries.clone());
+	let rules_root = rules_root(state, root_path);
 
 	// Shared across all workers to prevent duplicate processing when symlinks create cycles
 	// or multiple paths (e.g., /home/user/docs and /mnt/docs) lead to the same directory.
@@ -131,7 +139,7 @@ async fn run_parallel_discovery(
 		let skipped_count = Arc::clone(&skipped_count);
 		let shutdown = Arc::clone(&shutdown);
 		let seen_paths = Arc::clone(&seen_paths);
-		let root_path = root_path.to_path_buf();
+		let rules_root = rules_root.clone();
 		let volume_backend = volume_backend.cloned();
 		let cloud_url_base = cloud_url_base.clone();
 		let boundaries = Arc::clone(&boundaries);
@@ -147,7 +155,7 @@ async fn run_parallel_discovery(
 				skipped_count,
 				shutdown,
 				seen_paths,
-				root_path,
+				rules_root,
 				rule_toggles,
 				volume_backend,
 				cloud_url_base,
@@ -309,7 +317,7 @@ async fn discovery_worker_rayon(
 	skipped_count: Arc<AtomicU64>,
 	shutdown: Arc<AtomicBool>,
 	seen_paths: Arc<parking_lot::RwLock<std::collections::HashSet<PathBuf>>>,
-	root_path: PathBuf,
+	rules_root: PathBuf,
 	rule_toggles: RuleToggles,
 	volume_backend: Option<Arc<dyn crate::volume::VolumeBackend>>,
 	cloud_url_base: Option<String>,
@@ -339,7 +347,7 @@ async fn discovery_worker_rayon(
 			}
 		}
 
-		let dir_ruler = build_default_ruler(rule_toggles.clone(), &root_path, &dir_path).await;
+		let dir_ruler = build_default_ruler(rule_toggles.clone(), &rules_root, &dir_path).await;
 
 		match read_directory(
 			&dir_path,
@@ -482,6 +490,7 @@ async fn run_discovery_phase_sequential(
 	));
 
 	let mut skipped_count = 0u64;
+	let rules_root = rules_root(state, root_path);
 
 	while let Some(dir_path) = state.dirs_to_walk.pop_front() {
 		ctx.check_interrupt().await?;
@@ -505,7 +514,7 @@ async fn run_discovery_phase_sequential(
 				continue;
 			}
 		}
-		let dir_ruler = build_default_ruler(rule_toggles.clone(), root_path, &dir_path).await;
+		let dir_ruler = build_default_ruler(rule_toggles.clone(), &rules_root, &dir_path).await;
 
 		let indexer_progress = IndexerProgress {
 			phase: IndexPhase::Discovery {

@@ -146,6 +146,9 @@ pub struct IndexerState {
 	/// Folders of nested locations, which have scans of their own
 	#[serde(skip)]
 	pub(crate) boundaries: crate::location::nesting::Boundaries,
+	/// The folder exclusions are relative to. A scan can start further down.
+	#[serde(skip)]
+	pub(crate) rules_root: Option<PathBuf>,
 }
 
 impl IndexerState {
@@ -180,6 +183,7 @@ impl IndexerState {
 			entries_channel_capacity: 16384,
 			volume_total_capacity: None,
 			boundaries: Default::default(),
+			rules_root: None,
 		}
 	}
 

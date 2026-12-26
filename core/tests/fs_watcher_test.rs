@@ -115,6 +115,7 @@ impl FsEventCollector {
 				wing_fs_watcher::FsEventKind::Modify => modifies += 1,
 				wing_fs_watcher::FsEventKind::Remove => removes += 1,
 				wing_fs_watcher::FsEventKind::Rename { .. } => renames += 1,
+				wing_fs_watcher::FsEventKind::Unmount => {}
 			}
 		}
 

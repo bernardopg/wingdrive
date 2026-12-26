@@ -11,6 +11,7 @@ use crate::{
 	library::Library,
 	ops::indexing::{
 		job::{IndexerJob, IndexerJobConfig},
+		presence::Presence,
 		PathResolver,
 	},
 };
@@ -561,6 +562,28 @@ impl LocationManager {
 		Ok(())
 	}
 
+	/// Tells the enclosing location which disks a nested one was indexed from.
+	///
+	/// That record goes with the row of the nested location. While such a disk is away
+	/// its folder looks emptied, and the outer location is about to scan it.
+	async fn hand_over_disks(&self, library: &Library, location_id: Uuid) -> LocationResult<()> {
+		let db = library.db().conn();
+		let roots = nesting::Roots::beside(db, location_id).await?;
+		let Some(outer) = roots
+			.get(location_id)
+			.and_then(|root| roots.enclosing(root.path()))
+		else {
+			return Ok(());
+		};
+		// An outer location whose own disk is away does not scan at all.
+		if let Ok(presence) = Presence::check(library, outer.uuid, outer.path()).await {
+			if let Err(e) = presence.remember(db).await {
+				warn!("Failed to save the disks of location {}: {}", outer.uuid, e);
+			}
+		}
+		Ok(())
+	}
+
 	/// Removes a location and the entries no other location needs.
 	///
 	/// Entries an enclosing location indexes stay as they are, and the trees of
@@ -574,6 +597,7 @@ impl LocationManager {
 		use sea_orm::{ActiveValue::NotSet, Set};
 
 		info!("Removing location {}", location_id);
+		self.hand_over_disks(library, location_id).await?;
 
 		// Take the write lock up front: the transaction reads before it writes,
 		// and a deferred one fails with "database is locked" as soon as an

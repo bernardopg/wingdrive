@@ -86,7 +86,8 @@ module asks it.
 | You remove the inner location | Its entries stay with the outer location, which scans the folder again with its own mode and exclusions |
 | You remove the last location | All entries are deleted |
 | You move the inner folder inside the outer one | The entry moves, so the location moves, and the watcher follows |
-| You delete the inner folder on disk | Its files leave the index. The location stays and joins again when the folder comes back |
+| You delete or move away the inner folder | It leaves the outer tree. The location stays with its index, unavailable, and catches up when the folder is there again |
+| The inner location is on a disk that is away | Nothing changes in either location. See [When a Disk Goes Away](#when-a-disk-goes-away) |
 
 **The innermost location that indexes a path decides.** Its index mode, exclusions and job policies
 apply to the path, whichever location found the file first. A scan of the outer location records the
@@ -331,8 +332,43 @@ pub enum WatcherEvent {
         from: PathBuf,
         to: PathBuf,
     },
+    Unmount,    // The disk under the path went away, its files were not deleted
 }
 ```
+
+### When a Disk Goes Away
+
+A file that is missing because its disk left is not a deleted file. While the disk of a location is
+away, WingDrive keeps the location, its entries, tags, class and policies, and publishes no deletion
+to your other devices.
+
+- **Before a change leaves the index**, WingDrive asks whether the disk is there. On Linux it reads
+  the mount table at that moment and compares it with the disks the index was read from
+  (`location_watcher_state.mounts`). This covers an unmount, a lazy unmount that the watcher never
+  hears about, a pulled disk whose mount fails to read, and a share that stops answering. An empty
+  mount point left behind, with or without stray files in it, is not taken for the location.
+- **A rescan fails** with "is not available" and changes nothing. An unreadable folder keeps its
+  entries, and the rest of the scan goes on.
+- **A location on a disk inside another location** has a check of its own. The outer location knows
+  that disk too, and keeps the folder in its tree while the disk is away.
+- **A disk mounted inside a location** follows the same rule. Its entries stay, and the other
+  folders update as usual.
+- **The watcher never deletes the root of a location.** If you delete or rename the folder itself,
+  the location stays and shows as unavailable. Remove the location to drop its index.
+- **When the disk returns**, WingDrive watches the location again and starts the
+  [check for changes made offline](/docs/core/indexing#recovering-changes-made-offline). It takes a
+  few seconds for a volume, and up to 30 seconds for a mount that WingDrive does not list as one,
+  such as some FUSE file systems.
+
+`is_available` in `locations.list` is `false` while the disk is away, and search tells you that only
+indexed names are available. Another external disk at the same mount point counts as away: WingDrive
+keeps an identity file on external disks to tell them apart. Disks without that file, such as a fixed
+disk under `/mnt`, are told apart by mount point only. If the files of a location now live under
+another mount point or on an external disk with another identity, remove the location and add it
+again.
+
+macOS and Windows have no mount table to compare with. There WingDrive relies on the folder being
+missing when its volume is.
 
 ### Automatic Filtering
 

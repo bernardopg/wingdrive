@@ -4,7 +4,7 @@
 //! so a reconnect cannot start several walks at once. Only the owner scans a path.
 
 use std::{
-	collections::HashMap,
+	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
 	sync::{Arc, Weak},
 	time::Duration,
@@ -29,8 +29,13 @@ use crate::{
 	config::AppConfig,
 	domain::addressing::WingPath,
 	infra::db::entities::{device, location, volume},
+	infra::event::{Event, EventSubscriber},
 	library::Library,
-	ops::indexing::{handlers::LocationMeta, IndexMode, IndexerJob, PathResolver},
+	ops::indexing::{
+		handlers::LocationMeta,
+		presence::{Presence, Unavailable},
+		IndexMode, IndexerJob, PathResolver,
+	},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, FromQueryResult)]
@@ -100,7 +105,7 @@ pub(crate) async fn check_root(library: &Library, id: Uuid, path: &Path) -> Resu
 		!synchronizing(library).await,
 		"Recovery deferred while synchronizing library state"
 	);
-	check_volume(library, id, path).await
+	check_volume(library, id, path).await.map(|_| ())
 }
 
 async fn synchronizing(library: &Library) -> bool {
@@ -110,8 +115,9 @@ async fn synchronizing(library: &Library) -> bool {
 	}
 }
 
-async fn check_volume(library: &Library, id: Uuid, path: &Path) -> Result<()> {
+async fn check_volume(library: &Library, id: Uuid, path: &Path) -> Result<Presence> {
 	let loc = local(library, id).await?;
+	let presence = Presence::check(library, id, path).await?;
 	ensure!(
 		loc.index_mode != "none" && root(library, &loc).await? == path,
 		"Location changed"
@@ -134,7 +140,7 @@ async fn check_volume(library: &Library, id: Uuid, path: &Path) -> Result<()> {
 		actual.is_mounted && actual.fingerprint.0 == expected.fingerprint,
 		"Volume unavailable or replaced"
 	);
-	Ok(())
+	Ok(presence)
 }
 
 pub(crate) async fn settings(db: &DatabaseConnection, id: Uuid) -> Result<RecoverySettings> {
@@ -236,6 +242,60 @@ pub(crate) async fn watcher_event(db: &DatabaseConnection, id: Uuid, failed: boo
 	}
 }
 
+/// Reports that the watches of a location stopped, because a filesystem under it was unmounted or
+/// its root folder cannot be read.
+///
+/// Nothing tells what happens to the files until the disk is back, so the location waits for a
+/// check, and the watch is registered again even when the disk returns before anyone looked.
+pub(crate) async fn disk_left(library: &Library, id: Uuid) {
+	require_check(library.db().conn(), id).await;
+	library.recovery.coordinator.rewatch.lock().await.insert(id);
+	library.recovery.wake.notify_one();
+}
+
+async fn require_check(db: &DatabaseConnection, id: Uuid) {
+	if let Err(error) = db.execute_raw(sql("UPDATE location_watcher_state SET pending=1 WHERE pending=0 AND location_id=(SELECT id FROM locations WHERE uuid=?)", [id.into()])).await {
+		tracing::warn!(%error, "Could not request a check for missed changes");
+	}
+}
+
+/// Saves whether the disk of a location is there, and tells clients when that changed.
+async fn set_available(library: &Library, id: Uuid, available: bool) {
+	match library
+		.db()
+		.conn()
+		.execute_raw(sql(
+			"UPDATE location_watcher_state SET available=? WHERE available<>? AND location_id=(SELECT id FROM locations WHERE uuid=?)",
+			[available.into(), available.into(), id.into()],
+		))
+		.await
+	{
+		Ok(changed) if changed.rows_affected() > 0 => {
+			tracing::info!(%id, available, "Availability of a location changed");
+			crate::location::emit_location_changed(library, id).await;
+		}
+		Ok(_) => {}
+		Err(error) => tracing::warn!(%error, "Could not save the availability of a location"),
+	}
+}
+
+/// Whether the disk of a location was there at the last look.
+pub(crate) async fn is_available(
+	db: &DatabaseConnection,
+	id: Uuid,
+) -> Result<bool, sea_orm::DbErr> {
+	let row = db
+		.query_one_raw(sql(
+			"SELECT available FROM location_watcher_state WHERE location_id=(SELECT id FROM locations WHERE uuid=?)",
+			[id.into()],
+		))
+		.await?;
+	Ok(match row {
+		Some(row) => row.try_get_by_index(0)?,
+		None => true,
+	})
+}
+
 pub async fn trigger(library: &Arc<Library>, id: Uuid) -> Result<Uuid> {
 	detect_stale(library, id, "manual", None).await
 }
@@ -291,7 +351,7 @@ async fn detect_stale(
 	let handle = match library.jobs().dispatch(job).await {
 		Ok(handle) => handle,
 		Err(error) => {
-			finish(db, run, false).await?;
+			finish(db, run, "failed").await?;
 			return Err(error.into());
 		}
 	};
@@ -301,7 +361,12 @@ async fn detect_stale(
 	let library = library.clone();
 	monitors.spawn(async move {
 		let _permit = permit;
-		let success = handle.wait().await.is_ok();
+		let outcome = match handle.wait().await {
+			Ok(_) => "completed",
+			// Not a defect of the scan, so it does not wait out the pause after a failure.
+			Err(_) if Presence::check(&library, id, &path).await.is_err() => "interrupted",
+			Err(_) => "failed",
+		};
 		crate::location::monitor_indexing_job(
 			handle,
 			library.event_bus().as_ref().clone(),
@@ -311,7 +376,7 @@ async fn detect_stale(
 			path,
 		)
 		.await;
-		if let Err(error) = finish(library.db().conn(), run, success).await {
+		if let Err(error) = finish(library.db().conn(), run, outcome).await {
 			tracing::warn!(%error, "Failed to record recovery result");
 		}
 		library.recovery.wake.notify_one();
@@ -319,10 +384,10 @@ async fn detect_stale(
 	Ok(job_id)
 }
 
-async fn finish(db: &DatabaseConnection, run: i64, success: bool) -> Result<()> {
-	db.execute_raw(sql("UPDATE stale_detection_runs SET finished=unixepoch(),status=? WHERE id=? AND finished IS NULL", [if success {"completed"} else {"failed"}.into(),run.into()])).await?;
+async fn finish(db: &DatabaseConnection, run: i64, outcome: &str) -> Result<()> {
+	db.execute_raw(sql("UPDATE stale_detection_runs SET finished=unixepoch(),status=? WHERE id=? AND finished IS NULL", [outcome.into(),run.into()])).await?;
 	// The insert claims previous gaps. Events missed during this run must survive completion.
-	let query = if success {
+	let query = if outcome == "completed" {
 		"UPDATE location_watcher_state SET watch_interrupted=0 WHERE location_id=(SELECT location_id FROM stale_detection_runs WHERE id=?)"
 	} else {
 		"UPDATE location_watcher_state SET pending=1 WHERE location_id=(SELECT location_id FROM stale_detection_runs WHERE id=?)"
@@ -355,6 +420,10 @@ async fn automatic_enabled(library: &Library) -> Result<bool> {
 struct ServiceCoordinator {
 	workers: Mutex<HashMap<Uuid, LocationWorker>>,
 	automatic: Arc<Mutex<()>>,
+	/// Locations whose watches the operating system dropped.
+	rewatch: Mutex<HashSet<Uuid>>,
+	/// Mount points inside each location whose disk was away at the last look.
+	away: Mutex<HashMap<Uuid, Vec<PathBuf>>>,
 }
 
 struct LocationWorker {
@@ -378,6 +447,35 @@ impl ServiceCoordinator {
 	) -> Result<()> {
 		let id = loc.uuid;
 		let enabled = loc.index_mode != "none";
+		let path = root(library, loc).await.ok();
+		let mut there = false;
+		let mut restart = restart;
+		if let Some(path) = &path {
+			let checked = check_volume(library, id, path).await;
+			let missing = checked
+				.as_ref()
+				.err()
+				.and_then(|error| error.downcast_ref::<Unavailable>());
+			if let Some(reason) = missing {
+				tracing::debug!(%id, %reason, "Location unavailable");
+				require_check(library.db().conn(), id).await;
+			}
+			set_available(library, id, missing.is_none()).await;
+			restart |= self.rewatch.lock().await.remove(&id);
+			if let Ok(presence) = &checked {
+				let before = self
+					.away
+					.lock()
+					.await
+					.insert(id, presence.away().to_vec())
+					.unwrap_or_default();
+				if before.iter().any(|point| !presence.away().contains(point)) {
+					require_check(library.db().conn(), id).await;
+					restart = true;
+				}
+			}
+			there = checked.is_ok();
+		}
 		if let Some(watcher) = library
 			.core_context()
 			.get_fs_watcher()
@@ -387,15 +485,9 @@ impl ServiceCoordinator {
 			let watched = watcher.watched_locations().await;
 			let watched = watched.iter().find(|m| m.id == id);
 			let registered = watched.is_some();
-			let path = root(library, loc).await.ok();
 			// A scan can find the folder of a location at a new path.
 			let restart = restart || watched.map(|m| &m.root_path) != path.as_ref();
-			let available = match &path {
-				Some(path) if enabled && cfg.watcher_enabled => {
-					check_volume(library, id, path).await.is_ok()
-				}
-				_ => false,
-			};
+			let available = there && enabled && cfg.watcher_enabled;
 			if registered && (!available || restart) {
 				watcher.unwatch_location(id).await?;
 			}
@@ -519,9 +611,29 @@ impl ServiceCoordinator {
 	}
 }
 
+/// Waits until a volume was mounted or went away. An unmount of a disk that something still uses
+/// reaches no watch, so this is the first sign of it.
+async fn disk_change(events: &mut EventSubscriber) {
+	use tokio::sync::broadcast::error::RecvError;
+	loop {
+		match events.recv().await {
+			Ok(
+				Event::VolumeAdded(_)
+				| Event::VolumeRemoved { .. }
+				| Event::VolumeMountChanged { .. },
+			) => return,
+			Err(RecvError::Closed) => std::future::pending().await,
+			// The timer covers what a full channel dropped.
+			Ok(_) | Err(RecvError::Lagged(_)) => {}
+		}
+	}
+}
+
 impl StaleDetectionService {
 	pub(crate) async fn remove_worker(&self, id: Uuid) {
 		self.coordinator.workers.lock().await.remove(&id);
+		self.coordinator.rewatch.lock().await.remove(&id);
+		self.coordinator.away.lock().await.remove(&id);
 	}
 }
 
@@ -561,6 +673,7 @@ impl Service for StaleDetectionService {
 			WHERE location_id IN (SELECT l.id FROM locations l JOIN devices d ON d.id=l.device_id WHERE d.uuid=?)",
 			[library.core_context().device_manager.device_id()?.into()])).await?;
 		let wake = self.wake.clone();
+		let mut events = library.event_bus().subscribe();
 		*task = Some(tokio::spawn(async move {
 			loop {
 				let Some(lib) = weak.upgrade() else { break };
@@ -568,7 +681,11 @@ impl Service for StaleDetectionService {
 					tracing::warn!(%error, "Recovery check failed");
 				}
 				drop(lib);
-				tokio::select! { _ = wake.notified() => (), _ = tokio::time::sleep(Duration::from_secs(30)) => () }
+				tokio::select! {
+					_ = wake.notified() => (),
+					_ = disk_change(&mut events) => (),
+					_ = tokio::time::sleep(Duration::from_secs(30)) => (),
+				}
 			}
 		}));
 		Ok(())

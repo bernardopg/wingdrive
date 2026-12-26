@@ -62,10 +62,11 @@ impl Change {
 
 	/// Create a Change from an FsEvent (for watcher integration).
 	/// Note: These variants don't have entry_ids since they come from the watcher.
-	pub fn from_fs_event(event: wing_fs_watcher::FsEvent) -> Self {
+	/// An unmounted filesystem changes no file, so it gives `None`.
+	pub fn from_fs_event(event: wing_fs_watcher::FsEvent) -> Option<Self> {
 		use wing_fs_watcher::FsEventKind;
 
-		match event.kind {
+		Some(match event.kind {
 			FsEventKind::Create => Change::New(event.path),
 			FsEventKind::Modify => Change::Modified {
 				path: event.path,
@@ -83,7 +84,9 @@ impl Change {
 				entry_id: 0, // Placeholder - handler will look up real ID
 				inode: 0,
 			},
-		}
+			// The files are on a disk that left, so nothing about them is known to have changed.
+			FsEventKind::Unmount => return None,
+		})
 	}
 }
 
@@ -132,6 +135,8 @@ pub struct ChangeConfig<'a> {
 	pub rule_toggles: crate::ops::indexing::rules::RuleToggles,
 	pub location_root: &'a std::path::Path,
 	pub volume_backend: Option<&'a std::sync::Arc<dyn crate::volume::VolumeBackend>>,
+	/// Mount points inside the location whose disk is not there. Entries under them are kept.
+	pub away: &'a [PathBuf],
 }
 
 #[cfg(test)]
@@ -141,11 +146,14 @@ mod tests {
 
 	#[test]
 	fn watcher_events_become_changes_with_placeholder_ids() {
-		let created = Change::from_fs_event(FsEvent::create(PathBuf::from("/data/new.txt")));
+		assert!(Change::from_fs_event(FsEvent::unmount(PathBuf::from("/data"))).is_none());
+		let created =
+			Change::from_fs_event(FsEvent::create(PathBuf::from("/data/new.txt"))).unwrap();
 		assert!(matches!(&created, Change::New(path) if path == &PathBuf::from("/data/new.txt")));
 		assert_eq!(created.change_type(), ChangeType::Created);
 
-		let modified = Change::from_fs_event(FsEvent::modify(PathBuf::from("/data/a.txt")));
+		let modified =
+			Change::from_fs_event(FsEvent::modify(PathBuf::from("/data/a.txt"))).unwrap();
 		assert!(matches!(
 			modified,
 			Change::Modified {
@@ -158,7 +166,8 @@ mod tests {
 		assert_eq!(modified.path(), &PathBuf::from("/data/a.txt"));
 		assert_eq!(modified.change_type(), ChangeType::Modified);
 
-		let removed = Change::from_fs_event(FsEvent::remove(PathBuf::from("/data/gone.txt")));
+		let removed =
+			Change::from_fs_event(FsEvent::remove(PathBuf::from("/data/gone.txt"))).unwrap();
 		assert!(matches!(removed, Change::Deleted { entry_id: 0, .. }));
 		assert_eq!(removed.path(), &PathBuf::from("/data/gone.txt"));
 		assert_eq!(removed.change_type(), ChangeType::Deleted);
@@ -167,7 +176,8 @@ mod tests {
 		let moved = Change::from_fs_event(FsEvent::rename(
 			PathBuf::from("/data/old.txt"),
 			PathBuf::from("/data/renamed.txt"),
-		));
+		))
+		.unwrap();
 		assert!(matches!(
 			&moved,
 			Change::Moved { old_path, entry_id: 0, inode: 0, .. }

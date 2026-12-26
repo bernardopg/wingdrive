@@ -1,0 +1,486 @@
+//! # Presence of the disk under a location
+//!
+//! A missing file means nothing while its disk is away. An unmounted disk leaves an empty folder,
+//! a pulled one leaves a mount that fails or reads as empty, and a share that dropped answers
+//! late or never. All of them look like deleted files to a scan. [`Presence`] decides, before
+//! anything leaves the index, whether the disks the index was read from are still there.
+
+use std::{
+	collections::{HashMap, HashSet},
+	io,
+	path::{Path, PathBuf},
+	sync::LazyLock,
+	time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Statement};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+	domain::volume::WingDriveVolumeId,
+	library::Library,
+	volume::mounts::{Mount, MountTable},
+};
+
+/// How long the root folder may take to answer. A sleeping hard disk needs several seconds, and a
+/// share whose server left can block for good.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+
+/// The root folder of a location cannot be trusted to show what it holds.
+#[derive(Debug, thiserror::Error)]
+#[error("{} is not available: {reason}. Its index was kept", .root.display())]
+pub struct Unavailable {
+	pub root: PathBuf,
+	reason: String,
+}
+
+/// A disk an index was read from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Disk {
+	point: PathBuf,
+	/// From the identity file WingDrive keeps on external volumes, because two of them can take
+	/// turns at one mount point.
+	id: Option<Uuid>,
+}
+
+impl Disk {
+	/// Whether the disk seen at the same mount point is this one.
+	fn is(&self, seen: &Disk) -> bool {
+		self.point == seen.point && (self.id.is_none() || self.id == seen.id)
+	}
+}
+
+/// The disks an index was read from, saved in `location_watcher_state.mounts`.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct IndexedDisks {
+	/// Holds the root folder of the location.
+	root: Disk,
+	/// Mounted on indexed folders inside the location.
+	nested: Vec<Disk>,
+}
+
+#[derive(FromQueryResult)]
+struct Expected {
+	mounts: Option<String>,
+	mount_point: Option<String>,
+}
+
+/// What the mount table shows for a root folder that answered.
+#[derive(Debug, Clone)]
+struct Seen {
+	root: (Mount, Disk),
+	nested: Vec<(Mount, Disk)>,
+}
+
+/// A location whose root folder is there, with the disks inside it that are not.
+#[derive(Debug)]
+pub struct Presence {
+	location: Uuid,
+	root: PathBuf,
+	/// `None` on platforms without a mount table.
+	seen: Option<Seen>,
+	/// Disks inside the location that are not mounted.
+	missing: Vec<Disk>,
+	/// Their mount points.
+	away: Vec<PathBuf>,
+}
+
+impl Presence {
+	/// Looks at the disks of a location now, and fails with [`Unavailable`] when the one that
+	/// holds its root is not there.
+	pub async fn check(library: &Library, location: Uuid, root: &Path) -> Result<Self> {
+		let expected = expected(library.db().conn(), location).await?;
+		let seen = look(root).await?;
+		let mut missing = Vec::new();
+		if let Some(seen) = &seen {
+			let indexed: Option<IndexedDisks> = expected
+				.mounts
+				.as_deref()
+				.and_then(|json| serde_json::from_str(json).ok());
+			let volume = expected.mount_point.as_deref().map(Path::new);
+			let disk = indexed.as_ref().map(|disks| &disks.root);
+			if let Some(reason) = mismatch(root, &seen.root.1, disk, volume) {
+				return Err(Unavailable {
+					root: root.to_path_buf(),
+					reason,
+				}
+				.into());
+			}
+			missing = indexed.map(|disks| disks.nested).unwrap_or_default();
+			for disk in inner_disks(library.db().conn(), location, root).await? {
+				if !missing.iter().any(|known| known.point == disk.point) {
+					missing.push(disk);
+				}
+			}
+			missing.retain(|disk| !seen.nested.iter().any(|(_, seen)| disk.is(seen)));
+		}
+		Ok(Self {
+			location,
+			root: root.to_path_buf(),
+			seen,
+			away: missing.iter().map(|disk| disk.point.clone()).collect(),
+			missing,
+		})
+	}
+
+	/// The location this is about.
+	pub fn location(&self) -> Uuid {
+		self.location
+	}
+
+	/// Whether `path` can be missing only because a disk inside the location is away. That
+	/// includes the folders above its mount point, which take the whole subtree with them.
+	pub fn is_away(&self, path: &Path) -> bool {
+		is_away(path, &self.away)
+	}
+
+	/// Mount points inside the location whose disk is away.
+	pub fn away(&self) -> &[PathBuf] {
+		&self.away
+	}
+
+	/// Confirms that the same filesystem held the root since [`Presence::check`]. What a scan did
+	/// not see in between is then really gone. A disk inside the location that left meanwhile
+	/// joins the ones that are away.
+	pub async fn recheck(&mut self) -> Result<(), Unavailable> {
+		let now = look(&self.root).await?;
+		let (Some(before), Some(now)) = (&mut self.seen, now) else {
+			return Ok(());
+		};
+		if before.root.0 != now.root.0 {
+			return Err(Unavailable {
+				root: self.root.clone(),
+				reason: "its disk was disconnected meanwhile".into(),
+			});
+		}
+		let left = |disk: &(Mount, Disk)| !now.nested.iter().any(|(mount, _)| *mount == disk.0);
+		for (_, disk) in before.nested.extract_if(.., |disk| left(disk)) {
+			self.away.push(disk.point.clone());
+			self.missing.push(disk);
+		}
+		Ok(())
+	}
+
+	/// Saves the disks the index was read from, for [`Presence::check`] to compare with after the
+	/// next restart. A disk that is away stays on the list while its folder is indexed.
+	pub async fn remember(&self, db: &DatabaseConnection) -> Result<()> {
+		let Some(seen) = &self.seen else {
+			return Ok(());
+		};
+		let mut nested: Vec<&Disk> = self.missing.iter().collect();
+		for (_, disk) in &seen.nested {
+			// A different disk at the point of a missing one does not take its place.
+			if !self.away.contains(&disk.point) {
+				nested.push(disk);
+			}
+		}
+		// Containers can keep hundreds of mounts in folders that no rule lets into the index.
+		let mut indexed = HashSet::new();
+		for chunk in nested.chunks(500) {
+			let rows = db
+				.query_all_raw(Statement::from_sql_and_values(
+					DbBackend::Sqlite,
+					format!(
+						"SELECT path FROM directory_paths WHERE path IN ({})",
+						vec!["?"; chunk.len()].join(",")
+					),
+					chunk
+						.iter()
+						.map(|disk| disk.point.to_string_lossy().into_owned().into()),
+				))
+				.await?;
+			for row in rows {
+				indexed.insert(PathBuf::from(row.try_get_by_index::<String>(0)?));
+			}
+		}
+		nested.retain(|disk| indexed.contains(&disk.point));
+		nested.sort_by(|a, b| a.point.cmp(&b.point));
+		nested.dedup_by(|a, b| a.point == b.point);
+		let disks = serde_json::to_string(&IndexedDisks {
+			root: seen.root.1.clone(),
+			nested: nested.into_iter().cloned().collect(),
+		})?;
+		db.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE location_watcher_state SET mounts=? WHERE mounts IS NOT ?
+			 AND location_id=(SELECT id FROM locations WHERE uuid=?)",
+			[disks.clone().into(), disks.into(), self.location.into()],
+		))
+		.await?;
+		Ok(())
+	}
+}
+
+/// See [`Presence::is_away`].
+pub fn is_away(path: &Path, away: &[PathBuf]) -> bool {
+	is_on_away_disk(path, away) || away.iter().any(|point| point.starts_with(path))
+}
+
+/// Whether `path` is on one of the disks that are away, or is its mount point.
+pub fn is_on_away_disk(path: &Path, away: &[PathBuf]) -> bool {
+	away.iter().any(|point| path.starts_with(point))
+}
+
+async fn expected(db: &DatabaseConnection, location: Uuid) -> Result<Expected> {
+	Expected::find_by_statement(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"SELECT w.mounts, v.mount_point FROM locations l
+		 LEFT JOIN location_watcher_state w ON w.location_id=l.id
+		 LEFT JOIN volumes v ON v.id=l.volume_id WHERE l.uuid=?",
+		[location.into()],
+	))
+	.one(db)
+	.await?
+	.context("Location not found")
+}
+
+/// Disks inside `root` that the locations nested there were indexed from.
+///
+/// The scan of the outer location stops at a nested one, so it may never have seen its disk.
+async fn inner_disks(db: &DatabaseConnection, location: Uuid, root: &Path) -> Result<Vec<Disk>> {
+	let rows = db
+		.query_all_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"SELECT dp.path, w.mounts FROM locations l
+			 JOIN location_watcher_state w ON w.location_id=l.id
+			 JOIN directory_paths dp ON dp.entry_id=l.entry_id
+			 WHERE w.mounts IS NOT NULL AND l.index_mode<>'none'
+			 AND l.device_id=(SELECT device_id FROM locations WHERE uuid=?)",
+			[location.into()],
+		))
+		.await?;
+	let mut disks = Vec::new();
+	for row in rows {
+		let path: String = row.try_get("", "path")?;
+		if Path::new(&path) == root || !Path::new(&path).starts_with(root) {
+			continue;
+		}
+		let mounts: String = row.try_get("", "mounts")?;
+		if let Ok(inner) = serde_json::from_str::<IndexedDisks>(&mounts) {
+			disks.push(inner.root);
+			disks.extend(inner.nested);
+		}
+	}
+	// A nested folder on the disk of the outer location adds nothing.
+	disks.retain(|disk| disk.point != root && disk.point.starts_with(root));
+	Ok(disks)
+}
+
+/// Why the disk that holds `root` now is not the one its index came from.
+///
+/// Locations indexed before their disk was saved only have the mount point of their volume. It
+/// can be out of date, so it counts only when it says the disk would be mounted deeper.
+fn mismatch(
+	root: &Path,
+	seen: &Disk,
+	indexed: Option<&Disk>,
+	volume: Option<&Path>,
+) -> Option<String> {
+	let expected = match indexed {
+		Some(indexed) => (!indexed.is(seen)).then_some(indexed.point.as_path()),
+		None => volume.filter(|volume| {
+			root.starts_with(volume) && volume.starts_with(&seen.point) && *volume != seen.point
+		}),
+	}?;
+	Some(if seen.point.starts_with(expected) {
+		format!("another disk is mounted at {}", seen.point.display())
+	} else {
+		format!("its disk is not mounted at {}", expected.display())
+	})
+}
+
+/// Reads one name of the folder, then the mount table: the folder answered while it was mounted.
+fn read_root(root: &Path) -> io::Result<Option<Seen>> {
+	if let Some(first) = std::fs::read_dir(root)?.next() {
+		first?;
+	}
+	let Some(table) = MountTable::read() else {
+		return Ok(None);
+	};
+	let real = root.canonicalize()?;
+	let with_disk = |mount: &Mount| {
+		let disk = Disk {
+			point: mount.point.clone(),
+			// Only local disks carry the file, and asking a share can take forever.
+			id: mount
+				.is_local_disk
+				.then(|| volume_id(&mount.point))
+				.flatten(),
+		};
+		(mount.clone(), disk)
+	};
+	let mount = table
+		.holder(&real)
+		.ok_or_else(|| io::Error::other("nothing is mounted there"))?;
+	if table.lost_its_device(mount) {
+		return Err(io::Error::other("its disk was removed"));
+	}
+	Ok(Some(Seen {
+		root: with_disk(mount),
+		nested: table
+			.below(&real)
+			.filter(|mount| !table.lost_its_device(mount))
+			.map(with_disk)
+			.collect(),
+	}))
+}
+
+fn volume_id(mount_point: &Path) -> Option<Uuid> {
+	let file = std::fs::File::open(crate::branding::volume_id_file(mount_point)).ok()?;
+	let marker: WingDriveVolumeId = serde_json::from_reader(io::BufReader::new(file)).ok()?;
+	Some(marker.id)
+}
+
+/// [`read_root`] on a blocking thread. A root that did not answer keeps its thread, so it is not
+/// asked again until that thread returns.
+async fn look(root: &Path) -> Result<Option<Seen>, Unavailable> {
+	static ASKED: LazyLock<parking_lot::Mutex<HashMap<PathBuf, (usize, Instant)>>> =
+		LazyLock::new(Default::default);
+
+	let unavailable = |reason: String| Unavailable {
+		root: root.to_path_buf(),
+		reason,
+	};
+	let silent = || unavailable("it does not answer".into());
+	{
+		let mut asked = ASKED.lock();
+		let (waiting, since) = asked
+			.entry(root.to_path_buf())
+			.or_insert_with(|| (0, Instant::now()));
+		if *waiting > 0 && since.elapsed() > ANSWER_LIMIT {
+			return Err(silent());
+		}
+		*waiting += 1;
+	}
+	let path = root.to_path_buf();
+	let answer = tokio::task::spawn_blocking(move || {
+		let answer = read_root(&path);
+		let mut asked = ASKED.lock();
+		if let Some((waiting, since)) = asked.get_mut(&path) {
+			*waiting -= 1;
+			*since = Instant::now();
+			if *waiting == 0 {
+				asked.remove(&path);
+			}
+		}
+		answer
+	});
+	match tokio::time::timeout(ANSWER_LIMIT, answer).await {
+		Err(_) => Err(silent()),
+		Ok(Err(error)) => Err(unavailable(error.to_string())),
+		Ok(Ok(Err(error))) if error.kind() == io::ErrorKind::NotFound => {
+			Err(unavailable("the folder is missing".into()))
+		}
+		Ok(Ok(answer)) => answer.map_err(|error| unavailable(error.to_string())),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn disk(point: &str, id: Option<u128>) -> Disk {
+		Disk {
+			point: point.into(),
+			id: id.map(Uuid::from_u128),
+		}
+	}
+
+	#[test]
+	fn the_disk_of_the_index_decides_whether_a_location_is_there() {
+		let check = |seen: Disk, indexed: Option<Disk>, volume: Option<&str>| {
+			let root = Path::new("/mnt/usb/photos");
+			mismatch(root, &seen, indexed.as_ref(), volume.map(Path::new))
+		};
+		let system = || disk("/", None);
+		let usb = |id| disk("/mnt/usb", id);
+		let missing = Some("its disk is not mounted at /mnt/usb".to_string());
+		let another = Some("another disk is mounted at /mnt/usb".to_string());
+
+		assert_eq!(check(usb(None), Some(usb(None)), None), None);
+		assert_eq!(check(system(), Some(usb(None)), None), missing);
+		// The saved disk wins over a volume row that was resolved while the disk was away.
+		assert_eq!(check(usb(None), Some(usb(None)), Some("/")), None);
+		assert_eq!(check(usb(None), Some(system()), Some("/mnt/usb")), another);
+
+		// Two external disks with one name. One that was never seen has no identity yet.
+		assert_eq!(check(usb(Some(1)), Some(usb(Some(1))), None), None);
+		assert_eq!(check(usb(Some(2)), Some(usb(Some(1))), None), another);
+		assert_eq!(check(usb(None), Some(usb(Some(1))), None), another);
+		assert_eq!(check(usb(Some(1)), Some(usb(None)), None), None);
+
+		// Indexed before the disk was saved: only the volume row is there.
+		assert_eq!(check(system(), None, Some("/mnt/usb")), missing);
+		assert_eq!(check(usb(None), None, Some("/mnt/usb")), None);
+		assert_eq!(check(usb(None), None, Some("/")), None);
+		assert_eq!(check(system(), None, Some("/media/other")), None);
+		assert_eq!(check(system(), None, None), None);
+	}
+
+	#[test]
+	fn a_disk_that_is_away_covers_its_files_and_the_folders_above_it() {
+		let away = [PathBuf::from("/home/ana/nas/photos")];
+		for path in [
+			"/home/ana/nas/photos",
+			"/home/ana/nas/photos/a.jpg",
+			"/home/ana/nas",
+			"/home/ana",
+		] {
+			assert!(is_away(Path::new(path), &away), "{path}");
+		}
+		assert!(is_on_away_disk(&away[0].join("a.jpg"), &away));
+		assert!(!is_on_away_disk(Path::new("/home/ana/nas"), &away));
+		for path in ["/home/ana/nas/other", "/home/ana/nas/photos2", "/home/bob"] {
+			assert!(!is_away(Path::new(path), &away), "{path}");
+		}
+	}
+
+	#[tokio::test]
+	async fn a_root_answers_or_says_why_not() {
+		let dir = tempfile::tempdir().unwrap();
+		assert!(look(dir.path()).await.is_ok());
+
+		let missing = dir.path().join("missing");
+		let error = look(&missing).await.unwrap_err();
+		assert!(error.to_string().contains("the folder is missing"));
+		assert!(error.to_string().contains("index was kept"));
+
+		let file = dir.path().join("file");
+		std::fs::write(&file, "x").unwrap();
+		assert!(look(&file).await.is_err());
+	}
+
+	/// A scan that starts on one filesystem and ends on another proves nothing, and a disk that
+	/// left from inside the location during the scan takes its files with it.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn a_disk_that_left_during_a_scan_is_noticed() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path().canonicalize().unwrap();
+		let seen = look(&root).await.unwrap().unwrap();
+		let nested = root.join("usb");
+		let mut presence = Presence {
+			location: Uuid::nil(),
+			root: root.clone(),
+			seen: Some(seen.clone()),
+			missing: Vec::new(),
+			away: Vec::new(),
+		};
+		presence.recheck().await.unwrap();
+		assert!(!presence.is_away(&nested));
+
+		let left = (seen.root.0.clone(), disk(nested.to_str().unwrap(), None));
+		presence.seen.as_mut().unwrap().nested.push(left);
+		presence.recheck().await.unwrap();
+		assert!(presence.is_away(&nested.join("photo.jpg")));
+		assert_eq!(presence.away(), [nested]);
+
+		let other = MountTable::read().unwrap();
+		let other = other.holder(Path::new("/proc")).unwrap().clone();
+		presence.seen.as_mut().unwrap().root.0 = other;
+		let error = presence.recheck().await.unwrap_err();
+		assert!(error.to_string().contains("disconnected"));
+	}
+}
