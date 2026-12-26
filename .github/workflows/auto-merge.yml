@@ -47,6 +47,7 @@ jobs:
       - name: Wingbot token
         id: app
         if: vars.WINGBOT_APP_ID != ''
+        continue-on-error: true # the owner's token merges then
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.WINGBOT_APP_ID }}

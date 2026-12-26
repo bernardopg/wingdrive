@@ -126,7 +126,7 @@ def merge_stack(number, sha):
         result = api(f"{path}/{receipt}")
 
 
-def process(number, sha, continuation):
+def process(number, sha, continuation, pushed=False):
     repo = os.environ["GITHUB_REPOSITORY"]
     owner = repo.split("/")[0]
     pr = api(f"pulls/{number}")
@@ -147,7 +147,10 @@ def process(number, sha, continuation):
         return
     if not pr.get("stack"):
         if not continuation:
-            enable_auto_merge(number, sha, (pr.get("auto_merge") or {}).get("enabled_by"))
+            enabled_by = (pr.get("auto_merge") or {}).get("enabled_by")
+            # A push never turns on again what someone turned off to hold the pull request.
+            if enabled_by or not pushed:
+                enable_auto_merge(number, sha, enabled_by)
         return
     # GitHub includes every open layer below the requested PR. Only the bottom
     # layer targets the default branch. The server also enforces its ruleset.
@@ -178,7 +181,9 @@ def main(event):
                 process(candidate["number"], run["head_sha"], True)
     else:
         pr = event["pull_request"]
-        process(pr["number"], pr["head"]["sha"], False)
+        process(
+            pr["number"], pr["head"]["sha"], False, event.get("action") == "synchronize"
+        )
 
 
 if __name__ == "__main__":

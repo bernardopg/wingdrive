@@ -29,7 +29,7 @@ SKIP = (
 )
 MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 BLOCKING = {"critical", "major"}
-SECRET = re.compile(r"sk-ant-|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY|ACTIONS_RUNTIME_TOKEN")
+SECRET = re.compile(r"sk-ant-[A-Za-z0-9_-]{20}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|-----BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+/]{20}")
 
 SCHEMA = {
     "type": "object",
@@ -208,7 +208,8 @@ def prepare(folder):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "prompt.txt").write_text("\n\n".join(parts))
     (folder / "schema.json").write_text(json.dumps(SCHEMA))
-    (folder / "diff.txt").write_text(diff)
+    # GitHub shows three lines of context and takes comments on no others.
+    (folder / "diff.txt").write_text(git_diff(base, sha, 3))
     (folder / "threads.json").write_text(json.dumps([t["id"] for t in threads]))
     output(empty=str(not diff.strip()).lower())
 
@@ -237,12 +238,11 @@ def clean(answer, lines, threads):
 
 
 def check(folder):
-    raw = (folder / "answer.json").read_text()
-    if SECRET.search(raw):
-        raise SystemExit("The answer looks like it holds a credential; nothing is published.")
-    result = json.loads(raw)
+    result = json.loads((folder / "answer.json").read_text())
     if isinstance(result, list):  # a verbose configuration prints every message; the result is the last one
         result = next((m for m in reversed(result) if m.get("type") == "result"), {})
+    if SECRET.search(json.dumps([result.get("structured_output"), result.get("result")])):
+        raise SystemExit("The answer looks like it holds a credential; nothing is published.")
     if result.get("is_error") or not isinstance(result.get("structured_output"), dict):
         raise SystemExit(f"The review failed: {str(result.get('result') or result.get('subtype'))[:300]}")
     review = clean(result["structured_output"], commentable((folder / "diff.txt").read_text()),

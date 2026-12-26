@@ -116,6 +116,11 @@ class AutoMergeTests(unittest.TestCase):
                 used = [c.kwargs["env"]["GH_TOKEN"] for c in self.run_cmd.call_args_list]
                 self.assertEqual(used, tokens)
 
+    def test_a_push_does_not_undo_a_hold(self):
+        with patch.object(merge, "api", return_value={**self.pr, "stack": None}):
+            merge.main({"action": "synchronize", "pull_request": self.pr})
+            self.run_cmd.assert_not_called()
+
     def test_ready_stack_uses_sha_and_verifies_receipt(self):
         with patch.object(
             merge,
