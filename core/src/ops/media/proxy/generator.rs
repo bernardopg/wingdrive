@@ -83,13 +83,21 @@ impl ProxyGenerator {
 			output.display()
 		);
 
-		// Ensure output directory exists
-		if let Some(parent) = output.parent() {
-			tokio::fs::create_dir_all(parent).await?;
-		}
+		let (Some(parent), Some(file_name)) = (output.parent(), output.file_name()) else {
+			return Err(ProxyError::other("The proxy path has no folder"));
+		};
+		tokio::fs::create_dir_all(parent).await?;
+
+		// Encoding takes minutes, and any file at the final path counts as a finished
+		// proxy: clients cache it for a year. Encode beside it and move it at the end.
+		// The scratch folder deletes itself when the encode fails or is cancelled.
+		let scratch = tempfile::Builder::new()
+			.prefix(".encoding-")
+			.tempdir_in(parent)?;
+		let encoded = scratch.path().join(file_name);
 
 		// Build FFmpeg command
-		let args = self.build_ffmpeg_args(input, output)?;
+		let args = self.build_ffmpeg_args(input, &encoded)?;
 
 		// Spawn FFmpeg process
 		let mut cmd = Command::new("ffmpeg");
@@ -97,7 +105,9 @@ impl ProxyGenerator {
 		cmd.args(args)
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
-			.stderr(Stdio::piped());
+			.stderr(Stdio::piped())
+			// Otherwise a cancelled proxy keeps encoding, with the source file open.
+			.kill_on_drop(true);
 
 		debug!("Executing FFmpeg command: {:?}", cmd);
 
@@ -130,6 +140,7 @@ impl ProxyGenerator {
 			return Err(ProxyError::FFmpegProcessFailed(code));
 		}
 
+		tokio::fs::rename(&encoded, output).await?;
 		let encoding_time = start_time.elapsed();
 
 		// Get output file size
@@ -454,5 +465,95 @@ mod tests {
 		let info = gen.generate(&input, &output).await.unwrap();
 		assert_eq!(info.size_bytes, std::fs::metadata(&output).unwrap().len());
 		assert!(info.size_bytes > 0);
+	}
+
+	/// Cancelling a job drops the future that encodes the proxy. The encoder must go
+	/// with it, and nothing may sit at the final path before the encode ends.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn a_cancelled_proxy_stops_the_encoder_and_leaves_nothing_behind() {
+		use std::io::Write;
+
+		let dir = tempfile::tempdir().unwrap();
+		let clip = dir.path().join("clip.ts");
+		let made = tokio::process::Command::new("ffmpeg")
+			.args(["-loglevel", "error", "-f", "lavfi", "-i"])
+			.arg("testsrc=size=320x240:rate=30:duration=20")
+			.args(["-pix_fmt", "yuv420p", "-f", "mpegts"])
+			.arg(&clip)
+			.status()
+			.await;
+		if !matches!(made, Ok(status) if status.success()) {
+			// No ffmpeg on this machine: there is no encoder to stop.
+			return;
+		}
+		let clip = std::fs::read(clip).unwrap();
+
+		// The source is a pipe that never ends, so the encoder stays busy.
+		let source = dir.path().join("endless.ts");
+		assert!(std::process::Command::new("mkfifo")
+			.arg(&source)
+			.status()
+			.unwrap()
+			.success());
+		let folder = dir.path().join("proxies");
+		let output = folder.join("scrubbing.mp4");
+		let encoders = || {
+			std::fs::read_dir("/proc")
+				.unwrap()
+				.flatten()
+				.filter_map(|process| std::fs::read(process.path().join("cmdline")).ok())
+				.filter(|cmdline| {
+					String::from_utf8_lossy(cmdline).contains(source.to_str().unwrap())
+				})
+				.count()
+		};
+		let scratch_file = || {
+			let scratch = std::fs::read_dir(&folder).ok()?.flatten().next()?.path();
+			std::fs::read_dir(scratch).ok()?.flatten().next()
+		};
+
+		let (task_source, task_output) = (source.clone(), output.clone());
+		let encode = tokio::spawn(async move {
+			ProxyGenerator::new(
+				ProxyVariantConfig::new(ProxyResolution::Scrubbing),
+				"ultrafast".into(),
+				false,
+			)
+			.generate(task_source, task_output)
+			.await
+		});
+		let pipe_path = source.clone();
+		let pipe = tokio::task::spawn_blocking(move || {
+			let mut pipe = std::fs::OpenOptions::new()
+				.write(true)
+				.open(pipe_path)
+				.unwrap();
+			pipe.write_all(&clip).unwrap();
+			pipe
+		})
+		.await
+		.unwrap();
+		tokio::time::timeout(Duration::from_secs(30), async {
+			while scratch_file().is_none() && !output.exists() {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await
+		.expect("the encoder never wrote its output");
+		assert!(!output.exists(), "a partial proxy is visible");
+		assert_eq!(encoders(), 1);
+
+		encode.abort();
+		assert!(encode.await.unwrap_err().is_cancelled());
+		tokio::time::timeout(Duration::from_secs(10), async {
+			while encoders() > 0 {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await
+		.expect("the encoder outlived the cancelled proxy");
+		drop(pipe);
+		assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 	}
 }
