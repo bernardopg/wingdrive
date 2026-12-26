@@ -44,7 +44,7 @@ const TABLES: [&str; 11] = [
 	"user_metadata",
 	"user_metadata_tag",
 	"search_vectors",
-	"sidecars",
+	"sidecar",
 ];
 
 async fn profile(dir: &Path) -> Result<Arc<Core>> {
@@ -471,10 +471,11 @@ async fn refused_restores_change_nothing() -> Result<()> {
 		"mirror-policies.json",
 		"sidecars//x",
 	] {
+		let damaged = &damaged;
 		cases.push((
 			"crafted path",
-			Box::new(|| {
-				edit_manifest(&damaged, |manifest| {
+			Box::new(move || {
+				edit_manifest(damaged, |manifest| {
 					manifest["files"][0]["path"] = json!(path);
 				})
 			}),
@@ -575,6 +576,8 @@ async fn unprotected_backup_keeps_generated_files_and_never_overwrites() -> Resu
 
 	let target = profile(&dir.path().join("b")).await?;
 	refused(&target, &backup, Some("unneeded"), "has no password").await;
+	// A new profile starts with a default library.
+	let libraries = target.libraries.count_library_directories().await;
 	// Two restores at once: one wins, the other finds the library there.
 	let (one, two) = tokio::join!(
 		restore(&target, &backup, None),
@@ -589,6 +592,10 @@ async fn unprotected_backup_keeps_generated_files_and_never_overwrites() -> Resu
 	] {
 		assert_eq!(std::fs::read_to_string(path.join(file))?, file);
 	}
-	assert_eq!(target.libraries.count_library_directories().await, 1);
+	assert_eq!(
+		target.libraries.count_library_directories().await,
+		libraries + 1,
+		"the losing restore left a library behind"
+	);
 	stop(target).await
 }
