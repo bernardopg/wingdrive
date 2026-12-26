@@ -213,6 +213,7 @@ pub async fn create_test_volume(
 		auto_track_eligible: Set(Some(true)),
 		cloud_identifier: Set(None),
 		cloud_config: Set(None),
+		disk_type: Set(None),
 	};
 
 	volume_model.insert(library.db().conn()).await?;

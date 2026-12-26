@@ -223,16 +223,9 @@ fn detect_disk_type(mount_point: &PathBuf) -> VolumeResult<DiskType> {
 		.output();
 
 	match output {
-		Ok(output) if output.status.success() => {
-			let info = String::from_utf8_lossy(&output.stdout);
-			if info.contains("Solid State") {
-				Ok(DiskType::SSD)
-			} else if info.contains("Rotational") {
-				Ok(DiskType::HDD)
-			} else {
-				Ok(DiskType::Unknown)
-			}
-		}
+		Ok(output) if output.status.success() => Ok(utils::parse_diskutil_medium(
+			&String::from_utf8_lossy(&output.stdout),
+		)),
 		_ => Ok(DiskType::Unknown),
 	}
 }

@@ -158,6 +158,7 @@ pub struct Location {
     pub total_file_count: i64,
     pub total_byte_size: i64,
     pub job_policies: Option<String>, // JSON-serialized policies
+    pub logical_class: Option<String>, // "hot" | "warm" | "cold"; NULL when not set
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -174,6 +175,30 @@ Choose how deeply WingDrive analyzes your files:
 - **Shallow**: Basic metadata only (name, size, dates)
 - **Content**: Includes content hashing for deduplication
 - **Deep**: Full media processing with thumbnails and metadata
+
+### Storage Class
+
+A location can carry a logical class. It records how you use the data, not where the data is:
+
+- **Hot**: used often, belongs on fast storage
+- **Warm**: used from time to time
+- **Cold**: kept and rarely opened, fits slow or detached storage
+
+A location has no class until you set one. Set or clear it on the **Overview** tab of the location
+inspector, or with the CLI:
+
+```bash
+wing location set-class <location-id> cold
+wing location set-class <location-id> none   # clears it
+```
+
+Both use the `locations.set_class` action. It writes one column: it moves no file, starts no job and
+changes no volume.
+
+The class is independent of the medium the files are on, which is the
+[physical class of the volume](/docs/core/data-model#volume). It syncs like the name of the location:
+the device that owns the location sets it and the others read it. Setting the class of a location
+that belongs to another device returns an error.
 
 ### Scan States
 

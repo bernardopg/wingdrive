@@ -282,6 +282,20 @@
 				"Completed": "Concluído",
 				"Failed": "Falhou",
 				"Paused": "Pausado"
+			},
+			"storageClass": "Classe de armazenamento",
+			"storageClassDescription": "Diga como você usa este local. O WingDrive registra a escolha e não move nenhum arquivo.",
+			"storageClassSaved": "Classe de armazenamento salva",
+			"storageClassFailed": "Não foi possível salvar a classe de armazenamento: {{error}}",
+			"storageClasses": {
+				"none": "Não definida",
+				"noneDescription": "Sem preferência",
+				"hot": "Quente",
+				"hotDescription": "Usado com frequência. Combina com armazenamento rápido",
+				"warm": "Morna",
+				"warmDescription": "Usado de vez em quando",
+				"cold": "Fria",
+				"coldDescription": "Guardado e raramente aberto. Combina com armazenamento lento ou desconectado"
 			}
 		},
 		"preview": {

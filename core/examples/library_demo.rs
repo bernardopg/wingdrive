@@ -143,6 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 			total_byte_size: Set(0),
 			volume_id: Set(None),
 			job_policies: Set(None),
+			logical_class: Set(None),
 			created_at: Set(wing_core::timestamp::Timestamp::now()),
 			updated_at: Set(wing_core::timestamp::Timestamp::now()),
 		};

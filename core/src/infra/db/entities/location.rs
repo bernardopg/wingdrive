@@ -20,7 +20,8 @@ pub struct Model {
 	pub error_message: Option<String>,
 	pub total_file_count: i64,
 	pub total_byte_size: i64,
-	pub job_policies: Option<String>, // JSON-serialized JobPolicies
+	pub job_policies: Option<String>,  // JSON-serialized JobPolicies
+	pub logical_class: Option<String>, // "hot", "warm", "cold"; NULL when the user set none
 	pub created_at: crate::timestamp::Timestamp,
 	pub updated_at: crate::timestamp::Timestamp,
 }
@@ -325,6 +326,10 @@ impl Syncable for Model {
 				.and_then(|v| v.as_i64())
 				.unwrap_or(0)),
 			job_policies: NotSet, // Local config, not synced
+			logical_class: Set(data
+				.get("logical_class")
+				.and_then(|v| v.as_str())
+				.map(String::from)),
 			created_at: Set(crate::timestamp::Timestamp::now().into()), // Local timestamp
 			updated_at: Set(crate::timestamp::Timestamp::now().into()), // Local timestamp
 		};
@@ -342,6 +347,7 @@ impl Syncable for Model {
 						Column::LastScanAt,
 						Column::TotalFileCount,
 						Column::TotalByteSize,
+						Column::LogicalClass,
 						Column::UpdatedAt,
 					])
 					.to_owned(),
@@ -397,6 +403,7 @@ mod tests {
 			total_file_count: 100,
 			total_byte_size: 1000000,
 			job_policies: None,
+			logical_class: Some("cold".to_string()),
 			created_at: crate::timestamp::Timestamp::now().into(),
 			updated_at: crate::timestamp::Timestamp::now().into(),
 		};
@@ -425,6 +432,7 @@ mod tests {
 		assert!(json.get("last_scan_at").is_some());
 		assert!(json.get("total_file_count").is_some());
 		assert!(json.get("total_byte_size").is_some());
+		assert_eq!(json["logical_class"], "cold");
 
 		assert_eq!(json.get("name").unwrap().as_str().unwrap(), "Photos");
 		assert_eq!(json.get("total_file_count").unwrap().as_i64().unwrap(), 100);

@@ -17,9 +17,9 @@ use wing_core::ops::locations::{
 
 use self::args::*;
 use wing_core::ops::locations::{
-	EnableIndexingInput, EnableIndexingOutput, LocationTriggerJobInput, LocationTriggerJobOutput,
-	LocationUpdateInput, LocationUpdateOutput, SuggestedLocationsOutput,
-	SuggestedLocationsQueryInput,
+	EnableIndexingInput, EnableIndexingOutput, LocationSetClassInput, LocationSetClassOutput,
+	LocationTriggerJobInput, LocationTriggerJobOutput, LocationUpdateInput, LocationUpdateOutput,
+	SuggestedLocationsOutput, SuggestedLocationsQueryInput,
 };
 
 #[derive(Subcommand, Debug)]
@@ -38,6 +38,8 @@ pub enum LocationCmd {
 	Import(LocationImportArgs),
 	/// Rename a location
 	Rename(LocationRenameArgs),
+	/// Say how you use a location: hot, warm, cold, or none to clear it
+	SetClass(LocationSetClassArgs),
 	/// Turn indexing on for a location added without it
 	EnableIndexing(LocationEnableIndexingArgs),
 	/// Run a media job (thumbnails, OCR, transcription) on a location
@@ -82,7 +84,11 @@ pub async fn run(ctx: &Context, cmd: LocationCmd) -> Result<()> {
 					return;
 				}
 				for loc in &o.locations {
-					println!("- {} {}", loc.id, loc.wing_path);
+					let class = loc
+						.logical_class
+						.map(|class| format!(" [{}]", class.as_str()))
+						.unwrap_or_default();
+					println!("- {} {}{class}", loc.id, loc.wing_path);
 				}
 			});
 		}
@@ -145,6 +151,16 @@ pub async fn run(ctx: &Context, cmd: LocationCmd) -> Result<()> {
 			let out: LocationUpdateOutput = execute_action!(ctx, LocationUpdateInput::from(args));
 			print_output!(ctx, &out, |o: &LocationUpdateOutput| {
 				println!("Renamed location {}", o.id);
+			});
+		}
+		LocationCmd::SetClass(args) => {
+			let out: LocationSetClassOutput =
+				execute_action!(ctx, LocationSetClassInput::from(args));
+			print_output!(ctx, &out, |o: &LocationSetClassOutput| {
+				match o.logical_class {
+					Some(class) => println!("Location {} is now {}", o.id, class.as_str()),
+					None => println!("Location {} has no class", o.id),
+				}
 			});
 		}
 		LocationCmd::EnableIndexing(args) => {

@@ -282,6 +282,20 @@
 				"Completed": "Completed",
 				"Failed": "Failed",
 				"Paused": "Paused"
+			},
+			"storageClass": "Storage class",
+			"storageClassDescription": "Say how you use this location. WingDrive records it and moves no file.",
+			"storageClassSaved": "Storage class saved",
+			"storageClassFailed": "Could not save the storage class: {{error}}",
+			"storageClasses": {
+				"none": "Not set",
+				"noneDescription": "No preference",
+				"hot": "Hot",
+				"hotDescription": "Used often. Belongs on fast storage",
+				"warm": "Warm",
+				"warmDescription": "Used from time to time",
+				"cold": "Cold",
+				"coldDescription": "Kept, rarely opened. Fits slow or detached storage"
 			}
 		},
 		"preview": {
