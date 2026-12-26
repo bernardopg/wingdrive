@@ -54,7 +54,7 @@ enum SplatPhase {
 	Complete,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct GaussianSplatJob {
 	config: GaussianSplatJobConfig,
 	state: SplatJobState,

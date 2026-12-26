@@ -128,7 +128,7 @@ pub struct ThumbnailProgress {
 impl JobProgress for ThumbnailProgress {}
 
 /// Thumbnail generation job
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Job)]
 pub struct ThumbnailJob {
 	/// Entry IDs to process for thumbnails (if None, process all suitable entries)
 	pub entry_ids: Option<Vec<Uuid>>,

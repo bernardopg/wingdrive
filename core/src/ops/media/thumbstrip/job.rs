@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 /// Thumbstrip generation job
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct ThumbstripJob {
 	/// Entry IDs to process for thumbstrips (if None, process all suitable entries)
 	pub entry_ids: Option<Vec<Uuid>>,

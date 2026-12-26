@@ -174,7 +174,10 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 		std::fs::create_dir(root.join(folder))?;
 	}
 	// No watcher and no network: only the requests of this test make sidecars.
-	TestConfigBuilder::new(root.join("data")).build()?;
+	let mut config = TestConfigBuilder::new(root.join("data")).build()?;
+	// A location needs the volume it is on.
+	config.services.volume_monitoring_enabled = true;
+	config.save()?;
 	let photo = media.join("photo.png");
 	image::RgbImage::from_pixel(64, 48, image::Rgb([42, 99, 160])).save(&photo)?;
 	image::RgbImage::from_pixel(64, 48, image::Rgb([160, 99, 42])).save(media.join("room.png"))?;
@@ -344,11 +347,11 @@ async fn a_killed_daemon_leaves_no_partial_sidecar_and_makes_each_request_once()
 		assert_eq!(rows.len(), 1, "{kind}: {rows:?}");
 		assert_eq!(rows[0].1, "ready", "{kind}: {rows:?}");
 	}
+	assert_eq!(partial_files(&everywhere), [] as [PathBuf; 0]);
 	let sidecars = library_path.join("sidecars");
-	let unfinished: Vec<_> = files_below(&[&sidecars, &root.join("tmp")])
-		.into_iter()
-		.filter(|path| !path.starts_with(sidecars.join("content")))
-		.collect();
-	assert_eq!(unfinished, [] as [PathBuf; 0]);
+	assert_eq!(
+		files_below(&[&sidecars.join(".generating")]),
+		[] as [PathBuf; 0]
+	);
 	Ok(())
 }

@@ -57,7 +57,7 @@ enum SpeechPhase {
 	Complete,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct SpeechToTextJob {
 	config: SpeechToTextJobConfig,
 	state: SpeechJobState,

@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 /// Proxy generation job
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Job)]
 pub struct ProxyJob {
 	config: ProxyJobConfig,
 	state: ProxyState,

@@ -51,3 +51,116 @@ pub(crate) fn request_key(
 	let recipe = crate::ops::sidecar::SidecarRecipe::for_kind(kind)?;
 	Some(format!("{entry} {recipe} {settings:?}"))
 }
+
+#[cfg(test)]
+mod tests {
+	use uuid::Uuid;
+
+	use super::{
+		proxy::{ProxyJob, ProxyJobConfig, ProxyVariants},
+		splat::{GaussianSplatJob, GaussianSplatJobConfig},
+		thumbnail::{ThumbnailJob, ThumbnailJobConfig},
+	};
+	use crate::infra::job::{registry::REGISTRY, traits::DynJob, types::ErasedJob};
+
+	/// A job that the registry does not know is recorded as failed after a restart,
+	/// whatever its `RESUMABLE` says.
+	#[test]
+	fn an_interrupted_job_can_be_resumed_from_its_stored_state() {
+		let file = Uuid::from_u128(1);
+		let location = Uuid::from_u128(2);
+		let jobs: [(&str, Box<dyn ErasedJob>); 3] = [
+			(
+				"thumbnail_generation",
+				Box::new(
+					ThumbnailJob::for_entries(vec![file], ThumbnailJobConfig::default())
+						.for_location(location),
+				),
+			),
+			(
+				"proxy_generation",
+				Box::new(ProxyJob::for_entries(
+					vec![file],
+					ProxyJobConfig {
+						variants: vec![ProxyVariants::quick()],
+						..Default::default()
+					},
+				)),
+			),
+			(
+				"gaussian_splat",
+				Box::new(GaussianSplatJob::new(GaussianSplatJobConfig {
+					entry_uuid: Some(file),
+					..Default::default()
+				})),
+			),
+		];
+		for (name, job) in jobs {
+			let state = job.serialize_state().unwrap();
+			let resumed = REGISTRY.deserialize_job(name, &state).unwrap();
+			assert_eq!(resumed.serialize_state().unwrap(), state, "{name}");
+			// Removing the location also cancels a job that was resumed.
+			assert_eq!(resumed.location_scope(), job.location_scope(), "{name}");
+			let expected = (name == "thumbnail_generation").then_some(location);
+			assert_eq!(resumed.location_scope(), expected, "{name}");
+		}
+
+		let mut names = vec!["thumbnail_generation", "proxy_generation"];
+		names.extend(["gaussian_splat", "ocr"]);
+		#[cfg(feature = "ffmpeg")]
+		names.push("thumbstrip_generation");
+		#[cfg(feature = "speech-to-text")]
+		names.push("speech_to_text");
+		for name in names {
+			assert_eq!(REGISTRY.resumable(name), Some(true), "{name}");
+		}
+	}
+
+	#[test]
+	fn proxy_jobs_stored_by_older_versions_cover_every_video() {
+		let config = ProxyJobConfig::default();
+		let state = super::proxy::ProxyState::new();
+		let bytes = rmp_serde::to_vec(&(&config, &state)).unwrap();
+		let job: ProxyJob = rmp_serde::from_slice(&bytes).unwrap();
+		// Only a job for one file has a key.
+		assert_eq!(job.dedup_key(), None);
+	}
+
+	#[test]
+	fn only_equal_requests_for_one_file_share_a_key() {
+		let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+		let thumbnails = |files: Vec<Uuid>, regenerate| {
+			ThumbnailJob::for_entries(
+				files,
+				ThumbnailJobConfig {
+					regenerate,
+					..Default::default()
+				},
+			)
+			.dedup_key()
+		};
+		let key = thumbnails(vec![a], false).unwrap();
+		assert!(key.contains("webp-thumbnail@1"), "{key}");
+		assert_eq!(thumbnails(vec![a], false), Some(key.clone()));
+		assert_ne!(thumbnails(vec![a], true), Some(key.clone()));
+		assert_ne!(thumbnails(vec![b], false), Some(key));
+		assert_eq!(thumbnails(vec![a, b], false), None);
+
+		let proxy = |variant| {
+			ProxyJob::for_entries(
+				vec![a],
+				ProxyJobConfig {
+					variants: vec![variant],
+					..Default::default()
+				},
+			)
+			.dedup_key()
+			.unwrap()
+		};
+		assert_eq!(proxy(ProxyVariants::quick()), proxy(ProxyVariants::quick()));
+		assert_ne!(
+			proxy(ProxyVariants::quick()),
+			proxy(ProxyVariants::editing())
+		);
+	}
+}

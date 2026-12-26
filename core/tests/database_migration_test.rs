@@ -50,6 +50,17 @@ async fn migrate_until(db: &Database, next_migration: &str) {
 	tx.commit().await.unwrap();
 }
 
+/// Undoes a migration and every later one.
+async fn undo_from(db: &Database, migration: &str) {
+	let migrations = Migrator::migrations();
+	let position = migrations
+		.iter()
+		.position(|entry| entry.name() == migration)
+		.unwrap_or_else(|| panic!("Migration {migration} must exist"));
+	let steps = u32::try_from(migrations.len() - position).unwrap();
+	Migrator::down(db.conn(), Some(steps)).await.unwrap();
+}
+
 #[tokio::test]
 async fn fresh_database_has_current_schema_and_seed_data() {
 	let dir = TempDir::new().unwrap();
@@ -207,6 +218,13 @@ async fn existing_sidecar_copies_start_without_a_recipe() {
 	);
 	assert_eq!((row.has, row.size, row.recipe), (true, Some(2048), None));
 	assert_foreign_keys_clean(db.conn()).await;
+
+	undo_from(&db, "m20261226_000002_add_sidecar_recipe").await;
+	let schema = SchemaManager::new(db.conn());
+	assert!(!schema
+		.has_column("sidecar_availability", "recipe")
+		.await
+		.unwrap());
 }
 
 #[tokio::test]
@@ -279,7 +297,7 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 	assert!(locations.iter().all(|row| row.logical_class.is_none()));
 	assert_foreign_keys_clean(db.conn()).await;
 
-	Migrator::down(db.conn(), Some(1)).await.unwrap();
+	undo_from(&db, "m20261226_000001_add_storage_classes").await;
 	let schema = SchemaManager::new(db.conn());
 	assert!(!schema.has_column("volumes", "disk_type").await.unwrap());
 	assert_eq!(rows_as_text(&db).await, before);

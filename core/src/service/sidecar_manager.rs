@@ -12,7 +12,9 @@ use std::{
 
 use anyhow::Result;
 
-use sea_orm::{entity::prelude::*, ActiveValue, Condition, QueryFilter, QuerySelect, TransactionTrait};
+use sea_orm::{
+	entity::prelude::*, ActiveValue, Condition, QueryFilter, QuerySelect, TransactionTrait,
+};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{error, info, warn};
 use uuid::Uuid;
