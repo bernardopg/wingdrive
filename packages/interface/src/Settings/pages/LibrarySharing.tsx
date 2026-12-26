@@ -73,8 +73,11 @@ export function LibrarySharing({libraryId}: {libraryId: string}) {
 			);
 			const next = open.find((item) => item.id !== libraryId)?.id;
 			if (next && platform.setCurrentLibraryId) await platform.setCurrentLibraryId(next);
-			else client.setCurrentLibrary(next ?? null);
+			else if (next) client.setCurrentLibrary(next);
+			else client.clearCurrentLibrary();
 			await queryClient.invalidateQueries({queryKey: ['libraries.list']});
+			// With no other library to show, this page stays and says that it is locked.
+			if (!next) await query.refetch();
 			toast.success(i18n.t('settings:library.sharing.locked', {name: protection.name}));
 		} catch (error) {
 			toast.error(i18n.t('settings:library.sharing.lockFailed', {error: errorMessage(error)}));
@@ -82,6 +85,12 @@ export function LibrarySharing({libraryId}: {libraryId: string}) {
 			setBusy(false);
 		}
 	};
+
+	const unlockHint = !protection.unlocked
+		? 'library.sharing.lockedHint'
+		: platform.platform === 'web'
+			? 'library.sharing.unlockedHintWeb'
+			: 'library.sharing.unlockedHint';
 
 	return (
 		<>
@@ -103,7 +112,7 @@ export function LibrarySharing({libraryId}: {libraryId: string}) {
 								value={value}
 								className="accent-accent mt-1"
 								checked={protection.sharing_policy === value}
-								disabled={busy}
+								disabled={busy || !protection.unlocked}
 								onChange={() => void save(value)}
 								// The default is already selected, so choosing it has no change event.
 								onClick={() => {
@@ -138,21 +147,21 @@ export function LibrarySharing({libraryId}: {libraryId: string}) {
 				{protection.encrypted_at_rest && (
 					<SettingsRow
 						label={t('library.sharing.unlocked')}
-						hint={t(
-							platform.platform === 'web'
-								? 'library.sharing.unlockedHintWeb'
-								: 'library.sharing.unlockedHint'
-						)}
+						hint={t(unlockHint)}
 						fixedControl
 					>
-						<button
-							type="button"
-							className={`${buttonClass} bg-app-button text-ink`}
-							disabled={busy}
-							onClick={() => void lockLibrary()}
-						>
-							{t('library.sharing.lock')}
-						</button>
+						{protection.unlocked ? (
+							<button
+								type="button"
+								className={`${buttonClass} bg-app-button text-ink`}
+								disabled={busy}
+								onClick={() => void lockLibrary()}
+							>
+								{t('library.sharing.lock')}
+							</button>
+						) : (
+							<span className="text-ink text-sm">{t('library.sharing.no')}</span>
+						)}
 					</SettingsRow>
 				)}
 			</SettingsSection>

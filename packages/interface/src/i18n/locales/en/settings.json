@@ -383,6 +383,7 @@
 			"unlocked": "Unlocked in this session",
 			"unlockedHint": "Every app connected to WingDrive on this device can use the library until you lock it or restart.",
 			"unlockedHintWeb": "Every app connected to WingDrive on this device can use the library until you lock it or restart. The browser cannot unlock it: use the desktop app or the wing command.",
+			"lockedHint": "Open the library with its password to use it again.",
 			"lock": "Lock now",
 			"locked": "{{name}} is locked. Open it with its password to use it again.",
 			"lockFailed": "Could not lock the library: {{error}}"

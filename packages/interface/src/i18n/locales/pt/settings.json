@@ -383,6 +383,7 @@
 			"unlocked": "Desbloqueada nesta sessão",
 			"unlockedHint": "Todos os apps conectados ao WingDrive neste dispositivo podem usar a biblioteca até você bloquear ou reiniciar.",
 			"unlockedHintWeb": "Todos os apps conectados ao WingDrive neste dispositivo podem usar a biblioteca até você bloquear ou reiniciar. O navegador não desbloqueia: use o app para desktop ou o comando wing.",
+			"lockedHint": "Abra a biblioteca com a senha para usar de novo.",
 			"lock": "Bloquear agora",
 			"locked": "{{name}} está bloqueada. Abra com a senha para usar de novo.",
 			"lockFailed": "Não foi possível bloquear a biblioteca: {{error}}"

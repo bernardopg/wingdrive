@@ -83,6 +83,9 @@ export function fakeDaemon(answers: Record<string, Answer> = {}, libraryId: stri
 		setCurrentLibrary: (id: string | null) => {
 			currentLibrary = id;
 		},
+		clearCurrentLibrary: () => {
+			currentLibrary = null;
+		},
 		switchToLibrary: async (id: string) => {
 			currentLibrary = id;
 			for (const listener of listeners.get('library-changed') ?? []) listener(id);

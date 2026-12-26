@@ -91,6 +91,7 @@ describe('library sharing', () => {
 	test('locking the only library leaves none selected, and a failure is shown', async () => {
 		let fail = true;
 		const daemon = await open({}, {
+			'query:libraries.protection': () => [{...protection, unlocked: fail}],
 			'action:libraries.lock.input': () => {
 				if (fail) throw new Error('still busy');
 				return {...protection, unlocked: false};
@@ -104,6 +105,9 @@ describe('library sharing', () => {
 		fail = false;
 		await click(button('Lock now'));
 		await waitFor(() => daemon.client.getCurrentLibraryId() === null, 'no library');
+		await waitForText('Open the library with its password to use it again.');
+		expect(document.body.textContent).not.toContain('Lock now');
+		expect(radio('off').disabled).toBe(true);
 	});
 
 	test('a library without a password has a policy but no lock', async () => {
