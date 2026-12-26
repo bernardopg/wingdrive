@@ -371,7 +371,8 @@ fn previews_stop_when_a_protected_library_is_locked_and_after_a_restart() {
 	let preview = format!("/sidecar/{id}/{content}/thumb/large.webp");
 
 	let mut slow = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-	slow.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+	slow.set_read_timeout(Some(Duration::from_secs(20)))
+		.unwrap();
 	write!(
 		slow,
 		"GET {preview} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"

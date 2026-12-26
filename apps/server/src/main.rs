@@ -1315,7 +1315,10 @@ mod tests {
 				assert_eq!(request["Query"]["payload"]["library_id"], "lib-1");
 				let answer = serde_json::json!({ "JsonOk": reply });
 				let mut stream = reader.into_inner();
-				stream.write_all(answer.to_string().as_bytes()).await.unwrap();
+				stream
+					.write_all(answer.to_string().as_bytes())
+					.await
+					.unwrap();
 			}
 		});
 		addr
