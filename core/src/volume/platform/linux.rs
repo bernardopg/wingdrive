@@ -247,9 +247,14 @@ fn detect_disk_type_in(sys_block: &std::path::Path, device: &str) -> DiskType {
 		if let Ok(contents) = std::fs::read_to_string(rotational_path) {
 			return match contents.trim() {
 				"0" => DiskType::SSD,
-				// The kernel also answers 1 for a USB bridge that hides what is behind it, so
-				// flash drives and SSD enclosures looked like hard disks.
-				"1" if on_usb_bus(&sys_block.join(name)) => DiskType::Unknown,
+				// 1 is also what the kernel answers when it does not know. USB bridges, virtual
+				// machines and disk images hide their medium, so there it proves nothing.
+				"1" if ["usb", "virtio", "loop"]
+					.iter()
+					.any(|kind| sysfs_path_has(&sys_block.join(name), kind)) =>
+				{
+					DiskType::Unknown
+				}
 				"1" => DiskType::HDD,
 				_ => DiskType::Unknown,
 			};
@@ -282,15 +287,16 @@ fn removable_device(device: &str) -> bool {
 	};
 	let disk = std::path::Path::new("/sys/class/block").join(parent_block_device(name));
 	std::fs::read_to_string(disk.join("removable")).is_ok_and(|v| v.trim() == "1")
-		|| on_usb_bus(&disk)
+		|| sysfs_path_has(&disk, "usb")
 }
 
-/// Whether the sysfs entry of a disk resolves to a device behind a USB controller.
-fn on_usb_bus(disk: &std::path::Path) -> bool {
+/// Whether the sysfs entry of a disk resolves to a path with a numbered `kind` device, such as
+/// `usb2` for a disk behind a USB controller.
+fn sysfs_path_has(disk: &std::path::Path, kind: &str) -> bool {
 	disk.canonicalize().is_ok_and(|path| {
 		path.iter().any(|p| {
 			p.to_str().is_some_and(|s| {
-				s.strip_prefix("usb")
+				s.strip_prefix(kind)
 					.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 			})
 		})
@@ -653,18 +659,27 @@ mod tests {
 	}
 
 	#[test]
-	fn a_usb_disk_is_only_classified_when_the_kernel_knows_its_medium() {
+	fn a_disk_that_hides_its_medium_is_only_classified_by_a_positive_answer() {
 		let sys = tempfile::tempdir().unwrap();
 		let block = sys.path().join("block");
 		std::fs::create_dir(&block).unwrap();
-		for (disk, flag) in [("sdb", "1"), ("sdc", "0")] {
-			let device = sys.path().join("devices/usb2/2-1").join(disk);
+		for (parent, disk, flag) in [
+			("usb2/2-1", "sdb", "1"),
+			("usb2/2-2", "sdc", "0"),
+			("virtio1/block", "vda", "1"),
+			("virtual/block", "loop3", "1"),
+			("ata1/block", "sda", "1"),
+		] {
+			let device = sys.path().join("devices").join(parent).join(disk);
 			std::fs::create_dir_all(device.join("queue")).unwrap();
 			std::fs::write(device.join("queue/rotational"), flag).unwrap();
 			std::os::unix::fs::symlink(&device, block.join(disk)).unwrap();
 		}
 		assert_eq!(detect_disk_type_in(&block, "/dev/sdb1"), DiskType::Unknown);
 		assert_eq!(detect_disk_type_in(&block, "/dev/sdc1"), DiskType::SSD);
+		assert_eq!(detect_disk_type_in(&block, "/dev/vda1"), DiskType::Unknown);
+		assert_eq!(detect_disk_type_in(&block, "/dev/loop3"), DiskType::Unknown);
+		assert_eq!(detect_disk_type_in(&block, "/dev/sda1"), DiskType::HDD);
 	}
 
 	#[test]
