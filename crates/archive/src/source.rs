@@ -51,7 +51,7 @@ impl SourceManager {
 
 	/// Create a new source folder with database.
 	pub async fn create(&self, source_id: &str, schema: &DataTypeSchema) -> Result<()> {
-		let source_dir = self.sources_dir.join(source_id);
+		let source_dir = self.source_dir(source_id)?;
 		std::fs::create_dir_all(&source_dir)?;
 
 		let pool = self.connect(&source_dir, "rwc").await?;
@@ -84,7 +84,7 @@ impl SourceManager {
 
 	/// Open a source database.
 	pub async fn open(&self, source_id: &str) -> Result<SourceDb> {
-		let source_dir = self.sources_dir.join(source_id);
+		let source_dir = self.source_dir(source_id)?;
 		if !source_dir.exists() {
 			return Err(Error::SourceNotFound(source_id.to_string()));
 		}
@@ -114,7 +114,7 @@ impl SourceManager {
 		source_id: &str,
 		current_schema: &DataTypeSchema,
 	) -> Result<(SourceDb, MigrationResult)> {
-		let source_dir = self.sources_dir.join(source_id);
+		let source_dir = self.source_dir(source_id)?;
 		let pool = self.connect(&source_dir, "rw").await?;
 
 		// Load stored schema
@@ -204,17 +204,25 @@ impl SourceManager {
 		Ok(())
 	}
 
-	/// Delete a source folder.
+	/// Delete a source folder. One that is already gone counts as deleted.
 	pub async fn delete(&self, source_id: &str) -> Result<()> {
-		let source_dir = self.sources_dir.join(source_id);
-		if source_dir.exists() {
-			tokio::fs::remove_dir_all(&source_dir).await?;
+		match tokio::fs::remove_dir_all(self.source_dir(source_id)?).await {
+			Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+			_ => Ok(()),
 		}
-		Ok(())
 	}
 
-	/// Get the path to a source directory.
-	pub fn source_dir(&self, source_id: &str) -> PathBuf {
-		self.sources_dir.join(source_id)
+	/// The folder of a source. Every path of a source starts here.
+	///
+	/// Ids come from clients, and joining one as it is would leave the sources folder: `..` goes
+	/// up, an absolute path replaces the folder, and an empty id is the folder of all sources. So
+	/// an id is letters, digits, `-` and `_`, which holds the UUIDs of the registry and nothing
+	/// that Windows or a connection URL reads as more than a name.
+	pub fn source_dir(&self, source_id: &str) -> Result<PathBuf> {
+		let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+		if source_id.is_empty() || !source_id.chars().all(plain) {
+			return Err(Error::InvalidSourceId(source_id.to_string()));
+		}
+		Ok(self.sources_dir.join(source_id))
 	}
 }

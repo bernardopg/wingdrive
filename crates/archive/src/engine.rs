@@ -248,15 +248,16 @@ impl Engine {
 		Ok(source_info)
 	}
 
-	/// Delete a source (removes folder + registry entry).
+	/// Delete a source that this library registered: its folder, then its registry entry.
+	///
+	/// Nothing is deleted for an id the registry does not know. The entry goes last, so a crash
+	/// or a file that cannot be removed leaves the source in the list, empty or in part, where
+	/// deleting it again finishes the work. The other order would leave the person's data in a
+	/// folder that no list shows and no id reaches, and that library backups would still copy.
 	pub async fn delete_source(&self, source_id: &str) -> Result<()> {
-		// Delete from disk
-		self.sources.delete(source_id).await?;
-
-		// Delete from registry
-		self.registry.delete_source(source_id).await?;
-
-		Ok(())
+		let source = self.registry.get_source(source_id).await?;
+		self.sources.delete(&source.id).await?;
+		self.registry.delete_source(&source.id).await
 	}
 
 	/// One source from the registry.
@@ -336,7 +337,7 @@ impl Engine {
 		}
 
 		// Inject _data_dir for script adapters
-		let data_dir = self.sources.source_dir(source_id);
+		let data_dir = self.sources.source_dir(source_id)?;
 		if let Some(obj) = config.as_object_mut() {
 			obj.insert(
 				"_data_dir".to_string(),
@@ -508,7 +509,7 @@ impl Engine {
 		const BATCH_SIZE: usize = 64;
 		let mut total_embedded = 0;
 
-		let lance_dir = self.sources.source_dir(source_id).join("embeddings.lance");
+		let lance_dir = self.sources.source_dir(source_id)?.join("embeddings.lance");
 		let vector_store = crate::search::vector::VectorStore::open_or_create(&lance_dir).await?;
 
 		loop {

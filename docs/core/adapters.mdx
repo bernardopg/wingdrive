@@ -395,8 +395,12 @@ record with 100,000 children costs as much as one with ten.
 
 Relations stay inside their source, because an adapter only names records of its own. The query
 answers for sources of the library that the session has open. Any other source fails as one that
-does not exist, with no title, text or count, and so do `sources.get_item` and
-`sources.list_items`.
+does not exist, with no title, text or count, and so do `sources.get_item`, `sources.list_items`
+and `sources.delete`. A source id is a name, never a path: WingDrive refuses one with any character
+other than letters, digits, `-` and `_`.
+
+Deleting a source removes its folder first and its entry in the library last. If WingDrive stops in
+between, the source stays in the list without some or all of its items. Delete it again to finish.
 
 ### Deleted parents
 

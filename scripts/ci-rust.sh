@@ -275,9 +275,11 @@ run_full_tests() {
 	fi
 
 	# ADAPT-027: an adapter update that adds a search field rebuilds the search index.
-	# ADAPT-028: the records related to one, their bounds and who may read them.
-	step "Test adapter source search migrations and related records"
-	cargo test --locked -p wing-archive --test search_migration_test --test related_records_test
+	# ADAPT-028: the records related to one, their bounds and who may read them; deleting a source
+	# never touches another folder.
+	step "Test adapter source search migrations, related records and deletion"
+	cargo test --locked -p wing-archive --test search_migration_test --test related_records_test \
+		--test delete_source_test
 
 	step "Test branding, key storage and legacy path resolution"
 	cargo test --locked -p wing-branding

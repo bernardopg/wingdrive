@@ -385,6 +385,35 @@ async fn a_source_the_caller_cannot_read_gives_nothing_away() {
 		}
 	}
 
+	// It cannot delete it either, nor any other folder of the person.
+	let documents = dir.path().join("Documents");
+	std::fs::create_dir_all(&documents).unwrap();
+	std::fs::write(documents.join("thesis.txt"), "years of work").unwrap();
+	// From `<library>/archive/sources` up to the folder that holds `data` and `Documents`.
+	let depth = library.path().strip_prefix(dir.path()).unwrap();
+	let up = "../".repeat(depth.components().count() + 2);
+	let other_sources = other.path().join("archive").join("sources");
+	let to_documents = format!("{up}Documents");
+	assert!(other_sources
+		.join(&to_documents)
+		.join("thesis.txt")
+		.is_file());
+	for id in [
+		source_id,
+		&relative,
+		folder.to_str().unwrap(),
+		&to_documents,
+		documents.to_str().unwrap(),
+	] {
+		let error = daemon
+			.call("action:sources.delete.input", json!({ "source_id": id }))
+			.await
+			.expect_err("a folder that is no source of this library");
+		assert!(error.contains("source not found"), "{id}: {error}");
+		assert!(documents.join("thesis.txt").is_file(), "{id}");
+		assert!(folder.join("data.db").is_file(), "{id}");
+	}
+
 	// A locked library answers nothing, not even about its own sources.
 	let own = daemon
 		.add_source(
@@ -412,6 +441,7 @@ async fn a_source_the_caller_cannot_read_gives_nothing_away() {
 			json!({ "source_id": source }),
 		)
 		.await;
+	assert!(!folder.exists());
 	let input = json!({ "source_id": source, "item_id": item, "limit": null, "cursor": null });
 	let error = daemon
 		.call("query:sources.related", input)

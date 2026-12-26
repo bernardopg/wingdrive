@@ -490,7 +490,7 @@ async fn a_library_reads_only_the_sources_it_registered() {
 		.is_some());
 
 	let folder = format!("../../home/sources/{}", source.id);
-	let absolute = home.sources().source_dir(&source.id);
+	let absolute = home.sources().source_dir(&source.id).unwrap();
 	for id in [&source.id, &folder, absolute.to_str().unwrap()] {
 		let failures = [
 			work.get_item(id, &note).await.unwrap_err(),

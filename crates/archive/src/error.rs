@@ -17,6 +17,9 @@ pub enum Error {
 	#[error("source not found: {0}")]
 	SourceNotFound(String),
 
+	#[error("not a source id: {0:?}")]
+	InvalidSourceId(String),
+
 	#[error("adapter not found: {0}")]
 	AdapterNotFound(String),
 
