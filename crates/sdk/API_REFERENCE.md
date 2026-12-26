@@ -1,6 +1,7 @@
 # WingDrive SDK API Reference
 
-**Status:** Stubs for type-checking (implementations are `todo!()`)
+**Status:** Jobs, logging and `VdfsContext::{open, read_file, list_directory}` work, see [README.md](README.md). The rest are
+stubs for type-checking that panic when they are called.
 **Purpose:** Full API surface from `docs/sdk/sdk.md` - allows extensions to compile
 
 ---
@@ -56,6 +57,11 @@ pub struct Pdf;
 
 ```rust
 impl VdfsContext {
+    // Files inside the granted folders. These work.
+    fn open(path) -> Result<OpenFile>
+    fn read_file(path) -> Result<Vec<u8>>
+    fn list_directory(path) -> Result<Vec<DirectoryEntry>>
+
     // Entry queries
     fn query_entries() -> EntryQuery
     async fn get_entry(uuid) -> Result<Entry>

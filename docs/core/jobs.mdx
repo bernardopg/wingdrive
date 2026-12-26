@@ -255,17 +255,21 @@ The registry validates versions during resumption. Incompatible versions fail to
 
 ### Extension Jobs
 
-The system supports WASM-based extension jobs:
+A WASM extension registers its job types when it loads, under `<extension id>:<job name>`. Dispatch one by that name
+with its parameters as JSON:
 
 ```rust
-manager.dispatch_extension_job(
-    extension_id,
-    job_name,
-    job_data
-).await?;
+library
+    .jobs()
+    .dispatch_by_name("test-extension:counter", json!({ "target": 100 }))
+    .await?;
 ```
 
-Extensions run in isolated contexts with limited capabilities.
+The guest runs on a blocking thread, so the daemon answers while it works. Progress, log lines, metrics and checkpoints
+arrive every 250 ms. A pause or a cancel reaches the guest at its next check, and a guest that does not check is stopped.
+
+After a restart the job is paused. Resuming it needs the extension loaded. Without it the resume is refused and the job
+keeps its checkpoint. See [Extensions](/docs/extensions/getting-started).
 
 ### Performance Considerations
 

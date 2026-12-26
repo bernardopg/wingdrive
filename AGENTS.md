@@ -348,7 +348,11 @@ Extensions can define:
 - `crates/sdk/` - SDK implementation
 - `crates/sdk-macros/` - SDK procedural macros
 
-**Status:** the core loads WASM modules through `core/src/infra/extension/` (feature `wasm`, on by default except on mobile). Extensions are milestone M5 work (`PLUG-000`).
+**Status:** the core loads WASM modules through `core/src/infra/extension/` (feature `wasm`, on by default except on mobile).
+Jobs run, and they read files and folders that were granted. Models, actions, agents and UI are design only, and their SDK
+methods panic. `core/src/infra/extension/README.md` has the interface, the permissions and the limits. The core tests run the
+committed `test_extension.wasm`: rebuild it with `scripts/build-test-extension.sh` after a change to the SDK.
+Extensions are milestone M5 work (`PLUG-000`).
 
 ### Adapters (store)
 

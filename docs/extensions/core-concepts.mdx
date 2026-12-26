@@ -3,6 +3,11 @@ title: Core Concepts
 sidebarTitle: Core Concepts
 ---
 
+<Warning>
+	`#[extension]` and `#[job]` work. Models, tasks, agents and actions describe the design: the macros accept them, and
+	the calls behind them fail. See [Getting Started](/docs/extensions/getting-started) for what works.
+</Warning>
+
 Extensions in WingDrive are built with Rust macros that generate the integration code for you. Define your data models, jobs, and agents using attributes. The SDK handles sync, permissions, and sandboxing automatically.
 
 This page covers the five building blocks: extensions, models, jobs, agents, and actions. Each concept maps to a macro that generates the boilerplate.
@@ -59,22 +64,40 @@ struct Person {
 
 ### 3. Jobs and Tasks (`#[job]`, `#[task]`)
 
-Jobs and tasks are used to perform long-running or background operations, such as analyzing files or processing data. They are durable, resumable, and can be run in parallel.
+A job is long-running work, such as going through files. It runs in the job system of WingDrive, so it shows progress and
+can be paused, resumed and cancelled.
 
 ```rust
-#[task(retries = 3, timeout_ms = 30000)]
-async fn detect_faces(ctx: &TaskContext, entry: &Entry) -> TaskResult<Vec<FaceDetection>> {
-    // ... face detection logic ...
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CounterState {
+    pub current: u32,
+    pub target: u32,
 }
 
-#[job(parallelism = 4, trigger = "user_initiated")]
-async fn analyze_photos(ctx: &JobContext, location: WingPath) -> JobResult<()> {
-    // ... logic to find photos and run detect_faces task ...
+#[job(name = "counter")]
+fn count(ctx: &JobContext, state: &mut CounterState) -> Result<()> {
+    while state.current < state.target {
+        if ctx.check_interrupt_sync() {
+            return Err(Error::Interrupted);
+        }
+        state.current += 1;
+        ctx.report_progress(
+            state.current as f32 / state.target as f32,
+            &format!("Counted {}/{}", state.current, state.target),
+        );
+        ctx.checkpoint(state)?;
+    }
+    Ok(())
 }
 ```
 
-- **Durability**: Jobs are persisted and can survive application restarts.
-- **Triggers**: Jobs can be initiated by users, events, or other system triggers.
+- **State**: The second parameter starts from the parameters of the job. A paused job continues from its last checkpoint,
+  also after a restart, once the extension is loaded again.
+- **Interruption**: Return `Error::Interrupted` when the host asks the job to stop. The host stops a job that does not.
+- **Errors**: Any other error, and a panic, fails the job with its message.
+
+`#[task]` marks a function as a step of a job with retries and a timeout. It has no effect yet.
 
 ### 4. AI Agents (`#[agent]`)
 

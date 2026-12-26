@@ -90,6 +90,10 @@ interruption, 200 ms after the start, which is when the interrupt was sent.
 
 ## Extension jobs do not run yet
 
+CORE-032 and PLUG-002 changed this after the review: jobs run, pause and cancel, on the same pin. Wasmer 7.1.0 has no
+way to interrupt a guest from another thread, so `core/src/infra/extension/limits.rs` compiles a fuel counter into the
+module. The findings below are kept as they were.
+
 The acceptance test also asks for a running extension job and its cancellation. Neither exists, with any runtime:
 
 - `WasmJob::run` in `core/src/infra/extension/wasm_job.rs` checks that the extension is loaded and returns success. It

@@ -1,255 +1,107 @@
 # WingDrive Extension SDK
 
-**Beautiful, type-safe API for building WingDrive WASM extensions.**
+Rust API for WingDrive extensions, which are WebAssembly modules that the daemon runs in a sandbox. The macros generate
+the exports, and this crate wraps the calls to the host.
 
-## Installation
+An extension can run jobs, log, and read the files and folders that the user gave it. The other types here (agents,
+actions, queries, models, tags, AI) exist so that `extensions/photos` compiles. Their methods panic, which fails the job.
+`core/src/infra/extension/README.md` describes the host side: permissions, limits and the raw interface.
 
-Add to your extension's `Cargo.toml`:
-
-```toml
-[dependencies]
-wingdrive-sdk = { path = "../wingdrive-sdk" }
-```
-
-## Quick Start
+## Example
 
 ```rust
 use wingdrive_sdk::prelude::*;
-use wingdrive_sdk::ExtensionContext;
+use wingdrive_sdk::{extension, job};
 
-#[no_mangle]
-pub extern "C" fn plugin_init() -> i32 {
-    wingdrive_sdk::ffi::log_info("Extension started!");
-    0 // Success
+#[extension(id = "word-count", name = "Word Count", version = "0.1.0", jobs = [count_words])]
+struct WordCount;
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Paths {
+    pub paths: Vec<String>,
+    pub done: usize,
+    pub words: usize,
 }
 
-fn process_receipt(ctx: &ExtensionContext, pdf_data: &[u8]) -> Result<Uuid> {
-    // Create entry
-    let entry = ctx.vdfs().create_entry(CreateEntry {
-        name: "Receipt: Starbucks".into(),
-        path: "receipts/1.pdf".into(),
-        entry_type: "FinancialDocument".into(),
-        metadata: None,
-    })?;
-
-    // Run OCR
-    let ocr_result = ctx.ai().ocr(pdf_data, OcrOptions::default())?;
-
-    // Store result
-    ctx.vdfs().write_sidecar(entry.id, "ocr.txt", ocr_result.text.as_bytes())?;
-
-    // Classify with AI
-    let receipt = ctx.ai().classify_text(
-        &ocr_result.text,
-        "Extract vendor, amount, date from this receipt. Return JSON."
-    )?;
-
-    ctx.vdfs().write_sidecar(entry.id, "receipt.json",
-        serde_json::to_vec(&receipt)?.as_slice()
-    )?;
-
-    Ok(entry.id)
-}
-```
-
-## No Unsafe, No FFI, Just Clean Rust
-
-**Before (raw C bindings):**
-```rust
-#[link(wasm_import_module = "wingdrive")]
-extern "C" {
-    fn wingdrive_call(
-        method_ptr: *const u8,
-        method_len: usize,
-        library_id_ptr: u32,
-        payload_ptr: *const u8,
-        payload_len: usize
-    ) -> u32;
-}
-
-// Then manually:
-// - Serialize to JSON
-// - Get pointer to string
-// - Call unsafe function
-// - Read result from returned pointer
-// - Deserialize JSON
-// - Handle errors
-```
-
-**After (with SDK):**
-```rust
-let entry = ctx.vdfs().create_entry(CreateEntry { ... })?;
-let ocr = ctx.ai().ocr(&pdf_data, OcrOptions::default())?;
-```
-
-**That's it!** Clean, type-safe, ergonomic.
-
-## API Reference
-
-### VDFS Operations
-
-```rust
-// Create entries
-let entry = ctx.vdfs().create_entry(CreateEntry {
-    name: "My File".into(),
-    path: "path/to/file".into(),
-    entry_type: "Document".into(),
-    metadata: None,
-})?;
-
-// Write sidecars (store metadata/analysis)
-ctx.vdfs().write_sidecar(entry.id, "metadata.json", data)?;
-
-// Read sidecars
-let data = ctx.vdfs().read_sidecar(entry.id, "metadata.json")?;
-
-// Update metadata
-ctx.vdfs().update_metadata(entry.id, json!({ "category": "Important" }))?;
-```
-
-### AI Operations
-
-```rust
-// OCR
-let ocr_result = ctx.ai().ocr(&pdf_bytes, OcrOptions {
-    language: "eng".into(),
-    engine: OcrEngine::Tesseract,
-    preprocessing: true,
-})?;
-
-// Text classification
-let result = ctx.ai().classify_text(
-    &text,
-    "Extract structured data from this receipt"
-)?;
-
-// Embeddings
-let embedding = ctx.ai().embed("search query text")?;
-```
-
-### Credential Management
-
-```rust
-// Store OAuth token
-ctx.credentials().store("gmail_oauth", Credential::oauth2(
-    access_token,
-    Some(refresh_token),
-    3600, // expires_in_seconds
-    vec!["https://www.googleapis.com/auth/gmail.readonly".into()]
-))?;
-
-// Get credential (auto-refreshes if OAuth)
-let cred = ctx.credentials().get("gmail_oauth")?;
-
-// Delete credential
-ctx.credentials().delete("old_credential")?;
-```
-
-### Job System
-
-```rust
-// Dispatch background job
-let job_id = ctx.jobs().dispatch("email_scan", json!({
-    "provider": "gmail"
-}))?;
-
-// Check status
-match ctx.jobs().get_status(job_id)? {
-    JobStatus::Running { progress } => {
-        ctx.log(&format!("Job {}% complete", progress * 100.0));
+#[job(name = "count")]
+fn count_words(ctx: &JobContext, state: &mut Paths) -> Result<()> {
+    while let Some(path) = state.paths.get(state.done) {
+        if ctx.check_interrupt_sync() {
+            return Err(Error::Interrupted);
+        }
+        let content = ctx.vdfs().read_file(path)?;
+        state.words += String::from_utf8_lossy(&content).split_whitespace().count();
+        state.done += 1;
+        ctx.checkpoint(state)?;
+        ctx.report_progress(
+            state.done as f32 / state.paths.len() as f32,
+            &format!("{} words", state.words),
+        );
     }
-    JobStatus::Completed => {
-        ctx.log("Job done!");
-    }
-    _ => {}
-}
-
-// Cancel job
-ctx.jobs().cancel(job_id)?;
-```
-
-## Building Your Extension
-
-```bash
-# Build for release (optimized for size)
-cargo build --target wasm32-unknown-unknown --release
-
-# Output: target/wasm32-unknown-unknown/release/your_extension.wasm
-```
-
-## Required Exports
-
-Your extension must export these functions:
-
-```rust
-#[no_mangle]
-pub extern "C" fn plugin_init() -> i32 {
-    wingdrive_sdk::ffi::log_info("Extension starting!");
-    0 // Return 0 for success
-}
-
-#[no_mangle]
-pub extern "C" fn plugin_cleanup() -> i32 {
-    wingdrive_sdk::ffi::log_info("Extension cleanup");
-    0 // Return 0 for success
-}
-```
-
-The SDK automatically provides `wasm_alloc` and `wasm_free` - you don't need to implement them!
-
-## manifest.json
-
-```json
-{
-  "id": "my-extension",
-  "name": "My Extension",
-  "version": "0.1.0",
-  "description": "What my extension does",
-  "author": "Your Name",
-  "wasm_file": "my_extension.wasm",
-  "permissions": {
-    "methods": ["vdfs.", "ai.ocr", "credentials."],
-    "libraries": ["*"],
-    "rate_limits": {
-      "requests_per_minute": 1000
-    },
-    "max_memory_mb": 512
-  }
-}
-```
-
-## Error Handling
-
-All operations return `Result<T, Error>`:
-
-```rust
-use wingdrive_sdk::prelude::*;
-
-fn my_operation(ctx: &ExtensionContext) -> Result<()> {
-    let entry = ctx.vdfs().create_entry(...)?;  // ? operator works!
-    ctx.vdfs().write_sidecar(entry.id, "data.json", data)?;
     Ok(())
 }
 ```
 
-## Logging
+`extensions/test-extension` is a complete extension with its manifest and build files.
+
+## Jobs
+
+`#[job]` turns a function with the signature `(ctx: &JobContext, state: &mut State) -> Result<()>` into a job. `State`
+implements `Serialize`, `Deserialize` and `Default`. The function can be `async`, but nothing in a guest ever has to
+wait, so a future that is not ready at once fails the job.
+
+- The state starts from the parameters of the job. Add `#[serde(default)]` to it, and callers can leave fields out.
+- `ctx.checkpoint(state)` saves the state. The host writes the newest one every 250 ms.
+- Return `Error::Interrupted` when `ctx.check_interrupt_sync()` is true. The state is saved then, and a paused job
+  continues from it. A job that does not stop is stopped by the host and continues from its last checkpoint.
+- Any other error, and a panic, fails the job with its message.
+- Keep the state small, because every checkpoint writes all of it.
+
+## Files
 
 ```rust
-ctx.log("Info message");
-ctx.log_error("Error message");
+let content = ctx.vdfs().read_file("/home/sam/Receipts/may.txt")?;   // the whole file
 
-// Or directly:
-wingdrive_sdk::ffi::log_info("Message");
-wingdrive_sdk::ffi::log_debug("Debug");
-wingdrive_sdk::ffi::log_warn("Warning");
-wingdrive_sdk::ffi::log_error("Error");
+let file = ctx.vdfs().open("/home/sam/Receipts/may.pdf")?;           // or in parts
+let mut header = [0; 1024];
+let read = file.read_at(0, &mut header)?;
+
+for entry in ctx.vdfs().list_directory("/home/sam/Receipts")? {      // the first 1000 entries
+    ctx.log(&entry.name);
+}
 ```
 
-## Examples
+Paths are absolute. A path outside the granted folders gives `Error::PermissionDenied`, also when it gets there through
+`..` or a link. An open file belongs to one run of the job. After a pause, or when the access was taken back, it gives
+`Error::ExpiredHandle`. Keep the path in the state and open the file again.
 
-See `extensions/test-extension/` for a complete working example.
+## Manifest
 
----
+```json
+{
+	"id": "word-count",
+	"name": "Word Count",
+	"version": "0.1.0",
+	"description": "Counts words",
+	"author": "Sam",
+	"wasm_file": "word_count.wasm",
+	"permissions": {
+		"methods": ["vdfs.read", "query:files.directory_listing"],
+		"libraries": ["*"],
+		"max_memory_mb": 64
+	}
+}
+```
 
-**Beautiful API. Zero unsafe code. Just Rust. **
+`read_file` and `open` need `vdfs.read`, and `list_directory` needs `query:files.directory_listing`. The manifest only
+asks. The user decides which folders the extension can read.
 
+## Build
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --target wasm32-unknown-unknown --release
+```
+
+Put the `.wasm` file next to `manifest.json` in `<data dir>/extensions/<id>/`.

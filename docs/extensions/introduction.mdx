@@ -3,11 +3,16 @@ title: Introduction to Extensions
 sidebarTitle: Introduction
 ---
 
+<Warning>
+	This page describes the design. Today an extension can run jobs and read files that you give it, and nothing else.
+	See [Getting Started](/docs/extensions/getting-started) for what works.
+</Warning>
+
 Extensions turn WingDrive into a platform. Build custom tools for any workflow using Rust, compile to WASM, and integrate seamlessly with WingDrive's sync, search, and storage infrastructure.
 
 Extensions are not plugins that bolt onto the side. They're first-class applications built on WingDrive's primitives. They get their own database tables, declare their own file storage locations, create AI agents with persistent memory, and appear indistinguishable from core features.
 
-The extension system runs in a secure WASM sandbox with fine-grained permissions. Extensions can read and write files, create custom data models, run background jobs, and propose actions—all while staying isolated and safe.
+The extension system runs in a WASM sandbox with permissions and limits. See [Security and Sync](/docs/extensions/security-and-sync).
 
 ## What You Can Build
 
