@@ -1,0 +1,47 @@
+{
+  "ok": false,
+  "errors": [
+    "Component desktop regressed below floor: 91.8748% < 92% (7282/7926)",
+    "Component cli regressed below floor: 93.2127% < 95% (7883/8457)"
+  ],
+  "checked_components": [
+    "cli",
+    "core",
+    "crates",
+    "desktop",
+    "interface",
+    "mobile",
+    "packages",
+    "server",
+    "ts-client"
+  ],
+  "changed_lines": {
+    "considered_lines": 9940,
+    "covered_lines": 9022,
+    "percent": 90.8,
+    "uncovered_examples": [
+      "apps/cli/src/domains/events/mod.rs:531",
+      "apps/cli/src/domains/events/mod.rs:532",
+      "apps/cli/src/domains/events/mod.rs:533",
+      "apps/cli/src/domains/library/mod.rs:333",
+      "apps/cli/src/domains/library/mod.rs:334",
+      "apps/cli/src/domains/library/mod.rs:335",
+      "apps/cli/src/domains/library/mod.rs:336",
+      "apps/cli/src/domains/location/mod.rs:89",
+      "apps/cli/src/domains/network/mod.rs:363",
+      "apps/cli/src/domains/network/mod.rs:366",
+      "apps/cli/src/domains/network/mod.rs:369",
+      "apps/cli/src/domains/network/mod.rs:376",
+      "apps/cli/src/domains/network/mod.rs:459",
+      "apps/cli/src/domains/network/mod.rs:460",
+      "apps/cli/src/domains/network/mod.rs:462",
+      "apps/cli/src/domains/network/mod.rs:467",
+      "apps/cli/src/domains/network/mod.rs:478",
+      "apps/cli/src/domains/network/mod.rs:479",
+      "apps/cli/src/domains/network/mod.rs:480",
+      "apps/cli/src/domains/network/mod.rs:481"
+    ]
+  },
+  "summary_commit": "5296797d61db2a3d2977c80e25775b3a977fb5b0",
+  "generated": "2026-12-26T13:05Z"
+}
