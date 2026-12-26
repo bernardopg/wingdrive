@@ -1,7 +1,7 @@
 use clap::Args;
 use uuid::Uuid;
 
-use wing_core::ops::redundancy::summary::RedundancySummaryInput;
+use wing_core::ops::redundancy::{copies::RedundancyStatus, summary::RedundancySummaryInput};
 
 #[derive(Args, Debug)]
 pub struct SummaryArgs {
@@ -21,13 +21,17 @@ impl From<SummaryArgs> for RedundancySummaryInput {
 
 #[derive(Args, Debug)]
 pub struct AtRiskArgs {
-	/// Only return files present on this volume (UUID)
+	/// Only return files stored on this volume (UUID)
 	#[arg(long, value_name = "VOLUME_UUID")]
 	pub volume: Option<Uuid>,
 
-	/// Show redundant files (content on 2+ volumes) instead of at-risk (content on 1 volume)
-	#[arg(long)]
+	/// Show redundant files (content on 2+ connected disks). Same as --status redundant
+	#[arg(long, conflicts_with = "status")]
 	pub redundant: bool,
+
+	/// Which files to show
+	#[arg(long, value_enum, default_value = "at-risk")]
+	pub status: Status,
 
 	/// Max number of files to show
 	#[arg(long, default_value = "50")]
@@ -36,6 +40,56 @@ pub struct AtRiskArgs {
 	/// Pagination offset
 	#[arg(long, default_value = "0")]
 	pub offset: u32,
+}
+
+impl AtRiskArgs {
+	pub fn status(&self) -> Status {
+		if self.redundant {
+			Status::Redundant
+		} else {
+			self.status
+		}
+	}
+}
+
+/// A line of the redundancy summary.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+	/// Every copy on record is on one physical disk
+	AtRisk,
+	/// Copies on 2+ physical disks that are connected
+	Redundant,
+	/// Copies on 2+ physical disks, but fewer than 2 are connected
+	OfflineCopy,
+	/// Copies on 2+ volumes, and the physical disk of at least one is unknown
+	UnknownDisk,
+	/// No content hash, so copies cannot be found
+	Unhashed,
+}
+
+impl Status {
+	/// Text for "No ... files found."
+	pub fn label(self) -> &'static str {
+		match self {
+			Self::AtRisk => "at-risk",
+			Self::Redundant => "redundant",
+			Self::OfflineCopy => "offline-copy",
+			Self::UnknownDisk => "unknown-disk",
+			Self::Unhashed => "unhashed",
+		}
+	}
+}
+
+impl From<Status> for RedundancyStatus {
+	fn from(status: Status) -> Self {
+		match status {
+			Status::AtRisk => Self::AtRisk,
+			Status::Redundant => Self::Redundant,
+			Status::OfflineCopy => Self::OfflineCopy,
+			Status::UnknownDisk => Self::UnknownDisk,
+			Status::Unhashed => Self::Unhashed,
+		}
+	}
 }
 
 #[derive(Args, Debug)]
@@ -116,7 +170,7 @@ mod tests {
 	fn risk_defaults_to_first_page() {
 		let a = Risk::try_parse_from(["wing"]).unwrap().args;
 		assert!(a.volume.is_none());
-		assert!(!a.redundant);
+		assert_eq!(a.status(), Status::AtRisk);
 		assert_eq!((a.limit, a.offset), (50, 0));
 	}
 	#[test]
@@ -134,8 +188,26 @@ mod tests {
 		.unwrap()
 		.args;
 		assert_eq!(a.volume, Some(Uuid::parse_str(A).unwrap()));
-		assert!(a.redundant);
+		assert_eq!(a.status(), Status::Redundant);
 		assert_eq!((a.limit, a.offset), (3, 2));
+	}
+	#[test]
+	fn risk_accepts_every_status_and_one_at_a_time() {
+		use clap::ValueEnum;
+		for status in Status::value_variants() {
+			let a = Risk::try_parse_from(["wing", "--status", status.label()])
+				.unwrap()
+				.args;
+			assert_eq!(a.status(), *status);
+			assert_eq!(
+				format!("{:?}", RedundancyStatus::from(*status)),
+				format!("{status:?}")
+			);
+		}
+		assert!(
+			Risk::try_parse_from(["wing", "--redundant", "--status", "unhashed"]).is_err(),
+			"two different answers to one question"
+		);
 	}
 	#[test]
 	fn risk_rejects_negative_pagination() {

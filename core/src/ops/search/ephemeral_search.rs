@@ -181,6 +181,11 @@ fn passes_ephemeral_filters(
 		return false;
 	}
 
+	// Ignoring the filter would list these files as if they were known to be at risk, or safe.
+	if filters.needs_index() {
+		return false;
+	}
+
 	// File type filter (extension)
 	if let Some(ref types) = filters.file_types {
 		let ext = metadata

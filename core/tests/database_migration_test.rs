@@ -231,6 +231,10 @@ async fn storage_classes_start_unset_and_keep_every_identity() {
 		]
 	);
 	assert!(volumes.iter().all(|row| row.disk_type.is_none()));
+	assert!(
+		volumes.iter().all(|row| row.physical_disk.is_none()),
+		"an existing library has no evidence of which disk holds a volume"
+	);
 	let locations = location::Entity::find().all(db.conn()).await.unwrap();
 	assert_eq!(
 		locations

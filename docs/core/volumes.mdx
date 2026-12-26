@@ -40,6 +40,10 @@ Volumes serve as the ownership anchor for the sync system. Entries and locations
 See [Library Sync](/docs/core/library-sync) for details on how ownership flows through volumes and enables seamless device transfers.
 </Info>
 
+### Physical Disk
+
+The fingerprint identifies a volume, not the disk that holds it. `physical_disk` does that on Linux: two partitions of one disk have the same value. It is unknown when the disk cannot be named, as with RAID, network shares and virtual machines. See [Redundancy](/docs/core/redundancy#the-physical-disk).
+
 ### Unified Addressing
 
 WingDrive uses service-native URIs for cloud volumes that match industry tools:

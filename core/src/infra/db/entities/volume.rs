@@ -48,6 +48,8 @@ pub struct Model {
 	pub cloud_config: Option<String>,
 	/// Medium that detection last reported (`DiskType`); NULL when it is unknown
 	pub disk_type: Option<String>,
+	/// Digest of the hardware identity of the disk that holds the volume; NULL when it is unknown
+	pub physical_disk: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -95,6 +97,7 @@ impl Model {
 				.as_deref()
 				.map(DiskType::from_string)
 				.unwrap_or_default(),
+			physical_disk: self.physical_disk.clone(),
 			volume_type: self.volume_type.as_deref().unwrap_or("Unknown").to_string(),
 			is_user_visible: self.is_user_visible,
 			auto_track_eligible: self.auto_track_eligible,
@@ -337,6 +340,10 @@ impl Syncable for Model {
 				.get("disk_type")
 				.and_then(|v| v.as_str())
 				.map(String::from)),
+			physical_disk: Set(data
+				.get("physical_disk")
+				.and_then(|v| v.as_str())
+				.map(String::from)),
 		};
 
 		Entity::insert(active)
@@ -365,6 +372,7 @@ impl Syncable for Model {
 						Column::CloudIdentifier,
 						Column::CloudConfig,
 						Column::DiskType,
+						Column::PhysicalDisk,
 						Column::LastSeenAt,
 					])
 					.to_owned(),

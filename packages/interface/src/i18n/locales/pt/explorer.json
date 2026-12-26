@@ -341,7 +341,10 @@
 		"previous": "Anterior",
 		"next": "Próxima",
 		"page_one": "Página {{count}}",
-		"page_other": "Página {{count}}"
+		"page_other": "Página {{count}}",
+		"filePages": "Páginas de arquivos",
+		"totalFiles_one": "{{formattedCount}} arquivo",
+		"totalFiles_other": "{{formattedCount}} arquivos"
 	},
 	"date": {
 		"noDate": "Sem data",

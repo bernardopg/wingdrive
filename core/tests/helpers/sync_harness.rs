@@ -214,6 +214,7 @@ pub async fn create_test_volume(
 		cloud_identifier: Set(None),
 		cloud_config: Set(None),
 		disk_type: Set(None),
+		physical_disk: Set(None),
 	};
 
 	volume_model.insert(library.db().conn()).await?;

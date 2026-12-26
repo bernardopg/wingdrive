@@ -1,6 +1,7 @@
 //! Input for file search operations
 
 use crate::domain::{ContentKind, WingPath};
+use crate::ops::redundancy::copies::RedundancyStatus;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -69,16 +70,43 @@ pub struct SearchFilters {
 
 	// Redundancy filters
 	/// Only return files that are at risk (true) or redundant (false).
-	/// At risk = content exists on exactly one volume.
+	/// Short for `redundancy` with only that status, so the files that are neither match no value.
 	pub at_risk: Option<bool>,
+	/// Only return files with one of these statuses, the files that `redundancy.summary` counts.
+	#[serde(default)]
+	pub redundancy: Option<Vec<RedundancyStatus>>,
+	/// Only return entries stored on any of these volumes, folders included. `on_volumes` follows
+	/// the content instead and also returns its copies elsewhere.
+	#[serde(default)]
+	pub volumes: Option<Vec<Uuid>>,
 	/// Only return files whose content is present on all of these volumes
 	pub on_volumes: Option<Vec<Uuid>>,
-	/// Only return files whose content is NOT present on these volumes
+	/// Only return files whose content is NOT present on these volumes. A file without a content
+	/// hash cannot be compared and never matches.
 	pub not_on_volumes: Option<Vec<Uuid>>,
-	/// Minimum number of distinct volumes the content must exist on
+	/// Minimum number of physical disks known to hold the content, connected or not. Volumes on one
+	/// disk count once, and a volume on an unknown disk adds nothing.
 	pub min_volume_count: Option<u32>,
-	/// Maximum number of distinct volumes the content can exist on
+	/// Maximum number of physical disks known to hold the content, counted as `min_volume_count`
 	pub max_volume_count: Option<u32>,
+}
+
+impl SearchFilters {
+	/// Whether a filter needs to know which physical disk holds each copy.
+	pub(crate) fn counts_copies(&self) -> bool {
+		self.at_risk.is_some()
+			|| self.redundancy.as_ref().is_some_and(|s| !s.is_empty())
+			|| self.min_volume_count.is_some()
+			|| self.max_volume_count.is_some()
+	}
+
+	/// Whether a filter asks about volumes or copies, which only indexed files have on record.
+	pub(crate) fn needs_index(&self) -> bool {
+		self.counts_copies()
+			|| [&self.volumes, &self.on_volumes, &self.not_on_volumes]
+				.into_iter()
+				.any(|volumes| volumes.as_ref().is_some_and(|ids| !ids.is_empty()))
+	}
 }
 
 /// Filter for tags, supporting complex boolean logic
