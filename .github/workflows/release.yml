@@ -289,6 +289,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user
           port=18766
           for archive in dist/wing-server-"$version"-linux-x86_64.{tar.gz,tar.xz,zip}; do
             out=$(mktemp -d)
@@ -301,6 +303,15 @@ jobs:
             test -f "$root/lib/wingdrive/libpdfium.so"
             if ldd "$root/bin/wing-server" "$root/bin/wing" | grep "not found"; then exit 1; fi
             env -i HOME="$out" "$root/bin/wing" --help > /dev/null
+            # Both must also start on a processor without SSE4.1 (#796). A crash under qemu writes a
+            # core file with the whole environment, so run with neither.
+            (
+              cd "$out"
+              ulimit -c 0
+              for name in wing wing-server; do
+                env -i HOME="$out" PATH=/usr/bin:/bin qemu-x86_64 -cpu phenom "$root/bin/$name" --help > /dev/null
+              done
+            )
             env -i HOME="$out" "$root/bin/wing-server" --host 127.0.0.1 --port "$port" --auth disabled \
               --data-dir "$out/data" --instance "archive-$port" > "$out/server.log" 2>&1 &
             pid=$!

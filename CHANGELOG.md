@@ -3,6 +3,14 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+WingDrive starts on older 64-bit processors.
+
+### Fixed
+
+- The command line, the server and the desktop app start on processors without SSE4.1, such as the AMD Phenom II. They used to stop at once with an illegal instruction (#796).
+
 ## 3.18.0 — 2026-12-24
 
 WingDrive has its own look, and you can change it. Wingdrop now carries files between all your paired devices, asks before anything arrives and continues after the network drops.

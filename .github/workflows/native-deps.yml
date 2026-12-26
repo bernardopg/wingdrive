@@ -78,7 +78,8 @@ jobs:
         if: matrix.target == 'x86_64-linux-gnu'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user
+          # FFmpeg links the host's VA-API libraries.
+          sudo apt-get install -y -qq qemu-user libva2 libva-drm2
           # qemu writes a core file with the whole environment into the current directory.
           ulimit -c 0
           env -i PATH=/usr/bin:/bin qemu-x86_64 -cpu phenom /usr/bin/python3 scripts/native-deps/load_libraries.py "$RUNNER_TEMP/recipe/out/lib"
