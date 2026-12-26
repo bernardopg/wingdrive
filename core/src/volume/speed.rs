@@ -6,7 +6,7 @@
 //!
 //! The test writes to somebody's disk, so it stays small. [`SpeedTestConfig`] limits its bytes
 //! and its time, a read-only volume is refused before anything is opened, and the scratch file
-//! has no name: the system frees it when the test ends, fails or is killed.
+//! has no name while it is in use: the system frees it when the test ends, fails or is killed.
 
 use std::{
 	fs::File,

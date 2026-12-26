@@ -6,7 +6,7 @@ use super::output::VolumeSpeedTestOutput;
 use crate::{
 	context::CoreContext,
 	infra::action::{error::ActionError, LibraryAction},
-	volume::VolumeFingerprint,
+	volume::{VolumeError, VolumeFingerprint},
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -80,12 +80,14 @@ impl LibraryAction for VolumeSpeedTestAction {
 			})?;
 
 		// The measurement can change the suggested class, which the library keeps and peers read.
-		if let Err(error) = context
+		match context
 			.volume_manager
 			.update_tracked_volume_state(&library, &self.input.fingerprint, &volume)
 			.await
 		{
-			tracing::debug!(%error, "The measurement of a volume is not stored");
+			// A volume that no library tracks keeps the result until the daemon stops.
+			Ok(()) | Err(VolumeError::NotTracked(_)) => {}
+			Err(error) => tracing::warn!(%error, "The measurement of a volume is not stored"),
 		}
 
 		// Update volume timestamps to match what was saved to database

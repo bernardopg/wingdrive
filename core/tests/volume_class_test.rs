@@ -137,6 +137,12 @@ mod mounted {
 			root_command(&["umount", arg(&self.mount_point)])
 		}
 
+		fn files(&self) -> Result<std::collections::BTreeSet<std::ffi::OsString>> {
+			std::fs::read_dir(&self.mount_point)?
+				.map(|entry| Ok(entry?.file_name()))
+				.collect()
+		}
+
 		fn digest(&self) -> Result<blake3::Hash> {
 			Ok(blake3::hash(&std::fs::read(&self.image)?))
 		}
@@ -324,6 +330,7 @@ mod mounted {
 		assert_eq!(idle["write_speed_mbps"], Value::Null);
 		assert_eq!(signal(&idle, "Probe"), None);
 
+		let files = disk.files()?;
 		let payload = json!({ "fingerprint": volume["fingerprint"] });
 		let method = "action:volumes.speed_test.input";
 		let speeds = rpc(&core, &library, method, payload).await?;
@@ -333,11 +340,7 @@ mod mounted {
 		assert!(probe["read_us"].is_u64() && probe["write_us"].is_u64());
 		let confidence = &measured["class_evidence"]["confidence"];
 		assert!(confidence == "Low" || confidence == "Unknown", "{measured}");
-		let left: Vec<_> = std::fs::read_dir(&disk.mount_point)?
-			.map(|entry| entry.unwrap().file_name())
-			.filter(|name| name != "lost+found")
-			.collect();
-		assert!(left.is_empty(), "the probe left {left:?}");
+		assert_eq!(disk.files()?, files, "the probe left a file behind");
 
 		disk.unmount()?;
 		core.volumes.refresh_volumes().await?;

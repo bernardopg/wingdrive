@@ -8,6 +8,7 @@ use crate::volume::{
 	detection,
 	drives::{self, UnmountedDrive},
 	error::{VolumeError, VolumeResult},
+	medium::{ClassEvidence, ClassSignal},
 	types::{
 		DiskType, TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeInfo,
 		WingDriveVolumeId,
@@ -69,6 +70,19 @@ fn get_volume_watch_paths() -> Vec<PathBuf> {
 /// that answer after the disk returned, so its location never came back.
 fn forget_paths_under(cache: &mut HashMap<PathBuf, VolumeFingerprint>, mount_point: &Path) {
 	cache.retain(|path, _| !path.starts_with(mount_point));
+}
+
+/// The probe to carry over to a volume that was detected again.
+///
+/// Detection starts from nothing each time, and only the user can ask for another probe. A probe
+/// of another disk, mounted at the same place before, says nothing about this one.
+fn last_probe<'a>(
+	disk: &Option<String>,
+	seen: impl IntoIterator<Item = (&'a ClassEvidence, &'a Option<String>)>,
+) -> Option<ClassSignal> {
+	seen.into_iter()
+		.filter(|(_, seen_on)| *seen_on == disk)
+		.find_map(|(evidence, _)| evidence.probe().cloned())
 }
 
 /// What a library knows about a volume that detection found.
@@ -901,16 +915,10 @@ impl VolumeManager {
 				detected.write_speed_mbps = volume.write_speed_mbps.map(u64::from);
 				detected.user_class = volume.user_class.clone();
 			}
-			// Detection starts from nothing each time, and only the user can ask for a probe.
 			let existing = current_volumes.get(&fingerprint);
-			let stored = tracked.map(|row| (&row.volume.class_evidence, &row.volume.physical_disk));
 			let known = existing.map(|volume| (&volume.class_evidence, &volume.physical_disk));
-			let probe = [known, stored]
-				.into_iter()
-				.flatten()
-				// Another disk can be mounted at the same place now.
-				.filter(|(_, disk)| **disk == detected.physical_disk)
-				.find_map(|(evidence, _)| evidence.probe().cloned());
+			let stored = tracked.map(|row| (&row.volume.class_evidence, &row.volume.physical_disk));
+			let probe = last_probe(&detected.physical_disk, known.into_iter().chain(stored));
 			if let Some(probe) = probe {
 				detected.set_probe(probe);
 			}
@@ -2544,6 +2552,41 @@ mod tests {
 			kept,
 			[Path::new("/home/ana"), Path::new("/mnt/usb2/photos")]
 		);
+	}
+
+	#[test]
+	fn a_probe_stays_with_the_disk_that_it_measured() {
+		let measured = |read_us| {
+			let probe = ClassSignal::Probe {
+				read_us,
+				write_us: 1,
+			};
+			let evidence = ClassEvidence {
+				signals: vec![ClassSignal::UsbBridge, probe.clone()],
+				..Default::default()
+			};
+			(evidence, probe)
+		};
+		let (new, newest) = measured(1);
+		let (old, _) = measured(2);
+		let nothing = ClassEvidence::default();
+		let [a, b, unknown] = [Some("a".to_string()), Some("b".to_string()), None];
+
+		assert_eq!(
+			last_probe(&a, [(&new, &a), (&old, &a)]),
+			Some(newest.clone())
+		);
+		assert_eq!(
+			last_probe(&a, [(&nothing, &a), (&new, &a)]),
+			Some(newest.clone())
+		);
+		assert_eq!(
+			last_probe(&b, [(&new, &a)]),
+			None,
+			"another disk is there now"
+		);
+		assert_eq!(last_probe(&unknown, [(&new, &a)]), None);
+		assert_eq!(last_probe(&unknown, [(&new, &unknown)]), Some(newest));
 	}
 
 	#[tokio::test]

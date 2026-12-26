@@ -103,7 +103,7 @@ The type follows from the signals on the screen and from nothing else (`core/src
 
 #### Measure a disk
 
-A measurement can help where the system does not know. It runs only when you ask, with **Measure the disk** in the overview or `wing volume speed-test <fingerprint>`. It writes at most 10 MB and takes at most 30 seconds. The test file has no name on the disk, so nothing stays behind after an error or a crash. A read-only volume is refused before anything is written.
+A measurement can help where the system does not know. It runs only when you ask, with **Measure the disk** in the overview or `wing volume speed-test <fingerprint>`. It writes at most 10 MB and takes at most 30 seconds. The test file has no name while it is in use, so the system frees it when the test ends, fails or is killed. A read-only volume is refused before anything is written.
 
 On Linux and Android the test also times 4 KiB reads and flushed writes at scattered positions:
 
