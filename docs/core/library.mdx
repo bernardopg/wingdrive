@@ -79,7 +79,7 @@ A restart of the daemon locks every protected library. If the daemon crashes, th
 
 You cannot lock a library without a password. The daemon would open it again at the next start.
 
-To keep names out of plain files, a protected library writes no job log files. The job history stays in its encrypted `jobs.db`. While a protected library is open, the desktop app keeps no thumbnails in its shared cache, and browsers are told not to store previews.
+To keep file names out of plain files, a protected library writes no job log files, and the messages of its jobs reach the daemon log only at debug level. The job history stays in its encrypted `jobs.db`. While a protected library is open, the desktop app keeps no thumbnails in its shared cache, and browsers are told not to store previews.
 
 Locking does not reach these:
 
@@ -95,7 +95,7 @@ Each library has a policy for content that leaves it. A password does not decide
 | Policy | What it allows |
 | --- | --- |
 | `off` | Nothing leaves this device |
-| `paired_devices` | Copies, moves and mirrors to paired devices, Wingdrop, files that paired devices read, library sync, job progress |
+| `paired_devices` | Copies and moves to paired devices, Wingdrop, files that paired devices read, library sync, job progress |
 | `unrestricted` | Also cloud services and unencrypted exports |
 
 Until you choose a policy, a protected library uses `off` and any other library uses `unrestricted`.
@@ -147,7 +147,7 @@ These routes do not ask the policy:
 | Editing a file that already is in a cloud | The upload goes back to where the file came from |
 | Wingbot, the clipboard, drag and drop, opening a file in another app | You hand something to a program on this computer. The core is not involved |
 | Adapters | They bring data in. WingDrive gives them their settings and last position, no library content |
-| Daemon logs | They stay on this device. They can hold folder paths, never passwords or file content |
+| Daemon logs | They stay on this device. They never hold passwords or file content. They do hold the paths of locations, and of files when an operation fails or a file goes to another device. Debug logs hold more |
 
 ### Limits
 

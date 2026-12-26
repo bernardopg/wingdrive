@@ -24,8 +24,8 @@ them back through the daemon, so each one was in memory and in the encrypted dat
 the lock, after a restart and after a `SIGKILL` it reads every file below the home, data and
 temporary folders and the output of the process, and compares names and bytes with each text.
 
-The log level is the default one. With `RUST_LOG=debug` the daemon writes more, and file names
-can appear in the log.
+The log level is the default one. File names can still get into the daemon log when an operation
+fails, when a file goes to another device, and with `RUST_LOG=debug`.
 
 ## Boundaries
 
