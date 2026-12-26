@@ -4780,7 +4780,7 @@ export type SharingPolicy =
 "off" | 
 /**  Paired devices get copies, Wingdrops and library sync. */
 "paired_devices" | 
-/**  Also cloud services and unencrypted exports. */
+/**  Also cloud services, unencrypted exports and public links. */
 "unrestricted";
 
 /**  Domain representation of a sidecar */
