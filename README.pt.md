@@ -45,14 +45,15 @@
 
 O WingDrive reúne pastas locais, discos externos e volumes de nuvem em uma biblioteca. O índice guarda informações sobre os arquivos e mantém os originais no lugar. Você pode pesquisar e organizar arquivos locais sem uma conta do WingDrive.
 
-## Novidades da versão 3.18.0
+## Novidades da versão 3.19.0
 
-- **Temas.** O WingDrive abre no WingDrive Dark, que tem o WingDrive Light como par. Crie o seu tema com uma prévia de cada elemento, ícones inclusos, e compartilhe como arquivo.
-- **Wingdrop.** Envie arquivos entre computadores, servidores, Android e iPhone pareados. Cada dispositivo pergunta antes de receber, e uma transferência interrompida continua de onde parou.
-- **Dispositivos.** Cada dispositivo mostra um estado e o motivo dele. Refaça um pareamento que só um dos lados lembra.
-- **Notificações.** Escolha quais tarefas avisam e quais tocam um som.
+- **Política de compartilhamento.** Decida o que pode sair de cada biblioteca. Uma biblioteca com senha não compartilha nada até você escolher, então escolha depois de atualizar.
+- **Backups.** Exporte uma biblioteca inteira com um comando e restaure sem rede.
+- **Fontes.** Vá de um comentário à issue dele, ou de uma nota às que apontam para ela. A busca encontra palavras enquanto você digita.
+- **Discos.** Desconectar um disco mantém as localizações, o índice e as tags dele. O WingDrive diz quanta certeza tem sobre o tipo de um disco.
+- **Processadores antigos.** O WingDrive roda em processadores de 64 bits sem SSE4.1.
 
-[Artigo](https://wingdrive.org/pt/blog/wingdrive-3-18-0/) · [Guia técnico em inglês](docs/releases/3.18.0.md) · [Histórico](CHANGELOG.md)
+[Artigo](https://wingdrive.org/pt/blog/wingdrive-3-19-0/) · [Guia técnico em inglês](docs/releases/3.19.0.md) · [Histórico](CHANGELOG.md)
 
 > **Alpha.** Linux, Windows e Android são suportados. macOS e iPhone estão em prévia. Veja abaixo as condições de assinatura e instalação.
 
