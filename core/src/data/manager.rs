@@ -461,6 +461,21 @@ impl SourceManager {
 			.map_err(|e| format!("Failed to read item: {e}"))
 	}
 
+	/// The records related to one of a source, grouped by relation; `None` when the source has
+	/// no such record.
+	pub async fn related_items(
+		&self,
+		source_id: &str,
+		item_id: &str,
+		limit: usize,
+		cursor: Option<&str>,
+	) -> Result<Option<Vec<wing_archive::RelatedGroup>>, String> {
+		self.engine
+			.related_items(source_id, item_id, limit, cursor)
+			.await
+			.map_err(|e| format!("Failed to read related items: {e}"))
+	}
+
 	/// Searches the items of every source, or of one, for the words in `query`.
 	pub async fn search(
 		&self,

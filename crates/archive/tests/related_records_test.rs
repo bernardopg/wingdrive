@@ -176,7 +176,7 @@ async fn every_relation_shows_from_both_sides() {
 	assert_eq!(comment.preview.as_deref(), Some("me too"));
 	assert_eq!(comment.date.as_deref(), Some("2026-01-02"));
 	assert!(tracker.db.get_item("nobody").await.unwrap().is_none());
-	// The primary model without a value for its title used to fail the whole list.
+	// The list shows no blank row either.
 	tracker.add("issue", "4", json!({"body": "No title"})).await;
 	let titles: Vec<_> = tracker
 		.db
