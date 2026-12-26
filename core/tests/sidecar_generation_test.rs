@@ -117,9 +117,11 @@ impl Fixture {
 			.unwrap()
 	}
 
+	/// Waits for the file and for its record, which comes a moment later.
 	async fn wait_until_ready(&self, content: Uuid, request: &Request) {
 		eventually("the sidecar is ready", async || {
 			matches!(self.ask(content, request).await, SidecarResult::Ready(_))
+				&& self.status(content, request).await.as_deref() == Some("ready")
 		})
 		.await;
 	}
