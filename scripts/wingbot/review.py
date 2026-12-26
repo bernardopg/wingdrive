@@ -70,7 +70,8 @@ formatting, missing tests in general, or things a compiler or linter finds. When
 checking the code, leave it out. An empty list is a good answer.
 
 Severity: critical (data loss, a security hole, a crash in normal use), major (wrong behavior that a
-user or a developer will meet), minor (a real problem with little effect).
+user or a developer will meet), minor (a real problem with little effect, or a gap in
+documentation).
 
 Fields of the answer:
 - summary: what the pull request does and what you think of it, in at most three plain sentences.

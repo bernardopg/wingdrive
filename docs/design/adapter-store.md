@@ -175,7 +175,10 @@ the user why.
 
 Wingbot is a GitHub App owned by the author's account (ADAPT-016). Workflows mint a short-lived
 token for it with `actions/create-github-app-token`, so comments and labels come from
-`wingdrive-wingbot[bot]`. The App can only read code: merges and releases use the workflow's own token. All logic runs in GitHub Actions; there is no server.
+`wingdrive-wingbot[bot]`. It also merges and publishes releases, so it may write contents, issues and
+pull requests, but never workflow files. Its key lives in the `wingbot` environment, which only accepts
+`main` (and `v*` tags in the app repository, for its releases), and it cannot sign an index: that key stays in `registry-publish`, whose job has no write access.
+All logic runs in GitHub Actions; there is no server.
 
 | Group | Check | Fails when |
 |---|---|---|
@@ -198,7 +201,24 @@ says, whether the data it reads is reasonable for its purpose, and naming. The g
 (`docs/core/adapter-guidelines.mdx`, ADAPT-008) mark each rule as automated or human.
 
 Commands in a pull request comment: `/wingbot help` for everyone, and `/wingbot recheck`,
-`/wingbot publish` and `/wingbot reject <reason>` for maintainers. Anyone else's command is ignored with a reply.
+`/wingbot review`, `/wingbot publish` and `/wingbot reject <reason>` for maintainers. Anyone else's
+command is ignored with a reply. The app repository has only `/wingbot review`, and ignores it without a
+reply when it does not come from a maintainer.
+
+### Code review by Wingbot
+
+Both repositories run `wingbot-review.yml` with the same `scripts/wingbot/review.py`. It reads every push
+to an own, non-draft pull request that a person opened; a maintainer starts it for forks, drafts and bots. The text of a pull request can try to
+give the model orders, so the work is split into jobs:
+
+1. `pick` chooses the pull request and has no secret.
+2. `review` gives the model the diff as text, plus read-only file tools on the default branch. It never
+   checks out the pull request, has no shell and cannot write to GitHub. An answer that holds a credential
+   or that points outside the diff is dropped.
+3. `post` holds Wingbot's key. It writes one summary comment and one thread per serious finding, and
+   resolves the threads that a later push fixed.
+
+An open thread holds the merge. The review is not a required check and does not replace the maintainer's.
 
 ### Workflows in the registry
 
@@ -206,7 +226,8 @@ Commands in a pull request comment: `/wingbot help` for everyone, and `/wingbot 
 |---|---|---|---|
 | `validate.yml` | Pull request | All checks in a sandbox; Wingbot report and labels | Wingbot token (read and comment) |
 | `build.yml` | Called by validate and publish | Build archives per target, record SHA-256 | none |
-| `publish.yml` | Push to `main` | Index, signature and release, then the Discord post in a job of its own | Signing key in the `registry-publish` environment, which needs the maintainer's approval; Discord webhook in `discord` |
+| `publish.yml` | Push to `main` | Builds and signs the index; then, in jobs of their own, Wingbot verifies the signature and releases it, wingdrive.org is rebuilt and Discord gets a post | Signing key in the `registry-publish` environment, which needs the maintainer's approval; Wingbot token; Discord webhook in `discord` |
+| `wingbot-review.yml` | Pull request, `/wingbot review` | Code review with a language model | Model token and Wingbot token in the `wingbot` environment |
 | `labeler.yml` | Pull request, issue | Labels by path, size and type; greets first contributions | Wingbot token |
 | `security.yml` | Pull request, push, weekly | Secret scan, lint of the workflows | none |
 | `revoke.yml` | Manual | Add a version to the revocation list, sign, publish, warn | Same environment |
