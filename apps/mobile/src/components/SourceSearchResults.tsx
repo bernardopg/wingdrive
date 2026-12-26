@@ -16,7 +16,7 @@ function freshness({ source, failed }: SearchedSource): { key: string; since?: s
 
 function Hit({ hit }: { hit: SourceSearchHit }) {
 	// U+0002 and U+0003 wrap the matched words (see `sources.search`).
-	const text = (hit.snippet ?? hit.preview)?.replace(/[\u0002\u0003]/g, "");
+	const text = (hit.snippet ?? hit.preview)?.replaceAll("\u0002", "").replaceAll("\u0003", "");
 	return (
 		<View className="px-4 py-2">
 			<NativeText className="text-ink" numberOfLines={1}>{hit.title}</NativeText>
