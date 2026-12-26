@@ -458,6 +458,7 @@ describe('source details', () => {
 		'query:sources.get': source,
 		'query:sources.list_items': [item],
 		'query:sources.get_item': item,
+		'query:sources.related': {groups: []},
 		'query:adapters.store.list': {adapters: []}
 	};
 
