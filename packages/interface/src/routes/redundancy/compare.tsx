@@ -11,38 +11,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ArrowLeft, ArrowsLeftRight, ShieldCheck } from "@phosphor-icons/react";
 import { CircleButton } from "@wingdrive/primitives";
-import type { SearchFilters } from "@wingdrive/ts-client";
 import { TopBarPortal, TopBarItem } from "../../TopBar";
 import { useLibraryQuery } from "../../contexts/WingDriveContext";
 import { ExplorerView, useExplorer } from "../explorer";
 import { useTranslation } from "../../i18n";
-
-type CompareMode = "unique_a" | "shared" | "unique_b";
-
-const EMPTY_FILTERS: SearchFilters = {
-	file_types: null,
-	tags: null,
-	date_range: null,
-	size_range: null,
-	locations: null,
-	content_types: null,
-	favorite: null,
-	include_hidden: null,
-	include_archived: null,
-	at_risk: null,
-	on_volumes: null,
-	not_on_volumes: null,
-	min_volume_count: null,
-	max_volume_count: null,
-};
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) return "0 B";
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
+import { compareFilters, formatBytes, volumesOnSameDisk, type CompareMode } from "./status";
 
 export function CompareVolumes() {
 	const { t } = useTranslation("navigation");
@@ -51,7 +24,7 @@ export function CompareVolumes() {
 	const [volumeB, setVolumeB] = useState<string | null>(null);
 	const [mode, setMode] = useState<CompareMode>("unique_a");
 
-	const { enterFilteredMode, exitFilteredMode, setSortBy } = useExplorer();
+	const { enterFilteredMode, exitFilteredMode, sortBy, setSortBy } = useExplorer();
 
 	const { data: summaryData } = useLibraryQuery({
 		type: "redundancy.summary",
@@ -69,29 +42,14 @@ export function CompareVolumes() {
 
 	const hasBoth = !!volumeA && !!volumeB && volumeA !== volumeB;
 
-	const filters = useMemo<SearchFilters | null>(() => {
-		if (!hasBoth) return null;
-		switch (mode) {
-			case "unique_a":
-				return {
-					...EMPTY_FILTERS,
-					on_volumes: [volumeA!],
-					not_on_volumes: [volumeB!],
-				};
-			case "unique_b":
-				return {
-					...EMPTY_FILTERS,
-					on_volumes: [volumeB!],
-					not_on_volumes: [volumeA!],
-				};
-			case "shared":
-				return {
-					...EMPTY_FILTERS,
-					// on_volumes requires every listed volume, so this is the intersection.
-					on_volumes: [volumeA!, volumeB!],
-				};
-		}
-	}, [hasBoth, mode, volumeA, volumeB]);
+	const filters = useMemo(
+		() => (volumeA && volumeB && volumeA !== volumeB ? compareFilters(mode, volumeA, volumeB) : null),
+		[mode, volumeA, volumeB],
+	);
+
+	const compared = volumes.filter((v) => v.volume_uuid === volumeA || v.volume_uuid === volumeB);
+	const withoutDisk = compared.find((v) => !v.physical_disk);
+	const unhashed = compared.reduce((sum, v) => sum + v.unhashed_file_count, 0);
 
 	const label = useMemo(() => {
 		if (!hasBoth) return t("redundancy.compareVolumes");
@@ -121,8 +79,9 @@ export function CompareVolumes() {
 	useEffect(() => {
 		if (didSetSort.current) return;
 		didSetSort.current = true;
-		setSortBy("size");
-	}, [setSortBy]);
+		// Choosing the current field again reverses it.
+		if (sortBy !== "size") setSortBy("size");
+	}, [sortBy, setSortBy]);
 
 	// Exit filtered mode when leaving the route
 	useEffect(() => {
@@ -219,6 +178,28 @@ export function CompareVolumes() {
 								onClick={() => setMode("unique_b")}
 								label={t("redundancy.uniqueTo", {name: volumeBName})}
 							/>
+						</div>
+					)}
+					{hasBoth && compared.length === 2 && (
+						<div className="space-y-1 text-xs text-ink-dull" role="note">
+							{volumesOnSameDisk(compared[0]!, compared).length > 0 && (
+								<p>{t("redundancy.compareSameDisk")}</p>
+							)}
+							{withoutDisk && (
+								<p>
+									{t("redundancy.compareDiskUnknown", {
+										name: withoutDisk.display_name || t("items.unknownVolume"),
+									})}
+								</p>
+							)}
+							{unhashed > 0 && (
+								<p>
+									{t("redundancy.compareUnhashed", {
+										count: unhashed,
+										formattedCount: unhashed.toLocaleString(),
+									})}
+								</p>
+							)}
 						</div>
 					)}
 				</div>

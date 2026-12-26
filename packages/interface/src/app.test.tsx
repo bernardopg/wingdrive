@@ -1,7 +1,16 @@
 import {afterEach, describe, expect, mock, test} from 'bun:test';
-import type {SearchSourcesOutput, SourceInfo, SourceItem, SourceSearchHit} from '@wingdrive/ts-client';
-import {allByRole, button, byText, cleanup, click, fileFixture, waitFor, waitForText} from './__tests__/harness';
-import {mountApp} from './__tests__/appHarness';
+import type {
+	FileSearchInput,
+	RedundancySummaryOutput,
+	SearchFilters,
+	SearchSourcesOutput,
+	SourceInfo,
+	SourceItem,
+	SourceSearchHit,
+	VolumeRedundancySummary
+} from '@wingdrive/ts-client';
+import {allByRole, button, byText, cleanup, click, fileFixture, run, waitFor, waitForText} from './__tests__/harness';
+import {mountApp, wingLayoutFixture} from './__tests__/appHarness';
 import {deviceFixture, locationFixture} from './__tests__/fixtures';
 import type {Platform} from './contexts/PlatformContext';
 
@@ -134,36 +143,223 @@ describe('jobs', () => {
 });
 
 describe('redundancy', () => {
-	test('shows what is at risk per volume and links to the at-risk files', async () => {
+	const GIB = 1024 ** 3;
+	const volume = (overrides: Partial<VolumeRedundancySummary>): VolumeRedundancySummary => ({
+		volume_uuid: 'volume-root',
+		display_name: 'System',
+		is_online: true,
+		last_seen_at: '2026-12-26T00:00:00Z',
+		physical_disk: 'disk-a',
+		total_bytes: 100 * GIB,
+		total_file_count: 10000,
+		at_risk_bytes: 40 * GIB,
+		at_risk_file_count: 4000,
+		redundant_bytes: 30 * GIB,
+		redundant_file_count: 3000,
+		offline_copy_bytes: 15 * GIB,
+		offline_copy_file_count: 1500,
+		unknown_disk_bytes: 10 * GIB,
+		unknown_disk_file_count: 1000,
+		unhashed_bytes: 5 * GIB,
+		unhashed_file_count: 500,
+		...overrides
+	});
+	const empty = {
+		total_bytes: 0,
+		total_file_count: 0,
+		at_risk_bytes: 0,
+		at_risk_file_count: 0,
+		redundant_bytes: 0,
+		redundant_file_count: 0,
+		offline_copy_bytes: 0,
+		offline_copy_file_count: 0,
+		unknown_disk_bytes: 0,
+		unknown_disk_file_count: 0,
+		unhashed_bytes: 0,
+		unhashed_file_count: 0
+	};
+	const summary: RedundancySummaryOutput = {
+		volumes: [
+			volume({}),
+			volume({...empty, volume_uuid: 'volume-data', display_name: 'Data', total_file_count: 1, at_risk_bytes: 7, at_risk_file_count: 1, total_bytes: 7}),
+			volume({...empty, volume_uuid: 'volume-usb', display_name: 'USB', physical_disk: null, is_online: false})
+		],
+		library_totals: {
+			total_unique_content_bytes: 95 * GIB,
+			total_at_risk_bytes: 40 * GIB,
+			total_redundant_bytes: 30 * GIB,
+			total_offline_copy_bytes: 15 * GIB,
+			total_unknown_disk_bytes: 10 * GIB,
+			total_unhashed_bytes: 5 * GIB,
+			at_risk_file_count: 4001,
+			redundant_file_count: 3000,
+			offline_copy_file_count: 1500,
+			unknown_disk_file_count: 1000,
+			unhashed_file_count: 500,
+			total_file_count: 10001,
+			files_without_volume: 12,
+			replication_score: 0.3
+		}
+	};
+	const searches = (app: Awaited<ReturnType<typeof mountApp>>) =>
+		app.daemon.callsTo('query:search.files') as FileSearchInput[];
+
+	test('keeps what is proven apart from what is not, for the library and each volume', async () => {
+		const app = await mountApp({url: '/redundancy', answers: {'query:redundancy.summary': summary}});
+		await waitForText('Per-Volume Breakdown');
+		const page = app.text();
+		for (const text of [
+			'30%',
+			'30.0 GB on two or more connected disks',
+			'15.0 GB with the second copy on a disconnected disk',
+			'10.0 GB on volumes that may share a disk',
+			'40.0 GB at risk (one disk)',
+			'5.0 GB not hashed, so copies are unknown',
+			'95.0 GB unique content total',
+			'4,001 files at risk',
+			'12 files belong to volumes that left the library',
+			'Same disk as Data',
+			'Same disk as System',
+			'Physical disk unknown',
+			'Disconnected, last seen on'
+		]) {
+			expect(page).toContain(text);
+		}
+		expect(page).not.toContain('Loading redundancy data');
+	});
+
+	test('a library without doubts only shows the two numbers that every library has', async () => {
+		const {library_totals: totals} = summary;
 		const app = await mountApp({
 			url: '/redundancy',
 			answers: {
 				'query:redundancy.summary': {
-					volumes: [
-						{
-							volume_uuid: 'volume-root',
-							display_name: 'System',
-							total_bytes: 100 * 1024 ** 3,
-							at_risk_bytes: 40 * 1024 ** 3,
-							at_risk_file_count: 4000,
-							redundant_bytes: 60 * 1024 ** 3,
-							redundant_file_count: 6000,
-							total_file_count: 10000
-						}
-					],
+					volumes: [],
 					library_totals: {
-						total_unique_content_bytes: 100 * 1024 ** 3,
-						total_at_risk_bytes: 40 * 1024 ** 3,
-						total_redundant_bytes: 60 * 1024 ** 3,
-						replication_score: 0.6
+						...totals,
+						redundant_file_count: 0,
+						offline_copy_file_count: 0,
+						unknown_disk_file_count: 0,
+						unhashed_file_count: 0,
+						files_without_volume: 0
 					}
 				}
 			}
 		});
-		await waitForText('System');
-		expect(app.text()).toContain('40');
-		expect(app.text()).toContain('60');
-		expect(app.text()).not.toContain('Loading redundancy data');
+		await waitForText('No volumes with indexed content found');
+		expect(app.text()).toContain('on two or more connected disks');
+		expect(app.text()).not.toContain('disconnected disk');
+		expect(app.text()).not.toContain('left the library');
+	});
+
+	test('each number opens the files that it counts', async () => {
+		const app = await mountApp({
+			url: '/redundancy',
+			answers: {'query:redundancy.summary': summary, 'query:search.files': searchResult([fileFixture({name: 'tax return'})])}
+		});
+		await waitForText('Per-Volume Breakdown');
+		await click(button(/with the second copy on a disconnected disk/));
+		await waitForText('tax return');
+		expect(app.url()).toBe('/redundancy/at-risk?status=OfflineCopy');
+		expect(app.text()).toContain('Files with an Offline Copy');
+		expect(searches(app).at(-1)?.filters).toEqual({redundancy: ['OfflineCopy'], volumes: null});
+
+		await click(button('Back to Redundancy'));
+		await waitForText('Per-Volume Breakdown');
+		await click(button(/^Not hashed/));
+		await waitFor(() => app.url() === '/redundancy/at-risk?status=Unhashed&volume=volume-root', 'the unhashed files');
+		await waitFor(
+			() => searches(app).at(-1)?.filters.redundancy?.[0] === 'Unhashed',
+			'the files stored on that volume and not their copies elsewhere'
+		);
+		expect(searches(app).at(-1)?.filters).toEqual({redundancy: ['Unhashed'], volumes: ['volume-root']});
+	});
+
+	test('an address from before the statuses keeps its meaning', async () => {
+		const app = await mountApp({
+			url: '/redundancy/at-risk?volume=volume-root&at_risk=false',
+			answers: {'query:search.files': searchResult([])}
+		});
+		await waitFor(() => searches(app).length > 0, 'the search');
+		expect(searches(app).at(-1)?.filters).toEqual({redundancy: ['Redundant'], volumes: ['volume-root']});
+		expect(app.text()).toContain('Redundant Files');
+	});
+
+	test('a long list is read in pages, in the order the person chose', async () => {
+		const app = await mountApp({
+			url: '/redundancy/at-risk',
+			answers: {
+				'query:search.files': (input: unknown) => {
+					const {offset} = (input as FileSearchInput).pagination;
+					return {...searchResult([fileFixture({id: `file-${offset}`, name: `from ${offset}`})]), total_found: 2300};
+				}
+			}
+		});
+		await waitForText('from 0');
+		await waitFor(() => searches(app).at(-1)?.sort.field === 'Size', 'the largest files first');
+		expect(searches(app).at(-1)?.sort).toEqual({field: 'Size', direction: 'Desc'});
+		expect(app.text()).toContain('Page 1');
+		expect(app.text()).toContain('2,300 files');
+
+		await click(button('Next'));
+		await waitForText('from 1000');
+		await click(button('Next'));
+		await waitForText('from 2000');
+		expect(button('Next').hasAttribute('disabled')).toBe(true);
+		await click(button('Previous'));
+		await waitForText('from 1000');
+
+		// Another list starts at its first page.
+		await click(button('Back to Redundancy'));
+		await waitFor(() => app.url() === '/redundancy', 'the dashboard');
+	});
+
+	test('the sidebar opens the dashboard', async () => {
+		const layout = wingLayoutFixture();
+		const [first] = layout.wing_items;
+		const app = await mountApp({
+			answers: {
+				'query:wings.get_layout': {...layout, wing_items: [{...first, id: 'item-redundancy', item_type: 'Redundancy'}]},
+				'query:redundancy.summary': summary
+			}
+		});
+		await waitFor(() => allByRole('button', 'Redundancy').length > 0, 'the sidebar item');
+		await click(button('Redundancy'));
+		await waitForText('Per-Volume Breakdown');
+		expect(app.url()).toBe('/redundancy');
+	});
+
+	test('comparing lists the files on the two volumes and says when they share a disk', async () => {
+		const app = await mountApp({
+			url: '/redundancy/compare',
+			answers: {'query:redundancy.summary': summary, 'query:search.files': searchResult([fileFixture()])}
+		});
+		await waitForText('Select two volumes to compare');
+		const choose = async (index: number, value: string) => {
+			const select = document.querySelectorAll('select')[index]!;
+			await run(() => {
+				select.value = value;
+				select.dispatchEvent(new Event('change', {bubbles: true}));
+			});
+		};
+		const asked = (filters: SearchFilters) =>
+			waitFor(() => JSON.stringify(searches(app).at(-1)?.filters) === JSON.stringify(filters), JSON.stringify(filters));
+
+		await choose(0, 'volume-root');
+		await choose(1, 'volume-data');
+		await asked({volumes: ['volume-root'], not_on_volumes: ['volume-data']});
+		expect(app.text()).toContain('Both volumes are on one physical disk');
+		expect(app.text()).toContain('500 files have no content hash and cannot be compared.');
+
+		await click(button('Shared'));
+		await asked({volumes: ['volume-root', 'volume-data'], on_volumes: ['volume-root', 'volume-data']});
+		await click(button('Unique to Data'));
+		await asked({volumes: ['volume-data'], not_on_volumes: ['volume-root']});
+
+		await choose(1, 'volume-usb');
+		await asked({volumes: ['volume-usb'], not_on_volumes: ['volume-root']});
+		expect(app.text()).not.toContain('Both volumes are on one physical disk');
+		expect(app.text()).toContain('The physical disk of USB is unknown');
 	});
 });
 

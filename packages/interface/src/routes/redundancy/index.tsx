@@ -2,7 +2,7 @@
  * Redundancy Dashboard
  *
  * Shows library-wide replication score, per-volume redundancy bars,
- * and an at-risk data callout.
+ * and an at-risk data callout. Every number opens the files that it counts.
  */
 
 import { useMemo } from "react";
@@ -13,14 +13,7 @@ import { TopBarPortal, TopBarItem } from "../../TopBar";
 import { useLibraryQuery } from "../../contexts/WingDriveContext";
 import { RedundancyVolumeBar } from "./components/RedundancyVolumeBar";
 import { useTranslation } from "../../i18n";
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) return "0 B";
-	const k = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-}
+import { formatBytes, STATUSES, statusUrl, volumesOnSameDisk } from "./status";
 
 export function RedundancyDashboard() {
 	const { t } = useTranslation("navigation");
@@ -75,10 +68,7 @@ export function RedundancyDashboard() {
 	}
 
 	const { library_totals, volumes } = data;
-	const totalAtRiskFiles = volumes.reduce(
-		(sum, v) => sum + v.at_risk_file_count,
-		0,
-	);
+	const totalAtRiskFiles = library_totals.at_risk_file_count;
 
 	return (
 		<>
@@ -114,22 +104,22 @@ export function RedundancyDashboard() {
 								</span>
 							</div>
 							<div className="flex-1 space-y-1 text-xs text-ink-dull">
-								<div>
-									<span className="text-ink">
-										{formatBytes(
-											library_totals.total_redundant_bytes,
-										)}
-									</span>{" "}
-									{t("redundancy.safelyReplicated")}
-								</div>
-								<div>
-									<span className="text-ink">
-										{formatBytes(
-											library_totals.total_at_risk_bytes,
-										)}
-									</span>{" "}
-									{t("redundancy.singleCopyRisk")}
-								</div>
+								{STATUSES.map(({ status, bytes, files }) =>
+									// The two that every library has stay visible at zero.
+									library_totals[files] > 0 || status === "Redundant" || status === "AtRisk" ? (
+										<button
+											key={status}
+											type="button"
+											className="block rounded-md text-left hover:text-ink"
+											onClick={() => navigate(statusUrl(status))}
+										>
+											<span className="text-ink">
+												{formatBytes(library_totals[`total_${bytes}`])}
+											</span>{" "}
+											{t(`redundancy.total.${status}`)}
+										</button>
+									) : null,
+								)}
 								<div>
 									<span className="text-ink">
 										{formatBytes(
@@ -143,7 +133,7 @@ export function RedundancyDashboard() {
 
 						{/* At-Risk Callout */}
 						<button
-							onClick={() => navigate("/redundancy/at-risk")}
+							onClick={() => navigate(statusUrl("AtRisk"))}
 							className="flex items-center gap-4 rounded-lg border border-status-warning/30 bg-status-warning/5 p-4 text-left transition-colors hover:bg-status-warning/10"
 						>
 							<Warning
@@ -159,7 +149,7 @@ export function RedundancyDashboard() {
 									{formatBytes(
 										library_totals.total_at_risk_bytes,
 									)}{" "}
-									{t("redundancy.dataOnOneVolume")}
+									{t("redundancy.dataOnOneDisk")}
 								</div>
 							</div>
 							<ArrowRight
@@ -183,22 +173,22 @@ export function RedundancyDashboard() {
 								volumes.map((vol) => (
 									<RedundancyVolumeBar
 										key={vol.volume_uuid}
-										volumeUuid={vol.volume_uuid}
-										displayName={vol.display_name}
-										totalBytes={vol.total_bytes}
-										atRiskBytes={vol.at_risk_bytes}
-										atRiskFileCount={
-											vol.at_risk_file_count
-										}
-										redundantBytes={vol.redundant_bytes}
-										redundantFileCount={
-											vol.redundant_file_count
-										}
-										totalFileCount={vol.total_file_count}
+										volume={vol}
+										sameDisk={volumesOnSameDisk(vol, volumes).map(
+											(other) => other.display_name || t("items.unknownVolume"),
+										)}
 									/>
 								))
 							)}
 						</div>
+						{library_totals.files_without_volume > 0 && (
+							<p className="mt-2 text-xs text-ink-dull">
+								{t("redundancy.filesWithoutVolume", {
+									count: library_totals.files_without_volume,
+									formattedCount: library_totals.files_without_volume.toLocaleString(),
+								})}
+							</p>
+						)}
 					</div>
 
 					{/* Quick Actions */}
@@ -210,7 +200,7 @@ export function RedundancyDashboard() {
 							{t("redundancy.compareVolumes")}
 						</button>
 						<button
-							onClick={() => navigate("/redundancy/at-risk")}
+							onClick={() => navigate(statusUrl("AtRisk"))}
 							className="rounded-lg border border-app-line bg-app-box/50 px-4 py-2 text-sm text-ink transition-colors hover:bg-app-hover"
 						>
 							{t("redundancy.viewAtRisk")}
