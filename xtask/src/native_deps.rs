@@ -9,12 +9,25 @@ use xz2::read::XzDecoder;
 
 const NATIVE_DEPS_URL: &str =
 	"https://github.com/bernardopg/wingdrive/releases/download/native-deps-v0.26";
+/// Archives built for every x86-64 processor, see `scripts/native-deps/README.md`. The ones in
+/// `NATIVE_DEPS_URL` need SSE4.1 as soon as they load.
+const X86_64_NATIVE_DEPS_URL: &str =
+	"https://github.com/bernardopg/wingdrive/releases/download/native-deps-v0.26.1";
+
+fn release_url(filename: &str) -> &'static str {
+	match filename {
+		"native-deps-x86_64-linux-gnu.tar.xz" | "native-deps-x86_64-windows-gnu.tar.xz" => {
+			X86_64_NATIVE_DEPS_URL
+		}
+		_ => NATIVE_DEPS_URL,
+	}
+}
 
 /// Remove bundled codec libraries when using the system FFmpeg.
 ///
 /// Call this when a compatible system FFmpeg was detected (see `system::has_system_ffmpeg`):
 /// the bundled libs would otherwise shadow the system ones on the linker's `-L` search path
-/// (still needed for heif/onnx/pdfium), reintroducing the header/lib version skew this whole
+/// (still needed for heif/pdfium), reintroducing the header/lib version skew this whole
 /// dance exists to avoid.
 pub fn remove_bundled_ffmpeg_libs(native_deps_dir: &Path) -> Result<()> {
 	let lib_dir = native_deps_dir.join("lib");
@@ -69,7 +82,7 @@ pub fn remove_bundled_ffmpeg_libs(native_deps_dir: &Path) -> Result<()> {
 
 /// Download native dependencies for the current platform
 pub fn download_native_deps(filename: &str, dest_dir: &Path) -> Result<()> {
-	let url = format!("{}/{}", NATIVE_DEPS_URL, filename);
+	let url = format!("{}/{}", release_url(filename), filename);
 
 	println!("Downloading native dependencies from:");
 	println!("   {}", url);

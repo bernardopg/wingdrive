@@ -1,0 +1,85 @@
+name: Native dependencies
+
+# Rebuilds the x86-64 FFmpeg, libheif and PDFium archives that `cargo xtask setup`
+# downloads, for processors without SSE4.1. It only uploads artifacts; publishing them
+# is a manual step described in scripts/native-deps/README.md.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/native-deps.yml
+      - scripts/native-deps/*.patch
+      - scripts/native-deps/*.py
+  workflow_dispatch:
+
+concurrency:
+  group: native-deps-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Sources of the recipe that built native-deps-v0.26, mirrored in that release.
+  RECIPE_URL: https://github.com/bernardopg/wingdrive/releases/download/native-deps-v0.26/native-deps-recipe-src.tar.xz
+  RECIPE_SHA256: 86d8083b87b424bd62f2de84b180f03e79a5ff1fdbe4b8cafbe5138a68342b59
+  VERSION: 0.26.1
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-linux-gnu, x86_64-windows-gnu]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the recipe and apply the baseline patch
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 5 -o recipe.tar.xz "$RECIPE_URL"
+          echo "$RECIPE_SHA256  recipe.tar.xz" | sha256sum --check
+          tar -xf recipe.tar.xz
+          cd recipe
+          # A repository of its own, so that git apply does not skip files outside this one.
+          git init -q
+          git apply "$GITHUB_WORKSPACE/scripts/native-deps/x86-64-baseline.patch"
+          if grep -rnE 'x86[-_]64[-_]v[2-4]|enable-libvvenc|layer-99-(onnx|yolo)' Dockerfile scripts stages; then exit 1; fi
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cd "$RUNNER_TEMP/recipe"
+          docker buildx create --use --driver docker-container
+          # The recipe downloads from about ten hosts, and one that is briefly away fails the build.
+          # The builder keeps the finished layers, so another attempt continues from there.
+          built=
+          for attempt in 1 2 3; do
+            if docker buildx build --progress plain --build-arg TARGET="$TARGET" --build-arg OS_IPHONE=0 \
+              --build-arg VERSION="$VERSION" -o . .; then built=1; break; fi
+            echo "::warning::Attempt $attempt failed"
+            sleep 60
+          done
+          test -n "$built"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          mv out/src.tar.xz "$GITHUB_WORKSPACE/dist/native-deps-$TARGET-src.tar.xz"
+          XZ_OPT='-T0 -7' tar -cJf "$GITHUB_WORKSPACE/dist/native-deps-$TARGET.tar.xz" -C out .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-deps-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Load the libraries on a processor without SSE4.1
+        if: matrix.target == 'x86_64-linux-gnu'
+        run: |
+          sudo apt-get update -qq
+          # FFmpeg links the host's VA-API libraries.
+          sudo apt-get install -y -qq qemu-user libva2 libva-drm2
+          # qemu writes a core file with the whole environment into the current directory.
+          ulimit -c 0
+          env -i PATH=/usr/bin:/bin qemu-x86_64 -cpu phenom /usr/bin/python3 scripts/native-deps/load_libraries.py "$RUNNER_TEMP/recipe/out/lib"
