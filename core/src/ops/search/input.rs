@@ -99,6 +99,14 @@ impl SearchFilters {
 			|| self.min_volume_count.is_some()
 			|| self.max_volume_count.is_some()
 	}
+
+	/// Whether a filter asks about volumes or copies, which only indexed files have on record.
+	pub(crate) fn needs_index(&self) -> bool {
+		self.counts_copies()
+			|| [&self.volumes, &self.on_volumes, &self.not_on_volumes]
+				.into_iter()
+				.any(|volumes| volumes.as_ref().is_some_and(|ids| !ids.is_empty()))
+	}
 }
 
 /// Filter for tags, supporting complex boolean logic
