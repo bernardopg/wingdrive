@@ -323,3 +323,86 @@ fn a_folder_that_cannot_receive_is_reported_at_startup() {
 	});
 	server.wait_for_log("Wingdrop cannot receive files: drops");
 }
+
+/// The body of an RPC reply that succeeded.
+fn answer(port: u16, method: &str, payload: serde_json::Value) -> serde_json::Value {
+	let (status, reply) = rpc(port, None, method, &payload.to_string());
+	assert_eq!(status, 200, "{method}");
+	let body = reply.split_once("\r\n\r\n").expect("a body").1;
+	let mut body: serde_json::Value = serde_json::from_str(body).expect("a JSON body");
+	assert!(body.get("JsonOk").is_some(), "{method} failed: {body}");
+	body["JsonOk"].take()
+}
+
+fn status_of(reply: Option<String>) -> Option<u16> {
+	reply?.get(9..12)?.parse().ok()
+}
+
+/// A preview is a readable file in the folder of the library. It is served only
+/// while the library is unlocked, also by a server that starts afterwards.
+#[test]
+fn previews_stop_when_a_protected_library_is_locked_and_after_a_restart() {
+	let root = tempfile::tempdir().unwrap();
+	let data = root.path().join("shared-data");
+	let start = || {
+		let data = data.clone();
+		Server::start_with(false, move |command, _| {
+			command.env("DATA_DIR", data);
+		})
+	};
+	let mut server = start();
+	let password = "preview-test-only";
+	let library = answer(
+		server.port,
+		"action:libraries.create.input",
+		serde_json::json!({ "name": "Taxes", "path": null, "password": password }),
+	);
+	let id = library["library_id"].as_str().unwrap();
+	let folder = PathBuf::from(library["path"].as_str().unwrap());
+	let content = "0cc0b48f-a475-53ec-a580-bc7d47b486a9";
+	let thumbs = folder
+		.join("sidecars/content/0c/c0")
+		.join(content)
+		.join("thumbs");
+	std::fs::create_dir_all(&thumbs).unwrap();
+	// Larger than the buffers between the two ends, so that a slow reader is
+	// still in the middle of the file when the library is locked.
+	std::fs::write(thumbs.join("large.webp"), vec![b'p'; 32 * 1024 * 1024]).unwrap();
+	let preview = format!("/sidecar/{id}/{content}/thumb/large.webp");
+
+	let mut slow = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+	slow.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+	write!(
+		slow,
+		"GET {preview} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+	)
+	.unwrap();
+	let mut head = [0u8; 1024];
+	slow.read_exact(&mut head).unwrap();
+	let head = String::from_utf8_lossy(&head);
+	assert!(head.starts_with("HTTP/1.1 200"));
+	assert!(head.contains("cache-control: no-store"));
+
+	let locked = answer(
+		server.port,
+		"action:libraries.lock.input",
+		serde_json::json!({ "library_id": id }),
+	);
+	assert_eq!(locked["unlocked"], false);
+	assert_eq!(status_of(get(server.port, &preview)), Some(423));
+	drop(slow);
+
+	server.signal("TERM");
+	server.wait_for_exit();
+	let mut server = start();
+	assert_eq!(status_of(get(server.port, &preview)), Some(423));
+	answer(
+		server.port,
+		"action:libraries.open.input",
+		serde_json::json!({ "path": folder, "password": password }),
+	);
+	assert_eq!(status_of(get(server.port, &preview)), Some(200));
+	assert!(!server.log().contains(password));
+	server.signal("TERM");
+	server.wait_for_exit();
+}

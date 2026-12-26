@@ -86,6 +86,7 @@ async fn file_stream_rejects_missing_files_directories_and_relative_paths() {
 fn state(data_dir: PathBuf) -> ServerState {
 	ServerState {
 		data_dir,
+		daemon: no_daemon(),
 		token: Arc::new("test-token".into()),
 		thumb_permits: Arc::new(tokio::sync::Semaphore::new(1)),
 	}
@@ -136,7 +137,9 @@ async fn loopback_router_streams_a_range_only_with_the_session_token() {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("movie.mp4");
 	tokio::fs::write(&path, b"0123456789").await.unwrap();
-	let (address, token, shutdown) = start_server(dir.path().to_path_buf()).await.unwrap();
+	let (address, token, shutdown) = start_server(dir.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 	let target = format!("/file?path={}&token=", path.display());
 	let denied = request(&address, &format!("{target}invalid"), None).await;
 	assert!(denied.starts_with(b"HTTP/1.1 403"));
@@ -603,7 +606,9 @@ async fn host_tools_that_fail_hang_or_print_nothing_are_errors() {
 #[tokio::test]
 async fn cors_header_is_added_to_error_responses_too() {
 	let dir = tempfile::tempdir().unwrap();
-	let (address, _, shutdown) = start_server(dir.path().to_path_buf()).await.unwrap();
+	let (address, _, shutdown) = start_server(dir.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 	let response = request(&address, "/file?path=/x&token=wrong", None).await;
 	let response = String::from_utf8_lossy(&response).to_ascii_lowercase();
 	assert!(response.starts_with("http/1.1 403"));
@@ -739,7 +744,9 @@ async fn serve_thumb_rejects_bad_token_path_and_unsupported_media() {
 #[tokio::test]
 async fn shutdown_stops_the_server_and_frees_the_port() {
 	let dir = tempfile::tempdir().unwrap();
-	let (address, _, shutdown) = start_server(dir.path().to_path_buf()).await.unwrap();
+	let (address, _, shutdown) = start_server(dir.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 	let response = request(&address, "/file?path=/x&token=wrong", None).await;
 	assert!(response.starts_with(b"HTTP/1.1 403"));
 
@@ -752,4 +759,124 @@ async fn shutdown_stops_the_server_and_frees_the_port() {
 	})
 	.await
 	.expect("the server keeps listening after shutdown");
+}
+
+/// A daemon that answers every question about protection with `reply`.
+async fn protection_daemon(reply: serde_json::Value) -> DaemonLookup {
+	use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+	let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+	let address = listener.local_addr().unwrap().to_string();
+	tokio::spawn(async move {
+		while let Ok((stream, _)) = listener.accept().await {
+			let mut reader = BufReader::new(stream);
+			let mut line = String::new();
+			reader.read_line(&mut line).await.unwrap();
+			let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+			assert_eq!(request["Query"]["method"], "query:libraries.protection");
+			let answer = format!("{}\n", serde_json::json!({ "JsonOk": reply }));
+			let _ = reader.into_inner().write_all(answer.as_bytes()).await;
+		}
+	});
+	daemon_at(address)
+}
+
+/// The password of a library protects its databases. The previews are plain
+/// files, so the server has to refuse them while the library is locked.
+#[tokio::test]
+async fn previews_of_a_protected_library_need_it_unlocked() {
+	let dir = tempfile::tempdir().unwrap();
+	let library = dir.path().join("libraries/test.winglibrary");
+	let thumbs = library
+		.join("sidecars/content/0c/c0")
+		.join(SIDECAR_UUID)
+		.join("thumbs");
+	std::fs::create_dir_all(&thumbs).unwrap();
+	std::fs::write(library.join("library.json"), r#"{"id":"library-id"}"#).unwrap();
+	std::fs::write(thumbs.join("a.webp"), b"preview").unwrap();
+	let ask = |daemon: DaemonLookup| {
+		serve_sidecar(
+			State(ServerState {
+				daemon,
+				..state(dir.path().to_path_buf())
+			}),
+			Path((
+				"library-id".into(),
+				SIDECAR_UUID.into(),
+				"thumb".into(),
+				"a.webp".into(),
+			)),
+			Query(SidecarQuery {
+				token: "test-token".into(),
+			}),
+		)
+	};
+
+	std::fs::write(library.join("library.db"), b"SQLite format 3\0rest").unwrap();
+	let response = ask(no_daemon()).await.unwrap();
+	assert_eq!(
+		response.headers()[header::CACHE_CONTROL],
+		"public, max-age=31536000, immutable"
+	);
+
+	std::fs::write(library.join("library.db"), b"salt of 16 bytes, then pages").unwrap();
+	let unlocked = protection_daemon(serde_json::json!([{"unlocked": true}])).await;
+	let response = ask(unlocked).await.unwrap();
+	assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+	assert_eq!(
+		&to_bytes(response.into_body(), 100).await.unwrap()[..],
+		b"preview"
+	);
+
+	for daemon in [
+		protection_daemon(serde_json::json!([{"unlocked": false}])).await,
+		protection_daemon(serde_json::json!([])).await,
+		protection_daemon(serde_json::json!("nonsense")).await,
+		no_daemon(),
+	] {
+		assert_eq!(ask(daemon).await.unwrap_err(), StatusCode::LOCKED);
+	}
+}
+
+/// The thumbnail route gets paths, so it cannot tell which library they are from.
+#[tokio::test]
+async fn no_thumbnail_is_stored_while_a_protected_library_is_unlocked() {
+	let dir = tempfile::tempdir().unwrap();
+	let picture = dir.path().join("picture.png");
+	image::RgbImage::new(4, 4).save(&picture).unwrap();
+	let ask = |daemon: DaemonLookup| {
+		serve_thumb(
+			State(ServerState {
+				daemon,
+				..state(dir.path().to_path_buf())
+			}),
+			Query(ThumbQuery {
+				path: picture.to_string_lossy().into_owned(),
+				size: 128,
+				token: "test-token".into(),
+			}),
+		)
+	};
+	let open = serde_json::json!({"encrypted_at_rest": false, "unlocked": true});
+	let locked = serde_json::json!({"encrypted_at_rest": true, "unlocked": false});
+	let unlocked = serde_json::json!({"encrypted_at_rest": true, "unlocked": true});
+	let cache = dir.path().join("cache/thumbs");
+
+	for reply in [
+		serde_json::json!([open, unlocked]),
+		// A daemon that cannot say must not be read as "nothing is protected".
+		serde_json::json!("nonsense"),
+	] {
+		let response = ask(protection_daemon(reply).await).await.unwrap();
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+		assert!(!cache.exists());
+	}
+	let response = ask(protection_daemon(serde_json::json!([open, locked])).await)
+		.await
+		.unwrap();
+	assert_eq!(
+		response.headers()[header::CACHE_CONTROL],
+		"private, max-age=3600"
+	);
+	assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
 }
