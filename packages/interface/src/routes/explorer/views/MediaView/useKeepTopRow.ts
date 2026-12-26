@@ -4,7 +4,7 @@ interface RowLayout {
 	columns: number;
 	/** Distance between the tops of two rows. */
 	rowHeight: number;
-	/** Space above the first row. */
+	/** Height above the first row. */
 	offset: number;
 }
 
