@@ -571,6 +571,23 @@ async fn location_rename_index_run_and_suggestions() {
 	)
 	.await;
 	assert_eq!(req[1]["name"], "Photos");
+	for (arg, class) in [
+		("hot", json!("Hot")),
+		("warm", json!("Warm")),
+		("cold", json!("Cold")),
+		("none", Value::Null),
+	] {
+		let req = ok(
+			&["wing", "location", "set-class", TAG, arg],
+			vec![success(
+				"action:locations.set_class.input",
+				lib(),
+				json!({"id":TAG,"logical_class":class}),
+			)],
+		)
+		.await;
+		assert_eq!(req[1], json!({"id":TAG,"logical_class":class}));
+	}
 	let req = ok(
 		&[
 			"wing",

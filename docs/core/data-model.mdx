@@ -325,6 +325,7 @@ pub struct Location {
     pub total_file_count: i64,
     pub total_byte_size: i64,
     pub job_policies: Option<String>, // JSON-serialized JobPolicies (local config)
+    pub logical_class: Option<String>, // "hot" | "warm" | "cold", set by the user
 
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -402,6 +403,7 @@ pub struct Volume {
     pub is_removable: Option<bool>,
     pub is_network_drive: Option<bool>,
     pub device_model: Option<String>,
+    pub disk_type: Option<String>,         // Physical class: "SSD", "HDD"; NULL when unknown
     pub volume_type: Option<String>,
     pub is_user_visible: Option<bool>,     // Visible in UI
     pub auto_track_eligible: Option<bool>, // Eligible for auto-tracking
@@ -416,6 +418,8 @@ pub struct Volume {
 ```
 
 Volumes serve as the ownership anchor for entries. The `device_id` field determines which device owns all entries on this volume. When a portable drive moves between machines, updating this single field transfers ownership of the entire volume's contents. See [Library Sync](/docs/core/library-sync) for details on portable volume handling.
+
+`disk_type` is the physical class of the volume: the medium that detection reported while the volume was last connected. It is kept when the disk is unplugged, so an offline volume still says what it is. WingDrive does not guess it. When the system does not report the medium, for example a USB bridge that hides the disk behind it, the value stays NULL and the API returns `Unknown`. Cloud volumes are also `Unknown`, because `volume_type` already identifies them. The physical class does not depend on the [storage class of a location](/docs/core/locations#storage-class).
 
 ## Sidecar
 
