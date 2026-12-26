@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use crate::error::{Error, Result};
-use crate::schema::codegen::{search_ddl, PREFIX_INDEX, STEM_INDEX};
+use crate::schema::codegen::{search_ddl, PREFIX_INDEX, STEM_INDEX, VERDICT_INDEX};
 use crate::schema::DataTypeSchema;
 use crate::search::rank::{fts5_rarity, SourceMatches};
 
@@ -167,6 +167,11 @@ impl SourceDb {
 			return Ok(None);
 		}
 		let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"DROP INDEX IF EXISTS {VERDICT_INDEX}"
+		)))
+		.execute(&mut *tx)
+		.await?;
 		for index in [STEM_INDEX, PREFIX_INDEX] {
 			for sql in [
 				format!("DROP TRIGGER IF EXISTS {index}_ai"),

@@ -176,8 +176,11 @@ pub const STEM_INDEX: &str = "search_index";
 /// stored as `har`, so a prefix such as `harn` only matches here.
 pub const PREFIX_INDEX: &str = "search_prefix";
 
-/// The statements that create both full-text indexes of the primary model and their triggers;
-/// none when the schema names no search field.
+/// Finds the records that wait for screening without reading every record's text.
+pub const VERDICT_INDEX: &str = "search_verdict";
+
+/// The statements that create both full-text indexes of the primary model, their triggers and the
+/// index on the screening verdict; none when the schema names no search field.
 ///
 /// Only records screened as safe or flagged are indexed. The triggers check the verdict for
 /// deletions too: telling FTS5 to delete a row it never indexed corrupts the index, and SQLite
@@ -195,7 +198,9 @@ pub fn search_ddl(schema: &DataTypeSchema) -> Vec<String> {
 	let (columns, new, old) = (list(""), list("new."), list("old."));
 	let screened = |row: &str| format!("WHERE {row}._safety_verdict IN ('safe', 'flagged')");
 
-	let mut statements = Vec::new();
+	let mut statements = vec![format!(
+		"CREATE INDEX IF NOT EXISTS {VERDICT_INDEX} ON \"{table}\"(_safety_verdict)"
+	)];
 	for (index, tokenizer) in [
 		(STEM_INDEX, "porter unicode61"),
 		(PREFIX_INDEX, "unicode61"),

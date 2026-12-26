@@ -3,6 +3,7 @@
 //! This is a simplified version that only uses FTS5 search.
 //! Hybrid search with vector embeddings will be added when LanceDB is integrated.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::db::{SourceDb, TemporalFilter};
@@ -91,9 +92,16 @@ impl SearchRouter {
 				.map(|record| record.rowid)
 				.collect();
 			let found = match db {
-				Some(db) => db.hits(&rowids, &terms).await?,
-				None => Default::default(),
+				Some(db) => db.hits(&rowids, &terms).await,
+				None => Ok(HashMap::new()),
 			};
+			let found = found.unwrap_or_else(|e| {
+				let searched = &mut sources[position];
+				tracing::warn!(source_id = %searched.source.id, error = %e, "source hits not read");
+				searched.failed = true;
+				searched.matches = 0;
+				HashMap::new()
+			});
 			hits.push(found);
 		}
 

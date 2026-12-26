@@ -398,6 +398,47 @@ async fn a_failed_sync_keeps_the_last_good_time_and_counts_what_is_stored() {
 	assert_eq!((vault.matches, vault.pending), (3, 0));
 }
 
+/// A source whose records cannot be read loses its own hits, not those of the others.
+#[tokio::test]
+async fn one_broken_source_leaves_the_others_searchable() {
+	let library = Library::new().await;
+	library.source("good", "a|Plan|one|2026-01-01").await;
+	let bad = library.source("bad", "a|Plan|one|2026-01-01").await;
+	library
+		.run_sql(&bad, "ALTER TABLE notes RENAME COLUMN date TO day")
+		.await;
+
+	let outcome = library.engine.search("plan", None).await.unwrap();
+	let hits: Vec<_> = outcome.results.iter().map(|h| &h.source_name).collect();
+	assert_eq!(hits, ["good"]);
+	let sources: Vec<_> = outcome
+		.sources
+		.iter()
+		.map(|s| (s.source.name.as_str(), s.matches, s.failed))
+		.collect();
+	assert_eq!(sources, [("bad", 0, true), ("good", 1, false)]);
+}
+
+/// Counting the waiting notes runs for every search, so it must not read their text.
+#[tokio::test]
+async fn waiting_records_are_counted_from_an_index() {
+	let library = Library::new().await;
+	let source = library.source("vault", "a|Plan|one|2026-01-01").await;
+	let db = library.engine.sources().open(&source.id).await.unwrap();
+	let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+		"EXPLAIN QUERY PLAN SELECT COUNT(*) FROM \"notes\" \
+		 WHERE _safety_verdict = 'unscreened' OR _safety_verdict IS NULL",
+	)
+	.fetch_all(db.pool())
+	.await
+	.unwrap();
+	let steps: Vec<_> = plan.iter().map(|step| step.3.as_str()).collect();
+	assert!(
+		steps.iter().any(|step| step.contains("search_verdict")),
+		"{steps:?}"
+	);
+}
+
 /// A sync that cannot even start, here because the adapter is gone, is a failed one too.
 #[tokio::test]
 async fn a_sync_that_cannot_start_marks_the_source() {
