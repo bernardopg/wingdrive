@@ -249,6 +249,7 @@ impl LocationManager {
 			total_file_count: Set(0),
 			total_byte_size: Set(0),
 			job_policies: Set(job_policies), // Save configured policies
+			logical_class: Set(None),
 			created_at: Set(crate::timestamp::Timestamp::now()),
 			updated_at: Set(crate::timestamp::Timestamp::now()),
 		};

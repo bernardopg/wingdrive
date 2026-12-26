@@ -148,7 +148,8 @@ impl<'de> Deserialize<'de> for WingPath {
 					Uuid::parse_str(&sidecar.content_id).map_err(serde::de::Error::custom)?;
 				let kind = SidecarKind::try_from(sidecar.kind.as_str())
 					.map_err(serde::de::Error::custom)?;
-				let variant = SidecarVariant::new(sidecar.variant);
+				let variant =
+					SidecarVariant::parse(&sidecar.variant).map_err(serde::de::Error::custom)?;
 				let format = SidecarFormat::try_from(sidecar.format.as_str())
 					.map_err(serde::de::Error::custom)?;
 				Ok(WingPath::Sidecar {
@@ -589,7 +590,8 @@ impl WingPath {
 					.rsplit_once('.')
 					.ok_or(WingPathParseError::MissingExtension)?;
 
-				let variant = SidecarVariant::new(variant_str);
+				let variant = SidecarVariant::parse(variant_str)
+					.map_err(|_| WingPathParseError::InvalidSidecarVariant)?;
 				let format = SidecarFormat::try_from(ext)
 					.map_err(|_| WingPathParseError::InvalidSidecarFormat)?;
 
@@ -927,6 +929,7 @@ pub enum WingPathParseError {
 	DeviceNotFound,
 	InvalidSidecarPath,
 	InvalidSidecarKind,
+	InvalidSidecarVariant,
 	InvalidSidecarFormat,
 	MissingExtension,
 }
@@ -943,6 +946,7 @@ impl fmt::Display for WingPathParseError {
 			Self::DeviceNotFound => write!(f, "Device not found by slug"),
 			Self::InvalidSidecarPath => write!(f, "Invalid sidecar path format"),
 			Self::InvalidSidecarKind => write!(f, "Invalid sidecar kind"),
+			Self::InvalidSidecarVariant => write!(f, "Invalid sidecar variant"),
 			Self::InvalidSidecarFormat => write!(f, "Invalid sidecar format"),
 			Self::MissingExtension => write!(f, "Missing file extension in sidecar path"),
 		}

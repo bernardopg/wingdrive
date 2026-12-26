@@ -11,7 +11,10 @@ use uuid::Uuid;
 
 use wing_core::infra::{
 	db::{
-		entities::{content_identity, entry, entry_closure, image_media_data, video_media_data},
+		entities::{
+			content_identity, entry, entry_closure, image_media_data, location, video_media_data,
+			volume,
+		},
 		migration::Migrator,
 		Database,
 	},
@@ -159,6 +162,101 @@ async fn upgrades_existing_media_rows_and_keeps_content_links() {
 	assert_eq!(video_contents.len(), 1);
 	assert_eq!(video_contents[0].content_hash, "video-fixture");
 	assert_foreign_keys_clean(db.conn()).await;
+}
+
+#[tokio::test]
+async fn storage_classes_start_unset_and_keep_every_identity() {
+	let dir = TempDir::new().unwrap();
+	let path = dir.path().join("legacy-volumes.db");
+	let db = Database::create(&path).await.unwrap();
+	migrate_until(&db, "m20261226_000001_add_storage_classes").await;
+	let schema = SchemaManager::new(db.conn());
+	assert!(!schema.has_column("volumes", "disk_type").await.unwrap());
+	assert!(!schema
+		.has_column("locations", "logical_class")
+		.await
+		.unwrap());
+	db.conn()
+		.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
+			  is_online, last_seen_at, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'000000000000000000000000000000d1', 'Studio', 'studio', 'Linux', '[]', '{}',
+			  1, '2026-12-01T00:00:00Z', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
+			 INSERT INTO volumes (id, uuid, device_id, fingerprint, display_name, tracked_at,
+			  last_seen_at, is_online, volume_type, is_removable)
+			 VALUES
+			  (1, x'000000000000000000000000000000a1', x'000000000000000000000000000000d1',
+			   'fingerprint-root', 'Root', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 1,
+			   'Primary', 0),
+			  (2, x'000000000000000000000000000000a2', x'000000000000000000000000000000d1',
+			   'fingerprint-usb', 'USB', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 0,
+			   'External', 1);
+			 INSERT INTO locations (id, uuid, device_id, volume_id, name, index_mode, scan_state,
+			  total_file_count, total_byte_size, job_policies, created_at, updated_at)
+			 VALUES
+			  (1, x'000000000000000000000000000000b1', 1, 1, 'Documents', 'deep', 'completed',
+			   12, 4096, '{}', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+			  (2, x'000000000000000000000000000000b2', 1, 2, 'Backup', 'shallow', 'completed',
+			   3, 512, NULL, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');",
+		)
+		.await
+		.unwrap();
+	let before = rows_as_text(&db).await;
+	assert_eq!(before.len(), 4);
+	drop(db);
+
+	let db = Database::open(&path).await.unwrap();
+	db.migrate().await.unwrap();
+	assert_eq!(rows_as_text(&db).await, before);
+	let volumes = volume::Entity::find().all(db.conn()).await.unwrap();
+	assert_eq!(
+		volumes
+			.iter()
+			.map(|row| (row.uuid, row.fingerprint.as_str()))
+			.collect::<Vec<_>>(),
+		[
+			(Uuid::from_u128(0xa1), "fingerprint-root"),
+			(Uuid::from_u128(0xa2), "fingerprint-usb")
+		]
+	);
+	assert!(volumes.iter().all(|row| row.disk_type.is_none()));
+	let locations = location::Entity::find().all(db.conn()).await.unwrap();
+	assert_eq!(
+		locations
+			.iter()
+			.map(|row| (row.uuid, row.volume_id))
+			.collect::<Vec<_>>(),
+		[
+			(Uuid::from_u128(0xb1), Some(1)),
+			(Uuid::from_u128(0xb2), Some(2))
+		]
+	);
+	assert!(locations.iter().all(|row| row.logical_class.is_none()));
+	assert_foreign_keys_clean(db.conn()).await;
+
+	Migrator::down(db.conn(), Some(1)).await.unwrap();
+	let schema = SchemaManager::new(db.conn());
+	assert!(!schema.has_column("volumes", "disk_type").await.unwrap());
+	assert_eq!(rows_as_text(&db).await, before);
+}
+
+/// The columns that volumes and locations had before the storage classes.
+async fn rows_as_text(db: &Database) -> Vec<String> {
+	db.conn()
+		.query_all_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"SELECT json_array(id, hex(uuid), hex(device_id), fingerprint, display_name, tracked_at,
+			  last_seen_at, is_online, volume_type, is_removable) FROM volumes
+			 UNION ALL
+			 SELECT json_array(id, hex(uuid), device_id, volume_id, entry_id, name, index_mode,
+			  scan_state, total_file_count, total_byte_size, job_policies, created_at, updated_at)
+			 FROM locations",
+		))
+		.await
+		.unwrap()
+		.iter()
+		.map(|row| row.try_get_by_index(0).unwrap())
+		.collect()
 }
 
 #[tokio::test]

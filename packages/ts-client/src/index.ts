@@ -77,6 +77,9 @@ export * from "./virtualFiles";
 // File utilities
 export * from "./fileUtils";
 
+// Preview URLs of sidecars
+export * from "./sidecarUrl";
+
 // State of paired devices
 export * from "./deviceHealth";
 

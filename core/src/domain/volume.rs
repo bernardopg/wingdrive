@@ -224,6 +224,8 @@ pub struct TrackedVolume {
 	pub is_removable: Option<bool>,
 	pub is_network_drive: Option<bool>,
 	pub device_model: Option<String>,
+	/// Medium reported while the volume was last connected
+	pub disk_type: DiskType,
 	pub volume_type: String,
 	pub is_user_visible: Option<bool>,
 	pub auto_track_eligible: Option<bool>,
@@ -521,7 +523,13 @@ impl MountType {
 	}
 }
 
-/// Disk type classification
+/// Physical class of a volume: the medium that detection reported.
+///
+/// It says nothing about what the user wants from the data, which is
+/// [`LogicalClass`](crate::domain::location::LogicalClass) on a location. A medium the
+/// platform does not report stays `Unknown`, because later decisions about where data may
+/// live cannot tell a guess from a fact. Provider storage also stays `Unknown`:
+/// `VolumeType::Cloud` already identifies it, and its medium is not visible.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Type)]
 pub enum DiskType {
 	/// Solid State Drive
@@ -567,6 +575,11 @@ impl DiskType {
 			"VIRTUAL" => Self::Virtual,
 			_ => Self::Unknown,
 		}
+	}
+
+	/// Value for the library database, where an unknown medium is NULL.
+	pub fn to_stored(&self) -> Option<String> {
+		(*self != Self::Unknown).then(|| self.to_string())
 	}
 }
 
@@ -948,7 +961,7 @@ impl TrackedVolume {
 				_ => VolumeType::Unknown,
 			},
 			mount_type: MountType::External,
-			disk_type: DiskType::Unknown,
+			disk_type: self.disk_type.clone(),
 			file_system: FileSystem::from_string(
 				&self
 					.file_system
@@ -1225,6 +1238,7 @@ mod tests {
 			DiskType::Unknown,
 		] {
 			assert_eq!(DiskType::from_string(&disk.to_string()), disk);
+			assert_eq!(disk.to_stored().is_none(), disk == DiskType::Unknown);
 		}
 		assert_eq!(DiskType::from_string("nvme"), DiskType::Unknown);
 		assert_eq!(DiskType::default(), DiskType::Unknown);
@@ -1296,6 +1310,7 @@ mod tests {
 				is_removable: Some(true),
 				is_network_drive: None,
 				device_model: Some("Portable SSD".into()),
+				disk_type: DiskType::SSD,
 				volume_type: kind.to_string(),
 				is_user_visible: None,
 				auto_track_eligible: Some(true),
@@ -1304,6 +1319,7 @@ mod tests {
 				last_stats_update: None,
 			};
 			let offline = tracked.to_offline_volume();
+			assert_eq!(offline.disk_type, DiskType::SSD);
 			assert_eq!(offline.volume_type, kind);
 			assert_eq!(offline.name, "Unknown");
 			assert_eq!(offline.mount_point, PathBuf::from("Not connected"));

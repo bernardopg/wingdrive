@@ -88,6 +88,34 @@ content://550e8400-e29b-41d4-a716-446655440000
 
 This enables location-independent operations. The same photo stored on multiple devices and in cloud storage shares one content URI. WingDrive resolves it to the most efficient available location.
 
+### Sidecars
+
+Derivative data, such as thumbnails and transcripts, is addressed by the content it comes from:
+
+```
+sidecar://550e8400-e29b-41d4-a716-446655440000/thumbs/grid@2x.webp
+```
+
+**Pattern**: `sidecar://{content-uuid}/{folder}/{variant}.{extension}`
+
+| Kind | Folder |
+| --- | --- |
+| `thumb` | `thumbs` |
+| `thumbstrip` | `thumbstrips` |
+| `proxy` | `proxies` |
+| `embeddings` | `embeddings` |
+| `ocr` | `ocr` |
+| `transcript` | `transcript` |
+| `gaussian_splat` | `gaussian_splats` |
+
+The formats are `webp`, `mp4`, `json`, `message_pack` (`.msgpack`), `text` (`.txt`) and `ply`.
+
+The variant is one file name. An empty variant, `..`, a slash, a backslash, a colon and control characters are refused. The URI is not percent-encoded: the variant `a%2Fb` contains a percent sign, not a slash.
+
+wing-server and the desktop app serve previews over HTTP at `/sidecar/{library-id}/{content-uuid}/{kind}/{variant}.{format}`. This route uses the kind, not the folder, and its parts are percent-encoded. Build it with `sidecarUrl` from `@wingdrive/ts-client`. wing-server asks for its login and the desktop app for its session token. A sidecar that is not generated yet answers 404 without cache headers, so you can ask again.
+
+`packages/ts-client/src/__fixtures__/sidecar-addresses.json` lists each kind and format as an address, a URI, a route and a file. The tests of the core, both servers and the TypeScript client read it, so add a new kind or format there first.
+
 ## Device Slug System
 
 WingDrive generates URL-safe slugs from device names to create stable, human-readable URIs.

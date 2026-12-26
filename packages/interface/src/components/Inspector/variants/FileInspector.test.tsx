@@ -418,6 +418,51 @@ describe('offline location recovery', () => {
 	});
 });
 
+test('the location inspector sets and clears the storage class without touching other settings', async () => {
+	const {LocationInspector} = await import('./LocationInspector');
+	const {MemoryRouter} = await import('react-router');
+	const {locationFixture} = await import('../../../__tests__/fixtures');
+	const location = locationFixture({logical_class: 'Cold'});
+	const daemon = fakeDaemon({
+		'action:locations.set_class.input': {id: location.id, logical_class: 'Hot'}
+	});
+	const view = await mount(
+		<MemoryRouter>
+			<LocationInspector location={location} />
+		</MemoryRouter>,
+		{daemon}
+	);
+	const group = () =>
+		view.host.querySelector('fieldset[aria-label="Storage class"]')!;
+	const option = (label: string) =>
+		[...group().querySelectorAll('button')].find((b) =>
+			b.textContent?.startsWith(label)
+		)!;
+	const pressed = () =>
+		[...group().querySelectorAll('button[aria-pressed=true]')].map(
+			(b) => b.textContent
+		);
+	expect(pressed()).toEqual([
+		'ColdKept, rarely opened. Fits slow or detached storage'
+	]);
+
+	// The class it already has is not sent again.
+	await click(option('Cold'));
+	await click(option('Hot'));
+	await waitFor(
+		() => daemon.callsTo('action:locations.set_class.input').length === 1
+	);
+	await click(option('Not set'));
+	await waitFor(
+		() => daemon.callsTo('action:locations.set_class.input').length === 2
+	);
+	expect(daemon.callsTo('action:locations.set_class.input')).toEqual([
+		{id: location.id, logical_class: 'Hot'},
+		{id: location.id, logical_class: null}
+	]);
+	expect(daemon.callsTo('action:locations.update.input')).toEqual([]);
+});
+
 test('location inspector uses the host and timestamps and saves real indexing options', async () => {
 	const {locationFixture} = await import('../../../__tests__/fixtures');
 	const {LocationInspector} = await import('./LocationInspector');

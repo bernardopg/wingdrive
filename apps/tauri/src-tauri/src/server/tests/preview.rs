@@ -148,6 +148,160 @@ async fn sidecar_preview_resolves_library_and_serves_variant_types() {
 	shutdown.send(()).await.unwrap();
 }
 
+/// Addresses shared with the core, wing-server and the TypeScript client.
+fn sidecar_fixture() -> serde_json::Value {
+	serde_json::from_str(include_str!(
+		"../../../../../../packages/ts-client/src/__fixtures__/sidecar-addresses.json"
+	))
+	.unwrap()
+}
+
+/// One library, `lib-1`, in `<data dir>/libraries/One.winglibrary`.
+async fn one_library(data_dir: &std::path::Path) -> std::path::PathBuf {
+	let library = data_dir.join("libraries/One.winglibrary");
+	tokio::fs::create_dir_all(&library).await.unwrap();
+	tokio::fs::write(library.join("library.json"), r#"{"id":"lib-1"}"#)
+		.await
+		.unwrap();
+	library
+}
+
+#[tokio::test]
+async fn shared_sidecar_addresses_need_the_session_token() {
+	let directory = tempfile::tempdir().unwrap();
+	let library = one_library(directory.path()).await;
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+
+	for entry in sidecar_fixture()["accepted"].as_array().unwrap() {
+		let relative = entry["file"].as_str().unwrap();
+		let route = format!("/sidecar/lib-1/{}", entry["route"].as_str().unwrap());
+		let target = format!("{route}?token={token}");
+
+		let pending = get(&url, &target).await;
+		let (head, _) = split_response(&pending);
+		assert!(head.starts_with("HTTP/1.1 404"), "{route}: {head}");
+		assert!(!head.contains("cache-control"), "{head}");
+
+		let file = library.join(relative);
+		tokio::fs::create_dir_all(file.parent().unwrap())
+			.await
+			.unwrap();
+		tokio::fs::write(&file, relative).await.unwrap();
+		let ready = get(&url, &target).await;
+		let (head, body) = split_response(&ready);
+		assert!(head.starts_with("HTTP/1.1 200"), "{route}: {head}");
+		assert_eq!(body, relative.as_bytes());
+
+		for (refused, status) in [
+			(route.clone(), "HTTP/1.1 400"),
+			(format!("{route}?token="), "HTTP/1.1 403"),
+			(format!("{route}?token=wrong"), "HTTP/1.1 403"),
+		] {
+			let response = get(&url, &refused).await;
+			let text = String::from_utf8_lossy(&response);
+			assert!(text.starts_with(status), "{refused}: {text}");
+			assert!(!text.contains(directory.path().to_str().unwrap()), "{text}");
+			assert!(!text.contains(relative), "{text}");
+		}
+	}
+	shutdown.send(()).await.unwrap();
+}
+
+#[test]
+fn sidecar_paths_match_the_core_layout_and_refuse_bad_parts() {
+	let id = "550e8400-e29b-41d4-a716-446655440000";
+	let fixture = sidecar_fixture();
+	for entry in fixture["accepted"].as_array().unwrap() {
+		let address = &entry["address"]["Sidecar"];
+		let name = format!(
+			"{}.{}",
+			address["variant"].as_str().unwrap(),
+			address["format"].as_str().unwrap()
+		);
+		// Folders use the canonical UUID, however the client writes it.
+		for id in [id.to_string(), id.to_uppercase(), id.replace('-', "")] {
+			assert_eq!(
+				sidecar_relative_path(&id, address["kind"].as_str().unwrap(), &name),
+				Some(entry["file"].as_str().unwrap().into())
+			);
+		}
+	}
+	for variant in fixture["rejected_variants"].as_array().unwrap() {
+		let name = format!("{}.webp", variant.as_str().unwrap());
+		assert_eq!(sidecar_relative_path(id, "thumb", &name), None, "{name:?}");
+	}
+	for (id, kind, name) in [
+		("", "thumb", "grid.webp"),
+		("../x", "thumb", "grid.webp"),
+		(id, "", "grid.webp"),
+		(id, "thumbs", "grid.webp"),
+		(id, "..", "grid.webp"),
+		(id, "thumb", "grid"),
+		(id, "thumb", "grid."),
+		(id, "thumb", "grid.a/b"),
+	] {
+		assert_eq!(
+			sidecar_relative_path(id, kind, name),
+			None,
+			"{id}/{kind}/{name}"
+		);
+	}
+}
+
+/// A webview that navigates away mid-download must not leave the file open.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn closing_the_connection_mid_download_closes_the_sidecar() {
+	use tokio::io::AsyncReadExt;
+
+	let directory = tempfile::tempdir().unwrap();
+	let library = one_library(directory.path()).await;
+	let fixture = sidecar_fixture();
+	let entry = &fixture["accepted"][0];
+	let file = library.join(entry["file"].as_str().unwrap());
+	tokio::fs::create_dir_all(file.parent().unwrap())
+		.await
+		.unwrap();
+	// More than the socket buffers hold, so the server is still sending.
+	tokio::fs::write(&file, vec![7u8; 32 * 1024 * 1024])
+		.await
+		.unwrap();
+	let file = file.canonicalize().unwrap();
+	let is_open = || {
+		std::fs::read_dir("/proc/self/fd")
+			.unwrap()
+			.flatten()
+			.any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
+	};
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+
+	let mut connection = tokio::net::TcpStream::connect(url.trim_start_matches("http://"))
+		.await
+		.unwrap();
+	let route = entry["route"].as_str().unwrap();
+	connection
+		.write_all(
+			format!("GET /sidecar/lib-1/{route}?token={token} HTTP/1.1\r\nHost: localhost\r\n\r\n")
+				.as_bytes(),
+		)
+		.await
+		.unwrap();
+	let mut first = [0u8; 1024];
+	connection.read_exact(&mut first).await.unwrap();
+	assert!(first.starts_with(b"HTTP/1.1 200"));
+	assert!(is_open());
+
+	drop(connection);
+	tokio::time::timeout(std::time::Duration::from_secs(10), async {
+		while is_open() {
+			tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.expect("the closed connection still holds the sidecar open");
+	shutdown.send(()).await.unwrap();
+}
+
 fn file_target(path: &std::path::Path, token: &str) -> String {
 	let mut url = tauri::Url::parse("http://localhost/file").unwrap();
 	url.query_pairs_mut()

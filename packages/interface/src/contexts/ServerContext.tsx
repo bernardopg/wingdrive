@@ -5,6 +5,7 @@ import {
 	useEffect,
 	type ReactNode,
 } from "react";
+import { sidecarUrl } from "@wingdrive/ts-client";
 import { usePlatform } from "./PlatformContext";
 import { useClient } from "./WingDriveContext";
 
@@ -25,7 +26,8 @@ export interface ServerContextValue {
 	isReady: boolean;
 	/**
 	 * Build a sidecar URL for fetching thumbnails, thumbstrips, transcripts, etc.
-	 * Returns null if serverUrl or libraryId is not available.
+	 * Returns null while serverUrl or libraryId is not available, and for an
+	 * incomplete address.
 	 */
 	buildSidecarUrl: (
 		contentUuid: string,
@@ -150,14 +152,14 @@ export function ServerProvider({ children }: ServerProviderProps) {
 		kind: string,
 		variant: string,
 		format: string,
-	): string | null => {
-		if (!serverUrl || !libraryId) {
-			return null;
-		}
-		const url = `${serverUrl}/sidecar/${libraryId}/${contentUuid}/${kind}/${variant}.${format}`;
+	): string | null =>
 		// The desktop sidecar server checks its session token; wing-server uses basic auth instead.
-		return serverToken ? `${url}?token=${serverToken}` : url;
-	};
+		sidecarUrl(
+			serverUrl,
+			libraryId,
+			{contentId: contentUuid, kind, variant, format},
+			serverToken,
+		);
 
 	const buildThumbUrl = (
 		physicalPath: string,

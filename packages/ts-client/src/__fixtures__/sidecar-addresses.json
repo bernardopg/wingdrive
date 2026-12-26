@@ -1,0 +1,179 @@
+{
+	"accepted": [
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "thumb",
+					"variant": "grid@2x",
+					"format": "webp"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/thumbs/grid@2x.webp",
+			"route": "550e8400-e29b-41d4-a716-446655440000/thumb/grid@2x.webp",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/thumbs/grid@2x.webp"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "thumbstrip",
+					"variant": "thumbstrip_grid",
+					"format": "webp"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/thumbstrips/thumbstrip_grid.webp",
+			"route": "550e8400-e29b-41d4-a716-446655440000/thumbstrip/thumbstrip_grid.webp",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/thumbstrips/thumbstrip_grid.webp"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "proxy",
+					"variant": "scrubbing",
+					"format": "mp4"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/proxies/scrubbing.mp4",
+			"route": "550e8400-e29b-41d4-a716-446655440000/proxy/scrubbing.mp4",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/proxies/scrubbing.mp4"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "embeddings",
+					"variant": "all-MiniLM-L6-v2",
+					"format": "message_pack"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/embeddings/all-MiniLM-L6-v2.msgpack",
+			"route": "550e8400-e29b-41d4-a716-446655440000/embeddings/all-MiniLM-L6-v2.message_pack",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/embeddings/all-MiniLM-L6-v2.msgpack"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "ocr",
+					"variant": "default",
+					"format": "json"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/ocr/default.json",
+			"route": "550e8400-e29b-41d4-a716-446655440000/ocr/default.json",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/ocr/default.json"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "transcript",
+					"variant": "srt",
+					"format": "text"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/transcript/srt.txt",
+			"route": "550e8400-e29b-41d4-a716-446655440000/transcript/srt.text",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/transcript/srt.txt"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "gaussian_splat",
+					"variant": "ply",
+					"format": "ply"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/gaussian_splats/ply.ply",
+			"route": "550e8400-e29b-41d4-a716-446655440000/gaussian_splat/ply.ply",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/gaussian_splats/ply.ply"
+		},
+		{
+			"address": {
+				"Sidecar": {
+					"content_id": "550e8400-e29b-41d4-a716-446655440000",
+					"kind": "ocr",
+					"variant": "prévia 50%2F #1.v2",
+					"format": "json"
+				}
+			},
+			"uri": "sidecar://550e8400-e29b-41d4-a716-446655440000/ocr/prévia 50%2F #1.v2.json",
+			"route": "550e8400-e29b-41d4-a716-446655440000/ocr/pr%C3%A9via%2050%252F%20%231.v2.json",
+			"file": "sidecars/content/55/0e/550e8400-e29b-41d4-a716-446655440000/ocr/prévia 50%2F #1.v2.json"
+		}
+	],
+	"rejected_variants": [
+		"",
+		"..",
+		"../grid",
+		"a/b",
+		"a\\b",
+		"C:grid",
+		"a\nb"
+	],
+	"rejected_addresses": [
+		{
+			"Sidecar": {
+				"kind": "thumb",
+				"variant": "grid@2x",
+				"format": "webp"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "550e8400-e29b-41d4-a716-446655440000",
+				"variant": "grid@2x",
+				"format": "webp"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "550e8400-e29b-41d4-a716-446655440000",
+				"kind": "thumb",
+				"format": "webp"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "550e8400-e29b-41d4-a716-446655440000",
+				"kind": "thumb",
+				"variant": "grid@2x"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "",
+				"kind": "thumb",
+				"variant": "grid@2x",
+				"format": "webp"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "not-a-uuid",
+				"kind": "thumb",
+				"variant": "grid@2x",
+				"format": "webp"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "550e8400-e29b-41d4-a716-446655440000",
+				"kind": "thumbs",
+				"variant": "grid@2x",
+				"format": "webp"
+			}
+		},
+		{
+			"Sidecar": {
+				"content_id": "550e8400-e29b-41d4-a716-446655440000",
+				"kind": "thumb",
+				"variant": "grid@2x",
+				"format": "exe"
+			}
+		}
+	]
+}
