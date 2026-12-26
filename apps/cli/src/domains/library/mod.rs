@@ -6,6 +6,7 @@ use clap::Subcommand;
 use crate::util::prelude::*;
 
 use crate::context::Context;
+use wing_core::library::LibraryProtection;
 use wing_core::ops::config::library::{
 	get::LibrarySettingsOutput, GetLibraryConfigQueryInput, UpdateLibraryConfigOutput,
 };
@@ -17,9 +18,12 @@ use wing_core::ops::libraries::{
 };
 use wing_core::ops::libraries::{
 	export::output::LibraryExportOutput,
+	lock::LibraryLockInput,
 	open::{LibraryOpenInput, LibraryOpenOutput},
+	protection::LibraryProtectionInput,
 	rename::{action::LibraryRenameInput, output::LibraryRenameOutput},
 	restore::{LibraryRestoreInput, LibraryRestoreOutput},
+	sharing::LibrarySetSharingInput,
 };
 use wing_core::ops::network::sync_setup::{
 	discovery::{output::DiscoverRemoteLibrariesOutput, query::DiscoverRemoteLibrariesInput},
@@ -47,6 +51,10 @@ pub enum LibraryCmd {
 	Export(LibraryExportArgs),
 	/// Open a library folder from disk and add it to WingDrive
 	Open(LibraryOpenArgs),
+	/// Lock a password-protected library until it is opened with its password again
+	Lock(LibraryLockArgs),
+	/// Show or choose where a library may send its content
+	Sharing(LibrarySharingArgs),
 	/// Restore a library backup as a new library
 	Restore(LibraryRestoreArgs),
 	/// Show or change the current library's settings
@@ -272,7 +280,51 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 					o.library_id,
 					o.path.display()
 				);
+				if o.protection
+					.as_ref()
+					.is_some_and(|p| p.encrypted_at_rest && !p.sharing_chosen)
+				{
+					println!("{SHARING_NOT_CHOSEN}");
+				}
 			});
+		}
+		LibraryCmd::Lock(args) => {
+			let library_id = target_library(ctx, args.library_id)?;
+			let out: LibraryProtection = execute_core_action!(ctx, LibraryLockInput { library_id });
+			print_output!(ctx, &out, |o: &LibraryProtection| {
+				println!("Locked library {} ({})", o.name, o.library_id);
+				println!(
+					"Unlock it with: wing library open --password \"{}\"",
+					o.path.display()
+				);
+			});
+		}
+		LibraryCmd::Sharing(args) => {
+			let library_id = target_library(ctx, args.library_id)?;
+			let out: LibraryProtection = match args.policy {
+				Some(policy) => {
+					let ctx = ctx.clone().with_library_id(library_id);
+					execute_action!(
+						ctx,
+						LibrarySetSharingInput {
+							policy: policy.into()
+						}
+					)
+				}
+				None => {
+					let found: Vec<LibraryProtection> = execute_core_query!(
+						ctx,
+						LibraryProtectionInput {
+							library_id: Some(library_id)
+						}
+					);
+					found
+						.into_iter()
+						.next()
+						.ok_or_else(|| anyhow::anyhow!("Library {library_id} not found"))?
+				}
+			};
+			print_output!(ctx, &out, print_protection);
 		}
 		LibraryCmd::Restore(args) => {
 			let encrypted = args.password;
@@ -358,6 +410,22 @@ pub async fn run(ctx: &Context, cmd: LibraryCmd) -> Result<()> {
 		},
 	}
 	Ok(())
+}
+
+/// Said when a protected library opens and when its policy is shown.
+const SHARING_NOT_CHOSEN: &str = "Sharing is off for this library until you choose a policy: \
+	 wing library sharing <off|paired-devices|unrestricted>";
+
+/// Encryption on disk and an open library are different things, so both have a line.
+fn print_protection(o: &LibraryProtection) {
+	let yes_no = |yes| if yes { "yes" } else { "no" };
+	println!("Library: {} ({})", o.name, o.library_id);
+	println!("Encrypted at rest: {}", yes_no(o.encrypted_at_rest));
+	println!("Unlocked in this session: {}", yes_no(o.unlocked));
+	println!("Sharing policy: {}", o.sharing_policy);
+	if o.encrypted_at_rest && !o.sharing_chosen {
+		println!("{SHARING_NOT_CHOSEN}");
+	}
 }
 
 /// The library a command names with `--library-id`, or the current one.

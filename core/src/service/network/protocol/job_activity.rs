@@ -4,8 +4,12 @@ use super::{ProtocolEvent, ProtocolHandler};
 use crate::{
 	infra::{
 		event::{Event, EventBus},
-		job::{generic_progress::GenericProgress, output::JobOutput, types::JobStatus},
+		job::{
+			generic_progress::GenericProgress, output::JobOutput, owners::JobOwners,
+			types::JobStatus,
+		},
 	},
+	library::sharing::ShareTarget,
 	service::network::{
 		device::DeviceRegistry,
 		utils::{self, get_or_create_connection},
@@ -175,6 +179,10 @@ pub struct JobActivityProtocolHandler {
 
 	/// Progress throttle for network efficiency
 	throttle: Arc<Mutex<ProgressThrottle>>,
+
+	/// Says which library a job works for, as events name files and paths.
+	/// `None` forwards every event.
+	job_owners: Option<Arc<JobOwners>>,
 }
 
 impl JobActivityProtocolHandler {
@@ -186,6 +194,7 @@ impl JobActivityProtocolHandler {
 		connections: Arc<RwLock<HashMap<(EndpointId, Vec<u8>), Connection>>>,
 		device_id: Uuid,
 		library_id: Option<Uuid>,
+		job_owners: Option<Arc<JobOwners>>,
 	) -> Self {
 		let handler = Self {
 			event_bus,
@@ -198,6 +207,7 @@ impl JobActivityProtocolHandler {
 			throttle: Arc::new(Mutex::new(ProgressThrottle::new(Duration::from_millis(
 				500,
 			)))),
+			job_owners,
 		};
 
 		// Start listening to event bus for job events
@@ -213,6 +223,7 @@ impl JobActivityProtocolHandler {
 		let device_id = self.device_id;
 		let library_id = self.library_id;
 		let throttle = self.throttle.clone();
+		let job_owners = self.job_owners.clone();
 
 		tokio::spawn(async move {
 			let mut subscriber = event_bus.subscribe();
@@ -222,6 +233,10 @@ impl JobActivityProtocolHandler {
 					Ok(event) => {
 						// Only broadcast job events
 						if !Self::is_job_event(&event) {
+							continue;
+						}
+
+						if !Self::may_leave(job_owners.as_deref(), &event).await {
 							continue;
 						}
 
@@ -264,6 +279,31 @@ impl JobActivityProtocolHandler {
 				}
 			}
 		});
+	}
+
+	/// Whether the library a job works for shares with paired devices.
+	///
+	/// A job nobody claims is not forwarded: its event may name files of a
+	/// library that shares nothing.
+	async fn may_leave(owners: Option<&JobOwners>, event: &Event) -> bool {
+		let Some(owners) = owners else {
+			return true;
+		};
+		let (Event::JobQueued { job_id, .. }
+		| Event::JobStarted { job_id, .. }
+		| Event::JobProgress { job_id, .. }
+		| Event::JobCompleted { job_id, .. }
+		| Event::JobFailed { job_id, .. }
+		| Event::JobCancelled { job_id, .. }
+		| Event::JobPaused { job_id, .. }
+		| Event::JobResumed { job_id, .. }) = event
+		else {
+			return false;
+		};
+		match owners.gate_of(job_id) {
+			Some(gate) => gate.check(ShareTarget::PairedDevice).await.is_ok(),
+			None => false,
+		}
 	}
 
 	/// Check if an event is a job event
@@ -596,6 +636,7 @@ mod tests {
 			Arc::default(),
 			Uuid::new_v4(),
 			Some(library_id),
+			None,
 		));
 		Fixture {
 			handler,
@@ -743,6 +784,61 @@ mod tests {
 		assert!(f.handler.subscriptions.read().await.is_empty());
 		// Disconnecting twice is harmless.
 		f.handler.handle_device_disconnect(f.device_id).await;
+	}
+
+	#[tokio::test]
+	async fn only_jobs_of_libraries_that_share_leave_the_device() {
+		use crate::library::{SharingGate, SharingPolicy};
+
+		let owners = JobOwners::default();
+		for (job, protected, policy) in [
+			("open library", false, None),
+			("closed by its owner", false, Some(SharingPolicy::Off)),
+			("protected", true, None),
+			(
+				"protected and shared",
+				true,
+				Some(SharingPolicy::PairedDevices),
+			),
+		] {
+			owners.record(job, SharingGate::for_tests(protected, policy));
+		}
+		for (job, leaves) in [
+			("open library", true),
+			("closed by its owner", false),
+			("protected", false),
+			("protected and shared", true),
+			("nobody claims it", false),
+		] {
+			let event = queued(job);
+			assert_eq!(
+				JobActivityProtocolHandler::may_leave(Some(&owners), &event).await,
+				leaves,
+				"{job}"
+			);
+		}
+
+		// The same decision on a real stream.
+		let mut f = fixture().await;
+		f.handler = Arc::new(JobActivityProtocolHandler::new(
+			f.bus.clone(),
+			f.handler.device_registry.clone(),
+			None,
+			Arc::default(),
+			Uuid::new_v4(),
+			Some(f.library_id),
+			Some(Arc::new(owners)),
+		));
+		let (mut stream, _task) = subscribe(&f, None).await;
+		f.bus.emit(queued("protected"));
+		f.bus.emit(queued("open library"));
+		assert!(matches!(
+			next_event(&mut stream).await,
+			Some(JobActivityMessage::JobEvent {
+				event: RemoteJobEvent::JobQueued { job_id, .. },
+				..
+			}) if job_id == "open library"
+		));
 	}
 
 	#[tokio::test]

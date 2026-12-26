@@ -11,6 +11,7 @@ import {
 	dialogManager,
 	Input,
 	Label,
+	toast,
 	useDialog
 } from '@wingdrive/primitives';
 import {
@@ -180,7 +181,7 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 
 		try {
 			// Avoid retaining passwords in the mutation cache.
-			const result = opening
+			const result: LibraryOpenOutput = opening
 				? await client.execute<LibraryOpenInput, LibraryOpenOutput>(
 						WIRE_METHODS.coreActions['libraries.open'],
 						{path: data.path ?? '', password}
@@ -220,6 +221,12 @@ function CreateLibraryDialog(props: CreateLibraryDialogProps) {
 			// Call the callback if provided
 			if (props.onLibraryCreated) {
 				props.onLibraryCreated(result.library_id);
+			}
+
+			// Said once at every unlock until the owner chooses, also for a library
+			// that an older version created and let share everything.
+			if (result.protection?.encrypted_at_rest && !result.protection.sharing_chosen) {
+				toast.info(t('createLibrary.sharingOff', {name: result.name}));
 			}
 
 			if (opening || alreadyReceived) {

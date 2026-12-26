@@ -2933,6 +2933,10 @@ export type LibraryInfo = {
 /**  Input for library info query */
 export type LibraryInfoQueryInput = null;
 
+export type LibraryLockInput = {
+	library_id: string,
+};
+
 export type LibraryOpenInput = {
 	/**  Optional passphrase for this session only. */
 	password?: string | null,
@@ -2947,6 +2951,36 @@ export type LibraryOpenOutput = {
 	name: string,
 	/**  Path where the library is located */
 	path: string,
+	/**
+	 *  What protects the library. Clients use it to say, at the moment a
+	 *  protected library is unlocked, that its owner has not chosen a sharing
+	 *  policy yet. An older daemon leaves it out.
+	 */
+	protection?: LibraryProtection | null,
+};
+
+/**
+ *  Whether a library is encrypted on disk, whether it is open now, and what it
+ *  may share. The first two are independent: unlocking a library decrypts
+ *  nothing on disk, and an unprotected library is never locked.
+ */
+export type LibraryProtection = {
+	library_id: string,
+	name: string,
+	path: string,
+	/**  The databases on disk need the library password. */
+	encrypted_at_rest: boolean,
+	/**  The library is open in this daemon, so its clients can read it. */
+	unlocked: boolean,
+	/**  The policy in force. */
+	sharing_policy: SharingPolicy,
+	/**  The owner chose the policy. When false it is the default. */
+	sharing_chosen: boolean,
+};
+
+export type LibraryProtectionInput = {
+	/**  One library, or every library this daemon knows. */
+	library_id?: string | null,
 };
 
 /**
@@ -3014,6 +3048,10 @@ export type LibraryRestoreOutput = {
 	path: string,
 };
 
+export type LibrarySetSharingInput = {
+	policy: SharingPolicy,
+};
+
 /**  Library-specific settings */
 export type LibrarySettings = {
 	/**  Whether to generate thumbnails for media files */
@@ -3038,6 +3076,11 @@ export type LibrarySettings = {
 	auto_track_external_volumes: boolean,
 	/**  Indexer settings (rule toggles and related) */
 	indexer?: IndexerSettings,
+	/**
+	 *  Where the content may go. Empty until the owner chooses: then a protected
+	 *  library shares nothing and any other library is not restricted.
+	 */
+	sharing?: SharingPolicy | null,
 };
 
 /**  Library settings output */
@@ -4730,6 +4773,15 @@ export type SetPermissionsInput = {
 	/**  Apply to everything inside a folder too */
 	recursive?: boolean,
 };
+
+/**  Where the content of a library may go. */
+export type SharingPolicy = 
+/**  Nothing leaves this device. */
+"off" | 
+/**  Paired devices get copies, Wingdrops and library sync. */
+"paired_devices" | 
+/**  Also cloud services and unencrypted exports. */
+"unrestricted";
 
 /**  Domain representation of a sidecar */
 export type Sidecar = {
@@ -6627,6 +6679,7 @@ export type CoreAction =
   |  { type: 'device.update'; input: UpdateDeviceInput; output: UpdateDeviceOutput }
   |  { type: 'libraries.create'; input: LibraryCreateInput; output: LibraryCreateOutput }
   |  { type: 'libraries.delete'; input: LibraryDeleteInput; output: LibraryDeleteOutput }
+  |  { type: 'libraries.lock'; input: LibraryLockInput; output: LibraryProtection }
   |  { type: 'libraries.open'; input: LibraryOpenInput; output: LibraryOpenOutput }
   |  { type: 'libraries.restore'; input: LibraryRestoreInput; output: LibraryRestoreOutput }
   |  { type: 'models.whisper.delete'; input: DeleteWhisperModelInput; output: DeleteWhisperModelOutput }
@@ -6694,6 +6747,7 @@ export type LibraryAction =
   |  { type: 'jobs.resume'; input: JobResumeInput; output: JobResumeOutput }
   |  { type: 'libraries.export'; input: LibraryExportInput; output: LibraryExportOutput }
   |  { type: 'libraries.rename'; input: LibraryRenameInput; output: LibraryRenameOutput }
+  |  { type: 'libraries.set_sharing'; input: LibrarySetSharingInput; output: LibraryProtection }
   |  { type: 'locations.add'; input: LocationAddInput; output: LocationAddOutput }
   |  { type: 'locations.applyExclusions'; input: ApplyExclusionsInput; output: LocationRescanOutput }
   |  { type: 'locations.enable_indexing'; input: EnableIndexingInput; output: EnableIndexingOutput }
@@ -6760,6 +6814,7 @@ export type CoreQuery =
   |  { type: 'jobs.remote.all_devices'; input: RemoteJobsAllDevicesInput; output: RemoteJobsAllDevicesOutput }
   |  { type: 'jobs.remote.for_device'; input: RemoteJobsForDeviceInput; output: RemoteJobsForDeviceOutput }
   |  { type: 'libraries.list'; input: ListLibrariesInput; output: LibraryInfo[] }
+  |  { type: 'libraries.protection'; input: LibraryProtectionInput; output: LibraryProtection[] }
   |  { type: 'models.whisper.list'; input: ListWhisperModelsInput; output: ListWhisperModelsOutput }
   |  { type: 'network.devices.list'; input: ListPairedDevicesInput; output: ListPairedDevicesOutput }
   |  { type: 'network.pair.status'; input: PairStatusQueryInput; output: PairStatusOutput }
@@ -6861,6 +6916,7 @@ export const WIRE_METHODS = {
     'device.update': 'action:device.update.input',
     'libraries.create': 'action:libraries.create.input',
     'libraries.delete': 'action:libraries.delete.input',
+    'libraries.lock': 'action:libraries.lock.input',
     'libraries.open': 'action:libraries.open.input',
     'libraries.restore': 'action:libraries.restore.input',
     'models.whisper.delete': 'action:models.whisper.delete.input',
@@ -6928,6 +6984,7 @@ export const WIRE_METHODS = {
     'jobs.resume': 'action:jobs.resume.input',
     'libraries.export': 'action:libraries.export.input',
     'libraries.rename': 'action:libraries.rename.input',
+    'libraries.set_sharing': 'action:libraries.set_sharing.input',
     'locations.add': 'action:locations.add.input',
     'locations.applyExclusions': 'action:locations.applyExclusions.input',
     'locations.enable_indexing': 'action:locations.enable_indexing.input',
@@ -6994,6 +7051,7 @@ export const WIRE_METHODS = {
     'jobs.remote.all_devices': 'query:jobs.remote.all_devices',
     'jobs.remote.for_device': 'query:jobs.remote.for_device',
     'libraries.list': 'query:libraries.list',
+    'libraries.protection': 'query:libraries.protection',
     'models.whisper.list': 'query:models.whisper.list',
     'network.devices.list': 'query:network.devices.list',
     'network.pair.status': 'query:network.pair.status',

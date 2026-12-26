@@ -228,7 +228,7 @@
 		"unlocking": "Opening library",
 		"folderHint": "Choose the existing .winglibrary folder and enter its password.",
 		"unlockFailed": "Check the folder and password, or whether the library is already open.",
-		"encryptionHint": "You need the password after each restart. It cannot be recovered. Files, previews, logs and configuration remain outside the encrypted databases.",
+		"encryptionHint": "You need the password after each restart. It cannot be recovered. Files, previews, logs and configuration remain outside the encrypted databases. The library shares nothing until you choose a policy in its settings.",
 		"chooseLocation": "Choose library location",
 		"nameRequired": "Library name is required",
 		"createFailed": "Failed to create library",
@@ -245,7 +245,8 @@
 		"namePlaceholder": "My Library",
 		"locationPlaceholder": "Default location",
 		"defaultLocationHint": "Leave empty to use the default location",
-		"locationLabel": "Location"
+		"locationLabel": "Location",
+		"sharingOff": "{{name}} shares nothing until you choose a sharing policy in the library settings."
 	},
 	"deleteConfirmation": {
 		"delete": "Delete",

@@ -69,6 +69,18 @@ impl CoreAction for LibraryOpenAction {
 			);
 		}
 
+		// At startup the core does this for every library it opens. One that needs
+		// a password, or that was locked, only gets here.
+		if let Some(watcher) = context.get_fs_watcher().await {
+			if let Err(e) = watcher.load_library_locations(&library).await {
+				tracing::error!(
+					"Failed to load locations for library {}: {}",
+					library.id(),
+					e
+				);
+			}
+		}
+
 		info!("Opened library {} from {:?}", library.id(), self.input.path);
 
 		// Get the library details
@@ -76,7 +88,9 @@ impl CoreAction for LibraryOpenAction {
 		let name = library.name().await;
 		let path = library.path().to_path_buf();
 
-		Ok(LibraryOpenOutput::new(library_id, name, path))
+		let mut output = LibraryOpenOutput::new(library_id, name, path);
+		output.protection = Some(library.protection().await);
+		Ok(output)
 	}
 
 	fn action_kind(&self) -> &'static str {

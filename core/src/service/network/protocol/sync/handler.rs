@@ -4,9 +4,12 @@
 //! PeerSync methods for processing.
 
 use super::messages::{StateRecord, SyncMessage};
-use crate::service::{
-	network::{NetworkingError, Result},
-	sync::state::StateChangeMessage,
+use crate::{
+	library::{sharing::ShareTarget, SharingDenied},
+	service::{
+		network::{NetworkingError, Result},
+		sync::state::StateChangeMessage,
+	},
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -64,6 +67,14 @@ impl SyncProtocolHandler {
 	/// Get library ID
 	pub fn library_id(&self) -> Uuid {
 		self.library_id
+	}
+
+	/// Whether the library may sync with paired devices at all
+	pub async fn check_sharing(&self) -> std::result::Result<(), SharingDenied> {
+		match &self.peer_sync {
+			Some(peer_sync) => peer_sync.sharing().check(ShareTarget::PairedDevice).await,
+			None => Ok(()),
+		}
 	}
 
 	/// Handle an incoming sync message

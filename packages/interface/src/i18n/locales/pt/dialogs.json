@@ -228,7 +228,7 @@
 		"unlocking": "Abrindo biblioteca",
 		"folderHint": "Escolha a pasta .winglibrary existente e digite a senha.",
 		"unlockFailed": "Confira a pasta e a senha ou verifique se a biblioteca já está aberta.",
-		"encryptionHint": "Você precisará da senha após cada reinicialização. Não é possível recuperá-la. Arquivos, prévias, logs e configurações ficam fora dos bancos criptografados.",
+		"encryptionHint": "Você precisará da senha após cada reinicialização. Não é possível recuperá-la. Arquivos, prévias, logs e configurações ficam fora dos bancos criptografados. A biblioteca não compartilha nada até você escolher uma política nas configurações dela.",
 		"chooseLocation": "Escolher local da biblioteca",
 		"nameRequired": "O nome da biblioteca é obrigatório",
 		"createFailed": "Falha ao criar a biblioteca",
@@ -245,7 +245,8 @@
 		"namePlaceholder": "Minha biblioteca",
 		"locationPlaceholder": "Local padrão",
 		"defaultLocationHint": "Deixe vazio para usar o local padrão",
-		"locationLabel": "Local"
+		"locationLabel": "Local",
+		"sharingOff": "{{name}} não compartilha nada até você escolher uma política de compartilhamento nas configurações da biblioteca."
 	},
 	"deleteConfirmation": {
 		"delete": "Excluir",

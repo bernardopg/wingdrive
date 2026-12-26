@@ -10,6 +10,7 @@ use crate::{
 		action::{error::ActionError, LibraryAction},
 		db::entities,
 	},
+	library::sharing::ShareTarget,
 };
 use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,13 @@ impl LibraryAction for LocationExportAction {
 		library: Arc<crate::library::Library>,
 		_context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
+		// The export is a readable copy of an index that is encrypted on disk.
+		if library.is_protected() {
+			library
+				.sharing_gate()
+				.check(ShareTarget::PlainExport)
+				.await?;
+		}
 		let db = library.db().conn();
 
 		// Find the location

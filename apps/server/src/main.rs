@@ -27,6 +27,10 @@ use tokio::{
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{info, warn};
+use wing_core::infra::daemon::{
+	client::DaemonClient,
+	types::{DaemonRequest, DaemonResponse},
+};
 
 /// Embedded web UI assets, built from `apps/web` via `bun run build`.
 /// In debug builds, files are read from disk at request time, so editing
@@ -198,6 +202,52 @@ async fn find_library_folder(data_dir: &std::path::Path, library_id: &str) -> Op
 	None
 }
 
+/// What to do with the previews of a library. They are readable files in its
+/// folder, so the password of the library does not protect them by itself.
+#[derive(Debug, PartialEq, Eq)]
+enum PreviewAccess {
+	/// No password: serve them and let the browser keep them.
+	Open,
+	/// Protected and unlocked: serve them, but nothing may stay in a cache that
+	/// outlives the lock.
+	Unlocked,
+	/// Protected, and the daemon does not say that it is unlocked.
+	Locked,
+}
+
+async fn preview_access(
+	socket_addr: &str,
+	folder: &std::path::Path,
+	library_id: &str,
+) -> PreviewAccess {
+	match wing_core::infra::db::is_encrypted(&folder.join("library.db")).await {
+		Ok(false) => return PreviewAccess::Open,
+		// Nothing is encrypted in a folder without a database.
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PreviewAccess::Open,
+		Ok(true) => {}
+		Err(e) => {
+			warn!("Could not read the library database header: {}", e);
+			return PreviewAccess::Locked;
+		}
+	}
+	let request = DaemonRequest::Query {
+		method: "query:libraries.protection".to_string(),
+		library_id: None,
+		payload: serde_json::json!({ "library_id": library_id }),
+	};
+	let answer = tokio::time::timeout(
+		Duration::from_secs(5),
+		DaemonClient::new(socket_addr.to_string()).send(&request),
+	)
+	.await;
+	match answer {
+		Ok(Ok(DaemonResponse::JsonOk(libraries))) if libraries[0]["unlocked"] == true => {
+			PreviewAccess::Unlocked
+		}
+		_ => PreviewAccess::Locked,
+	}
+}
+
 fn plain_status(status: StatusCode, message: &'static str) -> Response {
 	Response::builder()
 		.status(status)
@@ -238,6 +288,10 @@ async fn serve_sidecar(
 	let Some(library_folder) = find_library_folder(&state.data_dir, &library_id).await else {
 		return plain_status(StatusCode::NOT_FOUND, "unknown library");
 	};
+	let access = preview_access(&state.socket_addr, &library_folder, &library_id).await;
+	if access == PreviewAccess::Locked {
+		return plain_status(StatusCode::LOCKED, "library is locked");
+	}
 
 	let path = SidecarPathBuilder::new(&library_folder)
 		.build(&content_uuid, &kind, &variant, &format)
@@ -260,13 +314,16 @@ async fn serve_sidecar(
 	// cache indefinitely; regenerated variants land at the same path only
 	// when the content itself is unchanged. `private`, because `public` lets a
 	// shared proxy keep the answer to one signed-in request and give it to anyone.
+	// A protected library asks again each time, or the cache would answer after
+	// the library is locked.
+	let cache_control = match access {
+		PreviewAccess::Open => "private, max-age=31536000, immutable",
+		_ => "no-store",
+	};
 	let mut builder = Response::builder()
 		.status(StatusCode::OK)
 		.header(header::CONTENT_TYPE, content_type)
-		.header(
-			header::CACHE_CONTROL,
-			"private, max-age=31536000, immutable",
-		)
+		.header(header::CACHE_CONTROL, cache_control)
 		.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
 	if let Some(len) = content_length {
 		builder = builder.header(header::CONTENT_LENGTH, len);
@@ -1241,6 +1298,82 @@ mod tests {
 			.unwrap();
 		assert_eq!(response.status(), StatusCode::NOT_FOUND);
 		assert_eq!(response_body_string(response).await, "sidecar not found");
+	}
+
+	/// Answers every `libraries.protection` query with `reply`, like a daemon that
+	/// knows one library.
+	async fn spawn_protection_daemon(reply: serde_json::Value) -> SocketAddr {
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		tokio::spawn(async move {
+			while let Ok((stream, _)) = listener.accept().await {
+				let mut reader = BufReader::new(stream);
+				let mut line = String::new();
+				reader.read_line(&mut line).await.unwrap();
+				let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+				assert_eq!(request["Query"]["method"], "query:libraries.protection");
+				assert_eq!(request["Query"]["payload"]["library_id"], "lib-1");
+				let answer = serde_json::json!({ "JsonOk": reply });
+				let mut stream = reader.into_inner();
+				stream
+					.write_all(answer.to_string().as_bytes())
+					.await
+					.unwrap();
+			}
+		});
+		addr
+	}
+
+	#[tokio::test]
+	async fn previews_of_a_protected_library_need_it_unlocked() {
+		let tmp = tempfile::tempdir().unwrap();
+		write_library(tmp.path(), "Lib.winglibrary", "lib-1").await;
+		let folder = tmp.path().join("libraries/Lib.winglibrary");
+		let id = "00000000-0000-0000-0000-000000000001";
+		let previews = folder.join(format!("sidecars/content/00/00/{id}/thumbs"));
+		tokio::fs::create_dir_all(&previews).await.unwrap();
+		tokio::fs::write(previews.join("a.webp"), b"preview")
+			.await
+			.unwrap();
+		let ask = |daemon: String| {
+			let state = test_state(HashMap::new(), tmp.path().to_path_buf(), daemon);
+			let uri = format!("/sidecar/lib-1/{id}/thumb/a.webp");
+			async move {
+				app_router(state)
+					.oneshot(get_request(&uri, None))
+					.await
+					.unwrap()
+			}
+		};
+		let nobody = || "127.0.0.1:1".to_string();
+
+		// A readable database: no daemon is asked and the browser may cache.
+		tokio::fs::write(folder.join("library.db"), b"SQLite format 3\0rest")
+			.await
+			.unwrap();
+		let response = ask(nobody()).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		assert!(response.headers()[header::CACHE_CONTROL]
+			.to_str()
+			.unwrap()
+			.contains("immutable"));
+
+		tokio::fs::write(folder.join("library.db"), b"salt of 16 bytes, then pages")
+			.await
+			.unwrap();
+		let unlocked = spawn_protection_daemon(serde_json::json!([{ "unlocked": true }])).await;
+		let response = ask(unlocked.to_string()).await;
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+		assert_eq!(response_body_string(response).await, "preview");
+
+		let locked = spawn_protection_daemon(serde_json::json!([{ "unlocked": false }])).await;
+		let confused = spawn_protection_daemon(serde_json::json!({})).await;
+		for daemon in [locked.to_string(), confused.to_string(), nobody()] {
+			let response = ask(daemon).await;
+			assert_eq!(response.status(), StatusCode::LOCKED);
+			assert_eq!(response_body_string(response).await, "library is locked");
+		}
 	}
 
 	#[tokio::test]

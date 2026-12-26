@@ -13,7 +13,7 @@ use axum::{
 	Router,
 };
 use serde::Deserialize;
-use std::{net::Ipv4Addr, path::PathBuf, sync::Arc};
+use std::{future::Future, net::Ipv4Addr, path::PathBuf, pin::Pin, sync::Arc};
 use tokio::{
 	fs::File,
 	io::{self, AsyncReadExt, AsyncSeekExt},
@@ -25,10 +25,15 @@ use tracing::{error, info};
 #[path = "server/tests/mod.rs"]
 mod contract_tests;
 
+/// Tells where the daemon listens now; the address can change while the app runs.
+pub type DaemonLookup = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = String> + Send>> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct ServerState {
 	/// Path to the WingDrive data directory
 	data_dir: PathBuf,
+	/// Asked whether protected libraries are unlocked
+	daemon: DaemonLookup,
 	/// Random per-session token required by the file endpoint
 	token: Arc<String>,
 	/// Bounds concurrent thumbnail decodes so a full grid cannot starve the CPU
@@ -73,6 +78,61 @@ async fn find_library_folder(
 	}
 
 	Err(StatusCode::NOT_FOUND)
+}
+
+/// Whether the databases of a library need a password.
+///
+/// SQLCipher replaces the header that every readable SQLite file starts with.
+/// A database that cannot be read counts as protected.
+async fn is_encrypted(library_folder: &std::path::Path) -> bool {
+	let mut header = [0; 16];
+	match File::open(library_folder.join("library.db")).await {
+		Ok(mut file) => {
+			file.read_exact(&mut header).await.is_ok() && &header != b"SQLite format 3\0"
+		}
+		Err(e) => e.kind() != io::ErrorKind::NotFound,
+	}
+}
+
+/// Asks the daemon what protects one library, or every library.
+async fn library_protection(
+	socket_addr: &str,
+	library_id: Option<&str>,
+) -> io::Result<Vec<serde_json::Value>> {
+	use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+	let request = serde_json::json!({
+		"Query": {
+			"method": "query:libraries.protection",
+			"library_id": null,
+			"payload": { "library_id": library_id },
+		}
+	});
+	let answer = async {
+		let mut stream = tokio::net::TcpStream::connect(socket_addr).await?;
+		stream.write_all(format!("{request}\n").as_bytes()).await?;
+		let mut line = String::new();
+		BufReader::new(stream).read_line(&mut line).await?;
+		let mut answer: serde_json::Value = serde_json::from_str(&line)?;
+		match answer["JsonOk"].take() {
+			serde_json::Value::Array(libraries) => Ok(libraries),
+			_ => Err(io::Error::other("The daemon did not answer")),
+		}
+	};
+	tokio::time::timeout(std::time::Duration::from_secs(5), answer).await?
+}
+
+/// Whether readable copies must stay out of every cache now.
+///
+/// The thumbnail route gets a path and not a library, so one unlocked protected
+/// library decides for all paths. Without a daemon no library is unlocked.
+async fn keep_out_of_caches(state: &ServerState) -> bool {
+	match library_protection(&(state.daemon)().await, None).await {
+		Ok(libraries) => libraries
+			.iter()
+			.any(|library| library["encrypted_at_rest"] == true && library["unlocked"] == true),
+		Err(e) => e.kind() != io::ErrorKind::ConnectionRefused,
+	}
 }
 
 #[derive(Deserialize)]
@@ -147,6 +207,18 @@ async fn serve_sidecar(
 	// Find the actual library folder (might be named differently than the ID)
 	let library_folder = find_library_folder(&state.data_dir, &library_id).await?;
 
+	// The previews of a protected library are readable files. Its password only
+	// protects them when they are refused while it is locked.
+	let protected = is_encrypted(&library_folder).await;
+	if protected {
+		let unlocked = library_protection(&(state.daemon)().await, Some(&library_id))
+			.await
+			.is_ok_and(|libraries| libraries.iter().any(|library| library["unlocked"] == true));
+		if !unlocked {
+			return Err(StatusCode::LOCKED);
+		}
+	}
+
 	let sidecar_path = library_folder.join(relative_path);
 
 	// Security: prevent directory traversal
@@ -197,7 +269,11 @@ async fn serve_sidecar(
 		.header(header::CONTENT_LENGTH, content_length)
 		.header(
 			header::CACHE_CONTROL,
-			HeaderValue::from_static("public, max-age=31536000, immutable"),
+			HeaderValue::from_static(if protected {
+				"no-store"
+			} else {
+				"public, max-age=31536000, immutable"
+			}),
 		)
 		.header(
 			header::ACCESS_CONTROL_ALLOW_ORIGIN,
@@ -520,6 +596,7 @@ async fn serve_thumb(
 	let cache_dir = state.data_dir.join("cache").join("thumbs");
 	let cache_path = cache_dir.join(format!("{}.webp", hasher.finalize().to_hex()));
 
+	let private = keep_out_of_caches(&state).await;
 	let bytes = match tokio::fs::read(&cache_path).await {
 		Ok(bytes) => bytes,
 		Err(_) => {
@@ -535,7 +612,8 @@ async fn serve_thumb(
 
 			// A failed cache write only costs a re-decode next time.
 			let tmp = cache_path.with_extension("tmp");
-			if tokio::fs::create_dir_all(&cache_dir).await.is_ok()
+			if !private
+				&& tokio::fs::create_dir_all(&cache_dir).await.is_ok()
 				&& tokio::fs::write(&tmp, &bytes).await.is_ok()
 			{
 				let _ = tokio::fs::rename(&tmp, &cache_path).await;
@@ -550,7 +628,11 @@ async fn serve_thumb(
 		.header(header::CONTENT_LENGTH, bytes.len())
 		.header(
 			header::CACHE_CONTROL,
-			HeaderValue::from_static("private, max-age=3600"),
+			HeaderValue::from_static(if private {
+				"no-store"
+			} else {
+				"private, max-age=3600"
+			}),
 		)
 		.body(Body::from(bytes))
 		.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
@@ -624,10 +706,11 @@ async fn add_cors_headers(request: Request<Body>, next: Next) -> Response<Body> 
 }
 
 /// Create the HTTP router
-fn create_router(data_dir: PathBuf, token: Arc<String>) -> Router {
+fn create_router(data_dir: PathBuf, daemon: DaemonLookup, token: Arc<String>) -> Router {
 	let parallelism = std::thread::available_parallelism().map_or(2, |n| n.get());
 	let state = ServerState {
 		data_dir,
+		daemon,
 		token,
 		// Leave cores for the UI and daemon while a grid fills.
 		thumb_permits: Arc::new(tokio::sync::Semaphore::new((parallelism / 2).max(1))),
@@ -649,6 +732,7 @@ fn create_router(data_dir: PathBuf, token: Arc<String>) -> Router {
 /// Returns the server address and a channel to trigger shutdown
 pub async fn start_server(
 	data_dir: PathBuf,
+	daemon: DaemonLookup,
 ) -> Result<(String, String, tokio::sync::mpsc::Sender<()>), String> {
 	// Bind to localhost on random port
 	let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -660,7 +744,7 @@ pub async fn start_server(
 
 	info!("Starting sidecar HTTP server on {}", listen_url);
 
-	let app = create_router(data_dir, Arc::new(token.clone()));
+	let app = create_router(data_dir, daemon, Arc::new(token.clone()));
 	let (shutdown_tx, mut shutdown_rx) = tokio::sync::mpsc::channel::<()>(1);
 
 	// Spawn server task
@@ -677,6 +761,20 @@ pub async fn start_server(
 	Ok((listen_url, token, shutdown_tx))
 }
 
+/// An address nobody listens on: without a daemon no library is unlocked.
+#[cfg(test)]
+fn no_daemon() -> DaemonLookup {
+	daemon_at("127.0.0.1:1".to_string())
+}
+
+#[cfg(test)]
+fn daemon_at(address: String) -> DaemonLookup {
+	Arc::new(move || {
+		let address = address.clone();
+		Box::pin(async move { address })
+	})
+}
+
 #[cfg(test)]
 mod tests {
 	mod preview;
@@ -687,7 +785,9 @@ mod tests {
 	#[tokio::test]
 	async fn server_starts_and_rejects_unauthenticated_files() {
 		let directory = tempfile::tempdir().unwrap();
-		let (url, _, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+		let (url, _, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+			.await
+			.unwrap();
 		let mut connection = tokio::net::TcpStream::connect(url.trim_start_matches("http://"))
 			.await
 			.unwrap();
@@ -729,7 +829,9 @@ mod tests {
 		image::RgbImage::from_pixel(1200, 600, image::Rgb([200, 30, 30]))
 			.save(&source)
 			.unwrap();
-		let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+		let (url, token, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+			.await
+			.unwrap();
 		let target = format!("/thumb?path={}&size=200&token=", source.display());
 
 		let denied = get(&url, &format!("{target}wrong")).await;

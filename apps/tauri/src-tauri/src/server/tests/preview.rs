@@ -5,7 +5,9 @@ async fn file_preview_serves_full_and_partial_media() {
 	let directory = tempfile::tempdir().unwrap();
 	let source = directory.path().join("voice sample.MP3");
 	tokio::fs::write(&source, b"0123456789").await.unwrap();
-	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 	let target = file_target(&source, &token);
 
 	for (range, status, content_range, body) in [
@@ -66,7 +68,9 @@ async fn file_preview_rejects_non_files_and_handles_empty_files() {
 	let directory = tempfile::tempdir().unwrap();
 	let empty = directory.path().join("empty.wav");
 	tokio::fs::write(&empty, []).await.unwrap();
-	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 
 	for (path, status) in [
 		(std::path::Path::new("relative.wav"), "400"),
@@ -99,7 +103,9 @@ async fn sidecar_preview_resolves_library_and_serves_variant_types() {
 	let content_uuid = "0cc0b48f-a475-53ec-a580-bc7d47b486a9";
 	let content = folder.join("sidecars/content/0c/c0").join(content_uuid);
 	let library_id = "6dd13bc8-ba21-4c13-9bc0-a9c1b2f98df1";
-	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 
 	let route = format!("/sidecar/{library_id}/{content_uuid}");
 	let missing_libraries = get(&url, &format!("{route}/thumb/detail.webp?token={token}")).await;
@@ -170,7 +176,9 @@ async fn one_library(data_dir: &std::path::Path) -> std::path::PathBuf {
 async fn shared_sidecar_addresses_need_the_session_token() {
 	let directory = tempfile::tempdir().unwrap();
 	let library = one_library(directory.path()).await;
-	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 
 	for entry in sidecar_fixture()["accepted"].as_array().unwrap() {
 		let relative = entry["file"].as_str().unwrap();
@@ -273,7 +281,9 @@ async fn closing_the_connection_mid_download_closes_the_sidecar() {
 			.flatten()
 			.any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
 	};
-	let (url, token, shutdown) = start_server(directory.path().to_path_buf()).await.unwrap();
+	let (url, token, shutdown) = start_server(directory.path().to_path_buf(), no_daemon())
+		.await
+		.unwrap();
 
 	let mut connection = tokio::net::TcpStream::connect(url.trim_start_matches("http://"))
 		.await
