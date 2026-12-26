@@ -1,0 +1,676 @@
+//! A location survives when the disk under it goes away (WATCH-009).
+//!
+//! Each case mounts a real ext4 image on a loop device, indexes a location on it and takes the
+//! disk away in a different manner. Mounting needs root, directly or through `sudo -n`. Without
+//! either, the cases say so and return, except in CI, where they fail.
+//!
+//! ```bash
+//! cargo test -p wing-core --test location_unmount_test -- --test-threads=1
+//! ```
+
+#![cfg(target_os = "linux")]
+
+mod helpers;
+
+use std::{
+	collections::BTreeSet,
+	future::Future,
+	path::{Path, PathBuf},
+	process::Command,
+	time::Duration,
+};
+
+use anyhow::{ensure, Context, Result};
+use helpers::{IndexingHarness, IndexingHarnessBuilder, LocationHandle, TwoDeviceHarnessBuilder};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait};
+use sea_orm::{PaginatorTrait, QueryFilter, Statement};
+use uuid::Uuid;
+use wing_core::{
+	infra::{
+		action::LibraryAction,
+		db::entities::{entry, location},
+	},
+	library::Library,
+	location::IndexMode,
+	ops::tags::{
+		apply::{action::ApplyTagsAction, input::ApplyTagsInput},
+		create::{action::CreateTagAction, input::CreateTagInput},
+	},
+	service::Service,
+};
+
+/// Long enough for a debounced watcher batch and several recovery passes.
+const REACT: Duration = Duration::from_secs(6);
+/// Limit for a change that has to happen.
+const LIMIT: Duration = Duration::from_secs(90);
+
+fn root_command(args: &[&str]) -> Result<()> {
+	// SAFETY: geteuid has no preconditions.
+	let mut command = if unsafe { libc::geteuid() } == 0 {
+		Command::new(args[0])
+	} else {
+		let mut sudo = Command::new("sudo");
+		sudo.arg("-n").arg(args[0]);
+		sudo
+	};
+	let output = command.args(&args[1..]).output()?;
+	ensure!(
+		output.status.success(),
+		"{args:?}: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	Ok(())
+}
+
+/// Whether this machine can mount the disk images. CI has to.
+fn can_mount() -> bool {
+	if root_command(&["true"]).is_ok() {
+		return true;
+	}
+	assert!(
+		std::env::var_os("CI").is_none(),
+		"CI must be able to mount loop devices"
+	);
+	eprintln!("SKIPPED: mounting a disk image needs root or passwordless sudo");
+	false
+}
+
+/// An ext4 image that can be mounted and unmounted at one place.
+struct Disk {
+	image: PathBuf,
+	mount_point: PathBuf,
+	_dir: tempfile::TempDir,
+}
+
+impl Disk {
+	fn new() -> Result<Self> {
+		let dir = tempfile::tempdir()?;
+		let mount_point = dir.path().canonicalize()?.join("disk");
+		std::fs::create_dir(&mount_point)?;
+		Self::at(dir, mount_point)
+	}
+
+	fn at(dir: tempfile::TempDir, mount_point: PathBuf) -> Result<Self> {
+		let image = dir.path().join("disk.img");
+		std::fs::File::create(&image)?.set_len(16 << 20)?;
+		// SAFETY: neither call has preconditions.
+		let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+		let owner = format!("root_owner={uid}:{gid}");
+		let made = Command::new("mkfs.ext4")
+			.args(["-q", "-F", "-E", &owner])
+			.arg(&image)
+			.output()?;
+		ensure!(made.status.success(), "mkfs.ext4 failed");
+		let disk = Self {
+			image,
+			mount_point,
+			_dir: dir,
+		};
+		disk.mount()?;
+		Ok(disk)
+	}
+
+	fn mount(&self) -> Result<()> {
+		self.mount_at(&self.mount_point)
+	}
+
+	fn mount_at(&self, path: &Path) -> Result<()> {
+		root_command(&["mount", "-o", "loop", arg(&self.image), arg(path)])
+	}
+
+	/// Unmount like a file manager does: again when a reader still holds the disk.
+	fn unmount(&self) -> Result<()> {
+		for _ in 0..50 {
+			if root_command(&["umount", arg(&self.mount_point)]).is_ok() {
+				return Ok(());
+			}
+			std::thread::sleep(Duration::from_millis(100));
+		}
+		root_command(&["umount", arg(&self.mount_point)])
+	}
+
+	fn unmount_lazily(&self) -> Result<()> {
+		root_command(&["umount", "-l", arg(&self.mount_point)])
+	}
+
+	/// Change the files on the disk while it is not mounted where the location expects it.
+	fn edit_elsewhere(&self, edit: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+		let other = tempfile::tempdir()?;
+		self.mount_at(other.path())?;
+		let edited = edit(other.path());
+		root_command(&["umount", arg(other.path())])?;
+		edited
+	}
+}
+
+impl Drop for Disk {
+	fn drop(&mut self) {
+		while root_command(&["umount", "-l", arg(&self.mount_point)]).is_ok() {}
+	}
+}
+
+fn arg(path: &Path) -> &str {
+	path.to_str().expect("a UTF-8 path")
+}
+
+fn write(root: &Path, files: &[&str]) -> Result<()> {
+	for file in files {
+		let path = root.join(file);
+		std::fs::create_dir_all(path.parent().context("no parent")?)?;
+		std::fs::write(path, *file)?;
+	}
+	Ok(())
+}
+
+/// The files a disk holds in every case: at its top, in a folder and in a nested folder.
+const FILES: [&str; 4] = [
+	"top.txt",
+	"album/one.txt",
+	"album/two.txt",
+	"album/deep/three.txt",
+];
+
+async fn harness(name: &str) -> Result<IndexingHarness> {
+	IndexingHarnessBuilder::new(name)
+		.enable_recovery()
+		.build()
+		.await
+}
+
+/// UUID, name and content of every entry in the library: what tags and peers refer to.
+async fn entries(db: &DatabaseConnection) -> Result<BTreeSet<(Option<Uuid>, String)>> {
+	Ok(entry::Entity::find()
+		.all(db)
+		.await?
+		.into_iter()
+		.map(|row| (row.uuid, row.name))
+		.collect())
+}
+
+async fn find_location(db: &DatabaseConnection, id: Uuid) -> Result<Option<location::Model>> {
+	Ok(location::Entity::find()
+		.filter(location::Column::Uuid.eq(id))
+		.one(db)
+		.await?)
+}
+
+async fn has_entry(db: &DatabaseConnection, name: &str) -> Result<bool> {
+	Ok(entry::Entity::find()
+		.filter(entry::Column::Name.eq(name))
+		.count(db)
+		.await?
+		> 0)
+}
+
+async fn eventually<F: Future<Output = Result<bool>>>(
+	what: &str,
+	mut check: impl FnMut() -> F,
+) -> Result<()> {
+	tokio::time::timeout(LIMIT, async {
+		while !check().await? {
+			tokio::time::sleep(Duration::from_millis(200)).await;
+		}
+		anyhow::Ok(())
+	})
+	.await
+	.with_context(|| format!("timed out: {what}"))?
+}
+
+async fn tombstones(db: &DatabaseConnection) -> Result<i64> {
+	let row = db
+		.query_one_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"SELECT COUNT(*) FROM device_state_tombstones",
+		))
+		.await?
+		.context("no count")?;
+	Ok(row.try_get_by_index(0)?)
+}
+
+/// Fails unless the location, its entries and the sync log are as they were in `before`.
+async fn assert_kept(
+	db: &DatabaseConnection,
+	id: Uuid,
+	before: &BTreeSet<(Option<Uuid>, String)>,
+) -> Result<()> {
+	ensure!(
+		find_location(db, id).await?.is_some(),
+		"the location was deleted"
+	);
+	let now = entries(db).await?;
+	let lost: Vec<_> = before.difference(&now).collect();
+	ensure!(lost.is_empty(), "entries were deleted: {lost:?}");
+	ensure!(
+		tombstones(db).await? == 0,
+		"deletions were published to peers"
+	);
+	Ok(())
+}
+
+async fn tag(harness: &IndexingHarness, entry_id: i32) -> Result<()> {
+	let actions = harness
+		.core
+		.context
+		.get_action_manager()
+		.await
+		.context("no action manager")?;
+	let tag = CreateTagAction::from_input(CreateTagInput::simple("holiday".into()))
+		.map_err(anyhow::Error::msg)?;
+	let id = harness.library.id();
+	let tag = actions.dispatch_library(Some(id), tag).await?.tag_id;
+	let apply = ApplyTagsInput::user_tags_entry(vec![entry_id], vec![tag]);
+	let apply = ApplyTagsAction::from_input(apply).map_err(anyhow::Error::msg)?;
+	actions.dispatch_library(Some(id), apply).await?;
+	Ok(())
+}
+
+async fn count(db: &DatabaseConnection, query: &'static str) -> Result<i64> {
+	let row = db
+		.query_one_raw(Statement::from_string(DbBackend::Sqlite, query))
+		.await?
+		.context("no row")?;
+	Ok(row.try_get_by_index(0)?)
+}
+
+async fn index<'a>(harness: &'a IndexingHarness, path: &Path) -> Result<LocationHandle<'a>> {
+	let handle = harness
+		.add_and_index_location(path, "Disk", IndexMode::Shallow)
+		.await?;
+	watched(harness, path, true).await?;
+	Ok(handle)
+}
+
+/// Waits until the OS watch of `path` is registered, or gone.
+async fn watched(harness: &IndexingHarness, path: &Path, expected: bool) -> Result<()> {
+	let watcher = harness
+		.core
+		.context
+		.get_fs_watcher()
+		.await
+		.context("no watcher")?;
+	eventually("the watch to follow the disk", || async {
+		Ok(watcher.watched_paths().await.iter().any(|p| p == path) == expected)
+	})
+	.await
+}
+
+/// The defect: `umount` deleted the location with its index, tags, class and policies.
+#[tokio::test]
+async fn an_unmounted_disk_keeps_its_location_and_the_location_catches_up_when_it_returns(
+) -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = harness("unmount").await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	let one = entry::Entity::find()
+		.filter(entry::Column::Name.eq("one"))
+		.one(db)
+		.await?
+		.context("one.txt is not indexed")?;
+	tag(&harness, one.id).await?;
+	db.execute_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"UPDATE locations SET logical_class='cold', job_policies='{\"thumbnail\":{\"enabled\":false}}' WHERE id=?",
+		[handle.db_id.into()],
+	))
+	.await?;
+	let before = entries(db).await?;
+
+	disk.unmount()?;
+	tokio::time::sleep(REACT).await;
+
+	assert_kept(db, handle.uuid, &before).await?;
+	let kept = find_location(db, handle.uuid).await?.context("location")?;
+	assert_eq!(kept.logical_class.as_deref(), Some("cold"));
+	assert!(kept.job_policies.unwrap().contains("thumbnail"));
+	let tags = "SELECT COUNT(*) FROM user_metadata_tag";
+	assert_eq!(count(db, tags).await?, 1);
+	watched(&harness, &root, false).await?;
+
+	// Files change while the disk is with someone else.
+	disk.edit_elsewhere(|path| {
+		write(path, &["album/added.txt"])?;
+		Ok(std::fs::remove_file(path.join("album/two.txt"))?)
+	})?;
+	disk.mount()?;
+	eventually("the location to catch up", || async {
+		Ok(has_entry(db, "added").await? && !has_entry(db, "two").await?)
+	})
+	.await?;
+	assert_eq!(
+		entry::Entity::find_by_id(one.id)
+			.one(db)
+			.await?
+			.unwrap()
+			.uuid,
+		one.uuid
+	);
+	assert_eq!(count(db, tags).await?, 1);
+
+	// Watching works again, for a new file and for a folder that is really deleted.
+	watched(&harness, &root, true).await?;
+	write(&root, &["album/live.txt"])?;
+	eventually("a new file to be indexed", || has_entry(db, "live")).await?;
+	std::fs::remove_dir_all(root.join("album"))?;
+	eventually("the deleted folder to leave the index", || async {
+		Ok(!has_entry(db, "one").await? && !has_entry(db, "three").await?)
+	})
+	.await?;
+	assert!(has_entry(db, "top").await?);
+	assert!(find_location(db, handle.uuid).await?.is_some());
+	harness.shutdown().await
+}
+
+async fn reindex(library: &std::sync::Arc<Library>, id: Uuid, path: &Path) -> Result<()> {
+	use wing_core::{
+		domain::addressing::WingPath,
+		ops::indexing::{IndexMode, IndexerJob},
+	};
+	let job = IndexerJob::from_location(id, WingPath::local(path), IndexMode::Shallow);
+	let handle = library.jobs().dispatch(job).await?;
+	tokio::time::timeout(LIMIT, handle.wait()).await??;
+	Ok(())
+}
+
+async fn is_available(db: &DatabaseConnection, id: Uuid) -> Result<bool> {
+	use wing_core::domain::{resource::Identifiable, Location};
+	let found = Location::from_ids(db, &[id]).await?;
+	Ok(found.first().context("no such location")?.is_available)
+}
+
+/// A program still uses the disk, so a lazy unmount hides it and sends the watcher nothing. The
+/// folder left behind even has a file in it: a rescan must not take that for the location.
+#[tokio::test]
+async fn a_rescan_of_the_folder_a_busy_disk_left_behind_deletes_nothing() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	write(&disk.mount_point, &FILES)?;
+	let root = disk.mount_point.join("album");
+	let harness = harness("lazy_unmount").await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+
+	let busy = std::fs::File::open(root.join("one.txt"))?;
+	disk.unmount_lazily()?;
+	write(&root, &["stray.txt"])?;
+	let rescan = reindex(&harness.library, handle.uuid, &root).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	assert!(!has_entry(db, "stray").await?, "indexed the folder below");
+	let error = rescan.expect_err("the disk is not there").to_string();
+	assert!(error.contains("not available"), "{error}");
+	eventually("the location to show as unavailable", || async {
+		Ok(!is_available(db, handle.uuid).await?)
+	})
+	.await?;
+	watched(&harness, &root, false).await?;
+
+	drop(busy);
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	disk.mount()?;
+	eventually("the location to be available again", || {
+		is_available(db, handle.uuid)
+	})
+	.await?;
+	watched(&harness, &root, true).await?;
+	write(&root, &["live.txt"])?;
+	eventually("a new file to be indexed", || has_entry(db, "live")).await?;
+	assert_kept(db, handle.uuid, &before).await?;
+	harness.shutdown().await
+}
+
+/// The disk left while nothing was running, and its mount point is an ordinary folder now.
+#[tokio::test]
+async fn a_library_that_opens_without_the_disk_keeps_the_index_until_it_returns() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = harness("absent_at_start").await?;
+	let id = index(&harness, &root).await?.uuid;
+	let before = entries(harness.library.db().conn()).await?;
+	let manager = &harness.core.libraries;
+	manager.close_library(harness.library.id()).await?;
+
+	disk.unmount()?;
+	write(&root, &["stray.txt"])?;
+	disk.edit_elsewhere(|path| write(path, &["added.txt"]))?;
+	let library = manager
+		.open_library(harness.library.path(), harness.core.context.clone())
+		.await?;
+	let db = library.db().conn();
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, id, &before).await?;
+	assert!(wing_core::service::stale::trigger(&library, id)
+		.await
+		.is_err());
+	let rescan = reindex(&library, id, &root).await;
+	assert_kept(db, id, &before).await?;
+	assert!(rescan.is_err());
+	assert!(!has_entry(db, "stray").await?);
+	watched(&harness, &root, false).await?;
+
+	disk.mount()?;
+	eventually("the location to catch up", || has_entry(db, "added")).await?;
+	watched(&harness, &root, true).await?;
+	assert_kept(db, id, &before).await?;
+	drop(library);
+	harness.shutdown().await
+}
+
+/// The location is a folder on the system disk, with another disk mounted inside it. Its root
+/// stays, so only the entries below the mount point are at stake.
+#[tokio::test]
+async fn a_disk_inside_a_location_keeps_its_entries_while_it_is_away() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let dir = tempfile::tempdir()?;
+	let root = dir.path().canonicalize()?.join("location");
+	write(&root, &["here.txt", "gone/a.txt"])?;
+	let mount_point = root.join("disk");
+	std::fs::create_dir(&mount_point)?;
+	let disk = Disk::at(dir, mount_point.clone())?;
+	write(&mount_point, &FILES)?;
+	let harness = harness("nested_disk").await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	let on_disk = "SELECT COUNT(*) FROM entry_closure c JOIN directory_paths p
+		ON p.entry_id=c.ancestor_id WHERE p.path LIKE '%/location/disk'";
+	let before = entries(db).await?;
+	let count_before = count(db, on_disk).await?;
+	assert!(count_before > FILES.len() as i64);
+
+	disk.unmount()?;
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_kept(db, handle.uuid, &before).await?;
+
+	// Automounters remove the mount point, too.
+	std::fs::remove_dir(&mount_point)?;
+	tokio::time::sleep(REACT).await;
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_kept(db, handle.uuid, &before).await?;
+	assert_eq!(count(db, on_disk).await?, count_before);
+
+	// The rest of the location goes on.
+	std::fs::remove_dir_all(root.join("gone"))?;
+	write(&root, &["new.txt"])?;
+	eventually("the location to follow the system disk", || async {
+		Ok(has_entry(db, "new").await? && !has_entry(db, "gone").await?)
+	})
+	.await?;
+	assert_eq!(count(db, on_disk).await?, count_before);
+
+	disk.edit_elsewhere(|path| {
+		write(path, &["album/added.txt"])?;
+		Ok(std::fs::remove_file(path.join("album/two.txt"))?)
+	})?;
+	std::fs::create_dir_all(&mount_point)?;
+	disk.mount()?;
+	eventually("the entries of the disk to catch up", || async {
+		Ok(has_entry(db, "added").await? && !has_entry(db, "two").await?)
+	})
+	.await?;
+	write(&mount_point, &["album/live.txt"])?;
+	eventually("the disk to be watched again", || has_entry(db, "live")).await?;
+	harness.shutdown().await
+}
+
+/// A disk pulled out while mounted: the mount is still there and every read fails.
+#[tokio::test]
+async fn a_disk_that_fails_to_read_deletes_nothing() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = harness("dead_disk").await?;
+	let handle = index(&harness, &root).await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+
+	root_command(&["sync"])?;
+	std::fs::File::options()
+		.write(true)
+		.open(&disk.image)?
+		.set_len(0)?;
+	root_command(&["sh", "-c", "echo 3 > /proc/sys/vm/drop_caches"])?;
+	assert!(
+		std::fs::metadata(root.join("album")).is_err(),
+		"the disk should not answer"
+	);
+	let rescan = reindex(&harness.library, handle.uuid, &root).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	assert!(rescan.is_err());
+	disk.unmount_lazily()?;
+	tokio::time::sleep(REACT).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	harness.shutdown().await
+}
+
+/// Two external disks with the same name take turns at one mount point.
+#[tokio::test]
+async fn another_disk_at_the_same_mount_point_is_not_the_location() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let mount_point = PathBuf::from(format!("/media/wing-test-{}", Uuid::new_v4()));
+	root_command(&["mkdir", "-p", arg(&mount_point)])?;
+	let first = Disk::at(tempfile::tempdir()?, mount_point.clone())?;
+	write(&mount_point, &FILES)?;
+	let harness = harness("swapped_disk").await?;
+	let volumes = &harness.core.volumes;
+	let detected = |fingerprint: Option<String>| {
+		let mount_point = mount_point.clone();
+		async move {
+			let found = volumes.volume_for_path(&mount_point).await;
+			Ok(found.is_some_and(|volume| {
+				volume.mount_point == mount_point
+					&& fingerprint.as_ref() != Some(&volume.fingerprint.0)
+			}))
+		}
+	};
+	eventually("the disk to be detected", || detected(None)).await?;
+	let handle = index(&harness, &mount_point).await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+	let fingerprint = volumes
+		.volume_for_path(&mount_point)
+		.await
+		.context("no volume")?
+		.fingerprint
+		.0;
+
+	first.unmount()?;
+	let second = Disk::at(tempfile::tempdir()?, mount_point.clone())?;
+	write(&mount_point, &["other.txt"])?;
+	eventually("the other disk to be detected", || {
+		detected(Some(fingerprint.clone()))
+	})
+	.await?;
+	let rescan = reindex(&harness.library, handle.uuid, &mount_point).await;
+	assert_kept(db, handle.uuid, &before).await?;
+	let error = rescan.expect_err("it is another disk").to_string();
+	assert!(error.contains("another disk"), "{error}");
+	assert!(!has_entry(db, "other").await?);
+
+	second.unmount()?;
+	drop(second);
+	first.mount()?;
+	watched(&harness, &mount_point, true).await?;
+	write(&mount_point, &["live.txt"])?;
+	eventually("the first disk to be watched again", || {
+		has_entry(db, "live")
+	})
+	.await?;
+	assert_kept(db, handle.uuid, &before).await?;
+	let closed = harness.shutdown().await;
+	first.unmount()?;
+	root_command(&["rmdir", arg(&mount_point)])?;
+	closed
+}
+
+/// The deletions went to paired devices as well.
+#[tokio::test]
+async fn a_paired_device_keeps_the_entries_of_an_unmounted_disk() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = TwoDeviceHarnessBuilder::new("unmount_peer")
+		.await?
+		.build()
+		.await?;
+	harness.core_alice.services.fs_watcher.start().await?;
+	harness.core_alice.volumes.refresh_volumes().await?;
+	let id = harness
+		.add_and_index_location_alice(arg(&root), "disk")
+		.await?;
+	harness.wait_for_sync(LIMIT).await?;
+	let alice = harness.library_alice.db().conn();
+	let bob = harness.library_bob.db().conn();
+	let watcher = &harness.core_alice.services.fs_watcher;
+	eventually("the watch to be registered", || async {
+		Ok(watcher.watched_paths().await.contains(&root))
+	})
+	.await?;
+	let before = entries(alice).await?;
+	assert_eq!(entries(bob).await?, before);
+
+	disk.unmount()?;
+	tokio::time::sleep(REACT).await;
+	assert_kept(alice, id, &before).await?;
+	assert_kept(bob, id, &before).await?;
+
+	// A deletion that did happen still reaches the peer.
+	disk.mount()?;
+	eventually("the disk to be watched again", || async {
+		Ok(watcher.watched_paths().await.contains(&root))
+	})
+	.await?;
+	std::fs::remove_dir_all(root.join("album"))?;
+	for db in [alice, bob] {
+		eventually("the deleted folder to leave both devices", || async {
+			Ok(!has_entry(db, "one").await? && !has_entry(db, "album").await?)
+		})
+		.await?;
+		assert!(has_entry(db, "top").await?);
+		assert!(find_location(db, id).await?.is_some());
+	}
+	Ok(())
+}
