@@ -1167,7 +1167,7 @@ impl VolumeManager {
 		// IMPORTANT: Sort by mount point length (longest first) so more specific mounts
 		// are checked before generic ones (e.g., /System/Volumes/Data before /)
 		let volumes = self.volumes.read().await;
-		info!(
+		debug!(
 			"volume_for_path: Looking for path {} in {} volumes",
 			canonical_path.display(),
 			volumes.len()
@@ -1182,14 +1182,14 @@ impl VolumeManager {
 		});
 
 		for (fp, volume) in sorted_volumes {
-			info!(
+			debug!(
 				"volume_for_path: Checking volume '{}' at {} (fingerprint: {})",
 				volume.name,
 				volume.mount_point.display(),
 				fp.0
 			);
 			if volume.contains_path(&canonical_path) {
-				info!(
+				debug!(
 					"volume_for_path: MATCH! Path {} is on volume '{}'",
 					canonical_path.display(),
 					volume.name
@@ -1201,7 +1201,7 @@ impl VolumeManager {
 			}
 		}
 
-		info!(
+		debug!(
 			"No volume found for path: {} (searched {} volumes)",
 			canonical_path.display(),
 			volumes.len()
@@ -1226,11 +1226,11 @@ impl VolumeManager {
 		wdpath: &crate::domain::addressing::WingPath,
 		_library: &crate::library::Library,
 	) -> VolumeResult<Option<Volume>> {
-		info!("resolve_volume_for_wdpath called with: {}", wdpath);
+		debug!("resolve_volume_for_wdpath called with: {}", wdpath);
 		// Check if this is a cloud path
 		if let Some((service, identifier, _path)) = wdpath.as_cloud() {
 			// Cloud path - use identity-based lookup
-			info!(
+			debug!(
 				"Cloud path detected: service={:?}, identifier={}",
 				service, identifier
 			);
@@ -1238,7 +1238,7 @@ impl VolumeManager {
 		} else {
 			// Local path - resolve by filesystem path
 			if let Some(local_path) = wdpath.as_local_path() {
-				info!("Local path extracted: {}", local_path.display());
+				debug!("Local path extracted: {}", local_path.display());
 				Ok(self.volume_for_path(local_path).await)
 			} else {
 				info!("as_local_path() returned None for wdpath: {}", wdpath);

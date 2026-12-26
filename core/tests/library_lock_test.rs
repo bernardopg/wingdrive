@@ -307,6 +307,7 @@ async fn protected_library(client: &Client, root: &Path) -> Library {
 		.call(Some(id), "query:search.files", library.search(QUERY))
 		.await
 		.unwrap();
+	library.change_files(client).await;
 	library
 }
 
@@ -330,6 +331,61 @@ impl Library {
 			"sort_by": "name",
 			"folders_first": false,
 		})
+	}
+
+	async fn wait_for_jobs(&self, client: &Client) {
+		let deadline = Instant::now() + Duration::from_secs(60);
+		loop {
+			// A job shows up shortly after the action that starts it.
+			tokio::time::sleep(Duration::from_millis(500)).await;
+			let jobs = client
+				.call(Some(self.id), "query:jobs.active", json!({}))
+				.await
+				.unwrap();
+			if jobs["jobs"].as_array().is_some_and(Vec::is_empty) {
+				return;
+			}
+			assert!(Instant::now() < deadline, "jobs still run: {jobs}");
+		}
+	}
+
+	/// Copies, renames and deletes a file, as each names it to the log.
+	async fn change_files(&self, client: &Client) {
+		let target = self.folder.join("copies");
+		std::fs::create_dir(&target).unwrap();
+		let copy = target.join(format!("{FILE_NAME}.txt"));
+		let renamed = format!("{FILE_NAME}-renamed.txt");
+		for (method, payload) in [
+			(
+				"action:files.copy.input",
+				json!({
+					"sources": { "paths": [self.wing_path(&self.folder.join(format!("{FILE_NAME}.txt")))] },
+					"destination": self.wing_path(&target),
+					"overwrite": false,
+					"verify_checksum": false,
+					"preserve_timestamps": true,
+					"move_files": false,
+					"copy_method": "Auto",
+					"on_conflict": null,
+				}),
+			),
+			(
+				"action:files.rename.input",
+				json!({ "target": self.wing_path(&copy), "new_name": renamed }),
+			),
+			(
+				"action:files.delete.input",
+				json!({
+					"targets": { "paths": [self.wing_path(&target.join(&renamed))] },
+					"permanent": true,
+					"recursive": true,
+				}),
+			),
+		] {
+			client.call(Some(self.id), method, payload).await.unwrap();
+			self.wait_for_jobs(client).await;
+		}
+		assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 	}
 
 	/// Opens a file inside the archive, which needs a readable copy on disk.

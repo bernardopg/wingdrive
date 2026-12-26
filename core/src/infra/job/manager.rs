@@ -2681,6 +2681,10 @@ impl JobManager {
 			warn!("Timed out waiting for task workers to stop");
 		}
 
+		// A paused job keeps its task, and the task keeps the library open in
+		// memory, password included. A resume reads the job from the database.
+		self.running_jobs.write().await.clear();
+
 		// The shutdown paused these transfers, not the user: mark them running again
 		// so the next start resumes them, like after a crash. Other jobs stay paused.
 		for job_id in paused_for_shutdown {

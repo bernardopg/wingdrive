@@ -17,7 +17,7 @@ use std::{
 	sync::{Arc, Mutex},
 	time::{Duration, Instant},
 };
-use tracing::info;
+use tracing::debug;
 use uuid::Uuid;
 
 /// Tracks transfer speed with exponential moving average for stable ETA calculation.
@@ -587,7 +587,7 @@ impl JobHandler for FileCopyJob {
 			// Store strategy metadata for progress updates
 			progress_aggregator.set_strategy_metadata(strategy_metadata);
 
-			info!(
+			debug!(
 				"[JOB] About to execute strategy for {} -> {}",
 				resolved_source.display(),
 				final_destination.display()

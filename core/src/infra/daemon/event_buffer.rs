@@ -191,12 +191,8 @@ mod tests {
 			})
 			.await;
 		buffer.add_event(Event::CoreShutdown).await;
-		let names: Vec<_> = buffer
-			.get_matching_events(&[], &None)
-			.await
-			.iter()
-			.map(|event| event.variant_name())
-			.collect();
+		let events = buffer.get_matching_events(&[], &None).await;
+		let names: Vec<_> = events.iter().map(|event| event.variant_name()).collect();
 		assert_eq!(names, ["LibraryClosed", "CoreShutdown"]);
 	}
 
