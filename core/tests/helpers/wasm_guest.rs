@@ -8,6 +8,7 @@
 
 use std::{
 	future::Future,
+	panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
 	path::{Path, PathBuf},
 	sync::{mpsc, Arc},
 	time::Duration,
@@ -34,22 +35,28 @@ pub async fn in_time<T>(what: &str, future: impl Future<Output = T>) -> T {
 		.unwrap_or_else(|_| panic!("timed out: {what}"))
 }
 
-/// Ends the process if a test takes far too long. A guest that blocks the runtime also blocks
-/// its timers, so no timeout above would fire.
-struct Watchdog {
-	_alive: mpsc::Sender<()>,
-}
-
-impl Watchdog {
-	fn start() -> Self {
-		let (alive, ended) = mpsc::channel::<()>();
-		std::thread::spawn(move || {
-			if ended.recv_timeout(PATIENCE * 3) == Err(mpsc::RecvTimeoutError::Timeout) {
-				eprintln!("the test runtime is blocked");
-				std::process::abort();
-			}
-		});
-		Self { _alive: alive }
+/// Runs a test on a runtime with one thread, and ends even when a guest does not.
+///
+/// `#[tokio::test]` waits for its blocking threads, so a guest that is not stopped would keep a
+/// failed test from ending. And when a guest blocks the runtime itself, its timers stop too and
+/// no timeout fires. Another thread ends the process then.
+pub fn run(test: impl Future<Output = ()>) {
+	let (done, ended) = mpsc::channel::<()>();
+	std::thread::spawn(move || {
+		if ended.recv_timeout(PATIENCE * 3) == Err(mpsc::RecvTimeoutError::Timeout) {
+			eprintln!("the test runtime is blocked");
+			std::process::abort();
+		}
+	});
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.unwrap();
+	let result = catch_unwind(AssertUnwindSafe(|| runtime.block_on(test)));
+	runtime.shutdown_timeout(Duration::from_secs(5));
+	drop(done);
+	if let Err(panic) = result {
+		resume_unwind(panic);
 	}
 }
 
@@ -57,12 +64,10 @@ pub struct Host {
 	pub core: Arc<Core>,
 	pub library: Arc<Library>,
 	data: PathBuf,
-	_watchdog: Watchdog,
 }
 
 impl Host {
 	pub async fn start(data: &Path) -> Self {
-		let watchdog = Watchdog::start();
 		let core = in_time("start the core", Core::new(data.to_path_buf()))
 			.await
 			.expect("core starts");
@@ -79,7 +84,6 @@ impl Host {
 			core: Arc::new(core),
 			library,
 			data: data.to_path_buf(),
-			_watchdog: watchdog,
 		}
 	}
 

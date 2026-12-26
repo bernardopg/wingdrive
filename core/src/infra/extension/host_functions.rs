@@ -191,6 +191,7 @@ fn read_text(env: &Env, ptr: u32, len: u32, limit: u32) -> Result<String, HostSt
 
 /// Reads a text for people. A long one is cut instead of refused.
 fn read_message(env: &Env, ptr: u32, len: u32) -> Result<String, HostStop> {
+	check_range(env, ptr, len)?;
 	let bytes = read_bytes(env, ptr, len.min(MAX_MESSAGE_BYTES))?;
 	Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

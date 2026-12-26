@@ -1,7 +1,7 @@
 //! Jobs of WASM extensions: they run in the guest, report, pause, cancel, resume and fail.
 //!
-//! The tests use the single-threaded runtime of `#[tokio::test]` on purpose. A guest that
-//! ran on an async worker would stop the whole test there.
+//! `run` gives each test a runtime with one thread. A guest that ran on an async worker would
+//! stop the whole test there.
 
 use std::{
 	path::Path,
@@ -26,7 +26,7 @@ use wing_core::{
 #[path = "helpers/wasm_guest.rs"]
 mod wasm_guest;
 
-use wasm_guest::{guest, in_time, Host};
+use wasm_guest::{guest, in_time, run, Host};
 
 const COUNTER: &str = "test-extension:counter";
 
@@ -76,208 +76,222 @@ async fn row(library: &Library, id: JobId) -> Option<jobs::Model> {
 		.unwrap()
 }
 
-#[tokio::test]
-async fn the_counter_counts_to_its_target() {
-	let data = TempDir::new().unwrap();
-	let host = host_with_counter(data.path()).await;
+#[test]
+fn the_counter_counts_to_its_target() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = host_with_counter(data.path()).await;
 
-	let mut job = host.dispatch(COUNTER, json!({ "target": 25 })).await;
-	assert_eq!(job.finish().await.unwrap(), "Counted 25/25");
+		let mut job = host.dispatch(COUNTER, json!({ "target": 25 })).await;
+		assert_eq!(job.finish().await.unwrap(), "Counted 25/25");
 
-	// The guest's own log lines land in the log of its job.
-	let log = std::fs::read_to_string(&job.log).unwrap();
-	assert!(
-		log.contains("Starting counter (current: 0, target: 25)"),
-		"{log}"
-	);
-	assert!(log.contains("Completed counting to 25"), "{log}");
-	host.stop().await;
+		// The guest's own log lines land in the log of its job.
+		let log = std::fs::read_to_string(&job.log).unwrap();
+		assert!(
+			log.contains("Starting counter (current: 0, target: 25)"),
+			"{log}"
+		);
+		assert!(log.contains("Completed counting to 25"), "{log}");
+		host.stop().await;
+	});
 }
 
-#[tokio::test]
-async fn an_error_a_panic_and_a_trap_fail_the_job_with_their_message() {
-	let data = TempDir::new().unwrap();
-	let host = host_with_counter(data.path()).await;
+#[test]
+fn an_error_a_panic_and_a_trap_fail_the_job_with_their_message() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = host_with_counter(data.path()).await;
 
-	let error = host
-		.run(COUNTER, json!({ "target": 25, "fail_at": 7 }))
-		.await
-		.unwrap_err();
-	assert!(error.contains("cannot count 7"), "{error}");
-
-	let error = host
-		.run(COUNTER, json!({ "target": 25, "panic_at": 8 }))
-		.await
-		.unwrap_err();
-	assert!(error.contains("panicked at 8"), "{error}");
-
-	let error = host
-		.run(COUNTER, json!({ "target": "many" }))
-		.await
-		.unwrap_err();
-	assert!(error.contains("job state"), "{error}");
-
-	host.load_guest("traps", json!({ "methods": [] }), &guest("", "unreachable"))
-		.await;
-	let error = host.run("traps:run", json!(null)).await.unwrap_err();
-	assert!(error.contains("the guest trapped: unreachable"), "{error}");
-
-	for (code, expected) in [
-		(1, "stopped without being asked"),
-		(2, "gave no reason"),
-		(9, "unknown exit code 9"),
-	] {
-		let id = format!("exits-{code}");
-		host.load_guest(
-			&id,
-			json!({ "methods": [] }),
-			&guest("", &format!("(i32.const {code})")),
-		)
-		.await;
 		let error = host
-			.run(&format!("{id}:run"), json!(null))
+			.run(COUNTER, json!({ "target": 25, "fail_at": 7 }))
 			.await
 			.unwrap_err();
-		assert!(error.contains(expected), "{error}");
-	}
-	host.stop().await;
-}
+		assert!(error.contains("cannot count 7"), "{error}");
 
-#[tokio::test]
-async fn cancelling_stops_the_guest() {
-	let data = TempDir::new().unwrap();
-	let host = host_with_counter(data.path()).await;
-	let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
-	job.progress().await;
+		let error = host
+			.run(COUNTER, json!({ "target": 25, "panic_at": 8 }))
+			.await
+			.unwrap_err();
+		assert!(error.contains("panicked at 8"), "{error}");
 
-	host.cancel(job.id).await;
+		let error = host
+			.run(COUNTER, json!({ "target": "many" }))
+			.await
+			.unwrap_err();
+		assert!(error.contains("job state"), "{error}");
 
-	assert!(host.library.jobs().get_job(job.id).await.is_none());
-	assert!(row(&host.library, job.id).await.is_none());
-	host.stop().await;
-}
+		host.load_guest("traps", json!({ "methods": [] }), &guest("", "unreachable"))
+			.await;
+		let error = host.run("traps:run", json!(null)).await.unwrap_err();
+		assert!(error.contains("the guest trapped: unreachable"), "{error}");
 
-#[tokio::test]
-async fn a_paused_job_continues_from_its_checkpoint() {
-	let data = TempDir::new().unwrap();
-	let host = host_with_counter(data.path()).await;
-
-	let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
-	let reached = counted(&job.progress().await);
-	host.library.jobs().pause_job(job.id).await.unwrap();
-	let mut job = host.resume(job.id).await.unwrap();
-	assert!(counted(&job.progress().await) > reached);
-	host.cancel(job.id).await;
-
-	host.load_guest(
-		"waits",
-		json!({ "methods": [] }),
-		&waits_for_an_interruption(),
-	)
-	.await;
-	let mut job = host.dispatch("waits:run", json!("")).await;
-	assert_eq!(job.progress().await, "working");
-	host.library.jobs().pause_job(job.id).await.unwrap();
-	let mut job = host.resume(job.id).await.unwrap();
-	assert_eq!(job.finish().await.unwrap(), "continued");
-	host.stop().await;
-}
-
-#[tokio::test]
-async fn a_job_continues_after_a_restart_once_its_extension_is_loaded() {
-	let data = TempDir::new().unwrap();
-	let host = Host::start(data.path()).await;
-	host.load_guest(
-		"waits",
-		json!({ "methods": [] }),
-		&waits_for_an_interruption(),
-	)
-	.await;
-	let mut job = host.dispatch("waits:run", json!("")).await;
-	job.progress().await;
-	let id = job.id;
-	drop(job);
-	host.stop().await;
-
-	let host = Host::start(data.path()).await;
-	assert_eq!(row(&host.library, id).await.unwrap().status, "paused");
-
-	// Without the extension the job would fail and lose what it did.
-	let refused = host.resume(id).await.err().expect("the resume is refused");
-	assert!(matches!(refused, JobError::InvalidState(_)), "{refused}");
-	assert!(refused.to_string().contains("'waits'"), "{refused}");
-	assert_eq!(row(&host.library, id).await.unwrap().status, "paused");
-
-	host.load("waits").await;
-	host.resume(id).await.unwrap().finish().await.unwrap();
-	host.stop().await;
-}
-
-#[tokio::test]
-async fn a_job_continues_from_its_last_checkpoint_after_a_crash() {
-	let data = TempDir::new().unwrap();
-	let host = host_with_counter(data.path()).await;
-	let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
-	let id = job.id;
-	let dispatched = row(&host.library, id).await.unwrap().state;
-	let reached = counted(&job.progress().await);
-	host.library.jobs().pause_job(job.id).await.unwrap();
-	in_time("the paused state", async {
-		while row(&host.library, id).await.unwrap().state == dispatched {
-			tokio::time::sleep(Duration::from_millis(20)).await;
+		for (code, expected) in [
+			(1, "stopped without being asked"),
+			(2, "gave no reason"),
+			(9, "unknown exit code 9"),
+		] {
+			let id = format!("exits-{code}");
+			host.load_guest(
+				&id,
+				json!({ "methods": [] }),
+				&guest("", &format!("(i32.const {code})")),
+			)
+			.await;
+			let error = host
+				.run(&format!("{id}:run"), json!(null))
+				.await
+				.unwrap_err();
+			assert!(error.contains(expected), "{error}");
 		}
-	})
-	.await;
-
-	// A crash leaves the row as it was while the job ran: running, with its first state.
-	jobs::ActiveModel {
-		id: Set(id.to_string()),
-		status: Set("running".into()),
-		state: Set(dispatched),
-		..Default::default()
-	}
-	.update(host.library.jobs().database().conn())
-	.await
-	.unwrap();
-	drop(job);
-	host.stop().await;
-
-	let host = Host::start(data.path()).await;
-	assert_eq!(row(&host.library, id).await.unwrap().status, "paused");
-	host.load("test-extension").await;
-	let mut job = host.resume(id).await.unwrap();
-	assert!(counted(&job.progress().await) > reached);
-	host.cancel(id).await;
-	host.stop().await;
+		host.stop().await;
+	});
 }
 
-#[tokio::test]
-async fn the_daemon_answers_while_a_guest_runs() {
-	let data = TempDir::new().unwrap();
-	let host = host_with_counter(data.path()).await;
-	let job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
-	let status = |id| {
-		let jobs = host.library.jobs();
-		async move { jobs.get_job(id).await.map(|job| job.status()) }
-	};
-	in_time("the job to start", async {
-		while status(job.id).await != Some(JobStatus::Running) {
-			tokio::time::sleep(Duration::from_millis(10)).await;
-		}
-	})
-	.await;
+#[test]
+fn cancelling_stops_the_guest() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = host_with_counter(data.path()).await;
+		let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
+		job.progress().await;
 
-	for _ in 0..20 {
-		let asked = Instant::now();
-		in_time(
-			"core.status",
-			RpcServer::execute_json_operation("query:core.status", None, json!({}), &host.core),
+		host.cancel(job.id).await;
+
+		assert!(host.library.jobs().get_job(job.id).await.is_none());
+		assert!(row(&host.library, job.id).await.is_none());
+		host.stop().await;
+	});
+}
+
+#[test]
+fn a_paused_job_continues_from_its_checkpoint() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = host_with_counter(data.path()).await;
+
+		let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
+		let reached = counted(&job.progress().await);
+		host.library.jobs().pause_job(job.id).await.unwrap();
+		let mut job = host.resume(job.id).await.unwrap();
+		assert!(counted(&job.progress().await) > reached);
+		host.cancel(job.id).await;
+
+		host.load_guest(
+			"waits",
+			json!({ "methods": [] }),
+			&waits_for_an_interruption(),
 		)
+		.await;
+		let mut job = host.dispatch("waits:run", json!("")).await;
+		assert_eq!(job.progress().await, "working");
+		host.library.jobs().pause_job(job.id).await.unwrap();
+		let mut job = host.resume(job.id).await.unwrap();
+		assert_eq!(job.finish().await.unwrap(), "continued");
+		host.stop().await;
+	});
+}
+
+#[test]
+fn a_job_continues_after_a_restart_once_its_extension_is_loaded() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = Host::start(data.path()).await;
+		host.load_guest(
+			"waits",
+			json!({ "methods": [] }),
+			&waits_for_an_interruption(),
+		)
+		.await;
+		let mut job = host.dispatch("waits:run", json!("")).await;
+		job.progress().await;
+		let id = job.id;
+		drop(job);
+		host.stop().await;
+
+		let host = Host::start(data.path()).await;
+		assert_eq!(row(&host.library, id).await.unwrap().status, "paused");
+
+		// Without the extension the job would fail and lose what it did.
+		let refused = host.resume(id).await.err().expect("the resume is refused");
+		assert!(matches!(refused, JobError::InvalidState(_)), "{refused}");
+		assert!(refused.to_string().contains("'waits'"), "{refused}");
+		assert_eq!(row(&host.library, id).await.unwrap().status, "paused");
+
+		host.load("waits").await;
+		host.resume(id).await.unwrap().finish().await.unwrap();
+		host.stop().await;
+	});
+}
+
+#[test]
+fn a_job_continues_from_its_last_checkpoint_after_a_crash() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = host_with_counter(data.path()).await;
+		let mut job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
+		let id = job.id;
+		let dispatched = row(&host.library, id).await.unwrap().state;
+		let reached = counted(&job.progress().await);
+		host.library.jobs().pause_job(job.id).await.unwrap();
+		in_time("the paused state", async {
+			while row(&host.library, id).await.unwrap().state == dispatched {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await;
+
+		// A crash leaves the row as it was while the job ran: running, with its first state.
+		jobs::ActiveModel {
+			id: Set(id.to_string()),
+			status: Set("running".into()),
+			state: Set(dispatched),
+			..Default::default()
+		}
+		.update(host.library.jobs().database().conn())
 		.await
 		.unwrap();
-		assert!(asked.elapsed() < Duration::from_secs(5));
-		assert_eq!(status(job.id).await, Some(JobStatus::Running));
-	}
-	host.cancel(job.id).await;
-	host.stop().await;
+		drop(job);
+		host.stop().await;
+
+		let host = Host::start(data.path()).await;
+		assert_eq!(row(&host.library, id).await.unwrap().status, "paused");
+		host.load("test-extension").await;
+		let mut job = host.resume(id).await.unwrap();
+		assert!(counted(&job.progress().await) > reached);
+		host.cancel(id).await;
+		host.stop().await;
+	});
+}
+
+#[test]
+fn the_daemon_answers_while_a_guest_runs() {
+	run(async {
+		let data = TempDir::new().unwrap();
+		let host = host_with_counter(data.path()).await;
+		let job = host.dispatch(COUNTER, json!({ "target": FAR })).await;
+		let status = |id| {
+			let jobs = host.library.jobs();
+			async move { jobs.get_job(id).await.map(|job| job.status()) }
+		};
+		in_time("the job to start", async {
+			while status(job.id).await != Some(JobStatus::Running) {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await;
+
+		for _ in 0..20 {
+			let asked = Instant::now();
+			in_time(
+				"core.status",
+				RpcServer::execute_json_operation("query:core.status", None, json!({}), &host.core),
+			)
+			.await
+			.unwrap();
+			assert!(asked.elapsed() < Duration::from_secs(5));
+			assert_eq!(status(job.id).await, Some(JobStatus::Running));
+		}
+		host.cancel(job.id).await;
+		host.stop().await;
+	});
 }
