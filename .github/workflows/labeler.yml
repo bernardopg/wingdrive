@@ -6,6 +6,9 @@ name: Labeler
 # line counts through the API, and the title only ever reaches a script as an
 # environment variable. The repository's Actions policy allows this event for
 # this file; a new trigger here needs that policy updated first.
+#
+# Labels come from Wingbot, the GitHub App, when it is configured, and from
+# github-actions[bot] otherwise. Its key lives in the `wingbot` environment, which only accepts main.
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout, metadata only
     types: [opened, synchronize, reopened, edited]
@@ -27,14 +30,28 @@ jobs:
     if: github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment:
+      name: wingbot
+      deployment: false # a label is not a deployment
     permissions:
       contents: read
       # Creates a label from .github/labeler.yml that the sync job has not made yet.
       issues: write
       pull-requests: write
     steps:
+      - name: Wingbot token
+        id: app
+        if: vars.WINGBOT_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.WINGBOT_APP_ID }}
+          private-key: ${{ secrets.WINGBOT_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: write
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
+          repo-token: ${{ steps.app.outputs.token || github.token }}
           configuration-path: .github/labeler.yml
           # Keep labels added by hand or by Dependabot when later pushes stop matching.
           sync-labels: false
@@ -44,16 +61,30 @@ jobs:
     if: github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment:
+      name: wingbot
+      deployment: false # a label is not a deployment
     permissions:
       issues: write
       pull-requests: write
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       TITLE: ${{ github.event.pull_request.title }}
     steps:
+      - name: Wingbot token
+        id: app
+        if: vars.WINGBOT_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.WINGBOT_APP_ID }}
+          private-key: ${{ secrets.WINGBOT_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: write
       - name: Apply size and conventional commit type labels
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
           set -euo pipefail
 

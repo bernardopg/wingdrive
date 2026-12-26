@@ -1,6 +1,6 @@
 name: 🐞 Bug report
 description: Report a bug affecting WingDrive's functionality.
-labels: [kind/bug, status/needs-triage]
+labels: [bug]
 
 body:
   - type: checkboxes
@@ -41,7 +41,7 @@ body:
         **If you are developing WingDrive or building it yourself, please include the output of the following command:**
 
         ```
-        pnpm --version && cargo --version && rustc --version
+        bun --version && cargo --version && rustc --version
         ```
       value: |
         - OS:

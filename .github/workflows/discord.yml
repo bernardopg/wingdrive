@@ -63,6 +63,8 @@ jobs:
             echo "::notice::DISCORD_WEBHOOK_COMMITS is not set; nothing posted."
             exit 0
           fi
+          # A merge commit only repeats the commits it brought in.
+          COMMITS=$(jq 'map(select(.message | test("^Merge (pull request|branch|remote-tracking)") | not))' <<<"$COMMITS")
           count=$(jq 'length' <<<"$COMMITS")
           [ "$count" -gt 0 ] || exit 0
           # The ten most recent commits, first line of each message only. Each field
@@ -100,15 +102,19 @@ jobs:
             exit 0
           fi
           release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,url,body,isPrerelease,publishedAt)
-          payload=$(jq '{
+          # The page on GitHub has the downloads. What stays is cut between two entries, and a heading
+          # left without entries goes too.
+          payload=$(jq '
+          def notes: (.body | gsub("\r"; "") | split("\n## ")[0] | sub("\\s+\\z"; "")) as $notes
+            | if ($notes | length) <= 3800 then $notes
+              else ($notes[0:3800] | (if contains("\n- ") then "\n- " else "\n" end) as $end | split($end)[:-1] | join($end) | sub("(\\s*\n#+ [^\n]*)*\\s*\\z"; "")) + "\n\n…"
+              end;
+          {
             allowed_mentions: {parse: []},
             embeds: [{
               title: (.name // "WingDrive"),
               url: .url,
-              description: (
-                if (.body | length) > 3800
-                then .body[0:3800] + "…\n\n[Full release notes](\(.url))"
-                else .body end),
+              description: "\(notes)\n\n[Full release notes and downloads](\(.url))",
               color: (if .isPrerelease then 15105570 else 3066993 end),
               footer: {text: (if .isPrerelease then "Pre-release" else "Release" end)},
               timestamp: .publishedAt

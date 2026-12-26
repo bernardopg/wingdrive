@@ -1,6 +1,6 @@
 name: ✍️ Typo/writing mistake
 description: Report a typo in the app, documentation, or website.
-labels: [kind/typo]
+labels: [documentation]
 
 body:
   - type: checkboxes

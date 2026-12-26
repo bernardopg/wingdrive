@@ -10,7 +10,7 @@ sprint: S19
 tags: [adapters, discord, automation, partial]
 depends_on: [ADAPT-007]
 related_tasks: [ADAPT-016]
-last_updated: 2026-12-14
+last_updated: 2026-12-26
 whitepaper: Section 6.8
 ---
 
@@ -36,9 +36,11 @@ registry's publish workflow.
 
 ## Implementation Steps
 
-- [x] Webhook for `#adapters` stored as a secret in the registry's publish environment (`DISCORD_ADAPTERS_WEBHOOK` in `registry-publish`, 2026-11-25)
-- [ ] Embed with icon, name, version, two-line summary, author, trust level, permissions, changelog excerpt and links to the store page and the source
+- [x] Webhook for `#adapters` stored as a secret in the registry's publish environment (`DISCORD_ADAPTERS_WEBHOOK`; since 2026-12-26 in its own `discord` environment, read only by the `announce` job)
+- [x] Embed with icon, name, version, two-line summary, author, trust level, permissions, changelog excerpt and links to the store page and the source (bernardopg/wingdrive-adapters#20: commit subjects or a compare link, and access in words; the footer has the index number instead of a source link)
 - [x] Separate wording for a new adapter, an update, a security fix and a revocation (`wingreg announce`)
+- [x] A failed delivery retries, does not fail the publish and can run again alone, because `announce` is a separate job that reads both indexes from the releases (bernardopg/wingdrive-adapters#20)
+- [ ] Running `announce` again after a successful delivery does not post twice
 - [x] Channel set so only Wingbot and maintainers post; members can react and open threads (@everyone denied Send Messages, allowed reactions, history, public threads and messages in threads, 2026-11-25)
 
 ## Acceptance Criteria

@@ -9,7 +9,7 @@ milestone: M8
 sprint: S19
 tags: [adapters, automation, github, bot, partial]
 related_tasks: [ADAPT-007, ADAPT-017]
-last_updated: 2026-12-14
+last_updated: 2026-12-26
 whitepaper: Section 6.8
 ---
 
@@ -36,14 +36,17 @@ there is no server to run.
 
 ## Implementation Steps
 
-- [ ] Create the GitHub App "Wingbot" (name, avatar, description, homepage wingdrive.org) with the smallest permissions: contents write (registry publish), pull requests and issues write, checks write, metadata read; no organization or account permissions
-- [ ] Store the App ID as a variable and the private key as a secret in a protected environment of each repository; record the key backup in the author's password manager
-- [ ] Shared action `wingbot/act` in the registry repository that mints the token and posts or updates one comment per pull request
+- [x] Create the GitHub App "Wingbot" with the smallest permissions: pull requests and issues write, contents and metadata read, no organization or account permission, no webhook. It has no contents write: merges and releases stay with the workflow token, so the App key cannot publish an index (2026-12-26)
+- [x] Installed on `bernardopg/wingdrive` and `bernardopg/wingdrive-adapters` only (confirmed with an installation token, 2026-12-26)
+- [x] App ID as a variable, private key as a secret. In `wingdrive` both live in the `wingbot` environment, which only accepts `main`
+- [ ] Record the backup of the key in the author's password manager
+- [x] One comment per pull request, posted or updated by `review.yml` in the registry
 - [x] Slash commands in pull request comments from maintainers only: `/wingbot recheck`, `/wingbot publish`, `/wingbot reject <reason>` (`.github/workflows/commands.yml` in the registry (bernardopg/wingdrive-adapters#6))
-- [ ] Same identity used by the app repository for release notes and dependency summaries where it helps
+- [x] Same identity for the labels of pull requests in the app repository (`.github/workflows/labeler.yml`), with `github-actions[bot]` as the fallback
+- [x] `/wingbot help` for everyone, a greeting for first contributions and labels in the registry (bernardopg/wingdrive-adapters#20)
 
 ## Acceptance Criteria
 
-- [ ] A registry pull request shows Wingbot's report comment and labels set by `wingbot[bot]`
+- [x] A registry pull request shows Wingbot's report comment and labels set by `wingdrive-wingbot[bot]` (bernardopg/wingdrive-adapters#20)
 - [ ] A non-maintainer's `/wingbot publish` is ignored and answered with an explanation
 - [ ] Rotating the App private key is documented and tested once

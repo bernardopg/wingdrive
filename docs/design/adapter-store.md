@@ -174,8 +174,8 @@ the user why.
 ## Wingbot's checks
 
 Wingbot is a GitHub App owned by the author's account (ADAPT-016). Workflows mint a short-lived
-token for it with `actions/create-github-app-token`, so comments, labels and publish commits come
-from `wingbot[bot]`. All logic runs in GitHub Actions; there is no server.
+token for it with `actions/create-github-app-token`, so comments and labels come from
+`wingdrive-wingbot[bot]`. The App can only read code: merges and releases use the workflow's own token. All logic runs in GitHub Actions; there is no server.
 
 | Group | Check | Fails when |
 |---|---|---|
@@ -197,8 +197,8 @@ Human review (the maintainer) covers what a machine cannot judge: whether the ad
 says, whether the data it reads is reasonable for its purpose, and naming. The guidelines
 (`docs/core/adapter-guidelines.mdx`, ADAPT-008) mark each rule as automated or human.
 
-Maintainer commands in a pull request comment: `/wingbot recheck`, `/wingbot publish`,
-`/wingbot reject <reason>`. Anyone else's command is ignored with a reply.
+Commands in a pull request comment: `/wingbot help` for everyone, and `/wingbot recheck`,
+`/wingbot publish` and `/wingbot reject <reason>` for maintainers. Anyone else's command is ignored with a reply.
 
 ### Workflows in the registry
 
@@ -206,7 +206,9 @@ Maintainer commands in a pull request comment: `/wingbot recheck`, `/wingbot pub
 |---|---|---|---|
 | `validate.yml` | Pull request | All checks in a sandbox; Wingbot report and labels | Wingbot token (read and comment) |
 | `build.yml` | Called by validate and publish | Build archives per target, record SHA-256 | none |
-| `publish.yml` | Push to `main` | Index, signature, release, website dispatch, Discord post | Signing key and Discord webhook in the `registry-publish` environment, which needs the maintainer's approval |
+| `publish.yml` | Push to `main` | Index, signature and release, then the Discord post in a job of its own | Signing key in the `registry-publish` environment, which needs the maintainer's approval; Discord webhook in `discord` |
+| `labeler.yml` | Pull request, issue | Labels by path, size and type; greets first contributions | Wingbot token |
+| `security.yml` | Pull request, push, weekly | Secret scan, lint of the workflows | none |
 | `revoke.yml` | Manual | Add a version to the revocation list, sign, publish, warn | Same environment |
 
 Pull requests from forks run `validate.yml` without any secret that can write or sign. Signing only
