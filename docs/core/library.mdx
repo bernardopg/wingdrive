@@ -41,9 +41,8 @@ wing library open /path/to/Archive.winglibrary --password
 
 SQLCipher derives a separate key for each database with PBKDF2-HMAC-SHA512 and
 a random salt in its header. Each pooled connection receives the password before
-it reads the schema. The daemon keeps the library unlocked while it is open.
-Clients with access to the running daemon can use that library. Keep the password
-in a password manager. WingDrive cannot recover it.
+it reads the schema. Keep the password in a password manager. WingDrive cannot
+recover it.
 
 SQLCipher protects the index, jobs, synchronization log, archive registry and each
 archive source database. The original files, library name,
@@ -51,6 +50,109 @@ configuration, previews, exports, diagnostic logs and copies on other devices
 need their own protection. It does not convert existing plaintext libraries or
 change an existing password. Libraries created without a password remain readable
 without one.
+
+### Encrypted at Rest and Unlocked
+
+These are two different states, and `libraries.protection` reports both:
+
+- **Encrypted at rest** describes the files on disk. It is true for the whole life of a protected library, also while you use it.
+- **Unlocked in this session** describes the running daemon. While the library is open, the daemon holds the password and answers every client that can reach it: the desktop app, `wing` and the web interface.
+
+`library.json` also has an older `encryption_enabled` flag. Nothing reads it. The database header decides.
+
+Lock a protected library when you stop using it. Choose **Lock now** in **Settings > Library**, or run:
+
+```sh
+wing library lock                      # the current library
+wing library open --password <folder>  # unlock it again
+```
+
+Locking closes the library. From then on:
+
+- Every query and action for the library fails with "Library ... is locked".
+- Running jobs of the library stop. A file that a paired device is reading stops within 16 MiB.
+- Sync with paired devices and the folder watchers of the library stop.
+- `wing-server` and the desktop app refuse its previews with HTTP status 423.
+- Temporary readable copies are deleted: files opened from archives and previews downloaded from a cloud.
+
+A restart of the daemon locks every protected library. If the daemon crashes, the next start deletes the temporary copies.
+
+You cannot lock a library without a password. The daemon would open it again at the next start.
+
+To keep names out of plain files, a protected library writes no job log files. The job history stays in its encrypted `jobs.db`. While a protected library is open, the desktop app keeps no thumbnails in its shared cache, and browsers are told not to store previews.
+
+Locking does not reach these:
+
+- **Original files** stay readable. They were never encrypted.
+- **`sidecars/`** in the library folder holds thumbnails, transcripts and recognized text as plain files. WingDrive does not serve them while the library is locked, but another program that can read the folder can.
+- **Copies you made**, and data on other devices.
+
+## Sharing Policy
+
+Each library has a policy for content that leaves it. A password does not decide this: it protects files on disk, and an unlocked library could still send its content anywhere.
+
+| Policy | What it allows |
+| --- | --- |
+| `off` | Nothing leaves this device |
+| `paired_devices` | Copies, moves and mirrors to paired devices, Wingdrop, files that paired devices read, library sync, job progress |
+| `unrestricted` | Also cloud services and unencrypted exports |
+
+Until you choose a policy, a protected library uses `off` and any other library uses `unrestricted`.
+
+```sh
+wing library sharing                  # show it
+wing library sharing paired-devices   # choose it
+```
+
+The desktop and web interfaces have the same choice in **Settings > Library**.
+
+The policy is part of the settings in `library.json`. It follows the same rules as the other settings: it stays with the library folder and its backups, and it does not sync. Each device decides for its own copy. A device that joins a library gets a copy without a password, and that copy starts as `unrestricted`.
+
+### After an Update
+
+A library from an older version has no stored policy, and the update does not write one.
+
+- **Without a password:** nothing changes.
+- **With a password:** sharing is off until you choose. Sync with paired devices pauses, and copies to other devices or clouds are refused. The app, `wing library open` and the error of each refused operation say so. Changes made meanwhile stay in the sync log and reach the other devices after you allow it.
+
+### How Content Leaves a Library
+
+The core checks the policy at each of these points. A client cannot skip the check.
+
+| Route | Needs | Checked in |
+| --- | --- | --- |
+| Copy or move to a paired device (`files.copy`) | `paired_devices` | The action, the start of the job and each file |
+| Wingdrop (`network.wingdrop.send`, `.retry`) | `paired_devices` | The action, before the offer and each file |
+| A paired device reads a file or its digest | `paired_devices` | The file transfer handler, then every 16 MiB |
+| Library sync | `paired_devices` | The transport of the library, and each message received |
+| Library list, state and joining for paired devices | `paired_devices` | The library message handler. The library is not listed |
+| Job progress on paired devices | `paired_devices` | Before an event is forwarded |
+| Upload to a cloud volume (`files.copy`) | `unrestricted` | The action and the job |
+| Cloud folder sync that uploads (`cloud_sync.*`) | `unrestricted` | The action and each run |
+| Google Photos upload | `unrestricted` | The action and the job |
+| Backup with previews (`libraries.export`), protected libraries | `unrestricted` | The action |
+| Location export (`locations.export`), protected libraries | `unrestricted` | The action. The file is readable SQL |
+
+An action answers for the library it runs in, and for files inside the locations of every other open library. Copying a file of a protected library from another library is refused as well.
+
+These routes do not ask the policy:
+
+| Route | Why |
+| --- | --- |
+| Backup without previews | Its databases keep the password |
+| Public links | They do not exist yet. `crates/share-protocol` only defines the messages. A guest route needs a check of its own |
+| `/sidecar`, `/rpc` and `/events` of `wing-server` and the desktop app | They serve a signed-in client of an unlocked library. The lock applies to them, the policy does not |
+| The local file route of the desktop app | It serves files of this computer to the app itself, with a token |
+| Editing a file that already is in a cloud | The upload goes back to where the file came from |
+| Adapters | They bring data in. WingDrive gives them their settings and last position, no library content |
+| Daemon logs | They stay on this device. They can hold folder paths, never passwords or file content |
+
+### Limits
+
+- A locked library cannot say which folders belong to it. The original files in them are ordinary files, and another library can send them.
+- The policy guards what WingDrive sends. Another program can read the original files and send them.
+- `library.json` is plain text. Someone who can change files in the library folder can change the policy.
+- Without a password, the policy still applies, but anyone who reads the folder can read the databases.
 
 ## Thumbnail Management
 
@@ -75,7 +177,7 @@ The `library.json` file stores all library settings:
     </ResponseField>
     
     <ResponseField name="settings" type="object">
-      User-configurable options including thumbnail quality and sync preferences
+      User-configurable options including thumbnail quality, sync preferences and the [sharing policy](#sharing-policy)
     </ResponseField>
     
     <ResponseField name="statistics" type="object">
@@ -108,8 +210,8 @@ SQLite writes each database copy from one read transaction. The copy of a protec
 | `sync.db`: changes for paired devices | When the library has one | Kept. Devices must be paired again |
 | `archive/registry.db` and each source's `data.db` | When the library has them | Kept. Source embeddings and adapters are not |
 | `library.json`: name, settings, statistics | Always, as plain text | Kept |
-| `sidecars/`, `thumbnails/` | With `--thumbnails`, not encrypted | Without them, run the thumbnail job again |
-| `previews/` | With `--previews`, not encrypted | Kept when copied |
+| `sidecars/`, `thumbnails/` | With `--thumbnails`, not encrypted. A protected library needs the `unrestricted` [sharing policy](#sharing-policy) | Without them, run the thumbnail job again |
+| `previews/` | With `--previews`, with the same condition | Kept when copied |
 | Original files | **Never** | Back them up separately |
 | Library key, cloud credentials, adapter secrets, device identity | **Never** | Connect cloud accounts and enter adapter secrets again |
 | Mirror schedules, job logs | **Never** | Create the schedules again |
