@@ -219,6 +219,7 @@ impl LibraryManager {
 				"Name cannot be empty".to_string(),
 			));
 		}
+		self.refuse_known_id(library_id).await?;
 
 		// Sanitize name for filesystem
 		let safe_name = sanitize_filename(&name);
@@ -304,6 +305,7 @@ impl LibraryManager {
 				"Name cannot be empty".to_string(),
 			));
 		}
+		self.refuse_known_id(library_id).await?;
 
 		// Sanitize name for filesystem
 		let safe_name = sanitize_filename(&name);
@@ -412,6 +414,25 @@ impl LibraryManager {
 		});
 
 		Ok(library)
+	}
+
+	/// Refuses to create a second library with the ID of one that exists.
+	///
+	/// A locked library is not in the list of open ones. A paired device that
+	/// asks for its ID would otherwise get a new copy of it without a password.
+	async fn refuse_known_id(&self, id: Uuid) -> Result<()> {
+		if self.libraries.read().await.contains_key(&id) {
+			return Err(LibraryError::AlreadyOpen(id));
+		}
+		match self
+			.scan_for_libraries()
+			.await?
+			.into_iter()
+			.find(|library| library.config.id == id)
+		{
+			Some(existing) => Err(LibraryError::AlreadyExists(existing.path)),
+			None => Ok(()),
+		}
 	}
 
 	async fn mark_creating(&self, path: PathBuf) -> CreationGuard {
@@ -808,18 +829,7 @@ impl LibraryManager {
 
 		let manifest = super::backup::read_manifest(backup).await?;
 		let id = manifest.library_id;
-		if self.libraries.read().await.contains_key(&id) {
-			return Err(LibraryError::AlreadyOpen(id));
-		}
-		// A protected library stays closed after a restart, so look on disk too.
-		if let Some(existing) = self
-			.scan_for_libraries()
-			.await?
-			.into_iter()
-			.find(|library| library.config.id == id)
-		{
-			return Err(LibraryError::AlreadyExists(existing.path));
-		}
+		self.refuse_known_id(id).await?;
 
 		let base_path = self
 			.search_paths

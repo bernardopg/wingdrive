@@ -23,11 +23,6 @@ pub use sharing::{LibraryProtection, SharingDenied, SharingGate, SharingPolicy};
 /// Filename for the library database
 pub(crate) const LIBRARY_DB_FILENAME: &str = "library.db";
 
-/// Where temporary readable copies of protected libraries live.
-pub(crate) fn protected_cache_root(data_dir: &Path) -> PathBuf {
-	data_dir.join("cache").join("protected")
-}
-
 use crate::infra::{
 	db::Database,
 	event::EventBus,
@@ -42,6 +37,11 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+/// Where temporary readable copies of protected libraries live.
+pub(crate) fn protected_cache_root(data_dir: &Path) -> PathBuf {
+	data_dir.join("cache").join("protected")
+}
 
 /// Represents an open WingDrive library
 pub struct Library {

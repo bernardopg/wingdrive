@@ -15,6 +15,7 @@ use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 use wing_core::{
+	config::AppConfig,
 	crypto::key_manager::KeyManager,
 	device::DeviceManager,
 	domain::addressing::{WingPath, WingPathBatch},
@@ -81,7 +82,12 @@ async fn add_location(core: &Arc<Core>, library: Uuid, folder: &Path) {
 
 async fn fixture() -> Fixture {
 	let dir = TempDir::new().unwrap();
-	let core = Arc::new(Core::new(dir.path().join("core")).await.unwrap());
+	// The cases bring their own peers, so no real endpoint starts.
+	let data = dir.path().join("core");
+	let mut config = AppConfig::default_with_dir(data.clone());
+	config.services.networking_enabled = false;
+	let core = Core::new_with_config(data, Some(config), None).await;
+	let core = Arc::new(core.unwrap());
 	let plain = core.libraries.list().await[0].id();
 	let protected = core
 		.libraries
@@ -679,6 +685,31 @@ async fn paired_devices_do_not_learn_about_a_library_that_shares_nothing() {
 		"a device joined a library that shares nothing"
 	);
 
+	let offer = || {
+		serde_json::from_value::<LibraryMessage>(json!({
+			"type": "create_shared_library_request",
+			"request_id": Uuid::new_v4(),
+			"library_id": id,
+			"library_name": "Taxes",
+			"requesting_device_id": device,
+			"requesting_device_name": "Visitor",
+			"requesting_device_slug": "visitor",
+			"requesting_device_os": "Linux",
+		}))
+		.unwrap()
+	};
+	let refused = |reply| match reply {
+		Ok(Message::Library(LibraryMessage::CreateSharedLibraryResponse {
+			success: false,
+			message: Some(message),
+			device_slug: None,
+			..
+		})) => message,
+		other => panic!("expected a refusal, got {other:?}"),
+	};
+	let message = refused(ask(offer()).await);
+	assert!(message.contains("\"off\""), "{message}");
+
 	choose(&f, id, "paired_devices").await;
 	assert_eq!(listed().await.len(), 2);
 	assert!(ask(state()).await.is_ok());
@@ -687,5 +718,85 @@ async fn paired_devices_do_not_learn_about_a_library_that_shares_nothing() {
 		Message::Library(LibraryMessage::RegisterDeviceResponse { success: true, .. })
 	));
 	assert_eq!(members().await, 2);
+
+	// While it is locked, nobody gets a second one with its ID and no password.
+	lock(&f.core, id).await;
+	assert_eq!(listed().await, [f.plain]);
+	let message = refused(ask(offer()).await);
+	assert!(message.contains("not open there"), "{message}");
+	let folders = std::fs::read_dir(f.dir.path().join("core/libraries")).unwrap();
+	assert_eq!(folders.count(), 2);
 	f.core.shutdown().await.unwrap();
+}
+
+async fn lock(core: &Arc<Core>, library: Uuid) {
+	tokio::time::timeout(
+		LIMIT,
+		RpcServer::execute_json_operation(
+			"action:libraries.lock.input",
+			None,
+			json!({ "library_id": library }),
+			core,
+		),
+	)
+	.await
+	.expect("the lock ends")
+	.unwrap();
+}
+
+/// A query that never returns its connection must not keep the library open.
+#[tokio::test]
+async fn a_read_that_holds_the_database_does_not_hold_off_the_lock() {
+	let f = fixture().await;
+	let pool = f.protected.db().conn().get_sqlite_connection_pool().clone();
+	let mut reading = pool.acquire().await.unwrap();
+	lock(&f.core, f.protected.id()).await;
+	assert!(pool.is_closed());
+	assert!(pool.acquire().await.is_err());
+	let error = rpc(
+		&f.core,
+		f.protected.id(),
+		"query:libraries.info",
+		json!(null),
+	)
+	.await
+	.unwrap_err();
+	assert!(error.contains("is locked"), "{error}");
+	// The read that was running ends normally.
+	sqlx::query("SELECT count(*) FROM devices")
+		.execute(&mut *reading)
+		.await
+		.unwrap();
+	drop(reading);
+	f.core.shutdown().await.unwrap();
+}
+
+/// The password lives in the library, so nothing may keep the library alive.
+#[tokio::test]
+async fn locking_lets_go_of_the_password() {
+	let Fixture {
+		dir,
+		core,
+		protected,
+		..
+	} = fixture().await;
+	let id = protected.id();
+	let library = Arc::downgrade(&protected);
+	let database = Arc::downgrade(protected.db());
+	drop(protected);
+	lock(&core, id).await;
+	let gone = tokio::time::timeout(Duration::from_secs(20), async {
+		while library.strong_count() + database.strong_count() > 0 {
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	})
+	.await;
+	assert!(
+		gone.is_ok(),
+		"still in use: {} library, {} database",
+		library.strong_count(),
+		database.strong_count()
+	);
+	core.shutdown().await.unwrap();
+	drop(dir);
 }

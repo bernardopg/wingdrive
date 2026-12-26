@@ -4,6 +4,7 @@ use super::{
 	device_messages::DeviceMessage, library_messages::LibraryMessage, ProtocolEvent,
 	ProtocolHandler,
 };
+use crate::library::LibraryError;
 use crate::service::network::{device::PairedPeer, utils, NetworkingError, Result};
 use crate::service::wingdrop::{self, WingdropMessage};
 use async_trait::async_trait;
@@ -671,11 +672,19 @@ impl MessagingProtocolHandler {
 					}
 					Err(e) => {
 						tracing::error!("Failed to create library: {}", e);
+						// The path of the folder is not for the other device.
+						let message = match e {
+							LibraryError::AlreadyExists(_) => {
+								"The other device has this library, but it is not open there"
+									.to_string()
+							}
+							other => other.to_string(),
+						};
 						let response =
 							Message::Library(LibraryMessage::CreateSharedLibraryResponse {
 								request_id,
 								success: false,
-								message: Some(e.to_string()),
+								message: Some(message),
 								device_slug: None,
 							});
 						serde_json::to_vec(&response).map_err(|e| NetworkingError::Serialization(e))

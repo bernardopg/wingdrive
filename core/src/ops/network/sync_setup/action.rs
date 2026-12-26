@@ -67,15 +67,13 @@ impl CoreAction for LibrarySyncSetupAction {
 				message: "Local library not found".to_string(),
 			})?;
 
-		// Both sharing and joining register the devices with each other and sync.
-		local_library
-			.sharing_gate()
-			.check(ShareTarget::PairedDevice)
-			.await?;
-
 		// Execute based on action type
 		match &self.input.action {
 			LibrarySyncAction::ShareLocalLibrary { library_name } => {
+				local_library
+					.sharing_gate()
+					.check(ShareTarget::PairedDevice)
+					.await?;
 				self.execute_share_local(context.clone(), &local_library, library_name.clone())
 					.await
 			}
