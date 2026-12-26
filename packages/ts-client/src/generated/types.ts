@@ -4494,7 +4494,7 @@ export type SearchSnapshot = {
 };
 
 export type SearchSourcesInput = {
-	/**  Words to find. Every word must match, as a prefix; FTS5 syntax is searched as text. */
+	/**  Words to find. Every word must match, by its stem or as a prefix; FTS5 syntax is searched as text. */
 	query: string,
 	/**  Search one source only. */
 	source_id?: string | null,
@@ -4505,6 +4505,11 @@ export type SearchSourcesInput = {
 export type SearchSourcesOutput = {
 	/**  Best match first, across every searched source. */
 	hits: SourceSearchHit[],
+	/**
+	 *  The sources the search asked, by name, those without a match included. Each source is one
+	 *  account or folder of its service, so this is the scope of the answer.
+	 */
+	sources: SearchedSource[],
 };
 
 export type SearchStartInput = {
@@ -4555,6 +4560,17 @@ export type SearchWorkspaceQuery = null;
 
 export type SearchWorkspaceRevision = {
 	revision: number,
+};
+
+/**  One source a search asked: what it found there and how current it is. */
+export type SearchedSource = {
+	source: SourceInfo,
+	/**  Items that match, including those past the search's limit. */
+	match_count: number,
+	/**  Items stored but not searchable yet, because the safety screening has not read them. */
+	pending_count: number,
+	/**  The source could not be searched, so its matches are missing. */
+	failed: boolean,
 };
 
 export type SerializablePairingState = "Idle" | "GeneratingCode" | "Broadcasting" | "Scanning" | "WaitingForConnection" | "Connecting" | "Authenticating" | "ExchangingKeys" | "AwaitingConfirmation" | "EstablishingSession" | "ChallengeReceived" | "ResponsePending" | "ResponseSent" | "Completed" | { Failed: {
@@ -4690,10 +4706,12 @@ export type SourceInfo = {
 	adapter_id: string,
 	/**  Number of items */
 	item_count: number,
-	/**  Last sync timestamp */
+	/**  When the last sync that finished without an error ended; a failed one does not move it */
 	last_synced?: string | null,
-	/**  Current status */
+	/**  `idle`, `syncing`, or `error` when the last sync failed or was interrupted */
 	status: string,
+	/**  The last sync failed or none ever finished, so changes may be missing */
+	stale: boolean,
 };
 
 export type SourceItem = {
@@ -6630,8 +6648,8 @@ export type LibraryQuery =
   |  { type: 'config.library.get'; input: GetLibraryConfigQueryInput; output: LibrarySettingsOutput }
   |  { type: 'devices.list'; input: ListLibraryDevicesInput; output: Device[] }
   |  { type: 'files.alternate_instances'; input: AlternateInstancesInput; output: AlternateInstancesOutput }
-  |  { type: 'files.by_id'; input: FileByIdQuery; output: File }
-  |  { type: 'files.by_path'; input: FileByPathQuery; output: File }
+  |  { type: 'files.by_id'; input: FileByIdQuery; output: File | null }
+  |  { type: 'files.by_path'; input: FileByPathQuery; output: File | null }
   |  { type: 'files.by_tag'; input: GetFilesByTagInput; output: GetFilesByTagOutput }
   |  { type: 'files.checksum'; input: FileChecksumInput; output: FileChecksumOutput }
   |  { type: 'files.cloud_edit.list'; input: CloudEditListInput; output: CloudEditSessionInfo[] }
@@ -6655,7 +6673,7 @@ export type LibraryQuery =
   |  { type: 'integrations.microsoft.client'; input: MicrosoftClientInfoInput; output: OAuthClientsInfo }
   |  { type: 'jobs.active'; input: ActiveJobsInput; output: ActiveJobsOutput }
   |  { type: 'jobs.get_copy_metadata'; input: CopyMetadataQueryInput; output: CopyMetadataOutput }
-  |  { type: 'jobs.info'; input: JobInfoQueryInput; output: JobInfoOutput }
+  |  { type: 'jobs.info'; input: JobInfoQueryInput; output: JobInfoOutput | null }
   |  { type: 'jobs.list'; input: JobListInput; output: JobListOutput }
   |  { type: 'libraries.info'; input: LibraryInfoQueryInput; output: Library }
   |  { type: 'locations.getServiceSettings'; input: LocationServicesInput; output: RecoveryStatus }
@@ -6669,7 +6687,7 @@ export type LibraryQuery =
   |  { type: 'search.workspace'; input: SearchWorkspaceQuery; output: SearchWorkspace }
   |  { type: 'sources.config'; input: GetSourceConfigInput; output: SourceConfig }
   |  { type: 'sources.get'; input: GetSourceInput; output: SourceInfo }
-  |  { type: 'sources.get_item'; input: GetSourceItemInput; output: SourceItem }
+  |  { type: 'sources.get_item'; input: GetSourceItemInput; output: SourceItem | null }
   |  { type: 'sources.list'; input: ListSourcesInput; output: SourceInfo[] }
   |  { type: 'sources.list_items'; input: ListSourceItemsInput; output: SourceItem[] }
   |  { type: 'sources.search'; input: SearchSourcesInput; output: SearchSourcesOutput }

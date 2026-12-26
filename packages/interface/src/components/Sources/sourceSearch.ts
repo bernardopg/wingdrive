@@ -1,4 +1,4 @@
-import type { SourceSearchHit } from "@wingdrive/ts-client";
+import type { SearchedSource, SearchSourcesOutput, SourceSearchHit } from "@wingdrive/ts-client";
 
 /** U+0002 and U+0003 wrap each matched term in a hit's snippet (see `sources.search`). */
 const MATCH_START = "\u0002";
@@ -29,38 +29,46 @@ export function splitSnippet(snippet: string): SnippetPart[] {
 
 /** Hits of one source, in the order the search ranked them. */
 export interface SourceHitGroup {
-	sourceId: string;
-	sourceName: string;
-	adapterId: string;
-	dataType: string;
+	searched: SearchedSource;
 	hits: SourceSearchHit[];
-	/** Hits of this source left out of `hits` by the per-source cap. */
+	/** Matches of this source left out of `hits`, by the per-source cap or the search's limit. */
 	hidden: number;
 }
 
 /**
  * Groups hits by source. Sources keep the rank of their best hit, so the source with the best
- * match comes first, and each shows at most `perSource` hits.
+ * match comes first, and each shows at most `perSource` hits. A source whose matches all fell
+ * past the search's limit comes last, with its count only.
  */
-export function groupHitsBySource(hits: readonly SourceSearchHit[], perSource: number): SourceHitGroup[] {
-	const groups = new Map<string, SourceHitGroup>();
-	for (const hit of hits) {
-		let group = groups.get(hit.source_id);
-		if (!group) {
-			group = {
-				sourceId: hit.source_id,
-				sourceName: hit.source_name,
-				adapterId: hit.adapter_id,
-				dataType: hit.data_type,
-				hits: [],
-				hidden: 0,
-			};
-			groups.set(hit.source_id, group);
-		}
-		if (group.hits.length < perSource) group.hits.push(hit);
-		else group.hidden += 1;
-	}
-	return [...groups.values()];
+export function groupHitsBySource(
+	{ hits, sources }: SearchSourcesOutput,
+	perSource: number,
+): SourceHitGroup[] {
+	const best = (searched: SearchedSource) => {
+		const index = hits.findIndex((hit) => hit.source_id === searched.source.id);
+		return index < 0 ? hits.length : index;
+	};
+	return sources
+		.filter((searched) => searched.match_count > 0)
+		.sort((a, b) => best(a) - best(b))
+		.map((searched) => {
+			const shown = hits
+				.filter((hit) => hit.source_id === searched.source.id)
+				.slice(0, perSource);
+			return { searched, hits: shown, hidden: searched.match_count - shown.length };
+		});
+}
+
+/** Items that match in every searched source, shown or not. */
+export function countMatches({ sources }: SearchSourcesOutput): number {
+	return sources.reduce((sum, searched) => sum + searched.match_count, 0);
+}
+
+/** Sources without a match that may have one the search cannot know about. */
+export function incompleteSources({ sources }: SearchSourcesOutput): SearchedSource[] {
+	return sources.filter(
+		(searched) => searched.match_count === 0 && (searched.failed || searched.source.stale),
+	);
 }
 
 /** Where a source opens with `query` searched and, when given, one item selected. */

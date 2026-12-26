@@ -685,6 +685,11 @@
 	},
 	"sourceResults": {
 		"title": "Matches in your sources",
+		"inLibrary_one": "{{count}} match in your sources. Search the library to see it",
+		"inLibrary_other": "{{count}} matches in your sources. Search the library to see them",
+		"pending_one": "{{count}} item is not searchable yet",
+		"pending_other": "{{count}} items are not searchable yet",
+		"incomplete": "Newer items may be missing from {{names}}",
 		"heading_one": "{{count}} match in your sources",
 		"heading_other": "{{count}} matches in your sources",
 		"openSource": "Open source",

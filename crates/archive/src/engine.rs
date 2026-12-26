@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::registry::{NewSource, Registry, SourceInfo};
 use crate::safety::{SafetyModel, SafetyPolicy, TrustTier, SAFETY_MODEL_VERSION};
 use crate::search::router::SearchRouter;
-use crate::search::{SearchFilter, SearchResult};
+use crate::search::{SearchFilter, SearchOutcome};
 use crate::source::SourceManager;
 
 /// Configuration for initializing the engine.
@@ -88,7 +88,7 @@ impl Engine {
 		std::fs::create_dir_all(&adapters_dir)?;
 		Self::load_script_adapters(&adapters_dir, &adapters)?;
 
-		Ok(Self {
+		let engine = Self {
 			config,
 			registry,
 			sources,
@@ -96,7 +96,46 @@ impl Engine {
 			search,
 			embedding,
 			safety,
-		})
+		};
+		engine.fail_interrupted_syncs().await?;
+		Ok(engine)
+	}
+
+	/// Mark the syncs a restart cut short as failed.
+	///
+	/// No sync can be running before the engine exists, so a source still marked as syncing lost
+	/// its sync with the previous process and would otherwise wait forever.
+	async fn fail_interrupted_syncs(&self) -> Result<()> {
+		for source in self.registry.list_sources().await? {
+			if source.status == "syncing" {
+				tracing::warn!(source_id = %source.id, "the last sync was interrupted");
+				self.record_failed_sync(&source.id).await?;
+			}
+		}
+		Ok(())
+	}
+
+	/// Mark a source's last sync as failed and count what it holds. `last_synced` keeps the time
+	/// of the last sync that finished.
+	async fn record_failed_sync(&self, source_id: &str) -> Result<()> {
+		let count = match self.sources.open(source_id).await {
+			Ok(db) => Self::count_records(&db).await.ok(),
+			Err(e) => {
+				tracing::warn!(source_id, error = %e, "cannot count the source's items");
+				None
+			}
+		};
+		self.registry
+			.update_source_status(source_id, "error", count, None)
+			.await
+	}
+
+	async fn count_records(db: &crate::db::SourceDb) -> Result<i64> {
+		let mut total = 0;
+		for model_name in db.schema().models.keys() {
+			total += db.count(model_name).await?;
+		}
+		Ok(total)
 	}
 
 	/// Load all script adapters from the adapters directory.
@@ -163,11 +202,7 @@ impl Engine {
 	}
 
 	/// Cross-source search.
-	pub async fn search(
-		&self,
-		query: &str,
-		filter: Option<SearchFilter>,
-	) -> Result<Vec<SearchResult>> {
+	pub async fn search(&self, query: &str, filter: Option<SearchFilter>) -> Result<SearchOutcome> {
 		self.search.search(query, filter).await
 	}
 
@@ -253,8 +288,20 @@ impl Engine {
 		source_id: &str,
 		secrets: serde_json::Map<String, serde_json::Value>,
 	) -> Result<SyncReport> {
-		// Get source info
 		let source_info = self.registry.get_source(source_id).await?;
+		let result = self.run_sync(&source_info, secrets).await;
+		if !matches!(&result, Ok(report) if report.error.is_none()) {
+			self.record_failed_sync(source_id).await?;
+		}
+		result
+	}
+
+	async fn run_sync(
+		&self,
+		source_info: &SourceInfo,
+		secrets: serde_json::Map<String, serde_json::Value>,
+	) -> Result<SyncReport> {
+		let source_id = source_info.id.as_str();
 
 		// Find adapter
 		let adapter = self
@@ -352,25 +399,9 @@ impl Engine {
 			}
 		}
 
-		// Update status based on result
-		let now = wing_time::now_rfc3339();
-		if report.error.is_some() {
-			self.registry
-				.update_source_status(
-					source_id,
-					"error",
-					Some(report.records_upserted as i64),
-					Some(&now),
-				)
-				.await?;
-		} else {
-			// Count total records
-			let schema = db.schema();
-			let mut total_count = 0i64;
-			for model_name in schema.models.keys() {
-				total_count += db.count(model_name).await.unwrap_or(0);
-			}
-
+		if report.error.is_none() {
+			let total_count = Self::count_records(&db).await?;
+			let now = wing_time::now_rfc3339();
 			self.registry
 				.update_source_status(source_id, "idle", Some(total_count), Some(&now))
 				.await?;

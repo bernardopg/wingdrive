@@ -196,7 +196,7 @@ jobs:
           target: ${{ env.RUST_TARGET }}
           cache-key: mobile
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-ndk@${{ env.CARGO_NDK_VERSION }}
       - name: Install the Android NDK
@@ -303,7 +303,7 @@ jobs:
         with:
           target: ${{ env.RUST_TARGET }}
           cache-key: mobile-release
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-ndk@${{ env.CARGO_NDK_VERSION }}
       - name: Install the Android NDK

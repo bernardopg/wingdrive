@@ -114,7 +114,7 @@ const adapter = (id) => async (page) => {
 };
 
 /** A GitHub source needs an account, so these pages get the answers of a sample one. */
-const GITHUB = { id: "7d2f1c1e-0000-4000-8000-000000000001", name: "GitHub (sam)", adapter_id: "github", data_type: "github", item_count: 48, last_synced: "2026-12-01T09:00:00+00:00", status: "idle" };
+const GITHUB = { id: "7d2f1c1e-0000-4000-8000-000000000001", name: "GitHub (sam)", adapter_id: "github", data_type: "github", item_count: 48, last_synced: "2026-12-01T09:00:00+00:00", status: "idle", stale: false };
 const ISSUES = [
 	["issue:24", "Show the garden album on the home page", "2026-11-29", "The home page lists the newest trip only. Add the garden album below it, with four photos and a link to the rest."],
 	["pull:23", "Read captions from the photo files", "2026-11-28", "Gallery now shows the caption that is stored in each photo. A photo without one shows its file name.\n\nTested with the Azores album, 12 photos."],
@@ -149,7 +149,8 @@ async function sampleGitHub(route) {
 		data_type: "github",
 		flagged: false,
 	}));
-	return answer({ hits: [...hits, ...real.hits] });
+	const github = { source: { ...GITHUB, last_synced: new Date().toISOString() }, match_count: hits.length, pending_count: 0, failed: false };
+	return answer({ hits: [...hits, ...real.hits], sources: [github, ...real.sources] });
 }
 /** The processor is the one of the computer that takes the picture. */
 async function hideProcessor(route) {

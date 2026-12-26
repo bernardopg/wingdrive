@@ -8,7 +8,6 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct GetSourceInput {
@@ -72,18 +71,7 @@ impl LibraryQuery for GetSourceQuery {
 				QueryError::Internal(format!("Source not found: {}", self.input.source_id))
 			})?;
 
-		let id = Uuid::parse_str(&source.id)
-			.map_err(|e| QueryError::Internal(format!("Invalid source ID: {e}")))?;
-
-		Ok(SourceInfo::new(
-			id,
-			source.name,
-			source.data_type,
-			source.adapter_id,
-			source.item_count,
-			source.last_synced,
-			source.status,
-		))
+		source.try_into()
 	}
 }
 

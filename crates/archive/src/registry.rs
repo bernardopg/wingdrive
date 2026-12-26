@@ -21,13 +21,27 @@ pub struct SourceInfo {
 	pub adapter_id: String,
 	pub config: serde_json::Value,
 	pub item_count: i64,
+	/// When the last sync that finished without an error ended.
 	pub last_synced: Option<String>,
+	/// `idle`, `syncing`, or `error` when the last sync failed or was interrupted.
 	pub status: String,
 	pub created_at: String,
 	pub trust_tier: TrustTier,
 	pub safety_mode: SafetyMode,
 	pub quarantine_threshold: u8,
 	pub flag_threshold: u8,
+}
+
+impl SourceInfo {
+	/// Whether the source may miss changes: its last sync failed, or none ever finished. A source
+	/// that is syncing for the first time is not stale, it is on its way.
+	pub fn is_stale(&self) -> bool {
+		match self.status.as_str() {
+			"error" => true,
+			"syncing" => false,
+			_ => self.last_synced.is_none(),
+		}
+	}
 }
 
 /// Info about a registered data type.
@@ -83,6 +97,22 @@ impl Registry {
 			"ALTER TABLE sources ADD COLUMN flag_threshold INTEGER NOT NULL DEFAULT 40",
 		] {
 			let _ = sqlx::query(alter).execute(&pool).await;
+		}
+
+		// Before version 1 a failed sync also moved `last_synced`, so on a source in error it is
+		// the time of a failure. The real one is not recorded; forget it.
+		let (version,): (i64,) = sqlx::query_as("PRAGMA user_version")
+			.fetch_one(&pool)
+			.await?;
+		if version < 1 {
+			let mut tx = pool.begin().await?;
+			sqlx::query("UPDATE sources SET last_synced = NULL WHERE status = 'error'")
+				.execute(&mut *tx)
+				.await?;
+			sqlx::query("PRAGMA user_version = 1")
+				.execute(&mut *tx)
+				.await?;
+			tx.commit().await?;
 		}
 
 		sqlx::query(
