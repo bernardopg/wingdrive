@@ -109,6 +109,10 @@ describe("Explorer screen", () => {
 		expect(alert).toHaveBeenLastCalledWith("Could not share this file", "report.pdf");
 
 		await screen.press("remote.pdf");
+		expect(alert).toHaveBeenLastCalledWith(
+			"remote.pdf",
+			"This file is on Workstation. Open it there, or send it to this phone with Wingdrop.",
+		);
 		await screen.longPress("remote.pdf");
 		expect(nativeModule.openFile).toHaveBeenCalledTimes(1);
 		expect(screen.text()).not.toContain("Move to Trash");

@@ -106,9 +106,7 @@ export function ExplorerScreen() {
 			return;
 		}
 		// Files of this phone open in the app the user picks; there is no built-in preview yet.
-		if (!fileActions.openIfLocal(file) && fileActions.hasActions(file)) {
-			fileActions.showActions(file);
-		}
+		fileActions.press(file);
 	};
 
 	return (

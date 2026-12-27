@@ -84,7 +84,13 @@ export function useFileActions() {
 		resourceType: "location",
 	});
 	const addLocation = useLibraryAction("locations.add", {
-		onError: showError,
+		onError: (error) =>
+			Alert.alert(
+				t("Could not add the location"),
+				/No volume found/.test(error.message)
+					? t("WingDrive did not find the storage that holds this folder. Open the app again and retry.")
+					: error.message,
+			),
 		onSuccess: (_output, input) => {
 			void queryClient.invalidateQueries({ queryKey: ["query:locations.list"] });
 			invalidateListings();
@@ -216,15 +222,25 @@ export function useFileActions() {
 		[actionsFor],
 	);
 
-	/** Opens a file of this phone in another app; false for folders and files elsewhere. */
-	const openIfLocal = useCallback(
+	/** A tap on a file: opens it, else offers its actions, else says which device has it. */
+	const press = useCallback(
 		(file: File) => {
 			const path = localPath(file.wing_path, currentDeviceSlug);
-			if (!path || file.kind === "Directory" || !WingMobileCore.canOpenFiles) return false;
-			openFile(file, path);
-			return true;
+			if (path && WingMobileCore.canOpenFiles) {
+				openFile(file, path);
+			} else if (hasActions(file)) {
+				setSelected(file);
+			} else if (!isVirtualFile(file) && currentDeviceSlug && "Physical" in file.wing_path) {
+				const { device_slug } = file.wing_path.Physical;
+				Alert.alert(
+					fileDisplayName(file),
+					t("This file is on {{device}}. Open it there, or send it to this phone with Wingdrop.", {
+						device: devices?.find((device) => device.slug === device_slug)?.name ?? device_slug,
+					}),
+				);
+			}
 		},
-		[currentDeviceSlug, openFile],
+		[currentDeviceSlug, devices, hasActions, openFile, t],
 	);
 
 	/** Whether a folder can receive a new folder: only folders on this phone. */
@@ -321,7 +337,7 @@ export function useFileActions() {
 		paste,
 		hasActions,
 		showActions: setSelected,
-		openIfLocal,
+		press,
 		canCreateIn,
 		canAddLocation,
 		addAsLocation,

@@ -541,5 +541,10 @@
 	"Last sync failed. Last good sync: {{when}}": "A última sincronização falhou. Última concluída: {{when}}",
 	"No successful sync yet": "Nenhuma sincronização concluída ainda",
 	"Items not searchable yet: {{count}}": "Itens que ainda não aparecem na pesquisa: {{count}}",
-	"No files match": "Nenhum arquivo corresponde"
+	"No files match": "Nenhum arquivo corresponde",
+	"Close": "Fechar",
+	"Could not add the location": "Não foi possível adicionar o local",
+	"WingDrive did not find the storage that holds this folder. Open the app again and retry.": "O WingDrive não encontrou o armazenamento desta pasta. Abra o app de novo e tente outra vez.",
+	"This file is on {{device}}. Open it there, or send it to this phone with Wingdrop.": "Este arquivo está em {{device}}. Abra-o lá ou envie-o para este celular com o Wingdrop.",
+	"Sending {{name}} failed": "Falha ao enviar {{name}}"
 }

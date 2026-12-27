@@ -21,7 +21,7 @@ export function WingdropNotice({
 	const insets = useSafeAreaInsets();
 	const message = t(notice.key, { ...notice.values });
 	// Fixed reasons of the core have a translation; anything else is shown as it came.
-	const detail = notice.detail && t(notice.detail);
+	const detail = notice.detail && t(notice.detail.key, { ...notice.detail.values });
 	const spoken = detail ? `${message}. ${detail}` : message;
 
 	useEffect(() => {

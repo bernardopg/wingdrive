@@ -113,22 +113,22 @@ export function AppearanceScreen() {
 			disabled={busy}
 			onPress={() => select(theme)}
 			trailing={
-				<View className="flex-row items-center gap-2">
-					{onDelete && (
-						<Pressable
-							accessibilityRole="button"
-							accessibilityLabel={t("Delete {{name}}", { name: label })}
-							disabled={busy}
-							onPress={onDelete}
-							className="min-h-[48px] min-w-[48px] items-center justify-center"
-						>
-							<Trash size={20} color={colors.symbol.DEFAULT} />
-						</Pressable>
-					)}
-					<View className="w-6">
-						{active === theme && <CheckCircle size={24} color={colors.link} weight="fill" />}
-					</View>
+				<View className="w-6">
+					{active === theme && <CheckCircle size={24} color={colors.link} weight="fill" />}
 				</View>
+			}
+			action={
+				onDelete && (
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={t("Delete {{name}}", { name: label })}
+						disabled={busy}
+						onPress={onDelete}
+						className="min-h-[48px] min-w-[48px] items-center justify-center"
+					>
+						<Trash size={20} color={colors.symbol.DEFAULT} />
+					</Pressable>
+				)
 			}
 		/>
 	);

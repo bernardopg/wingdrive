@@ -34,6 +34,14 @@ describe("Library switcher", () => {
 		expect(close).toHaveBeenCalledTimes(1);
 	});
 
+	test("lists libraries by name, whatever order the core answers in", async () => {
+		for (const data of [[receipts, photos], [photos, receipts]]) {
+			queries.set("libraries.list", { data });
+			await showLibraries();
+			expect(screen.text().indexOf("Photos")).toBeLessThan(screen.text().indexOf("Receipts"));
+		}
+	});
+
 	test("reports a failed library list and offers retry", async () => {
 		queries.set("libraries.list", { error: new Error("Library list unavailable") });
 		await showLibraries();
@@ -79,11 +87,11 @@ describe("Library switcher", () => {
 		queries.set("libraries.list", { data: [photos, receipts] });
 		useSidebarStore.getState().setCurrentLibrary(photos.id);
 		await showLibraries();
-		await screen.press("🗑");
+		await screen.press("Delete Receipts");
 		expect(alert.mock.lastCall?.[1]).toContain(receipts.name);
 		expect(mutateAsync).not.toHaveBeenCalled();
 		await screen.confirmAlert("Delete");
-		expect(mutateAsync).toHaveBeenLastCalledWith("libraries.delete", { library_id: receipts.id, delete_data: false });
+		expect(mutateAsync).toHaveBeenLastCalledWith("libraries.delete", { library_id: receipts.id, delete_data: true });
 		expect(refetch).toHaveBeenCalledTimes(1);
 		expect(setCurrentLibrary).not.toHaveBeenCalled();
 		expect(useSidebarStore.getState().currentLibraryId).toBe(photos.id);

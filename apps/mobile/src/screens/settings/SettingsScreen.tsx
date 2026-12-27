@@ -170,6 +170,8 @@ export function SettingsScreen() {
 	return (
 		<ScrollView
 			className="flex-1 bg-app"
+			// Also covers the prompts below: "Save" would only close the keyboard.
+			keyboardShouldPersistTaps="handled"
 			contentContainerStyle={{
 				paddingTop: insets.top + 16,
 				paddingBottom: insets.bottom + 100,

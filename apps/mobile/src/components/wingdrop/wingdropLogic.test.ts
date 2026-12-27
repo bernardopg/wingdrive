@@ -61,7 +61,7 @@ describe("received offers", () => {
 		expect(changed.map(({ severity, key, detail }) => ({ severity, key, detail }))).toEqual([
 			{ severity: "ok", key: "Received {{count}} files from {{name}}", detail: undefined },
 			{ severity: "warning", key: "The offer from {{name}} expired", detail: undefined },
-			{ severity: "warning", key: "The transfer from {{name}} was cancelled", detail: "Cancelled by the sending device" },
+			{ severity: "warning", key: "The transfer from {{name}} was cancelled", detail: { key: "Cancelled by the sending device" } },
 			{ severity: "ok", key: "Receiving 1 file from {{name}}", detail: undefined },
 		]);
 	});
@@ -84,7 +84,7 @@ describe("sends", () => {
 		expect(sendNotice("j", desk, { status: "failed", error: "Desk declined the files" }))
 			.toMatchObject({ severity: "warning", key: "{{name}} declined the files" });
 		expect(sendNotice("j", desk, { status: "failed", error: "Disk error" }))
-			.toMatchObject({ severity: "error", key: "Could not send to {{name}}", detail: "Disk error" });
+			.toMatchObject({ severity: "error", key: "Could not send to {{name}}", detail: { key: "Disk error" } });
 	});
 });
 
@@ -161,6 +161,8 @@ test("the history says how a drop ended, seen from this phone", () => {
 		"The sending device stopped responding", "error",
 	]);
 	expect(received({ result: "failed" })).toEqual(["Not every file arrived", "error"]);
+	expect(historyEnd(endedDrop("a", { direction: "received", result: "failed", reason: "Sending a b.txt failed" })).detail)
+		.toEqual({ key: "Sending {{name}} failed", values: { name: "a b.txt" } });
 });
 
 describe("transfer rows", () => {

@@ -33,14 +33,12 @@ const WING = "the colors offered for a new wing";
  * (`docs/react/ui/colors.mdx`) in new code, as a class or from `useColors()`.
  */
 const ALLOWED: Record<string, [reason: string, count: number]> = {
-	"components/ActionsSheet.tsx": [SCRIM, 1],
+	"components/Backdrop.tsx": [SCRIM, 1],
 	"components/GlassContextMenu.tsx": [SCRIM, 1],
 	"components/LibrarySwitcherPanel.tsx": [SCRIM, 1],
 	"components/PairingPanel.tsx": [CAMERA, 5],
-	"components/RenameDialog.tsx": [SCRIM, 1],
 	"components/wingdrop/WingdropOfferSheet.tsx": [SCRIM, 1],
 	"screens/browse/BrowseScreen.tsx": [WING, 6],
-	"screens/overview/components/DevicePanel.tsx": [SCRIM, 1],
 };
 
 const sources: Record<string, string> = {};

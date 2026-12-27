@@ -123,6 +123,8 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 			/>
 				{currentValue.length > 0 && editable && (
 					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={t("Clear")}
 						onPress={handleClear}
 						className="p-1 -mr-1"
 						hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -133,10 +135,16 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 			</View>
 		);
 
+		// A field to type in is not a button, which would hide it and its clear button from VoiceOver.
+		const Frame = editable ? View : Pressable;
+		const press = editable
+			? {}
+			: { onPress: handlePress, accessibilityRole: "button" as const, accessibilityLabel: t("Search library") };
+
 		if (isLiquidGlassSupported) {
 			return (
-				<Pressable
-					onPress={editable ? undefined : handlePress}
+				<Frame
+					{...press}
 					className={className}
 					style={{ opacity: 1 }}
 				>
@@ -152,14 +160,14 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 					>
 						{content}
 					</LiquidGlassView>
-				</Pressable>
+				</Frame>
 			);
 		}
 
 		// Fallback for older iOS and Android
 		return (
-			<Pressable
-				onPress={editable ? undefined : handlePress}
+			<Frame
+				{...press}
 				className={`overflow-hidden ${className || ""}`}
 				style={{
 					height: 48,
@@ -179,7 +187,7 @@ export const GlassSearchBar = forwardRef<TextInputInstance, GlassSearchBarProps>
 					<View className="absolute inset-0 bg-app-box/20" />
 					{content}
 				</BlurView>
-			</Pressable>
+			</Frame>
 		);
 	},
 );

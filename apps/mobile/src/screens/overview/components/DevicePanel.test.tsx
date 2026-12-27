@@ -1,5 +1,5 @@
 import { act } from "react";
-import { describe, expect, mock, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { Device, Event, Location, Volume } from "@wingdrive/ts-client";
 import { router, screen } from "../../../__fixtures__/screenTest";
 import { registerScreenTest,
@@ -77,10 +77,9 @@ describe("device storage panel", () => {
 		expect(screen.text()).toContain("No volumes");
 	});
 
-	test("groups visible storage by device and toggles physical location selection", async () => {
+	test("groups visible storage by device and opens a location in the Explorer", async () => {
 		storage();
-		const select = mock<(location: Partial<Location> | null) => void>();
-		await screen.render(<DevicePanel onLocationSelect={select} />);
+		await screen.render(<DevicePanel />);
 		for (const text of ["Test phone", "1 volume • Disconnected", "Test CPU", "8C",
 			"2.0 GB", "Camera media", "3 files", "512.0 MB free"]) {
 			expect(screen.text()).toContain(text);
@@ -88,9 +87,10 @@ describe("device storage panel", () => {
 		expect(screen.text()).not.toContain("System partition");
 
 		await screen.press("Camera roll");
-		expect(select).toHaveBeenLastCalledWith(camera);
-		await screen.press("Camera roll");
-		expect(select).toHaveBeenLastCalledWith(null);
+		expect(router.push).toHaveBeenLastCalledWith({
+			pathname: "/explorer",
+			params: { type: "path", path: JSON.stringify(camera.wing_path), title: "Camera roll" },
+		});
 	});
 
 	test("shows the disk type that the user chose instead of the detected one", async () => {

@@ -1,6 +1,6 @@
 import { LocalizedText as Text } from "../i18n/LocalizedText";
-import React, { useState, useEffect } from "react";
-import { View, Modal, Pressable, TextInput, ScrollView, ActivityIndicator, Alert } from "react-native";
+import React, { useRef, useState, useEffect } from "react";
+import { Keyboard, KeyboardAvoidingView, View, Modal, Pressable, TextInput, ScrollView, type ScrollViewInstance, ActivityIndicator, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "./PairingCamera";
 import QRCode from "react-native-qrcode-svg";
@@ -27,6 +27,7 @@ export function PairingPanel({
   const [joinCode, setJoinCode] = useState("");
   const [joinNodeId, setJoinNodeId] = useState("");
   const [showScanner, setShowScanner] = useState(false);
+  const scroll = useRef<ScrollViewInstance>(null);
   const [permission, requestPermission] = useCameraPermissions();
 
   const generatePairing = useCoreAction("network.pair.generate");
@@ -48,6 +49,13 @@ export function PairingPanel({
 
     return () => clearInterval(interval);
   }, [isOpen, refetchStatus]);
+
+  // The keyboard takes half the screen, and "Join" is the last thing in the form.
+  useEffect(() => {
+    if (!isOpen || mode !== "join") return;
+    const shown = Keyboard.addListener("keyboardDidShow", () => scroll.current?.scrollToEnd());
+    return () => shown.remove();
+  }, [isOpen, mode]);
 
   const currentSession = pairingStatus?.sessions?.[0];
 
@@ -139,7 +147,7 @@ export function PairingPanel({
       transparent
       onRequestClose={handleClose}
     >
-      <View className="flex-1 bg-black/50">
+      <KeyboardAvoidingView behavior="padding" className="flex-1 bg-black/50">
         <View
           className="flex-1 bg-app-box rounded-t-3xl overflow-hidden"
           style={{ marginTop: insets.top + 40 }}
@@ -198,7 +206,9 @@ export function PairingPanel({
 
           {/* Content */}
           <ScrollView
+            ref={scroll}
             className="flex-1"
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               padding: 24,
               paddingBottom: insets.bottom + 24,
@@ -249,7 +259,7 @@ export function PairingPanel({
             )}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
