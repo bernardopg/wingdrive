@@ -3,6 +3,7 @@
 pub mod backfill;
 pub mod manager;
 pub mod nesting;
+pub(crate) mod relocate;
 
 use crate::{
 	domain::addressing::WingPath,

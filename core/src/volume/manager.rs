@@ -2042,14 +2042,15 @@ impl VolumeManager {
 	) -> VolumeResult<entities::volume::Model> {
 		let db = library.db().conn();
 
-		let mut active_model: entities::volume::ActiveModel = entities::volume::Entity::find()
+		let stored = entities::volume::Entity::find()
 			.filter(entities::volume::Column::DeviceId.eq(volume.device_id))
 			.filter(entities::volume::Column::Fingerprint.eq(fingerprint.0.clone()))
 			.one(db)
 			.await
 			.map_err(|e| VolumeError::Database(e.to_string()))?
-			.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?
-			.into();
+			.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?;
+		let mounted_before = stored.mount_point.clone();
+		let mut active_model: entities::volume::ActiveModel = stored.into();
 
 		active_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
 		active_model.is_online = Set(volume.is_mounted);
@@ -2072,6 +2073,9 @@ impl VolumeManager {
 		if model.device_id == self.device_id {
 			if let Err(e) = library.sync_model(&model, ChangeType::Update).await {
 				warn!("Failed to sync state of volume {}: {}", fingerprint, e);
+			}
+			if let Some(old) = mounted_before {
+				crate::location::relocate::follow_volume(library, &model, &old).await;
 			}
 		}
 
@@ -2661,9 +2665,14 @@ mod tests {
 		let old = |mount_point: &str| {
 			VolumeFingerprint::from_primary_volume(Path::new(mount_point), device_id).0
 		};
-		db.execute_unprepared("PRAGMA foreign_keys = OFF")
-			.await
-			.unwrap();
+		db.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, is_online, last_seen_at,
+				capabilities, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'00000000000000000000000000000001', 'one', 'one', 'linux', '[]', 1, '2026-12-27',
+				'{}', 1, '2026-12-27', '2026-12-27')",
+		)
+		.await
+		.unwrap();
 		for (id, mount_point) in [(1, "/Volumes/Photos"), (2, "/Volumes/Backup")] {
 			db.execute_unprepared(&format!(
 				"INSERT INTO volumes (id, uuid, device_id, fingerprint, tracked_at, last_seen_at,
