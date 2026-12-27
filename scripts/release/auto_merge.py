@@ -85,6 +85,32 @@ def changes_workflows(number):
     return True  # GitHub lists at most 3000 files, so the rest is unknown
 
 
+def dropped_by_github(number):
+    """True when GitHub itself turned auto-merge off, which it does when a push lands while it merges."""
+    owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
+    query = """query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          timelineItems(last: 1, itemTypes: [AUTO_MERGE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT]) {
+            nodes { ... on AutoMergeDisabledEvent { reasonCode } }
+          }
+        }
+      }
+    }"""
+    fields = ["-f", f"query={query}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]
+    result = subprocess.run(
+        ["gh", "api", "graphql", *fields],
+        env={**os.environ, "GH_TOKEN": os.environ["CHECK_TOKEN"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    pr = json.loads(result.stdout)["data"]["repository"]["pullRequest"]
+    return any(
+        node.get("reasonCode") == "not_mergeable" for node in pr["timelineItems"]["nodes"]
+    )
+
+
 def enable_auto_merge(number, sha, enabled_by):
     """Wingbot merges, except when the pull request changes workflows: its App may not write those."""
     wingbot = os.environ.get("WINGBOT_TOKEN")
@@ -149,7 +175,7 @@ def process(number, sha, continuation, pushed=False):
         if not continuation:
             enabled_by = (pr.get("auto_merge") or {}).get("enabled_by")
             # A push never turns on again what someone turned off to hold the pull request.
-            if enabled_by or not pushed:
+            if enabled_by or not pushed or dropped_by_github(number):
                 enable_auto_merge(number, sha, enabled_by)
         return
     # GitHub includes every open layer below the requested PR. Only the bottom
