@@ -64,8 +64,9 @@ impl WingdropFolder {
 /// Folder that receives drops: the one in the settings, else the one of
 /// [`FOLDER_VARIABLE`], else the system's default.
 ///
-/// Mobile apps may only write inside their container, so the default there is
-/// a folder next to the core's data. Elsewhere it is Downloads. The bare home
+/// Mobile apps may only write inside their container. On iOS the default is a
+/// folder in Documents, which the Files app and the Explorer show; on Android
+/// it is next to the core's data. Elsewhere it is Downloads. The bare home
 /// folder is never the default: programs run files with well-known names
 /// there, and a new `.profile` would not even overwrite anything.
 pub fn destination_root(configured: Option<&Path>, data_dir: &Path) -> PathBuf {
@@ -77,12 +78,42 @@ fn choose(configured: Option<&Path>, data_dir: &Path) -> (PathBuf, WingdropFolde
 	if let Some(chosen) = chosen(configured, variable.map(PathBuf::from)) {
 		return chosen;
 	}
-	let default = if cfg!(any(target_os = "ios", target_os = "android")) {
+	let default = if cfg!(target_os = "ios") {
+		ios_root(data_dir)
+	} else if cfg!(target_os = "android") {
 		data_dir.join("Wingdrop")
 	} else {
 		default_root(dirs::download_dir(), dirs::home_dir(), data_dir)
 	};
 	(default, WingdropFolderSource::Default)
+}
+
+/// `Documents` resolved, as the volume and the locations of an iPhone are.
+fn ios_root(data_dir: &Path) -> PathBuf {
+	dirs::document_dir()
+		.map(|documents| documents.canonicalize().unwrap_or(documents))
+		.unwrap_or_else(|| data_dir.to_path_buf())
+		.join("Wingdrop")
+}
+
+/// Moves what earlier versions received from the app's private data, where
+/// nobody could open it, to the folder in use now. A name already taken there
+/// keeps its old place.
+fn move_received(from: &Path, to: &Path) -> std::io::Result<()> {
+	if from == to || !from.is_dir() {
+		return Ok(());
+	}
+	std::fs::create_dir_all(to)?;
+	for entry in std::fs::read_dir(from)? {
+		let entry = entry?;
+		let target = to.join(entry.file_name());
+		if !target.try_exists()? {
+			std::fs::rename(entry.path(), target)?;
+		}
+	}
+	// Only an empty folder goes away.
+	let _ = std::fs::remove_dir(from);
+	Ok(())
 }
 
 fn chosen(
@@ -104,8 +135,18 @@ fn default_root(downloads: Option<PathBuf>, home: Option<PathBuf>, data_dir: &Pa
 /// Watches the folder that receives drops for as long as the core runs, and
 /// tells connected peers when its state changes.
 pub fn watch_destination(context: &Arc<CoreContext>) {
+	let data_dir = context.data_dir.clone();
 	let context = Arc::downgrade(context);
 	tokio::spawn(async move {
+		if cfg!(target_os = "ios") {
+			let moved = tokio::task::spawn_blocking(move || {
+				move_received(&data_dir.join("Wingdrop"), &ios_root(&data_dir))
+			})
+			.await;
+			if let Ok(Err(error)) = moved {
+				tracing::warn!("Could not move the received files to Documents: {error}");
+			}
+		}
 		let mut last = None;
 		loop {
 			// Gone with the core.
@@ -290,6 +331,28 @@ mod tests {
 			destination_root(Some(Path::new("/inbox")), data),
 			Path::new("/inbox")
 		);
+	}
+
+	#[test]
+	fn files_received_before_move_to_the_new_folder_without_replacing_any() {
+		let dir = tempfile::tempdir().unwrap();
+		let (old, new) = (dir.path().join("private"), dir.path().join("Documents"));
+		move_received(&old, &new).unwrap();
+		assert!(!new.exists());
+
+		std::fs::create_dir_all(old.join("folder")).unwrap();
+		std::fs::create_dir_all(&new).unwrap();
+		std::fs::write(old.join("folder/a.txt"), "a").unwrap();
+		std::fs::write(old.join("same.txt"), "old").unwrap();
+		std::fs::write(new.join("same.txt"), "new").unwrap();
+		move_received(&old, &new).unwrap();
+		assert_eq!(std::fs::read(new.join("folder/a.txt")).unwrap(), b"a");
+		assert_eq!(std::fs::read(new.join("same.txt")).unwrap(), b"new");
+		assert_eq!(std::fs::read(old.join("same.txt")).unwrap(), b"old");
+
+		std::fs::remove_file(new.join("same.txt")).unwrap();
+		move_received(&old, &new).unwrap();
+		assert!(!old.exists());
 	}
 
 	#[test]

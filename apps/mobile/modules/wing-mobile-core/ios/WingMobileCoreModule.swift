@@ -214,6 +214,14 @@ public class WingMobileCoreModule: Module {
             WingAlerts.shared.show(id: id, title: title, body: body, sound: sound) { promise.resolve($0) }
         }
 
+        Function("openFile") { (path: String, _: String?) -> Bool in
+            WingFiles.shared.open(path)
+        }
+
+        Function("shareFile") { (path: String, _: String?) -> Bool in
+            WingFiles.shared.share(path)
+        }
+
         Function("shutdown") {
             shutdown_core()
         }

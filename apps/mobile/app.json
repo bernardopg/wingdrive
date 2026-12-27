@@ -19,7 +19,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "UIFileSharingEnabled": true,
-        "LSSupportsOpeningDocumentsInPlace": true
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "NSLocalNetworkUsageDescription": "WingDrive finds your other devices on this network to pair, sync and send files directly."
       },
       "deploymentTarget": "18.0"
     },

@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "WingDrive uses the camera to read the pairing code of another device.";
+"NSLocalNetworkUsageDescription" = "WingDrive finds your other devices on this network to pair, sync and send files directly.";
