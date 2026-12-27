@@ -433,6 +433,7 @@ function JoinMode({
       {/* QR Scanner Button */}
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={t("Scan QR Code")}
         onPress={onOpenScanner}
         disabled={isLoading || !!state}
         className={`flex-row items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed ${
@@ -465,6 +466,10 @@ function JoinMode({
         <TextInput
           value={joinCode}
           onChangeText={setJoinCode}
+          // The words are English, and a keyboard in another language would correct them.
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
           placeholder={t("brave-lion-sunset-river-eagle-mountain...")}
           placeholderTextColor={colors.ink.faint}
           editable={!isLoading && !state}
@@ -486,6 +491,9 @@ function JoinMode({
         <TextInput
           value={joinNodeId}
           onChangeText={setJoinNodeId}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
           placeholder={t("For cross-network pairing")}
           placeholderTextColor={colors.ink.faint}
           editable={!isLoading && !state}

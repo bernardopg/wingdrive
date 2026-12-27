@@ -667,7 +667,7 @@ function VolumeBar({ volume }: VolumeBarProps) {
 
 					<Pressable
 						accessibilityRole="button"
-						accessibilityLabel={t("More actions for {{name}}", { name: volume.display_name || volume.name })}
+						accessibilityLabel={t("More actions for {{name}}", { name: t(volume.display_name || volume.name) })}
 						hitSlop={8}
 						onPress={() => setMenuVisible(true)}
 						className="px-1.5 py-1 active:bg-app-hover rounded-sm self-start"

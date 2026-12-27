@@ -468,6 +468,10 @@ function JoinMode({
           <textarea
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value)}
+            // The words are English, and a phone or browser in another language would correct them.
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             placeholder="brave-lion-sunset-river-eagle-mountain-forest-ocean-thunder-crystal-diamond-phoenix"
             rows={3}
             disabled={isLoading || !!state}
