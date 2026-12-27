@@ -3,6 +3,7 @@
 pub mod event_loop;
 pub mod liveness;
 pub mod reconnect;
+mod rendezvous;
 mod tailscale;
 
 use crate::config::app_config::NetworkTransport;
@@ -1223,20 +1224,39 @@ impl NetworkingService {
 		))
 	}
 
+	fn uses_relays(&self) -> bool {
+		matches!(
+			self.transport,
+			NetworkTransport::Auto | NetworkTransport::RelayOnly
+		)
+	}
+
 	/// Resolve through the lookups enabled on this endpoint.
 	async fn try_endpoint_discovery(
 		&self,
 		pairing_code: &crate::service::network::protocol::pairing::PairingCode,
 	) -> Result<EndpointId> {
-		let node_id = pairing_code.node_id().ok_or_else(|| {
-			NetworkingError::ConnectionFailed("Use a QR invitation with an endpoint ID".into())
-		})?;
 		let endpoint = self
 			.endpoint
 			.as_ref()
 			.ok_or(NetworkingError::ConnectionFailed(
 				"Networking not started".to_string(),
 			))?;
+		let node_id = match pairing_code.node_id() {
+			Some(node_id) => node_id,
+			None if self.uses_relays() => rendezvous::look_up(endpoint, pairing_code)
+				.await
+				.map_err(|e| {
+					NetworkingError::ConnectionFailed(format!(
+						"no device shows this code ({e}). Check the words, or scan the QR code"
+					))
+				})?,
+			None => {
+				return Err(NetworkingError::ConnectionFailed(
+					"Use a QR invitation with an endpoint ID".into(),
+				))
+			}
+		};
 
 		let conn = tokio::time::timeout(
 			tokio::time::Duration::from_secs(30),
@@ -1349,6 +1369,15 @@ impl NetworkingService {
 			_ => false,
 		};
 		if reaches_relay {
+			let published = tokio::time::timeout(
+				RELAY_WAIT_FOR_CODE,
+				rendezvous::publish(endpoint, &pairing_code),
+			);
+			if !matches!(published.await, Ok(Ok(()))) {
+				self.logger
+					.warn("The words alone work on the local network only; the QR code works everywhere")
+					.await;
+			}
 			// Allow the DNS publication to propagate before returning the invitation.
 			tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 		} else if matches!(self.transport, NetworkTransport::Auto) {
@@ -1427,12 +1456,10 @@ impl NetworkingService {
 		) || force_relay
 		{
 			self.try_endpoint_discovery(&pairing_code_clone).await
-		} else if self.transport == NetworkTransport::LocalOnly
-			|| pairing_code_clone.node_id().is_none()
-		{
+		} else if self.transport == NetworkTransport::LocalOnly {
 			self.try_mdns_discovery(session_id, false).await
 		} else {
-			// Normal mode with node_id: race mDNS and relay, but only fail if
+			// Normal mode: race mDNS and relay, but only fail if
 			// BOTH fail. `tokio::select!` resolves on the first completed branch
 			// including errors, which means a host that can't bind mDNS (e.g.
 			// where avahi owns :5353) would have its instant mDNS failure abort
