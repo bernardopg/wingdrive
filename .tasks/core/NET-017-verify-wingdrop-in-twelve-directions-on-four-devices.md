@@ -8,7 +8,7 @@ priority: High
 milestone: M10
 sprint: S09
 tags: [networking, wingdrop, testing, qa, devices]
-last_updated: 2026-12-22
+last_updated: 2026-12-27
 whitepaper: Section 4.5
 depends_on: [NET-009, NET-010, NET-011, NET-013, NET-015, MOB-022, MOB-023, MOB-027, DESK-107]
 ---
@@ -32,15 +32,15 @@ Prerequisites: [NET-009](NET-009-repair-pairings-that-only-one-device-remembers.
 |---|---|---|
 | Desktop to server | Passed | Pending |
 | Desktop to Android | Failed: no receiving UI | Pending |
-| Desktop to iPhone | Failed: no receiving UI | Pending |
+| Desktop to iPhone | Failed: no receiving UI | Passed on 3.19.0, prompted |
 | Server to desktop | Passed | Pending |
 | Server to Android | Failed: no receiving UI | Pending |
-| Server to iPhone | Failed: `Unknown device`, then waiting after pairing again | Pending |
+| Server to iPhone | Failed: `Unknown device`, then waiting after pairing again | Passed on 3.19.0, prompted |
 | Android to desktop | Not tested | Pending |
 | Android to server | Not tested | Pending |
 | Android to iPhone | Not tested | Pending |
-| iPhone to desktop | Not tested | Pending |
-| iPhone to server | Not tested | Pending |
+| iPhone to desktop | Not tested | Passed on 3.19.0, prompted |
+| iPhone to server | Not tested | Passed on 3.19.0, prompted |
 | iPhone to Android | Not tested | Pending |
 
 ### Mixed versions, 2026-12-22
@@ -51,6 +51,26 @@ The phone received both files with manual approval. The server offer was deferre
 exported through Explorer to the desktop for comparison. The server file needed an app restart to appear in Explorer.
 Both sends from Android used the document picker. The server accepted via the CLI and the desktop used its existing
 global preference. This run tests compatibility and does not close the single-build matrix.
+
+### iPhone, 2026-12-27, release 3.19.0
+
+iPhone XS with iOS 18.7.12, a Linux desktop and the Linux server, all on 3.19.0. The digest of every file that arrived matched. The
+photo and the server fixture were sent back from the received files in the app, and matched again.
+
+| Case | Result |
+|---|---|
+| Prompt while the app is open | Under 0.9 s, seen in the Explorer, in Portuguese |
+| Folder, accents and emoji in names | Passed |
+| 60 MB | 3.9 s after accepting |
+| Same name again | Passed: `lap-1 2.bin`, nothing overwritten |
+| Decline | Passed: exit code 3 |
+| App in background for 8 s | Passed: a system notification, and the offer when the app returns |
+| App in background for 45 s | No notification. The sender says "Reaching iPhone", the device still shows as connected, and the offer arrives when the app returns |
+| App closed and opened with an offer waiting | Passed |
+| Empty file | Failed: the drop ends as failed, see [NET-018](NET-018-send-empty-files-with-wingdrop.md) |
+
+Not tested with the iPhone: Android in both directions, a trusted sender, expiry, cancel by each side, a locked screen, a dropped
+Wi-Fi, a full disk and the photo picker. Opening a received file is in [MOB-032](../mobile/MOB-032-open-and-export-files-on-the-iphone.md).
 
 ## Technical design
 

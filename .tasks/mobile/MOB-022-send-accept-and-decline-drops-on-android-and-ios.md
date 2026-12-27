@@ -8,7 +8,7 @@ priority: High
 milestone: M10
 sprint: S08
 tags: [mobile, android, ios, wingdrop]
-last_updated: 2026-12-22
+last_updated: 2026-12-27
 whitepaper: Section 6.4
 depends_on: [NET-005]
 ---
@@ -32,6 +32,11 @@ Version 3.17.0 had no mobile prompt. In PR #776, the app subscribes at the navig
 supports the file picker, Explorer and device actions. The physical Android check covered a prompt, deferral, review,
 acceptance, refusal, sending and a round trip with matching bytes. See NET-017 for builds and remaining directions.
 A second arrival exposed a stale directory listing. The reproducer is in `.tasks/testing/BUGS.md`.
+
+On 2026-12-27 a real iPhone with 3.19.0 accepted and declined drops and sent files from the Explorer with matching digests (table in
+NET-017). The first criterion stays open: the accepted file does not reach the Files app
+([MOB-032](MOB-032-open-and-export-files-on-the-iphone.md)). The offer sheet is readable by assistive technology, the action sheets are
+not ([MOB-033](MOB-033-fix-what-the-iphone-check-found-in-the-screens.md)).
 
 ## Technical design
 
