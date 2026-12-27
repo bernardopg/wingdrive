@@ -56,6 +56,10 @@ async fn push(
 			total_bytes: data.len() as u64,
 		},
 	] {
+		// A sender has no chunk for an empty file.
+		if data.is_empty() && matches!(message, FileTransferMessage::FileChunk { .. }) {
+			continue;
+		}
 		let bytes = rmp_serde::to_vec(&message).unwrap();
 		frames.push(0);
 		frames.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -369,6 +373,29 @@ async fn push_stream_writes_the_file_and_returns_the_final_acknowledgment() {
 		handler.get_session(&id).unwrap().state,
 		TransferState::Completed
 	);
+}
+
+#[tokio::test]
+async fn an_empty_file_can_be_sent_and_offered() {
+	let root = tempfile::tempdir().unwrap();
+	let allowed = root.path().canonicalize().unwrap();
+	let destination = allowed.join("empty.txt");
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed]);
+	let (_, node, _registry_dir) = pair(&mut handler).await;
+
+	assert!(matches!(
+		push(&handler, node, &destination, b"", 0).await,
+		Some(FileTransferMessage::TransferFinalAck { .. })
+	));
+	assert_eq!(std::fs::metadata(&destination).unwrap().len(), 0);
+
+	let id = handler
+		.initiate_transfer(Uuid::new_v4(), destination, TransferMode::TrustedCopy)
+		.await
+		.unwrap();
+	let metadata = handler.get_session(&id).unwrap().file_metadata;
+	assert_eq!((metadata.size, metadata.checksum), (0, None));
 }
 
 #[tokio::test]

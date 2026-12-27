@@ -768,6 +768,12 @@ pub(crate) struct ReceiverRefused {
 	pub(crate) message: String,
 }
 
+/// The file to send could not be read here, so trying the connection again
+/// cannot help.
+#[derive(Debug, thiserror::Error)]
+#[error("Could not read the file: {0}")]
+pub(crate) struct SourceUnreadable(pub(crate) String);
+
 /// Sends one local file to `destination_path` on a paired device, checking
 /// its hash end to end. `progress_callback` gets the bytes sent so far.
 ///
@@ -798,13 +804,14 @@ pub(crate) async fn push_file_to_device<'a>(
 		.await
 		.ok_or_else(|| anyhow::anyhow!("Networking service not available"))?;
 
-	let metadata = tokio::fs::metadata(local_path).await?;
+	let metadata = tokio::fs::metadata(local_path)
+		.await
+		.map_err(|e| SourceUnreadable(e.to_string()))?;
 	let file_size = metadata.len();
 
 	let checksum = calculate_file_checksum(local_path)
 		.await
-		.map(Some)
-		.map_err(|e| anyhow::anyhow!("Failed to calculate checksum: {}", e))?;
+		.map_err(|e| SourceUnreadable(e.to_string()))?;
 
 	info!(
 		"Initiating PUSH transfer: {} ({} bytes) -> device {}",
@@ -1408,8 +1415,9 @@ async fn verify_written_file(
 	Ok(())
 }
 
-async fn calculate_file_checksum(path: &Path) -> Result<String> {
-	crate::domain::content_identity::ContentHashGenerator::generate_content_hash(path)
+/// The content hash of a file; `None` when it is empty.
+async fn calculate_file_checksum(path: &Path) -> Result<Option<String>> {
+	crate::domain::content_identity::ContentHashGenerator::content_hash_unless_empty(path)
 		.await
 		.map_err(|e| anyhow::anyhow!("Failed to generate content hash: {}", e))
 }

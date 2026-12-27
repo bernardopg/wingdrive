@@ -866,7 +866,7 @@ impl FileTransferProtocolHandler {
 			modified: metadata.modified().ok(),
 			is_directory: metadata.is_dir(),
 			checksum: if self.config.verify_checksums {
-				Some(self.calculate_file_checksum(&file_path).await?)
+				self.calculate_file_checksum(&file_path).await?
 			} else {
 				None
 			},
@@ -931,9 +931,9 @@ impl FileTransferProtocolHandler {
 		}
 	}
 
-	/// Calculate file checksum using ContentHashGenerator
-	async fn calculate_file_checksum(&self, path: &PathBuf) -> Result<String> {
-		crate::domain::content_identity::ContentHashGenerator::generate_content_hash(path)
+	/// The content hash of a file; `None` when it is empty
+	async fn calculate_file_checksum(&self, path: &Path) -> Result<Option<String>> {
+		crate::domain::content_identity::ContentHashGenerator::content_hash_unless_empty(path)
 			.await
 			.map_err(|e| {
 				NetworkingError::file_system_error(format!(
@@ -1611,7 +1611,11 @@ impl FileTransferProtocolHandler {
 		let file_size = metadata.len();
 
 		// Calculate checksum
-		let checksum = self.calculate_file_checksum(&source_path).await.ok();
+		let checksum = self
+			.calculate_file_checksum(&source_path)
+			.await
+			.ok()
+			.flatten();
 
 		let file_metadata = FileMetadata {
 			name: source_path

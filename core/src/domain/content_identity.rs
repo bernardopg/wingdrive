@@ -153,6 +153,19 @@ impl ContentHashGenerator {
 		Self::generate_content_hash_with_backend(&backend, path, metadata.size).await
 	}
 
+	/// The content hash of a file, or `None` for an empty one.
+	///
+	/// An empty file has no content identity, but it can still be copied and sent.
+	pub async fn content_hash_unless_empty(
+		path: &std::path::Path,
+	) -> Result<Option<String>, ContentHashError> {
+		match Self::generate_content_hash(path).await {
+			Ok(hash) => Ok(Some(hash)),
+			Err(ContentHashError::EmptyFile) => Ok(None),
+			Err(error) => Err(error),
+		}
+	}
+
 	/// Hash every byte of a file, streaming, for the integrity tier.
 	///
 	/// The sampled tier groups candidates; this is what turns a candidate

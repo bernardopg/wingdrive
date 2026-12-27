@@ -19,7 +19,7 @@ use crate::domain::addressing::WingPath;
 use crate::infra::event::Event;
 use crate::infra::job::{generic_progress::GenericProgress, prelude::*};
 use crate::library::sharing::{self, ShareTarget, SharingDenied};
-use crate::ops::files::copy::strategy::{push_file_to_device, ReceiverRefused};
+use crate::ops::files::copy::strategy::{push_file_to_device, ReceiverRefused, SourceUnreadable};
 use crate::service::network::core::NetworkEvent;
 use crate::service::network::protocol::file_transfer::TransferErrorType;
 use crate::service::wingdrop::{
@@ -953,6 +953,7 @@ impl JobHandler for WingdropSendJob {
 				if !state.can_resume
 					|| refused.is_some() && !damaged
 					|| error.is::<SharingDenied>()
+					|| error.is::<SourceUnreadable>()
 					|| futile >= MAX_FUTILE_ATTEMPTS
 				{
 					return Err(self
