@@ -19,7 +19,10 @@ use uuid::Uuid;
 use wing_core::{
 	infra::daemon::rpc::RpcServer,
 	infra::daemon::types::{DaemonError, DaemonRequest, DaemonResponse},
-	infra::event::log_emitter::{set_global_log_bus, LogEventLayer},
+	infra::event::{
+		log_emitter::{set_global_log_bus, LogEventLayer},
+		Event,
+	},
 	Core,
 };
 
@@ -253,11 +256,11 @@ pub extern "C" fn spawn_core_event_listener(
 		loop {
 			let event = match event_subscriber.recv().await {
 				Ok(event) => event,
-				// A slow callback only misses events. Leaving the loop here would silence the app
-				// until it restarts.
+				// The first sync after pairing outruns this loop. The app cannot know what the
+				// missed events said, so it reads everything again, as the daemon's clients do.
 				Err(RecvError::Lagged(missed)) => {
 					warn!("Event listener fell behind and missed {} events", missed);
-					continue;
+					Event::Refresh
 				}
 				Err(RecvError::Closed) => break,
 			};
