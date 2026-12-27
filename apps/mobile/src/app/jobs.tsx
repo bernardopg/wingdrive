@@ -87,6 +87,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 				<View className="flex-row gap-2 mt-1">
 					{isRunning && (
 						<Pressable
+							accessibilityRole="button"
 							onPress={() => onPause(job.id)}
 							className="bg-app-dark-box rounded-lg px-4 py-2 flex-1"
 						>
@@ -97,6 +98,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 					)}
 					{isPaused && (
 						<Pressable
+							accessibilityRole="button"
 							onPress={() => onResume(job.id)}
 							className="bg-accent/20 rounded-lg px-4 py-2 flex-1"
 						>
@@ -106,6 +108,7 @@ function JobCard({ job, onPause, onResume, onCancel }: JobCardProps) {
 						</Pressable>
 					)}
 					<Pressable
+						accessibilityRole="button"
 						onPress={() => onCancel(job.id)}
 						className="bg-app-dark-box rounded-lg px-4 py-2"
 					>
@@ -129,6 +132,7 @@ export default function JobsScreen() {
 
 	const FilterButton = ({ type, label }: { type: JobFilter; label: string }) => (
 		<Pressable
+			accessibilityRole="button"
 			onPress={() => setFilter(type)}
 			className={`px-4 py-2 rounded-full ${
 				filter === type ? "bg-accent" : "bg-app-box"

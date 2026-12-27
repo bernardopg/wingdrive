@@ -37,7 +37,8 @@ export function RenameDialog({
 				<View className="w-full bg-app-box border border-app-line rounded-2xl p-5">
 					<Text className="text-ink text-lg font-semibold mb-4">{title}</Text>
 					<TextInput
-						value={value}
+						// Not `value`: writing it back dropped a letter of fast typing on iOS.
+						defaultValue={initialValue}
 						onChangeText={setValue}
 						autoFocus
 						selectTextOnFocus={selectUntil === undefined}

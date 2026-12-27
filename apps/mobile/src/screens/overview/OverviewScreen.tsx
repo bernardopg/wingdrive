@@ -387,6 +387,7 @@ export function OverviewScreen() {
 							icon={
 								<Text className="text-ink text-2xl leading-none">⋯</Text>
 							}
+							accessibilityLabel={t("Libraries")}
 							onPress={() => setShowLibrarySwitcher(true)}
 						/>
 					</Animated.View>
@@ -489,6 +490,7 @@ export function OverviewScreen() {
 							icon={
 								<Text className="text-ink text-2xl leading-none">⋯</Text>
 							}
+							accessibilityLabel={t("Libraries")}
 							onPress={() => setShowLibrarySwitcher(true)}
 						/>
 					</View>

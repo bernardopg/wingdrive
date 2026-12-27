@@ -191,6 +191,7 @@ export function ExplorerScreen() {
 						]}
 						trigger={
 							<GlassButton
+								accessibilityLabel={t("View options")}
 								icon={
 									<Text className="text-ink-dull" style={{ fontSize: 18 }}>
 										⋯

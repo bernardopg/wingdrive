@@ -132,6 +132,9 @@ export function LibrarySwitcherPanel({
 								</Text>
 							</View>
 							<Pressable
+								accessibilityRole="button"
+								accessibilityLabel={t("Close")}
+								hitSlop={8}
 								onPress={onClose}
 								className="p-2 active:bg-app-hover rounded-lg"
 							>
@@ -201,6 +204,7 @@ export function LibrarySwitcherPanel({
 						{/* Create Library Section */}
 						{!showCreateForm ? (
 							<Pressable
+								accessibilityRole="button"
 								onPress={() => setShowCreateForm(true)}
 								className="flex-row items-center justify-center gap-2 p-4 border-2 border-dashed border-accent rounded-lg bg-accent/5 active:bg-accent/10"
 							>
@@ -216,7 +220,7 @@ export function LibrarySwitcherPanel({
 										Library Name
 									</Text>
 									<TextInput
-										value={newLibraryName}
+										defaultValue={newLibraryName}
 										onChangeText={setNewLibraryName}
 										placeholder={t("My Photos")}
 										placeholderTextColor={colors.ink.faint}
@@ -227,6 +231,7 @@ export function LibrarySwitcherPanel({
 
 								<View className="flex-row gap-3">
 									<Pressable
+										accessibilityRole="button"
 										onPress={() => {
 											setShowCreateForm(false);
 											setNewLibraryName("");
@@ -238,6 +243,7 @@ export function LibrarySwitcherPanel({
 										</Text>
 									</Pressable>
 									<Pressable
+										accessibilityRole="button"
 										onPress={handleCreateLibrary}
 										disabled={
 											!newLibraryName.trim() ||

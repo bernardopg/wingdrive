@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { LocalizedText as Text } from "../i18n/LocalizedText";
 import type React from "react";
 import { View, Pressable } from "react-native";
@@ -17,6 +18,7 @@ interface ScopeButtonProps {
 function ScopeButton({ active, onPress, children }: ScopeButtonProps) {
 	return (
 		<Pressable
+			accessibilityRole="button"
 			onPress={onPress}
 			className={`px-3 py-1.5 rounded-md ${
 				active ? "bg-accent" : "bg-app-box/30"
@@ -40,6 +42,7 @@ interface SearchToolbarProps {
 }
 
 export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: SearchToolbarProps = {}) {
+	const { t } = useTranslation("common");
 	const colors = useColors();
 	const { scope, setSearchScope } = useSearchStore();
 
@@ -120,6 +123,7 @@ export function SearchToolbar({ viewMode, setViewMode, showScopes = true }: Sear
 					]}
 					trigger={
 						<GlassButton
+							accessibilityLabel={t("View options")}
 							icon={
 								<Text className="text-ink-dull" style={{ fontSize: 18 }}>
 									⋯

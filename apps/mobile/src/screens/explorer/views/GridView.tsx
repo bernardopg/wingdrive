@@ -53,6 +53,7 @@ function FileCard({
 
 	return (
 		<Pressable
+			accessibilityRole="button"
 			onPress={onPress}
 			onLongPress={onLongPress}
 			style={{ width: ITEM_WIDTH }}

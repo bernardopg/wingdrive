@@ -421,6 +421,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{!volume.is_tracked && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleTrack}
 								disabled={trackVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -437,6 +438,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{volume.is_tracked && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleUntrack}
 								disabled={untrackVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -455,6 +457,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{volume.is_mounted && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleIndex}
 								disabled={indexVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -471,6 +474,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{volume.is_mounted && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleSpeedTest}
 								disabled={speedTestVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -487,6 +491,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{isRemovable && volume.is_mounted && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleEject}
 								disabled={ejectVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -504,6 +509,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 						<View className="border-t border-app-line my-1" />
 
 						<Pressable
+							accessibilityRole="button"
 							onPress={onClose}
 							className="px-4 py-3 rounded-lg bg-app-box active:bg-app-hover"
 						>
@@ -660,6 +666,9 @@ function VolumeBar({ volume }: VolumeBarProps) {
 					</View>
 
 					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={t("More actions for {{name}}", { name: volume.display_name || volume.name })}
+						hitSlop={8}
 						onPress={() => setMenuVisible(true)}
 						className="px-1.5 py-1 active:bg-app-hover rounded-sm self-start"
 					>

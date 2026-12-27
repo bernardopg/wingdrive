@@ -22,6 +22,7 @@ function SidebarSection({
 	return (
 		<View className="mb-4">
 			<Pressable
+				accessibilityRole="button"
 				onPress={onToggle}
 				className="flex-row items-center justify-between py-2"
 			>
@@ -88,6 +89,7 @@ export function SidebarContent({ navigation }: DrawerContentComponentProps) {
 				libraries.length > 0 ? (
 					libraries.map((lib: any) => (
 						<Pressable
+							accessibilityRole="button"
 							key={lib.id}
 							onPress={() => handleSelectLibrary(lib.id)}
 							className={`py-2.5 px-3 rounded-md mb-1 ${
@@ -148,18 +150,21 @@ export function SidebarContent({ navigation }: DrawerContentComponentProps) {
 			{/* Quick Links */}
 			<View>
 				<Pressable
+					accessibilityRole="button"
 					onPress={() => navigateAndClose("OverviewTab")}
 					className="py-2.5 px-3 rounded-md mb-1"
 				>
 					<Text className="text-ink-dull">Overview</Text>
 				</Pressable>
 				<Pressable
+					accessibilityRole="button"
 					onPress={() => navigateAndClose("NetworkTab")}
 					className="py-2.5 px-3 rounded-md mb-1"
 				>
 					<Text className="text-ink-dull">Network</Text>
 				</Pressable>
 				<Pressable
+					accessibilityRole="button"
 					onPress={() => navigateAndClose("SettingsTab")}
 					className="py-2.5 px-3 rounded-md mb-1"
 				>

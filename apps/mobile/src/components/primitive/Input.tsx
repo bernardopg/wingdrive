@@ -86,6 +86,7 @@ export const PasswordInput = forwardRef<TextInputInstance, PasswordInputProps>(
 					{...props}
 				/>
 				<Pressable
+					accessibilityRole="button"
 					className="absolute right-4 top-0 bottom-0 justify-center"
 					onPress={() => setShowPassword((v) => !v)}
 					disabled={disabled ?? undefined}

@@ -43,6 +43,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 					<View className="flex-row gap-2">
 						{isRunning && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={() => onPause(job.id)}
 								className="bg-app-dark-box rounded-md px-2 py-1"
 							>
@@ -51,6 +52,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 						)}
 						{isPaused && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={() => onResume(job.id)}
 								className="bg-app-dark-box rounded-md px-2 py-1"
 							>
@@ -58,6 +60,7 @@ function JobCard({job, onPause, onResume, onCancel}: JobCardProps) {
 							</Pressable>
 						)}
 						<Pressable
+							accessibilityRole="button"
 							onPress={() => onCancel(job.id)}
 							className="bg-app-dark-box rounded-md px-2 py-1"
 						>
@@ -113,7 +116,7 @@ export function JobManagerPanel() {
 				</View>
 
 				{jobs.length > activeJobCount && (
-					<Pressable onPress={() => setShowAll(!showAll)}>
+					<Pressable accessibilityRole="button" onPress={() => setShowAll(!showAll)}>
 						<Text className="text-link text-xs font-medium">
 							{showAll ? 'Active Only' : 'Show All'}
 						</Text>

@@ -68,9 +68,10 @@ function Pressable({ children, className, disabled, onPress, onLongPress, access
 	);
 }
 
-function TextInput({ ref, value, placeholder, editable, onChangeText }: {
+function TextInput({ ref, value, defaultValue, placeholder, editable, onChangeText }: {
 	ref?: Ref<HTMLInputElement>;
 	value?: string;
+	defaultValue?: string;
 	placeholder?: string;
 	editable?: boolean;
 	onChangeText?: (text: string) => void;
@@ -79,7 +80,7 @@ function TextInput({ ref, value, placeholder, editable, onChangeText }: {
 	return (
 		<input
 			ref={ref}
-			value={value ?? ""}
+			{...(value === undefined ? { defaultValue } : { value })}
 			placeholder={placeholder}
 			disabled={editable === false}
 			onInput={(event) => onChangeText?.(event.currentTarget.value)}
