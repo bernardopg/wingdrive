@@ -40,6 +40,22 @@ async fn run(harness: &IndexingHarness, job: FileCopyJob) -> JobOutput {
 		.unwrap()
 }
 
+/// The reason of a job that did nothing but fail.
+async fn refused(harness: &IndexingHarness, job: FileCopyJob) -> String {
+	let result = harness
+		.library
+		.jobs()
+		.dispatch(job)
+		.await
+		.unwrap()
+		.wait()
+		.await;
+	match result {
+		Err(error) => error.to_string(),
+		Ok(output) => panic!("nothing was copied, but the job finished: {output:?}"),
+	}
+}
+
 /// (done, failed) for a copy or move output.
 fn counts(output: &JobOutput) -> (usize, usize) {
 	match output {
@@ -77,7 +93,7 @@ async fn copy_without_a_policy_keeps_a_file_that_appeared_after_the_check() {
 	write(&root.join("dest/report.txt"), "original").await;
 
 	for method in [CopyMethod::Streaming, CopyMethod::Atomic] {
-		let output = run(
+		let error = refused(
 			&harness,
 			copy_job(
 				&root.join("src/report.txt"),
@@ -89,7 +105,7 @@ async fn copy_without_a_policy_keeps_a_file_that_appeared_after_the_check() {
 			),
 		)
 		.await;
-		assert_eq!(counts(&output), (0, 1), "{method:?}: {output:?}");
+		assert!(error.contains("already exists"), "{method:?}: {error}");
 		assert_eq!(
 			fs::read_to_string(root.join("dest/report.txt"))
 				.await
@@ -166,13 +182,13 @@ async fn rename_onto_an_existing_file_fails_and_keeps_both() {
 	write(&root.join("draft.txt"), "draft").await;
 	write(&root.join("final.txt"), "final").await;
 
-	let output = run(
+	let error = refused(
 		&harness,
 		FileCopyJob::new_rename(WingPath::local(root.join("draft.txt")), "final.txt".into()),
 	)
 	.await;
 
-	assert_eq!(counts(&output).1, 1, "{output:?}");
+	assert!(error.contains("already exists"), "{error}");
 	assert_eq!(
 		fs::read_to_string(root.join("draft.txt")).await.unwrap(),
 		"draft"
@@ -195,13 +211,13 @@ async fn rename_onto_an_existing_folder_does_not_move_into_it() {
 	write(&root.join("notes.txt"), "notes").await;
 	write(&root.join("docs/readme.txt"), "readme").await;
 
-	let output = run(
+	let error = refused(
 		&harness,
 		FileCopyJob::new_rename(WingPath::local(root.join("notes.txt")), "docs".into()),
 	)
 	.await;
 
-	assert_eq!(counts(&output).1, 1, "{output:?}");
+	assert!(error.contains("already exists"), "{error}");
 	assert_eq!(
 		fs::read_to_string(root.join("notes.txt")).await.unwrap(),
 		"notes"
@@ -249,13 +265,13 @@ async fn renaming_a_link_to_its_target_name_keeps_the_target() {
 	write(&root.join("file.txt"), "data").await;
 	std::os::unix::fs::symlink("file.txt", root.join("link")).unwrap();
 
-	let output = run(
+	let error = refused(
 		&harness,
 		FileCopyJob::new_rename(WingPath::local(root.join("link")), "file.txt".into()),
 	)
 	.await;
 
-	assert_eq!(counts(&output).1, 1, "{output:?}");
+	assert!(error.contains("already exists"), "{error}");
 	assert_eq!(
 		fs::read_to_string(root.join("file.txt")).await.unwrap(),
 		"data"

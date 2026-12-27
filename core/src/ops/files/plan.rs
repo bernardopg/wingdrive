@@ -4,7 +4,8 @@
 //! read-only preflight (`files.preflight`) and the job compute the same answer:
 //!
 //! - where a source lands ([`final_destination`]);
-//! - what the conflict policy does when that place is taken ([`decide`]);
+//! - what the conflict policy does when that place is taken ([`decide`], and
+//!   `decide_on_any_device` for one on a paired device);
 //! - which free name a rename picks ([`next_free_name`]).
 //!
 //! Nothing here writes to the disk. The functions read metadata only, so a plan
@@ -21,8 +22,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::copy::action::FileConflictResolution;
-use crate::domain::addressing::WingPath;
+use super::copy::{action::FileConflictResolution, peer::taken};
+use crate::{domain::addressing::WingPath, library::Library};
 
 /// Most names [`next_free_name`] tries before giving up.
 const MAX_RENAME_ATTEMPTS: u32 = 1000;
@@ -100,8 +101,43 @@ pub async fn decide(
 	})
 }
 
-/// The first of `name (1).ext`, `name (2).ext`, ... that does not exist yet.
-pub async fn next_free_name(path: &Path) -> std::io::Result<PathBuf> {
+/// As [`decide`], also for a target on a paired device, which is asked. One
+/// that does not answer or cannot be asked plans a plain write: the copy
+/// itself then reports what is wrong with it.
+pub(crate) async fn decide_on_any_device(
+	library: &Library,
+	target: &WingPath,
+	policy: Option<FileConflictResolution>,
+) -> std::io::Result<PlanDecision> {
+	let Some((slug, path)) = target
+		.as_physical()
+		.filter(|_| target.as_local_path().is_none())
+	else {
+		return decide(target, policy).await;
+	};
+	match taken(library, slug, &[path]).await.as_deref() {
+		Some([true]) => {}
+		_ => return Ok(PlanDecision::Write),
+	}
+	Ok(match policy {
+		None => PlanDecision::Ask,
+		Some(FileConflictResolution::Overwrite) => PlanDecision::Overwrite,
+		Some(FileConflictResolution::Skip) => PlanDecision::Skip,
+		Some(FileConflictResolution::Abort) => PlanDecision::Abort,
+		Some(FileConflictResolution::AutoModifyName) => {
+			let names: Vec<PathBuf> = names_like(path)?.collect();
+			let paths: Vec<&Path> = names.iter().map(PathBuf::as_path).collect();
+			let free = taken(library, slug, &paths)
+				.await
+				.and_then(|taken| taken.iter().position(|taken| !taken))
+				.ok_or_else(no_free_name)?;
+			PlanDecision::Rename(names[free].clone())
+		}
+	})
+}
+
+/// `path` itself, then `name (1).ext`, `name (2).ext`, ...
+fn names_like(path: &Path) -> std::io::Result<impl Iterator<Item = PathBuf> + '_> {
 	let parent = path
 		.parent()
 		.ok_or_else(|| std::io::Error::other("Could not get parent directory"))?;
@@ -121,26 +157,31 @@ pub async fn next_free_name(path: &Path) -> std::io::Result<PathBuf> {
 			std::ffi::OsStr::from_encoded_bytes_unchecked(&file_name[split..]),
 		)
 	};
+	let numbered = (1..=MAX_RENAME_ATTEMPTS).map(move |counter| {
+		let mut name = stem.to_os_string();
+		name.push(format!(" ({counter})"));
+		name.push(extension);
+		parent.join(name)
+	});
+	Ok(std::iter::once(path.to_path_buf()).chain(numbered))
+}
 
-	let mut candidate = path.to_path_buf();
-	let mut counter = 1;
-	loop {
+fn no_free_name() -> std::io::Error {
+	std::io::Error::other(format!(
+		"Could not generate unique filename after {MAX_RENAME_ATTEMPTS} attempts"
+	))
+}
+
+/// The first of `name (1).ext`, `name (2).ext`, ... that does not exist yet.
+pub async fn next_free_name(path: &Path) -> std::io::Result<PathBuf> {
+	for candidate in names_like(path)? {
 		match tokio::fs::symlink_metadata(&candidate).await {
 			Ok(_) => {}
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
 			Err(error) => return Err(error),
 		}
-		if counter > MAX_RENAME_ATTEMPTS {
-			return Err(std::io::Error::other(format!(
-				"Could not generate unique filename after {MAX_RENAME_ATTEMPTS} attempts"
-			)));
-		}
-		let mut name = stem.to_os_string();
-		name.push(format!(" ({counter})"));
-		name.push(extension);
-		candidate = parent.join(name);
-		counter += 1;
 	}
+	Err(no_free_name())
 }
 
 #[cfg(test)]

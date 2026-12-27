@@ -58,9 +58,9 @@ export interface UseJobsOptions {
 	 */
 	onJobCompleted?: (jobId: string, jobType: string, output: JobOutput) => void;
 	/**
-	 * Callback when a job fails
+	 * Callback when a job fails, with the reason of the core
 	 */
-	onJobFailed?: (jobId: string) => void;
+	onJobFailed?: (jobId: string, jobType: string, error: string) => void;
 	/**
 	 * Callback when a job is cancelled
 	 */
@@ -186,7 +186,8 @@ export function useJobs(options: UseJobsOptions = {}): UseJobsReturn {
 							const { job_type, output } = event.JobCompleted;
 							callbacksRef.current.onJobCompleted?.(jobId, job_type, output);
 						} else if ('JobFailed' in event) {
-							callbacksRef.current.onJobFailed?.(jobId);
+							const { job_type, error } = event.JobFailed;
+							callbacksRef.current.onJobFailed?.(jobId, job_type, error);
 						} else if ('JobCancelled' in event) {
 							callbacksRef.current.onJobCancelled?.(jobId);
 						}

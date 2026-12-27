@@ -479,3 +479,125 @@ async fn pull_stream_reports_metadata_chunks_and_the_full_checksum() {
 	.await
 	.unwrap();
 }
+
+fn frame(message: &FileTransferMessage) -> Vec<u8> {
+	let bytes = rmp_serde::to_vec(message).unwrap();
+	let mut frame = vec![0];
+	frame.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+	frame.extend_from_slice(&bytes);
+	frame
+}
+
+#[tokio::test]
+async fn folders_of_a_copy_are_made_inside_the_location_only() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir(&allowed).unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+	let create = async |node, root: &Path, folders: &[&str]| {
+		let request = FileTransferMessage::CreateFolders {
+			root: root.to_string_lossy().into_owned(),
+			folders: folders.iter().map(|name| name.to_string()).collect(),
+		};
+		match exchange(&handler, node, &frame(&request)).await {
+			Some(FileTransferMessage::CreateFoldersResponse { error }) => Some(error),
+			None => None,
+			other => panic!("unexpected answer {other:?}"),
+		}
+	};
+	let photos = allowed.join("photos");
+
+	let stranger = iroh::SecretKey::generate().public();
+	assert_eq!(create(stranger, &photos, &[]).await, None);
+	assert!(!photos.exists());
+
+	// Twice: a copy into a folder that exists adds to it.
+	for _ in 0..2 {
+		assert_eq!(
+			create(phone, &photos, &["2026", "2026/empty"]).await,
+			Some(None)
+		);
+	}
+	assert!(photos.join("2026/empty").is_dir());
+
+	assert!(create(phone, &base.join("outside"), &[])
+		.await
+		.unwrap()
+		.is_some());
+	assert!(create(phone, &photos, &["../../outside"])
+		.await
+		.unwrap()
+		.is_some());
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink(&base, photos.join("exit")).unwrap();
+		assert!(create(phone, &photos, &["exit/outside"])
+			.await
+			.unwrap()
+			.is_some());
+	}
+	assert!(!base.join("outside").exists());
+}
+
+#[tokio::test]
+async fn a_peer_learns_what_exists_only_where_it_may_write() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir(&allowed).unwrap();
+	std::fs::write(allowed.join("taken.txt"), "x").unwrap();
+	std::fs::write(base.join("private.txt"), "x").unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+
+	let request = FileTransferMessage::TargetsRequest {
+		paths: ["location/taken.txt", "location/free.txt", "private.txt"]
+			.map(|name| base.join(name).to_string_lossy().into_owned())
+			.to_vec(),
+	};
+	let answer = exchange(&handler, phone, &frame(&request)).await;
+	let Some(FileTransferMessage::TargetsResponse { taken }) = answer else {
+		panic!("unexpected answer {answer:?}");
+	};
+	assert_eq!(taken, [true, false, false]);
+}
+
+#[tokio::test]
+async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir_all(allowed.join("photos/2026")).unwrap();
+	std::fs::write(allowed.join("photos/2026/a.jpg"), "x").unwrap();
+	std::fs::create_dir(base.join("private")).unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+	let pull = async |source_path| {
+		let request = FileTransferMessage::PullRequest {
+			transfer_id: Uuid::new_v4(),
+			source_path,
+			requested_by: Uuid::new_v4(),
+		};
+		exchange(&handler, phone, &frame(&request)).await
+	};
+
+	let answer = pull(allowed.join("photos")).await;
+	let Some(FileTransferMessage::FolderContents { folders, files, .. }) = answer else {
+		panic!("unexpected answer {answer:?}");
+	};
+	assert_eq!(folders, ["2026"]);
+	assert_eq!(files, ["2026/a.jpg"]);
+
+	assert!(matches!(
+		pull(base.join("private")).await,
+		Some(FileTransferMessage::PullResponse {
+			accepted: false,
+			..
+		})
+	));
+}

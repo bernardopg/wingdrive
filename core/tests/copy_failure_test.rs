@@ -74,6 +74,22 @@ async fn run(harness: &IndexingHarness, job: FileCopyJob) -> JobOutput {
 		.unwrap()
 }
 
+/// The reason of a job that did nothing but fail.
+async fn refused(harness: &IndexingHarness, job: FileCopyJob) -> String {
+	let result = harness
+		.library
+		.jobs()
+		.dispatch(job)
+		.await
+		.unwrap()
+		.wait()
+		.await;
+	match result {
+		Err(error) => error.to_string(),
+		Ok(output) => panic!("nothing was copied, but the job finished: {output:?}"),
+	}
+}
+
 /// (done, failed, errors) for a copy or move output.
 fn outcome(output: &JobOutput) -> (usize, usize, Vec<String>) {
 	match output {
@@ -269,7 +285,7 @@ async fn copy_that_fails_while_reading_leaves_no_partial_file() {
 	let root = location.path();
 	write(&root.join("dest/report.txt"), b"previous").await;
 
-	let output = run(
+	let error = refused(
 		&harness,
 		job(
 			&[Path::new("/proc/self/mem")],
@@ -279,8 +295,7 @@ async fn copy_that_fails_while_reading_leaves_no_partial_file() {
 	)
 	.await;
 
-	let (copied, failed, errors) = outcome(&output);
-	assert_eq!((copied, failed), (0, 1), "{errors:?}");
+	assert!(error.contains("mem"), "{error}");
 	assert_eq!(names(&root.join("dest")).await, ["report.txt"]);
 	assert_eq!(
 		fs::read(root.join("dest/report.txt")).await.unwrap(),
@@ -463,7 +478,7 @@ async fn folder_with_a_special_file_is_refused_and_kept() {
 	assert!(status.success());
 	fs::create_dir_all(root.join("dest")).await.unwrap();
 
-	let output = run(
+	let error = refused(
 		&harness,
 		job(
 			&[&folder],
@@ -473,9 +488,7 @@ async fn folder_with_a_special_file_is_refused_and_kept() {
 	)
 	.await;
 
-	let (_, failed, errors) = outcome(&output);
-	assert_eq!(failed, 1, "{errors:?}");
-	assert!(errors[0].contains("not supported"), "{errors:?}");
+	assert!(error.contains("not supported"), "{error}");
 	assert_eq!(names(&folder).await, ["first.txt", "pipe"]);
 	assert_eq!(fs::read(folder.join("first.txt")).await.unwrap(), b"first");
 }
@@ -545,7 +558,7 @@ async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	}
 	fs::create_dir_all(root.join("dest")).await.unwrap();
 
-	let output = run(
+	let error = refused(
 		&harness,
 		job(
 			&[&folder],
@@ -555,8 +568,7 @@ async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	)
 	.await;
 
-	let (_, failed, errors) = outcome(&output);
-	assert_eq!(failed, 1, "{errors:?}");
+	assert!(error.contains("project"), "{error}");
 	assert_eq!(names(&folder).await, ["a.txt", "sub", "z.txt"]);
 	assert_eq!(fs::read(folder.join("a.txt")).await.unwrap(), b"a");
 	assert_eq!(names(&folder.join("sub")).await, ["locked.txt"]);

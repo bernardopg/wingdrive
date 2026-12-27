@@ -8,6 +8,7 @@ pub mod job;
 mod lanes;
 pub mod metadata;
 pub mod output;
+pub(crate) mod peer;
 pub mod routing;
 mod safety;
 pub mod strategy;

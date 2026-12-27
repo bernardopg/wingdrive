@@ -179,6 +179,12 @@ describe("Explorer screen", () => {
 			});
 			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["core", "trash.list"] });
 			expect(alert).toHaveBeenLastCalledWith("Error", "Could not move the item to Trash");
+			jobsHook.mock.lastCall?.[0].onJobCompleted?.("copy-1", "file_copy", {
+				type: "FileCopy", data: { copied_count: 2, failed_count: 1, skipped_count: 0, total_bytes: 4, errors: ["locked.db: permission denied"] },
+			});
+			expect(alert).toHaveBeenLastCalledWith("Copied: 2. Failed: 1.", "locked.db: permission denied");
+			jobsHook.mock.lastCall?.[0].onJobFailed?.("copy-2", "file_copy", "Job execution failed: um.txt: no space left");
+			expect(alert).toHaveBeenLastCalledWith("Could not copy", "um.txt: no space left");
 		} finally {
 			invalidate.mockRestore();
 		}

@@ -92,13 +92,18 @@ pub async fn run(ctx: &Context, cmd: JobCmd) -> Result<()> {
 			let out: Option<JobInfoOutput> = execute_query!(ctx, args.to_input());
 			print_output!(ctx, &out, |o: &Option<JobInfoOutput>| {
 				match o {
-					Some(j) => println!(
-						"{} {} {}% {:?}",
-						j.id,
-						j.name,
-						(j.progress * 100.0) as u32,
-						j.status
-					),
+					Some(j) => {
+						println!(
+							"{} {} {}% {:?}",
+							j.id,
+							j.name,
+							(j.progress * 100.0) as u32,
+							j.status
+						);
+						if let Some(error) = &j.error_message {
+							println!("  {error}");
+						}
+					}
 					None => println!("Job not found"),
 				}
 			});

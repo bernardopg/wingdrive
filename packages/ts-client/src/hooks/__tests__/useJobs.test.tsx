@@ -184,7 +184,7 @@ describe("useJobs", () => {
 			{JobCancelled: {job_id: "job-2", job_type: "copy", device_id: "local"}},
 		];
 		await act(async () => terminal.forEach(event => fake.emit(event)));
-		expect(onJobFailed).toHaveBeenCalledWith(job.id);
+		expect(onJobFailed).toHaveBeenCalledWith(job.id, "copy", "disk full");
 		expect(onJobCancelled).toHaveBeenCalledWith("job-2");
 		expect(result.current.getSpeedHistory(job.id)).toEqual([]);
 		expect(result.current.getSpeedHistory("job-2")).toEqual([]);
