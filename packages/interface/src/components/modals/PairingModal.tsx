@@ -12,7 +12,9 @@ import {
 import * as Dialog from "@radix-ui/react-dialog";
 import { motion, AnimatePresence } from "framer-motion";
 import clsx from "clsx";
+import type { TFunction } from "i18next";
 import QRCode from "qrcode";
+import { pairingProblem } from "@wingdrive/ts-client";
 import { useCoreMutation, useCoreQuery } from "../../contexts/WingDriveContext";
 import { useTranslation } from "../../i18n";
 import { useInterfaceSound } from "../../hooks/useNotificationSettings";
@@ -418,7 +420,7 @@ function GenerateMode({
           <Warning className="size-5 text-status-error shrink-0 mt-0.5" weight="bold" />
           <div className="flex-1">
             <p className="text-sm font-medium text-status-error">{t("pairing.generateFailed")}</p>
-            <p className="text-xs text-ink-dull mt-0.5">{String(generatePairing.error)}</p>
+            <p className="text-xs text-ink-dull mt-0.5">{describePairingProblem(generatePairing.error, t)}</p>
           </div>
         </div>
       )}
@@ -438,7 +440,9 @@ function JoinMode({
 }: any) {
   const { t } = useTranslation("dialogs");
   const isLoading = joinPairing.isPending;
-  const state = currentSession?.state;
+  // A failed session is over, so the form must become editable again.
+  const session = currentSession?.state;
+  const state = session && typeof session === "object" && "Failed" in session ? undefined : session;
 
   return (
     <>
@@ -551,7 +555,7 @@ function JoinMode({
           <Warning className="size-5 text-status-error shrink-0 mt-0.5" weight="bold" />
           <div className="flex-1">
             <p className="text-sm font-medium text-status-error">{t("pairing.joinFailed")}</p>
-            <p className="text-xs text-ink-dull mt-0.5">{String(joinPairing.error)}</p>
+            <p className="text-xs text-ink-dull mt-0.5">{describePairingProblem(joinPairing.error, t)}</p>
           </div>
         </div>
       )}
@@ -576,4 +580,19 @@ function QRCodeCanvas({ data, size }: { data: string; size: number }) {
   }, [data, size]);
 
   return <canvas ref={canvasRef} />;
+}
+
+/** Why a pairing did not work, in the language of the app when the core gives a known reason. */
+function describePairingProblem(error: unknown, t: TFunction<"dialogs">): string {
+  const problem = pairingProblem(error);
+  switch (problem.kind) {
+    case "other":
+      return problem.text;
+    case "word":
+      return t("pairing.errors.word", { position: problem.position, word: problem.word });
+    case "count":
+      return t("pairing.errors.count", { total: problem.count });
+    default:
+      return t(`pairing.errors.${problem.kind}`);
+  }
 }

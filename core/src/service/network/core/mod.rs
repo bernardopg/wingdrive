@@ -44,6 +44,10 @@ const PAIRING_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// How long a pairing code waits for a relay. Without internet none answers.
 const RELAY_WAIT_FOR_CODE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Failures of a join that only mean that nobody was there.
+const NOT_ON_THIS_NETWORK: &str = "initiator not found on local network";
+const NO_RECORD_OF_THE_WORDS: &str = "no record of the words";
+
 /// How long quitting waits for the connected devices to read the goodbye.
 const GOODBYE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -1220,7 +1224,7 @@ impl NetworkingService {
 			)));
 		}
 		Err(NetworkingError::ConnectionFailed(
-			"mDNS discovery timeout - initiator not found on local network".to_string(),
+			NOT_ON_THIS_NETWORK.to_string(),
 		))
 	}
 
@@ -1247,9 +1251,7 @@ impl NetworkingService {
 			None if self.uses_relays() => rendezvous::look_up(endpoint, pairing_code)
 				.await
 				.map_err(|e| {
-					NetworkingError::ConnectionFailed(format!(
-						"no device shows this code ({e}). Check the words, or scan the QR code"
-					))
+					NetworkingError::ConnectionFailed(format!("{NO_RECORD_OF_THE_WORDS} ({e})"))
 				})?,
 			None => {
 				return Err(NetworkingError::ConnectionFailed(
@@ -1504,9 +1506,9 @@ impl NetworkingService {
 					self.logger.info("Connected (dual-path discovery)").await;
 					Ok(initiator)
 				}
-				Err(_) => Err(NetworkingError::ConnectionFailed(
-					failures.lock().unwrap().join("; "),
-				)),
+				Err(_) => Err(NetworkingError::ConnectionFailed(why_nobody_was_found(
+					&failures.lock().unwrap(),
+				))),
 			}
 		};
 
@@ -1794,6 +1796,20 @@ impl NetworkingService {
 			tokio::time::sleep(tokio::time::Duration::from_millis(POLL_INTERVAL)).await;
 		}
 	}
+}
+
+/// The message for a join that found no device. A code that nobody shows is
+/// the usual reason, so it does not name the ways that were tried.
+fn why_nobody_was_found(failures: &[String]) -> String {
+	let nobody = |failure: &String| {
+		failure.contains(NOT_ON_THIS_NETWORK) || failure.contains(NO_RECORD_OF_THE_WORDS)
+	};
+	if failures.iter().all(nobody) {
+		return "No device shows this code now. Check the words and that both devices are online, \
+			or scan the QR code"
+			.into();
+	}
+	failures.join("; ")
 }
 
 /// Counts a connection until it ends. The end is logged with its reason and

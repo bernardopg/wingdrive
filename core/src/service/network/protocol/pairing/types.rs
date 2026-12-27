@@ -89,7 +89,7 @@ impl PairingCode {
 
 		if words.len() != 12 {
 			return Err(crate::service::network::NetworkingError::Protocol(format!(
-				"Invalid pairing code format - expected 12 words but got {}",
+				"A code has 12 words, and this one has {}",
 				words.len()
 			)));
 		}
@@ -243,10 +243,18 @@ impl PairingCode {
 
 		// Parse the mnemonic
 		let mnemonic = Mnemonic::parse_in(Language::English, &mnemonic_str).map_err(|e| {
-			crate::service::network::NetworkingError::Protocol(format!(
-				"Invalid BIP39 mnemonic: {}",
-				e
-			))
+			crate::service::network::NetworkingError::Protocol(match e {
+				bip39::Error::UnknownWord(at) => format!(
+					"Word {} is not a word of a code: {}",
+					at + 1,
+					words.get(at).map(String::as_str).unwrap_or_default()
+				),
+				bip39::Error::InvalidChecksum => {
+					"These words do not make a code. Compare each one with the other device"
+						.to_string()
+				}
+				other => format!("Invalid pairing code: {other}"),
+			})
 		})?;
 
 		// Extract the entropy (should be 16 bytes for 12 words)
@@ -547,6 +555,14 @@ mod tests {
 			"notaword abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 		)
 		.is_err());
+
+		// packages/ts-client/src/pairingProblem.ts reads these messages.
+		let problem = |code: &str| PairingCode::from_string(code).unwrap_err().to_string();
+		let abandon = |words: usize| vec!["abandon"; words].join(" ");
+		assert!(problem(&abandon(11)).ends_with("A code has 12 words, and this one has 11"));
+		assert!(problem(&format!("{} abuot", abandon(11)))
+			.ends_with("Word 12 is not a word of a code: abuot"));
+		assert!(problem(&abandon(12)).contains("These words do not make a code"));
 
 		let words = PairingCode::generate().unwrap().to_string();
 		for json in [

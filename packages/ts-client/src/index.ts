@@ -86,5 +86,8 @@ export * from "./deviceHealth";
 // Notification and sound rules for finished jobs
 export * from "./jobAlerts";
 
+// Why a pairing failed
+export * from "./pairingProblem";
+
 // All auto-generated types
 export * from "./generated/types";

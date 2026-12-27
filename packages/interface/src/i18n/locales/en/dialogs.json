@@ -358,6 +358,12 @@
 		"joining": "Joining...",
 		"join": "Join",
 		"joinFailed": "Failed to join",
+		"errors": {
+			"nobody": "No device shows this code now. Check the words and that both devices are online, or scan the QR code.",
+			"word": "Word {{position}}, “{{word}}”, is not a word of a code. Check the spelling.",
+			"words": "These words do not make a code. Compare each one with the other device.",
+			"count": "A code has 12 words, and this one has {{total}}."
+		},
 		"generateCodeTab": "Generate Code",
 		"joinWithCode": "Join with Code",
 		"generateInstructions": "Generate a secure code to share with another device. They'll enter the code to establish a trusted connection.",

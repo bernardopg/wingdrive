@@ -48,7 +48,8 @@ fn client(endpoint: &Endpoint) -> Result<PkarrRelayClient> {
 }
 
 fn failed(error: impl std::fmt::Display) -> NetworkingError {
-	NetworkingError::ConnectionFailed(error.to_string())
+	// With the cause: the outer error only names the lookup service.
+	NetworkingError::ConnectionFailed(format!("{error:#}"))
 }
 
 /// Lets a joiner that has only the words of `code` find this node.
@@ -71,6 +72,16 @@ pub(super) async fn look_up(endpoint: &Endpoint, code: &PairingCode) -> Result<E
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_wrong_code_does_not_name_the_internals() {
+		use super::super::{why_nobody_was_found, NOT_ON_THIS_NETWORK, NO_RECORD_OF_THE_WORDS};
+
+		let absent = [NOT_ON_THIS_NETWORK, NO_RECORD_OF_THE_WORDS].map(String::from);
+		assert!(why_nobody_was_found(&absent).starts_with("No device shows this code"));
+		let refused = [absent[1].clone(), "local network: could not connect".into()];
+		assert!(why_nobody_was_found(&refused).contains("could not connect"));
+	}
 
 	#[test]
 	fn the_words_alone_lead_to_the_initiator() {

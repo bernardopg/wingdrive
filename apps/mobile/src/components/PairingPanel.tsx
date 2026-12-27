@@ -7,7 +7,7 @@ import QRCode from "react-native-qrcode-svg";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { useCoreAction, useCoreQuery } from "../client";
 import { useTranslation } from "react-i18next";
-import { joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+import { describePairingProblem, joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
 import { useColors } from "../theme/AppTheme";
 
 interface PairingPanelProps {
@@ -164,6 +164,9 @@ export function PairingPanel({
                 </Text>
               </View>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("Close")}
+                hitSlop={8}
                 onPress={handleClose}
                 className="p-2 active:bg-app-hover rounded-lg"
               >
@@ -175,6 +178,8 @@ export function PairingPanel({
           {/* Mode Tabs */}
           <View className="flex-row border-b border-app-line">
             <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: mode === "generate" }}
               onPress={() => switchMode("generate")}
               className={`flex-1 px-6 py-3 ${
                 mode === "generate" ? "border-b-2 border-accent" : ""
@@ -189,6 +194,8 @@ export function PairingPanel({
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: mode === "join" }}
               onPress={() => switchMode("join")}
               className={`flex-1 px-6 py-3 ${
                 mode === "join" ? "border-b-2 border-accent" : ""
@@ -271,6 +278,7 @@ function GenerateMode({
   onCancel,
   onCopyCode,
 }: any) {
+  const { t } = useTranslation("common");
   const colors = useColors();
   const hasCode = generatePairing.data?.code;
   const isLoading = generatePairing.isPending;
@@ -296,6 +304,7 @@ function GenerateMode({
 
           {/* Generate Button */}
           <Pressable
+            accessibilityRole="button"
             onPress={onGenerate}
             disabled={isLoading}
             className={`flex-row items-center justify-center gap-2 px-4 py-3 rounded-lg ${
@@ -331,6 +340,7 @@ function GenerateMode({
               </Text>
             </View>
             <Pressable
+              accessibilityRole="button"
               onPress={onCopyCode}
               className="mt-2 p-2 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
             >
@@ -358,6 +368,7 @@ function GenerateMode({
 
           {/* Cancel Button */}
           <Pressable
+            accessibilityRole="button"
             onPress={onCancel}
             className="px-4 py-2.5 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
           >
@@ -377,7 +388,7 @@ function GenerateMode({
               Failed to generate code
             </Text>
             <Text className="text-xs text-ink-dull mt-0.5">
-              {String(generatePairing.error)}
+              {describePairingProblem(generatePairing.error, t)}
             </Text>
           </View>
         </View>
@@ -421,6 +432,7 @@ function JoinMode({
 
       {/* QR Scanner Button */}
       <Pressable
+        accessibilityRole="button"
         onPress={onOpenScanner}
         disabled={isLoading || !!state}
         className={`flex-row items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed ${
@@ -485,7 +497,7 @@ function JoinMode({
       {failure && (
         <View className="p-3 bg-status-error/10 rounded-lg border border-status-error/30">
           <Text className="text-sm text-status-error">
-            {t("Pairing failed: {{reason}}", { reason: failure })}
+            {t("Pairing failed: {{reason}}", { reason: describePairingProblem(failure, t) })}
           </Text>
         </View>
       )}
@@ -510,6 +522,7 @@ function JoinMode({
       <View className="flex-row gap-3">
         {state ? (
           <Pressable
+            accessibilityRole="button"
             onPress={onCancel}
             className="flex-1 px-4 py-2.5 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
           >
@@ -520,6 +533,7 @@ function JoinMode({
         ) : (
           <>
             <Pressable
+              accessibilityRole="button"
               onPress={onCancel}
               className="px-6 py-2.5 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
             >
@@ -528,6 +542,7 @@ function JoinMode({
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
               onPress={onJoin}
               disabled={isLoading || !joinCode.trim()}
               className={`flex-1 flex-row items-center justify-center gap-2 px-4 py-2.5 rounded-lg ${
@@ -554,7 +569,7 @@ function JoinMode({
               Failed to join
             </Text>
             <Text className="text-xs text-ink-dull mt-0.5">
-              {String(joinPairing.error)}
+              {describePairingProblem(joinPairing.error, t)}
             </Text>
           </View>
         </View>
@@ -600,6 +615,9 @@ function ScannerMode({
       </CameraView>
 
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("Close")}
+        hitSlop={8}
         onPress={onClose}
         className="absolute top-4 right-4 p-3 bg-black/50 rounded-full"
       >
