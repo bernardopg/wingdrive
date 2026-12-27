@@ -116,10 +116,25 @@ class AutoMergeTests(unittest.TestCase):
                 used = [c.kwargs["env"]["GH_TOKEN"] for c in self.run_cmd.call_args_list]
                 self.assertEqual(used, tokens)
 
-    def test_a_push_does_not_undo_a_hold(self):
-        with patch.object(merge, "api", return_value={**self.pr, "stack": None}):
-            merge.main({"action": "synchronize", "pull_request": self.pr})
-            self.run_cmd.assert_not_called()
+    def test_a_push_turns_on_only_what_github_turned_off(self):
+        # Never enabled, enabled last, held by a person, dropped by GitHub.
+        for nodes, merges in [
+            ([], 0),
+            ([{}], 0),
+            ([{"reasonCode": "disabled_by_user"}], 0),
+            ([{"reasonCode": "not_mergeable"}], 1),
+        ]:
+            self.run_cmd.reset_mock()
+            self.run_cmd.return_value.stdout = json.dumps(
+                {"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": nodes}}}}}
+            )
+            with (
+                self.subTest(nodes=nodes),
+                patch.object(merge, "api", return_value={**self.pr, "stack": None}),
+            ):
+                merge.main({"action": "synchronize", "pull_request": self.pr})
+                calls = [c.args[0][:3] for c in self.run_cmd.call_args_list]
+                self.assertEqual(calls.count(["gh", "pr", "merge"]), merges)
 
     def test_ready_stack_uses_sha_and_verifies_receipt(self):
         with patch.object(
