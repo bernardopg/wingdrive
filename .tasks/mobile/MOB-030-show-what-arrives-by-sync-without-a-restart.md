@@ -4,7 +4,7 @@ title: "Show what arrives by sync without a restart"
 status: To Do
 assignee: bernardopg
 priority: Medium
-milestone: M8
+milestone: M3
 sprint: S11
 tags: [mobile, sync, ui, bug]
 related_tasks: [LSYNC-027, WATCH-010]

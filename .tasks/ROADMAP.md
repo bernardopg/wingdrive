@@ -49,12 +49,12 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Next | 55 | 1 | 41 | 57% |
+| M3 — Reliable clients and distribution | Next | 55 | 1 | 42 | 56% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 4 | 0 | 8 | 33% |
 | M7 — Recovery, privacy and controlled sharing | Next | 3 | 0 | 21 | 13% |
-| M8 — Storage providers and source imports | Later | 2 | 0 | 42 | 5% |
+| M8 — Storage providers and source imports | Later | 2 | 0 | 41 | 5% |
 | M9 — Derivatives, extensions and local assistance | Later | 4 | 0 | 14 | 22% |
 | M10 — Wingdrop between all paired devices | Now | 9 | 1 | 8 | 50% |
 | M11 — Brand, themes and customization | Now | 15 | 0 | 0 | 100% |
