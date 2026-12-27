@@ -82,12 +82,12 @@ tauri-winrt-notification = "0.8"
 [target.'cfg(target_os = "linux")'.dependencies]
 file-opening-linux = { path = "../crates/file-opening-linux" }
 gtk = "0.19"
-zbus = { version = "6.6", default-features = false, features = ["tokio", "proxy", "service"] }
+zbus = { version = "6.9", default-features = false, features = ["tokio", "proxy", "service"] }
 thiserror = { workspace = true }
 
 # A peer-to-peer bus connection stands in for the notification server in tests.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "6.6", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
+zbus = { version = "6.9", default-features = false, features = ["tokio", "proxy", "service", "p2p"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
