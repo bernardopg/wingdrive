@@ -895,24 +895,10 @@ impl JobHandler for FileCopyJob {
 				}
 			}
 
-			#[cfg(target_os = "android")]
-			{
-				// Shared storage can miss watcher events for writes made by this app.
-				let cache = ctx.library().core_context().ephemeral_cache();
-				if let Some(parent) = final_destination
-					.as_local_path()
-					.and_then(std::path::Path::parent)
-				{
-					cache.invalidate_path(parent);
-				}
-				if is_move {
-					if let Some(parent) = resolved_source
-						.as_local_path()
-						.and_then(std::path::Path::parent)
-					{
-						cache.invalidate_path(parent);
-					}
-				}
+			let context = ctx.library().core_context();
+			crate::ops::files::forget_listing_around(context, &final_destination);
+			if is_move {
+				crate::ops::files::forget_listing_around(context, &resolved_source);
 			}
 
 			// Persist after every file so UI can show real-time checkbox updates

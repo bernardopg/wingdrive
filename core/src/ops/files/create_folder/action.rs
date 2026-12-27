@@ -97,7 +97,7 @@ impl LibraryAction for CreateFolderAction {
 	async fn execute(
 		self,
 		library: Arc<crate::library::Library>,
-		_context: Arc<CoreContext>,
+		context: Arc<CoreContext>,
 	) -> Result<Self::Output, ActionError> {
 		// Construct the destination folder path
 		let folder_path = self.parent.join(&self.name);
@@ -119,7 +119,7 @@ impl LibraryAction for CreateFolderAction {
 			}
 			WingPath::Cloud { .. } => {
 				let (backend, remote_path) =
-					crate::ops::cloud_sync::resolve_remote(&_context, &folder_path)
+					crate::ops::cloud_sync::resolve_remote(&context, &folder_path)
 						.await
 						.map_err(ActionError::InvalidInput)?;
 				if backend.exists(&remote_path).await.unwrap_or(false) {
@@ -139,6 +139,8 @@ impl LibraryAction for CreateFolderAction {
 				));
 			}
 		}
+
+		crate::ops::files::forget_listing_around(&context, &folder_path);
 
 		// If items were provided, dispatch a move job
 		if !self.items.is_empty() {
