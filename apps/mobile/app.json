@@ -20,7 +20,8 @@
       "infoPlist": {
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": true,
-        "NSLocalNetworkUsageDescription": "WingDrive finds your other devices on this network to pair, sync and send files directly."
+        "NSLocalNetworkUsageDescription": "WingDrive finds your other devices on this network to pair, sync and send files directly.",
+        "NSPhotoLibraryAddUsageDescription": "WingDrive saves the photos and videos you choose to your photo library."
       },
       "deploymentTarget": "18.0"
     },
