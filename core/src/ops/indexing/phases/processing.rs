@@ -78,6 +78,62 @@ async fn resolve_location_volume(
 	Ok(Some(volume_id))
 }
 
+/// Moves the location to the volume that really holds its root, and returns that volume.
+///
+/// A location added before its disk was detected belongs to the boot disk. It would never go
+/// offline with its own disk, and its files would count on the wrong one.
+async fn correct_location_volume(
+	ctx: &JobContext<'_>,
+	location: &entities::location::Model,
+	location_root_path: &Path,
+	stored: i32,
+) -> Result<i32, JobError> {
+	let Some(volume_manager) = ctx.volume_manager() else {
+		return Ok(stored);
+	};
+	let Some(volume) = volume_manager.volume_holding(location_root_path).await else {
+		return Ok(stored);
+	};
+	let failed = |e: sea_orm::DbErr| {
+		JobError::execution(format!("Failed to correct the location volume: {e}"))
+	};
+	let db = ctx.library_db();
+	let known = entities::volume::Entity::find_by_id(stored)
+		.one(db)
+		.await
+		.map_err(failed)?;
+	if known.is_some_and(|known| known.fingerprint == volume.fingerprint.0) {
+		return Ok(stored);
+	}
+	let volume_id = volume_manager
+		.ensure_volume_in_db(&volume, ctx.library())
+		.await
+		.map_err(|e| JobError::execution(format!("Failed to record location volume: {e}")))?;
+	crate::location::manager::update_location_volume_id(db, location.id, None, volume_id)
+		.await
+		.map_err(failed)?;
+	if let Some(entry_id) = location.entry_id {
+		crate::location::nesting::set_volume(db, entry_id, volume_id)
+			.await
+			.map_err(failed)?;
+	}
+	let moved = entities::location::Entity::find_by_id(location.id)
+		.one(db)
+		.await
+		.map_err(failed)?;
+	if let Some(moved) = moved {
+		if let Err(error) = ctx
+			.library()
+			.sync_model_with_db(&moved, crate::infra::sync::ChangeType::Update, db)
+			.await
+		{
+			tracing::warn!(%error, "Failed to sync the volume of a location");
+		}
+	}
+	ctx.log(format!("Moved the location to its volume: {}", volume.name));
+	Ok(volume_id)
+}
+
 /// Loads the folders of nested locations below a scan.
 async fn load_boundaries(
 	ctx: &JobContext<'_>,
@@ -317,7 +373,9 @@ pub async fn run_processing_phase(
 		.ok_or_else(|| JobError::execution("Location not found in database".to_string()))?;
 
 	let volume_id = match location_record.volume_id {
-		Some(volume_id) => volume_id,
+		Some(volume_id) => {
+			correct_location_volume(ctx, &location_record, location_root_path, volume_id).await?
+		}
 		// Locations created without volume detection resolve it on first index.
 		None => resolve_location_volume(ctx, &location_record, location_root_path)
 			.await?

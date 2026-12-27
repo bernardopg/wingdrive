@@ -342,12 +342,8 @@ pub fn containers_to_volumes(
 				Vec::new()
 			};
 
-			// Create stable volume fingerprint for APFS volumes
-			// APFS volumes are always local system/primary volumes, use mount_point + device_id
-			let fingerprint = crate::volume::types::VolumeFingerprint::from_primary_volume(
-				mount_point,
-				device_id,
-			);
+			let volume_type = classify_volume_type(&volume_info.role, mount_point);
+			let fingerprint = fingerprint_of(volume_info, &volume_type, mount_point, device_id);
 
 			debug!(
 				"APFS_CONVERT: Generated fingerprint {} for volume '{}' (consumed: {} bytes)",
@@ -358,7 +354,6 @@ pub fn containers_to_volumes(
 
 			// Determine mount and volume types
 			let mount_type = determine_mount_type(&volume_info.role, mount_point);
-			let volume_type = classify_volume_type(&volume_info.role, mount_point);
 
 			// Determine if volume should be user-visible
 			let is_user_visible =
@@ -489,6 +484,24 @@ fn determine_mount_type(
 				MountType::System
 			}
 		}
+	}
+}
+
+/// An external disk can come back under another mount point, `/Volumes/NAME 1`, and another disk
+/// can take the one it had. Only the UUID of the volume stays with it.
+fn fingerprint_of(
+	volume: &ApfsVolumeInfo,
+	volume_type: &crate::volume::types::VolumeType,
+	mount_point: &std::path::Path,
+	device_id: Uuid,
+) -> crate::volume::types::VolumeFingerprint {
+	use crate::volume::types::{VolumeFingerprint, VolumeType};
+
+	match (volume_type, Uuid::parse_str(&volume.uuid)) {
+		(VolumeType::External, Ok(uuid)) => {
+			VolumeFingerprint::from_external_volume(uuid, device_id)
+		}
+		_ => VolumeFingerprint::from_primary_volume(mount_point, device_id),
 	}
 }
 
@@ -1001,6 +1014,23 @@ mod tests {
 			include_system,
 			..Default::default()
 		}
+	}
+
+	#[test]
+	fn an_external_volume_stays_the_same_under_another_mount_point() {
+		let device_id = Uuid::new_v4();
+		let backup = |mount_point: &str| {
+			let list = DISKUTIL_APFS_LIST.replace("/Volumes/Backup", mount_point);
+			let container = parse_apfs_list_output(&list).unwrap().remove(1);
+			containers_to_volumes(container, device_id, &detection_config(true))
+				.unwrap()
+				.remove(0)
+		};
+		let first = backup("/Volumes/Backup");
+		let second = backup("/Volumes/Backup 1");
+		assert_eq!(second.mount_point, PathBuf::from("/Volumes/Backup 1"));
+		assert_eq!(second.fingerprint, first.fingerprint);
+		assert_eq!(second.id, first.id);
 	}
 
 	#[test]

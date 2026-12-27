@@ -158,6 +158,11 @@ impl LocationManager {
 
 		// Resolve volume for this location path BEFORE creating the entry
 		// Volume detection is required - all locations must have a volume
+		if let Some(path) = wing_path.as_local_path() {
+			if let Err(error) = volume_manager.detect_volume_of(path).await {
+				warn!("Could not detect volumes before adding a location: {error}");
+			}
+		}
 		let volume_id = match volume_manager
 			.resolve_volume_for_wdpath(&wing_path, &library)
 			.await

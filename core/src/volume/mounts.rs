@@ -4,15 +4,16 @@
 //! about a mount change seconds later, too late for a decision that deletes an index, so this
 //! module asks the kernel at the moment of the question.
 //!
-//! Only Linux has a table to read. [`MountTable::read`] returns `None` elsewhere, and callers
-//! are left with what the path itself shows.
+//! Linux and macOS have a table to read. [`MountTable::read`] returns `None` elsewhere, and
+//! callers are left with what the path itself shows.
 
 use std::path::{Path, PathBuf};
 
-/// One line of `/proc/self/mountinfo`.
+/// One mounted filesystem: a line of `/proc/self/mountinfo`, or an entry of `getfsstat`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
-	/// Unique while the filesystem stays mounted: mounting the same disk again gives another one.
+	/// Unique while the filesystem stays mounted. On Linux, mounting the same disk again gives
+	/// another one.
 	id: u64,
 	parent: u64,
 	device: (u32, u32),
@@ -32,11 +33,7 @@ pub struct MountTable {
 impl MountTable {
 	/// Reads the table of this process, or `None` where there is none to read.
 	pub fn read() -> Option<Self> {
-		if !cfg!(target_os = "linux") {
-			return None;
-		}
-		let table = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
-		let mounts = parse(&table);
+		let mounts = read_mounts()?;
 		(!mounts.is_empty()).then(|| Self {
 			mounts,
 			block_devices: "/sys/dev/block".into(),
@@ -97,6 +94,80 @@ impl MountTable {
 	}
 }
 
+#[cfg(target_os = "linux")]
+fn read_mounts() -> Option<Vec<Mount>> {
+	std::fs::read_to_string("/proc/self/mountinfo")
+		.ok()
+		.map(|table| parse(&table))
+}
+
+#[cfg(target_os = "macos")]
+fn read_mounts() -> Option<Vec<Mount>> {
+	use std::{ffi::CStr, os::unix::ffi::OsStrExt};
+
+	let ask = |buffer: &mut [std::mem::MaybeUninit<libc::statfs>]| {
+		let (list, size) = match buffer.len() {
+			0 => (std::ptr::null_mut(), 0),
+			_ => (
+				buffer.as_mut_ptr().cast(),
+				i32::try_from(std::mem::size_of_val(buffer)).ok()?,
+			),
+		};
+		// SAFETY: the pointer and the size describe `buffer`, or ask only for the count.
+		// MNT_NOWAIT returns what the kernel holds, so a share that does not answer cannot block.
+		usize::try_from(unsafe { libc::getfsstat(list, size, libc::MNT_NOWAIT) }).ok()
+	};
+	// Room for disks that are mounted between the two calls.
+	let mut buffer = vec![std::mem::MaybeUninit::uninit(); ask(&mut [])? + 16];
+	let count = ask(&mut buffer)?;
+	let filesystems = buffer.iter().take(count).map(|entry| {
+		// SAFETY: getfsstat filled the first `count` entries, with names that end in NUL.
+		unsafe {
+			let entry = entry.assume_init_ref();
+			(
+				std::mem::transmute::<libc::fsid_t, [u32; 2]>(entry.f_fsid),
+				CStr::from_ptr(entry.f_mntfromname.as_ptr()),
+				CStr::from_ptr(entry.f_mntonname.as_ptr()),
+			)
+		}
+	});
+	Some(nest(filesystems.map(|(id, source, point)| {
+		(
+			id,
+			source.to_bytes().starts_with(b"/dev/"),
+			std::ffi::OsStr::from_bytes(point.to_bytes()).into(),
+		)
+	})))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_mounts() -> Option<Vec<Mount>> {
+	None
+}
+
+/// Mounts from a list without parents, in the order they were mounted. The parent of each is the
+/// deepest one that was there before it.
+#[cfg(any(target_os = "macos", test))]
+fn nest(filesystems: impl Iterator<Item = ([u32; 2], bool, PathBuf)>) -> Vec<Mount> {
+	let mut mounts: Vec<Mount> = Vec::new();
+	for ([device, kind], is_local_disk, point) in filesystems {
+		let parent = mounts
+			.iter()
+			.filter(|mount| point.starts_with(&mount.point))
+			.max_by_key(|mount| mount.point.components().count())
+			.map_or(0, |mount| mount.id);
+		mounts.push(Mount {
+			id: u64::from(device) << 32 | u64::from(kind),
+			parent,
+			device: (0, 0),
+			is_local_disk,
+			point,
+		});
+	}
+	mounts
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn parse(table: &str) -> Vec<Mount> {
 	table
 		.lines()
@@ -181,6 +252,33 @@ not a mount
 		assert_eq!(table.holder(Path::new("/mnt/a")).unwrap().id, 5);
 		assert_eq!(table.holder(Path::new("/mnt/a/b/c/d")).unwrap().id, 5);
 		assert_eq!(table.below(Path::new("/mnt/a")).count(), 0);
+	}
+
+	#[test]
+	fn a_list_without_parents_is_nested_by_the_folders() {
+		let mounts = nest(
+			[
+				([16, 26], true, "/"),
+				([17, 26], true, "/System/Volumes/Data"),
+				([18, 19], false, "/System/Volumes/Data/home"),
+				([19, 26], true, "/Volumes/Photos"),
+			]
+			.into_iter()
+			.map(|(id, local, point)| (id, local, point.into())),
+		);
+		let table = MountTable {
+			mounts,
+			block_devices: PathBuf::new(),
+		};
+		assert_eq!(holder(&table, "/Volumes/Photos/2026"), "/Volumes/Photos");
+		assert_eq!(holder(&table, "/Volumes/Photos 1"), "/");
+		assert_eq!(
+			holder(&table, "/System/Volumes/Data/home/ana"),
+			"/System/Volumes/Data/home"
+		);
+		let data = table.holder(Path::new("/System/Volumes/Data/x")).unwrap();
+		assert!(data.is_local_disk && !table.lost_its_device(data));
+		assert_eq!(table.below(Path::new("/Volumes")).count(), 1);
 	}
 
 	#[test]
