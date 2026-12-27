@@ -1,7 +1,7 @@
 ---
 id: MOB-031
 title: "Add a folder of the iPhone as a location"
-status: To Do
+status: In Progress
 assignee: bernardopg
 priority: High
 milestone: M3
@@ -29,11 +29,15 @@ The message is long, in English, and shows an internal path.
 
 ## Implementation Steps
 
-- [ ] Compare resolved paths on both sides, or store the resolved mount point, with a test for a linked mount point
-- [ ] Update the listing after a new folder, a rename and a deletion on iOS
-- [ ] Show a short, translated message when a location cannot be added
+- [x] Compare resolved paths on both sides, or store the resolved mount point, with a test for a linked mount point
+- [x] Update the listing after a new folder, a rename and a deletion on iOS
+- [x] Show a short, translated message when a location cannot be added
 
 ## Acceptance Criteria
 
-- [ ] On a real iPhone, Documents and a folder inside it can be added, are indexed and show up on a paired computer
-- [ ] A new folder shows up at once
+- [x] On a real iPhone, Documents and a folder inside it can be added, are indexed and show up on a paired computer
+- [x] A new folder shows up at once
+
+## Evidence
+
+2026-12-27, iPhone XS with iOS 18.7.12 and a build of this change: Documents and a folder inside it were added as locations, and both showed up on the paired Thinkpad within seconds. A new folder was in the list at once.

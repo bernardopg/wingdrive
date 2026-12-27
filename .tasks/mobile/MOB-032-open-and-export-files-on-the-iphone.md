@@ -1,7 +1,7 @@
 ---
 id: MOB-032
 title: "Open and export files on the iPhone"
-status: To Do
+status: In Progress
 assignee: bernardopg
 priority: High
 milestone: M10
@@ -24,11 +24,21 @@ MOB-022 asks for the Documents folder and for a file that opens from the Files a
 
 ## Implementation Steps
 
-- [ ] Receive into `Documents/Wingdrop` on iOS, and move the files that are already in the old folder
-- [ ] Add "Open" with Quick Look and "Share" with the system sheet
-- [ ] Say something when a file of another device is tapped, which cannot open on the phone
+- [x] Receive into `Documents/Wingdrop` on iOS, and move the files that are already in the old folder
+- [x] Add "Open" with Quick Look and "Share" with the system sheet
+- [x] Say something when a file of another device is tapped, which cannot open on the phone
+- [x] Ask for permission to add to the photo library. Without `NSPhotoLibraryAddUsageDescription`, iOS leaves "Save Image" out of the share sheet
 
 ## Acceptance Criteria
 
 - [ ] A received photo opens in the app, can be saved to Photos and shows up in the Files app
-- [ ] Files received before the update are still there
+- [x] Files received before the update are still there
+
+## Evidence
+
+2026-12-27, iPhone XS with iOS 18.7.12 and a build of this change:
+
+- A photo and a text sent from the Thinkpad open in Quick Look, and "Share" opens the system sheet with "Save to Files".
+- The files from before the update are in `Documents/Wingdrop`.
+- A file of the Homelab answers with a message that says where it is.
+- "Save Image" was missing from the share sheet. The permission text is in the next build, which still has to be checked.

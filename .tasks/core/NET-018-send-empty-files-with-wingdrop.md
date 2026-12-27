@@ -1,7 +1,7 @@
 ---
 id: NET-018
 title: "Send empty files with Wingdrop"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: NET-008
 priority: High
@@ -28,11 +28,11 @@ The error is `ContentHashError::EmptyFile` (`core/src/domain/content_identity.rs
 
 ## Implementation Steps
 
-- [ ] Give an empty file a checksum in the transfer, on both sides, and keep the rule for the content identity
-- [ ] Check the copy between two devices, which uses the same transfer code
-- [ ] Do not show a file error as a lost connection
+- [x] Give an empty file a checksum in the transfer, on both sides, and keep the rule for the content identity
+- [x] Check the copy between two devices, which uses the same transfer code (2026-12-27, two daemons: `vazio.txt`, a text file and 3 MB arrived with `--verify-checksum`)
+- [x] Do not show a file error as a lost connection
 
 ## Acceptance Criteria
 
-- [ ] A drop of only an empty file, and one with an empty file among others, complete between two 3.19 or later devices
+- [x] A drop of only an empty file, and one with an empty file among others, complete between two 3.20 devices (2026-12-27, two daemons in separate networks, equal checksums)
 - [ ] A drop to an older version fails for that file alone and says so

@@ -1,7 +1,7 @@
 ---
 id: VOL-010
 title: "Keep a location and its disk together when a path changes"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: VOL-000
 priority: High
