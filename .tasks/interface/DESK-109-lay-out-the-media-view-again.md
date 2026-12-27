@@ -7,7 +7,7 @@ priority: Medium
 milestone: M3
 sprint: S11
 tags: [explorer, media-view]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 ## Description
@@ -43,5 +43,7 @@ The virtualizer kept the row heights when the tile size changed but the column c
 - `bun run typecheck` and the 45 test files of the Explorer passed.
 
 Limits: the Tauri window, Windows, macOS and touch scrolling were not tested. The tiles showed placeholders, because the check generated no thumbnails.
+
+Checked on 2026-12-27 with 3.19.0 in the Tauri window on Linux and Windows 11 at six widths: no tile overlaps. On Windows the view scrolls 10 pixels to the side and shows light scrollbars: [DESK-112](DESK-112-scrollbars-of-the-media-view-on-windows.md). Still open: macOS and touch scrolling.
 
 Found in the same check, present before the change: [DESK-110](DESK-110-keep-other-folders-out-of-the-media-view.md) and [DESK-111](DESK-111-start-a-folder-at-the-top-in-the-media-view.md).

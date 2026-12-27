@@ -10,7 +10,7 @@ sprint: S19
 tags: [adapters, interface, archive]
 depends_on: [ADAPT-004, ADAPT-005, ADAPT-030]
 related_tasks: [ADAPT-010, ADAPT-012, ADAPT-014, ADAPT-031, ADAPT-032]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 whitepaper: Section 6.8
 ---
 
@@ -64,3 +64,5 @@ Merged in #827 at 8b7feed. Checked on Linux (Ubuntu 24.04): the queries and the 
 Two older defects were fixed on the way. A client could read a source of another library with a path in the source ID, and `sources.delete` removed any folder that such an ID named, before it looked the ID up. An ID is now a plain name that the registry knows (`cargo test -p wing-archive --test delete_source_test`).
 
 Limits: Windows, macOS, a Tauri window and phones were not run. Defects found and not fixed are in [ADAPT-031](ADAPT-031-fix-null-relations-screening-and-counts-of-sources.md).
+
+Checked on 2026-12-27 with 3.19.0: the related records show in a Tauri window on Linux, with an installed adapter. Still open: Windows, macOS and phones.

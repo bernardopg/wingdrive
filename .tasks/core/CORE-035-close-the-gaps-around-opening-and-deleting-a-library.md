@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [core, library, bug]
 related_tasks: [CORE-033, CORE-034]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 ## Description
@@ -33,3 +33,9 @@ CORE-033 holds the lock of a library while its process runs. It found these gaps
 - [ ] After the first daemon stops, the second one opens the library without a restart
 - [ ] Two daemons on one folder never show a library that is half created or half deleted
 - [ ] The upgrade notes tell people with a shared library folder to update every computer
+
+## Device Checks (2026-12-27, release 3.19.0)
+
+- The first gap is confirmed on NFS between two computers and on Windows: the second daemon opens the library only after a restart.
+- The lock itself works on both, also after the owner was killed. On NFS it was free after at most 23 seconds.
+- SMB shares have a defect of their own: [CORE-036](CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md).

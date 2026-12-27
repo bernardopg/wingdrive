@@ -8,7 +8,7 @@ status: Done
 milestone: M7
 sprint: S10
 priority: High
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 whitepaper: Section 7.1
 depends_on: [SEC-002]
 ---
@@ -55,3 +55,5 @@ Four tests fail on the old code. The `wing-core` library tests (1250) and the CL
 A backup holds the index, tags, locations, search vectors, jobs, sync log and source databases, encrypted when the library is. `library.json` is plain text. Sidecars are copied only on request and are not encrypted. A backup does not hold the original files, cloud credentials, adapter secrets, the identity of the device or mirror schedules.
 
 Limits: Windows, macOS, mobile, a full disk, power loss during the rename and large libraries were not tested. Restored locations still belong to the original device. The desktop app has no screen for restore. The smoke script does not run in CI, because it needs a network namespace.
+
+Checked on 2026-12-27 with 3.19.0 on two Linux computers: backup of 18,500 entries (13 MB) in 1 second, restore into a clean profile in 0.39 seconds with the tags kept, a protected backup with a right and a wrong password, and the refusal to restore over an open library. Still open: Windows, macOS, a full disk and power loss.

@@ -9,7 +9,7 @@ milestone: M6
 sprint: S10
 tags: [volume, network, classification, mobile, bug]
 related_tasks: [VOL-001, VOL-002, VOL-007]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 ## Description
@@ -41,3 +41,23 @@ Found by VOL-002 and not changed there:
 - [ ] The internal volume of a Mac has a type and the signals behind it
 - [ ] The name given with `--name` shows in the list and in the overview, also after a restart
 - [ ] A table names each real disk that was connected, its signals, its measured times and its type
+
+## Device Checks (2026-12-27, release 3.19.0)
+
+- **Shares confirmed:** an SMB share under `/mnt` is an external volume, and `.wingdrive-volume-id` appears on the server. An NFS 4 share is a secondary system volume.
+- **The measurement cannot recognize a USB hard disk.** The enclosure reports no rotation, and the test reads back what it has just written, which comes from the cache of the disk. The type stays `Unknown`. The time of a flushed write is what tells the disks apart.
+- **`UDISKS_IGNORE=1` is not respected:** the app mounts a removable disk that the system rules hide from desktops.
+
+| Disk | Signal | Read / write | Read / write latency | Type |
+|---|---|---|---|---|
+| NVMe, internal (two) | bus, no rotation | 1915 / 1179 MB/s | 74 / 750 µs | SSD, High |
+| SATA SSD (homelab) | no rotation | not measured | not measured | SSD, High |
+| SATA hard disks, btrfs on two (homelab) | rotation 5400 rpm | not measured | 4.8 to 12.7 / 49 to 60 ms | HDD, Low |
+| Seagate BUP Slim, USB hard disk | none | 35 / 27 to 31 MB/s | 0.46 to 0.73 / 9.6 ms | Unknown |
+| Phone as a USB disk (eMMC) | none | 31 to 33 / 9 to 23 MB/s | 0.32 / 1.0 to 1.2 ms | SSD, Low |
+| NFS 4 share | network | 106 / 65 MB/s | not recorded | Unknown |
+| SMB share | network | 104 / 33 MB/s | not recorded | Unknown |
+
+- **macOS 26 (virtual machine):** `diskutil info` answers `Solid State: Yes` for the internal APFS volume, and the app says `Unknown` with "the system reports nothing about the disk". An APFS disk image does not even show that it is a disk image. HFS+ and exFAT images do.
+- **iPhone simulator:** the storage is an SSD with high confidence, from the built-in flash. The Moto G7 reports its internal storage correctly too.
+- **A share of another device is taken for a cloud volume on the phone.** The Moto G7 logs `Failed to load credentials for cloud volume smb` for the SMB share of the laptop.

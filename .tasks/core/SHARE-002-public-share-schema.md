@@ -9,7 +9,7 @@ tags: [sharing, database, sync]
 related_tasks: [SEC-007, LSYNC-026, SEC-013]
 milestone: M7
 sprint: S15
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 whitepaper: Section 5.6
 depends_on: [SEC-007]
 ---
@@ -77,3 +77,5 @@ What differs from the notes above, and binds the next SHARE tasks:
 - `permissions`, `public_metadata` and `last_published_at` were left out. The first has no use while shares are read only, the others belong to SHARE-008.
 
 Limits: no operation creates a grant yet. Two physical devices, a real network, Windows, macOS and phones were not tested. A device can serve a revoked grant until it learns about the revocation, which [LSYNC-026](LSYNC-026-lose-no-change-of-a-peer-during-a-catch-up.md) makes shorter. How the key store itself is protected is in [SEC-013](SEC-013-protect-the-device-key-or-say-how-it-is-stored.md).
+
+Checked on 2026-12-27 with 3.19.0: pairing, library sync and the sharing policy, switched off and on again, between two computers and an Android phone on a real network. No grant was tested, because nothing creates one yet.

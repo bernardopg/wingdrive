@@ -9,7 +9,7 @@ tags: [security, encryption, sharing, policies]
 whitepaper: Section 7.10
 milestone: M7
 sprint: S15
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 depends_on: [SEC-002]
 ---
 
@@ -63,3 +63,5 @@ All 15 new tests fail on `main`.
 After the update a library that already has a password stops sharing and syncing until its owner chooses a policy. The unlock dialog, `wing library open`, the settings page and each refusal say so.
 
 Limits: `sidecars/` stays readable on disk. The policy does not sync between devices. Windows, macOS, phones, a packaged desktop window, a real cloud account and two physical devices were not tested. Two older gaps on the receiving side are in [SEC-012](SEC-012-limit-what-a-paired-device-can-ask-for.md), and wrong texts of the command line and the docs in [CLI-012](CLI-012-tell-the-truth-about-protected-libraries-in-the-command-line-and-the-docs.md).
+
+Checked on 2026-12-27 with 3.19.0: a protected library was created, backed up and restored on a second computer. The backup holds no readable name, a wrong password leaves nothing behind, and the search finds the files after the right one. Between two computers and an Android phone, the policy `off` let nothing through, and `paired-devices` caught up. Still open: iOS, macOS and a real cloud account.

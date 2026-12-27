@@ -7,7 +7,7 @@ priority: High
 tags: [epic, core, interface, redundancy, deduplication, volumes, locations]
 related_tasks: [CORE-003, VOL-000, SEARCH-000, VOL-007]
 whitepaper: Section 4.2 (Content Identity)
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 milestone: M6
 sprint: S10
 ---
@@ -58,3 +58,5 @@ A copy is now a known physical disk. Every file on a tracked volume has one stat
 On the same files and disks `main` gave a replication score of 58 % and this version 0 %, because nothing there was on two connected disks that are known.
 
 Limits: no real disk was used, only simulated layouts of sysfs. Windows, macOS, Android and iOS do not read the disk yet: [VOL-007](VOL-007-identify-physical-disks-on-every-system.md). A redundant file is not a verified copy, because nobody reads the second copy again. Tauri windows and the phone apps were not run.
+
+Checked on 2026-12-27 with 3.19.0 on real disks: two partitions of a USB disk are one copy, two disks are two, and shares stay unknown, as `lsblk` says. On Windows 11 and macOS 26 the disk is unknown. For a paired device every copy is "Second copy offline", because the online state is not sent: [WATCH-010](WATCH-010-prove-disk-removal-on-real-hardware-and-other-systems.md).
