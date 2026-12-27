@@ -1,7 +1,7 @@
 ---
 id: NET-019
 title: "Pair with an iPhone by the words alone"
-status: In Progress
+status: Done
 assignee: bernardopg
 priority: Medium
 milestone: M10

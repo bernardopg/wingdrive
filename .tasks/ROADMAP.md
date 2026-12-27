@@ -49,14 +49,14 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Next | 55 | 1 | 44 | 55% |
+| M3 — Reliable clients and distribution | Next | 59 | 5 | 39 | 57% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 4 | 0 | 8 | 33% |
 | M7 — Recovery, privacy and controlled sharing | Next | 3 | 0 | 21 | 13% |
 | M8 — Storage providers and source imports | Later | 2 | 0 | 41 | 5% |
 | M9 — Derivatives, extensions and local assistance | Later | 4 | 0 | 14 | 22% |
-| M10 — Wingdrop between all paired devices | Now | 9 | 1 | 11 | 43% |
+| M10 — Wingdrop between all paired devices | Now | 10 | 4 | 8 | 45% |
 | M11 — Brand, themes and customization | Now | 15 | 0 | 0 | 100% |
 
 | Sprint | Dates | Done | In Progress | Progress |
@@ -71,7 +71,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 25/30 | 1 | 83% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 12/18 | 0 | 67% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 6/18 | 0 | 33% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 23/44 | 0 | 52% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 28/48 | 7 | 58% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |

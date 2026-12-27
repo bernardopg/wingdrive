@@ -1,10 +1,10 @@
 ---
 id: FILE-010
 title: "Ask before a copy replaces a file on another device"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: FILE-000
-priority: Critical
+priority: High
 milestone: M3
 sprint: S11
 tags: [files, copy, network, bug, data-loss]

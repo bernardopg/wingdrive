@@ -1,7 +1,7 @@
 ---
 id: MOB-031
 title: "Add a folder of the iPhone as a location"
-status: In Progress
+status: Done
 assignee: bernardopg
 priority: High
 milestone: M3

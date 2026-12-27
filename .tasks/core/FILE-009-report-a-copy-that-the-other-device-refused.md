@@ -1,7 +1,7 @@
 ---
 id: FILE-009
 title: "Report a copy that the other device refused"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: FILE-000
 priority: High
