@@ -10,7 +10,7 @@ sprint: S19
 tags: [adapters, search, core, interface]
 depends_on: [ADAPT-026]
 related_tasks: [ADAPT-010, ADAPT-012, ADAPT-014]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 whitepaper: Section 6.8
 ---
 
@@ -64,3 +64,5 @@ Live check with `wing-server` and the Obsidian adapter: moving the vault away ma
 Each source has a second index without stemming (`search_prefix`). The registry has no accounts, so the scope is the source. A source is stale when its last sync failed or none ever finished.
 
 Limits: Windows, macOS, the Tauri window and a phone or emulator were not tested. Search latency, migration time and index size were not measured on a large source. The restart ran in the same process. Source hits do not open on the phone: [MOB-029](../mobile/MOB-029-open-source-hits-on-the-phone.md).
+
+Checked on 2026-12-27 with 3.19.0 with a source of 20,000 notes (31 MB) and in a Tauri window on Linux: a whole word takes 58 ms (95th percentile 85 ms), a prefix of three letters 158 ms (647 ms), and the index takes 161 MB. The import took 15 minutes, and searches during it could fail with `database is locked`: [ADAPT-033](ADAPT-033-import-a-large-source-in-minutes-and-keep-search-fast.md).

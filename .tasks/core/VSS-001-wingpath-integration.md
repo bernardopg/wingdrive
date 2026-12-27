@@ -7,7 +7,7 @@ parent: CORE-008
 priority: High
 tags: [vss, addressing, wingpath, core]
 whitepaper: Section 4.1
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 related_tasks: [CORE-002, CORE-008]
 milestone: M9
 sprint: S18
@@ -62,3 +62,5 @@ On the old code 4 core, 3 server, 2 desktop and 2 interface tests fail, and the 
 Three of the earlier results hold only for `SidecarManager`. A `sidecar://` address is still refused by every file operation, and `get_or_enqueue` has no caller outside the tests.
 
 Limits: Windows, macOS, a Tauri window, phones and two real devices were not tested. Only thumbnails start a job on request. Thumbnails, transcripts and splats are still written straight to the final path, so a reader can see a partial file for a short time, and after a restart two jobs can generate the same sidecar. Both belong to [VSS-002](VSS-002-job-system-integration.md).
+
+Checked on 2026-12-27 with 3.19.0: a paired computer gets 404 for the thumbnail of a file that is on the other one.

@@ -1,0 +1,29 @@
+---
+id: MOB-030
+title: "Show what arrives by sync without a restart"
+status: To Do
+assignee: bernardopg
+priority: Medium
+milestone: M3
+sprint: S11
+tags: [mobile, sync, ui, bug]
+related_tasks: [LSYNC-027, WATCH-010]
+last_updated: 2026-12-27
+---
+
+## Description
+
+Found on 2026-12-27 with 3.19.0:
+
+- **Android (Moto G7):** after pairing, the volumes and locations of the other devices were in the database of the phone, and the overview still said "0 volumes". They showed up only after the app was closed and opened again.
+- **iOS (simulator):** in the pairing screen the keyboard covers the "Join" button until the keyboard is dismissed.
+
+## Implementation Steps
+
+- [ ] Refresh the overview and Browse when volumes, locations or devices arrive by sync
+- [ ] Keep the button of the pairing screen above the keyboard
+
+## Acceptance Criteria
+
+- [ ] The volumes and locations of a device that was just paired show up without a restart
+- [ ] "Join" is visible and works while the keyboard is open, on Android and iOS

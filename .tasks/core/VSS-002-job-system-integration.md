@@ -7,7 +7,7 @@ parent: CORE-008
 priority: Medium
 tags: [vss, jobs, generation, indexing]
 whitepaper: Section 4.1
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 related_tasks: [CORE-008, JOB-000, VSS-007, CORE-033]
 milestone: M9
 sprint: S18
@@ -272,3 +272,5 @@ Items left out:
 - The time targets were not measured.
 
 Limits: transcripts were compiled and not run. Windows, macOS, Android and iOS were not tested. Interrupted jobs wait as paused, and the user resumes them. Defects found on the way are in [VSS-007](VSS-007-finish-the-options-and-cancellation-of-derivative-jobs.md) and [CORE-033](CORE-033-keep-the-library-lock-while-its-daemon-runs.md).
+
+Checked on 2026-12-27 with 3.19.0: the library lock works on two Linux computers, Windows 11 and macOS 26. A second daemon is refused with "Library is already in use by another process". Interrupted jobs, transcripts and the time targets were not tested.

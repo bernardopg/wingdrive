@@ -10,7 +10,7 @@ whitepaper: Section 4.9
 milestone: M6
 sprint: S10
 related_tasks: [VOL-007, VOL-008]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 depends_on: [VOL-001]
 ---
 
@@ -62,3 +62,5 @@ Fixed on the way: the speed test wrote 10 MB to every visible disk at each start
 On the core before the change (850d9b65a) the two cases for a measurement without a request and for a read-only volume fail.
 
 Limits: no real disk was connected in the tests. The two NVMe disks of the computer of the review report what the rule for an SSD with high confidence expects, read from sysfs and not from the app. Windows, macOS and phones were not run. The rest is in [VOL-008](VOL-008-recognize-network-shares-and-name-disks-the-same-everywhere.md).
+
+Checked on 2026-12-27 with 3.19.0 with real disks and shares on Linux, and on Windows 11, macOS 26, Android and the iOS simulator. The table is in VOL-008. A USB hard disk stays `Unknown`, and so does the internal APFS volume of a Mac.

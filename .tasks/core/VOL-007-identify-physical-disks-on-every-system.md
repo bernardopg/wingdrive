@@ -9,7 +9,7 @@ milestone: M6
 sprint: S10
 tags: [volume, redundancy, windows, macos, mobile]
 related_tasks: [RED-000, RED-001, VOL-002]
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 ## Description
@@ -21,7 +21,7 @@ Two defects of the Linux code belong here (`core/src/volume/platform/linux.rs`):
 ## Implementation Steps
 
 - [ ] Read a stable disk identity on Windows and macOS, and store only its digest
-- [ ] Compare `wing redundancy summary` with `lsblk -o NAME,PKNAME,WWN,SERIAL` on a computer with two disks and two partitions
+- [x] Compare `wing redundancy summary` with `lsblk -o NAME,PKNAME,WWN,SERIAL` on a computer with two disks and two partitions
 - [ ] Fix the two Linux defects
 
 ## Acceptance Criteria
@@ -29,3 +29,10 @@ Two defects of the Linux code belong here (`core/src/volume/platform/linux.rs`):
 - [ ] Two partitions of one disk count as one copy on Linux, Windows and macOS, checked on real disks
 - [ ] Two different disks count as two copies on the same systems
 - [ ] Another disk at a mount point does not take over the volume of the first
+
+## Device Checks (2026-12-27, release 3.19.0)
+
+- **Linux, real disks:** two partitions of one USB disk count as one copy, two disks count as two, and shares stay `UnknownDisk`. This matches `lsblk`.
+- **The second Linux defect is confirmed:** another internal disk mounted at the same place took over the volume. The index of the first disk was dropped within 3 seconds. Its files came back only by indexing them again, without their tags.
+- **Windows 11:** the disk is unknown, as described above.
+- **macOS 26 (virtual machine):** the disk is unknown for APFS, HFS+ and exFAT, so three equal folders on two disk images are "Disk unknown" and never redundant.
