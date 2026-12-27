@@ -17,6 +17,7 @@ Found on 2026-12-27 with 3.19.0:
 
 - **Android (Moto G7):** after pairing, the volumes and locations of the other devices were in the database of the phone, and the overview still said "0 volumes". They showed up only after the app was closed and opened again.
 - **iOS (simulator):** in the pairing screen the keyboard covers the "Join" button until the keyboard is dismissed.
+- **iPhone XS:** the keyboard covers "Join" there too. A location that was added on the computer showed up in the overview within 15 seconds without a restart. The first arrival after pairing could not be judged, because the test tool restarted the app.
 
 ## Implementation Steps
 

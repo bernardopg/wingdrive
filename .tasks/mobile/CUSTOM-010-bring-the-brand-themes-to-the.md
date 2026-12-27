@@ -8,7 +8,7 @@ priority: High
 milestone: M11
 sprint: S08
 tags: [themes, brand, mobile]
-last_updated: 2026-12-24
+last_updated: 2026-12-27
 ---
 
 ## Description
@@ -34,5 +34,5 @@ The phone apps draw from their own copy of the blue palette and only have a dark
 - Android: a new install on a disposable emulator on 2026-12-24. The store and website images come from that run.
 - iOS: a debug build in the iOS 27.2 simulator on 2026-12-24. The launch background, Overview, Browse, Network, Settings and the app icon use the brand colors.
 - The simulator kept a library from 2026-12-15. Its wing is still blue, because a wing keeps the color saved when it was created. New libraries start with the brand violet.
-- Not checked: a real iPhone.
+- On an iPhone XS, 3.19.0 opens in WingDrive Dark (2026-12-27). The other themes were not checked there.
 - Seen in the same run and not part of this task: networking did not start in the simulator ("Networking not initialized"). The cause is not known.
