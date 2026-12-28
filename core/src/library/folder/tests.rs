@@ -53,6 +53,8 @@ async fn a_folder_is_a_library_only_with_its_config() {
 		// Damaged, and for its owner to repair.
 		(&["library.db"], State::Library),
 		(&[LOCK_FILENAME, "library.db"], State::Library),
+		// The root folder of an ext4 disk.
+		(&["lost+found/x"], State::Empty),
 	] {
 		let (_dir, path) = folder_with(files);
 		assert_eq!(state(&path).await.unwrap(), expected, "{files:?}");
@@ -234,5 +236,82 @@ async fn a_restored_library_appears_whole_in_its_locked_folder() {
 	let (path, _lock) = create(dir.path(), "Nothing").await.unwrap();
 	fs::remove_file(path.join(CREATING)).unwrap();
 	move_in(&path, &empty).await.unwrap_err();
+	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+}
+
+/// A folder on another disk, and the link to it in the libraries folder.
+fn linked(files: &[&str]) -> (TempDir, PathBuf, PathBuf) {
+	let (dir, target) = folder_with(files);
+	let link = dir.path().join("Linked.winglibrary");
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(&target, &link).unwrap();
+	// Unlike a symbolic link, it needs no special right.
+	#[cfg(windows)]
+	assert!(std::process::Command::new("cmd")
+		.args(["/C", "mklink", "/J"])
+		.args([&link, &target])
+		.stdout(std::process::Stdio::null())
+		.status()
+		.unwrap()
+		.success());
+	(dir, link, target)
+}
+
+/// With and without a separator at the end, which makes the link its target.
+fn spellings(link: &Path) -> [PathBuf; 2] {
+	[link.to_path_buf(), link.join("")]
+}
+
+#[tokio::test]
+async fn deleting_a_linked_library_removes_only_the_link() {
+	for spelling in 0..2 {
+		let (_dir, link, target) = linked(&[CONFIG_FILENAME, "library.db", "sidecars/a/b"]);
+		let before = names(&target);
+		let path = &spellings(&link)[spelling];
+		let lock = lock(path).await.unwrap();
+		assert!(LibraryLock::is_locked(&target));
+		delete(path, lock).await.unwrap();
+		assert!(fs::symlink_metadata(&link).is_err(), "the link is left");
+		assert_eq!(names(&target), before, "{path:?}");
+		assert!(target.join("sidecars").join("a").join("b").exists());
+		assert!(!LibraryLock::is_locked(&target));
+	}
+}
+
+/// Whose leftover it is behind the link, and what else is there, this process cannot know.
+#[tokio::test]
+async fn a_leftover_behind_a_link_stays() {
+	for files in [
+		&[LOCK_FILENAME][..],
+		&[CREATING, "library.db"],
+		&[DELETING, "library.db", "sidecars/a"],
+	] {
+		for spelling in 0..2 {
+			let (_dir, link, target) = linked(files);
+			let mut before = names(&target);
+			before.retain(|name| name != LOCK_FILENAME);
+			let path = &spellings(&link)[spelling];
+			let lock = lock(path).await.unwrap();
+			assert_eq!(state(path).await.unwrap(), State::Unfinished);
+			remove_leftover(path, lock).await.unwrap();
+			assert!(fs::symlink_metadata(&link).is_err(), "the link is left");
+			assert_eq!(names(&target), before, "{files:?}");
+		}
+	}
+}
+
+/// The kernel refuses to remove the folder where a disk is mounted, as this closure does.
+#[tokio::test]
+async fn a_library_on_a_mount_point_leaves_an_empty_folder() {
+	let (_dir, path) = folder_with(&[DELETING, "library.db", "sidecars/a", "lost+found/x"]);
+	let held = lock(&path).await.unwrap();
+	remove_with(&path, held, |_| Err(io::ErrorKind::ResourceBusy.into())).unwrap();
+	assert_eq!(names(&path), ["lost+found"]);
+	assert_eq!(state(&path).await.unwrap(), State::Empty);
+
+	// Any other refusal is an error, and the next start tries again.
+	let (_dir, path) = folder_with(&[DELETING, "library.db"]);
+	let held = lock(&path).await.unwrap();
+	remove_with(&path, held, |_| Err(io::ErrorKind::PermissionDenied.into())).unwrap_err();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
 }

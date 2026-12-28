@@ -10,6 +10,10 @@
 //! deletion. A folder that has neither the marker nor the `library.json` can be a
 //! damaged library, so it is never touched.
 //!
+//! A folder can also be a link to another disk, or the mount point of one. Of a link only
+//! the link is deleted: what is behind it can belong to somebody else. A mount point stays
+//! behind as an empty folder.
+//!
 //! Building the library in a hidden folder and renaming that one would need no marker.
 //! But Windows does not rename a folder while a file in it is open, such as the lock.
 
@@ -31,6 +35,9 @@ use std::{
 const CREATING: &str = ".winglibrary.creating";
 /// In a library that is being deleted. It was the `library.json`.
 const DELETING: &str = ".winglibrary.deleting";
+
+/// In the root folder of an ext4 disk. Only root can delete it, and it belongs to the disk.
+const LOST_AND_FOUND: &str = "lost+found";
 
 /// How long a file that cannot be deleted is tried again. A task that is about to end can
 /// still add one, and on Windows a virus scanner can keep one open for a moment.
@@ -61,6 +68,9 @@ pub(super) async fn state(path: &Path) -> io::Result<State> {
 		let name = entry.file_name();
 		if name == CONFIG_FILENAME {
 			return Ok(State::Library);
+		}
+		if name == LOST_AND_FOUND {
+			continue;
 		}
 		has_marker |= name == CREATING || name == DELETING;
 		has_lock |= name == LOCK_FILENAME;
@@ -159,6 +169,10 @@ async fn finish(path: &Path) -> Result<()> {
 
 /// Deletes a library, whose lock the caller has.
 pub(super) async fn delete(path: &Path, lock: LibraryLock) -> Result<()> {
+	let path = &without_trailing_separator(path);
+	if is_link(path).await? {
+		return remove_link(path, lock).await;
+	}
 	let marker = path.join(DELETING);
 	match tokio::fs::rename(path.join(CONFIG_FILENAME), &marker).await {
 		Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -172,6 +186,10 @@ pub(super) async fn delete(path: &Path, lock: LibraryLock) -> Result<()> {
 
 /// Deletes the `Unfinished` folder that a crash left. The caller has its lock.
 pub(super) async fn remove_leftover(path: &Path, lock: LibraryLock) -> Result<()> {
+	let path = &without_trailing_separator(path);
+	if is_link(path).await? {
+		return remove_link(path, lock).await;
+	}
 	let marker = path.join(DELETING);
 	// A network filesystem can show a listing from before the library was finished. The
 	// server decides about a rename, and then there is no marker to rename.
@@ -191,18 +209,44 @@ pub(super) async fn remove_leftover(path: &Path, lock: LibraryLock) -> Result<()
 	}
 	drop(lock);
 	// Refuses a folder that has more in it than the lock file.
-	Ok(tokio::fs::remove_dir(path).await?)
+	Ok(unless_gone_or_mounted(tokio::fs::remove_dir(path).await)?)
+}
+
+/// `link/` is the folder behind the link, and `link` is the link.
+fn without_trailing_separator(path: &Path) -> PathBuf {
+	path.components().collect()
+}
+
+/// Whether the folder of a library is a symbolic link, or a junction on Windows.
+async fn is_link(path: &Path) -> io::Result<bool> {
+	Ok(tokio::fs::symlink_metadata(path).await?.is_symlink())
+}
+
+/// Deletes the link to a library and leaves the library as it is, without the lock file.
+async fn remove_link(path: &Path, mut lock: LibraryLock) -> Result<()> {
+	lock.moved_to(&tokio::fs::canonicalize(path).await?);
+	// Windows deletes a link to a folder like a folder.
+	if let Err(e) = tokio::fs::remove_file(path).await {
+		tokio::fs::remove_dir(path).await.map_err(|_| e)?;
+	}
+	// After the link, so that nobody opens the library through it in between.
+	drop(lock);
+	Ok(())
 }
 
 /// Deletes a folder that is not a library. The lock goes with its last file.
 pub(super) async fn remove(path: &Path, lock: LibraryLock) -> Result<()> {
 	let path = path.to_path_buf();
-	tokio::task::spawn_blocking(move || remove_blocking(&path, lock))
+	tokio::task::spawn_blocking(move || remove_with(&path, lock, |path| fs::remove_dir(path)))
 		.await
 		.map_err(io::Error::other)?
 }
 
-fn remove_blocking(path: &Path, mut lock: LibraryLock) -> Result<()> {
+fn remove_with(
+	path: &Path,
+	mut lock: LibraryLock,
+	remove_dir: impl Fn(&Path) -> io::Result<()>,
+) -> Result<()> {
 	let deadline = Instant::now() + PATIENCE;
 	loop {
 		while let Err(e) = remove_contents(path) {
@@ -216,7 +260,7 @@ fn remove_blocking(path: &Path, mut lock: LibraryLock) -> Result<()> {
 		}
 		// Windows deletes the lock file when its owner closes it, and never before.
 		drop(lock);
-		let Err(e) = ignore_missing(fs::remove_dir(path)) else {
+		let Err(e) = unless_gone_or_mounted(remove_dir(path)) else {
 			return Ok(());
 		};
 		// Something new is in the folder. With the marker it stays a leftover, which the
@@ -233,6 +277,15 @@ fn remove_blocking(path: &Path, mut lock: LibraryLock) -> Result<()> {
 fn ignore_missing(removed: io::Result<()>) -> io::Result<()> {
 	match removed {
 		Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+		removed => removed,
+	}
+}
+
+/// A folder where a disk is mounted cannot be deleted. Without its files it is not a
+/// library any more, so it can stay.
+fn unless_gone_or_mounted(removed: io::Result<()>) -> io::Result<()> {
+	match ignore_missing(removed) {
+		Err(e) if e.kind() == io::ErrorKind::ResourceBusy => Ok(()),
 		removed => removed,
 	}
 }
@@ -255,7 +308,7 @@ fn remove_contents(path: &Path) -> io::Result<()> {
 	}
 }
 
-/// Everything except the files that keep others out until the end.
+/// Everything except the files that keep others out until the end, and what is of the disk.
 fn contents(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
 	let mut found = Vec::new();
 	let entries = match fs::read_dir(path) {
@@ -266,7 +319,7 @@ fn contents(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
 	for entry in entries {
 		let entry = entry?;
 		let name = entry.file_name();
-		if ![LOCK_FILENAME, CREATING, DELETING]
+		if ![LOCK_FILENAME, CREATING, DELETING, LOST_AND_FOUND]
 			.iter()
 			.any(|kept| name == *kept)
 		{

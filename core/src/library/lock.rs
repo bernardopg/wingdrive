@@ -173,6 +173,12 @@ impl LibraryLock {
 		}
 	}
 
+	/// The library stays where it is, but the path to it that the lock was taken with goes
+	/// away. Without this, `release` would not find its file.
+	pub(super) fn moved_to(&mut self, library_path: &Path) {
+		self.path = library_path.join(LOCK_FILENAME);
+	}
+
 	/// Whether a process has the library open, this one included.
 	///
 	/// Like `acquire`, it can wait for a network filesystem.
