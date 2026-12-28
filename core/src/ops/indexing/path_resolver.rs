@@ -407,39 +407,6 @@ impl PathResolver {
 		}))
 	}
 
-	/// The indexed folder at `path` on the device that holds the entry `beside`. The path is
-	/// text as the indexer writes it: a filesystem path, or a service URI for a cloud volume.
-	///
-	/// A scan hangs new entries from the folder it gets here. The folder of another device at
-	/// the same path would take them over.
-	pub(crate) async fn folder_beside<C: ConnectionTrait>(
-		db: &C,
-		beside: i32,
-		path: &Path,
-	) -> Result<Option<i32>, DbErr> {
-		let path = path.to_string_lossy().into_owned();
-		// Cloud backends list some folders with a slash at the end and others without.
-		let variant = match path.contains("://") {
-			true => format!("{}/", path.trim_end_matches('/')),
-			false => path.clone(),
-		};
-		db.query_one_raw(Statement::from_sql_and_values(
-			db.get_database_backend(),
-			format!(
-				"SELECT dp.entry_id FROM directory_paths dp JOIN entries e ON e.id = dp.entry_id
-				 WHERE dp.path IN (?, ?)
-				   AND {} IS (SELECT {} FROM entries known WHERE known.id = ?)
-				 ORDER BY dp.entry_id LIMIT 1",
-				owner_sql("e"),
-				owner_sql("known"),
-			),
-			[path.into(), variant.into(), beside.into()],
-		))
-		.await?
-		.map(|row| row.try_get("", "entry_id"))
-		.transpose()
-	}
-
 	/// The device of this library that a slug in a path names, by any of its names.
 	pub(crate) async fn find_device<C: ConnectionTrait>(
 		db: &C,

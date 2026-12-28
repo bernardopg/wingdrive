@@ -270,6 +270,9 @@ impl IndexerState {
 		location_entry_id: i32,
 		target_path: &std::path::Path,
 	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+		use crate::infra::db::entities::directory_paths;
+		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
 		self.entry_id_cache
 			.insert(location_root_path.to_path_buf(), location_entry_id);
 
@@ -279,10 +282,16 @@ impl IndexerState {
 			for component in relative_path.components() {
 				current_path.push(component);
 
-				if let Ok(Some(folder)) =
-					super::PathResolver::folder_beside(db, location_entry_id, &current_path).await
+				if let Ok(Some(dir_record)) = directory_paths::Entity::find()
+					.filter(
+						directory_paths::Column::Path
+							.eq(current_path.to_string_lossy().to_string()),
+					)
+					.one(db)
+					.await
 				{
-					self.entry_id_cache.insert(current_path.clone(), folder);
+					self.entry_id_cache
+						.insert(current_path.clone(), dir_record.entry_id);
 				}
 			}
 		}
