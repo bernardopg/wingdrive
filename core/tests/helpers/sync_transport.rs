@@ -162,11 +162,9 @@ impl MockTransport {
 				SyncMessage::SharedChange {
 					library_id: _,
 					entry,
+					position,
 				} => {
-					sync_service
-						.peer_sync()
-						.on_shared_change_received(entry)
-						.await?;
+					Self::deliver_shared_change(sync_service, sender, entry, position).await?;
 				}
 				SyncMessage::AckSharedChanges {
 					library_id: _,
@@ -179,27 +177,15 @@ impl MockTransport {
 						.await?;
 				}
 				SyncMessage::SharedChangeRequest {
-					library_id,
 					since_hlc,
 					limit,
+					cursor,
+					..
 				} => {
-					let (entries, has_more) = sync_service
+					let response = sync_service
 						.peer_sync()
-						.get_shared_changes(since_hlc, limit)
+						.answer_shared_request(sender, since_hlc, cursor, limit)
 						.await?;
-					let current_state = if since_hlc.is_none() {
-						Some(sync_service.peer_sync().get_full_shared_state().await?)
-					} else {
-						None
-					};
-
-					let response = SyncMessage::SharedChangeResponse {
-						library_id,
-						entries,
-						current_state,
-						has_more,
-					};
-
 					self.send_sync_message(sender, response).await?;
 				}
 				SyncMessage::SharedChangeResponse {
@@ -455,13 +441,28 @@ impl MockTransport {
 		}
 	}
 
+	/// Receives a live shared change as the production protocol handler does.
+	async fn deliver_shared_change(
+		sync_service: &wing_core::service::sync::SyncService,
+		sender: Uuid,
+		entry: wing_core::infra::sync::SharedChangeEntry,
+		position: Option<wing_core::infra::sync::LogPosition>,
+	) -> anyhow::Result<()> {
+		let peer_sync = sync_service.peer_sync();
+		peer_sync.on_shared_change_received(entry).await?;
+		if let Some(position) = position {
+			peer_sync.on_live_position(sender, position).await?;
+		}
+		Ok(())
+	}
+
 	/// Deliver a single message to a sync service (simulates production handle_sync_message)
 	///
 	/// This handles all fire-and-forget message types. Request/response pairs
 	/// (StateRequest, SharedChangeRequest) are handled by send_sync_request instead.
 	async fn deliver_message(
 		sync_service: &wing_core::service::sync::SyncService,
-		_sender: Uuid,
+		sender: Uuid,
 		message: SyncMessage,
 	) -> anyhow::Result<()> {
 		use wing_core::service::sync::state::StateChangeMessage;
@@ -490,11 +491,9 @@ impl MockTransport {
 			SyncMessage::SharedChange {
 				library_id: _,
 				entry,
+				position,
 			} => {
-				sync_service
-					.peer_sync()
-					.on_shared_change_received(entry)
-					.await?;
+				Self::deliver_shared_change(sync_service, sender, entry, position).await?;
 			}
 			SyncMessage::AckSharedChanges {
 				library_id: _,
@@ -793,27 +792,15 @@ impl NetworkTransport for MockTransport {
 				}
 			}
 			SyncMessage::SharedChangeRequest {
-				since_hlc, limit, ..
+				since_hlc,
+				limit,
+				cursor,
+				..
 			} => {
-				// Query actual shared changes from target device
-				let (entries, has_more) = sync_service
+				sync_service
 					.peer_sync()
-					.get_shared_changes(*since_hlc, *limit)
-					.await?;
-
-				// Include current state snapshot if initial backfill
-				let current_state = if since_hlc.is_none() {
-					Some(sync_service.peer_sync().get_full_shared_state().await?)
-				} else {
-					None
-				};
-
-				SyncMessage::SharedChangeResponse {
-					library_id: request.library_id(),
-					entries,
-					current_state,
-					has_more,
-				}
+					.answer_shared_request(self.my_device_id, *since_hlc, *cursor, *limit)
+					.await?
 			}
 			_ => {
 				return Err(anyhow::anyhow!(
