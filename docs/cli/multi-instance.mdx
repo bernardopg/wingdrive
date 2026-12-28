@@ -93,6 +93,11 @@ A daemon of version 3.20 or earlier has no lock. `wing` waits until it has close
 cannot keep one from starting during the reset. Do not start one then. On a filesystem without file
 locks nothing shows whether a daemon runs, so `wing` refuses to reset.
 
+**Reset All Data** in the settings of the app deletes the same data, of the instance that the app uses,
+and leaves the same files. The daemon runs on meanwhile. When it has a file open that cannot be deleted,
+which can happen on Windows, it deletes the rest and names what is left. `wing stop --reset` deletes that
+too.
+
 ## Data and Ports
 
 The data of an instance is in a folder below the data directory of the default instance:
