@@ -54,7 +54,7 @@ When two of them meet, these rules decide:
 - **A resume waits for a pause that is under way.** Requests to pause and to resume one job are carried out in the order in which they arrive. `jobs.pause` and `jobs.resume` answer when it is done, so a pause takes as long as the job needs to reach its next check.
 - **The end of a job wins over a pause.** A job that finishes before its next check is completed, and the pause returns an error.
 - **A success wins over a cancel, and a cancel wins over an error.** A job that was done before it noticed the cancel keeps its result, and the cancel returns an error. A job that stumbles over its own cancel has not failed.
-- **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error.
+- **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error. A Wingdrop of which nothing runs at that moment cannot tell the receiver, so the job manager does it.
 - **Waiting for one job never delays another one.** No lock that covers all jobs is held meanwhile.
 
 A shutdown pauses every job and waits 30 seconds for all of them together, because the system ends a daemon that takes much longer. A job that needs more time is treated like one that a crash stopped. After a restart, transfers that were not paused by a person (copies, cloud sync, Google Photos and Wingdrop) continue by themselves. Every other job waits for a resume.

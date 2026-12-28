@@ -1124,10 +1124,9 @@ impl JobManager {
 		} else {
 			None
 		};
-		let was_paused = job.cancel().await?;
-		// Nothing of a paused job runs, so it cannot tell the receiver itself.
-		if let Some(row) = wingdrop.filter(|_| was_paused) {
-			WingdropSendJob::cancel_paused(&self.context, &row.state);
+		let heard = job.cancel().await?;
+		if let Some(row) = wingdrop.filter(|_| !heard) {
+			self.end_wingdrop(&row);
 		}
 		Ok(())
 	}
@@ -1144,6 +1143,14 @@ impl JobManager {
 		if row
 			.status
 			.parse::<JobStatus>()
+	/// Ends the drop of a cancelled job that could not do it itself. The receiver may hold a part
+	/// of the files and wait for the rest. A job that never ran has offered nothing to anybody.
+	fn end_wingdrop(&self, row: &database::jobs::Model) {
+		if row.started_at.is_some() {
+			crate::ops::network::WingdropSendJob::cancel_paused(&self.context, &row.state);
+		}
+	}
+
 			.is_ok_and(|status| status.is_terminal())
 		{
 			return Err(JobError::invalid_state(format!(
@@ -1152,7 +1159,7 @@ impl JobManager {
 			)));
 		}
 		if row.name == WingdropSendJob::NAME && row.status == JobStatus::Paused.to_string() {
-			WingdropSendJob::cancel_paused(&self.context, &row.state);
+			self.end_wingdrop(&row);
 		}
 		self.db.delete_job(job_id).await?;
 		info!(job = %job_id, name = %row.name, "Cancelled a job that was not running");

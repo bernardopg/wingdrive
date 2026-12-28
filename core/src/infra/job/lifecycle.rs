@@ -43,7 +43,8 @@ enum Phase {
 	/// The task system keeps the task until a resume.
 	Paused,
 	Cancelling {
-		was_paused: bool,
+		/// See `Lifecycle::cancel`.
+		heard: bool,
 	},
 	/// Nothing of the job runs in this process any more.
 	Ended(JobStatus),
@@ -345,19 +346,23 @@ impl Lifecycle {
 		self.emit(|job_id, _, device_id| Event::JobResumed { job_id, device_id });
 	}
 
-	/// Cancels the job and returns when it has ended, with whether it was paused before. Returns
-	/// an error when it ended in another way first.
+	/// Cancels the job and returns when it has ended. Returns an error when it ended in another
+	/// way first.
+	///
+	/// Says whether the job itself heard of the cancel and could act on it, for example tell
+	/// another device. Only a running job does. Of a job that waits for a worker or is paused
+	/// nothing runs, and one that was asked to pause takes any interruption for that pause.
 	pub(super) async fn cancel(&self, task: &TaskRemoteController) -> JobResult<bool> {
-		let was_paused = {
+		let heard = {
 			let _one = self.transition.lock().await;
-			let was_paused = match self.phase() {
+			let heard = match self.phase() {
 				Phase::Ended(_) => return Err(self.refuse("cancel")),
-				Phase::Cancelling { was_paused } => was_paused,
-				Phase::Queued | Phase::Running => false,
-				Phase::Held | Phase::Pausing | Phase::Paused => true,
+				Phase::Cancelling { heard } => heard,
+				Phase::Running => true,
+				Phase::Queued | Phase::Held | Phase::Pausing | Phase::Paused => false,
 			};
-			self.phase.send_replace(Phase::Cancelling { was_paused });
-			was_paused
+			self.phase.send_replace(Phase::Cancelling { heard });
+			heard
 		};
 		// Stops a job that may be dropped. Any other one gets the interruption below.
 		self.cancelled.cancel();
@@ -366,7 +371,7 @@ impl Lifecycle {
 			debug!(job = %self.id, "The task system did not cancel a job: {e}");
 		}
 		if self.phase() == Phase::Ended(JobStatus::Cancelled) {
-			Ok(was_paused)
+			Ok(heard)
 		} else {
 			Err(self.refuse("cancel"))
 		}
