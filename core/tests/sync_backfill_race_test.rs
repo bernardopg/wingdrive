@@ -805,14 +805,21 @@ async fn offline_updates_to_the_same_tag_converge_on_the_later_hlc() -> anyhow::
 		assert_eq!(after.display_name.as_deref(), Some(winner));
 	}
 
+	// The next requests confirm both edits, so both logs drop them.
+	for _ in 0..2 {
+		for (sync, remote) in [
+			(sync_a, harness.device_bob_id),
+			(sync_b, harness.device_alice_id),
+		] {
+			sync.backfill_manager()
+				.catch_up_from_peer(remote, None)
+				.await?;
+		}
+	}
+
 	// Reproduce an old delivery arriving after the winning payload was acknowledged.
-	for (library, sync, remote) in [
-		(alice, sync_a.peer_sync(), harness.device_bob_id),
-		(bob, sync_b.peer_sync(), harness.device_alice_id),
-	] {
+	for (library, sync) in [(alice, sync_a.peer_sync()), (bob, sync_b.peer_sync())] {
 		let log = sync.peer_log();
-		log.record_ack(remote, hlc_a.max(hlc_b)).await?;
-		log.prune_acked().await?;
 		assert!(!log
 			.get_since(None, None)
 			.await?
