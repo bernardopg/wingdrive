@@ -127,7 +127,7 @@ describe('second copies', () => {
 		expect(radios().map(radio => radio.disabled)).toEqual([false, true, true]);
 		expect(app.text()).toContain('The files are already on this physical disk.');
 		expect(app.text()).toContain('An unknown disk never counts as another disk.');
-		expect(app.text()).toContain('10.0 GB free');
+		expect(app.text()).toContain('USB disk10.0 GB free');
 		// No folder is chosen for the person, so there is nothing to preview or to start.
 		expect(previews(app)).toEqual([]);
 		expect(app.text()).not.toContain('Make ');
@@ -152,6 +152,9 @@ describe('second copies', () => {
 		await waitFor(() => app.daemon.callsTo('action:redundancy.protect.input').length > 0, 'the start');
 		const started = app.daemon.callsTo('action:redundancy.protect.input')[0] as ProtectInput;
 		expect(started).toEqual({selection: {Volume: 'volume-root'}, target: '/mnt/backup', plan: 'plan-1'});
+		// A second click must not start the same files again.
+		await waitFor(() => allByRole('button', /^Make/).length === 0, 'the preview to go');
+		expect(radios().some(radio => radio.checked)).toBe(false);
 	});
 
 	test('a plan that is out of date shows the reason and a new preview', async () => {

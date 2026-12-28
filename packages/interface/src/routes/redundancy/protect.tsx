@@ -84,6 +84,8 @@ export function ProtectFiles() {
 		if (!target || !preview) return;
 		try {
 			await protect.mutateAsync({ selection, target, plan: preview.plan });
+			// The preview was about these files, and the run below has them now.
+			setChoice({ address, target: null });
 		} catch {
 			// The page shows the reason. A new preview has the plan that can start.
 		}

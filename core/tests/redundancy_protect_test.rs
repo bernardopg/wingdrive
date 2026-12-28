@@ -781,7 +781,8 @@ async fn a_full_disk_leaves_the_file_at_risk_until_there_is_room() -> Result<()>
 
 	// Somebody else fills the disk between the check and the last byte.
 	let fill = |free: u64| -> Result<PathBuf> {
-		let filler = lab.root().join("b").join("filler");
+		// The watcher skips hidden names, so this one stays out of the lists.
+		let filler = lab.root().join("b").join(".filler");
 		let available = wing_core::infra::fs::free_space::available_bytes(&target).unwrap();
 		let status = Command::new("fallocate")
 			.arg("-l")

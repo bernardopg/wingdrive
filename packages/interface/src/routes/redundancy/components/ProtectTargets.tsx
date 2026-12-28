@@ -50,13 +50,15 @@ export function ProtectTargets({ targets, chosen, onChoose }: ProtectTargetsProp
 								</span>
 							)}
 						</span>
-						{target.available_bytes != null && (
-							<span className="shrink-0 text-xs text-ink-dull">
-								{t("redundancy.protect.target.free", {
+						<span className="max-w-[40%] shrink-0 text-right text-xs text-ink-dull">
+							<span className="block truncate" title={target.volume_name ?? undefined}>
+								{target.volume_name}
+							</span>
+							{target.available_bytes != null &&
+								t("redundancy.protect.target.free", {
 									size: formatBytes(target.available_bytes),
 								})}
-							</span>
-						)}
+						</span>
 					</label>
 				))}
 			</div>
