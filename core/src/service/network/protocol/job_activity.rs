@@ -1,6 +1,9 @@
 //! Job activity protocol for sharing job status across devices
 
-use super::{ProtocolEvent, ProtocolHandler};
+use super::{
+	frame::{self, FrameError, MAX_JOB_EVENT},
+	ProtocolEvent, ProtocolHandler,
+};
 use crate::{
 	infra::{
 		event::{Event, EventBus},
@@ -25,10 +28,7 @@ use std::{
 	sync::Arc,
 	time::{Duration, Instant},
 };
-use tokio::{
-	io::{AsyncReadExt, AsyncWriteExt},
-	sync::{broadcast, Mutex, RwLock},
-};
+use tokio::sync::{broadcast, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -426,6 +426,30 @@ impl JobActivityProtocolHandler {
 		}
 	}
 
+	/// Serializes an event for a subscriber.
+	///
+	/// Named (map) encoding: JobOutput and progress are adjacently tagged
+	/// enums, which cannot be decoded from rmp's default array encoding of
+	/// their struct variants, so every remote JobCompleted was dropped.
+	fn encode_event(
+		mut message: JobActivityMessage,
+	) -> std::result::Result<Vec<u8>, rmp_serde::encode::Error> {
+		let data = rmp_serde::to_vec_named(&message)?;
+		if data.len() <= MAX_JOB_EVENT {
+			return Ok(data);
+		}
+		// The end of a job is what a subscriber waits for. No version reads its report.
+		if let JobActivityMessage::JobEvent {
+			event: RemoteJobEvent::JobCompleted { output, .. },
+			..
+		} = &mut message
+		{
+			*output = JobOutput::Success;
+			return rmp_serde::to_vec_named(&message);
+		}
+		Ok(data)
+	}
+
 	/// Handle device disconnection
 	pub async fn handle_device_disconnect(&self, device_id: Uuid) {
 		let mut subs = self.subscriptions.write().await;
@@ -455,23 +479,14 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 		let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
 
 		// Read length-prefixed message to get subscription request
-		let mut len_buf = [0u8; 4];
-		if recv.read_exact(&mut len_buf).await.is_err() {
-			return;
-		}
-		let msg_len = u32::from_be_bytes(len_buf) as usize;
-		if msg_len > MAX_SUBSCRIBE_SIZE {
-			warn!(
-				"Rejecting {} byte subscribe frame from node {}",
-				msg_len, remote_node_id
-			);
-			return;
-		}
-
-		let mut msg_buf = vec![0u8; msg_len];
-		if recv.read_exact(&mut msg_buf).await.is_err() {
-			return;
-		}
+		let msg_buf = match frame::read_frame(&mut recv, MAX_SUBSCRIBE_SIZE).await {
+			Ok(Some(message)) => message,
+			Ok(None) | Err(FrameError::Io(_)) => return,
+			Err(e) => {
+				warn!(%remote_node_id, error = %e, "Refused a job activity stream");
+				return;
+			}
+		};
 
 		// Deserialize subscribe message
 		let message: JobActivityMessage = match rmp_serde::from_slice(&msg_buf) {
@@ -527,11 +542,7 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 
 		// Loop: receive events from channel and write to stream
 		while let Some(message) = event_rx.recv().await {
-			// Serialize
-			// Named (map) encoding: JobOutput and progress are adjacently tagged
-			// enums, which cannot be decoded from rmp's default array encoding of
-			// their struct variants, so every remote JobCompleted was dropped.
-			let data = match rmp_serde::to_vec_named(&message) {
+			let data = match Self::encode_event(message) {
 				Ok(d) => d,
 				Err(e) => {
 					error!("Failed to serialize: {}", e);
@@ -539,14 +550,16 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 				}
 			};
 
-			// Length-prefixed framing
-			let len = (data.len() as u32).to_be_bytes();
-			if send.write_all(&len).await.is_err()
-				|| send.write_all(&data).await.is_err()
-				|| send.flush().await.is_err()
-			{
-				error!("Failed to send to device {}", device_id);
-				break;
+			match frame::write_frame(&mut send, &data, MAX_JOB_EVENT).await {
+				Ok(()) => {}
+				// The subscriber would end the stream, so it misses this one event instead.
+				Err(e @ FrameError::TooLarge { .. }) => {
+					error!(%device_id, error = %e, "Left out a job event")
+				}
+				Err(e) => {
+					error!(%device_id, error = %e, "Failed to send a job event");
+					break;
+				}
 			}
 		}
 
@@ -612,8 +625,43 @@ mod tests {
 			}
 		));
 	}
+
+	#[test]
+	fn a_job_with_a_report_over_the_limit_still_ends_for_a_subscriber() {
+		let completed = |report: String| JobActivityMessage::JobEvent {
+			library_id: Uuid::new_v4(),
+			device_id: Uuid::new_v4(),
+			event: RemoteJobEvent::JobCompleted {
+				job_id: "job".to_string(),
+				job_type: "duplicate_detection".to_string(),
+				output: JobOutput::FileUndo {
+					undone_count: 1,
+					skipped_count: 1,
+					skipped: vec![report],
+				},
+				timestamp: crate::timestamp::Timestamp::now(),
+			},
+		};
+		let sent = |message| {
+			let data = JobActivityProtocolHandler::encode_event(message).unwrap();
+			assert!(data.len() <= MAX_JOB_EVENT);
+			match rmp_serde::from_slice(&data).unwrap() {
+				JobActivityMessage::JobEvent {
+					event: RemoteJobEvent::JobCompleted { job_id, output, .. },
+					..
+				} => (job_id, output),
+				other => panic!("unexpected {other:?}"),
+			}
+		};
+		let (_, report) = sent(completed("short".to_string()));
+		assert!(matches!(report, JobOutput::FileUndo { .. }));
+		let (job, report) = sent(completed("x".repeat(MAX_JOB_EVENT)));
+		assert_eq!(job, "job");
+		assert!(matches!(report, JobOutput::Success));
+	}
+
 	use crate::service::network::device::registry::tests::{pair_stale_phone, test_registry};
-	use tokio::io::DuplexStream;
+	use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 	struct Fixture {
 		handler: Arc<JobActivityProtocolHandler>,

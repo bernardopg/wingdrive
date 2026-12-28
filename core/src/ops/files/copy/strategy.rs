@@ -43,7 +43,10 @@ use crate::{
 	ops::files::copy::job::CopyPhase,
 	service::network::{
 		core::FILE_TRANSFER_ALPN,
-		protocol::folder_tree::{inside, portable, FolderTree},
+		protocol::{
+			folder_tree::{inside, portable, FolderTree},
+			frame,
+		},
 	},
 	volume::VolumeManager,
 };
@@ -551,12 +554,8 @@ impl RemoteTransferStrategy {
 		let mut msg_type = [0u8; 1];
 		recv_stream.read_exact(&mut msg_type).await?;
 
-		let mut len_buf = [0u8; 4];
-		recv_stream.read_exact(&mut len_buf).await?;
-		let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-		let mut msg_buf = vec![0u8; msg_len];
-		recv_stream.read_exact(&mut msg_buf).await?;
+		// The answer for a folder is the list of what it holds.
+		let msg_buf = next_frame(&mut recv_stream, frame::MAX_FOLDER_LIST).await?;
 
 		let response: crate::service::network::protocol::file_transfer::FileTransferMessage =
 			rmp_serde::from_slice(&msg_buf)?;
@@ -686,12 +685,7 @@ impl RemoteTransferStrategy {
 				}
 			}
 
-			let mut len_buf = [0u8; 4];
-			recv_stream.read_exact(&mut len_buf).await?;
-			let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-			let mut msg_buf = vec![0u8; msg_len];
-			recv_stream.read_exact(&mut msg_buf).await?;
+			let msg_buf = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
 
 			let msg: crate::service::network::protocol::file_transfer::FileTransferMessage =
 				rmp_serde::from_slice(&msg_buf)?;
@@ -1583,6 +1577,13 @@ async fn calculate_file_checksum(path: &Path) -> Result<Option<String>> {
 		.map_err(|e| anyhow::anyhow!("Failed to generate content hash: {}", e))
 }
 
+/// Reads the message that follows a type byte.
+async fn next_frame(recv: &mut iroh::endpoint::RecvStream, limit: usize) -> Result<Vec<u8>> {
+	frame::read_frame(recv, limit).await?.ok_or_else(|| {
+		anyhow::anyhow!("The other device closed the stream in the middle of an answer")
+	})
+}
+
 /// Fills `buffer`, except at the end of the file: the receiver places a chunk
 /// by its index, so only the last one may be short.
 async fn read_chunk(
@@ -1818,18 +1819,7 @@ async fn stream_file_data<'a>(
 		return Err(anyhow::anyhow!("Unexpected response type: {}", msg_type[0]));
 	}
 
-	let mut len_buf = [0u8; 4];
-	recv_stream.read_exact(&mut len_buf).await?;
-	let msg_len = u32::from_be_bytes(len_buf) as usize;
-	if msg_len > crate::service::network::protocol::file_transfer::MAX_FRAME_SIZE {
-		return Err(anyhow::anyhow!(
-			"Response of {} bytes is too large",
-			msg_len
-		));
-	}
-
-	let mut msg_buf = vec![0u8; msg_len];
-	recv_stream.read_exact(&mut msg_buf).await?;
+	let msg_buf = next_frame(&mut recv_stream, frame::MAX_MESSAGE).await?;
 
 	let ack_message: crate::service::network::protocol::file_transfer::FileTransferMessage =
 		rmp_serde::from_slice(&msg_buf)?;
