@@ -1,5 +1,6 @@
 /* Grove palette from T3 Code (pingdotgg/t3code, MIT). Follows the system light/dark preference. */
 .grove-theme {
+	color-scheme: light;
 	--color-accent: #1b7d50;
 	--color-accent-faint: #3d906b;
 	--color-accent-deep: #176a44;
@@ -50,6 +51,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.grove-theme {
+		color-scheme: dark;
 		--color-accent: #49946a;
 		--color-accent-faint: #64a481;
 		--color-accent-deep: #3e7e5a;

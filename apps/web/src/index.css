@@ -88,3 +88,14 @@ body {
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 }
+
+/* The browser client shows no scrollbars. The desktop app does: it is a file manager with long lists, where a
+   scrollbar shows the position and can be dragged. Views must fit beside one, because only the desktop has it. */
+*::-webkit-scrollbar {
+	display: none;
+}
+
+* {
+	-ms-overflow-style: none;
+	scrollbar-width: none;
+}

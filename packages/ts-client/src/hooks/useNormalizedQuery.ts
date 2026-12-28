@@ -29,6 +29,7 @@ import type { Simplify } from "type-fest";
 import * as v from "valibot";
 import type { WingDriveClient } from "../client";
 import type { Event, WingPath } from "../generated/types";
+import { repeatAfterFetch, rowIds, scheduleOrderRefetch } from "./listingOrder";
 import { useWingDriveClient } from "./useClient";
 
 // Types
@@ -62,6 +63,11 @@ export type UseNormalizedQueryOptions<I, O = any, TSelected = O> = Simplify<{
 	includeDescendants?: boolean;
 	/** Resource ID for single-resource queries */
 	resourceId?: string;
+	/**
+	 * Whether a changed resource belongs in the result, for a query that lists
+	 * one kind of resource. The daemon filters events by type and path only.
+	 */
+	resourceFilter?: (resource: any) => boolean;
 	/** Refetch instead of merging events, for global or filtered collections. */
 	refetchOnResourceChange?: boolean;
 	/** Enable debug logging for this query instance */
@@ -396,20 +402,47 @@ export function handleResourceEvent(
 		return;
 	}
 
-	if (
-		options.refetchOnResourceChange &&
-		typeof event === "object" &&
-		(("ResourceChanged" in event &&
-			event.ResourceChanged.resource_type === options.resourceType) ||
-			("ResourceChangedBatch" in event &&
-				event.ResourceChangedBatch.resource_type ===
-					options.resourceType) ||
-			("ResourceDeleted" in event &&
-				event.ResourceDeleted.resource_type === options.resourceType))
-	) {
+	if (options.refetchOnResourceChange && isResourceEvent(event, options.resourceType)) {
 		scheduleCoalescedRefetch(queryClient, queryKey);
 		return;
 	}
+
+	const merge = () => mergeResourceEvent(event, options, queryKey, queryClient, debug);
+	// A search decides by itself what matches, and running it again would clear its results.
+	if (options.resourceType !== "file" || options.fetchPage || !isResourceEvent(event, "file")) {
+		merge();
+		return;
+	}
+	const mergeFiles = () => {
+		const listed = rowIds(queryClient.getQueryData(queryKey));
+		merge();
+		// A scan can replace the ID of a file, which stays where it is.
+		const aliases = "ResourceChanged" in event ? (event.ResourceChanged.metadata?.alternate_ids ?? []) : [];
+		if (!listed || aliases.some((id) => listed.has(id))) return;
+		const rows = rowIds(queryClient.getQueryData(queryKey)) ?? [];
+		if ([...rows].some((id) => !listed.has(id))) scheduleOrderRefetch(queryClient, queryKey);
+	};
+	mergeFiles();
+	repeatAfterFetch(queryClient, queryKey, mergeFiles);
+}
+
+function isResourceEvent(event: Exclude<Event, string>, resourceType: string): boolean {
+	return (
+		("ResourceChanged" in event && event.ResourceChanged.resource_type === resourceType) ||
+		("ResourceChangedBatch" in event && event.ResourceChangedBatch.resource_type === resourceType) ||
+		("ResourceDeleted" in event && event.ResourceDeleted.resource_type === resourceType)
+	);
+}
+
+/** Merges a change into the cached answer of a query. */
+function mergeResourceEvent(
+	event: Exclude<Event, string>,
+	options: UseNormalizedQueryOptions<any>,
+	queryKey: any[],
+	queryClient: QueryClient,
+	debug?: boolean,
+) {
+	const wireMethod = toWireMethod(options.query);
 
 	// Single resource changed - validate and process
 	if ("ResourceChanged" in event) {
@@ -504,8 +537,47 @@ function toWireMethod(query: string): string {
 
 // Batch Filtering
 
+/** A path as the daemon compares it: whole segments, inside one volume. */
+function comparablePath(path: WingPath | undefined): { volume: string; path: string } | null {
+	if (!path) return null;
+	if ("Physical" in path) {
+		const slashed = path.Physical.path.replace(/\\/g, "/");
+		let end = slashed.length;
+		while (end > 0 && slashed[end - 1] === "/") end--;
+		const normalized = slashed.slice(0, end);
+		// Windows paths do not tell upper from lower case.
+		const isWindowsPath = /^[a-zA-Z]:(\/|$)/.test(normalized) || normalized.startsWith("//?/");
+		return { volume: "", path: isWindowsPath ? normalized.toLowerCase() : normalized };
+	}
+	if ("Cloud" in path) {
+		const { service, identifier } = path.Cloud;
+		const segments = path.Cloud.path.split("/").filter(Boolean);
+		return { volume: `${service}:${identifier}`, path: ["", ...segments].join("/") };
+	}
+	return null;
+}
+
 /**
- * Filter batch resources by pathScope for exact mode
+ * Whether a file is in the folder `scope`, or anywhere below it.
+ *
+ * The file's own path decides. `alternate_paths` lists copies that can be in
+ * other folders, so they only count when the file has a content address.
+ */
+function isInScope(file: any, scope: WingPath, includeDescendants: boolean): boolean {
+	const folder = comparablePath(scope);
+	if (!folder) return false;
+	const own = comparablePath(file.wing_path);
+	const candidates = own ? [own] : (file.alternate_paths ?? []).map(comparablePath);
+	return candidates.some((candidate: typeof own) => {
+		if (candidate?.volume !== folder.volume || !candidate.path.startsWith(`${folder.path}/`)) {
+			return false;
+		}
+		return includeDescendants || !candidate.path.slice(folder.path.length + 1).includes("/");
+	});
+}
+
+/**
+ * Keeps the resources of a change event that belong in the query
  *
  * ## Why This Exists
  *
@@ -518,9 +590,11 @@ function toWireMethod(query: string): string {
  * Scenario: Viewing /Desktop, indexing creates batch with:
  * - /Desktop/file1.txt (direct child)
  * - /Desktop/Subfolder/file2.txt (grandchild)
+ * - /server.log (another folder)
  *
- * Without filtering: Both files appear in /Desktop view
- * With filtering: Only file1.txt appears
+ * Without filtering: All three appear in /Desktop view
+ * With filtering: Only file1.txt appears, or both files of /Desktop when the
+ * query includes descendants
  *
  * @param resources - Resources from batch event
  * @param options - Query options
@@ -532,75 +606,19 @@ export function filterBatchResources(
 	resources: any[],
 	options: UseNormalizedQueryOptions<any>,
 ): any[] {
+	const { resourceId, resourceType, resourceFilter, pathScope, includeDescendants } = options;
 	let filtered = resources;
 
 	// Filter by resourceId (single-resource queries like file inspector)
-	if (options.resourceId) {
-		filtered = filtered.filter((r: any) => r.id === options.resourceId);
+	if (resourceId) {
+		filtered = filtered.filter((r: any) => r.id === resourceId);
 	}
 
-	// Filter by pathScope for file resources in exact mode
-	if (
-		options.pathScope &&
-		options.resourceType === "file" &&
-		!options.includeDescendants
-	) {
-		filtered = filtered.filter((resource: any) => {
-			// Get the scope path (must be Physical)
-			const scopeStr = (options.pathScope as any).Physical?.path;
-			if (!scopeStr) {
-				return false; // No Physical scope path
-			}
-
-			// Normalize scope: convert Windows backslashes and remove trailing slashes
-			const scopeNormalized = String(scopeStr)
-				.replace(/\\/g, "/")
-				.replace(/\/+$/, "");
-			// Only lower-case for Windows paths (case-insensitive FS)
-			const isWindowsPath =
-				/^[a-zA-Z]:\//.test(scopeNormalized) ||
-				scopeNormalized.startsWith("//?/");
-			const normalizedScope = isWindowsPath
-				? scopeNormalized.toLowerCase()
-				: scopeNormalized;
-
-			// Try to find a Physical path - check alternate_paths first, then wing_path
-			const alternatePaths = resource.alternate_paths || [];
-			const physicalFromAlternate = alternatePaths.find(
-				(p: any) => p.Physical,
-			);
-			const physicalFromWingPath = resource.wing_path?.Physical;
-
-			const physicalPath =
-				physicalFromAlternate?.Physical || physicalFromWingPath;
-
-			if (!physicalPath?.path) {
-				return false; // No physical path found
-			}
-
-			// Normalize Windows backslashes, only lower-case for Windows paths
-			const pathNormalized = String(physicalPath.path).replace(
-				/\\/g,
-				"/",
-			);
-			const pathStr = isWindowsPath
-				? pathNormalized.toLowerCase()
-				: pathNormalized;
-
-			// Extract parent directory from file path
-			const lastSlash = pathStr.lastIndexOf("/");
-			if (lastSlash === -1) {
-				return false; // File path has no parent directory
-			}
-
-			const parentDir = pathStr.substring(0, lastSlash);
-
-			// Only match if parent equals scope (normalized)
-			return parentDir === normalizedScope;
-		});
+	if (pathScope && resourceType === "file") {
+		filtered = filtered.filter((r: any) => isInScope(r, pathScope, includeDescendants ?? false));
 	}
 
-	return filtered;
+	return resourceFilter ? filtered.filter(resourceFilter) : filtered;
 }
 
 // Cache Update Functions
