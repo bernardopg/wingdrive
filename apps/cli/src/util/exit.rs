@@ -1,7 +1,7 @@
 //! How a command ends when "it failed" says too little for a script.
 //!
 //! 1 is any error and 2 is a wrong argument, as clap has it. A command that
-//! uses other codes documents them.
+//! uses other codes documents them. 141 is a closed pipe (`stdio.rs`).
 
 use std::fmt;
 
@@ -27,10 +27,12 @@ pub fn code_of(error: &anyhow::Error) -> u8 {
 		.map_or(1, |ending| ending.code)
 }
 
-/// Says on stderr why the process ends.
+/// Says on stderr why the process ends. An ending without a message is a quiet one.
 pub fn report(error: &anyhow::Error) {
-	if error.is::<Ending>() {
-		eprintln!("{error}");
+	if let Some(ending) = error.downcast_ref::<Ending>() {
+		if !ending.message.is_empty() {
+			eprintln!("{ending}");
+		}
 	} else {
 		eprintln!("Error: {error:?}");
 	}

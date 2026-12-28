@@ -1831,7 +1831,12 @@ export type FileByIdQuery = {
 	file_id: string,
 };
 
-/**  Query to get a file by its local path with all related data */
+/**
+ *  Query to get a file by its local path with all related data
+ * 
+ *  `path` can also be an address such as `local://<device>/<path>`, the form in which lists show
+ *  a location.
+ */
 export type FileByPathQuery = {
 	path: string,
 };

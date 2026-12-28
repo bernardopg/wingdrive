@@ -15,8 +15,9 @@ use crate::{
 	service::network::{
 		core::FILE_TRANSFER_ALPN,
 		protocol::{
-			file_transfer::{FileTransferMessage, MAX_FRAME_SIZE},
+			file_transfer::FileTransferMessage,
 			folder_tree::{portable, FolderTree},
+			frame,
 		},
 		NetworkingService,
 	},
@@ -41,20 +42,25 @@ async fn ask(
 		.await
 		.get_node_by_device(peer)
 		.context("The device is not connected")?;
+	// Only the answer about a folder lists what it holds.
+	let limit = match request {
+		FileTransferMessage::PullRequest { .. } => frame::MAX_FOLDER_LIST,
+		_ => frame::MAX_MESSAGE,
+	};
 	let request = rmp_serde::to_vec(request)?;
 	let connection = network.dial(node, FILE_TRANSFER_ALPN).await?;
 	let (mut send, mut receive) = connection.open_bi().await?;
 	send.write_u8(0).await?;
-	send.write_u32(u32::try_from(request.len())?).await?;
-	send.write_all(&request).await?;
+	frame::write_frame(&mut send, &request, frame::MAX_MESSAGE).await?;
 	send.finish()?;
-	// A type byte and the length come before the message.
-	let answer = receive.read_to_end(MAX_FRAME_SIZE + 5).await?;
-	if answer.is_empty() {
+	// A type byte comes before the message.
+	if receive.read(&mut [0]).await?.is_none() {
 		return Ok(None);
 	}
-	let message = answer.get(5..).context("The answer is cut short")?;
-	Ok(Some(rmp_serde::from_slice(message)?))
+	let message = frame::read_frame(&mut receive, limit)
+		.await?
+		.context("The answer is cut short")?;
+	Ok(Some(rmp_serde::from_slice(&message)?))
 }
 
 async fn network_of(library: &Library) -> Result<Arc<NetworkingService>> {

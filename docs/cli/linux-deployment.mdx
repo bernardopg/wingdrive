@@ -374,15 +374,15 @@ chmod -R u+rw ~/.local/share/wingdrive
 If you see "address already in use":
 
 ```bash
-# Check what's using the socket
-lsof ~/.local/share/wingdrive/daemon/daemon.sock
+# Check what's using the port of the default instance
+ss -ltnp 'sport = :6969'
 
-# Kill old process
-pkill wing-daemon
-
-# Restart
-wing start
+# Stop the daemon there, or give yours another port
+wing stop
+WING_DAEMON_PORT=6980 wing start
 ```
+
+A named instance takes another port by itself. See [Multi-Instance](/cli/multi-instance).
 
 ### Out of Memory (Raspberry Pi)
 

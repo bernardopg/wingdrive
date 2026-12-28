@@ -10,6 +10,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use wing_core::infra::daemon::address::{instance_data_dir, preferred_port, recorded_address};
+
 /// A folder under Cargo's per-target temporary directory: on disk, not a RAM
 /// `/tmp`, and the same on every machine.
 fn test_tempdir() -> tempfile::TempDir {
@@ -24,32 +26,27 @@ struct Daemon {
 	child: Child,
 	data_dir: tempfile::TempDir,
 	instance: String,
-	_port: u16,
+	address: String,
 }
 
 impl Daemon {
 	fn start() -> Self {
 		let data_dir = test_tempdir();
 		let instance = unique_instance();
-		let port = instance_port(&instance);
-		let daemon_bin = daemon_bin();
-		let mut child = Command::new(&daemon_bin)
-			.arg("--data-dir")
-			.arg(data_dir.path())
-			.arg("--instance")
-			.arg(&instance)
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.spawn()
-			.unwrap_or_else(|e| panic!("spawn {}: {e}", daemon_bin.display()));
-		wait_for_port(port, &mut child);
-		Self {
-			child,
+		let base = data_dir.path().to_path_buf();
+		Self::start_in(&base, instance, data_dir)
+	}
+
+	/// Starts `instance` below `base`. `data_dir` goes with the daemon.
+	fn start_in(base: &Path, instance: String, data_dir: tempfile::TempDir) -> Self {
+		let mut daemon = Self {
+			child: spawn_daemon(base, &instance),
 			data_dir,
 			instance,
-			_port: port,
-		}
+			address: String::new(),
+		};
+		daemon.address = wait_for_address(base, &daemon.instance, &mut daemon.child);
+		daemon
 	}
 
 	fn data_dir(&self) -> &Path {
@@ -132,22 +129,39 @@ fn unique_instance() -> String {
 	format!("cov10_{}_{}_{n}", std::process::id(), n)
 }
 
-fn instance_port(instance: &str) -> u16 {
-	6970 + instance.bytes().map(u16::from).sum::<u16>() % 1000
+fn spawn_daemon(data_dir: &Path, instance: &str) -> Child {
+	let daemon_bin = daemon_bin();
+	Command::new(&daemon_bin)
+		.arg("--data-dir")
+		.arg(data_dir)
+		.arg("--instance")
+		.arg(instance)
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()
+		.unwrap_or_else(|e| panic!("spawn {}: {e}", daemon_bin.display()))
 }
 
-fn wait_for_port(port: u16, child: &mut Child) {
+/// Waits until the daemon has recorded its port and listens there.
+fn wait_for_address(data_dir: &Path, instance: &str, child: &mut Child) -> String {
+	let data_dir = instance_data_dir(data_dir, Some(instance));
 	let deadline = Instant::now() + Duration::from_secs(30);
 	while Instant::now() < deadline {
 		if let Some(status) = child.try_wait().expect("try_wait") {
 			panic!("daemon exited early: {status}");
 		}
-		if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-			return;
+		if let Some(address) = recorded_address(&data_dir) {
+			if TcpStream::connect(&address).is_ok() {
+				return address;
+			}
 		}
 		thread::sleep(Duration::from_millis(50));
 	}
-	panic!("daemon did not listen on 127.0.0.1:{port} within 30s");
+	panic!(
+		"the daemon in {} did not listen within 30s",
+		data_dir.display()
+	);
 }
 
 fn assert_success(out: &Output) -> String {
@@ -548,16 +562,18 @@ fn status_and_job_json_work_with_isolated_daemon() {
 #[test]
 fn the_environment_names_the_port_of_the_default_daemon() {
 	let daemon = Daemon::start();
+	let elsewhere = test_tempdir();
 	let run = |port: &str| {
 		Command::new(env!("CARGO_BIN_EXE_wing"))
 			.arg("--data-dir")
-			.arg(daemon.data_dir())
+			.arg(elsewhere.path())
 			.args(["--format", "json", "status"])
 			.env("WING_DAEMON_PORT", port)
 			.output()
 			.expect("run wing")
 	};
-	let status = assert_success(&run(&daemon._port.to_string()));
+	let port = daemon.address.rsplit_once(':').unwrap().1;
+	let status = assert_success(&run(port));
 	assert!(status.contains("device_info"), "{status}");
 	let error = assert_failure(&run("no-port"));
 	assert!(error.contains("WING_DAEMON_PORT"), "{error}");
@@ -566,9 +582,8 @@ fn the_environment_names_the_port_of_the_default_daemon() {
 #[test]
 fn daemon_timeout_reports_error() {
 	use std::net::TcpListener;
-	let instance = unique_instance();
-	let port = instance_port(&instance);
-	let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
+	let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+	let port = listener.local_addr().unwrap().port();
 	listener.set_nonblocking(false).ok();
 	let dir = test_tempdir();
 	let handle = std::thread::spawn(move || {
@@ -583,9 +598,8 @@ fn daemon_timeout_reports_error() {
 	let out = Command::new(env!("CARGO_BIN_EXE_wing"))
 		.arg("--data-dir")
 		.arg(dir.path())
-		.arg("--instance")
-		.arg(&instance)
 		.args(["library", "list"])
+		.env("WING_DAEMON_PORT", port.to_string())
 		.output()
 		.unwrap();
 	assert!(!out.status.success());
@@ -1067,4 +1081,117 @@ fn a_script_sends_a_drop_and_reads_how_it_ended() {
 			"completed"
 		]
 	);
+}
+
+/// The port that both names stand for goes to the daemon that starts first. `wing` used to talk
+/// to that one for either name, and the second daemon could not start.
+#[test]
+fn instances_with_the_same_letters_have_a_daemon_each() {
+	let data_dir = test_tempdir();
+	let number = std::process::id();
+	let (dev, ved) = (format!("dev{number}"), format!("ved{number}"));
+	assert_eq!(preferred_port(&dev), preferred_port(&ved));
+	let wing = |instance: &str, args: &[&str]| {
+		Command::new(env!("CARGO_BIN_EXE_wing"))
+			.arg("--data-dir")
+			.arg(data_dir.path())
+			.args(["--instance", instance, "--format", "json"])
+			.args(args)
+			.output()
+			.expect("run wing")
+	};
+	let running =
+		|instance: &str| Daemon::start_in(data_dir.path(), instance.to_string(), test_tempdir());
+	// Every data folder has a random device ID, which its daemon reports.
+	let reaches_its_daemon = |instance: &str| {
+		let status = assert_success(&wing(instance, &["status"]));
+		let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+		let folder = instance_data_dir(data_dir.path(), Some(instance));
+		let config = fs::read(folder.join("device.json")).unwrap();
+		let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
+		config["id"].is_string() && status["device_info"]["id"] == config["id"]
+	};
+
+	let first = running(&dev);
+	let error = assert_failure(&wing(&ved, &["status"]));
+	assert!(error.contains("daemon is not running"), "{error}");
+
+	let second = running(&ved);
+	assert_ne!(first.address, second.address);
+	assert!(reaches_its_daemon(&dev));
+	assert!(reaches_its_daemon(&ved));
+
+	// A killed daemon leaves its port in the record, and the other one must not answer for it.
+	drop(first);
+	let error = assert_failure(&wing(&dev, &["status"]));
+	assert!(error.contains("daemon is not running"), "{error}");
+	assert!(reaches_its_daemon(&ved));
+
+	assert_success(&wing(&ved, &["stop"]));
+	drop(second);
+}
+
+/// `wing location list` prints `local://<device>/<path>`, and the other commands take that form.
+#[test]
+fn both_forms_of_a_path_name_the_same_file() {
+	let daemon = Daemon::start();
+	create_library(&daemon, "cov10-paths");
+	let folder = daemon.data_dir().join("wb fat").join("wt");
+	fs::create_dir_all(&folder).unwrap();
+	fs::write(folder.join("notes.txt"), "hello").unwrap();
+	add_location(&daemon, &folder);
+
+	let list = assert_success(&daemon.run(&["location", "list"]));
+	// "- <id> <address>", and the folder's name has a space.
+	let line = list.lines().find(|line| line.ends_with("wt"));
+	let address = line.and_then(|line| line.splitn(3, ' ').nth(2)).unwrap();
+	assert!(address.starts_with("local://"), "{list}");
+
+	let deadline = Instant::now() + Duration::from_secs(60);
+	let plain = loop {
+		let path = folder.join("notes.txt");
+		let info = strict_json(&daemon, &["file", "info", path.to_str().unwrap()]);
+		if info["content_identity"].is_object() {
+			break info;
+		}
+		assert!(Instant::now() < deadline, "never indexed: {info}");
+		thread::sleep(Duration::from_millis(100));
+	};
+	for (address, expected) in [
+		(format!("{address}/notes.txt"), "notes"),
+		(address.to_string(), "wt"),
+	] {
+		let info = strict_json(&daemon, &["file", "info", &address]);
+		assert_eq!(info["name"], expected, "{address}: {info}");
+		if expected == "notes" {
+			assert_eq!(info, plain);
+		}
+	}
+	let text = assert_success(&daemon.run(&["file", "info", "local://elsewhere/nowhere"]));
+	assert!(text.contains("not indexed"), "{text}");
+}
+
+/// An empty name is what a form sends that was left empty.
+#[test]
+fn a_location_without_a_name_has_the_name_of_its_folder() {
+	let daemon = Daemon::start();
+	create_library(&daemon, "cov10-names");
+	for (folder, name) in [("wt", None), ("empty", Some("")), ("named", Some("Photos"))] {
+		let path = daemon.data_dir().join("mnt").join(folder);
+		fs::create_dir_all(&path).unwrap();
+		let mut args = vec!["location", "add", path.to_str().unwrap()];
+		if let Some(name) = name {
+			args.extend(["--name", name]);
+		}
+		assert_success(&daemon.run(&args));
+		let locations = strict_json(&daemon, &["location", "list"]);
+		let added = locations["locations"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.find(|location| location["wing_path"]["Physical"]["path"] == path.to_str().unwrap())
+			.unwrap_or_else(|| panic!("no {folder} in {locations}"));
+		let expected = name.filter(|name| !name.is_empty()).unwrap_or(folder);
+		assert_eq!(added["name"], expected, "{added}");
+	}
 }

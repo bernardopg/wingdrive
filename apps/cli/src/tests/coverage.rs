@@ -253,7 +253,7 @@ fn explicit_instance_name_errors_are_specific() {
 fn named_instance_data_directory_does_not_change_cli_config_path() {
 	let root = tempfile::tempdir().unwrap();
 	let base = root.path().to_path_buf();
-	let named = daemon_data_dir(&base, Some("fixture"));
+	let named = instance_data_dir(&base, Some("fixture"));
 	assert_eq!(named, base.join("instances/fixture"));
 	assert_eq!(CliConfig::config_path(&base), base.join("cli.json"));
 }
