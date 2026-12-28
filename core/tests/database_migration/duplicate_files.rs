@@ -6,17 +6,16 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::{assert_foreign_keys_clean, create_library, migrate_until, revert, Database};
-use wing_core::infra::{db::entities::entry, sync::Syncable};
 
 const NAME: &str = "m20261229_000004_unique_files_without_extension";
-const THEN: &str = "2026-12-01T00:00:00+00:00";
+pub(super) const THEN: &str = "2026-12-01T00:00:00+00:00";
 
 /// A UUID as SQL text. Small numbers sort first.
-fn id(number: u128) -> String {
+pub(super) fn id(number: u128) -> String {
 	format!("x'{}'", Uuid::from_u128(number).simple())
 }
 
-async fn rows(db: &Database, sql: &str) -> Vec<String> {
+pub(super) async fn rows(db: &Database, sql: &str) -> Vec<String> {
 	db.conn()
 		.query_all_raw(Statement::from_string(DbBackend::Sqlite, sql))
 		.await
@@ -321,72 +320,4 @@ async fn a_file_without_an_extension_has_one_row_from_now_on() {
 		.execute_unprepared(&insert(0x11, "file", "NULL"))
 		.await
 		.unwrap();
-}
-
-/// The owner sends a file whose name another row still has: an old version of the owner holds the
-/// file twice, or it deleted the file and created it again. That used to stop the whole catch-up
-/// with a UNIQUE error, each time.
-#[tokio::test]
-async fn a_peer_takes_a_second_state_of_a_name_for_the_same_file() {
-	let dir = TempDir::new().unwrap();
-	let db = create_library(&dir).await;
-	let conn = db.conn();
-	conn.execute_unprepared(&format!(
-		"INSERT INTO entries (id, uuid, name, kind, size, aggregate_size, child_count,
-		  file_count, created_at, modified_at)
-		 VALUES (1, {}, 'docs', 1, 0, 0, 0, 0, '{THEN}', '{THEN}');
-		 INSERT INTO entry_closure (ancestor_id, descendant_id, depth) VALUES (1, 1, 0);",
-		id(1)
-	))
-	.await
-	.unwrap();
-	insert_files(
-		&db,
-		&[
-			(2, 0x10, "Makefile", None, 1),
-			(3, 0x20, "notes", Some("txt"), 1),
-			(4, 0x30, "moved", None, 1),
-		],
-	)
-	.await;
-	let state = |uuid: u128, name: &str, extension: Option<&str>| {
-		json!({
-			"uuid": Uuid::from_u128(uuid), "name": name, "kind": 0, "extension": extension,
-			"metadata_uuid": null, "content_uuid": null, "volume_uuid": null,
-			"parent_uuid": Uuid::from_u128(1), "size": 9, "aggregate_size": 0, "child_count": 0,
-			"file_count": 0, "created_at": THEN, "modified_at": THEN, "accessed_at": null,
-			"permissions": null, "inode": 7
-		})
-	};
-	for (uuid, name, extension) in [
-		(0x11, "Makefile", None),
-		(0x21, "notes", Some("txt")),
-		// A known file that took the name of another one.
-		(0x30, "Makefile", None),
-	] {
-		entry::Model::apply_state_change(state(uuid, name, extension), conn)
-			.await
-			.unwrap();
-	}
-	assert_eq!(
-		rows(&db, FILES).await,
-		["docs/Makefile 30", "docs/notes.txt 21"]
-	);
-	assert_eq!(
-		rows(
-			&db,
-			"SELECT COUNT(*) || '' FROM entry_closure WHERE depth = 1"
-		)
-		.await,
-		["2"]
-	);
-
-	// The deletion of the old row arrives afterwards and changes nothing.
-	for uuid in [0x10, 0x20] {
-		entry::Model::apply_deletion(Uuid::from_u128(uuid), conn)
-			.await
-			.unwrap();
-	}
-	assert_eq!(rows(&db, FILES).await.len(), 2);
-	assert_foreign_keys_clean(conn).await;
 }

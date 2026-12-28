@@ -604,89 +604,58 @@ impl Model {
 			}
 		}
 
-		// The owner holds one file under a name, so another row here is an older state of it: the
-		// file was deleted and created again, or another one got its name, and the deletion of the
-		// old row only arrives after this state.
-		let same_file = match (EntryKind::from(kind), parent_id) {
-			(EntryKind::File, Some(parent_id)) => {
-				Self::other_file_named(entry_uuid, parent_id, &name, extension.as_deref(), db)
-					.await?
-			}
-			_ => None,
-		};
-		let existing = match (existing, same_file) {
-			(Some(existing), Some(other)) => {
-				crate::ops::indexing::DatabaseStorage::delete_entries_by_id(&[other.id], db)
-					.await?;
-				Some(existing)
-			}
-			(existing, other) => existing.or(other),
-		};
-
 		let now = crate::timestamp::Timestamp::now();
 		let moved = existing
 			.as_ref()
 			.is_some_and(|entry| entry.parent_id != parent_id);
 
-		let entry_id = if let Some(existing_entry) = existing {
-			// A discovery-phase state can arrive after the content-phase state that linked
-			// the entry. Unchanged size and mtime mean the bytes are the same, so keep the link.
-			let content_id = if content_id.is_none()
-				&& existing_entry.size == size
-				&& existing_entry.modified_at == modified_at
-			{
-				existing_entry.content_id
-			} else {
-				content_id
-			};
-			let active = ActiveModel {
-				id: Set(existing_entry.id),
-				uuid: Set(Some(entry_uuid)),
-				name: Set(name.clone()),
-				kind: Set(kind),
-				extension: Set(extension.clone()),
-				metadata_id: Set(metadata_id),
-				content_id: Set(content_id),
-				size: Set(size),
-				aggregate_size: Set(aggregate_size),
-				child_count: Set(child_count),
-				file_count: Set(file_count),
-				created_at: Set(created_at),
-				modified_at: Set(modified_at),
-				accessed_at: Set(accessed_at),
-				indexed_at: Set(Some(now)), // Record when we synced this entry
-				permissions: Set(permissions.clone()),
-				inode: Set(inode),
-				parent_id: Set(parent_id),
-				volume_id: Set(volume_id),
-			};
-			active.update(db).await?;
-			existing_entry.id
-		} else {
-			// Insert new entry
-			let active = ActiveModel {
-				id: NotSet,
-				uuid: Set(Some(entry_uuid)),
-				name: Set(name.clone()),
-				kind: Set(kind),
-				extension: Set(extension.clone()),
-				metadata_id: Set(metadata_id),
-				content_id: Set(content_id),
-				size: Set(size),
-				aggregate_size: Set(aggregate_size),
-				child_count: Set(child_count),
-				file_count: Set(file_count),
-				created_at: Set(created_at),
-				modified_at: Set(modified_at),
-				accessed_at: Set(accessed_at),
-				indexed_at: Set(Some(now)), // Record when we synced this entry
-				permissions: Set(permissions.clone()),
-				inode: Set(inode),
-				parent_id: Set(parent_id),
-				volume_id: Set(volume_id),
-			};
-			let inserted = active.insert(db).await?;
-			inserted.id
+		// A discovery-phase state can arrive after the content-phase state that linked
+		// the entry. Unchanged size and mtime mean the bytes are the same, so keep the link.
+		let content_id = content_id.or_else(|| {
+			existing
+				.as_ref()
+				.filter(|entry| entry.size == size && entry.modified_at == modified_at)
+				.and_then(|entry| entry.content_id)
+		});
+		let active = ActiveModel {
+			id: existing.map_or(NotSet, |entry| Set(entry.id)),
+			uuid: Set(Some(entry_uuid)),
+			name: Set(name.clone()),
+			kind: Set(kind),
+			extension: Set(extension.clone()),
+			metadata_id: Set(metadata_id),
+			content_id: Set(content_id),
+			size: Set(size),
+			aggregate_size: Set(aggregate_size),
+			child_count: Set(child_count),
+			file_count: Set(file_count),
+			created_at: Set(created_at),
+			modified_at: Set(modified_at),
+			accessed_at: Set(accessed_at),
+			indexed_at: Set(Some(now)), // Record when we synced this entry
+			permissions: Set(permissions.clone()),
+			inode: Set(inode),
+			parent_id: Set(parent_id),
+			volume_id: Set(volume_id),
+		};
+		let holder = match (EntryKind::from(kind), parent_id) {
+			(EntryKind::File, Some(parent_id)) => {
+				Self::files_named(parent_id, &name, extension.as_deref())
+					.filter(Column::Uuid.ne(entry_uuid))
+					.one(db)
+					.await?
+			}
+			_ => None,
+		};
+		let entry_id = match holder {
+			None => active.save(db).await?.id.unwrap(),
+			Some(holder) => {
+				let txn = crate::infra::db::begin_write(db).await?;
+				Self::set_aside(holder.id, &txn).await?;
+				let entry_id = active.save(&txn).await?.id.unwrap();
+				txn.commit().await?;
+				entry_id
+			}
 		};
 
 		// Rebuild entry_closure for this synced entry, unless we're inside a
@@ -750,32 +719,36 @@ impl Model {
 		Ok(())
 	}
 
-	/// Another file with this name in the same folder, which the unique indexes do not allow.
-	async fn other_file_named(
-		uuid: Uuid,
-		parent_id: i32,
-		name: &str,
-		extension: Option<&str>,
-		db: &DatabaseConnection,
-	) -> Result<Option<Self>, sea_orm::DbErr> {
-		use sea_orm::Condition;
-
+	/// The files with one name in a folder, of which the unique indexes allow one.
+	fn files_named(parent_id: i32, name: &str, extension: Option<&str>) -> Select<Entity> {
 		let extension = match extension {
 			Some(extension) => Column::Extension.eq(extension),
 			None => Column::Extension.is_null(),
 		};
 		Entity::find()
+			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
 			.filter(Column::ParentId.eq(parent_id))
 			.filter(Column::Name.eq(name))
-			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
 			.filter(extension)
-			.filter(
-				Condition::any()
-					.add(Column::Uuid.is_null())
-					.add(Column::Uuid.ne(uuid)),
-			)
-			.one(db)
-			.await
+	}
+
+	/// Takes a file out of its folder, so that another one can have its name.
+	///
+	/// The owner holds one file under a name, so this one was renamed, moved or deleted there,
+	/// and the word about it comes after the state of the other file. Deleting it here would take
+	/// its collections along, and giving its row to the other file would move them there. The row
+	/// waits without a folder: its own state puts it in place, its deletion removes it, and the
+	/// next full comparison settles what neither of them did. `indexed_at` stays, because that
+	/// comparison leaves out what changed while it ran.
+	async fn set_aside<C: ConnectionTrait>(id: i32, db: &C) -> Result<(), sea_orm::DbErr> {
+		ActiveModel {
+			id: sea_orm::Set(id),
+			parent_id: sea_orm::Set(None),
+			..Default::default()
+		}
+		.update(db)
+		.await?;
+		crate::location::nesting::relink(db, id, None).await
 	}
 
 	/// Rebuild entry_closure records for a synced entry
@@ -966,3 +939,31 @@ impl Model {
 
 // Register with sync system via inventory
 crate::register_syncable_device_owned!(Model, "entry", "entries", with_deletion, with_rebuild);
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use sea_orm::QueryTrait;
+
+	/// Every file that arrives from a peer asks for its name, also in a folder of a million files.
+	#[tokio::test]
+	async fn the_holder_of_a_name_is_found_through_its_index() {
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		for extension in [Some("txt"), None] {
+			let mut query = Model::files_named(1, "a", extension)
+				.filter(Column::Uuid.ne(Uuid::nil()))
+				.build(DbBackend::Sqlite);
+			query.sql = format!("EXPLAIN QUERY PLAN {}", query.sql);
+			let plan = database.conn().query_all_raw(query).await.unwrap();
+			let plan: Vec<String> = plan
+				.iter()
+				.map(|row| row.try_get("", "detail").unwrap())
+				.collect();
+			assert!(plan[0].contains("(parent_id=? AND name=?"), "{plan:?}");
+		}
+	}
+}
