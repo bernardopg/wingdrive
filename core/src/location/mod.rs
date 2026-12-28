@@ -179,8 +179,7 @@ pub(crate) async fn claim_root_entry<C: ConnectionTrait>(
 		.await?
 		.iter()
 		.any(|root| {
-			root.path() == Path::new(path)
-				&& (index_mode == IndexMode::None || root.indexes())
+			root.path() == Path::new(path) && (index_mode == IndexMode::None || root.indexes())
 		});
 	if taken {
 		return Err(LocationError::LocationExists { path: path.into() });

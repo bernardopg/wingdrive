@@ -72,7 +72,9 @@ impl Daemon {
 	/// Where a client looks for this daemon.
 	async fn address(&self) -> Option<String> {
 		match &self.instance {
-			Some(instance) => client_address(&self.data_dir, Some(instance)).await.unwrap(),
+			Some(instance) => client_address(&self.data_dir, Some(instance))
+				.await
+				.unwrap(),
 			None => recorded_address(&self.data_dir),
 		}
 	}
@@ -200,8 +202,8 @@ async fn one_of_two_daemons_that_start_together_ends_before_it_opens_a_library()
 			message.contains(&format!("Cannot listen on 127.0.0.1:{port}")),
 			"{message}"
 		);
-		// The core writes its settings and its device ID before it looks for libraries.
-		for created in ["device.json", "wingdrive.json", "libraries"] {
+		// The core makes both before it looks for libraries. The log settings come earlier.
+		for created in ["device.json", "libraries"] {
 			let path = daemons[loser].data_dir.join(created);
 			assert!(!path.exists(), "the loser opened its core: {path:?}");
 		}
