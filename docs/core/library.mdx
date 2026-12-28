@@ -56,6 +56,8 @@ A crash can cut a creation or a deletion. The next daemon that finds the folder 
 
 It removes a folder only when it can take the lock, so never one that another process still works on.
 
+If the library folder is a symbolic link, a deletion removes the link and leaves the files behind it where they are. If a disk is mounted on the library folder, a deletion removes the files on that disk and leaves the empty folder.
+
 ### Libraries on Network Folders and Other Filesystems
 
 | Where the library is | Who is refused |
