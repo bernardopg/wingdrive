@@ -9,8 +9,8 @@ tags: [security, enterprise, collaboration]
 whitepaper: Section 7.4
 milestone: M7
 sprint: S15
-last_updated: 2026-12-14
-depends_on: [SEC-007]
+last_updated: 2026-12-27
+depends_on: [SEC-007, SEC-014]
 ---
 
 ## Outcome
@@ -41,3 +41,7 @@ Implement a granular Role-Based Access Control (RBAC) system for team and enterp
 - [ ] A `Viewer` can read data but cannot execute write actions (e.g., `FileCopy`, `FileDelete`).
 - [ ] A `Contributor` can execute write actions but cannot manage library settings or permissions.
 - [ ] An administrator can define custom roles with specific permissions.
+
+## Scope after the access design (2026-12-27)
+
+The roles are viewer, editor and manager, and [SEC-014](SEC-014-give-a-paired-device-only-what-its-owner-chose.md) checks them for paired devices. This task applies the same check to the sessions of the server: today every account in `WING_AUTH` has full access. Custom roles wait until somebody needs them. Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md).

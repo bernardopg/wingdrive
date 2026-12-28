@@ -1,0 +1,39 @@
+---
+id: SEC-014
+title: "Give a paired device only what its owner chose"
+status: To Do
+assignee: bernardopg
+parent: SEC-000
+priority: High
+milestone: M7
+sprint: S10
+tags: [security, network, pairing, sharing]
+related_tasks: [SEC-012, SEC-015, SEC-004, SHARE-002]
+last_updated: 2026-12-27
+---
+
+## Description
+
+Pairing is the permission today. A paired device that is in no library of the other one gets the index of every library that shares, and can read and write files in its locations. The sharing policy "off" stops reads and sync, and does not stop writes. Checked on 2026-12-27 between two cores with the code of 3.20.0.
+
+This task separates the two: pairing proves which device it is, and a grant says what it may do. It covers whole libraries. Single folders are SEC-015.
+
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+
+## Implementation Steps
+
+- [ ] Write one function that decides about device, action and resource, and call it from every entry of the network: file read, list, write, folders and delete, sync, library discovery and registration, and job activity
+- [ ] Store grants and revocations as signed records that are only added, with final revocations
+- [ ] Ask at the end of a pairing what the device may see: everything, a choice, or only Wingdrop. Show the same choice on the device page
+- [ ] Add a fast switch per library for every paired device, and `wing access list`, `grant` and `revoke`
+- [ ] Keep the devices that are in a library today as editors, and tell the owner once about paired devices that lose access
+- [ ] Decide how the root of a library is replaced when its device is lost
+
+## Acceptance Criteria
+
+- [ ] A paired device without a grant gets no name, count, file or change of any library, and cannot write
+- [ ] A device with the choice "everything" also gets a library that is created later
+- [ ] A device that was introduced by another one gets nothing until a manager chooses
+- [ ] With the policy "off" no write from another device arrives
+- [ ] Grants and revocations give the same result in any order, repeated and after a restored backup
+- [ ] A test lists every entry of the network and fails when one does not ask
