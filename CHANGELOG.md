@@ -7,6 +7,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 The Media view shows only what belongs to the open folder, and every folder opens where you expect it.
 
+### Changed
+
+- `wing` ends with exit code 141 and no message when the reader of its output stops, as in `wing location list | head -1` (#854).
+
 ### Fixed
 
 - The Media view shows only the photos and videos of the open folder. A change in another folder used to add files and folders to it (#849).
@@ -15,6 +19,11 @@ The Media view shows only what belongs to the open folder, and every folder open
 - Checkboxes and radio buttons have the colors of the theme in the desktop app, and the voice overlay is transparent (#852).
 - The Media view shows dates in the language of the interface, and the status bar no longer hides its last row (#852).
 - A new file takes its place in the sort order in the Media view, in columns and in the folder preview (#852).
+- Daemon instances whose names have the same letters, such as `dev` and `ved`, run at the same time, and each client reaches its own. Update `wing`, the server and the desktop app together: an older client still mixes up such names (#854).
+- A second daemon for the same data folder or address ends with a clear message before it opens a library (#854).
+- `wing` finds the daemon of the desktop app when another installation has port 6969 (#854).
+- `wing file info` and the other file commands accept the addresses that `wing location list` prints (#854).
+- A location that was added with an empty name has the name of its folder (#854).
 
 ## 3.20.0 — 2026-12-28
 
