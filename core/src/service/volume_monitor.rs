@@ -231,6 +231,10 @@ fn tracked_volume_needs_update(
 	device_id: uuid::Uuid,
 	now: crate::timestamp::Timestamp,
 ) -> bool {
+	// One share at the same path has the same fingerprint on two computers.
+	if tracked.device_id != detected.device_id {
+		return false;
+	}
 	if tracked.is_online != detected.is_mounted {
 		return true;
 	}
@@ -251,14 +255,15 @@ fn tracked_volume_needs_update(
 /// Whether a tracked volume that detection no longer returns should go offline.
 ///
 /// Only this device's rows are touched: the table holds every paired device's
-/// volumes, and local detection says nothing about a peer's drives. Network and
-/// cloud volumes are skipped because they are restored from the database, not
-/// detected, and stay out of memory while their credentials are unavailable.
+/// volumes, and local detection says nothing about a peer's drives. Cloud volumes
+/// are skipped because they are restored from the database, not detected, and stay
+/// out of memory while their credentials are unavailable. A mounted share is
+/// detected like a disk, and goes offline like one.
 fn vanished_volume_goes_offline(
 	tracked: &crate::volume::types::TrackedVolume,
 	device_id: uuid::Uuid,
 ) -> bool {
-	tracked.is_online && tracked.device_id == device_id && tracked.is_network_drive != Some(true)
+	tracked.is_online && tracked.device_id == device_id && !tracked.to_offline_volume().is_cloud()
 }
 
 #[async_trait::async_trait]
@@ -364,10 +369,32 @@ mod tests {
 			&tracked(peer, true, false),
 			this
 		));
-		assert!(!vanished_volume_goes_offline(
-			&tracked(this, true, true),
-			this
-		));
+		// A share that was unmounted is gone like a disk. Provider storage is not detected.
+		let mut share = tracked(this, true, true);
+		share.mount_point = Some("/mnt/nas".into());
+		assert!(vanished_volume_goes_offline(&share, this));
+		let mut cloud = tracked(this, true, true);
+		cloud.mount_point = Some("s3://photos".into());
+		assert!(!vanished_volume_goes_offline(&cloud, this));
+	}
+
+	#[test]
+	fn the_same_share_on_a_peer_is_another_volume() {
+		let (this, peer) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+		let mut detected = crate::volume::types::Volume::new(
+			this,
+			VolumeFingerprint("usb".into()),
+			"nas".into(),
+			"/mnt/nas".into(),
+		);
+		detected.is_mounted = true;
+		// The row of a peer is never online here, which looked like a change every 30 seconds.
+		let now = crate::timestamp::Timestamp::now();
+		let needs = |device| {
+			tracked_volume_needs_update(&tracked(device, false, true), &detected, this, now)
+		};
+		assert!(!needs(peer));
+		assert!(needs(this));
 	}
 
 	#[test]

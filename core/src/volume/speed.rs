@@ -7,6 +7,12 @@
 //! The test writes to somebody's disk, so it stays small. [`SpeedTestConfig`] limits its bytes
 //! and its time, a read-only volume is refused before anything is opened, and the scratch file
 //! has no name while it is in use: the system frees it when the test ends, fails or is killed.
+//!
+//! Every hard disk has up to half a gigabyte of memory, and answers a read of what it has just
+//! written from there, as fast as flash. So the reads that are timed come from the files that are
+//! on the volume already: 32 blocks of 4 KiB, spread over at least [`SPREAD_BYTES`]. The blocks are
+//! thrown away, and the files keep their access times. A volume without that much on it leaves only
+//! the flushed writes to tell, which the probe says with `spread: false`.
 
 use std::{
 	fs::File,
@@ -60,6 +66,12 @@ const BLOCK: usize = 4096;
 const WRITE_SAMPLES: usize = 16;
 /// Random reads to time.
 const READ_SAMPLES: usize = 32;
+/// The files to read from hold at least this much together, which is more than the memory of a hard
+/// disk.
+pub const SPREAD_BYTES: u64 = 1024 * 1024 * 1024;
+/// Names to look at for files to read from, and the longest time for it.
+const SPREAD_NAMES: usize = 4096;
+const SPREAD_TIME: Duration = Duration::from_secs(3);
 
 /// Run a speed test on the given volume
 #[instrument(skip(volume), fields(volume_name = %volume.name))]
@@ -202,8 +214,13 @@ fn measure(root: &Path, max_bytes: usize, deadline: Instant) -> VolumeResult<Spe
 		file.sync_data()?;
 		writes.push(start.elapsed());
 	}
-	let mut reads = Vec::with_capacity(READ_SAMPLES);
-	if drop_cache(&file, true) {
+	let mut reads = spread_reads(root, SPREAD_BYTES, deadline);
+	let spread = reads.len() >= READ_SAMPLES / 2;
+	in_time()?;
+	if !spread {
+		reads.clear();
+	}
+	if !spread && drop_cache(&file, true) {
 		for sample in 0..READ_SAMPLES.min(blocks) {
 			in_time()?;
 			file.seek(SeekFrom::Start(position(sample)))?;
@@ -214,13 +231,113 @@ fn measure(root: &Path, max_bytes: usize, deadline: Instant) -> VolumeResult<Spe
 	}
 	let probe = median(reads)
 		.zip(median(writes))
-		.map(|(read_us, write_us)| ClassSignal::Probe { read_us, write_us });
+		.map(|(read_us, write_us)| ClassSignal::Probe {
+			read_us,
+			write_us,
+			spread,
+		});
 
 	Ok(SpeedTestResult {
 		write_speed_mbps,
 		read_speed_mbps,
 		probe,
 	})
+}
+
+/// Files of the volume to read from, with their sizes, the ones near the top first.
+///
+/// It stops at a limit of names and of time, because a disk can hold millions of files.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn spread_files(root: &Path, deadline: Instant) -> Vec<(PathBuf, u64)> {
+	use std::os::unix::fs::MetadataExt;
+
+	let Ok(top) = std::fs::metadata(root) else {
+		return Vec::new();
+	};
+	let deadline = deadline.min(Instant::now() + SPREAD_TIME);
+	let mut folders = std::collections::VecDeque::from([root.to_owned()]);
+	let mut files = Vec::new();
+	let mut names = 0;
+	while let Some(folder) = folders.pop_front() {
+		let Ok(entries) = std::fs::read_dir(folder) else {
+			continue;
+		};
+		for entry in entries.flatten() {
+			names += 1;
+			if names > SPREAD_NAMES || Instant::now() >= deadline {
+				return files;
+			}
+			// Without following links, which can lead to another disk.
+			let Ok(info) = entry.metadata() else {
+				continue;
+			};
+			let is_here = info.dev() == top.dev();
+			// The empty parts of a sparse file are on no disk.
+			let is_stored = info.blocks() * 512 >= info.len();
+			if info.is_dir() && is_here {
+				folders.push_back(entry.path());
+			} else if info.is_file() && is_here && is_stored && info.len() >= MIB as u64 {
+				files.push((entry.path(), info.len()));
+			}
+		}
+	}
+	files
+}
+
+/// Times of single reads, spread evenly over the files that are on the volume. Empty when they hold
+/// less than `least` bytes together.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn spread_reads(root: &Path, least: u64, deadline: Instant) -> Vec<Duration> {
+	use std::os::unix::fs::{FileExt, OpenOptionsExt};
+
+	let files = spread_files(root, deadline);
+	let total: u64 = files.iter().map(|(_, size)| size).sum();
+	if total < least {
+		return Vec::new();
+	}
+	let mut block = [0; BLOCK];
+	let mut times = Vec::with_capacity(READ_SAMPLES);
+	for sample in 0..READ_SAMPLES {
+		if Instant::now() >= deadline {
+			break;
+		}
+		// 13 and 32 have no common factor, so this visits every part once and never the next one.
+		let part = (sample * 13 % READ_SAMPLES) as u64;
+		let mut position = total / READ_SAMPLES as u64 * part;
+		let place = files.iter().find(|(_, size)| {
+			let is_here = position + (BLOCK as u64) <= *size;
+			if !is_here {
+				position = position.saturating_sub(*size);
+			}
+			is_here
+		});
+		let Some((path, _)) = place else {
+			continue;
+		};
+		// Only the owner of a file may read it without leaving a trace. Others are left alone.
+		let file = std::fs::OpenOptions::new()
+			.read(true)
+			.custom_flags(libc::O_NOATIME | libc::O_NONBLOCK)
+			.open(path);
+		let Ok(file) = file else {
+			continue;
+		};
+		let position = position / BLOCK as u64 * BLOCK as u64;
+		if !drop_cache(&file, true) {
+			continue;
+		}
+		let start = Instant::now();
+		if file.read_exact_at(&mut block, position).is_ok() {
+			times.push(start.elapsed());
+		}
+	}
+	times
+}
+
+/// The file cache cannot be avoided here, so a time would say nothing.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn spread_reads(_root: &Path, _least: u64, _deadline: Instant) -> Vec<Duration> {
+	Vec::new()
 }
 
 /// Whole MB/s, at least 1 so that a slow disk does not look like one that was not measured.
@@ -292,6 +409,58 @@ mod tests {
 		assert!(result.read_speed_mbps > 0 && result.write_speed_mbps > 0);
 		assert_eq!(result.probe.is_some(), cfg!(target_os = "linux"));
 		assert!(is_empty(folder.path()));
+	}
+
+	/// The reads touch files of the user, so nothing about those may change.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn spread_reads_use_the_files_on_the_volume_and_leave_no_trace() {
+		use std::os::unix::fs::MetadataExt;
+
+		let folder = tempfile::tempdir().unwrap();
+		let deadline = Instant::now() + Duration::from_secs(20);
+		let nested = folder.path().join("photos/2026");
+		std::fs::create_dir_all(&nested).unwrap();
+		let files = [
+			folder.path().join("film"),
+			folder.path().join("photos/one"),
+			nested.join("two"),
+		];
+		for (number, file) in files.iter().enumerate() {
+			std::fs::write(file, vec![number as u8 + 1; MIB]).unwrap();
+			File::open(file).unwrap().sync_all().unwrap();
+		}
+		// None of these is a place to read from.
+		std::fs::write(folder.path().join("note"), "small").unwrap();
+		std::fs::File::create(folder.path().join("sparse"))
+			.unwrap()
+			.set_len(1 << 40)
+			.unwrap();
+		std::os::unix::fs::symlink("/", folder.path().join("root")).unwrap();
+		let mut found = spread_files(folder.path(), deadline);
+		found.sort();
+		let mut expected = files.clone().map(|file| (file, MIB as u64));
+		expected.sort();
+		assert_eq!(found, expected);
+
+		let state = || {
+			files.clone().map(|file| {
+				let info = std::fs::metadata(&file).unwrap();
+				let times = (info.atime_nsec(), info.mtime_nsec(), info.ctime_nsec());
+				(times, blake3::hash(&std::fs::read(file).unwrap()))
+			})
+		};
+		// The first look at the content sets the access times itself.
+		state();
+		let before = state();
+		let times = spread_reads(folder.path(), 2 * MIB as u64, deadline);
+		assert_eq!(times.len(), READ_SAMPLES);
+		assert_eq!(state(), before);
+
+		// Too little to be spread over a disk: the memory of the disk can hold all of it.
+		assert!(spread_reads(folder.path(), SPREAD_BYTES, deadline).is_empty());
+		assert!(spread_reads(folder.path(), 0, Instant::now()).is_empty());
+		assert!(spread_reads(Path::new("/wing-test-missing"), 1, deadline).is_empty());
 	}
 
 	#[test]

@@ -202,3 +202,96 @@ async fn a_running_core_renews_the_state_of_a_mounted_volume() -> anyhow::Result
 	core.shutdown().await.unwrap();
 	Ok(())
 }
+
+/// Two computers that mount one share at the same path give it the same fingerprint.
+#[tokio::test]
+async fn a_share_on_two_computers_is_two_volumes_and_gets_no_file() -> anyhow::Result<()> {
+	use std::sync::Arc;
+
+	use serde_json::json;
+	use wing_core::{
+		infra::daemon::rpc::RpcServer,
+		volume::{types::VolumeType, MountType, Volume},
+	};
+
+	let temp_dir = TempDir::new()?;
+	let core = Arc::new(Core::new(temp_dir.path().to_path_buf()).await.unwrap());
+	core.services.stop_volume_monitor().await?;
+	let library = core.libraries.list().await[0].clone();
+	let db = library.db().conn();
+	let this_device = core.device.device_id()?;
+	let peer_device = Uuid::new_v4();
+	let mut peer: entities::device::ActiveModel = entities::device::Entity::find()
+		.filter(entities::device::Column::Uuid.eq(this_device))
+		.one(db)
+		.await?
+		.expect("this device's row")
+		.into();
+	peer.id = sea_orm::NotSet;
+	peer.uuid = Set(peer_device);
+	peer.slug = Set(format!("peer-{peer_device}"));
+	peer.insert(db).await?;
+
+	// A folder that takes files stands for the server. 3.20.0 left its marker there.
+	let server = TempDir::new()?;
+	let marker = wing_core::branding::volume_id_file(server.path());
+	std::fs::write(&marker, "from 3.20.0")?;
+	let empty = TempDir::new()?;
+	let mount = |root: &TempDir| {
+		let place = root.path().to_path_buf();
+		let name = VolumeFingerprint::from_network_volume("//nas/share", &place.to_string_lossy());
+		let mut share = Volume::new(this_device, name, "nas".into(), place);
+		share.volume_type = VolumeType::Network;
+		share.mount_type = MountType::Network;
+		share
+	};
+	let share = mount(&server);
+	insert_volume(db, peer_device, &share.fingerprint.0).await?;
+	entities::volume::Entity::update_many()
+		.col_expr(
+			entities::volume::Column::IsUserVisible,
+			sea_orm::sea_query::Expr::value(true),
+		)
+		.filter(entities::volume::Column::DeviceId.eq(peer_device))
+		.exec(db)
+		.await?;
+	for root in [&server, &empty] {
+		let share = mount(root);
+		core.volumes.register_cloud_volume(share.clone()).await;
+		core.volumes
+			.track_volume(&library, &share.fingerprint, None)
+			.await?;
+	}
+	assert_eq!(std::fs::read_dir(empty.path())?.count(), 0);
+	assert_eq!(std::fs::read_to_string(&marker)?, "from 3.20.0");
+
+	let owners = async || -> anyhow::Result<Vec<Uuid>> {
+		let list = RpcServer::execute_json_operation(
+			"query:volumes.list",
+			Some(library.id()),
+			json!({ "filter": "TrackedOnly" }),
+			&core,
+		)
+		.await
+		.map_err(anyhow::Error::msg)?;
+		let mut owners = Vec::new();
+		for volume in list["volumes"].as_array().expect("a list") {
+			if volume["fingerprint"] == json!(share.fingerprint) {
+				owners.push(serde_json::from_value(volume["device_id"].clone())?);
+			}
+		}
+		owners.sort();
+		Ok(owners)
+	};
+	let mut both = vec![this_device, peer_device];
+	both.sort();
+	assert_eq!(owners().await?, both);
+
+	// Untracking is about the volume of this computer, not about the row that came first.
+	core.volumes
+		.untrack_volume(&library, &share.fingerprint)
+		.await?;
+	assert_eq!(owners().await?, [peer_device]);
+	core.shutdown().await.unwrap();
+	Ok(())
+}

@@ -243,6 +243,12 @@ non_linux_lib_tests=(
 	ops::files::create_entry
 	domain::content_identity::tests
 	library::lock::tests
+	# One disk has one name on every system. The answers of each are recorded in the tests.
+	volume::physical_disk::tests
+	volume::platform::macos_disk::tests
+	volume::platform::windows_disk::tests
+	volume::classification::tests
+	volume::medium::tests
 	recipe::
 )
 

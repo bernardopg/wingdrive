@@ -90,7 +90,14 @@ pub enum ClassSignal {
 	/// The system reports nothing about the disk.
 	NoMetadata,
 	/// Median times of the probe that the user asked for, for 4 KiB at scattered positions.
-	Probe { read_us: u32, write_us: u32 },
+	Probe {
+		read_us: u32,
+		write_us: u32,
+		/// The reads were spread over the files of the whole volume. Otherwise they are from the
+		/// few megabytes that the probe had just written, which a disk still has in its memory.
+		#[serde(default)]
+		spread: bool,
+	},
 }
 
 impl fmt::Display for ClassSignal {
@@ -129,10 +136,20 @@ impl fmt::Display for ClassSignal {
 			Self::SilentDisk => write!(f, "the disk does not report a rotation speed"),
 			Self::SpansDisks => write!(f, "the volume spans several disks"),
 			Self::NoMetadata => write!(f, "the system reports nothing about the disk"),
-			Self::Probe { read_us, write_us } => write!(
-				f,
-				"measured: {read_us} µs for a random read, {write_us} µs for a flushed write"
-			),
+			Self::Probe {
+				read_us,
+				write_us,
+				spread,
+			} => {
+				let place = match spread {
+					true => "all over the disk",
+					false => "in a new file",
+				};
+				write!(
+					f,
+					"measured: {read_us} µs for a random read {place}, {write_us} µs for a flushed write"
+				)
+			}
 		}
 	}
 }
@@ -168,14 +185,40 @@ impl ClassEvidence {
 	}
 }
 
+// The limits lie between the disks that were measured on 2026-12-27, as a random read in a new file
+// and a flushed write: NVMe 74 and 750 µs, eMMC behind USB 320 and 1000 to 1200 µs, a hard disk
+// behind USB 460 to 730 and 9600 µs, SATA hard disks 4800 to 12700 and 49000 to 60000 µs.
+
 /// A head has to move for a random read this slow: half a turn takes 4.2 ms at 7200 rpm.
 const SPINNING_READ_US: u32 = 2_500;
 /// Reads this fast come from flash, or from the memory that every hard disk has.
 const FLASH_READ_US: u32 = 1_000;
 /// No flash answers this fast. The file cache of the system did.
 const CACHED_READ_US: u32 = 20;
-/// A hard disk waits for the platter on every flushed write, whatever its memory holds.
+/// Flash finishes a flushed write in this time.
 const FLASH_WRITE_US: u32 = 2_000;
+/// A hard disk waits for the platter on every flushed write, whatever its memory holds. A turn
+/// takes 11.1 ms at 5400 rpm and 8.3 ms at 7200 rpm.
+const SPINNING_WRITE_US: u32 = 5_000;
+
+/// What the times of a probe say, and whether they can contradict what the system says.
+fn measured_medium(read_us: u32, write_us: u32, spread: bool) -> Option<(DiskType, bool)> {
+	let is_fast_read = (CACHED_READ_US..=FLASH_READ_US).contains(&read_us);
+	if read_us >= SPINNING_READ_US {
+		return Some((DiskType::HDD, true));
+	}
+	if spread {
+		// No disk has files from everywhere in its memory, so only flash answers this fast. Its
+		// writes do not matter then: a cheap USB stick needs longer for them than a hard disk.
+		return is_fast_read.then_some((DiskType::SSD, true));
+	}
+	// The memory of the disk answered the reads, so the writes have to tell. Some SSDs are slow
+	// to flush too, which is no reason to doubt a disk that says what it is.
+	if write_us >= SPINNING_WRITE_US {
+		return Some((DiskType::HDD, false));
+	}
+	(is_fast_read && write_us <= FLASH_WRITE_US).then_some((DiskType::SSD, false))
+}
 
 /// The class that the signals suggest, and how much they support it.
 ///
@@ -219,22 +262,18 @@ pub fn conclude(signals: &[ClassSignal]) -> (DiskType, ClassConfidence) {
 			}
 			// The host of a virtual disk or a disk image can answer from its own memory.
 			ClassSignal::Probe { .. } if emulated => {}
-			ClassSignal::Probe { read_us, write_us } => {
-				if *read_us >= SPINNING_READ_US {
-					measured = Some(DiskType::HDD);
-				} else if (CACHED_READ_US..=FLASH_READ_US).contains(read_us)
-					&& *write_us <= FLASH_WRITE_US
-				{
-					measured = Some(DiskType::SSD);
-				}
-			}
+			ClassSignal::Probe {
+				read_us,
+				write_us,
+				spread,
+			} => measured = measured_medium(*read_us, *write_us, *spread),
 		}
 	}
 	match (found, measured) {
 		// Slow flash and a busy disk look alike, so a measurement never earns more than low.
-		(None, Some(medium)) => (medium, Low),
+		(None, Some((medium, _))) => (medium, Low),
 		(None, None) => (DiskType::Unknown, Unknown),
-		(Some((medium, _)), Some(other)) if medium != other => (medium, Low),
+		(Some((medium, _)), Some((other, true))) if medium != other => (medium, Low),
 		(Some((medium, confidence)), _) => (medium, confidence.min(ceiling)),
 	}
 }
@@ -302,6 +341,7 @@ mod tests {
 		let fast = Probe {
 			read_us: 200,
 			write_us: 300,
+			spread: true,
 		};
 		for remote in [
 			NetworkMount { name: name("nfs4") },
@@ -318,12 +358,17 @@ mod tests {
 
 	#[test]
 	fn a_measurement_fills_a_gap_but_never_earns_confidence() {
-		let probe = |read_us, write_us| Probe { read_us, write_us };
+		let probe = |read_us, write_us| Probe {
+			read_us,
+			write_us,
+			spread: false,
+		};
 		let bridge = |probe| conclude(&[UsbBridge, Rotational, probe]);
 		assert_eq!(bridge(probe(9_000, 12_000)), (DiskType::HDD, Low));
 		assert_eq!(bridge(probe(200, 400)), (DiskType::SSD, Low));
 		// The memory of a hard disk answers fast too, but the flushed write gives it away.
-		assert_eq!(bridge(probe(200, 11_000)), (DiskType::Unknown, Unknown));
+		assert_eq!(bridge(probe(200, 11_000)), (DiskType::HDD, Low));
+		assert_eq!(bridge(probe(200, 3_000)), (DiskType::Unknown, Unknown));
 		assert_eq!(bridge(probe(1_800, 400)), (DiskType::Unknown, Unknown));
 		assert_eq!(bridge(probe(4, 138)), (DiskType::Unknown, Unknown));
 
@@ -341,6 +386,75 @@ mod tests {
 		}
 		// It can weaken what the system says, not replace it.
 		assert_eq!(known(probe(9_000, 100)), (DiskType::SSD, Low));
+		// An SSD without a capacitor is slow to flush, and it is still an SSD.
+		assert_eq!(known(probe(100, 9_600)), (DiskType::SSD, High));
+	}
+
+	/// The disks of the table in VOL-008, with their medians. The reads of all of them came from
+	/// the file that the test had just written.
+	#[test]
+	fn the_measured_disks_get_their_class_from_the_times_alone() {
+		for (disk, read_us, write_us, expected) in [
+			("NVMe, internal", 74, 750, DiskType::SSD),
+			("SATA hard disk, fastest", 4_800, 49_000, DiskType::HDD),
+			("SATA hard disk, slowest", 12_700, 60_000, DiskType::HDD),
+			// Regression: this one stayed unknown.
+			("Seagate BUP Slim, USB", 460, 9_600, DiskType::HDD),
+			("Seagate BUP Slim, USB", 730, 9_600, DiskType::HDD),
+			("Phone as a USB disk, eMMC", 320, 1_000, DiskType::SSD),
+			("Phone as a USB disk, eMMC", 320, 1_200, DiskType::SSD),
+		] {
+			let probe = Probe {
+				read_us,
+				write_us,
+				spread: false,
+			};
+			let found = conclude(&[UsbBridge, Rotational, probe]);
+			assert_eq!(found, (expected, Low), "{disk}: {read_us} / {write_us}");
+		}
+	}
+
+	#[test]
+	fn reads_from_all_over_the_disk_decide_alone() {
+		let bridge = |read_us, write_us| {
+			let probe = Probe {
+				read_us,
+				write_us,
+				spread: true,
+			};
+			conclude(&[UsbBridge, Rotational, probe])
+		};
+		assert_eq!(bridge(14_000, 9_600), (DiskType::HDD, Low));
+		// A bridge that does not wait for the platter, which looked like flash.
+		assert_eq!(bridge(14_000, 400), (DiskType::HDD, Low));
+		// A cheap stick, which writes more slowly than a hard disk.
+		assert_eq!(bridge(600, 45_000), (DiskType::SSD, Low));
+		assert_eq!(bridge(1_800, 9_600), (DiskType::Unknown, Unknown));
+		assert_eq!(bridge(4, 9_600), (DiskType::Unknown, Unknown), "file cache");
+		let probe = Probe {
+			read_us: 14_000,
+			write_us: 100,
+			spread: true,
+		};
+		assert_eq!(
+			conclude(&[NonRotational, probe]),
+			(DiskType::SSD, Low),
+			"it contradicts the system"
+		);
+	}
+
+	#[test]
+	fn a_probe_of_an_older_version_had_its_reads_in_a_new_file() {
+		let stored =
+			r#"{"confidence":"Low","signals":[{"type":"Probe","read_us":320,"write_us":1000}]}"#;
+		assert_eq!(
+			ClassEvidence::from_stored(Some(stored)).probe(),
+			Some(&Probe {
+				read_us: 320,
+				write_us: 1_000,
+				spread: false
+			})
+		);
 	}
 
 	#[test]
@@ -355,6 +469,7 @@ mod tests {
 				Probe {
 					read_us: 9_000,
 					write_us: 1,
+					spread: true,
 				},
 			],
 		};
@@ -404,6 +519,12 @@ mod tests {
 				Probe {
 					read_us: 1,
 					write_us: 2,
+					spread: false,
+				},
+				Probe {
+					read_us: 1,
+					write_us: 2,
+					spread: true,
 				},
 			]
 			.iter()

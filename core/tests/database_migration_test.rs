@@ -450,6 +450,251 @@ async fn rows_as_text(db: &Database) -> Vec<String> {
 		.collect()
 }
 
+/// Every column of `volumes` and of what points to a volume, as text, without the ones that the
+/// migration is about.
+async fn volume_owners_as_text(db: &Database) -> Vec<String> {
+	db.conn()
+		.query_all_raw(Statement::from_string(
+			DbBackend::Sqlite,
+			"SELECT json_array('volume', id, hex(uuid), hex(device_id), display_name, mount_point,
+			  device_model, file_system, total_capacity, is_online, user_class, cloud_identifier)
+			 FROM volumes
+			 UNION ALL
+			 SELECT json_array('location', id, hex(uuid), volume_id, entry_id, name) FROM locations
+			 UNION ALL
+			 SELECT json_array('entry', id, hex(uuid), name, volume_id) FROM entries
+			 UNION ALL
+			 SELECT json_array('tag', m.id, hex(m.entry_uuid), t.tag_id)
+			 FROM user_metadata m JOIN user_metadata_tag t ON t.user_metadata_id = m.id
+			 UNION ALL
+			 SELECT json_array('credential', id, volume_fingerprint) FROM cloud_credentials",
+		))
+		.await
+		.unwrap()
+		.iter()
+		.map(|row| row.try_get_by_index(0).unwrap())
+		.collect()
+}
+
+/// A library as 3.20.0 left it: shares that it took for disks, and disks named by a fast hash.
+#[tokio::test]
+async fn volumes_of_3_20_0_keep_their_rows_locations_and_tags() {
+	use wing_core::volume::{physical_disk::is_retired, VolumeFingerprint};
+
+	const NAME: &str = "m20261229_000006_volume_identity";
+	const DISK: &str = "0123456789abcdef0123456789abcdef";
+	let (here, peer) = (Uuid::from_u128(0xd1), Uuid::from_u128(0xd2));
+	let dir = TempDir::new().unwrap();
+	let path = dir.path().join("library.db");
+	let db = Database::create(&path).await.unwrap();
+	migrate_until(&db, NAME).await;
+
+	let by_place =
+		|place: &str, device| VolumeFingerprint::from_primary_volume(place.as_ref(), device).0;
+	let by_marker = VolumeFingerprint::from_external_volume(Uuid::from_u128(9), here).0;
+	let bucket = VolumeFingerprint::from_network_volume("s3", "s3://photos").0;
+	// Name, device, fingerprint, type, filesystem, source, mount point, removable, network, disk.
+	let volumes = [
+		(
+			"Root",
+			here,
+			by_place("/", here),
+			"Primary",
+			"btrfs",
+			"/dev/nvme0n1p2",
+			"/",
+			0,
+			0,
+			true,
+		),
+		(
+			"Data",
+			here,
+			by_place("/mnt/data", here),
+			"Secondary",
+			"ext4",
+			"/dev/sda1",
+			"/mnt/data",
+			0,
+			0,
+			true,
+		),
+		(
+			"Share",
+			here,
+			by_marker.clone(),
+			"External",
+			"cifs",
+			"//nas/share",
+			"/mnt/share",
+			1,
+			0,
+			false,
+		),
+		(
+			"Export",
+			here,
+			by_place("/mnt/export", here),
+			"Secondary",
+			"nfs4",
+			"nas:/export",
+			"/mnt/export",
+			0,
+			0,
+			false,
+		),
+		(
+			"Known",
+			here,
+			VolumeFingerprint::from_network_volume("nas:/a", "/srv/a").0,
+			"Network",
+			"nfs",
+			"nas:/a",
+			"/srv/a",
+			0,
+			1,
+			false,
+		),
+		(
+			"Photos",
+			here,
+			bucket.clone(),
+			"Cloud",
+			"S3",
+			"",
+			"s3://photos",
+			0,
+			1,
+			false,
+		),
+		(
+			"Mac",
+			peer,
+			by_place("/Volumes/share", peer),
+			"Secondary",
+			"Unknown",
+			"//ana@nas/share",
+			"/Volumes/share",
+			1,
+			0,
+			false,
+		),
+		// The same share twice, after its marker was deleted on the server once.
+		(
+			"Again",
+			here,
+			"older".into(),
+			"External",
+			"cifs",
+			"//nas/share",
+			"/mnt/share",
+			1,
+			0,
+			false,
+		),
+	];
+	let mut statements = String::from(
+		"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, capabilities,
+		  is_online, last_seen_at, sync_enabled, created_at, updated_at)
+		 VALUES (1, x'000000000000000000000000000000d1', 'Studio', 'studio', 'Linux', '[]', '{}',
+		  1, '2026-12-27T00:00:00Z', 1, '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z'),
+		 (2, x'000000000000000000000000000000d2', 'Mac', 'mac', 'macOS', '[]', '{}',
+		  1, '2026-12-27T00:00:00Z', 1, '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z');",
+	);
+	for (position, volume) in volumes.iter().enumerate() {
+		let id = position + 1;
+		let (name, device, fingerprint, kind, system, source, place, removable, network, disk) =
+			volume;
+		let source = match source.is_empty() {
+			true => "NULL".to_string(),
+			false => format!("'{source}'"),
+		};
+		let disk = match disk {
+			true => format!("'{DISK}'"),
+			false => "NULL".to_string(),
+		};
+		let device = device.simple();
+		statements.push_str(&format!(
+			"INSERT INTO volumes (id, uuid, device_id, fingerprint, display_name, tracked_at,
+			  last_seen_at, is_online, volume_type, file_system, device_model, mount_point,
+			  is_removable, is_network_drive, physical_disk, total_capacity, is_user_visible,
+			  cloud_identifier)
+			 VALUES ({id}, x'{id:032x}', x'{device}', '{fingerprint}', '{name}',
+			  '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z', 1, '{kind}', '{system}', {source},
+			  '{place}', {removable}, {network}, {disk}, 1000, 1,
+			  CASE '{name}' WHEN 'Photos' THEN 'photos' END);
+			 INSERT INTO entries (id, uuid, name, kind, size, aggregate_size, child_count,
+			  file_count, created_at, modified_at, volume_id)
+			 VALUES ({id}, x'{id:032x}', '{name}', 1, 0, 0, 0, 0, '2026-12-27T00:00:00Z',
+			  '2026-12-27T00:00:00Z', {id});
+			 INSERT INTO locations (id, uuid, device_id, volume_id, entry_id, name, index_mode,
+			  scan_state, total_file_count, total_byte_size, created_at, updated_at)
+			 VALUES ({id}, x'{id:032x}', 1, {id}, {id}, '{name}', 'content', 'completed', 1, 1,
+			  '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z');
+			 INSERT INTO user_metadata (id, uuid, entry_uuid, notes, favorite, hidden, custom_data,
+			  created_at, updated_at)
+			 VALUES ({id}, x'{id:032x}', x'{id:032x}', NULL, 0, 0, '{{}}',
+			  '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z');"
+		));
+	}
+	statements.push_str(
+		"INSERT INTO tag (id, uuid, canonical_name, created_at, updated_at)
+		 VALUES (1, x'000000000000000000000000000000f1', 'holiday', '2026-12-27T00:00:00Z',
+		  '2026-12-27T00:00:00Z');
+		 INSERT INTO user_metadata_tag (user_metadata_id, tag_id, applied_context, confidence,
+		  source, created_at, updated_at, device_uuid, uuid)
+		 SELECT id, 1, NULL, 1.0, 'user', '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z',
+		  x'000000000000000000000000000000d1', randomblob(16) FROM user_metadata;",
+	);
+	db.conn().execute_unprepared(&statements).await.unwrap();
+	let before = volume_owners_as_text(&db).await;
+	assert_eq!(before.len(), 4 * volumes.len());
+	drop(db);
+
+	let db = Database::open(&path).await.unwrap();
+	db.migrate().await.unwrap();
+	assert_eq!(volume_owners_as_text(&db).await, before);
+	let rows = volume::Entity::find().all(db.conn()).await.unwrap();
+	let row = |name: &str| {
+		rows.iter()
+			.find(|row| row.display_name.as_deref() == Some(name))
+			.unwrap()
+	};
+	for (name, source, place) in [
+		("Share", "//nas/share", "/mnt/share"),
+		("Export", "nas:/export", "/mnt/export"),
+		("Known", "nas:/a", "/srv/a"),
+		("Mac", "//ana@nas/share", "/Volumes/share"),
+	] {
+		let share = row(name);
+		assert_eq!(
+			share.fingerprint,
+			VolumeFingerprint::from_network_volume(source, place).0,
+			"{name}: detection must find this row"
+		);
+		assert_eq!(share.volume_type.as_deref(), Some("Network"), "{name}");
+		assert_eq!(share.is_network_drive, Some(true), "{name}");
+		assert_eq!(share.is_removable, Some(false), "{name}");
+	}
+	// Two rows of one share would take it from each other.
+	assert_eq!(row("Again").fingerprint, "older");
+	assert_eq!(row("Photos").fingerprint, bucket);
+	assert_eq!(row("Photos").volume_type.as_deref(), Some("Cloud"));
+	// Only the mounted disk can say its new name.
+	assert_eq!(row("Data").fingerprint, by_place("/mnt/data", here));
+	assert_eq!(row("Root").fingerprint, by_place("/", here));
+	let disk = row("Data").physical_disk.clone().unwrap();
+	assert!(is_retired(&disk) && !disk.contains(DISK), "{disk}");
+	assert_eq!(row("Root").physical_disk.as_ref(), Some(&disk));
+	assert_eq!(row("Share").physical_disk, None);
+	assert_foreign_keys_clean(db.conn()).await;
+
+	// A second run finds nothing left to do.
+	revert(&db, NAME).await;
+	db.migrate().await.unwrap();
+	assert_eq!(volume::Entity::find().all(db.conn()).await.unwrap(), rows);
+}
+
 #[tokio::test]
 async fn upgrades_an_incomplete_index_closure_without_changing_entry_identity() {
 	let dir = TempDir::new().unwrap();

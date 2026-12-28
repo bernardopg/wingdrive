@@ -14,6 +14,15 @@ pub struct VolumeDetectionInfo {
 	pub device_model: Option<String>,
 }
 
+impl VolumeDetectionInfo {
+	/// Whether another computer serves the files. Every classifier asks this before it looks at
+	/// the path, because a share can be mounted anywhere.
+	fn is_network(&self) -> bool {
+		self.is_network_drive.unwrap_or(false)
+			|| crate::volume::utils::is_network_filesystem(self.file_system.as_str())
+	}
+}
+
 /// Trait for platform-specific volume classification
 pub trait VolumeClassifier {
 	fn classify(&self, volume_info: &VolumeDetectionInfo) -> VolumeType;
@@ -24,6 +33,9 @@ pub struct MacOSClassifier;
 
 impl VolumeClassifier for MacOSClassifier {
 	fn classify(&self, info: &VolumeDetectionInfo) -> VolumeType {
+		if info.is_network() {
+			return VolumeType::Network;
+		}
 		let mount_str = info.mount_point.to_string_lossy();
 
 		match mount_str.as_ref() {
@@ -68,6 +80,9 @@ pub struct WindowsClassifier;
 
 impl VolumeClassifier for WindowsClassifier {
 	fn classify(&self, info: &VolumeDetectionInfo) -> VolumeType {
+		if info.is_network() {
+			return VolumeType::Network;
+		}
 		let mount_str = info.mount_point.to_string_lossy();
 
 		match mount_str.as_ref() {
@@ -105,6 +120,9 @@ pub struct LinuxClassifier;
 
 impl VolumeClassifier for LinuxClassifier {
 	fn classify(&self, info: &VolumeDetectionInfo) -> VolumeType {
+		if info.is_network() {
+			return VolumeType::Network;
+		}
 		let mount_str = info.mount_point.to_string_lossy();
 
 		match mount_str.as_ref() {
@@ -129,13 +147,6 @@ impl VolumeClassifier for LinuxClassifier {
 				|| info.is_removable.unwrap_or(false) =>
 			{
 				VolumeType::External
-			}
-
-			// Network mounts
-			path if info.file_system == FileSystem::Other("nfs".to_string())
-				|| info.file_system == FileSystem::Other("cifs".to_string()) =>
-			{
-				VolumeType::Network
 			}
 
 			_ => VolumeType::Secondary,
@@ -165,10 +176,10 @@ pub struct UnknownClassifier;
 impl VolumeClassifier for UnknownClassifier {
 	fn classify(&self, info: &VolumeDetectionInfo) -> VolumeType {
 		// Basic classification based on common patterns
-		if info.is_removable.unwrap_or(false) {
-			VolumeType::External
-		} else if info.is_network_drive.unwrap_or(false) {
+		if info.is_network() {
 			VolumeType::Network
+		} else if info.is_removable.unwrap_or(false) {
+			VolumeType::External
 		} else {
 			VolumeType::Unknown
 		}
@@ -255,6 +266,43 @@ mod tests {
 				"{}",
 				info.mount_point.display()
 			);
+		}
+	}
+
+	#[test]
+	fn a_share_is_a_network_volume_wherever_it_is_mounted() {
+		let places: [(&dyn VolumeClassifier, &[&str]); 4] = [
+			(
+				&LinuxClassifier,
+				&[
+					"/",
+					"/home",
+					"/mnt/nas",
+					"/media/ana/nas",
+					"/run/media/ana/nas",
+					"/srv/nas",
+				],
+			),
+			(
+				&MacOSClassifier,
+				&["/Volumes/nas", "/opt/nas", "/Users/ana/nas"],
+			),
+			(&WindowsClassifier, &["C:\\", "Z:\\", "\\\\nas\\share"]),
+			(&UnknownClassifier, &["/storage/nas"]),
+		];
+		for (classifier, mounts) in places {
+			for mount in mounts {
+				for file_system in ["nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "9p", "SMB"] {
+					let share = info(mount, FileSystem::from_string(file_system));
+					let share = removable(share);
+					let found = classifier.classify(&share);
+					assert_eq!(found, VolumeType::Network, "{file_system} {mount}");
+				}
+				// The type of a WebDAV mount says nothing, so detection says it.
+				let mut dav = info(mount, FileSystem::Other("fuse".into()));
+				dav.is_network_drive = Some(true);
+				assert_eq!(classifier.classify(&dav), VolumeType::Network, "{mount}");
+			}
 		}
 	}
 

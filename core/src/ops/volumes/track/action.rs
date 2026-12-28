@@ -1,12 +1,7 @@
 //! Volume track action
 
 use super::{VolumeTrackInput, VolumeTrackOutput};
-use crate::{
-	context::CoreContext,
-	domain::{resource::Identifiable, volume::Volume},
-	infra::{action::error::ActionError, event::Event},
-	volume::VolumeFingerprint,
-};
+use crate::{context::CoreContext, infra::action::error::ActionError, volume::VolumeFingerprint};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -59,10 +54,10 @@ impl crate::infra::action::LibraryAction for VolumeTrackAction {
 			.await
 			.map_err(|e| ActionError::Internal(e.to_string()))?;
 
-		// Emit ResourceChanged event for the tracked volume using EventEmitter
-		let mut vol = volume_to_track.clone();
-		vol.is_tracked = true;
-		vol.library_id = Some(library.id());
+		// Clients know the volume by the id and the name of its row.
+		let vol = volume_to_track
+			.clone()
+			.in_library(library.id(), &tracked_volume.to_tracked_volume());
 
 		use crate::domain::resource::EventEmitter;
 		vol.emit_changed(&context.events)

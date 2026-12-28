@@ -155,7 +155,7 @@ pub async fn summarize(
 				display_name: volume.model.display_name.clone(),
 				is_online: volume.is_reachable,
 				last_seen_at: volume.model.last_seen_at,
-				physical_disk: volume.model.physical_disk.clone(),
+				physical_disk: copies.disk_name(volume),
 				total_bytes: numbers.total_bytes(),
 				at_risk_bytes: numbers.bytes(AtRisk),
 				at_risk_file_count: numbers.files(AtRisk),
@@ -266,7 +266,7 @@ mod tests {
 				   is_online, physical_disk) \
 				 SELECT column1, randomblob(16), x'00000000000000000000000000000001', \
 				   'volume-' || column1, {AT}, {AT}, column2, column3 \
-				 FROM (VALUES (1, 1, 'a'), (2, 1, 'a'), (3, 1, 'b'), (4, 0, 'c'), (5, 1, NULL)); \
+				 FROM (VALUES (1, 1, 'v2:sa'), (2, 1, 'v2:sa'), (3, 1, 'v2:sb'), (4, 0, 'v2:sc'), (5, 1, NULL)); \
 				 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {entries}) \
 				 INSERT INTO content_identities (id, uuid, content_hash, kind_id, total_size, \
 				   entry_count, first_seen_at, last_verified_at) \

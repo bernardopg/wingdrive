@@ -43,12 +43,27 @@ struct Disk {
 	/// From the identity file WingDrive keeps on external volumes, because two of them can take
 	/// turns at one mount point.
 	id: Option<Uuid>,
+	/// See [`MountTable::filesystem_id`]. Internal disks have no identity file, and they can take
+	/// turns too.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	filesystem: Option<String>,
 }
 
 impl Disk {
 	/// Whether the disk seen at the same mount point is this one.
 	fn is(&self, seen: &Disk) -> bool {
-		self.point == seen.point && (self.id.is_none() || self.id == seen.id)
+		self.point == seen.point
+			&& match (&self.id, &seen.id, &self.filesystem, &seen.filesystem) {
+				(Some(known), Some(seen), ..) => known == seen,
+				// The identity file was added or deleted since. The filesystem stayed.
+				(_, _, Some(known), Some(seen)) => known == seen,
+				_ => !self.is_named(),
+			}
+	}
+
+	/// Whether anything but its mount point says which disk this is.
+	fn is_named(&self) -> bool {
+		self.id.is_some() || self.filesystem.is_some()
 	}
 }
 
@@ -65,6 +80,26 @@ struct IndexedDisks {
 struct Expected {
 	mounts: Option<String>,
 	mount_point: Option<String>,
+	fingerprint: Option<String>,
+}
+
+impl Expected {
+	/// Whether the volume of the location was replaced at its mount point.
+	///
+	/// It matters only for an index that 3.20.0 or older read from an internal disk, because its
+	/// record names just the place. Detection gives the row of that volume its present name when
+	/// it is the disk that is mounted now, so another name means another disk.
+	async fn is_replaced(&self, library: &Library, seen: &Disk) -> bool {
+		let (Some(point), Some(expected)) = (&self.mount_point, &self.fingerprint) else {
+			return false;
+		};
+		let volumes = &library.core_context().volume_manager;
+		Path::new(point) == seen.point
+			&& volumes
+				.volume_at(&seen.point)
+				.await
+				.is_some_and(|there| there.fingerprint.0 != *expected)
+	}
 }
 
 /// What the mount table shows for a root folder that answered.
@@ -101,7 +136,16 @@ impl Presence {
 				.and_then(|json| serde_json::from_str(json).ok());
 			let volume = expected.mount_point.as_deref().map(Path::new);
 			let disk = indexed.as_ref().map(|disks| &disks.root);
-			if let Some(reason) = mismatch(root, &seen.root.1, disk, volume) {
+			let mut reason = mismatch(root, &seen.root.1, disk, volume);
+			// The address of a share can change while the server stays the same.
+			let is_unnamed_disk = seen.root.0.is_local_disk && !disk.is_some_and(Disk::is_named);
+			if reason.is_none()
+				&& is_unnamed_disk
+				&& expected.is_replaced(library, &seen.root.1).await
+			{
+				reason = Some(another_disk(&seen.root.1));
+			}
+			if let Some(reason) = reason {
 				return Err(Unavailable {
 					root: root.to_path_buf(),
 					reason,
@@ -226,7 +270,7 @@ pub fn is_on_away_disk(path: &Path, away: &[PathBuf]) -> bool {
 async fn expected(db: &DatabaseConnection, location: Uuid) -> Result<Expected> {
 	Expected::find_by_statement(Statement::from_sql_and_values(
 		DbBackend::Sqlite,
-		"SELECT w.mounts, v.mount_point FROM locations l
+		"SELECT w.mounts, v.mount_point, v.fingerprint FROM locations l
 		 LEFT JOIN location_watcher_state w ON w.location_id=l.id
 		 LEFT JOIN volumes v ON v.id=l.volume_id WHERE l.uuid=?",
 		[location.into()],
@@ -285,10 +329,14 @@ fn mismatch(
 		}),
 	}?;
 	Some(if seen.point.starts_with(expected) {
-		format!("another disk is mounted at {}", seen.point.display())
+		another_disk(seen)
 	} else {
 		format!("its disk is not mounted at {}", expected.display())
 	})
+}
+
+fn another_disk(seen: &Disk) -> String {
+	format!("another disk is mounted at {}", seen.point.display())
 }
 
 /// Reads one name of the folder, then the mount table: the folder answered while it was mounted.
@@ -308,6 +356,7 @@ fn read_root(root: &Path) -> io::Result<Option<Seen>> {
 				.is_local_disk
 				.then(|| volume_id(&mount.point))
 				.flatten(),
+			filesystem: table.filesystem_id(mount),
 		};
 		(mount.clone(), disk)
 	};
@@ -385,7 +434,41 @@ mod tests {
 		Disk {
 			point: point.into(),
 			id: id.map(Uuid::from_u128),
+			filesystem: None,
 		}
+	}
+
+	#[test]
+	fn an_internal_disk_is_known_by_its_filesystem() {
+		let at = |point: &str, id, filesystem: Option<&str>| Disk {
+			filesystem: filesystem.map(Into::into),
+			..disk(point, id)
+		};
+		let data = |id, filesystem| at("/mnt/data", id, filesystem);
+		let first = data(None, Some("a"));
+		assert!(first.is(&data(None, Some("a"))));
+		// The defect of VOL-007: these two counted as one disk.
+		assert!(!first.is(&data(None, Some("b"))));
+		assert!(!first.is(&at("/mnt/other", None, Some("a"))));
+		// The identity file came later, or somebody deleted it.
+		assert!(first.is(&data(Some(1), Some("a"))));
+		assert!(data(Some(1), Some("a")).is(&first));
+		assert!(!data(Some(1), Some("a")).is(&data(None, Some("b"))));
+		// The identity file wins: a disk image restored to another disk brings it along.
+		assert!(data(Some(1), Some("a")).is(&data(Some(1), Some("b"))));
+		assert!(!data(Some(1), Some("a")).is(&data(Some(2), Some("a"))));
+		// Nobody says which disk is there now, which proves nothing.
+		assert!(!first.is(&data(None, None)));
+		assert!(data(None, None).is(&first), "an index of an older version");
+	}
+
+	#[test]
+	fn a_record_of_an_older_version_is_still_read() {
+		let old = r#"{"root":{"point":"/mnt/data","id":null},"nested":[{"point":"/mnt/data/usb","id":"00000000-0000-0000-0000-000000000001"}]}"#;
+		let disks: IndexedDisks = serde_json::from_str(old).unwrap();
+		assert_eq!(disks.root, disk("/mnt/data", None));
+		assert_eq!(disks.nested, [disk("/mnt/data/usb", Some(1))]);
+		assert_eq!(serde_json::to_string(&disks).unwrap(), old);
 	}
 
 	#[test]

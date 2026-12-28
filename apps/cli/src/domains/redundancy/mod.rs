@@ -253,7 +253,7 @@ fn render_summary(o: &RedundancySummaryOutput) {
 			.physical_disk
 			.as_deref()
 			.map_or("unknown disk".to_string(), |disk| {
-				format!("disk {}", disk.chars().take(8).collect::<String>())
+				format!("disk {}", wing_core::volume::physical_disk::short(disk))
 			});
 		table.add_row(vec![
 			Cell::new(format!("  {}", v.volume_uuid)),

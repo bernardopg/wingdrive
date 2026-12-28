@@ -1701,6 +1701,7 @@ impl CloudMount {
 			is_mounted: true,
 			hardware_id: None,
 			backend: Some(backend),
+			former: Default::default(),
 			cloud_identifier: Some(self.email.clone()),
 			cloud_config: Some(serde_json::json!({
 				"integration": self.integration,

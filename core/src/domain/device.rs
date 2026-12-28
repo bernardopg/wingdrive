@@ -60,7 +60,7 @@ pub struct Device {
 	/// GPU model names (can have multiple GPUs)
 	pub gpu_models: Option<Vec<String>>,
 
-	/// Boot disk type (e.g., "SSD", "HDD", "NVMe")
+	/// Medium of the boot disk ("SSD", "HDD"), the same that its volume suggests
 	pub boot_disk_type: Option<String>,
 
 	/// Boot disk capacity in bytes
@@ -804,7 +804,7 @@ fn detect_system_info() -> SystemInfo {
 
 	// Phase 2: GPU and storage detection
 	let gpu_models = detect_gpu_models();
-	let boot_disk_type = detect_boot_disk_type();
+	let boot_disk_type = crate::volume::platform::boot_disk_type().to_stored();
 	let boot_disk_capacity_bytes = detect_boot_disk_capacity();
 
 	SystemInfo {
@@ -1040,91 +1040,6 @@ fn detect_gpu_models() -> Option<Vec<String>> {
 				}
 				if !gpus.is_empty() {
 					return Some(gpus);
-				}
-			}
-		}
-	}
-
-	None
-}
-
-/// Detect boot disk type (SSD/HDD/NVMe)
-fn detect_boot_disk_type() -> Option<String> {
-	#[cfg(target_os = "macos")]
-	{
-		use std::process::Command;
-
-		if let Ok(output) = Command::new("diskutil").args(["info", "/"]).output() {
-			if output.status.success() {
-				let stdout = String::from_utf8_lossy(&output.stdout);
-				for line in stdout.lines() {
-					if line.contains("Solid State:") {
-						if line.contains("Yes") {
-							// Check if it's NVMe
-							if stdout.contains("NVMe") || stdout.contains("Apple") {
-								return Some("NVMe".to_string());
-							}
-							return Some("SSD".to_string());
-						} else {
-							return Some("HDD".to_string());
-						}
-					}
-				}
-			}
-		}
-	}
-
-	#[cfg(target_os = "windows")]
-	{
-		use sysinfo::Disks;
-
-		let system_drive = std::env::var("SystemDrive")
-			.map(|d| std::path::PathBuf::from(format!("{}\\", d)))
-			.unwrap_or_else(|_| std::path::PathBuf::from("C:\\"));
-
-		let disks = Disks::new_with_refreshed_list().ok()?;
-		if let Some(disk) = disks.iter().find(|d| d.mount_point() == system_drive) {
-			return match disk.kind() {
-				sysinfo::DiskKind::SSD => Some("SSD".to_string()),
-				sysinfo::DiskKind::HDD => Some("HDD".to_string()),
-				sysinfo::DiskKind::Unknown(_) => None,
-			};
-		}
-	}
-
-	#[cfg(target_os = "linux")]
-	{
-		use std::fs;
-
-		// Find the boot device
-		if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
-			for line in mounts.lines() {
-				let parts: Vec<&str> = line.split_whitespace().collect();
-				if parts.len() >= 2 && parts[1] == "/" {
-					if let Some(device) = parts.first() {
-						// Extract device name (e.g., /dev/nvme0n1p1 -> nvme0n1)
-						let dev_name = device
-							.trim_start_matches("/dev/")
-							.chars()
-							.take_while(|c| c.is_alphabetic() || c.is_numeric())
-							.collect::<String>();
-
-						// Check if it's NVMe
-						if dev_name.starts_with("nvme") {
-							return Some("NVMe".to_string());
-						}
-
-						// Check rotational flag for SATA/SAS drives
-						let rotational_path = format!("/sys/block/{}/queue/rotational", dev_name);
-						if let Ok(rotational) = fs::read_to_string(rotational_path) {
-							if rotational.trim() == "0" {
-								return Some("SSD".to_string());
-							} else {
-								return Some("HDD".to_string());
-							}
-						}
-					}
-					break;
 				}
 			}
 		}
