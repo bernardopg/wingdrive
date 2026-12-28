@@ -56,6 +56,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 - [FILE-017](core/FILE-017-finish-a-move-to-an-unknown-disk-and-stop-a-pull-at-once.md) Finish a move to an unknown disk and stop a pull at once
 - [FILE-018](core/FILE-018-keep-unfinished-copies-private-and-out-of-the-index.md) Keep unfinished copies private and out of the index
 - [FILE-011](core/FILE-011-replace-a-file-with-a-folder-on-another-device.md) Replace a file with a folder on another device
+- [CORE-040](core/CORE-040-look-up-entries-by-path-on-one-device-only.md) Look up entries by path on one device only
 - [CLI-015](core/CLI-015-finish-the-details-of-named-instances.md) Finish the details of named instances and small CLI defects
 
 The other open tasks wait in their sprint, S10 to S19. See [AUDIT.md](AUDIT.md) before updating completion counts.
