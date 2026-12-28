@@ -2,6 +2,8 @@
    `:where(:root)` has no specificity, so any theme class wins, and it applies before the daemon answers. */
 :where(:root),
 .dark-theme {
+	color-scheme: dark;
+
 	/* Accent */
 	--color-accent: #7c3aed;
 	--color-accent-faint: #8b5cf6;

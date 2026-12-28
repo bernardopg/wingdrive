@@ -1,5 +1,6 @@
 /* Gruvbox light / dark. Follows the system light/dark preference. */
 .gruvbox-theme {
+	color-scheme: light;
 	--color-accent: #af3a03;
 	--color-accent-faint: #bb5829;
 	--color-accent-deep: #953103;
@@ -50,6 +51,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.gruvbox-theme {
+		color-scheme: dark;
 		--color-accent: #c66414;
 		--color-accent-faint: #cf7b37;
 		--color-accent-deep: #a95511;
