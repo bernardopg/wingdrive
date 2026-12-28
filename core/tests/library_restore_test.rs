@@ -599,3 +599,64 @@ async fn unprotected_backup_keeps_generated_files_and_never_overwrites() -> Resu
 	);
 	stop(target).await
 }
+
+/// A daemon that dies during a backup leaves its hidden folder and the note about it.
+#[tokio::test]
+async fn the_next_start_removes_an_unfinished_backup() -> Result<()> {
+	let dir = TempDir::new()?;
+	let data = dir.path().join("a");
+	let notes = data.join("unfinished-backups");
+	let target = dir.path().join("target");
+	std::fs::create_dir(&target)?;
+
+	// A backup that ends takes its note along.
+	let core = profile(&data).await?;
+	let library = create(&core, "Saved", None).await?;
+	let destination = target.join("backup");
+	export(&core, library.id(), &destination, false).await?;
+	assert_eq!(std::fs::read_dir(&notes)?.count(), 0);
+	drop(library);
+	stop(core).await?;
+
+	let cut = |name: &str, folder: &Path| -> Result<PathBuf> {
+		let hidden = folder.join(name);
+		std::fs::create_dir_all(hidden.join("sidecars"))?;
+		std::fs::write(hidden.join("library.db"), "half")?;
+		std::fs::write(
+			notes.join(name).with_extension("json"),
+			serde_json::to_vec(&hidden)?,
+		)?;
+		Ok(hidden)
+	};
+	let left = cut(".wing-backup-cut", &target)?;
+	// Another daemon writes this one, and only its own data folder knows.
+	let foreign = target.join(".wing-backup-foreign");
+	std::fs::create_dir(&foreign)?;
+	// Its disk is not there at the next start.
+	let disk = dir.path().join("disk");
+	std::fs::create_dir(&disk)?;
+	let unplugged = cut(".wing-backup-unplugged", &disk)?;
+	let away = dir.path().join("away");
+	std::fs::rename(&disk, &away)?;
+	// A note never leads to anything else.
+	let precious = cut("precious", &target)?;
+	std::fs::write(notes.join("damaged.json"), "/tmp")?;
+
+	stop(profile(&data).await?).await?;
+	assert!(!left.exists(), "the hidden folder stays");
+	assert!(foreign.exists() && precious.join("library.db").exists());
+	assert!(destination.join("backup.json").exists());
+	let names = |folder: &Path| -> Vec<String> {
+		std::fs::read_dir(folder)
+			.unwrap()
+			.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+			.collect()
+	};
+	assert_eq!(names(&notes), [".wing-backup-unplugged.json"]);
+
+	std::fs::rename(&away, &disk)?;
+	stop(profile(&data).await?).await?;
+	assert!(!unplugged.exists());
+	assert_eq!(names(&notes), Vec::<String>::new());
+	Ok(())
+}

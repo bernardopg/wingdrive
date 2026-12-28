@@ -552,12 +552,13 @@ async fn a_change_from_before_a_close_does_not_reopen_the_library() -> TestResul
 	let library = create(&core, "Closed").await?;
 	let (id, path) = (library.id(), library.path().to_path_buf());
 	drop(library);
-	std::fs::File::open(&path)?.set_modified(std::time::SystemTime::now())?;
+	let away = temp.path().join("away");
+	std::fs::rename(&path, &away)?;
+	std::fs::rename(&away, &path)?;
 	core.libraries.close_library(id).await?;
 	assert_stay_closed(&core, &[id]).await;
 
 	// One that somebody puts there still opens.
-	let away = temp.path().join("away");
 	std::fs::rename(&path, &away)?;
 	let mut events = core.events.subscribe();
 	std::fs::rename(&away, &path)?;
@@ -732,6 +733,47 @@ async fn deleting_a_linked_library_keeps_the_files_behind_the_link() -> TestResu
 	core.libraries
 		.open_library(&kept, core.context.clone())
 		.await?;
+	core.shutdown().await?;
+	Ok(())
+}
+
+/// Somebody copies a library into the libraries folder, and its database takes a while.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_opens_when_it_is_copied_completely() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let library = create(&core, "Copied").await?;
+	let (id, path) = (library.id(), library.path().to_path_buf());
+	drop(library);
+	core.libraries.close_library(id).await?;
+	let source = temp.path().join("source");
+	std::fs::rename(&path, &source)?;
+
+	let mut events = core.events.subscribe();
+	let target = path.clone();
+	let copy = std::thread::spawn(move || {
+		std::fs::create_dir(&target).unwrap();
+		std::fs::copy(source.join("library.json"), target.join("library.json")).unwrap();
+		for name in ["library.db", "jobs.db"] {
+			let bytes = std::fs::read(source.join(name)).unwrap();
+			let mut file = std::fs::File::create(target.join(name)).unwrap();
+			for part in bytes.chunks(bytes.len() / 10 + 1) {
+				std::io::Write::write_all(&mut file, part).unwrap();
+				std::thread::sleep(Duration::from_millis(300));
+			}
+		}
+		for name in ["previews", "exports", "sidecars"] {
+			std::fs::create_dir(target.join(name)).unwrap();
+		}
+	});
+	let is_copied = next_event(&mut events, |event| match event {
+		Event::LibraryOpened { id: opened, .. } if opened == id => Some(copy.is_finished()),
+		Event::LibraryLoadFailed { error, .. } => panic!("opened half of it: {error}"),
+		_ => None,
+	})
+	.await;
+	assert!(is_copied, "it opened before the copy was complete");
+	copy.join().unwrap();
 	core.shutdown().await?;
 	Ok(())
 }

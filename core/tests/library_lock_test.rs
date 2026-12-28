@@ -1140,7 +1140,8 @@ async fn a_deleted_library_is_not_heard_of_again() {
 		log[after..]
 			.lines()
 			.filter(|line| {
-				line.contains("Triggered periodic") && line.contains(&library.to_string())
+				line.contains("Triggered statistics recalculation")
+					&& line.contains(&library.to_string())
 			})
 			.count()
 	};
@@ -1187,5 +1188,113 @@ async fn a_deleted_library_is_not_heard_of_again() {
 		.filter(|line| !line.contains("statistics listener stopped"))
 		.collect();
 	assert!(heard.is_empty(), "{heard:#?}");
+	daemon.terminate();
+}
+
+/// A daemon that dies during a backup or a restore. Its next start removes the copy.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cut_backup_and_a_cut_restore_leave_nothing() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path().canonicalize().unwrap();
+	let daemon = Daemon::start(&root);
+	let client = daemon.client();
+	let (path, id) = client.create("Saved").await.unwrap();
+	// Each file is flushed to the disk, so this takes long enough to be cut.
+	let many = path.join("sidecars/many");
+	std::fs::create_dir_all(&many).unwrap();
+	for file in 0..500 {
+		std::fs::write(many.join(format!("{file}.webp")), "x").unwrap();
+	}
+	let backups = root.join("backups");
+	std::fs::create_dir(&backups).unwrap();
+	let hidden = |folder: &Path| -> Vec<PathBuf> {
+		std::fs::read_dir(folder)
+			.unwrap()
+			.map(|entry| entry.unwrap().path())
+			.filter(|path| {
+				let name = path.file_name().unwrap().to_str().unwrap();
+				name.starts_with(".wing-")
+			})
+			.collect()
+	};
+	let export = |client: Client, name: &str| {
+		let destination = backups.join(name);
+		tokio::spawn(async move {
+			client
+				.call(
+					Some(id),
+					"action:libraries.export.input",
+					json!({
+						"library_id": id,
+						"export_path": destination,
+						"include_thumbnails": true,
+						"include_previews": false,
+					}),
+				)
+				.await
+		})
+	};
+	let whole = export(client.clone(), "whole");
+	whole.await.unwrap().unwrap();
+	assert_eq!(hidden(&backups), Vec::<PathBuf>::new());
+
+	let cut = export(client.clone(), "cut");
+	daemon.freeze_when("the copied files of the backup", || {
+		hidden(&backups)
+			.first()
+			.is_some_and(|hidden| hidden.join("sidecars/many").exists())
+	});
+	daemon.kill();
+	cut.await.unwrap().unwrap_err();
+	assert_eq!(
+		hidden(&backups).len(),
+		1,
+		"the crash left nothing to clean up"
+	);
+
+	let daemon = Daemon::start(&root);
+	let client = daemon.client();
+	assert_eq!(hidden(&backups), Vec::<PathBuf>::new());
+	assert!(!backups.join("cut").exists());
+	assert!(client.has_open(id).await);
+
+	// The library itself has to go first, as only one with its ID can be here.
+	client
+		.call(
+			None,
+			"action:libraries.delete.input",
+			json!({ "library_id": id, "delete_data": true }),
+		)
+		.await
+		.unwrap();
+	let restore = |client: Client| {
+		let backup = backups.join("whole");
+		tokio::spawn(async move {
+			client
+				.call(
+					None,
+					"action:libraries.restore.input",
+					json!({ "backup_path": backup }),
+				)
+				.await
+		})
+	};
+	let cut = restore(client.clone());
+	let libraries = path.parent().unwrap();
+	daemon.freeze_when("the copied files of the library", || {
+		many.exists()
+			|| hidden(libraries)
+				.first()
+				.is_some_and(|hidden| hidden.join("sidecars/many").exists())
+	});
+	daemon.kill();
+	cut.await.unwrap().unwrap_err();
+	let daemon = Daemon::start(&root);
+	assert_eq!(hidden(libraries), Vec::<PathBuf>::new());
+	assert!(!path.exists(), "half of the restored library stays");
+	restore(daemon.client()).await.unwrap().unwrap();
+	assert!(daemon.client().has_open(id).await);
+	assert_eq!(std::fs::read_dir(&many).unwrap().count(), 500);
 	daemon.terminate();
 }

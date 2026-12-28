@@ -432,20 +432,11 @@ async fn closing_a_new_library_inside_the_watcher_debounce_keeps_it_closed() {
 /// Ported from upstream Spacedrive `393158c23`.
 #[tokio::test]
 async fn stopping_the_watcher_inside_its_debounce_reopens_nothing() {
-	// Windows refuses a plain open of a directory without backup semantics.
-	fn touch_directory(path: &std::path::Path) {
-		let mut options = std::fs::OpenOptions::new();
-		options.read(true);
-		#[cfg(windows)]
-		{
-			use std::os::windows::fs::OpenOptionsExt;
-			options.write(true).custom_flags(0x0200_0000);
-		}
-		options
-			.open(path)
-			.unwrap()
-			.set_modified(std::time::SystemTime::now())
-			.unwrap();
+	// The watcher sees the folder appear, as if somebody had just put it there.
+	fn put_there_again(path: &std::path::Path) {
+		let away = path.with_extension("away");
+		std::fs::rename(path, &away).unwrap();
+		std::fs::rename(&away, path).unwrap();
 	}
 
 	let temp_dir = TempDir::new().unwrap();
@@ -454,7 +445,7 @@ async fn stopping_the_watcher_inside_its_debounce_reopens_nothing() {
 	let lock_path = lib_path.join(".winglibrary.lock");
 
 	for offset_ms in (400u64..500).step_by(10) {
-		touch_directory(&lib_path);
+		put_there_again(&lib_path);
 		tokio::time::sleep(std::time::Duration::from_millis(offset_ms)).await;
 		core.libraries.stop_watching().await.unwrap();
 		core.libraries.close_all().await.unwrap();

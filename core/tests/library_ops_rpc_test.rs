@@ -1432,6 +1432,68 @@ async fn reset_requires_confirmation_and_empties_the_data_directory() -> Result<
 	Ok(())
 }
 
+/// The lock that this test holds stands for another daemon on the same libraries folder.
+#[tokio::test]
+async fn reset_leaves_a_library_that_another_daemon_has_open() -> Result<()> {
+	let harness = harness("ops_reset_shared").await?;
+	let libraries = &harness.core.libraries;
+	let data_dir = harness.core.context.data_dir.clone();
+	let mut paths = Vec::new();
+	for name in ["Closed", "Used"] {
+		let library = libraries
+			.create_library(name, None, harness.core.context.clone())
+			.await?;
+		let (id, path) = (library.id(), library.path().to_path_buf());
+		drop(library);
+		libraries.close_library(id).await?;
+		paths.push(path);
+	}
+	let [closed, used] = [&paths[0], &paths[1]];
+	let database = std::fs::read(used.join("library.db"))?;
+	let owner = wing_core::library::LibraryLock::acquire(used)?;
+
+	let reset = || async {
+		RpcServer::execute_json_operation(
+			"action:core.reset.input",
+			None,
+			json!({ "confirm": true }),
+			&harness.core,
+		)
+		.await
+		.map_err(anyhow::Error::msg)
+	};
+	let output = reset().await?;
+	assert_eq!(output["success"], true);
+	assert_eq!(output["kept_libraries"], json!(["Used"]));
+	assert!(output["message"].as_str().unwrap().contains("Used"));
+	assert_eq!(std::fs::read(used.join("library.db"))?, database);
+	assert!(used.join("library.json").exists());
+	assert!(!closed.exists());
+	let left: Vec<_> = std::fs::read_dir(&data_dir)?
+		.map(|entry| entry.unwrap().path())
+		.collect();
+	assert_eq!(left, [used.parent().unwrap()], "settings and caches stay");
+	assert_eq!(std::fs::read_dir(&left[0])?.count(), 1);
+
+	// The libraries folder can also be a link to where another daemon keeps its own.
+	let elsewhere = tempfile::tempdir()?;
+	let shared = elsewhere.path().join("shared");
+	drop(owner);
+	std::fs::rename(&left[0], &shared)?;
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink(&shared, &left[0])?;
+		let output = reset().await?;
+		assert_eq!(output["kept_libraries"], json!([]));
+		assert!(std::fs::symlink_metadata(&left[0]).is_err());
+		assert!(shared
+			.join(used.file_name().unwrap())
+			.join("library.json")
+			.exists());
+	}
+	Ok(())
+}
+
 /// Runs the job a receipt names and returns the path its output reports.
 /// A job started through RPC. The event subscription is opened before the call, so a
 /// job that finishes before the test looks at it still reports its outcome.
