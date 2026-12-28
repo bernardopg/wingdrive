@@ -47,8 +47,13 @@ pub struct JobManager {
 	dispatcher: Arc<TaskSystem<JobError>>,
 	/// Never locked while someone waits for a job: a request takes its job out and lets go.
 	live_jobs: Arc<LiveJobs>,
-	/// Held while a job becomes live, which takes no longer than putting it into the queue of a
-	/// worker. A row that is cancelled or resumed meanwhile could belong to that job.
+	/// Held from before the row of a new job is written, or an old one is read, until the job is
+	/// in `live_jobs`. Whoever finds a row without a live job takes this first and looks again, so
+	/// no job runs without its row, twice, or next to an equal one.
+	///
+	/// A job takes it too when it dispatches another one from its `run`. So nothing that waits for
+	/// a job may happen while it is held: only writes to the job database, lookups, and handing the
+	/// task to the queue of a worker.
 	launches: Mutex<()>,
 	context: Arc<CoreContext>,
 	library_id: uuid::Uuid,
@@ -464,17 +469,19 @@ impl JobManager {
 			emits: job.should_emit_events(),
 			resumed: false,
 		};
-		if launch.persists {
-			self.insert_row(&launch, job.serialize_state()?, priority)
+		let state = launch.persists.then(|| job.serialize_state()).transpose()?;
+		let launching = self.launches.lock().await;
+		if let Some(state) = state {
+			self.insert_row(&launching, &launch, state, priority)
 				.await?;
 		}
-		let launching = self.launches.lock().await;
 		self.launch(&launching, launch, |state| job.create_executor(state))
 			.await
 	}
 
 	async fn insert_row(
 		&self,
+		_launching: &MutexGuard<'_, ()>,
 		job: &Launch,
 		state: Vec<u8>,
 		priority: JobPriority,
@@ -631,10 +638,16 @@ impl JobManager {
 	where
 		J: Job + JobHandler + DynJob,
 	{
+		let dedup_key = job.dedup_key();
+		let state = job
+			.should_persist()
+			.then(|| rmp_serde::to_vec(&job))
+			.transpose()
+			.map_err(JobError::serialization)?;
+		let launching = self.launches.lock().await;
 		// The same work dispatched twice is one job. Checked against live
 		// jobs before anything is persisted, so a re-track cannot stack a
 		// second indexer over a walk already running.
-		let dedup_key = job.dedup_key();
 		if let Some(key) = dedup_key.as_deref() {
 			for existing in self.live_jobs().await {
 				if existing.handle.job_name == J::NAME
@@ -662,11 +675,10 @@ impl JobManager {
 			emits: job.should_emit_events(),
 			resumed: false,
 		};
-		if launch.persists {
-			let state = rmp_serde::to_vec(&job).map_err(JobError::serialization)?;
-			self.insert_row(&launch, state, priority).await?;
+		if let Some(state) = state {
+			self.insert_row(&launching, &launch, state, priority)
+				.await?;
 		}
-		let launching = self.launches.lock().await;
 		self.launch(&launching, launch, |state| {
 			Box::new(JobExecutor::new(job, state))
 		})
@@ -1131,6 +1143,14 @@ impl JobManager {
 		Ok(())
 	}
 
+	/// Ends the drop of a cancelled job that could not do it itself. The receiver may hold a part
+	/// of the files and wait for the rest. A job that never ran has offered nothing to anybody.
+	fn end_wingdrop(&self, row: &database::jobs::Model) {
+		if row.started_at.is_some() {
+			crate::ops::network::WingdropSendJob::cancel_paused(&self.context, &row.state);
+		}
+	}
+
 	/// Cancels a job that no live job stands for.
 	async fn cancel_row(&self, job_id: JobId) -> JobResult<()> {
 		use crate::ops::network::WingdropSendJob;
@@ -1143,14 +1163,6 @@ impl JobManager {
 		if row
 			.status
 			.parse::<JobStatus>()
-	/// Ends the drop of a cancelled job that could not do it itself. The receiver may hold a part
-	/// of the files and wait for the rest. A job that never ran has offered nothing to anybody.
-	fn end_wingdrop(&self, row: &database::jobs::Model) {
-		if row.started_at.is_some() {
-			crate::ops::network::WingdropSendJob::cancel_paused(&self.context, &row.state);
-		}
-	}
-
 			.is_ok_and(|status| status.is_terminal())
 		{
 			return Err(JobError::invalid_state(format!(

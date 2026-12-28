@@ -49,6 +49,8 @@ enum Order {
 	/// This many progress reports, with a pause after each hundred when it is not zero.
 	Burst(u32, Duration),
 	Log(String),
+	/// Dispatches another job, on this stage.
+	Dispatch(String),
 	/// Takes a pause or a cancel, and works on until the next order.
 	TakeInterrupt,
 	/// Stops for the interruption it took.
@@ -115,6 +117,8 @@ impl Stage {
 #[derive(Debug, Serialize, Deserialize)]
 struct StageJob {
 	stage: String,
+	#[serde(default)]
+	key: Option<String>,
 }
 
 impl Job for StageJob {
@@ -124,6 +128,10 @@ impl Job for StageJob {
 impl DynJob for StageJob {
 	fn job_name(&self) -> &'static str {
 		Self::NAME
+	}
+
+	fn dedup_key(&self) -> Option<String> {
+		self.key.clone()
 	}
 }
 
@@ -151,6 +159,10 @@ impl JobHandler for StageJob {
 					}
 				}
 				Order::Log(line) => ctx.log(line),
+				Order::Dispatch(stage) => {
+					let child = StageJob { stage, key: None };
+					ctx.library().jobs().dispatch(child).await?;
+				}
 				Order::TakeInterrupt => {
 					while ctx.check_interrupt().await.is_ok() {
 						tokio::time::sleep(Duration::from_millis(1)).await;
@@ -300,6 +312,7 @@ impl Fixture {
 			.jobs()
 			.dispatch(StageJob {
 				stage: stage_name.clone(),
+				key: None,
 			})
 			.await
 			.unwrap();
@@ -996,6 +1009,101 @@ async fn a_stored_job_continues_once() {
 	answer("the cancel", cancel).await.unwrap();
 	f.events.until(cancelled, "cancelled").await;
 	assert_eq!(f.row(cancelled).await, None);
+	f.finish().await;
+}
+
+/// The same work, asked for twice at the same moment, is one job.
+#[tokio::test]
+async fn equal_dispatches_at_the_same_moment_are_one_job() {
+	let f = Fixture::new("dedup").await;
+	let jobs = f.library.jobs();
+	for round in 0..100 {
+		let stage_name = format!("dedup/{round}");
+		let dispatch = || {
+			jobs.dispatch(StageJob {
+				stage: stage_name.clone(),
+				key: Some(stage_name.clone()),
+			})
+		};
+		let (first, second) = tokio::join!(dispatch(), dispatch());
+		let (first, second) = (first.unwrap(), second.unwrap());
+		assert_eq!(first.id(), second.id(), "round {round}");
+		let rows = jobs.list_jobs(None).await.unwrap().len();
+		assert_eq!(rows, round + 1, "round {round}");
+		let stage = stage(&stage_name);
+		stage.hears(Said::Started).await;
+		stage.order(Order::Finish);
+		within("the job to end", first.wait()).await.unwrap();
+	}
+	f.finish().await;
+}
+
+/// Cancel against the start of a job: a client sees the row of a new job at once, and can
+/// cancel it before the task system knows the job.
+#[tokio::test]
+async fn a_job_that_is_cancelled_on_its_way_to_a_worker_does_not_run() {
+	let f = Fixture::new("cancel at start").await;
+	let jobs = f.library.jobs();
+	for round in 0..100 {
+		// For a job that starts before its cancel arrives.
+		let actor = format!("round {round}");
+		let stage = stage(&format!("{}/{actor}", f.name));
+		stage.order(Order::TakeInterrupt);
+		stage.order(Order::Stop);
+		let cancel = async {
+			loop {
+				if let Some(job) = jobs.list_jobs(None).await.unwrap().first() {
+					let id = JobId(job.id);
+					return (id, jobs.cancel_job(id).await);
+				}
+				tokio::task::yield_now().await;
+			}
+		};
+		let ((handle, _), (id, cancelled)) = within("the cancel", async {
+			tokio::join!(f.dispatch(&actor), cancel)
+		})
+		.await;
+		cancelled.unwrap();
+		assert_eq!(handle.id(), id);
+		f.events.until(id, "cancelled").await;
+		settle().await;
+		let seen = f.events.of(id);
+		assert!(
+			seen == ["cancelled"] || seen == ["started", "cancelled"],
+			"round {round}: {seen:?}"
+		);
+		assert_eq!(handle.status(), JobStatus::Cancelled, "round {round}");
+		assert!(jobs.get_job(id).await.is_none(), "round {round}");
+		assert_eq!(f.row(id).await, None);
+	}
+	f.finish().await;
+}
+
+/// Whoever makes a job live holds a lock for a moment. It must not be held by anyone who waits
+/// for a job, because that job may need the lock to dispatch another one.
+#[tokio::test]
+async fn a_job_dispatches_another_while_others_wait_for_it() {
+	let f = Fixture::new("child").await;
+	let (parent, stage) = f.start("parent").await;
+	let pause = f.pause_under_way(parent.id(), &stage).await;
+	let resume = f.request(parent.id(), Request::Resume);
+	let cancel = f.request(parent.id(), Request::Cancel);
+	settle().await;
+	let (other, other_stage) = within("another job", f.start("other")).await;
+
+	stage.order(Order::Dispatch("child/child".into()));
+	stage.hears(Said::Done).await;
+	stage.order(Order::Stop);
+	answer("the cancel", cancel).await.unwrap();
+	answer("the pause", pause).await.unwrap_err();
+	answer("the resume", resume).await.unwrap_err();
+
+	// The child can be in the queue of the worker of either job.
+	other_stage.order(Order::Finish);
+	within("the other job", other.wait()).await.unwrap();
+	let child = self::stage("child/child");
+	child.hears(Said::Started).await;
+	child.order(Order::Finish);
 	f.finish().await;
 }
 
