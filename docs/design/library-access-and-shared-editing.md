@@ -84,8 +84,9 @@ Grants must reach all devices of the owner, and a stolen phone must be removable
 
 - Each grant and each revocation is a small record signed with the key of the manager who made it. A device checks the signature and the chain up to the root of the library before it uses the record.
 - Records are only added. A revocation names one grant and is final, whatever its clock says. New access needs a new grant. Public shares already merge this way (SHARE-002), so any order and any repetition give the same result.
-- One manager can remove another one, and it works at once, because a lost laptop cannot wait. The removal lists the grants of the removed manager that stay. Grants that are not on the list are void, so a stolen device cannot sign one with an old date.
-- A removal counts even when its signer is removed too. Two managers who remove each other are both out, everybody else keeps the access they had, and nothing can be changed until a recovery. A stolen device can therefore stop changes, and can never keep the library.
+- One manager can remove another one, and it works at once, because a lost laptop cannot wait. The removal lists the grants of the removed manager that stay. The app fills the list with every grant it knows, and the owner takes out what looks wrong. Grants that are not on the list are void, so a stolen device cannot sign one with an old date.
+- A removal counts even when its signer is removed too. Two managers who remove each other are both out, and nothing can be changed until a recovery. Both lists count: a grant stays only when the removal of its signer lists it. After a mistake between two honest managers the lists are complete, and everybody else keeps their access.
+- A thief with a manager device can leave the list empty, or revoke one grant after the other. The records cannot show which of the two managers is the thief, so no rule can keep the good grants and drop the bad ones. The design takes the safe side: one manager can take access away from everybody, and can never give access that outlives its removal by the owner. The devices then stop talking to each other. Each one keeps its copy of the library and its files, and a recovery gives the access back.
 - The recovery methods stand above the managers, see below.
 
 A device that is offline does not know of a revocation until it connects again. Until then it still serves the removed device. The interface shows which devices have not confirmed yet. Every system without a central server has this limit.
@@ -107,10 +108,10 @@ Losing every manager must not end a library, and finding one device must not be 
 Rules:
 
 - Each way is a set of keys and the number of them that must sign. The phrase is a set of one, and "2 of 3 devices" is a set of three. So there is one check for all of them, and no secret is split into parts.
-- A recovery names the new managers and lists the grants that stay. It starts a new epoch: older records that are not on its list no longer count. This also undoes what a thief signed.
+- A recovery names the new managers and lists the grants that stay. It starts a new epoch: older records that are not on its list no longer count. This also undoes what a thief signed. For access that a thief took away, the recovery signs new grants: the app shows who had access without the records of the removed managers, and the owner confirms the list once.
 - Three changes decide who controls the library: naming a manager, adding a recovery way, and removing or replacing one. Each needs two managers, or one manager with an existing way. A thief with one manager device can therefore not cut off the owner, plant a phrase of their own, or name a second device to get the second signature.
 - The exception is the start: while a library has never had a second manager or a way, its only manager adds the first of each alone. What counts is that there never was one. A thief who removes the others does not become the only manager in this sense.
-- Removing a manager is the one step that a single manager can take, because it takes rights away and gives none. If the thief and the owner remove each other, a recovery way decides. Without one, only a new library from a copy is left. So the app asks for a recovery way as soon as a second manager is named, and says why.
+- Removing a manager is the one step that a single manager can take, because it takes rights away and gives none. If the thief and the owner remove each other, a recovery way decides. Without one, only a new library from a copy is left, also for the access that the thief took from others. So the app asks for a recovery way as soon as a second manager is named, and says why.
 - Whoever has two unlocked manager devices, or one and the phrase, controls the library. The phrase therefore does not belong in the same bag as the laptop.
 - Two recoveries at the same time: the way that stands first in the list wins on every device. The phrase and the file stand first.
 - Every device shows a recovery, with the device, the way and the time. After the phrase or the file was used, the app asks for a new one.
@@ -202,7 +203,7 @@ It needs a condition on each write: the client sends which version it saw (size,
 ## Proof
 
 - Four cores: owner, second device of the owner, guest with one folder, paired device without a grant. For each entry of the network the test tries each role, and the names of other folders must not appear in any byte that the guest receives.
-- Recovery: each way alone after all managers are gone, a thief with one manager device who removes everybody, adds a phrase or names another manager, two recoveries at the same time, and a phrase that was replaced before. The owner ends in control on every device.
+- Recovery: each way alone after all managers are gone, a thief with one manager device who removes everybody with an empty list, revokes every grant, adds a phrase or names another manager, two recoveries at the same time, and a phrase that was replaced before. The owner ends in control on every device.
 - Records of grants, revocations and recoveries in every order, repeated, and from a restored backup give the same result.
 - Two devices change one library while separated, 1,000 random operations, then connect: the same state on both, and every content that was written still exists.
 - Two computers and a Samba server without WingDrive: a library is created from the share, both change it, and no database file appears on the server.
