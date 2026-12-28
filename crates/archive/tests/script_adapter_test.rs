@@ -829,3 +829,62 @@ async fn search_orders_hits_best_match_first() {
 	assert_eq!(hits[0].external_id, "garden", "{hits:?}");
 	assert!(hits[0].score >= hits[1].score);
 }
+
+/// The names in a line come from the adapter, and through it from the service. Only names of the
+/// manifest become part of a statement; anything else is refused before SQLite reads it.
+#[tokio::test]
+async fn names_that_are_no_models_never_reach_a_statement() {
+	let root = tempfile::tempdir().unwrap();
+	let sources = wing_archive::source::SourceManager::new(root.path().to_path_buf());
+	let schema = wing_archive::schema::parser::parse(
+		r#"
+[data_type]
+id = "note"
+name = "Note"
+[models.note]
+fields.title = "string"
+many_to_many = ["tag"]
+[models.tag]
+fields.title = "string"
+[search]
+primary_model = "note"
+title = "title"
+preview = "title"
+search_fields = ["title"]
+"#,
+	)
+	.unwrap();
+	sources.create("notes", &schema).await.unwrap();
+	let db = sources.open("notes").await.unwrap();
+	let fields = serde_json::json!({ "title": "x'); DROP TABLE notes; --" });
+	let id = "n\"1'; DROP TABLE notes; --";
+	db.upsert("note", id, &fields).await.unwrap();
+	db.upsert("tag", "t", &fields).await.unwrap();
+	db.link("note", id, "tag", "t").await.unwrap();
+
+	for name in [
+		"note\" WHERE 1 OR external_id = ? --",
+		"notes\" --",
+		"_schema",
+		"",
+	] {
+		let refused = [
+			db.upsert(name, id, &fields).await.unwrap_err(),
+			db.delete(name, id).await.unwrap_err(),
+			db.link(name, id, "tag", "t").await.unwrap_err(),
+			db.unlink("note", id, name, "t").await.unwrap_err(),
+			db.link("note", id, "note", id).await.unwrap_err(),
+		];
+		for error in refused {
+			let database = matches!(error, wing_archive::Error::Database(_));
+			assert!(!database, "{name} reached SQLite: {error}");
+		}
+	}
+	let stored = db.records("note").await.unwrap();
+	assert_eq!(stored.len(), 1);
+	assert_eq!(stored[0].external_id, id);
+	assert_eq!(stored[0].fields["title"], fields["title"]);
+	db.unlink("note", id, "tag", "t").await.unwrap();
+	db.delete("note", id).await.unwrap();
+	assert_eq!(db.count("note").await.unwrap(), 0);
+}
