@@ -4503,10 +4503,12 @@ export type ResetDataInput = {
 };
 
 export type ResetDataOutput = {
-	/**  Whether the reset was successful */
+	/**  Whether nothing of the data is left */
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
+	/**  What is still in the data folder, because the daemon or another program has it open */
+	remaining: string[],
 };
 
 /**  Metadata for resource cache updates */
