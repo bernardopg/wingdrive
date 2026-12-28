@@ -8,6 +8,7 @@ pub mod backup;
 pub(crate) mod config;
 pub mod device_removal;
 mod error;
+mod folder;
 mod lock;
 mod manager;
 pub mod public_share;
@@ -568,6 +569,34 @@ impl Library {
 
 	/// Shutdown the library, gracefully stopping all jobs
 	pub async fn shutdown(&self) -> Result<()> {
+		self.close().await?;
+
+		// Save config to ensure any updates are persisted. A failure is reported
+		// at the end, because the lock has to go either way.
+		let saved = {
+			let config = self.config.read().await;
+			self.save_config(&config).await
+		};
+
+		// Explicitly release the lock to ensure the lock file is removed
+		// even if there are lingering Arc references to the Library
+		if let Some(mut lock) = self.take_lock() {
+			lock.release();
+			debug!("Library lock explicitly released during shutdown");
+		}
+
+		saved
+	}
+
+	/// `None` once the library is closed.
+	fn take_lock(&self) -> Option<LibraryLock> {
+		self._lock.lock().ok()?.take()
+	}
+
+	/// Stops everything that works on the library and closes its databases.
+	///
+	/// The lock stays, for as long as the caller still changes files in the folder.
+	async fn close(&self) -> Result<()> {
 		self.manual_mirrors.shutdown().await;
 		if let Err(error) = crate::service::Service::stop(&self.recovery).await {
 			tracing::warn!(%error, "Could not close recovery session");
@@ -599,13 +628,6 @@ impl Library {
 				warn!("Timed out closing the archive registry");
 			}
 		}
-
-		// Save config to ensure any updates are persisted. A failure is reported
-		// at the end, because the databases have to close either way.
-		let saved = {
-			let config = self.config.read().await;
-			self.save_config(&config).await
-		};
 
 		// Close library database connection properly
 		debug!("Closing library database connection");
@@ -639,29 +661,26 @@ impl Library {
 			warn!("Failed to clear paired device cache: {}", e);
 		}
 
-		// Explicitly release the lock to ensure the lock file is removed
-		// even if there are lingering Arc references to the Library
-		if let Ok(mut lock_guard) = self._lock.lock() {
-			if let Some(mut lock) = lock_guard.take() {
-				lock.release();
-				debug!("Library lock explicitly released during shutdown");
-			}
-		}
-
-		saved
+		Ok(())
 	}
 
 	/// Delete the library, including all data
+	///
+	/// The lock stays until the last file is gone. A second daemon that got in
+	/// earlier would open a library whose files disappear.
 	pub async fn delete(&self) -> Result<bool> {
-		// Shutdown the library
-		self.shutdown().await?;
-
-		// Delete the library directory if it exists
+		self.close().await?;
+		let Some(lock) = self.take_lock() else {
+			return Err(LibraryError::NotFound(self.id().to_string()));
+		};
 		if tokio::fs::metadata(self.path()).await.is_err() {
 			return Ok(false);
 		}
 
-		tokio::fs::remove_dir_all(self.path()).await?;
+		// Config updates and the statistics task write library.json under this
+		// lock. A late one would make the folder look like a library again.
+		let _config = self.config.write().await;
+		folder::delete(self.path(), lock).await?;
 		Ok(true)
 	}
 

@@ -1,0 +1,238 @@
+use super::*;
+use crate::library::{config::LibraryStatistics, LibrarySettings, LIBRARY_CONFIG_VERSION};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+fn config(name: &str) -> LibraryConfig {
+	LibraryConfig {
+		version: LIBRARY_CONFIG_VERSION,
+		id: Uuid::new_v4(),
+		name: name.to_string(),
+		description: None,
+		created_at: crate::timestamp::Timestamp::now(),
+		updated_at: crate::timestamp::Timestamp::now(),
+		settings: LibrarySettings::default(),
+		statistics: LibraryStatistics::default(),
+	}
+}
+
+/// A folder with these files, as a crash or a user would leave it.
+fn folder_with(files: &[&str]) -> (TempDir, PathBuf) {
+	let dir = TempDir::new().unwrap();
+	let path = dir.path().join("Left.winglibrary");
+	fs::create_dir(&path).unwrap();
+	for file in files {
+		let file = path.join(file);
+		fs::create_dir_all(file.parent().unwrap()).unwrap();
+		fs::write(file, "something").unwrap();
+	}
+	(dir, path)
+}
+
+fn names(path: &Path) -> Vec<String> {
+	let mut names: Vec<_> = fs::read_dir(path)
+		.unwrap()
+		.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+		.collect();
+	names.sort();
+	names
+}
+
+#[tokio::test]
+async fn a_folder_is_a_library_only_with_its_config() {
+	for (files, expected) in [
+		(&[][..], State::Empty),
+		(&[LOCK_FILENAME], State::Unfinished),
+		(&[LOCK_FILENAME, CREATING], State::Unfinished),
+		(&[CREATING, "library.db"], State::Unfinished),
+		(&[LOCK_FILENAME, DELETING, "library.db"], State::Unfinished),
+		(&[CONFIG_FILENAME, "library.db"], State::Library),
+		// Somebody put the files of a library back.
+		(&[CONFIG_FILENAME, DELETING], State::Library),
+		// Damaged, and for its owner to repair.
+		(&["library.db"], State::Library),
+		(&[LOCK_FILENAME, "library.db"], State::Library),
+	] {
+		let (_dir, path) = folder_with(files);
+		assert_eq!(state(&path).await.unwrap(), expected, "{files:?}");
+	}
+	let (_dir, path) = folder_with(&[]);
+	assert_eq!(state(&path.join("gone")).await.unwrap(), State::Missing);
+}
+
+#[tokio::test]
+async fn a_new_library_is_locked_before_it_has_a_file_and_whole_when_it_appears() {
+	let dir = TempDir::new().unwrap();
+	let (path, lock) = create(dir.path(), "Taxes").await.unwrap();
+	assert_eq!(path, dir.path().join("Taxes.winglibrary"));
+	assert!(LibraryLock::is_locked(&path));
+	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+
+	fs::write(path.join("library.db"), "rows").unwrap();
+	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+	let config = config("Taxes");
+	publish(&path, &config).await.unwrap();
+	assert_eq!(state(&path).await.unwrap(), State::Library);
+	assert_eq!(
+		names(&path),
+		[LOCK_FILENAME, "library.db", CONFIG_FILENAME],
+		"a marker or a temporary file is left"
+	);
+	let saved = LibraryConfig::load(&path.join(CONFIG_FILENAME))
+		.await
+		.unwrap();
+	assert_eq!(saved.id, config.id);
+	assert!(LibraryLock::is_locked(&path));
+	drop(lock);
+	assert!(!LibraryLock::is_locked(&path));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn creators_with_the_same_name_never_share_a_folder() {
+	let dir = TempDir::new().unwrap();
+	let base = dir.path().to_path_buf();
+	let creators: Vec<_> = (0..8)
+		.map(|_| {
+			let base = base.clone();
+			tokio::spawn(async move { create(&base, "Same").await.unwrap() })
+		})
+		.collect();
+	let mut created = Vec::new();
+	for creator in creators {
+		created.push(creator.await.unwrap());
+	}
+	let mut paths: Vec<_> = created.iter().map(|(path, _)| path.clone()).collect();
+	paths.sort();
+	paths.dedup();
+	assert_eq!(paths.len(), 8);
+	assert!(paths.contains(&base.join("Same.winglibrary")));
+	assert!(created.iter().all(|(path, _)| LibraryLock::is_locked(path)));
+}
+
+/// What a second daemon sees while the first one deletes: never a library, and never a
+/// file without the lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
+	let dir = TempDir::new().unwrap();
+	let (path, lock) = create(dir.path(), "Large").await.unwrap();
+	for folder in 0..20 {
+		let folder = path.join("sidecars").join(folder.to_string());
+		fs::create_dir_all(&folder).unwrap();
+		for file in 0..100 {
+			fs::write(folder.join(file.to_string()), "x").unwrap();
+		}
+	}
+	publish(&path, &config("Large")).await.unwrap();
+
+	let done = AtomicBool::new(false);
+	let observed = std::thread::scope(|scope| {
+		let watcher = scope.spawn(|| {
+			let mut observed = 0;
+			while !done.load(Ordering::SeqCst) {
+				let is_locked = LibraryLock::is_locked(&path);
+				// Later than the question about the lock, so a file here was there then.
+				let files = contents(&path).unwrap_or_default();
+				if !files.is_empty() {
+					assert!(is_locked, "{files:?} without a lock");
+				}
+				observed += usize::from(path.join(DELETING).exists());
+			}
+			observed
+		});
+		tokio::task::block_in_place(|| {
+			tokio::runtime::Handle::current().block_on(async {
+				let deleted = delete(&path, lock).await;
+				done.store(true, Ordering::SeqCst);
+				deleted.unwrap();
+			})
+		});
+		watcher.join().unwrap()
+	});
+	assert!(observed > 0, "nobody looked during the deletion");
+	assert!(!path.exists());
+}
+
+/// A task that ends a moment later can still write a log or a thumbnail.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_file_does_not_stop_a_deletion() {
+	let dir = TempDir::new().unwrap();
+	let (path, lock) = create(dir.path(), "Busy").await.unwrap();
+	publish(&path, &config("Busy")).await.unwrap();
+	let late = path.join("logs");
+	// Without a pause, so that some come after the folder was empty and before it is gone.
+	let writer = std::thread::spawn(move || {
+		let started = Instant::now();
+		while started.elapsed() < PATIENCE / 5 {
+			let _ = fs::create_dir(&late);
+			let _ = fs::write(late.join("job.log"), "late");
+		}
+	});
+	delete(&path, lock).await.unwrap();
+	writer.join().unwrap();
+	assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_library_without_a_config_can_be_deleted() {
+	let (_dir, path) = folder_with(&["library.db"]);
+	let lock = lock(&path).await.unwrap();
+	delete(&path, lock).await.unwrap();
+	assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn what_a_crash_leaves_is_removed() {
+	for files in [
+		&[LOCK_FILENAME][..],
+		&[CREATING],
+		&[LOCK_FILENAME, CREATING, "library.db", "previews/x"],
+		// The crash came while the config was written over the marker.
+		&[CREATING, ".winglibrary.json.1.tmp", "library.db"],
+		&[LOCK_FILENAME, DELETING, "library.db", "sidecars/a/b"],
+		&[DELETING],
+	] {
+		let (_dir, path) = folder_with(files);
+		let lock = lock(&path).await.unwrap();
+		assert_eq!(state(&path).await.unwrap(), State::Unfinished, "{files:?}");
+		remove_leftover(&path, lock).await.unwrap();
+		assert!(!path.exists(), "{files:?}");
+	}
+}
+
+/// The listing said "unfinished" from a cache, and the server has a finished library.
+#[tokio::test]
+async fn a_leftover_that_became_a_library_stays() {
+	let (_dir, path) = folder_with(&[CONFIG_FILENAME, "library.db"]);
+	let before = names(&path);
+	let lock = lock(&path).await.unwrap();
+	remove_leftover(&path, lock).await.unwrap_err();
+	assert_eq!(names(&path), before);
+}
+
+#[tokio::test]
+async fn a_restored_library_appears_whole_in_its_locked_folder() {
+	let dir = TempDir::new().unwrap();
+	let staging = dir.path().join("staging");
+	fs::create_dir_all(staging.join("previews")).unwrap();
+	config("Back")
+		.save(&staging.join(CONFIG_FILENAME))
+		.await
+		.unwrap();
+	fs::write(staging.join("library.db"), "rows").unwrap();
+	let (path, _lock) = create(dir.path(), "Back").await.unwrap();
+	move_in(&path, &staging).await.unwrap();
+	assert_eq!(
+		names(&path),
+		[LOCK_FILENAME, "library.db", CONFIG_FILENAME, "previews"]
+	);
+	assert!(LibraryLock::is_locked(&path));
+
+	// Without a config it is no library, and the folder stays a leftover.
+	let empty = dir.path().join("empty");
+	fs::create_dir(&empty).unwrap();
+	let (path, _lock) = create(dir.path(), "Nothing").await.unwrap();
+	fs::remove_file(path.join(CREATING)).unwrap();
+	move_in(&path, &empty).await.unwrap_err();
+	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+}
