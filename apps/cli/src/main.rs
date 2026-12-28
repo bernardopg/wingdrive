@@ -90,8 +90,9 @@ use config_cmd::ConfigCmd;
 // OutputFormat is defined in context.rs and shared across domains
 
 /// Removes only the files and directories WingDrive itself writes.
-/// Anything else in the data directory (a backup, for example) stays.
-fn reset_wingdrive_data(data_dir: &Path) -> Result<()> {
+/// Anything else in the data directory (a backup, for example) stays, and so does
+/// a library that another WingDrive has open.
+async fn reset_wingdrive_data(data_dir: &Path) -> Result<()> {
 	let mut removed_items = Vec::new();
 	let mut errors = Vec::new();
 
@@ -106,7 +107,19 @@ fn reset_wingdrive_data(data_dir: &Path) -> Result<()> {
 	for item in &owned_items {
 		let path = data_dir.join(item);
 		if path.exists() {
-			let result = if path.is_dir() {
+			let result = if *item == "libraries" {
+				let kept = wing_core::library::reset::delete_libraries(&path).await;
+				match kept {
+					Ok(kept) if !kept.is_empty() => {
+						println!(
+							"   Kept, because another WingDrive has them open: {}",
+							kept.join(", ")
+						);
+						continue;
+					}
+					kept => kept.map(drop).map_err(std::io::Error::other),
+				}
+			} else if path.is_dir() {
 				std::fs::remove_dir_all(&path)
 			} else {
 				std::fs::remove_file(&path)
@@ -431,7 +444,7 @@ async fn run() -> Result<()> {
 
 			if reset {
 				println!("Resetting WingDrive data...");
-				reset_wingdrive_data(&data_dir)?;
+				reset_wingdrive_data(&data_dir).await?;
 			}
 		}
 		Commands::Restart { foreground, reset } => {
@@ -458,7 +471,7 @@ async fn run() -> Result<()> {
 			// Reset data if requested
 			if reset {
 				println!("Resetting WingDrive data...");
-				reset_wingdrive_data(&data_dir)?;
+				reset_wingdrive_data(&data_dir).await?;
 			}
 
 			// Wait a moment for cleanup

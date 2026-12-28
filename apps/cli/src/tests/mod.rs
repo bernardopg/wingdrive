@@ -229,8 +229,29 @@ fn saving_config_reports_an_unwritable_directory_without_touching_existing_data(
 	assert_eq!(std::fs::read(&data).unwrap(), b"preserve");
 }
 
-#[test]
-fn reset_removes_only_known_data_and_preserves_other_files() {
+/// A library in a shared libraries folder can belong to a daemon on another computer.
+#[tokio::test]
+async fn reset_leaves_a_library_that_another_daemon_has_open() {
+	let root = tempfile::tempdir().unwrap();
+	let libraries = root.path().join("libraries");
+	for name in ["Free", "Used"] {
+		let library = libraries.join(name).with_extension("winglibrary");
+		std::fs::create_dir_all(&library).unwrap();
+		std::fs::write(library.join("library.db"), name).unwrap();
+	}
+	let used = libraries.join("Used.winglibrary");
+	let owner = wing_core::library::LibraryLock::acquire(&used).unwrap();
+	reset_wingdrive_data(root.path()).await.unwrap();
+	assert_eq!(std::fs::read(used.join("library.db")).unwrap(), b"Used");
+	assert!(!libraries.join("Free.winglibrary").exists());
+
+	drop(owner);
+	reset_wingdrive_data(root.path()).await.unwrap();
+	assert!(!libraries.exists());
+}
+
+#[tokio::test]
+async fn reset_removes_only_known_data_and_preserves_other_files() {
 	let root = tempfile::tempdir().unwrap();
 	for name in ["libraries", "logs", "job_logs", "backup"] {
 		std::fs::create_dir(root.path().join(name)).unwrap();
@@ -239,7 +260,7 @@ fn reset_removes_only_known_data_and_preserves_other_files() {
 	for name in ["wingdrive.json", "device.json", "cli.json", "personal.txt"] {
 		std::fs::write(root.path().join(name), b"data").unwrap();
 	}
-	reset_wingdrive_data(root.path()).unwrap();
+	reset_wingdrive_data(root.path()).await.unwrap();
 	for name in [
 		"libraries",
 		"logs",
@@ -256,7 +277,7 @@ fn reset_removes_only_known_data_and_preserves_other_files() {
 			"{name}"
 		);
 	}
-	reset_wingdrive_data(root.path()).unwrap();
+	reset_wingdrive_data(root.path()).await.unwrap();
 	assert_eq!(
 		std::fs::read(root.path().join("personal.txt")).unwrap(),
 		b"data"

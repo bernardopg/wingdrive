@@ -65,8 +65,8 @@ impl CoreAction for ResetDataAction {
 			Ok(entries) => {
 				for entry in entries.flatten() {
 					let path = entry.path();
-					// Done above, and what is left of it has to stay. Only a link is not.
-					if path == libraries_dir && !path.is_symlink() {
+					// Done above, and what is left of it has to stay.
+					if path == libraries_dir {
 						continue;
 					}
 					info!("Removing: {:?}", path);

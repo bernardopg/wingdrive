@@ -1132,80 +1132,27 @@ impl LibraryManager {
 
 	/// Closes all libraries and deletes the libraries folder in `data_dir`, except for
 	/// what another process has open. Returns the names of the libraries that stay.
-	///
-	/// If the libraries folder is a link or outside of `data_dir`, its content stays. If a
-	/// disk is mounted there, the empty folder stays.
 	pub async fn delete_everything(&self, data_dir: &Path) -> Result<Vec<String>> {
 		let folder = self.default_location();
-		let is_ours = folder.starts_with(data_dir)
+		let is_ours = folder.starts_with(data_dir);
+		// What is behind a link stays, see `delete_libraries`.
+		let is_folder = is_ours
 			&& tokio::fs::symlink_metadata(&folder)
 				.await
 				.is_ok_and(|metadata| metadata.is_dir());
 		for library in self.list().await {
 			// One that the user opened from another place only closes.
-			if is_ours && library.path().parent() == Some(folder.as_path()) {
+			if is_folder && library.path().parent() == Some(folder.as_path()) {
 				self.delete_library(library.id(), true).await?;
 			} else {
 				self.close_library(library.id()).await?;
 			}
 		}
-
-		if !is_ours {
-			return Ok(Vec::new());
+		if is_ours {
+			super::reset::delete_libraries(&folder).await
+		} else {
+			Ok(Vec::new())
 		}
-		// Another process can put something there meanwhile, but not all the time.
-		let mut tries = 0;
-		loop {
-			let kept = self.delete_free_libraries(&folder).await?;
-			if !kept.is_empty() {
-				return Ok(kept);
-			}
-			tries += 1;
-			match folder::unless_gone_or_mounted(tokio::fs::remove_dir(&folder).await) {
-				Ok(()) => return Ok(kept),
-				Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty && tries < 10 => {}
-				Err(e) => return Err(e.into()),
-			}
-		}
-	}
-
-	/// Deletes what is in the libraries folder. The lock of each library comes first.
-	async fn delete_free_libraries(&self, folder: &Path) -> Result<Vec<String>> {
-		let mut kept = Vec::new();
-		let mut entries = tokio::fs::read_dir(folder).await?;
-		while let Some(entry) = entries.next_entry().await? {
-			let path = entry.path();
-			if !is_library_directory(&path) {
-				if entry.file_name() == folder::LOST_AND_FOUND {
-					continue;
-				}
-				if entry.file_type().await?.is_dir() {
-					tokio::fs::remove_dir_all(&path).await?;
-				} else {
-					tokio::fs::remove_file(&path).await?;
-				}
-				continue;
-			}
-			match folder::lock(&path).await {
-				Ok(lock) => folder::delete(&path, lock).await?,
-				Err(LibraryError::AlreadyInUse) => {
-					let name = match LibraryConfig::load(&path.join("library.json")).await {
-						Ok(config) => config.name,
-						// Another process creates it or deletes it.
-						Err(_) => path
-							.file_stem()
-							.unwrap_or_default()
-							.to_string_lossy()
-							.into_owned(),
-					};
-					warn!("{:?} stays, because another process has it open", path);
-					kept.push(name);
-				}
-				Err(e) => return Err(e),
-			}
-		}
-		kept.sort();
-		Ok(kept)
 	}
 
 	/// Count .winglibrary directories in search paths without attempting to load them

@@ -60,7 +60,7 @@ If the library folder is a symbolic link, a deletion removes the link and leaves
 
 You can also put a library into the libraries folder yourself while the daemon runs. It opens when nothing in its folder changed for two seconds, so a copy that takes a while is not opened halfway. If the copy stops for longer than that, the daemon can still try too early. Then open the library yourself, or restart the daemon.
 
-**Reset All Data** in the settings deletes the data folder of this computer. In a shared libraries folder it deletes only the libraries that nobody else has open. The answer names the ones that stay. If the libraries folder itself is a link, only the link goes.
+**Reset All Data** in the settings and `wing restart --reset` delete the data of this computer. In a shared libraries folder it deletes only the libraries that nobody else has open. The answer names the ones that stay. If the libraries folder itself is a link, only the link goes.
 
 ### Libraries on Network Folders and Other Filesystems
 

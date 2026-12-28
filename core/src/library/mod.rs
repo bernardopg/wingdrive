@@ -12,6 +12,7 @@ mod folder;
 mod lock;
 mod manager;
 pub mod public_share;
+pub mod reset;
 pub mod sharing;
 mod sync_helpers;
 
