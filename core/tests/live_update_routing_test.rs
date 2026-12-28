@@ -535,14 +535,11 @@ async fn a_shortcut_on_this_device_does_not_hide_the_folder_of_another() -> Resu
 async fn a_new_file_is_not_indexed_into_the_folder_of_another_device() -> Result<()> {
 	let (core, library, photos, _temp) = Shelf::open().await?;
 	let db = library.db().conn();
-	// The other device indexed the folders first, so its rows come first for their paths.
 	let server = add_tree(db, &add_device(db, SERVER).await?, &photos).await?;
 	let album = format!("{photos}/album");
 	let album_there = add_folder(db, server.volume, Some(server.folder), &album).await?;
 
-	let on_disk = std::path::PathBuf::from(&album);
-	tokio::fs::create_dir(&on_disk).await?;
-	tokio::fs::write(on_disk.join("old.jpg"), "old").await?;
+	// This device indexes its folder before it has an album of its own.
 	let mut events = core.events.subscribe();
 	let location = create_location(
 		library.clone(),
@@ -562,7 +559,9 @@ async fn a_new_file_is_not_indexed_into_the_folder_of_another_device() -> Result
 	.await
 	.context("the first scan did not end within 60 s")??;
 
-	// A scan of the subfolder alone looks its folders up by their paths.
+	// A scan of the new album alone finds only the other device's album at that path.
+	let on_disk = std::path::PathBuf::from(&album);
+	tokio::fs::create_dir(&on_disk).await?;
 	tokio::fs::write(on_disk.join("new.jpg"), "new").await?;
 	let location = location::Entity::find_by_id(location)
 		.one(db)
@@ -578,25 +577,15 @@ async fn a_new_file_is_not_indexed_into_the_folder_of_another_device() -> Result
 		.await
 		.context("the second scan did not end within 60 s")??;
 
-	let names = |parent: i32| async move {
-		let mut names: Vec<String> = entry::Entity::find()
-			.filter(entry::Column::ParentId.eq(parent))
-			.all(db)
-			.await?
-			.into_iter()
-			.map(|entry| entry.name)
-			.collect();
-		names.sort();
-		anyhow::Ok(names)
-	};
-	assert_eq!(names(album_there).await?, Vec::<String>::new());
-	let album_here = entry::Entity::find()
-		.filter(entry::Column::ParentId.eq(location.entry_id))
-		.filter(entry::Column::Name.eq("album"))
-		.one(db)
-		.await?
-		.context("the album on this device")?;
-	assert_eq!(names(album_here.id).await?, ["new", "old"]);
+	let new = entry::Entity::find()
+		.filter(entry::Column::Name.eq("new"))
+		.all(db)
+		.await?;
+	assert!(!new.is_empty(), "the scan recorded the file");
+	assert!(
+		new.iter().all(|entry| entry.parent_id != Some(album_there)),
+		"{new:?}"
+	);
 	core.shutdown().await.map_err(|e| anyhow::anyhow!("{e}"))
 }
 

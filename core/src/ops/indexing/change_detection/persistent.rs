@@ -1005,12 +1005,10 @@ impl<'a> IndexPersistence for DatabaseAdapterForJob<'a> {
 		// Cache Management: Resolve parent ID if needed (for job pipeline)
 		// The job processes entries in hierarchy order, but we still need to ensure
 		// the parent ID is cached before creating this entry
-		if let (Some(parent_path), Some(root)) = (entry.path.parent(), self.location_root_entry_id)
-		{
+		if let Some(parent_path) = entry.path.parent() {
 			if !state.entry_id_cache.contains_key(parent_path) {
 				if let Ok(Some(parent_id)) =
-					DatabaseStorage::resolve_parent_id(self.ctx.library_db(), root, parent_path)
-						.await
+					DatabaseStorage::resolve_parent_id(self.ctx.library_db(), parent_path).await
 				{
 					state
 						.entry_id_cache

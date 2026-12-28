@@ -410,8 +410,8 @@ impl PathResolver {
 	/// The indexed folder at `path` on the device that holds the entry `beside`. The path is
 	/// text as the indexer writes it: a filesystem path, or a service URI for a cloud volume.
 	///
-	/// The indexer hangs new and moved entries from the folder it gets here. The folder of
-	/// another device at the same path would take them over.
+	/// A scan hangs new entries from the folder it gets here. The folder of another device at
+	/// the same path would take them over.
 	pub(crate) async fn folder_beside<C: ConnectionTrait>(
 		db: &C,
 		beside: i32,

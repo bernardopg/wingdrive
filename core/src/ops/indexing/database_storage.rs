@@ -256,8 +256,7 @@ impl DatabaseStorage {
 		None
 	}
 
-	/// Resolves a parent directory path, on the device of the location, to its entry ID via
-	/// pure database lookup.
+	/// Resolves a parent directory path to its entry ID via pure database lookup.
 	///
 	/// This is the foundational database query operation. Callers (writers) should
 	/// check their cache first, then call this method if the ID isn't cached.
@@ -266,18 +265,29 @@ impl DatabaseStorage {
 	/// since cloud backends may store paths inconsistently.
 	pub async fn resolve_parent_id(
 		db: &DatabaseConnection,
-		location_root: i32,
 		parent_path: &Path,
 	) -> Result<Option<i32>, JobError> {
-		PathResolver::folder_beside(db, location_root, parent_path)
-			.await
-			.map_err(|e| {
-				JobError::execution(format!(
-					"Failed to resolve parent ID for {}: {}",
-					parent_path.display(),
-					e
-				))
-			})
+		let parent_path_str = parent_path.to_string_lossy().to_string();
+		let is_cloud = parent_path_str.contains("://");
+
+		let parent_variants = if is_cloud && !parent_path_str.ends_with('/') {
+			vec![parent_path_str.clone(), format!("{}/", parent_path_str)]
+		} else {
+			vec![parent_path_str.clone()]
+		};
+
+		let query = entities::directory_paths::Entity::find()
+			.filter(entities::directory_paths::Column::Path.is_in(parent_variants));
+
+		match query.one(db).await {
+			Ok(Some(dir_path_record)) => Ok(Some(dir_path_record.entry_id)),
+			Ok(None) => Ok(None),
+			Err(e) => Err(JobError::execution(format!(
+				"Failed to resolve parent ID for {}: {}",
+				parent_path.display(),
+				e
+			))),
+		}
 	}
 
 	/// Extracts filesystem metadata through either a volume backend or direct I/O.
@@ -1096,8 +1106,21 @@ impl DatabaseStorage {
 				Some(parent_id)
 			} else {
 				// Parent not in cache - query database
-				match PathResolver::folder_beside(txn, entry_id, parent_path).await {
-					Ok(Some(parent_id)) => {
+				let parent_path_str = parent_path.to_string_lossy().to_string();
+				let is_cloud = parent_path_str.contains("://");
+
+				let parent_variants = if is_cloud && !parent_path_str.ends_with('/') {
+					vec![parent_path_str.clone(), format!("{}/", parent_path_str)]
+				} else {
+					vec![parent_path_str.clone()]
+				};
+
+				let query = entities::directory_paths::Entity::find()
+					.filter(entities::directory_paths::Column::Path.is_in(parent_variants));
+
+				match query.one(txn).await {
+					Ok(Some(dir_path_record)) => {
+						let parent_id = dir_path_record.entry_id;
 						// Cache the parent ID for future lookups
 						state
 							.entry_id_cache
