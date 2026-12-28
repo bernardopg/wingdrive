@@ -34,7 +34,7 @@ use wing_core::{
 		device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
 		protocol::{
 			sync::messages::{StateRecord, SyncMessage},
-			FileTransferMessage,
+			FileTransferMessage, LibraryMessage,
 		},
 		utils::identity::NetworkFingerprint,
 		NetworkingService,
@@ -431,6 +431,33 @@ async fn a_sync_answer_is_limited_and_the_largest_page_arrives() -> Result<()> {
 	};
 	assert_eq!(records.len(), 25_000);
 	assert_eq!(records[24_999].data["size"], 24_999);
+	assert!(connection.close_reason().is_none());
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_explodes_in_memory_is_refused() -> Result<()> {
+	let paired = Paired::start().await?;
+	let connection = paired.connect(MESSAGING_ALPN).await?;
+	adopted(&paired, MESSAGING_ALPN).await?;
+
+	// 14 MiB fit a message. As a tree they would take more than 1 GiB.
+	let reply = format!("[{}0]", r#"{"":0},"#.repeat(2 * MIB));
+	// The core describes itself on a new connection, and that stream may come first.
+	let reply = (framed(reply.as_bytes()), true);
+	answer_with(connection.clone(), vec![reply; 3]);
+
+	let request = LibraryMessage::DiscoveryRequest {
+		request_id: Uuid::new_v4(),
+	};
+	let network = paired.network();
+	let answer = soon(
+		"a refused reply",
+		network.send_library_request(paired.device_id, request),
+	)
+	.await?;
+	let error = answer.unwrap_err().to_string();
+	assert!(error.contains("too many small values"), "{error}");
 	assert!(connection.close_reason().is_none());
 	Ok(())
 }

@@ -1066,7 +1066,7 @@ impl MessagingProtocolHandler {
 			NetworkingError::Transport(format!("{TIMED_OUT} after {}s", reply_timeout.as_secs()))
 		})??;
 
-		serde_json::from_slice(&resp_buf).map_err(NetworkingError::Serialization)
+		frame::parse_json(&resp_buf).map_err(NetworkingError::Serialization)
 	}
 
 	/// Handles a Wingdrop message from an authenticated device and returns
