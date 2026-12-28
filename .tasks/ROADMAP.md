@@ -1,6 +1,6 @@
 # WingDrive roadmap
 
-Updated 2026-12-24. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
+Updated 2026-12-27. [How to pull work](PLANNING.md) · [White paper](../whitepaper/upstream-whitepaper.tex) · [To do](TODO.md) · [Task audit](AUDIT.md) · [Previous plan](https://github.com/bernardopg/wingdrive/blob/68d23d9be/.tasks/ROADMAP.md)
 
 A user should be able to find a file while its disk is away, see how many
 independent copies exist, reconnect the source and recover a verified copy.
@@ -8,7 +8,7 @@ The user decides when data moves. A failed or incomplete scan must never authori
 
 ## Decisions for the next release cycles
 
-1. Finish Wingdrop between paired devices before other feature work. In 3.17.0 a phone cannot answer an offer, so four of the six directions tried failed. [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md) holds the plan and [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md) the evidence that closes it.
+1. Finish Wingdrop between paired devices before other feature work. Since 3.18.0 both phones send and answer. The four directions between the iPhone and Linux passed on 3.19.0. Those with the Android phone still have to pass on one released version. [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md) holds the plan and [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md) the evidence that closes it.
 2. Keep consent explicit. By default, each device asks until its owner trusts one paired sender in [NET-010](core/NET-010-trust-chosen-devices-to-send-without-a-prompt.md). The old global override is gone. An upgrade trusts nobody in its place and tells the user. No remote message can grant trust.
 3. Show the risk of losing a last copy next. Verify [protection on a second volume](core/RED-001-verified-second-copy.md) before recommending storage tiers, and prove [SEC-011](core/SEC-011-protected-restore.md) in the same window.
 4. Keep supported packages installable throughout. A broken upgrade or data-loss reproducer interrupts the queue, Wingdrop included. Publisher credentials and store review can proceed independently.
@@ -18,7 +18,7 @@ The earlier decisions on indexing cost and the two-host path are complete: RES-0
 
 ## Sprint calendar
 
-S01 through S06 retain the original decisions and evidence. S07 is the current
+S01 through S07 retain the original decisions and evidence. S08 is the current
 window. Later dates schedule backlog reviews, not delivery guarantees. Each
 sprint links the first two outcomes, prerequisites, a demo and a reserve.
 Completed work stays in its recorded sprint even when delivered early.
@@ -49,7 +49,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Next | 60 | 4 | 39 | 58% |
+| M3 — Reliable clients and distribution | Next | 60 | 0 | 45 | 57% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 4 | 0 | 8 | 33% |
@@ -57,7 +57,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M8 — Storage providers and source imports | Later | 2 | 0 | 41 | 5% |
 | M9 — Derivatives, extensions and local assistance | Later | 4 | 0 | 14 | 22% |
 | M10 — Wingdrop between all paired devices | Now | 13 | 1 | 8 | 59% |
-| M11 — Brand, themes and customization | Now | 15 | 0 | 0 | 100% |
+| M11 — Brand, themes and customization | Done | 15 | 0 | 0 | 100% |
 
 | Sprint | Dates | Done | In Progress | Progress |
 |---|---|---|---|---|
@@ -68,10 +68,10 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S05](sprints/S05.md) | 2026-11-12 to 2026-11-25 | 27/27 | 0 | 100% |
 | [S06](sprints/S06.md) | 2026-11-26 to 2026-12-09 | 34/34 | 0 | 100% |
 | [S07](sprints/S07.md) | 2026-12-10 to 2026-12-23 | 24/24 | 0 | 100% |
-| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 25/30 | 1 | 83% |
+| **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 25/31 | 1 | 81% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 12/18 | 0 | 67% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 6/18 | 0 | 33% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 32/48 | 3 | 67% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 32/50 | 0 | 64% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
@@ -100,31 +100,22 @@ belong to M3. Historical [release notes](../CHANGELOG.md) retain version details
 
 ## Now — M10: Wingdrop between all paired devices
 
-The paired protocol works between two Linux hosts. Version 3.17.0 has no Wingdrop screen on phones, one consent switch
-for every device, no recovery after a restart and a pairing that one side can forget. The plan is [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md). S08 covers
-identity, consent, visible state and both phones. S09 covers interruption, headless use, history, the command line and
-speed.
+The paired protocol works between Linux, Android and iPhone. Consent per device, one visible state, repair of a pairing,
+resume after a restart, history, headless use and the command line are Done. The plan is [NET-008](core/NET-008-send-files-between-any-two-paired-devices-with-wingdrop.md). S08 closes the
+checks on both phones and the return from the background. S09 covers the twelve directions and speed.
 
 Exit when [NET-017](core/NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md) records all twelve directions between a Linux desktop, a Linux server, an Android phone and an
 iPhone on one published version, prompted and trusted, with matching digests and the listed failure cases. A
 simulator, a local build or the reverse direction does not count. Receiving on an iPhone with the app closed is
 outside this milestone.
 
-## Now — M11: Brand, themes and customization
-
-The website, the logo and the store pages are violet. The app opened in a generic blue, and its documentation images
-mixed light and dark themes, sizes and real host names. The plan is [CUSTOM-000](interface/CUSTOM-000-give-wingdrive-one-look-and-let.md). S08 covers the brand themes, contrast,
-the theme editor and the documentation images on desktop and web. S09 and S11 cover the phones and sync.
-
-Exit when a new install opens in WingDrive Dark on every client, a person can create, edit, share and delete a theme
-with a preview of each element, every built-in theme passes the contrast test in CI, and CI refuses a documentation
-image that did not go through the branding tool.
-
 ## Next — M3: Reliable clients and distribution
 
 Linux and Windows have signed updates. Android builds already ship. macOS and
 iOS remain previews. Separate updater verification from installer signatures,
 notarization, store review and real-device upgrades.
+
+The defects that real devices showed on 3.19.0 belong here too. S11 holds them.
 
 Exit when a fresh install, in-place upgrade and recovery preserve the same
 library on each claimed platform. Require per-channel evidence, native keyboard
@@ -153,6 +144,13 @@ The final five tasks merged in #743 at d6464682c. The Explorer supports
 keyword-only search, saved scopes and optional history. See the
 [indexing budget](../docs/ci/indexing-budget.md) and
 [vector search results](../docs/ci/vector-search.md) for measurements.
+
+## Done — M11: Brand, themes and customization
+
+Every client opens in WingDrive Dark. A person can create, edit, share and delete a theme with a preview of each element,
+and themes travel between synced devices. CI tests the contrast of the built-in themes and refuses a documentation image
+that did not go through the branding tool. Shipped in 3.18.0 ([CUSTOM-000](interface/CUSTOM-000-give-wingdrive-one-look-and-let.md)). Folder and device icons
+in the colors of a custom theme on the phones follow in M3 ([MOB-028](mobile/MOB-028-color-the-folder-and-device-icons.md)).
 
 ## Next — M6: Independent copies and storage policy
 
@@ -206,7 +204,7 @@ Store packaging and coverage are delivery requirements of this project.
 | 4.2 Identity and redundancy | [Summary](../core/src/ops/redundancy/summary) | RED-001 independent verified copy |
 | 4.3 Indexing | [Index verification](../core/tests/index_verify_test.rs) | INDEX-008 overlap and RES-002 resource trace |
 | 4.4 Transactional actions | [Local mirror tests](../core/tests/file_sync_mirror_e2e_test.rs) | FSYNC-008 stale preview, FSYNC-009 recovery, ACT-002 durable history |
-| 4.5 Library sync and networking | [Peer tests](../core/tests/sync_peer_test.rs) | NET-017 twelve directions, NET-013 resume after a network change |
+| 4.5 Library sync and networking | [Peer tests](../core/tests/sync_peer_test.rs) | NET-017 twelve directions, LSYNC-026 no lost change |
 | 4.6 Local intelligence | [Word vectors](../core/src/ops/search/vectors.rs) | AI-002 licensed corpus and AI-001 reversible advice |
 | 4.7 Temporal and semantic search | [Search results](../docs/ci/vector-search-results.json) | SEARCH-005 filtered recall, SRCH-004 fallback |
 | 4.8–4.9 Storage tiers and classification | [Volume identity](../core/tests/volume_fingerprint_stability_test.rs) | VOL-001 intent, VOL-002 detection, VOL-006 preview |
@@ -219,8 +217,13 @@ Store packaging and coverage are delivery requirements of this project.
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | Release 3.20.0 in preparation (#847): a copy to another device asks before it replaces a file, whole folders arrive, received files open on the iPhone, and pairing works by the words alone. All tasks reviewed: the pull orders, [TODO.md](TODO.md) and this roadmap name open work again. M11 is Done. New tasks FILE-011 and FILE-012 |
+| 2026-12-26 | Release `v3.19.0`: a password for each library (#820), backup and restore of a whole library (#805), locations that survive an unplugged disk (#819) |
+| 2026-12-24 | Release `v3.18.0`: WingDrive Dark and the theme editor, Wingdrop on the phones with consent for each device (#776), settings for notifications (#778), one connection state for each device (#781, #782) |
 | 2026-12-24 | Brand, themes and customization become M11, with child tasks under CUSTOM-000 in S08, S09 and S11. It runs beside M10 because it needs no phone. |
 | 2026-12-22 | Wingdrop becomes M10 and the first priority, in S08 and S09, with 17 child tasks under NET-008. DESK-108 and DEV-009 run beside it in M3. SEC-011 and SEC-000 move to S10 and TAURI-017 to S12. Review of all tasks against the code, CI and 3.17.0 in [AUDIT.md](AUDIT.md) |
+| 2026-12-22 | Release `v3.17.0`: search in the whole library with saved queries (#739, #743, #748), one-way mirrors with recovery (#744 to #746), one-time Wingdrop (#750, #752), Homebrew tap (#772) |
+| 2026-12-14 | Releases `v3.16.0` (search by similar names and text, Tailscale mode, #750) and `v3.16.1` (dependencies) |
 | 2026-12-14 | SEARCH-003 merged in #729. Version 3.15.0 shipped offline recovery, protected libraries and background search. Replanned remaining capabilities by evidence and dependency. |
 | 2026-12-09 | Release `v3.14.0`: cloud transfers survive outages and restarts, failed deletes fail, cloud folders show Loading (#709), OneDrive through Graph (#707), Intel macOS disk image and macOS fixes (#703), job names (#704), Media view without an index (#702), every dependency at its latest release (#698, #710) |
 | 2026-12-05 | Release `v3.13.1` (#687): removable drives on Linux (#686), adapter updates, lock and restore, extra registries and author kit (#676 to #678, #680), smart copy (#681), offline-device relay (#679), fixes #682 to #685 |

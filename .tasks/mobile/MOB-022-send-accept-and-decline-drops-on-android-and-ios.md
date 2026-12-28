@@ -34,9 +34,10 @@ acceptance, refusal, sending and a round trip with matching bytes. See NET-017 f
 A second arrival exposed a stale directory listing. The reproducer is in `.tasks/testing/BUGS.md`.
 
 On 2026-12-27 a real iPhone with 3.19.0 accepted and declined drops and sent files from the Explorer with matching digests (table in
-NET-017). The first criterion stays open: the accepted file does not reach the Files app
-([MOB-032](MOB-032-open-and-export-files-on-the-iphone.md)). The offer sheet is readable by assistive technology, the action sheets are
-not ([MOB-033](MOB-033-fix-what-the-iphone-check-found-in-the-screens.md)).
+NET-017). With 3.20.0 an accepted
+file is in the Files app of the iPhone ([MOB-032](MOB-032-open-and-export-files-on-the-iphone.md)), and assistive technology can read the action sheets
+([MOB-033](MOB-033-fix-what-the-iphone-check-found-in-the-screens.md)). For the first criterion the Android phone still has to open an accepted file from its
+own Files app.
 
 ## Technical design
 

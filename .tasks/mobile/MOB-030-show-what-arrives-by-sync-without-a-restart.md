@@ -1,12 +1,12 @@
 ---
 id: MOB-030
 title: "Show what arrives by sync without a restart"
-status: In Progress
+status: To Do
 assignee: bernardopg
 priority: Medium
 milestone: M3
 sprint: S11
-tags: [mobile, sync, ui, bug]
+tags: [mobile, sync, ui, bug, partial]
 related_tasks: [LSYNC-027, WATCH-010]
 last_updated: 2026-12-27
 ---
@@ -34,3 +34,7 @@ Found on 2026-12-27 with 3.19.0:
 2026-12-27, iPhone XS with a build of this change: with the keyboard open, "Join" ends at 414 points and the keyboard starts at 521.
 
 2026-12-27, Moto G7 with Android 15 and the final build: with the keyboard open, "Join" is above it and works, and the keyboard no longer corrects the words.
+
+## Waiting for
+
+A phone and another device that never met, because the first arrival after a pairing is the open case. The four devices of the owner are paired already.

@@ -67,7 +67,7 @@ photo and the server fixture were sent back from the received files in the app, 
 | App in background for 8 s | Passed: a system notification, and the offer when the app returns |
 | App in background for 45 s | No notification. The sender says "Reaching iPhone", the device still shows as connected, and the offer arrives when the app returns |
 | App closed and opened with an offer waiting | Passed |
-| Empty file | Failed: the drop ends as failed, see [NET-018](NET-018-send-empty-files-with-wingdrop.md) |
+| Empty file | Failed: the drop ends as failed, see [NET-018](NET-018-send-empty-files-with-wingdrop.md). Fixed in 3.20.0 |
 
 Not tested with the iPhone: Android in both directions, a trusted sender, expiry, cancel by each side, a locked screen, a dropped
 Wi-Fi, a full disk and the photo picker. Opening a received file is in [MOB-032](../mobile/MOB-032-open-and-export-files-on-the-iphone.md).
