@@ -30,7 +30,6 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 
 ## Protect what is already shared and copied (S10)
 
-- [SEC-012](core/SEC-012-limit-what-a-paired-device-can-ask-for.md) Limit what a paired device can ask for
 - [SEC-014](core/SEC-014-give-a-paired-device-only-what-its-owner-chose.md) Give a paired device only what its owner chose
 - [SEC-016](core/SEC-016-recover-a-library-when-its-managers-are-lost.md) Recover a library when its managers are lost
 - [FILE-015](core/FILE-015-deliver-a-delete-to-another-device.md) Deliver a delete to another device and report its result

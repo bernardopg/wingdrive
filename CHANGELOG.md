@@ -7,6 +7,10 @@ version in the workspace manifests and the matching `v*` git tag.
 
 The Media view shows only what belongs to the open folder, and every folder opens where you expect it.
 
+### Security
+
+- WingDrive refuses a message from a paired device that is larger than any valid one, before it reserves memory for it. A faulty or hostile device could make it reserve 4 GiB with four bytes (#850).
+
 ### Changed
 
 - `wing` ends with exit code 141 and no message when the reader of its output stops, as in `wing location list | head -1` (#854).
