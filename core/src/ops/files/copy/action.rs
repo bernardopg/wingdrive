@@ -395,6 +395,15 @@ impl LibraryAction for FileCopyAction {
 			}
 		}
 
+		if self.options.overwrite || self.on_conflict == Some(FileConflictResolution::Overwrite) {
+			if let Some(message) = self.cannot_replace_there(library).await {
+				return Err(ActionError::Validation {
+					field: "destination".to_string(),
+					message,
+				});
+			}
+		}
+
 		// No conflicts - return success with metadata for auto-proceed decision
 		let metadata = json!({
 			"strategy": strategy_metadata,
@@ -560,12 +569,8 @@ impl FileCopyAction {
 		Ok(conflicts)
 	}
 
-	/// The conflicts at a destination on a paired device, which is asked. A
-	/// cloud destination has none here.
-	async fn conflicts_on_another_device(&self, library: &Library) -> Vec<(PathBuf, PathBuf)> {
-		let Some((slug, _)) = self.destination.as_physical() else {
-			return Vec::new();
-		};
+	/// Each source with its place at the destination.
+	async fn pairs(&self) -> Vec<(PathBuf, PathBuf)> {
 		let count = self.sources.paths.len();
 		let mut pairs = Vec::with_capacity(count);
 		for source in &self.sources.paths {
@@ -575,6 +580,34 @@ impl FileCopyAction {
 				pairs.push((source.clone(), target.clone()));
 			}
 		}
+		pairs
+	}
+
+	/// Why the paired device at the destination cannot replace what is there. One with
+	/// WingDrive 3.20 or older sets nothing aside for an item of another kind.
+	async fn cannot_replace_there(&self, library: &Library) -> Option<String> {
+		let (slug, _) = self
+			.destination
+			.as_physical()
+			.filter(|_| self.destination.as_local_path().is_none())?;
+		let pairs = self.pairs().await;
+		let mut targets = Vec::with_capacity(pairs.len());
+		for (source, target) in &pairs {
+			let is_folder = tokio::fs::metadata(source)
+				.await
+				.is_ok_and(|meta| meta.is_dir());
+			targets.push((target.as_path(), is_folder));
+		}
+		super::peer::refusal(library, slug, &targets).await
+	}
+
+	/// The conflicts at a destination on a paired device, which is asked. A
+	/// cloud destination has none here.
+	async fn conflicts_on_another_device(&self, library: &Library) -> Vec<(PathBuf, PathBuf)> {
+		let Some((slug, _)) = self.destination.as_physical() else {
+			return Vec::new();
+		};
+		let mut pairs = self.pairs().await;
 		let targets: Vec<&std::path::Path> = pairs.iter().map(|(_, to)| to.as_path()).collect();
 		// Without an answer nobody can be asked here, and the job then fails the item.
 		let taken = super::peer::taken(library, slug, &targets)

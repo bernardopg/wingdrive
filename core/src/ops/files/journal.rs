@@ -264,6 +264,17 @@ impl Journal {
 		Self::start(db.clone(), Uuid::new_v4(), operation).await
 	}
 
+	/// Opens the journal for a copy that a paired device writes here, under the id that the
+	/// device gave it.
+	pub(crate) async fn of_copy(db: &DatabaseConnection, copy_id: Uuid) -> Self {
+		purge_expired(
+			db,
+			crate::timestamp::Timestamp::now() - Duration::days(RETENTION_DAYS),
+		)
+		.await;
+		Self::start(db.clone(), copy_id, "copy").await
+	}
+
 	/// The id undo knows this operation by.
 	pub fn id(&self) -> Uuid {
 		self.job_id
@@ -352,11 +363,12 @@ impl Journal {
 		}
 	}
 
-	/// Puts a stashed item back after the job failed to replace it.
-	pub async fn unstash(&self, stash: Stash) {
+	/// Puts a stashed item back after the job failed to replace it, and says whether it is
+	/// back. The undo history keeps it otherwise.
+	pub async fn unstash(&self, stash: Stash) -> bool {
 		if tokio::fs::symlink_metadata(&stash.original).await.is_ok() {
 			// Something is there after all; the stash stays for undo to sort out.
-			return;
+			return false;
 		}
 		match tokio::fs::rename(&stash.stash, &stash.original).await {
 			Ok(()) => {
@@ -366,6 +378,7 @@ impl Journal {
 				if let Some(folder) = stash.stash.parent() {
 					let _ = tokio::fs::remove_dir(folder).await;
 				}
+				true
 			}
 			Err(error) => {
 				tracing::error!(
@@ -374,6 +387,7 @@ impl Journal {
 					%error,
 					"Could not put a replaced file back; it is still in the stash"
 				);
+				false
 			}
 		}
 	}
@@ -509,7 +523,16 @@ pub async fn purge_expired(db: &DatabaseConnection, cutoff: crate::timestamp::Ti
 	for row in rows {
 		if row.undone_at.is_none() {
 			if let Ok(Effect::Replaced { stash, .. }) = serde_json::from_str(&row.effect) {
-				let gone = match tokio::fs::remove_file(&stash).await {
+				// A folder that a file replaced is kept whole.
+				let is_folder = tokio::fs::symlink_metadata(&stash)
+					.await
+					.is_ok_and(|meta| meta.is_dir());
+				let removed = if is_folder {
+					tokio::fs::remove_dir_all(&stash).await
+				} else {
+					tokio::fs::remove_file(&stash).await
+				};
+				let gone = match removed {
 					Ok(()) => true,
 					Err(error) => error.kind() == std::io::ErrorKind::NotFound,
 				};

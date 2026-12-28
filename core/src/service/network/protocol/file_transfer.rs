@@ -1,7 +1,9 @@
 //! File transfer protocol for cross-device file operations
 
 use super::folder_tree::{self, portable, FolderTree};
+use super::incoming_copy::{CopyKey, IncomingCopies, IncomingCopy, SharedCopy};
 use super::staged_receive::{self, StagedReceive};
+use crate::ops::files::{copy::landing::Landing, journal::Journal};
 use crate::service::network::utils::logging::NetworkLogger;
 use crate::service::network::{NetworkingError, Result};
 use crate::service::wingdrop::{WingdropError, WingdropState, WriteGrant};
@@ -33,6 +35,9 @@ pub(crate) const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 /// read the file: 16 MiB with the default chunk size.
 const ACCESS_CHECK_CHUNKS: u32 = 256;
 
+/// Why a file of a copy is refused that this device forgot.
+const COPY_UNKNOWN: &str = "This device restarted during the copy. Start the copy again";
+
 /// Offset between chunks of a push.
 const PUSH_CHUNK_SIZE: u64 = 64 * 1024;
 
@@ -50,6 +55,8 @@ pub struct FileTransferProtocolHandler {
 	/// Partials for pushes this device is receiving, keyed by transfer id.
 	/// Removing an entry without committing it deletes the partial.
 	staged: Arc<std::sync::Mutex<HashMap<Uuid, StagedReceive>>>,
+	/// The copies that paired devices write here
+	copies: IncomingCopies,
 	/// Protocol configuration
 	config: TransferConfig,
 	/// Device registry for session keys
@@ -103,6 +110,8 @@ pub struct TransferSession {
 	pub destination_path: String,
 	/// The accepted Wingdrop this file belongs to
 	pub wingdrop: Option<WriteGrant>,
+	/// The copy this file belongs to
+	pub(crate) copy: Option<SharedCopy>,
 }
 
 /// Transfer state machine
@@ -254,6 +263,62 @@ pub enum FileTransferMessage {
 		#[serde(default)]
 		left_out: usize,
 	},
+	/// A step of a copy of selected items (PUSH). It carries what no single file can say.
+	/// WingDrive 3.20 and older skip it, and close the stream without an answer.
+	Copy {
+		copy_id: Uuid,
+		step: CopyStep,
+	},
+	CopyAnswer(CopyAnswer),
+	/// Instead of `TransferFinalAck`, for a file of a copy that got another name
+	TransferLandedAs {
+		transfer_id: Uuid,
+		path: String,
+	},
+}
+
+/// What a device that copies something here says about the copy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum CopyStep {
+	/// Starts a copy into `folder`, or goes on with it. `landed` names the items that an
+	/// earlier run finished.
+	Open { folder: String, landed: Vec<String> },
+	/// Asks for the place of a selected item. With `replace`, an item that is there goes, also
+	/// one of another kind.
+	Begin {
+		path: String,
+		folder: bool,
+		replace: bool,
+	},
+	/// What follows on this stream belongs to the item that began. Has no answer.
+	Continue,
+	/// The item arrived whole, or what it was to replace has to come back.
+	End { path: String, arrived: bool },
+}
+
+/// The answer to a [`CopyStep`], and to `CreateFolders` when folders became one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum CopyAnswer {
+	/// The item goes to `path`, which is another name when the copy has the wanted one already.
+	Ready {
+		path: String,
+	},
+	/// Something from before the copy is there and stays.
+	Taken,
+	/// This device restarted, or never heard of the copy.
+	Unknown,
+	Refused {
+		reason: String,
+	},
+	/// Folders that are one with another folder of the copy here: the wanted path and the real
+	/// one.
+	Merged {
+		folders: Vec<(String, String)>,
+	},
+	/// What was set aside is back, and nothing of the item is left.
+	PutBack,
+	/// What was set aside could not come back. The undo history has it.
+	InHistory,
 }
 
 /// Types of transfer errors
@@ -286,6 +351,7 @@ impl FileTransferProtocolHandler {
 		Self {
 			sessions: Arc::new(RwLock::new(HashMap::new())),
 			staged: Arc::new(std::sync::Mutex::new(HashMap::new())),
+			copies: IncomingCopies::default(),
 			config,
 			device_registry: None,
 			logger,
@@ -416,6 +482,17 @@ impl FileTransferProtocolHandler {
 				folders.len(),
 				files.len()
 			),
+			FileTransferMessage::Copy { copy_id, step } => {
+				let step = match step {
+					CopyStep::Open { landed, .. } => format!("Open {{ landed: {} }}", landed.len()),
+					step => format!("{step:?}"),
+				};
+				format!("Copy {{ copy_id: {copy_id}, step: {step} }}")
+			}
+			FileTransferMessage::CopyAnswer(answer) => format!("CopyAnswer({answer:?})"),
+			FileTransferMessage::TransferLandedAs { transfer_id, path } => {
+				format!("TransferLandedAs {{ transfer_id: {transfer_id}, path: \"{path}\" }}")
+			}
 		}
 	}
 
@@ -503,17 +580,19 @@ impl FileTransferProtocolHandler {
 	/// `final_checksum` when verification is enabled. Only then is it
 	/// renamed over the destination. On any failure the partial is removed and
 	/// the destination is left as it was.
+	///
+	/// Returns the place of a file that got another name.
 	async fn finish_push(
 		&self,
 		transfer_id: Uuid,
 		final_checksum: &str,
 		total_bytes: u64,
-	) -> Result<()> {
+	) -> Result<Option<PathBuf>> {
 		let result = self
 			.verify_and_commit_push(transfer_id, final_checksum, total_bytes)
 			.await;
 		match &result {
-			Ok(()) => self.update_session_state(&transfer_id, TransferState::Completed)?,
+			Ok(_) => self.update_session_state(&transfer_id, TransferState::Completed)?,
 			Err(e) => {
 				let _ =
 					self.update_session_state(&transfer_id, TransferState::Failed(e.to_string()));
@@ -527,7 +606,7 @@ impl FileTransferProtocolHandler {
 		transfer_id: Uuid,
 		final_checksum: &str,
 		total_bytes: u64,
-	) -> Result<()> {
+	) -> Result<Option<PathBuf>> {
 		let session = self
 			.get_session(&transfer_id)
 			.ok_or_else(|| NetworkingError::transfer_not_found_error(transfer_id))?;
@@ -582,14 +661,31 @@ impl FileTransferProtocolHandler {
 			})
 			.await?;
 		}
-		let committed = staged.commit(&destination).await.map_err(|e| {
+		let not_moved = |e: std::io::Error| {
 			NetworkingError::file_system_error(format!(
-				"Failed to move received file into place: {}",
-				e
+				"Failed to move received file into place: {e}"
 			))
-		});
+		};
+		if let (None, Some(copy)) = (&wingdrop, &session.copy) {
+			let mut copy = copy.lock().await;
+			let journal = self.journal_for(&destination, copy.id());
+			let landed = copy
+				.land(staged, &destination, journal)
+				.await
+				.map_err(not_moved)?;
+			let renamed = landed.file_name() != destination.file_name();
+			return Ok(renamed.then_some(landed));
+		}
+		if wingdrop.is_none() && is_folder(&destination).await {
+			return Err(NetworkingError::Protocol(older_sender(
+				&destination,
+				"folder",
+				"file",
+			)));
+		}
+		let committed = staged.commit(&destination).await.map_err(not_moved);
 		let Some((state, grant)) = wingdrop else {
-			return committed;
+			return committed.map(|()| None);
 		};
 		// The drop may have been cancelled while the file was moving.
 		let landed = committed.and_then(|()| {
@@ -613,7 +709,7 @@ impl FileTransferProtocolHandler {
 				}
 			}
 		}
-		landed
+		landed.map(|()| None)
 	}
 
 	/// Compares a complete partial with what the sender announced.
@@ -754,23 +850,22 @@ impl FileTransferProtocolHandler {
 
 	/// Makes `root` and `folders` below it for a folder that a paired device
 	/// copies here. Folders that exist stay as they are.
-	async fn create_folders(&self, root: &Path, folders: &[String]) -> Result<()> {
+	async fn create_folders(
+		&self,
+		landing: &mut Landing,
+		root: &Path,
+		folders: &[String],
+	) -> Result<()> {
 		let refused = |path: &Path| {
 			NetworkingError::Protocol(format!("Destination path not allowed: {}", path.display()))
 		};
-		let make = |path: PathBuf| async move {
-			match tokio::fs::create_dir(&path).await {
-				Err(e) if !path.is_dir() => Err(NetworkingError::file_system_error(format!(
-					"Could not make the folder {}: {e}",
-					path.display()
-				))),
-				_ => Ok(()),
-			}
+		let failed = |e: std::io::Error| {
+			NetworkingError::file_system_error(format!("Could not make the folder {e}"))
 		};
 		if !self.is_path_allowed(root).await {
 			return Err(refused(root));
 		}
-		make(root.to_path_buf()).await?;
+		landing.open(root).await.map_err(failed)?;
 		let real_root = root.canonicalize().map_err(|_| refused(root))?;
 		for relative in folders {
 			let folder = folder_tree::inside(root, relative).ok_or_else(|| refused(root))?;
@@ -782,9 +877,153 @@ impl FileTransferProtocolHandler {
 			if !stays {
 				return Err(refused(&folder));
 			}
-			make(folder).await?;
+			landing.folder(&folder).await.map_err(failed)?;
 		}
 		Ok(())
+	}
+
+	/// Makes the folders of a copy and answers what became of them. Without `copy` the sender
+	/// does not name its copies, and the folder stands for one.
+	async fn folders_of_copy(
+		&self,
+		device: Uuid,
+		copy: Option<&SharedCopy>,
+		root: &str,
+		folders: &[String],
+	) -> FileTransferMessage {
+		let root_path = Path::new(root);
+		let is_named = copy.is_some();
+		let copy = match copy {
+			Some(copy) => copy.clone(),
+			None => {
+				if tokio::fs::metadata(root_path)
+					.await
+					.is_ok_and(|meta| !meta.is_dir())
+					&& self.is_path_allowed(root_path).await
+				{
+					return FileTransferMessage::CreateFoldersResponse {
+						error: Some(older_sender(root_path, "file", "folder")),
+					};
+				}
+				let key = CopyKey::Folder(device, root_path.to_path_buf());
+				match self.copies.get(&key) {
+					// A folder with many others inside takes more than one request.
+					Some(copy) if !copy.lock().await.has_started() => copy,
+					_ => self.copies.insert(key, IncomingCopy::of_folder(root_path)),
+				}
+			}
+		};
+		let mut copy = copy.lock().await;
+		let error = match copy.folder(root_path) {
+			Some(landing) => {
+				let known = landing.merged().len();
+				match self.create_folders(landing, root_path, folders).await {
+					// An older sender does not know this answer.
+					Ok(()) if is_named && landing.merged().len() > known => {
+						let text = |path: &Path| path.to_string_lossy().into_owned();
+						return FileTransferMessage::CopyAnswer(CopyAnswer::Merged {
+							folders: landing.merged()[known..]
+								.iter()
+								.map(|(wanted, real)| (text(wanted), text(real)))
+								.collect(),
+						});
+					}
+					made => made.err().map(|e| e.to_string()),
+				}
+			}
+			None => Some("This folder is not the item that began".to_string()),
+		};
+		if let Some(error) = &error {
+			tracing::warn!(%device, %root, %error, "Could not make the folders of a copy");
+		}
+		FileTransferMessage::CreateFoldersResponse { error }
+	}
+
+	/// Follows a copy that a paired device makes here.
+	async fn copy_step(&self, device: Uuid, copy_id: Uuid, step: CopyStep) -> CopyAnswer {
+		let key = CopyKey::Named(device, copy_id);
+		let refused = |reason: String| CopyAnswer::Refused { reason };
+		let known = self.copies.get(&key);
+		match (step, known) {
+			(CopyStep::Open { folder, landed }, earlier) => {
+				let folder = Path::new(&folder);
+				let landed = landed.iter().map(|name| folder.join(name)).collect();
+				let mut copy = match IncomingCopy::open(copy_id, folder, landed).await {
+					Ok(copy) => copy,
+					Err(e) => return refused(format!("{}: {e}", folder.display())),
+				};
+				if let Some(earlier) = earlier {
+					copy.continue_from(&mut *earlier.lock().await);
+				}
+				self.copies.insert(key, copy);
+				CopyAnswer::Ready {
+					path: folder.to_string_lossy().into_owned(),
+				}
+			}
+			(_, None) => CopyAnswer::Unknown,
+			(
+				CopyStep::Begin {
+					path,
+					folder,
+					replace,
+				},
+				Some(copy),
+			) => {
+				let path = PathBuf::from(path);
+				if !self.is_path_allowed(&path).await {
+					return refused(format!("Destination path not allowed: {}", path.display()));
+				}
+				if !folder && replace && self.is_shared_root(&path).await {
+					return refused(format!(
+						"{} is a location of this device, and a file cannot replace it",
+						path.display()
+					));
+				}
+				let journal = self.journal_for(&path, copy_id);
+				copy.lock()
+					.await
+					.begin(path.clone(), folder, replace, journal)
+					.await
+					.unwrap_or_else(|e| refused(format!("{}: {e}", path.display())))
+			}
+			(CopyStep::End { path, arrived }, Some(copy)) => {
+				copy.lock().await.end(PathBuf::from(path), arrived).await
+			}
+			(CopyStep::Continue, Some(_)) => refused("Nothing follows".into()),
+		}
+	}
+
+	/// The undo journal of the library that `path` belongs to, or of any open one, for what a
+	/// copy replaces here. It lists the copy under the id that the sender gave it.
+	async fn journal_for(&self, path: &Path, copy_id: Uuid) -> Option<Journal> {
+		let context = self.core_context.as_ref()?;
+		let libraries = context.library_manager.read().await.as_ref()?.list().await;
+		let mut chosen = libraries.first()?;
+		for library in &libraries {
+			let locations = crate::location::LocationManager::new((*context.events).clone())
+				.list_locations(library)
+				.await
+				.unwrap_or_default();
+			if locations
+				.iter()
+				.any(|location| path.starts_with(&location.path))
+			{
+				chosen = library;
+				break;
+			}
+		}
+		Some(Journal::of_copy(chosen.jobs().database().conn(), copy_id).await)
+	}
+
+	/// Whether `path` is itself one of the folders that paired devices may write to.
+	async fn is_shared_root(&self, path: &Path) -> bool {
+		let Ok(path) = path.canonicalize() else {
+			return false;
+		};
+		self.get_all_allowed_paths()
+			.await
+			.iter()
+			.any(|root| root.canonicalize().is_ok_and(|root| root == path))
 	}
 
 	/// Check if a path is within one of the allowed paths.
@@ -985,6 +1224,7 @@ impl FileTransferProtocolHandler {
 			destination_device: Some(target_device),
 			destination_path: std::env::temp_dir().to_string_lossy().to_string(), // Default destination, will be set by caller
 			wingdrop: None,
+			copy: None,
 		};
 
 		// Store session
@@ -1134,6 +1374,7 @@ impl FileTransferProtocolHandler {
 					destination_device: None, // We are the destination
 					destination_path: dest_path.to_string_lossy().into_owned(),
 					wingdrop,
+					copy: None,
 				};
 
 				let mut sessions = self.sessions.write().unwrap();
@@ -1382,6 +1623,7 @@ impl FileTransferProtocolHandler {
 		transfer_id: Uuid,
 		file_metadata: FileMetadata,
 		destination_path: String,
+		copy: Option<SharedCopy>,
 	) -> Result<()> {
 		self.logger
 			.info(&format!(
@@ -1424,6 +1666,7 @@ impl FileTransferProtocolHandler {
 			source_device: Some(device_id),
 			destination_device: None,
 			destination_path: dest_path_buf.to_string_lossy().into_owned(),
+			copy: copy.filter(|_| wingdrop.is_none()),
 			wingdrop,
 		};
 
@@ -1541,7 +1784,7 @@ impl FileTransferProtocolHandler {
 		transfer_id: Uuid,
 		final_checksum: String,
 		total_bytes: u64,
-	) -> Result<()> {
+	) -> Result<Option<PathBuf>> {
 		let truncated_checksum = Self::short_checksum(&final_checksum);
 		self.logger
 			.info(&format!(
@@ -1550,13 +1793,14 @@ impl FileTransferProtocolHandler {
 			))
 			.await;
 
-		self.finish_push(transfer_id, &final_checksum, total_bytes)
+		let renamed = self
+			.finish_push(transfer_id, &final_checksum, total_bytes)
 			.await?;
 
 		self.logger
 			.info(&format!("Transfer {} completed successfully", transfer_id))
 			.await;
-		Ok(())
+		Ok(renamed)
 	}
 
 	/// Validate that a path is safe to access for PULL requests.
@@ -1984,6 +2228,8 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 				// Why the receiver refused this stream's transfer, reported back on
 				// TransferComplete instead of a misleading "transfer not found".
 				let mut rejection: Option<(TransferErrorType, String)> = None;
+				// The copy that this stream belongs to, when the sender named one.
+				let mut copy: Option<SharedCopy> = None;
 				let mut receives = StreamReceives {
 					staged: self.staged.clone(),
 					sessions: self.sessions.clone(),
@@ -2071,12 +2317,19 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 								destination_path,
 								..
 							} => {
+								if rejection.is_some() {
+									continue;
+								}
+								let copy = copy.clone().or_else(|| {
+									self.copies.around(device_id, Path::new(&destination_path))
+								});
 								if let Err(e) = self
 									.handle_incoming_transfer_request(
 										device_id,
 										transfer_id,
 										file_metadata,
 										destination_path,
+										copy,
 									)
 									.await
 								{
@@ -2140,7 +2393,7 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 								} else {
 									Err(NetworkingError::transfer_not_found_error(transfer_id))
 								};
-								if let Err(e) = result {
+								if let Err(e) = &result {
 									self.logger
 										.error(&format!(
 											"Failed to handle transfer completion: {}",
@@ -2175,8 +2428,20 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 										))
 										.await;
 
-									let ack_message =
-										FileTransferMessage::TransferFinalAck { transfer_id };
+									let renamed = result.ok().flatten();
+									if let Some(path) = &renamed {
+										tracing::warn!(path = %path.display(), "A received file got another name, as this disk treats its name and another one of the same copy as one");
+									}
+									// An older sender knows only the plain answer.
+									let ack_message = match renamed {
+										Some(path) if copy.is_some() => {
+											FileTransferMessage::TransferLandedAs {
+												transfer_id,
+												path: path.to_string_lossy().into_owned(),
+											}
+										}
+										_ => FileTransferMessage::TransferFinalAck { transfer_id },
+									};
 									if let Ok(ack_data) = rmp_serde::to_vec(&ack_message) {
 										// Send type (0) + length + data
 										let _ = send.write_u8(0).await;
@@ -2240,15 +2505,40 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 								break;
 							}
 							FileTransferMessage::CreateFolders { root, folders } => {
-								let error = self
-									.create_folders(Path::new(&root), &folders)
-									.await
-									.err()
-									.map(|e| e.to_string());
-								if let Some(error) = &error {
-									tracing::warn!(%device_id, %root, %error, "Could not make the folders of a copy");
+								let response = match &rejection {
+									Some((_, reason)) => {
+										FileTransferMessage::CreateFoldersResponse {
+											error: Some(reason.clone()),
+										}
+									}
+									None => {
+										self.folders_of_copy(
+											device_id,
+											copy.as_ref(),
+											&root,
+											&folders,
+										)
+										.await
+									}
+								};
+								let _ = Self::answer(&mut *send, &response).await;
+								break;
+							}
+							FileTransferMessage::Copy {
+								copy_id,
+								step: CopyStep::Continue,
+							} => {
+								copy = self.copies.get(&CopyKey::Named(device_id, copy_id));
+								if copy.is_none() {
+									rejection = Some((
+										TransferErrorType::ProtocolError,
+										COPY_UNKNOWN.to_string(),
+									));
 								}
-								let response = FileTransferMessage::CreateFoldersResponse { error };
+							}
+							FileTransferMessage::Copy { copy_id, step } => {
+								let answer = self.copy_step(device_id, copy_id, step).await;
+								let response = FileTransferMessage::CopyAnswer(answer);
 								let _ = Self::answer(&mut *send, &response).await;
 								break;
 							}
@@ -2446,6 +2736,22 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 		}
 		Ok(())
 	}
+}
+
+/// Why a file does not take the place of a folder here, nor the reverse: only a sender that
+/// names its copies says that Replace was chosen.
+fn older_sender(path: &Path, there: &str, arriving: &str) -> String {
+	format!(
+		"There is a {there} named {} here, and a {arriving} from an older WingDrive cannot take its place. Update WingDrive on the device that sends, or remove the {there} first",
+		path.display()
+	)
+}
+
+/// Whether `path` is a folder, and not a link to one.
+async fn is_folder(path: &Path) -> bool {
+	tokio::fs::symlink_metadata(path)
+		.await
+		.is_ok_and(|meta| meta.is_dir())
 }
 
 /// Writes one message of a pull stream: type, length, body.

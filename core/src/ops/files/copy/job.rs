@@ -3,11 +3,19 @@
 //! Implements file copy and move operations using the Strategy Pattern with real-time
 //! progress tracking and transfer speed calculation. Supports resume on interruption.
 
-use super::{database::CopyDatabaseQuery, input::CopyMethod, routing::CopyStrategyRouter};
+use super::{
+	database::CopyDatabaseQuery,
+	input::CopyMethod,
+	landing::{merged_note, renamed_note, Landing},
+	peer::{Begun, Ended, Receiver},
+	routing::CopyStrategyRouter,
+	strategy::CopyRequest,
+};
 use crate::{
 	domain::addressing::{WingPath, WingPathBatch},
 	infra::job::generic_progress::{GenericProgress, ToGenericProgress},
 	infra::job::prelude::*,
+	ops::files::plan::{self, PlanDecision},
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -159,6 +167,26 @@ pub struct FileCopyJob {
 	/// Queryable metadata about this copy operation (collected during preparation)
 	#[serde(default)]
 	pub job_metadata: super::metadata::CopyJobMetadata,
+
+	/// The items that arrived whole
+	#[serde(default)]
+	landed: Vec<Landed>,
+	/// The items that were left out, and how many files each has
+	#[serde(default)]
+	skipped: Vec<(usize, usize)>,
+	/// The folder that was on its way when the job stopped: its index and its place
+	#[serde(default)]
+	begun: Option<(usize, PathBuf)>,
+}
+
+/// An item that arrived whole, for a resumed job.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Landed {
+	index: usize,
+	/// Where it is, which is another name than its own when two items had one
+	path: PathBuf,
+	files: usize,
+	bytes: u64,
 }
 
 impl Job for FileCopyJob {
@@ -366,8 +394,9 @@ impl JobHandler for FileCopyJob {
 		ctx.progress(Progress::generic(progress.to_generic_progress()));
 
 		// Calculate actual file count and total size, and collect file metadata
-		let actual_file_count = self.count_total_files().await?;
-		let estimated_total_bytes = self.calculate_total_size(&ctx).await?;
+		let expected = self.expect(&ctx).await;
+		let actual_file_count = expected.iter().map(|item| item.files).sum();
+		let estimated_total_bytes = expected.iter().filter_map(|item| item.bytes).sum();
 
 		// Refuse before writing anything: a copy that runs the destination out of
 		// space leaves truncated files behind, and filling a system volume can take
@@ -423,8 +452,14 @@ impl JobHandler for FileCopyJob {
 		let journal = crate::ops::files::journal::Journal::open(&ctx, operation).await;
 
 		// Create progress aggregator for tracking overall progress
-		let mut progress_aggregator =
-			ProgressAggregator::new(&ctx, actual_file_count, estimated_total_bytes);
+		let mut progress_aggregator = ProgressAggregator::new(&ctx, &expected);
+
+		// The selected items never replace each other either. One item alone cannot.
+		let mut selection: Option<Landing> = None;
+		let mut receiver: Option<Receiver> = None;
+		let mut notes: Vec<String> = Vec::new();
+		// Where the items of this copy are, whole or not.
+		let mut own: Vec<PathBuf> = self.landed.iter().map(|item| item.path.clone()).collect();
 
 		// Process each source using the appropriate strategy
 		let sources = self.sources.paths.clone();
@@ -449,6 +484,14 @@ impl JobHandler for FileCopyJob {
 				}
 			};
 
+			// An item that was skipped before the job stopped still counts as skipped.
+			if let Some((_, files)) = self.skipped.iter().find(|(skipped, _)| *skipped == index) {
+				skipped_count += files;
+				self.job_metadata
+					.update_status(&resolved_source, super::metadata::CopyFileStatus::Skipped);
+				continue;
+			}
+
 			// Skip files that have already been completed (resume logic)
 			if self.completed_indices.contains(&index) {
 				ctx.log(format!(
@@ -456,18 +499,18 @@ impl JobHandler for FileCopyJob {
 					resolved_source.display()
 				));
 
-				// Update progress aggregator to account for already completed files
-				let files_in_source = if let Some(local_path) = resolved_source.as_local_path() {
-					let file_size = self.get_path_size(local_path).await.unwrap_or(0);
-					let file_count = self.count_files_in_path(local_path).await.unwrap_or(1);
-					progress_aggregator.skip_completed_file(file_size, file_count);
-					total_bytes += file_size;
-					file_count
-				} else {
-					1
-				};
-
-				copied_count += files_in_source; // Count actual files as copied for progress tracking
+				// Checkpoints of 3.20 and older do not say what arrived.
+				let (files, bytes) = self
+					.landed
+					.iter()
+					.find(|landed| landed.index == index)
+					.map_or(
+						(expected[index].files, expected[index].bytes.unwrap_or(0)),
+						|landed| (landed.files, landed.bytes),
+					);
+				progress_aggregator.skip_completed_file(bytes, files);
+				total_bytes += bytes;
+				copied_count += files;
 
 				// Mark as completed in metadata (already done during previous run)
 				self.job_metadata
@@ -481,22 +524,35 @@ impl JobHandler for FileCopyJob {
 			// there as a drop target moved the item inside it.
 			// A new folder created by this job becomes an existing drop target
 			// after restart. Reuse only a target derived from this job's own input.
+			let begun = self
+				.begun
+				.take_if(|(begun, _)| *begun == index)
+				.map(|(_, path)| path);
 			let resumed = |target: &WingPath| match (
 				directory.as_ref(),
 				resolved_source.path(),
 				target.path(),
 			) {
+				(_, _, Some(dst)) if begun.as_ref() == Some(dst) => true,
 				(Some(saved), Some(src), Some(dst)) => {
 					*saved == super::strategy::directory_marker(src, dst)
 				}
 				_ => false,
 			};
-			let final_destination = if resumed(&self.destination)
+			let final_destination = if let Some(path) = &begun {
+				WingPath::physical(
+					self.destination
+						.device_slug()
+						.unwrap_or_default()
+						.to_string(),
+					path,
+				)
+			} else if resumed(&self.destination)
 				|| matches!(self.options.move_mode, Some(MoveMode::Rename))
 			{
 				self.destination.clone()
 			} else {
-				crate::ops::files::plan::final_destination(
+				plan::final_destination(
 					&resolved_source,
 					&self.destination,
 					self.sources.paths.len(),
@@ -510,12 +566,7 @@ impl JobHandler for FileCopyJob {
 				final_destination.display()
 			));
 
-			// Count files in this source path for accurate progress tracking
-			let files_in_source = if let Some(local_path) = resolved_source.as_local_path() {
-				self.count_files_in_path(local_path).await.unwrap_or(1)
-			} else {
-				1
-			};
+			let files_in_source = expected[index].files;
 
 			// Mark file as currently copying in metadata
 			self.job_metadata
@@ -538,41 +589,12 @@ impl JobHandler for FileCopyJob {
 				resolved_source.display(),
 				resolved_source.clone(),
 				operation_description,
+				&expected[index],
 			);
 			progress_aggregator.set_error_count(failed_copies.len());
 
 			// Update progress - show files already completed
-			let files_completed_count = *progress_aggregator.files_completed.lock().unwrap();
-			let bytes_completed_snapshot = *progress_aggregator
-				.bytes_completed_before_current
-				.lock()
-				.unwrap();
-			let (current_rate, current_elapsed) = {
-				let tracker = progress_aggregator.speed_tracker.lock().unwrap();
-				(tracker.current_rate(), Some(tracker.elapsed()))
-			}; // MutexGuard dropped here before any await
-			let current_strategy_metadata = progress_aggregator
-				.strategy_metadata
-				.lock()
-				.unwrap()
-				.clone();
-			let progress = CopyProgress {
-				phase: CopyPhase::Copying,
-				current_file: resolved_source.display(),
-				current_source_path: Some(resolved_source.clone()),
-				files_copied: files_completed_count,
-				total_files: actual_file_count,
-				bytes_copied: bytes_completed_snapshot,
-				total_bytes: estimated_total_bytes,
-				current_operation: progress_aggregator.current_operation.clone(),
-				estimated_remaining: None,
-				preparation_complete: true,
-				error_count: failed_copies.len(),
-				transfer_rate: current_rate,
-				elapsed: current_elapsed,
-				strategy_metadata: current_strategy_metadata,
-			};
-			ctx.progress(Progress::generic(progress.to_generic_progress()));
+			progress_aggregator.report_item();
 
 			// 1. Select the strategy with metadata
 			let (strategy, strategy_metadata) = CopyStrategyRouter::select_strategy_with_metadata(
@@ -594,55 +616,59 @@ impl JobHandler for FileCopyJob {
 			);
 
 			// Handle conflict resolution before copying, with the same decision the
-			// preflight plan reports (`files::plan::decide`).
-			let decision = if resumed(&final_destination) {
-				crate::ops::files::plan::PlanDecision::Overwrite
-			} else {
-				match crate::ops::files::plan::decide_on_any_device(
-					ctx.library(),
+			// preflight plan reports (`files::plan::decide`). An item of this copy that is in
+			// the way is no conflict: this one gets another name then.
+			let place = final_destination.path().cloned().unwrap_or_default();
+			let is_resumed = resumed(&final_destination);
+			let decision = if final_destination.as_local_path().is_none() {
+				self.decide_there(
+					&ctx,
+					&mut receiver,
 					&final_destination,
-					self.options.conflict_resolution,
+					resolved_source.as_local_path().is_some_and(|p| p.is_dir()),
+					is_resumed,
 				)
 				.await
-				{
-					Ok(decision) => decision,
-					Err(e) => {
-						failed_copies.push(CopyError {
-							source: resolved_source.path().cloned().unwrap_or_default(),
-							destination: final_destination.path().cloned().unwrap_or_default(),
-							error: e.to_string(),
-						});
-						self.job_metadata.set_error(&resolved_source, e.to_string());
-						continue;
-					}
+			} else if is_resumed {
+				Ok(PlanDecision::Overwrite)
+			} else {
+				self.decide_here(&mut selection, &place, &own, &mut notes)
+					.await
+			};
+			let decision = match decision {
+				Ok(decision) => decision,
+				Err(e) => {
+					failed_copies.push(CopyError {
+						source: resolved_source.path().cloned().unwrap_or_default(),
+						destination: place,
+						error: e.to_string(),
+					});
+					self.job_metadata.set_error(&resolved_source, e.to_string());
+					continue;
 				}
 			};
-			let may_replace = matches!(
-				decision,
-				crate::ops::files::plan::PlanDecision::Overwrite
-					| crate::ops::files::plan::PlanDecision::Ask
-			);
+			let may_replace = matches!(decision, PlanDecision::Overwrite | PlanDecision::Ask);
 			let final_destination = match decision {
-				crate::ops::files::plan::PlanDecision::Skip => {
+				PlanDecision::Skip => {
 					ctx.log(format!(
 						"Skipping existing file: {}",
 						final_destination.display()
 					));
 					self.job_metadata
 						.update_status(&resolved_source, super::metadata::CopyFileStatus::Skipped);
-					progress_aggregator.complete_source();
 					skipped_count += files_in_source;
 					self.completed_indices.push(index);
+					self.skipped.push((index, files_in_source));
 					continue;
 				}
-				crate::ops::files::plan::PlanDecision::Rename(unique_dest) => WingPath::Physical {
+				PlanDecision::Rename(unique_dest) => WingPath::Physical {
 					device_slug: final_destination
 						.device_slug()
 						.unwrap_or_default()
 						.to_string(),
 					path: unique_dest,
 				},
-				crate::ops::files::plan::PlanDecision::Abort => {
+				PlanDecision::Abort => {
 					// Stop at the first conflict but keep what was already
 					// copied visible: the rest of the batch counts as skipped.
 					failed_copies.push(CopyError {
@@ -650,18 +676,16 @@ impl JobHandler for FileCopyJob {
 						destination: final_destination.path().cloned().unwrap_or_default(),
 						error: "Destination already exists; operation aborted".to_string(),
 					});
-					for remaining in &sources[index + 1..] {
-						skipped_count += match remaining.as_local_path() {
-							Some(path) => self.count_files_in_path(path).await.unwrap_or(1),
-							None => 1,
-						};
-					}
+					skipped_count += expected[index + 1..]
+						.iter()
+						.map(|item| item.files)
+						.sum::<usize>();
 					break;
 				}
 				// The action asks about conflicts before queueing the job, so one found
 				// here appeared since then. Keep it unless overwriting was chosen; a
 				// case-only rename on a case-insensitive volume finds the source itself.
-				crate::ops::files::plan::PlanDecision::Ask
+				PlanDecision::Ask
 					if !self.options.overwrite
 						&& !same_entry(&resolved_source, &final_destination).await =>
 				{
@@ -674,9 +698,9 @@ impl JobHandler for FileCopyJob {
 					self.job_metadata.set_error(&resolved_source, error);
 					continue;
 				}
-				crate::ops::files::plan::PlanDecision::Write
-				| crate::ops::files::plan::PlanDecision::Overwrite
-				| crate::ops::files::plan::PlanDecision::Ask => final_destination,
+				PlanDecision::Write | PlanDecision::Overwrite | PlanDecision::Ask => {
+					final_destination
+				}
 			};
 
 			// A case-only rename on a case-insensitive volume finds itself there.
@@ -709,8 +733,11 @@ impl JobHandler for FileCopyJob {
 			let mut stash = None;
 			if may_replace && !in_place {
 				if let Some(dest_path) = final_destination.as_local_path() {
+					if let Some(selection) = &mut selection {
+						selection.take(dest_path).await?;
+					}
 					if let Ok(existing) = tokio::fs::symlink_metadata(dest_path).await {
-						if existing.is_dir() {
+						if existing.is_dir() && is_folder(ctx.library(), &resolved_source).await {
 							merged = true;
 						} else {
 							match journal.stash(dest_path).await {
@@ -742,17 +769,56 @@ impl JobHandler for FileCopyJob {
 				_ => None,
 			};
 
+			// A folder that stops half way goes on under the name it has now.
+			let goes_to = final_destination.path().cloned().unwrap_or_default();
+			if resolved_source.as_local_path().is_some_and(|p| p.is_dir()) {
+				self.begun = Some((index, goes_to.clone()));
+				self.persist_job_state_to_db(&ctx).await?;
+			}
+			let landing = Landing::default();
+			// Only what replaces something may have to be taken back.
+			let landing = tokio::sync::Mutex::new(match stash {
+				Some(_) => landing.that_can_be_taken_back(),
+				None => landing,
+			});
+
 			// 2. Execute the strategy with progress callback
-			match strategy
-				.execute(
-					&ctx,
-					&resolved_source,
-					&final_destination,
-					self.options.verify_checksum,
-					Some(&progress_aggregator.create_callback()),
+			let result = {
+				let progress = progress_aggregator.create_callback();
+				let files_found = |files| progress_aggregator.files_found(files);
+				let request = CopyRequest {
+					verify_checksum: self.options.verify_checksum,
+					progress: Some(&progress),
+					files_found: Some(&files_found),
+					landing: &landing,
+					receiver: receiver
+						.as_ref()
+						.filter(|_| final_destination.as_local_path().is_none()),
+				};
+				strategy
+					.execute(&ctx, &resolved_source, &final_destination, &request)
+					.await
+			};
+			let landing = landing.into_inner();
+			let mut said: Vec<String> = landing
+				.renamed()
+				.iter()
+				.map(|(wanted, kept_as)| renamed_note(wanted, kept_as))
+				.chain(
+					landing
+						.merged()
+						.iter()
+						.map(|(wanted, kept_as)| merged_note(wanted, kept_as)),
 				)
-				.await
-			{
+				.collect();
+			said.extend(receiver.iter().flat_map(Receiver::take_notes));
+			for note in &said {
+				ctx.add_non_critical_error(note.clone());
+			}
+			notes.extend(said);
+			let crosses_devices = resolved_source.is_cross_device(&final_destination);
+
+			match result {
 				Ok(bytes) => {
 					if let Some(row) = &receipt {
 						if !super::verified::settle(ctx.library(), row, true, false).await? {
@@ -761,15 +827,37 @@ impl JobHandler for FileCopyJob {
 							));
 						}
 					}
-					// Mark source as complete (bytes/files already updated by callback)
-					progress_aggregator.complete_source();
+					// Another device says which files arrived. Here all of them did, and a
+					// rename reports the whole folder as one.
+					let arrived = if crosses_devices {
+						progress_aggregator.arrived()
+					} else {
+						files_in_source
+					};
+					progress_aggregator.complete_item(arrived, bytes);
 
 					// Update totals
-					copied_count += files_in_source;
+					copied_count += arrived;
 					total_bytes += bytes;
 
 					// Track successful completion for resume
 					self.completed_indices.push(index);
+					self.landed.push(Landed {
+						index,
+						path: goes_to.clone(),
+						files: arrived,
+						bytes,
+					});
+					self.begun = None;
+					own.push(goes_to.clone());
+					if let Some(receiver) = receiver.as_ref().filter(|_| crosses_devices) {
+						if let Err(e) = receiver.end(&goes_to, true).await {
+							ctx.log(format!(
+								"Could not end the copy of {}: {e}",
+								goes_to.display()
+							));
+						}
+					}
 
 					// Mark as completed in metadata
 					self.job_metadata.update_status(
@@ -785,7 +873,8 @@ impl JobHandler for FileCopyJob {
 							final_destination.as_local_path(),
 						) {
 							if source_path != dest_path {
-								copy_modification_times(source_path, dest_path).await;
+								let renamed = landing.renamed().iter().cloned().collect();
+								copy_modification_times(source_path, dest_path, renamed).await;
 							}
 						}
 					}
@@ -848,7 +937,7 @@ impl JobHandler for FileCopyJob {
 							if still_there && source_path != dest_path {
 								if let Err(e) = self.delete_source_file(source_path).await {
 									// A copy is there, but nothing moved.
-									copied_count -= files_in_source;
+									copied_count -= arrived;
 									failed_copies.push(CopyError {
 										source: resolved_source.path().cloned().unwrap_or_default(),
 										destination: final_destination
@@ -873,20 +962,23 @@ impl JobHandler for FileCopyJob {
 					// The receiver confirmed the hash of every file, so the source of a
 					// move can go. Another device keeps its own.
 					if leaves_device {
+						let kept_apart = receiver.as_ref().is_some_and(|r| r.copy_id().is_some());
 						let kept = match (resolved_source.as_local_path(), before) {
-							(Some(path), Some(before)) => match before.is_still(path).await {
-								Ok(()) => self
-									.delete_source_file(path)
-									.await
-									.err()
-									.map(|e| e.to_string()),
-								Err(why) => Some(why),
-							},
+							(Some(path), Some(before)) => {
+								match before.is_still(path, kept_apart).await {
+									Ok(()) => self
+										.delete_source_file(path)
+										.await
+										.err()
+										.map(|e| e.to_string()),
+									Err(why) => Some(why),
+								}
+							}
 							(Some(_), None) => Some("it could not be read".to_string()),
 							(None, _) => Some("delete it on that device".to_string()),
 						};
 						if let Some(why) = kept {
-							copied_count -= files_in_source;
+							copied_count -= arrived;
 							let error = format!("The copy arrived, but the original stays: {why}");
 							ctx.add_non_critical_error(format!(
 								"{}: {error}",
@@ -909,9 +1001,42 @@ impl JobHandler for FileCopyJob {
 					journal_after(source_gone).await;
 				}
 				Err(e) => {
+					let interrupted = super::strategy::is_interruption(&e);
+					// A paused folder goes on from here, and keeps what arrived.
+					let paused = interrupted && *ctx.status().borrow() == JobStatus::Paused;
+					let folder = progress_aggregator.found_folder()
+						|| resolved_source.as_local_path().is_some_and(|p| p.is_dir());
+					let mut arrived = progress_aggregator.arrived();
+					let mut error = e.to_string();
+					if folder && arrived > 0 {
+						error = format!(
+							"{arrived} of {} files arrived. {error}",
+							progress_aggregator.files_in_item()
+						);
+					}
+
 					// The replacement never arrived; put the previous item back.
 					if let Some(kept) = stash.take() {
-						journal.unstash(kept).await;
+						if !(paused && folder) {
+							landing.take_back().await;
+							arrived = 0;
+						}
+						if !journal.unstash(kept).await && !interrupted {
+							error.push_str(". What it was to replace is in the undo history");
+						}
+					}
+					if let Some(receiver) = receiver.as_ref().filter(|_| crosses_devices && !paused)
+					{
+						match receiver.end(&goes_to, false).await {
+							Ok(Ended::AsItWas) => arrived = 0,
+							Ok(Ended::Partial) => {}
+							Ok(Ended::InHistory) => {
+								error.push_str(
+									". What it was to replace is in the undo history of that device",
+								);
+							}
+							Err(e) => ctx.log(format!("Could not end the copy: {e}")),
+						}
 					}
 
 					if let Some(row) = &receipt {
@@ -920,24 +1045,33 @@ impl JobHandler for FileCopyJob {
 
 					// A cancelled or paused job stops here. Counting the item as
 					// failed let the job carry on and finish as completed.
-					if super::strategy::is_interruption(&e) {
+					if interrupted {
+						self.begun = folder.then(|| (index, goes_to));
 						return Err(JobError::Interrupted);
+					}
+					self.begun = None;
+					// What arrived of a move is still here as well, so nothing of it moved.
+					let counted = if is_move { 0 } else { arrived };
+					copied_count += counted;
+					total_bytes += progress_aggregator.fail_item(arrived > 0);
+					if folder && arrived > 0 {
+						own.push(goes_to.clone());
 					}
 
 					failed_copies.push(CopyError {
 						source: resolved_source.path().cloned().unwrap_or_default(),
 						destination: final_destination.path().cloned().unwrap_or_default(),
-						error: e.to_string(),
+						error: error.clone(),
 					});
 					ctx.add_non_critical_error(format!(
 						"Failed to {} {}: {}",
 						if is_move { "move" } else { "copy" },
 						resolved_source.display(),
-						e
+						error
 					));
 
 					// Mark as failed in metadata
-					self.job_metadata.set_error(&resolved_source, e.to_string());
+					self.job_metadata.set_error(&resolved_source, error);
 				}
 			}
 
@@ -966,35 +1100,21 @@ impl JobHandler for FileCopyJob {
 		}
 
 		// Phase 4: Complete
-		let final_elapsed = progress_aggregator.speed_tracker.lock().unwrap().elapsed();
-		let final_strategy_metadata = progress_aggregator
-			.strategy_metadata
-			.lock()
-			.unwrap()
-			.clone();
-		let progress = CopyProgress {
-			phase: CopyPhase::Complete,
-			current_file: String::new(),
-			current_source_path: None,
-			files_copied: copied_count,
-			total_files: actual_file_count,
-			bytes_copied: total_bytes,
-			total_bytes: estimated_total_bytes,
-			current_operation: match first_failure(&failed_copies) {
-				Some(reason) => format!(
-					"{copied_count} copied, {} failed. {reason}",
-					failed_copies.len()
-				),
-				None => format!("Copy complete: {copied_count} files"),
-			},
-			estimated_remaining: Some(Duration::ZERO),
-			preparation_complete: true,
-			error_count: failed_copies.len(),
-			transfer_rate: 0.0,
-			elapsed: Some(final_elapsed),
-			strategy_metadata: final_strategy_metadata,
+		let mut summary = match first_failure(&failed_copies) {
+			Some(reason) => format!(
+				"{copied_count} copied, {} failed. {reason}",
+				failed_copies.len()
+			),
+			None => format!("Copy complete: {copied_count} files"),
 		};
-		ctx.progress(Progress::generic(progress.to_generic_progress()));
+		if let Some(note) = notes.first() {
+			summary.push_str(". ");
+			summary.push_str(note);
+			if notes.len() > 1 {
+				summary.push_str(&format!(" (and {} more)", notes.len() - 1));
+			}
+		}
+		progress_aggregator.report_end(summary, copied_count, total_bytes, failed_copies.len());
 
 		// Persist final job state with all file statuses
 		self.persist_job_state_to_db(&ctx).await?;
@@ -1069,45 +1189,154 @@ pub struct CopyProgress {
 
 impl JobProgress for CopyProgress {}
 
+/// What a selected item holds, as far as it is known before the copy.
+#[derive(Debug, Clone, Copy, Default)]
+struct Expected {
+	files: usize,
+	/// `None` for an item on another device that is not indexed
+	bytes: Option<u64>,
+}
+
+/// Files and bytes that are done, and all that there are.
+///
+/// The totals grow when more turns out to be there: the content of a folder on another device
+/// is known only when its list arrives. What is done never passes them.
+#[derive(Debug, Default)]
+struct Tally {
+	files: usize,
+	total_files: usize,
+	bytes: u64,
+	total_bytes: u64,
+	/// Items whose size is still unknown. The bytes have no total until there is none.
+	unsized_items: usize,
+	/// The item that is on its way
+	item: Expected,
+	/// Whether it is a folder whose content is known by now
+	is_folder: bool,
+	files_before_item: usize,
+	bytes_before_item: u64,
+}
+
+impl Tally {
+	fn new(items: &[Expected]) -> Self {
+		Self {
+			total_files: items.iter().map(|item| item.files).sum(),
+			total_bytes: items.iter().filter_map(|item| item.bytes).sum(),
+			unsized_items: items.iter().filter(|item| item.bytes.is_none()).count(),
+			..Default::default()
+		}
+	}
+
+	fn start_item(&mut self, item: Expected) {
+		self.item = item;
+		self.is_folder = false;
+		self.files_before_item = self.files;
+		self.bytes_before_item = self.bytes;
+	}
+
+	/// The folder that is on its way holds this many files.
+	fn files_found(&mut self, files: usize) {
+		self.is_folder = true;
+		self.set_item(Expected { files, ..self.item });
+	}
+
+	/// Corrects the totals by what is now known about the item.
+	fn set_item(&mut self, item: Expected) {
+		self.total_files = (self.total_files + item.files).saturating_sub(self.item.files);
+		let bytes = self.item.bytes.unwrap_or(0);
+		self.total_bytes = (self.total_bytes + item.bytes.unwrap_or(0)).saturating_sub(bytes);
+		if self.item.bytes.is_none() && item.bytes.is_some() {
+			self.unsized_items = self.unsized_items.saturating_sub(1);
+		}
+		self.item = item;
+	}
+
+	/// `done` bytes of a file with `size` bytes are there. Returns the bytes of the copy.
+	fn file_progress(&mut self, done: u64, size: u64) -> u64 {
+		if self.item.bytes.is_none() && !self.is_folder {
+			self.set_item(Expected {
+				bytes: Some(size),
+				..self.item
+			});
+		}
+		let bytes = self.bytes + done;
+		self.total_bytes = self.total_bytes.max(bytes);
+		bytes
+	}
+
+	fn file_done(&mut self, size: u64) {
+		self.file_progress(size, size);
+		self.bytes += size;
+		self.files += 1;
+		self.total_files = self.total_files.max(self.files);
+	}
+
+	/// The item is there, with these files and bytes.
+	fn item_done(&mut self, files: usize, bytes: u64) {
+		self.set_item(Expected {
+			files,
+			bytes: Some(bytes),
+		});
+		self.files = self.files_before_item + files;
+		self.bytes = self.bytes_before_item + bytes;
+	}
+
+	/// The item failed. What arrived of it still counts when it is `kept`.
+	fn item_failed(&mut self, kept: bool) {
+		if !kept {
+			self.files = self.files_before_item;
+			self.bytes = self.bytes_before_item;
+		}
+	}
+
+	/// Zero stands for a size that is not known.
+	fn known_total_bytes(&self) -> u64 {
+		if self.unsized_items == 0 {
+			self.total_bytes
+		} else {
+			0
+		}
+	}
+}
+
 /// Progress aggregator that tracks overall copy job progress with real-time speed calculation.
 struct ProgressAggregator<'a> {
 	ctx: &'a JobContext<'a>,
-	current_file_index: usize,
-	total_files: usize,
-	bytes_completed_before_current: Arc<Mutex<u64>>,
-	total_bytes: u64,
+	tally: Arc<Mutex<Tally>>,
 	current_file_path: String,
 	current_source_path: Arc<Mutex<Option<WingPath>>>,
 	current_operation: String,
 	error_count: usize,
-	files_completed: Arc<Mutex<usize>>,
 	speed_tracker: Arc<Mutex<SpeedTracker>>,
 	strategy_metadata: Arc<Mutex<Option<super::routing::CopyStrategyMetadata>>>,
 }
 
 impl<'a> ProgressAggregator<'a> {
-	fn new(ctx: &'a JobContext<'a>, total_files: usize, total_bytes: u64) -> Self {
+	fn new(ctx: &'a JobContext<'a>, items: &[Expected]) -> Self {
 		Self {
 			ctx,
-			current_file_index: 0,
-			total_files,
-			bytes_completed_before_current: Arc::new(Mutex::new(0)),
-			total_bytes,
+			tally: Arc::new(Mutex::new(Tally::new(items))),
 			current_file_path: String::new(),
 			current_source_path: Arc::new(Mutex::new(None)),
 			current_operation: String::new(),
 			error_count: 0,
-			files_completed: Arc::new(Mutex::new(0)),
 			speed_tracker: Arc::new(Mutex::new(SpeedTracker::new())),
 			strategy_metadata: Arc::new(Mutex::new(None)),
 		}
 	}
 
 	/// Start processing a new file with strategy metadata
-	fn start_file(&mut self, file_path: String, source_path: WingPath, current_operation: String) {
+	fn start_file(
+		&mut self,
+		file_path: String,
+		source_path: WingPath,
+		current_operation: String,
+		item: &Expected,
+	) {
 		self.current_file_path = file_path;
 		*self.current_source_path.lock().unwrap() = Some(source_path);
 		self.current_operation = current_operation;
+		self.tally.lock().unwrap().start_item(*item);
 	}
 
 	/// Set the current strategy metadata
@@ -1115,25 +1344,103 @@ impl<'a> ProgressAggregator<'a> {
 		*self.strategy_metadata.lock().unwrap() = Some(metadata);
 	}
 
-	/// Complete the current source item and update index
-	fn complete_source(&mut self) {
-		self.current_file_index += 1;
-		// Note: bytes and file counts are already updated by the callback
+	/// The content of the current folder is known now.
+	fn files_found(&self, files: usize) {
+		self.tally.lock().unwrap().files_found(files);
+	}
+
+	/// Whether the current item turned out to be a folder.
+	fn found_folder(&self) -> bool {
+		self.tally.lock().unwrap().is_folder
+	}
+
+	fn files_in_item(&self) -> usize {
+		self.tally.lock().unwrap().item.files
+	}
+
+	/// How many files of the current item arrived so far.
+	fn arrived(&self) -> usize {
+		let tally = self.tally.lock().unwrap();
+		tally.files - tally.files_before_item
+	}
+
+	fn complete_item(&self, files: usize, bytes: u64) {
+		self.tally.lock().unwrap().item_done(files, bytes);
+	}
+
+	/// Ends a failed item, and returns the bytes of it that stay.
+	fn fail_item(&self, kept: bool) -> u64 {
+		let mut tally = self.tally.lock().unwrap();
+		tally.item_failed(kept);
+		tally.bytes - tally.bytes_before_item
 	}
 
 	/// Account for files that were already completed (for resume)
-	fn skip_completed_file(&mut self, bytes_copied: u64, files_in_operation: usize) {
-		*self.bytes_completed_before_current.lock().unwrap() += bytes_copied;
-		*self.files_completed.lock().unwrap() += files_in_operation;
+	fn skip_completed_file(&mut self, bytes: u64, files: usize) {
+		let mut tally = self.tally.lock().unwrap();
+		tally.files += files;
+		tally.bytes += bytes;
+		tally.total_files = tally.total_files.max(tally.files);
+		tally.total_bytes = tally.total_bytes.max(tally.bytes);
+	}
+
+	/// Says which item is on its way now.
+	fn report_item(&self) {
+		let (rate, elapsed) = {
+			let tracker = self.speed_tracker.lock().unwrap();
+			(tracker.current_rate(), tracker.elapsed())
+		};
+		let tally = self.tally.lock().unwrap();
+		let progress = CopyProgress {
+			phase: CopyPhase::Copying,
+			current_file: self.current_file_path.clone(),
+			current_source_path: self.current_source_path.lock().unwrap().clone(),
+			files_copied: tally.files,
+			total_files: tally.total_files,
+			bytes_copied: tally.bytes,
+			total_bytes: tally.known_total_bytes(),
+			current_operation: self.current_operation.clone(),
+			estimated_remaining: None,
+			preparation_complete: true,
+			error_count: self.error_count,
+			transfer_rate: rate,
+			elapsed: Some(elapsed),
+			strategy_metadata: self.strategy_metadata.lock().unwrap().clone(),
+		};
+		self.ctx
+			.progress(Progress::generic(progress.to_generic_progress()));
+	}
+
+	/// The last report, with the numbers of the result.
+	fn report_end(&self, summary: String, files: usize, bytes: u64, errors: usize) {
+		let tally = self.tally.lock().unwrap();
+		let progress = CopyProgress {
+			phase: CopyPhase::Complete,
+			current_file: String::new(),
+			current_source_path: None,
+			files_copied: files,
+			total_files: tally.total_files.max(files),
+			bytes_copied: bytes,
+			total_bytes: match tally.known_total_bytes() {
+				0 => 0,
+				total => total.max(bytes),
+			},
+			current_operation: summary,
+			estimated_remaining: Some(Duration::ZERO),
+			preparation_complete: true,
+			error_count: errors,
+			transfer_rate: 0.0,
+			elapsed: Some(self.speed_tracker.lock().unwrap().elapsed()),
+			strategy_metadata: self.strategy_metadata.lock().unwrap().clone(),
+		};
+		self.ctx
+			.progress(Progress::generic(progress.to_generic_progress()));
 	}
 
 	/// Create a progress callback for strategy implementations with speed tracking.
 	fn create_callback(&self) -> Box<dyn Fn(u64, u64) + Send + Sync + 'a> {
 		let ctx = self.ctx;
-		let files_completed = self.files_completed.clone();
-		let total_files = self.total_files;
-		let bytes_before = self.bytes_completed_before_current.clone();
-		let total_bytes = self.total_bytes;
+		let tally = self.tally.clone();
 		let current_file = self.current_file_path.clone();
 		let current_source_path = self.current_source_path.clone();
 		let current_operation = self.current_operation.clone();
@@ -1145,34 +1452,28 @@ impl<'a> ProgressAggregator<'a> {
 
 		Box::new(move |bytes_value: u64, signal_value: u64| {
 			// Signal: u64::MAX means a file has finished, bytes_value is its size
-			if signal_value == u64::MAX {
-				// Update backend state
-				let mut files = files_completed.lock().unwrap();
-				*files += 1;
-				drop(files);
-				let mut bytes = bytes_before.lock().unwrap();
-				*bytes += bytes_value;
-				drop(bytes);
-			}
-
-			// Read current backend state for progress event (AFTER mutations above)
-			let files_completed_count = *files_completed.lock().unwrap();
-			let bytes_before_snapshot = *bytes_before.lock().unwrap();
-
-			// Calculate total bytes for this progress event
-			let total_bytes_copied = if signal_value == u64::MAX {
-				// File just completed - bytes were already added to bytes_before above
-				bytes_before_snapshot
-			} else {
-				// Byte-level progress - bytes_value is current file progress within current file
-				bytes_before_snapshot + bytes_value
+			let (files, total_files, total_bytes_copied, total_bytes) = {
+				let mut tally = tally.lock().unwrap();
+				let bytes = if signal_value == u64::MAX {
+					tally.file_done(bytes_value);
+					tally.bytes
+				} else {
+					tally.file_progress(bytes_value, signal_value)
+				};
+				(
+					tally.files,
+					tally.total_files,
+					bytes,
+					tally.known_total_bytes(),
+				)
 			};
 
 			// Update speed tracker and get current rate
 			let mut tracker = speed_tracker.lock().unwrap();
 			let rate = tracker.update(total_bytes_copied);
-			let bytes_remaining = total_bytes.saturating_sub(total_bytes_copied);
-			let estimated_remaining = tracker.calculate_eta(bytes_remaining);
+			let estimated_remaining = (total_bytes > 0)
+				.then(|| tracker.calculate_eta(total_bytes.saturating_sub(total_bytes_copied)))
+				.flatten();
 			let elapsed = tracker.elapsed();
 			drop(tracker);
 
@@ -1183,7 +1484,7 @@ impl<'a> ProgressAggregator<'a> {
 				phase: CopyPhase::Copying,
 				current_file: current_file.clone(),
 				current_source_path: current_src_path,
-				files_copied: files_completed_count,
+				files_copied: files,
 				total_files,
 				bytes_copied: total_bytes_copied,
 				total_bytes,
@@ -1199,8 +1500,7 @@ impl<'a> ProgressAggregator<'a> {
 			// Log progress details every 100MB or on file completion
 			if signal_value == u64::MAX {
 				ctx.log(format!(
-					"File completed. Total files: {}/{}, Total bytes: {}",
-					files_completed_count, total_files, total_bytes_copied
+					"File completed. Total files: {files}/{total_files}, Total bytes: {total_bytes_copied}"
 				));
 			} else if total_bytes_copied / (100 * 1024 * 1024)
 				> logged_mark.load(std::sync::atomic::Ordering::Relaxed)
@@ -1210,10 +1510,9 @@ impl<'a> ProgressAggregator<'a> {
 					std::sync::atomic::Ordering::Relaxed,
 				);
 				ctx.log(format!(
-					"Progress: {} / {} bytes ({:.1}%), {}/s, ETA: {}",
+					"Progress: {} / {} bytes, {}/s, ETA: {}",
 					total_bytes_copied,
 					total_bytes,
-					(total_bytes_copied as f64 / total_bytes as f64) * 100.0,
 					format_bytes(rate as u64),
 					estimated_remaining
 						.map(|d| format!("{:.0}s", d.as_secs_f32()))
@@ -1233,7 +1532,9 @@ impl<'a> ProgressAggregator<'a> {
 impl ToGenericProgress for CopyProgress {
 	fn to_generic_progress(&self) -> GenericProgress {
 		// Calculate percentage based on bytes if available, otherwise use file count
-		let percentage = if self.total_bytes > 0 {
+		let percentage = if self.phase == CopyPhase::Complete && self.error_count == 0 {
+			1.0
+		} else if self.total_bytes > 0 {
 			(self.bytes_copied as f32 / self.total_bytes as f32).clamp(0.0, 1.0)
 		} else if self.total_files > 0 {
 			(self.files_copied as f32 / self.total_files as f32).clamp(0.0, 1.0)
@@ -1265,17 +1566,15 @@ impl ToGenericProgress for CopyProgress {
 		// Build generic progress
 		let mut progress = GenericProgress::new(percentage, self.phase.as_str(), message);
 
-		// Only set completion if we're not using byte-based progress
-		// (to avoid overriding the percentage)
-		if self.total_bytes == 0 {
-			progress = progress.with_completion(self.files_copied as u64, self.total_files as u64);
-		} else {
-			// For byte-based progress, just set the completion counts without recalculating percentage
-			progress.completion.completed = self.files_copied as u64;
-			progress.completion.total = self.total_files as u64;
-		}
+		// Not `with_completion`, which would calculate the percentage again.
+		progress.completion.completed = self.files_copied as u64;
+		progress.completion.total = self.total_files as u64;
 
 		progress = progress.with_bytes(self.bytes_copied, self.total_bytes);
+		if self.total_bytes == 0 && self.bytes_copied > 0 {
+			// The size of a folder on another device is not known before all of it is here.
+			progress.completion.total_bytes = None;
+		}
 
 		// Add performance metrics with real transfer rate
 		if self.phase == CopyPhase::Copying && self.bytes_copied > 0 {
@@ -1325,6 +1624,9 @@ impl FileCopyJob {
 			completed_indices: Vec::new(),
 			started_at: Instant::now(),
 			job_metadata: super::metadata::CopyJobMetadata::default(),
+			landed: Vec::new(),
+			skipped: Vec::new(),
+			begun: None,
 		}
 	}
 
@@ -1337,6 +1639,9 @@ impl FileCopyJob {
 			completed_indices: Vec::new(),
 			started_at: Instant::now(),
 			job_metadata: super::metadata::CopyJobMetadata::default(),
+			landed: Vec::new(),
+			skipped: Vec::new(),
+			begun: None,
 		}
 	}
 
@@ -1363,6 +1668,9 @@ impl FileCopyJob {
 			completed_indices: Vec::new(),
 			started_at: Instant::now(),
 			job_metadata: super::metadata::CopyJobMetadata::new(true),
+			landed: Vec::new(),
+			skipped: Vec::new(),
+			begun: None,
 		}
 	}
 
@@ -1396,50 +1704,163 @@ impl FileCopyJob {
 		)
 	}
 
-	/// Calculate total size for progress reporting
-	async fn calculate_total_size(&self, ctx: &JobContext<'_>) -> JobResult<u64> {
+	/// What each selected item holds. An item that an earlier run finished counts as it did
+	/// then, as its source may be gone.
+	async fn expect(&self, ctx: &JobContext<'_>) -> Vec<Expected> {
+		let mut items = Vec::with_capacity(self.sources.paths.len());
+		for (index, source) in self.sources.paths.iter().enumerate() {
+			if let Some(landed) = self.landed.iter().find(|landed| landed.index == index) {
+				items.push(Expected {
+					files: landed.files,
+					bytes: Some(landed.bytes),
+				});
+				continue;
+			}
+			items.push(match source.as_local_path() {
+				Some(path) => {
+					let (files, bytes) = tree_totals(path).await.unwrap_or_default();
+					Expected {
+						files,
+						bytes: Some(bytes),
+					}
+				}
+				// One item until its device tells what is in it.
+				None => Expected {
+					files: 1,
+					bytes: self.size_from_index(ctx, source).await,
+				},
+			});
+		}
+		items
+	}
+
+	/// The size of an item on another device, when it is indexed here.
+	async fn size_from_index(&self, ctx: &JobContext<'_>, source: &WingPath) -> Option<u64> {
 		use crate::ops::indexing::PathResolver;
 
-		let mut total = 0u64;
+		match PathResolver::resolve_to_entry(ctx.library_db(), source).await {
+			Ok(Some(entry)) => {
+				let size = match entry.kind {
+					0 => entry.size as u64,           // File
+					1 => entry.aggregate_size as u64, // Directory
+					_ => 0,
+				};
+				ctx.log(format!(
+					"Remote source '{}': found in database ({} bytes)",
+					source.display(),
+					size
+				));
+				Some(size)
+			}
+			Ok(None) => {
+				ctx.log(format!(
+					"Remote source '{}': not indexed, size unknown",
+					source.display()
+				));
+				None
+			}
+			Err(e) => {
+				ctx.log(format!(
+					"Remote source '{}': database error: {}",
+					source.display(),
+					e
+				));
+				None
+			}
+		}
+	}
 
-		for source in &self.sources.paths {
-			if let Some(local_path) = source.as_local_path() {
-				// Local path - calculate directly from filesystem
-				total += self.get_path_size(local_path).await.unwrap_or(0);
-			} else {
-				// Non-local path - query database for synced metadata
-				match PathResolver::resolve_to_entry(ctx.library_db(), source).await {
-					Ok(Some(entry)) => {
-						let size = match entry.kind {
-							0 => entry.size as u64,           // File
-							1 => entry.aggregate_size as u64, // Directory
-							_ => 0,
-						};
-						total += size;
-						ctx.log(format!(
-							"Remote source '{}': found in database ({} bytes)",
-							source.display(),
-							size
-						));
-					}
-					Ok(None) => {
-						ctx.log(format!(
-							"Remote source '{}': not indexed, size unknown",
-							source.display()
-						));
-					}
-					Err(e) => {
-						ctx.log(format!(
-							"Remote source '{}': database error: {}",
-							source.display(),
-							e
-						));
-					}
+	/// Whether an item that is at the destination from before this copy may go.
+	fn may_replace_old_items(&self) -> bool {
+		self.options.overwrite
+			|| self.options.conflict_resolution
+				== Some(super::action::FileConflictResolution::Overwrite)
+	}
+
+	/// Decides on an item for this device. One that has the place of an earlier item of this
+	/// copy gets another name, whatever the policy is.
+	async fn decide_here(
+		&self,
+		selection: &mut Option<Landing>,
+		place: &std::path::Path,
+		own: &[PathBuf],
+		notes: &mut Vec<String>,
+	) -> std::io::Result<PlanDecision> {
+		// One item alone has nothing in its way that came with it.
+		if self.sources.paths.len() > 1 {
+			if let Some(folder) = place.parent() {
+				if selection.is_none() {
+					let mut landing = Landing::default();
+					landing.open_selection(folder, own).await?;
+					*selection = Some(landing);
+				}
+				let landing = selection.get_or_insert_default();
+				if landing.is_own(place, own).await? {
+					let free = landing.free_name(place).await?;
+					notes.push(renamed_note(place, &free));
+					return Ok(PlanDecision::Rename(free));
 				}
 			}
 		}
+		plan::decide(
+			&WingPath::local(place.to_path_buf()),
+			self.options.conflict_resolution,
+		)
+		.await
+	}
 
-		Ok(total)
+	/// Decides on an item for a paired device, which says where it goes.
+	async fn decide_there(
+		&self,
+		ctx: &JobContext<'_>,
+		receiver: &mut Option<Receiver>,
+		target: &WingPath,
+		folder: bool,
+		resumed: bool,
+	) -> std::io::Result<PlanDecision> {
+		let Some((slug, path)) = target.as_physical() else {
+			return Ok(PlanDecision::Write);
+		};
+		let no_answer = |e: anyhow::Error| std::io::Error::other(format!("{e:#}"));
+		if receiver.is_none() {
+			let folder = path.parent().unwrap_or(path);
+			let landed = self
+				.landed
+				.iter()
+				.filter_map(|item| item.path.file_name())
+				.map(|name| name.to_string_lossy().into_owned())
+				.collect();
+			let opened = Receiver::open(ctx.library.clone(), slug, ctx.id().0, folder, landed)
+				.await
+				.map_err(no_answer)?;
+			*receiver = Some(opened);
+		}
+		let Some(there) = receiver else {
+			return Ok(PlanDecision::Write);
+		};
+		let replace = resumed || self.may_replace_old_items();
+		let begun = there
+			.begin(path, folder, replace)
+			.await
+			.map_err(no_answer)?;
+		let place = match begun {
+			Begun::Ready(place) => place,
+			Begun::Taken => match self.options.conflict_resolution {
+				Some(super::action::FileConflictResolution::AutoModifyName) => {
+					let free = plan::free_name_on_device(ctx.library(), slug, path).await?;
+					match there.begin(&free, folder, false).await.map_err(no_answer)? {
+						Begun::Ready(place) => place,
+						Begun::Taken => return Ok(PlanDecision::Ask),
+					}
+				}
+				policy => return Ok(plan::for_policy(policy)),
+			},
+		};
+		Ok(if place == *path {
+			PlanDecision::Write
+		} else {
+			PlanDecision::Rename(place)
+		})
 	}
 
 	/// Persist the job state to the database so metadata can be queried
@@ -1565,29 +1986,6 @@ impl FileCopyJob {
 		Ok(())
 	}
 
-	/// Count total number of files to be copied (including files within directories)
-	async fn count_total_files(&self) -> JobResult<usize> {
-		let mut total_count = 0;
-
-		for source in &self.sources.paths {
-			if let Some(local_path) = source.as_local_path() {
-				// Local path - count directly from filesystem
-				total_count += self.count_files_in_path(local_path).await.unwrap_or(0);
-			} else {
-				// Non-local path - use database estimate
-				// For now, count as 1 item (will be refined during actual transfer)
-				total_count += 1;
-			}
-		}
-
-		Ok(total_count)
-	}
-
-	/// Count files in a path (recursive for directories)
-	async fn count_files_in_path(&self, path: &std::path::Path) -> Result<usize, std::io::Error> {
-		Ok(tree_totals(path).await?.0)
-	}
-
 	/// List all files in a directory (recursive)
 	async fn list_files_in_directory(&self, path: &std::path::Path) -> JobResult<Vec<PathBuf>> {
 		let mut files = Vec::new();
@@ -1652,10 +2050,19 @@ async fn selection_metadata(path: &std::path::Path) -> Result<std::fs::Metadata,
 ///
 /// Best effort: the copy is complete either way, so a failure is only logged.
 /// Links are left alone.
-async fn copy_modification_times(source: &std::path::Path, destination: &std::path::Path) {
+///
+/// `renamed` leads from the path of a copied file to the one it got.
+async fn copy_modification_times(
+	source: &std::path::Path,
+	destination: &std::path::Path,
+	renamed: HashMap<PathBuf, PathBuf>,
+) {
 	let (source, destination) = (source.to_path_buf(), destination.to_path_buf());
 	let shown = destination.clone();
-	match tokio::task::spawn_blocking(move || keep_modification_times(&source, &destination)).await
+	match tokio::task::spawn_blocking(move || {
+		keep_modification_times(&source, &destination, &renamed)
+	})
+	.await
 	{
 		Ok(Ok(())) => {}
 		Ok(Err(error)) => {
@@ -1674,17 +2081,19 @@ async fn copy_modification_times(source: &std::path::Path, destination: &std::pa
 fn keep_modification_times(
 	source: &std::path::Path,
 	destination: &std::path::Path,
+	renamed: &HashMap<PathBuf, PathBuf>,
 ) -> std::io::Result<()> {
 	match std::fs::symlink_metadata(source) {
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
 		Err(error) => Err(error),
-		Ok(_) => apply_modification_times(source, destination),
+		Ok(_) => apply_modification_times(source, destination, renamed),
 	}
 }
 
 fn apply_modification_times(
 	source: &std::path::Path,
 	destination: &std::path::Path,
+	renamed: &HashMap<PathBuf, PathBuf>,
 ) -> std::io::Result<()> {
 	let metadata = std::fs::symlink_metadata(source)?;
 	if metadata.file_type().is_symlink() {
@@ -1694,7 +2103,9 @@ fn apply_modification_times(
 		// Children first: writing into a folder changes its own time.
 		for entry in std::fs::read_dir(source)? {
 			let entry = entry?;
-			let _ = apply_modification_times(&entry.path(), &destination.join(entry.file_name()));
+			let copy = destination.join(entry.file_name());
+			let copy = renamed.get(&copy).unwrap_or(&copy);
+			let _ = apply_modification_times(&entry.path(), copy, renamed);
 		}
 	}
 	let modified = metadata.modified()?;
@@ -1737,6 +2148,22 @@ pub(crate) async fn tree_totals(path: &std::path::Path) -> Result<(usize, u64), 
 	}
 
 	Ok((count, size))
+}
+
+/// Whether an item is a folder, on this device or on another one, which is asked.
+async fn is_folder(library: &crate::library::Library, item: &WingPath) -> bool {
+	if let Some(path) = item.as_local_path() {
+		return selection_metadata(path)
+			.await
+			.is_ok_and(|meta| meta.is_dir());
+	}
+	let Some((slug, path)) = item.as_physical() else {
+		return false;
+	};
+	match library.resolve_device_slug(slug) {
+		Some(peer) => super::peer::is_folder(library, peer, path).await,
+		None => false,
+	}
 }
 
 /// Whether both paths name the same entry on disk, without following links:
@@ -1878,6 +2305,9 @@ impl JobHandler for MoveJob {
 			completed_indices: Vec::new(),
 			started_at: Instant::now(),
 			job_metadata: super::metadata::CopyJobMetadata::new(true),
+			landed: Vec::new(),
+			skipped: Vec::new(),
+			begun: None,
 		};
 
 		// Run the copy job
@@ -2023,7 +2453,8 @@ mod tests {
 		std::fs::write(&destination, b"data").unwrap();
 		let before = std::fs::metadata(&destination).unwrap().modified().unwrap();
 
-		keep_modification_times(&dir.path().join("gone.txt"), &destination).unwrap();
+		keep_modification_times(&dir.path().join("gone.txt"), &destination, &HashMap::new())
+			.unwrap();
 
 		assert_eq!(
 			std::fs::metadata(&destination).unwrap().modified().unwrap(),
@@ -2045,13 +2476,127 @@ mod tests {
 			.set_modified(old)
 			.unwrap();
 
-		keep_modification_times(&source, &destination).unwrap();
+		keep_modification_times(&source, &destination, &HashMap::new()).unwrap();
 
 		assert_eq!(
 			std::fs::metadata(&destination).unwrap().modified().unwrap(),
 			old
 		);
 	}
+
+	/// Checks that what is done never passes a total, and returns both.
+	fn told(tally: &Tally) -> ((usize, usize), (u64, u64)) {
+		let total = tally.known_total_bytes();
+		assert!(tally.files <= tally.total_files, "{tally:?}");
+		assert!(total == 0 || tally.bytes <= total, "{tally:?}");
+		((tally.files, tally.total_files), (tally.bytes, total))
+	}
+
+	#[test]
+	fn a_folder_from_another_device_grows_the_totals() {
+		let item = |files, bytes| Expected { files, bytes };
+		// A local folder, a folder elsewhere and a file elsewhere, both not indexed.
+		let items = [item(2, Some(10)), item(1, None), item(1, None)];
+		let mut tally = Tally::new(&items);
+		assert_eq!(told(&tally), ((0, 4), (0, 0)));
+
+		tally.start_item(items[0]);
+		tally.file_done(4);
+		tally.file_done(6);
+		tally.item_done(2, 10);
+		assert_eq!(told(&tally), ((2, 4), (10, 0)));
+
+		tally.start_item(items[1]);
+		tally.files_found(200);
+		assert_eq!(told(&tally), ((2, 203), (10, 0)));
+		for _ in 0..200 {
+			tally.file_progress(1, 2);
+			tally.file_done(2);
+			told(&tally);
+		}
+		tally.item_done(200, 400);
+		assert_eq!(told(&tally), ((202, 203), (410, 0)));
+
+		// The size of a single file comes with it, and completes the total.
+		tally.start_item(items[2]);
+		tally.file_progress(3, 7);
+		assert_eq!(told(&tally), ((202, 203), (410, 417)));
+		tally.file_done(7);
+		tally.item_done(1, 7);
+		assert_eq!(told(&tally), ((203, 203), (417, 417)));
+	}
+
+	#[test]
+	fn a_failed_folder_counts_only_what_stays() {
+		let items = [Expected {
+			files: 20,
+			bytes: Some(20),
+		}; 2];
+		let mut tally = Tally::new(&items);
+		tally.start_item(items[0]);
+		tally.file_done(1);
+		tally.item_failed(true);
+		assert_eq!(told(&tally), ((1, 40), (1, 40)));
+		tally.start_item(items[1]);
+		tally.file_done(1);
+		tally.item_failed(false);
+		assert_eq!(told(&tally), ((1, 40), (1, 40)));
+	}
+
+	/// The index can be behind, and a folder with links sends fewer files than it holds.
+	#[test]
+	fn the_totals_follow_what_really_came() {
+		let item = Expected {
+			files: 3,
+			bytes: Some(5),
+		};
+		let mut tally = Tally::new(&[item]);
+		tally.start_item(item);
+		tally.file_done(9);
+		assert_eq!(told(&tally), ((1, 3), (9, 9)));
+		tally.item_done(1, 9);
+		assert_eq!(told(&tally).0, (1, 1));
+		// An empty folder holds nothing at all.
+		let item = Expected {
+			files: 1,
+			bytes: None,
+		};
+		let mut tally = Tally::new(&[item]);
+		tally.start_item(item);
+		tally.files_found(0);
+		tally.item_done(0, 0);
+		assert_eq!(told(&tally), ((0, 0), (0, 0)));
+	}
+
+	#[test]
+	fn a_size_that_is_not_known_is_not_told_as_zero() {
+		let mut progress = CopyProgress {
+			phase: CopyPhase::Copying,
+			current_file: "photos".into(),
+			current_source_path: None,
+			files_copied: 50,
+			total_files: 200,
+			bytes_copied: 1000,
+			total_bytes: 0,
+			current_operation: String::new(),
+			estimated_remaining: None,
+			preparation_complete: true,
+			error_count: 0,
+			transfer_rate: 0.0,
+			elapsed: None,
+			strategy_metadata: None,
+		};
+		let generic = progress.to_generic_progress();
+		assert_eq!(generic.percentage, 0.25);
+		assert_eq!(generic.completion.total_bytes, None);
+		assert_eq!(generic.completion.bytes_completed, Some(1000));
+
+		progress.phase = CopyPhase::Complete;
+		assert_eq!(progress.to_generic_progress().percentage, 1.0);
+		progress.error_count = 1;
+		assert_eq!(progress.to_generic_progress().percentage, 0.25);
+	}
+
 	use std::thread;
 
 	#[cfg(unix)]

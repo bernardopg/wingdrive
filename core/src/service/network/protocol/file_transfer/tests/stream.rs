@@ -628,3 +628,285 @@ async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
 		})
 	));
 }
+
+/// Sends one file as `push` does, as a part of the copy `copy_id` when there is one.
+async fn push_of_copy(
+	handler: &FileTransferProtocolHandler,
+	node: EndpointId,
+	copy_id: Option<Uuid>,
+	destination: &Path,
+	data: &[u8],
+) -> Option<FileTransferMessage> {
+	let id = Uuid::new_v4();
+	let hash = blake3::hash(data);
+	let mut bytes = Vec::new();
+	if let Some(copy_id) = copy_id {
+		bytes.extend(frame(&FileTransferMessage::Copy {
+			copy_id,
+			step: CopyStep::Continue,
+		}));
+	}
+	for message in [
+		FileTransferMessage::TransferRequest {
+			transfer_id: id,
+			file_metadata: FileMetadata {
+				name: "file".into(),
+				size: data.len() as u64,
+				modified: None,
+				is_directory: false,
+				checksum: None,
+				mime_type: None,
+			},
+			transfer_mode: TransferMode::TrustedCopy,
+			chunk_size: 64 * 1024,
+			total_chunks: 1,
+			destination_path: destination.to_string_lossy().into_owned(),
+		},
+		FileTransferMessage::FileChunk {
+			transfer_id: id,
+			chunk_index: 0,
+			data: data.to_vec(),
+			nonce: [0; 12],
+			chunk_checksum: *hash.as_bytes(),
+		},
+		FileTransferMessage::TransferComplete {
+			transfer_id: id,
+			final_checksum: hash.to_hex().to_string(),
+			total_bytes: data.len() as u64,
+		},
+	] {
+		bytes.extend(frame(&message));
+	}
+	exchange(handler, node, &bytes).await
+}
+
+async fn make_folders(
+	handler: &FileTransferProtocolHandler,
+	node: EndpointId,
+	copy_id: Option<Uuid>,
+	root: &Path,
+	folders: &[&str],
+) -> Option<FileTransferMessage> {
+	let mut bytes = Vec::new();
+	if let Some(copy_id) = copy_id {
+		bytes.extend(frame(&FileTransferMessage::Copy {
+			copy_id,
+			step: CopyStep::Continue,
+		}));
+	}
+	bytes.extend(frame(&FileTransferMessage::CreateFolders {
+		root: root.to_string_lossy().into_owned(),
+		folders: folders.iter().map(|folder| folder.to_string()).collect(),
+	}));
+	exchange(handler, node, &bytes).await
+}
+
+/// Two files for one path are what two names are on a disk that treats them as one, so this
+/// needs no such disk. An older sender does not say that both are of one copy.
+#[tokio::test]
+async fn a_folder_from_an_older_sender_never_loses_a_file_to_its_own() {
+	let dir = tempfile::tempdir().unwrap();
+	let allowed = dir.path().canonicalize().unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+	let root = allowed.join("photos");
+	std::fs::create_dir_all(root.join("deep")).unwrap();
+	std::fs::write(root.join("deep/a.txt"), "old").unwrap();
+
+	let made = |answer| {
+		assert!(
+			matches!(
+				answer,
+				Some(FileTransferMessage::CreateFoldersResponse { error: None })
+			),
+			"{answer:?}"
+		);
+	};
+	let sent = |answer| {
+		assert!(
+			matches!(answer, Some(FileTransferMessage::TransferFinalAck { .. })),
+			"{answer:?}"
+		);
+	};
+	// The second round is the same copy once more: it replaces, as the sender chose.
+	for (first, second, count) in [("1", "2", 2), ("3", "4", 3)] {
+		// Many folders come in more than one request.
+		made(make_folders(&handler, phone, None, &root, &["deep"]).await);
+		made(make_folders(&handler, phone, None, &root, &["other"]).await);
+		let target = root.join("deep/a.txt");
+		sent(push_of_copy(&handler, phone, None, &target, first.as_bytes()).await);
+		sent(push_of_copy(&handler, phone, None, &target, second.as_bytes()).await);
+		assert_eq!(std::fs::read_to_string(&target).unwrap(), first);
+		let mut found: Vec<_> = std::fs::read_dir(root.join("deep"))
+			.unwrap()
+			.map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+			.collect();
+		found.sort();
+		assert!(found.contains(&second.to_string()), "{found:?}");
+		assert_eq!(found.len(), count, "{found:?}");
+	}
+
+	// Two folders that are one here, for which a link stands in. The older sender does not
+	// know the answer that names them.
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink("deep", root.join("link")).unwrap();
+		made(make_folders(&handler, phone, None, &root, &["deep", "link"]).await);
+		let through_link = root.join("link/new.txt");
+		let direct = root.join("deep/new.txt");
+		sent(push_of_copy(&handler, phone, None, &direct, b"direct").await);
+		sent(push_of_copy(&handler, phone, None, &through_link, b"through").await);
+		assert_eq!(std::fs::read(&direct).unwrap(), b"direct");
+		assert_eq!(
+			std::fs::read(root.join("deep/new (1).txt")).unwrap(),
+			b"through"
+		);
+	}
+
+	// A single file is no part of a folder, and replaces as before.
+	let single = allowed.join("single.txt");
+	sent(push_of_copy(&handler, phone, None, &single, b"1").await);
+	sent(push_of_copy(&handler, phone, None, &single, b"2").await);
+	assert_eq!(std::fs::read(&single).unwrap(), b"2");
+
+	// An item of another kind stays, and the older sender gets the reason.
+	let answer = make_folders(&handler, phone, None, &single, &[]).await;
+	let Some(FileTransferMessage::CreateFoldersResponse { error: Some(error) }) = answer else {
+		panic!("unexpected answer {answer:?}");
+	};
+	assert!(error.contains("older WingDrive"), "{error}");
+	let error = error_text(push_of_copy(&handler, phone, None, &root, b"3").await);
+	assert!(error.contains("older WingDrive"), "{error}");
+	assert_eq!(std::fs::read(&single).unwrap(), b"2");
+	assert!(root.join("deep/a.txt").is_file());
+}
+
+#[tokio::test]
+async fn a_named_copy_is_followed_until_it_ends() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir(&allowed).unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+	let copy_id = Uuid::new_v4();
+	let text = |path: &Path| path.to_string_lossy().into_owned();
+	let step = async |step| {
+		let request = FileTransferMessage::Copy { copy_id, step };
+		match exchange(&handler, phone, &frame(&request)).await {
+			Some(FileTransferMessage::CopyAnswer(answer)) => answer,
+			answer => panic!("unexpected answer {answer:?}"),
+		}
+	};
+	let begin = async |path: &Path, folder, replace| {
+		step(CopyStep::Begin {
+			path: text(path),
+			folder,
+			replace,
+		})
+		.await
+	};
+	let ready = |path: &Path| CopyAnswer::Ready { path: text(path) };
+	let a = allowed.join("a.txt");
+
+	// Before it opened, or after this device restarted, nothing is written.
+	assert_eq!(begin(&a, false, true).await, CopyAnswer::Unknown);
+	let error = error_text(push_of_copy(&handler, phone, Some(copy_id), &a, b"x").await);
+	assert!(error.contains("restarted"), "{error}");
+	let answer = make_folders(&handler, phone, Some(copy_id), &allowed.join("d"), &[]).await;
+	assert!(
+		matches!(
+			&answer,
+			Some(FileTransferMessage::CreateFoldersResponse { error: Some(e) }) if e.contains("restarted")
+		),
+		"{answer:?}"
+	);
+	assert_eq!(std::fs::read_dir(&allowed).unwrap().count(), 0);
+
+	std::fs::write(&a, "old").unwrap();
+	let open = |landed: &[&str]| CopyStep::Open {
+		folder: text(&allowed),
+		landed: landed.iter().map(|name| name.to_string()).collect(),
+	};
+	assert_eq!(step(open(&[])).await, ready(&allowed));
+	assert_eq!(begin(&a, false, false).await, CopyAnswer::Taken);
+	assert_eq!(begin(&a, false, true).await, ready(&a));
+	assert!(matches!(
+		push_of_copy(&handler, phone, Some(copy_id), &a, b"new").await,
+		Some(FileTransferMessage::TransferFinalAck { .. })
+	));
+	let end = |path: &Path, arrived| CopyStep::End {
+		path: text(path),
+		arrived,
+	};
+	assert_eq!(step(end(&a, true)).await, ready(&a));
+
+	// The next item with this name gets another one, also after a restart.
+	let other = allowed.join("a (1).txt");
+	assert_eq!(begin(&a, false, true).await, ready(&other));
+	assert_eq!(step(open(&["a.txt"])).await, ready(&allowed));
+	assert_eq!(begin(&a, false, false).await, ready(&other));
+	assert_eq!(std::fs::read(&a).unwrap(), b"new");
+
+	// A file that lands under another name is reported so.
+	let folder = allowed.join("photos");
+	assert_eq!(begin(&folder, true, false).await, ready(&folder));
+	let answer = make_folders(&handler, phone, Some(copy_id), &folder, &["deep"]).await;
+	assert!(matches!(
+		answer,
+		Some(FileTransferMessage::CreateFoldersResponse { error: None })
+	));
+	let inner = folder.join("deep").join("x");
+	push_of_copy(&handler, phone, Some(copy_id), &inner, b"1").await;
+	let answer = push_of_copy(&handler, phone, Some(copy_id), &inner, b"2").await;
+	assert!(
+		matches!(
+			&answer,
+			Some(FileTransferMessage::TransferLandedAs { path, .. }) if path.ends_with("x (1)")
+		),
+		"{answer:?}"
+	);
+
+	// So are two folders that are one here, for which a link stands in.
+	#[cfg(unix)]
+	{
+		let folder = allowed.join("linked");
+		std::fs::create_dir_all(folder.join("deep")).unwrap();
+		std::os::unix::fs::symlink("deep", folder.join("link")).unwrap();
+		assert_eq!(begin(&folder, true, true).await, ready(&folder));
+		let answer = make_folders(&handler, phone, Some(copy_id), &folder, &["deep", "link"]).await;
+		assert!(
+			matches!(
+				&answer,
+				Some(FileTransferMessage::CopyAnswer(CopyAnswer::Merged { folders }))
+					if folders.len() == 1 && folders[0].0.ends_with("link")
+			),
+			"{answer:?}"
+		);
+	}
+
+	// Without a library nothing can be set aside, so the old item stays.
+	let blocked = allowed.join("blocked");
+	std::fs::write(&blocked, "old").unwrap();
+	let answer = begin(&blocked, true, true).await;
+	assert!(
+		matches!(&answer, CopyAnswer::Refused { reason } if reason.contains("library")),
+		"{answer:?}"
+	);
+	assert_eq!(std::fs::read(&blocked).unwrap(), b"old");
+
+	// Outside of the places that are shared nothing is told or done.
+	let outside = base.join("private");
+	assert!(matches!(
+		begin(&outside, true, true).await,
+		CopyAnswer::Refused { .. }
+	));
+	assert!(!outside.exists());
+	let answer = begin(&allowed, false, true).await;
+	assert!(
+		matches!(&answer, CopyAnswer::Refused { reason } if reason.contains("a location")),
+		"{answer:?}"
+	);
+}
