@@ -92,6 +92,8 @@ if [ "$(uname -s)" = Linux ]; then
 		copy_conflict_test
 		delete_strategy_test
 		copy_failure_test
+		# Mounts images of disks that ignore case, with sudo when the runner is not root.
+		folder_copy_test
 		file_ops_safety_test
 		path_diff_test
 		file_undo_test
@@ -191,6 +193,7 @@ core_serial_tests=(
 	file_undo_test
 	files_cloud_delete_test
 	files_rpc_e2e_test
+	folder_copy_test
 	google_integration_test
 	indexing_database_reconciliation_test
 	indexing_test
@@ -241,6 +244,7 @@ non_linux_lib_tests=(
 	ops::files::query::vcs_status
 	ops::files::query::templates
 	ops::files::create_entry
+	ops::files::copy::landing
 	domain::content_identity::tests
 	library::lock::tests
 	recipe::
