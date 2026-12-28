@@ -378,17 +378,25 @@ impl RemoteTransferStrategy {
 		verify_checksum: bool,
 		progress_callback: Option<&ProgressCallback<'a>>,
 	) -> Result<u64> {
-		let pull = |source, destination| {
-			self.pull_item(ctx, source, destination, verify_checksum, progress_callback)
+		let pull = |source, destination, replace| {
+			self.pull_item(
+				ctx,
+				source,
+				destination,
+				verify_checksum,
+				replace,
+				progress_callback,
+			)
 		};
-		let (folders, files, left_out) = match pull(source.clone(), destination.clone()).await? {
-			Pulled::File(bytes) => return Ok(bytes),
-			Pulled::Folder {
-				folders,
-				files,
-				left_out,
-			} => (folders, files, left_out),
-		};
+		let (folders, files, left_out) =
+			match pull(source.clone(), destination.clone(), !verify_checksum).await? {
+				Pulled::File(bytes) => return Ok(bytes),
+				Pulled::Folder {
+					folders,
+					files,
+					left_out,
+				} => (folders, files, left_out),
+			};
 
 		let root = destination
 			.as_local_path()
@@ -409,7 +417,9 @@ impl RemoteTransferStrategy {
 		for file in &files {
 			ctx.check_interrupt().await.map_err(|_| interrupted())?;
 			let target = WingPath::local(below(file)?);
-			match pull(source.join(file), target).await {
+			// The conflict policy was applied to the folder. One that is merged into
+			// takes the new files, and a resumed job finds its own.
+			match pull(source.join(file), target, true).await {
 				Ok(Pulled::File(bytes)) => total += bytes,
 				Ok(Pulled::Folder { .. }) => anyhow::bail!("{file} became a folder"),
 				Err(e) => return Err(in_folder(file, e)),
@@ -421,13 +431,15 @@ impl RemoteTransferStrategy {
 		Ok(total)
 	}
 
-	/// Asks a device for one path, and writes it here when it is a file.
+	/// Asks a device for one path, and writes it here when it is a file. `replace`
+	/// says whether a file that is there already goes.
 	async fn pull_item<'a>(
 		&self,
 		ctx: &JobContext<'a>,
 		source: WingPath,
 		destination: WingPath,
 		verify_checksum: bool,
+		replace: bool,
 		progress_callback: Option<&ProgressCallback<'a>>,
 	) -> Result<Pulled> {
 		let (source_device_slug, source_path) = source
@@ -786,7 +798,7 @@ impl RemoteTransferStrategy {
 
 		file.flush().await?;
 		drop(file);
-		staged.publish(&final_dest_path, !verify_checksum).await?;
+		staged.publish(&final_dest_path, replace).await?;
 
 		info!(
 			"PULL transfer completed: {} bytes from device:{} to {}",
