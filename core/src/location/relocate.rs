@@ -50,32 +50,46 @@ async fn move_locations(
 	if old == new || old == "/" {
 		return Ok(Vec::new());
 	}
-	let mut moved = Vec::new();
 	let locations = location::Entity::find()
 		.filter(location::Column::VolumeId.eq(volume_id))
 		.all(db)
 		.await?;
+	// Read before the first one moves, because it takes the locations inside it along.
+	let mut leaving = Vec::with_capacity(locations.len());
 	for location in locations {
 		let Some(entry_id) = location.entry_id else {
 			continue;
 		};
 		let from = PathResolver::get_directory_path(db, entry_id).await?;
-		let Some(to) = path_after(&from, old, new) else {
-			continue;
-		};
-		if !to.is_dir() || is_same_folder(Path::new(&from), &to) {
-			continue;
+		if let Some(to) = path_after(&from, old, new) {
+			if !is_same_folder(Path::new(&from), &to) {
+				leaving.push((location, entry_id, from, to));
+			}
 		}
+	}
+	leaving.sort_by(|one, other| one.2.len().cmp(&other.2.len()));
+
+	let mut moved = Vec::new();
+	for (location, entry_id, from, to) in leaving {
+		let is_there = to.is_dir();
 		let to = to.to_string_lossy();
-		if nesting::folder_entry(db, location.device_id, &to)
-			.await?
-			.is_some()
-		{
-			tracing::warn!(id = %location.uuid, %to, "The new folder of a location is already in the library");
-			continue;
+		let went_along = PathResolver::get_directory_path(db, entry_id).await? == to;
+		if !went_along {
+			if !is_there {
+				continue;
+			}
+			if nesting::folder_entry(db, location.device_id, &to)
+				.await?
+				.is_some()
+			{
+				tracing::warn!(id = %location.uuid, %to, "The new folder of a location is already in the library");
+				continue;
+			}
 		}
 		let change = db.begin().await?;
-		PathResolver::move_directory_path(&change, entry_id, &from, &to).await?;
+		if !went_along {
+			PathResolver::move_directory_path(&change, entry_id, &from, &to).await?;
+		}
 		// These name the old mount point, and the next scan saves them again.
 		change
 			.execute_raw(Statement::from_sql_and_values(
@@ -179,7 +193,8 @@ mod tests {
 		)
 		.await
 		.unwrap();
-		for (entry, volume) in [(1, 7), (3, 7), (4, 8)] {
+		// The one inside comes first, and both have to follow.
+		for (entry, volume) in [(2, 7), (1, 7), (3, 7), (4, 8)] {
 			db.execute_unprepared(&format!(
 				"INSERT INTO locations (uuid, device_id, entry_id, volume_id, index_mode, scan_state,
 					total_file_count, total_byte_size, created_at, updated_at)
@@ -190,10 +205,25 @@ mod tests {
 			.unwrap();
 		}
 
+		db.execute_unprepared("UPDATE location_watcher_state SET mounts = 'old'")
+			.await
+			.unwrap();
+
 		let moved = move_locations(db, 7, &at("Disk"), &at("Disk 1"))
 			.await
 			.unwrap();
-		assert_eq!(moved.len(), 1);
+		assert_eq!(moved.len(), 2);
+		let kept: Vec<i64> = db
+			.query_all_raw(Statement::from_string(
+				DbBackend::Sqlite,
+				"SELECT location_id FROM location_watcher_state WHERE mounts IS NOT NULL ORDER BY 1",
+			))
+			.await
+			.unwrap()
+			.iter()
+			.map(|row| row.try_get_by_index(0).unwrap())
+			.collect();
+		assert_eq!(kept, [3, 4]);
 		let mut paths = Vec::new();
 		for id in 1..=4 {
 			paths.push(PathBuf::from(
