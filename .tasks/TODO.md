@@ -47,6 +47,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 - [FILE-016](core/FILE-016-keep-every-file-of-a-cloud-folder.md) Keep every file of a cloud folder that is copied to a disk
 - [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
 - [LSYNC-028](core/LSYNC-028-merge-changes-of-one-record-field-by-field.md) Merge changes of one record field by field
+- [INDEX-017](core/INDEX-017-keep-folders-and-inner-disks-right-in-the-index.md) Keep folders and inner disks right in the index
 - [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
 - [VOL-010](core/VOL-010-keep-a-location-and-its-disk-together.md) Keep a location and its disk together when a path changes
 - [CORE-035](core/CORE-035-close-the-gaps-around-opening-and-deleting-a-library.md) Close the gaps around opening and deleting a library
