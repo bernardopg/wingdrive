@@ -26,7 +26,10 @@ use sea_orm::{
 	ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 use tokio::fs;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -176,8 +179,7 @@ pub(crate) async fn claim_root_entry<C: ConnectionTrait>(
 		.await?
 		.iter()
 		.any(|root| {
-			root.path() == std::path::Path::new(path)
-				&& (index_mode == IndexMode::None || root.indexes())
+			root.path() == Path::new(path) && (index_mode == IndexMode::None || root.indexes())
 		});
 	if taken {
 		return Err(LocationError::LocationExists { path: path.into() });
@@ -236,6 +238,24 @@ pub(crate) async fn claim_root_entry<C: ConnectionTrait>(
 	})
 }
 
+/// A name that somebody chose. A form that was left empty sends an empty one.
+fn given_name(name: Option<String>) -> Option<String> {
+	name.filter(|name| !name.trim().is_empty())
+}
+
+/// What a location is called: the name it was given, else the name of its folder.
+///
+/// The root of a drive, such as `D:\`, has no folder name and goes by its path.
+fn display_name(name: Option<String>, path: &Path) -> String {
+	given_name(name).unwrap_or_else(|| match path.file_name() {
+		Some(folder) => folder.to_string_lossy().into_owned(),
+		None => match path.to_string_lossy().trim_end_matches(['/', '\\']) {
+			"" => path.to_string_lossy().into_owned(),
+			drive => drive.to_string(),
+		},
+	})
+}
+
 /// Create a new location and start indexing (simplified for tests - use LocationManager in production)
 pub async fn create_location(
 	library: Arc<Library>,
@@ -283,13 +303,7 @@ pub async fn create_location(
 
 	// Create location record
 	let location_id = Uuid::new_v4();
-	let name = args.name.unwrap_or_else(|| {
-		args.path
-			.file_name()
-			.and_then(|n| n.to_str())
-			.unwrap_or("Unknown")
-			.to_string()
-	});
+	let name = display_name(args.name, &args.path);
 
 	let location_model = entities::location::ActiveModel {
 		id: NotSet, // Auto-increment handled by database
@@ -671,4 +685,22 @@ pub async fn list_locations(
 	Ok(entities::location::Entity::find()
 		.all(library.db().conn())
 		.await?)
+}
+
+#[cfg(test)]
+mod name_tests {
+	use super::*;
+
+	#[test]
+	fn a_location_goes_by_its_folder_unless_it_was_given_a_name() {
+		let folder = Path::new("mnt").join("wb fat").join("wt");
+		assert_eq!(display_name(None, &folder), "wt");
+		assert_eq!(display_name(None, &folder.join("")), "wt");
+		assert_eq!(display_name(Some("Photos".into()), &folder), "Photos");
+		for left_empty in ["", " "] {
+			assert_eq!(display_name(Some(left_empty.into()), &folder), "wt");
+		}
+		#[cfg(windows)]
+		assert_eq!(display_name(None, Path::new(r"D:\")), "D:");
+	}
 }

@@ -7,7 +7,7 @@ use anyhow::{bail, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use uuid::Uuid;
 
-use super::args::local_path;
+use super::args::{local_path, plain_path};
 use crate::context::Context;
 use crate::util::prelude::*;
 
@@ -163,7 +163,7 @@ impl From<FileDuplicatesArgs> for DuplicateDetectionInput {
 			.map(|v| v.get_name().replace('-', "_"))
 			.unwrap_or_default();
 		Self {
-			paths: args.paths.into_iter().map(absolute).collect(),
+			paths: args.paths.into_iter().map(plain_path).collect(),
 			algorithm,
 			threshold: 1.0,
 		}
@@ -179,10 +179,6 @@ pub struct FileUniqueArgs {
 	pub limit: Option<u32>,
 }
 
-fn absolute(path: PathBuf) -> PathBuf {
-	std::path::absolute(&path).unwrap_or(path)
-}
-
 pub fn parse_mode(text: &str) -> Result<u32, String> {
 	let digits = text.strip_prefix("0o").unwrap_or(text);
 	match u32::from_str_radix(digits, 8) {
@@ -193,14 +189,11 @@ pub fn parse_mode(text: &str) -> Result<u32, String> {
 
 /// Splits a path into its parent folder and file name, as the create actions take them.
 fn parent_and_name(path: PathBuf) -> Result<(WingPath, String)> {
-	let path = absolute(path);
+	let path = local_path(path);
 	let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-		bail!("{} has no parent folder", path.display());
+		bail!("{path} has no parent folder");
 	};
-	Ok((
-		WingPath::local(parent.to_path_buf()),
-		name.to_string_lossy().into_owned(),
-	))
+	Ok((parent, name.into_owned()))
 }
 
 /// The file ID for an argument that is either a file ID or a path to an indexed file.
@@ -226,7 +219,7 @@ pub async fn run(ctx: &Context, cmd: FileMoreCmd) -> Result<()> {
 		FileMoreCmd::Symlink { target, link } => {
 			let (parent, name) = parent_and_name(link)?;
 			let input = CreateSymlinkInput {
-				target: WingPath::local(absolute(target)),
+				target: local_path(target),
 				parent,
 				name,
 			};
@@ -320,8 +313,8 @@ pub async fn run(ctx: &Context, cmd: FileMoreCmd) -> Result<()> {
 		}
 		FileMoreCmd::Compare { left, right } => {
 			let input = CompareFoldersInput {
-				left: absolute(left),
-				right: absolute(right),
+				left: plain_path(left),
+				right: plain_path(right),
 			};
 			let out: CompareFoldersOutput = execute_core_query!(ctx, input);
 			print_output!(ctx, &out, |o: &CompareFoldersOutput| {

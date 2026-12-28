@@ -121,15 +121,26 @@ The CLI supports running multiple isolated daemon instances:
 
 ```bash
 # Run a separate daemon instance
-sd --instance test start
-sd --instance test library create "Test Library"
+wing --instance test start
+wing --instance test library create "Test Library"
 
 # Stop specific instance
-sd --instance test stop
+wing --instance test stop
 
 # Install auto-start for specific instance
-sd --instance test daemon install
+wing --instance test daemon install
 ```
+
+Each instance has its own data folder and port. See [Multi-Instance](/cli/multi-instance).
+
+### Output in Scripts
+
+A command stops without a message when the reader of its output closes the pipe, as `head` does in
+`wing location list | head -1`. Its exit code is then 141, the same as for `ls` or `git`. In a shell with
+`set -o pipefail` the pipeline has that code too.
+
+An output that cannot be written for another reason, such as a full disk, is an error: the reason goes
+to stderr and the exit code is 1.
 
 ### Basic Commands
 
@@ -187,6 +198,11 @@ wing location rescan <location-id> --force  # Full rescan, ignore change detecti
 ```
 
 **Note**: Location IDs are UUIDs displayed in the list command. All location operations work with the daemon automatically.
+
+Without `--name`, a location has the name of its folder. `wing location list` prints addresses such as
+`local://macbook/home/ana/Documents`. The file commands take that form too:
+`wing file info local://macbook/home/ana/Documents/notes.txt` is the same as
+`wing file info ~/Documents/notes.txt` on that computer.
 
 ### Enhanced Indexing
 
@@ -669,7 +685,7 @@ The CLI follows a modular architecture with clear separation of concerns:
 - **Client**: Lightweight CLI that communicates with daemon
 - **Daemon**: Long-running background service managing Core
 - **Handlers**: Modular command processors for each domain
-- **Transport**: JSON-RPC communication over Unix socket
+- **Transport**: JSON-RPC communication over TCP on `127.0.0.1`
 - **Core**: WingDrive Core library for all operations
 
 ### Benefits

@@ -4,6 +4,12 @@ use clap::{Parser, Subcommand};
 use comfy_table::{presets::UTF8_BORDERS_ONLY, Attribute, Cell, Table};
 use std::path::Path;
 use wing_core::client::CoreClient;
+use wing_core::infra::daemon::address::{client_address, instance_data_dir};
+use wing_core::infra::daemon::types::{DaemonRequest, DaemonResponse};
+
+// First, so that its macros reach everything below.
+#[macro_use]
+mod stdio;
 
 fn format_bytes(bytes: u64) -> String {
 	const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
@@ -77,6 +83,7 @@ use crate::domains::{
 	volume::{self, VolumeCmd},
 	wings::{self, WingsCmd},
 };
+use crate::util::error::CliError;
 
 use config_cmd::ConfigCmd;
 
@@ -269,7 +276,11 @@ enum Commands {
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
 	match run().await {
-		Ok(()) => std::process::ExitCode::SUCCESS,
+		Ok(()) => {
+			// The standard library drops what it cannot write at exit.
+			stdio::flush();
+			std::process::ExitCode::SUCCESS
+		}
 		Err(error) => {
 			crate::util::exit::report(&error);
 			crate::util::exit::code_of(&error).into()
@@ -296,11 +307,12 @@ async fn run() -> Result<()> {
 			.map_err(|e| anyhow::anyhow!("Invalid instance name: {}", e))?;
 	}
 
-	let socket_addr = if let Some(inst) = &instance {
-		let port = 6970 + (inst.bytes().map(|b| b as u16).sum::<u16>() % 1000);
-		format!("127.0.0.1:{}", port)
-	} else {
-		wing_core::infra::daemon::default_address().map_err(anyhow::Error::msg)?
+	let daemon_dir = instance_data_dir(&data_dir, instance.as_deref());
+	// Asked for again after each start: the daemon of a named instance can move to another port.
+	let daemon_address = async || {
+		client_address(&daemon_dir, instance.as_deref())
+			.await
+			.map_err(anyhow::Error::msg)
 	};
 
 	match cli.command {
@@ -308,17 +320,9 @@ async fn run() -> Result<()> {
 			crate::ui::print_compact_logo();
 			println!("Starting daemon...");
 
-			// Check if daemon is already running
-			let client = CoreClient::new(socket_addr.clone());
-			match client
-				.send_raw_request(&wing_core::infra::daemon::types::DaemonRequest::Ping)
-				.await
-			{
-				Ok(wing_core::infra::daemon::types::DaemonResponse::Pong) => {
-					println!("Daemon is already running");
-					return Ok(());
-				}
-				_ => {} // Daemon not running, continue
+			if answers(daemon_address().await?).await {
+				println!("Daemon is already running");
+				return Ok(());
 			}
 
 			if !foreground {
@@ -386,19 +390,12 @@ async fn run() -> Result<()> {
 						// Wait a moment for daemon to start up
 						tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-						// Verify daemon is responding
-						match client
-							.send_raw_request(&wing_core::infra::daemon::types::DaemonRequest::Ping)
-							.await
-						{
-							Ok(wing_core::infra::daemon::types::DaemonResponse::Pong) => {
-								println!("Daemon is ready and responding");
-								println!("Use 'wing logs follow' to view daemon logs");
-							}
-							_ => {
-								println!("Warning: Daemon may not be fully initialized yet");
-								println!("Use 'wing logs follow' to check daemon status");
-							}
+						if answers(daemon_address().await?).await {
+							println!("Daemon is ready and responding");
+							println!("Use 'wing logs follow' to view daemon logs");
+						} else {
+							println!("Warning: Daemon may not be fully initialized yet");
+							println!("Use 'wing logs follow' to check daemon status");
 						}
 					}
 					Err(e) => {
@@ -417,13 +414,8 @@ async fn run() -> Result<()> {
 			}
 
 			println!("Stopping daemon...");
-			let core = CoreClient::new(socket_addr.clone());
-			let stop_result = core
-				.send_raw_request(&wing_core::infra::daemon::types::DaemonRequest::Shutdown)
-				.await;
-
-			match stop_result {
-				Ok(_) => {
+			match request_shutdown(daemon_address().await?).await {
+				Ok(()) => {
 					println!("Daemon shutdown initiated.");
 					println!("Note: If jobs are running, the daemon will wait for them to pause before fully shutting down.");
 					println!("Use 'wing logs follow' to monitor shutdown progress.");
@@ -453,13 +445,8 @@ async fn run() -> Result<()> {
 
 			// First, try to stop the daemon if it's running
 			println!("Stopping daemon...");
-			let core = CoreClient::new(socket_addr.clone());
-			let stop_result = core
-				.send_raw_request(&wing_core::infra::daemon::types::DaemonRequest::Shutdown)
-				.await;
-
-			match stop_result {
-				Ok(_) => {
+			match request_shutdown(daemon_address().await?).await {
+				Ok(()) => {
 					println!("Daemon shutdown initiated.");
 					println!("Waiting for daemon to fully shut down before restart...");
 					// Give some time for shutdown to complete
@@ -533,17 +520,11 @@ async fn run() -> Result<()> {
 				// Wait a moment and check if it's still running
 				tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
 
-				// Try to connect to verify it started successfully
-				let core = CoreClient::new(socket_addr.clone());
-				match core
-					.send_raw_request(&wing_core::infra::daemon::types::DaemonRequest::Ping)
-					.await
-				{
-					Ok(_) => println!("Daemon restart successful"),
-					Err(e) => {
-						println!(" Warning: Could not verify daemon status: {}", e);
-						println!("Use 'wing status' to check daemon status");
-					}
+				if answers(daemon_address().await?).await {
+					println!("Daemon restart successful");
+				} else {
+					println!(" Warning: The daemon does not answer yet");
+					println!("Use 'wing status' to check daemon status");
 				}
 			}
 		}
@@ -559,13 +540,15 @@ async fn run() -> Result<()> {
 			// The app check needs no daemon; the adapter check asks it, as `wing adapters outdated` does.
 			update::run(data_dir.clone()).await?;
 			println!();
-			let ctx = Context::new(
-				CoreClient::new(socket_addr.clone()),
-				cli.format,
-				data_dir,
-				socket_addr,
-			)?;
-			if let Err(error) = adapters::report_updates(&ctx).await {
+			let checked = match daemon_address().await? {
+				Some(address) => {
+					let core = CoreClient::new(address.clone());
+					let ctx = Context::new(core, cli.format, data_dir, address)?;
+					adapters::report_updates(&ctx).await
+				}
+				None => Err(CliError::DaemonNotRunning.into()),
+			};
+			if let Err(error) = checked {
 				println!(
 					"Adapters: not checked. {}",
 					adapter_check_failure(&error.to_string())
@@ -577,10 +560,30 @@ async fn run() -> Result<()> {
 			adapter::run(cmd).await?;
 		}
 		_ => {
-			run_client_command(cli.command, cli.format, data_dir, instance, socket_addr).await?;
+			let address = daemon_address().await?.ok_or(CliError::DaemonNotRunning)?;
+			run_client_command(cli.command, cli.format, data_dir, instance, address).await?;
 		}
 	}
 
+	Ok(())
+}
+
+/// Whether a daemon answers at `address`.
+async fn answers(address: Option<String>) -> bool {
+	let Some(address) = address else {
+		return false;
+	};
+	let pong = CoreClient::new(address)
+		.send_raw_request(&DaemonRequest::Ping)
+		.await;
+	matches!(pong, Ok(DaemonResponse::Pong))
+}
+
+async fn request_shutdown(address: Option<String>) -> Result<()> {
+	let address = address.ok_or(CliError::DaemonNotRunning)?;
+	CoreClient::new(address)
+		.send_raw_request(&DaemonRequest::Shutdown)
+		.await?;
 	Ok(())
 }
 
@@ -593,17 +596,6 @@ fn adapter_check_failure(error: &str) -> String {
 	}
 }
 
-/// Directory where the daemon of this instance keeps its own state.
-///
-/// A named instance lives under `instances/<name>`, as `wing-daemon` computes it;
-/// the CLI's own `cli.json` stays in `data_dir`.
-fn daemon_data_dir(data_dir: &Path, instance: Option<&str>) -> std::path::PathBuf {
-	match instance {
-		Some(instance) => data_dir.join("instances").join(instance),
-		None => data_dir.to_path_buf(),
-	}
-}
-
 async fn run_client_command(
 	command: Commands,
 	format: OutputFormat,
@@ -612,7 +604,7 @@ async fn run_client_command(
 	socket_addr: String,
 ) -> Result<()> {
 	// Initialize device ID and slug from device.json if it exists
-	let device_config_path = daemon_data_dir(&data_dir, instance.as_deref()).join("device.json");
+	let device_config_path = instance_data_dir(&data_dir, instance.as_deref()).join("device.json");
 	if let Ok(device_config) = std::fs::read_to_string(device_config_path) {
 		if let Ok(device_json) = serde_json::from_str::<serde_json::Value>(&device_config) {
 			if let Some(device_id_str) = device_json.get("id").and_then(|v| v.as_str()) {
@@ -628,7 +620,7 @@ async fn run_client_command(
 
 	let core = CoreClient::new(socket_addr.clone());
 	let mut ctx = Context::new(core, format, data_dir, socket_addr)?;
-	ctx.daemon_data_dir = daemon_data_dir(&ctx.data_dir, instance.as_deref());
+	ctx.daemon_data_dir = instance_data_dir(&ctx.data_dir, instance.as_deref());
 
 	ctx.validate_and_fix_library().await?;
 

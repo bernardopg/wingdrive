@@ -6,6 +6,7 @@
 use clap::Parser;
 use std::path::PathBuf;
 use tokio::signal;
+use wing_core::infra::daemon::address::{default_address, instance_data_dir, Listen};
 
 /// Validate instance name to prevent path traversal attacks
 fn validate_instance_name(instance: &str) -> Result<(), String> {
@@ -47,23 +48,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 		None => wing_core::config::default_data_dir()?,
 	};
 
-	// Calculate instance-specific data directory and socket address
-	let (data_dir, socket_addr) = if let Some(instance) = args.instance {
+	if let Some(instance) = &args.instance {
 		// Validate instance name for security
-		validate_instance_name(&instance).map_err(|e| format!("Invalid instance name: {}", e))?;
-
-		// Each instance gets its own data directory
-		let instance_data_dir = base_data_dir.join("instances").join(&instance);
-
-		// Use a simple hash of the instance name to derive a port
-		let port = 6970 + (instance.bytes().map(|b| b as u16).sum::<u16>() % 1000);
-		let socket_addr = format!("127.0.0.1:{}", port);
-
-		(instance_data_dir, socket_addr)
-	} else {
-		// The default instance uses the base data directory.
-		let socket_addr = wing_core::infra::daemon::default_address()?;
-		(base_data_dir.clone(), socket_addr)
+		validate_instance_name(instance).map_err(|e| format!("Invalid instance name: {}", e))?;
+	}
+	let data_dir = instance_data_dir(&base_data_dir, args.instance.as_deref());
+	let listen = match args.instance {
+		Some(instance) => Listen::Instance(instance),
+		None => Listen::At(default_address()?),
 	};
 
 	// Set up signal handling for graceful shutdown
@@ -90,6 +82,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 			() = terminate => tracing::info!("Received SIGTERM"),
 		}
 	};
-	wing_core::infra::daemon::bootstrap::start_server_until(socket_addr, data_dir, true, shutdown)
-		.await
+	wing_core::infra::daemon::bootstrap::start_server_until(listen, data_dir, true, shutdown).await
 }
