@@ -42,6 +42,7 @@ const {createRoot} = await import('react-dom/client');
 const {applyTheme, themePreviewClass, useIsDarkTheme, useTheme, useThemedIcon} = await import(
 	'./useTheme'
 );
+const {themeStyle} = await import('../theme/apply');
 
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,6 +88,29 @@ describe('applyTheme', () => {
 		systemDark = false;
 		applyTheme('system');
 		expect(classes()).toEqual(['vanilla-theme']);
+	});
+
+	it('gives a custom theme the scrollbars of its own background', () => {
+		const custom = (id: string, base: 'dark' | 'light', colors: Record<string, string>) =>
+			({id, name: id, base, colors}) as CustomTheme;
+		const themes = [
+			custom('paper', 'dark', {app: '#ffffff'}),
+			custom('night', 'light', {app: '#101820'}),
+			custom('accent', 'light', {accent: '#123456'})
+		];
+		const scheme = () => document.documentElement.style.getPropertyValue('color-scheme');
+		applyTheme('custom:paper', themes);
+		expect(scheme()).toBe('light');
+		applyTheme('custom:night', themes);
+		expect(scheme()).toBe('dark');
+		// The class of the base theme sets it when the background stays, and for built-in themes.
+		applyTheme('custom:accent', themes);
+		expect(scheme()).toBe('');
+		applyTheme('custom:night', themes);
+		applyTheme('nord', themes);
+		expect(scheme()).toBe('');
+		expect(themeStyle({app: '#ffffff'})).toEqual({'--color-app': '#ffffff', colorScheme: 'light'});
+		expect(themeStyle({accent: '#123456'})).toEqual({'--color-accent': '#123456'});
 	});
 
 	it('names a preview class for every theme', () => {
