@@ -978,8 +978,13 @@ async fn a_second_daemon_never_sees_half_of_a_new_library() {
 		let path = libraries.join(format!("{name}.winglibrary"));
 		let creator = first.client();
 		let creating = tokio::spawn(async move { creator.create(name).await });
-		first.freeze_when(name, || path.join(step).exists());
+		// The kernel lock comes a moment after its file.
+		let is_locked = || wing_core::library::LibraryLock::is_locked(&path);
+		first.freeze_when(name, || {
+			path.join(step).exists() && (step != ".winglibrary.lock" || is_locked())
+		});
 
+		assert!(is_locked(), "{name}: a file is there before the lock");
 		let is_whole = path.join("library.json").exists();
 		until("the second daemon never looked at the folder", async || {
 			let log = second.log();
@@ -996,7 +1001,6 @@ async fn a_second_daemon_never_sees_half_of_a_new_library() {
 			is_whole,
 			"{name}: {shown:?}"
 		);
-		assert!(wing_core::library::LibraryLock::is_locked(&path), "{name}");
 		cut.push(is_whole);
 
 		first.kill();
