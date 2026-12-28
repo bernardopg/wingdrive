@@ -183,6 +183,10 @@ describe("Explorer screen", () => {
 				type: "FileCopy", data: { copied_count: 2, failed_count: 1, skipped_count: 0, total_bytes: 4, errors: ["locked.db: permission denied"] },
 			});
 			expect(alert).toHaveBeenLastCalledWith("Copied: 2. Failed: 1.", "locked.db: permission denied");
+			jobsHook.mock.lastCall?.[0].onJobCompleted?.("move-1", "file_copy", {
+				type: "FileMove", data: { moved_count: 0, failed_count: 1, total_bytes: 4, errors: ["The copy arrived, but the original stays"] },
+			});
+			expect(alert).toHaveBeenLastCalledWith("Moved: 0. Failed: 1.", "The copy arrived, but the original stays");
 			jobsHook.mock.lastCall?.[0].onJobFailed?.("copy-2", "file_copy", "Job execution failed: um.txt: no space left");
 			expect(alert).toHaveBeenLastCalledWith("Error", "um.txt: no space left");
 		} finally {

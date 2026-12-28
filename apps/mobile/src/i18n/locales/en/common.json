@@ -518,6 +518,7 @@
 	"Remove from history": "Remove from history",
 	"Arrived": "Arrived",
 	"Did not arrive": "Did not arrive",
+	"Moved: {{moved}}. Failed: {{failed}}.": "Moved: {{moved}}. Failed: {{failed}}.",
 	"Moved or deleted": "Moved or deleted",
 	"{{arrived}} of {{count}} files arrived": "{{arrived}} of {{count}} files arrived",
 	"{{name}} and {{count}} more": "{{name}} and {{count}} more",

@@ -518,6 +518,7 @@
 	"Remove from history": "Remover do histórico",
 	"Arrived": "Chegou",
 	"Did not arrive": "Não chegou",
+	"Moved: {{moved}}. Failed: {{failed}}.": "Movidos: {{moved}}. Falharam: {{failed}}.",
 	"Moved or deleted": "Movido ou excluído",
 	"{{arrived}} of {{count}} files arrived": "{{arrived}} de {{count}} arquivos chegaram",
 	"{{name}} and {{count}} more": "{{name}} e mais {{count}}",

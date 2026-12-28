@@ -67,13 +67,14 @@ export function useFileActions() {
 					Alert.alert(t("Error"), t(HAS_TRASH ? "Could not move the item to Trash" : "Could not delete the item"));
 				}
 			}
-			if (output?.type === "FileCopy" && focused && (output.data.failed_count ?? 0) > 0) {
+			if (output?.type !== "FileCopy" && output?.type !== "FileMove") return;
+			const { failed_count: failed = 0, errors } = output.data;
+			if (focused && failed > 0) {
 				Alert.alert(
-					t("Copied: {{copied}}. Failed: {{failed}}.", {
-						copied: output.data.copied_count,
-						failed: output.data.failed_count,
-					}),
-					output.data.errors?.[0],
+					output.type === "FileCopy"
+						? t("Copied: {{copied}}. Failed: {{failed}}.", { copied: output.data.copied_count, failed })
+						: t("Moved: {{moved}}. Failed: {{failed}}.", { moved: output.data.moved_count, failed }),
+					errors?.[0],
 				);
 			}
 		},
