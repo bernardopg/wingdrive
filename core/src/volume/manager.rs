@@ -10,8 +10,8 @@ use crate::volume::{
 	error::{VolumeError, VolumeResult},
 	medium::{ClassEvidence, ClassSignal},
 	types::{
-		DiskType, TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint, VolumeInfo,
-		WingDriveVolumeId,
+		DiskType, FileSystem, TrackedVolume, Volume, VolumeDetectionConfig, VolumeFingerprint,
+		VolumeInfo, VolumeType, WingDriveVolumeId,
 	},
 	VolumeExt,
 };
@@ -848,6 +848,12 @@ impl VolumeManager {
 				let libraries = lib_mgr.get_open_libraries().await;
 				debug!("DB_MERGE: Found {} open libraries", libraries.len());
 				for library in libraries {
+					if cfg!(target_os = "macos") {
+						let db = library.db().conn();
+						if let Err(error) = identify_apfs(db, device_id, &detected_volumes).await {
+							warn!("Could not update the identity of APFS volumes: {error}");
+						}
+					}
 					debug!(
 						"DB_MERGE: Querying library {} for tracked volumes on device {}",
 						library.id(),
@@ -1213,6 +1219,36 @@ impl VolumeManager {
 			volumes.len()
 		);
 		None
+	}
+
+	/// Detects volumes again when no known volume really holds `path`.
+	///
+	/// A disk connected a moment ago is not known yet. Until it is, the longest mount point that
+	/// matches its files is the one of the boot disk, and a location added then would belong to it.
+	pub async fn detect_volume_of(&self, path: &Path) -> VolumeResult<()> {
+		let known = self.volume_for_path(path).await;
+		if known.is_some_and(|volume| on_one_device(path, &volume.mount_point)) {
+			return Ok(());
+		}
+		Self::refresh_volumes_internal(
+			self.device_id,
+			&self.volumes,
+			&self.path_cache,
+			&self.events,
+			&self.config,
+			&self.library_manager,
+		)
+		.await
+	}
+
+	/// The volume that really holds `path`, or `None` when that cannot be told.
+	pub async fn volume_holding(&self, path: &Path) -> Option<Volume> {
+		if let Err(error) = self.detect_volume_of(path).await {
+			warn!("Could not detect the volume of {}: {error}", path.display());
+		}
+		self.volume_for_path(path)
+			.await
+			.filter(|volume| on_one_device(path, &volume.mount_point))
 	}
 
 	/// Get all currently known volumes
@@ -2006,17 +2042,20 @@ impl VolumeManager {
 	) -> VolumeResult<entities::volume::Model> {
 		let db = library.db().conn();
 
-		let mut active_model: entities::volume::ActiveModel = entities::volume::Entity::find()
+		let stored = entities::volume::Entity::find()
 			.filter(entities::volume::Column::DeviceId.eq(volume.device_id))
 			.filter(entities::volume::Column::Fingerprint.eq(fingerprint.0.clone()))
 			.one(db)
 			.await
 			.map_err(|e| VolumeError::Database(e.to_string()))?
-			.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?
-			.into();
+			.ok_or_else(|| VolumeError::NotTracked(fingerprint.to_string()))?;
+		let mounted_before = stored.mount_point.clone();
+		let mut active_model: entities::volume::ActiveModel = stored.into();
 
 		active_model.last_seen_at = Set(crate::timestamp::Timestamp::now());
 		active_model.is_online = Set(volume.is_mounted);
+		// An update of the iOS app and a disk mounted elsewhere both move it.
+		active_model.mount_point = Set(Some(volume.mount_point.to_string_lossy().to_string()));
 		active_model.total_capacity = Set(Some(volume.total_capacity as i64));
 		active_model.available_capacity = Set(Some(volume.available_space as i64));
 		active_model.disk_type = Set(volume.disk_type.to_stored());
@@ -2034,6 +2073,9 @@ impl VolumeManager {
 		if model.device_id == self.device_id {
 			if let Err(e) = library.sync_model(&model, ChangeType::Update).await {
 				warn!("Failed to sync state of volume {}: {}", fingerprint, e);
+			}
+			if let Some(old) = mounted_before {
+				crate::location::relocate::follow_volume(library, &model, &old).await;
 			}
 		}
 
@@ -2521,6 +2563,53 @@ impl Drop for VolumeManager {
 	}
 }
 
+/// Gives external APFS volumes tracked by 3.19 or older, which knew them by their mount point,
+/// the identity of the disk that is mounted there now.
+async fn identify_apfs(
+	db: &sea_orm::DatabaseConnection,
+	device_id: Uuid,
+	detected: &[Volume],
+) -> Result<(), sea_orm::DbErr> {
+	use sea_orm::ConnectionTrait;
+
+	let external = detected.iter().filter(|volume| {
+		volume.file_system == FileSystem::APFS && volume.volume_type == VolumeType::External
+	});
+	for volume in external {
+		let old = VolumeFingerprint::from_primary_volume(&volume.mount_point, device_id);
+		// Another disk may have taken the mount point. Its size tells most of them apart.
+		db.execute_raw(sea_orm::Statement::from_sql_and_values(
+			sea_orm::DbBackend::Sqlite,
+			"UPDATE volumes SET fingerprint = ?1 WHERE device_id = ?2 AND fingerprint = ?3
+			 AND (total_capacity IS NULL OR total_capacity = ?4)
+			 AND NOT EXISTS (SELECT 1 FROM volumes WHERE device_id = ?2 AND fingerprint = ?1)",
+			[
+				volume.fingerprint.0.clone().into(),
+				device_id.into(),
+				old.0.into(),
+				(volume.total_capacity as i64).into(),
+			],
+		))
+		.await?;
+	}
+	Ok(())
+}
+
+/// Whether two paths are on the same filesystem. True where the system does not say, and when one
+/// of them cannot be read, since looking again would not help then.
+fn on_one_device(path: &Path, other: &Path) -> bool {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::MetadataExt;
+		if let (Ok(path), Ok(other)) = (std::fs::metadata(path), std::fs::metadata(other)) {
+			return path.dev() == other.dev();
+		}
+	}
+	#[cfg(not(unix))]
+	let _ = (path, other);
+	true
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -2551,6 +2640,78 @@ mod tests {
 			kept,
 			[Path::new("/home/ana"), Path::new("/mnt/usb2/photos")]
 		);
+	}
+
+	#[tokio::test]
+	async fn a_tracked_apfs_disk_gets_the_identity_of_its_volume() {
+		use sea_orm::ConnectionTrait;
+
+		let dir = tempfile::tempdir().unwrap();
+		let database = crate::infra::db::Database::create(&dir.path().join("library.db"))
+			.await
+			.unwrap();
+		database.migrate().await.unwrap();
+		let db = database.conn();
+		let device_id = Uuid::from_u128(1);
+		let disk = |uuid, mount_point: &str, total_capacity| {
+			let identity =
+				VolumeFingerprint::from_external_volume(Uuid::from_u128(uuid), device_id);
+			let mut disk = Volume::new(device_id, identity, "Disk".into(), mount_point.into());
+			disk.file_system = FileSystem::APFS;
+			disk.volume_type = VolumeType::External;
+			disk.total_capacity = total_capacity;
+			disk
+		};
+		let old = |mount_point: &str| {
+			VolumeFingerprint::from_primary_volume(Path::new(mount_point), device_id).0
+		};
+		db.execute_unprepared(
+			"INSERT INTO devices (id, uuid, name, slug, os, network_addresses, is_online, last_seen_at,
+				capabilities, sync_enabled, created_at, updated_at)
+			 VALUES (1, x'00000000000000000000000000000001', 'one', 'one', 'linux', '[]', 1, '2026-12-27',
+				'{}', 1, '2026-12-27', '2026-12-27')",
+		)
+		.await
+		.unwrap();
+		for (id, mount_point) in [(1, "/Volumes/Photos"), (2, "/Volumes/Backup")] {
+			db.execute_unprepared(&format!(
+				"INSERT INTO volumes (id, uuid, device_id, fingerprint, tracked_at, last_seen_at,
+					is_online, total_capacity)
+				 VALUES ({id}, randomblob(16), x'{}', '{}', '2026-12-27', '2026-12-27', 1, 100)",
+				device_id.simple(),
+				old(mount_point),
+			))
+			.await
+			.unwrap();
+		}
+
+		let photos = disk(7, "/Volumes/Photos", 100);
+		// Another disk, with another size, took the mount point of the tracked one.
+		let other = disk(8, "/Volumes/Backup", 500);
+		identify_apfs(db, device_id, &[photos.clone(), other])
+			.await
+			.unwrap();
+
+		let rows = db
+			.query_all_raw(sea_orm::Statement::from_string(
+				sea_orm::DbBackend::Sqlite,
+				"SELECT fingerprint FROM volumes ORDER BY id",
+			))
+			.await
+			.unwrap();
+		let stored: Vec<String> = rows
+			.iter()
+			.map(|row| row.try_get_by_index(0).unwrap())
+			.collect();
+		assert_eq!(stored, [photos.fingerprint.0, old("/Volumes/Backup")]);
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn a_folder_of_another_filesystem_does_not_belong_to_the_root() {
+		assert!(on_one_device(Path::new("/"), Path::new("/")));
+		assert!(!on_one_device(Path::new("/proc"), Path::new("/")));
+		assert!(on_one_device(Path::new("/no/such/folder"), Path::new("/")));
 	}
 
 	#[test]

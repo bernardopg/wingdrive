@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Modal, Pressable, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Modal, TextInput, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { LocalizedText as Text } from "../i18n/LocalizedText";
+import { Backdrop } from "./Backdrop";
 import { Button } from "./primitive";
 import { useColors } from "../theme/AppTheme";
 
@@ -31,11 +32,13 @@ export function RenameDialog({
 
 	return (
 		<Modal transparent animationType="fade" onRequestClose={onClose}>
-			<Pressable className="flex-1 bg-black/60 items-center justify-center px-6" onPress={onClose}>
-				<Pressable className="w-full bg-app-box border border-app-line rounded-2xl p-5" onPress={() => {}}>
+			<KeyboardAvoidingView behavior="padding" className="flex-1 items-center justify-center px-6">
+				<Backdrop onPress={onClose} />
+				<View className="w-full bg-app-box border border-app-line rounded-2xl p-5">
 					<Text className="text-ink text-lg font-semibold mb-4">{title}</Text>
 					<TextInput
-						value={value}
+						// Not `value`: writing it back dropped a letter of fast typing on iOS.
+						defaultValue={initialValue}
 						onChangeText={setValue}
 						autoFocus
 						selectTextOnFocus={selectUntil === undefined}
@@ -61,8 +64,8 @@ export function RenameDialog({
 							</Button>
 						</View>
 					</View>
-				</Pressable>
-			</Pressable>
+				</View>
+			</KeyboardAvoidingView>
 		</Modal>
 	);
 }

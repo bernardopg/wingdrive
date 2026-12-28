@@ -31,18 +31,18 @@ impl CoreAction for PairJoinAction {
 		let mut pairing_code = if self.code.trim().starts_with('{') {
 			// Looks like JSON (QR code)
 			crate::service::network::protocol::pairing::PairingCode::from_qr_json(&self.code)
-				.map_err(|e| ActionError::Internal(format!("Invalid QR code: {}", e)))?
+				.map_err(|e| ActionError::InvalidInput(format!("Invalid QR code: {}", e)))?
 		} else {
 			// Looks like manual word entry
 			crate::service::network::protocol::pairing::PairingCode::from_string(&self.code)
-				.map_err(|e| ActionError::Internal(format!("Invalid pairing code: {}", e)))?
+				.map_err(|e| ActionError::InvalidInput(e.to_string()))?
 		};
 
 		// If node_id provided separately, add it to enable relay fallback
 		if let Some(node_id_str) = &self.node_id {
 			let node_id: iroh::EndpointId = node_id_str
 				.parse()
-				.map_err(|e| ActionError::Internal(format!("Invalid node ID: {}", e)))?;
+				.map_err(|e| ActionError::InvalidInput(format!("Invalid node ID: {}", e)))?;
 			pairing_code = pairing_code.with_node_id(node_id);
 		}
 

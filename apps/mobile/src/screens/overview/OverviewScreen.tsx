@@ -43,7 +43,6 @@ export function OverviewScreen() {
 	const expandedOffsetY = useSharedValue(0);
 	const [showPairing, setShowPairing] = useState(false);
 	const [showLibrarySwitcher, setShowLibrarySwitcher] = useState(false);
-	const [, setSelectedLocationId] = useState<string | null>(null);
 	const { activeJobCount, hasRunningJobs } = useJobs();
 
 	// Spinning animation for jobs icon
@@ -388,6 +387,7 @@ export function OverviewScreen() {
 							icon={
 								<Text className="text-ink text-2xl leading-none">⋯</Text>
 							}
+							accessibilityLabel={t("Libraries")}
 							onPress={() => setShowLibrarySwitcher(true)}
 						/>
 					</Animated.View>
@@ -490,6 +490,7 @@ export function OverviewScreen() {
 							icon={
 								<Text className="text-ink text-2xl leading-none">⋯</Text>
 							}
+							accessibilityLabel={t("Libraries")}
 							onPress={() => setShowLibrarySwitcher(true)}
 						/>
 					</View>
@@ -550,11 +551,7 @@ export function OverviewScreen() {
 				<View className="px-4 pt-4" pointerEvents="auto">
 
 				{/* Device Panel */}
-				<DevicePanel
-					onLocationSelect={(location) =>
-						setSelectedLocationId(location?.id || null)
-					}
-				/>
+				<DevicePanel />
 
 				{/* Job Manager Panel */}
 				<JobManagerPanel />

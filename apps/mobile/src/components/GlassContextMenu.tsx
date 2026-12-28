@@ -44,6 +44,7 @@ export function GlassContextMenu({
 		<View className="py-2">
 			{items.map((item, index) => (
 				<Pressable
+					accessibilityRole="button"
 					key={index}
 					onPress={() => handleItemPress(item)}
 					className={`px-4 py-3 flex-row items-center gap-3 active:bg-app-hover ${
@@ -73,7 +74,7 @@ export function GlassContextMenu({
 				className: className,
 		  })
 		: (
-			<Pressable onPress={handleTriggerPress} className={className}>
+			<Pressable accessibilityRole="button" onPress={handleTriggerPress} className={className}>
 				{trigger}
 			</Pressable>
 		);
@@ -89,6 +90,7 @@ export function GlassContextMenu({
 				onRequestClose={() => setVisible(false)}
 			>
 				<Pressable
+					accessibilityRole="button"
 					style={StyleSheet.absoluteFill}
 					onPress={() => setVisible(false)}
 					className="bg-black/50"

@@ -38,8 +38,14 @@
 //! ```
 
 use crate::{
-	domain::addressing::WingPath, infra::job::prelude::*, ops::files::copy::job::CopyPhase,
-	service::network::core::FILE_TRANSFER_ALPN, volume::VolumeManager,
+	domain::addressing::WingPath,
+	infra::job::prelude::*,
+	ops::files::copy::job::CopyPhase,
+	service::network::{
+		core::FILE_TRANSFER_ALPN,
+		protocol::folder_tree::{inside, portable, FolderTree},
+	},
+	volume::VolumeManager,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -342,6 +348,16 @@ impl RemoteTransferStrategy {
 			.path()
 			.map(|p| p.to_string_lossy().to_string())
 			.unwrap_or_default();
+		if local_path.is_dir() {
+			return push_folder_to_device(
+				ctx,
+				local_path,
+				dest_device_id,
+				&destination_path,
+				progress_callback,
+			)
+			.await;
+		}
 		push_file_to_device(
 			ctx,
 			local_path,
@@ -362,6 +378,70 @@ impl RemoteTransferStrategy {
 		verify_checksum: bool,
 		progress_callback: Option<&ProgressCallback<'a>>,
 	) -> Result<u64> {
+		let pull = |source, destination, replace| {
+			self.pull_item(
+				ctx,
+				source,
+				destination,
+				verify_checksum,
+				replace,
+				progress_callback,
+			)
+		};
+		let (folders, files, left_out) =
+			match pull(source.clone(), destination.clone(), !verify_checksum).await? {
+				Pulled::File(bytes) => return Ok(bytes),
+				Pulled::Folder {
+					folders,
+					files,
+					left_out,
+				} => (folders, files, left_out),
+			};
+
+		let root = destination
+			.as_local_path()
+			.ok_or_else(|| anyhow::anyhow!("Destination must be local path for PULL operation"))?;
+		let below = |name: &str| {
+			inside(root, name)
+				.ok_or_else(|| anyhow::anyhow!("The other device sent an unsafe path: {name}"))
+		};
+		// For a resumed job: the folder it finds is its own.
+		if let Some(source) = source.path() {
+			ctx.save_state(&directory_marker(source, root)).await?;
+		}
+		ensure_directory(root).await?;
+		for folder in &folders {
+			ensure_directory(&below(folder)?).await?;
+		}
+		let mut total = 0;
+		for file in &files {
+			ctx.check_interrupt().await.map_err(|_| interrupted())?;
+			let target = WingPath::local(below(file)?);
+			// The conflict policy was applied to the folder. One that is merged into
+			// takes the new files, and a resumed job finds its own.
+			match pull(source.join(file), target, true).await {
+				Ok(Pulled::File(bytes)) => total += bytes,
+				Ok(Pulled::Folder { .. }) => anyhow::bail!("{file} became a folder"),
+				Err(e) => return Err(in_folder(file, e)),
+			}
+		}
+		if left_out > 0 {
+			ctx.add_non_critical_error(not_sent(left_out, root));
+		}
+		Ok(total)
+	}
+
+	/// Asks a device for one path, and writes it here when it is a file. `replace`
+	/// says whether a file that is there already goes.
+	async fn pull_item<'a>(
+		&self,
+		ctx: &JobContext<'a>,
+		source: WingPath,
+		destination: WingPath,
+		verify_checksum: bool,
+		replace: bool,
+		progress_callback: Option<&ProgressCallback<'a>>,
+	) -> Result<Pulled> {
 		let (source_device_slug, source_path) = source
 			.as_physical()
 			.ok_or_else(|| anyhow::anyhow!("Source must be a physical path for PULL operation"))?;
@@ -500,6 +580,22 @@ impl RemoteTransferStrategy {
 			} => {
 				let err_msg = error.unwrap_or_else(|| "Unknown error".to_string());
 				return Err(anyhow::anyhow!("Pull request rejected: {}", err_msg));
+			}
+			crate::service::network::protocol::file_transfer::FileTransferMessage::TransferError {
+				message,
+				..
+			} => anyhow::bail!("Pull request failed: {message}"),
+			crate::service::network::protocol::file_transfer::FileTransferMessage::FolderContents {
+				folders,
+				files,
+				left_out,
+				..
+			} => {
+				return Ok(Pulled::Folder {
+					folders,
+					files,
+					left_out,
+				})
 			}
 			_ => {
 				return Err(anyhow::anyhow!(
@@ -702,7 +798,7 @@ impl RemoteTransferStrategy {
 
 		file.flush().await?;
 		drop(file);
-		staged.publish(&final_dest_path, !verify_checksum).await?;
+		staged.publish(&final_dest_path, replace).await?;
 
 		info!(
 			"PULL transfer completed: {} bytes from device:{} to {}",
@@ -723,7 +819,7 @@ impl RemoteTransferStrategy {
 			callback(total_bytes_received, u64::MAX);
 		}
 
-		Ok(total_bytes_received)
+		Ok(Pulled::File(total_bytes_received))
 	}
 }
 
@@ -759,6 +855,71 @@ impl CopyStrategy for RemoteTransferStrategy {
 	}
 }
 
+/// What a paired device answered to a request for one of its paths.
+enum Pulled {
+	/// A file, now written here, with its size
+	File(u64),
+	/// A folder: what is in it, relative to it
+	Folder {
+		folders: Vec<String>,
+		files: Vec<String>,
+		left_out: usize,
+	},
+}
+
+/// Names the file of a folder that failed. An interruption stays what it is.
+fn in_folder(file: &str, error: anyhow::Error) -> anyhow::Error {
+	if is_interruption(&error) {
+		return error;
+	}
+	anyhow::anyhow!("{file}: {error}")
+}
+
+/// Sends a folder to `destination` on a paired device: its folders first, then
+/// every file as one transfer. Links stay here, as in a Wingdrop.
+async fn push_folder_to_device<'a>(
+	ctx: &JobContext<'a>,
+	local_path: &Path,
+	dest_device_id: uuid::Uuid,
+	destination: &str,
+	progress_callback: Option<&ProgressCallback<'a>>,
+) -> Result<u64> {
+	let tree = FolderTree::read(local_path)
+		.await
+		.map_err(|e| SourceUnreadable(e.to_string()))?;
+	// For a resumed job: the folder it finds there is its own.
+	ctx.save_state(&directory_marker(local_path, Path::new(destination)))
+		.await?;
+	super::peer::create_folders(ctx.library(), dest_device_id, destination, &tree).await?;
+
+	let mut sent = 0;
+	for file in &tree.files {
+		ctx.check_interrupt().await.map_err(|_| interrupted())?;
+		let name = portable(file);
+		sent += push_file_to_device(
+			ctx,
+			&local_path.join(file),
+			dest_device_id,
+			format!("{}/{name}", destination.trim_end_matches('/')),
+			0,
+			progress_callback,
+		)
+		.await
+		.map_err(|e| in_folder(&name, e))?;
+	}
+	if tree.left_out > 0 {
+		ctx.add_non_critical_error(not_sent(tree.left_out, local_path));
+	}
+	Ok(sent)
+}
+
+fn not_sent(count: usize, folder: &Path) -> String {
+	format!(
+		"{count} links, special files or unreadable names of {} were not sent",
+		folder.display()
+	)
+}
+
 /// The receiver answered that it does not take or keep a file, unlike a
 /// transfer that broke on the way.
 #[derive(Debug, thiserror::Error)]
@@ -767,6 +928,12 @@ pub(crate) struct ReceiverRefused {
 	pub(crate) error_type: crate::service::network::protocol::file_transfer::TransferErrorType,
 	pub(crate) message: String,
 }
+
+/// The file to send could not be read here, so trying the connection again
+/// cannot help.
+#[derive(Debug, thiserror::Error)]
+#[error("Could not read the file: {0}")]
+pub(crate) struct SourceUnreadable(pub(crate) String);
 
 /// Sends one local file to `destination_path` on a paired device, checking
 /// its hash end to end. `progress_callback` gets the bytes sent so far.
@@ -798,13 +965,14 @@ pub(crate) async fn push_file_to_device<'a>(
 		.await
 		.ok_or_else(|| anyhow::anyhow!("Networking service not available"))?;
 
-	let metadata = tokio::fs::metadata(local_path).await?;
+	let metadata = tokio::fs::metadata(local_path)
+		.await
+		.map_err(|e| SourceUnreadable(e.to_string()))?;
 	let file_size = metadata.len();
 
 	let checksum = calculate_file_checksum(local_path)
 		.await
-		.map(Some)
-		.map_err(|e| anyhow::anyhow!("Failed to calculate checksum: {}", e))?;
+		.map_err(|e| SourceUnreadable(e.to_string()))?;
 
 	info!(
 		"Initiating PUSH transfer: {} ({} bytes) -> device {}",
@@ -1408,8 +1576,9 @@ async fn verify_written_file(
 	Ok(())
 }
 
-async fn calculate_file_checksum(path: &Path) -> Result<String> {
-	crate::domain::content_identity::ContentHashGenerator::generate_content_hash(path)
+/// The content hash of a file; `None` when it is empty.
+async fn calculate_file_checksum(path: &Path) -> Result<Option<String>> {
+	crate::domain::content_identity::ContentHashGenerator::content_hash_unless_empty(path)
 		.await
 		.map_err(|e| anyhow::anyhow!("Failed to generate content hash: {}", e))
 }

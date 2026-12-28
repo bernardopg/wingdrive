@@ -101,6 +101,9 @@ export const Button: FC<ButtonProps> = ({
 }) => {
 	return (
 		<Pressable
+			accessibilityRole="button"
+			// The small sizes are about 27 points high; a finger needs 44.
+			hitSlop={8}
 			disabled={disabled ?? false}
 			className={cn(button({ variant, size, disabled }), className)}
 			{...props}

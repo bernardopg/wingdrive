@@ -56,6 +56,7 @@ function FileRow({
 
 	return (
 		<Pressable
+			accessibilityRole="button"
 			onPress={onPress}
 			onLongPress={onLongPress}
 			className="flex-row items-center px-4 py-3 border-b border-app-line active:bg-app-hover"

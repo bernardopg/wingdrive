@@ -20,7 +20,9 @@ import type {
 } from "@wingdrive/ts-client";
 import { getDeviceIcon } from "@wingdrive/ts-client";
 import { useNormalizedQuery, useLibraryAction, useWingDriveClient } from "../../../client";
+import { Backdrop } from "../../../components/Backdrop";
 import { StatusIndicator } from "../../../components/StatusIndicator";
+import { explorerPathHref } from "../../explorer/explorerRoute";
 import { useNetworkPeers, type PeerWithStatus } from "../../network/useNetworkPeers";
 import { deviceHref } from "../../network/usePeerActions";
 import { useVolumeIndexingStore } from "../../../stores";
@@ -51,15 +53,7 @@ function getDiskTypeLabel(diskType: string): string {
 	return diskType === "SSD" ? "SSD" : diskType === "HDD" ? "HDD" : diskType;
 }
 
-interface DevicePanelProps {
-	onLocationSelect?: (location: Location | null) => void;
-}
-
-export function DevicePanel({ onLocationSelect }: DevicePanelProps = {}) {
-	const [selectedLocationId, setSelectedLocationId] = useState<string | null>(
-		null
-	);
-
+export function DevicePanel() {
 	// Fetch all volumes
 	const { data: volumesData, isLoading: volumesLoading } = useNormalizedQuery({
 		query: "volumes.list",
@@ -124,15 +118,6 @@ export function DevicePanel({ onLocationSelect }: DevicePanelProps = {}) {
 						volumes={deviceVolumes}
 						jobs={deviceJobs}
 						locations={deviceLocations}
-						selectedLocationId={selectedLocationId}
-						onLocationSelect={(location) => {
-							if (location) {
-								setSelectedLocationId(location.id);
-							} else {
-								setSelectedLocationId(null);
-							}
-							onLocationSelect?.(location);
-						}}
 					/>
 				);
 			})}
@@ -179,8 +164,6 @@ interface DeviceCardProps {
 	volumes: Volume[];
 	jobs: JobListItem[];
 	locations: Location[];
-	selectedLocationId: string | null;
-	onLocationSelect?: (location: Location | null) => void;
 }
 
 function DeviceCard({
@@ -189,8 +172,6 @@ function DeviceCard({
 	volumes,
 	jobs,
 	locations,
-	selectedLocationId,
-	onLocationSelect,
 }: DeviceCardProps) {
 	const { t } = useTranslation("common");
 	const router = useRouter();
@@ -235,7 +216,7 @@ function DeviceCard({
 						)}
 						<View className="flex-1">
 							<View className="flex-row items-center gap-2">
-								<Text className="text-ink text-base font-semibold shrink">
+								<Text className="text-ink text-base font-semibold shrink" numberOfLines={1}>
 									{deviceName}
 								</Text>
 								{connection && <ConnectionBadge method={connection} />}
@@ -290,11 +271,7 @@ function DeviceCard({
 
 			{/* Locations for this device */}
 			{locations.length > 0 && (
-				<LocationsScroller
-					locations={locations}
-					selectedLocationId={selectedLocationId}
-					onLocationSelect={onLocationSelect}
-				/>
+				<LocationsScroller locations={locations} />
 			)}
 
 			{/* Volumes for this device */}
@@ -313,66 +290,30 @@ function DeviceCard({
 	);
 }
 
-interface LocationsScrollerProps {
-	locations: Location[];
-	selectedLocationId: string | null;
-	onLocationSelect?: (location: Location | null) => void;
-}
-
-function LocationsScroller({
-	locations,
-	selectedLocationId,
-	onLocationSelect,
-}: LocationsScrollerProps) {
+function LocationsScroller({ locations }: { locations: Location[] }) {
+	const router = useRouter();
 	return (
 		<View className="border-b border-app-line/30 px-3 py-3">
 			<ScrollView horizontal showsHorizontalScrollIndicator={false} className="gap-2">
-				{locations.map((location) => {
-					const isSelected = selectedLocationId === location.id;
-					return (
-						<Pressable
-							key={location.id}
-							onPress={() => {
-								if (isSelected) {
-									onLocationSelect?.(null);
-								} else {
-									onLocationSelect?.(location);
-								}
-							}}
-							className="min-w-[80px] items-center gap-2 p-1"
-						>
-							<View
-								className={`rounded-lg p-2 ${
-									isSelected ? "bg-app-box" : "bg-transparent"
-								}`}
-							>
-								<Image
-									source={LocationIcon}
-									className="w-12 h-12 opacity-80"
-									style={{ resizeMode: "contain" }}
-								/>
-							</View>
-							<View className="w-full items-center">
-								<View
-									className={`px-2 py-0.5 rounded-md ${
-										isSelected
-											? "bg-accent"
-											: "bg-transparent"
-									}`}
-								>
-									<Text
-										className={`text-xs ${
-											isSelected ? "text-accent-ink" : "text-ink"
-										}`}
-										numberOfLines={1}
-									>
-										{location.name}
-									</Text>
-								</View>
-							</View>
-						</Pressable>
-					);
-				})}
+				{locations.map((location) => (
+					<Pressable
+						key={location.id}
+						accessibilityRole="button"
+						onPress={() => router.push(explorerPathHref(location.wing_path, location.name))}
+						className="min-w-[80px] items-center gap-2 p-1 rounded-lg active:bg-app-box"
+					>
+						<View className="p-2">
+							<Image
+								source={LocationIcon}
+								className="w-12 h-12 opacity-80"
+								style={{ resizeMode: "contain" }}
+							/>
+						</View>
+						<Text className="text-xs text-ink px-2 py-0.5" numberOfLines={1}>
+							{location.name}
+						</Text>
+					</Pressable>
+				))}
 			</ScrollView>
 		</View>
 	);
@@ -470,14 +411,9 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 			animationType="fade"
 			onRequestClose={onClose}
 		>
-			<Pressable
-				className="flex-1 bg-black/50 justify-end"
-				onPress={onClose}
-			>
-				<Pressable
-					className="bg-app-dark-box rounded-t-2xl"
-					onPress={(e) => e.stopPropagation()}
-				>
+			<View className="flex-1 justify-end">
+				<Backdrop onPress={onClose} />
+				<View className="bg-app-dark-box rounded-t-2xl">
 					<View className="px-4 py-6 gap-2">
 						<Text className="text-ink text-lg font-semibold mb-2">
 							{volume.display_name || volume.name}
@@ -485,6 +421,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{!volume.is_tracked && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleTrack}
 								disabled={trackVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -501,6 +438,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{volume.is_tracked && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleUntrack}
 								disabled={untrackVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -519,6 +457,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{volume.is_mounted && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleIndex}
 								disabled={indexVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -535,6 +474,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{volume.is_mounted && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleSpeedTest}
 								disabled={speedTestVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -551,6 +491,7 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 
 						{isRemovable && volume.is_mounted && (
 							<Pressable
+								accessibilityRole="button"
 								onPress={handleEject}
 								disabled={ejectVolume.isPending}
 								className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
@@ -568,14 +509,15 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 						<View className="border-t border-app-line my-1" />
 
 						<Pressable
+							accessibilityRole="button"
 							onPress={onClose}
 							className="px-4 py-3 rounded-lg bg-app-box active:bg-app-hover"
 						>
 							<Text className="text-ink text-base text-center">Cancel</Text>
 						</Pressable>
 					</View>
-				</Pressable>
-			</Pressable>
+				</View>
+			</View>
 		</Modal>
 	);
 }
@@ -724,6 +666,9 @@ function VolumeBar({ volume }: VolumeBarProps) {
 					</View>
 
 					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={t("More actions for {{name}}", { name: t(volume.display_name || volume.name) })}
+						hitSlop={8}
 						onPress={() => setMenuVisible(true)}
 						className="px-1.5 py-1 active:bg-app-hover rounded-sm self-start"
 					>

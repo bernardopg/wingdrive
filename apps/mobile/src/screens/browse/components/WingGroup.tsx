@@ -47,6 +47,7 @@ export function WingGroupComponent({ group, items }: WingGroupProps) {
 		<View className="mb-6">
 			{/* Group Header */}
 			<Pressable
+				accessibilityRole="button"
 				onPress={handleToggle}
 				className="flex-row items-center justify-between px-4 mb-2"
 			>

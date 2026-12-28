@@ -1,13 +1,13 @@
 import { LocalizedText as Text } from "../i18n/LocalizedText";
-import React, { useState, useEffect } from "react";
-import { View, Modal, Pressable, TextInput, ScrollView, ActivityIndicator, Alert } from "react-native";
+import React, { useRef, useState, useEffect } from "react";
+import { Keyboard, KeyboardAvoidingView, View, Modal, Pressable, TextInput, ScrollView, type ScrollViewInstance, ActivityIndicator, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "./PairingCamera";
 import QRCode from "react-native-qrcode-svg";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { useCoreAction, useCoreQuery } from "../client";
 import { useTranslation } from "react-i18next";
-import { joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+import { describePairingProblem, joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
 import { useColors } from "../theme/AppTheme";
 
 interface PairingPanelProps {
@@ -27,6 +27,7 @@ export function PairingPanel({
   const [joinCode, setJoinCode] = useState("");
   const [joinNodeId, setJoinNodeId] = useState("");
   const [showScanner, setShowScanner] = useState(false);
+  const scroll = useRef<ScrollViewInstance>(null);
   const [permission, requestPermission] = useCameraPermissions();
 
   const generatePairing = useCoreAction("network.pair.generate");
@@ -48,6 +49,13 @@ export function PairingPanel({
 
     return () => clearInterval(interval);
   }, [isOpen, refetchStatus]);
+
+  // The keyboard takes half the screen, and "Join" is the last thing in the form.
+  useEffect(() => {
+    if (!isOpen || mode !== "join") return;
+    const shown = Keyboard.addListener("keyboardDidShow", () => scroll.current?.scrollToEnd());
+    return () => shown.remove();
+  }, [isOpen, mode]);
 
   const currentSession = pairingStatus?.sessions?.[0];
 
@@ -139,7 +147,7 @@ export function PairingPanel({
       transparent
       onRequestClose={handleClose}
     >
-      <View className="flex-1 bg-black/50">
+      <KeyboardAvoidingView behavior="padding" className="flex-1 bg-black/50">
         <View
           className="flex-1 bg-app-box rounded-t-3xl overflow-hidden"
           style={{ marginTop: insets.top + 40 }}
@@ -156,6 +164,9 @@ export function PairingPanel({
                 </Text>
               </View>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("Close")}
+                hitSlop={8}
                 onPress={handleClose}
                 className="p-2 active:bg-app-hover rounded-lg"
               >
@@ -167,6 +178,8 @@ export function PairingPanel({
           {/* Mode Tabs */}
           <View className="flex-row border-b border-app-line">
             <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: mode === "generate" }}
               onPress={() => switchMode("generate")}
               className={`flex-1 px-6 py-3 ${
                 mode === "generate" ? "border-b-2 border-accent" : ""
@@ -181,6 +194,8 @@ export function PairingPanel({
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: mode === "join" }}
               onPress={() => switchMode("join")}
               className={`flex-1 px-6 py-3 ${
                 mode === "join" ? "border-b-2 border-accent" : ""
@@ -198,7 +213,9 @@ export function PairingPanel({
 
           {/* Content */}
           <ScrollView
+            ref={scroll}
             className="flex-1"
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               padding: 24,
               paddingBottom: insets.bottom + 24,
@@ -249,7 +266,7 @@ export function PairingPanel({
             )}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -261,6 +278,7 @@ function GenerateMode({
   onCancel,
   onCopyCode,
 }: any) {
+  const { t } = useTranslation("common");
   const colors = useColors();
   const hasCode = generatePairing.data?.code;
   const isLoading = generatePairing.isPending;
@@ -286,6 +304,7 @@ function GenerateMode({
 
           {/* Generate Button */}
           <Pressable
+            accessibilityRole="button"
             onPress={onGenerate}
             disabled={isLoading}
             className={`flex-row items-center justify-center gap-2 px-4 py-3 rounded-lg ${
@@ -321,6 +340,7 @@ function GenerateMode({
               </Text>
             </View>
             <Pressable
+              accessibilityRole="button"
               onPress={onCopyCode}
               className="mt-2 p-2 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
             >
@@ -348,6 +368,7 @@ function GenerateMode({
 
           {/* Cancel Button */}
           <Pressable
+            accessibilityRole="button"
             onPress={onCancel}
             className="px-4 py-2.5 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
           >
@@ -367,7 +388,7 @@ function GenerateMode({
               Failed to generate code
             </Text>
             <Text className="text-xs text-ink-dull mt-0.5">
-              {String(generatePairing.error)}
+              {describePairingProblem(generatePairing.error, t)}
             </Text>
           </View>
         </View>
@@ -411,6 +432,8 @@ function JoinMode({
 
       {/* QR Scanner Button */}
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("Scan QR Code")}
         onPress={onOpenScanner}
         disabled={isLoading || !!state}
         className={`flex-row items-center justify-center gap-2 px-4 py-3 rounded-lg border-2 border-dashed ${
@@ -443,6 +466,10 @@ function JoinMode({
         <TextInput
           value={joinCode}
           onChangeText={setJoinCode}
+          // The words are English, and a keyboard in another language would correct them.
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
           placeholder={t("brave-lion-sunset-river-eagle-mountain...")}
           placeholderTextColor={colors.ink.faint}
           editable={!isLoading && !state}
@@ -464,6 +491,9 @@ function JoinMode({
         <TextInput
           value={joinNodeId}
           onChangeText={setJoinNodeId}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
           placeholder={t("For cross-network pairing")}
           placeholderTextColor={colors.ink.faint}
           editable={!isLoading && !state}
@@ -475,7 +505,7 @@ function JoinMode({
       {failure && (
         <View className="p-3 bg-status-error/10 rounded-lg border border-status-error/30">
           <Text className="text-sm text-status-error">
-            {t("Pairing failed: {{reason}}", { reason: failure })}
+            {t("Pairing failed: {{reason}}", { reason: describePairingProblem(failure, t) })}
           </Text>
         </View>
       )}
@@ -500,6 +530,7 @@ function JoinMode({
       <View className="flex-row gap-3">
         {state ? (
           <Pressable
+            accessibilityRole="button"
             onPress={onCancel}
             className="flex-1 px-4 py-2.5 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
           >
@@ -510,6 +541,7 @@ function JoinMode({
         ) : (
           <>
             <Pressable
+              accessibilityRole="button"
               onPress={onCancel}
               className="px-6 py-2.5 bg-app-box border border-app-line rounded-lg active:bg-app-hover"
             >
@@ -518,6 +550,7 @@ function JoinMode({
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
               onPress={onJoin}
               disabled={isLoading || !joinCode.trim()}
               className={`flex-1 flex-row items-center justify-center gap-2 px-4 py-2.5 rounded-lg ${
@@ -544,7 +577,7 @@ function JoinMode({
               Failed to join
             </Text>
             <Text className="text-xs text-ink-dull mt-0.5">
-              {String(joinPairing.error)}
+              {describePairingProblem(joinPairing.error, t)}
             </Text>
           </View>
         </View>
@@ -590,6 +623,9 @@ function ScannerMode({
       </CameraView>
 
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("Close")}
+        hitSlop={8}
         onPress={onClose}
         className="absolute top-4 right-4 p-3 bg-black/50 rounded-full"
       >

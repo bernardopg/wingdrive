@@ -1,6 +1,6 @@
 import { LocalizedText as Text } from "../i18n/LocalizedText";
 import React, { useRef, useState } from "react";
-import { View, Modal, Pressable, ScrollView, TextInput, Alert, ActivityIndicator } from "react-native";
+import { KeyboardAvoidingView, View, Modal, Pressable, ScrollView, TextInput, Alert, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCoreQuery, useCoreAction, useWingDriveClient } from "../client";
 import { useTranslation } from "react-i18next";
@@ -32,6 +32,11 @@ export function LibrarySwitcherPanel({
 	const { data: libraries, error, refetch } = useCoreQuery("libraries.list", {
 		include_stats: false,
 	});
+
+	// The core lists libraries in no fixed order. Two of the same name keep their order by id.
+	const sorted = [...(Array.isArray(libraries) ? libraries : [])].sort(
+		(a, b) => displayName(a.name, t).localeCompare(displayName(b.name, t)) || a.id.localeCompare(b.id),
+	);
 
 	const createLibrary = useCoreAction("libraries.create");
 	const deleteLibrary = useCoreAction("libraries.delete");
@@ -79,14 +84,12 @@ export function LibrarySwitcherPanel({
 					style: "destructive",
 					onPress: async () => {
 						try {
-							await deleteLibrary.mutateAsync({ library_id: libraryId, delete_data: false });
+							await deleteLibrary.mutateAsync({ library_id: libraryId, delete_data: true });
 							refetch();
 
 							// If deleted library was selected, switch to first available
 							if (libraryId === currentLibraryId) {
-								const remaining = (libraries || []).filter(
-									(lib) => lib.id !== libraryId
-								);
+								const remaining = sorted.filter((lib) => lib.id !== libraryId);
 								if (remaining.length > 0) {
 									handleSelectLibrary(remaining[0].id);
 								} else {
@@ -112,7 +115,7 @@ export function LibrarySwitcherPanel({
 			transparent
 			onRequestClose={onClose}
 		>
-			<View className="flex-1 bg-black/50">
+			<KeyboardAvoidingView behavior="padding" className="flex-1 bg-black/50">
 				<View
 					className="flex-1 bg-app-box rounded-t-3xl overflow-hidden"
 					style={{ marginTop: insets.top + 40 }}
@@ -129,6 +132,9 @@ export function LibrarySwitcherPanel({
 								</Text>
 							</View>
 							<Pressable
+								accessibilityRole="button"
+								accessibilityLabel={t("Close")}
+								hitSlop={8}
 								onPress={onClose}
 								className="p-2 active:bg-app-hover rounded-lg"
 							>
@@ -140,6 +146,7 @@ export function LibrarySwitcherPanel({
 					{/* Content */}
 					<ScrollView
 						className="flex-1"
+						keyboardShouldPersistTaps="handled"
 						contentContainerStyle={{
 							padding: 16,
 							paddingBottom: insets.bottom + 16,
@@ -148,70 +155,56 @@ export function LibrarySwitcherPanel({
 						{error && <QueryError error={error} onRetry={() => void refetch()} />}
 						{/* Libraries List */}
 						<View className="gap-2 mb-4">
-							{libraries &&
-								Array.isArray(libraries) &&
-								libraries.map((lib) => (
-									<View
-										key={lib.id}
-										className={`p-4 rounded-lg border ${
-											currentLibraryId === lib.id
-												? "bg-accent/10 border-accent/30"
-												: "bg-app-dark-box border-app-line"
-										}`}
+							{sorted.map((lib) => (
+								<View
+									key={lib.id}
+									className={`flex-row items-center p-4 rounded-lg border ${
+										currentLibraryId === lib.id
+											? "bg-accent/10 border-accent/30"
+											: "bg-app-dark-box border-app-line"
+									}`}
+								>
+									<Pressable
+										accessibilityRole="button"
+										onPress={() => handleSelectLibrary(lib.id)}
+										className="flex-1"
 									>
-										<Pressable
-											onPress={() =>
-												handleSelectLibrary(lib.id)
-											}
-											className="flex-1"
+										<Text
+											className={`font-semibold text-base ${
+												currentLibraryId === lib.id ? "text-link" : "text-ink"
+											}`}
 										>
-											<View className="flex-row items-center justify-between">
-												<View className="flex-1">
-													<Text
-														className={`font-semibold text-base ${
-															currentLibraryId ===
-															lib.id
-																? "text-link"
-																: "text-ink"
-														}`}
-													>
-														{displayName(lib.name, t)}
-													</Text>
-													{/* A library shared from another device can carry the same name as a local one. */}
-													<Text className="text-xs text-ink-faint mt-0.5">
-														{lib.id.slice(0, 8)}
-													</Text>
-													{currentLibraryId ===
-														lib.id && (
-														<Text className="text-xs text-link mt-1">
-															✓ Currently active
-														</Text>
-													)}
-												</View>
-												{currentLibraryId !== lib.id && (
-													<Pressable
-														onPress={() =>
-															handleDeleteLibrary(
-																lib.id,
-																lib.name
-															)
-														}
-														className="p-2 active:bg-app-hover rounded-lg ml-2"
-													>
-														<Text className="text-status-error text-lg">
-															🗑
-														</Text>
-													</Pressable>
-												)}
-											</View>
+											{displayName(lib.name, t)}
+										</Text>
+										{/* A library shared from another device can carry the same name as a local one. */}
+										<Text className="text-xs text-ink-faint mt-0.5">
+											{lib.id.slice(0, 8)}
+										</Text>
+										{currentLibraryId === lib.id && (
+											<Text className="text-xs text-link mt-1">
+												✓ Currently active
+											</Text>
+										)}
+									</Pressable>
+									{/* Beside the row, not in it: iOS hides what is inside a button from VoiceOver. */}
+									{currentLibraryId !== lib.id && (
+										<Pressable
+											accessibilityRole="button"
+											accessibilityLabel={t("Delete {{name}}", { name: displayName(lib.name, t) })}
+											onPress={() => handleDeleteLibrary(lib.id, lib.name)}
+											className="p-2 active:bg-app-hover rounded-lg ml-2"
+										>
+											<Text className="text-status-error text-lg">🗑</Text>
 										</Pressable>
-									</View>
-								))}
+									)}
+								</View>
+							))}
 						</View>
 
 						{/* Create Library Section */}
 						{!showCreateForm ? (
 							<Pressable
+								accessibilityRole="button"
 								onPress={() => setShowCreateForm(true)}
 								className="flex-row items-center justify-center gap-2 p-4 border-2 border-dashed border-accent rounded-lg bg-accent/5 active:bg-accent/10"
 							>
@@ -227,7 +220,7 @@ export function LibrarySwitcherPanel({
 										Library Name
 									</Text>
 									<TextInput
-										value={newLibraryName}
+										defaultValue={newLibraryName}
 										onChangeText={setNewLibraryName}
 										placeholder={t("My Photos")}
 										placeholderTextColor={colors.ink.faint}
@@ -238,6 +231,7 @@ export function LibrarySwitcherPanel({
 
 								<View className="flex-row gap-3">
 									<Pressable
+										accessibilityRole="button"
 										onPress={() => {
 											setShowCreateForm(false);
 											setNewLibraryName("");
@@ -249,6 +243,7 @@ export function LibrarySwitcherPanel({
 										</Text>
 									</Pressable>
 									<Pressable
+										accessibilityRole="button"
 										onPress={handleCreateLibrary}
 										disabled={
 											!newLibraryName.trim() ||
@@ -278,7 +273,7 @@ export function LibrarySwitcherPanel({
 						)}
 					</ScrollView>
 				</View>
-			</View>
+			</KeyboardAvoidingView>
 		</Modal>
 	);
 }

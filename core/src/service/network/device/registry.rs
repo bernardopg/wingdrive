@@ -247,6 +247,12 @@ impl DeviceRegistry {
 			return;
 		}
 		self.receiving = receiving;
+		self.describe_again();
+	}
+
+	/// Sends this device's description to every connected peer once more, after
+	/// its name or anything else in it changed. The others get it when they connect.
+	pub fn describe_again(&self) {
 		for (device_id, state) in &self.devices {
 			if matches!(state, DeviceState::Connected { .. }) {
 				self.notify(PeerNotice::Connected(*device_id));
@@ -1475,6 +1481,21 @@ pub(crate) mod tests {
 				.await,
 			Err(NetworkingError::DeviceNotFound(_))
 		));
+	}
+
+	#[tokio::test]
+	async fn a_new_name_reaches_the_peers_that_are_connected() {
+		let (mut registry, _dir) = test_registry();
+		let (phone, node_id) = pair_stale_phone(&mut registry).await;
+		let (notifier, mut notices) = tokio::sync::mpsc::unbounded_channel();
+		registry.set_peer_notifier(notifier);
+		registry.describe_again();
+		assert!(notices.try_recv().is_err(), "an absent peer hears it later");
+
+		registry.set_device_connected(phone, node_id).await.unwrap();
+		while notices.try_recv().is_ok() {}
+		registry.describe_again();
+		assert_eq!(notices.try_recv().unwrap(), PeerNotice::Connected(phone));
 	}
 
 	#[tokio::test]

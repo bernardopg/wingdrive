@@ -116,7 +116,7 @@ async fn a_copy_job_refuses_unavailable_content_without_creating_a_destination()
 
 #[tokio::test]
 async fn an_offline_remote_copy_does_not_read_a_matching_local_path() -> Result<()> {
-	use wing_core::{infra::job::output::JobOutput, ops::files::copy::FileCopyJob};
+	use wing_core::ops::files::copy::FileCopyJob;
 
 	let harness = IndexingHarnessBuilder::new("copy_offline_peer")
 		.disable_watcher()
@@ -139,19 +139,13 @@ async fn an_offline_remote_copy_does_not_read_a_matching_local_path() -> Result<
 			WingPath::local(&destination),
 		))
 		.await?;
-	let JobOutput::FileCopy {
-		copied_count,
-		failed_count,
-		errors,
-		..
-	} = tokio::time::timeout(std::time::Duration::from_secs(30), job.wait()).await??
-	else {
-		anyhow::bail!("unexpected copy job output");
-	};
-	assert_eq!((copied_count, failed_count), (0, 1));
+	let error = tokio::time::timeout(std::time::Duration::from_secs(30), job.wait())
+		.await?
+		.unwrap_err()
+		.to_string();
 	assert!(
-		errors[0].contains("Networking service not available"),
-		"{errors:?}"
+		error.contains("Networking service not available"),
+		"{error}"
 	);
 	assert!(!destination.exists());
 	assert_eq!(tokio::fs::read(same_path).await?, b"local document");

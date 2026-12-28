@@ -1,5 +1,6 @@
 //! File transfer protocol for cross-device file operations
 
+use super::folder_tree::{self, portable, FolderTree};
 use super::staged_receive::{self, StagedReceive};
 use crate::service::network::utils::logging::NetworkLogger;
 use crate::service::network::{NetworkingError, Result};
@@ -227,6 +228,32 @@ pub enum FileTransferMessage {
 	DigestResponse {
 		sha256: Option<String>,
 	},
+	/// Makes the folders of a copied folder, before its files arrive (PUSH)
+	CreateFolders {
+		root: String,
+		/// Relative to `root`, with `/`, each after the one that holds it
+		folders: Vec<String>,
+	},
+	CreateFoldersResponse {
+		error: Option<String>,
+	},
+	/// Which of these destinations exist, so that a copy does not replace one unasked
+	TargetsRequest {
+		paths: Vec<String>,
+	},
+	TargetsResponse {
+		taken: Vec<bool>,
+	},
+	/// Answers a `PullRequest` for a folder. The requester pulls each file.
+	FolderContents {
+		transfer_id: Uuid,
+		/// Relative to the folder, with `/`, each after the one that holds it
+		folders: Vec<String>,
+		files: Vec<String>,
+		/// Links, special files and names that are not valid UTF-8, which are not sent
+		#[serde(default)]
+		left_out: usize,
+	},
 }
 
 /// Types of transfer errors
@@ -371,6 +398,24 @@ impl FileTransferProtocolHandler {
 			}
 			FileTransferMessage::DigestRequest { .. } => "DigestRequest".into(),
 			FileTransferMessage::DigestResponse { .. } => "DigestResponse".into(),
+			FileTransferMessage::CreateFolders { root, folders } => {
+				format!(
+					"CreateFolders {{ root: \"{root}\", folders: {} }}",
+					folders.len()
+				)
+			}
+			FileTransferMessage::CreateFoldersResponse { error } => {
+				format!("CreateFoldersResponse {{ error: {error:?} }}")
+			}
+			FileTransferMessage::TargetsRequest { paths } => {
+				format!("TargetsRequest {{ paths: {} }}", paths.len())
+			}
+			FileTransferMessage::TargetsResponse { .. } => "TargetsResponse".into(),
+			FileTransferMessage::FolderContents { folders, files, .. } => format!(
+				"FolderContents {{ folders: {}, files: {} }}",
+				folders.len(),
+				files.len()
+			),
 		}
 	}
 
@@ -688,6 +733,60 @@ impl FileTransferProtocolHandler {
 			.map(|peer| peer.device_id)
 	}
 
+	/// Writes one message as the answer on a stream.
+	async fn answer(
+		send: &mut (dyn tokio::io::AsyncWrite + Send + Unpin),
+		message: &FileTransferMessage,
+	) -> Result<()> {
+		use tokio::io::AsyncWriteExt;
+
+		let failed = |e: &dyn std::fmt::Display| {
+			NetworkingError::Protocol(format!("Failed to write the answer: {e}"))
+		};
+		let message = rmp_serde::to_vec(message).map_err(|e| failed(&e))?;
+		send.write_u8(0).await.map_err(|e| failed(&e))?;
+		send.write_u32(message.len() as u32)
+			.await
+			.map_err(|e| failed(&e))?;
+		send.write_all(&message).await.map_err(|e| failed(&e))?;
+		send.flush().await.map_err(|e| failed(&e))
+	}
+
+	/// Makes `root` and `folders` below it for a folder that a paired device
+	/// copies here. Folders that exist stay as they are.
+	async fn create_folders(&self, root: &Path, folders: &[String]) -> Result<()> {
+		let refused = |path: &Path| {
+			NetworkingError::Protocol(format!("Destination path not allowed: {}", path.display()))
+		};
+		let make = |path: PathBuf| async move {
+			match tokio::fs::create_dir(&path).await {
+				Err(e) if !path.is_dir() => Err(NetworkingError::file_system_error(format!(
+					"Could not make the folder {}: {e}",
+					path.display()
+				))),
+				_ => Ok(()),
+			}
+		};
+		if !self.is_path_allowed(root).await {
+			return Err(refused(root));
+		}
+		make(root.to_path_buf()).await?;
+		let real_root = root.canonicalize().map_err(|_| refused(root))?;
+		for relative in folders {
+			let folder = folder_tree::inside(root, relative).ok_or_else(|| refused(root))?;
+			// A link that is already there may lead out of the folder.
+			let stays = folder
+				.parent()
+				.and_then(|parent| parent.canonicalize().ok())
+				.is_some_and(|parent| parent.starts_with(&real_root));
+			if !stays {
+				return Err(refused(&folder));
+			}
+			make(folder).await?;
+		}
+		Ok(())
+	}
+
 	/// Check if a path is within one of the allowed paths.
 	/// Uses canonicalization to prevent traversal attacks.
 	async fn is_path_allowed(&self, path: &std::path::Path) -> bool {
@@ -866,7 +965,7 @@ impl FileTransferProtocolHandler {
 			modified: metadata.modified().ok(),
 			is_directory: metadata.is_dir(),
 			checksum: if self.config.verify_checksums {
-				Some(self.calculate_file_checksum(&file_path).await?)
+				self.calculate_file_checksum(&file_path).await?
 			} else {
 				None
 			},
@@ -931,9 +1030,9 @@ impl FileTransferProtocolHandler {
 		}
 	}
 
-	/// Calculate file checksum using ContentHashGenerator
-	async fn calculate_file_checksum(&self, path: &PathBuf) -> Result<String> {
-		crate::domain::content_identity::ContentHashGenerator::generate_content_hash(path)
+	/// The content hash of a file; `None` when it is empty
+	async fn calculate_file_checksum(&self, path: &Path) -> Result<Option<String>> {
+		crate::domain::content_identity::ContentHashGenerator::content_hash_unless_empty(path)
 			.await
 			.map_err(|e| {
 				NetworkingError::file_system_error(format!(
@@ -1565,6 +1664,22 @@ impl FileTransferProtocolHandler {
 			))
 			.await;
 
+		if let Ok(folder) = source_path.canonicalize() {
+			if folder.is_dir() && self.may_leave(&folder).await.is_ok() {
+				let tree = FolderTree::read(&folder).await.map_err(|e| {
+					NetworkingError::file_system_error(format!("Could not read the folder {e}"))
+				})?;
+				let names = |paths: &[PathBuf]| paths.iter().map(|p| portable(p)).collect();
+				let contents = FileTransferMessage::FolderContents {
+					transfer_id,
+					folders: names(&tree.folders),
+					files: names(&tree.files),
+					left_out: tree.left_out,
+				};
+				return Self::answer(send, &contents).await;
+			}
+		}
+
 		// Security validation
 		if let Err(reason) = self.validate_path_access(&source_path, requested_by).await {
 			self.logger
@@ -1611,7 +1726,11 @@ impl FileTransferProtocolHandler {
 		let file_size = metadata.len();
 
 		// Calculate checksum
-		let checksum = self.calculate_file_checksum(&source_path).await.ok();
+		let checksum = self
+			.calculate_file_checksum(&source_path)
+			.await
+			.ok()
+			.flatten();
 
 		let file_metadata = FileMetadata {
 			name: source_path
@@ -2103,21 +2222,48 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 									self.logger
 										.error(&format!("Failed to handle PULL request: {}", e))
 										.await;
+									// Without an answer the other device would wait forever.
+									let failure = FileTransferMessage::TransferError {
+										transfer_id,
+										error_type: TransferErrorType::FileSystemError,
+										message: e.to_string(),
+										recoverable: false,
+									};
+									let _ = Self::answer(&mut *send, &failure).await;
 								}
 							}
 							FileTransferMessage::DigestRequest { source_path } => {
 								let response = FileTransferMessage::DigestResponse {
 									sha256: self.digest_for_peer(device_id, &source_path).await,
 								};
-								if let Ok(response) = rmp_serde::to_vec(&response) {
-									let _ = async {
-										send.write_u8(0).await?;
-										send.write_u32(response.len() as u32).await?;
-										send.write_all(&response).await?;
-										send.flush().await
-									}
-									.await;
+								let _ = Self::answer(&mut *send, &response).await;
+								break;
+							}
+							FileTransferMessage::CreateFolders { root, folders } => {
+								let error = self
+									.create_folders(Path::new(&root), &folders)
+									.await
+									.err()
+									.map(|e| e.to_string());
+								if let Some(error) = &error {
+									tracing::warn!(%device_id, %root, %error, "Could not make the folders of a copy");
 								}
+								let response = FileTransferMessage::CreateFoldersResponse { error };
+								let _ = Self::answer(&mut *send, &response).await;
+								break;
+							}
+							FileTransferMessage::TargetsRequest { paths } => {
+								let mut taken = Vec::with_capacity(paths.len());
+								for path in &paths {
+									let path = Path::new(path);
+									// Only about places where this device may write.
+									taken.push(
+										tokio::fs::symlink_metadata(path).await.is_ok()
+											&& self.is_path_allowed(path).await,
+									);
+								}
+								let response = FileTransferMessage::TargetsResponse { taken };
+								let _ = Self::answer(&mut *send, &response).await;
 								break;
 							}
 							_ => {

@@ -236,7 +236,11 @@ fn tracked_volume_needs_update(
 	}
 	tracked.device_id == device_id
 		&& detected.is_mounted
-		&& (tracked.physical_disk != detected.physical_disk
+		&& (tracked
+			.mount_point
+			.as_deref()
+			.is_some_and(|stored| std::path::Path::new(stored) != detected.mount_point)
+			|| tracked.physical_disk != detected.physical_disk
 			|| tracked.class_evidence != detected.class_evidence
 			|| now
 				.signed_duration_since(tracked.last_seen_at)
@@ -408,6 +412,13 @@ mod tests {
 			Some("disk-a"),
 			fresh
 		));
+
+		// The same disk came back somewhere else.
+		let mut moved = volume.clone();
+		moved.mount_point = Some("/mnt/usb".into());
+		assert!(!needs(&moved, true, None, fresh));
+		moved.mount_point = Some("/mnt/usb1".into());
+		assert!(needs(&moved, true, None, fresh));
 
 		// So is another reason for its class.
 		let mut measured = detected(true, None);

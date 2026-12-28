@@ -84,6 +84,19 @@ FileTransferMessage::TransferRequest {
 
 Network transfers report progress through the same callback system as local copies, giving you consistent UI feedback across all operation types.
 
+**Folders.** The protocol moves one file per transfer, so a folder goes in two steps:
+
+- To another device: `CreateFolders` makes the folder and everything below it, empty folders included. Each file follows as its own transfer.
+- From another device: a `PullRequest` for a folder is answered with `FolderContents`, the list of its folders and files. The requester then pulls each file.
+
+Links and special files stay behind, as in a Wingdrop, and the job lists how many. So do names that are not valid UTF-8, which only exist on Linux.
+
+**Existing files.** Before it writes, a copy sends `TargetsRequest` and learns which destinations exist. The conflict policy then works as on this device: `Ask` keeps the file and reports the item as failed, and `AutoModifyName` asks for the first free name. The other device only answers about places where the sender may write. When it does not answer within 10 seconds, the item fails, unless the policy is to overwrite.
+
+**Moves.** The source on this device is deleted after the receiver confirmed every file, and only when the source is still what was sent. It stays when it holds links that were not sent, when two names in it differ only in case, when it changed in between, and when it is on the other device. The item then counts as failed, with the reason.
+
+A device with WingDrive 3.19 or older refuses folders and cannot be asked about existing files, so a copy to it replaces a file of the same name.
+
 ## Copy Method Selection
 
 The router uses this logic to pick strategies:
@@ -148,6 +161,8 @@ The job reports progress through five phases:
 ## Error Handling
 
 Copy operations collect errors in a `failed_copies` vector rather than stopping execution. This lets you see which files succeeded and which failed in a single job run.
+
+A job that copied nothing and skipped nothing ends as `Failed`, with the reason of the first item. A job that copied a part ends as `Completed`, with the failed items in its output. `wing job info <id>` prints the reason.
 
 For move operations, if the copy succeeds but source deletion fails, the operation logs the error but doesn't mark the file as failed. The file exists at the destination, which is the primary goal of the operation.
 

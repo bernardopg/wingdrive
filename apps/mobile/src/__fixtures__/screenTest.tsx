@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, mock } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, useEffect, useRef, type MouseEvent, type ReactNode, type Ref } from "react";
+import { act, createContext, useContext, useEffect, useRef, type MouseEvent, type ReactNode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AlertButton, AppStateStatus } from "react-native";
@@ -32,6 +32,10 @@ export function Text({ children, className }: NativeProps) {
 	return <span className={className}>{children}</span>;
 }
 
+const InsidePressable = createContext(false);
+/** A list above a field, also one behind the dialog that holds it, keeps the first tap to close the keyboard. */
+const TakesTaps = createContext(false);
+
 function Pressable({ children, className, disabled, onPress, onLongPress, accessibilityLabel, accessibilityState }: Omit<NativeProps, "children"> & {
 	children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
 	disabled?: boolean;
@@ -39,6 +43,7 @@ function Pressable({ children, className, disabled, onPress, onLongPress, access
 	onLongPress?: () => void;
 	accessibilityState?: { checked?: boolean };
 }) {
+	if (useContext(InsidePressable)) throw new Error("VoiceOver cannot reach a Pressable inside another one");
 	return (
 		<div
 			role="button"
@@ -56,22 +61,26 @@ function Pressable({ children, className, disabled, onPress, onLongPress, access
 				if (!disabled) onPress?.(event);
 			}}
 		>
-			{typeof children === "function" ? children({ pressed: false }) : children}
+			<InsidePressable.Provider value>
+				{typeof children === "function" ? children({ pressed: false }) : children}
+			</InsidePressable.Provider>
 		</div>
 	);
 }
 
-function TextInput({ ref, value, placeholder, editable, onChangeText }: {
+function TextInput({ ref, value, defaultValue, placeholder, editable, onChangeText }: {
 	ref?: Ref<HTMLInputElement>;
 	value?: string;
+	defaultValue?: string;
 	placeholder?: string;
 	editable?: boolean;
 	onChangeText?: (text: string) => void;
 }) {
+	if (useContext(TakesTaps) && editable !== false) throw new Error("A ScrollView above a TextInput needs keyboardShouldPersistTaps");
 	return (
 		<input
 			ref={ref}
-			value={value ?? ""}
+			{...(value === undefined ? { defaultValue } : { value })}
 			placeholder={placeholder}
 			disabled={editable === false}
 			onInput={(event) => onChangeText?.(event.currentTarget.value)}
@@ -111,8 +120,16 @@ function FlatList<T>({ data, keyExtractor, renderItem, ListEmptyComponent, onRef
 	</div>;
 }
 
-function ScrollView({ children, refreshControl }: NativeProps & { refreshControl?: ReactNode }) {
-	return <div>{refreshControl}{children}</div>;
+function ScrollView({ children, refreshControl, keyboardShouldPersistTaps }: NativeProps & {
+	refreshControl?: ReactNode;
+	keyboardShouldPersistTaps?: "always" | "handled" | "never";
+}) {
+	const taken = useContext(TakesTaps) || !keyboardShouldPersistTaps || keyboardShouldPersistTaps === "never";
+	return (
+		<TakesTaps.Provider value={taken}>
+			<div>{refreshControl}{children}</div>
+		</TakesTaps.Provider>
+	);
 }
 export const announce = mock<(message: string) => void>();
 /** The mode that the phone is in, for the system theme. */
@@ -160,11 +177,13 @@ mock.module("react-native", () => ({
 	},
 	Linking: { openURL, openSettings },
 	PermissionsAndroid: { request: permission, PERMISSIONS: { POST_NOTIFICATIONS: "android.permission.POST_NOTIFICATIONS" } },
+	KeyboardAvoidingView: View,
+	Keyboard: { addListener: () => ({ remove: () => {} }) },
 	Modal: ({ visible = true, children }: NativeProps & { visible?: boolean }) =>
 		visible ? <div role="dialog">{children}</div> : null,
 	Alert: { alert },
 	Platform: platform,
-	StyleSheet: { create: <T,>(styles: T) => styles, absoluteFillObject: {} },
+	StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: {}, absoluteFillObject: {} },
 	Dimensions: { get: () => ({ width: 400, height: 800 }) },
 }));
 
@@ -242,8 +261,8 @@ mock.module("@react-native-community/slider", () => ({ default: () => null }));
 mock.module("@dev-plugins/react-query", () => ({ useReactQueryDevTools: () => {} }));
 const iconNames = [
 	"ArrowLeft", "ArrowSquareOut", "ArrowsClockwise", "ArrowsLeftRight", "CaretDown", "CaretRight", "CheckCircle", "Clock", "Copy",
-	"DeviceMobile", "DotsThreeVertical", "FolderOpen", "FolderPlus", "Folders", "FunnelSimple", "HardDrive", "Heart",
-	"Info", "LinkBreak", "List", "MagnifyingGlass", "MapPin", "MinusCircle", "PaperPlaneTilt", "PencilSimple",
+	"Desktop", "DeviceMobile", "DotsThreeVertical", "FolderOpen", "FolderPlus", "Folders", "FunnelSimple", "HardDrive", "HardDrives", "Heart",
+	"Info", "Laptop", "LinkBreak", "List", "MagnifyingGlass", "MapPin", "MinusCircle", "PaperPlaneTilt", "PencilSimple",
 	"ShareNetwork", "Tag", "Trash", "Warning", "WarningOctagon", "X",
 ];
 mock.module("phosphor-react-native", () => ({

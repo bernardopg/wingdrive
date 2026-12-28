@@ -16,6 +16,7 @@ use crate::{
 		},
 		job::{handle::JobHandle, types::JobPriority},
 	},
+	library::Library,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -362,7 +363,7 @@ impl LibraryAction for FileCopyAction {
 		// Check for file conflicts if overwrite is not enabled AND on_conflict is not already set
 		// If on_conflict is set, the user has already made their choice (via UI or CLI)
 		if !self.options.overwrite && self.on_conflict.is_none() {
-			let conflicts = self.check_for_conflicts_detailed().await?;
+			let conflicts = self.check_for_conflicts_detailed(library).await?;
 
 			if !conflicts.is_empty() {
 				let metadata = json!({
@@ -521,12 +522,15 @@ impl FileCopyAction {
 	}
 
 	/// Check for all file conflicts and return list of conflicting (source, destination) pairs
-	async fn check_for_conflicts_detailed(&self) -> Result<Vec<(PathBuf, PathBuf)>, ActionError> {
+	async fn check_for_conflicts_detailed(
+		&self,
+		library: &Library,
+	) -> Result<Vec<(PathBuf, PathBuf)>, ActionError> {
 		let mut conflicts = Vec::new();
 
 		let dest_path = match self.destination.as_local_path() {
 			Some(p) => p,
-			None => return Ok(conflicts), // Non-local destinations don't have conflicts yet
+			None => return Ok(self.conflicts_on_another_device(library).await),
 		};
 
 		// Check if destination is a directory
@@ -556,10 +560,31 @@ impl FileCopyAction {
 		Ok(conflicts)
 	}
 
-	/// Check if any destination files would cause conflicts (legacy method)
-	async fn check_for_conflicts(&self) -> Result<Option<PathBuf>, ActionError> {
-		let conflicts = self.check_for_conflicts_detailed().await?;
-		Ok(conflicts.into_iter().next().map(|(_, dest)| dest))
+	/// The conflicts at a destination on a paired device, which is asked. A
+	/// cloud destination has none here.
+	async fn conflicts_on_another_device(&self, library: &Library) -> Vec<(PathBuf, PathBuf)> {
+		let Some((slug, _)) = self.destination.as_physical() else {
+			return Vec::new();
+		};
+		let count = self.sources.paths.len();
+		let mut pairs = Vec::with_capacity(count);
+		for source in &self.sources.paths {
+			let target =
+				crate::ops::files::plan::final_destination(source, &self.destination, count).await;
+			if let (Some(source), Some(target)) = (source.path(), target.path()) {
+				pairs.push((source.clone(), target.clone()));
+			}
+		}
+		let targets: Vec<&std::path::Path> = pairs.iter().map(|(_, to)| to.as_path()).collect();
+		// Without an answer nobody can be asked here, and the job then fails the item.
+		let taken = super::peer::taken(library, slug, &targets)
+			.await
+			.ok()
+			.flatten()
+			.unwrap_or_default();
+		let mut taken = taken.into_iter();
+		pairs.retain(|_| taken.next().unwrap_or(false));
+		pairs
 	}
 
 	/// Generate a unique destination path by appending a number if the original exists

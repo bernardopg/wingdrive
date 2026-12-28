@@ -1,7 +1,7 @@
 ---
 id: VOL-010
 title: "Keep a location and its disk together when a path changes"
-status: To Do
+status: In Progress
 assignee: bernardopg
 parent: VOL-000
 priority: High
@@ -24,15 +24,28 @@ Found on 2026-12-27 with 3.19.0. The stored path of a disk and the disk of a loc
 
 ## Implementation Steps
 
-- [ ] Write the mount point when it changes, and publish it to paired devices
-- [ ] Before a location is added, detect volumes again when the folder is on a device that no known volume has, and correct locations that already have the wrong volume
-- [ ] Identify an external APFS volume by its volume UUID, with a migration for the volumes that are already tracked
-- [ ] Check what else stores a path of the iOS container: locations, sidecars, thumbnails
-- [ ] Follow a disk of a location to its new mount point, or ask the user
+- [x] Write the mount point when it changes, and publish it to paired devices
+- [x] Before a location is added, detect volumes again when the folder is on a device that no known volume has, and correct locations that already have the wrong volume
+- [x] Identify an external APFS volume by its volume UUID, with a migration for the volumes that are already tracked
+- [x] Check what else stores a path of the iOS container: locations, sidecars, thumbnails
+- [x] Follow a disk of a location to its new mount point, or ask the user
 
 ## Acceptance Criteria
 
-- [ ] After an update of the iOS app, Browse shows the files of the phone, and a location added before the update still works
+- [x] After an update of the iOS app, Browse shows the files of the phone, and a location added before the update still works
 - [ ] A location added right after a disk was connected belongs to that disk on macOS, Linux and Windows
 - [ ] On macOS an empty folder at the mount point deletes nothing, also for a disk that WingDrive has never seen before
 - [ ] A disk that returns under another name or folder keeps its volume, its locations and its tags
+
+## Evidence
+
+2026-12-27 on Linux, with a virtual ext4 disk that `udisks` mounted, because no USB disk was connected:
+
+- A folder added 0.3 seconds after the mount belongs to the volume of the disk.
+- With the disk gone and an empty folder in its place, a rescan refuses with "its disk is not mounted" and keeps the index.
+- The disk came back at `/run/media/<user>/WDTESTE1`. The location followed within 3 seconds, with the same volume and the same entries, so tags stay.
+- At a folder below `/mnt` this happens only for a removable device. An internal disk there counts as a system mount.
+
+2026-12-27, iPhone XS with iOS 18.7.12: a reinstall gave the app another container folder. Two locations followed it, their files open, and the paired Thinkpad has the new paths as well.
+
+macOS and Windows were not checked with this change.

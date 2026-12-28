@@ -239,6 +239,8 @@ export function BrowseScreen() {
 				onScroll={handleScroll}
 				scrollEventThrottle={16}
 				decelerationRate="fast"
+				// Also covers the prompt of a new Wing: "Save" would only close the keyboard.
+				keyboardShouldPersistTaps="handled"
 			>
 				{wingsList.map((wing) => (
 					<WingContent

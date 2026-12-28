@@ -13,7 +13,7 @@ Pairing uses a 12-word code to create a secure connection between two devices. T
 
 WingDrive uses BIP39 mnemonic codes for pairing, which come in two formats:
 
-#### Text Format (Local Network Only)
+#### Text Format
 
 A 12-word BIP39 mnemonic for manual entry:
 
@@ -22,7 +22,7 @@ brave lion sunset river eagle mountain forest ocean thunder crystal diamond phoe
 ```
 
 This format:
-- Works only on the same local network (mDNS discovery)
+- Works on the local network (mDNS) and, with internet on both devices, across networks (see [Words Alone](#words-alone))
 - Easy to read and type
 - Contains 128 bits of entropy
 - Valid for 5 minutes
@@ -61,14 +61,12 @@ The pairing protocol provides multiple security guarantees:
 ### When to Use Text Codes
 
 Text-based codes are best for:
-- Devices on the same local network (home, office)
-- Quick pairing without scanning QR codes
+- Devices without a camera, such as two computers
 - Situations where QR scanning is inconvenient
 
 **Limitations:**
-- Only works on the same subnet
-- Cannot traverse NATs or firewalls
-- Requires both devices to be on the same physical or virtual network
+- Twelve words to type within 5 minutes
+- Without internet, only devices on the same subnet with mDNS find each other. An iPhone does not use mDNS, so it needs internet or the QR code
 
 ### When to Use QR Codes
 
@@ -94,10 +92,10 @@ Call the pairing API to generate a code:
 ```typescript
 const result = await client.action("network.pair.generate", {});
 
-// For local network pairing (manual entry)
+// For manual entry
 console.log(`Share this code: ${result.code}`);
 
-// For cross-network pairing (QR code)
+// For the QR code
 console.log(`QR code data: ${result.qr_json}`);
 // Contains: { version: 2, words: "...", node_id: "..." }
 ```
@@ -126,7 +124,7 @@ After verification, both devices exchange session keys and save the pairing rela
 <Step title="Enter Code">
 Enter the code from the initiator (text or QR):
 ```typescript
-// Manual entry (local network only)
+// Manual entry
 await client.action("network.pair.join", {
     code: "brave lion sunset river eagle mountain forest ocean thunder crystal diamond phoenix"
 });
@@ -136,7 +134,7 @@ await client.action("network.pair.join", {
     code: '{"version":2,"words":"brave lion sunset...","node_id":"..."}'
 });
 
-// Manual entry with node_id (enables internet pairing)
+// Manual entry with node_id (skips the lookup by words)
 await client.action("network.pair.join", {
     code: "brave lion sunset...",
     node_id: "6jn4e7l3pzx2kqhv..."
@@ -147,10 +145,10 @@ await client.action("network.pair.join", {
 <Step title="Discover Device">
 	The system searches for the initiator using:
 	- **Local network** (mDNS) - Scans for matching session_id
-	- **Internet** (pkarr/DNS) - Queries dns.iroh.link for node address (requires node_id)
+	- **Internet** (pkarr/DNS) - Reads the node_id from the record that the words lead to when the code has none, then queries dns.iroh.link for its address
 	- **Relay servers** - Automatic fallback if direct connection fails
 
-	With QR codes, both paths run simultaneously and the first to succeed wins.
+	Both paths run at the same time and the first to succeed wins.
 </Step>
 
 <Step title="Prove Identity">
@@ -340,9 +338,17 @@ endpoint.connect(node_addr, PAIRING_ALPN).await?;
 Pkarr uses DNS-based discovery backed by the Mainline DHT. It's more reliable than traditional DHT for NAT traversal and works globally.
 </Info>
 
+### Words Alone
+
+Twelve typed words do not hold a node_id, and mDNS does not reach every device: iOS allows multicast only to apps with a special entitlement, and many networks filter it. So the initiator also publishes a second pkarr record, whose key is derived from the secret of the code (BLAKE3 `derive_key`). It holds only the initiator's node_id. The joiner derives the same key from the words, reads the record, and goes on as with a QR code.
+
+- The DNS service sees a public key that belongs to no device. It does not give the words away
+- Knowing the node_id is not enough to pair: the joiner still answers the challenge
+- Both devices need WingDrive 3.20.0 or later and internet. Older versions find each other by words on the local network only
+
 ### Dual-Path Discovery
 
-When using QR codes (with node_id), WingDrive races both discovery methods:
+WingDrive races both discovery methods:
 
 ```rust
 tokio::select! {
@@ -628,9 +634,9 @@ Check:
 ### Cannot Find Device
 
 **For text-based codes:**
-- Ensure both devices are on the same local network
-- Check that mDNS is not blocked by firewalls
-- Text codes only work locally - use QR codes for cross-network pairing
+- Ensure both devices have internet, or are on the same network with mDNS allowed
+- Update WingDrive on both devices: before 3.20.0 the words alone worked on the local network only, and never on an iPhone
+- Scan the QR code, or enter the node_id shown next to the words
 
 **For QR codes:**
 - Ensure both devices have internet connectivity

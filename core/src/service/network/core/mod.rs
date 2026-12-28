@@ -3,6 +3,7 @@
 pub mod event_loop;
 pub mod liveness;
 pub mod reconnect;
+mod rendezvous;
 mod tailscale;
 
 use crate::config::app_config::NetworkTransport;
@@ -42,6 +43,10 @@ const PAIRING_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 
 /// How long a pairing code waits for a relay. Without internet none answers.
 const RELAY_WAIT_FOR_CODE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Failures of a join that only mean that nobody was there.
+const NOT_ON_THIS_NETWORK: &str = "initiator not found on local network";
+const NO_RECORD_OF_THE_WORDS: &str = "no record of the words";
 
 /// How long quitting waits for the connected devices to read the goodbye.
 const GOODBYE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -1219,8 +1224,15 @@ impl NetworkingService {
 			)));
 		}
 		Err(NetworkingError::ConnectionFailed(
-			"mDNS discovery timeout - initiator not found on local network".to_string(),
+			NOT_ON_THIS_NETWORK.to_string(),
 		))
+	}
+
+	fn uses_relays(&self) -> bool {
+		matches!(
+			self.transport,
+			NetworkTransport::Auto | NetworkTransport::RelayOnly
+		)
 	}
 
 	/// Resolve through the lookups enabled on this endpoint.
@@ -1228,15 +1240,25 @@ impl NetworkingService {
 		&self,
 		pairing_code: &crate::service::network::protocol::pairing::PairingCode,
 	) -> Result<EndpointId> {
-		let node_id = pairing_code.node_id().ok_or_else(|| {
-			NetworkingError::ConnectionFailed("Use a QR invitation with an endpoint ID".into())
-		})?;
 		let endpoint = self
 			.endpoint
 			.as_ref()
 			.ok_or(NetworkingError::ConnectionFailed(
 				"Networking not started".to_string(),
 			))?;
+		let node_id = match pairing_code.node_id() {
+			Some(node_id) => node_id,
+			None if self.uses_relays() => rendezvous::look_up(endpoint, pairing_code)
+				.await
+				.map_err(|e| {
+					NetworkingError::ConnectionFailed(format!("{NO_RECORD_OF_THE_WORDS} ({e})"))
+				})?,
+			None => {
+				return Err(NetworkingError::ConnectionFailed(
+					"Use a QR invitation with an endpoint ID".into(),
+				))
+			}
+		};
 
 		let conn = tokio::time::timeout(
 			tokio::time::Duration::from_secs(30),
@@ -1349,6 +1371,15 @@ impl NetworkingService {
 			_ => false,
 		};
 		if reaches_relay {
+			let published = tokio::time::timeout(
+				RELAY_WAIT_FOR_CODE,
+				rendezvous::publish(endpoint, &pairing_code),
+			);
+			if !matches!(published.await, Ok(Ok(()))) {
+				self.logger
+					.warn("The words alone work on the local network only; the QR code works everywhere")
+					.await;
+			}
 			// Allow the DNS publication to propagate before returning the invitation.
 			tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 		} else if matches!(self.transport, NetworkTransport::Auto) {
@@ -1427,12 +1458,10 @@ impl NetworkingService {
 		) || force_relay
 		{
 			self.try_endpoint_discovery(&pairing_code_clone).await
-		} else if self.transport == NetworkTransport::LocalOnly
-			|| pairing_code_clone.node_id().is_none()
-		{
+		} else if self.transport == NetworkTransport::LocalOnly {
 			self.try_mdns_discovery(session_id, false).await
 		} else {
-			// Normal mode with node_id: race mDNS and relay, but only fail if
+			// Normal mode: race mDNS and relay, but only fail if
 			// BOTH fail. `tokio::select!` resolves on the first completed branch
 			// including errors, which means a host that can't bind mDNS (e.g.
 			// where avahi owns :5353) would have its instant mDNS failure abort
@@ -1477,9 +1506,9 @@ impl NetworkingService {
 					self.logger.info("Connected (dual-path discovery)").await;
 					Ok(initiator)
 				}
-				Err(_) => Err(NetworkingError::ConnectionFailed(
-					failures.lock().unwrap().join("; "),
-				)),
+				Err(_) => Err(NetworkingError::ConnectionFailed(why_nobody_was_found(
+					&failures.lock().unwrap(),
+				))),
 			}
 		};
 
@@ -1767,6 +1796,20 @@ impl NetworkingService {
 			tokio::time::sleep(tokio::time::Duration::from_millis(POLL_INTERVAL)).await;
 		}
 	}
+}
+
+/// The message for a join that found no device. A code that nobody shows is
+/// the usual reason, so it does not name the ways that were tried.
+fn why_nobody_was_found(failures: &[String]) -> String {
+	let nobody = |failure: &String| {
+		failure.contains(NOT_ON_THIS_NETWORK) || failure.contains(NO_RECORD_OF_THE_WORDS)
+	};
+	if failures.iter().all(nobody) {
+		return "No device shows this code now. Check the words and that both devices are online, \
+			or scan the QR code"
+			.into();
+	}
+	failures.join("; ")
 }
 
 /// Counts a connection until it ends. The end is logged with its reason and

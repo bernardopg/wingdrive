@@ -92,6 +92,11 @@ impl CoreAction for UpdateDeviceAction {
 		let libraries = context.libraries().await;
 		libraries.refresh_device_records().await;
 
+		// The pairing lists of the other devices keep their own copy of the name.
+		if let Some(networking) = context.get_networking().await {
+			networking.device_registry().read().await.describe_again();
+		}
+
 		// Settings runs in its own window. Without an event, the sidebar of the main window kept
 		// the old name until the app restarted.
 		if let Ok(device_id) = context.device_manager.device_id() {

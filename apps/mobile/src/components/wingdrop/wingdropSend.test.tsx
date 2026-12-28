@@ -11,7 +11,7 @@ const { useWingdropSend } = await import("./useWingdropSend");
 const { stagedName } = await import("./pickedFiles");
 const { SendToSheet } = await import("./SendToSheet");
 
-const desk = { id: "desk", name: "Desk" };
+const desk = { id: "desk", name: "Desk", deviceType: "Laptop" };
 let sender: ReturnType<typeof useWingdropSend>;
 function Sender() {
 	sender = useWingdropSend();

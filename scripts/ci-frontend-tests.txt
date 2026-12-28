@@ -189,3 +189,5 @@ packages/interface/src/theme/fixedColors.test.ts
 packages/interface/src/Settings/theme/themeEditor.test.tsx
 apps/mobile/src/theme/palette.test.ts
 packages/interface/src/Settings/pages/LibrarySharing.test.tsx
+packages/ts-client/src/pairingProblem.test.ts
+packages/interface/src/components/modals/PairingModal.test.tsx

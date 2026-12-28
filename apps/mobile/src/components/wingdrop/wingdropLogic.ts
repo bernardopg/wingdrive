@@ -28,6 +28,12 @@ export interface Message {
 	values?: Record<string, string | number>;
 }
 
+/** A reason in the words of the core. The one that names a file has to be taken apart to translate it. */
+export function reasonMessage(reason: string): Message {
+	const name = /^Sending (.+) failed$/s.exec(reason)?.[1];
+	return name ? { key: "Sending {{name}} failed", values: { name } } : { key: reason };
+}
+
 export function incomingPollInterval(drops: readonly WingdropIncoming[] | undefined): number {
 	return drops?.some((drop) => drop.state === "receiving") ? RECEIVING_POLL_MS : IDLE_POLL_MS;
 }
@@ -141,7 +147,7 @@ function incomingTransfer(drop: WingdropIncoming): Transfer {
 		completed: { key: "Received" },
 		declined: { key: "Declined" },
 		expired: { key: "The offer expired" },
-		cancelled: drop.reason ? { key: drop.reason } : { key: "Cancelled" },
+		cancelled: drop.reason ? reasonMessage(drop.reason) : { key: "Cancelled" },
 	};
 	return {
 		id: offer.id,
@@ -296,7 +302,7 @@ export interface Notice extends Message {
 	id: string;
 	severity: Severity;
 	/** Text under the message that is shown as it came from the core */
-	detail?: string;
+	detail?: Message;
 }
 
 /**
@@ -338,7 +344,7 @@ export function incomingNotices(
 				severity: "warning",
 				key: "The transfer from {{name}} was cancelled",
 				values,
-				detail: reason ?? undefined,
+				detail: reason ? reasonMessage(reason) : undefined,
 			});
 		}
 	}
@@ -393,7 +399,7 @@ export function sendNotice(jobId: string, drop: SentDrop, result: SendResult): N
 	}
 	const { detail, severity } = failureDetail(name, result);
 	if (sendFailure(result) !== "failed" || (result.cause && CAUSE_MESSAGES[result.cause])) return { id, severity: severity ?? "warning", ...detail };
-	return { id, severity: "error", key: "Could not send to {{name}}", values: { name }, detail: result.error };
+	return { id, severity: "error", key: "Could not send to {{name}}", values: { name }, detail: result.error ? { key: result.error } : undefined };
 }
 
 /** How a drop of the history ended. */
@@ -420,9 +426,10 @@ export function historyEnd(entry: WingdropHistoryEntry): { detail: Message; seve
 			return { detail: { key: "Cancelled" }, severity: null };
 		case "failed":
 			return {
-				detail: {
-					key: cause === "interrupted" ? "WingDrive closed before the transfer ended" : reason || "Not every file arrived",
-				},
+				detail:
+					cause === "interrupted"
+						? { key: "WingDrive closed before the transfer ended" }
+						: reasonMessage(reason || "Not every file arrived"),
 				severity: "error",
 			};
 	}

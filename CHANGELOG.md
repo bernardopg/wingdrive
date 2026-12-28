@@ -3,6 +3,46 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## 3.20.0 — 2026-12-28
+
+Copying between your devices is now safe and complete, and the iPhone app does what the other apps do. A copy to another device used to replace a file of the same name without asking. Update every device: an older version on the other side cannot answer that question or receive a folder.
+
+### Highlights
+
+- A copy to another device asks before it replaces a file, and whole folders arrive (#847).
+- The iPhone opens, shares and saves received files, and its own folders can be locations (#847).
+- Two devices pair with the twelve words alone, also where the network blocks discovery (#847).
+
+### Added
+
+- On the iPhone, open a file inside the app, share it with other apps and save a photo to your photo library. Received files are in the Wingdrop folder of the Files app, and the ones you already had move there (#847).
+- Copy a folder between two devices, with its subfolders, empty folders and empty files. It used to fail with "Is a directory" (#847).
+- When a disk comes back under another name or folder, its locations follow it and keep their index and tags. The same goes for the folders of the iPhone app after an update (#847).
+- The phone tells you when a copy failed, in part or whole, and why. `wing job info` prints the reason too (#847).
+
+### Changed
+
+- The twelve pairing words find the other device through the lookup service that connections already use, when it is not found on the local network. Both devices need 3.20.0 for that. The QR code works with older versions (#847).
+- Deleting a library on the phone also deletes its files, as the dialog says. They used to stay on the phone (#847).
+
+### Fixed
+
+- A copy to another device no longer replaces a file of the same name without asking. Skip, keep both and replace work there as they do on one device (#847).
+- Moving a file or folder to another device removes the original once every file arrived. It used to stay without a word, and now it stays only when something was not sent, with the reason (#847).
+- A copy where every item failed ends as failed, with the reason. It used to end as completed (#847).
+- Wingdrop sends empty files. One of them used to stop the whole transfer (#847).
+- A mistake in the pairing words is explained in plain language, with the word that is wrong. Autocorrect leaves the words alone. On the desktop the form no longer stays on "Processing..." after a failed pairing (#847).
+- A folder of the iPhone can be added as a location, and a new folder shows up at once (#847).
+- A folder on a disk that you just connected belongs to that disk and not to the system disk, and existing locations are corrected. On macOS, an empty folder where a disk was mounted no longer empties the index (#847).
+- Connected devices see a new device name at once, and the overview of the phone shows the volumes and locations of a device that you just paired without a restart (#847).
+- VoiceOver and TalkBack reach every action of the phone app and say its name. "Join" and "Save" stay above the keyboard and work with the first tap (#847).
+- On the phone, a location opens from the overview, libraries keep their order, and computers and servers have their own icons (#847).
+
+### Internal
+
+- Move the desktop app to zbus 6.9, which keeps its connection when a D-Bus message carries an unknown field (RUSTSEC-2026-0724, #845).
+- Wingbot turns auto-merge on again when GitHub drops it after a push (#846).
+
 ## 3.19.0 — 2026-12-26
 
 WingDrive starts on older 64-bit processors. The desktop app no longer mixes itself up with a WingDrive server on the same computer, says at once why its daemon did not start, and keeps the folder tree in step with large changes on disk. If you have a library with a password, choose its sharing policy after the update: its sync pauses until then.

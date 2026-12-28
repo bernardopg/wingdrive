@@ -1,9 +1,16 @@
-import { DeviceMobile } from "phosphor-react-native";
+import { Desktop, DeviceMobile, HardDrives, Laptop, type Icon } from "phosphor-react-native";
 import { useTranslation } from "react-i18next";
 import { useCoreQuery } from "../../client";
 import { ActionsSheet } from "../ActionsSheet";
 import { localFile, useWingdropSend } from "./useWingdropSend";
 import { useColors } from "../../theme/AppTheme";
+
+/** The kinds a paired device reports; any other one is drawn as a desktop computer. */
+const DEVICE_ICONS: Record<string, Icon | undefined> = {
+	Mobile: DeviceMobile,
+	Laptop,
+	Server: HardDrives,
+};
 
 /** Asks which connected device gets a file or folder of this phone. */
 export function SendToSheet({ path, name, onClose }: { path: string; name: string; onClose: () => void }) {
@@ -18,12 +25,15 @@ export function SendToSheet({ path, name, onClose }: { path: string; name: strin
 		<ActionsSheet
 			title={t("Send {{name}} to", { name })}
 			note={devices.length === 0 ? empty : undefined}
-			actions={devices.map((device) => ({
-				key: device.id,
-				label: device.name,
-				icon: <DeviceMobile size={22} color={colors.symbol.DEFAULT} weight="bold" />,
-				onPress: () => void send(device, [localFile(path)]),
-			}))}
+			actions={devices.map((device) => {
+				const DeviceIcon = DEVICE_ICONS[device.deviceType] ?? Desktop;
+				return {
+					key: device.id,
+					label: device.name,
+					icon: <DeviceIcon size={22} color={colors.symbol.DEFAULT} weight="bold" />,
+					onPress: () => void send(device, [localFile(path)]),
+				};
+			})}
 			onClose={onClose}
 		/>
 	);

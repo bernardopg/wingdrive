@@ -109,6 +109,13 @@ impl CopyJobMetadata {
 		self
 	}
 
+	/// Whether a source is known to be a folder
+	pub fn is_directory(&self, source_path: &WingPath) -> bool {
+		self.files
+			.iter()
+			.any(|entry| entry.is_directory && &entry.source_path == source_path)
+	}
+
 	/// Update status of a file by source path
 	pub fn update_status(&mut self, source_path: &WingPath, status: CopyFileStatus) {
 		if let Some(entry) = self

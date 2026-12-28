@@ -58,11 +58,11 @@ export interface CoreModule {
   hasAllFilesAccess(): boolean;
   /** Opens the system page that grants storage access; false when it could not */
   openAllFilesAccessSettings(): boolean;
-  /** Opens a file of this device in another app; false when none handles it or on iOS */
+  /** Opens a file of this device: in another app on Android, in Quick Look on iOS. False when it could not */
   openFile(path: string, mimeType?: string): boolean;
-  /** Shows the share sheet for a file of this device; false on iOS */
+  /** Shows the share sheet for a file of this device; false when it could not */
   shareFile(path: string, mimeType?: string): boolean;
-  /** Whether this platform can open and share files (Android only for now) */
+  /** Whether the native module can open and share files */
   canOpenFiles: boolean;
   /** Turns background sync on or off; true when the service runs afterwards */
   setBackgroundSync(enabled: boolean): boolean;

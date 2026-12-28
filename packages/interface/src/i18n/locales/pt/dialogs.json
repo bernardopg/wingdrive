@@ -358,6 +358,12 @@
 		"joining": "Conectando...",
 		"join": "Conectar",
 		"joinFailed": "Falha ao conectar",
+		"errors": {
+			"nobody": "Nenhum dispositivo mostra este código agora. Confira as palavras e se os dois dispositivos estão online, ou leia o código QR.",
+			"word": "A palavra {{position}}, “{{word}}”, não faz parte de um código. Confira a grafia.",
+			"words": "Estas palavras não formam um código. Compare cada uma com o outro dispositivo.",
+			"count": "Um código tem 12 palavras, e este tem {{total}}."
+		},
 		"generateCodeTab": "Gerar código",
 		"joinWithCode": "Conectar com código",
 		"generateInstructions": "Gere um código seguro para compartilhar com outro dispositivo. A outra pessoa usará o código para estabelecer uma conexão confiável.",

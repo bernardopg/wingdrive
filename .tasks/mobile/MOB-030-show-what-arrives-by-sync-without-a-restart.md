@@ -1,7 +1,7 @@
 ---
 id: MOB-030
 title: "Show what arrives by sync without a restart"
-status: To Do
+status: In Progress
 assignee: bernardopg
 priority: Medium
 milestone: M3
@@ -21,10 +21,16 @@ Found on 2026-12-27 with 3.19.0:
 
 ## Implementation Steps
 
-- [ ] Refresh the overview and Browse when volumes, locations or devices arrive by sync
-- [ ] Keep the button of the pairing screen above the keyboard
+- [x] Refresh the overview and Browse when volumes, locations or devices arrive by sync
+- [x] Keep the button of the pairing screen above the keyboard
 
 ## Acceptance Criteria
 
 - [ ] The volumes and locations of a device that was just paired show up without a restart
-- [ ] "Join" is visible and works while the keyboard is open, on Android and iOS
+- [x] "Join" is visible and works while the keyboard is open, on Android and iOS
+
+## Evidence
+
+2026-12-27, iPhone XS with a build of this change: with the keyboard open, "Join" ends at 414 points and the keyboard starts at 521.
+
+2026-12-27, Moto G7 with Android 15 and the final build: with the keyboard open, "Join" is above it and works, and the keyboard no longer corrects the words.

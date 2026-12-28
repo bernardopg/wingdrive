@@ -74,6 +74,22 @@ async fn run(harness: &IndexingHarness, job: FileCopyJob) -> JobOutput {
 		.unwrap()
 }
 
+/// The reason of a job that did nothing but fail.
+async fn refused(harness: &IndexingHarness, job: FileCopyJob) -> String {
+	let result = harness
+		.library
+		.jobs()
+		.dispatch(job)
+		.await
+		.unwrap()
+		.wait()
+		.await;
+	match result {
+		Err(error) => error.to_string(),
+		Ok(output) => panic!("nothing was copied, but the job finished: {output:?}"),
+	}
+}
+
 /// (done, failed, errors) for a copy or move output.
 fn outcome(output: &JobOutput) -> (usize, usize, Vec<String>) {
 	match output {
@@ -269,7 +285,7 @@ async fn copy_that_fails_while_reading_leaves_no_partial_file() {
 	let root = location.path();
 	write(&root.join("dest/report.txt"), b"previous").await;
 
-	let output = run(
+	let error = refused(
 		&harness,
 		job(
 			&[Path::new("/proc/self/mem")],
@@ -279,8 +295,7 @@ async fn copy_that_fails_while_reading_leaves_no_partial_file() {
 	)
 	.await;
 
-	let (copied, failed, errors) = outcome(&output);
-	assert_eq!((copied, failed), (0, 1), "{errors:?}");
+	assert!(error.contains("mem"), "{error}");
 	assert_eq!(names(&root.join("dest")).await, ["report.txt"]);
 	assert_eq!(
 		fs::read(root.join("dest/report.txt")).await.unwrap(),
@@ -463,7 +478,7 @@ async fn folder_with_a_special_file_is_refused_and_kept() {
 	assert!(status.success());
 	fs::create_dir_all(root.join("dest")).await.unwrap();
 
-	let output = run(
+	let error = refused(
 		&harness,
 		job(
 			&[&folder],
@@ -473,9 +488,7 @@ async fn folder_with_a_special_file_is_refused_and_kept() {
 	)
 	.await;
 
-	let (_, failed, errors) = outcome(&output);
-	assert_eq!(failed, 1, "{errors:?}");
-	assert!(errors[0].contains("not supported"), "{errors:?}");
+	assert!(error.contains("not supported"), "{error}");
 	assert_eq!(names(&folder).await, ["first.txt", "pipe"]);
 	assert_eq!(fs::read(folder.join("first.txt")).await.unwrap(), b"first");
 }
@@ -532,6 +545,36 @@ async fn one_unreadable_file_does_not_stop_the_batch() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn an_empty_folder_counts_as_copied_when_another_item_fails() {
+	let harness = harness("copy_failure_empty_folder").await;
+	let location = harness.create_test_location("empty").await.unwrap();
+	let root = location.path();
+	let empty = root.join("src/empty");
+	let locked = root.join("src/locked.txt");
+	fs::create_dir_all(&empty).await.unwrap();
+	write(&locked, b"x").await;
+	if !make_unreadable(&locked).await {
+		return; // root reads everything; nothing to test
+	}
+	let copies = root.join("copies");
+	fs::create_dir_all(&copies).await.unwrap();
+	// `run` panics when the job ends as failed.
+	let output = run(
+		&harness,
+		job(
+			&[&empty, &locked],
+			&copies,
+			copy_with(CopyMethod::Streaming),
+		),
+	)
+	.await;
+	let (copied, failed, errors) = outcome(&output);
+	assert_eq!((copied, failed), (0, 1), "{errors:?}");
+	assert_eq!(names(&copies).await, ["empty"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	let harness = harness("copy_failure_partial_folder").await;
 	let location = harness.create_test_location("partialdir").await.unwrap();
@@ -545,7 +588,7 @@ async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	}
 	fs::create_dir_all(root.join("dest")).await.unwrap();
 
-	let output = run(
+	let error = refused(
 		&harness,
 		job(
 			&[&folder],
@@ -555,8 +598,7 @@ async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	)
 	.await;
 
-	let (_, failed, errors) = outcome(&output);
-	assert_eq!(failed, 1, "{errors:?}");
+	assert!(error.contains("project"), "{error}");
 	assert_eq!(names(&folder).await, ["a.txt", "sub", "z.txt"]);
 	assert_eq!(fs::read(folder.join("a.txt")).await.unwrap(), b"a");
 	assert_eq!(names(&folder.join("sub")).await, ["locked.txt"]);
@@ -571,6 +613,42 @@ async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 		}
 	}
 	assert!(!copied.join("sub/locked.txt").exists());
+}
+
+/// The copy arrives, but a read-only folder does not let its original go.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_move_that_leaves_the_original_counts_only_as_failed() {
+	use std::os::unix::fs::PermissionsExt;
+	let harness = harness("copy_failure_kept_original").await;
+	let location = harness.create_test_location("keptoriginal").await.unwrap();
+	let root = location.path();
+	let folder = root.join("src");
+	let source = folder.join("a.txt");
+	write(&source, b"a").await;
+	fs::create_dir_all(root.join("dest")).await.unwrap();
+	let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+	allow(0o555).unwrap();
+	// Root may write everywhere.
+	if std::fs::write(folder.join("probe"), b"").is_ok() {
+		return;
+	}
+
+	let output = run(
+		&harness,
+		job(
+			&[&source],
+			&root.join("dest"),
+			move_with(CopyMethod::Streaming),
+		),
+	)
+	.await;
+	allow(0o755).unwrap();
+
+	let (moved, failed, errors) = outcome(&output);
+	assert_eq!((moved, failed), (0, 1), "{errors:?}");
+	assert!(source.exists());
+	assert_eq!(fs::read(root.join("dest/a.txt")).await.unwrap(), b"a");
 }
 
 /// The link the user selected is the item: it is copied, moved and renamed

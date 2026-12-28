@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
+import i18next from "i18next";
+import pt from "../i18n/locales/pt/common.json";
+import { describePairingProblem, joinSessionState, manualPairingInput, scannedPairingInput } from "./pairingLogic";
 
 describe("pairing input", () => {
 	test("ignores blank manual codes and trims the optional relay node ID", () => {
@@ -48,4 +50,13 @@ describe("join session state", () => {
 			state: undefined,
 		});
 	});
+});
+
+test("a wrong word is named in the language of the app", async () => {
+	const i18n = i18next.createInstance();
+	await i18n.init({ lng: "pt", keySeparator: false, nsSeparator: false, resources: { pt: { common: pt } }, defaultNS: "common", interpolation: { escapeValue: false } });
+	const t = i18n.getFixedT("pt", "common");
+	const error = new Error("Operation failed: Action execution failed: Invalid input: Protocol error: Word 3 is not a word of a code: abuot");
+	expect(describePairingProblem(error, t)).toBe("A palavra 3, “abuot”, não faz parte de um código. Confira a grafia.");
+	expect(describePairingProblem("Session expired", t)).toBe("Session expired");
 });

@@ -1,7 +1,7 @@
 ---
 id: NET-019
 title: "Pair with an iPhone by the words alone"
-status: To Do
+status: Done
 assignee: bernardopg
 priority: Medium
 milestone: M10
@@ -29,11 +29,15 @@ The phone sent no mDNS packet in 20 seconds of capture while it showed a code, a
 
 ## Implementation Steps
 
-- [ ] Declare the local network use in `Info.plist` with a text in English and Portuguese
-- [ ] Choose the way: ask Apple for the multicast entitlement, announce through Bonjour (`NWListener`), or find the session through the relay
-- [ ] Until then, say on the phone and in the documentation that an iPhone needs the QR code or the node ID, and show the node ID to copy
+- [x] Declare the local network use in `Info.plist` with a text in English and Portuguese
+- [x] Choose the way: ask Apple for the multicast entitlement, announce through Bonjour (`NWListener`), or find the session through the relay. Chosen: a signed record under a key made from the words, on the lookup service that iroh already uses
+- [x] Say in the documentation which version the words alone need
 
 ## Acceptance Criteria
 
-- [ ] The twelve words of an iPhone pair a computer on the same network, or the screen gives everything that is needed
-- [ ] The error on the computer says what to do next
+- [x] The twelve words of an iPhone pair a computer on the same network, or the screen gives everything that is needed
+- [x] The error on the computer says what to do next
+
+## Evidence
+
+2026-12-27, iPhone XS with iOS 18.7.12 and a build of this change: `wing network pair join` with only the twelve words of the phone paired in 2.2 seconds on the same network. "Unpair" on the phone removed the pairing on both sides.

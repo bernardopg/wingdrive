@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Modal, Pressable, ScrollView, Text as NativeText, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LocalizedText as Text } from "../i18n/LocalizedText";
+import { Backdrop } from "./Backdrop";
 
 export interface SheetAction {
 	/** Identifies the row when two labels can be the same, such as device names */
@@ -28,11 +29,11 @@ export function ActionsSheet({
 	const insets = useSafeAreaInsets();
 	return (
 		<Modal transparent animationType="fade" onRequestClose={onClose}>
-			<Pressable className="flex-1 bg-black/60 justify-end" onPress={onClose}>
-				<Pressable
+			<View className="flex-1 justify-end">
+				<Backdrop onPress={onClose} />
+				<View
 					className="bg-app-box border-t border-app-line rounded-t-2xl pt-2 max-h-[85%]"
 					style={{ paddingBottom: insets.bottom + 8 }}
-					onPress={() => {}}
 				>
 					<NativeText className="text-ink-dull text-sm px-5 py-3" numberOfLines={1}>
 						{title}
@@ -58,8 +59,8 @@ export function ActionsSheet({
 							</Pressable>
 						))}
 					</ScrollView>
-				</Pressable>
-			</Pressable>
+				</View>
+			</View>
 		</Modal>
 	);
 }

@@ -483,8 +483,8 @@ impl JobHandler for FileCopyJob {
 			// after restart. Reuse only a target derived from this job's own input.
 			let resumed = |target: &WingPath| match (
 				directory.as_ref(),
-				resolved_source.as_local_path(),
-				target.as_local_path(),
+				resolved_source.path(),
+				target.path(),
 			) {
 				(Some(saved), Some(src), Some(dst)) => {
 					*saved == super::strategy::directory_marker(src, dst)
@@ -598,7 +598,8 @@ impl JobHandler for FileCopyJob {
 			let decision = if resumed(&final_destination) {
 				crate::ops::files::plan::PlanDecision::Overwrite
 			} else {
-				match crate::ops::files::plan::decide(
+				match crate::ops::files::plan::decide_on_any_device(
+					ctx.library(),
 					&final_destination,
 					self.options.conflict_resolution,
 				)
@@ -684,7 +685,14 @@ impl JobHandler for FileCopyJob {
 			// What this item replaces is moved aside, not destroyed, so undo
 			// can bring it back. A folder written into a folder is a merge.
 			let receipt = match final_destination.as_local_path() {
-				Some(path) if self.options.verify_checksum && !is_move && !in_place => {
+				// A receipt holds the checksum of one file. The files of a folder
+				// of another device are checked as they arrive.
+				Some(path)
+					if self.options.verify_checksum
+						&& !is_move
+						&& !in_place
+						&& !self.job_metadata.is_directory(&resolved_source) =>
+				{
 					super::verified::begin(
 						&ctx,
 						index,
@@ -727,6 +735,12 @@ impl JobHandler for FileCopyJob {
 					}
 				}
 			}
+
+			let leaves_device = is_move && resolved_source.is_cross_device(&final_destination);
+			let before = match resolved_source.as_local_path() {
+				Some(path) if leaves_device => super::peer::Snapshot::of(path).await.ok(),
+				_ => None,
+			};
 
 			// 2. Execute the strategy with progress callback
 			match strategy
@@ -833,6 +847,8 @@ impl JobHandler for FileCopyJob {
 								tokio::fs::symlink_metadata(source_path).await.is_ok();
 							if still_there && source_path != dest_path {
 								if let Err(e) = self.delete_source_file(source_path).await {
+									// A copy is there, but nothing moved.
+									copied_count -= files_in_source;
 									failed_copies.push(CopyError {
 										source: resolved_source.path().cloned().unwrap_or_default(),
 										destination: final_destination
@@ -851,6 +867,36 @@ impl JobHandler for FileCopyJob {
 									));
 								}
 							}
+						}
+					}
+
+					// The receiver confirmed the hash of every file, so the source of a
+					// move can go. Another device keeps its own.
+					if leaves_device {
+						let kept = match (resolved_source.as_local_path(), before) {
+							(Some(path), Some(before)) => match before.is_still(path).await {
+								Ok(()) => self
+									.delete_source_file(path)
+									.await
+									.err()
+									.map(|e| e.to_string()),
+								Err(why) => Some(why),
+							},
+							(Some(_), None) => Some("it could not be read".to_string()),
+							(None, _) => Some("delete it on that device".to_string()),
+						};
+						if let Some(why) = kept {
+							copied_count -= files_in_source;
+							let error = format!("The copy arrived, but the original stays: {why}");
+							ctx.add_non_critical_error(format!(
+								"{}: {error}",
+								resolved_source.display()
+							));
+							failed_copies.push(CopyError {
+								source: resolved_source.path().cloned().unwrap_or_default(),
+								destination: final_destination.path().cloned().unwrap_or_default(),
+								error,
+							});
 						}
 					}
 
@@ -895,24 +941,10 @@ impl JobHandler for FileCopyJob {
 				}
 			}
 
-			#[cfg(target_os = "android")]
-			{
-				// Shared storage can miss watcher events for writes made by this app.
-				let cache = ctx.library().core_context().ephemeral_cache();
-				if let Some(parent) = final_destination
-					.as_local_path()
-					.and_then(std::path::Path::parent)
-				{
-					cache.invalidate_path(parent);
-				}
-				if is_move {
-					if let Some(parent) = resolved_source
-						.as_local_path()
-						.and_then(std::path::Path::parent)
-					{
-						cache.invalidate_path(parent);
-					}
-				}
+			let context = ctx.library().core_context();
+			crate::ops::files::forget_listing_around(context, &final_destination);
+			if is_move {
+				crate::ops::files::forget_listing_around(context, &resolved_source);
 			}
 
 			// Persist after every file so UI can show real-time checkbox updates
@@ -924,10 +956,13 @@ impl JobHandler for FileCopyJob {
 			}
 		}
 
-		// Clients use the terminal job status as the receipt for a verified fetch.
-		if self.options.verify_checksum && copied_count == 0 && !failed_copies.is_empty() {
-			self.persist_job_state_to_db(&ctx).await?;
-			return Err(JobError::execution("No files could be copied and verified"));
+		// Clients read the terminal job status. A job that did nothing but fail
+		// has to end as failed, with the reason. An empty folder counts no files.
+		if self.completed_indices.is_empty() && skipped_count == 0 {
+			if let Some(reason) = first_failure(&failed_copies) {
+				self.persist_job_state_to_db(&ctx).await?;
+				return Err(JobError::execution(reason));
+			}
 		}
 
 		// Phase 4: Complete
@@ -945,7 +980,13 @@ impl JobHandler for FileCopyJob {
 			total_files: actual_file_count,
 			bytes_copied: total_bytes,
 			total_bytes: estimated_total_bytes,
-			current_operation: "Copy operation complete".to_string(),
+			current_operation: match first_failure(&failed_copies) {
+				Some(reason) => format!(
+					"{copied_count} copied, {} failed. {reason}",
+					failed_copies.len()
+				),
+				None => format!("Copy complete: {copied_count} files"),
+			},
 			estimated_remaining: Some(Duration::ZERO),
 			preparation_complete: true,
 			error_count: failed_copies.len(),
@@ -1218,7 +1259,7 @@ impl ToGenericProgress for CopyProgress {
 					self.current_operation.clone()
 				}
 			}
-			CopyPhase::Complete => format!("Copy complete: {} files", self.files_copied),
+			CopyPhase::Complete => self.current_operation.clone(),
 		};
 
 		// Build generic progress
@@ -1745,6 +1786,17 @@ pub struct FileCopyOutput {
 	pub duration: Duration,
 	pub failed_copies: Vec<CopyError>,
 	pub is_move_operation: bool,
+}
+
+/// Why the first item failed, and how many more did.
+fn first_failure(failed: &[CopyError]) -> Option<String> {
+	let first = failed.first()?;
+	let name = first.source.file_name().unwrap_or_default();
+	let reason = format!("{}: {}", name.to_string_lossy(), first.error);
+	Some(match failed.len() {
+		1 => reason,
+		count => format!("{reason} (and {} more)", count - 1),
+	})
 }
 
 /// Failure messages kept in a job output; the full list stays in the job log.

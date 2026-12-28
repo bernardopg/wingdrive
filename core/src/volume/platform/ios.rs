@@ -63,6 +63,9 @@ fn query_device_storage() -> Result<IosVolumeInfo, String> {
 		let documents_dir = documents_path
 			.map(|p| PathBuf::from(p.to_string()))
 			.ok_or("Documents directory has no path")?;
+		// Foundation answers `/var/...`, and `/var` is a link to `/private/var` on a phone.
+		// Locations and listings use the resolved path, so the volume has to as well.
+		let documents_dir = documents_dir.canonicalize().unwrap_or(documents_dir);
 
 		// Create resource keys for querying storage
 		// Using the string constants directly as Foundation doesn't expose them in objc2 yet

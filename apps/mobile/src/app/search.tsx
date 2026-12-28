@@ -97,9 +97,7 @@ export default function SearchScreen() {
 		}
 		// The results stay: the file opens in another app, as in the Explorer, or offers
 		// its actions when it is not on this phone.
-		if (!fileActions.openIfLocal(file) && fileActions.hasActions(file)) {
-			fileActions.showActions(file);
-		}
+		fileActions.press(file);
 	};
 
 	const handleFileLongPress = (file: File) => {

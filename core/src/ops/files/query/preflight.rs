@@ -28,6 +28,7 @@ use crate::{
 	context::CoreContext,
 	domain::addressing::WingPath,
 	infra::query::{LibraryQuery, QueryError, QueryResult},
+	library::Library,
 	ops::files::{
 		copy::action::FileConflictResolution,
 		plan::{self, PlanDecision},
@@ -131,9 +132,14 @@ impl LibraryQuery for FilePreflightQuery {
 				(_, Some(destination)) => {
 					let target =
 						plan::final_destination(source, destination, input.sources.len()).await;
-					let decision = plan::decide(&target, input.on_conflict)
-						.await
-						.map_err(|error| QueryError::io_error(target.display(), error))?;
+					let decision = if target.as_local_path().is_some() {
+						plan::decide(&target, input.on_conflict).await
+					} else {
+						let library = library_of(&context, &session).await?;
+						plan::decide_on_any_device(&library, &target, input.on_conflict).await
+					};
+					let decision =
+						decision.map_err(|error| QueryError::io_error(target.display(), error))?;
 					if decision != PlanDecision::Write {
 						conflicts += 1;
 					}
@@ -153,15 +159,7 @@ impl LibraryQuery for FilePreflightQuery {
 		}
 
 		let (last_copies, unknown_files) = if input.operation == PreflightOperation::Delete {
-			let library_id = session
-				.current_library_id
-				.ok_or_else(|| QueryError::Internal("No library in session".into()))?;
-			let library = context
-				.libraries()
-				.await
-				.get_library(library_id)
-				.await
-				.ok_or_else(|| QueryError::Internal("Library not found".into()))?;
+			let library = library_of(&context, &session).await?;
 			let local: Vec<PathBuf> = input
 				.sources
 				.iter()
@@ -193,6 +191,21 @@ impl LibraryQuery for FilePreflightQuery {
 			unknown_files,
 		})
 	}
+}
+
+async fn library_of(
+	context: &CoreContext,
+	session: &crate::infra::api::SessionContext,
+) -> QueryResult<Arc<Library>> {
+	let id = session
+		.current_library_id
+		.ok_or_else(|| QueryError::Internal("No library in session".into()))?;
+	context
+		.libraries()
+		.await
+		.get_library(id)
+		.await
+		.ok_or_else(|| QueryError::Internal("Library not found".into()))
 }
 
 /// Bounded recursive count of files and bytes, shared across all sources.

@@ -383,25 +383,18 @@ async fn a_failed_overwrite_leaves_the_previous_file_and_nothing_to_undo() {
 	} else {
 		return;
 	};
-	let (job, output) = run(
-		&harness,
-		copy_job(
+	let handle = harness
+		.library
+		.jobs()
+		.dispatch(copy_job(
 			&[source],
 			&root.join("dest"),
 			overwrite(CopyMethod::Streaming),
-		),
-	)
-	.await;
-	assert!(
-		matches!(
-			output,
-			JobOutput::FileCopy {
-				failed_count: 1,
-				..
-			}
-		),
-		"{output:?}"
-	);
+		))
+		.await
+		.unwrap();
+	let job = handle.id().0;
+	assert!(handle.wait().await.is_err());
 
 	assert_eq!(read(&root.join("dest/mem")).await, "previous");
 	assert_eq!(names(&root.join("dest")).await, ["mem"]);

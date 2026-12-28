@@ -56,6 +56,10 @@ async fn push(
 			total_bytes: data.len() as u64,
 		},
 	] {
+		// A sender has no chunk for an empty file.
+		if data.is_empty() && matches!(message, FileTransferMessage::FileChunk { .. }) {
+			continue;
+		}
 		let bytes = rmp_serde::to_vec(&message).unwrap();
 		frames.push(0);
 		frames.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -372,6 +376,29 @@ async fn push_stream_writes_the_file_and_returns_the_final_acknowledgment() {
 }
 
 #[tokio::test]
+async fn an_empty_file_can_be_sent_and_offered() {
+	let root = tempfile::tempdir().unwrap();
+	let allowed = root.path().canonicalize().unwrap();
+	let destination = allowed.join("empty.txt");
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed]);
+	let (_, node, _registry_dir) = pair(&mut handler).await;
+
+	assert!(matches!(
+		push(&handler, node, &destination, b"", 0).await,
+		Some(FileTransferMessage::TransferFinalAck { .. })
+	));
+	assert_eq!(std::fs::metadata(&destination).unwrap().len(), 0);
+
+	let id = handler
+		.initiate_transfer(Uuid::new_v4(), destination, TransferMode::TrustedCopy)
+		.await
+		.unwrap();
+	let metadata = handler.get_session(&id).unwrap().file_metadata;
+	assert_eq!((metadata.size, metadata.checksum), (0, None));
+}
+
+#[tokio::test]
 async fn pull_stream_reports_metadata_chunks_and_the_full_checksum() {
 	let root = tempfile::tempdir().unwrap();
 	let allowed = root.path().canonicalize().unwrap();
@@ -451,4 +478,153 @@ async fn pull_stream_reports_metadata_chunks_and_the_full_checksum() {
 	})
 	.await
 	.unwrap();
+}
+
+fn frame(message: &FileTransferMessage) -> Vec<u8> {
+	let bytes = rmp_serde::to_vec(message).unwrap();
+	let mut frame = vec![0];
+	frame.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+	frame.extend_from_slice(&bytes);
+	frame
+}
+
+#[tokio::test]
+async fn folders_of_a_copy_are_made_inside_the_location_only() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir(&allowed).unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+	let create = async |node, root: &Path, folders: &[&str]| {
+		let request = FileTransferMessage::CreateFolders {
+			root: root.to_string_lossy().into_owned(),
+			folders: folders.iter().map(|name| name.to_string()).collect(),
+		};
+		match exchange(&handler, node, &frame(&request)).await {
+			Some(FileTransferMessage::CreateFoldersResponse { error }) => Some(error),
+			None => None,
+			other => panic!("unexpected answer {other:?}"),
+		}
+	};
+	let photos = allowed.join("photos");
+
+	let stranger = iroh::SecretKey::generate().public();
+	assert_eq!(create(stranger, &photos, &[]).await, None);
+	assert!(!photos.exists());
+
+	// Twice: a copy into a folder that exists adds to it.
+	for _ in 0..2 {
+		assert_eq!(
+			create(phone, &photos, &["2026", "2026/empty"]).await,
+			Some(None)
+		);
+	}
+	assert!(photos.join("2026/empty").is_dir());
+
+	assert!(create(phone, &base.join("outside"), &[])
+		.await
+		.unwrap()
+		.is_some());
+	assert!(create(phone, &photos, &["../../outside"])
+		.await
+		.unwrap()
+		.is_some());
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink(&base, photos.join("exit")).unwrap();
+		assert!(create(phone, &photos, &["exit/outside"])
+			.await
+			.unwrap()
+			.is_some());
+	}
+	assert!(!base.join("outside").exists());
+}
+
+#[tokio::test]
+async fn a_peer_learns_what_exists_only_where_it_may_write() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir(&allowed).unwrap();
+	std::fs::write(allowed.join("taken.txt"), "x").unwrap();
+	std::fs::write(base.join("private.txt"), "x").unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+
+	let request = FileTransferMessage::TargetsRequest {
+		paths: ["location/taken.txt", "location/free.txt", "private.txt"]
+			.map(|name| base.join(name).to_string_lossy().into_owned())
+			.to_vec(),
+	};
+	let answer = exchange(&handler, phone, &frame(&request)).await;
+	let Some(FileTransferMessage::TargetsResponse { taken }) = answer else {
+		panic!("unexpected answer {answer:?}");
+	};
+	assert_eq!(taken, [true, false, false]);
+}
+
+#[tokio::test]
+async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let allowed = base.join("location");
+	std::fs::create_dir_all(allowed.join("photos/2026")).unwrap();
+	std::fs::write(allowed.join("photos/2026/a.jpg"), "x").unwrap();
+	#[cfg(unix)]
+	std::os::unix::fs::symlink("2026/a.jpg", allowed.join("photos/link")).unwrap();
+	std::fs::create_dir(base.join("private")).unwrap();
+	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	handler.set_allowed_paths(vec![allowed.clone()]);
+	let (_, phone, _registry_dir) = pair(&mut handler).await;
+	let pull = async |source_path| {
+		let request = FileTransferMessage::PullRequest {
+			transfer_id: Uuid::new_v4(),
+			source_path,
+			requested_by: Uuid::new_v4(),
+		};
+		exchange(&handler, phone, &frame(&request)).await
+	};
+
+	let answer = pull(allowed.join("photos")).await;
+	let Some(FileTransferMessage::FolderContents {
+		folders,
+		files,
+		left_out,
+		..
+	}) = answer
+	else {
+		panic!("unexpected answer {answer:?}");
+	};
+	assert_eq!(left_out, usize::from(cfg!(unix)));
+	assert_eq!(folders, ["2026"]);
+	assert_eq!(files, ["2026/a.jpg"]);
+
+	// What cannot be read gets an answer with the reason, not silence.
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		let locked = allowed.join("photos/lost+found");
+		std::fs::create_dir(&locked).unwrap();
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+		// Root reads everything.
+		if std::fs::read_dir(&locked).is_err() {
+			let answer = pull(allowed.join("photos")).await;
+			let Some(FileTransferMessage::TransferError { message, .. }) = answer else {
+				panic!("unexpected answer {answer:?}");
+			};
+			assert!(message.contains("lost+found"), "{message}");
+		}
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+	}
+
+	assert!(matches!(
+		pull(base.join("private")).await,
+		Some(FileTransferMessage::PullResponse {
+			accepted: false,
+			..
+		})
+	));
 }
