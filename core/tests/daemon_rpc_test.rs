@@ -157,9 +157,10 @@ const ERROR_FIXTURE: &str = concat!(
 async fn a_daemon_that_has_no_core_yet_accepts_no_connection() -> TestResult {
 	const STARTS: usize = 200;
 	let temp = TempDir::new()?;
-	// A file in place of the data folder ends each start right after it took its address.
+	// Damaged settings end each start right after it took its address.
 	let data_dir = temp.path().join("core");
-	tokio::fs::write(&data_dir, "").await?;
+	tokio::fs::create_dir(&data_dir).await?;
+	tokio::fs::write(data_dir.join("wingdrive.json"), "{").await?;
 	let address = {
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 		listener.local_addr()?
@@ -181,7 +182,7 @@ async fn a_daemon_that_has_no_core_yet_accepts_no_connection() -> TestResult {
 			(accepted, refused)
 		}
 	});
-	let mut without_core = 0;
+	let (mut without_core, mut others) = (0, Vec::new());
 	for _ in 0..STARTS {
 		let start = start_server_until(
 			address.to_string(),
@@ -190,13 +191,17 @@ async fn a_daemon_that_has_no_core_yet_accepts_no_connection() -> TestResult {
 			std::future::pending(),
 		);
 		let error = start.await.unwrap_err().to_string();
-		without_core += usize::from(error.contains("Failed to create core"));
+		if error.contains("Failed to create core") {
+			without_core += 1;
+		} else {
+			others.push(error);
+		}
 	}
 	stop.store(true, Ordering::Relaxed);
 	let (accepted, refused) = client.await?;
 
 	// The first start in a process also sets up the log files, and stops there.
-	assert!(without_core >= STARTS - 1, "{without_core} starts");
+	assert!(without_core >= STARTS - 1, "{others:?}");
 	assert!(refused > 0);
 	assert_eq!(accepted, 0, "connections accepted with no daemon behind");
 	Ok(())

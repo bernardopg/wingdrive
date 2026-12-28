@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tauri::Manager;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
@@ -122,7 +123,7 @@ async fn a_daemon_that_answers_is_returned_running_and_then_stopped() {
 	let dir = tempfile::tempdir().unwrap();
 	let daemon = script(dir.path(), "wing-daemon", "exec sleep 30");
 	let address = ponging_daemon().await;
-	let mut child = retry_busy(async || {
+	let (mut child, ready_at) = retry_busy(async || {
 		spawn_daemon(
 			&daemon,
 			&dir.path().to_path_buf(),
@@ -134,6 +135,7 @@ async fn a_daemon_that_answers_is_returned_running_and_then_stopped() {
 	})
 	.await
 	.unwrap();
+	assert_eq!(ready_at, address);
 	assert!(child.try_wait().unwrap().is_none());
 
 	// SIGTERM ends it well before the grace period runs out.
@@ -211,9 +213,18 @@ async fn a_daemon_that_exits_or_never_answers_is_reported() {
 
 #[tokio::test]
 async fn waiting_for_another_daemon_stops_at_the_time_limit() {
-	assert!(wait_for_daemon_within(&ponging_daemon().await, Duration::from_secs(5)).await);
+	let data = tempfile::tempdir().unwrap();
+	let address = ponging_daemon().await;
+	assert_eq!(
+		wait_for_daemon_within(&address, data.path(), Duration::from_secs(5)).await,
+		Some(address)
+	);
 	let started = Instant::now();
-	assert!(!wait_for_daemon_within(&closed_address().await, Duration::from_millis(200)).await);
+	let nobody = closed_address().await;
+	assert_eq!(
+		wait_for_daemon_within(&nobody, data.path(), Duration::from_millis(200)).await,
+		None
+	);
 	assert!(started.elapsed() < Duration::from_secs(5));
 }
 
@@ -234,8 +245,6 @@ fn a_daemon_that_ignores_sigterm_is_killed() {
 
 #[tokio::test]
 async fn starting_the_daemon_refuses_a_running_one_and_reaps_the_old_child() {
-	use tauri::Manager;
-
 	use super::{app_with_daemon, daemon_state};
 	use crate::{get_daemon_status, start_daemon_process, stop_daemon_process};
 
@@ -247,7 +256,9 @@ async fn starting_the_daemon_refuses_a_running_one_and_reaps_the_old_child() {
 			.unwrap_err(),
 		"Daemon is already running"
 	);
-	let status = get_daemon_status(app.state()).await.unwrap();
+	let status = get_daemon_status(app.handle().clone(), app.state())
+		.await
+		.unwrap();
 	assert!(status.is_running && !status.started_by_us);
 	assert_eq!(
 		stop_daemon_process(app.state()).await.unwrap_err(),
@@ -275,8 +286,6 @@ async fn starting_the_daemon_refuses_a_running_one_and_reaps_the_old_child() {
 
 #[test]
 fn exiting_stops_only_a_daemon_this_app_started() {
-	use tauri::Manager;
-
 	use super::daemon_state;
 	use crate::stop_owned_daemon;
 
@@ -311,8 +320,6 @@ fn exiting_stops_only_a_daemon_this_app_started() {
 
 #[tokio::test]
 async fn stopping_a_daemon_this_app_started_terminates_it() {
-	use tauri::Manager;
-
 	use super::{app_with_daemon, daemon_state};
 	use crate::stop_daemon_process;
 
@@ -338,7 +345,7 @@ async fn stopping_a_daemon_this_app_started_terminates_it() {
 fn the_first_ready_main_window_stays_hidden_after_a_hidden_launch() {
 	use std::sync::atomic::AtomicBool;
 
-	use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+	use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 	use crate::{app_ready, launch::StartHidden};
 
@@ -484,8 +491,6 @@ async fn a_daemon_that_stops_at_startup_reports_how_before_the_wait_ends() {
 
 #[tokio::test]
 async fn a_daemon_killed_by_a_signal_reports_the_signal() {
-	use tauri::Manager;
-
 	use super::{app_with_daemon, daemon_state};
 	use crate::{get_daemon_status, DaemonExit};
 
@@ -512,7 +517,8 @@ async fn a_daemon_killed_by_a_signal_reports_the_signal() {
 	// The screen learns it after the process is gone.
 	let state = daemon_state(&closed_address().await, None, None);
 	state.write().await.startup_exit = error.exit;
-	let status = get_daemon_status(app_with_daemon(state).state())
+	let app = app_with_daemon(state);
+	let status = get_daemon_status(app.handle().clone(), app.state())
 		.await
 		.unwrap();
 	assert_eq!(
@@ -579,8 +585,6 @@ async fn free_address() -> String {
 
 #[tokio::test]
 async fn another_installations_daemon_is_left_alone() {
-	use tauri::Manager;
-
 	use crate::{acquire_daemon, get_daemon_status};
 
 	let mine = data_dir_of("mine");
@@ -594,7 +598,12 @@ async fn another_installations_daemon_is_left_alone() {
 	}
 	let app = super::app_with_daemon(state.clone());
 	// The interface must not leave its startup screen for that daemon.
-	assert!(!get_daemon_status(app.state()).await.unwrap().is_running);
+	assert!(
+		!get_daemon_status(app.handle().clone(), app.state())
+			.await
+			.unwrap()
+			.is_running
+	);
 
 	// Every address is taken.
 	let mut taken = launch(|_| true, Err("unused".into()), Duration::from_secs(10));
@@ -613,7 +622,12 @@ async fn another_installations_daemon_is_left_alone() {
 		.unwrap();
 	assert!(!started && child.is_none());
 	assert_eq!(state.read().await.socket_addr, own);
-	assert!(get_daemon_status(app.state()).await.unwrap().is_running);
+	assert!(
+		get_daemon_status(app.handle().clone(), app.state())
+			.await
+			.unwrap()
+			.is_running
+	);
 }
 
 #[tokio::test]
@@ -662,6 +676,114 @@ async fn the_app_starts_its_daemon_on_a_free_address_beside_another_installation
 	terminate_daemon(&mut child, &free);
 	assert!(started);
 	assert_eq!(state.read().await.socket_addr, free);
+}
+
+/// Plays the daemon of `data_dir`: takes a free port, records it and answers pings after `delay`.
+async fn recorded_daemon(
+	data_dir: &Path,
+	delay: Duration,
+) -> (String, tokio::task::JoinHandle<()>) {
+	let claim = wing_daemon_address::Claim::take(data_dir, "127.0.0.1:0".to_string())
+		.await
+		.unwrap();
+	let address = claim.address().to_string();
+	let running = tokio::spawn(async move {
+		let (reserved, _running) = claim.split();
+		tokio::time::sleep(delay).await;
+		let (listener, _guard) = reserved.listen(16).unwrap();
+		while let Ok((stream, _)) = listener.accept().await {
+			let (reader, mut writer) = stream.into_split();
+			let mut line = String::new();
+			let _ = BufReader::new(reader).read_line(&mut line).await;
+			let _ = writer.write_all(b"\"Pong\"\n").await;
+		}
+	});
+	(address, running)
+}
+
+#[tokio::test]
+async fn a_named_instance_follows_its_daemon_to_another_port() {
+	use crate::{acquire_daemon, get_daemon_status};
+
+	let base = tempfile::tempdir().unwrap();
+	let data_dir = wing_daemon_address::instance_data_dir(base.path(), Some("dev"));
+	std::fs::create_dir_all(&data_dir).unwrap();
+	// `ved` has the port that both names stand for.
+	let sibling = daemon_of("ved").await;
+	let daemon = script(
+		base.path(),
+		"wing-daemon",
+		"[ \"$1\" = probe ] && exit 0\ntouch \"$2/started\"\nexec sleep 30",
+	);
+	spawn_probe(&daemon);
+	let started_file = base.path().join("started");
+	let own = tokio::spawn({
+		let data_dir = data_dir.clone();
+		async move {
+			while !started_file.exists() {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+			recorded_daemon(&data_dir, Duration::from_millis(200)).await
+		}
+	});
+
+	let state = state();
+	{
+		let mut state = state.write().await;
+		state.data_dir = data_dir.clone();
+		state.instance = Some("dev".into());
+		state.use_address(&sibling);
+	}
+	let launch = launch(|_| false, Ok(daemon), Duration::from_secs(10));
+	let base_dir = base.path().to_path_buf();
+	let (started, child) = acquire_daemon(&sibling, &base_dir, Some("dev"), &launch, &state)
+		.await
+		.unwrap();
+	let (address, running) = own.await.unwrap();
+	terminate_daemon(&mut child.expect("the spawned daemon"), &address);
+	assert!(started);
+	assert_eq!(state.read().await.socket_addr, address);
+
+	// The daemon comes back elsewhere, without this app.
+	running.abort();
+	let _ = running.await;
+	let app = super::app_with_daemon(state.clone());
+	let status = async || {
+		get_daemon_status(app.handle().clone(), app.state())
+			.await
+			.unwrap()
+	};
+	assert!(!status().await.is_running);
+	let _old_port = TcpListener::bind(&address).await.unwrap();
+	let (moved, _running) = recorded_daemon(&data_dir, Duration::ZERO).await;
+	let status = status().await;
+	assert!(status.is_running);
+	assert_eq!(status.socket_addr, moved);
+}
+
+#[tokio::test]
+async fn a_daemon_that_opens_its_libraries_is_waited_for() {
+	use crate::{acquire_daemon, start_daemon_process};
+
+	let base = tempfile::tempdir().unwrap();
+	let (address, _running) = recorded_daemon(base.path(), Duration::from_millis(700)).await;
+	let state = state();
+	state.write().await.data_dir = base.path().to_path_buf();
+	let app = super::app_with_daemon(state.clone());
+	let error = start_daemon_process(app.handle().clone(), app.state())
+		.await
+		.unwrap_err();
+	assert_eq!(error, "Daemon is still starting");
+
+	// Nothing listens at the usual address, yet a second daemon would only fail on the lock.
+	let launch = launch(|_| false, Err("not used".into()), Duration::from_secs(10));
+	let base_dir = base.path().to_path_buf();
+	let (started, child) =
+		acquire_daemon(&closed_address().await, &base_dir, None, &launch, &state)
+			.await
+			.unwrap();
+	assert!(!started && child.is_none());
+	assert_eq!(state.read().await.socket_addr, address);
 }
 
 #[tokio::test]

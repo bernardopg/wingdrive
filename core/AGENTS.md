@@ -35,7 +35,7 @@
 
 ## Daemon Architecture
 
-WingDrive uses a **daemon-client architecture** where a single daemon process manages the core functionality and the clients (desktop app, `wing`, `wing-server`) speak JSON-RPC 2.0 to it over TCP on `127.0.0.1`: port 6969 for the default instance, a port derived from the name for `--instance` (`core/src/bin/daemon.rs`).
+WingDrive uses a **daemon-client architecture** where a single daemon process manages the core functionality and the clients (desktop app, `wing`, `wing-server`) speak JSON-RPC 2.0 to it over TCP on `127.0.0.1`: port 6969 for the default instance, a port of its own for each `--instance`, which its daemon records in `daemon.lock` in the instance's data folder (`crates/daemon-address`).
 
 > **For the architecture, see [/docs/core/architecture.mdx](/docs/core/architecture.mdx)**
 

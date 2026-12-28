@@ -1,6 +1,9 @@
 //! Location Manager - Orchestrates location lifecycle and indexing
 
-use super::{claim_root_entry, nesting, IndexMode, LocationError, LocationResult, ManagedLocation};
+use super::{
+	claim_root_entry, display_name, given_name, nesting, IndexMode, LocationError, LocationResult,
+	ManagedLocation,
+};
 use crate::{
 	domain::addressing::WingPath,
 	infra::{
@@ -208,7 +211,10 @@ impl LocationManager {
 
 		// Create the location record
 		let location_id = Uuid::new_v4();
-		let display_name = name.unwrap_or_else(|| directory_name.clone());
+		let display_name = match &wing_path {
+			WingPath::Physical { path, .. } => display_name(name, path),
+			_ => given_name(name).unwrap_or_else(|| directory_name.clone()),
+		};
 
 		let location_model = entities::location::ActiveModel {
 			id: sea_orm::ActiveValue::NotSet,
