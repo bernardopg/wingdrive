@@ -140,6 +140,7 @@ packages/ts-client/src/fileUtils.test.ts
 packages/ts-client/src/sidecarUrl.test.ts
 packages/ts-client/src/hooks/__tests__/useClient.test.tsx
 packages/ts-client/src/hooks/__tests__/useMutation.test.tsx
+packages/ts-client/src/hooks/__tests__/listingOrder.test.ts
 packages/ts-client/src/hooks/__tests__/useNormalizedQuery.coalesce.test.ts
 packages/ts-client/src/hooks/__tests__/useNormalizedQuery.filtered.test.ts
 packages/ts-client/src/hooks/__tests__/useNormalizedQuery.helpers.test.ts
