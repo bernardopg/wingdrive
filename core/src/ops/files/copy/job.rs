@@ -847,6 +847,8 @@ impl JobHandler for FileCopyJob {
 								tokio::fs::symlink_metadata(source_path).await.is_ok();
 							if still_there && source_path != dest_path {
 								if let Err(e) = self.delete_source_file(source_path).await {
+									// A copy is there, but nothing moved.
+									copied_count -= files_in_source;
 									failed_copies.push(CopyError {
 										source: resolved_source.path().cloned().unwrap_or_default(),
 										destination: final_destination
@@ -884,6 +886,7 @@ impl JobHandler for FileCopyJob {
 							(None, _) => Some("delete it on that device".to_string()),
 						};
 						if let Some(why) = kept {
+							copied_count -= files_in_source;
 							let error = format!("The copy arrived, but the original stays: {why}");
 							ctx.add_non_critical_error(format!(
 								"{}: {error}",

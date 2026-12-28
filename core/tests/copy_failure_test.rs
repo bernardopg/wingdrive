@@ -615,6 +615,42 @@ async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	assert!(!copied.join("sub/locked.txt").exists());
 }
 
+/// The copy arrives, but a read-only folder does not let its original go.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_move_that_leaves_the_original_counts_only_as_failed() {
+	use std::os::unix::fs::PermissionsExt;
+	let harness = harness("copy_failure_kept_original").await;
+	let location = harness.create_test_location("keptoriginal").await.unwrap();
+	let root = location.path();
+	let folder = root.join("src");
+	let source = folder.join("a.txt");
+	write(&source, b"a").await;
+	fs::create_dir_all(root.join("dest")).await.unwrap();
+	let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+	allow(0o555).unwrap();
+	// Root may write everywhere.
+	if std::fs::write(folder.join("probe"), b"").is_ok() {
+		return;
+	}
+
+	let output = run(
+		&harness,
+		job(
+			&[&source],
+			&root.join("dest"),
+			move_with(CopyMethod::Streaming),
+		),
+	)
+	.await;
+	allow(0o755).unwrap();
+
+	let (moved, failed, errors) = outcome(&output);
+	assert_eq!((moved, failed), (0, 1), "{errors:?}");
+	assert!(source.exists());
+	assert_eq!(fs::read(root.join("dest/a.txt")).await.unwrap(), b"a");
+}
+
 /// The link the user selected is the item: it is copied, moved and renamed
 /// as a link, whether or not its target exists.
 #[cfg(unix)]
