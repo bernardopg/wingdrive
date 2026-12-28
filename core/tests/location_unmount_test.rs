@@ -377,6 +377,15 @@ async fn reindex(library: &std::sync::Arc<Library>, id: Uuid, path: &Path) -> Re
 	Ok(())
 }
 
+async fn has_active_job(library: &Library) -> Result<bool> {
+	use wing_core::infra::job::types::JobStatus;
+	let mut active = false;
+	for status in [JobStatus::Queued, JobStatus::Running, JobStatus::Paused] {
+		active |= !library.jobs().list_jobs(Some(status)).await?.is_empty();
+	}
+	Ok(active)
+}
+
 async fn is_available(db: &DatabaseConnection, id: Uuid) -> Result<bool> {
 	use wing_core::domain::{resource::Identifiable, Location};
 	let found = Location::from_ids(db, &[id]).await?;
@@ -698,6 +707,71 @@ async fn a_disk_that_fails_to_read_deletes_nothing() -> Result<()> {
 	disk.unmount_lazily()?;
 	tokio::time::sleep(REACT).await;
 	assert_kept(db, handle.uuid, &before).await?;
+	harness.shutdown().await
+}
+
+/// A scan that finds nothing deletes the entries of the files that are gone (INDEX-015), and an
+/// empty mount point has none either. With the disk on record the scan does not even start. A
+/// location from before the disks were saved, or added before its disk was detected, has no
+/// record, so nothing may be deleted until its own folder is there again.
+#[tokio::test]
+async fn an_empty_mount_point_never_empties_a_location() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	let root = disk.mount_point.clone();
+	write(&root, &FILES)?;
+	let harness = IndexingHarnessBuilder::new("empty_mount_point")
+		.disable_watcher()
+		.build()
+		.await?;
+	let handle = harness
+		.add_and_index_location(&root, "Disk", IndexMode::Shallow)
+		.await?;
+	let db = harness.library.db().conn();
+	let before = entries(db).await?;
+
+	disk.unmount()?;
+	assert_eq!(std::fs::read_dir(&root)?.count(), 0);
+	for recorded in [true, false] {
+		if !recorded {
+			db.execute_unprepared(
+				"UPDATE location_watcher_state SET mounts = NULL;
+				 UPDATE volumes SET mount_point = '/'
+				 WHERE id IN (SELECT volume_id FROM locations);",
+			)
+			.await?;
+		}
+		// The check for changes made offline has rules of its own for when it starts.
+		let check = wing_core::service::stale::trigger(&harness.library, handle.uuid).await;
+		assert_eq!(check.is_err(), recorded, "{check:?}");
+		eventually("the check to end", || async {
+			Ok(!has_active_job(&harness.library).await?)
+		})
+		.await?;
+		assert_kept(db, handle.uuid, &before).await?;
+		// Twice, because the first scan must not take the empty folder for the location.
+		for _ in 0..2 {
+			let rescan = reindex(&harness.library, handle.uuid, &root).await;
+			assert_kept(db, handle.uuid, &before).await?;
+			assert!(rescan.is_err(), "recorded: {recorded}");
+		}
+	}
+
+	disk.mount()?;
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_kept(db, handle.uuid, &before).await?;
+	// Now the files are really deleted.
+	for entry in std::fs::read_dir(&root)? {
+		let path = entry?.path();
+		match path.is_dir() {
+			true => std::fs::remove_dir_all(path)?,
+			false => std::fs::remove_file(path)?,
+		}
+	}
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_eq!(entries(db).await?.len(), 1, "only the root folder stays");
 	harness.shutdown().await
 }
 
