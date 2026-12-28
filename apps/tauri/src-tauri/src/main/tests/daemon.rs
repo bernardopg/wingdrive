@@ -409,9 +409,9 @@ async fn startup_waits_for_a_login_service_that_is_still_starting() {
 			.is_err()
 	);
 
-	// A named instance never waits for the default instance's service.
+	// An instance without a service of its own does not wait for another one's.
 	#[cfg(target_os = "linux")]
-	assert!(!crate::daemon_service_active(Some("dev")));
+	assert!(!crate::daemon_service_active(Some("no-such-instance")));
 }
 
 #[tokio::test]
