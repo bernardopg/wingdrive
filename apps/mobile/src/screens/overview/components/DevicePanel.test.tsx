@@ -1,7 +1,7 @@
 import { act } from "react";
 import { describe, expect, spyOn, test } from "bun:test";
 import type { Device, Event, Location, Volume } from "@wingdrive/ts-client";
-import { router, screen } from "../../../__fixtures__/screenTest";
+import { alert, router, screen } from "../../../__fixtures__/screenTest";
 import { registerScreenTest,
 	mutateAsync, queries, queryNormalized, subscribeFiltered, unsubscribe,
 } from "../../../__fixtures__/screenClient";
@@ -101,6 +101,50 @@ describe("device storage panel", () => {
 		await screen.render(<DevicePanel />);
 		expect(screen.text()).toContain("HDD");
 		expect(screen.text()).not.toContain("SSD");
+	});
+
+	test("shows the signals behind the disk type and sends the choice of the user", async () => {
+		const card = {
+			...volume, is_tracked: true, disk_type: "HDD",
+			class_evidence: { confidence: "Low", signals: [
+				{ type: "UsbBridge" }, { type: "Probe", read_us: 460, write_us: 9600, spread: false },
+			] },
+		} satisfies Partial<Volume>;
+		const show = async (change: Partial<Volume>, device: Partial<Device>) => {
+			queries.set("volumes.list", { data: { volumes: [{ ...card, ...change }] } });
+			queries.set("devices.list", { data: [{ ...phone, ...device }] });
+			await screen.render(<DevicePanel />);
+		};
+		await show({}, { is_current: true });
+		expect(screen.text()).toContain("HDD · Low confidence");
+		await screen.press("⋮");
+		expect(screen.text()).not.toContain("Connected by USB");
+		await screen.press("Disk Type");
+		expect(screen.text()).toContain("Connected by USB: the adapter can hide the disk");
+		expect(screen.text()).toContain("Measured: 460 µs for a random read in a new file, 9600 µs for a flushed write");
+
+		await screen.press("SSD");
+		expect(mutateAsync).toHaveBeenLastCalledWith("volumes.set_class", { volume_id: volume.id, class: "SSD" });
+		const calls = mutateAsync.mock.calls.length;
+		await screen.press("Automatic");
+		expect(mutateAsync).toHaveBeenCalledTimes(calls);
+
+		await show({ user_class: "SSD" }, { is_current: true });
+		expect(screen.text()).toContain("SSD · Set by you");
+		expect(screen.text()).toContain("WingDrive detects: HDD");
+		mutateAsync.mockRejectedValueOnce(new Error("The library is locked"));
+		await screen.press("Automatic");
+		expect(mutateAsync).toHaveBeenLastCalledWith("volumes.set_class", { volume_id: volume.id, class: null });
+		expect(alert).toHaveBeenLastCalledWith("Could not save the disk type", "Error: The library is locked");
+
+		// Only the device with the disk can choose, and only for a volume in the library.
+		await show({ user_class: "SSD", disk_type: "Unknown" }, { is_current: false });
+		expect(screen.text()).toContain("WingDrive cannot tell what this disk is.");
+		expect(screen.text()).toContain("Choose the type on the device that has this disk.");
+		expect(screen.text()).not.toContain("Automatic");
+		await show({ is_tracked: false, class_evidence: undefined }, { is_current: true });
+		expect(screen.text()).toContain("Track this volume to choose its type.");
+		expect(screen.text()).toContain("There is no information about this disk.");
 	});
 
 	test("the header shows the state and the route of the device and opens its details", async () => {

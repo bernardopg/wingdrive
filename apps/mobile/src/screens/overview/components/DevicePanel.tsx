@@ -28,6 +28,8 @@ import { deviceHref } from "../../network/usePeerActions";
 import { useVolumeIndexingStore } from "../../../stores";
 import { imageSource } from "../../../utils/imageSource";
 import { fileSystemLabel, volumeTypeLabel } from "./volumeLabels";
+import { VolumeClass } from "./VolumeClass";
+import { classSource, DISK_TYPE_LABELS, volumeClass } from "./diskType";
 import type { Event } from "@wingdrive/ts-client/generated/types";
 import { groupDeviceStorage, volumeIndexingUpdate, volumeUsage, type IndexingProgress } from "./deviceStorage";
 import { formatBytes } from "../../../utils/formatBytes";
@@ -47,10 +49,6 @@ function getVolumeIcon(volumeType: any, name?: string): any {
 	if (volumeTypeStr === "Network") return ServerIcon;
 	if (volumeTypeStr === "Virtual") return DatabaseIcon;
 	return HDDIcon;
-}
-
-function getDiskTypeLabel(diskType: string): string {
-	return diskType === "SSD" ? "SSD" : diskType === "HDD" ? "HDD" : diskType;
 }
 
 export function DevicePanel() {
@@ -278,7 +276,7 @@ function DeviceCard({
 			<View className="px-3 py-3 gap-3">
 				{volumes.length > 0 ? (
 					volumes.map((volume, idx) => (
-						<VolumeBar key={volume.id} volume={volume} index={idx} />
+						<VolumeBar key={volume.id} volume={volume} index={idx} isLocal={device?.is_current ?? false} />
 					))
 				) : (
 					<View className="py-8 items-center justify-center">
@@ -321,11 +319,14 @@ function LocationsScroller({ locations }: { locations: Location[] }) {
 
 interface VolumeMenuProps {
 	volume: Volume;
+	/** Whether the disk belongs to this phone */
+	isLocal: boolean;
 	visible: boolean;
 	onClose: () => void;
 }
 
-function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
+function VolumeMenu({ volume, isLocal, visible, onClose }: VolumeMenuProps) {
+	const [classVisible, setClassVisible] = useState(false);
 	const trackVolume = useLibraryAction("volumes.track");
 	const untrackVolume = useLibraryAction("volumes.untrack");
 	const indexVolume = useLibraryAction("volumes.index");
@@ -418,6 +419,23 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 						<Text className="text-ink text-lg font-semibold mb-2">
 							{volume.display_name || volume.name}
 						</Text>
+
+						{/* A provider does not say what holds its data. */}
+						{!volume.cloud_identifier && (
+							<>
+								<Pressable
+									accessibilityRole="button"
+									accessibilityState={{ expanded: classVisible }}
+									onPress={() => setClassVisible((visible) => !visible)}
+									className="flex-row items-center gap-3 px-4 py-3 rounded-lg active:bg-app-box"
+								>
+									<Text className="text-2xl">💽</Text>
+									<Text className="text-ink text-base flex-1">Disk Type</Text>
+									<Text className="text-ink-dull text-sm">{DISK_TYPE_LABELS[volumeClass(volume)]}</Text>
+								</Pressable>
+								{classVisible && <VolumeClass volume={volume} isLocal={isLocal} />}
+							</>
+						)}
 
 						{!volume.is_tracked && (
 							<Pressable
@@ -525,9 +543,10 @@ function VolumeMenu({ volume, visible, onClose }: VolumeMenuProps) {
 interface VolumeBarProps {
 	volume: Volume;
 	index: number;
+	isLocal: boolean;
 }
 
-function VolumeBar({ volume }: VolumeBarProps) {
+function VolumeBar({ volume, isLocal }: VolumeBarProps) {
 	const { t } = useTranslation("common");
 	const [indexingProgress, setIndexingProgress] = useState<IndexingProgress | null>(null);
 	const [menuVisible, setMenuVisible] = useState(false);
@@ -577,15 +596,9 @@ function VolumeBar({ volume }: VolumeBarProps) {
 	if (!usage) return null;
 	const { totalCapacity, availableBytes, uniquePercent, duplicatePercent } = usage;
 
-	// Helper to filter out unknown values
-	const filterUnknown = (value: string | null): string | null => {
-		if (!value || value.toLowerCase() === 'unknown') return null;
-		return value;
-	};
-
 	// Convert enum values to strings for safe rendering
 	const fileSystem = fileSystemLabel(volume.file_system);
-	const diskType = filterUnknown(volume.user_class ?? volume.disk_type ?? null);
+	const diskType = volumeClass(volume);
 
 	const iconSrc = getVolumeIcon(volume.volume_type, volume.name);
 	// "Primary" and friends become words the user knows, translated by LocalizedText (MOB-017).
@@ -595,6 +608,7 @@ function VolumeBar({ volume }: VolumeBarProps) {
 		<>
 			<VolumeMenu
 				volume={volume}
+				isLocal={isLocal}
 				visible={menuVisible}
 				onClose={() => setMenuVisible(false)}
 			/>
@@ -621,10 +635,10 @@ function VolumeBar({ volume }: VolumeBarProps) {
 									<Text className="text-ink-dull text-[10px]">{fileSystem}</Text>
 								</View>
 							)}
-							{diskType && (
+							{diskType !== "Unknown" && (
 								<View className="px-1.5 py-0.5 bg-app-box border border-app-line rounded-sm">
 									<Text className="text-ink-dull text-[10px]">
-										{getDiskTypeLabel(diskType)}
+										{`${t(DISK_TYPE_LABELS[diskType])} · ${t(classSource(volume))}`}
 									</Text>
 								</View>
 							)}

@@ -258,7 +258,8 @@
 				"SilentDisk": "The disk does not report a rotation speed",
 				"SpansDisks": "The volume uses several disks",
 				"NoMetadata": "The system reports nothing about the disk",
-				"Probe": "Measured: {{read_us}} µs for a random read, {{write_us}} µs for a flushed write"
+				"Probe": "Measured: {{read_us}} µs for a random read in a new file, {{write_us}} µs for a flushed write",
+				"ProbeSpread": "Measured: {{read_us}} µs for a random read all over the disk, {{write_us}} µs for a flushed write"
 			},
 			"measure": "Measure the disk",
 			"measuring": "Measuring...",

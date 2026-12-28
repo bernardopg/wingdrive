@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test} from 'bun:test';
-import type {Location, Volume} from '@wingdrive/ts-client';
+import type {ClassSignal, Location, Volume} from '@wingdrive/ts-client';
 import {
 	allByRole,
 	button,
@@ -157,7 +157,7 @@ describe('disk type of a volume', () => {
 				{type: 'FileSystem', name: 'exfat'},
 				{type: 'UsbBridge'},
 				{type: 'Rotational'},
-				{type: 'Probe', read_us: 9000, write_us: 12000}
+				{type: 'Probe', read_us: 9000, write_us: 12000, spread: true}
 			]
 		}
 	});
@@ -180,9 +180,18 @@ describe('disk type of a volume', () => {
 			'Filesystem: exfat',
 			'Connected by USB: the adapter can hide the disk',
 			'The system says that the disk spins',
-			'Measured: 9000 µs for a random read, 12000 µs for a flushed write'
+			'Measured: 9000 µs for a random read all over the disk, 12000 µs for a flushed write'
 		]);
 		expect(button('Automatic').getAttribute('aria-pressed')).toBe('true');
+	});
+
+	test('a measurement says when its reads could come from the memory of the disk', async () => {
+		const signals: ClassSignal[] = [{type: 'Probe', read_us: 460, write_us: 9600, spread: false}];
+		await open({...usb, class_evidence: {confidence: 'Low', signals}});
+		await click(button('Hard disk · Low confidence'));
+		expect(section().textContent).toContain(
+			'Measured: 460 µs for a random read in a new file, 9600 µs for a flushed write'
+		);
 	});
 
 	test('says so when nothing is known, instead of naming a type', async () => {
