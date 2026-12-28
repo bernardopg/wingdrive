@@ -18,8 +18,9 @@ function ErrorFallback({
 }) {
 	const { t } = useTranslation("common");
 	return (
-		<div className="flex h-screen items-center justify-center bg-app p-8">
-			<div className="max-w-2xl rounded-lg border border-app-line bg-app-box p-8 shadow-lg">
+		// The window itself does not scroll, and the details can be longer than a small one.
+		<div className="flex h-screen overflow-auto bg-app p-8">
+			<div className="m-auto max-w-2xl rounded-lg border border-app-line bg-app-box p-8 shadow-lg">
 				<h1 className="mb-4 text-2xl font-bold text-ink">
 					{t("errorBoundary.title")}
 				</h1>

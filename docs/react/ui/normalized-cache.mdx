@@ -301,6 +301,17 @@ Cache: Contains only 10 files ✓
 
 This ensures correctness even if server-side filtering has edge cases.
 
+## Order of New Files
+
+An event does not say where a new file belongs. The daemon sorts with data that the event leaves out, such as the date a photo was taken. So a new file shows at once at the end of the listing, and `listingOrder.ts` fetches the listing again to put it in its place:
+
+- The first fetch starts 250 ms after the new file and gathers the files of one copy.
+- While files keep coming, as during indexing, the pause between two fetches doubles up to 5 seconds. One more fetch follows the last file.
+- An event that arrives during a fetch is applied again to the answer, which can be older. A new file does not vanish and a deleted one does not return.
+- Changes and deletions of listed files fetch nothing. A search (`fetchPage`) is not run again.
+
+A query with `refetchOnResourceChange` does not merge events and is not part of this.
+
 ## Event Types
 
 ### ResourceChanged (Single)

@@ -13,7 +13,7 @@ import { useNormalizedQuery } from "../../../../contexts/WingDriveContext";
 import type { File } from "@wingdrive/ts-client";
 import { MediaViewItem } from "./MediaViewItem";
 import { DateHeader, DATE_HEADER_HEIGHT } from "./DateHeader";
-import { formatDate, getItemDate, normalizeDateToMidnight } from "./utils";
+import { formatDays, getItemDate, normalizeDateToMidnight } from "./utils";
 import { useExplorerFiles } from "../../hooks/useExplorerFiles";
 import { useFolderFilter } from "../../hooks/useFolderFilter";
 import {useTabScroll} from '../../hooks/useTabScroll';
@@ -139,6 +139,7 @@ export function MediaView() {
 function MediaGallery({ files }: { files: File[] }) {
 	// Keys go to the focused pane of a split view only.
 	const paneFocused = usePaneFocusedRef();
+	const { i18n } = useTranslation("explorer");
 	const { viewSettings, scrollPosition } = useExplorer();
 	const {
 		selectFile,
@@ -393,19 +394,8 @@ function MediaGallery({ files }: { files: File[] }) {
 			}
 		}
 
-		if (!firstDate && !lastDate) return undefined;
-		if (firstDate && !lastDate) return formatDate(firstDate);
-		if (!firstDate && lastDate) return formatDate(lastDate);
-
-		if (firstDate && lastDate) {
-			if (firstDate.getTime() === lastDate.getTime()) {
-				return formatDate(firstDate);
-			}
-			return formatDate({ from: firstDate, to: lastDate });
-		}
-
-		return undefined;
-	}, [files, virtualRows, columns, scrollOffset, parentRef]);
+		return firstDate && lastDate && formatDays(firstDate, lastDate);
+	}, [files, virtualRows, columns, scrollOffset, parentRef, i18n.language]);
 
 	return (
 		<div
@@ -413,7 +403,7 @@ function MediaGallery({ files }: { files: File[] }) {
 			// The gutter stays without a scrollbar. If it did not, a gallery that only fits beside
 			// a scrollbar would add and remove it forever, because the tiles follow the width.
 			// They follow it one frame late, when a narrower window would flash a horizontal scrollbar.
-			className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
+			className="h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
 			style={{
 				contain: "strict",
 			}}

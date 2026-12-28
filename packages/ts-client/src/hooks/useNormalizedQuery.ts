@@ -29,6 +29,7 @@ import type { Simplify } from "type-fest";
 import * as v from "valibot";
 import type { WingDriveClient } from "../client";
 import type { Device, Event, WingPath } from "../generated/types";
+import { repeatAfterFetch, rowIds, scheduleOrderRefetch } from "./listingOrder";
 import { useWingDriveClient } from "./useClient";
 
 // Types
@@ -423,20 +424,47 @@ export function handleResourceEvent(
 		return;
 	}
 
-	if (
-		options.refetchOnResourceChange &&
-		typeof event === "object" &&
-		(("ResourceChanged" in event &&
-			event.ResourceChanged.resource_type === options.resourceType) ||
-			("ResourceChangedBatch" in event &&
-				event.ResourceChangedBatch.resource_type ===
-					options.resourceType) ||
-			("ResourceDeleted" in event &&
-				event.ResourceDeleted.resource_type === options.resourceType))
-	) {
+	if (options.refetchOnResourceChange && isResourceEvent(event, options.resourceType)) {
 		scheduleCoalescedRefetch(queryClient, queryKey);
 		return;
 	}
+
+	const merge = () => mergeResourceEvent(event, options, queryKey, queryClient, debug);
+	// A search decides by itself what matches, and running it again would clear its results.
+	if (options.resourceType !== "file" || options.fetchPage || !isResourceEvent(event, "file")) {
+		merge();
+		return;
+	}
+	const mergeFiles = () => {
+		const listed = rowIds(queryClient.getQueryData(queryKey));
+		merge();
+		// A scan can replace the ID of a file, which stays where it is.
+		const aliases = "ResourceChanged" in event ? (event.ResourceChanged.metadata?.alternate_ids ?? []) : [];
+		if (!listed || aliases.some((id) => listed.has(id))) return;
+		const rows = rowIds(queryClient.getQueryData(queryKey)) ?? [];
+		if ([...rows].some((id) => !listed.has(id))) scheduleOrderRefetch(queryClient, queryKey);
+	};
+	mergeFiles();
+	repeatAfterFetch(queryClient, queryKey, mergeFiles);
+}
+
+function isResourceEvent(event: Exclude<Event, string>, resourceType: string): boolean {
+	return (
+		("ResourceChanged" in event && event.ResourceChanged.resource_type === resourceType) ||
+		("ResourceChangedBatch" in event && event.ResourceChangedBatch.resource_type === resourceType) ||
+		("ResourceDeleted" in event && event.ResourceDeleted.resource_type === resourceType)
+	);
+}
+
+/** Merges a change into the cached answer of a query. */
+function mergeResourceEvent(
+	event: Exclude<Event, string>,
+	options: UseNormalizedQueryOptions<any>,
+	queryKey: any[],
+	queryClient: QueryClient,
+	debug?: boolean,
+) {
+	const wireMethod = toWireMethod(options.query);
 
 	// Single resource changed - validate and process
 	if ("ResourceChanged" in event) {
