@@ -15,26 +15,62 @@ A job represents a resumable unit of work. Jobs report progress, handle interrup
 Jobs are library-scoped. Each library maintains its own job database and execution queue.
 </Note>
 
-### Job Lifecycle
+### The Life of a Job
 
-Jobs transition through defined states during execution:
+A job is always in one of these states. The third column is the `status` in its row of `jobs.db`, which is what a restart finds.
 
-<Steps>
-<Step title="Queued">
-Job created and waiting for execution. Initial state after dispatch.
-</Step>
-<Step title="Running">
-Job actively executing. Progress updates flow to subscribers.
-</Step>
-<Step title="Paused">
-Job interrupted but resumable. State persisted to database. After a restart, transfer jobs that were running (copies, cloud sync, Google Photos) resume by themselves; other interrupted jobs and jobs the user paused wait for a resume.
-</Step>
-<Step title="Completed">
-Job finished successfully. Moved to history table.
-</Step>
-</Steps>
+| State | Clients see | Row | What it means |
+|---|---|---|---|
+| New | `queued` | `queued` | Waits for a free worker, also after a resume. |
+| Running | `running` | `running` | Does its work. |
+| Pause under way | `paused` | `running` | Was asked to pause and works on until it next checks for an interruption. |
+| Paused | `paused` | `paused` | Holds no worker. Its state is stored. |
+| Completed | `completed` | `completed` | Final. |
+| Failed | `failed` | `failed`, with the error | Final. |
+| Cancelled | `cancelled` | deleted | Final. A cancelled job cannot continue, so nothing of it is kept but its log. |
 
-Failed or cancelled jobs cannot resume. The system distinguishes between recoverable interruptions and permanent failures.
+These are all the ways from one state to another. A transition writes the row first, then the line in the log file of the job, and sends the event last, so a client that asks for the list when it hears of a change finds the new state.
+
+| From | To | Who causes it | Event | Line in the log |
+|---|---|---|---|---|
+| | New | An action, an extension or the core dispatches the job | none | none |
+| New | Running | A worker takes the job | `JobStarted` | `Started <type>` |
+| Running | Running | The job reports progress | `JobProgress` | `PROGRESS` line |
+| New | Paused | A person, or the shutdown of the daemon | `JobPaused` | `Paused` |
+| Running | Pause under way | A person, or the shutdown of the daemon | none | none |
+| Pause under way | Paused | The job reaches its next check | `JobPaused` | `Paused` |
+| Paused | New | A person. After a restart also the daemon, for transfers | `JobResumed` | `Resumed` |
+| Running, pause under way | Completed | The job returns its output | `JobCompleted` | `Completed` |
+| Running, pause under way | Failed | The job returns an error or panics | `JobFailed` | `Failed: <error>` |
+| New, running, pause under way, paused | Cancelled | A person, or the removal of the location that the job works on | `JobCancelled` | `Cancelled` |
+| New, running, pause under way | Paused | A restart, when the type of the job is resumable | none | none |
+| New, running, pause under way, paused | Failed | A restart, when the job cannot continue | none | none |
+
+The two transitions of a restart happen while the library opens, before a client can listen. The daemon log names the jobs. Jobs that never show in a client, such as the walk of a folder that someone only looks at, send no events.
+
+When two of them meet, these rules decide:
+
+- **A resume waits for a pause that is under way.** Requests to pause and to resume one job are carried out in the order in which they arrive. `jobs.pause` and `jobs.resume` answer when it is done, so a pause takes as long as the job needs to reach its next check.
+- **The end of a job wins over a pause.** A job that finishes before its next check is completed, and the pause returns an error.
+- **A success wins over a cancel, and a cancel wins over an error.** A job that was done before it noticed the cancel keeps its result, and the cancel returns an error. A job that stumbles over its own cancel has not failed.
+- **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error.
+- **Waiting for one job never delays another one.** No lock that covers all jobs is held meanwhile.
+
+A shutdown pauses every job and waits 30 seconds for them. A job that needs longer is treated like one that a crash stopped. After a restart, transfers that were not paused by a person (copies, cloud sync, Google Photos and Wingdrop) continue by themselves. Every other job waits for a resume.
+
+`Lifecycle` in `core/src/infra/job/lifecycle.rs` is the only place that changes the state of a live job, and `core/tests/job_transitions_test.rs` makes the transitions and forces the order of each pair of requests.
+
+### How Fast a Cancel Is
+
+A job is interrupted where it calls `ctx.check_interrupt()`. A job that encodes a video would get there once per file, so the jobs that make thumbnails, thumbstrips, proxies, splats, transcripts and recognized text set `CANCEL_BY_DROP`. A cancel drops them at once, wherever they are:
+
+- **A program that the job started**, FFmpeg for proxies and SHARP for splats, is killed together with the programs that it started itself. It gets no request to stop first, because its unfinished file is deleted anyway.
+- **Work on a thread of the daemon** cannot be killed. The thread of a thumbstrip stops at its next frame and the thread of a transcript at the next step of the model. A thread that decodes one picture runs to its end. In each case its result is thrown away.
+- **The unfinished file** is in a scratch folder that goes away with the job. No reader ever sees it.
+
+A pause does not do this. It waits for the current file, which would otherwise be made again from the start.
+
+On Windows there are no process groups. The program that the job started is ended with `TerminateProcess`, which is enough for FFmpeg, a single process. Programs that it started itself go on, which can happen with SHARP, because `sharp.exe` starts Python. Ending those needs a job object, which WingDrive does not use yet.
 
 ### Key Components
 
@@ -46,7 +82,9 @@ The job system consists of several interconnected parts:
 
 **Job Context** provides execution environment. Jobs access the database, report progress, and interact with services through context. Implementation in `core/src/infra/job/context.rs`.
 
-**Job Executor** bridges jobs with the task system. It manages interruption signals and checkpoint operations. Found at `core/src/infra/job/executor.rs`.
+**Job Executor** runs one job as a task of the task system and turns its result into the next state. Found at `core/src/infra/job/executor.rs`.
+
+**Lifecycle** changes the state of a job and reports it to the database, the log and the clients. Found at `core/src/infra/job/lifecycle.rs`.
 
 ## Defining Jobs
 
