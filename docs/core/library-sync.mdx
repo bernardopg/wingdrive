@@ -1078,8 +1078,8 @@ WatermarkExchangeResponse {
 ### Serialization
 
 - **Format**: JSON via serde
-- **Bidirectional streams**: 4-byte length prefix (big-endian) + JSON bytes
-- **Unidirectional streams**: Direct JSON bytes
+- **Streams**: 4-byte length prefix (big-endian) + JSON bytes, one message in each direction
+- **Size**: limited for each kind of message, see [Frame limits](/core/networking#frame-limits)
 - **Timeout**: 30s for messages, 60s for backfill requests
 
 ### Connection State Tracking

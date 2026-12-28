@@ -4,6 +4,7 @@ pub mod device_messages;
 pub mod file_delete;
 pub mod file_transfer;
 pub(crate) mod folder_tree;
+pub(crate) mod frame;
 pub mod job_activity;
 pub mod library_messages;
 pub mod messaging;
