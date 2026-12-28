@@ -377,6 +377,34 @@ impl Lab {
 		.await;
 	}
 
+	/// Scans a location from the start and waits for the end.
+	async fn rescan(&self, location: &str) -> Result<()> {
+		let list = self.rpc("query:locations.list", json!({})).await?;
+		let locations = list["locations"].as_array().context("locations")?;
+		let id = locations
+			.iter()
+			.find(|item| item["name"] == location)
+			.context("the location")?["id"]
+			.clone();
+		let scan = self
+			.rpc(
+				"action:locations.rescan.input",
+				json!({ "location_id": id, "full_rescan": true }),
+			)
+			.await?;
+		eventually("the scan ended", async || {
+			let list = self
+				.rpc("query:jobs.list", json!({ "status": null }))
+				.await
+				.unwrap();
+			let jobs = list["jobs"].as_array().unwrap();
+			jobs.iter()
+				.any(|job| job["id"] == scan["job_id"] && job["status"] == "completed")
+		})
+		.await;
+		Ok(())
+	}
+
 	async fn preview(&self, selection: Value, target: &Path) -> Result<Value> {
 		self.rpc(
 			"query:redundancy.protect_preview",
@@ -611,11 +639,11 @@ async fn a_copy_that_reads_back_wrong_is_deleted_and_the_retry_makes_one() -> Re
 	lab.hold("written")?;
 	let started = lab.begin(json!("AtRisk")).await?;
 	let partial = lab.held("written").await;
-	// The bytes are complete and on the disk. The index must not count them yet, although the
-	// watcher saw the file.
+	// The bytes are complete and on the disk. Not even a full scan may count them yet.
 	assert_eq!(disk.unfinished(), std::slice::from_ref(&partial));
 	let first = std::fs::read(&partial)?;
 	assert!(first == photo || first == b"goes on");
+	lab.rescan("Backup").await?;
 	assert_eq!(lab.files("AtRisk").await?.len(), 2);
 
 	// One bad byte.
