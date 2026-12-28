@@ -3,6 +3,16 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
+## Unreleased
+
+The Media view shows only what belongs to the open folder, and every folder opens where you expect it.
+
+### Fixed
+
+- The Media view shows only the photos and videos of the open folder. A change in another folder used to add files and folders to it (#849).
+- A folder opens at the top, and Back and Forward return to where you left it, in the grid, list and Media view (#849).
+- Scrollbars and native controls follow a light or dark theme, custom themes included. The Media view no longer scrolls sideways where scrollbars take room (#849).
+
 ## 3.20.0 — 2026-12-28
 
 Copying between your devices is now safe and complete, and the iPhone app does what the other apps do. A copy to another device used to replace a file of the same name without asking. Update every device: an older version on the other side cannot answer that question or receive a folder.
