@@ -1160,6 +1160,16 @@ async fn subscribe_to_events<R: Runtime>(
 										if let Err(e) = emitted {
 											tracing::error!(subscription_id = subscription_id, "Failed to emit event: {}", e);
 										}
+									} else if response == "Subscribed" {
+										// This command returned before the daemon was reached. A window
+										// that lost its stream reads its data again when it is back.
+										if let Some(channel) = &channel {
+											let _ = app.emit_to(
+												window_label.as_str(),
+												&format!("{channel}:subscribed"),
+												(),
+											);
+										}
 									}
 								}
 								Err(e) => {

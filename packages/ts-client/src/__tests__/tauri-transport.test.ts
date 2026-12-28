@@ -77,6 +77,41 @@ describe('TauriTransport.subscribe', () => {
 		expect(received).toEqual(['after-restart']);
 	});
 
+	it('tells a subscriber that asked for it to refresh, once per gap', async () => {
+		const tauri = fakeTauri();
+		const listing: unknown[] = [];
+		const jobs: unknown[] = [];
+		await tauri.transport.subscribe((e) => listing.push(e), {event_types: ['ResourceChanged', 'Refresh']});
+		await tauri.transport.subscribe((e) => jobs.push(e), {event_types: ['JobCompleted']});
+		const channels = subscribeCalls(tauri.calls).map((c: any) => c.args.channel as string);
+		const all = (suffix: string) => {
+			for (const channel of channels) tauri.emit(`${channel}:${suffix}`, null);
+		};
+		all('subscribed');
+		expect(listing).toEqual([]);
+
+		// The daemon restarts. The command returns although it is not back yet.
+		all('closed');
+		await Bun.sleep(600);
+		expect(subscribeCalls(tauri.calls)).toHaveLength(4);
+		expect(listing).toEqual([]);
+		all('closed');
+		await Bun.sleep(1100);
+		expect(subscribeCalls(tauri.calls)).toHaveLength(6);
+		expect(listing).toEqual([]);
+
+		all('subscribed');
+		expect(listing).toEqual(['Refresh']);
+		all('subscribed');
+		expect(listing).toEqual(['Refresh']);
+		expect(jobs).toEqual([]);
+
+		// The confirmation ended the row of failures, so the next wait is short again.
+		all('closed');
+		await Bun.sleep(600);
+		expect(subscribeCalls(tauri.calls)).toHaveLength(8);
+	});
+
 	it('stops reopening once unsubscribed', async () => {
 		const tauri = fakeTauri();
 		const unsubscribe = await tauri.transport.subscribe(() => {});
@@ -87,7 +122,7 @@ describe('TauriTransport.subscribe', () => {
 		await Bun.sleep(700);
 
 		expect(subscribeCalls(tauri.calls).length).toBe(1);
-		expect(tauri.listeners.get(channel)?.size ?? 0).toBe(0);
+		for (const set of tauri.listeners.values()) expect(set.size).toBe(0);
 		expect(tauri.calls.at(-1)?.cmd).toBe('unsubscribe_from_events');
 	});
 
