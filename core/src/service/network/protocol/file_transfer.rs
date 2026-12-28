@@ -1,6 +1,7 @@
 //! File transfer protocol for cross-device file operations
 
 use super::folder_tree::{self, portable, FolderTree};
+use super::frame::{self, FrameError, MAX_FOLDER_ITEMS, MAX_FOLDER_LIST, MAX_MESSAGE};
 use super::incoming_copy::{CopyKey, IncomingCopies, IncomingCopy, SharedCopy};
 use super::staged_receive::{self, StagedReceive};
 use crate::ops::files::{copy::landing::Landing, journal::Journal};
@@ -26,10 +27,6 @@ use chacha20poly1305::{
 };
 use hkdf::Hkdf;
 use sha2::Sha256;
-
-/// Largest frame this side reads. The length comes from the peer, so it is
-/// checked before the buffer is allocated; a chunk takes about 128 KiB.
-pub(crate) const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 
 /// How many chunks of a pull go out between two checks that the peer may still
 /// read the file: 16 MiB with the default chunk size.
@@ -245,6 +242,7 @@ pub enum FileTransferMessage {
 	CreateFolders {
 		root: String,
 		/// Relative to `root`, with `/`, each after the one that holds it
+		#[serde(deserialize_with = "frame::folder_items")]
 		folders: Vec<String>,
 	},
 	CreateFoldersResponse {
@@ -252,6 +250,7 @@ pub enum FileTransferMessage {
 	},
 	/// Which of these destinations exist, so that a copy does not replace one unasked
 	TargetsRequest {
+		#[serde(deserialize_with = "frame::folder_items")]
 		paths: Vec<String>,
 	},
 	TargetsResponse {
@@ -261,7 +260,9 @@ pub enum FileTransferMessage {
 	FolderContents {
 		transfer_id: Uuid,
 		/// Relative to the folder, with `/`, each after the one that holds it
+		#[serde(deserialize_with = "frame::folder_items")]
 		folders: Vec<String>,
+		#[serde(deserialize_with = "frame::folder_items")]
 		files: Vec<String>,
 		/// Links, special files and names that are not valid UTF-8, which are not sent
 		#[serde(default)]
@@ -286,9 +287,16 @@ pub enum FileTransferMessage {
 pub enum CopyStep {
 	/// Starts a copy into `folder`, or goes on with it. `landed` names the items in there that
 	/// an earlier run finished.
-	Open { folder: String, landed: Vec<String> },
+	Open {
+		folder: String,
+		#[serde(deserialize_with = "frame::folder_items")]
+		landed: Vec<String>,
+	},
 	/// More names for `Open`, which takes only so many.
-	Landed { names: Vec<String> },
+	Landed {
+		#[serde(deserialize_with = "frame::folder_items")]
+		names: Vec<String>,
+	},
 	/// Asks for the place of a selected item. With `replace`, an item that is there goes, also
 	/// one of another kind. `item` is a number that grows with every item.
 	Begin {
@@ -853,13 +861,39 @@ impl FileTransferProtocolHandler {
 		let failed = |e: &dyn std::fmt::Display| {
 			NetworkingError::Protocol(format!("Failed to write the answer: {e}"))
 		};
+		let limit = Self::answer_limit(message);
 		let message = rmp_serde::to_vec(message).map_err(|e| failed(&e))?;
+		// Checked before the type byte: the caller answers with the error instead.
+		frame::check_size(&message, limit)?;
 		send.write_u8(0).await.map_err(|e| failed(&e))?;
-		send.write_u32(message.len() as u32)
+		frame::write_frame(send, &message, limit)
 			.await
-			.map_err(|e| failed(&e))?;
-		send.write_all(&message).await.map_err(|e| failed(&e))?;
-		send.flush().await.map_err(|e| failed(&e))
+			.map_err(|e| failed(&e))
+	}
+
+	/// Lists a folder for the device that copies it, unless it holds more than that
+	/// device accepts.
+	fn folder_contents(transfer_id: Uuid, tree: &FolderTree) -> Result<FileTransferMessage> {
+		if tree.folders.len().max(tree.files.len()) > MAX_FOLDER_ITEMS {
+			return Err(NetworkingError::Protocol(format!(
+				"The folder holds more than {MAX_FOLDER_ITEMS} files or folders. Copy the folders in it one by one"
+			)));
+		}
+		let names = |paths: &[PathBuf]| paths.iter().map(|p| portable(p)).collect();
+		Ok(FileTransferMessage::FolderContents {
+			transfer_id,
+			folders: names(&tree.folders),
+			files: names(&tree.files),
+			left_out: tree.left_out,
+		})
+	}
+
+	/// Largest answer of this kind, for the side that sends it.
+	fn answer_limit(message: &FileTransferMessage) -> usize {
+		match message {
+			FileTransferMessage::FolderContents { .. } => MAX_FOLDER_LIST,
+			_ => MAX_MESSAGE,
+		}
 	}
 
 	/// Makes `root` and `folders` below it for a folder that a paired device
@@ -2017,14 +2051,7 @@ impl FileTransferProtocolHandler {
 				let tree = FolderTree::read(&folder).await.map_err(|e| {
 					NetworkingError::file_system_error(format!("Could not read the folder {e}"))
 				})?;
-				let names = |paths: &[PathBuf]| paths.iter().map(|p| portable(p)).collect();
-				let contents = FileTransferMessage::FolderContents {
-					transfer_id,
-					folders: names(&tree.folders),
-					files: names(&tree.files),
-					left_out: tree.left_out,
-				};
-				return Self::answer(send, &contents).await;
+				return Self::answer(send, &Self::folder_contents(transfer_id, &tree)?).await;
 			}
 		}
 
@@ -2366,36 +2393,17 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 					}
 					first_message = false;
 
-					// Read message length
-					let mut len_buf = [0u8; 4];
-					match recv.read_exact(&mut len_buf).await {
-						Ok(_) => {}
-						Err(e) => {
-							self.logger
-								.error(&format!("Failed to read message length: {}", e))
-								.await;
+					let msg_buf = match frame::read_frame(&mut recv, MAX_MESSAGE).await {
+						Ok(Some(message)) => message,
+						Ok(None) | Err(FrameError::Io(_)) => {
+							tracing::warn!(%remote_node_id, "File transfer stream ended before a message");
 							break;
 						}
-					}
-					let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-					if msg_len > MAX_FRAME_SIZE {
-						tracing::warn!(
-							%remote_node_id,
-							msg_len,
-							"Closing file transfer stream: frame exceeds the size limit"
-						);
-						break;
-					}
-
-					// Read message
-					let mut msg_buf = vec![0u8; msg_len];
-					if let Err(e) = recv.read_exact(&mut msg_buf).await {
-						self.logger
-							.error(&format!("Failed to read message: {}", e))
-							.await;
-						break;
-					}
+						Err(e) => {
+							tracing::warn!(%remote_node_id, error = %e, "Closing file transfer stream");
+							break;
+						}
+					};
 
 					// Deserialize and handle
 					if let Ok(message) = rmp_serde::from_slice::<FileTransferMessage>(&msg_buf) {

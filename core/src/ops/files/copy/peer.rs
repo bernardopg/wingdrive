@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use super::landing::{merged_note, renamed_note};
@@ -26,8 +26,9 @@ use crate::{
 	service::network::{
 		core::FILE_TRANSFER_ALPN,
 		protocol::{
-			file_transfer::{CopyAnswer, CopyStep, FileTransferMessage, MAX_FRAME_SIZE},
+			file_transfer::{CopyAnswer, CopyStep, FileTransferMessage},
 			folder_tree::{fold_key, portable, FolderTree},
+			frame,
 		},
 		NetworkingService,
 	},
@@ -58,25 +59,31 @@ async fn ask(
 		.await
 		.get_node_by_device(peer)
 		.context("The device is not connected")?;
+	// Only the answer about a folder lists what it holds.
+	let asks_for_a_folder = requests
+		.iter()
+		.any(|request| matches!(request, FileTransferMessage::PullRequest { .. }));
+	let limit = if asks_for_a_folder {
+		frame::MAX_FOLDER_LIST
+	} else {
+		frame::MAX_MESSAGE
+	};
 	let connection = network.dial(node, FILE_TRANSFER_ALPN).await?;
 	let (mut send, mut receive) = connection.open_bi().await?;
 	for request in requests {
 		let request = rmp_serde::to_vec(request)?;
 		send.write_u8(0).await?;
-		send.write_u32(u32::try_from(request.len())?).await?;
-		send.write_all(&request).await?;
+		frame::write_frame(&mut send, &request, frame::MAX_MESSAGE).await?;
 	}
 	send.finish()?;
-	// A type byte and the length come before the message. Only the first message counts: a
-	// file that nobody asked for may follow the answer about it.
-	match receive.read_u8().await {
-		Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-		kind => kind?,
-	};
-	let size = receive.read_u32().await? as usize;
-	anyhow::ensure!(size <= MAX_FRAME_SIZE, "The answer is too large");
-	let mut message = vec![0; size];
-	receive.read_exact(&mut message).await?;
+	// A type byte comes before the message. Only the first message counts: a file that nobody
+	// asked for may follow the answer about it.
+	if receive.read(&mut [0]).await?.is_none() {
+		return Ok(None);
+	}
+	let message = frame::read_frame(&mut receive, limit)
+		.await?
+		.context("The answer is cut short")?;
 	Ok(Some(rmp_serde::from_slice(&message)?))
 }
 
@@ -636,7 +643,7 @@ mod tests {
 				copy_id: Uuid::nil(),
 				step: step.clone(),
 			};
-			assert!(rmp_serde::to_vec(&message).unwrap().len() < MAX_FRAME_SIZE);
+			assert!(rmp_serde::to_vec(&message).unwrap().len() < frame::MAX_MESSAGE);
 			match step {
 				CopyStep::Open { landed: names, .. } | CopyStep::Landed { names } => {
 					told.extend(names)
@@ -651,7 +658,7 @@ mod tests {
 		let path = "x".repeat(4096);
 		let folders = vec![(path.clone(), path); PATHS_PER_REQUEST];
 		let message = FileTransferMessage::CopyAnswer(CopyAnswer::Merged { folders });
-		assert!(rmp_serde::to_vec(&message).unwrap().len() < MAX_FRAME_SIZE);
+		assert!(rmp_serde::to_vec(&message).unwrap().len() < frame::MAX_MESSAGE);
 	}
 
 	#[test]

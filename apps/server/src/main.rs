@@ -16,7 +16,11 @@ use futures::stream::{Stream, StreamExt};
 use rust_embed::Embed;
 use secstr::SecStr;
 use std::{
-	collections::HashMap, convert::Infallible, net::SocketAddr, path::PathBuf, sync::Arc,
+	collections::HashMap,
+	convert::Infallible,
+	net::SocketAddr,
+	path::{Path, PathBuf},
+	sync::Arc,
 	time::Duration,
 };
 use tokio::{
@@ -28,6 +32,7 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{info, warn};
 use wing_core::infra::daemon::{
+	address::{find_instance, instance_data_dir, recorded_address, Claim, ClaimError, Listen},
 	client::DaemonClient,
 	types::{DaemonRequest, DaemonResponse},
 };
@@ -561,12 +566,8 @@ struct Server {
 async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> {
 	let base_data_dir = resolve_base_data_dir(args.data_dir);
 
-	// Calculate instance-specific paths
-	let (data_dir, socket_addr) =
-		instance_paths(base_data_dir, args.instance.as_deref(), args.daemon_port);
-
+	let data_dir = instance_data_dir(&base_data_dir, args.instance.as_deref());
 	info!("Data directory: {:?}", data_dir);
-	info!("Socket address: {}", socket_addr);
 
 	// Parse authentication
 	let (auth, _disabled) = parse_auth(args.auth.as_deref());
@@ -581,8 +582,12 @@ async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> 
 	}
 
 	// Start the daemon if not already running
-	let daemon_handle =
-		start_daemon_if_needed(socket_addr.clone(), data_dir.clone(), args.p2p).await?;
+	let listen = match args.instance {
+		Some(instance) => Listen::Instance(instance),
+		None => Listen::At(format!("127.0.0.1:{}", args.daemon_port)),
+	};
+	let (socket_addr, daemon_handle) = start_daemon_if_needed(listen, &data_dir, args.p2p).await?;
+	info!("Socket address: {}", socket_addr);
 
 	// Build HTTP router
 	let state = AppState {
@@ -623,24 +628,6 @@ fn resolve_base_data_dir(data_dir: Option<PathBuf>) -> PathBuf {
 				})
 		}
 	})
-}
-
-/// The data directory and daemon socket address of `instance`, or of the
-/// default daemon on `daemon_port` when no instance is named.
-fn instance_paths(
-	base_data_dir: PathBuf,
-	instance: Option<&str>,
-	daemon_port: u16,
-) -> (PathBuf, String) {
-	if let Some(instance) = instance {
-		let instance_data_dir = base_data_dir.join("instances").join(instance);
-		let port = 6970 + (instance.bytes().map(|b| b as u16).sum::<u16>() % 1000);
-		let socket_addr = format!("127.0.0.1:{}", port);
-		(instance_data_dir, socket_addr)
-	} else {
-		let socket_addr = format!("127.0.0.1:{}", daemon_port);
-		(base_data_dir, socket_addr)
-	}
 }
 
 /// Serve `app` on `listener` until `shutdown` completes.
@@ -695,35 +682,52 @@ fn parse_auth(auth_str: Option<&str>) -> (HashMap<String, SecStr>, bool) {
 	(credentials, false)
 }
 
-/// Start the daemon if it's not already running
+/// Start the daemon if it's not already running. Returns its address, and its task when this
+/// process runs it.
 async fn start_daemon_if_needed(
-	socket_addr: String,
-	data_dir: PathBuf,
+	listen: Listen,
+	data_dir: &Path,
 	enable_p2p: bool,
-) -> Result<Option<DaemonHandle>, Box<dyn std::error::Error>> {
-	// Check if daemon is already running by sending a ping
-	if is_daemon_running(&socket_addr).await {
-		info!("✓ Daemon already running");
-		return Ok(None);
+) -> Result<(String, Option<DaemonHandle>), Box<dyn std::error::Error>> {
+	// The daemon of this folder can be on another port than the one asked for here.
+	let expected = match &listen {
+		Listen::At(address) => recorded_address(data_dir).or_else(|| Some(address.clone())),
+		Listen::Instance(name) => find_instance(data_dir, name).await,
+	};
+	if let Some(address) = expected {
+		if is_daemon_running(&address).await {
+			info!("✓ Daemon already running");
+			return Ok((address, None));
+		}
 	}
 
-	info!("Starting embedded daemon...");
-
-	// Start daemon in background task
-	let socket_addr_clone = socket_addr.clone();
-	let data_dir_clone = data_dir.clone();
-
-	let handle = tokio::spawn(async move {
-		if let Err(e) = wing_core::infra::daemon::bootstrap::start_default_server(
-			socket_addr_clone,
-			data_dir_clone,
-			enable_p2p,
-		)
-		.await
-		{
-			tracing::error!("Daemon failed: {}", e);
+	let (socket_addr, handle) = match Claim::take(data_dir, listen).await {
+		Ok(claim) => {
+			info!("Starting embedded daemon...");
+			let socket_addr = claim.address().to_string();
+			let data_dir = data_dir.to_path_buf();
+			let handle = tokio::spawn(async move {
+				if let Err(e) = wing_core::infra::daemon::bootstrap::serve_claimed(
+					claim,
+					data_dir,
+					enable_p2p,
+					std::future::pending(),
+				)
+				.await
+				{
+					tracing::error!("Daemon failed: {}", e);
+				}
+			});
+			(socket_addr, Some(handle))
 		}
-	});
+		Err(error) => match (&error, recorded_address(data_dir)) {
+			(ClaimError::DataDirInUse { .. }, Some(address)) => {
+				info!("{error}; waiting for it");
+				(address, None)
+			}
+			_ => return Err(error.to_string().into()),
+		},
+	};
 
 	// Wait for daemon to be ready. Networking init (Iroh + relays) can take a
 	// while when relays are unreachable, so we give it a generous window before
@@ -732,7 +736,8 @@ async fn start_daemon_if_needed(
 		tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 		if TcpStream::connect(&socket_addr).await.is_ok() {
 			info!("✓ Daemon started successfully");
-			return Ok(Some(Arc::new(RwLock::new(handle))));
+			let handle = handle.map(|handle| Arc::new(RwLock::new(handle)));
+			return Ok((socket_addr, handle));
 		}
 		if i == 30 {
 			warn!("Daemon taking longer than expected to start...");
@@ -1635,20 +1640,6 @@ mod tests {
 
 		assert!(Args::try_parse_from(["wing-server", "--host", "not-an-ip"]).is_err());
 		assert!(Args::try_parse_from(["wing-server", "--port", "70000"]).is_err());
-	}
-
-	#[test]
-	fn instance_paths_pick_the_instance_folder_and_port() {
-		let base = PathBuf::from("/data");
-
-		let (data_dir, socket_addr) = instance_paths(base.clone(), None, 7123);
-		assert_eq!(data_dir, base);
-		assert_eq!(socket_addr, "127.0.0.1:7123");
-
-		// "dev" sums to 100 + 101 + 118 = 319, so the daemon port is 6970 + 319.
-		let (data_dir, socket_addr) = instance_paths(base.clone(), Some("dev"), 7123);
-		assert_eq!(data_dir, base.join("instances").join("dev"));
-		assert_eq!(socket_addr, "127.0.0.1:7289");
 	}
 
 	#[test]

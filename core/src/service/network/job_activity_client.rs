@@ -3,7 +3,10 @@
 use crate::service::network::core::JOB_ACTIVITY_ALPN;
 use crate::service::network::{
 	device::DeviceRegistry,
-	protocol::job_activity::{JobActivityMessage, RemoteJobEvent},
+	protocol::{
+		frame::{self, FrameError},
+		job_activity::{JobActivityMessage, RemoteJobEvent},
+	},
 	remote_job_cache::RemoteJobCache,
 	utils::{get_or_create_connection, SilentLogger},
 	NetworkingError, Result,
@@ -11,7 +14,6 @@ use crate::service::network::{
 use iroh::{endpoint::Connection, Endpoint, EndpointId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::RwLock;
 use tracing::{error, info};
 use uuid::Uuid;
@@ -95,16 +97,7 @@ impl JobActivityClient {
 		let msg_data = rmp_serde::to_vec(&subscribe_msg)
 			.map_err(|e| NetworkingError::Protocol(format!("Serialization error: {}", e)))?;
 
-		let len = (msg_data.len() as u32).to_be_bytes();
-		send.write_all(&len)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("{}", e)))?;
-		send.write_all(&msg_data)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("{}", e)))?;
-		send.flush()
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("{}", e)))?;
+		frame::write_frame(&mut send, &msg_data, frame::MAX_MESSAGE).await?;
 
 		info!("Subscribed to job activity from device {}", device_id);
 
@@ -145,20 +138,17 @@ impl JobActivityClient {
 		};
 
 		loop {
-			// Read length
-			let mut len_buf = [0u8; 4];
-			if recv.read_exact(&mut len_buf).await.is_err() {
-				info!("Job activity stream closed for device {}", device_id);
-				break;
-			}
-			let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-			// Read message
-			let mut msg_buf = vec![0u8; msg_len];
-			if recv.read_exact(&mut msg_buf).await.is_err() {
-				error!("Failed to read from device {}", device_id);
-				break;
-			}
+			let msg_buf = match frame::read_frame(&mut recv, frame::MAX_JOB_EVENT).await {
+				Ok(Some(event)) => event,
+				Ok(None) | Err(FrameError::Io(_)) => {
+					info!("Job activity stream closed for device {}", device_id);
+					break;
+				}
+				Err(e) => {
+					error!(%device_id, error = %e, "Closing the job activity stream");
+					break;
+				}
+			};
 
 			// Deserialize
 			let message: JobActivityMessage = match rmp_serde::from_slice(&msg_buf) {

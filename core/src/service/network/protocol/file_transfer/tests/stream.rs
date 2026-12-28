@@ -1112,3 +1112,29 @@ async fn a_copy_knows_every_item_of_a_long_earlier_run() {
 	assert_eq!(step(CopyStep::Close).await, CopyAnswer::Ended);
 	assert_eq!(begin("old.txt").await, CopyAnswer::Unknown);
 }
+
+#[tokio::test]
+async fn an_answer_that_the_other_device_refuses_is_not_sent() {
+	let mut tree = FolderTree {
+		files: vec![PathBuf::new(); MAX_FOLDER_ITEMS],
+		..Default::default()
+	};
+	let id = Uuid::new_v4();
+	assert!(FileTransferProtocolHandler::folder_contents(id, &tree).is_ok());
+	tree.files.push(PathBuf::new());
+	let error = FileTransferProtocolHandler::folder_contents(id, &tree).unwrap_err();
+	assert!(
+		error.to_string().contains("one by one"),
+		"says what to do: {error}"
+	);
+
+	let mut sent = Vec::new();
+	let long = FileTransferMessage::CreateFoldersResponse {
+		error: Some("x".repeat(MAX_MESSAGE)),
+	};
+	let error = FileTransferProtocolHandler::answer(&mut sent, &long)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("byte limit"), "{error}");
+	assert!(sent.is_empty(), "not even the type byte");
+}
