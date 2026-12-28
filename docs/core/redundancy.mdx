@@ -97,7 +97,58 @@ wing redundancy compare <volume-a> <volume-b> --mode shared
 
 The content hash of a large file covers [samples of it](/docs/core/indexing), not every byte. `Redundant` therefore means that the disks are different, that they are connected and that the index recorded the same hash on both. It does not mean that anyone read the second copy today. Verify a copy before you delete the original.
 
-A tool that protects a file, such as a copy to a second disk, starts from `AtRisk`. Its destination is a volume with a `physical_disk` that is known and that differs from the disk of the source. The copy counts after the destination is indexed.
+## Protect files with a second copy
+
+WingDrive can copy the files that exist only once to another disk. You see a preview first, then a job makes the copies. The code is in `core/src/ops/redundancy/protect/`.
+
+### What protected means
+
+A file is protected when its content is `Redundant`: on two known physical disks that are connected. The job never sets that status. It makes a copy, reads it back, compares every byte by hash and indexes the copy. The [summary](#summary) then counts it like any other copy. Before that moment the file stays `AtRisk`, whatever the job already wrote.
+
+The job makes one copy for each content. Two paths with the same content on one disk need one copy, and both paths leave the list with it.
+
+### When a disk is independent
+
+The destination counts as independent only when both of these are true:
+
+- The physical disk of the source and the one of the destination are known.
+- They are different.
+
+Another partition of the same disk is not independent. An unknown disk is never counted as independent, even when it looks like another one, because the copy would only move the file from `AtRisk` to `UnknownDisk`. The preview refuses both cases and names the reason. [The physical disk](#the-physical-disk) says which disks are unknown.
+
+The destination must be a folder of a location on this device, because a copy that nothing indexes would never count. WingDrive also checks that the folder is really on the disk of its location. A second disk mounted inside a location, or a link that leads somewhere else, is refused.
+
+### When something changes
+
+The preview reads the index and returns a digest of its plan. The job starts only with that digest, so a plan that changed in between is shown again instead of copied. The job then looks at each file again right before its copy:
+
+| Since the preview | Result |
+| --- | --- |
+| The source has another size, time or content than the index | Not copied, `SourceChanged` |
+| The source changes while it is copied | The copy is thrown away, `SourceChanged` |
+| The content got a second copy | Nothing to do, counts as protected |
+| The destination disk left, or another one is mounted there | The job stops, `TargetUnavailable` |
+| The name is taken by a file with equal bytes | That file is the copy. It is indexed |
+| The name is taken by anything else | The copy gets a new name, such as `photo (1).jpg` |
+
+### One file, step by step
+
+1. The job writes the name of a temporary file to its table, then creates that file next to the final name. It starts with `.wing-protect-`, and no scan indexes such a name.
+2. It copies the bytes and hashes them, flushes the file to the disk and drops it from the page cache.
+3. It reads the file back and compares the hash of all bytes. On a mismatch it deletes the file.
+4. It compares the size and the time of the source with those from before the copy.
+5. It gives the file its final name with a rename that fails when the name is taken.
+6. It indexes the file and asks the index whether the content is `Redundant` now.
+
+### A restart at any step
+
+The state of each file is a row in `jobs.db`, which stays on this device: waiting, copying with the temporary name, protected, or failed with a reason. Nothing else has to be remembered, because the job starts an unfinished file from step 1. It deletes the temporary file on record. If the copy already had its final name, the job finds equal bytes there and only indexes them. So a restart after any step ends with one copy.
+
+A job that was running continues after a restart. A paused one waits for you.
+
+### Files that stay at risk
+
+A file that could not be copied or verified stays `AtRisk`, and its row keeps the reason. A retry is a new preview of those files with the same destination. It follows the same steps, so it also ends with one copy.
 
 ## Cost with 100,000 entries
 
