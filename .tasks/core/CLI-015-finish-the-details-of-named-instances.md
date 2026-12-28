@@ -14,9 +14,8 @@ last_updated: 2026-12-28
 
 ## Description
 
-Found during the work on [CLI-014](CLI-014-keep-each-instance-apart-in-every-command.md) and its review (#858). Found by reading the code. The paths are those of that pull request.
+Found during the work on [CLI-014](CLI-014-keep-each-instance-apart-in-every-command.md) and its review (#858). Found by reading the code. The paths are those of that pull request. The `paths` that `media.thumbnail` ignores are in [VSS-007](VSS-007-finish-the-options-and-cancellation-of-derivative-jobs.md).
 
-- `media.thumbnail` ignores the `paths` of its input (`core/src/ops/media/thumbnail/action.rs`).
 - `wing --data-dir X stop` and `restart` without `--instance` can stop the daemon of another folder (`crates/daemon-address/src/find.rs`).
 - "Start at login" of the desktop app does not write `WINGDRIVE_INSTANCE`, so a named instance starts as the default one (`apps/tauri/src-tauri/src/background.rs`).
 - `wing daemon install` on macOS does not escape `&` and `<` in the LaunchAgent (`apps/cli/src/domains/daemon/mod.rs`).
@@ -33,7 +32,6 @@ Found during the work on [CLI-014](CLI-014-keep-each-instance-apart-in-every-com
 
 ## Acceptance Criteria
 
-- [ ] `media.thumbnail` with `paths` works on those files only, or refuses the input
 - [ ] `stop` and `restart` with `--data-dir` reach only the daemon of that folder
 - [ ] A named instance that starts at login opens its own data
 - [ ] The LaunchAgent and the systemd unit are valid for every accepted instance name
