@@ -1608,6 +1608,17 @@ async fn a_peer_that_asks_for_everything_gets_it_in_pages() -> Result<()> {
 	let sync = library
 		.sync_service()
 		.ok_or_else(|| anyhow!("alice has no sync service"))?;
+	// A device that confirmed nothing. Bob confirms changes of the harness at any moment, and
+	// the log would then drop the old entries that this test puts into it.
+	let nothing = wing_core::infra::sync::HLC {
+		timestamp: 0,
+		counter: 0,
+		device_id: alice,
+	};
+	sync.peer_sync()
+		.peer_log()
+		.record_ack(Uuid::new_v4(), nothing)
+		.await?;
 	sync.peer_sync()
 		.peer_log()
 		.conn()
@@ -1664,11 +1675,7 @@ async fn a_peer_that_asks_for_everything_gets_it_in_pages() -> Result<()> {
 	}
 	assert_eq!(received.len(), entries, "every entry once");
 
-	let mut since = wing_core::infra::sync::HLC {
-		timestamp: 0,
-		counter: 0,
-		device_id: alice,
-	};
+	let mut since = nothing;
 	for expected in [PAGE, 1] {
 		let answer = ask(
 			&handler,
