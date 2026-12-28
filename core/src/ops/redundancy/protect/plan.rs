@@ -462,7 +462,6 @@ impl<'a> TargetRules<'a> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::ops::indexing::RuleToggles;
 
 	fn location(name: &str, path: &str) -> LocationRoot {
 		LocationRoot {
@@ -504,16 +503,8 @@ mod tests {
 
 	#[tokio::test]
 	async fn the_rules_of_the_target_apply_to_every_folder_of_a_copy() {
-		let target = Target {
-			folder: Path::new("/mnt/backup").join("copies"),
-			root: "/mnt/backup".into(),
-			location: Uuid::nil(),
-			rules: RuleToggles::default(),
-			volume_id: 1,
-			mount_point: "/mnt/backup".into(),
-			disk: "disk-b".into(),
-			mount: None,
-		};
+		let root = Path::new("/mnt/backup");
+		let target = Target::for_test(root.join("copies"), root);
 		let mut rules = TargetRules::new(&target).await;
 		let mut rejected = async |place: &str| rules.reject(&target.folder.join(place)).await;
 		assert!(!rejected("Photos/2019/beach.jpg").await);

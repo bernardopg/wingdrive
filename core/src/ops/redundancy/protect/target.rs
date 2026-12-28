@@ -4,7 +4,10 @@
 //! really on that volume, because a second disk can be mounted inside a location and an empty
 //! mount point looks like an empty disk.
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+	path::{Component, Path, PathBuf},
+	sync::Arc,
+};
 
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, FromQueryResult, Statement};
 use uuid::Uuid;
@@ -17,7 +20,6 @@ use crate::{
 		indexing::{presence::Presence, RuleToggles},
 		redundancy::copies::CopyIndex,
 	},
-	volume::mounts::{Mount, MountTable},
 };
 
 /// A location of this device with the path of its root folder.
@@ -46,6 +48,16 @@ impl LocationRoot {
 				Some(folder.to_string_lossy().into_owned())
 			})
 			.unwrap_or_else(|| self.path.clone())
+	}
+
+	/// The rules that decide which files get into the index, as the watcher uses them.
+	pub async fn rules(&self, library: &Library) -> RuleToggles {
+		let own =
+			crate::domain::location::JobPolicies::indexing_rules(self.job_policies.as_deref());
+		match own {
+			Some(rules) => rules,
+			None => library.config().await.settings.indexer.into(),
+		}
 	}
 }
 
@@ -95,7 +107,7 @@ pub(super) fn held_by(path: &Path, mount_point: &Path) -> Held {
 		return Held::Elsewhere;
 	};
 	#[cfg(target_os = "linux")]
-	if let Some(table) = MountTable::read() {
+	if let Some(table) = crate::volume::mounts::MountTable::read() {
 		return match table.holder(&point) {
 			Some(mount) if mount.point == point && !table.lost_its_device(mount) => {
 				if table.holder(&path) == Some(mount) {
@@ -122,12 +134,6 @@ pub(super) fn held_by(path: &Path, mount_point: &Path) -> Held {
 	}
 }
 
-/// The mount at a mount point, where the system has a table of them.
-fn mount_at(point: &Path) -> Option<Mount> {
-	let point = point.canonicalize().ok()?;
-	MountTable::read()?.holder(&point).cloned()
-}
-
 /// A folder of this device that can receive copies.
 #[derive(Debug, Clone)]
 pub(super) struct Target {
@@ -140,9 +146,8 @@ pub(super) struct Target {
 	pub mount_point: PathBuf,
 	/// The physical disk, which is always a known one.
 	pub disk: String,
-	/// The mount that was there when the target was checked. Another disk at the same place is
-	/// another mount, long before the library knows its name.
-	pub mount: Option<Mount>,
+	/// The root folder, held open while a run copies. See [`Target::hold`].
+	anchor: Option<Arc<std::fs::File>>,
 }
 
 impl Target {
@@ -171,19 +176,14 @@ impl Target {
 		let (Some(disk), Some(mount_point)) = (disk, mount_point) else {
 			return Err(TargetProblem::DiskUnknown);
 		};
-		let rules =
-			crate::domain::location::JobPolicies::indexing_rules(location.job_policies.as_deref());
-		let mut target = Self {
+		let target = Self {
 			root: location.root().to_path_buf(),
 			location: location.uuid,
-			rules: match rules {
-				Some(rules) => rules,
-				None => library.config().await.settings.indexer.into(),
-			},
+			rules: location.rules(library).await,
 			volume_id: volume.model.id,
 			mount_point,
 			disk,
-			mount: None,
+			anchor: None,
 			folder,
 		};
 		if Presence::check(library, target.location, &target.root)
@@ -197,13 +197,45 @@ impl Target {
 			target.root.clone(),
 			target.mount_point.clone(),
 		);
-		target.mount = tokio::task::spawn_blocking(move || {
-			let mount = mount_at(&point);
-			check_folder(&folder, &root, &point).map(|()| mount)
-		})
-		.await
-		.map_err(|_| TargetProblem::Offline)??;
+		tokio::task::spawn_blocking(move || check_folder(&folder, &root, &point))
+			.await
+			.map_err(|_| TargetProblem::Offline)??;
 		Ok(target)
+	}
+
+	/// Keeps the root folder open until the target is dropped, so that [`Self::recheck`] can tell
+	/// this disk from any other one that is mounted at the same place later.
+	///
+	/// Linux gives the numbers of a mount and of a device to the next one as soon as nobody uses
+	/// them. An open folder uses them. It also keeps the disk busy, so it cannot be ejected by
+	/// accident while a run copies. Windows opens no folders this way.
+	pub async fn hold(&mut self) -> Result<(), String> {
+		#[cfg(unix)]
+		{
+			let root = tokio::fs::File::open(&self.root).await;
+			let root = root.map_err(|error| error.to_string())?;
+			self.anchor = Some(Arc::new(root.into_std().await));
+		}
+		Ok(())
+	}
+
+	/// Whether the root folder is still the one that [`Self::hold`] opened.
+	fn is_held(&self) -> bool {
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::MetadataExt;
+			let id = |metadata: std::io::Result<std::fs::Metadata>| {
+				metadata
+					.map(|metadata| (metadata.dev(), metadata.ino()))
+					.ok()
+			};
+			self.anchor.as_ref().is_none_or(|anchor| {
+				let held = id(anchor.metadata());
+				held.is_some() && held == id(std::fs::metadata(&self.root))
+			})
+		}
+		#[cfg(not(unix))]
+		self.anchor.is_none()
 	}
 
 	/// Confirms, right before something is written, that the disk is still the approved one.
@@ -224,11 +256,13 @@ impl Target {
 				self.mount_point.display()
 			));
 		}
-		let (root, point) = (self.root.clone(), self.mount_point.clone());
-		let now = tokio::task::spawn_blocking(move || (held_by(&root, &point), mount_at(&point)));
+		let target = self.clone();
+		let now = tokio::task::spawn_blocking(move || {
+			(held_by(&target.root, &target.mount_point), target.is_held())
+		});
 		match now.await {
-			Ok((Held::Here, mount)) if mount == self.mount => Ok(()),
-			Ok((Held::Here, _)) => Err(format!(
+			Ok((Held::Here, true)) => Ok(()),
+			Ok((Held::Here, false)) => Err(format!(
 				"the disk at {} was disconnected meanwhile",
 				self.mount_point.display()
 			)),
@@ -236,6 +270,20 @@ impl Target {
 				"nothing is mounted at {}",
 				self.mount_point.display()
 			)),
+		}
+	}
+
+	#[cfg(test)]
+	pub fn for_test(folder: PathBuf, root: &Path) -> Self {
+		Self {
+			folder,
+			root: root.into(),
+			location: Uuid::nil(),
+			rules: RuleToggles::default(),
+			volume_id: 1,
+			mount_point: root.into(),
+			disk: "disk-b".into(),
+			anchor: None,
 		}
 	}
 
@@ -350,6 +398,22 @@ mod tests {
 				Err(TargetProblem::NotAFolder)
 			);
 		}
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_held_folder_is_not_mistaken_for_another_one_at_its_place() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path().join("disk");
+		std::fs::create_dir(&root).unwrap();
+		let mut target = Target::for_test(root.join("copies"), &root);
+		assert!(target.is_held(), "a preview holds nothing");
+		target.hold().await.unwrap();
+		assert!(target.is_held());
+		std::fs::rename(&root, dir.path().join("moved")).unwrap();
+		assert!(!target.is_held());
+		std::fs::create_dir(&root).unwrap();
+		assert!(!target.is_held(), "the new folder is another one");
 	}
 
 	#[cfg(target_os = "linux")]

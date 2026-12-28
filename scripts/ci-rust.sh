@@ -154,6 +154,8 @@ if [ "$(uname -s)" = Linux ]; then
 		# Mounts ext4 images on loop devices, with sudo when the runner is not root.
 		volume_class_test
 		redundancy_test
+		# Also mounts ext4 images, and kills a real wing-daemon at each step of a copy.
+		redundancy_protect_test
 		volume_tracking_with_test_volumes
 		wasm_bridge_test
 		wasm_extension_test
@@ -208,6 +210,7 @@ core_serial_tests=(
 	nested_locations_test
 	network_rpc_test
 	public_share_test
+	redundancy_protect_test
 	redundancy_test
 	sidecar_address_contract_test
 	sidecar_generation_test

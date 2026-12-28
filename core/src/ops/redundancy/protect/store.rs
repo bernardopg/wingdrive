@@ -99,7 +99,6 @@ fn row(run: Uuid, file: &PlannedFile) -> protect_file::ActiveModel {
 		entry: Set(file.file.to_string()),
 		source: Set(file.source.to_string_lossy().into_owned()),
 		place: Set(file.place.to_string_lossy().into_owned()),
-		content_hash: Set(file.content_hash.clone()),
 		size: Set(file.size as i64),
 		modified_ms: Set(file.modified_ms),
 		state: Set(WAITING.into()),

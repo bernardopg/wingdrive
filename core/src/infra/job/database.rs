@@ -206,8 +206,7 @@ pub mod protect_file {
 		pub source: String,
 		/// Where the copy goes below the target folder, if the name is free.
 		pub place: String,
-		/// What the index knew about the source when the run was approved.
-		pub content_hash: String,
+		/// Size and time of the source in the preview.
 		pub size: i64,
 		pub modified_ms: i64,
 		/// `waiting`, `copying`, `protected`, `failed`, or `retried` when a later run took the

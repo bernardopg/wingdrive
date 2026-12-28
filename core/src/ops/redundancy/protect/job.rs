@@ -11,23 +11,24 @@ use std::{
 	time::Duration,
 };
 
-use sea_orm::DbErr;
+use anyhow::Context;
+use sea_orm::{sea_query::Expr, ColumnTrait, DbErr, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use tokio::fs;
-use tracing::warn;
+use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::{
 	output::ProtectProblem,
 	plan::{blocked_by_index, indexed_file},
 	store,
-	target::{held_by, locations, Held, Target},
+	target::{held_by, location_of, locations, volume_of, Held, Target},
 	PARTIAL_PREFIX,
 };
 use crate::{
 	domain::{addressing::WingPath, content_identity::ContentHashGenerator},
 	infra::{
-		db::entities::entry::EntryKind,
+		db::entities::entry,
 		fs::free_space::ensure_space_for,
 		job::{database::protect_file, hold, prelude::*},
 	},
@@ -237,13 +238,14 @@ impl RedundancyProtectJob {
 		let db = library.db().conn();
 		let copies = CopyIndex::load(db).await.map_err(|e| e.to_string())?;
 		let locations = locations(db).await.map_err(|e| e.to_string())?;
-		let target = Target::find(library, &copies, &locations, folder)
+		let mut target = Target::find(library, &copies, &locations, folder)
 			.await
 			.map_err(|problem| problem.message().to_string())?;
 		let seen = seen.and_then(|volume| volume.physical_disk);
 		if target.disk != disk || seen.is_some_and(|seen| seen != disk) {
 			return Err("another disk is at the place of the approved one".to_string());
 		}
+		target.hold().await?;
 		target.recheck(library).await?;
 		Ok(target)
 	}
@@ -305,7 +307,7 @@ impl RedundancyProtectJob {
 		let db = library.db().conn();
 		target.recheck(library).await.map_err(Stop::Target)?;
 		if let Some(partial) = &row.partial {
-			delete_partial(library, row.id, Path::new(partial))
+			delete_partial(library, target, row.id, Path::new(partial))
 				.await
 				.map_err(|error| because(ProtectProblem::WriteFailed, error))?;
 		}
@@ -314,35 +316,49 @@ impl RedundancyProtectJob {
 			.entry
 			.parse()
 			.map_err(|_| file(ProtectProblem::SourceMissing))?;
-		let indexed = indexed_file(db, entry)
-			.await?
-			.ok_or_else(|| file(ProtectProblem::SourceMissing))?;
-		let copies = CopyIndex::load(db).await?;
-		let content = indexed.content_id;
-		let status = match content {
-			Some(content) => copies.statuses(db, &[content]).await?.remove(&content),
-			None => None,
+		let mut is_hashed_again = false;
+		let (source, content, before) = loop {
+			let indexed = indexed_file(db, entry)
+				.await?
+				.ok_or_else(|| file(ProtectProblem::SourceMissing))?;
+			let copies = CopyIndex::load(db).await?;
+			let content = indexed.content_id.unwrap_or_default();
+			let status = copies.statuses(db, &[content]).await?.remove(&content);
+			match blocked_by_index(&copies, target, &indexed, status) {
+				// An earlier start of this run made the copy and stopped before it could say so,
+				// or somebody else made one.
+				Some(ProtectProblem::AlreadyProtected) => return Ok(None),
+				Some(problem) => return Err(file(problem)),
+				None => {}
+			}
+			// The file can have moved since the preview. The index knows where it is now.
+			let source = indexed.path();
+			let mount_point = volume_of(&copies, indexed.volume_id)
+				.and_then(|volume| volume.model.mount_point.clone())
+				.ok_or_else(|| file(ProtectProblem::SourceDiskUnknown))?;
+			let seen = match look_at(&source, Path::new(&mount_point), row).await {
+				Ok(seen) => seen,
+				Err(stop) => {
+					if matches!(stop, Stop::File(ProtectProblem::SourceChanged, _)) {
+						hash_again(library, entry, &source).await;
+					}
+					return Err(stop);
+				}
+			};
+			match ContentHashGenerator::generate_content_hash(&source).await {
+				Ok(hash) if indexed.content_hash.as_ref() == Some(&hash) => {
+					break (source, content, seen);
+				}
+				// The file is the one of the preview, but the index still has the hash from
+				// before its last change. Whether it has a copy is only known after another one.
+				Ok(_) if !is_hashed_again => {
+					is_hashed_again = true;
+					hash_again(library, entry, &source).await;
+				}
+				Ok(_) => return Err(file(ProtectProblem::SourceChanged)),
+				Err(error) => return Err(because(ProtectProblem::SourceUnreadable, error)),
+			}
 		};
-		match blocked_by_index(&copies, target, &indexed, status) {
-			// An earlier start of this run made the copy and stopped before it could say so, or
-			// somebody else made one.
-			Some(ProtectProblem::AlreadyProtected) => return Ok(None),
-			Some(problem) => return Err(file(problem)),
-			None => {}
-		}
-		if indexed.content_hash.as_deref() != Some(row.content_hash.as_str()) {
-			return Err(file(ProtectProblem::SourceChanged));
-		}
-
-		// The file can have moved since the preview. The index knows where it is now.
-		let source = indexed.path();
-		let volume = copies
-			.volumes
-			.iter()
-			.find(|volume| Some(volume.model.id) == indexed.volume_id)
-			.and_then(|volume| volume.model.mount_point.clone())
-			.ok_or_else(|| file(ProtectProblem::SourceDiskUnknown))?;
-		let before = self.look_at(&source, Path::new(&volume), row).await?;
 
 		let size = before.size;
 		ensure_space_for(&target.folder, size)
@@ -351,62 +367,17 @@ impl RedundancyProtectJob {
 		let parent = wanted.parent().unwrap_or(&target.folder).to_path_buf();
 		self.make_folders(library, target, &parent).await?;
 
-		let copy = self
+		let published = self
 			.publish(ctx, target, row, &source, &wanted, before, progress)
-			.await?;
+			.await;
+		if let Err(Stop::File(ProtectProblem::SourceChanged, _)) = &published {
+			hash_again(library, entry, &source).await;
+		}
+		let copy = published?;
 		hold::at("published", &copy).await;
-		self.count(ctx, target, &copy, content.unwrap_or_default(), row)
-			.await?;
+		self.count(ctx, target, &copy, content, row).await?;
 		hold::at("indexed", &copy).await;
 		Ok(Some(copy))
-	}
-
-	/// Confirms that the source is the file that the index describes, on the disk that the index
-	/// names.
-	async fn look_at(
-		&self,
-		source: &Path,
-		mount_point: &Path,
-		row: &protect_file::Model,
-	) -> Result<Seen, Stop> {
-		let found = fs::symlink_metadata(source).await;
-		let (path, point) = (source.to_path_buf(), mount_point.to_path_buf());
-		let held = tokio::task::spawn_blocking(move || held_by(&path, &point))
-			.await
-			.unwrap_or(Held::NotMounted);
-		if held == Held::NotMounted {
-			return Err(file(ProtectProblem::SourceOffline));
-		}
-		let metadata = match found {
-			Ok(metadata) => metadata,
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-				return Err(file(ProtectProblem::SourceMissing));
-			}
-			Err(error) => return Err(because(ProtectProblem::SourceUnreadable, error)),
-		};
-		if held == Held::Elsewhere {
-			return Err(because(
-				ProtectProblem::SourceDiskUnknown,
-				format!("it is not on the volume at {}", mount_point.display()),
-			));
-		}
-		let seen = Seen::of(&metadata);
-		let modified_ms = seen.modified.and_then(|time| {
-			let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
-			i64::try_from(since.as_millis()).ok()
-		});
-		if !metadata.is_file()
-			|| seen.size != row.size as u64
-			// The index keeps the time in milliseconds on some platforms.
-			|| modified_ms.is_some_and(|time| (time - row.modified_ms).abs() > 1)
-		{
-			return Err(file(ProtectProblem::SourceChanged));
-		}
-		match ContentHashGenerator::generate_content_hash(source).await {
-			Ok(hash) if hash == row.content_hash => Ok(seen),
-			Ok(_) => Err(file(ProtectProblem::SourceChanged)),
-			Err(error) => Err(because(ProtectProblem::SourceUnreadable, error)),
-		}
 	}
 
 	/// Creates the folders of a copy one by one. A link among them could lead to another disk,
@@ -502,7 +473,7 @@ impl RedundancyProtectJob {
 					if bytes != before.size {
 						return Err(file(ProtectProblem::SourceChanged));
 					}
-					keep_time(&partial, before.modified).await;
+					keep_time(library, &partial, before.modified).await;
 					loop {
 						let name = match &place {
 							Place::Free(name) => name.clone(),
@@ -536,8 +507,13 @@ impl RedundancyProtectJob {
 			Err(error) => Err(self.copy_error(library, target, source, error).await),
 		};
 		// Gone already after a rename. Anywhere else nothing may stay behind.
-		if let Err(error) = delete_partial(library, row.id, &partial).await {
-			warn!(path = %partial.display(), %error, "Could not delete an unfinished copy");
+		if let Err(error) = delete_partial(library, target, row.id, &partial).await {
+			note(
+				library,
+				"Could not delete an unfinished copy",
+				&partial,
+				&error,
+			);
 		}
 		result
 	}
@@ -687,6 +663,84 @@ impl RedundancyProtectJob {
 	}
 }
 
+/// Confirms that the source is the file of the preview, on the disk that the index names.
+async fn look_at(
+	source: &Path,
+	mount_point: &Path,
+	row: &protect_file::Model,
+) -> Result<Seen, Stop> {
+	let found = fs::symlink_metadata(source).await;
+	let (path, point) = (source.to_path_buf(), mount_point.to_path_buf());
+	let held = tokio::task::spawn_blocking(move || held_by(&path, &point))
+		.await
+		.unwrap_or(Held::NotMounted);
+	if held == Held::NotMounted {
+		return Err(file(ProtectProblem::SourceOffline));
+	}
+	let metadata = match found {
+		Ok(metadata) => metadata,
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+			return Err(file(ProtectProblem::SourceMissing));
+		}
+		Err(error) => return Err(because(ProtectProblem::SourceUnreadable, error)),
+	};
+	if held == Held::Elsewhere {
+		return Err(because(
+			ProtectProblem::SourceDiskUnknown,
+			format!("it is not on the volume at {}", mount_point.display()),
+		));
+	}
+	let seen = Seen::of(&metadata);
+	let modified_ms = seen.modified.and_then(|time| {
+		let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+		i64::try_from(since.as_millis()).ok()
+	});
+	// The index keeps the time in milliseconds on some platforms.
+	let is_same_time = modified_ms.is_none_or(|time| (time - row.modified_ms).abs() <= 1);
+	if metadata.is_file() && seen.size == row.size as u64 && is_same_time {
+		Ok(seen)
+	} else {
+		Err(file(ProtectProblem::SourceChanged))
+	}
+}
+
+/// Brings the entry of a source up to date, with a new content hash.
+///
+/// The watcher keeps the hash of a file that changes, so the file would look like its old
+/// content until the next scan, and a retry would plan the wrong one. Best effort: without it,
+/// the file stays at risk with a reason.
+async fn hash_again(library: &Library, entry: Uuid, source: &Path) {
+	let updated = async {
+		let db = library.db().conn();
+		let locations = locations(db).await?;
+		let location = location_of(source, &locations).context("the file is in no location")?;
+		entry::Entity::update_many()
+			.filter(entry::Column::Uuid.eq(entry))
+			.col_expr(entry::Column::ContentId, Expr::value(None::<i32>))
+			.exec(db)
+			.await?;
+		let event = wing_fs_watcher::FsEvent::modify(source.to_path_buf());
+		crate::ops::indexing::responder::apply(
+			library.core_context(),
+			library.id(),
+			location.uuid,
+			event,
+			location.rules(library).await,
+			location.root(),
+			None,
+		)
+		.await
+	};
+	if let Err(error) = updated.await {
+		note(
+			library,
+			"Could not index a changed file again",
+			source,
+			&error,
+		);
+	}
+}
+
 /// A name for a copy.
 enum Place {
 	Free(PathBuf),
@@ -739,7 +793,15 @@ async fn index_copy(library: &Library, target: &Target, copy: &Path) -> anyhow::
 }
 
 /// Deletes an unfinished copy, then its name from the record.
-async fn delete_partial(library: &Library, file: i64, partial: &Path) -> anyhow::Result<()> {
+///
+/// While the disk is away the file looks deleted. Its name stays on record then, and the next run
+/// to this disk deletes it.
+async fn delete_partial(
+	library: &Library,
+	target: &Target,
+	file: i64,
+	partial: &Path,
+) -> anyhow::Result<()> {
 	// The name comes from a database. Nothing but an unfinished copy may be deleted.
 	let is_partial = partial
 		.file_name()
@@ -747,7 +809,11 @@ async fn delete_partial(library: &Library, file: i64, partial: &Path) -> anyhow:
 	if is_partial {
 		match fs::remove_file(partial).await {
 			Ok(()) => {}
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+				if target.recheck(library).await.is_err() {
+					return Ok(());
+				}
+			}
 			Err(error) => return Err(error.into()),
 		}
 	}
@@ -762,15 +828,30 @@ async fn delete_leftovers(library: &Library, target: &Target) -> JobResult<()> {
 		if !partial.starts_with(&target.root) {
 			continue;
 		}
-		if let Err(error) = delete_partial(library, file, &partial).await {
-			warn!(path = %partial.display(), %error, "Could not delete an unfinished copy");
+		if let Err(error) = delete_partial(library, target, file, &partial).await {
+			note(
+				library,
+				"Could not delete an unfinished copy",
+				&partial,
+				&error,
+			);
 		}
 	}
 	Ok(())
 }
 
+/// Logs a problem that does not stop the run. The daemon log is a plain file, so it never names
+/// the files of a protected library.
+fn note(library: &Library, what: &str, path: &Path, error: &dyn std::fmt::Display) {
+	if library.is_protected() {
+		debug!(path = %path.display(), %error, "{what}");
+	} else {
+		warn!(path = %path.display(), %error, "{what}");
+	}
+}
+
 /// Gives the copy the time of the file, so that both look the same in a folder. Best effort.
-async fn keep_time(path: &Path, modified: Option<std::time::SystemTime>) {
+async fn keep_time(library: &Library, path: &Path, modified: Option<std::time::SystemTime>) {
 	let (Some(modified), path) = (modified, path.to_path_buf()) else {
 		return;
 	};
@@ -785,7 +866,7 @@ async fn keep_time(path: &Path, modified: Option<std::time::SystemTime>) {
 	})
 	.await;
 	if let Ok(Err(error)) = kept {
-		warn!(path = %shown.display(), %error, "Could not keep the time of a copy");
+		note(library, "Could not keep the time of a copy", &shown, &error);
 	}
 }
 
