@@ -322,17 +322,25 @@ impl RedundancyProtectJob {
 				.await?
 				.ok_or_else(|| file(ProtectProblem::SourceMissing))?;
 			let copies = CopyIndex::load(db).await?;
+			// The file can have moved since the preview. The index knows where it is now.
+			let source = indexed.path();
 			let content = indexed.content_id.unwrap_or_default();
 			let status = copies.statuses(db, &[content]).await?.remove(&content);
 			match blocked_by_index(&copies, target, &indexed, status) {
 				// An earlier start of this run made the copy and stopped before it could say so,
-				// or somebody else made one.
-				Some(ProtectProblem::AlreadyProtected) => return Ok(None),
+				// or somebody else made one. A hash from before the last change proves neither.
+				Some(ProtectProblem::AlreadyProtected) => {
+					let hash = ContentHashGenerator::generate_content_hash(&source).await;
+					if is_hashed_again || hash.is_err() || hash.ok() == indexed.content_hash {
+						return Ok(None);
+					}
+					is_hashed_again = true;
+					hash_again(library, entry, &source).await;
+					continue;
+				}
 				Some(problem) => return Err(file(problem)),
 				None => {}
 			}
-			// The file can have moved since the preview. The index knows where it is now.
-			let source = indexed.path();
 			let mount_point = volume_of(&copies, indexed.volume_id)
 				.and_then(|volume| volume.model.mount_point.clone())
 				.ok_or_else(|| file(ProtectProblem::SourceDiskUnknown))?;
@@ -365,7 +373,7 @@ impl RedundancyProtectJob {
 			.map_err(|error| because(ProtectProblem::NoSpace, error))?;
 		let wanted = target.folder.join(&row.place);
 		let parent = wanted.parent().unwrap_or(&target.folder).to_path_buf();
-		self.make_folders(library, target, &parent).await?;
+		self.make_folders(library, target, &parent, &source).await?;
 
 		let published = self
 			.publish(ctx, target, row, &source, &wanted, before, progress)
@@ -382,11 +390,15 @@ impl RedundancyProtectJob {
 
 	/// Creates the folders of a copy one by one. A link among them could lead to another disk,
 	/// and `create_dir_all` would follow it.
+	///
+	/// A new folder gets the permissions of the source folder that it stands for. The files of a
+	/// private folder are often readable by themselves.
 	async fn make_folders(
 		&self,
 		library: &Library,
 		target: &Target,
 		parent: &Path,
+		source: &Path,
 	) -> Result<(), Stop> {
 		let below = parent.strip_prefix(&target.root).unwrap_or(Path::new(""));
 		let mut folder = target.root.clone();
@@ -402,7 +414,16 @@ impl RedundancyProtectJob {
 				Err(error) => return Err(self.write_error(library, target, error).await),
 			}
 			match fs::create_dir(&folder).await {
-				Ok(()) => sync_folder(&above).await,
+				Ok(()) => {
+					let below_target = folder.strip_prefix(&target.folder).map(Path::components);
+					if below_target.is_ok_and(|parts| parts.count() > 0) {
+						let level = parent.components().count() - folder.components().count();
+						if let Some(original) = source.ancestors().nth(level + 1) {
+							keep_permissions(&folder, original).await;
+						}
+					}
+					sync_folder(&above).await;
+				}
 				Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
 				Err(error) => return Err(self.write_error(library, target, error).await),
 			}
@@ -868,6 +889,21 @@ async fn keep_time(library: &Library, path: &Path, modified: Option<std::time::S
 	if let Ok(Err(error)) = kept {
 		note(library, "Could not keep the time of a copy", &shown, &error);
 	}
+}
+
+/// Gives a new folder the permissions of another one. The owner can always write, or the copies
+/// could not go into it.
+async fn keep_permissions(folder: &Path, original: &Path) {
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		if let Ok(metadata) = fs::metadata(original).await {
+			let mode = (metadata.permissions().mode() & 0o777) | 0o700;
+			let _ = fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).await;
+		}
+	}
+	#[cfg(not(unix))]
+	let _ = (folder, original);
 }
 
 /// Writes the names in a folder to the disk. Without it, a power cut can take a name away after

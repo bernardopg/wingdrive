@@ -165,7 +165,7 @@ On Unix the job notices a change by the size, the time, the inode and the change
 2. It copies the bytes and hashes them, flushes the file and drops it from memory.
 3. It reads the file back and compares the BLAKE3 hash of all bytes. On a mismatch it deletes the file. The [content hash](/docs/core/indexing) of the index is not enough here, because it covers only samples of a large file.
 4. It compares the source with what it looked like before the copy.
-5. It gives the file its final name with a rename that fails when the name is taken, and flushes the folder.
+5. It gives the file its final name and flushes the folder. On Linux the rename itself fails when the name is taken. Other systems, and filesystems that do not know this flag, get a check right before the rename.
 6. It indexes the file and asks for the status of the content.
 
 The read in step 3 comes from the disk on Linux and Android. Other systems can answer from memory, and a disk can answer from its own cache. The check proves what the system returns at that moment. It does not predict how long the disk lasts.
@@ -196,7 +196,7 @@ The job uses the inner loop of the [copy job](/docs/core/file-copy-operations): 
 ### What is missing
 
 - **An edited file still counts as redundant.** The index keeps the content hash of a file that changes, also after a rescan. If you edit one of two equal files, both stay `Redundant` although the new content is on one disk. The protect job hashes the file again before it copies, so it does not copy by the old hash, but the summary and the lists do not know it.
-- Extended attributes, ACLs and owners are not copied. The content, the modification time and the Unix permissions are.
+- Extended attributes, ACLs and owners are not copied. The content, the modification time and the Unix permissions of files and folders are.
 - Nothing reads an old copy again. `Redundant` says that the copy matched when it was made, not that it is readable today.
 - A run cannot be undone with **Undo**. Taking a second copy away puts the file at risk again, so delete the copy yourself if you do not want it.
 - Files without a content hash are not protected, empty ones included. They are on the `Unhashed` list.

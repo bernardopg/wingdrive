@@ -547,9 +547,19 @@ async fn a_preview_and_a_run_protect_what_is_on_one_disk() -> Result<()> {
 	assert!(planned.contains(&arg(&notes)), "{planned:?}");
 	assert!(!backup.exists() && lab.disks["b"].files().is_empty());
 
+	use std::os::unix::fs::PermissionsExt;
+	let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+	let private = std::fs::Permissions::from_mode(0o700);
+	std::fs::set_permissions(lab.path("a", "photos/2019"), private)?;
 	let started = lab.protect(risk, &backup, &preview["plan"]).await?;
 	let run = lab.end(&started).await?;
 	assert_eq!(run["job_status"], "completed", "{run}");
+	assert_eq!(mode(&backup.join("Photos").join("2019")), 0o700);
+	assert_eq!(
+		mode(&backup.join("Photos")),
+		mode(&lab.path("a", "photos")),
+		"a private folder stays private"
+	);
 	assert_eq!(run["protected_count"], 2, "{run}");
 	assert_eq!(run["protected_bytes"], 300_000 + 9);
 	assert_eq!(run["failures"], json!([]));
