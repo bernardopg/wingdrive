@@ -92,6 +92,9 @@ pub struct Library {
 	/// Loaded from this library's devices table for per-library device resolution
 	device_cache: Arc<StdRwLock<HashMap<String, Uuid>>>,
 
+	/// Set when the library starts to close, and never taken back
+	closed: tokio_util::sync::CancellationToken,
+
 	/// Lock preventing concurrent access (wrapped in Mutex to allow explicit release during shutdown)
 	_lock: std::sync::Mutex<Option<LibraryLock>>,
 }
@@ -588,6 +591,12 @@ impl Library {
 		saved
 	}
 
+	/// Ends what works on the library in the background. The library itself stays in
+	/// memory for as long as somebody has it, and its databases do not.
+	pub(crate) fn closed(&self) -> &tokio_util::sync::CancellationToken {
+		&self.closed
+	}
+
 	/// `None` once the library is closed.
 	fn take_lock(&self) -> Option<LibraryLock> {
 		self._lock.lock().ok()?.take()
@@ -597,6 +606,7 @@ impl Library {
 	///
 	/// The lock stays, for as long as the caller still changes files in the folder.
 	async fn close(&self) -> Result<()> {
+		self.closed.cancel();
 		self.manual_mirrors.shutdown().await;
 		if let Err(error) = crate::service::Service::stop(&self.recovery).await {
 			tracing::warn!(%error, "Could not close recovery session");
@@ -832,8 +842,11 @@ impl Library {
 		Ok(stats)
 	}
 
-	/// Trigger async statistics recalculation
+	/// Trigger async statistics recalculation, which a closed library does not get
 	pub async fn recalculate_statistics(&self) -> Result<()> {
+		if self.closed.is_cancelled() {
+			return Ok(());
+		}
 		let library_id = self.id();
 		let library_name = self.name().await;
 		let event_bus = self.event_bus.clone();
@@ -841,6 +854,7 @@ impl Library {
 		let db = self.db().clone();
 		let config = self.config.read().await.clone();
 		let config_lock = Arc::clone(&self.config);
+		let closed = self.closed.clone();
 
 		debug!(
 			library_id = %library_id,
@@ -863,9 +877,14 @@ impl Library {
 				db,
 				config,
 				config_lock,
+				&closed,
 			)
 			.await
 			{
+				if closed.is_cancelled() {
+					debug!(library_id = %library_id, error = %e, "Library closed during its statistics");
+					return;
+				}
 				tracing::error!(
 					library_id = %library_id,
 					library_name = %library_name,
@@ -891,6 +910,7 @@ impl Library {
 		db: Arc<Database>,
 		mut config: LibraryConfig,
 		config_lock: Arc<RwLock<LibraryConfig>>,
+		closed: &tokio_util::sync::CancellationToken,
 	) -> Result<()> {
 		debug!(
 			library_id = %library_id,
@@ -902,6 +922,9 @@ impl Library {
 		stats.updated_at = crate::timestamp::Timestamp::now();
 
 		if let Err(e) = Self::refresh_location_totals(&db, &event_bus).await {
+			if closed.is_cancelled() {
+				return Err(e);
+			}
 			warn!(library_id = %library_id, error = %e, "Failed to refresh location totals");
 		}
 
@@ -928,6 +951,10 @@ impl Library {
 		let config_path = path.join("library.json");
 		{
 			let mut cached_config = config_lock.write().await;
+			// The folder may belong to another process by now.
+			if closed.is_cancelled() {
+				return Ok(());
+			}
 			cached_config.statistics = stats.clone();
 			config = cached_config.clone();
 			config.save(&config_path).await?;

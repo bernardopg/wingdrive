@@ -623,6 +623,7 @@ impl LibraryManager {
 			file_sync_service: OnceCell::new(), // Initialized later
 			source_manager: tokio::sync::OnceCell::new(), // Initialized lazily
 			device_cache: Arc::new(std::sync::RwLock::new(device_cache)),
+			closed: Default::default(),
 			_lock: std::sync::Mutex::new(Some(lock)),
 		});
 
@@ -926,31 +927,34 @@ impl LibraryManager {
 		}
 	}
 
-	/// Close a library
-	pub async fn close_library(&self, id: Uuid) -> Result<()> {
+	/// Takes a library away from everything outside of it, before it closes.
+	async fn withdraw(&self, id: Uuid) -> Result<(Arc<Library>, ChangeGuard)> {
 		let library = self
 			.get_library(id)
 			.await
 			.ok_or_else(|| LibraryError::NotFound(id.to_string()))?;
-		let _changing = self.mark_changing(library.path()).await;
-		// Of two calls at once, one closes it.
+		let changing = self.mark_changing(library.path()).await;
+		// Of two calls at once, one gets it. The map is free again before the library
+		// shuts down: that stops jobs and sync, which may look libraries up and would
+		// wait forever on a held write lock.
 		if self.libraries.write().await.remove(&id).is_none() {
 			return Err(LibraryError::NotFound(id.to_string()));
 		}
-
-		let name = library.name().await;
 		self.detach_library(&library).await;
+		Ok((library, changing))
+	}
+
+	/// Close a library
+	pub async fn close_library(&self, id: Uuid) -> Result<()> {
+		let (library, _changing) = self.withdraw(id).await?;
+		let name = library.name().await;
 
 		// Shutdown the library gracefully
 		if let Err(e) = library.shutdown().await {
 			error!("Error during library shutdown: {}", e);
 			// Continue with close even if shutdown has errors
 		}
-		if library.is_protected() {
-			let copies =
-				super::protected_cache_root(&library.core_context().data_dir).join(id.to_string());
-			remove_plain_copies(&copies).await;
-		}
+		remove_copies_of(&library).await;
 
 		// Emit event
 		self.event_bus.emit(Event::LibraryClosed { id, name });
@@ -1900,33 +1904,23 @@ impl LibraryManager {
 
 	/// Delete a library
 	pub async fn delete_library(&self, id: Uuid, delete_data: bool) -> Result<()> {
-		let library = self
-			.get_library(id)
-			.await
-			.ok_or(LibraryError::NotFound(id.to_string()))?;
-		let _changing = self.mark_changing(library.path()).await;
-
-		// Release the map before shutting down: shutdown stops jobs and sync, which may
-		// look libraries up and would wait forever on a held write lock.
-		if self.libraries.write().await.remove(&id).is_none() {
-			return Err(LibraryError::NotFound(id.to_string()));
-		}
+		let (library, _changing) = self.withdraw(id).await?;
 
 		// Keeping the data still closes the library, so its jobs, sync service, database
 		// pool and lock file do not outlive its removal from the manager.
-		let deleted_data_flag = if delete_data {
-			library.delete().await?;
-			true
+		let closed = if delete_data {
+			library.delete().await.map(|_| ())
 		} else {
-			library.shutdown().await?;
-			false
+			library.shutdown().await
 		};
+		remove_copies_of(&library).await;
+		closed?;
 
 		// Emit event
 		self.event_bus.emit(Event::LibraryDeleted {
 			id,
 			name: library.name().await,
-			deleted_data: deleted_data_flag,
+			deleted_data: delete_data,
 		});
 
 		info!("Deleted library {}", id);
@@ -2232,6 +2226,15 @@ impl LibraryManager {
 	/// Set the core context (needed for opening libraries in watcher)
 	pub async fn set_context(&self, context: Arc<CoreContext>) {
 		*self.context.write().await = Some(context);
+	}
+}
+
+/// Removes what a protected library has readable outside of its folder.
+async fn remove_copies_of(library: &Library) {
+	if library.is_protected() {
+		let copies = super::protected_cache_root(&library.core_context().data_dir)
+			.join(library.id().to_string());
+		remove_plain_copies(&copies).await;
 	}
 }
 
