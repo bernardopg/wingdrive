@@ -1820,7 +1820,11 @@ impl FileCopyJob {
 		};
 		let no_answer = |e: anyhow::Error| std::io::Error::other(format!("{e:#}"));
 		if receiver.is_none() {
-			let folder = path.parent().unwrap_or(path);
+			// Not the parent of the item: this device may not know how the other one writes paths.
+			let folder = self
+				.destination
+				.path()
+				.map_or(path.as_path(), PathBuf::as_path);
 			let landed = self
 				.landed
 				.iter()

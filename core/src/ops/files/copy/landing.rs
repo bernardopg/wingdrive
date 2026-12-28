@@ -26,6 +26,7 @@ use std::{
 	ffi::{OsStr, OsString},
 	io::{Error, ErrorKind, Result},
 	path::{Path, PathBuf},
+	sync::OnceLock,
 	time::SystemTime,
 };
 
@@ -43,10 +44,43 @@ pub(crate) enum Spot {
 	Free,
 	/// Something from before the copy, under this name on the disk
 	Old(OsString),
-	/// Something the copy wrote, or that came since it started, under this name on the disk.
-	/// Without a name the disk does not tell what it is, and it counts as the copy's own: the
-	/// item then gets another name and nothing is lost.
-	Own(Option<OsString>),
+	/// Something the copy wrote, or that came since it started. Also said when the disk does
+	/// not tell what it is: the item then gets another name, and nothing is lost.
+	Own,
+}
+
+/// The names in a folder that the copy may still write over.
+#[derive(Default)]
+struct OldNames {
+	names: HashSet<OsString>,
+	/// The names that some disk may treat as one, to find an old item under another spelling
+	/// without a look at the whole folder
+	alike: OnceLock<HashMap<String, Vec<OsString>>>,
+}
+
+impl OldNames {
+	fn new(names: HashSet<OsString>) -> Self {
+		Self {
+			names,
+			alike: OnceLock::new(),
+		}
+	}
+
+	fn alike(&self, name: &OsStr) -> impl Iterator<Item = &OsString> {
+		let key = |name: &OsStr| fold_key(&name.to_string_lossy());
+		self.alike
+			.get_or_init(|| {
+				let mut alike: HashMap<_, Vec<_>> = HashMap::new();
+				for name in &self.names {
+					alike.entry(key(name)).or_default().push(name.clone());
+				}
+				alike
+			})
+			.get(&key(name))
+			.into_iter()
+			.flatten()
+			.filter(|name| self.names.contains(*name))
+	}
 }
 
 /// Decides whose the item at `name` is. `old` holds the names from before the copy, and
@@ -56,10 +90,7 @@ fn whose(old: &HashSet<OsString>, name: &OsStr, spelled: Option<&OsStr>) -> Spot
 		.into_iter()
 		.flatten()
 		.find(|name| old.contains(*name))
-		.map_or_else(
-			|| Spot::Own(spelled.map(OsStr::to_os_string)),
-			|name| Spot::Old(name.to_os_string()),
-		)
+		.map_or(Spot::Own, |name| Spot::Old(name.to_os_string()))
 }
 
 /// Something the copy wrote, as it left it.
@@ -73,7 +104,7 @@ struct Written {
 #[derive(Default)]
 pub(crate) struct Landing {
 	/// The names that the copy may still write over, by folder
-	old: HashMap<PathBuf, HashSet<OsString>>,
+	old: HashMap<PathBuf, OldNames>,
 	/// Folders of the copy, and the folder on the disk that each became
 	folders: HashMap<PathBuf, PathBuf>,
 	/// Files that got another name: the wanted path and the real one
@@ -124,7 +155,8 @@ impl Landing {
 		if made.is_ok() {
 			self.made(real.clone());
 		} else {
-			self.old.insert(real.clone(), names_in(&real).await?);
+			let names = OldNames::new(names_in(&real).await?);
+			self.old.insert(real.clone(), names);
 		}
 		self.folders.insert(folder.to_path_buf(), real);
 		Ok(())
@@ -154,7 +186,7 @@ impl Landing {
 			Err(error) if error.kind() == ErrorKind::NotFound => HashSet::new(),
 			names => names?,
 		};
-		self.old.insert(folder.to_path_buf(), names);
+		self.old.insert(folder.to_path_buf(), OldNames::new(names));
 		self.folders
 			.insert(folder.to_path_buf(), folder.to_path_buf());
 		for path in landed {
@@ -167,7 +199,7 @@ impl Landing {
 		if let Some((folders, _)) = &mut self.written {
 			folders.push(folder.clone());
 		}
-		self.old.insert(folder, HashSet::new());
+		self.old.insert(folder, OldNames::default());
 	}
 
 	/// Makes `path`, a folder of the copy. Its parent was opened or made before.
@@ -203,20 +235,21 @@ impl Landing {
 		place: &Path,
 	) -> Result<PathBuf> {
 		let name = place.file_name().unwrap_or_default();
-		let named = if self.old[parent].contains(name) {
+		let named = if self.old[parent].names.contains(name) {
 			place.to_path_buf()
 		} else {
 			self.same_folder(parent, place).await?
 		};
 		if let (Some(names), Some(name)) = (self.old.get_mut(parent), named.file_name()) {
-			names.remove(name);
+			names.names.remove(name);
 		}
 		let real = self.behind(&named).await?;
 		if self.old.contains_key(&real) {
 			self.merged.push((wanted.to_path_buf(), real.clone()));
 			return Ok(real);
 		}
-		self.old.insert(real.clone(), names_in(&real).await?);
+		let names = OldNames::new(names_in(&real).await?);
+		self.old.insert(real.clone(), names);
 		Ok(real)
 	}
 
@@ -231,15 +264,22 @@ impl Landing {
 			.await?;
 		let file = probe.file_name().unwrap_or_default();
 		let mut found = None;
+		// The likely ones first, as a look at each folder takes long where there are many.
+		let likely = self
+			.old
+			.get(parent)
+			.zip(place.file_name())
+			.into_iter()
+			.flat_map(|(old, name)| old.alike(name))
+			.map(|name| parent.join(name));
 		let own = self
 			.old
 			.keys()
-			.filter(|folder| folder.parent() == Some(parent));
+			.filter(|folder| folder.parent() == Some(parent))
+			.cloned();
 		let listed = names_in(parent).await.unwrap_or_default();
-		for folder in own
-			.cloned()
-			.chain(listed.iter().map(|name| parent.join(name)))
-		{
+		let listed = listed.iter().map(|name| parent.join(name));
+		for folder in likely.chain(own).chain(listed) {
 			// Behind a link is the same folder, but not under its own name.
 			let is_folder = fs::symlink_metadata(&folder)
 				.await
@@ -267,7 +307,7 @@ impl Landing {
 				))
 			}
 			Spot::Old(_) => wanted.clone(),
-			Spot::Own(_) => self.another_name(partial, &wanted).await?,
+			Spot::Own => self.another_name(partial, &wanted).await?,
 		};
 		// Before the rename: afterwards the disk may spell the old name in the new way.
 		self.take(&place).await?;
@@ -291,7 +331,7 @@ impl Landing {
 	/// Whether something from before the copy has exactly this name.
 	pub(crate) fn is_old(&self, target: &Path) -> bool {
 		self.locate(target)
-			.is_ok_and(|(folder, name)| self.old[&folder].contains(name))
+			.is_ok_and(|(folder, name)| self.old[&folder].names.contains(name))
 	}
 
 	/// Takes over what an earlier run left at `target`. `false` when another item of this copy
@@ -330,12 +370,19 @@ impl Landing {
 			path.parent().and_then(|folder| self.old.get(folder)),
 			path.file_name(),
 		) else {
-			return Ok(Spot::Own(None));
+			return Ok(Spot::Own);
 		};
-		if old.contains(name) {
-			return Ok(whose(old, name, None));
+		if old.names.contains(name) {
+			return Ok(whose(&old.names, name, None));
 		}
-		Ok(whose(old, name, spelled(path, &found).await.as_deref()))
+		let mut spelled = None;
+		for name in old.alike(name) {
+			if is_same_item(path, &found, &path.with_file_name(name)).await {
+				spelled = Some(name.as_os_str());
+				break;
+			}
+		}
+		Ok(whose(&old.names, name, spelled))
 	}
 
 	/// The first name like `wanted` that is free, or that an earlier run of this copy gave to
@@ -345,7 +392,7 @@ impl Landing {
 			match self.look(&candidate).await? {
 				Spot::Free => return Ok(candidate),
 				Spot::Old(_) if same_content(partial, &candidate).await? => return Ok(candidate),
-				Spot::Old(_) | Spot::Own(_) => {}
+				Spot::Old(_) | Spot::Own => {}
 			}
 		}
 		Err(crate::ops::files::plan::no_free_name())
@@ -363,21 +410,28 @@ impl Landing {
 
 	/// Whether the item at `path` is one of `landed`, the items that this copy finished.
 	pub(crate) async fn is_own(&self, path: &Path, landed: &[PathBuf]) -> Result<bool> {
-		let Spot::Own(spelled) = self.look(path).await? else {
+		if landed.is_empty() || self.look(path).await? != Spot::Own {
 			return Ok(false);
-		};
-		let place = |name: OsString| path.with_file_name(name);
-		let spelled = spelled.map(place);
-		Ok(landed
-			.iter()
-			.any(|landed| Some(landed) == spelled.as_ref() || may_be_one_name(landed, path)))
+		}
+		if landed.iter().any(|landed| may_be_one_name(landed, path)) {
+			return Ok(true);
+		}
+		// A name can lead to an item in a way that no spelling shows, as the short names of
+		// FAT do.
+		let found = fs::symlink_metadata(path).await?;
+		for landed in landed {
+			if is_same_item(path, &found, landed).await {
+				return Ok(true);
+			}
+		}
+		Ok(false)
 	}
 
 	/// The copy writes at `path` now, so what is there after this is its own.
 	pub(crate) async fn take(&mut self, path: &Path) -> Result<()> {
 		if let Spot::Old(name) = self.look(path).await? {
 			if let Some(names) = path.parent().and_then(|folder| self.old.get_mut(folder)) {
-				names.remove(&name);
+				names.names.remove(&name);
 			}
 		}
 		Ok(())
@@ -429,32 +483,30 @@ impl Landing {
 
 /// What to say about a file that got another name.
 pub(crate) fn renamed_note(wanted: &Path, kept_as: &Path) -> String {
-	let name = |path: &Path| {
-		path.file_name()
-			.unwrap_or_default()
-			.to_string_lossy()
-			.into_owned()
-	};
 	format!(
 		"\"{}\" was saved as \"{}\", because its name and the name of another item of this copy are one name at the destination",
-		name(wanted),
-		name(kept_as)
+		shown(wanted),
+		shown(kept_as)
 	)
 }
 
 /// What to say about two folders that became one.
 pub(crate) fn merged_note(wanted: &Path, kept_as: &Path) -> String {
-	let name = |path: &Path| {
-		path.file_name()
-			.unwrap_or_default()
-			.to_string_lossy()
-			.into_owned()
-	};
 	format!(
 		"The files of \"{}\" are in \"{}\", because both folders have one name at the destination",
-		name(wanted),
-		name(kept_as)
+		shown(wanted),
+		shown(kept_as)
 	)
+}
+
+/// The name of an item, also from a path of a Windows device.
+fn shown(path: &Path) -> String {
+	let name = path.file_name().unwrap_or_default().to_string_lossy();
+	let is_windows = name.contains(":\\") || name.starts_with("\\\\");
+	match name.rfind('\\').filter(|_| is_windows) {
+		Some(at) => name[at + 1..].to_string(),
+		None => name.into_owned(),
+	}
 }
 
 /// Whether some disk may treat both paths as one. For a disk that cannot be asked, or does not
@@ -492,36 +544,26 @@ async fn names_in(folder: &Path) -> Result<HashSet<OsString>> {
 	.map_err(Error::other)?
 }
 
-/// How the disk writes the name of the item at `path`. `None` when the disk does not say.
-async fn spelled(path: &Path, found: &std::fs::Metadata) -> Option<OsString> {
+/// Whether `other` is a second name of the item `found` at `path`. A disk that does not tell
+/// says no.
+async fn is_same_item(path: &Path, found: &std::fs::Metadata, other: &Path) -> bool {
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::MetadataExt;
 
-		let folder = path.parent()?.to_path_buf();
-		let (device, inode) = (found.dev(), found.ino());
-		tokio::task::spawn_blocking(move || {
-			std::fs::read_dir(folder)
-				.ok()?
-				.flatten()
-				.find(|entry| {
-					let path = entry.path();
-					path.symlink_metadata()
-						.is_ok_and(|meta| meta.dev() == device && meta.ino() == inode)
-				})
-				.map(|entry| entry.file_name())
-		})
-		.await
-		.ok()?
+		let _ = path;
+		fs::symlink_metadata(other)
+			.await
+			.is_ok_and(|other| other.dev() == found.dev() && other.ino() == found.ino())
 	}
 	#[cfg(not(unix))]
 	{
-		if found.file_type().is_symlink() {
-			return None;
-		}
 		// Windows answers with the names as they are on the disk.
-		let real = fs::canonicalize(path).await.ok()?;
-		real.file_name().map(OsStr::to_os_string)
+		let _ = found;
+		match (fs::canonicalize(path).await, fs::canonicalize(other).await) {
+			(Ok(path), Ok(other)) => path == other,
+			_ => false,
+		}
 	}
 }
 
@@ -598,8 +640,17 @@ mod tests {
 			Spot::Old("caf\u{e9}".into())
 		);
 		// The copy wrote these, or nobody knows who did.
-		assert_eq!(ask("b.txt", Some("B.txt")), Spot::Own(Some("B.txt".into())));
-		assert_eq!(ask("A.TXT", None), Spot::Own(None));
+		assert_eq!(ask("b.txt", Some("B.txt")), Spot::Own);
+		assert_eq!(ask("A.TXT", None), Spot::Own);
+
+		// Only names that may be the same are compared on the disk.
+		let mut old = OldNames::new(old);
+		let alike = |old: &OldNames, name: &str| old.alike(OsStr::new(name)).count();
+		assert_eq!(alike(&old, "A.TXT"), 1);
+		assert_eq!(alike(&old, "cafe\u{301}"), 1);
+		assert_eq!(alike(&old, "b.txt"), 0);
+		old.names.remove(OsStr::new("a.txt"));
+		assert_eq!(alike(&old, "A.TXT"), 0);
 	}
 
 	/// Two items for one place are the same case as two names that a disk treats as one, and
@@ -712,6 +763,15 @@ mod tests {
 			assert_eq!(root.exists(), touched);
 		}
 		assert_eq!(listed(&root), ["b", "mine"]);
+	}
+
+	#[test]
+	fn a_note_shows_names_and_no_paths() {
+		let wanted = Path::new("C:\\Users\\me\\photos/a.txt");
+		let kept_as = Path::new("\\\\?\\C:\\Users\\me\\photos\\a (1).txt");
+		assert!(renamed_note(wanted, kept_as).starts_with("\"a.txt\" was saved as \"a (1).txt\""));
+		let (wanted, kept_as) = (Path::new("/x/docs"), Path::new("/x/Docs"));
+		assert!(merged_note(wanted, kept_as).starts_with("The files of \"docs\" are in \"Docs\""));
 	}
 
 	#[tokio::test]
