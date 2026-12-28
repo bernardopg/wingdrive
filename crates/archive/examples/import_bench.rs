@@ -122,7 +122,11 @@ fn write_notes(folder: &Path, notes: u64, words: &[String]) -> std::io::Result<u
 		let mut text = String::new();
 		while (text.len() as u64) < length {
 			text.push_str(&words[random.word(words.len())]);
-			text.push(if random.next() % 12 == 0 { '\n' } else { ' ' });
+			text.push(if random.next().is_multiple_of(12) {
+				'\n'
+			} else {
+				' '
+			});
 		}
 		bytes += text.len() as u64;
 		let title = &words[random.word(words.len())];
