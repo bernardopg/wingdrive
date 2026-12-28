@@ -24,6 +24,7 @@ Found during #854 and older than it:
 - The login service of a named instance starts the default one.
 - `wing file info` on a cloud address says that the file is not indexed.
 - A running `wing-server` does not follow a named instance that comes back on another port.
+- `wing file compare`, `duplicates` and `thumbnails` do not find an address with the name that the library gave this device, when another member already had its own. `wing file info` does.
 
 Until this is released, do not use `--reset` together with `--instance`.
 
@@ -41,3 +42,4 @@ Until this is released, do not use `--reset` together with `--instance`.
 - [ ] `wing location add photos` adds the folder below the current directory
 - [ ] `wing status` prints the instance and its data folder
 - [ ] The login service of a named instance starts that instance
+- [ ] Each file command accepts what `wing location list` prints, also when the library renamed the device
