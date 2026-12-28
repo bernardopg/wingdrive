@@ -99,13 +99,23 @@ The content hash of a large file covers [samples of it](/docs/core/indexing), no
 
 ## Protect files with a second copy
 
-WingDrive can copy the files that exist only once to another disk. You see a preview first, then a job makes the copies. The code is in `core/src/ops/redundancy/protect/`.
+WingDrive copies files that exist only once to another disk. You see a preview first, then a job makes the copies. Open **Redundancy > Copy to another disk**, or start from the list of at-risk files to protect one volume or the files you selected. On the command line:
+
+```bash
+wing redundancy protect --to /mnt/backup --dry-run
+wing redundancy protect --to /mnt/backup
+wing redundancy runs
+```
+
+The code is in `core/src/ops/redundancy/protect/`.
 
 ### What protected means
 
-A file is protected when its content is `Redundant`: on two known physical disks that are connected. The job never sets that status. It makes a copy, reads it back, compares every byte by hash and indexes the copy. The [summary](#summary) then counts it like any other copy. Before that moment the file stays `AtRisk`, whatever the job already wrote.
+A file is protected when its content is `Redundant`: on two known physical disks that are connected. The job never sets that status. It makes a copy, reads it back, compares the hash of every byte and indexes the copy. Then it asks the same query as the [summary](#summary). Before that moment the file stays `AtRisk`, whatever the job already wrote.
 
 The job makes one copy for each content. Two paths with the same content on one disk need one copy, and both paths leave the list with it.
+
+A copy is a normal file. If you change the original later, the copy keeps the old content and the original is at risk again.
 
 ### When a disk is independent
 
@@ -114,41 +124,81 @@ The destination counts as independent only when both of these are true:
 - The physical disk of the source and the one of the destination are known.
 - They are different.
 
-Another partition of the same disk is not independent. An unknown disk is never counted as independent, even when it looks like another one, because the copy would only move the file from `AtRisk` to `UnknownDisk`. The preview refuses both cases and names the reason. [The physical disk](#the-physical-disk) says which disks are unknown.
+Another partition of the same disk is not independent. An unknown disk is never counted as independent, even when it looks like another one, because the copy would only move the file from `AtRisk` to `UnknownDisk`. The preview refuses both cases and says why. [The physical disk](#the-physical-disk) lists the disks that are unknown. On Windows, macOS, Android and iOS every disk is unknown for now, so nothing can be protected there yet.
 
-The destination must be a folder of a location on this device, because a copy that nothing indexes would never count. WingDrive also checks that the folder is really on the disk of its location. A second disk mounted inside a location, or a link that leads somewhere else, is refused.
+The destination is a location of this device or a folder below one, because a copy that nothing indexes would never count. The folder must really be on the disk of its location. WingDrive refuses a second disk that is mounted inside a location, and a link that leads somewhere else.
+
+The source must be on this device too. A file of a paired device is reported as `OtherDevice`, and that device has to make the copy.
+
+### Preview
+
+`redundancy.protect_preview` takes the files and the folder. It returns:
+
+- the copies with their size, up to 100,000 for one run, and the first ones by name
+- the free space of the destination. A run leaves 256 MB free, because filesystems get slow and system disks stop working before they reach zero
+- the files without a copy, grouped by reason
+- a digest of the plan
+
+The preview reads the index and does not open the files, so it answers quickly for a slow disk with many files. `redundancy.protect` needs the digest and refuses to start when the plan is another one by then. Nothing is copied that nobody saw.
+
+A copy keeps its folders. `2019/beach.jpg` of the location Photos goes to `Photos/2019/beach.jpg` below the folder you chose. People find it there, and files with the same name do not meet. A file that the indexing rules of the destination exclude is left out, because its copy would not count.
 
 ### When something changes
 
-The preview reads the index and returns a digest of its plan. The job starts only with that digest, so a plan that changed in between is shown again instead of copied. The job then looks at each file again right before its copy:
+The job looks at each file and at both disks again right before the copy:
 
-| Since the preview | Result |
+| What happened | Result |
 | --- | --- |
-| The source has another size, time or content than the index | Not copied, `SourceChanged` |
-| The source changes while it is copied | The copy is thrown away, `SourceChanged` |
+| The source has another size or time than in the preview | Not copied, `SourceChanged`. The job indexes the file again, so a retry has the new plan |
+| The source changes while it is copied | The copy is deleted, `SourceChanged` |
 | The content got a second copy | Nothing to do, counts as protected |
-| The destination disk left, or another one is mounted there | The job stops, `TargetUnavailable` |
-| The name is taken by a file with equal bytes | That file is the copy. It is indexed |
-| The name is taken by anything else | The copy gets a new name, such as `photo (1).jpg` |
+| The destination disk left, or another disk is at its place | The run ends, and every file without a copy gets `TargetUnavailable` |
+| The destination disk is full, or less than the reserve is free | `NoSpace` for this file. A smaller one can still fit |
+| The name is taken by a file with equal bytes | That file is the copy. It is indexed and not written again |
+| The name is taken by anything else | The copy gets a new name, such as `beach (1).jpg` |
+
+On Unix the job notices a change by the size, the time, the inode and the change time, which a program cannot set back. Windows has only the first two.
 
 ### One file, step by step
 
-1. The job writes the name of a temporary file to its table, then creates that file next to the final name. It starts with `.wing-protect-`, and no scan indexes such a name.
-2. It copies the bytes and hashes them, flushes the file to the disk and drops it from the page cache.
-3. It reads the file back and compares the hash of all bytes. On a mismatch it deletes the file.
-4. It compares the size and the time of the source with those from before the copy.
-5. It gives the file its final name with a rename that fails when the name is taken.
-6. It indexes the file and asks the index whether the content is `Redundant` now.
+1. The job saves the name of a temporary file, then creates that file next to the final name. It starts with `.wing-protect-`, and no scan indexes such a name. An unverified copy in the index would count.
+2. It copies the bytes and hashes them, flushes the file and drops it from memory.
+3. It reads the file back and compares the BLAKE3 hash of all bytes. On a mismatch it deletes the file. The [content hash](/docs/core/indexing) of the index is not enough here, because it covers only samples of a large file.
+4. It compares the source with what it looked like before the copy.
+5. It gives the file its final name with a rename that fails when the name is taken, and flushes the folder.
+6. It indexes the file and asks for the status of the content.
 
-### A restart at any step
+The read in step 3 comes from the disk on Linux and Android. Other systems can answer from memory, and a disk can answer from its own cache. The check proves what the system returns at that moment. It does not predict how long the disk lasts.
 
-The state of each file is a row in `jobs.db`, which stays on this device: waiting, copying with the temporary name, protected, or failed with a reason. Nothing else has to be remembered, because the job starts an unfinished file from step 1. It deletes the temporary file on record. If the copy already had its final name, the job finds equal bytes there and only indexes them. So a restart after any step ends with one copy.
+Copies are made one at a time, also when two runs are active. The second run has to see what the first one added to the index, or both would copy the same content.
 
-A job that was running continues after a restart. A paused one waits for you.
+While a run copies, it keeps the destination folder open. Linux reuses the numbers of a mount as soon as nobody uses them, so two disks that take turns at one place would look like one. It also means that you cannot eject the disk by accident. Pause or cancel the run first.
 
-### Files that stay at risk
+### Pause, restart and retry
 
-A file that could not be copied or verified stays `AtRisk`, and its row keeps the reason. A retry is a new preview of those files with the same destination. It follows the same steps, so it also ends with one copy.
+You can pause, resume and cancel a run on the page, in the job list and with `wing job`. A pause in the middle of a file deletes the unfinished copy, and the file starts again later.
+
+The state of each file is a row in `jobs.db`: waiting, copying with the temporary name, protected, or failed with a reason. It stays on this device, because it names local folders. An unfinished file always starts from step 1. The job deletes the temporary file on record, and a copy that already has its final name is found by its bytes. So a restart after any step ends with one copy.
+
+A run that was active continues after a restart. A paused one waits for you. If the destination disk is not there when the run continues, the run ends and its files keep the reason.
+
+A file without a verified copy stays `AtRisk`, and the run lists it with the reason. **Try again** opens a new preview of those files with the same folder. A temporary file on a disk that left is deleted by the next run to that disk. Runs stay on record for 30 days.
+
+### Why it is not a file copy job
+
+The job uses the inner loop of the [copy job](/docs/core/file-copy-operations): write under a temporary name, flush, read back, compare the hash. It does not start a `file_copy` job, because that job answers other questions:
+
+- It publishes with a rename that replaces a file which appeared in the meantime.
+- It ends an interrupted batch with verification for review, and does not continue it.
+- It does not notice a source that changes during the copy.
+- It does not know which disk a folder is on, and does not add the copy to the index itself.
+
+### What is missing
+
+- Extended attributes, ACLs and owners are not copied. The content, the modification time and the Unix permissions are.
+- Nothing reads an old copy again. `Redundant` says that the copy matched when it was made, not that it is readable today.
+- A run cannot be undone with **Undo**. Taking a second copy away puts the file at risk again, so delete the copy yourself if you do not want it.
+- Files without a content hash are not protected, empty ones included. They are on the `Unhashed` list.
 
 ## Cost with 100,000 entries
 
