@@ -9,6 +9,7 @@ use crate::{
 		user_metadata_tag, video_media_data,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 use sea_orm::{
 	ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, JoinType, QueryFilter,
@@ -227,82 +228,16 @@ impl FileByPathQuery {
 		current_entry_id: i32,
 		db: &DatabaseConnection,
 	) -> QueryResult<Vec<WingPath>> {
-		use crate::infra::db::entities::{device, directory_paths, location};
-
-		// Find all entries with the same content_id (excluding current entry)
-		let alternate_entries = entry::Entity::find()
+		let copies = entry::Entity::find()
 			.filter(entry::Column::ContentId.eq(content_id))
 			.filter(entry::Column::Id.ne(current_entry_id))
 			.all(db)
 			.await?;
-
-		let mut alternate_paths = Vec::new();
-
-		// Resolve path for each alternate entry
-		for alt_entry in alternate_entries {
-			// Build the full path for this entry
-			let mut path_components = Vec::new();
-
-			// Add the file name with extension
-			let file_name = if let Some(ext) = &alt_entry.extension {
-				format!("{}.{}", alt_entry.name, ext)
-			} else {
-				alt_entry.name.clone()
-			};
-			path_components.push(file_name);
-
-			// Walk up parent chain
-			let mut current_parent_id = alt_entry.parent_id;
-			let mut location_entry_id = None;
-
-			while let Some(parent_id) = current_parent_id {
-				if let Some(parent) = entry::Entity::find_by_id(parent_id).one(db).await? {
-					if parent.parent_id.is_none() {
-						location_entry_id = Some(parent.id);
-						break;
-					}
-					path_components.push(parent.name.clone());
-					current_parent_id = parent.parent_id;
-				} else {
-					break;
-				}
-			}
-
-			if let Some(location_entry_id) = location_entry_id {
-				path_components.reverse();
-
-				// Get location and device info
-				if let Some(location_model) = location::Entity::find()
-					.filter(location::Column::EntryId.eq(location_entry_id))
-					.one(db)
-					.await?
-				{
-					if let Some(device_model) = device::Entity::find_by_id(location_model.device_id)
-						.one(db)
-						.await?
-					{
-						if let Some(location_root_path) = directory_paths::Entity::find()
-							.filter(directory_paths::Column::EntryId.eq(location_entry_id))
-							.one(db)
-							.await?
-						{
-							// Build absolute path
-							let mut absolute_path = PathBuf::from(&location_root_path.path);
-							for component in path_components {
-								absolute_path.push(component);
-							}
-
-							alternate_paths.push(WingPath::Physical {
-								device_slug: device_model.slug,
-								path: absolute_path.into(),
-							});
-						}
-					}
-				}
-			}
-		}
-
-		Ok(alternate_paths)
+		let mut paths = PathResolver::wing_paths(db, &copies).await?;
+		Ok(copies
+			.iter()
+			.filter_map(|copy| paths.remove(&copy.id))
+			.collect())
 	}
 
 	/// Find entry by WingPath using canonical PathResolver
@@ -311,8 +246,6 @@ impl FileByPathQuery {
 		wing_path: &WingPath,
 		db: &DatabaseConnection,
 	) -> QueryResult<entry::Model> {
-		use crate::ops::indexing::PathResolver;
-
 		PathResolver::resolve_to_entry(db, wing_path)
 			.await
 			.map_err(|e| QueryError::Internal(format!("Database error: {}", e)))?

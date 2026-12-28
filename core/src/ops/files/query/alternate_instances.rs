@@ -6,18 +6,18 @@
 use crate::infra::query::{QueryError, QueryResult};
 use crate::{
 	context::CoreContext,
-	domain::{addressing::WingPath, content_identity::ContentIdentity, file::File},
+	domain::{content_identity::ContentIdentity, file::File},
 	infra::db::entities::{
-		content_identity, device, directory_paths, entry, location, sidecar, tag, user_metadata,
-		user_metadata_tag, video_media_data,
+		content_identity, entry, sidecar, tag, user_metadata, user_metadata_tag, video_media_data,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 use sea_orm::ExprTrait;
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
 /// Input for alternate instances query
@@ -238,16 +238,14 @@ impl LibraryQuery for AlternateInstancesQuery {
 			None
 		};
 
+		let mut paths = PathResolver::wing_paths(db.conn(), &alternate_entries).await?;
+
 		// Convert each entry to a complete File object
 		let mut instances = Vec::new();
 		for entry_model in alternate_entries {
-			// Resolve full path for this entry
-			let wing_path = match self.resolve_entry_path(&entry_model, db.conn()).await {
-				Ok(path) => path,
-				Err(e) => {
-					tracing::warn!("Failed to resolve path for entry {}: {}", entry_model.id, e);
-					continue;
-				}
+			let Some(wing_path) = paths.remove(&entry_model.id) else {
+				tracing::warn!("No stored path for entry {}", entry_model.id);
+				continue;
 			};
 
 			// Create File from entry model
@@ -275,84 +273,6 @@ impl LibraryQuery for AlternateInstancesQuery {
 		Ok(AlternateInstancesOutput {
 			instances,
 			total_count,
-		})
-	}
-}
-
-impl AlternateInstancesQuery {
-	/// Resolve the full absolute WingPath for an entry
-	async fn resolve_entry_path(
-		&self,
-		entry: &entry::Model,
-		db: &DatabaseConnection,
-	) -> QueryResult<WingPath> {
-		// Walk up the entry hierarchy to build the full path
-		let mut path_components = Vec::new();
-
-		// Add the file name with extension
-		let file_name = if let Some(ext) = &entry.extension {
-			format!("{}.{}", entry.name, ext)
-		} else {
-			entry.name.clone()
-		};
-		path_components.push(file_name);
-
-		// Walk up parent chain
-		let mut current_parent_id = entry.parent_id;
-		let mut location_entry_id = None;
-
-		while let Some(parent_id) = current_parent_id {
-			let parent = entry::Entity::find_by_id(parent_id)
-				.one(db)
-				.await?
-				.ok_or_else(|| QueryError::Internal("Parent entry not found".to_string()))?;
-
-			// Check if this is the location root (no parent)
-			if parent.parent_id.is_none() {
-				location_entry_id = Some(parent.id);
-				break;
-			}
-
-			// Add parent directory name to path
-			path_components.push(parent.name.clone());
-			current_parent_id = parent.parent_id;
-		}
-
-		// Reverse to get correct order (root -> file)
-		path_components.reverse();
-
-		// Get location info
-		let location_entry_id = location_entry_id
-			.ok_or_else(|| QueryError::Internal("Could not find location root".to_string()))?;
-
-		let location_model = location::Entity::find()
-			.filter(location::Column::EntryId.eq(location_entry_id))
-			.one(db)
-			.await?
-			.ok_or_else(|| QueryError::Internal("Location not found for entry".to_string()))?;
-
-		// Get device slug
-		let device_model = device::Entity::find_by_id(location_model.device_id)
-			.one(db)
-			.await?
-			.ok_or_else(|| QueryError::Internal("Device not found".to_string()))?;
-
-		// Get location root absolute path
-		let location_root_path = directory_paths::Entity::find()
-			.filter(directory_paths::Column::EntryId.eq(location_entry_id))
-			.one(db)
-			.await?
-			.ok_or_else(|| QueryError::Internal("Location root path not found".to_string()))?;
-
-		// Build absolute path: location_root + relative components
-		let mut absolute_path = PathBuf::from(&location_root_path.path);
-		for component in path_components {
-			absolute_path.push(component);
-		}
-
-		Ok(WingPath::Physical {
-			device_slug: device_model.slug,
-			path: absolute_path.into(),
 		})
 	}
 }

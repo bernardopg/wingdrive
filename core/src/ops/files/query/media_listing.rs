@@ -8,13 +8,11 @@ use crate::infra::query::{QueryError, QueryResult};
 use crate::{
 	context::CoreContext,
 	domain::{addressing::WingPath, content_identity::ContentIdentity, file::File, ContentKind},
-	infra::db::entities::{
-		content_identity, directory_paths, entry, image_media_data, sidecar, user_metadata,
-		video_media_data,
-	},
+	infra::db::entities::{entry, sidecar, user_metadata},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{collections::HashMap, sync::Arc};
@@ -136,9 +134,27 @@ impl LibraryQuery for MediaListingQuery {
 
 		let db = library.db();
 
-		// First, find the parent directory entry
-		let parent_entry = self.find_parent_directory(db.conn()).await?;
-		let parent_id = parent_entry.id;
+		let folder = match &self.input.path {
+			WingPath::Physical { .. } | WingPath::Cloud { .. } => {
+				PathResolver::find_folder(db.conn(), &self.input.path).await?
+			}
+			WingPath::Sidecar { .. } => {
+				return Err(QueryError::Internal(
+					"Sidecar paths not supported for media listing".to_string(),
+				))
+			}
+			WingPath::Content { .. } => {
+				return Err(QueryError::Internal(
+					"Content-addressed paths not supported for media listing".to_string(),
+				))
+			}
+		};
+		let Some(folder) = folder else {
+			return Err(QueryError::Internal(match &self.input.path {
+				WingPath::Cloud { path, .. } => format!("Cloud directory '{path}' has not been indexed yet. Please ensure the cloud volume is connected and indexing is complete."),
+				path => format!("Directory '{}' has not been indexed yet. Please add this location to WingDrive and wait for indexing to complete.", path.path().map(|path| path.display().to_string()).unwrap_or_default()),
+			}));
+		};
 
 		// Get media types to filter (default to Image and Video)
 		let media_types = self
@@ -171,6 +187,7 @@ impl LibraryQuery for MediaListingQuery {
 				e.accessed_at as entry_accessed_at,
 				e.inode as entry_inode,
 				e.parent_id as entry_parent_id,
+				e.volume_id as entry_volume_id,
 				ci.id as content_identity_id,
 				ci.uuid as content_identity_uuid,
 				ci.content_hash as content_hash,
@@ -183,7 +200,6 @@ impl LibraryQuery for MediaListingQuery {
 				ci.last_verified_at as last_verified_at,
 				ck.id as content_kind_id,
 				ck.name as content_kind_name,
-				dp.path as directory_path,
 				vmd.uuid as video_media_uuid,
 				vmd.duration_seconds as video_duration_seconds,
 				vmd.width as video_width,
@@ -193,7 +209,6 @@ impl LibraryQuery for MediaListingQuery {
 			FROM entries e
 			INNER JOIN content_identities ci ON e.content_id = ci.id
 			LEFT JOIN content_kinds ck ON ci.kind_id = ck.id
-			LEFT JOIN directory_paths dp ON e.parent_id = dp.entry_id
 			LEFT JOIN video_media_data vmd ON ci.video_media_data_id = vmd.id
 			LEFT JOIN image_media_data imd ON ci.image_media_data_id = imd.id
 			WHERE ci.kind_id IN ({})
@@ -203,8 +218,12 @@ impl LibraryQuery for MediaListingQuery {
 
 		// Apply directory scope filter
 		if self.input.include_descendants.unwrap_or(false) {
-			// Include all descendants: match entries whose directory lies below the parent
-			sql_query.push_str(" AND (e.parent_id = ?1 OR dp.path LIKE ?2 ESCAPE '\\')");
+			// The tree tells what is below the folder. Its path text does not: another device
+			// can have a folder at the same path.
+			sql_query.push_str(
+				" AND e.id IN (SELECT descendant_id FROM entry_closure
+				  WHERE ancestor_id = ?1 AND depth > 0)",
+			);
 		} else {
 			// Only direct children
 			sql_query.push_str(" AND e.parent_id = ?1");
@@ -229,34 +248,14 @@ impl LibraryQuery for MediaListingQuery {
 			sql_query.push_str(&format!(" LIMIT {}", u64::from(limit) + 1));
 		}
 
-		// Build query parameters
-		let parent_path_pattern = if self.input.include_descendants.unwrap_or(false) {
-			// The LIKE pattern for everything below the parent, with `_` and `%`
-			// in folder names escaped so they match literally
-			let parent_path = self.get_parent_directory_path(db.conn(), parent_id).await?;
-			Some(crate::ops::search::filters::directory_subtree_patterns(&parent_path).1)
-		} else {
-			None
-		};
-
-		// Execute the query
-		let mut rows = if let Some(path_pattern) = parent_path_pattern {
-			db.conn()
-				.query_all_raw(sea_orm::Statement::from_sql_and_values(
-					sea_orm::DatabaseBackend::Sqlite,
-					&sql_query,
-					[parent_id.into(), path_pattern.into()],
-				))
-				.await?
-		} else {
-			db.conn()
-				.query_all_raw(sea_orm::Statement::from_sql_and_values(
-					sea_orm::DatabaseBackend::Sqlite,
-					&sql_query,
-					[parent_id.into()],
-				))
-				.await?
-		};
+		let mut rows = db
+			.conn()
+			.query_all_raw(sea_orm::Statement::from_sql_and_values(
+				sea_orm::DatabaseBackend::Sqlite,
+				&sql_query,
+				[folder.entry_id.into()],
+			))
+			.await?;
 
 		tracing::debug!("Query executed, found {} media files", rows.len());
 
@@ -318,6 +317,8 @@ impl LibraryQuery for MediaListingQuery {
 				});
 		}
 
+		let mut paths = PathResolver::wing_paths_of_rows(db.conn(), &rows).await?;
+
 		// Convert to File objects
 		let mut files = Vec::new();
 		for row in rows {
@@ -353,9 +354,6 @@ impl LibraryQuery for MediaListingQuery {
 			// Content kind data
 			let content_kind_name: Option<String> = row.try_get("", "content_kind_name").ok();
 
-			// Directory path
-			let directory_path: Option<String> = row.try_get("", "directory_path").ok();
-
 			// Video media data
 			let video_media_uuid: Option<Uuid> = row.try_get("", "video_media_uuid").ok();
 			let video_duration_seconds: Option<f64> =
@@ -363,65 +361,9 @@ impl LibraryQuery for MediaListingQuery {
 			let video_width: Option<i32> = row.try_get("", "video_width").ok();
 			let video_height: Option<i32> = row.try_get("", "video_height").ok();
 
-			// Build full path with extension
-			let full_name = if let Some(ext) = &entry_extension {
-				format!("{}.{}", entry_name, ext)
-			} else {
-				entry_name.clone()
-			};
-
-			// Construct full file path
-			let entry_wing_path = if let Some(dir_path) = directory_path {
-				let full_path = crate::domain::addressing::join_entry_path(&dir_path, &full_name);
-
-				match &self.input.path {
-					WingPath::Physical { device_slug, .. } => WingPath::Physical {
-						device_slug: device_slug.clone(),
-						path: full_path.into(),
-					},
-					WingPath::Cloud {
-						service,
-						identifier,
-						..
-					} => WingPath::Cloud {
-						service: *service,
-						identifier: identifier.clone(),
-						path: full_path,
-					},
-					WingPath::Content { content_id } => WingPath::Content {
-						content_id: *content_id,
-					},
-					WingPath::Sidecar { .. } => {
-						return Err(QueryError::Internal(
-							"Sidecar paths not supported for media listing".to_string(),
-						));
-					}
-				}
-			} else {
-				// Fallback to constructing path from parent
-				match &self.input.path {
-					WingPath::Physical { device_slug, path } => WingPath::Physical {
-						device_slug: device_slug.clone(),
-						path: path.join(&full_name).into(),
-					},
-					WingPath::Cloud {
-						service,
-						identifier,
-						path,
-					} => WingPath::Cloud {
-						service: *service,
-						identifier: identifier.clone(),
-						path: format!("{}/{}", path, full_name),
-					},
-					WingPath::Content { content_id } => WingPath::Content {
-						content_id: *content_id,
-					},
-					WingPath::Sidecar { .. } => {
-						return Err(QueryError::Internal(
-							"Sidecar paths not supported for media listing".to_string(),
-						));
-					}
-				}
+			let Some(entry_wing_path) = paths.remove(&entry_id) else {
+				tracing::warn!("Skipping entry {entry_id}: no stored path");
+				continue;
 			};
 
 			// Create entity model for conversion
@@ -539,119 +481,6 @@ impl LibraryQuery for MediaListingQuery {
 			total_count,
 			has_more,
 		})
-	}
-}
-
-impl MediaListingQuery {
-	/// Find the parent directory entry for the given WingPath
-	async fn find_parent_directory(&self, db: &DatabaseConnection) -> QueryResult<entry::Model> {
-		tracing::debug!(
-			"find_parent_directory called with path: {:?}",
-			self.input.path
-		);
-
-		match &self.input.path {
-			WingPath::Physical { device_slug, path } => {
-				let path_str = path.to_string_lossy().to_string();
-				tracing::debug!("Looking for directory path: '{}'", path_str);
-
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(&path_str))
-					.one(db)
-					.await?;
-				tracing::debug!("Directory path query result: {:?}", directory_path);
-
-				match directory_path {
-					Some(dp) => {
-						tracing::debug!("Found directory path entry: {:?}", dp);
-						tracing::debug!("Looking for entry with ID: {}", dp.entry_id);
-
-						let entry_result = entry::Entity::find_by_id(dp.entry_id).one(db).await?;
-						tracing::debug!("Entry query result: {:?}", entry_result);
-
-						entry_result.ok_or_else(|| {
-							QueryError::Internal(format!(
-								"Entry not found for directory: {}",
-								dp.entry_id
-							))
-						})
-					}
-					None => {
-						tracing::debug!("Directory not found in directory_paths table");
-						Err(QueryError::Internal(
-							format!("Directory '{}' has not been indexed yet. Please add this location to WingDrive and wait for indexing to complete.", path_str)
-						))
-					}
-				}
-			}
-			WingPath::Cloud {
-				service,
-				identifier,
-				path,
-			} => {
-				tracing::debug!(
-					"Looking for cloud directory: service={}, identifier={}, path='{}'",
-					service.scheme(),
-					identifier,
-					path
-				);
-
-				let directory_path = directory_paths::Entity::find()
-					.filter(directory_paths::Column::Path.eq(path))
-					.one(db)
-					.await?;
-				tracing::debug!("Directory path query result: {:?}", directory_path);
-
-				match directory_path {
-					Some(dp) => {
-						tracing::debug!("Found directory path entry: {:?}", dp);
-						tracing::debug!("Looking for entry with ID: {}", dp.entry_id);
-
-						let entry_result = entry::Entity::find_by_id(dp.entry_id).one(db).await?;
-						tracing::debug!("Entry query result: {:?}", entry_result);
-
-						entry_result.ok_or_else(|| {
-							QueryError::Internal(format!(
-								"Entry not found for cloud directory: {}",
-								dp.entry_id
-							))
-						})
-					}
-					None => {
-						tracing::debug!("Cloud directory not found in directory_paths table");
-						Err(QueryError::Internal(
-							format!("Cloud directory '{}' has not been indexed yet. Please ensure the cloud volume is connected and indexing is complete.", path)
-						))
-					}
-				}
-			}
-			WingPath::Sidecar { .. } => Err(QueryError::Internal(
-				"Sidecar paths not supported for media listing".to_string(),
-			)),
-			WingPath::Content { .. } => Err(QueryError::Internal(
-				"Content-addressed paths not supported for media listing".to_string(),
-			)),
-		}
-	}
-
-	/// Get the directory path for a given entry ID
-	async fn get_parent_directory_path(
-		&self,
-		db: &DatabaseConnection,
-		entry_id: i32,
-	) -> QueryResult<String> {
-		let directory_path = directory_paths::Entity::find()
-			.filter(directory_paths::Column::EntryId.eq(entry_id))
-			.one(db)
-			.await?
-			.ok_or_else(|| {
-				QueryError::Internal(format!(
-					"Directory path not found for entry_id: {}",
-					entry_id
-				))
-			})?;
-
-		Ok(directory_path.path)
 	}
 }
 

@@ -389,6 +389,9 @@ impl Library {
 			.map_err(|e| LibraryError::Other(format!("Failed to load devices: {}", e)))?;
 
 		let cache: HashMap<String, Uuid> = devices.into_iter().map(|d| (d.slug, d.uuid)).collect();
+		for (slug, id) in &cache {
+			crate::device::remember_device_slug(slug, *id);
+		}
 
 		debug!("Loaded {} devices into library cache", cache.len());
 
@@ -404,6 +407,11 @@ impl Library {
 
 		if slug == current_device_slug {
 			return Some(current_device_id);
+		}
+
+		// Paths name a device by its UUID when its slug would mean another one here.
+		if let Ok(device_id) = Uuid::parse_str(slug) {
+			return Some(device_id);
 		}
 
 		// Priority 2: Check library's device cache

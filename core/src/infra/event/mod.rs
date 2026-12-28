@@ -555,12 +555,10 @@ impl Event {
 					},
 				) = (scope, affected_path)
 				{
-					if WingPath::slugs_name_different_devices(scope_device, file_device) {
-						return false;
-					}
-
 					// Direct children mode: match files whose parent is the scope directory
-					file_path == scope_path || file_path.parent().map_or(false, |p| p == scope_path)
+					(file_path == scope_path
+						|| file_path.parent().map_or(false, |p| p == scope_path))
+						&& !WingPath::is_outside_scope_device(scope_device, file_device)
 				} else {
 					false
 				}
@@ -583,12 +581,9 @@ impl Event {
 						path: file_path,
 					},
 				) => {
-					if WingPath::slugs_name_different_devices(scope_device, file_device) {
-						return false;
-					}
-
 					// Recursive: match all descendants
-					let matches = file_path.starts_with(scope_path);
+					let matches = file_path.starts_with(scope_path)
+						&& !WingPath::is_outside_scope_device(scope_device, file_device);
 
 					tracing::debug!(
 						"Recursive mode check: scope={}, file={}, matches={}",
@@ -655,7 +650,7 @@ impl Event {
 							},
 						) = (scope, &alt_path)
 						{
-							if WingPath::slugs_name_different_devices(scope_device, alt_device) {
+							if WingPath::is_outside_scope_device(scope_device, alt_device) {
 								continue;
 							}
 
@@ -702,7 +697,7 @@ impl Event {
 							},
 						) = (scope, &wing_path)
 						{
-							if WingPath::slugs_name_different_devices(scope_device, res_device) {
+							if WingPath::is_outside_scope_device(scope_device, res_device) {
 								continue;
 							}
 
@@ -1116,6 +1111,33 @@ mod path_scope_tests {
 		let elsewhere = file_event("other-machine", "/home/me/work/new.txt");
 		assert!(!elsewhere.affects_path(&scope, false));
 		assert!(!elsewhere.affects_path(&scope, true));
+	}
+
+	/// A tab keeps the name that its folder's device had when it was opened.
+	#[test]
+	fn a_scope_follows_its_device_through_a_rename() {
+		let (nas, laptop) = (Uuid::new_v4(), Uuid::new_v4());
+		crate::device::remember_device_slug("scope-nas-before", nas);
+		crate::device::remember_device_slug("scope-nas-after", nas);
+		crate::device::remember_device_slug("scope-laptop", laptop);
+		let scope = |slug: &str| WingPath::Physical {
+			device_slug: slug.to_string(),
+			path: PathBuf::from("/data"),
+		};
+		let on_nas = file_event("scope-nas-after", "/data/a.txt");
+		let on_laptop = file_event("scope-laptop", "/data/a.txt");
+		for descendants in [false, true] {
+			for name in ["scope-nas-before", "scope-nas-after", &nas.to_string()] {
+				assert!(on_nas.affects_path(&scope(name), descendants), "{name}");
+				assert!(!on_laptop.affects_path(&scope(name), descendants), "{name}");
+			}
+			// Restored after a restart: nothing here knows whose name this was.
+			let restored = scope("scope-name-of-nobody");
+			assert!(on_nas.affects_path(&restored, descendants));
+			assert!(on_laptop.affects_path(&restored, descendants));
+			let other_folder = file_event("scope-laptop", "/elsewhere/a.txt");
+			assert!(!other_folder.affects_path(&restored, descendants));
+		}
 	}
 }
 

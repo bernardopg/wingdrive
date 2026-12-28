@@ -31,6 +31,13 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::EphemeralIndex;
+use crate::ops::indexing::path_resolver::owner_sql;
+
+/// SQL for "the device `?` holds the entry `e`", the last parameter of its query. An entry that
+/// nothing ties to a device was indexed on this one.
+fn held_by_device() -> String {
+	format!("COALESCE({} = ?, 1)", owner_sql("e"))
+}
 
 /// Outcome counts for a single reconciliation pass.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -62,7 +69,8 @@ pub struct ReconcileResult {
 /// resolve by joining their parent's cached path with `name.extension`. The
 /// prefix predicate uses an indexed byte range instead of `LIKE` so paths
 /// containing `%`, `_` or `\` need no escaping. An empty map means this
-/// library has no persistent entries under the scanned root.
+/// library has no persistent entries under the scanned root on this device: a
+/// folder of another device at the same path holds other files.
 pub async fn extract_persistent_uuids_for_path<C: ConnectionTrait>(
 	db: &C,
 	root: &Path,
@@ -79,17 +87,26 @@ pub async fn extract_persistent_uuids_for_path<C: ConnectionTrait>(
 		prefix.strip_suffix(separator).unwrap_or(&prefix),
 		char::from_u32(separator as u32 + 1).expect("path separator has a successor")
 	);
-	let values = [root_str.clone().into(), prefix.into(), upper.into()];
+	let values = [
+		root_str.clone().into(),
+		prefix.into(),
+		upper.into(),
+		crate::device::get_current_device_id().into(),
+	];
+	let held = held_by_device();
 
 	// Directories: directory_paths already caches their absolute path.
 	let dir_rows = db
 		.query_all_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
-			r#"SELECT dp.path AS full_path, e.uuid AS uuid
-			   FROM directory_paths dp
-			   JOIN entries e ON e.id = dp.entry_id
-			   WHERE e.uuid IS NOT NULL
-			     AND (dp.path = ? OR (dp.path >= ? AND dp.path < ?))"#,
+			format!(
+				"SELECT dp.path AS full_path, e.uuid AS uuid
+				 FROM directory_paths dp
+				 JOIN entries e ON e.id = dp.entry_id
+				 WHERE e.uuid IS NOT NULL
+				   AND (dp.path = ? OR (dp.path >= ? AND dp.path < ?))
+				   AND {held}"
+			),
 			values.to_vec(),
 		))
 		.await?;
@@ -105,14 +122,18 @@ pub async fn extract_persistent_uuids_for_path<C: ConnectionTrait>(
 	let file_rows = db
 		.query_all_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
-			r#"WITH parents AS MATERIALIZED (
-			       SELECT entry_id, path FROM directory_paths
-			       WHERE path = ? OR (path >= ? AND path < ?)
-			   )
-			   SELECT dp.path AS parent_path, e.name AS name, e.extension AS extension, e.uuid AS uuid
-			   FROM parents dp
-			   JOIN entries e ON e.parent_id = dp.entry_id
-			   WHERE e.uuid IS NOT NULL AND e.kind != 1"#,
+			format!(
+				"WITH parents AS MATERIALIZED (
+				     SELECT dp.entry_id, dp.path
+				     FROM directory_paths dp JOIN entries e ON e.id = dp.entry_id
+				     WHERE (dp.path = ? OR (dp.path >= ? AND dp.path < ?)) AND {held}
+				 )
+				 SELECT folder.path AS parent_path, f.name AS name, f.extension AS extension,
+				        f.uuid AS uuid
+				 FROM parents folder
+				 JOIN entries f ON f.parent_id = folder.entry_id
+				 WHERE f.uuid IS NOT NULL AND f.kind != 1"
+			),
 			values.to_vec(),
 		))
 		.await?;
@@ -142,6 +163,7 @@ pub async fn lookup_direct_child_uuids<C: ConnectionTrait>(
 	parent: &Path,
 	children: &[PathBuf],
 ) -> Result<HashMap<PathBuf, Uuid>, DbErr> {
+	let held = held_by_device();
 	let mut uuids = HashMap::new();
 	if children.is_empty() {
 		return Ok(uuids);
@@ -156,10 +178,11 @@ pub async fn lookup_direct_child_uuids<C: ConnectionTrait>(
 		let values = chunk
 			.iter()
 			.map(|path| path.to_string_lossy().to_string().into())
+			.chain([crate::device::get_current_device_id().into()])
 			.collect::<Vec<sea_orm::Value>>();
 		let rows = db.query_all_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
-			format!("SELECT dp.path AS full_path, e.uuid AS uuid FROM directory_paths dp JOIN entries e ON e.id = dp.entry_id WHERE dp.path IN ({placeholders}) AND e.uuid IS NOT NULL"),
+			format!("SELECT dp.path AS full_path, e.uuid AS uuid FROM directory_paths dp JOIN entries e ON e.id = dp.entry_id WHERE dp.path IN ({placeholders}) AND e.uuid IS NOT NULL AND {held}"),
 			values,
 		)).await?;
 		for row in rows {
@@ -172,10 +195,17 @@ pub async fn lookup_direct_child_uuids<C: ConnectionTrait>(
 	let rows = db
 		.query_all_raw(Statement::from_sql_and_values(
 			DbBackend::Sqlite,
-			r#"SELECT e.name AS name, e.extension AS extension, e.uuid AS uuid
-		   FROM directory_paths dp JOIN entries e ON e.parent_id = dp.entry_id
-		   WHERE dp.path = ? AND e.kind != 1 AND e.uuid IS NOT NULL"#,
-			[parent.to_string_lossy().to_string().into()],
+			format!(
+				"SELECT f.name AS name, f.extension AS extension, f.uuid AS uuid
+				 FROM directory_paths dp
+				 JOIN entries e ON e.id = dp.entry_id
+				 JOIN entries f ON f.parent_id = dp.entry_id
+				 WHERE dp.path = ? AND f.kind != 1 AND f.uuid IS NOT NULL AND {held}"
+			),
+			[
+				parent.to_string_lossy().to_string().into(),
+				crate::device::get_current_device_id().into(),
+			],
 		))
 		.await?;
 	for row in rows {
@@ -218,17 +248,23 @@ impl DatabaseUuidLookup {
 impl PersistentUuidLookup for DatabaseUuidLookup {
 	async fn lookup(&self, path: &Path) -> Option<Uuid> {
 		let path_str = path.to_string_lossy().to_string();
+		let held = held_by_device();
 
 		// Directory entries resolve directly through directory_paths.
 		if let Ok(Some(row)) = self
 			.conn
 			.query_one_raw(Statement::from_sql_and_values(
 				DbBackend::Sqlite,
-				r#"SELECT e.uuid AS uuid
-				   FROM directory_paths dp
-				   JOIN entries e ON e.id = dp.entry_id
-				   WHERE dp.path = ? AND e.uuid IS NOT NULL"#,
-				[path_str.into()],
+				format!(
+					"SELECT e.uuid AS uuid
+					 FROM directory_paths dp
+					 JOIN entries e ON e.id = dp.entry_id
+					 WHERE dp.path = ? AND e.uuid IS NOT NULL AND {held}"
+				),
+				[
+					path_str.into(),
+					crate::device::get_current_device_id().into(),
+				],
 			))
 			.await
 		{
@@ -259,7 +295,8 @@ impl PersistentUuidLookup for DatabaseUuidLookup {
 			r#"SELECT e.uuid AS uuid
 			   FROM entries e
 			   JOIN directory_paths dp ON dp.entry_id = e.parent_id
-			   WHERE dp.path = ? AND e.name = ? AND e.kind != 1 AND e.uuid IS NOT NULL {ext_predicate}"#
+			   WHERE dp.path = ? AND e.name = ? AND e.kind != 1 AND e.uuid IS NOT NULL {ext_predicate}
+			     AND {held}"#
 		);
 
 		let mut values: Vec<sea_orm::Value> =
@@ -267,6 +304,7 @@ impl PersistentUuidLookup for DatabaseUuidLookup {
 		if let Some(ext) = ext_value {
 			values.push(ext.into());
 		}
+		values.push(crate::device::get_current_device_id().into());
 
 		let file_row = self
 			.conn
@@ -352,6 +390,7 @@ pub fn emit_uuid_reconciled_events(
 			.get(new_uuid)
 			.map(|stored| (*stored).clone())
 			.unwrap_or_else(|| File::from_ephemeral(*new_uuid, &metadata, wing_path.clone()));
+		file.is_local = wing_path.is_local();
 		file.wing_path = wing_path;
 		if file.content_identity.is_none() {
 			file.content_kind = content_kind;
@@ -380,6 +419,18 @@ pub fn emit_uuid_reconciled_events(
 mod tests {
 	use super::*;
 
+	/// The tables that tie an entry to a device.
+	async fn owner_tables(db: &sea_orm::DatabaseConnection) {
+		db.execute_unprepared(
+			"CREATE TABLE devices (id INTEGER PRIMARY KEY, uuid BLOB);
+			 CREATE TABLE volumes (id INTEGER PRIMARY KEY, device_id BLOB);
+			 CREATE TABLE locations (id INTEGER PRIMARY KEY, entry_id INTEGER, device_id INTEGER);
+			 CREATE TABLE entry_closure (ancestor_id INTEGER, descendant_id INTEGER, depth INTEGER);",
+		)
+		.await
+		.unwrap();
+	}
+
 	fn sample_metadata(path: PathBuf) -> crate::ops::indexing::database_storage::EntryMetadata {
 		crate::ops::indexing::database_storage::EntryMetadata {
 			path,
@@ -399,7 +450,8 @@ mod tests {
 		use sea_orm::{ConnectionTrait, Database};
 
 		let db = Database::connect("sqlite::memory:").await.unwrap();
-		db.execute_unprepared("CREATE TABLE entries (id INTEGER PRIMARY KEY, name TEXT, extension TEXT, kind INTEGER, uuid TEXT, parent_id INTEGER)").await.unwrap();
+		db.execute_unprepared("CREATE TABLE entries (id INTEGER PRIMARY KEY, name TEXT, extension TEXT, kind INTEGER, uuid TEXT, parent_id INTEGER, volume_id INTEGER)").await.unwrap();
+		owner_tables(&db).await;
 		db.execute_unprepared(
 			"CREATE TABLE directory_paths (entry_id INTEGER PRIMARY KEY, path TEXT)",
 		)
@@ -430,7 +482,7 @@ mod tests {
 				.map(|b| format!("{b:02x}"))
 				.collect::<String>();
 			db.execute_unprepared(&format!(
-				"INSERT INTO entries VALUES ({id}, '{name}', {ext}, {kind}, X'{hex}', {parent})"
+				"INSERT INTO entries VALUES ({id}, '{name}', {ext}, {kind}, X'{hex}', {parent}, NULL)"
 			))
 			.await
 			.unwrap();
@@ -504,7 +556,8 @@ mod tests {
 		index.add_entries_batch(entries).unwrap();
 
 		let db = Database::connect("sqlite::memory:").await.unwrap();
-		db.execute_unprepared("CREATE TABLE entries (id INTEGER PRIMARY KEY, name TEXT, extension TEXT, kind INTEGER, uuid BLOB, parent_id INTEGER)").await.unwrap();
+		db.execute_unprepared("CREATE TABLE entries (id INTEGER PRIMARY KEY, name TEXT, extension TEXT, kind INTEGER, uuid BLOB, parent_id INTEGER, volume_id INTEGER)").await.unwrap();
+		owner_tables(&db).await;
 		db.execute_unprepared(
 			"CREATE TABLE directory_paths (entry_id INTEGER PRIMARY KEY, path TEXT)",
 		)
@@ -517,14 +570,14 @@ mod tests {
 			.await
 			.unwrap();
 		db.execute_unprepared(
-			"INSERT INTO entries VALUES (1, 'benchmark', NULL, 1, randomblob(16), NULL)",
+			"INSERT INTO entries VALUES (1, 'benchmark', NULL, 1, randomblob(16), NULL, NULL)",
 		)
 		.await
 		.unwrap();
 		db.execute_unprepared("INSERT INTO directory_paths VALUES (1, '/benchmark')")
 			.await
 			.unwrap();
-		db.execute_unprepared("WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<99999) INSERT INTO entries SELECT n+2, 'file_'||n, 'txt', 0, randomblob(16), 1 FROM seq").await.unwrap();
+		db.execute_unprepared("WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<99999) INSERT INTO entries SELECT n+2, 'file_'||n, 'txt', 0, randomblob(16), 1, NULL FROM seq").await.unwrap();
 
 		let start = std::time::Instant::now();
 		let mut overlay = extract_persistent_uuids_for_path(&db, &root).await.unwrap();
@@ -539,6 +592,54 @@ mod tests {
 			elapsed < std::time::Duration::from_secs(2),
 			"100K reconciliation took {elapsed:?}"
 		);
+	}
+
+	/// Two computers of one person often have the same home folder, and only one of them may
+	/// have it indexed. The files that the other one shows are not those files.
+	#[tokio::test]
+	async fn a_folder_of_another_device_lends_no_uuids() {
+		let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+		db.execute_unprepared("CREATE TABLE entries (id INTEGER PRIMARY KEY, name TEXT, extension TEXT, kind INTEGER, uuid BLOB, parent_id INTEGER, volume_id INTEGER)").await.unwrap();
+		owner_tables(&db).await;
+		// Folder 1 is on a volume of another device. Folder 3 is in a location of that device
+		// that was not scanned yet, so it has no volume.
+		db.execute_unprepared(
+			"CREATE TABLE directory_paths (entry_id INTEGER PRIMARY KEY, path TEXT);
+			 INSERT INTO devices VALUES (1, randomblob(16));
+			 INSERT INTO volumes SELECT 7, uuid FROM devices;
+			 INSERT INTO entries VALUES
+			   (1, 'photos', NULL, 1, randomblob(16), NULL, 7),
+			   (2, 'cat', 'jpg', 0, randomblob(16), 1, 7),
+			   (3, 'music', NULL, 1, randomblob(16), NULL, NULL);
+			 INSERT INTO directory_paths VALUES (1, '/home/photos'), (3, '/home/music');
+			 INSERT INTO locations VALUES (1, 3, 1);
+			 INSERT INTO entry_closure VALUES (1, 1, 0), (1, 2, 1), (2, 2, 0), (3, 3, 0);",
+		)
+		.await
+		.unwrap();
+		let home = Path::new("/home");
+		let photos = home.join("photos");
+		let cat = photos.join("cat.jpg");
+		let found = extract_persistent_uuids_for_path(&db, home).await.unwrap();
+		assert!(found.is_empty(), "{found:?}");
+		for (folder, child) in [(home, &photos), (&photos, &cat)] {
+			let found = lookup_direct_child_uuids(&db, folder, std::slice::from_ref(child))
+				.await
+				.unwrap();
+			assert!(found.is_empty(), "{found:?}");
+		}
+		let lookup = DatabaseUuidLookup::new(db.clone());
+		for path in [&photos, &cat, &home.join("music")] {
+			assert_eq!(lookup.lookup(path).await, None, "{}", path.display());
+		}
+
+		// Rows that nothing ties to a device were indexed here.
+		db.execute_unprepared("DELETE FROM locations; UPDATE entries SET volume_id = NULL")
+			.await
+			.unwrap();
+		let found = extract_persistent_uuids_for_path(&db, home).await.unwrap();
+		assert_eq!(found.len(), 3);
+		assert!(lookup.lookup(&cat).await.is_some());
 	}
 
 	#[test]
