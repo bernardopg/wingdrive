@@ -42,11 +42,12 @@ These are all the ways from one state to another. A transition writes the row fi
 | Paused | New | A person. After a restart also the daemon, for transfers | `JobResumed` | `Resumed` |
 | Running, pause under way | Completed | The job returns its output | `JobCompleted` | `Completed` |
 | Running, pause under way | Failed | The job returns an error or panics | `JobFailed` | `Failed: <error>` |
+| Running | Cancelled | The job gives up by itself, because what it worked for is gone. Its row stays, with `cancelled` | `JobCancelled` | `Cancelled` |
 | New, running, pause under way, paused | Cancelled | A person, or the removal of the location that the job works on | `JobCancelled` | `Cancelled` |
 | New, running, pause under way | Paused | A restart, when the type of the job is resumable | none | none |
 | New, running, pause under way, paused | Failed | A restart, when the job cannot continue | none | none |
 
-The two transitions of a restart happen while the library opens, before a client can listen. The daemon log names the jobs. Jobs that never show in a client, such as the walk of a folder that someone only looks at, send no events.
+The two transitions of a restart happen while the library opens, before a client can listen. The daemon log names the jobs. A job that is cancelled after a restart without having been resumed gets no line in its log, because nothing has the file open. Jobs that never show in a client, such as the walk of a folder that someone only looks at, send no events.
 
 When two of them meet, these rules decide:
 
@@ -56,7 +57,7 @@ When two of them meet, these rules decide:
 - **A cancel waits for nobody but the job itself.** It also ends a job whose pause is under way, and a resume that waits for that pause returns an error.
 - **Waiting for one job never delays another one.** No lock that covers all jobs is held meanwhile.
 
-A shutdown pauses every job and waits 30 seconds for them. A job that needs longer is treated like one that a crash stopped. After a restart, transfers that were not paused by a person (copies, cloud sync, Google Photos and Wingdrop) continue by themselves. Every other job waits for a resume.
+A shutdown pauses every job and waits 30 seconds for all of them together, because the system ends a daemon that takes much longer. A job that needs more time is treated like one that a crash stopped. After a restart, transfers that were not paused by a person (copies, cloud sync, Google Photos and Wingdrop) continue by themselves. Every other job waits for a resume.
 
 `Lifecycle` in `core/src/infra/job/lifecycle.rs` is the only place that changes the state of a live job, and `core/tests/job_transitions_test.rs` makes the transitions and forces the order of each pair of requests.
 
@@ -66,6 +67,7 @@ A job is interrupted where it calls `ctx.check_interrupt()`. A job that encodes 
 
 - **A program that the job started**, FFmpeg for proxies and SHARP for splats, is killed together with the programs that it started itself. It gets no request to stop first, because its unfinished file is deleted anyway.
 - **Work on a thread of the daemon** cannot be killed. The thread of a thumbstrip stops at its next frame and the thread of a transcript at the next step of the model. A thread that decodes one picture runs to its end. In each case its result is thrown away.
+- **What the job had already finished** stays. The thumbnails of its last batch are stored but not announced, so an open window shows them after its next refresh.
 - **The unfinished file** is in a scratch folder that goes away with the job. No reader ever sees it.
 
 A pause does not do this. It waits for the current file, which would otherwise be made again from the start.

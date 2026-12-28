@@ -956,6 +956,44 @@ async fn a_job_resumed_after_a_restart_reports_like_a_new_one() {
 	f.finish().await;
 }
 
+/// Resume against resume and cancel, for a job that only has a row.
+#[tokio::test]
+async fn a_stored_job_continues_once() {
+	let f = Fixture::new("stored").await;
+	let (resumed, stage) = f.start("resumed").await;
+	let (cancelled, cancelled_stage) = f.start("cancelled").await;
+	for stage in [&stage, &cancelled_stage] {
+		stage.order(Order::TakeInterrupt);
+		stage.order(Order::Stop);
+	}
+	let (resumed, cancelled) = (resumed.id(), cancelled.id());
+	let f = f.restart().await;
+	stage.hears(Said::Interrupted).await;
+	cancelled_stage.hears(Said::Interrupted).await;
+
+	let requests = [Request::Resume, Request::Resume].map(|request| f.request(resumed, request));
+	let mut accepted = 0;
+	for request in requests {
+		accepted += usize::from(answer("a resume", request).await.is_ok());
+	}
+	assert_eq!(accepted, 1);
+	stage.hears(Said::Started).await;
+	stage.order(Order::Finish);
+	f.events.until(resumed, "completed").await;
+	assert!(stage.is_silent().await, "the job ran twice");
+
+	// The cancel ends the job whether the resume was first or not.
+	let resume = f.request(cancelled, Request::Resume);
+	let cancel = f.request(cancelled, Request::Cancel);
+	cancelled_stage.order(Order::TakeInterrupt);
+	cancelled_stage.order(Order::Stop);
+	let _ = answer("the resume", resume).await;
+	answer("the cancel", cancel).await.unwrap();
+	f.events.until(cancelled, "cancelled").await;
+	assert_eq!(f.row(cancelled).await, None);
+	f.finish().await;
+}
+
 /// A shutdown pauses the running jobs, which frees their workers for the jobs in the queue.
 #[tokio::test]
 async fn a_shutdown_keeps_the_jobs_that_did_not_start() {

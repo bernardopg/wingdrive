@@ -679,6 +679,53 @@ async fn a_cancelled_proxy_job_stops_a_real_ffmpeg_within_a_second() -> Result<(
 	f.finish().await
 }
 
+/// A thumbstrip is made on a thread of the daemon, which nobody can kill. It stops at its next
+/// frame. CI builds the core without FFmpeg. Run this one with `--features ffmpeg`.
+#[cfg(feature = "ffmpeg")]
+#[tokio::test]
+async fn a_dropped_thumbstrip_stops_its_thread_within_a_second() -> Result<()> {
+	use wing_core::ops::media::thumbstrip::{ThumbstripGenerator, ThumbstripVariants};
+
+	let folder = tempfile::tempdir()?;
+	let (clip, strip) = (
+		folder.path().join("clip.mp4"),
+		folder.path().join("strip.webp"),
+	);
+	let made = std::process::Command::new("ffmpeg")
+		.args(["-loglevel", "error", "-f", "lavfi", "-i"])
+		.arg("testsrc=size=1280x720:rate=30:duration=20")
+		.args(["-pix_fmt", "yuv420p", "-preset", "ultrafast"])
+		.arg(&clip)
+		.status()?;
+	assert!(made.success());
+	let is_reading = || {
+		std::fs::read_dir("/proc/self/fd")
+			.unwrap()
+			.flatten()
+			.any(|file| std::fs::read_link(file.path()).is_ok_and(|path| path == clip))
+	};
+
+	// Far more frames than fit into a second.
+	let mut variant = ThumbstripVariants::mobile();
+	(variant.columns, variant.rows) = (50, 50);
+	let (source, target) = (clip.clone(), strip.clone());
+	let making = tokio::spawn(async move {
+		ThumbstripGenerator::new(variant)
+			.generate(source, target)
+			.await
+	});
+	eventually("the thread reads the video", async || is_reading()).await;
+	let began = Instant::now();
+	making.abort();
+	assert!(making.await.unwrap_err().is_cancelled());
+	eventually("the thread is done", async || !is_reading()).await;
+	let took = began.elapsed();
+	assert!(took < Duration::from_secs(1), "it took {took:?}");
+	println!("stopped a thumbstrip in {took:?}");
+	assert!(!strip.exists());
+	Ok(())
+}
+
 /// CI builds the core without FFmpeg. Run this one with `--features ffmpeg`.
 #[cfg(feature = "ffmpeg")]
 #[tokio::test]
