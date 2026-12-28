@@ -57,21 +57,6 @@ describe('useNormalizedQuery filtered collections', () => {
 		expect(queryClient.getQueryData(listingKey)).toEqual({files: [movedIn], has_more: false});
 	});
 
-	it('tells the same folder of two devices apart, and knows the other names of this one', () => {
-		const on = (device_slug: string, path = '/photos/a.jpg') => ({
-			id: device_slug,
-			wing_path: {Physical: {device_slug, path}}
-		});
-		const names = ['workstation', 'local', 'unknown-device', '0b6c1f4e-2d3a-4c5b-8e7f-9a0b1c2d3e4f'];
-		for (const includeDescendants of [false, true]) {
-			const kept = filterBatchResources([...names, 'home-server'].map((name) => on(name)), {
-				...options,
-				includeDescendants
-			});
-			expect(kept.map((resource) => resource.id)).toEqual(names);
-		}
-	});
-
 	it('dispatches changes, batches, deletes and refreshes to an active cache', () => {
 		const queryClient = new QueryClient();
 		const first = file('a', '/photos/a.jpg');

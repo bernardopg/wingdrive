@@ -509,19 +509,8 @@ function toWireMethod(query: string): string {
 
 // Batch Filtering
 
-const DEVICE_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-/**
- * The device of a path, or null when the slug can stand for the current device: the daemon also calls it
- * `local`, and by its id. Such a slug is no proof that two paths are on different devices.
- */
-const namedDevice = (slug: string) =>
-	slug === "local" || slug === "unknown-device" || DEVICE_ID.test(slug) ? null : slug;
-
-type ComparablePath = { device: string | null; volume: string; path: string };
-
-/** A path as the daemon compares it: whole segments, inside one volume of one device. */
-function comparablePath(path: WingPath | undefined): ComparablePath | null {
+/** A path as the daemon compares it: whole segments, inside one volume. */
+function comparablePath(path: WingPath | undefined): { volume: string; path: string } | null {
 	if (!path) return null;
 	if ("Physical" in path) {
 		const slashed = path.Physical.path.replace(/\\/g, "/");
@@ -530,16 +519,12 @@ function comparablePath(path: WingPath | undefined): ComparablePath | null {
 		const normalized = slashed.slice(0, end);
 		// Windows paths do not tell upper from lower case.
 		const isWindowsPath = /^[a-zA-Z]:(\/|$)/.test(normalized) || normalized.startsWith("//?/");
-		return {
-			device: namedDevice(path.Physical.device_slug),
-			volume: "",
-			path: isWindowsPath ? normalized.toLowerCase() : normalized,
-		};
+		return { volume: "", path: isWindowsPath ? normalized.toLowerCase() : normalized };
 	}
 	if ("Cloud" in path) {
 		const { service, identifier } = path.Cloud;
 		const segments = path.Cloud.path.split("/").filter(Boolean);
-		return { device: null, volume: `${service}:${identifier}`, path: ["", ...segments].join("/") };
+		return { volume: `${service}:${identifier}`, path: ["", ...segments].join("/") };
 	}
 	return null;
 }
@@ -559,7 +544,6 @@ function isInScope(file: any, scope: WingPath, includeDescendants: boolean): boo
 		if (candidate?.volume !== folder.volume || !candidate.path.startsWith(`${folder.path}/`)) {
 			return false;
 		}
-		if (candidate.device && folder.device && candidate.device !== folder.device) return false;
 		return includeDescendants || !candidate.path.slice(folder.path.length + 1).includes("/");
 	});
 }
