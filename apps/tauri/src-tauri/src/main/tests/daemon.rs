@@ -690,7 +690,7 @@ async fn recorded_daemon(
 	let running = tokio::spawn(async move {
 		let (reserved, _running) = claim.split();
 		tokio::time::sleep(delay).await;
-		let listener = reserved.listen(16).unwrap();
+		let (listener, _guard) = reserved.listen(16).unwrap();
 		while let Ok((stream, _)) = listener.accept().await {
 			let (reader, mut writer) = stream.into_split();
 			let mut line = String::new();

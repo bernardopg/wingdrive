@@ -2,24 +2,30 @@
 //!
 //! A daemon takes its address before it opens a library and listens on it afterwards.
 
-use std::{io, net::SocketAddr};
+use std::{io, net::SocketAddr, time::Instant};
 
 use tokio::net::{TcpListener, TcpSocket};
+
+use crate::{PATIENCE, RETRY_INTERVAL};
 
 /// An address that this process alone may listen on.
 pub struct Reserved {
 	socket: TcpSocket,
-	_guard: guard::Guard,
+	guard: Guard,
 }
+
+/// Keeps other daemons away from the address until it is dropped.
+pub struct Guard(#[allow(dead_code)] guard::Guard);
 
 impl Reserved {
 	pub fn address(&self) -> io::Result<SocketAddr> {
 		self.socket.local_addr()
 	}
 
-	/// Starts to accept clients. From here on the listening socket keeps others away.
-	pub fn listen(self, backlog: u32) -> io::Result<TcpListener> {
-		self.socket.listen(backlog)
+	/// Starts to accept clients. The guard has to live as long as the listener: a second daemon
+	/// can have bound the address an instant before, and would find the guard free.
+	pub fn listen(self, backlog: u32) -> io::Result<(TcpListener, Guard)> {
+		Ok((self.socket.listen(backlog)?, self.guard))
 	}
 }
 
@@ -45,20 +51,28 @@ pub async fn reserve(address: &str) -> io::Result<Reserved> {
 		// On Windows the option lets two sockets share a port instead.
 		#[cfg(unix)]
 		socket.set_reuseaddr(true)?;
-		let taken = socket
-			.bind(address)
-			.and_then(|()| guard::take(socket.local_addr()?));
+		let taken = match socket.bind(address) {
+			Ok(()) => take_guard(socket.local_addr()?).await,
+			Err(error) => Err(error),
+		};
 		match taken {
-			Ok(guard) => {
-				return Ok(Reserved {
-					socket,
-					_guard: guard,
-				})
-			}
+			Ok(guard) => return Ok(Reserved { socket, guard }),
 			Err(error) => failure = error,
 		}
 	}
 	Err(failure)
+}
+
+async fn take_guard(address: SocketAddr) -> io::Result<Guard> {
+	let deadline = Instant::now() + PATIENCE;
+	loop {
+		match guard::take(address) {
+			Err(error) if error.kind() == io::ErrorKind::AddrInUse && Instant::now() < deadline => {
+				tokio::time::sleep(RETRY_INTERVAL).await;
+			}
+			taken => return taken.map(Guard),
+		}
+	}
 }
 
 /// Linux lets two sockets with `SO_REUSEADDR` bind one address as long as neither listens, so
@@ -118,7 +132,7 @@ mod tests {
 		let refused = TcpStream::connect(&address).await.unwrap_err();
 		assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
 
-		let _listener = reserved.listen(1).unwrap();
+		let _listening = reserved.listen(1).unwrap();
 		TcpStream::connect(&address).await.unwrap();
 		let taken = reserve(&address).await.err().unwrap();
 		assert_eq!(taken.kind(), io::ErrorKind::AddrInUse);
@@ -133,5 +147,37 @@ mod tests {
 
 		drop(first);
 		reserve(&address).await.unwrap();
+	}
+
+	/// Between `fork` and `exec` a child has every socket of its parent. A daemon that starts
+	/// right after another one ended must not fail over that.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn an_address_that_a_child_still_holds_is_waited_for() {
+		let first = reserve("127.0.0.1:0").await.unwrap();
+		let address = first.address().unwrap().to_string();
+		let of_child = first.guard.0.as_ref().unwrap().try_clone().unwrap();
+		drop(first);
+		tokio::spawn(async move {
+			tokio::time::sleep(PATIENCE / 5).await;
+			drop(of_child);
+		});
+		reserve(&address).await.unwrap();
+	}
+
+	/// The second daemon binds the address before the first one listens, and asks for the guard
+	/// after that.
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn the_guard_stays_taken_while_its_owner_listens() {
+		let first = reserve("127.0.0.1:0").await.unwrap();
+		let address = first.address().unwrap();
+		let second = TcpSocket::new_v4().unwrap();
+		second.set_reuseaddr(true).unwrap();
+		second.bind(address).unwrap();
+		let listening = first.listen(1).unwrap();
+		assert!(guard::take(address).is_err());
+		drop(listening);
+		assert!(guard::take(address).is_ok());
 	}
 }

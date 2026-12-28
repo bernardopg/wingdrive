@@ -12,13 +12,13 @@ use std::{
 	fs::File,
 	io::{self, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
-	time::{Duration, Instant},
+	time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::loopback;
+use crate::{loopback, PATIENCE, RETRY_INTERVAL};
 
 #[cfg(unix)]
 #[path = "record/unix.rs"]
@@ -28,13 +28,6 @@ mod platform;
 mod platform;
 
 const FILE_NAME: &str = "daemon.lock";
-
-/// How long a lock that is taken is tried again before the data folder counts as in use.
-///
-/// Others can have it for a moment without being its daemon: a client that looks whether the
-/// record is current, a virus scanner, or a child that a killed daemon had just forked.
-const PATIENCE: Duration = Duration::from_millis(500);
-const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

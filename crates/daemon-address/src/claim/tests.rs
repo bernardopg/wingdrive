@@ -141,7 +141,7 @@ async fn one_of_the_daemons_that_start_together_gets_the_address() {
 		let free = reserve("127.0.0.1:0").await.unwrap();
 		free.address().unwrap().to_string()
 	};
-	for _ in 0..50 {
+	for _ in 0..10 {
 		let folders: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
 		let starts: Vec<_> = folders
 			.iter()

@@ -103,13 +103,14 @@ fn rpc_fixture(
 		.block_on(Claim::take(&data_dir, Listen::Instance(instance.clone())))
 		.unwrap();
 	let (reserved, running) = claim.split();
-	let listener = {
+	let (listener, guard) = {
 		let _runtime = runtime.enter();
-		reserved.listen(16).unwrap().into_std().unwrap()
+		let (listener, guard) = reserved.listen(16).unwrap();
+		(listener.into_std().unwrap(), guard)
 	};
 	let expected: Vec<String> = expected_methods.iter().map(|s| (*s).to_owned()).collect();
 	let server = std::thread::spawn(move || {
-		let _daemon = (running, runtime);
+		let _daemon = (running, guard, runtime);
 		let deadline = Instant::now() + Duration::from_secs(15);
 		let mut payloads = Vec::new();
 		for (method, response) in expected.into_iter().zip(responses) {

@@ -150,7 +150,7 @@ impl RpcServer {
 	) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 		tokio::pin!(shutdown);
 		tracing::info!("Starting RPC server...");
-		let listener = reserved
+		let (listener, _guard) = reserved
 			.listen(1024)
 			.map_err(|e| format!("Cannot listen on {}: {e}", self.socket_addr))?;
 		tracing::info!("RPC server bound to: {}", self.socket_addr);

@@ -32,12 +32,15 @@ mod find;
 mod record;
 mod reserve;
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 pub use claim::{Claim, ClaimError, Listen, Running};
 pub use find::{client_address, find_instance};
 pub use record::recorded_address;
-pub use reserve::{reserve, Reserved};
+pub use reserve::{reserve, Guard, Reserved};
 
 /// Names the loopback port of the daemon that runs without an instance name. A
 /// server that shares the network with a desktop daemon needs its own port.
@@ -48,6 +51,13 @@ const DEFAULT_PORT: u16 = 6969;
 /// Named instances listen on one of `INSTANCE_PORTS` ports from here up.
 const FIRST_INSTANCE_PORT: u16 = 6970;
 const INSTANCE_PORTS: u16 = 1000;
+
+/// How long a lock or an address that is taken is tried again before it counts as in use.
+///
+/// Others can have it for a moment without being a daemon: a client that looks whether a record
+/// is current, a virus scanner, or a child that a daemon had just forked when it ended.
+const PATIENCE: Duration = Duration::from_millis(500);
+const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
 /// The folder where the daemon of `instance` keeps its state, below the data folder it was
 /// given. The default instance uses that folder itself.
