@@ -38,7 +38,6 @@ const OWN_DATA: &[&str] = &[
 	"cache",
 	"cloud-edit",
 	"receiving",
-	"wingdrop",
 	"logs",
 	"job_logs",
 	// Of the desktop app
@@ -60,19 +59,21 @@ pub enum Outcome {
 }
 
 /// The names in `folder` that a reset deletes.
+///
+/// Read from the folder, because on Windows and macOS a `Models` of somebody else answers to
+/// `models` too.
 pub fn own_data(folder: &Path) -> Vec<String> {
-	let copies = fs::read_dir(folder)
+	let is_secrets_copy =
+		|name: &str| name.starts_with(SECRETS_COPY.0) && name.ends_with(SECRETS_COPY.1);
+	let mut names: Vec<_> = fs::read_dir(folder)
 		.into_iter()
 		.flatten()
 		.flatten()
 		.filter_map(|entry| entry.file_name().into_string().ok())
-		.filter(|name| name.starts_with(SECRETS_COPY.0) && name.ends_with(SECRETS_COPY.1));
-	OWN_DATA
-		.iter()
-		.map(|name| name.to_string())
-		.filter(|name| folder.join(name).symlink_metadata().is_ok())
-		.chain(copies)
-		.collect()
+		.filter(|name| OWN_DATA.contains(&name.as_str()) || is_secrets_copy(name))
+		.collect();
+	names.sort();
+	names
 }
 
 /// Deletes the data of the instance whose folder is held. The hold keeps a daemon from opening
@@ -175,6 +176,7 @@ mod tests {
 			write(at("cli.json")),
 			write(at("libraries of 2024").join("library.db")),
 			write(at("secrets.redb.txt")),
+			write(at("Models").join("mine.bin")),
 		];
 		let hold = Hold::take(folder.path(), Duration::ZERO).await.unwrap();
 		let removed = remove_data(&hold);
