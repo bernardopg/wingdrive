@@ -599,12 +599,12 @@ async fn a_change_of_an_unknown_model_waits_for_an_update_and_the_others_arrive(
 			.expect("the catch-up goes on");
 		assert!(bob.tag(before).await.is_some());
 		assert!(bob.tag(after).await.is_some());
-		assert_eq!(bob.waiting(MODEL).await, [note.clone()]);
+		assert_eq!(bob.waiting(MODEL).await, std::slice::from_ref(&note));
 
 		// Bob passes it on, although he cannot read it.
 		hub.disconnect(&alice, &carol);
 		carol.catch_up(&bob).await;
-		assert_eq!(carol.waiting(MODEL).await, [note.clone()]);
+		assert_eq!(carol.waiting(MODEL).await, std::slice::from_ref(&note));
 
 		// Both have it on disk, so Alice drops it. They keep it, whatever is confirmed.
 		hub.connect(&alice, &carol);
