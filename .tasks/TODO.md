@@ -2,7 +2,7 @@
 
 Use the [milestone progress table](ROADMAP.md#progress) for totals and the [sprint calendar](ROADMAP.md#sprint-calendar) for dates. Change status and priority in each task. The board reads those fields directly.
 
-This list has open work only, in the order of the [current sprint](sprints/S08.md) and the next three. Updated 2026-12-27.
+This list has open work only, in the order of the [current sprint](sprints/S08.md) and the next three. Updated 2026-12-28.
 
 ## Finish Wingdrop on the phones (S08)
 
@@ -35,12 +35,14 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 - [SEC-016](core/SEC-016-recover-a-library-when-its-managers-are-lost.md) Recover a library when its managers are lost
 - [FILE-015](core/FILE-015-deliver-a-delete-to-another-device.md) Deliver a delete to another device and report its result
 - [LSYNC-026](core/LSYNC-026-lose-no-change-of-a-peer-during-a-catch-up.md) Lose no change of a peer during a catch-up
+- [LSYNC-030](core/LSYNC-030-send-the-whole-state-of-a-library.md) Send the whole state of a library
 - [RED-001](core/RED-001-verified-second-copy.md) Protect a single-copy file on another volume
 
 ## Close known defects (S11)
 
 [S11](sprints/S11.md) lists the smaller ones by area.
 
+- [CLI-014](core/CLI-014-keep-each-instance-apart-in-every-command.md) Keep each instance apart in every command
 - [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
 - [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
 - [LSYNC-028](core/LSYNC-028-merge-changes-of-one-record-field-by-field.md) Merge changes of one record field by field

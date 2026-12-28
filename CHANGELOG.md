@@ -12,6 +12,9 @@ The Media view shows only what belongs to the open folder, and every folder open
 - The Media view shows only the photos and videos of the open folder. A change in another folder used to add files and folders to it (#849).
 - A folder opens at the top, and Back and Forward return to where you left it, in the grid, list and Media view (#849).
 - Scrollbars and native controls follow a light or dark theme, custom themes included. The Media view no longer scrolls sideways where scrollbars take room (#849).
+- Checkboxes and radio buttons have the colors of the theme in the desktop app, and the voice overlay is transparent (#852).
+- The Media view shows dates in the language of the interface, and the status bar no longer hides its last row (#852).
+- A new file takes its place in the sort order in the Media view, in columns and in the folder preview (#852).
 
 ## 3.20.0 — 2026-12-28
 
