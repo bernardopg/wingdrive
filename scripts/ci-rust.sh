@@ -163,6 +163,7 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_rpc_e2e_test
 		sync_rpc_e2e_test
 		network_rpc_test
+		peer_frame_limits_test
 		volume_cloud_add_test
 		files_cloud_delete_test
 		metadata_manager_test
@@ -207,6 +208,7 @@ core_serial_tests=(
 	microsoft_integration_test
 	nested_locations_test
 	network_rpc_test
+	peer_frame_limits_test
 	public_share_test
 	redundancy_test
 	sidecar_address_contract_test
