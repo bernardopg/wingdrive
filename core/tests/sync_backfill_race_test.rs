@@ -743,8 +743,6 @@ async fn offline_updates_to_the_same_tag_converge_on_the_later_hlc() -> anyhow::
 		.transport_bob
 		.block_device(harness.device_bob_id)
 		.await;
-	let watermark_a = sync_a.peer_sync().get_watermarks().await.1;
-	let watermark_b = sync_b.peer_sync().get_watermarks().await.1;
 
 	for (library, tag, name) in [(alice, tag.clone(), "Alice"), (bob, bob_tag, "Bob")] {
 		let mut active: entities::tag::ActiveModel = tag.into();
@@ -792,19 +790,11 @@ async fn offline_updates_to_the_same_tag_converge_on_the_later_hlc() -> anyhow::
 
 	sync_a
 		.backfill_manager()
-		.catch_up_from_peer(
-			harness.device_bob_id,
-			None,
-			watermark_a.map(|hlc| hlc.to_string()),
-		)
+		.catch_up_from_peer(harness.device_bob_id, None)
 		.await?;
 	sync_b
 		.backfill_manager()
-		.catch_up_from_peer(
-			harness.device_alice_id,
-			None,
-			watermark_b.map(|hlc| hlc.to_string()),
-		)
+		.catch_up_from_peer(harness.device_alice_id, None)
 		.await?;
 	for library in [alice, bob] {
 		let after = entities::tag::Entity::find()
@@ -857,9 +847,10 @@ async fn pruned_clock_survives_reopen_and_out_of_order_delivery() {
 		change_type: ChangeType::Update,
 		data: serde_json::json!({}),
 	};
-	log.record_ack(remote, winner).await.unwrap();
 	for hlc in [winner, old] {
 		log.append(change(hlc)).await.unwrap();
+		// An acknowledgement covers what the log held when it was given.
+		log.record_ack(remote, winner).await.unwrap();
 		assert_eq!(log.prune_acked().await.unwrap(), 1);
 	}
 	drop(log);

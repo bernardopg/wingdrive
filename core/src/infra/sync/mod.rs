@@ -19,6 +19,8 @@ pub mod event_bus;
 pub mod event_log;
 pub mod fk_mapper;
 pub mod hlc;
+pub mod log_exchange;
+mod log_schema;
 pub mod peer_log;
 pub mod peer_watermarks;
 pub mod registry;
@@ -47,8 +49,9 @@ pub use fk_mapper::{
 	batch_map_sync_json_to_local, convert_fk_to_uuid, convert_fks_to_uuids_batch,
 	map_sync_json_to_local, BatchFkMapResult, FKMapping,
 };
-pub use hlc::{HLCGenerator, HLC};
-pub use peer_log::{ChangeType, PeerLog, PeerLogError, SharedChangeEntry};
+pub use hlc::{HLCGenerator, HLC, MAX_CLOCK_AHEAD_MS};
+pub use log_exchange::{DeletedRecord, LogCursor, LogPage, LogPosition};
+pub use peer_log::{ChangeType, PeerLog, PeerLogError, RecordClock, SharedChangeEntry};
 pub use peer_watermarks::PeerWatermarkStore;
 pub use registry::{
 	apply_shared_change, apply_state, apply_state_change, compute_registry_sync_order,

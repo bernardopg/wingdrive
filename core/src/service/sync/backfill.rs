@@ -9,15 +9,18 @@
 
 use super::{
 	metrics::SyncMetricsCollector,
-	peer::PeerSync,
+	peer::{PeerSync, StateRow},
 	protocol_handler::LogSyncHandler,
 	state::{select_backfill_peer, BackfillCheckpoint, DeviceSyncState, PeerInfo},
 };
 use crate::{
-	infra::sync::{SharedChangeEntry, HLC},
+	infra::sync::{
+		ChangeType, DeletedRecord, LogCursor, PeerWatermarkStore, SharedChangeEntry, HLC,
+	},
 	service::network::protocol::sync::messages::{StateRecord, SyncMessage},
 };
 use anyhow::Result;
+use serde::Deserialize;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -54,6 +57,10 @@ pub struct BackfillManager {
 
 	/// Pending shared change request channel
 	pending_shared_response: Arc<Mutex<Option<oneshot::Sender<SyncMessage>>>>,
+
+	/// One pass at a time. The position that a request sends confirms what this device
+	/// has; a slower pass beside it would seem to go back.
+	pass: Mutex<()>,
 }
 
 impl BackfillManager {
@@ -76,6 +83,7 @@ impl BackfillManager {
 			batch_aggregator,
 			pending_state_response: Arc::new(Mutex::new(None)),
 			pending_shared_response: Arc::new(Mutex::new(None)),
+			pass: Mutex::new(()),
 		}
 	}
 
@@ -131,6 +139,8 @@ impl BackfillManager {
 		// Generate session ID for correlation
 		let session_id = Uuid::new_v4();
 		let start_time = crate::timestamp::Timestamp::now();
+
+		let _pass = self.pass.lock().await;
 
 		// Counts the session as active until this function returns, on success or not.
 		let session = self.metrics.begin_backfill_session();
@@ -256,7 +266,9 @@ impl BackfillManager {
 		// — the post_backfill_rebuild pass below handles the bulk work.
 		let (max_shared_hlc, final_state_checkpoint) = crate::infra::sync::in_backfill(async {
 			// Phase 2: Backfill shared resources FIRST (entries depend on content_identities)
-			let max_shared_hlc = self.backfill_shared_resources(selected_peer).await?;
+			let max_shared_hlc = self
+				.backfill_shared_resources(selected_peer, true)
+				.await?;
 
 			// Phase 3: Backfill device-owned state (after shared dependencies exist)
 			// For initial backfill, don't use watermark (get everything)
@@ -268,6 +280,9 @@ impl BackfillManager {
 			if let Err(error) = self.relay_absent_devices(selected_peer).await {
 				warn!(peer = %selected_peer, %error, "Could not fetch the records of offline devices through this peer");
 			}
+
+			// The records that arrived last can be what a shared change waits for.
+			self.peer_sync.retry_pending(true).await?;
 
 			Ok::<_, anyhow::Error>((max_shared_hlc, final_state_checkpoint))
 		})
@@ -339,12 +354,12 @@ impl BackfillManager {
 	/// Perform incremental catch-up using watermarks
 	///
 	/// Called when device is Ready and reconnects after offline period.
-	/// Only fetches changes newer than our watermarks.
+	/// Only fetches device-owned records newer than our watermarks, and the shared
+	/// changes after our position in the log of this peer.
 	pub async fn catch_up_from_peer(
 		&self,
 		peer: Uuid,
 		state_watermark: Option<crate::timestamp::Timestamp>,
-		shared_watermark: Option<String>,
 	) -> Result<()> {
 		// No state watermark means nothing device-owned came from this peer yet (a
 		// phone without locations never sends any): the catch-up starts from the
@@ -352,9 +367,7 @@ impl BackfillManager {
 		let Some(watermark) = state_watermark else {
 			info!(peer = %peer, "No state watermark for this peer yet, catching up from the start");
 			let reconcile = self.reconciliation_due(peer).await;
-			return self
-				.catch_up_since(peer, None, shared_watermark, reconcile)
-				.await;
+			return self.catch_up_since(peer, None, reconcile).await;
 		};
 
 		// Force a full sync when the last known-good point is too old (tombstones may
@@ -409,36 +422,14 @@ impl BackfillManager {
 
 		// A stale watermark means tombstones may be gone: compare everything.
 		let reconcile = effective_state_watermark.is_none() || self.reconciliation_due(peer).await;
-		self.catch_up_since(peer, effective_state_watermark, shared_watermark, reconcile)
+		self.catch_up_since(peer, effective_state_watermark, reconcile)
 			.await
-	}
-
-	/// Whether a shared record is in the local database. Models without a UUID
-	/// lookup answer true, so their versioned rows keep being preserved.
-	async fn snapshot_row_exists(&self, model_type: &str, uuid: Uuid) -> bool {
-		// The registry is keyed by model type, despite the lookup's parameter name.
-		!matches!(
-			crate::infra::sync::registry::lookup_id_by_uuid(
-				model_type,
-				uuid,
-				self.peer_sync.db().clone()
-			)
-			.await,
-			Ok(None)
-		)
 	}
 
 	/// Reconciles `peer`'s device-owned data now, whether or not it is due: fetches
 	/// everything the peer owns and removes local copies of records it no longer has.
 	pub async fn reconcile_with_peer(&self, peer: Uuid) -> Result<()> {
-		let (_, shared_watermark) = self.peer_sync.get_watermarks().await;
-		self.catch_up_since(
-			peer,
-			None,
-			shared_watermark.map(|hlc| hlc.to_string()),
-			true,
-		)
-		.await
+		self.catch_up_since(peer, None, true).await
 	}
 
 	/// True when this peer's device-owned data was never reconciled in full, or
@@ -455,42 +446,33 @@ impl BackfillManager {
 		}
 	}
 
-	/// Backfills shared changes after `shared_watermark` and device-owned state
-	/// after `state_watermark` (`None` = everything), then records the watermarks.
+	/// Backfills the shared changes this device has not received from `peer` and
+	/// device-owned state after `state_watermark` (`None` = everything), then records the
+	/// watermarks.
 	///
-	/// With `reconcile`, device-owned state is fetched in full and local copies of
+	/// With `reconcile`, both are fetched in full and local copies of device-owned
 	/// records the peer no longer has are removed (`reconcile_device_owned_model`).
 	async fn catch_up_since(
 		&self,
 		peer: Uuid,
 		effective_state_watermark: Option<crate::timestamp::Timestamp>,
-		shared_watermark: Option<String>,
 		reconcile: bool,
 	) -> Result<()> {
+		let _pass = self.pass.lock().await;
 		let session = self.metrics.begin_backfill_session();
-
-		// Parse shared watermark HLC for incremental sync
-		let since_hlc = shared_watermark
-			.as_ref()
-			.and_then(|s| s.parse::<crate::infra::sync::HLC>().ok());
 
 		debug!(
 			peer = %peer,
 			state_since = ?effective_state_watermark,
-			shared_since = ?since_hlc,
 			reconcile,
 			"Starting incremental catch-up"
 		);
 
 		// Backfill shared resources FIRST (device-owned models depend on them)
-		// Uses parsed HLC watermark for incremental sync. A reconciliation asks
-		// without one, so the peer adds its full shared state: a record that never
-		// reached its log (content identities the watcher created before 3.8.1)
-		// arrives that way, and entries waiting on it can apply.
-		let shared_since = if reconcile { None } else { since_hlc };
-		let max_shared_hlc = self
-			.backfill_shared_resources_since(peer, shared_since)
-			.await?;
+		// A reconciliation starts over, so the peer adds its full shared state: a
+		// record that never reached its log (content identities the watcher created
+		// before 3.8.1) arrives that way, and entries waiting on it can apply.
+		let max_shared_hlc = self.backfill_shared_resources(peer, reconcile).await?;
 
 		// Backfill device-owned state since watermark (after shared dependencies exist)
 		let final_state_checkpoint = self
@@ -501,6 +483,9 @@ impl BackfillManager {
 		if let Err(error) = self.relay_absent_devices(peer).await {
 			warn!(peer = %peer, %error, "Could not fetch the records of offline devices through this peer");
 		}
+
+		// The records that arrived last can be what a shared change waits for.
+		self.peer_sync.retry_pending(reconcile).await?;
 
 		if reconcile {
 			self.peer_sync
@@ -1006,37 +991,7 @@ impl BackfillManager {
 						// After successfully applying, resolve any records waiting for this one
 						// (e.g., child entries waiting for their parent entry)
 						if let Some(uuid) = record_uuid {
-							let waiting_updates =
-								self.peer_sync.dependency_tracker().resolve(uuid).await;
-
-							if !waiting_updates.is_empty() {
-								tracing::debug!(
-									resolved_uuid = %uuid,
-									model_type = %model_type,
-									waiting_count = waiting_updates.len(),
-									"Resolving dependent records after device-owned backfill"
-								);
-
-								for update in waiting_updates {
-									if let super::state::BufferedUpdate::StateChange(
-										dependent_change,
-									) = update
-									{
-										if let Err(e) = self
-											.peer_sync
-											.apply_state_change(dependent_change.clone())
-											.await
-										{
-											// If still failing (e.g., grandparent missing), re-queue
-											tracing::debug!(
-												error = %e,
-												record_uuid = %dependent_change.record_uuid,
-												"Dependent record still has missing deps, will retry"
-											);
-										}
-									}
-								}
-							}
+							self.peer_sync.resolve_waiting(uuid).await;
 						}
 					}
 
@@ -1165,517 +1120,114 @@ impl BackfillManager {
 		Ok(stale.len())
 	}
 
-	/// Backfill shared resources
-	async fn backfill_shared_resources(
-		&self,
-		peer: Uuid,
-	) -> Result<Option<crate::infra::sync::HLC>> {
-		self.backfill_shared_resources_since(peer, None).await
-	}
-
-	/// Backfill shared resources since a specific HLC watermark
-	/// Returns the maximum HLC received (for watermark update)
-	async fn backfill_shared_resources_since(
-		&self,
-		peer: Uuid,
-		since_hlc: Option<crate::infra::sync::HLC>,
-	) -> Result<Option<crate::infra::sync::HLC>> {
-		if let Some(hlc) = since_hlc {
-			debug!("Backfilling shared resources incrementally since {:?}", hlc);
-		} else {
-			// NOTE: we keep hitting this almost always, I don't think I've ever seen the above log. This concerns me greatly.
-			info!("Backfilling all shared resources");
+	/// Fetches the shared changes this device has not received from `peer`
+	///
+	/// Asks by the position in the log of the peer. A peer on 3.20 or older ignores it and
+	/// goes by the greatest clock received from it, which misses a change of a third device
+	/// that reached the peer late; the next reconciliation brings that one.
+	///
+	/// With `full`, everything is fetched again. Returns the watermark for a peer that goes
+	/// by clocks.
+	async fn backfill_shared_resources(&self, peer: Uuid, full: bool) -> Result<Option<HLC>> {
+		let log = self.peer_sync.peer_log().clone();
+		let position = if full { None } else { log.cursor(peer).await? };
+		let mut cursor = position.map_or(LogCursor::Start, LogCursor::After);
+		let mut since_hlc = None;
+		if !full && position.is_none() {
+			since_hlc = PeerWatermarkStore::new(self.device_id)
+				.get(log.conn(), peer)
+				.await?;
 		}
+		// Even a peer without a single change must not send its full state every time.
+		let mut watermark = since_hlc.unwrap_or(HLC::ZERO);
+		let horizon = self.peer_sync.hlc_generator().lock().await.horizon();
+		debug!(%peer, ?cursor, ?since_hlc, "Backfilling shared resources");
 
 		// Request shared changes from peer in batches (can be 100k+ records)
-		let mut last_hlc = since_hlc;
 		let mut total_applied = 0;
 		let mut last_progress_log = 0;
 
 		loop {
 			let response = self
-				.request_shared_changes(peer, last_hlc, self.config.batching.backfill_batch_size)
+				.request_shared_changes(
+					peer,
+					since_hlc,
+					cursor,
+					self.config.batching.backfill_batch_size,
+				)
 				.await?;
 
-			if let SyncMessage::SharedChangeResponse {
+			let SyncMessage::SharedChangeResponse {
 				entries,
 				current_state,
 				has_more,
+				position,
+				deleted,
 				..
 			} = response
-			{
-				let batch_size = entries.len();
+			else {
+				break;
+			};
+			let batch_size = entries.len();
 
-				// Track max HLC for ACK (critical for pruning)
-				let max_hlc_in_batch = entries.last().map(|e| e.hlc);
+			// IMPORTANT: Apply current_state snapshot FIRST (before HLC entries)
+			// The snapshot contains base data that peer log entries may depend on
+			// This prevents FK constraint errors when peer log references snapshot data
+			if let Some(state) = current_state {
+				self.apply_shared_state(state).await?;
+			}
+			self.apply_deletions(deleted).await?;
 
-				// IMPORTANT: Apply current_state snapshot FIRST (before HLC entries)
-				// The snapshot contains base data that peer log entries may depend on
-				// This prevents FK constraint errors when peer log references snapshot data
-				if let Some(state) = current_state {
-					if let Some(state_map) = state.as_object() {
-						// Get dependency-ordered list of models to prevent FK violations
-						// CRITICAL: Must apply parent models before children (e.g., user_metadata before user_metadata_tag)
-						let sync_order =
-							match crate::infra::sync::registry::compute_registry_sync_order().await
-							{
-								Ok(order) => order,
-								Err(e) => {
-									warn!("Failed to compute sync order, using unordered: {}", e);
-									// Fallback to unordered if dependency graph fails
-									state_map.keys().map(|k| k.clone()).collect::<Vec<_>>()
-								}
-							};
-
-						// Apply snapshot records in dependency order
-						for model_type in sync_order {
-							// Skip if model not in snapshot
-							let records_value = match state_map.get(&model_type) {
-								Some(val) => val,
-								None => continue,
-							};
-
-							if let Some(records_array) = records_value.as_array() {
-								debug!(
-									model_type = %model_type,
-									count = records_array.len(),
-									"Applying current state snapshot for pre-sync data"
-								);
-
-								let joins =
-									crate::infra::sync::registry::joins_versions(&model_type).await;
-
-								// Collect successfully applied UUIDs for batch event emission
-								let mut applied_snapshot_uuids: Vec<Uuid> = Vec::new();
-
-								for record_value in records_array {
-									if let Some(record_obj) = record_value.as_object() {
-										if let (Some(uuid_value), Some(data)) =
-											(record_obj.get("uuid"), record_obj.get("data"))
-										{
-											if let Some(uuid_str) = uuid_value.as_str() {
-												if let Ok(record_uuid) = Uuid::parse_str(uuid_str) {
-													// Snapshot rows carry no HLC, so preserve any versioned row
-													// that is still here. A versioned record whose row is gone
-													// (lost before 3.8.1) has nothing to preserve: insert it.
-													// A model that joins versions preserves its own row.
-													if !joins
-														&& self
-															.peer_sync
-															.peer_log()
-															.get_latest_hlc_for_record(record_uuid)
-															.await?
-															.is_some()
-														&& self
-															.snapshot_row_exists(
-																&model_type,
-																record_uuid,
-															)
-															.await
-													{
-														continue;
-													}
-													// Construct a synthetic SharedChangeEntry for application
-													// Generate HLC for ordering (pre-sync data gets current HLC)
-													let hlc = {
-														let mut hlc_gen = self
-															.peer_sync
-															.hlc_generator()
-															.lock()
-															.await;
-														hlc_gen.next()
-													};
-
-													let entry = crate::infra::sync::SharedChangeEntry {
-														hlc,
-														model_type: model_type.clone(),
-														record_uuid,
-														change_type: crate::infra::sync::ChangeType::Insert,
-														data: data.clone(),
-													};
-
-													match self
-														.peer_sync
-														.apply_to_model(entry.clone())
-														.await
-													{
-														Ok(()) => {
-															// Track successfully applied UUID for batch event emission
-															applied_snapshot_uuids
-																.push(record_uuid);
-
-															// Resolve any state changes waiting for this shared resource
-															let waiting_updates = self
-																.peer_sync
-																.dependency_tracker()
-																.resolve(record_uuid)
-																.await;
-
-															if !waiting_updates.is_empty() {
-																tracing::debug!(
-																	resolved_uuid = %record_uuid,
-																	model_type = %model_type,
-																	waiting_count = waiting_updates.len(),
-																	"Resolving dependencies after current_state snapshot"
-																);
-
-																for update in waiting_updates {
-																	match update {
-																		super::state::BufferedUpdate::StateChange(dependent_change) => {
-																			if let Err(e) = self
-																				.peer_sync
-																				.apply_state_change(dependent_change.clone())
-																				.await
-																			{
-																				tracing::warn!(
-																					error = %e,
-																					record_uuid = %dependent_change.record_uuid,
-																					"Failed to apply dependent state change after current_state snapshot"
-																				);
-																			}
-																		}
-																		super::state::BufferedUpdate::SharedChange(dependent_entry) => {
-																			// Retry the shared change now that its dependency exists
-																			if let Err(e) = self.peer_sync.apply_to_model(dependent_entry.clone()).await {
-																				tracing::warn!(
-																					error = %e,
-																					record_uuid = %dependent_entry.record_uuid,
-																					"Failed to apply dependent shared change after current_state snapshot"
-																				);
-																			}
-																		}
-																	}
-																}
-															}
-														}
-														Err(e) => {
-															let error_str = e.to_string();
-
-															// Check if this is a FK dependency error
-															if error_str
-																.contains("Sync dependency missing")
-																|| error_str.contains(
-																	"FOREIGN KEY constraint failed",
-																) {
-																// Try to extract the missing UUID from the error message
-																if let Some(missing_uuid) =
-																	super::dependency::extract_missing_dependency_uuid(&error_str)
-																{
-																	tracing::debug!(
-																		record_uuid = %record_uuid,
-																		model_type = %model_type,
-																		missing_uuid = %missing_uuid,
-																		"Snapshot record has missing FK dependency, buffering for retry"
-																	);
-
-																	// Buffer this shared change for retry when dependency arrives
-																	self.peer_sync
-																		.dependency_tracker()
-																		.add_dependency(
-																			missing_uuid,
-																			super::state::BufferedUpdate::SharedChange(
-																				entry.clone(),
-																			),
-																		)
-																		.await;
-
-																	continue; // Skip to next record
-																} else {
-																	// FK error but can't extract UUID
-																	let fk_mappings = crate::infra::sync::registry::get_fk_mappings(&model_type);
-																	let uuid_fields: Vec<String> = if let Some(obj) = data.as_object() {
-																		obj.keys()
-																			.filter(|k| k.ends_with("_uuid"))
-																			.map(|k| {
-																				let value = obj.get(k).and_then(|v| v.as_str()).unwrap_or("null");
-																				format!("{}={}", k, value)
-																			})
-																			.collect()
-																	} else {
-																		vec![]
-																	};
-
-																	warn!(
-																		model_type = %model_type,
-																		uuid = %record_uuid,
-																		error = %e,
-																		fk_mappings = ?fk_mappings,
-																		uuid_fields = ?uuid_fields,
-																		"Failed to apply current_state snapshot record - FK constraint failed but cannot extract missing UUID"
-																	);
-
-																	continue; // Skip this record
-																}
-															}
-
-															// Non-dependency error - this is unexpected, log but continue
-															warn!(
-																model_type = %model_type,
-																uuid = %record_uuid,
-																error = %e,
-																"Failed to apply current_state snapshot record - unexpected error"
-															);
-														}
-													}
-												}
-											}
-										}
-									}
-								}
-
-								// Emit batch resource events for all successfully applied snapshot records
-								if !applied_snapshot_uuids.is_empty() {
-									let db = self.peer_sync.db().clone();
-									let resource_manager = crate::domain::ResourceManager::new(
-										db.clone(),
-										self.peer_sync.event_bus().clone(),
-									);
-
-									if let Err(e) = resource_manager
-										.emit_batch_resource_events(
-											&model_type,
-											applied_snapshot_uuids,
-										)
-										.await
-									{
-										warn!(
-											model_type = %model_type,
-											error = %e,
-											"Failed to emit batch resource events after snapshot application"
-										);
-									}
-								}
-							}
-						}
-					}
+			// A change that cannot be applied now waits in our log, so it does not stop
+			// the ones after it. An error here means that it could not even be kept.
+			for entry in &entries {
+				self.log_handler.handle_shared_change(entry.clone()).await?;
+				// One clock in the wrong year would hide everything after it.
+				if entry.hlc.timestamp <= horizon {
+					watermark = watermark.max(entry.hlc);
 				}
+			}
 
-				// Now apply HLC-ordered peer log entries (after snapshot dependencies are available)
-				for entry in &entries {
-					// Attempt to apply the shared change
-					// If it fails due to missing FK dependency, buffer it for retry
-					match self.log_handler.handle_shared_change(entry.clone()).await {
-						Ok(()) => {
-							// Success - resolve any waiting dependencies
-						}
-						Err(e) => {
-							let error_str = e.to_string();
+			total_applied += batch_size;
 
-							// Check if this is a FK dependency error (from FK mapping or SQLite constraint)
-							if error_str.contains("Sync dependency missing")
-								|| error_str.contains("FOREIGN KEY constraint failed")
-							{
-								// Try to extract the missing UUID from the error message
-								if let Some(missing_uuid) =
-									super::dependency::extract_missing_dependency_uuid(&error_str)
-								{
-									tracing::debug!(
-										record_uuid = %entry.record_uuid,
-										model_type = %entry.model_type,
-										missing_uuid = %missing_uuid,
-										"Shared resource has missing FK dependency, buffering for retry"
-									);
-
-									// Buffer this shared change for retry when dependency arrives
-									self.peer_sync
-										.dependency_tracker()
-										.add_dependency(
-											missing_uuid,
-											super::state::BufferedUpdate::SharedChange(
-												entry.clone(),
-											),
-										)
-										.await;
-
-									continue; // Skip to next entry
-								} else {
-									// FK error but can't extract UUID (raw SQLite error)
-									// Extract diagnostic information for troubleshooting
-									let fk_mappings = crate::infra::sync::registry::get_fk_mappings(
-										&entry.model_type,
-									);
-
-									// Extract UUID fields from entry data to show which FKs are present
-									let uuid_fields: Vec<String> =
-										if let Some(obj) = entry.data.as_object() {
-											obj.keys()
-												.filter(|k| k.ends_with("_uuid"))
-												.map(|k| {
-													let value = obj
-														.get(k)
-														.and_then(|v| v.as_str())
-														.unwrap_or("null");
-													format!("{}={}", k, value)
-												})
-												.collect()
-										} else {
-											vec![]
-										};
-
-									// Log comprehensive diagnostic information
-									tracing::info!(
-										error = %e,
-										record_uuid = %entry.record_uuid,
-										model_type = %entry.model_type,
-										hlc = %entry.hlc,
-										change_type = ?entry.change_type,
-										fk_mappings = ?fk_mappings,
-										uuid_fields = ?uuid_fields,
-										"FK constraint failed during shared resource backfill - cannot extract missing UUID from SQLite error. \
-										This typically means: (1) parent was deleted before backfill started, (2) peer log has orphaned records, \
-										(3) snapshot query failed for a dependency model, or (4) HLC ordering issue. \
-										Record will be skipped and retried in next backfill attempt."
-									);
-
-									// Skip this record - if it's in the snapshot dependencies, it will be resolved
-									// If not, it will be re-requested in next backfill attempt
-									continue;
-								}
-							}
-
-							// Non-dependency error - fail backfill
-							return Err(e);
-						}
-					}
-
-					// Resolve any state changes waiting for this shared resource
-					// This handles cross-type dependencies (e.g., entries waiting for content_identities)
-					let waiting_updates = self
-						.peer_sync
-						.dependency_tracker()
-						.resolve(entry.record_uuid)
-						.await;
-
-					if !waiting_updates.is_empty() {
-						tracing::debug!(
-							resolved_uuid = %entry.record_uuid,
-							model_type = %entry.model_type,
-							waiting_count = waiting_updates.len(),
-							"Resolving dependencies after shared resource backfill"
-						);
-
-						for update in waiting_updates {
-							match update {
-								super::state::BufferedUpdate::StateChange(dependent_change) => {
-									if let Err(e) = self
-										.peer_sync
-										.apply_state_change(dependent_change.clone())
-										.await
-									{
-										tracing::warn!(
-											error = %e,
-											record_uuid = %dependent_change.record_uuid,
-											"Failed to apply dependent state change after shared resource backfill"
-										);
-									}
-								}
-								super::state::BufferedUpdate::SharedChange(dependent_entry) => {
-									// Retry the shared change now that its dependency exists
-									if let Err(e) = self
-										.log_handler
-										.handle_shared_change(dependent_entry.clone())
-										.await
-									{
-										tracing::warn!(
-											error = %e,
-											record_uuid = %dependent_entry.record_uuid,
-											"Failed to apply dependent shared change after parent resolved"
-										);
-									}
-								}
-							}
-						}
-					}
-				}
-
-				total_applied += batch_size;
-
-				// Send ACK back to peer for pruning (matches real-time path behavior)
-				// This allows the sender to prune acknowledged changes from their sync.db
-				if let Some(up_to_hlc) = max_hlc_in_batch {
-					// Check if these changes were created by us
-					let change_creator = up_to_hlc.device_id;
-
-					if change_creator == self.device_id {
-						// These are our own changes (synced to peer, now coming back during backfill)
-						// Don't ACK them - we don't need to tell ourselves we've seen our own changes
-						tracing::debug!(
-							hlc = %up_to_hlc,
-							batch_size = batch_size,
-							"Skipping self-ACK during backfill (changes created by us)"
-						);
-					} else {
-						// These are peer's changes - send ACK so they can prune
-						let ack_message = SyncMessage::AckSharedChanges {
-							library_id: self.library_id,
-							from_device: self.device_id,
-							up_to_hlc,
-						};
-
-						// Send ACK via network (best-effort, don't fail backfill if ACK fails)
-						if let Err(e) = self
-							.peer_sync
-							.network()
-							.send_sync_message(peer, ack_message)
-							.await
-						{
-							warn!(
-								peer = %peer,
-								hlc = %up_to_hlc,
-								error = %e,
-								"Failed to send ACK for shared changes (pruning may be delayed)"
-							);
-						} else {
-							debug!(
-								peer = %peer,
-								hlc = %up_to_hlc,
-								batch_size = batch_size,
-								"Sent ACK for peer's shared changes"
-							);
-						}
-					}
-				}
-
-				// Record metrics
-				self.metrics.record_backfill_pagination_round();
-				self.metrics
-					.record_entries_synced("shared", batch_size as u64)
-					.await;
-
-				// Feed batch aggregator for event logging
-				self.batch_aggregator
-					.add_records(
-						"shared_resources".to_string(),
-						batch_size as u64,
-						Some(peer),
-					)
-					.await;
-
-				// Log progress every 10,000 records for large backfills
-				if total_applied >= last_progress_log + 10_000 {
-					debug!(
-						total_applied = total_applied,
-						batch_size = batch_size,
-						"Backfilling shared resources - progress update"
-					);
-					last_progress_log = total_applied;
-				} else {
-					debug!(
-						"Applied {} shared changes (total: {})",
-						batch_size, total_applied
-					);
-				}
-
-				// Update cursor to last HLC for next batch
-				if let Some(last_entry) = entries.last() {
-					last_hlc = Some(last_entry.hlc);
-				}
-
-				// Continue if there are more entries
-				if !has_more || batch_size == 0 {
-					break;
-				}
+			if let Some(position) = position {
+				// Everything up to here is on our disk now. The next request says so, and
+				// the peer can then drop it.
+				log.set_cursor(peer, position).await?;
+				cursor = LogCursor::After(position);
 			} else {
+				log.forget_cursor(peer).await?;
+				since_hlc = entries.last().map(|entry| entry.hlc).or(since_hlc);
+				self.acknowledge_by_clock(peer, &entries).await;
+			}
+
+			// Record metrics
+			self.metrics.record_backfill_pagination_round();
+			self.metrics
+				.record_entries_synced("shared", batch_size as u64)
+				.await;
+
+			// Feed batch aggregator for event logging
+			self.batch_aggregator
+				.add_records(
+					"shared_resources".to_string(),
+					batch_size as u64,
+					Some(peer),
+				)
+				.await;
+
+			// Log progress every 10,000 records for large backfills
+			if total_applied >= last_progress_log + 10_000 {
+				debug!(
+					total_applied = total_applied,
+					batch_size = batch_size,
+					"Backfilling shared resources - progress update"
+				);
+				last_progress_log = total_applied;
+			}
+
+			// Continue if there are more entries
+			if !has_more || batch_size == 0 {
 				break;
 			}
 		}
@@ -1687,7 +1239,148 @@ impl BackfillManager {
 
 		// A snapshot has no peer log cursor. A watermark from the local
 		// clock could skip writes on a peer whose clock runs behind ours.
-		Ok(last_hlc)
+		Ok(Some(watermark))
+	}
+
+	/// Lets a peer on 3.20 or older prune the page it just sent.
+	///
+	/// It drops everything up to that clock, so only a complete page is acknowledged and
+	/// never a single change that came live: one before it may still be missing.
+	async fn acknowledge_by_clock(&self, peer: Uuid, entries: &[SharedChangeEntry]) {
+		// Our own changes come back with the page. We need not confirm those.
+		let others = entries
+			.iter()
+			.rev()
+			.find(|entry| entry.hlc.device_id != self.device_id);
+		let Some(up_to_hlc) = others.map(|entry| entry.hlc) else {
+			return;
+		};
+		let ack_message = SyncMessage::AckSharedChanges {
+			library_id: self.library_id,
+			from_device: self.device_id,
+			up_to_hlc,
+		};
+		// Best-effort, don't fail backfill if ACK fails
+		if let Err(e) = self
+			.peer_sync
+			.network()
+			.send_sync_message(peer, ack_message)
+			.await
+		{
+			warn!(
+				peer = %peer,
+				hlc = %up_to_hlc,
+				error = %e,
+				"Failed to send ACK for shared changes (pruning may be delayed)"
+			);
+		}
+	}
+
+	/// Applies the full shared state of a peer, parents before children.
+	async fn apply_shared_state(&self, state: serde_json::Value) -> Result<()> {
+		let serde_json::Value::Object(mut state) = state else {
+			return Ok(());
+		};
+		for (model_type, rows) in &state {
+			let has_rows = rows.as_array().is_some_and(|rows| !rows.is_empty());
+			if has_rows && !crate::infra::sync::registry::is_shared(model_type).await {
+				debug!(%model_type, "Skipped the state of an unknown model, a later version will fetch it");
+				self.peer_sync
+					.peer_log()
+					.mark_incomplete(model_type)
+					.await?;
+			}
+		}
+
+		// Get dependency-ordered list of models to prevent FK violations
+		// CRITICAL: Must apply parent models before children (e.g., user_metadata before user_metadata_tag)
+		let mut sync_order = match crate::infra::sync::registry::compute_registry_sync_order().await
+		{
+			Ok(order) => order,
+			Err(e) => {
+				warn!("Failed to compute sync order, using unordered: {}", e);
+				Vec::new()
+			}
+		};
+		for model_type in state.keys() {
+			if !sync_order.contains(model_type)
+				&& crate::infra::sync::registry::is_shared(model_type).await
+			{
+				sync_order.push(model_type.clone());
+			}
+		}
+
+		for model_type in sync_order {
+			// Skip if model not in snapshot
+			let Some(serde_json::Value::Array(rows)) = state.remove(&model_type) else {
+				continue;
+			};
+			debug!(
+				model_type = %model_type,
+				count = rows.len(),
+				"Applying current state snapshot for pre-sync data"
+			);
+
+			let entries = rows
+				.into_iter()
+				.filter_map(|row| state_row(&model_type, row))
+				.collect();
+			let applied = self.apply_state_rows(entries).await?;
+
+			// Emit batch resource events for all successfully applied snapshot records
+			if !applied.is_empty() {
+				let resource_manager = crate::domain::ResourceManager::new(
+					self.peer_sync.db().clone(),
+					self.peer_sync.event_bus().clone(),
+				);
+				if let Err(e) = resource_manager
+					.emit_batch_resource_events(&model_type, applied)
+					.await
+				{
+					warn!(
+						model_type = %model_type,
+						error = %e,
+						"Failed to emit batch resource events after snapshot application"
+					);
+				}
+			}
+		}
+		Ok(())
+	}
+
+	/// Removes what a peer no longer has, which its rows cannot show.
+	async fn apply_deletions(&self, deleted: Vec<DeletedRecord>) -> Result<()> {
+		let mut entries = Vec::with_capacity(deleted.len());
+		for record in deleted {
+			if crate::infra::sync::registry::is_shared(&record.model_type).await {
+				entries.push(SharedChangeEntry {
+					hlc: record.hlc,
+					model_type: record.model_type,
+					record_uuid: record.record_uuid,
+					change_type: ChangeType::Delete,
+					data: serde_json::json!({ "uuid": record.record_uuid }),
+				});
+			}
+		}
+		self.apply_state_rows(entries).await.map(|_| ())
+	}
+
+	/// Applies rows of a full state and returns the records that changed here.
+	async fn apply_state_rows(&self, entries: Vec<SharedChangeEntry>) -> Result<Vec<Uuid>> {
+		let (mut applied, mut clocks) = (Vec::new(), Vec::new());
+		for entry in entries {
+			let (uuid, hlc) = (entry.record_uuid, entry.hlc);
+			let deleted =
+				(entry.change_type == ChangeType::Delete).then(|| entry.model_type.clone());
+			if let StateRow::Applied { remember } = self.peer_sync.apply_state_row(entry).await? {
+				applied.push(uuid);
+				if remember {
+					clocks.push((uuid, hlc, deleted));
+				}
+			}
+		}
+		self.peer_sync.peer_log().remember_clocks(clocks).await?;
+		Ok(applied)
 	}
 
 	/// Request state batch from peer
@@ -1739,6 +1432,7 @@ impl BackfillManager {
 		&self,
 		peer: Uuid,
 		since_hlc: Option<HLC>,
+		cursor: LogCursor,
 		limit: usize,
 	) -> Result<SyncMessage> {
 		// Create and send request
@@ -1746,6 +1440,7 @@ impl BackfillManager {
 			library_id: self.library_id,
 			since_hlc,
 			limit,
+			cursor: Some(cursor),
 		};
 
 		// Measure RTT for peer latency tracking
@@ -1811,6 +1506,20 @@ impl BackfillManager {
 			.set_initial_watermarks(peer, final_state_checkpoint, max_shared_hlc)
 			.await
 	}
+}
+
+/// A row of a full state as the change that made it. 3.20 and older send no clock.
+fn state_row(model_type: &str, mut row: serde_json::Value) -> Option<SharedChangeEntry> {
+	Some(SharedChangeEntry {
+		hlc: row
+			.get("hlc")
+			.and_then(|hlc| HLC::deserialize(hlc).ok())
+			.unwrap_or(HLC::ZERO),
+		model_type: model_type.to_string(),
+		record_uuid: Uuid::parse_str(row.get("uuid")?.as_str()?).ok()?,
+		change_type: ChangeType::Insert,
+		data: row.get_mut("data")?.take(),
+	})
 }
 
 /// The latest point at which this device had everything the peer owned: a full

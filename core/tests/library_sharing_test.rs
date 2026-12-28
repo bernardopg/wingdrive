@@ -639,6 +639,7 @@ async fn library_sync_waits_for_the_policy_in_both_directions() {
 			library_id: id,
 			since_hlc: None,
 			limit: 100,
+			cursor: None,
 		})
 		.unwrap();
 		let reply = multiplexer
