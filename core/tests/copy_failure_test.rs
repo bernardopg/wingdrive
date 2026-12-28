@@ -545,6 +545,36 @@ async fn one_unreadable_file_does_not_stop_the_batch() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn an_empty_folder_counts_as_copied_when_another_item_fails() {
+	let harness = harness("copy_failure_empty_folder").await;
+	let location = harness.create_test_location("empty").await.unwrap();
+	let root = location.path();
+	let empty = root.join("src/empty");
+	let locked = root.join("src/locked.txt");
+	fs::create_dir_all(&empty).await.unwrap();
+	write(&locked, b"x").await;
+	if !make_unreadable(&locked).await {
+		return; // root reads everything; nothing to test
+	}
+	let copies = root.join("copies");
+	fs::create_dir_all(&copies).await.unwrap();
+	// `run` panics when the job ends as failed.
+	let output = run(
+		&harness,
+		job(
+			&[&empty, &locked],
+			&copies,
+			copy_with(CopyMethod::Streaming),
+		),
+	)
+	.await;
+	let (copied, failed, errors) = outcome(&output);
+	assert_eq!((copied, failed), (0, 1), "{errors:?}");
+	assert_eq!(names(&copies).await, ["empty"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn folder_move_that_fails_inside_keeps_the_whole_source_folder() {
 	let harness = harness("copy_failure_partial_folder").await;
 	let location = harness.create_test_location("partialdir").await.unwrap();

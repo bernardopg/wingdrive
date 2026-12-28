@@ -573,6 +573,8 @@ async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
 	let allowed = base.join("location");
 	std::fs::create_dir_all(allowed.join("photos/2026")).unwrap();
 	std::fs::write(allowed.join("photos/2026/a.jpg"), "x").unwrap();
+	#[cfg(unix)]
+	std::os::unix::fs::symlink("2026/a.jpg", allowed.join("photos/link")).unwrap();
 	std::fs::create_dir(base.join("private")).unwrap();
 	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
 	handler.set_allowed_paths(vec![allowed.clone()]);
@@ -587,9 +589,16 @@ async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
 	};
 
 	let answer = pull(allowed.join("photos")).await;
-	let Some(FileTransferMessage::FolderContents { folders, files, .. }) = answer else {
+	let Some(FileTransferMessage::FolderContents {
+		folders,
+		files,
+		left_out,
+		..
+	}) = answer
+	else {
 		panic!("unexpected answer {answer:?}");
 	};
+	assert_eq!(left_out, usize::from(cfg!(unix)));
 	assert_eq!(folders, ["2026"]);
 	assert_eq!(files, ["2026/a.jpg"]);
 

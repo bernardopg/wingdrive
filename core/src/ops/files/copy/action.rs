@@ -576,8 +576,11 @@ impl FileCopyAction {
 			}
 		}
 		let targets: Vec<&std::path::Path> = pairs.iter().map(|(_, to)| to.as_path()).collect();
+		// Without an answer nobody can be asked here, and the job then fails the item.
 		let taken = super::peer::taken(library, slug, &targets)
 			.await
+			.ok()
+			.flatten()
 			.unwrap_or_default();
 		let mut taken = taken.into_iter();
 		pairs.retain(|_| taken.next().unwrap_or(false));

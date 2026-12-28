@@ -381,9 +381,13 @@ impl RemoteTransferStrategy {
 		let pull = |source, destination| {
 			self.pull_item(ctx, source, destination, verify_checksum, progress_callback)
 		};
-		let (folders, files) = match pull(source.clone(), destination.clone()).await? {
+		let (folders, files, left_out) = match pull(source.clone(), destination.clone()).await? {
 			Pulled::File(bytes) => return Ok(bytes),
-			Pulled::Folder { folders, files } => (folders, files),
+			Pulled::Folder {
+				folders,
+				files,
+				left_out,
+			} => (folders, files, left_out),
 		};
 
 		let root = destination
@@ -410,6 +414,9 @@ impl RemoteTransferStrategy {
 				Ok(Pulled::Folder { .. }) => anyhow::bail!("{file} became a folder"),
 				Err(e) => return Err(in_folder(file, e)),
 			}
+		}
+		if left_out > 0 {
+			ctx.add_non_critical_error(not_sent(left_out, root));
 		}
 		Ok(total)
 	}
@@ -565,8 +572,15 @@ impl RemoteTransferStrategy {
 			crate::service::network::protocol::file_transfer::FileTransferMessage::FolderContents {
 				folders,
 				files,
+				left_out,
 				..
-			} => return Ok(Pulled::Folder { folders, files }),
+			} => {
+				return Ok(Pulled::Folder {
+					folders,
+					files,
+					left_out,
+				})
+			}
 			_ => {
 				return Err(anyhow::anyhow!(
 					"Unexpected response to pull request"
@@ -833,6 +847,7 @@ enum Pulled {
 	Folder {
 		folders: Vec<String>,
 		files: Vec<String>,
+		left_out: usize,
 	},
 }
 
@@ -877,13 +892,16 @@ async fn push_folder_to_device<'a>(
 		.map_err(|e| in_folder(&name, e))?;
 	}
 	if tree.left_out > 0 {
-		ctx.add_non_critical_error(format!(
-			"{} links or special files of {} were not sent",
-			tree.left_out,
-			local_path.display()
-		));
+		ctx.add_non_critical_error(not_sent(tree.left_out, local_path));
 	}
 	Ok(sent)
+}
+
+fn not_sent(count: usize, folder: &Path) -> String {
+	format!(
+		"{count} links or special files of {} were not sent",
+		folder.display()
+	)
 }
 
 /// The receiver answered that it does not take or keep a file, unlike a

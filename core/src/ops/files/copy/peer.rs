@@ -97,11 +97,34 @@ pub(super) async fn create_folders(
 	Ok(())
 }
 
+/// Whether `path` on a paired device is a folder that it lets this one copy.
+pub(super) async fn is_folder(library: &Library, peer: Uuid, path: &Path) -> bool {
+	let Ok(network) = network_of(library).await else {
+		return false;
+	};
+	let request = FileTransferMessage::PullRequest {
+		transfer_id: Uuid::new_v4(),
+		source_path: path.to_string_lossy().replace('\\', "/").into(),
+		requested_by: crate::device::get_current_device_id(),
+	};
+	matches!(
+		tokio::time::timeout(ANSWER_TIMEOUT, ask(&network, peer, &request)).await,
+		Ok(Ok(Some(FileTransferMessage::FolderContents { .. })))
+	)
+}
+
 /// Which of `paths` already exist on the paired device behind `slug`. `None`
-/// when it is unknown, does not answer, or is too old to be asked.
-pub(crate) async fn taken(library: &Library, slug: &str, paths: &[&Path]) -> Option<Vec<bool>> {
-	let peer = library.resolve_device_slug(slug)?;
-	let network = network_of(library).await.ok()?;
+/// when it is unknown or too old to be asked, and an error when it did not
+/// answer: something may be there then.
+pub(crate) async fn taken(
+	library: &Library,
+	slug: &str,
+	paths: &[&Path],
+) -> Result<Option<Vec<bool>>> {
+	let Some(peer) = library.resolve_device_slug(slug) else {
+		return Ok(None);
+	};
+	let network = network_of(library).await?;
 	let mut all = Vec::with_capacity(paths.len());
 	for batch in paths.chunks(PATHS_PER_REQUEST) {
 		let request = FileTransferMessage::TargetsRequest {
@@ -110,23 +133,18 @@ pub(crate) async fn taken(library: &Library, slug: &str, paths: &[&Path]) -> Opt
 				.map(|path| path.to_string_lossy().into_owned())
 				.collect(),
 		};
-		match tokio::time::timeout(ANSWER_TIMEOUT, ask(&network, peer, &request)).await {
-			Ok(Ok(Some(FileTransferMessage::TargetsResponse { taken })))
-				if taken.len() == batch.len() =>
-			{
+		let answer = tokio::time::timeout(ANSWER_TIMEOUT, ask(&network, peer, &request))
+			.await
+			.context("The device did not answer in time")??;
+		match answer {
+			Some(FileTransferMessage::TargetsResponse { taken }) if taken.len() == batch.len() => {
 				all.extend(taken)
 			}
-			answer => {
-				tracing::debug!(
-					slug,
-					?answer,
-					"Could not ask what exists at the destination"
-				);
-				return None;
-			}
+			Some(answer) => anyhow::bail!("Unexpected answer: {answer:?}"),
+			None => return Ok(None),
 		}
 	}
-	Some(all)
+	Ok(Some(all))
 }
 
 /// What a source held before it was sent. A move deletes the source only when

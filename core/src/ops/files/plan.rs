@@ -102,8 +102,7 @@ pub async fn decide(
 }
 
 /// As [`decide`], also for a target on a paired device, which is asked. One
-/// that does not answer or cannot be asked plans a plain write: the copy
-/// itself then reports what is wrong with it.
+/// that is too old to be asked plans a plain write.
 pub(crate) async fn decide_on_any_device(
 	library: &Library,
 	target: &WingPath,
@@ -115,9 +114,8 @@ pub(crate) async fn decide_on_any_device(
 	else {
 		return decide(target, policy).await;
 	};
-	match taken(library, slug, &[path]).await.as_deref() {
-		Some([true]) => {}
-		_ => return Ok(PlanDecision::Write),
+	if !is_taken(taken(library, slug, &[path]).await, policy)? {
+		return Ok(PlanDecision::Write);
 	}
 	Ok(match policy {
 		None => PlanDecision::Ask,
@@ -129,11 +127,31 @@ pub(crate) async fn decide_on_any_device(
 			let paths: Vec<&Path> = names.iter().map(PathBuf::as_path).collect();
 			let free = taken(library, slug, &paths)
 				.await
+				.map_err(no_answer)?
 				.and_then(|taken| taken.iter().position(|taken| !taken))
 				.ok_or_else(no_free_name)?;
 			PlanDecision::Rename(names[free].clone())
 		}
 	})
+}
+
+/// Whether something is at the destination on another device, from what it
+/// answered. Without an answer the item fails, unless it may be replaced anyway.
+fn is_taken(
+	answer: anyhow::Result<Option<Vec<bool>>>,
+	policy: Option<FileConflictResolution>,
+) -> std::io::Result<bool> {
+	match answer {
+		Ok(taken) => Ok(taken.is_some_and(|taken| taken == [true])),
+		Err(_) if matches!(policy, Some(FileConflictResolution::Overwrite)) => Ok(true),
+		Err(error) => Err(no_answer(error)),
+	}
+}
+
+fn no_answer(error: anyhow::Error) -> std::io::Error {
+	std::io::Error::other(format!(
+		"Could not check whether the destination exists on the other device: {error:#}"
+	))
 }
 
 /// `path` itself, then `name (1).ext`, `name (2).ext`, ...
@@ -217,6 +235,24 @@ mod tests {
 			free_name.unwrap_err().kind(),
 			std::io::ErrorKind::PermissionDenied
 		);
+	}
+
+	#[test]
+	fn a_device_that_does_not_answer_gets_nothing_written_unless_replacing_is_fine() {
+		use FileConflictResolution::*;
+		let lost = || Err(anyhow::anyhow!("The device did not answer in time"));
+		for policy in [None, Some(Skip), Some(AutoModifyName), Some(Abort)] {
+			let error = is_taken(lost(), policy).unwrap_err().to_string();
+			assert!(
+				error.ends_with("The device did not answer in time"),
+				"{error}"
+			);
+			// A version that cannot be asked is not a failure.
+			assert!(!is_taken(Ok(None), policy).unwrap());
+			assert!(is_taken(Ok(Some(vec![true])), policy).unwrap());
+			assert!(!is_taken(Ok(Some(vec![false])), policy).unwrap());
+		}
+		assert!(is_taken(lost(), Some(Overwrite)).unwrap());
 	}
 
 	#[tokio::test]

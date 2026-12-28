@@ -250,6 +250,9 @@ pub enum FileTransferMessage {
 		/// Relative to the folder, with `/`, each after the one that holds it
 		folders: Vec<String>,
 		files: Vec<String>,
+		/// Links and special files in it, which are not sent
+		#[serde(default)]
+		left_out: usize,
 	},
 }
 
@@ -1671,6 +1674,7 @@ impl FileTransferProtocolHandler {
 					transfer_id,
 					folders: names(&tree.folders),
 					files: names(&tree.files),
+					left_out: tree.left_out,
 				};
 				return Self::answer(send, &contents).await;
 			}

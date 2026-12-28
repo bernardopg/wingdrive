@@ -51,9 +51,12 @@ pub(super) async fn begin(
 		let peer = library
 			.resolve_device_slug(slug)
 			.ok_or_else(|| JobError::execution("Unknown source device"))?;
-		remote_checksum(library.core_context(), peer, path)
-			.await
-			.map_err(|_| JobError::execution("Cannot verify source device"))?
+		match remote_checksum(library.core_context(), peer, path).await {
+			Ok(checksum) => checksum,
+			// A receipt is for one file. Those of a folder are checked as they arrive.
+			Err(_) if super::peer::is_folder(library, peer, path).await => return Ok(None),
+			Err(_) => return Err(JobError::execution("Cannot verify source device")),
+		}
 	} else {
 		return Ok(None);
 	};

@@ -954,8 +954,8 @@ impl JobHandler for FileCopyJob {
 		}
 
 		// Clients read the terminal job status. A job that did nothing but fail
-		// has to end as failed, with the reason.
-		if copied_count == 0 && skipped_count == 0 {
+		// has to end as failed, with the reason. An empty folder counts no files.
+		if self.completed_indices.is_empty() && skipped_count == 0 {
 			if let Some(reason) = first_failure(&failed_copies) {
 				self.persist_job_state_to_db(&ctx).await?;
 				return Err(JobError::execution(reason));
