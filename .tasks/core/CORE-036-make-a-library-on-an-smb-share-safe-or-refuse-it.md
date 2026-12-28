@@ -9,7 +9,7 @@ milestone: M3
 sprint: S11
 tags: [core, library, network, bug]
 related_tasks: [CORE-033, CORE-035, VOL-008, VOL-011, LSYNC-029]
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 ---
 
 ## Description
@@ -29,7 +29,9 @@ The owner decided on 2026-12-27 that several computers must be able to change on
 
 - [ ] Detect a network filesystem before the first file is written, and leave no folder behind after a failure
 - [ ] When somebody creates or opens a library on a share, offer to keep it on this computer and to use the files of the share
-- [ ] Copy an existing library from the share once, with its lock held, and mark the original as moved
+- [ ] Copy an existing library from the share once and mark the original as moved. Do not rely on the lock: ask for a confirmation that the library is closed on every other computer, and name the ones that opened it last
+- [ ] Copy the database with its log files, throw the copy away when one of them changed meanwhile, and run the integrity check of SQLite before the copy is used
+- [ ] Compare the original at each start while the share is reachable, and tell the user about a later write from an older version
 - [ ] On the second computer, offer to join the library through the first one
 - [ ] Run the two-computer check again on SMB, with and without `nobrl`, and on NFS
 
@@ -38,4 +40,5 @@ The owner decided on 2026-12-27 that several computers must be able to change on
 - [ ] No database file of a library is opened on a network share
 - [ ] Two computers change one library at the same time while its files are on an SMB share, and both show both changes
 - [ ] A library that was on a share keeps its tags, notes and UUIDs after the move, and the original stays readable
+- [ ] With `nobrl`, a copy that starts while another computer writes to the library is refused, and a write after the copy is reported and not lost without a word
 - [ ] `docs/core/library.mdx` says how to use a library from several computers

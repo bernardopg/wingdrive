@@ -26,7 +26,9 @@ Design: [Library access and shared editing](../../docs/design/library-access-and
 - [ ] Store grants and revocations as signed records that are only added, with final revocations. Give them a version, a kind of key and the recovery methods of SEC-016 from the start
 - [ ] Ask at the end of a pairing what the device may see: everything, a choice, or only Wingdrop. Show the same choice on the device page
 - [ ] Add a fast switch per library for every paired device, and `wing access list`, `grant` and `revoke`
-- [ ] Keep the devices that are in a library today as editors, and tell the owner once about paired devices that lose access
+- [ ] After the update, list the devices that are registered in a library and let the owner confirm each one or all of them. Give no grant before, because a device can register itself today
+- [ ] Let each existing device accept the first manager once, in the app or with `wing access accept`, with the same short code on both sides
+- [ ] Tell the owner once about paired devices that lose access
 
 ## Acceptance Criteria
 
@@ -38,4 +40,6 @@ Design: [Library access and shared editing](../../docs/design/library-access-and
 - [ ] One manager alone cannot name another manager. That needs a recovery method that exists already, or a second manager
 - [ ] Two managers who remove each other are both out. A grant of either one stays only when the removal of its signer lists it, in any order of arrival, and the app fills the list with every grant it knows
 - [ ] A manager who removes the others with an empty list, or revokes every grant, takes access away and gives nobody any. No device loses its copy of the library or its files
+- [ ] A device that registered itself before the update gets nothing until the owner confirms it, and cannot make itself the first manager of another device
+- [ ] A library that waits for these answers loses no change. The changes of the time before arrive after the confirmation
 - [ ] A test lists every entry of the network and fails when one does not ask

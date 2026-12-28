@@ -126,8 +126,10 @@ An example with two computers and two phones: laptop and home server are manager
 
 ### Existing installations
 
-- The devices that are in a library stay in it as editors. Nothing changes for them.
-- The first manager device is named once, by a click on one computer. The app then offers a recovery way, and after it a second manager.
+- Being in a library today is no proof of a choice. A paired device can register itself in every open library that shares, and nobody is asked (SEC-012). So the update turns no registration into a grant by itself.
+- The first manager device is named once, by a click on one computer. The same page lists every device that is registered in the library, with its name, its kind and the time it joined. None is selected. The owner picks the ones that stay and their role, or presses "These are all mine". The app then offers a recovery way, and after it a second manager.
+- Any registered device could claim to be the first manager. So each other device asks its own user once: "Laptop wants to manage this library". The page on both shows the same short code. A server without a screen answers with `wing access accept`. A device that joins later learns the manager when it is paired.
+- Until these answers are given, devices do not synchronize or open files of each other. Each one keeps working with its own copy, nothing is lost, and the changes travel afterwards. The app shows this as one open question and not as an error.
 - A paired device that is in no library loses the access that it had without anybody choosing it. The app says so once, with a button that opens the choice.
 - An older version on the other side needs no change: it asks, and gets a refusal or a pending request, because the check is on the receiving side.
 
@@ -157,7 +159,14 @@ So the lock stays, and nobody meets it: it separates two processes on one comput
 | **B. Only offers SMB or NFS** | Each computer keeps its copy locally and synchronizes directly with the others when they are on at the same time. |
 | **C. Like B, and the computers are never on together** | The share is used as a mailbox: each device writes its changes as new files into its own folder there, and the others read them. |
 
-When somebody creates or opens a library on a share, WingDrive offers this: "Keep the library on this computer and work on the files of the share". An existing library on a share is copied once, with the lock held, and the original stays as it is, marked as moved.
+When somebody creates or opens a library on a share, WingDrive offers this: "Keep the library on this computer and work on the files of the share". An existing library on a share is copied once, and the original stays readable, marked as moved.
+
+The lock does not protect this copy, because with the mount option `nobrl` another computer does not see it. So the copy has its own safeguards:
+
+- The app asks the user to close the library on every other computer, and names the ones that opened it last. The copy starts after a confirmation.
+- It copies the database together with its log files. When one of them changed between the start and the end, the copy is thrown away and the app says that another computer is still writing.
+- The copy must pass the integrity check of SQLite before it is used.
+- A version that knows the mark does not open the original for writing, and offers to join the new library instead. An older version does not know the mark. So the app remembers the state of the original and compares it at each start while the share is reachable. After a later write it tells the user, keeps the original, and offers to copy it again when the new library has no changes of its own.
 
 The mailbox (C) needs no lock, because each file has one writer and never changes after it appears under its final name (write under another name, flush, rename). The content is encrypted with a key of the library, as the server is not a member. A device removes its own files after all members confirmed them. It is the last step, and only worth building if people have case C.
 
