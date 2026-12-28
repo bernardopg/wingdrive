@@ -568,8 +568,11 @@ async fn a_new_file_is_not_indexed_into_the_folder_of_another_device() -> Result
 		.one(db)
 		.await?
 		.context("location")?;
-	let job =
-		IndexerJob::from_location(location.uuid, WingPath::local(&on_disk), IndexMode::Shallow);
+	let job = IndexerJob::from_location(
+		location.uuid,
+		WingPath::local(&on_disk),
+		IndexMode::Shallow.into(),
+	);
 	let handle = library.jobs().dispatch(job).await?;
 	tokio::time::timeout(Duration::from_secs(60), handle.wait())
 		.await
