@@ -44,6 +44,11 @@ impl MediaTools {
 		let script = format!(
 			"#!/bin/sh\n{find_output}\n\
 			 echo run >> '{dir}/{name}.runs'\n\
+			 if [ -e '{dir}/stubborn' ]; then\n\
+			 trap '' TERM\n\
+			 sleep 60 > /dev/null 2>&1 &\n\
+			 echo \"$$ $!\" > '{dir}/{name}.pids'\n\
+			 fi\n\
 			 echo '{FIRST_HALF}' > \"$out\"\n\
 			 i=0\n\
 			 while [ -e '{dir}/hold' ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n\
@@ -82,11 +87,35 @@ impl MediaTools {
 		self.set("fail", on);
 	}
 
+	/// A stubborn program ignores SIGTERM and starts a program of its own. Neither ends by
+	/// itself while a test holds the first one.
+	pub fn stubborn(&self, on: bool) {
+		self.set("stubborn", on);
+	}
+
+	/// The stubborn program and the one it started, when they still run.
+	pub fn stubborn_processes(&self, name: &str) -> Vec<u32> {
+		std::fs::read_to_string(self.dir.path().join(format!("{name}.pids")))
+			.unwrap_or_default()
+			.split_whitespace()
+			.map(|pid| pid.parse().unwrap())
+			.filter(|pid| is_running(*pid))
+			.collect()
+	}
+
 	/// How often a program made a file.
 	pub fn runs(&self, name: &str) -> usize {
 		std::fs::read_to_string(self.dir.path().join(format!("{name}.runs")))
 			.map_or(0, |runs| runs.lines().count())
 	}
+}
+
+/// Whether a process runs. One that ended and that nobody collected yet does not.
+pub fn is_running(pid: u32) -> bool {
+	std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+		let state = stat.rsplit_once(") ").map(|(_, rest)| rest.chars().next());
+		!matches!(state, Some(Some('Z' | 'X')))
+	})
 }
 
 /// Whether a program wrote its whole file.

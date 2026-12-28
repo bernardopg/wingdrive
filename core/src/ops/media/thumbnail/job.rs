@@ -1,7 +1,7 @@
 //! Thumbnail generation job implementation
 
 use crate::{
-	infra::job::prelude::*,
+	infra::{db::begin_write, job::prelude::*},
 	ops::{
 		media::request_key,
 		sidecar::types::{SidecarKind, SidecarStatus, SidecarVariant},
@@ -180,6 +180,7 @@ impl<'de> Deserialize<'de> for ThumbnailJob {
 impl Job for ThumbnailJob {
 	const NAME: &'static str = "thumbnail_generation";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> = Some("Generate thumbnails for media files");
 
 	fn location_scope(&self) -> Option<Uuid> {
@@ -869,17 +870,24 @@ impl ThumbnailJob {
 								ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
 							};
 
+							// Both writes or none: a cancel can drop this job between them, and
+							// a row without its link would stay in the way of the next job.
+							let Ok(txn) = begin_write(db).await else {
+								// The thumbnails are stored.
+								return Ok(total_thumbnail_size);
+							};
 							// Insert image media data
-							if let Ok(inserted) = image_data.insert(db).await {
+							if let Ok(inserted) = image_data.insert(&txn).await {
 								// Update content identity with FK
 								if let Ok(Some(content)) = content_identity::Entity::find()
 									.filter(content_identity::Column::Uuid.eq(entry.content_uuid))
-									.one(db)
+									.one(&txn)
 									.await
 								{
 									let mut active: content_identity::ActiveModel = content.into();
 									active.image_media_data_id = Set(Some(inserted.id));
-									let _ = active.update(db).await;
+									let _ = active.update(&txn).await;
+									let _ = txn.commit().await;
 
 									ctx.log(format!(
 										"Extracted image metadata for {}",
@@ -908,20 +916,27 @@ impl ThumbnailJob {
 									ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
 								};
 
+								// Both writes or none: a cancel can drop this job between them, and
+								// a row without its link would stay in the way of the next job.
+								let Ok(txn) = begin_write(db).await else {
+									// The thumbnails are stored.
+									return Ok(total_thumbnail_size);
+								};
 								// Insert video media data
-								if let Ok(inserted) = video_data.insert(db).await {
+								if let Ok(inserted) = video_data.insert(&txn).await {
 									// Update content identity with FK
 									if let Ok(Some(content)) = content_identity::Entity::find()
 										.filter(
 											content_identity::Column::Uuid.eq(entry.content_uuid),
 										)
-										.one(db)
+										.one(&txn)
 										.await
 									{
 										let mut active: content_identity::ActiveModel =
 											content.into();
 										active.video_media_data_id = Set(Some(inserted.id));
-										let _ = active.update(db).await;
+										let _ = active.update(&txn).await;
+										let _ = txn.commit().await;
 
 										ctx.log(format!(
 											"Extracted video metadata for {}",
@@ -951,20 +966,27 @@ impl ThumbnailJob {
 									ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set,
 								};
 
+								// Both writes or none: a cancel can drop this job between them, and
+								// a row without its link would stay in the way of the next job.
+								let Ok(txn) = begin_write(db).await else {
+									// The thumbnails are stored.
+									return Ok(total_thumbnail_size);
+								};
 								// Insert audio media data
-								if let Ok(inserted) = audio_data.insert(db).await {
+								if let Ok(inserted) = audio_data.insert(&txn).await {
 									// Update content identity with FK
 									if let Ok(Some(content)) = content_identity::Entity::find()
 										.filter(
 											content_identity::Column::Uuid.eq(entry.content_uuid),
 										)
-										.one(db)
+										.one(&txn)
 										.await
 									{
 										let mut active: content_identity::ActiveModel =
 											content.into();
 										active.audio_media_data_id = Set(Some(inserted.id));
-										let _ = active.update(db).await;
+										let _ = active.update(&txn).await;
+										let _ = txn.commit().await;
 
 										ctx.log(format!(
 											"Extracted audio metadata for {}",

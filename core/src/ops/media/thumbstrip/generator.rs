@@ -10,6 +10,7 @@ use image::{imageops, DynamicImage, RgbImage};
 use serde::{Deserialize, Serialize};
 use std::{ops::Deref, path::Path};
 use tokio::task::spawn_blocking;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 use webp::Encoder;
 
@@ -56,6 +57,9 @@ impl ThumbstripGenerator {
 		let config = self.config.clone();
 		let video_path = video_path.as_ref().to_path_buf();
 		let output_path = output_path.as_ref().to_path_buf();
+		let stop = CancellationToken::new();
+		// A cancelled job drops this future. The thread hears of it here.
+		let _stop_on_drop = stop.clone().drop_guard();
 
 		spawn_blocking(move || {
 			// Create frame decoder
@@ -81,6 +85,10 @@ impl ThumbstripGenerator {
 			let thumbnail_size = ThumbnailSize::Scale(config.thumbnail_size);
 
 			for (idx, timestamp) in timestamps.iter().enumerate() {
+				if stop.is_cancelled() {
+					return Err(ThumbstripError::other("Cancelled"));
+				}
+
 				// Seek to timestamp
 				if let Err(e) = decoder.seek(*timestamp as i64) {
 					warn!(

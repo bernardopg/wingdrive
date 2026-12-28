@@ -22,6 +22,8 @@ pub use processor::SpeechToTextProcessor;
 use anyhow::{Context, Result};
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(feature = "speech-to-text")]
+use tokio_util::sync::CancellationToken;
 
 /// Transcribe audio/video to text using whisper
 #[cfg(feature = "speech-to-text")]
@@ -48,6 +50,10 @@ pub async fn transcribe_audio_file(
 		);
 	}
 
+	let stop = CancellationToken::new();
+	// A cancelled job drops this future. Whisper asks for it at each step of the model.
+	let _stop_on_drop = stop.clone().drop_guard();
+
 	// Run whisper in blocking task (CPU/GPU intensive)
 	spawn_blocking(move || {
 		use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
@@ -61,6 +67,9 @@ pub async fn transcribe_audio_file(
 
 		// Load and convert audio to 16kHz mono f32 samples
 		let audio_data = load_audio_samples(&source)?;
+		if stop.is_cancelled() {
+			anyhow::bail!("Cancelled");
+		}
 
 		// Set up transcription params
 		let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
@@ -72,6 +81,11 @@ pub async fn transcribe_audio_file(
 		params.set_print_special(false);
 		params.set_print_realtime(false);
 		params.set_print_timestamps(true);
+		// SAFETY: `is_cancelled` only reads the token, and `stop` outlives the call of `full`.
+		unsafe {
+			params.set_abort_callback(Some(is_cancelled));
+			params.set_abort_callback_user_data(std::ptr::from_ref(&stop).cast_mut().cast());
+		}
 
 		// Run transcription
 		let mut state = ctx
@@ -95,6 +109,17 @@ pub async fn transcribe_audio_file(
 		Ok(srt)
 	})
 	.await?
+}
+
+/// Tells Whisper whether to stop. The safe setter of whisper-rs 0.16 does not work: it reads
+/// its closure through a pointer to something else.
+///
+/// # Safety
+/// `token` has to point to a `CancellationToken`.
+#[cfg(feature = "speech-to-text")]
+unsafe extern "C" fn is_cancelled(token: *mut std::ffi::c_void) -> bool {
+	// SAFETY: the caller sees to it.
+	unsafe { (*token.cast::<CancellationToken>()).is_cancelled() }
 }
 
 /// Load audio file and convert to 16kHz mono f32 samples required by Whisper

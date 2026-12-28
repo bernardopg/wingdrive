@@ -89,6 +89,7 @@ impl OcrJob {
 impl Job for OcrJob {
 	const NAME: &'static str = "ocr";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> = Some("Extract text from images and PDFs using OCR");
 }
 

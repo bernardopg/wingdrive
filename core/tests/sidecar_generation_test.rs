@@ -4,7 +4,12 @@
 
 mod helpers;
 
-use std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+	ffi::OsString,
+	path::PathBuf,
+	sync::Arc,
+	time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use helpers::{
@@ -17,12 +22,12 @@ use uuid::Uuid;
 use wing_core::{
 	infra::{
 		db::entities::{self, sidecar, sidecar_availability},
-		job::output::JobOutput,
+		job::{output::JobOutput, types::JobStatus},
 	},
 	location::IndexMode,
 	ops::{
 		media::{
-			proxy::{generate_proxy_for_file, ProxyJob, ProxyVariants},
+			proxy::{generate_proxy_for_file, ProxyJob, ProxyJobConfig, ProxyVariants},
 			splat::{GaussianSplatJob, GaussianSplatJobConfig},
 			thumbnail::{
 				ThumbnailJob, ThumbnailJobConfig, ThumbnailVariantConfig, ThumbnailVariants,
@@ -563,6 +568,114 @@ async fn a_dropped_generation_leaves_nothing_and_frees_its_claim() -> Result<()>
 	f.tools.hold(false);
 	assert_eq!(encode(library, f.clip).await?, 1);
 	assert!(is_whole(&path));
+	f.finish().await
+}
+
+/// VSS-007: the cancel waited until the encoder was done with its file.
+#[tokio::test]
+async fn a_cancelled_proxy_job_stops_its_encoder_within_a_second() -> Result<()> {
+	let f = Fixture::new("sidecar_cancelled").await?;
+	let jobs = f.harness.library.jobs();
+	f.tools.hold(true);
+	f.tools.stubborn(true);
+	let handle = jobs.dispatch(ProxyJob::with_defaults()).await?;
+	eventually("half of the file is written", async || {
+		partial_files(&[&f.sidecars()]).len() == 1
+	})
+	.await;
+	assert_eq!(f.tools.stubborn_processes("ffmpeg").len(), 2);
+
+	let began = Instant::now();
+	tokio::time::timeout(Duration::from_secs(10), jobs.cancel_job(handle.id())).await??;
+	eventually("the encoder and its child ended", async || {
+		f.tools.stubborn_processes("ffmpeg").is_empty()
+	})
+	.await;
+	let took = began.elapsed();
+	assert!(took < Duration::from_secs(1), "it took {took:?}");
+	println!("cancelled a stubborn encoder in {took:?}");
+
+	assert_eq!(handle.status(), JobStatus::Cancelled);
+	assert_eq!(f.scratch(), [] as [PathBuf; 0]);
+	assert_eq!(partial_files(&[&f.sidecars()]), [] as [PathBuf; 0]);
+	assert!(!f.file(f.clip, &PROXY).await.exists());
+	assert_eq!(f.row(f.clip, &PROXY).await, None);
+
+	// Nothing of the cancelled run is in the way of the next one.
+	f.tools.hold(false);
+	f.tools.stubborn(false);
+	let output = output(jobs.dispatch(ProxyJob::with_defaults()).await?).await?;
+	assert!(matches!(output, JobOutput::Custom(done) if done["success_count"] == 1));
+	assert!(is_whole(&f.file(f.clip, &PROXY).await));
+	f.finish().await
+}
+
+/// The same with the FFmpeg of this machine, which reads a pipe that never ends.
+#[tokio::test]
+async fn a_cancelled_proxy_job_stops_a_real_ffmpeg_within_a_second() -> Result<()> {
+	let f = Fixture::new("sidecar_cancelled_ffmpeg").await?;
+	let video = f.harness.temp_path().join("video.ts");
+	std::env::set_var("PATH", &f.search_path);
+	let made = std::process::Command::new("ffmpeg")
+		.args(["-loglevel", "error", "-f", "lavfi", "-i"])
+		.arg("testsrc=size=320x240:rate=30:duration=20")
+		.args(["-pix_fmt", "yuv420p", "-f", "mpegts"])
+		.arg(&video)
+		.status();
+	if !made.is_ok_and(|status| status.success()) {
+		println!("skipped: this machine has no ffmpeg");
+		return f.finish().await;
+	}
+	let clip = f.harness.temp_path().join("media/clip.mp4");
+	std::fs::remove_file(&clip)?;
+	assert!(std::process::Command::new("mkfifo")
+		.arg(&clip)
+		.status()?
+		.success());
+	let encoders = || -> Vec<u32> {
+		let clip = clip.to_str().unwrap();
+		std::fs::read_dir("/proc")
+			.unwrap()
+			.flatten()
+			.filter_map(|process| process.file_name().to_str()?.parse().ok())
+			.filter(|pid| {
+				std::fs::read(format!("/proc/{pid}/cmdline"))
+					.is_ok_and(|line| String::from_utf8_lossy(&line).contains(clip))
+			})
+			.collect()
+	};
+
+	let jobs = f.harness.library.jobs();
+	let handle = jobs
+		.dispatch(ProxyJob::new(ProxyJobConfig {
+			// FFmpeg lists encoders of hardware that this machine does not have.
+			use_hardware_accel: false,
+			..Default::default()
+		}))
+		.await?;
+	let (video, pipe) = (std::fs::read(video)?, clip.clone());
+	// Opening the pipe waits for the encoder. Holding it open keeps the encoder waiting for more.
+	let feeder = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+		use std::io::Write;
+		let mut pipe = std::fs::OpenOptions::new().write(true).open(pipe)?;
+		pipe.write_all(&video)?;
+		Ok(pipe)
+	});
+	let _pipe = tokio::time::timeout(Duration::from_secs(60), feeder).await???;
+	eventually("the encoder writes its file", async || {
+		!f.scratch().is_empty()
+	})
+	.await;
+	assert_eq!(encoders().len(), 1);
+
+	let began = Instant::now();
+	tokio::time::timeout(Duration::from_secs(10), jobs.cancel_job(handle.id())).await??;
+	eventually("the encoder ended", async || encoders().is_empty()).await;
+	let took = began.elapsed();
+	assert!(took < Duration::from_secs(1), "it took {took:?}");
+	println!("cancelled ffmpeg in {took:?}");
+	assert_eq!(f.scratch(), [] as [PathBuf; 0]);
+	assert!(!f.file(f.clip, &PROXY).await.exists());
 	f.finish().await
 }
 

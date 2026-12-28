@@ -89,6 +89,7 @@ impl SpeechToTextJob {
 impl Job for SpeechToTextJob {
 	const NAME: &'static str = "speech_to_text";
 	const RESUMABLE: bool = true;
+	const CANCEL_BY_DROP: bool = true;
 	const DESCRIPTION: Option<&'static str> = Some("Transcribe audio/video to text subtitles");
 }
 

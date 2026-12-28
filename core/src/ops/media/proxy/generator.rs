@@ -5,6 +5,7 @@ use super::{
 	hardware::{detect_hardware_accel, HardwareAccel},
 	ProxyVariantConfig,
 };
+use crate::common::process::ChildGroup;
 use serde::{Deserialize, Serialize};
 use std::{
 	ffi::OsString,
@@ -95,17 +96,15 @@ impl ProxyGenerator {
 
 		// Spawn FFmpeg process
 		let mut cmd = Command::new("ffmpeg");
-		crate::common::process::hide_console_window_async(&mut cmd);
 		cmd.args(args)
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
-			.stderr(Stdio::piped())
-			// Otherwise a cancelled proxy keeps encoding, with the source file open.
-			.kill_on_drop(true);
+			.stderr(Stdio::piped());
 
 		debug!("Executing FFmpeg command: {:?}", cmd);
 
-		let mut child = cmd.spawn().map_err(|e| ProxyError::FFmpegNotFound)?;
+		// Otherwise a cancelled proxy keeps encoding, with the source file open.
+		let mut child = ChildGroup::spawn(&mut cmd).map_err(|e| ProxyError::FFmpegNotFound)?;
 
 		let start_time = Instant::now();
 		let mut last_speed = 0.0f32;
