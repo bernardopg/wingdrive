@@ -2,7 +2,6 @@
 //! Each command owns a fresh, LAN-bound endpoint with a single ALPN. Neither side loads a library.
 
 use std::{
-	io::Write,
 	net::{Ipv4Addr, SocketAddrV4},
 	path::PathBuf,
 	time::Duration,
@@ -69,10 +68,9 @@ async fn endpoint(ip: Ipv4Addr) -> Result<Endpoint> {
 
 // The desktop consumes one JSON array per line. Keep file names out of the control channel.
 fn event(fields: &[&str]) -> Result<()> {
-	let mut out = std::io::stdout().lock();
-	serde_json::to_writer(&mut out, fields)?;
-	out.write_all(b"\n")?;
-	out.flush()?;
+	let line = serde_json::to_string(fields)?;
+	// An error instead of an exit: a transfer removes its unfinished file first.
+	crate::stdio::write(format_args!("{line}\n"))?;
 	Ok(())
 }
 
@@ -178,7 +176,7 @@ async fn send(ep: &Endpoint, invite: &str, path: PathBuf, session: &Session) -> 
 	} else {
 		println!("Sender code: {}", &key[..16]);
 	}
-	std::io::stdout().flush()?;
+	crate::stdio::flush();
 	let conn = timeout(Duration::from_secs(10), ep.connect(addr, ALPN))
 		.await
 		.context("Invitation expired or unreachable")??;
@@ -233,7 +231,7 @@ async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64, session: &mut Session
 	} else {
 		println!("Invitation: {}@{}", ep.id(), addr);
 	}
-	std::io::stdout().flush()?;
+	crate::stdio::flush();
 	let (conn, mut tx, mut rx, size) = timeout_at(deadline, async {
 		let incoming = ep.accept().await.context("Endpoint closed")?;
 		let IncomingAddr::Ip(std::net::SocketAddr::V4(addr)) = incoming.remote_addr() else {
@@ -258,7 +256,7 @@ async fn receive(ep: &Endpoint, output: PathBuf, ttl: u64, session: &mut Session
 			println!(
 				"Offered {name:?} ({size} bytes). Enter the sender’s 16-character code or decline:"
 			);
-			std::io::stdout().flush()?;
+			crate::stdio::flush();
 		}
 		if !session.confirm(conn.remote_id()).await? {
 			tx.write_all(&[0]).await?;

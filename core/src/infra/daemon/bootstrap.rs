@@ -1,28 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
-use crate::infra::daemon::rpc::{reserve_address, RpcServer};
+use crate::infra::daemon::address::{Claim, Listen};
+use crate::infra::daemon::rpc::RpcServer;
 use crate::Core;
 
-/// Start a daemon server with a single Core instance
-pub async fn start_default_server(
-	socket_addr: String,
-	data_dir: PathBuf,
-	enable_networking: bool,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-	start_server_until(
-		socket_addr,
-		data_dir,
-		enable_networking,
-		std::future::pending(),
-	)
-	.await
-}
-
-/// Keep the core alive until active jobs have handled shutdown.
+/// Claims the data folder and the address of a daemon and serves there until `shutdown`.
 pub async fn start_server_until(
-	socket_addr: String,
+	listen: impl Into<Listen>,
 	data_dir: PathBuf,
 	enable_networking: bool,
 	shutdown: impl std::future::Future<Output = ()>,
@@ -30,12 +16,28 @@ pub async fn start_server_until(
 	// Initialize basic tracing with file logging first
 	initialize_tracing_with_file_logging(&data_dir)?;
 
-	// The server listens only after the core has opened every library. Unless it takes the address
-	// first, a daemon whose address is in use would hold the library locks for that long before it
-	// fails, and a login service that restarts it would keep them from the daemon that can run.
-	let socket = reserve_address(&socket_addr)
-		.await
-		.map_err(|e| format!("Cannot listen on {socket_addr}: {e}"))?;
+	// The server listens only after the core has opened every library. Without the claim, a daemon
+	// that cannot run would hold the library locks for that long before it fails, and a login
+	// service that restarts it would keep them from the daemon that can run.
+	let claim = Claim::take(&data_dir, listen).await.map_err(|e| {
+		// A daemon in the background has nobody who reads its stderr.
+		error!("{e}");
+		e.to_string()
+	})?;
+	serve_claimed(claim, data_dir, enable_networking, shutdown).await
+}
+
+/// Opens the core of `data_dir` and keeps it alive until active jobs have handled shutdown.
+pub async fn serve_claimed(
+	claim: Claim,
+	data_dir: PathBuf,
+	enable_networking: bool,
+	shutdown: impl std::future::Future<Output = ()>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+	initialize_tracing_with_file_logging(&data_dir)?;
+	let socket_addr = claim.address().to_string();
+	// Held to the end of the function, after the libraries are closed.
+	let (reserved, _running) = claim.split();
 
 	// Before Core::new: library pools, watchers and the network endpoint open
 	// descriptors under whatever limit the process has at that moment.
@@ -69,7 +71,7 @@ pub async fn start_server_until(
 	let mut server = RpcServer::new(socket_addr, core.clone());
 
 	// Start the server, which will initialize event streaming
-	server.start_until(socket, shutdown).await
+	server.start_until(reserved, shutdown).await
 }
 
 /// Raises the soft file descriptor limit to the hard limit.

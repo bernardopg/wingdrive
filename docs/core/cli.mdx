@@ -13,18 +13,18 @@ The CLI follows a client-daemon architecture:
 
 - **CLI Binary** (`wing`) - The client that sends commands
 - **Daemon Binary** (`wing-daemon`) - The background service that does the actual work
-- **Unix Socket** - Communication channel between CLI and daemon
+- **TCP on `127.0.0.1`** - Communication channel between CLI and daemon
 
 ```
-┌─────────┐      Unix Socket      ┌──────────┐
-│   sd    │ ◄──────────────────► │ wing-daemon│
-│ (client)│                       │ (server) │
-└─────────┘                       └──────────┘
-                                       │
-                                       ▼
-                                  ┌──────────┐
-                                  │ Libraries│
-                                  └──────────┘
+┌─────────┐   TCP on 127.0.0.1   ┌─────────────┐
+│  wing   │ ◄──────────────────► │ wing-daemon │
+│ (client)│                      │  (server)   │
+└─────────┘                      └─────────────┘
+                                        │
+                                        ▼
+                                  ┌───────────┐
+                                  │ Libraries │
+                                  └───────────┘
 ```
 
 ## Daemon Management
@@ -41,7 +41,7 @@ wing start --foreground
 
 The daemon:
 - Runs as a background process
-- Listens on a Unix socket at `~/Library/Application Support/wingdrive/daemon/daemon.sock`
+- Listens on `127.0.0.1`, on port 6969 for the default instance
 - Manages all libraries and background tasks
 - Can run multiple instances with `--instance` flag
 
@@ -74,10 +74,10 @@ Run multiple daemon instances for different data directories:
 wing --instance work start
 wing --instance personal start
 
-# Each instance gets its own socket
-# daemon-work.sock
-# daemon-personal.sock
 ```
+
+Each instance has its own port, which its daemon records in its data folder. See
+[Multi-Instance](/cli/multi-instance).
 
 ## Configuration
 
@@ -290,9 +290,10 @@ The update system verifies downloaded binaries:
 - File size must match release asset size
 - Future: SHA256 checksum verification
 
-### Daemon Socket Permissions
+### Access to the Daemon
 
-The Unix socket is created with restrictive permissions (user-only access).
+The daemon listens on the loopback address only. On Linux it also refuses connections from other users
+of the computer.
 
 ## Troubleshooting
 
@@ -319,14 +320,12 @@ wing config show
 curl https://api.github.com/repos/bernardopg/wingdrive/releases
 ```
 
-### Socket Connection Errors
+### Connection Errors
 
-The daemon socket is located at:
-```
-~/Library/Application Support/wingdrive/daemon/daemon.sock
-```
+A running daemon has its port in `daemon.lock` in its data directory. The file alone does not mean that
+a daemon runs.
 
 If connection fails:
 1. Verify daemon is running: `ps aux | grep wing-daemon`
-2. Check socket exists: `ls -la <socket-path>`
+2. Use the `--data-dir` and `--instance` that the daemon was started with
 3. Restart daemon: `wing restart`
