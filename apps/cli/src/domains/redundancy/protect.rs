@@ -15,7 +15,10 @@ use super::{
 	args::{ProtectArgs, RunsArgs},
 	format_bytes_u64, truncate,
 };
-use crate::{context::Context, util::confirm::confirm_on_terminal};
+use crate::{
+	context::Context,
+	util::{confirm::confirm_on_terminal, prelude::*},
+};
 
 pub async fn run_protect(ctx: &Context, args: ProtectArgs) -> Result<()> {
 	// The daemon has another working folder.
