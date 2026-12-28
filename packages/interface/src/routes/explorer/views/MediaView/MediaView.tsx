@@ -6,6 +6,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 } from "react";
+import { useLocation } from "react-router";
 import { useExplorer } from "../../context";
 import { useSelection } from "../../SelectionContext";
 import { useNormalizedQuery } from "../../../../contexts/WingDriveContext";
@@ -29,19 +30,16 @@ function isMediaFile(file: File): boolean {
 	return imageExts.includes(ext) || videoExts.includes(ext);
 }
 
+/** Whether `files.media_listing` lists a file: it goes by the kind the core read, not by the extension. */
+function isListedMedia(file: File): boolean {
+	const kind = file.content_identity?.kind ?? file.content_kind;
+	return kind === "image" || kind === "video";
+}
+
 export function MediaView() {
-	// Keys go to the focused pane of a split view only.
-	const paneFocused = usePaneFocusedRef();
-const {t} = useTranslation("explorer");
-	const { currentPath, viewSettings, sortBy, setSortBy, setCurrentFiles, mode, scrollPosition } =
-		useExplorer();
-	const {
-		selectFile,
-		focusedIndex,
-		setFocusedIndex,
-		setSelectedFiles,
-		selectedFileIds,
-	} = useSelection();
+	const {t} = useTranslation("explorer");
+	const { key: visit } = useLocation();
+	const { currentPath, sortBy, setSortBy, setCurrentFiles, mode } = useExplorer();
 
 	// Set default sort to "datetaken" when entering media view
 	useEffect(() => {
@@ -55,78 +53,6 @@ const {t} = useTranslation("explorer");
 			setSortBy("datetaken");
 		}
 	}, [sortBy, setSortBy]);
-	const { gridSize } = viewSettings;
-	// Fixed 1px gap for Apple Photos style
-	const gapSize = 1;
-
-	// ALL HOOKS MUST BE CALLED BEFORE ANY CONDITIONAL RETURNS
-	const parentRef = useRef<HTMLDivElement>(null);
-	const [containerWidth, setContainerWidth] = useState(0);
-	const [scrollOffset, setScrollOffset] = useState(0);
-
-	// Track when element is ready
-	const [elementReady, setElementReady] = useState(false);
-
-	// Track container width with ResizeObserver AND window resize
-	useEffect(() => {
-		if (!elementReady) return;
-
-		const element = parentRef.current;
-		if (!element) return;
-
-		let rafId: number | null = null;
-
-		const updateWidth = () => {
-			if (rafId) return; // Debounce with requestAnimationFrame
-
-			rafId = requestAnimationFrame(() => {
-				rafId = null;
-				const newWidth = element.offsetWidth;
-
-				if (newWidth > 0) {
-					setContainerWidth(newWidth);
-				}
-			});
-		};
-
-		// ResizeObserver for when the element itself resizes
-		const resizeObserver = new ResizeObserver(() => {
-			updateWidth();
-		});
-
-		// Window resize listener as fallback
-		const handleWindowResize = () => {
-			updateWidth();
-		};
-
-		resizeObserver.observe(element);
-		window.addEventListener("resize", handleWindowResize);
-
-		// Set initial width immediately
-		const initialWidth = element.offsetWidth;
-		setContainerWidth(initialWidth);
-
-		return () => {
-			if (rafId) cancelAnimationFrame(rafId);
-			resizeObserver.disconnect();
-			window.removeEventListener("resize", handleWindowResize);
-		};
-	}, [elementReady]);
-
-	// Track scroll position
-	useEffect(() => {
-		const element = parentRef.current;
-		if (!element) return;
-
-		const handleScroll = () => {
-			setScrollOffset(element.scrollTop);
-		};
-
-		element.addEventListener("scroll", handleScroll, { passive: true });
-		return () => {
-			element.removeEventListener("scroll", handleScroll);
-		};
-	}, []);
 
 	// Recents, tags, filters, search and device listings already have a file
 	// collection; only a plain folder needs the recursive media listing.
@@ -149,7 +75,7 @@ const {t} = useTranslation("explorer");
 		pathScope: currentPath ?? undefined,
 		includeDescendants: true, // Recursive - show all media in subdirectories
 		enabled: !!currentPath && !usesExplorerFiles,
-		// No resourceFilter needed - the backend query already filters for media
+		resourceFilter: isListedMedia,
 	});
 
 	// The recursive listing needs an index. A folder outside every indexed
@@ -172,13 +98,121 @@ const {t} = useTranslation("explorer");
 		setCurrentFiles(files, unfilteredCount);
 	}, [files, unfilteredCount, setCurrentFiles]);
 
+	if (!usesExplorerFiles && mediaQuery.isLoading) {
+		return (
+			<div className="flex items-center justify-center h-full text-ink-dull">
+				{t("general.loadingMedia")}
+			</div>
+		);
+	}
 
-	// Check if element is ready when files load
+	if (!usesExplorerFiles && !currentPath) {
+		return (
+			<div className="flex flex-col items-center justify-center h-full text-ink-dull gap-2">
+				<div className="text-lg">{t("general.noLocationSelected")}</div>
+				<div className="text-sm">
+					{t("emptyState.selectLocationForMedia")}
+				</div>
+			</div>
+		);
+	}
+
+	if (files.length === 0) {
+		return (
+			<div className="flex flex-col items-center justify-center h-full text-ink-dull gap-2">
+				<div className="text-lg">{t("emptyState.noMediaFound")}</div>
+				<div className="text-sm">
+					{t(mode.type === "search"
+						? "emptyState.noMatchingMedia"
+						: usesExplorerFiles
+							? "emptyState.noMediaInView"
+							: "emptyState.noMediaInLocation")}
+				</div>
+			</div>
+		);
+	}
+
+	// Each visit to a folder gets its own gallery, so nothing measured or scrolled in the last one is left.
+	return <MediaGallery key={visit} files={files} />;
+}
+
+function MediaGallery({ files }: { files: File[] }) {
+	// Keys go to the focused pane of a split view only.
+	const paneFocused = usePaneFocusedRef();
+	const { viewSettings, scrollPosition } = useExplorer();
+	const {
+		selectFile,
+		focusedIndex,
+		setFocusedIndex,
+		setSelectedFiles,
+		selectedFileIds,
+	} = useSelection();
+	const { gridSize } = viewSettings;
+	// Fixed 1px gap for Apple Photos style
+	const gapSize = 1;
+
+	const parentRef = useRef<HTMLDivElement>(null);
+	const [containerWidth, setContainerWidth] = useState(0);
+	const [scrollOffset, setScrollOffset] = useState(0);
+
+	// Track container width with ResizeObserver AND window resize
+	useLayoutEffect(() => {
+		const element = parentRef.current;
+		if (!element) return;
+
+		let rafId: number | null = null;
+
+		const updateWidth = () => {
+			if (rafId) return; // Debounce with requestAnimationFrame
+
+			rafId = requestAnimationFrame(() => {
+				rafId = null;
+				// Without the vertical scrollbar, which takes room on Windows
+				const newWidth = element.clientWidth;
+
+				if (newWidth > 0) {
+					setContainerWidth(newWidth);
+				}
+			});
+		};
+
+		// ResizeObserver for when the element itself resizes
+		const resizeObserver = new ResizeObserver(() => {
+			updateWidth();
+		});
+
+		// Window resize listener as fallback
+		const handleWindowResize = () => {
+			updateWidth();
+		};
+
+		resizeObserver.observe(element);
+		window.addEventListener("resize", handleWindowResize);
+
+		// Set initial width immediately
+		setContainerWidth(element.clientWidth);
+
+		return () => {
+			if (rafId) cancelAnimationFrame(rafId);
+			resizeObserver.disconnect();
+			window.removeEventListener("resize", handleWindowResize);
+		};
+	}, []);
+
+	// Track scroll position
 	useEffect(() => {
-		if (parentRef.current && !elementReady) {
-			setElementReady(true);
-		}
-	}, [files, elementReady]);
+		const element = parentRef.current;
+		if (!element) return;
+
+		const handleScroll = () => {
+			setScrollOffset(element.scrollTop);
+		};
+
+		element.addEventListener("scroll", handleScroll, { passive: true });
+		return () => {
+			element.removeEventListener("scroll", handleScroll);
+		};
+	}, []);
 
 	// Keyboard navigation for media view
 	useEffect(() => {
@@ -276,7 +310,6 @@ const {t} = useTranslation("explorer");
 		estimateSize: () => actualItemSize + gapSize,
 		overscan: overscanCount,
 	});
-	useTabScroll(parentRef, containerWidth > 0 ? rowCount : 0);
 
 	// The virtualizer caches row heights and does not see a new estimateSize. The tile size follows
 	// the width even while the column count stays the same, so it has to be here too.
@@ -285,11 +318,15 @@ const {t} = useTranslation("explorer");
 	}, [columns, actualItemSize, rowCount, rowVirtualizer]);
 
 	const rowHeight = actualItemSize + gapSize;
+	// The element has the height of all rows, so it can scroll to any of them.
+	const laidOut =
+		containerWidth > 0 &&
+		rowVirtualizer.getTotalSize() === rowCount * rowHeight;
+	useTabScroll(parentRef, laidOut);
 	useKeepTopRow(
 		parentRef,
 		{ columns, rowHeight, offset: DATE_HEADER_HEIGHT },
-		containerWidth > 0 &&
-			rowVirtualizer.getTotalSize() === rowCount * rowHeight,
+		laidOut,
 	);
 
 	const virtualRows = rowVirtualizer.getVirtualItems();
@@ -370,45 +407,13 @@ const {t} = useTranslation("explorer");
 		return undefined;
 	}, [files, virtualRows, columns, scrollOffset, parentRef]);
 
-	// NOW we can do conditional returns after all hooks are called
-	if (!usesExplorerFiles && mediaQuery.isLoading) {
-		return (
-			<div className="flex items-center justify-center h-full text-ink-dull">
-				{t("general.loadingMedia")}
-			</div>
-		);
-	}
-
-	if (!usesExplorerFiles && !currentPath) {
-		return (
-			<div className="flex flex-col items-center justify-center h-full text-ink-dull gap-2">
-				<div className="text-lg">{t("general.noLocationSelected")}</div>
-				<div className="text-sm">
-					{t("emptyState.selectLocationForMedia")}
-				</div>
-			</div>
-		);
-	}
-
-	if (files.length === 0) {
-		return (
-			<div className="flex flex-col items-center justify-center h-full text-ink-dull gap-2">
-				<div className="text-lg">{t("emptyState.noMediaFound")}</div>
-				<div className="text-sm">
-					{t(mode.type === "search"
-						? "emptyState.noMatchingMedia"
-						: usesExplorerFiles
-							? "emptyState.noMediaInView"
-							: "emptyState.noMediaInLocation")}
-				</div>
-			</div>
-		);
-	}
-
 	return (
 		<div
 			ref={parentRef}
-			className="absolute inset-0 overflow-auto"
+			// The gutter stays without a scrollbar. If it did not, a gallery that only fits beside
+			// a scrollbar would add and remove it forever, because the tiles follow the width.
+			// They follow it one frame late, when a narrower window would flash a horizontal scrollbar.
+			className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
 			style={{
 				contain: "strict",
 			}}

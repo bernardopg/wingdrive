@@ -1,5 +1,6 @@
 /* Rosé Pine Dawn / Main. Follows the system light/dark preference. */
 .rose-pine-theme {
+	color-scheme: light;
 	--color-accent: #907aa9;
 	--color-accent-faint: #a18eb6;
 	--color-accent-deep: #7a6890;
@@ -51,6 +52,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.rose-pine-theme {
+		color-scheme: dark;
 		--color-accent: #907baa;
 		--color-accent-faint: #a18eb6;
 		--color-accent-deep: #7a6890;
