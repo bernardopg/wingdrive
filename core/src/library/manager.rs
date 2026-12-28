@@ -83,8 +83,8 @@ pub struct LibraryManager {
 	/// Core context (needed for opening libraries on filesystem events)
 	context: Arc<RwLock<Option<Arc<CoreContext>>>>,
 
-	/// Library directories this process is creating, closing or deleting. The
-	/// directory watcher sees such a folder change and leaves it alone: opening
+	/// Library directories this process is creating, opening, closing or deleting.
+	/// The directory watcher sees such a folder change and leaves it alone: opening
 	/// a new one a second time runs the migrations twice on one database, and
 	/// opening a closed one undoes what the user asked for. A finished change
 	/// keeps the instant it finished, because the watcher's debounced event for
@@ -495,6 +495,8 @@ impl LibraryManager {
 			return Err(LibraryError::NotALibrary(path.to_path_buf()));
 		}
 
+		// Before the lock: whoever is refused then sees that this process has it.
+		let _changing = self.mark_changing(path).await;
 		let lock = match folder::lock(path).await {
 			Ok(lock) => lock,
 			// This process holds the lock of every library it has open, so a second
@@ -509,9 +511,6 @@ impl LibraryManager {
 			}
 			Err(e) => return Err(e),
 		};
-		// While the lock is here, so that the library cannot open a second time after
-		// this one was closed.
-		self.waiting.remove(&waiting::key(path).await);
 		self.open_locked(path, lock, context, password).await
 	}
 
@@ -523,6 +522,9 @@ impl LibraryManager {
 		context: Arc<CoreContext>,
 		password: Option<&crate::infra::db::cipher::LibraryPassword>,
 	) -> Result<Arc<Library>> {
+		// Under the lock, so that it cannot open once more after somebody closes it.
+		self.waiting.remove(&waiting::key(path).await);
+
 		// Load config
 		let config_path = path.join("library.json");
 		let config = LibraryConfig::load(&config_path).await?;
@@ -1207,9 +1209,10 @@ impl LibraryManager {
 		}
 		.await;
 		// Closed either way: Windows does not delete a file that is open.
-		let closed = close_with_timeout(db.conn().clone()).await;
+		if let Err(e) = close_with_timeout(db.conn().clone()).await {
+			warn!("Failed to close the database of a new library: {}", e);
+		}
 		filled?;
-		closed?;
 
 		folder::publish(path, &config).await?;
 		info!(

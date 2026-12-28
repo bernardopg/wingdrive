@@ -6,12 +6,14 @@
 //! library is in use, and not at every try.
 //!
 //! Only `load_all` and the watcher of the libraries folder put a library on the list.
-//! They open libraries nobody asked for by hand. Whoever takes the lock takes the library
-//! off the list, and the task gives up when it gets the lock and the library is not there
-//! anymore. It can therefore not reopen one that was opened and closed here meanwhile.
+//! They open libraries nobody asked for by hand. Whoever opens a library takes it off the
+//! list while it has the lock, and the task gives up when it gets the lock and the library
+//! is not on the list anymore. It can therefore not reopen one that was opened and closed
+//! here meanwhile.
 
 use super::*;
 
+use std::io::ErrorKind;
 use tokio::{sync::Notify, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -190,6 +192,9 @@ impl LibraryManager {
 				return;
 			}
 		};
+		// Before it leaves the list: from then on the watcher of the folder looks at it again,
+		// and would put it back while this process has the lock.
+		let _changing = self.mark_changing(path).await;
 		if !self.waiting.remove(&key(path).await) {
 			debug!("{:?} was opened here meanwhile", path);
 			return;
@@ -201,6 +206,10 @@ impl LibraryManager {
 					"Removed {:?}, a library that was not completely created or deleted",
 					path
 				),
+				// Its owner finished it after the listing that this computer still has.
+				Err(LibraryError::IoError(e)) if e.kind() == ErrorKind::DirectoryNotEmpty => {
+					self.waiting.add(key(path).await, path);
+				}
 				Err(e) => warn!("Failed to remove the unfinished library {:?}: {}", path, e),
 			},
 			State::Library => match self.open_locked(path, lock, context.clone(), None).await {
