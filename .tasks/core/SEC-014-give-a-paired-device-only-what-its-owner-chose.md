@@ -35,5 +35,6 @@ Design: [Library access and shared editing](../../docs/design/library-access-and
 - [ ] A device that was introduced by another one gets nothing until a manager chooses
 - [ ] With the policy "off" no write from another device arrives
 - [ ] Grants and revocations give the same result in any order, repeated and after a restored backup
+- [ ] One manager alone cannot name another manager once the library had a second manager or a recovery method
 - [ ] Two managers who remove each other leave the access of everybody else as it was
 - [ ] A test lists every entry of the network and fails when one does not ask
