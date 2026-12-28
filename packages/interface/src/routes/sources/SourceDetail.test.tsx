@@ -223,8 +223,11 @@ describe('quarantined items', () => {
 		expect(row(hostile, list).textContent).toContain('Quarantined');
 		expect(row('Issue number 1', list).textContent).not.toContain('Quarantined');
 
-		// The open item, above its text, and the rows of what is related to it.
-		expect(panel().querySelector('[role="note"]')!.textContent).toBe(`Quarantined${HINT}`);
+		// The open item: with the title, outside of what scrolls, and why above the text. Then the
+		// rows of what is related to it.
+		expect(panel().querySelector('h2')!.nextElementSibling!.textContent).toBe('Quarantined');
+		expect(scrollers().inPanel.contains(panel().querySelector('h2'))).toBe(false);
+		expect(panel().querySelector('[role="note"]')!.textContent).toBe(HINT);
 		expect(row('eve', panel()).textContent).toContain('Quarantined');
 		expect(row('ana', panel()).textContent).not.toContain('Quarantined');
 
@@ -241,7 +244,8 @@ describe('quarantined items', () => {
 		await run(() => i18n.changeLanguage('pt'));
 		await settle();
 		expect(back()).toBe(`Voltar para ${hostile} (em quarentena)`);
-		expect(document.querySelector('aside [role="note"]')!.textContent).toStartWith('Em quarentenaA verificação de segurança');
+		expect(document.querySelector('aside h2')!.nextElementSibling!.textContent).toBe('Em quarentena');
+		expect(document.querySelector('aside [role="note"]')!.textContent).toStartWith('A verificação de segurança encontrou');
 		await run(() => i18n.changeLanguage('en'));
 	}, 15_000);
 

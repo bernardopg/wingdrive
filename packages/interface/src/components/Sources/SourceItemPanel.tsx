@@ -115,6 +115,8 @@ export function SourceItemPanel({
 					{item ? (
 						<>
 							<h2 className="text-ink text-base font-semibold break-words">{item.title}</h2>
+							{/* With the title, which stays in view while the text below scrolls. */}
+							{item.quarantined && <QuarantineMark />}
 							{item.subtitle && <p className="text-ink-dull mt-1 text-sm break-words">{item.subtitle}</p>}
 						</>
 					) : (
@@ -133,10 +135,9 @@ export function SourceItemPanel({
 				<div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
 					<div className="space-y-5 px-5 py-4">
 						{item.quarantined && (
-							<div role="note" className="border-status-error/30 space-y-1 rounded-lg border p-3">
-								<QuarantineMark />
-								<p className="text-ink-dull text-xs">{t("sources.quarantinedHint")}</p>
-							</div>
+							<p role="note" className="text-ink-dull border-status-error/30 rounded-lg border p-3 text-xs">
+								{t("sources.quarantinedHint")}
+							</p>
 						)}
 						<dl className="text-ink-faint grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
 							{item.date && (
