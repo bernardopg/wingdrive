@@ -21,6 +21,8 @@ use wing_core::infra::{
 	sync::{ChangeType, SharedChangeEntry, Syncable, HLC},
 };
 
+#[path = "database_migration/duplicate_files.rs"]
+mod duplicate_files;
 #[path = "database_migration/hierarchy.rs"]
 mod hierarchy;
 #[path = "database_migration/media_sync.rs"]

@@ -1842,3 +1842,118 @@ async fn test_reconciliation_removes_entries_the_owner_no_longer_has() -> anyhow
 	);
 	Ok(())
 }
+
+/// Rows of the files named `name`: UUID, notes and tag of each.
+async fn copies(
+	db: &sea_orm::DatabaseConnection,
+	name: &str,
+) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+	db.query_all_raw(Statement::from_sql_and_values(
+		DbBackend::Sqlite,
+		"SELECT e.uuid, m.notes FROM entries e LEFT JOIN user_metadata m ON m.entry_uuid = e.uuid
+		 WHERE e.name = ? ORDER BY e.uuid",
+		[name.into()],
+	))
+	.await?
+	.iter()
+	.map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
+	.collect()
+}
+
+/// INDEX-015: two devices upgrade a library that holds a file without an extension twice. In
+/// either order they end with the same entry, the one with the notes, and meanwhile a device
+/// with the new index still catches up with one that holds both rows.
+#[tokio::test]
+async fn duplicate_files_merge_on_both_devices_in_either_order() -> anyhow::Result<()> {
+	use sea_orm::{ConnectionTrait, DbBackend, Statement};
+	use sea_orm_migration::MigratorTrait;
+	use wing_core::infra::db::migration::Migrator;
+
+	const NAME: &str = "m20261229_000004_unique_files_without_extension";
+	const LIMIT: Duration = Duration::from_secs(60);
+	let migrations = Migrator::migrations();
+	let position = migrations.iter().position(|m| m.name() == NAME).unwrap();
+	let after = u32::try_from(migrations.len() - position)?;
+
+	for owner_first in [true, false] {
+		let harness = helpers::TwoDeviceHarnessBuilder::new(format!("duplicates_{owner_first}"))
+			.await?
+			.build()
+			.await?;
+		let files = tempfile::tempdir()?;
+		std::fs::write(files.path().join("Makefile"), "all:")?;
+		harness
+			.add_and_index_location_alice(files.path().to_str().unwrap(), "duplicates")
+			.await?;
+		harness.wait_for_sync(Duration::from_secs(120)).await?;
+		let alice = harness.library_alice.db().conn();
+		let bob = harness.library_bob.db().conn();
+		let bob_catches_up = || async {
+			harness
+				.library_bob
+				.sync_service()
+				.unwrap()
+				.backfill_manager()
+				.reconcile_with_peer(harness.device_alice_id)
+				.await
+		};
+
+		// Both run the version before the index, and hold the file twice. The second row has the
+		// smaller UUID, and the first one the notes.
+		let kept = copies(alice, "Makefile").await?[0].0;
+		let second = Uuid::from_u128(1);
+		for db in [alice, bob] {
+			Migrator::down(db, Some(after)).await?;
+			for statement in [
+				"INSERT INTO entries (uuid, name, kind, size, aggregate_size, child_count, file_count,
+					created_at, modified_at, indexed_at, inode, parent_id, volume_id)
+				 SELECT ?2, name, kind, size, aggregate_size, child_count, file_count, created_at,
+					modified_at, indexed_at, inode, parent_id, volume_id FROM entries WHERE uuid = ?1",
+				"INSERT INTO entry_closure (ancestor_id, descendant_id, depth)
+				 SELECT id, id, 0 FROM entries WHERE uuid = ?2 AND uuid <> ?1
+				 UNION ALL SELECT parent_id, id, 1 FROM entries WHERE uuid = ?2",
+			] {
+				db.execute_raw(Statement::from_sql_and_values(
+					DbBackend::Sqlite,
+					statement,
+					[kept.into(), second.into()],
+				))
+				.await?;
+			}
+			assert_eq!(copies(db, "Makefile").await?.len(), 2);
+		}
+		let now = wing_core::timestamp::Timestamp::now();
+		for db in [alice, bob] {
+			db.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				"INSERT INTO user_metadata (uuid, entry_uuid, notes, favorite, hidden, custom_data, created_at, updated_at)
+				 VALUES (?, ?, 'mine', 0, 0, '{}', ?, ?)",
+				[Uuid::from_u128(2).into(), kept.into(), now.into(), now.into()],
+			))
+			.await?;
+		}
+		let expected = vec![(kept, Some("mine".to_string()))];
+		let (first, last) = if owner_first {
+			(alice, bob)
+		} else {
+			(bob, alice)
+		};
+		Migrator::up(first, None).await?;
+		assert_eq!(copies(first, "Makefile").await?, expected);
+		tokio::time::timeout(LIMIT, bob_catches_up()).await??;
+		let meanwhile = copies(bob, "Makefile").await?;
+		assert_eq!(
+			meanwhile.len(),
+			1,
+			"owner first: {owner_first}, {meanwhile:?}"
+		);
+
+		Migrator::up(last, None).await?;
+		tokio::time::timeout(LIMIT, bob_catches_up()).await??;
+		assert_eq!(copies(alice, "Makefile").await?, expected);
+		assert_eq!(copies(bob, "Makefile").await?, expected);
+	}
+	Ok(())
+}

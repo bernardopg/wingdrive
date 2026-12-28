@@ -604,6 +604,25 @@ impl Model {
 			}
 		}
 
+		// The owner holds one file under a name, so another row here is an older state of it: the
+		// file was deleted and created again, or another one got its name, and the deletion of the
+		// old row only arrives after this state.
+		let same_file = match (EntryKind::from(kind), parent_id) {
+			(EntryKind::File, Some(parent_id)) => {
+				Self::other_file_named(entry_uuid, parent_id, &name, extension.as_deref(), db)
+					.await?
+			}
+			_ => None,
+		};
+		let existing = match (existing, same_file) {
+			(Some(existing), Some(other)) => {
+				crate::ops::indexing::DatabaseStorage::delete_entries_by_id(&[other.id], db)
+					.await?;
+				Some(existing)
+			}
+			(existing, other) => existing.or(other),
+		};
+
 		let now = crate::timestamp::Timestamp::now();
 		let moved = existing
 			.as_ref()
@@ -729,6 +748,34 @@ impl Model {
 		}
 
 		Ok(())
+	}
+
+	/// Another file with this name in the same folder, which the unique indexes do not allow.
+	async fn other_file_named(
+		uuid: Uuid,
+		parent_id: i32,
+		name: &str,
+		extension: Option<&str>,
+		db: &DatabaseConnection,
+	) -> Result<Option<Self>, sea_orm::DbErr> {
+		use sea_orm::Condition;
+
+		let extension = match extension {
+			Some(extension) => Column::Extension.eq(extension),
+			None => Column::Extension.is_null(),
+		};
+		Entity::find()
+			.filter(Column::ParentId.eq(parent_id))
+			.filter(Column::Name.eq(name))
+			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
+			.filter(extension)
+			.filter(
+				Condition::any()
+					.add(Column::Uuid.is_null())
+					.add(Column::Uuid.ne(uuid)),
+			)
+			.one(db)
+			.await
 	}
 
 	/// Rebuild entry_closure records for a synced entry
