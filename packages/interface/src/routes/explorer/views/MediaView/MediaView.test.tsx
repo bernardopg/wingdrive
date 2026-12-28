@@ -195,3 +195,45 @@ describe('scroll position of a folder', () => {
 		expect(scroller().scrollTop).toBe(HEADER + 3 * 125);
 	});
 });
+
+describe('live updates', () => {
+	const shown = () => [...document.querySelectorAll('[data-file-id]')].map((element) => element.getAttribute('data-file-id'));
+	const identified = (file: File, kind: File['content_kind']) =>
+		({...file, content_kind: 'unknown', content_identity: {uuid: `content-${file.id}`, kind}}) as File;
+
+	test('only a photo or a video of the open folder is added', async () => {
+		const {daemon} = await openMedia();
+		const send = async (...resources: File[]) => {
+			await act(async () => {
+				daemon.emit({ResourceChangedBatch: {resource_type: 'file', resources, metadata: null}});
+			});
+			await settle(2);
+		};
+		const before = shown();
+
+		// A change also sends the folders above it, whose size changed.
+		await send(
+			fileFixture({id: 'log', name: 'server', extension: 'log', wing_path: laptopPath('/home/server.log')}),
+			fileFixture({id: 'home', name: 'user', extension: null, kind: 'Directory', wing_path: laptopPath('/home/user')}),
+			fileFixture({id: 'open', name: 'Documents', extension: null, kind: 'Directory', wing_path: laptopPath('/home/user/Documents')}),
+			identified(photo('elsewhere', '/home/user/Trip/elsewhere.jpg'), 'image'),
+			identified(photo('text', '/home/user/Documents/text.txt', {extension: 'txt'}), 'text'),
+			// The daemon has not read this one yet, and its listing leaves it out until then.
+			photo('unread', '/home/user/Documents/unread.jpg', {content_kind: 'unknown'})
+		);
+		expect(shown()).toEqual(before);
+
+		await send(
+			identified(photo('unread', '/home/user/Documents/unread.jpg'), 'image'),
+			identified(photo('clip', '/home/user/Documents/2026/clip.mp4', {extension: 'mp4'}), 'video')
+		);
+		expect(shown()).toEqual([...before, 'unread', 'clip']);
+
+		await send(identified(photo('photo-3', '/home/user/Documents/photo-3.jpg', {name: 'edited'}), 'image'));
+		expect(shown()).toEqual([...before, 'unread', 'clip']);
+		expect(tile('photo-3')!.textContent).toContain('edited.jpg');
+
+		await send(identified(photo('unread', '/home/user/Trip/unread.jpg'), 'image'));
+		expect(shown()).toEqual([...before, 'clip']);
+	});
+});

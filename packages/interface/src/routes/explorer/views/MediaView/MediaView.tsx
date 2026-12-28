@@ -30,6 +30,12 @@ function isMediaFile(file: File): boolean {
 	return imageExts.includes(ext) || videoExts.includes(ext);
 }
 
+/** Whether `files.media_listing` lists a file: it goes by the kind the core read, not by the extension. */
+function isListedMedia(file: File): boolean {
+	const kind = file.content_identity?.kind ?? file.content_kind;
+	return kind === "image" || kind === "video";
+}
+
 export function MediaView() {
 	const {t} = useTranslation("explorer");
 	const { key: visit } = useLocation();
@@ -69,7 +75,7 @@ export function MediaView() {
 		pathScope: currentPath ?? undefined,
 		includeDescendants: true, // Recursive - show all media in subdirectories
 		enabled: !!currentPath && !usesExplorerFiles,
-		// No resourceFilter needed - the backend query already filters for media
+		resourceFilter: isListedMedia,
 	});
 
 	// The recursive listing needs an index. A folder outside every indexed

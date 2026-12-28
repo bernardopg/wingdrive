@@ -105,6 +105,7 @@ function MediaGallery({ path }: { path: WingPath }) {
 		resourceType: "file",
 		pathScope: path,
 		includeDescendants: true, // All media in subtree
+		resourceFilter: isPhotoOrVideo, // An event can carry any file of the subtree
 	});
 
 	return (
@@ -182,6 +183,10 @@ interface UseNormalizedQueryOptions<I> {
 
 	// Resource ID for single-resource queries
 	resourceId?: string;
+
+	// Whether a changed resource belongs in the result, for a query that lists
+	// one kind of resource. The daemon filters events by type and path only.
+	resourceFilter?: (resource: any) => boolean;
 }
 ```
 
@@ -275,7 +280,9 @@ Result: YES → Forward event
 
 ## Client-Side Safety Filtering
 
-Even with server-side filtering, the client applies a safety filter to batch events:
+Even with server-side filtering, the client checks each file of an event against `pathScope`, in exact and in recursive mode, and then against `resourceFilter`. A file that fails is not added, and is removed if it was listed.
+
+This is the only path filter of the web client: its `/events` stream carries every event of the daemon.
 
 ```tsx
 // Server forwards batch if ANY file matches
@@ -596,7 +603,7 @@ const { data } = useNormalizedQuery({
 
 ### Content-Addressed Files
 
-Files use Content-based `wing_path` but have Physical paths in `alternate_paths`:
+A file is placed by its own `wing_path`. `alternate_paths` also lists its copies in other folders, so the filter reads it only for a file with a Content-based `wing_path`:
 
 ```tsx
 // File structure
@@ -607,7 +614,7 @@ Files use Content-based `wing_path` but have Physical paths in `alternate_paths`
   ]
 }
 
-// Client-side filtering uses alternate_paths for path matching
+// Client-side filtering uses alternate_paths for this file
 // This enables deduplication while maintaining path filtering
 ```
 
@@ -717,7 +724,7 @@ Core logic is exported for testing:
 
 ```tsx
 import {
-	filterBatchResources, // Filter resources by pathScope
+	filterBatchResources, // Filter resources by pathScope and resourceFilter
 	updateBatchResources, // Update cache with batch
 	updateSingleResource, // Update single resource
 	deleteResource, // Remove from cache
