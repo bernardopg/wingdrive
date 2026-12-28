@@ -108,6 +108,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_sync_simple_test
 		file_sync_mirror_e2e_test
 		sync_backfill_race_test
+		sync_catch_up_test
 		folder_rename_test
 		copy_progress_test
 		config_persistence_test
@@ -145,7 +146,6 @@ if [ "$(uname -s)" = Linux ]; then
 		job_manager_test
 		library_manager_test
 		daemon_rpc_test
-		sync_catch_up_test
 		sync_resilience_test
 		sync_peer_test
 		volume_detection_test
