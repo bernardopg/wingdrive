@@ -129,7 +129,7 @@ async fn conditions(
 			)]
 		}
 		ProtectSelection::Files(files) => by_uuid(files),
-		ProtectSelection::Run(run) => by_uuid(&store::unprotected(library, *run).await?),
+		ProtectSelection::Run(run) => by_uuid(&store::unprotected(store::db(library), *run).await?),
 	})
 }
 
@@ -377,19 +377,17 @@ fn place_of(path: &Path, locations: &[LocationRoot]) -> PathBuf {
 	let Some(location) = location_of(path, locations) else {
 		return path.file_name().map(PathBuf::from).unwrap_or_default();
 	};
-	let name: String = location
-		.display_name()
-		.chars()
-		.map(|c| {
-			if c.is_control() || matches!(c, '/' | '\\' | ':') {
-				'_'
-			} else {
-				c
-			}
-		})
-		.collect();
-	let name = match name.trim() {
-		"" | "." | ".." => "_",
+	// The name of a location is free text, and the filesystem of the target is not known here.
+	// exFAT and NTFS, which external disks often have, refuse these characters, and Windows drops
+	// a dot or a space at the end.
+	let name = location.display_name().replace(
+		|c: char| {
+			c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+		},
+		"_",
+	);
+	let name = match name.trim_start().trim_end_matches(['.', ' ']) {
+		"" => "_",
 		name => name,
 	};
 	// A stored path has no `..`, but nothing may lead out of the target folder.
@@ -488,6 +486,19 @@ mod tests {
 		assert_eq!(
 			place("a/b: c", "/home/sam/Pictures/2019/beach.jpg"),
 			Path::new("a_b_ c").join(&folder)
+		);
+		assert_eq!(
+			place("Photos?", "/home/sam/Pictures/2019/beach.jpg"),
+			Path::new("Photos_").join(&folder)
+		);
+		assert_eq!(
+			place("<\"*|>. .", "/home/sam/Pictures/2019/beach.jpg"),
+			Path::new("_____").join(&folder)
+		);
+		// The name of a file is not changed, or nobody would find it.
+		assert_eq!(
+			place("Photos", "/home/sam/Pictures/what?.jpg"),
+			Path::new("Photos").join("what?.jpg")
 		);
 		for name in ["..", " ", "."] {
 			assert_eq!(

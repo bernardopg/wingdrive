@@ -57,6 +57,16 @@ use crate::{
 /// the second one has to see what the first one added to the index.
 static ONE_COPY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Waits until no run copies or cleans up. A pause or a cancel ends the wait.
+async fn turn(ctx: &JobContext<'_>) -> JobResult<tokio::sync::MutexGuard<'static, ()>> {
+	loop {
+		tokio::select! {
+			turn = ONE_COPY.lock() => return Ok(turn),
+			() = tokio::time::sleep(Duration::from_millis(100)) => ctx.check_interrupt().await?,
+		}
+	}
+}
+
 /// Makes the verified second copies of one approved run
 #[derive(Debug, Serialize, Deserialize, Job)]
 pub struct RedundancyProtectJob {
@@ -157,14 +167,15 @@ impl JobHandler for RedundancyProtectJob {
 
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
 		let library = ctx.library();
-		let run = store::run(library, self.run_id)
+		let run = store::run(store::db(library), self.run_id)
 			.await?
 			.ok_or_else(|| JobError::execution("The run is not on record anymore"))?;
-		store::set_job(library, self.run_id, ctx.id()).await?;
+		store::set_job(store::db(library), self.run_id, ctx.id()).await?;
+		store::take_over(store::db(library), self.run_id).await?;
 
 		let gone = match self.target(&ctx, Path::new(&run.target), &run.disk).await {
 			Ok(target) => {
-				delete_leftovers(library, &target).await?;
+				delete_leftovers(&ctx, &target).await?;
 				self.copy_files(&ctx, &target).await?
 			}
 			Err(reason) => Some(reason),
@@ -172,7 +183,7 @@ impl JobHandler for RedundancyProtectJob {
 		if let Some(reason) = &gone {
 			ctx.log(format!("The run stops: {reason}"));
 			store::fail_rest(
-				library,
+				store::db(library),
 				self.run_id,
 				ProtectProblem::TargetUnavailable,
 				reason,
@@ -180,10 +191,10 @@ impl JobHandler for RedundancyProtectJob {
 			.await?;
 		}
 		hold::at("finished", Path::new(&run.target)).await;
-		store::finish(library, self.run_id).await?;
+		store::finish(store::db(library), self.run_id).await?;
 
 		let id = self.run_id.to_string();
-		let counts = store::counts(library, &id).await?;
+		let counts = store::counts(store::db(library), &id).await?;
 		let failed = counts.failed;
 		ctx.log(format!(
 			"{} protected, {failed} still at risk",
@@ -194,7 +205,7 @@ impl JobHandler for RedundancyProtectJob {
 		if failed > 0 && (gone.is_some() || counts.protected == 0) {
 			let reason = match gone {
 				Some(reason) => reason,
-				None => store::failures(library, &id, 1)
+				None => store::failures(store::db(library), &id, 1)
 					.await?
 					.first()
 					.map(|first| {
@@ -254,16 +265,16 @@ impl RedundancyProtectJob {
 	async fn copy_files(&self, ctx: &JobContext<'_>, target: &Target) -> JobResult<Option<String>> {
 		let library = ctx.library();
 		let run = self.run_id.to_string();
-		let mut progress = RunProgress::new(store::counts(library, &run).await?);
+		let mut progress = RunProgress::new(store::counts(store::db(library), &run).await?);
 		let mut last = 0;
-		while let Some(row) = store::next(library, self.run_id, last).await? {
+		while let Some(row) = store::next(store::db(library), self.run_id, last).await? {
 			crate::infra::job::budget::pace(ctx).await?;
 			ctx.check_interrupt().await?;
 			last = row.id;
 			progress.start(ctx, &row);
 			match self.copy_one(ctx, target, &row, &progress).await {
 				Ok(copy) => {
-					store::protected(library, row.id, copy.as_deref()).await?;
+					store::protected(store::db(library), row.id, copy.as_deref()).await?;
 					progress.finish(&row, false);
 				}
 				Err(Stop::File(problem, detail)) => {
@@ -276,7 +287,7 @@ impl RedundancyProtectJob {
 							.map(|d| format!(" ({d})"))
 							.unwrap_or_default(),
 					));
-					store::failed(library, row.id, problem, detail).await?;
+					store::failed(store::db(library), row.id, problem, detail).await?;
 					progress.finish(&row, true);
 				}
 				Err(Stop::Target(reason)) => return Ok(Some(reason)),
@@ -297,12 +308,7 @@ impl RedundancyProtectJob {
 		row: &protect_file::Model,
 		progress: &RunProgress,
 	) -> Result<Option<PathBuf>, Stop> {
-		let _turn = loop {
-			tokio::select! {
-				turn = ONE_COPY.lock() => break turn,
-				() = tokio::time::sleep(Duration::from_millis(100)) => ctx.check_interrupt().await?,
-			}
-		};
+		let _turn = turn(ctx).await?;
 		let library = ctx.library();
 		let db = library.db().conn();
 		target.recheck(library).await.map_err(Stop::Target)?;
@@ -411,7 +417,9 @@ impl RedundancyProtectJob {
 					return Err(because(ProtectProblem::FolderTaken, folder.display()));
 				}
 				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-				Err(error) => return Err(self.write_error(library, target, error).await),
+				Err(error) => {
+					return Err(self.target_error(library, target, Step::Name, error).await)
+				}
 			}
 			match fs::create_dir(&folder).await {
 				Ok(()) => {
@@ -425,7 +433,9 @@ impl RedundancyProtectJob {
 					sync_folder(&above).await;
 				}
 				Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-				Err(error) => return Err(self.write_error(library, target, error).await),
+				Err(error) => {
+					return Err(self.target_error(library, target, Step::Name, error).await)
+				}
 			}
 		}
 		// The disk can have left between the last check and the first new folder, which is then
@@ -464,7 +474,7 @@ impl RedundancyProtectJob {
 
 		let folder = wanted.parent().unwrap_or(&target.folder);
 		let partial = folder.join(format!("{PARTIAL_PREFIX}{}", Uuid::new_v4().simple()));
-		store::copying(library, row.id, &partial).await?;
+		store::copying(store::db(library), row.id, &partial).await?;
 		hold::at("planned", &partial).await;
 
 		let volumes = match ctx.volume_manager() {
@@ -518,7 +528,9 @@ impl RedundancyProtectJob {
 									.await?;
 							}
 							Err(error) => {
-								return Err(self.write_error(library, target, error).await)
+								return Err(self
+									.target_error(library, target, Step::Name, error)
+									.await)
 							}
 						}
 					}
@@ -559,7 +571,9 @@ impl RedundancyProtectJob {
 				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
 					return Ok(Place::Free(name));
 				}
-				Err(error) => return Err(self.write_error(library, target, error).await),
+				Err(error) => {
+					return Err(self.target_error(library, target, Step::Name, error).await)
+				}
 			};
 			if !metadata.is_file() || metadata.len() != size {
 				continue;
@@ -636,20 +650,17 @@ impl RedundancyProtectJob {
 	}
 
 	/// Tells an error of the target disk from one of the file.
-	async fn write_error(&self, library: &Library, target: &Target, error: std::io::Error) -> Stop {
+	async fn target_error(
+		&self,
+		library: &Library,
+		target: &Target,
+		step: Step,
+		error: std::io::Error,
+	) -> Stop {
 		if let Err(reason) = target.recheck(library).await {
 			return Stop::Target(reason);
 		}
-		because(
-			match error.kind() {
-				std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => {
-					ProtectProblem::NoSpace
-				}
-				std::io::ErrorKind::InvalidData => ProtectProblem::VerificationFailed,
-				_ => ProtectProblem::WriteFailed,
-			},
-			error,
-		)
+		because(problem_of(&error, step), error)
 	}
 
 	/// An error of a step that reads the source and writes or reads the copy.
@@ -668,7 +679,7 @@ impl RedundancyProtectJob {
 			Ok(error) => error,
 			Err(error) => std::io::Error::other(error),
 		};
-		match self.write_error(library, target, error).await {
+		match self.target_error(library, target, Step::Data, error).await {
 			Stop::File(ProtectProblem::WriteFailed, detail) => {
 				let problem = match fs::File::open(source).await {
 					Ok(_) => ProtectProblem::WriteFailed,
@@ -762,6 +773,35 @@ async fn hash_again(library: &Library, entry: Uuid, source: &Path) {
 	}
 }
 
+/// What a step did on the target disk when it failed.
+#[derive(Clone, Copy)]
+enum Step {
+	/// It looked a name up, or gave one to a file or a folder.
+	Name,
+	/// It wrote or read bytes.
+	Data,
+}
+
+/// The problem behind an error of the target disk.
+///
+/// Every filesystem has its own rules for names. Linux answers a name that exFAT or NTFS cannot
+/// store with "invalid argument", which means something else for a write.
+fn problem_of(error: &std::io::Error, step: Step) -> ProtectProblem {
+	use std::io::ErrorKind;
+	#[cfg(unix)]
+	if matches!(step, Step::Name) && error.raw_os_error() == Some(libc::EILSEQ) {
+		return ProtectProblem::NameRefused;
+	}
+	match (error.kind(), step) {
+		(ErrorKind::InvalidFilename, _) | (ErrorKind::InvalidInput, Step::Name) => {
+			ProtectProblem::NameRefused
+		}
+		(ErrorKind::StorageFull | ErrorKind::QuotaExceeded, _) => ProtectProblem::NoSpace,
+		(ErrorKind::InvalidData, _) => ProtectProblem::VerificationFailed,
+		_ => ProtectProblem::WriteFailed,
+	}
+}
+
 /// A name for a copy.
 enum Place {
 	Free(PathBuf),
@@ -838,13 +878,19 @@ async fn delete_partial(
 			Err(error) => return Err(error.into()),
 		}
 	}
-	store::forget_partial(library, file).await?;
+	store::forget_partial(store::db(library), file).await?;
 	Ok(())
 }
 
 /// Deletes unfinished copies that earlier runs had to leave on this disk.
-async fn delete_leftovers(library: &Library, target: &Target) -> JobResult<()> {
-	for (file, partial) in store::leftovers(library).await? {
+///
+/// This run may have taken over a file that another one is copying right now. Its temporary file
+/// is on record like a leftover, so the list is read when nobody copies.
+async fn delete_leftovers(ctx: &JobContext<'_>, target: &Target) -> JobResult<()> {
+	let library = ctx.library();
+	hold::at("cleaning", &target.root).await;
+	let _turn = turn(ctx).await?;
+	for (file, partial) in store::leftovers(store::db(library)).await? {
 		let partial = PathBuf::from(partial);
 		if !partial.starts_with(&target.root) {
 			continue;
@@ -982,5 +1028,49 @@ impl RunProgress {
 			progress = progress.with_current_path(WingPath::local(&row.source));
 		}
 		ctx.progress(Progress::generic(progress));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::io::{Error, ErrorKind};
+
+	#[test]
+	fn a_refused_name_is_not_a_general_write_error() {
+		for (kind, name, data) in [
+			(
+				ErrorKind::InvalidInput,
+				ProtectProblem::NameRefused,
+				ProtectProblem::WriteFailed,
+			),
+			(
+				ErrorKind::InvalidFilename,
+				ProtectProblem::NameRefused,
+				ProtectProblem::NameRefused,
+			),
+			(
+				ErrorKind::StorageFull,
+				ProtectProblem::NoSpace,
+				ProtectProblem::NoSpace,
+			),
+			(
+				ErrorKind::PermissionDenied,
+				ProtectProblem::WriteFailed,
+				ProtectProblem::WriteFailed,
+			),
+		] {
+			assert_eq!(problem_of(&Error::from(kind), Step::Name), name, "{kind}");
+			assert_eq!(problem_of(&Error::from(kind), Step::Data), data, "{kind}");
+		}
+		// What the system calls answer.
+		#[cfg(unix)]
+		for code in [libc::EINVAL, libc::ENAMETOOLONG, libc::EILSEQ] {
+			assert_eq!(
+				problem_of(&Error::from_raw_os_error(code), Step::Name),
+				ProtectProblem::NameRefused,
+				"{code}"
+			);
+		}
 	}
 }

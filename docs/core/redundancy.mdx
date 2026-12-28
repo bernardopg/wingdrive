@@ -99,7 +99,7 @@ The content hash of a large file covers [samples of it](/docs/core/indexing), no
 
 ## Protect files with a second copy
 
-WingDrive copies files that exist only once to another disk. You see a preview first, then a job makes the copies. Open **Redundancy > Copy to another disk**, or start from the list of at-risk files to protect one volume or the files you selected. On the command line:
+WingDrive copies files that exist only once to another disk. You see a preview first, then a job makes the copies. Open **Redundancy > Copy to another disk**, or start from the list of at-risk files to protect one volume or the files you selected. A selection of more than 20 files is kept only while the app runs. After a restart the page says that it is gone, and never takes every file instead. On the command line:
 
 ```bash
 wing redundancy protect --to /mnt/backup --dry-run
@@ -141,7 +141,7 @@ The source must be on this device too. A file of a paired device is reported as 
 
 The preview reads the index and does not open the files, so it answers quickly for a slow disk with many files. `redundancy.protect` needs the digest and refuses to start when the plan is another one by then. Nothing is copied that nobody saw.
 
-A copy keeps its folders. `2019/beach.jpg` of the location Photos goes to `Photos/2019/beach.jpg` below the folder you chose. People find it there, and files with the same name do not meet. A file that the indexing rules of the destination exclude is left out, because its copy would not count.
+A copy keeps its folders. `2019/beach.jpg` of the location Photos goes to `Photos/2019/beach.jpg` below the folder you chose. People find it there, and files with the same name do not meet. The name of a location is free text, so characters in it that exFAT or NTFS refuse become `_`. The names of files and folders stay as they are, because a changed one is hard to find. A file that the indexing rules of the destination exclude is left out, because its copy would not count.
 
 ### When something changes
 
@@ -155,6 +155,7 @@ The job looks at each file and at both disks again right before the copy:
 | The destination disk left, or another disk is at its place | The run ends, and every file without a copy gets `TargetUnavailable` |
 | The destination disk is full, or less than the reserve is free | `NoSpace` for this file. A smaller one can still fit |
 | The name is taken by a file with equal bytes | That file is the copy. It is indexed and not written again |
+| The destination disk cannot store the name of the file or of a folder | `NameRefused` for this file. exFAT and NTFS refuse `?`, `:` and some others, and most filesystems refuse a name of more than 255 bytes |
 | The name is taken by anything else | The copy gets a new name, such as `beach (1).jpg` |
 
 On Unix the job notices a change by the size, the time, the inode and the change time, which a program cannot set back. Windows has only the first two.
@@ -182,7 +183,11 @@ The state of each file is a row in `jobs.db`: waiting, copying with the temporar
 
 A run that was active continues after a restart. A paused one waits for you. If the destination disk is not there when the run continues, the run ends and its files keep the reason.
 
-A file without a verified copy stays `AtRisk`, and the run lists it with the reason. **Try again** opens a new preview of those files with the same folder. A temporary file on a disk that left is deleted by the next run to that disk. Runs stay on record for 30 days.
+A file without a verified copy stays `AtRisk`, and the run lists it with the reason. **Try again** opens a new preview of those files with the same folder. The new run takes the files over when its job starts, and the earlier one does not list them anymore. If the job cannot start, they stay where they were.
+
+Some temporary files cannot be deleted at once: the disk left, or the computer lost power and you cancelled the run afterwards. Their names stay on record, and the next run to that disk deletes them before it copies. It waits until no other run is copying, because a file that it took over can still be written to.
+
+Runs stay on record for 30 days. One stays longer while its job can continue, or while it knows a temporary file on a disk that did not come back yet.
 
 ### Why it is not a file copy job
 

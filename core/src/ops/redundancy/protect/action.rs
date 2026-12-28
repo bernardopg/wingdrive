@@ -82,7 +82,8 @@ impl LibraryAction for ProtectAction {
 			});
 		}
 		let database = |error: sea_orm::DbErr| ActionError::Internal(error.to_string());
-		let run_id = store::create(&library, target, &plan)
+		let jobs = store::db(&library);
+		let run_id = store::create(jobs, &target.folder, &target.disk, &plan.files)
 			.await
 			.map_err(database)?;
 		let job = match library
@@ -92,12 +93,12 @@ impl LibraryAction for ProtectAction {
 		{
 			Ok(job) => job,
 			Err(error) => {
-				store::discard(&library, run_id).await.map_err(database)?;
+				store::discard(jobs, run_id).await.map_err(database)?;
 				return Err(ActionError::Job(error));
 			}
 		};
 		// The job does the same when it starts. Until then a client can already ask for the run.
-		store::set_job(&library, run_id, job.id)
+		store::set_job(jobs, run_id, job.id)
 			.await
 			.map_err(database)?;
 		Ok(ProtectOutput {

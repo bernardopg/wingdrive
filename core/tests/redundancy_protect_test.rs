@@ -342,8 +342,8 @@ impl Lab {
 		}
 	}
 
-	/// Names of the files with a status.
-	async fn files(&self, status: &str) -> Result<Vec<String>> {
+	/// The files with a status, as the list of the interface gets them.
+	async fn list(&self, status: &str) -> Result<Vec<Value>> {
 		let page = self
 			.rpc(
 				"query:search.files",
@@ -355,7 +355,12 @@ impl Lab {
 				}),
 			)
 			.await?;
-		let files = page["files"].as_array().context("files")?;
+		Ok(page["files"].as_array().context("files")?.clone())
+	}
+
+	/// Names of the files with a status.
+	async fn files(&self, status: &str) -> Result<Vec<String>> {
+		let files = self.list(status).await?;
 		Ok(files
 			.iter()
 			.map(|file| {
@@ -474,6 +479,37 @@ impl Lab {
 		Ok(())
 	}
 
+	/// Pauses a run whose job is held at a step, which it leaves with that.
+	///
+	/// The pause returns when the job stopped, so it needs the release first.
+	async fn pause(&self, started: &Value, step: &str) -> Result<()> {
+		let pause = self.rpc(
+			"action:jobs.pause.input",
+			json!({ "job_id": started["job_id"] }),
+		);
+		let release = async {
+			eventually("the job is asked to pause", async || {
+				let list = self
+					.rpc("query:jobs.list", json!({ "status": null }))
+					.await
+					.unwrap();
+				let jobs = list["jobs"].as_array().unwrap();
+				jobs.iter()
+					.any(|item| item["id"] == started["job_id"] && item["status"] == "paused")
+			})
+			.await;
+			self.release(step)
+		};
+		let (paused, released) = tokio::join!(pause, release);
+		paused?;
+		released?;
+		eventually("the job is paused", async || {
+			self.run(started).await.unwrap()["job_status"] == "paused"
+		})
+		.await;
+		Ok(())
+	}
+
 	/// The only failure of a run, as `(problem, path)`.
 	fn failure(run: &Value) -> (&str, &str) {
 		assert_eq!(run["failed_count"], 1, "{run}");
@@ -557,6 +593,19 @@ async fn a_preview_and_a_run_protect_what_is_on_one_disk() -> Result<()> {
 		assert!(refused.contains("target"), "{refused}");
 	}
 
+	// The interface sends the ids of the list that it shows.
+	let listed = lab.list("AtRisk").await?;
+	let chosen = listed.iter().find(|file| file["name"] == "notes").unwrap();
+	let selected = lab
+		.preview(json!({ "Files": [chosen["id"]] }), &backup)
+		.await?;
+	assert_eq!(selected["file_count"], 1, "{selected}");
+	assert_eq!(selected["files"][0]["file_id"], chosen["id"]);
+	assert_eq!(
+		selected["files"][0]["source"],
+		json!(lab.path("a", "photos/notes.txt"))
+	);
+
 	// One copy for each content, and the preview writes nothing.
 	let preview = lab.preview(risk.clone(), &backup).await?;
 	assert_eq!(preview["can_start"], true, "{preview}");
@@ -612,7 +661,8 @@ async fn a_preview_and_a_run_protect_what_is_on_one_disk() -> Result<()> {
 	let summary = lab.rpc("query:redundancy.summary", json!({})).await?;
 	assert_eq!(summary["library_totals"]["at_risk_file_count"], 0);
 
-	// There is nothing left to do, and asking again says why.
+	// There is nothing left to do, and asking again says why. The selection is by the id that the
+	// list of the interface has.
 	let again = lab
 		.preview(
 			json!({ "Files": [preview["files"][0]["file_id"]] }),
@@ -875,27 +925,7 @@ async fn a_paused_run_continues_with_one_copy() -> Result<()> {
 	let started = lab.begin(json!("AtRisk")).await?;
 	lab.held("planned").await;
 	let job = json!({ "job_id": started["job_id"] });
-	let status = async || lab.run(&started).await.unwrap()["job_status"].clone();
-
-	// The pause returns when the job stopped, so it needs the release first.
-	let pause = lab.rpc("action:jobs.pause.input", job.clone());
-	let release = async {
-		eventually("the job is asked to pause", async || {
-			let list = lab
-				.rpc("query:jobs.list", json!({ "status": null }))
-				.await
-				.unwrap();
-			let jobs = list["jobs"].as_array().unwrap();
-			jobs.iter()
-				.any(|item| item["id"] == started["job_id"] && item["status"] == "paused")
-		})
-		.await;
-		lab.release("planned")
-	};
-	let (paused, released) = tokio::join!(pause, release);
-	paused?;
-	released?;
-	eventually("the job is paused", async || status().await == "paused").await;
+	lab.pause(&started, "planned").await?;
 	eventually("the unfinished copy is gone", async || {
 		lab.disks["b"].files().is_empty()
 	})
@@ -1051,5 +1081,89 @@ async fn links_and_mounts_cannot_lead_a_copy_to_another_place() -> Result<()> {
 	root_command(&["umount", arg(&nested)])?;
 	assert_eq!(preview?["problem"], "OtherDisk");
 	assert_eq!(lab.files("AtRisk").await?, ["photo.jpg"]);
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_second_run_does_not_touch_what_the_first_one_writes() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let photo = content(20, 200_000);
+	let lab = Lab::new(&[("photo.jpg", &photo)]).await?;
+	lab.hold("written")?;
+	let first = lab.begin(json!("AtRisk")).await?;
+	let partial = lab.held("written").await;
+
+	// The second run takes the file over and cleans up before it copies.
+	lab.hold("cleaning")?;
+	let second = lab.begin(json!("AtRisk")).await?;
+	lab.held("cleaning").await;
+	// The pause ends only when the job is past the point where it would delete the file, or
+	// waits for its turn there.
+	lab.pause(&second, "cleaning").await?;
+	assert!(partial.exists(), "the first run still writes this file");
+
+	lab.release("written")?;
+	let run = lab.end(&first).await?;
+	assert_eq!(run["job_status"], "completed", "{run}");
+	assert_eq!(run["protected_count"], 1, "{run}");
+	let job = json!({ "job_id": second["job_id"] });
+	lab.rpc("action:jobs.resume.input", job).await?;
+	assert_eq!(lab.end(&second).await?["protected_count"], 1);
+	lab.assert_one_copy(&photo, "after both runs");
+	Ok(())
+}
+
+#[tokio::test]
+async fn the_unfinished_copy_of_a_cancelled_run_goes_with_the_next_one() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let video = content(21, 300_000);
+	let mut lab = Lab::new(&[("video.mp4", &video)]).await?;
+	lab.hold("written")?;
+	let started = lab.begin(json!("AtRisk")).await?;
+	lab.held("written").await;
+	lab.kill();
+	lab.release("written")?;
+	// The power went while the person paused the job, so it does not continue by itself.
+	let url = format!(
+		"sqlite://{}?mode=rw",
+		lab.database.with_file_name("jobs.db").display()
+	);
+	let db = sea_orm::Database::connect(url).await?;
+	db.execute_unprepared("UPDATE jobs SET status = 'paused' WHERE name = 'redundancy_protect'")
+		.await?;
+	db.close().await?;
+	lab.start().await?;
+	assert_eq!(lab.run(&started).await?["job_status"], "paused");
+	let job = json!({ "job_id": started["job_id"] });
+	lab.rpc("action:jobs.cancel.input", job).await?;
+	assert_eq!(lab.disks["b"].unfinished().len(), 1);
+
+	let next = lab.begin(json!("AtRisk")).await?;
+	assert_eq!(lab.end(&next).await?["protected_count"], 1);
+	lab.assert_one_copy(&video, "after the next run");
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_name_that_the_target_cannot_store_is_the_reason() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	// The longest name that ext4 stores. It is taken, and `name (1).jpg` is too long.
+	let name = format!("{}.jpg", "a".repeat(251));
+	let lab = Lab::new(&[(&name, b"mine"), ("next.txt", b"goes on")]).await?;
+	let taken = lab.write("b", &format!("Photos/{name}"), b"somebody else")?;
+	let started = lab.begin(json!("AtRisk")).await?;
+	let run = lab.end(&started).await?;
+	let (problem, path) = Lab::failure(&run);
+	assert_eq!(problem, "NameRefused", "{run}");
+	assert!(path.ends_with(&name));
+	assert_eq!(run["protected_count"], 1, "the other file is not affected");
+	assert_eq!(std::fs::read(&taken)?, b"somebody else");
+	assert_eq!(lab.disks["b"].unfinished(), [] as [PathBuf; 0]);
 	Ok(())
 }

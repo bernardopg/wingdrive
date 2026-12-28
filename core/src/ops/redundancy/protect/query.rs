@@ -186,7 +186,7 @@ impl LibraryQuery for ProtectRunsQuery {
 		let library = library_of(&context, &session).await?;
 		let limit = u64::from(self.input.limit.unwrap_or(10).min(100));
 		Ok(ProtectRunsOutput {
-			runs: store::runs(&library, self.input.run_id, limit).await?,
+			runs: store::runs(store::db(&library), self.input.run_id, limit).await?,
 		})
 	}
 }

@@ -42,6 +42,8 @@ pub enum ProtectProblem {
 	TargetUnavailable,
 	/// A file or a link has the name of a folder that the copy needs
 	FolderTaken,
+	/// The target disk cannot store the name of the file or of a folder above it
+	NameRefused,
 	/// The target disk did not accept the copy
 	WriteFailed,
 	/// What was read back from the target disk is not what was written. The copy was deleted
@@ -69,6 +71,7 @@ impl ProtectProblem {
 			Self::NoSpace => "not enough free space on the target disk",
 			Self::TargetUnavailable => "the target disk is not connected",
 			Self::FolderTaken => "something else has the name of a folder it needs",
+			Self::NameRefused => "the target disk does not accept this name",
 			Self::WriteFailed => "the target disk did not accept the copy",
 			Self::VerificationFailed => "the copy did not match the file and was deleted",
 			Self::NotIndexed => "copied and verified, but not in the index yet",
