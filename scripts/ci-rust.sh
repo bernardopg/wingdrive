@@ -178,6 +178,7 @@ if [ "$(uname -s)" = Linux ]; then
 		file_transfer_with_restart_test
 		sync_setup_test
 		transitive_sync_backfill_test
+		library_access_test
 	)
 fi
 
