@@ -4502,6 +4502,8 @@ export type ResetDataOutput = {
 	success: boolean,
 	/**  Message describing the result */
 	message: string,
+	/**  Names of the libraries that another WingDrive has open. They were not deleted */
+	kept_libraries?: string[],
 };
 
 /**  Metadata for resource cache updates */
