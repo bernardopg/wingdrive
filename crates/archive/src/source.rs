@@ -7,7 +7,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 
 use crate::db::SourceDb;
 use crate::error::{Error, Result};
-use crate::schema::codegen::{generate_ddl, search_ddl};
+use crate::schema::codegen::{generate_ddl, screening_ddl, search_ddl};
 use crate::schema::migration::{diff_schemas, MigrationResult};
 use crate::schema::DataTypeSchema;
 
@@ -112,6 +112,12 @@ impl SourceManager {
 		Ok(SourceDb::new(pool, schema))
 	}
 
+	/// The items a source holds, see [`SourceDb::item_count`]. Does not upgrade the source, which
+	/// could keep a library with large sources from opening.
+	pub(crate) async fn item_count(&self, source_id: &str) -> Result<i64> {
+		self.open_as_stored(source_id).await?.item_count().await
+	}
+
 	/// Open a source database with migration check.
 	pub async fn open_with_migration(
 		&self,
@@ -141,8 +147,10 @@ impl SourceManager {
 					// Regenerate full DDL — SQLite doesn't support CREATE TABLE IF NOT EXISTS
 					// for adding new tables, so we run the full DDL and let it no-op for existing tables
 					// The search indexes are left out: created here they would be empty, and
-					// look complete to the check below.
-					let later = search_ddl(current_schema);
+					// look complete to the check below. The screening ones need a column that is
+					// added below to sources that lack it.
+					let mut later = search_ddl(current_schema);
+					later.extend(screening_ddl(current_schema).into_iter().map(|o| o.sql));
 					let ddl = generate_ddl(current_schema);
 					for sql in ddl.iter().filter(|sql| !later.contains(sql)) {
 						sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))

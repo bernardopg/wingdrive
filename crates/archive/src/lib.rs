@@ -11,8 +11,9 @@
 //! - **Hybrid search** — Combines full-text search (SQLite FTS5) with semantic
 //!   vector search (LanceDB + FastEmbed) merged via Reciprocal Rank Fusion.
 //!
-//! - **Safety screening** — Prompt Guard 2 classifies indexed text for injection
-//!   attacks before it enters the search index.
+//! - **Safety screening** — A classifier reads the text of every record that the app can
+//!   open, before it enters the search index. The classifier is still a stub that finds
+//!   everything safe (see [`safety`]).
 //!
 //! - **Schema-driven sources** — Each data source has its own SQLite database,
 //!   vector index, and TOML schema. Sources are portable.
@@ -56,6 +57,6 @@ pub use engine::{Engine, EngineConfig};
 pub use error::{Error, Result};
 pub use registry::{DataTypeInfo, NewSource, Registry, SourceInfo, SyncPhase, SyncProgress};
 pub use related::{RelatedGroup, RelationDirection};
-pub use safety::{SafetyMode, SafetyPolicy, SafetyVerdict, TrustTier};
+pub use safety::{SafetyMode, SafetyPolicy, SafetyVerdict, Screener, TrustTier};
 pub use schema::{DataTypeSchema, FieldType, ModelDef};
 pub use search::{SearchFilter, SearchOutcome, SearchResult, SearchedSource};

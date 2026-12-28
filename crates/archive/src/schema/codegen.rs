@@ -111,7 +111,10 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 		statements.push(sql);
 	}
 
-	statements.extend(relation_ddl(schema).into_iter().map(|object| object.sql));
+	let objects = relation_ddl(schema)
+		.into_iter()
+		.chain(screening_ddl(schema));
+	statements.extend(objects.map(|object| object.sql));
 	statements.extend(search_ddl(schema));
 
 	statements.push(
@@ -138,7 +141,7 @@ pub fn generate_ddl(schema: &DataTypeSchema) -> Vec<String> {
 /// The ids of deleted records that others may still name as their parent.
 pub const DELETED_PARENTS: &str = "_deleted_parents";
 
-/// A table or index that relations need, and the statement that creates it.
+/// A table or index that relations or the screening need, and the statement that creates it.
 pub struct SchemaObject {
 	pub name: String,
 	pub sql: String,
@@ -204,6 +207,25 @@ pub const PREFIX_INDEX: &str = "search_prefix";
 
 /// Finds the records that wait for screening without reading every record's text.
 pub const VERDICT_INDEX: &str = "search_verdict";
+
+/// What [`VERDICT_INDEX`] does, for the models that search does not index: their records are
+/// screened too, because the app opens them.
+pub fn screening_ddl(schema: &DataTypeSchema) -> Vec<SchemaObject> {
+	schema
+		.models
+		.keys()
+		.filter(|model| {
+			**model != schema.search.primary_model || schema.search.indexed_fields().is_empty()
+		})
+		.map(|model| {
+			let table = pluralize(model);
+			let name = format!("verdict_{table}");
+			let sql =
+				format!("CREATE INDEX IF NOT EXISTS \"{name}\" ON \"{table}\"(_safety_verdict)");
+			SchemaObject { name, sql }
+		})
+		.collect()
+}
 
 /// The statements that create both full-text indexes of the primary model, their triggers and the
 /// index on the screening verdict; none when the schema names no search field.

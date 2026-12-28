@@ -7,8 +7,8 @@ use sqlx::{Connection, SqliteConnection};
 
 use crate::error::{Error, Result};
 use crate::schema::codegen::{
-	relation_ddl, search_ddl, unbounded_update_trigger, DELETED_PARENTS, PREFIX_INDEX, STEM_INDEX,
-	VERDICT_INDEX,
+	relation_ddl, screening_ddl, search_ddl, unbounded_update_trigger, DELETED_PARENTS,
+	PREFIX_INDEX, STEM_INDEX, VERDICT_INDEX,
 };
 use crate::schema::{DataTypeSchema, Junction};
 use crate::search::rank::{fts5_rarity, SourceMatches};
@@ -56,9 +56,18 @@ pub struct ItemRow {
 	pub subtitle: Option<String>,
 	/// The value of the model's date field, as stored; `None` when it has none.
 	pub date: Option<String>,
+	/// What the safety screening decided about the record's text: `unscreened`, `safe`,
+	/// `flagged` or `quarantined`.
+	pub safety_verdict: Option<String>,
 }
 
 impl ItemRow {
+	/// Whether the screening found the text dangerous. Such a record is never searchable, and
+	/// whoever shows it says so.
+	pub fn is_quarantined(&self) -> bool {
+		self.safety_verdict.as_deref() == Some("quarantined")
+	}
+
 	/// A record without a title takes the start of its text, or its id in the service, so that
 	/// no row is blank.
 	pub(crate) fn titled(mut self) -> Self {
@@ -157,7 +166,8 @@ impl SourceDb {
 
 	/// Add the relation columns, junction tables and indexes that `schema` declares and the
 	/// database lacks: an adapter update may add a relation to a model that exists, and sources
-	/// of earlier versions have no index on theirs.
+	/// of earlier versions have no index on theirs, nor one that finds the records of the other
+	/// models that wait for screening.
 	pub(crate) async fn ensure_relations(&self, schema: &DataTypeSchema) -> Result<()> {
 		let known: HashSet<(String, Option<String>)> =
 			sqlx::query_as::<_, (String, Option<String>)>(
@@ -183,7 +193,10 @@ impl SourceDb {
 				.await?;
 			}
 		}
-		for object in relation_ddl(schema) {
+		for object in relation_ddl(schema)
+			.into_iter()
+			.chain(screening_ddl(schema))
+		{
 			if !known.iter().any(|(name, _)| *name == object.name) {
 				sqlx::query(sqlx::AssertSqlSafe(object.sql))
 					.execute(&self.pool)
@@ -365,7 +378,8 @@ impl SourceDb {
 
 	/// Insert or update a record by external ID, and return its id in this source.
 	///
-	/// A field that `fields` leaves out keeps its value.
+	/// A field that `fields` leaves out keeps its value. A parent named as `null` is no parent:
+	/// the record is stored without one, and an update takes it away from the one it had.
 	///
 	/// A record that is the same as the stored one is not written again. One whose text changed
 	/// waits for the safety screening like a new one, so that nobody can have a harmless text
@@ -409,15 +423,7 @@ impl SourceDb {
 		for (column, parent) in &parents {
 			let id = match fields_map.get(column) {
 				None => continue,
-				Some(serde_json::Value::Null)
-					if self.schema.models[model]
-						.relations
-						.self_referential
-						.as_ref()
-						== Some(column) =>
-				{
-					continue
-				}
+				Some(serde_json::Value::Null) => None,
 				Some(serde_json::Value::String(external_id)) => {
 					Some(self.resolve_parent(conn, parent, external_id).await?)
 				}
@@ -692,6 +698,12 @@ impl SourceDb {
 		Ok(row.0)
 	}
 
+	/// Records of the primary model, the ones [`Self::list_items`] lists. Records of the other
+	/// models, such as comments, are not items of their own and are not counted.
+	pub async fn item_count(&self) -> Result<i64> {
+		self.count(&self.schema.search.primary_model).await
+	}
+
 	/// Every record of a model, with its declared fields as text, ordered by external ID.
 	///
 	/// Values come back as stored: the database keeps each field as the text an adapter's
@@ -830,6 +842,15 @@ impl SourceDb {
 			.collect())
 	}
 
+	/// Records of every model that the safety screening has not read.
+	pub async fn unscreened_count(&self) -> Result<u64> {
+		let mut total = 0;
+		for model in self.schema.models.keys() {
+			total += self.unscreened_of(model).await?;
+		}
+		Ok(total as u64)
+	}
+
 	async fn unscreened_of(&self, model: &str) -> Result<i64> {
 		let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"SELECT COUNT(*) FROM \"{}\" WHERE {UNSCREENED}",
@@ -914,7 +935,7 @@ impl SourceDb {
 		};
 		format!(
 			"t.\"id\" AS id, t.\"external_id\" AS external_id, COALESCE({}, '') AS title, \
-			 {} AS preview, {} AS subtitle, {} AS date",
+			 {} AS preview, {} AS subtitle, {} AS date, t._safety_verdict AS safety_verdict",
 			text(shown.title, cut.map(|(title, _)| title)),
 			text(shown.preview, cut.map(|(_, preview)| preview)),
 			text(shown.subtitle, None),

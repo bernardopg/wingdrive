@@ -20,7 +20,8 @@ pub struct SourceInfo {
 	pub data_type: String,
 	pub adapter_id: String,
 	pub config: serde_json::Value,
-	/// Follows an import while it runs.
+	/// Records of the source's primary model, the ones its list shows. It follows an import
+	/// while it runs.
 	pub item_count: i64,
 	/// When the last sync that finished without an error ended.
 	pub last_synced: Option<String>,
@@ -207,6 +208,23 @@ impl Registry {
 		.await?;
 
 		self.get_source(&id).await
+	}
+
+	/// Whether item counts may still be those of 3.20 and earlier, which added the records of
+	/// every model.
+	pub(crate) async fn counts_every_model(&self) -> Result<bool> {
+		let (version,): (i64,) = sqlx::query_as("PRAGMA user_version")
+			.fetch_one(&self.pool)
+			.await?;
+		Ok(version < 2)
+	}
+
+	/// Records that every item count is the one of the primary model.
+	pub(crate) async fn counted_items(&self) -> Result<()> {
+		sqlx::query("PRAGMA user_version = 2")
+			.execute(&self.pool)
+			.await?;
+		Ok(())
 	}
 
 	/// Store how many items a source holds.

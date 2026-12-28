@@ -13,7 +13,7 @@ use crate::adapter::{Adapter, AdapterRegistry, SyncReport};
 use crate::embed::EmbeddingModel;
 use crate::error::{Error, Result};
 use crate::registry::{NewSource, Registry, SourceInfo, SyncPhase, SyncProgress};
-use crate::safety::{SafetyModel, SafetyPolicy, TrustTier, SAFETY_MODEL_VERSION};
+use crate::safety::{SafetyModel, SafetyPolicy, Screener, TrustTier};
 use crate::search::router::SearchRouter;
 use crate::search::{SearchFilter, SearchOutcome};
 use crate::source::SourceManager;
@@ -38,7 +38,7 @@ pub struct Engine {
 	adapters: AdapterRegistry,
 	search: SearchRouter,
 	embedding: Arc<EmbeddingModel>,
-	safety: Option<Arc<SafetyModel>>,
+	safety: Option<Arc<dyn Screener>>,
 	/// How far each running sync is, by source.
 	running: Arc<Mutex<HashMap<String, SyncProgress>>>,
 	/// One lock for each source, held by whoever writes to it: a verdict must be stored for the
@@ -105,9 +105,9 @@ impl Engine {
 		// Initialize safety screening model (optional — non-fatal if it fails)
 		let models_dir = data_dir.join("models");
 		std::fs::create_dir_all(&models_dir)?;
-		let safety: Option<Arc<SafetyModel>> = match SafetyModel::new(&models_dir) {
+		let safety: Option<Arc<dyn Screener>> = match SafetyModel::new(&models_dir) {
 			Ok(model) => {
-				tracing::info!("safety screening model loaded");
+				tracing::info!(version = model.version(), "safety screening model loaded");
 				Some(Arc::new(model))
 			}
 			Err(e) => {
@@ -137,7 +137,32 @@ impl Engine {
 			writing: Mutex::default(),
 		};
 		engine.fail_interrupted_syncs().await?;
+		engine.count_items_again().await?;
 		Ok(engine)
+	}
+
+	/// Use `screener` instead of the built-in safety screening.
+	pub fn with_screener(mut self, screener: Arc<dyn Screener>) -> Self {
+		self.safety = Some(screener);
+		self
+	}
+
+	/// Replaces, once, the item counts of 3.20 and earlier: they added comments and other
+	/// records that the source's list does not show.
+	async fn count_items_again(&self) -> Result<()> {
+		if !self.registry.counts_every_model().await? {
+			return Ok(());
+		}
+		for source in self.registry.list_sources().await? {
+			match self.sources.item_count(&source.id).await {
+				Ok(count) => self.registry.set_item_count(&source.id, count).await?,
+				// Its next sync counts it.
+				Err(e) => {
+					tracing::warn!(source_id = %source.id, error = %e, "cannot count the source's items")
+				}
+			}
+		}
+		self.registry.counted_items().await
 	}
 
 	/// The lock of a source, see [`Self::writing`].
@@ -177,8 +202,8 @@ impl Engine {
 	/// Mark a source's last sync as failed and count what it holds. `last_synced` keeps the time
 	/// of the last sync that finished.
 	async fn record_failed_sync(&self, source_id: &str) -> Result<()> {
-		let count = match self.sources.open(source_id).await {
-			Ok(db) => Self::count_records(&db).await.ok(),
+		let count = match self.sources.item_count(source_id).await {
+			Ok(count) => Some(count),
 			Err(e) => {
 				tracing::warn!(source_id, error = %e, "cannot count the source's items");
 				None
@@ -187,14 +212,6 @@ impl Engine {
 		self.registry
 			.update_source_status(source_id, "error", count, None)
 			.await
-	}
-
-	async fn count_records(db: &crate::db::SourceDb) -> Result<i64> {
-		let mut total = 0;
-		for model_name in db.schema().models.keys() {
-			total += db.count(model_name).await?;
-		}
-		Ok(total)
 	}
 
 	/// Load all script adapters from the adapters directory.
@@ -465,7 +482,7 @@ impl Engine {
 		}
 
 		if report.error.is_none() {
-			let total_count = Self::count_records(&db).await?;
+			let total_count = db.item_count().await?;
 			let now = wing_time::now_rfc3339();
 			self.registry
 				.update_source_status(source_id, "idle", Some(total_count), Some(&now))
@@ -491,7 +508,7 @@ impl Engine {
 				report = &mut sync => return report,
 				_ = tick.tick() => {
 					// Best effort: the sync counts again when it ends.
-					match Self::count_records(db).await {
+					match db.item_count().await {
 						Ok(items) => {
 							running.set(SyncPhase::Importing, items as u64, None);
 							self.registry.set_item_count(&running.source_id, items).await?;
@@ -503,14 +520,38 @@ impl Engine {
 		}
 	}
 
-	/// Screen the items that have no verdict yet.
+	/// Screens the records that syncs stored without a verdict, and returns how many: those of
+	/// models that earlier versions did not screen, and those of a sync that failed or was cut
+	/// short. No adapter runs. A source that is syncing is left to its sync.
+	pub async fn screen_pending(&self) -> Result<usize> {
+		let mut screened = 0;
+		for source in self.registry.list_sources().await? {
+			let lock = self.write_lock(&source.id);
+			let Ok(_turn) = lock.try_lock() else {
+				continue;
+			};
+			let result = async {
+				let db = self.open_registered(&source.id).await?;
+				self.screen_new_records(&source, &db, None).await
+			};
+			match result.await {
+				Ok(count) => screened += count,
+				Err(e) => {
+					tracing::warn!(source_id = %source.id, error = %e, "stored records not screened")
+				}
+			}
+		}
+		Ok(screened)
+	}
+
+	/// Screen the records of every model that have no verdict yet.
 	async fn screen_new_records(
 		&self,
 		source: &SourceInfo,
 		db: &crate::db::SourceDb,
 		running: Option<&Running>,
 	) -> Result<usize> {
-		let total = db.pending_count().await? as u64;
+		let total = db.unscreened_count().await?;
 		if total == 0 {
 			return Ok(0);
 		}
@@ -529,7 +570,7 @@ impl Engine {
 		};
 		let mut screened = 0;
 		let mut writer = db.writer().await?;
-		for model in [&db.schema().search.primary_model] {
+		for model in db.schema().models.keys() {
 			loop {
 				if let Some(running) = running {
 					let done = (screened as u64).min(total);
@@ -537,7 +578,7 @@ impl Engine {
 				}
 				let count = match (unread, &self.safety) {
 					(None, Some(screener)) => {
-						Self::screen_batch(screener, &policy, source, &mut writer, model).await?
+						Self::screen_batch(&**screener, &policy, source, &mut writer, model).await?
 					}
 					(version, _) => {
 						let version = version.unwrap_or("none");
@@ -556,7 +597,7 @@ impl Engine {
 
 	/// Reads the next records of `model` that wait and stores their verdicts.
 	async fn screen_batch(
-		screener: &SafetyModel,
+		screener: &dyn Screener,
 		policy: &SafetyPolicy,
 		source: &SourceInfo,
 		writer: &mut crate::writer::SourceWriter<'_>,
@@ -582,7 +623,7 @@ impl Engine {
 				id: &record.id,
 				score: verdict.score,
 				verdict: verdict.verdict_string(policy.quarantine_threshold, policy.flag_threshold),
-				version: SAFETY_MODEL_VERSION,
+				version: screener.version(),
 			})
 			.collect();
 		for record in &screened {
