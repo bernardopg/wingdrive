@@ -243,6 +243,7 @@ non_linux_lib_tests=(
 	ops::files::create_entry
 	domain::content_identity::tests
 	library::lock::tests
+	library::folder::tests
 	recipe::
 )
 

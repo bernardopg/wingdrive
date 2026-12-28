@@ -762,3 +762,356 @@ async fn without_file_locks_a_second_daemon_is_still_refused() {
 	third.terminate();
 	assert!(!lock.exists());
 }
+
+/// Logs every try of a daemon to open a library that another one has.
+fn with_library_log(command: &mut Command) {
+	command.env("RUST_LOG", "info,wing_core::library=debug");
+}
+
+/// Waits for what the other process does on its own time.
+async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(60);
+	while !check().await {
+		assert!(Instant::now() < deadline, "{what}");
+		tokio::time::sleep(Duration::from_millis(50)).await;
+	}
+}
+
+impl Daemon {
+	fn log(&self) -> String {
+		std::fs::read_to_string(self.root.join("output.log")).unwrap()
+	}
+
+	/// How often the log mentions `text`, in lines that a user gets.
+	fn messages(&self, text: &str) -> usize {
+		self.log()
+			.lines()
+			.filter(|line| line.contains(text) && !line.contains("DEBUG"))
+			.count()
+	}
+}
+
+impl Client {
+	/// The libraries this daemon opens from now on, and those of the last seconds.
+	fn opened(&self) -> tokio::sync::mpsc::UnboundedReceiver<wing_core::infra::event::Event> {
+		let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+		let client = self.0.clone();
+		tokio::spawn(async move {
+			let subscribe = DaemonRequest::Subscribe {
+				event_types: vec!["LibraryOpened".into()],
+				filter: None,
+			};
+			let _ = client.stream(&subscribe, sender).await;
+		});
+		receiver
+	}
+
+	async fn create(&self, name: &str) -> Result<(PathBuf, Uuid), String> {
+		let created = self
+			.call(
+				None,
+				"action:libraries.create.input",
+				json!({ "name": name, "path": null }),
+			)
+			.await?;
+		Ok((
+			created["path"].as_str().unwrap().into(),
+			created["library_id"].as_str().unwrap().parse().unwrap(),
+		))
+	}
+
+	/// The folder names of all libraries, open or not, that this daemon shows.
+	async fn shown(&self) -> Vec<String> {
+		let all = self
+			.call(None, "query:libraries.protection", json!({}))
+			.await
+			.unwrap();
+		let mut names: Vec<_> = all
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|library| {
+				let path = Path::new(library["path"].as_str().unwrap());
+				path.file_stem().unwrap().to_str().unwrap().to_string()
+			})
+			.collect();
+		names.sort();
+		names
+	}
+}
+
+async fn wait_for_opened(
+	events: &mut tokio::sync::mpsc::UnboundedReceiver<wing_core::infra::event::Event>,
+	library: Uuid,
+) {
+	tokio::time::timeout(Duration::from_secs(60), async {
+		loop {
+			match events.recv().await.expect("the daemon sends events") {
+				wing_core::infra::event::Event::LibraryOpened { id, .. } if id == library => return,
+				_ => {}
+			}
+		}
+	})
+	.await
+	.expect("the clients never heard that the library opened");
+}
+
+/// The daemon that was refused opens the library by itself, after a crash and after a
+/// clean stop, and tells its clients. Until then it says once that it waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_daemon_opens_the_library_when_the_other_one_ends() {
+	let temp = tempfile::tempdir().unwrap();
+	let (root, other_root) = two_roots(temp.path());
+	let first = Daemon::start(&root);
+	let (path, id) = first.client().only_library().await;
+	first
+		.client()
+		.call(
+			Some(id),
+			"action:tags.create.input",
+			json!({ "canonical_name": TAG, "aliases": [] }),
+		)
+		.await
+		.unwrap();
+
+	let second = Daemon::start_with(&other_root, with_library_log);
+	let client = second.client();
+	let mut opened = client.opened();
+	assert!(!client.has_open(id).await);
+	let said = second.messages("in use");
+	until("the second daemon never asked again", async || {
+		second.log().matches("is still in use").count() >= 3
+	})
+	.await;
+	assert_eq!(second.messages("in use"), said, "every try is in the log");
+	assert!(said <= 2, "one refusal takes {said} lines");
+	assert!(first.client().has_open(id).await);
+
+	first.kill();
+	wait_for_opened(&mut opened, id).await;
+	assert!(client.has_open(id).await);
+	let tags = client
+		.call(
+			Some(id),
+			"query:tags.search",
+			json!({
+				"query": TAG,
+				"namespace": null,
+				"tag_type": null,
+				"include_archived": null,
+				"limit": null,
+				"resolve_ambiguous": null,
+				"context_tag_ids": null,
+			}),
+		)
+		.await
+		.unwrap();
+	assert!(tags.to_string().contains(TAG), "{tags}");
+
+	// A daemon that waits still stops, and without the library it never had.
+	let first = Daemon::start(&root);
+	assert!(!first.client().has_open(id).await);
+	first.terminate();
+	assert!(client.has_open(id).await);
+
+	// The other way round, and with a clean stop.
+	let first = Daemon::start(&root);
+	let mut opened = first.client().opened();
+	assert!(!first.client().has_open(id).await);
+	second.terminate();
+	wait_for_opened(&mut opened, id).await;
+	assert!(first.client().has_open(id).await);
+	first.terminate();
+	assert!(!path.join(".winglibrary.lock").exists());
+}
+
+#[cfg(target_os = "linux")]
+impl Daemon {
+	/// Stops the process in the middle of its work, as soon as `reached` holds.
+	fn freeze_when(&self, what: &str, reached: impl Fn() -> bool) {
+		tokio::task::block_in_place(|| {
+			let deadline = Instant::now() + Duration::from_secs(60);
+			while !reached() {
+				assert!(Instant::now() < deadline, "never reached: {what}");
+				std::thread::sleep(Duration::from_micros(100));
+			}
+			let pid = self.child.id();
+			// SAFETY: sends a signal to the child, which nobody has waited for yet.
+			assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
+			let is_stopped = || {
+				let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+				stat[stat.rfind(')').unwrap() + 1..]
+					.trim_start()
+					.starts_with('T')
+			};
+			while !is_stopped() {
+				assert!(Instant::now() < deadline, "the daemon still runs");
+				std::thread::sleep(Duration::from_millis(1));
+			}
+		});
+	}
+}
+
+/// Every step of a creation is cut by a crash, while a second daemon watches the folder.
+///
+/// It never shows the library before that is whole. After the crash it opens a whole one
+/// and removes the rest.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_daemon_never_sees_half_of_a_new_library() {
+	let temp = tempfile::tempdir().unwrap();
+	let (root, other_root) = two_roots(temp.path());
+	let second = Daemon::start_with(&other_root, with_library_log);
+	let client = second.client();
+	let (default, default_id) = client.only_library().await;
+	let libraries = default.parent().unwrap().to_path_buf();
+	let mut opened = client.opened();
+
+	let mut cut = Vec::new();
+	for (name, step) in [
+		("Folder", ".winglibrary.lock"),
+		("Marker", ".winglibrary.creating"),
+		("Database", "library.db"),
+		("Whole", "library.json"),
+	] {
+		let first = Daemon::start(&root);
+		let path = libraries.join(format!("{name}.winglibrary"));
+		let creator = first.client();
+		let creating = tokio::spawn(async move { creator.create(name).await });
+		first.freeze_when(name, || path.join(step).exists());
+
+		let is_whole = path.join("library.json").exists();
+		until("the second daemon never looked at the folder", async || {
+			let log = second.log();
+			log.lines()
+				.any(|line| line.contains(name) && line.contains("looking again later"))
+				|| log
+					.lines()
+					.any(|line| line.contains(name) && line.contains("in use"))
+		})
+		.await;
+		let shown = client.shown().await;
+		assert_eq!(
+			shown.contains(&name.to_string()),
+			is_whole,
+			"{name}: {shown:?}"
+		);
+		assert!(wing_core::library::LibraryLock::is_locked(&path), "{name}");
+		cut.push(is_whole);
+
+		first.kill();
+		creating.await.unwrap().unwrap_err();
+		if !is_whole {
+			until("the rest of the library stays", async || !path.exists()).await;
+			continue;
+		}
+		let config = std::fs::read(path.join("library.json")).unwrap();
+		let config: Value = serde_json::from_slice(&config).unwrap();
+		let id = config["id"].as_str().unwrap().parse().unwrap();
+		wait_for_opened(&mut opened, id).await;
+		let wings = client
+			.call(Some(id), "query:wings.list", json!(null))
+			.await
+			.unwrap();
+		assert_eq!(wings["wings"].as_array().unwrap().len(), 1, "{wings}");
+	}
+	assert!(cut.contains(&false) && cut.contains(&true), "{cut:?}");
+	assert!(client.has_open(default_id).await);
+
+	// Without a crash each daemon has its own, also when both want the same name.
+	let first = Daemon::start(&root);
+	let creator = first.client();
+	let (one, other) = tokio::join!(creator.create("Same"), client.create("Same"));
+	let (one, other) = (one.unwrap(), other.unwrap());
+	assert_ne!(one.0.file_name(), other.0.file_name());
+	assert!(first.client().has_open(one.1).await && client.has_open(other.1).await);
+	assert!(!first.client().has_open(other.1).await && !client.has_open(one.1).await);
+	first.terminate();
+	second.terminate();
+}
+
+/// The first start of all is cut while it creates the default library.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_first_start_that_was_cut_still_ends_with_a_library() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path().canonicalize().unwrap();
+	let path = root.join("data/libraries/My Library.winglibrary");
+	let daemon = Daemon::spawn(&root, |_| {});
+	daemon.freeze_when("the default library", || {
+		path.join(".winglibrary.creating").exists() || path.join("library.json").exists()
+	});
+	assert!(!path.join("jobs.db").exists(), "the library is complete");
+	daemon.kill();
+
+	let daemon = Daemon::start(&root);
+	let (found, id) = daemon.client().only_library().await;
+	assert_eq!(found, path);
+	assert!(daemon.client().has_open(id).await);
+	daemon.terminate();
+}
+
+/// A deletion is cut by a crash. The rest is no library to anybody, and whoever finds it
+/// first finishes the deletion: a second daemon, or the next start of the same one.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_daemon_never_sees_half_of_a_deleted_library() {
+	for with_second in [true, false] {
+		let temp = tempfile::tempdir().unwrap();
+		let (root, other_root) = two_roots(temp.path());
+		let first = Daemon::start(&root);
+		let client = first.client();
+		let (kept, kept_id) = client.only_library().await;
+		let (path, id) = client.create("Large").await.unwrap();
+		for folder in 0..100 {
+			let folder = path.join("sidecars/many").join(folder.to_string());
+			std::fs::create_dir_all(&folder).unwrap();
+			for file in 0..200 {
+				std::fs::write(folder.join(file.to_string()), "x").unwrap();
+			}
+		}
+		let second = with_second.then(|| Daemon::start_with(&other_root, with_library_log));
+		if let Some(second) = &second {
+			assert_eq!(second.client().shown().await, ["Large", "My Library"]);
+		}
+
+		let deleting = tokio::spawn(async move {
+			client
+				.call(
+					None,
+					"action:libraries.delete.input",
+					json!({ "library_id": id, "delete_data": true }),
+				)
+				.await
+		});
+		let lock = path.join(".winglibrary.lock");
+		first.freeze_when("the deletion", || {
+			!path.join("library.json").exists() || !lock.exists()
+		});
+		assert!(
+			path.join("sidecars").exists(),
+			"the deletion was over before it was cut"
+		);
+		assert!(
+			wing_core::library::LibraryLock::is_locked(&path),
+			"the lock went before the files"
+		);
+		if let Some(second) = &second {
+			assert_eq!(second.client().shown().await, ["My Library"]);
+			assert!(!second.client().has_open(id).await);
+		}
+
+		first.kill();
+		deleting.await.unwrap().unwrap_err();
+		assert!(path.exists(), "the crash left nothing to clean up");
+		let survivor = second.unwrap_or_else(|| Daemon::start(&root));
+		until("the rest of the library stays", async || !path.exists()).await;
+		until("the other library is gone", async || {
+			survivor.client().has_open(kept_id).await
+		})
+		.await;
+		assert!(kept.join("library.json").exists());
+		assert_eq!(survivor.client().shown().await, ["My Library"]);
+		survivor.terminate();
+	}
+}
