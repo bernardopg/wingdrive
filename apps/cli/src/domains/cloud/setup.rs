@@ -292,7 +292,7 @@ async fn add_gcs_interactive(ctx: &Context) -> Result<()> {
 
 async fn execute_add_cloud(ctx: &Context, input: VolumeAddCloudInput) -> Result<()> {
 	print!("Connecting to cloud storage... ");
-	std::io::Write::flush(&mut std::io::stdout())?;
+	crate::stdio::flush();
 
 	let output: wing_core::ops::volumes::add_cloud::VolumeAddCloudOutput =
 		execute_action!(ctx, input);
