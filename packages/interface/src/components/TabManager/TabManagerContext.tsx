@@ -69,9 +69,10 @@ export interface TabExplorerState {
 	// Column view state (serialized WingPath[] as JSON strings)
 	columnStack: string[];
 
-	// Scroll position
+	// Scroll position, and the collection it was left in
 	scrollTop: number;
 	scrollLeft: number;
+	scrollCollection?: string;
 
 	// Size view transform (zoom + pan)
 	sizeViewTransform: {k: number; x: number; y: number};

@@ -33,6 +33,12 @@ type NavigationEntry =
 
 The `ExplorerContext` maintains a history stack and current position. When you click back or forward, it restores the previous entry and updates the URL accordingly. This works seamlessly across both file system paths and virtual device listings.
 
+### Scroll Position
+
+Each visit to a folder has its own scroll position. A folder opens at the top, and Back and Forward return to where you left it. Opening the same folder again is a new visit.
+
+`scrollPosition` and `setScrollPosition` in the Explorer context belong to the visit on screen: the history entry plus the collection and view it shows. A view calls `useTabScroll(ref, ready)` to restore and save it. Pass `ready` once the element is tall enough to scroll to the old place. The tab also stores its last position, so a tab that opens again after a restart returns to it.
+
 ## Virtual Listings
 
 Virtual listings display non-file entities (devices, locations, volumes) as if they were files in a directory. This allows the Explorer to reuse all existing view components (grid, list, column) without special cases.

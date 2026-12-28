@@ -1,18 +1,16 @@
-import {afterEach, beforeEach, expect, test} from 'bun:test';
+import {afterEach, beforeEach, describe, expect, test} from 'bun:test';
 import {laptopPath, mountExplorer} from '../../../../__tests__/explorerHarness';
+import type {File, MediaListingInput} from '@wingdrive/ts-client';
 import {act, cleanup, fakeDaemon, fakeLayout, fileFixture, settle, waitFor} from '../../../../__tests__/harness';
 
 const {MediaView} = await import('./MediaView');
 
+const photo = (id: string, path: string, overrides: Partial<File> = {}) =>
+	fileFixture({id, name: id, extension: 'jpg', content_kind: 'image', wing_path: laptopPath(path), ...overrides});
 const photos = Array.from({length: 45}, (_, index) =>
-	fileFixture({
-		id: `photo-${index}`,
-		name: `photo-${index}`,
-		extension: 'jpg',
-		content_kind: 'image',
-		wing_path: laptopPath(`/home/user/Documents/photo-${index}.jpg`)
-	})
+	photo(`photo-${index}`, `/home/user/Documents/photo-${index}.jpg`)
 );
+const trip = Array.from({length: 60}, (_, index) => photo(`trip-${index}`, `/home/user/Trip/trip-${index}.jpg`));
 
 let restoreLayouts: (() => void)[] = [];
 beforeEach(() => {
@@ -32,16 +30,21 @@ async function resizeTo(width: number) {
 	await settle(4);
 }
 
-const cell = (index: number) => document.querySelector<HTMLElement>(`[data-file-id="photo-${index}"]`)?.parentElement;
+const tile = (id: string) => document.querySelector<HTMLElement>(`[data-file-id="${id}"]`);
+const cell = (index: number) => tile(`photo-${index}`)?.parentElement;
 
 async function openMedia() {
-	await mountExplorer(<MediaView />, {
-		daemon: fakeDaemon({
-			'query:files.media_listing': {files: photos, total_count: photos.length, has_more: false}
-		})
+	const daemon = fakeDaemon({
+		'query:files.media_listing': (input: unknown) => {
+			const {path} = input as MediaListingInput;
+			const files = 'Physical' in path && path.Physical.path === '/home/user/Trip' ? trip : photos;
+			return {files, total_count: files.length, has_more: false};
+		}
 	});
+	const explorer = await mountExplorer(<MediaView />, {daemon});
 	await waitFor(() => cell(44), 'the last photo');
 	await settle(4);
+	return {daemon, explorer};
 }
 
 const HEADER = 75;
@@ -135,4 +138,60 @@ test('the same photos stay at the top after a resize that passes through a short
 	await view.scrollTo(0);
 	await resizeTo(498);
 	expect(view.scroller.scrollTop).toBe(0);
+});
+
+describe('scroll position of a folder', () => {
+	const openTrip = async ({explorer}: Awaited<ReturnType<typeof openMedia>>) => {
+		await explorer.run((handles) => handles.explorer.navigateToPath(laptopPath('/home/user/Trip')));
+		await waitFor(() => tile('trip-0'), 'the other folder');
+		await settle(4);
+	};
+	const goTo = async (id: string, move: () => Promise<void>) => {
+		await move();
+		await waitFor(() => tile(id), id);
+		await settle(4);
+	};
+	const scroller = () => document.querySelector('[data-file-id]')!.parentElement!.parentElement!.parentElement!;
+	const scrollTo = async (top: number) => {
+		await act(async () => {
+			scroller().scrollTop = top;
+			scroller().dispatchEvent(new Event('scroll'));
+		});
+		await settle(2);
+	};
+
+	test('a folder opens at the top, and going back or forward returns to the old place', async () => {
+		const opened = await openMedia();
+		const back = () => opened.explorer.run((handles) => handles.explorer.goBack());
+		const forward = () => opened.explorer.run((handles) => handles.explorer.goForward());
+		expect(scroller().scrollTop).toBe(0);
+		await scrollTo(400);
+
+		await openTrip(opened);
+		expect(scroller().scrollTop).toBe(0);
+		await scrollTo(250);
+
+		await goTo('photo-0', back);
+		expect(scroller().scrollTop).toBe(400);
+		await goTo('trip-0', forward);
+		expect(scroller().scrollTop).toBe(250);
+
+		// Opening a folder again is a new visit, also when its files are still in the cache.
+		await goTo('photo-0', () =>
+			opened.explorer.run((handles) => handles.explorer.navigateToPath(laptopPath('/home/user/Documents')))
+		);
+		expect(scroller().scrollTop).toBe(0);
+	});
+
+	test('a change of width keeps the photos of the folder that is open', async () => {
+		const opened = await openMedia();
+		await scrollTo(HEADER + 5 * 129);
+		await openTrip(opened);
+		await scrollTo(HEADER + 2 * 129);
+
+		// Six columns become four, so the row that starts with trip-12 moves from place 2 to 3.
+		await resizeTo(499);
+		expect(tile('trip-12')!.parentElement!.style.left).toBe('0px');
+		expect(scroller().scrollTop).toBe(HEADER + 3 * 125);
+	});
 });
