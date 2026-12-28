@@ -608,7 +608,7 @@ async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
 		use std::os::unix::fs::PermissionsExt;
 		let locked = allowed.join("photos/lost+found");
 		std::fs::create_dir(&locked).unwrap();
-		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 		// Root reads everything.
 		if std::fs::read_dir(&locked).is_err() {
 			let answer = pull(allowed.join("photos")).await;

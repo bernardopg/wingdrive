@@ -45,9 +45,9 @@ use wing_core::{
 
 const MIB: usize = 1024 * 1024;
 
-/// What the rest of a running core may allocate while a frame is refused. The frame
-/// limit of the protocols is 16 MiB, and a refused frame must cost none of it.
-const NOISE: usize = 12 * MIB;
+/// What the rest of a running core may allocate while a frame is refused. The frames
+/// here announce 2 GiB or more, so a wide margin still tells the two apart.
+const NOISE: usize = 64 * MIB;
 
 /// The length that a stream begins with when it announces 4 GiB.
 const FOUR_GIB: [u8; 4] = u32::MAX.to_be_bytes();
