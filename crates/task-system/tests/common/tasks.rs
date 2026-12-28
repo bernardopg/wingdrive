@@ -248,6 +248,57 @@ impl Task<SampleError> for PauseOnceTask {
 	}
 }
 
+/// Tells when it was asked to pause, and works on until it is let go. Done on its second run.
+#[derive(Debug)]
+pub struct SlowPauseTask {
+	id: TaskId,
+	first_run: Option<(
+		oneshot::Sender<()>,
+		oneshot::Sender<()>,
+		oneshot::Receiver<()>,
+	)>,
+}
+
+/// What a test hears of a `SlowPauseTask`, and how it lets the task go.
+pub struct SlowPause {
+	pub began: oneshot::Receiver<()>,
+	pub asked: oneshot::Receiver<()>,
+	pub go: oneshot::Sender<()>,
+}
+
+impl SlowPauseTask {
+	pub fn new() -> (Self, SlowPause) {
+		let (began_tx, began) = oneshot::channel();
+		let (asked_tx, asked) = oneshot::channel();
+		let (go, go_rx) = oneshot::channel();
+		(
+			Self {
+				id: TaskId::new_v4(),
+				first_run: Some((began_tx, asked_tx, go_rx)),
+			},
+			SlowPause { began, asked, go },
+		)
+	}
+}
+
+#[async_trait]
+impl Task<SampleError> for SlowPauseTask {
+	fn id(&self) -> TaskId {
+		self.id
+	}
+
+	async fn run(&mut self, interrupter: &Interrupter) -> Result<ExecStatus, SampleError> {
+		let Some((began, asked, go)) = self.first_run.take() else {
+			return Ok(ExecStatus::Done(TaskOutput::Empty));
+		};
+		began.send(()).unwrap();
+		assert!(matches!(interrupter.await, InterruptionKind::Pause));
+		asked.send(()).unwrap();
+		go.await.unwrap();
+		Ok(ExecStatus::Paused)
+	}
+}
+
 #[derive(Debug)]
 pub struct BrokenTask {
 	id: TaskId,
