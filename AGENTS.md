@@ -41,7 +41,7 @@ cargo run --bin wing -- <command>      # Run CLI (binary is `wing`)
 
 ## Architecture Overview
 
-WingDrive uses daemon-client architecture. A single daemon process manages core functionality. Clients (the desktop app, `wing`, `wing-server` and its web UI) speak JSON-RPC 2.0 to it over TCP on `127.0.0.1` (port 6969 for the default instance; named instances get their own port), or over WebSocket for the web UI. Mobile embeds the core instead.
+WingDrive uses daemon-client architecture. A single daemon process manages core functionality. Clients (the desktop app, `wing`, `wing-server` and its web UI) speak JSON-RPC 2.0 to it over TCP on `127.0.0.1` (port 6969 for the default instance; each named instance gets its own port, which `crates/daemon-address` chooses and records in `daemon.lock` in its data folder), or over WebSocket for the web UI. Mobile embeds the core instead.
 
 ### CQRS and DDD Pattern
 
