@@ -1,5 +1,6 @@
 /* Tokyo Night. */
 .tokyo-night-theme {
+	color-scheme: dark;
 	--color-accent: #5f7ec1;
 	--color-accent-faint: #7792ca;
 	--color-accent-deep: #516ca4;

@@ -1,6 +1,8 @@
 /* WingDrive Light. Colors of the brand on a white background. */
 .light,
 .vanilla-theme {
+	color-scheme: light;
+
 	/* Accent */
 	--color-accent: #7c3aed;
 	--color-accent-faint: #8b5cf6;

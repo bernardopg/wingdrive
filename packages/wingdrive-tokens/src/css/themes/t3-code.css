@@ -1,5 +1,6 @@
 /* T3 Code default palette (pingdotgg/t3code, MIT). Follows the system light/dark preference. */
 .t3-code-theme {
+	color-scheme: light;
 	--color-accent: #1b4ed8;
 	--color-accent-faint: #3d69de;
 	--color-accent-deep: #1742b8;
@@ -49,6 +50,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.t3-code-theme {
+		color-scheme: dark;
 		--color-accent: #346bf1;
 		--color-accent-faint: #5281f3;
 		--color-accent-deep: #2c5bcd;
