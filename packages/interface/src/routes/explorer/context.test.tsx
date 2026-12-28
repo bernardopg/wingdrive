@@ -33,8 +33,11 @@ const baseState = {
 	scrollLeft: 0,
 	sizeViewTransform: {k: 1, x: 0, y: 0}
 };
+/** What the tabs keep over a restart, as in local storage. */
+let storedStates: Record<string, Record<string, unknown>> = {};
 function FakeTabsProvider({children}: {children: ReactNode}) {
-	const [states, setStates] = useState<Record<string, Record<string, unknown>>>({});
+	const [states, setStates] = useState(storedStates);
+	storedStates = states;
 	const getExplorerState = useCallback(
 		(id: string) => states[id] ?? baseState,
 		[states]
@@ -151,6 +154,7 @@ beforeEach(() => {
 	useCompactPanel.setState({panel: 'sidebar', cramped: false});
 	devices = [{id: 'd1', name: 'Laptop'}];
 	history = {history: ['/a'], historyIndex: 0};
+	storedStates = {};
 });
 
 afterEach(async () => {
@@ -347,6 +351,41 @@ describe('ExplorerProvider', () => {
 		expect(ctx.scrollPosition).toEqual({top: 30, left: 4});
 		await run(() => ctx.setSizeViewTransform({k: 2, x: 1, y: 1}));
 		expect(ctx.sizeViewTransform).toEqual({k: 2, x: 1, y: 1});
+	});
+
+	it('keeps a scroll position for each visit and the last one for a restart', async () => {
+		const top = {top: 0, left: 0};
+		history = {history: ['/', '/b', '/c'], historyIndex: 1};
+		await mount();
+		expect(ctx.scrollPosition).toEqual(top);
+		await run(() => ctx.setScrollPosition({top: 30, left: 4}));
+
+		await run(() => ctx.navigateToPath(docs));
+		expect(ctx.scrollPosition).toEqual(top);
+		await run(() => ctx.setScrollPosition({top: 900, left: 0}));
+		// Pixels of one view mean nothing in another.
+		await run(() => ctx.setViewMode('list'));
+		expect(ctx.scrollPosition).toEqual(top);
+		await run(() => ctx.setViewMode('grid'));
+		expect(ctx.scrollPosition).toEqual({top: 900, left: 0});
+		// The fake store holds only the view mode, which is not enough to restore a folder.
+		viewPrefs.saved.clear();
+
+		await run(() => ctx.goBack());
+		expect(ctx.scrollPosition).toEqual({top: 30, left: 4});
+		await run(() => ctx.navigateToPath(home));
+		expect(ctx.scrollPosition).toEqual(top);
+
+		// The history entries of a restored tab are new. Only the folder it was closed in has a position.
+		await run(() => ctx.setScrollPosition({top: 70, left: 0}));
+		await act(async () => root!.unmount());
+		await mount();
+		expect(ctx.scrollPosition).toEqual({top: 70, left: 0});
+		await run(() => ctx.navigateToPath(home));
+		expect(ctx.scrollPosition).toEqual(top);
+		await act(async () => root!.unmount());
+		await mount(pathUrl(docs));
+		expect(ctx.scrollPosition).toEqual(top);
 	});
 
 	it('switches between search, recents, tag and filtered modes', async () => {

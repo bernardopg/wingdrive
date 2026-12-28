@@ -1,5 +1,6 @@
 /* Iris palette from T3 Code (pingdotgg/t3code, MIT). Follows the system light/dark preference. */
 .iris-theme {
+	color-scheme: light;
 	--color-accent: #7253b9;
 	--color-accent-faint: #876dc3;
 	--color-accent-deep: #61479d;
@@ -49,6 +50,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.iris-theme {
+		color-scheme: dark;
 		--color-accent: #8b6ed6;
 		--color-accent-faint: #9c84dc;
 		--color-accent-deep: #765eb6;

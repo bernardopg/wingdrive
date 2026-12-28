@@ -269,7 +269,7 @@ function VirtualizedGrid({
 				: gridSize + gapSize + rowGap,
 		overscan: 5
 	});
-	useTabScroll(parentRef, isInitialized ? files.length : 0);
+	useTabScroll(parentRef, isInitialized && files.length > 0);
 
 	// Row sizes are cached by index; headers move them when sections change.
 	useEffect(() => {

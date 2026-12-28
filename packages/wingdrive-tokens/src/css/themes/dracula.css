@@ -1,5 +1,6 @@
 /* Dracula. */
 .dracula-theme {
+	color-scheme: dark;
 	--color-accent: #9473c2;
 	--color-accent-faint: #a488cb;
 	--color-accent-deep: #7d62a5;
