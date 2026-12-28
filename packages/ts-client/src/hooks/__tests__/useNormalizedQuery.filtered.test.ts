@@ -2,7 +2,7 @@ import './setup';
 import {QueryClient} from '@tanstack/react-query';
 import {describe, expect, it} from 'bun:test';
 import type {DirectoryListingInput, Event, WingPath} from '../../generated/types';
-import {handleResourceEvent} from '../useNormalizedQuery';
+import {filterBatchResources, handleResourceEvent} from '../useNormalizedQuery';
 
 const folder = {Physical: {device_slug: 'workstation', path: '/photos'}};
 const physical = (path: string) => ({Physical: {device_slug: 'workstation', path}});
@@ -98,5 +98,70 @@ describe('useNormalizedQuery filtered collections', () => {
 		}], {no_merge_fields: ['wing_path'], alternate_ids: []}), initial, listingKey, queryClient);
 
 		expect(queryClient.getQueryData(listingKey)).toEqual(cache([{...first, ...indexed}, untouched]));
+	});
+});
+
+describe('a recursive scope', () => {
+	const recursive = {...options, includeDescendants: true};
+	const kept = (scope: WingPath, paths: WingPath[], includeDescendants = true) =>
+		filterBatchResources(
+			paths.map((wing_path, index) => ({id: `${index}`, wing_path})),
+			{...recursive, pathScope: scope, includeDescendants}
+		).map(({id}) => Number(id));
+
+	it('keeps the files below the folder out of a batch that has others', () => {
+		// The daemon sends the whole batch when one of its files is in scope.
+		expect(
+			kept(folder, [
+				physical('/photos/a.jpg'),
+				physical('/photos/2026/trip/b.jpg'),
+				physical('/server.log'),
+				physical('/photos-old/c.jpg'),
+				physical('/photos')
+			])
+		).toEqual([0, 1]);
+		expect(kept(physical('/'), [physical('/a.jpg'), physical('/photos/b.jpg')])).toEqual([0, 1]);
+		expect(
+			kept(physical('C:\\Users\\Me\\'), [
+				physical('c:\\users\\me\\Photos\\a.jpg'),
+				physical('C:\\Users\\Meg\\b.jpg')
+			])
+		).toEqual([0]);
+	});
+
+	it('compares a cloud folder inside its own account', () => {
+		const cloud = (path: string, identifier = 'bucket'): WingPath => ({Cloud: {service: 's3', identifier, path}});
+		const files = [cloud('docs/a.jpg'), cloud('docs/2026/b.jpg'), cloud('docs-old/c.jpg'), cloud('docs/a.jpg', 'other'), physical('/docs/a.jpg')];
+		expect(kept(cloud('docs/'), files)).toEqual([0, 1]);
+		expect(kept(cloud('docs'), files, false)).toEqual([0]);
+		expect(kept(cloud(''), [cloud('top.jpg'), cloud('docs/a.jpg')], false)).toEqual([0]);
+	});
+
+	it('places a file by its own path and a content address by its copies', () => {
+		const copy = {id: 'copy', wing_path: physical('/backup/a.jpg'), alternate_paths: [physical('/photos/a.jpg')]};
+		const content = {
+			id: 'content',
+			wing_path: {Content: {content_id: 'photo'}},
+			alternate_paths: [physical('/backup/b.jpg'), physical('/photos/b.jpg')]
+		};
+		expect(filterBatchResources([copy, content], recursive)).toEqual([content]);
+		expect(filterBatchResources([copy, content], options)).toEqual([content]);
+		expect(filterBatchResources([{id: 'nowhere'}], recursive)).toEqual([]);
+	});
+
+	it.each([
+		['ResourceChanged', (resource: Batch['resources']): Event => ({ResourceChanged: {resource_type: 'file', resource}})],
+		['ResourceChangedBatch', (resource: Batch['resources']): Event => batch([file('b', '/photos/new/b.jpg'), resource])]
+	] as const)('leaves a file of another folder out of the listing (%s)', (kind, eventFor) => {
+		const queryClient = new QueryClient();
+		const first = file('a', '/photos/a.jpg');
+		const added = kind === 'ResourceChangedBatch' ? [file('b', '/photos/new/b.jpg')] : [];
+		queryClient.setQueryData(listingKey, {files: [first]});
+		handleResourceEvent(eventFor(file('log', '/server.log')), recursive, listingKey, queryClient);
+		expect(queryClient.getQueryData(listingKey)).toEqual({files: [first, ...added]});
+
+		// The same file is dropped when it moves out.
+		handleResourceEvent({ResourceChanged: {resource_type: 'file', resource: file('a', '/a.jpg')}}, recursive, listingKey, queryClient);
+		expect(queryClient.getQueryData(listingKey)).toEqual({files: added});
 	});
 });

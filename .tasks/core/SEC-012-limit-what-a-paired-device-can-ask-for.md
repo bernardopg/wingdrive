@@ -8,7 +8,7 @@ priority: High
 milestone: M7
 sprint: S10
 tags: [security, network, sync]
-related_tasks: [SEC-007, SHARE-002]
+related_tasks: [SEC-007, SEC-014, SHARE-002]
 last_updated: 2026-12-26
 ---
 
@@ -22,11 +22,13 @@ SEC-007 decides what a library shares. Two older gaps on the receiving side rema
 ## Implementation Steps
 
 - [ ] Give every frame of the peer protocols a limit, and refuse larger ones before allocating
-- [ ] Decide with the owner whether a device may register in a library without being asked, and enforce it
 - [ ] Check the other length-prefixed readers in `core/src/service/network`
 
 ## Acceptance Criteria
 
 - [ ] A frame that announces 4 GiB is refused, and the memory of the daemon does not grow
 - [ ] The largest valid sync batch still arrives
-- [ ] A paired device joins only the libraries that its owner chose
+
+## Moved
+
+What a paired device may join and see is [SEC-014](SEC-014-give-a-paired-device-only-what-its-owner-chose.md), because it needs a choice of the owner and a check at every entry. This task keeps the limits for sizes.

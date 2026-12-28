@@ -213,7 +213,7 @@ export const ListView = memo(function ListView() {
 		paddingEnd: TABLE_PADDING_Y,
 		overscan: 15
 	});
-	useTabScroll(containerRef, rows.length);
+	useTabScroll(containerRef, rows.length > 0);
 
 	// Item sizes are cached by index; headers move them when sections change.
 	useEffect(() => {
