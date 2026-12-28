@@ -145,6 +145,7 @@ if [ "$(uname -s)" = Linux ]; then
 		job_manager_test
 		library_manager_test
 		daemon_rpc_test
+		sync_catch_up_test
 		sync_resilience_test
 		sync_peer_test
 		volume_detection_test
@@ -214,6 +215,7 @@ core_serial_tests=(
 	source_related_test
 	source_search_test
 	storage_class_test
+	sync_catch_up_test
 	typescript_bridge_test
 	volume_class_test
 	volume_cloud_add_test
