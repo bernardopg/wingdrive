@@ -2024,7 +2024,15 @@ async fn a_paused_drop_refuses_a_file_that_changed() -> Result<()> {
 	);
 	let received = incoming_in_state(&drops.bob.core, "cancelled", "draft.bin").await?;
 	assert_eq!(received["cause"], "source_changed");
-	assert_eq!(std::fs::read_dir(drops.inbox.path())?.count(), 0);
+	// The end is recorded before the partial file goes.
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+	while std::fs::read_dir(drops.inbox.path())?.count() > 0 {
+		anyhow::ensure!(
+			tokio::time::Instant::now() < deadline,
+			"the partial file stays"
+		);
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
 	Ok(())
 }
 
