@@ -49,7 +49,6 @@ use tauri_plugin_global_shortcut::ShortcutState;
 use tokio::sync::oneshot;
 use tokio::sync::RwLock;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-#[cfg(target_os = "linux")]
 
 /// Default event subscription list - mirrors `DEFAULT_EVENT_SUBSCRIPTION` in
 /// packages/ts-client/src/event-filter.ts, which a test keeps in step.
