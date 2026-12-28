@@ -201,6 +201,16 @@ describe('scroll position of a folder', () => {
 		expect(scroller().scrollTop).toBe(0);
 	});
 
+	test('the position of the open folder is stored without leaving it', async () => {
+		const opened = await openMedia();
+		await scrollTo(400);
+		await openTrip(opened);
+		await scrollTo(250);
+		// Closing the app ends no visit, so a restart only finds what is stored by now.
+		await waitFor(() => Object.values(localStorage).some((value) => String(value).includes('"scrollTop":250')), 'the stored position');
+		expect(scroller().scrollTop).toBe(250);
+	});
+
 	test('the date follows the scroll', async () => {
 		const opened = await openMedia();
 		await openTrip(opened);
