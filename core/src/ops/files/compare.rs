@@ -11,6 +11,7 @@ use crate::{
 		api::SessionContext,
 		query::{CoreQuery, QueryError, QueryResult},
 	},
+	ops::indexing::PathResolver,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -193,20 +194,34 @@ impl CoreQuery for CompareFoldersQuery {
 	type Output = CompareFoldersOutput;
 
 	fn from_input(input: Self::Input) -> QueryResult<Self> {
-		if !input.left.is_absolute() || !input.right.is_absolute() {
-			return Err(QueryError::InvalidInput(
-				"folders must be absolute paths".to_string(),
-			));
-		}
 		Ok(Self { input })
 	}
 
 	async fn execute(
 		self,
-		_context: Arc<CoreContext>,
-		_session: SessionContext,
+		context: Arc<CoreContext>,
+		session: SessionContext,
 	) -> QueryResult<Self::Output> {
-		let CompareFoldersInput { left, right } = self.input;
+		let CompareFoldersInput {
+			mut left,
+			mut right,
+		} = self.input;
+		// The folders need no library, but `local://<slug>/<path>` is one in the library that
+		// gave this device the slug.
+		if let Some(id) = session.current_library_id {
+			if let Some(library) = context.get_library(id).await {
+				for folder in [&mut left, &mut right] {
+					*folder = PathResolver::local_path(library.db().conn(), folder)
+						.await
+						.map_err(QueryError::InvalidInput)?;
+				}
+			}
+		}
+		if !left.is_absolute() || !right.is_absolute() {
+			return Err(QueryError::InvalidInput(
+				"folders must be absolute paths".to_string(),
+			));
+		}
 		tokio::task::spawn_blocking(move || compare_folders(&left, &right))
 			.await
 			.map_err(|e| QueryError::Internal(e.to_string()))?
