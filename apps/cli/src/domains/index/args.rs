@@ -12,13 +12,13 @@ use wing_core::{
 	},
 };
 
+use crate::domains::file::args::{address, plain_path};
+
 fn local_index_path(path: &str) -> anyhow::Result<PathBuf> {
-	let address = WingPath::from_uri(path)
-		.map_err(|error| anyhow::anyhow!("Invalid address {path:?}: {error}"))?;
-	address
-		.as_local_path()
-		.map(|path| path.to_path_buf())
-		.ok_or_else(|| anyhow::anyhow!("Non-local address not supported for indexing: {path}"))
+	match address(path).map_err(|error| anyhow::anyhow!("Invalid address {path:?}: {error}"))? {
+		WingPath::Physical { .. } => Ok(plain_path(path.into())),
+		_ => anyhow::bail!("Non-local address not supported for indexing: {path}"),
+	}
 }
 
 #[derive(Debug, Clone, ValueEnum)]
@@ -162,7 +162,7 @@ pub struct IndexVerifyArgs {
 impl IndexVerifyArgs {
 	pub fn to_input(&self) -> IndexVerifyInput {
 		IndexVerifyInput {
-			path: self.path.clone(),
+			path: plain_path(self.path.clone()),
 			verify_content: self.verify_content,
 			detailed_report: self.detailed,
 			auto_fix: self.auto_fix,
@@ -232,7 +232,10 @@ mod tests {
 		.args;
 		let input = args.to_input(library).unwrap();
 		assert_eq!(input.library_id, library);
-		assert_eq!(input.paths, [PathBuf::from("one"), PathBuf::from("two")]);
+		assert_eq!(
+			input.paths,
+			["one", "two"].map(|name| std::path::absolute(name).unwrap())
+		);
 		assert!(matches!(input.mode, IndexMode::Content));
 		assert!(matches!(input.scope, IndexScope::Current));
 		assert!(matches!(input.persistence, IndexPersistence::Persistent));
@@ -276,7 +279,6 @@ mod tests {
 			"content://invalid",
 			"unknown://bucket/file",
 			"s3://bucket/file",
-			"local://other-device/file",
 		] {
 			let start = StartCli::try_parse_from(["wing", path])
 				.unwrap()
@@ -300,8 +302,11 @@ mod tests {
 			.contains("Invalid address"));
 		assert_eq!(
 			local_index_path("relative/path").unwrap(),
-			PathBuf::from("relative/path")
+			std::path::absolute("relative/path").unwrap()
 		);
+		// The library can have given this device that slug, so the daemon decides.
+		let address = "local://some-device/file";
+		assert_eq!(local_index_path(address).unwrap(), PathBuf::from(address));
 		assert!(local_index_path("local://local/folder").is_ok());
 	}
 
