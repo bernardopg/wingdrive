@@ -570,6 +570,40 @@ async fn event_filters_select_the_library_and_resource() -> TestResult {
 	daemon.stop().await
 }
 
+/// A refresh stands for lost events, and a listing with a filter can have lost some of them.
+#[tokio::test]
+async fn a_refresh_reaches_a_subscription_with_a_resource_filter() -> TestResult {
+	let daemon = start_daemon().await?;
+	let mut connection = daemon
+		.raw(&serde_json::to_string(&DaemonRequest::Subscribe {
+			event_types: vec!["ResourceDeleted".into(), "Refresh".into()],
+			filter: Some(EventFilter {
+				library_id: None,
+				job_id: None,
+				device_id: None,
+				resource_type: Some("file".into()),
+				path_scope: Some(wing_core::domain::WingPath::local("/photos")),
+				include_descendants: None,
+			}),
+		})?)
+		.await?;
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Subscribed)
+	));
+	daemon.core.events.emit(Event::Refresh);
+	// Without the refresh this event would be the next one.
+	daemon.core.events.emit(Event::ResourceDeleted {
+		resource_type: "file".into(),
+		resource_id: Uuid::new_v4(),
+	});
+	assert!(matches!(
+		connection.next().await,
+		Some(DaemonResponse::Event(Event::Refresh))
+	));
+	daemon.stop().await
+}
+
 /// The next tagged event, as the ids it was sent for and the library it is about.
 async fn next_tagged(connection: &mut RawConnection) -> (Vec<u64>, Event) {
 	loop {
