@@ -10,7 +10,11 @@ const photo = (id: string, path: string, overrides: Partial<File> = {}) =>
 const photos = Array.from({length: 45}, (_, index) =>
 	photo(`photo-${index}`, `/home/user/Documents/photo-${index}.jpg`)
 );
-const trip = Array.from({length: 60}, (_, index) => photo(`trip-${index}`, `/home/user/Trip/trip-${index}.jpg`));
+const trip = Array.from({length: 60}, (_, index) =>
+	photo(`trip-${index}`, `/home/user/Trip/trip-${index}.jpg`, {
+		modified_at: new Date(Date.UTC(2026, 5, 30 - index, 12)).toISOString()
+	})
+);
 
 let restoreLayouts: (() => void)[] = [];
 beforeEach(() => {
@@ -149,8 +153,9 @@ test('the tiles fit beside a scrollbar that takes room', async () => {
 	);
 	expect(right).toBeLessThanOrEqual(768);
 	expect(right).toBeGreaterThan(760);
-	// happy-dom has no scrollbars. Without the gutter some window heights never settle in a browser.
-	expect(document.querySelector('.overflow-auto')!.className).toContain('scrollbar-gutter:stable');
+	// happy-dom has no scrollbars. Without these classes some window heights never settle in a browser,
+	// and a horizontal scrollbar flashes while the window gets narrower.
+	expect(document.querySelector('.overflow-y-auto')!.className).toMatch(/overflow-x-hidden .*scrollbar-gutter:stable/);
 });
 
 describe('scroll position of a folder', () => {
@@ -194,6 +199,18 @@ describe('scroll position of a folder', () => {
 			opened.explorer.run((handles) => handles.explorer.navigateToPath(laptopPath('/home/user/Documents')))
 		);
 		expect(scroller().scrollTop).toBe(0);
+	});
+
+	test('the date follows the scroll', async () => {
+		const opened = await openMedia();
+		await openTrip(opened);
+		const dates = () => document.querySelector('.sticky')!.textContent;
+		// The header names the days of the rows in view, newest first.
+		const first = dates();
+		expect(first).toContain('Jun 30');
+		await scrollTo(HEADER + 6 * 129);
+		expect(dates()).not.toBe(first);
+		expect(dates()).not.toContain('Jun 30');
 	});
 
 	test('a change of width keeps the photos of the folder that is open', async () => {

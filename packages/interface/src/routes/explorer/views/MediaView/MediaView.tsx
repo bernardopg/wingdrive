@@ -412,7 +412,8 @@ function MediaGallery({ files }: { files: File[] }) {
 			ref={parentRef}
 			// The gutter stays without a scrollbar. If it did not, a gallery that only fits beside
 			// a scrollbar would add and remove it forever, because the tiles follow the width.
-			className="absolute inset-0 overflow-auto [scrollbar-gutter:stable]"
+			// They follow it one frame late, when a narrower window would flash a horizontal scrollbar.
+			className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
 			style={{
 				contain: "strict",
 			}}
