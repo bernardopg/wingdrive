@@ -88,106 +88,92 @@ The job system consists of several interconnected parts:
 
 ## Defining Jobs
 
-Jobs implement two traits: `Job` for metadata and `JobHandler` for execution logic.
+Jobs implement `Job` for metadata, `JobHandler` for the work, and `DynJob` for how the manager treats them:
 
 ```rust
-use wing_task_system::TaskId;
+use crate::infra::job::{prelude::*, traits::DynJob};
 use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Serialize, Deserialize, Job)]
-struct ProcessFilesJob {
-    location_id: i32,
+pub struct ProcessFilesJob {
     files: Vec<PathBuf>,
     processed: usize,
 }
 
-#[typetag::serde(name = "process_files")]
 impl Job for ProcessFilesJob {
     const NAME: &'static str = "process_files";
-    const VERSION: u32 = 1;
-    const IS_RESUMABLE: bool = true;
+    const RESUMABLE: bool = true;
+}
+
+impl DynJob for ProcessFilesJob {
+    fn job_name(&self) -> &'static str {
+        Self::NAME
+    }
 }
 
 #[async_trait::async_trait]
 impl JobHandler for ProcessFilesJob {
-    async fn run(&mut self, ctx: &JobContext) -> Result<Vec<i32>, JobError> {
-        // Skip already processed files when resuming
-        let files_to_process = &self.files[self.processed..];
-        
-        for (idx, file) in files_to_process.iter().enumerate() {
-            // Check for interruption
-            if ctx.check_interrupted().await? {
-                return Err(JobError::Interrupted);
-            }
-            
-            // Process file
-            process_file(file, ctx).await?;
-            
-            // Update progress
+    type Output = JobOutput;
+
+    async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
+        // Starts at `processed`, so a resumed job skips what it did before.
+        while self.processed < self.files.len() {
+            // Returns `JobError::Interrupted` for a pause and for a cancel.
+            ctx.check_interrupt().await?;
+
+            process_file(&self.files[self.processed]).await?;
             self.processed += 1;
-            ctx.report_count_progress(self.processed, self.files.len()).await;
-            
-            // Save checkpoint periodically
-            if idx % 100 == 0 {
-                ctx.checkpoint().await?;
-            }
+            ctx.progress(Progress::count(self.processed, self.files.len()));
         }
-        
-        Ok(vec![])
+        Ok(JobOutput::Success)
     }
 }
 ```
 
-<Info>
-The `#[typetag::serde]` attribute enables polymorphic serialization. Jobs must be serializable to support resumption.
-</Info>
+The struct is the state of the job. When the job stops for a pause, the executor stores it in the row, and a resume reads it back. Mark a field that must not be stored with `#[serde(skip)]`.
 
 ### Progress Reporting
 
-Jobs communicate progress through the context. The system supports multiple progress types:
+A job reports as often as it likes with `ctx.progress`:
 
 ```rust
-// Count-based progress
-ctx.report_count_progress(current, total).await;
+ctx.progress(Progress::count(current, total));
+ctx.progress(Progress::percentage(0.75));
+ctx.progress(Progress::bytes(processed_bytes, total_bytes));
 
-// Percentage progress
-ctx.report_percentage_progress(0.75).await;
-
-// Bytes processed
-ctx.report_bytes_progress(processed_bytes, total_bytes).await;
-
-// Custom structured data
-ctx.report_structured_progress("phase", json!({
-    "stage": "analyzing",
-    "files_found": 1500
-})).await;
+// The only kind with a phase and a message of its own. Prefer it.
+ctx.progress(Progress::generic(GenericProgress::new(0.75, "Analyzing", "1500 files found")));
 ```
 
-Progress updates throttle automatically. The system batches updates to prevent database overhead.
+Every report goes to the handles of the job and into its log. Clients redraw for each event, so they get fewer:
+
+- The first report is sent at once.
+- After that, a client gets at most one `JobProgress` per 100 ms, and it always is the newest report. A report that came too early is sent when its turn comes, so a job that goes quiet leaves the right number on the screen.
+- The last report is sent right before the event that says that the job completed, failed, was cancelled or paused, however short the job was.
+
+A job with 100,000 steps in 3 seconds sends about 30 events. The row gets the progress every 2 seconds, and at each change of state.
+
+A resumed job reports like a new one, also after a restart. `ProgressReporter` in `core/src/infra/job/reporter.rs` does this for every job.
 
 ### Error Handling
 
-Jobs distinguish between recoverable and permanent errors:
+Whatever error a job returns, it has failed, with one exception:
 
 ```rust
-// Recoverable - job can resume
-if network_unavailable() {
-    return Err(JobError::Interrupted);
-}
+// Pass on what `check_interrupt` returns. The job is paused or cancelled, whichever was asked for.
+ctx.check_interrupt().await?;
 
-// Permanent failure - job cannot resume
-if corrupt_data() {
-    return Err(JobError::Critical(
-        "Data corruption detected".into()
-    ));
-}
+// The job has failed. The text goes into the row, the event and the log.
+return Err(JobError::execution("Data corruption detected"));
 
-// Non-critical errors accumulate
-ctx.report_non_critical_error("Skipped locked file").await;
+// The job goes on. The text goes into the log.
+ctx.add_non_critical_error(JobError::execution("Skipped a locked file"));
 ```
 
+A job that returns `JobError::Interrupted` although nobody interrupted it ends as cancelled. A background job does this when what it worked for is gone.
+
 <Warning>
-Always check `ctx.check_interrupted()` in loops. This enables graceful shutdown and pause operations.
+Call `ctx.check_interrupt()` in every loop. A pause and the shutdown of the daemon wait for the next call. It tells of an interruption once, so return the error instead of going on.
 </Warning>
 
 ## Dispatching Jobs
@@ -219,62 +205,54 @@ let result = handle.wait().await?;
 Job handles provide status monitoring and progress streaming:
 
 ```rust
-// Subscribe to status changes
-let mut status_rx = handle.status();
-while let Ok(status) = status_rx.recv().await {
-    match status {
-        JobStatus::Running => println!("Job started"),
-        JobStatus::Completed => break,
-        _ => {}
-    }
+// Follow the status
+let mut status = handle.subscribe_status();
+while !status.borrow().is_terminal() {
+    status.changed().await?;
 }
 
-// Stream progress updates
-let mut progress_rx = handle.progress();
-while let Ok(progress) = progress_rx.recv().await {
-    if let Some(count) = progress.count {
-        println!("Processed {}/{}", count.current, count.total);
-    }
+// Stream every progress report
+let mut reports = handle.subscribe_progress();
+while let Ok(progress) = reports.recv().await {
+    info!("{progress}");
 }
 ```
 
+A handle stays valid while its job is paused and resumed. After a restart, `get_job` gives a new one for a job that was resumed.
+
 ## Database Schema
 
-Jobs persist to a dedicated SQLite database (`jobs.db`) with three tables:
+Jobs persist to a dedicated SQLite database (`jobs.db`) in the folder of the library. A job type can opt out with `DynJob::should_persist`, and then a restart forgets it. The tables that matter here are:
 
 <ResponseField name="jobs" type="table">
-Active job records containing:
+One row per job until it is cancelled:
 <Expandable title="columns">
-<ResponseField name="id" type="UUID">
+<ResponseField name="id" type="TEXT">
 Unique job identifier
 </ResponseField>
 <ResponseField name="name" type="TEXT">
 Job type name for registry lookup
 </ResponseField>
-<ResponseField name="version" type="INTEGER">
-Schema version for migrations
-</ResponseField>
 <ResponseField name="status" type="TEXT">
-Current job state
+The state, as in the table above
 </ResponseField>
-<ResponseField name="data" type="BLOB">
-MessagePack serialized job state
+<ResponseField name="state" type="BLOB">
+The job as a MessagePack array: as dispatched, or as it was at its last pause
 </ResponseField>
-<ResponseField name="progress" type="BLOB">
-Latest progress snapshot
+<ResponseField name="progress_data" type="BLOB">
+Latest progress
 </ResponseField>
-<ResponseField name="metrics" type="TEXT">
-Performance statistics JSON
+<ResponseField name="error_message" type="TEXT">
+Why the job failed
+</ResponseField>
+<ResponseField name="action_context" type="BLOB">
+Who asked for the job, and with what input
 </ResponseField>
 </Expandable>
 </ResponseField>
 
-<ResponseField name="job_history" type="table">
-Completed jobs moved here for audit trails
-</ResponseField>
-
 <ResponseField name="job_checkpoints" type="table">
-Resumption checkpoints for long-running jobs
+What a job saved with `ctx.save_state` or `ctx.checkpoint_with_state` while it ran. A crash leaves the row as it was dispatched, so such a job reads its checkpoint first. Deleted when the job completes or is cancelled.
 </ResponseField>
 
 ## Advanced Features
@@ -313,7 +291,7 @@ keeps its checkpoint. See [Extensions](/docs/extensions/getting-started).
 
 The job system optimizes for throughput and resumability:
 
-- Progress updates batch at 2-second intervals
+- Progress reaches the row every 2 seconds and the clients at most every 100 ms
 - Checkpoints save incrementally
 - Database operations use prepared statements
 - Channels use bounded capacity to prevent memory growth
@@ -362,7 +340,7 @@ Jobs integrate with core WingDrive systems:
 
 **Task System**: Jobs execute as tasks with configurable priority. The executor handles work distribution across threads.
 
-**Event System**: State changes emit events for UI updates. Subscribe to `JOB_MANAGER_EVENTS` for notifications.
+**Event System**: State changes send the events of the table in [The Life of a Job](#the-life-of-a-job).
 
 **Action System**: User actions spawn jobs with audit context. The system tracks who initiated operations.
 
@@ -405,17 +383,15 @@ Process items in chunks for efficiency:
 const BATCH_SIZE: usize = 1000;
 
 for (batch_idx, chunk) in items.chunks(BATCH_SIZE).enumerate() {
-    if ctx.check_interrupted().await? {
-        self.batch_idx = batch_idx;
-        return Err(JobError::Interrupted);
-    }
-    
+    ctx.check_interrupt().await?;
+
     process_batch(chunk).await?;
-    
-    ctx.report_count_progress(
+    self.batch_idx = batch_idx + 1;
+
+    ctx.progress(Progress::count(
         batch_idx * BATCH_SIZE + chunk.len(),
         items.len()
-    ).await;
+    ));
     
     ctx.checkpoint().await?;
 }
@@ -459,21 +435,19 @@ ctx.wait_for_children(child_ids).await?;
 
 ## Debugging
 
-Enable file-based logging for troubleshooting:
+Every job with a row writes a plain-text log to `<library>/logs/<job id>.log`: its transitions, its progress and what it says with `ctx.log`. A job that is resumed, also after a restart, appends to the same file. The jobs of a protected library write none, because the file would name the files that the library encrypts.
 
-```rust
-std::env::set_var("WING_JOBS_FILE_LOG", "1");
-```
+`job_logging` in `wingdrive.json` sets it up:
 
-Logs write to `.wingdrive/jobs/{job_id}.log` with detailed execution traces.
+| Setting | Default | Effect |
+|---|---|---|
+| `max_file_size` | 10 MiB | The limit of one file in bytes. 0 means none, and anything below 1 KiB means 1 KiB. |
+| `include_debug` | off | Writes what a job says with `ctx.log_debug` too. |
+| `log_ephemeral_jobs` | off | Gives jobs without a row a log. |
 
-Monitor job metrics through the context:
+A file never passes its limit, however long its job runs. When the next line would, the middle is cut out. What is left is the beginning, up to a quarter of the limit, then a line that says how many lines are missing, then the newest quarter. The rest is room until the next cut. The new file replaces the old one in one step, so no line is lost without being counted, and a daemon that stops during a cut leaves a whole file. A single line that needs more than a quarter of the limit is shortened and says so.
 
-```rust
-let metrics = ctx.get_metrics();
-println!("Execution time: {}s", metrics.elapsed_seconds);
-println!("Memory used: {}MB", metrics.memory_mb);
-```
+A log that nothing wrote to for 7 days is deleted when its library opens, also that of a job that is still paused.
 
 <Danger>
 Never block the job executor thread. Use `tokio::task::spawn_blocking` for CPU-intensive work.
