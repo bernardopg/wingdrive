@@ -44,6 +44,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 
 - [CLI-014](core/CLI-014-keep-each-instance-apart-in-every-command.md) Keep each instance apart in every command
 - [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
+- [FILE-016](core/FILE-016-keep-every-file-of-a-cloud-folder.md) Keep every file of a cloud folder that is copied to a disk
 - [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
 - [LSYNC-028](core/LSYNC-028-merge-changes-of-one-record-field-by-field.md) Merge changes of one record field by field
 - [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
@@ -51,6 +52,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 - [CORE-035](core/CORE-035-close-the-gaps-around-opening-and-deleting-a-library.md) Close the gaps around opening and deleting a library
 - [CORE-038](core/CORE-038-stop-needless-statistics-and-protect-libraries-from-a-reset.md) Stop needless statistics and protect shared libraries from a reset
 - [FILE-012](core/FILE-012-count-every-file-of-a-folder-from-another-device.md) Count every file of a folder that comes from another device
+- [FILE-017](core/FILE-017-finish-a-move-to-an-unknown-disk-and-stop-a-pull-at-once.md) Finish a move to an unknown disk and stop a pull at once
 - [FILE-011](core/FILE-011-replace-a-file-with-a-folder-on-another-device.md) Replace a file with a folder on another device
 
 The other open tasks wait in their sprint, S10 to S19. See [AUDIT.md](AUDIT.md) before updating completion counts.
