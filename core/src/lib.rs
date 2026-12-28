@@ -795,8 +795,10 @@ async fn register_default_protocol_handlers(
 		device_id,
 		None, // No library filter for now
 		Some(context.job_owners.clone()),
+		Some(context.clone()),
 	);
 
+	networking.sync_multiplexer().set_context(context.clone());
 	let protocol_registry = networking.protocol_registry();
 	{
 		let mut registry = protocol_registry.write().await;
@@ -828,6 +830,7 @@ async fn register_default_protocol_handlers(
 	));
 	let mut event_subscriber = networking.subscribe_events();
 	let job_activity_registry = networking.device_registry();
+	let greeting = context.clone();
 	tokio::spawn(async move {
 		use service::network::core::NetworkEvent;
 		use service::network::device::DeviceState;
@@ -835,7 +838,12 @@ async fn register_default_protocol_handlers(
 
 		let subscribe = |device_id: uuid::Uuid| {
 			let client = job_activity_client.clone();
+			let context = greeting.clone();
 			async move {
+				// A slow device must not delay the next one.
+				tokio::spawn(async move {
+					service::network::protocol::access::greet(&context, device_id).await
+				});
 				match client.subscribe_to_device(device_id, None).await {
 					Ok(()) => {}
 					Err(err) => tracing::warn!(

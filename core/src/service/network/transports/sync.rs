@@ -5,6 +5,7 @@
 
 use crate::{
 	infra::sync::NetworkTransport,
+	library::access::Action,
 	service::network::{protocol::sync::messages::SyncMessage, NetworkingError},
 };
 use anyhow::Result;
@@ -14,6 +15,20 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::service::network::core::{NetworkingService, SYNC_ALPN};
+
+/// Refuses to send records to a device that may not have them, and to ask one
+/// for records that would not be taken from it.
+async fn check_receiver(
+	networking: &NetworkingService,
+	device: Uuid,
+	message: &SyncMessage,
+) -> Result<()> {
+	networking
+		.sync_multiplexer()
+		.check(device, message.action_of_receiver(), message.library_id())
+		.await
+		.map_err(|refused| anyhow::anyhow!("Device {device}: {}", refused.for_peer()))
+}
 
 /// Implementation of NetworkTransport for NetworkingService
 ///
@@ -43,6 +58,8 @@ impl NetworkTransport for NetworkingService {
 					)
 				})?
 		};
+
+		check_receiver(self, target_device, &message).await?;
 
 		tracing::info!(
 			"Sending sync message to device {} (node {}), type: {:?}, library: {}",
@@ -174,6 +191,8 @@ impl NetworkTransport for NetworkingService {
 					)
 				})?
 		};
+
+		check_receiver(self, target_device, &request).await?;
 
 		debug!(
 			device_uuid = %target_device,
@@ -360,6 +379,22 @@ impl NetworkTransport for NetworkingService {
 			})
 			.map(|device| device.uuid)
 			.collect();
+
+		// Being listed in the library is no permission. A device without one looks
+		// offline here, so its changes wait.
+		drop(registry);
+		let mut allowed = Vec::with_capacity(sync_partners.len());
+		for device in sync_partners {
+			let answer = self
+				.sync_multiplexer()
+				.check(device, Action::Read, library_id)
+				.await;
+			if answer.is_ok() && self.sync_multiplexer().has_met(device, library_id) {
+				allowed.push(device);
+			}
+		}
+		let sync_partners = allowed;
+		let registry = device_registry_arc.read().await;
 
 		tracing::debug!(
 			library_id = %library_id,

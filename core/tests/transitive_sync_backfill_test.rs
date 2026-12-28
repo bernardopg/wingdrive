@@ -23,7 +23,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio::time::timeout;
 use uuid::Uuid;
-use wing_core::testing::CargoTestRunner;
+use wing_core::testing::{
+	integration_utils::{join_through, let_in},
+	CargoTestRunner,
+};
 use wing_core::{
 	location::{create_location, IndexMode, LocationCreateArgs},
 	service::Service,
@@ -299,6 +302,7 @@ async fn alice_transitive_sync_scenario() {
 	println!("\n=== PHASE 2: Alice sets up sync with Bob ===");
 	register_device(&library, bob_id, "Bob").await.unwrap();
 	println!("Alice: Bob registered in library");
+	let_in(&core.context, &library, "Bob").await;
 
 	// Initialize and start sync service with real networking
 	println!("Alice: Starting sync service...");
@@ -326,6 +330,13 @@ async fn alice_transitive_sync_scenario() {
 		tokio::time::sleep(Duration::from_millis(500)).await;
 	}
 	println!("Alice: Bob paired with Carol");
+	// Being introduced gives Carol nothing; the manager lets her in.
+	timeout(
+		Duration::from_secs(60),
+		let_in(&core.context, &library, "Carol"),
+	)
+	.await
+	.unwrap();
 
 	// With auto-vouch enabled, Alice should automatically vouch Carol
 	println!("Alice: Auto-vouch enabled - should vouch Carol to Alice");
@@ -472,6 +483,12 @@ async fn bob_transitive_sync_scenario() {
 	println!("\n=== PHASE 2: Bob sets up sync with Alice ===");
 	register_device(&library, alice_id, "Alice").await.unwrap();
 	println!("Bob: Alice registered in library");
+	timeout(
+		Duration::from_secs(60),
+		join_through(&core.context, &library, "Alice"),
+	)
+	.await
+	.unwrap();
 
 	// Wait for Alice to be ready
 	loop {
@@ -728,6 +745,12 @@ async fn carol_transitive_sync_scenario() {
 	println!("\n=== PHASE 2: Carol sets up sync with Bob ===");
 	register_device(&library, bob_id, "Bob").await.unwrap();
 	println!("Carol: Bob registered in library");
+	timeout(
+		Duration::from_secs(60),
+		join_through(&core.context, &library, "Bob"),
+	)
+	.await
+	.unwrap();
 
 	println!("Carol: Starting sync service...");
 	let networking = core

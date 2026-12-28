@@ -400,6 +400,19 @@ pub enum Event {
 		device_id: Option<Uuid>,
 	},
 
+	/// What a device may see changed, or who has access to a library.
+	/// `access.devices` and `access.library` have the present state.
+	AccessChanged {
+		/// The library it is about; null when it is about a device
+		library_id: Option<Uuid>,
+		/// The device it is about; null when it is about a library
+		device_id: Option<Uuid>,
+	},
+	/// Another device waits for an answer about access; see `access.requests`
+	AccessRequested {
+		request: crate::library::access::AccessRequest,
+	},
+
 	// Integration events
 	/// A connected account changed: reconnected, disconnected, or needs reconnection.
 	IntegrationAccountChanged {

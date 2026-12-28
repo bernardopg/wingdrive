@@ -5,18 +5,22 @@
 //! when the protocol registry only allows one handler per protocol name.
 
 use super::{handler::SyncProtocolHandler, messages::SyncMessage};
-use crate::service::{
-	network::{
-		device::{DeviceRegistry, DeviceState},
-		protocol::ProtocolEvent,
-		NetworkingError, Result,
+use crate::{
+	context::CoreContext,
+	library::access::{authorize, Action, Refused, Resource},
+	service::{
+		network::{
+			device::{DeviceRegistry, DeviceState, PairedPeer},
+			protocol::ProtocolEvent,
+			NetworkingError, Result,
+		},
+		sync::{peer::PeerSync, BackfillManager},
 	},
-	sync::{peer::PeerSync, BackfillManager},
 };
 use async_trait::async_trait;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -27,6 +31,8 @@ pub struct SyncMultiplexer {
 	libraries: Arc<RwLock<HashMap<Uuid, Arc<SyncProtocolHandler>>>>,
 	/// Device registry for node_id → device_id mapping
 	device_registry: Arc<RwLock<DeviceRegistry>>,
+	/// Knows who may use which library. Without it nobody gets an answer.
+	context: OnceLock<Arc<CoreContext>>,
 	/// Libraries a peer keeps sending for that this device no longer holds,
 	/// keyed by (device, library) with the connection they were last reported
 	/// on. A member that deleted its copy still sits in the other members'
@@ -42,8 +48,50 @@ impl SyncMultiplexer {
 		Self {
 			libraries: Arc::new(RwLock::new(HashMap::new())),
 			device_registry,
+			context: OnceLock::new(),
 			absent_library_warned: Mutex::new(HashMap::new()),
 		}
+	}
+
+	/// Connects sync with the access control of this device.
+	pub fn set_context(&self, context: Arc<CoreContext>) {
+		let _ = self.context.set(context);
+	}
+
+	/// Whether `device_id` lets this device use the library as well.
+	pub fn has_met(&self, device_id: Uuid, library_id: Uuid) -> bool {
+		self.context
+			.get()
+			.is_some_and(|context| context.access.has_met(device_id, library_id))
+	}
+
+	/// Whether `device_id` may do `action` with a library that syncs here.
+	pub async fn check(
+		&self,
+		device_id: Uuid,
+		action: Action,
+		library_id: Uuid,
+	) -> std::result::Result<(), Refused> {
+		let who = self.device_registry.read().await.paired_peer(device_id);
+		let handler = self.libraries.read().await.get(&library_id).cloned();
+		match (self.context.get(), who, handler) {
+			(Some(context), Some(who), Some(handler)) => {
+				self.check_peer(context, &who, action, &handler).await
+			}
+			_ => Err(Refused::no_access()),
+		}
+	}
+
+	async fn check_peer(
+		&self,
+		context: &CoreContext,
+		who: &PairedPeer,
+		action: Action,
+		handler: &SyncProtocolHandler,
+	) -> std::result::Result<(), Refused> {
+		let gate = handler.sharing().ok_or_else(Refused::no_access)?;
+		let resource = Resource::Library(handler.library_id(), gate);
+		authorize(context, who, action, resource).await
 	}
 
 	/// Register a library's sync handler
@@ -76,12 +124,19 @@ impl SyncMultiplexer {
 	/// `SyncMessage::Error` when the peer waits for a reply, so its catch-up
 	/// fails at once with the reason and backs off instead of waiting on a
 	/// closed stream; a notification for such a library is dropped.
+	///
+	/// A device without access gets the same answer, so it cannot tell a library
+	/// that is here from one that is not. A member hears the reason.
 	async fn handle_sync_message(
 		&self,
 		from_device: Uuid,
 		message: SyncMessage,
 	) -> Result<Option<SyncMessage>> {
 		let library_id = message.library_id();
+		let absent = || SyncMessage::Error {
+			library_id,
+			message: format!("library {} not present on this device", library_id),
+		};
 
 		let handler = {
 			let libraries = self.libraries.read().await;
@@ -92,25 +147,31 @@ impl SyncMultiplexer {
 			if !message.is_request() {
 				return Ok(None);
 			}
-			return Ok(Some(SyncMessage::Error {
-				library_id,
-				message: format!("library {} not present on this device", library_id),
-			}));
+			return Ok(Some(absent()));
 		};
 
-		// A library that does not share answers like one that is not here, so the
-		// peer backs off and its changes wait in its log.
-		if let Err(denied) = handler.check_sharing().await {
-			debug!(
-				library_id = %library_id,
-				from_device = %from_device,
-				policy = %denied.policy,
-				"Dropping sync message for a library that does not share with paired devices"
-			);
-			return Ok(message.is_request().then(|| SyncMessage::Error {
-				library_id,
-				message: denied.for_peer(),
+		// A library that is not for this peer answers like one that is not here, so
+		// the peer backs off and its changes wait in its log.
+		if let Err(refused) = self.check(from_device, message.action(), library_id).await {
+			return Ok(message.is_request().then(|| {
+				if refused == Refused::no_access() {
+					return absent();
+				}
+				SyncMessage::Error {
+					library_id,
+					message: refused.for_peer().to_string(),
+				}
 			}));
+		}
+		// Pruning trusts this device ID, so a device speaks only for itself.
+		if let SyncMessage::AckSharedChanges {
+			from_device: named, ..
+		} = &message
+		{
+			if *named != from_device {
+				warn!(%from_device, %named, "Dropped an acknowledgement for another device");
+				return Ok(None);
+			}
 		}
 
 		// Delegate to the library's sync protocol handler
@@ -166,10 +227,12 @@ impl crate::service::network::protocol::ProtocolHandler for SyncMultiplexer {
 	) {
 		use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-		// Map node_id to device_id
+		// Map node_id to the paired device behind it
 		let from_device = {
 			let registry = self.device_registry.read().await;
-			registry.get_device_by_node(remote_node_id)
+			registry
+				.paired_peer_by_node(remote_node_id)
+				.map(|peer| peer.device_id)
 		};
 
 		let from_device = match from_device {

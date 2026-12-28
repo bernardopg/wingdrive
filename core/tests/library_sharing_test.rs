@@ -26,7 +26,13 @@ use wing_core::{
 		job::handle::JobHandle,
 		sync::NetworkTransport,
 	},
-	library::Library,
+	library::{
+		access::{
+			record::{Key, Subject},
+			Role,
+		},
+		Library,
+	},
 	ops::{
 		cloud_sync::job::CloudSyncJob,
 		files::copy::{input::FileCopyInput, FileCopyJob},
@@ -34,14 +40,17 @@ use wing_core::{
 		network::wingdrop::job::WingdropSendJob,
 	},
 	service::network::{
+		device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
 		protocol::{
 			file_transfer::FileTransferMessage,
 			messaging::Message,
 			sync::{messages::SyncMessage, SyncMultiplexer},
 			FileTransferProtocolHandler, LibraryMessage, MessagingProtocolHandler, ProtocolHandler,
 		},
+		utils::identity::NetworkFingerprint,
 		DeviceRegistry, SilentLogger,
 	},
+	timestamp::Timestamp,
 	volume::backend::CloudServiceType,
 	Core,
 };
@@ -454,14 +463,16 @@ async fn next_message(stream: &mut (impl AsyncReadExt + Unpin)) -> Option<FileTr
 	Some(rmp_serde::from_slice(&body).unwrap())
 }
 
-/// Starts a pull the way a paired device does and returns its stream.
-fn pull(f: &Fixture, path: PathBuf) -> tokio::io::DuplexStream {
+/// Starts a pull the way a paired device with access does and returns its stream.
+async fn pull(f: &Fixture, path: PathBuf) -> tokio::io::DuplexStream {
 	let mut handler = FileTransferProtocolHandler::new_default(Arc::new(SilentLogger));
+	let (registry, device) = paired_editor(f).await;
+	handler.set_device_registry(registry);
 	handler.set_context(f.core.context.clone());
 	let (client, mut server) = tokio::io::duplex(64 * 1024);
 	tokio::spawn(async move {
 		let _ = handler
-			.handle_pull_request(Uuid::new_v4(), path, Uuid::new_v4(), &mut server)
+			.handle_pull_request(Uuid::new_v4(), path, device, &mut server)
 			.await;
 	});
 	client
@@ -477,7 +488,7 @@ async fn paired_devices_cannot_pull_files_the_library_keeps() {
 			.expect("the pull is answered")
 	};
 
-	match answer(pull(&f, source.clone())).await {
+	match answer(pull(&f, source.clone()).await).await {
 		Some(FileTransferMessage::PullResponse {
 			accepted: false,
 			error: Some(error),
@@ -494,7 +505,7 @@ async fn paired_devices_cannot_pull_files_the_library_keeps() {
 	// The same folder in a library that shares does not open it either.
 	add_location(&f.core, f.plain, &f.folder).await;
 	assert!(matches!(
-		answer(pull(&f, source.clone())).await,
+		answer(pull(&f, source.clone()).await).await,
 		Some(FileTransferMessage::PullResponse {
 			accepted: false,
 			..
@@ -503,7 +514,7 @@ async fn paired_devices_cannot_pull_files_the_library_keeps() {
 
 	choose(&f, f.protected.id(), "paired_devices").await;
 	assert!(matches!(
-		answer(pull(&f, source)).await,
+		answer(pull(&f, source).await).await,
 		Some(FileTransferMessage::PullResponse { accepted: true, .. })
 	));
 	f.core.shutdown().await.unwrap();
@@ -521,7 +532,7 @@ async fn locking_stops_a_pull_that_is_already_running() {
 		.set_len(40 * 1024 * 1024)
 		.unwrap();
 
-	let mut stream = pull(&f, large);
+	let mut stream = pull(&f, large).await;
 	let finished = tokio::time::timeout(LIMIT, async {
 		assert!(matches!(
 			next_message(&mut stream).await,
@@ -589,8 +600,47 @@ impl NetworkTransport for Partner {
 	}
 }
 
+/// A paired device that may edit both libraries, so that only the policy is left
+/// to refuse it.
+async fn paired_editor(f: &Fixture) -> (Arc<tokio::sync::RwLock<DeviceRegistry>>, Uuid) {
+	let dir = f.dir.path().join("peer").join(Uuid::new_v4().to_string());
+	std::fs::create_dir_all(&dir).unwrap();
+	let registry = registry(&dir);
+	let device = Uuid::new_v4();
+	let node = iroh::SecretKey::generate().public();
+	let info = DeviceInfo {
+		device_id: device,
+		device_name: "Visitor".into(),
+		device_slug: "visitor".into(),
+		device_type: DeviceType::Laptop,
+		os_version: "1".into(),
+		app_version: "1".into(),
+		network_fingerprint: NetworkFingerprint {
+			node_id: node.to_string(),
+			public_key_hash: String::new(),
+		},
+		last_seen: Timestamp::now(),
+	};
+	let keys = SessionKeys::from_shared_secret(vec![7; 32]);
+	registry
+		.write()
+		.await
+		.complete_pairing(device, info, keys, None, PairingType::Direct, None, None)
+		.await
+		.unwrap();
+	for library in f.core.libraries.list().await {
+		let access = &f.core.context.access;
+		access.manage(&library, true).await.unwrap();
+		let subject = Subject::Device(Key::of_node(&node));
+		access
+			.set_role(&library, subject, "Visitor", Some(Role::Editor))
+			.await
+			.unwrap();
+	}
+	(registry, device)
+}
+
 fn registry(dir: &Path) -> Arc<tokio::sync::RwLock<DeviceRegistry>> {
-	std::fs::create_dir_all(dir).unwrap();
 	let keys = Arc::new(
 		KeyManager::new_with_fallback(dir.to_path_buf(), Some(dir.join("device_key"))).unwrap(),
 	);
@@ -617,8 +667,9 @@ async fn create_tag(f: &Fixture, name: &str) {
 async fn library_sync_waits_for_the_policy_in_both_directions() {
 	let f = fixture().await;
 	let id = f.protected.id();
+	let (registry, device) = paired_editor(&f).await;
 	let partner = Arc::new(Partner {
-		device: Uuid::new_v4(),
+		device,
 		received: Mutex::default(),
 	});
 	f.protected
@@ -626,7 +677,8 @@ async fn library_sync_waits_for_the_policy_in_both_directions() {
 		.await
 		.unwrap();
 	let sync = f.protected.sync_service().unwrap();
-	let multiplexer = SyncMultiplexer::new(registry(&f.dir.path().join("peer")));
+	let multiplexer = SyncMultiplexer::new(registry);
+	multiplexer.set_context(f.core.context.clone());
 	multiplexer
 		.register_library(
 			id,
@@ -689,15 +741,16 @@ async fn library_sync_waits_for_the_policy_in_both_directions() {
 async fn paired_devices_do_not_learn_about_a_library_that_shares_nothing() {
 	let f = fixture().await;
 	let id = f.protected.id();
-	let mut handler =
-		MessagingProtocolHandler::new(registry(&f.dir.path().join("peer")), None, Arc::default());
+	let (registry, device) = paired_editor(&f).await;
+	let mut handler = MessagingProtocolHandler::new(registry, None, Arc::default());
 	handler.set_context(f.core.context.clone());
 	let ask = |message: LibraryMessage| {
 		let request = serde_json::to_vec(&Message::Library(message)).unwrap();
 		let handler = &handler;
 		async move {
-			let reply = handler.handle_request(Uuid::new_v4(), request).await;
-			reply.map(|reply| serde_json::from_slice::<Message>(&reply).unwrap())
+			// No answer at all is the refusal of a request for the state.
+			let reply = handler.handle_request(device, request).await.unwrap();
+			serde_json::from_slice::<Message>(&reply)
 		}
 	};
 	let listed = || async {
@@ -709,7 +762,6 @@ async fn paired_devices_do_not_learn_about_a_library_that_shares_nothing() {
 			other => panic!("expected the libraries, got {other:?}"),
 		}
 	};
-	let device = Uuid::new_v4();
 	let join = |library_id: Option<Uuid>| {
 		serde_json::from_value::<LibraryMessage>(json!({
 			"type": "register_device_request",

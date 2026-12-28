@@ -5,7 +5,7 @@
 
 use super::messages::{StateRecord, SyncMessage};
 use crate::{
-	library::{sharing::ShareTarget, SharingDenied},
+	library::SharingGate,
 	service::{
 		network::{NetworkingError, Result},
 		sync::state::StateChangeMessage,
@@ -69,12 +69,9 @@ impl SyncProtocolHandler {
 		self.library_id
 	}
 
-	/// Whether the library may sync with paired devices at all
-	pub async fn check_sharing(&self) -> std::result::Result<(), SharingDenied> {
-		match &self.peer_sync {
-			Some(peer_sync) => peer_sync.sharing().check(ShareTarget::PairedDevice).await,
-			None => Ok(()),
-		}
+	/// The sharing policy of the library
+	pub fn sharing(&self) -> Option<&SharingGate> {
+		self.peer_sync.as_ref().map(|peer_sync| peer_sync.sharing())
 	}
 
 	/// Handle an incoming sync message

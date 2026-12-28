@@ -5,8 +5,8 @@
 //! opens streams on its real connection to the owner and speaks the protocols
 //! byte by byte: a check that only our own client makes would not show here.
 //!
-//! The owner drives: it writes a request file, the visitor tries every entry and
-//! writes down what it got, and the owner compares.
+//! The owner drives: it writes a request file, and the visitor tries every entry,
+//! or runs an operation of its own, and writes down what it got.
 
 use std::{
 	collections::BTreeMap,
@@ -25,6 +25,7 @@ use wing_core::{
 	config::{app_config::NetworkTransport, AppConfig},
 	domain::addressing::WingPath,
 	infra::daemon::rpc::RpcServer,
+	library::Library,
 	service::network::{
 		core::{FILE_TRANSFER_ALPN, MESSAGING_ALPN, SYNC_ALPN},
 		protocol::{
@@ -51,6 +52,16 @@ struct Targets {
 	library: Uuid,
 	folder: PathBuf,
 	file: PathBuf,
+	/// A record as this library sends it, to plant one like it.
+	record: serde_json::Value,
+}
+
+/// An operation for the visitor to run in its own daemon.
+#[derive(Serialize, Deserialize)]
+struct Call {
+	library: Option<Uuid>,
+	method: String,
+	payload: serde_json::Value,
 }
 
 /// The answer of each entry: `nothing`, or what came back.
@@ -212,7 +223,7 @@ impl Wire {
 			.files(&[FileTransferMessage::PullRequest {
 				transfer_id: Uuid::new_v4(),
 				source_path: path.to_path_buf(),
-				requested_by: self.networking.device_id(),
+				requested_by: wing_core::device::get_current_device_id(),
 			}])
 			.await;
 		let mut bytes = Vec::new();
@@ -276,6 +287,7 @@ async fn try_everything(wire: &Wire, round: &str, targets: &Targets) -> Answers 
 		library,
 		folder,
 		file,
+		mut record,
 	} = targets.clone();
 	let mut answers = Answers::new();
 	let mut note = |entry: &str, answer: String| {
@@ -404,8 +416,19 @@ async fn try_everything(wire: &Wire, round: &str, targets: &Targets) -> Answers 
 		},
 	);
 
+	// A change that nobody asked for. Nothing answers it; the owner looks for it.
+	record["record_uuid"] = json!(Uuid::new_v4());
+	record["data"]["uuid"] = record["record_uuid"].clone();
+	record["data"]["canonical_name"] = json!(planted(round));
+	let change = json!({"SharedChange": {"library_id": library, "entry": record}});
+	assert!(serde_json::from_value::<SyncMessage>(change.clone()).is_ok());
+	assert!(wire
+		.json::<_, SyncMessage>(SYNC_ALPN, &change)
+		.await
+		.is_none());
+
 	// Last, because it is what a device does to be let in.
-	let registered = wire.library(register(&wire.networking, None)).await;
+	let registered = wire.library(register(None)).await;
 	note(
 		"join every library",
 		match registered {
@@ -416,12 +439,16 @@ async fn try_everything(wire: &Wire, round: &str, targets: &Targets) -> Answers 
 	answers
 }
 
-fn register(networking: &NetworkingService, library_id: Option<Uuid>) -> LibraryMessage {
+fn planted(round: &str) -> String {
+	format!("planted by {round}")
+}
+
+fn register(library_id: Option<Uuid>) -> LibraryMessage {
 	serde_json::from_value(json!({
 		"type": "register_device_request",
 		"request_id": Uuid::new_v4(),
 		"library_id": library_id,
-		"device_id": networking.device_id(),
+		"device_id": wing_core::device::get_current_device_id(),
 		"device_name": "visitor",
 		"device_slug": "visitor",
 		"os_name": "Linux",
@@ -435,9 +462,95 @@ async fn round(name: &str, targets: &Targets) -> Answers {
 	receive(&format!("got-{name}.json")).await
 }
 
+/// Runs an operation in the daemon of the visitor.
+async fn visitor_rpc(
+	library: Option<Uuid>,
+	method: &str,
+	payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+	let name = Uuid::new_v4();
+	let call = Call {
+		library,
+		method: method.into(),
+		payload,
+	};
+	publish(&format!("do-{name}.json"), &call);
+	receive(&format!("did-{name}.json")).await
+}
+
+/// The entries that gave something.
+fn given(answers: &Answers) -> Vec<&str> {
+	let answered = answers.iter().filter(|(_, answer)| *answer != "nothing");
+	answered.map(|(entry, _)| entry.as_str()).collect()
+}
+
+const READING: [&str; 8] = [
+	"digest",
+	"find libraries",
+	"index over sync",
+	"join every library",
+	"library state",
+	"list a folder",
+	"read a file",
+	"shared records over sync",
+];
+const EVERYTHING: [&str; 11] = [
+	"ask what exists",
+	"digest",
+	"find libraries",
+	"index over sync",
+	"join every library",
+	"library state",
+	"list a folder",
+	"make a folder",
+	"read a file",
+	"shared records over sync",
+	"write a file",
+];
+
+async fn has_tag(library: &Library, name: &str) -> bool {
+	use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+	use wing_core::infra::db::entities::tag;
+	tag::Entity::find()
+		.filter(tag::Column::CanonicalName.eq(name))
+		.one(library.db().conn())
+		.await
+		.unwrap()
+		.is_some()
+}
+
+async fn create_tag(core: &Arc<Core>, library: Uuid, name: &str) {
+	let payload = json!({ "canonical_name": name, "aliases": [] });
+	rpc(core, Some(library), "action:tags.create.input", payload)
+		.await
+		.unwrap();
+}
+
+/// Waits until a tag that the other device made is here.
+async fn arrives(library: &Library, name: &str) {
+	until(name, || async {
+		has_tag(library, name).await.then_some(())
+	})
+	.await;
+}
+
+async fn visitor_has_tag(library: Uuid, name: &str) -> bool {
+	let found = visitor_rpc(Some(library), "query:tags.search", json!({ "query": name }))
+		.await
+		.unwrap();
+	found["tags"].to_string().contains(name)
+}
+
+async fn arrives_there(library: Uuid, name: &str) {
+	until(name, || async {
+		visitor_has_tag(library, name).await.then_some(())
+	})
+	.await;
+}
+
 #[tokio::test]
 #[ignore = "runs in a process of its own, started by the test below"]
-async fn owner_process() {
+async fn chosen_owner_process() {
 	let core = start("owner").await;
 	let library = core
 		.libraries
@@ -471,10 +584,20 @@ async fn owner_process() {
 			.unwrap()
 	})
 	.await;
+	create_tag(&core, library.id(), "taxes").await;
+	let (changes, _) = library
+		.sync_service()
+		.unwrap()
+		.peer_sync()
+		.get_shared_changes(None, 100)
+		.await
+		.unwrap();
+	let record = changes.into_iter().find(|c| c.model_type == "tag").unwrap();
 	let targets = Targets {
 		library: library.id(),
 		folder: folder.clone(),
 		file,
+		record: serde_json::to_value(record).unwrap(),
 	};
 
 	let networking = core.networking().unwrap();
@@ -483,13 +606,14 @@ async fn owner_process() {
 	let (visitor, _) = paired_with(&core, "visitor").await;
 
 	let answers = round("stranger", &targets).await;
-	let got: Vec<_> = answers
-		.iter()
-		.filter(|(_, answer)| *answer != "nothing")
-		.collect();
-	assert!(got.is_empty(), "a device without access got {got:#?}");
+	let got = given(&answers);
+	assert!(
+		got.is_empty(),
+		"a device without access got {got:?}: {answers:#?}"
+	);
 	assert!(!folder.join("folder-stranger").exists());
 	assert!(!folder.join("file-stranger.txt").exists());
+	assert!(!has_tag(&library, &planted("stranger")).await);
 	{
 		use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 		use wing_core::infra::db::entities::device;
@@ -500,12 +624,284 @@ async fn owner_process() {
 			.unwrap();
 		assert!(row.is_none(), "it joined the library by itself");
 	}
+	// The owner hears once that it asked.
+	let requests = rpc(&core, None, "query:access.requests", json!(null)).await;
+	let requests = requests.unwrap();
+	assert_eq!(requests.as_array().unwrap().len(), 1, "{requests}");
+	assert_eq!(requests[0]["question"]["type"], "look");
+	assert_eq!(requests[0]["device_name"], "visitor");
+
+	let choose = |choice: serde_json::Value| {
+		let payload = json!({ "device_id": visitor, "choice": choice });
+		let core = core.clone();
+		async move {
+			rpc(&core, None, "action:access.set_device.input", payload)
+				.await
+				.unwrap()
+		}
+	};
+	let only = |role: &str| {
+		let libraries = json!([{ "library_id": library.id(), "role": role }]);
+		choose(json!({ "type": "libraries", "libraries": libraries }))
+	};
+
+	// A viewer reads and sends no change, not even as somebody else's.
+	only("viewer").await;
+	let answers = round("viewer", &targets).await;
+	assert_eq!(given(&answers), READING, "{answers:#?}");
+	assert_eq!(answers["read a file"], CONTENT);
+	assert_eq!(
+		answers["find libraries"], LIBRARY,
+		"the other library has no name"
+	);
+	assert!(!folder.join("folder-viewer").exists());
+	assert!(!folder.join("file-viewer.txt").exists());
+	assert!(!has_tag(&library, &planted("viewer")).await);
+
+	only("editor").await;
+	let answers = round("editor", &targets).await;
+	assert_eq!(given(&answers), EVERYTHING, "{answers:#?}");
+	assert_eq!(
+		std::fs::read_to_string(folder.join("file-editor.txt")).unwrap(),
+		"planted"
+	);
+	arrives(&library, &planted("editor")).await;
+
+	// "Off" is off, also for a device with access, and also for writes.
+	let share = |policy: &str| {
+		let payload = json!({ "policy": policy });
+		let (core, id) = (core.clone(), library.id());
+		async move {
+			rpc(
+				&core,
+				Some(id),
+				"action:libraries.set_sharing.input",
+				payload,
+			)
+			.await
+			.unwrap()
+		}
+	};
+	share("off").await;
+	let answers = round("off", &targets).await;
+	assert!(given(&answers).is_empty(), "{answers:#?}");
+	assert!(!folder.join("folder-off").exists());
+	assert!(!folder.join("file-off.txt").exists());
+	assert!(!has_tag(&library, &planted("off")).await);
+	share("paired_devices").await;
+
+	choose(json!({ "type": "nothing" })).await;
+	let answers = round("nothing", &targets).await;
+	assert!(given(&answers).is_empty(), "{answers:#?}");
+	assert!(!folder.join("file-nothing.txt").exists());
+
+	// The switch of the library covers it, unless the user said "nothing".
+	let switch = |role: serde_json::Value| {
+		let payload = json!({ "library_id": library.id(), "role": role });
+		let core = core.clone();
+		async move {
+			rpc(
+				&core,
+				None,
+				"action:access.set_every_paired_device.input",
+				payload,
+			)
+			.await
+			.unwrap()
+		}
+	};
+	assert_eq!(
+		switch(json!("viewer")).await["every_paired_device"],
+		"viewer"
+	);
+	assert!(given(&round("vetoed", &targets).await).is_empty());
+	choose(json!({ "type": "libraries", "libraries": [] })).await;
+	let answers = round("everybody", &targets).await;
+	assert_eq!(given(&answers), READING, "{answers:#?}");
+	switch(json!(null)).await;
+	assert!(given(&round("switched-off", &targets).await).is_empty());
+
+	// "Everything" is also a library that is created later.
+	choose(json!({ "type": "everything", "role": "editor" })).await;
+	core.libraries
+		.create_library("Later", None, core.context.clone())
+		.await
+		.unwrap();
+	let answers = round("everything", &targets).await;
+	assert_eq!(given(&answers), EVERYTHING, "{answers:#?}");
+	assert_eq!(answers["find libraries"], "Later,My Library,Tax papers");
+	publish("end.json", &true);
+}
+
+/// The devices of one library as a version before the access records left them:
+/// each one is registered at the other, and nobody was asked.
+async fn register_visitor(library: &Library, id: Uuid, name: &str) {
+	use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+	use wing_core::{infra::db::entities::device, timestamp::Timestamp};
+	let now = Timestamp::now();
+	let row = device::ActiveModel {
+		id: sea_orm::ActiveValue::NotSet,
+		uuid: Set(id),
+		name: Set(name.into()),
+		slug: Set(name.into()),
+		os: Set("Linux".into()),
+		network_addresses: Set(json!([])),
+		capabilities: Set(json!({})),
+		is_online: Set(false),
+		last_seen_at: Set(now),
+		created_at: Set(now),
+		updated_at: Set(now),
+		sync_enabled: Set(true),
+		..Default::default()
+	};
+	row.insert(library.db().conn()).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "runs in a process of its own, started by the test below"]
+async fn sharing_owner_process() {
+	let core = start("owner").await;
+	let networking = core.networking().unwrap();
+	let (code, _) = networking.start_pairing_as_initiator(false).await.unwrap();
+	publish("code.json", &code);
+	let (visitor, _) = paired_with(&core, "visitor").await;
+	let own = core.device.device_id().unwrap();
+
+	// A library that is shared from here, as the app and the command line do it.
+	// Nobody at the visitor has to do anything.
+	let library = core
+		.libraries
+		.create_library(LIBRARY, None, core.context.clone())
+		.await
+		.unwrap();
+	create_tag(&core, library.id(), "before sharing").await;
+	let setup = |library: Uuid| {
+		json!({
+			"localDeviceId": own,
+			"remoteDeviceId": visitor,
+			"localLibraryId": library,
+			"remoteLibraryId": null,
+			"action": { "type": "shareLocalLibrary", "libraryName": LIBRARY },
+			"leaderDeviceId": own,
+		})
+	};
+	let method = "action:network.sync_setup.input";
+	let shared = rpc(&core, None, method, setup(library.id())).await.unwrap();
+	assert_eq!(shared["success"], true, "{shared}");
+	arrives_there(library.id(), "before sharing").await;
+	let about = |id: Uuid| json!({ "library_id": id });
+	let there = visitor_rpc(None, "query:access.library", about(library.id())).await;
+	let there = there.unwrap();
+	let here = rpc(&core, None, "query:access.library", about(library.id())).await;
+	let here = here.unwrap();
+	assert_eq!(there["manager_name"], "owner", "{there}");
+	assert_eq!(there["managed_here"], false);
+	assert_eq!(here["managed_here"], true);
+	assert_eq!(there["code"], here["code"]);
+	let tag = |name: &str| json!({ "canonical_name": name, "aliases": [] });
+	let make = "action:tags.create.input";
+	visitor_rpc(Some(library.id()), make, tag("from the visitor"))
+		.await
+		.unwrap();
+	arrives(&library, "from the visitor").await;
+
+	// Only the manager decides, also about its own copy at the visitor.
+	let payload = json!({
+		"device_id": own,
+		"choice": { "type": "everything", "role": "viewer" },
+	});
+	let answer = visitor_rpc(None, "action:access.set_device.input", payload).await;
+	let answer = answer.unwrap();
+	let kept = answer["unchanged"].to_string();
+	assert!(kept.contains("Only the computer that manages"), "{answer}");
+
+	// Without access nothing moves in either direction, and nothing is lost.
+	let choose = |choice: serde_json::Value| {
+		let payload = json!({ "device_id": visitor, "choice": choice });
+		let core = core.clone();
+		async move {
+			rpc(&core, None, "action:access.set_device.input", payload)
+				.await
+				.unwrap()
+		}
+	};
+	choose(json!({ "type": "nothing" })).await;
+	create_tag(&core, library.id(), "made while closed").await;
+	visitor_rpc(Some(library.id()), make, tag("made there while closed"))
+		.await
+		.unwrap();
+	let editor = json!([{ "library_id": library.id(), "role": "editor" }]);
+	// The visitor answers here long after a broadcast would have arrived.
+	assert!(!visitor_has_tag(library.id(), "made while closed").await);
+	assert!(!has_tag(&library, "made there while closed").await);
+	choose(json!({ "type": "libraries", "libraries": editor })).await;
+	arrives_there(library.id(), "made while closed").await;
+	arrives(&library, "made there while closed").await;
+
+	// An existing installation. Both devices have the library since before the
+	// update, and both go on working while nobody answers.
+	let old = core
+		.libraries
+		.create_library("Old", None, core.context.clone())
+		.await
+		.unwrap();
+	publish("old.json", &(old.id(), own));
+	let _: bool = receive("old-there.json").await;
+	register_visitor(&old, visitor, "visitor").await;
+	create_tag(&core, old.id(), "owner waited").await;
+	visitor_rpc(Some(old.id()), make, tag("visitor waited"))
+		.await
+		.unwrap();
+	let listed = rpc(&core, None, "query:access.library", about(old.id())).await;
+	let listed = listed.unwrap();
+	assert_eq!(listed["manager_name"], json!(null));
+	let registered = listed["devices"].as_array().unwrap();
+	let row = registered.iter().find(|d| d["name"] == "visitor").unwrap();
+	assert_eq!(
+		row["role"],
+		json!(null),
+		"being registered is no permission"
+	);
+	assert_eq!(row["paired"], true);
+	// Sharing it once more names no manager by the way.
+	let refused = rpc(&core, None, method, setup(old.id())).await.unwrap_err();
+	assert!(refused.contains("wing access manage"), "{refused}");
+
+	// The visitor makes itself the manager. That is a question here, and no more.
+	let all = json!({ "library_id": old.id(), "all": true });
+	visitor_rpc(None, "action:access.manage_library.input", all.clone())
+		.await
+		.unwrap();
+	let claim = until("the claim of the visitor", || async {
+		let requests = rpc(&core, None, "query:access.requests", json!(null)).await;
+		let requests = requests.unwrap();
+		let requests = requests.as_array().unwrap().clone();
+		requests
+			.into_iter()
+			.find(|r| r["question"]["type"] == "manager")
+	})
+	.await;
+	assert_eq!(claim["question"]["replaces"], false);
+	assert!(!has_tag(&old, "visitor waited").await);
+	let listed = rpc(&core, None, "query:access.library", about(old.id())).await;
+	assert_eq!(listed.unwrap()["manager_name"], json!(null));
+
+	// The code is the one that the visitor shows. After the yes, what both made in
+	// the meantime arrives.
+	let there = visitor_rpc(None, "query:access.library", about(old.id())).await;
+	assert_eq!(there.unwrap()["code"], claim["question"]["code"]);
+	let yes = json!({ "request_id": claim["id"], "accept": true });
+	rpc(&core, None, "action:access.answer_request.input", yes)
+		.await
+		.unwrap();
+	arrives(&old, "visitor waited").await;
+	arrives_there(old.id(), "owner waited").await;
 	publish("end.json", &true);
 }
 
 #[tokio::test]
 #[ignore = "runs in a process of its own, started by the test below"]
-async fn visitor_process() {
+async fn sharing_visitor_process() {
 	let core = start("visitor").await;
 	let networking = core.networking().unwrap();
 	let code: String = receive("code.json").await;
@@ -515,37 +911,83 @@ async fn visitor_process() {
 		.unwrap();
 	let (_, owner) = paired_with(&core, "owner").await;
 	let wire = Wire { networking, owner };
+	let old = async {
+		let (id, device): (Uuid, Uuid) = receive("old.json").await;
+		let library = core
+			.libraries
+			.create_library_with_id(id, "Old", None, core.context.clone())
+			.await
+			.unwrap();
+		register_visitor(&library, device, "owner").await;
+		publish("old-there.json", &true);
+	};
+	tokio::join!(serve(&core, &wire), old);
+}
+
+#[tokio::test]
+#[ignore = "runs in a process of its own, started by the test below"]
+async fn chosen_visitor_process() {
+	let core = start("visitor").await;
+	let networking = core.networking().unwrap();
+	let code: String = receive("code.json").await;
+	networking
+		.start_pairing_as_joiner(&code, false)
+		.await
+		.unwrap();
+	let (_, owner) = paired_with(&core, "owner").await;
+	let wire = Wire { networking, owner };
+	serve(&core, &wire).await;
+}
+
+/// Does what the owner writes down, until the owner is done.
+async fn serve(core: &Arc<Core>, wire: &Wire) {
 	let mut done = std::collections::HashSet::new();
 	while !shared().join("end.json").exists() {
 		for entry in std::fs::read_dir(shared()).unwrap() {
 			let name = entry.unwrap().file_name().into_string().unwrap();
-			let Some(round) = name
-				.strip_prefix("ask-")
-				.and_then(|name| name.strip_suffix(".json"))
-			else {
+			let Some(asked) = name.strip_suffix(".json") else {
 				continue;
 			};
-			if done.insert(round.to_string()) {
-				let targets: Targets = receive(&name).await;
-				let answers = try_everything(&wire, round, &targets).await;
-				publish(&format!("got-{round}.json"), &answers);
+			if let Some(round) = asked.strip_prefix("ask-") {
+				if done.insert(name.clone()) {
+					let targets: Targets = receive(&name).await;
+					let answers = try_everything(wire, round, &targets).await;
+					publish(&format!("got-{round}.json"), &answers);
+				}
+			} else if let Some(call) = asked.strip_prefix("do-") {
+				if done.insert(name.clone()) {
+					let Call {
+						library,
+						method,
+						payload,
+					} = receive(&name).await;
+					let answer = rpc(core, library, &method, payload).await;
+					publish(&format!("did-{call}.json"), &answer);
+				}
 			}
 		}
 		tokio::time::sleep(Duration::from_millis(50)).await;
 	}
 }
 
-#[tokio::test]
-async fn a_paired_device_gets_only_what_the_owner_chose() {
+/// Runs an owner and a visitor until the owner has what it expects.
+async fn between_two_devices(owner: &str, visitor: &str) {
 	let dir = tempfile::tempdir().unwrap();
 	env::set_var(SHARED, dir.path());
 	let mut runner = CargoTestRunner::for_test_file("library_access_test")
-		.with_timeout(Duration::from_secs(240))
-		.add_subprocess("owner", "owner_process")
-		.add_subprocess("visitor", "visitor_process");
+		.with_timeout(Duration::from_secs(300))
+		.add_subprocess("owner", owner)
+		.add_subprocess("visitor", visitor);
 	let end = dir.path().join("end.json");
 	runner
 		.run_until_success(|_| end.exists())
 		.await
 		.expect("the owner finds what it expects");
+}
+
+/// Both cases, one after the other: the folder of a case is in the environment.
+#[tokio::test]
+async fn a_paired_device_gets_only_what_the_owner_chose() {
+	between_two_devices("chosen_owner_process", "chosen_visitor_process").await;
+	between_two_devices("sharing_owner_process", "sharing_visitor_process").await;
 }

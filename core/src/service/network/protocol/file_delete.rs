@@ -1,227 +1,118 @@
 //! File delete protocol for cross-device deletion operations
+//!
+//! The endpoint does not route this protocol yet, so no delete arrives over the
+//! network (FILE-015). The receiver already asks whether the device behind the
+//! connection may change what it names, so that routing it opens nothing.
 
 use crate::{
+	context::CoreContext,
+	library::access::{authorize, Action, Refused, Resource},
 	ops::files::delete::{
-		strategy::{DeleteStrategy, FileDeleteMessage, LocalDeleteStrategy},
+		strategy::{DeleteResult, FileDeleteMessage, LocalDeleteStrategy},
 		DeleteMode,
 	},
-	service::network::{NetworkingError, Result},
+	service::network::{device::PairedPeer, NetworkingError, Result},
 };
 use async_trait::async_trait;
 use iroh::EndpointId;
+use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
 
 /// File delete protocol handler
 pub struct FileDeleteProtocolHandler {
-	/// Optional context for accessing job system
-	context: Option<Arc<crate::context::CoreContext>>,
-	/// Allowed paths for file deletions (for testing and static config)
-	allowed_paths: std::sync::Arc<std::sync::RwLock<Vec<std::path::PathBuf>>>,
+	/// Knows the paired devices and what each may do. Without it nothing is deleted.
+	context: Option<Arc<CoreContext>>,
 }
 
 impl FileDeleteProtocolHandler {
 	/// Create a new file delete protocol handler
 	pub fn new() -> Self {
-		Self {
-			context: None,
-			allowed_paths: Default::default(),
-		}
+		Self { context: None }
 	}
 
 	/// Create handler with context
-	pub fn with_context(context: Arc<crate::context::CoreContext>) -> Self {
+	pub fn with_context(context: Arc<CoreContext>) -> Self {
 		Self {
 			context: Some(context),
-			allowed_paths: Default::default(),
 		}
 	}
 
-	/// Set context after creation
-	pub fn set_context(&mut self, context: Arc<crate::context::CoreContext>) {
-		self.context = Some(context);
-	}
-
-	/// Set the allowed paths for file deletions (for testing).
-	pub fn set_allowed_paths(&self, paths: Vec<std::path::PathBuf>) {
-		let mut allowed = self.allowed_paths.write().unwrap();
-		*allowed = paths;
+	/// The paired device that `find` picks, if it is paired.
+	async fn peer(
+		&self,
+		find: impl FnOnce(&crate::service::network::DeviceRegistry) -> Option<PairedPeer>,
+	) -> Option<PairedPeer> {
+		let networking = self.context.as_ref()?.get_networking().await?;
+		let registry = networking.device_registry();
+		let registry = registry.read().await;
+		find(&registry)
 	}
 
 	/// Handle delete request from remote device
 	async fn handle_delete_request(
 		&self,
-		_from_device: Uuid,
+		who: Option<PairedPeer>,
 		request: FileDeleteMessage,
 	) -> Result<FileDeleteMessage> {
-		if let FileDeleteMessage::Request {
+		let FileDeleteMessage::Request {
 			paths,
 			mode,
 			request_id,
 		} = request
-		{
-			// Get context to create a temporary job context
-			let context = self.context.as_ref().ok_or_else(|| {
-				NetworkingError::Protocol("Context not available for deletion".to_string())
-			})?;
-
-			// Create local delete strategy
-			let strategy = LocalDeleteStrategy;
-
-			// Execute deletion using the strategy
-			// Note: We're creating a minimal job context for this operation
-			// In a full implementation, this might integrate with the job system
-			let results = match self
-				.execute_deletion_with_strategy(&strategy, &paths, mode.clone())
-				.await
-			{
-				Ok(results) => results,
-				Err(e) => {
-					return Ok(FileDeleteMessage::Response {
-						request_id,
-						results: paths
-							.iter()
-							.map(|path| crate::ops::files::delete::strategy::DeleteResult {
-								path: path.clone(),
-								success: false,
-								bytes_freed: 0,
-								error: Some(format!("Strategy execution failed: {}", e)),
-							})
-							.collect(),
-					});
-				}
-			};
-
-			Ok(FileDeleteMessage::Response {
-				request_id,
-				results,
-			})
-		} else {
-			Err(NetworkingError::Protocol(
+		else {
+			return Err(NetworkingError::Protocol(
 				"Invalid delete request message".to_string(),
-			))
-		}
-	}
+			));
+		};
+		let context = self.context.as_ref().ok_or_else(|| {
+			NetworkingError::Protocol("Context not available for deletion".to_string())
+		})?;
 
-	/// Execute deletion with strategy (simplified without full job context)
-	async fn execute_deletion_with_strategy(
-		&self,
-		strategy: &LocalDeleteStrategy,
-		paths: &[crate::domain::addressing::WingPath],
-		mode: DeleteMode,
-	) -> anyhow::Result<Vec<crate::ops::files::delete::strategy::DeleteResult>> {
-		let mut results = Vec::new();
-
+		let mut results = Vec::with_capacity(paths.len());
 		for path in paths {
-			let local_path = path
-				.as_local_path()
-				.ok_or_else(|| anyhow::anyhow!("Path is not local"))?;
-
-			// Validate path is within allowed locations
-			if !self.is_path_allowed(local_path).await {
-				tracing::warn!(
-					path = %local_path.display(),
-					"Delete request rejected: path outside allowed locations"
-				);
-				results.push(crate::ops::files::delete::strategy::DeleteResult {
-					path: path.clone(),
-					success: false,
-					bytes_freed: 0,
-					error: Some("Path not within allowed locations".to_string()),
-				});
-				continue;
-			}
-
-			// Get file size before deletion
-			let size = tokio::fs::metadata(local_path)
-				.await
-				.map(|m| {
-					if m.is_file() {
-						m.len()
-					} else {
-						0 // Directory size calculation would be more complex
-					}
-				})
-				.unwrap_or(0);
-
-			// Perform deletion based on mode
-			let result = match mode {
-				DeleteMode::Trash => LocalDeleteStrategy.move_to_trash(local_path).await,
-				DeleteMode::Permanent => LocalDeleteStrategy.permanent_delete(local_path).await,
-				DeleteMode::Secure => LocalDeleteStrategy.secure_delete(local_path).await,
+			let deleted = match (&who, path.as_local_path()) {
+				(Some(who), Some(local)) => delete(context, who, local, &mode).await,
+				_ => Err(Refused::no_access().for_peer().to_string()),
 			};
-
-			results.push(crate::ops::files::delete::strategy::DeleteResult {
-				path: path.clone(),
-				success: result.is_ok(),
-				bytes_freed: if result.is_ok() { size } else { 0 },
-				error: result.err().map(|e| e.to_string()),
+			results.push(DeleteResult {
+				path,
+				success: deleted.is_ok(),
+				bytes_freed: *deleted.as_ref().unwrap_or(&0),
+				error: deleted.err(),
 			});
 		}
-
-		Ok(results)
+		Ok(FileDeleteMessage::Response {
+			request_id,
+			results,
+		})
 	}
+}
 
-	/// Check if a path is within allowed locations (registered Locations from all libraries).
-	/// Uses canonicalization to prevent traversal attacks.
-	async fn is_path_allowed(&self, path: &std::path::Path) -> bool {
-		// Canonicalize the target path to resolve symlinks and `..`
-		let canonical_path = match path.canonicalize() {
-			Ok(p) => p,
-			Err(_) => return false, // Path doesn't exist - can't delete anyway
-		};
-
-		// Get allowed paths from all libraries via CoreContext
-		let allowed_paths = self.get_all_allowed_paths().await;
-
-		if allowed_paths.is_empty() {
-			tracing::warn!("No allowed paths configured for file delete - denying access");
-			return false;
-		}
-
-		// Check if canonicalized path starts with any allowed path
-		for allowed in allowed_paths {
-			if let Ok(canonical_allowed) = allowed.canonicalize() {
-				if canonical_path.starts_with(&canonical_allowed) {
-					return true;
-				}
-			}
-		}
-
-		false
-	}
-
-	/// Get all allowed paths by combining static allowed_paths with dynamic locations.
-	///
-	/// Requests are handled on the async runtime, so the library list is awaited
-	/// rather than read with a blocking call, which panics inside a runtime.
-	async fn get_all_allowed_paths(&self) -> Vec<std::path::PathBuf> {
-		let mut paths = Vec::new();
-
-		// Add statically configured allowed paths
-		{
-			let allowed = self.allowed_paths.read().unwrap();
-			paths.extend(allowed.clone());
-		}
-
-		// Add dynamic location paths from all libraries via CoreContext
-		if let Some(ctx) = &self.context {
-			let library_manager = ctx.library_manager.read().await.clone();
-			if let Some(library_manager) = library_manager {
-				for library in library_manager.list().await {
-					let location_manager =
-						crate::location::LocationManager::new((*ctx.events).clone());
-					if let Ok(locations) = location_manager.list_locations(&library).await {
-						for loc in locations {
-							paths.push(loc.path.clone());
-						}
-					}
-				}
-			}
-		}
-
-		paths
-	}
+/// Deletes one path for a device that may do so. Returns the bytes that a file had.
+async fn delete(
+	context: &CoreContext,
+	who: &PairedPeer,
+	path: &Path,
+	mode: &DeleteMode,
+) -> std::result::Result<u64, String> {
+	authorize(context, who, Action::Change, Resource::Path(path))
+		.await
+		.map_err(|refused| refused.for_peer().to_string())?;
+	let metadata = tokio::fs::symlink_metadata(path)
+		.await
+		.map_err(|error| error.to_string())?;
+	let size = if metadata.is_file() {
+		metadata.len()
+	} else {
+		0
+	};
+	let deleted = match mode {
+		DeleteMode::Trash => LocalDeleteStrategy.move_to_trash(path).await,
+		DeleteMode::Permanent => LocalDeleteStrategy.permanent_delete(path).await,
+		DeleteMode::Secure => LocalDeleteStrategy.secure_delete(path).await,
+	};
+	deleted.map(|_| size).map_err(|error| error.to_string())
 }
 
 impl Default for FileDeleteProtocolHandler {
@@ -244,7 +135,7 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 		&self,
 		mut send: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
 		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
-		_remote_node_id: EndpointId,
+		remote_node_id: EndpointId,
 	) {
 		use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -261,21 +152,21 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 			// Read message
 			let mut msg_buf = vec![0u8; msg_len];
 			if let Err(e) = recv.read_exact(&mut msg_buf).await {
-				eprintln!("Failed to read delete message: {}", e);
+				tracing::debug!(%remote_node_id, error = %e, "Failed to read a delete message");
 				break;
 			}
 
 			// Deserialize and handle
 			match rmp_serde::from_slice::<FileDeleteMessage>(&msg_buf) {
 				Ok(message) => {
-					// Get device ID (simplified - in production would resolve from node_id)
-					let device_id = Uuid::nil();
-
-					// Handle the delete request
-					let response = match self.handle_delete_request(device_id, message).await {
+					// Looked up for every request: unpairing stops the next one.
+					let who = self
+						.peer(|registry| registry.paired_peer_by_node(remote_node_id))
+						.await;
+					let response = match self.handle_delete_request(who, message).await {
 						Ok(resp) => resp,
 						Err(e) => {
-							eprintln!("Failed to handle delete request: {}", e);
+							tracing::warn!(%remote_node_id, error = %e, "Failed to handle a delete request");
 							continue;
 						}
 					};
@@ -294,13 +185,13 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 							let _ = send.flush().await;
 						}
 						Err(e) => {
-							eprintln!("Failed to serialize delete response: {}", e);
+							tracing::error!(error = %e, "Failed to serialize a delete response");
 							break;
 						}
 					}
 				}
 				Err(e) => {
-					eprintln!("Failed to deserialize delete message: {}", e);
+					tracing::warn!(%remote_node_id, error = %e, "Failed to read a delete request");
 					break;
 				}
 			}
@@ -311,7 +202,10 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 		let message: FileDeleteMessage = rmp_serde::from_slice(&request_data)
 			.map_err(|e| NetworkingError::Protocol(format!("Failed to deserialize: {}", e)))?;
 
-		let response = self.handle_delete_request(from_device, message).await?;
+		let who = self
+			.peer(|registry| registry.paired_peer(from_device))
+			.await;
+		let response = self.handle_delete_request(who, message).await?;
 
 		rmp_serde::to_vec(&response)
 			.map_err(|e| NetworkingError::Protocol(format!("Failed to serialize: {}", e)))
@@ -330,76 +224,5 @@ impl super::ProtocolHandler for FileDeleteProtocolHandler {
 	async fn handle_event(&self, _event: super::ProtocolEvent) -> Result<()> {
 		// File delete doesn't need special event handling
 		Ok(())
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use std::path::PathBuf;
-
-	#[tokio::test]
-	async fn test_is_path_allowed_rejects_paths_outside_allowed_locations() {
-		let handler = FileDeleteProtocolHandler::new();
-
-		// Without context, no paths are allowed (fail-safe)
-		let outside_path = std::path::Path::new("/etc/passwd");
-		assert!(
-			!handler.is_path_allowed(outside_path).await,
-			"Paths outside allowed locations must be rejected"
-		);
-
-		#[cfg(windows)]
-		{
-			let system_path = std::path::Path::new("C:\\Windows\\System32\\config\\SAM");
-			assert!(
-				!handler.is_path_allowed(system_path).await,
-				"System paths must be rejected"
-			);
-		}
-	}
-
-	#[tokio::test]
-	async fn test_is_path_allowed_denies_all_when_no_context() {
-		let handler = FileDeleteProtocolHandler::new();
-
-		// Without context, all paths should be denied (fail-safe)
-		let any_path = std::env::temp_dir().join("some_file.txt");
-		assert!(
-			!handler.is_path_allowed(&any_path).await,
-			"When no context is configured, all access should be denied"
-		);
-	}
-
-	#[tokio::test]
-	async fn test_get_all_allowed_paths_returns_empty_without_context() {
-		let handler = FileDeleteProtocolHandler::new();
-		let paths = handler.get_all_allowed_paths().await;
-		assert!(
-			paths.is_empty(),
-			"Without context, allowed paths should be empty"
-		);
-	}
-
-	#[tokio::test]
-	async fn test_is_path_allowed_accepts_paths_inside_allowed_locations() {
-		let handler = FileDeleteProtocolHandler::new();
-
-		// Create a temp directory as the allowed location
-		let temp_dir = std::env::temp_dir().join("wingdrive_delete_test_allowed");
-		let inner_path = temp_dir.join("subdir").join("file.txt");
-		std::fs::create_dir_all(inner_path.parent().unwrap()).ok();
-		std::fs::write(&inner_path, "test content").ok();
-
-		handler.set_allowed_paths(vec![temp_dir.clone()]);
-
-		// Test: Path inside allowed location should be ACCEPTED
-		assert!(
-			handler.is_path_allowed(&inner_path).await,
-			"Paths inside allowed locations should be accepted"
-		);
-
-		// Clean up
-		std::fs::remove_dir_all(&temp_dir).ok();
 	}
 }

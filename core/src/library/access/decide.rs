@@ -72,8 +72,13 @@ impl Decision {
 	///
 	/// `paired` says whether a grant for every paired device covers it.
 	pub fn role(&self, key: &Key, paired: bool) -> Option<Role> {
+		self.role_and_grant(key, paired).map(|(role, _)| role)
+	}
+
+	/// The role with the grant that gives it. A manager has none.
+	pub fn role_and_grant(&self, key: &Key, paired: bool) -> Option<(Role, Option<RecordId>)> {
 		if self.managers.contains(key) {
-			return Some(Role::Manager);
+			return Some((Role::Manager, None));
 		}
 		// A manager that was removed gets nothing by being paired.
 		let paired = paired && !self.removed.contains_key(key);
@@ -85,7 +90,7 @@ impl Decision {
 				Subject::EveryPaired => paired,
 				Subject::Person(_) => false,
 			})
-			.map(|grant| grant.role)
+			.map(|grant| (grant.role, Some(grant.id)))
 			.max()
 	}
 }

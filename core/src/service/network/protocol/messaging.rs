@@ -1,10 +1,13 @@
 //! Basic messaging protocol handler
 
 use super::{
-	device_messages::DeviceMessage, library_messages::LibraryMessage, ProtocolEvent,
-	ProtocolHandler,
+	access::AccessMessage, device_messages::DeviceMessage, library_messages::LibraryMessage,
+	ProtocolEvent, ProtocolHandler,
 };
-use crate::library::LibraryError;
+use crate::library::{
+	access::{authorize, AccessQuestion, Action, Refused, Resource},
+	LibraryError,
+};
 use crate::service::network::{device::PairedPeer, utils, NetworkingError, Result};
 use crate::service::wingdrop::{self, WingdropMessage};
 use async_trait::async_trait;
@@ -91,6 +94,8 @@ pub enum Message {
 	Wingdrop(WingdropMessage),
 	/// The sender's current description, or the end of its pairing
 	Device(DeviceMessage),
+	/// Who may use a library
+	Access(AccessMessage),
 }
 
 impl MessagingProtocolHandler {
@@ -200,7 +205,7 @@ impl MessagingProtocolHandler {
 
 	async fn handle_library_message(
 		&self,
-		_from_device: Uuid,
+		who: &PairedPeer,
 		library_msg: LibraryMessage,
 	) -> Result<Vec<u8>> {
 		use super::library_messages::{LibraryDiscoveryInfo, LibraryMessage};
@@ -220,8 +225,8 @@ impl MessagingProtocolHandler {
 				// Convert to discovery info
 				let mut library_infos = Vec::new();
 				for library in libraries {
-					// A library that does not share is not even mentioned.
-					if check_shared(&library).await.is_err() {
+					// One that this device may not see is not even mentioned.
+					if check(context, who, Action::Read, &library).await.is_err() {
 						continue;
 					}
 					let library_id = library.id();
@@ -260,6 +265,12 @@ impl MessagingProtocolHandler {
 						total_size_bytes: 0, // TODO: Calculate from entries
 						device_count,
 					});
+				}
+
+				// Nobody here said yet what it may see.
+				if library_infos.is_empty() && matches!(context.access.choice(who).await, Ok(None))
+				{
+					context.access.ask(who, AccessQuestion::Look, None);
 				}
 
 				let response = Message::Library(LibraryMessage::DiscoveryResponse {
@@ -301,36 +312,29 @@ impl MessagingProtocolHandler {
 
 				let library_manager = context.libraries().await;
 
-				// Determine which library to register device in
-				let libraries = if let Some(lib_id) = library_id {
-					// Specific library
-					vec![library_manager.get_library(lib_id).await.ok_or_else(|| {
-						NetworkingError::Protocol(format!("Library not found: {}", lib_id))
-					})?]
-				} else {
-					// All libraries
-					library_manager.list().await
+				// The libraries that it may use, or the reason why there is none. A
+				// device describes itself and no other one.
+				let asked_for = match library_id {
+					_ if device_id != who.device_id => Vec::new(),
+					Some(id) => library_manager.get_library(id).await.into_iter().collect(),
+					None => library_manager.list().await,
 				};
-
-				let named = library_id.is_some();
-				let mut shared = Vec::with_capacity(libraries.len());
-				for library in libraries {
-					match check_shared(&library).await {
-						Ok(()) => shared.push(library),
-						Err(denied) if named => {
-							let response =
-								Message::Library(LibraryMessage::RegisterDeviceResponse {
-									request_id,
-									success: false,
-									message: Some(denied.for_peer()),
-								});
-							return serde_json::to_vec(&response)
-								.map_err(NetworkingError::Serialization);
-						}
-						Err(_) => {}
+				let mut refusal = Refused::NO_ACCESS.to_string();
+				let mut libraries = Vec::with_capacity(asked_for.len());
+				for library in asked_for {
+					match check(context, who, Action::Register, &library).await {
+						Ok(()) => libraries.push(library),
+						Err(refused) => refusal = refused.for_peer().to_string(),
 					}
 				}
-				let libraries = shared;
+				if libraries.is_empty() {
+					let response = Message::Library(LibraryMessage::RegisterDeviceResponse {
+						request_id,
+						success: false,
+						message: Some(refusal),
+					});
+					return serde_json::to_vec(&response).map_err(NetworkingError::Serialization);
+				}
 
 				// Register device in each library
 				use crate::infra::db::entities;
@@ -596,19 +600,27 @@ impl MessagingProtocolHandler {
 				})?;
 
 				let library_manager = context.libraries().await;
+				let refuse = |message: &str| {
+					serde_json::to_vec(&Message::Library(
+						LibraryMessage::CreateSharedLibraryResponse {
+							request_id,
+							success: false,
+							message: Some(message.to_string()),
+							device_slug: None,
+						},
+					))
+					.map_err(NetworkingError::Serialization)
+				};
+				if requesting_device_id != who.device_id {
+					return refuse(Refused::NO_ACCESS);
+				}
 
 				// Check if library already exists
 				if let Some(existing_library) = library_manager.get_library(library_id).await {
-					if let Err(denied) = check_shared(&existing_library).await {
-						let response =
-							Message::Library(LibraryMessage::CreateSharedLibraryResponse {
-								request_id,
-								success: false,
-								message: Some(denied.for_peer()),
-								device_slug: None,
-							});
-						return serde_json::to_vec(&response)
-							.map_err(NetworkingError::Serialization);
+					if let Err(refused) =
+						check(context, who, Action::Register, &existing_library).await
+					{
+						return refuse(refused.for_peer());
 					}
 					tracing::info!("Library {} already exists, returning success", library_id);
 
@@ -623,6 +635,19 @@ impl MessagingProtocolHandler {
 					});
 					return serde_json::to_vec(&response)
 						.map_err(|e| NetworkingError::Serialization(e));
+				}
+
+				if let Err(refused) =
+					authorize(context, who, Action::Create, Resource::NewLibrary).await
+				{
+					if refused.undecided {
+						let question = AccessQuestion::Library {
+							library_id,
+							library_name,
+						};
+						context.access.ask(who, question, None);
+					}
+					return refuse(refused.for_peer());
 				}
 
 				// Create library with specific UUID
@@ -654,8 +679,10 @@ impl MessagingProtocolHandler {
 					)
 					.await
 				{
-					Ok(_) => {
+					Ok(library) => {
 						tracing::info!("Successfully created shared library: {}", library_name);
+						// Its manager follows with the records of the library.
+						context.access.joined(&library, who).await?;
 
 						// Get this device's resolved slug in the new library
 						// After ensure_device_registered, this will return the collision-resolved slug
@@ -672,22 +699,18 @@ impl MessagingProtocolHandler {
 					}
 					Err(e) => {
 						tracing::error!("Failed to create library: {}", e);
-						// The path of the folder is not for the other device.
-						let message = match e {
-							LibraryError::AlreadyExists(_) => {
-								"The other device has this library, but it is not open there"
-									.to_string()
+						// That it is here, and where, is not for every device.
+						match e {
+							LibraryError::AlreadyExists(_)
+								if context.access.role(who, library_id).await.is_some() =>
+							{
+								refuse(
+									"The other device has this library, but it is not open there",
+								)
 							}
-							other => other.to_string(),
-						};
-						let response =
-							Message::Library(LibraryMessage::CreateSharedLibraryResponse {
-								request_id,
-								success: false,
-								message: Some(message),
-								device_slug: None,
-							});
-						serde_json::to_vec(&response).map_err(|e| NetworkingError::Serialization(e))
+							LibraryError::AlreadyExists(_) => refuse(Refused::NO_ACCESS),
+							other => refuse(&other.to_string()),
+						}
 					}
 				}
 			}
@@ -707,16 +730,16 @@ impl MessagingProtocolHandler {
 					NetworkingError::Protocol("Context not available".to_string())
 				})?;
 
+				// No answer to a device without access, as for a library that is not here.
+				let refused = || NetworkingError::Protocol(Refused::NO_ACCESS.to_string());
 				let library_manager = context.libraries().await;
 				let library = library_manager
 					.get_library(library_id)
 					.await
-					.ok_or_else(|| {
-						NetworkingError::Protocol(format!("Library {} not found", library_id))
-					})?;
-				if let Err(denied) = check_shared(&library).await {
-					return Err(NetworkingError::Protocol(denied.for_peer()));
-				}
+					.ok_or_else(refused)?;
+				check(context, who, Action::Read, &library)
+					.await
+					.map_err(|_| refused())?;
 
 				let db = library.db();
 
@@ -836,6 +859,47 @@ impl MessagingProtocolHandler {
 		}
 	}
 
+	/// Sends a message about access to a node and returns its reply.
+	///
+	/// Sent once, like a device message: a version without it closes the stream.
+	pub async fn send_access_message(
+		&self,
+		node_id: EndpointId,
+		message: AccessMessage,
+	) -> Result<AccessMessage> {
+		match self
+			.send_request_once(node_id, &Message::Access(message), REQUEST_TIMEOUT)
+			.await?
+		{
+			Message::Access(reply) => Ok(reply),
+			_ => Err(NetworkingError::Protocol(
+				"Expected Access message in response".to_string(),
+			)),
+		}
+	}
+
+	/// Answers a library or access message, or says nothing to a device that is
+	/// not paired and to one that may not hear the reason.
+	async fn answer_about_libraries(&self, who: Option<PairedPeer>, message: Message) -> Vec<u8> {
+		let Some(who) = who else {
+			tracing::warn!("A device that is not paired asked about libraries");
+			return Vec::new();
+		};
+		let answer = match (message, &self.context) {
+			(Message::Library(message), _) => self.handle_library_message(&who, message).await,
+			(Message::Access(message), Some(context)) => {
+				super::access::answer(context, &who, message)
+					.await
+					.and_then(|reply| Ok(serde_json::to_vec(&Message::Access(reply))?))
+			}
+			_ => Ok(Vec::new()),
+		};
+		answer.unwrap_or_else(|error| {
+			tracing::error!(device_id = %who.device_id, %error, "Failed to answer about a library");
+			Vec::new()
+		})
+	}
+
 	/// Asks a node whether it has a pairing with this device.
 	///
 	/// Versions up to 3.17 do not answer a device message from a node they do
@@ -917,6 +981,7 @@ impl MessagingProtocolHandler {
 				drop(registry);
 				if let Some(context) = &self.context {
 					wingdrop::forget_device(context, from_device).await;
+					context.access.forget_device(from_device).await;
 				}
 				// Acknowledge even after a storage error: the device is
 				// already gone from memory, and the peer has nothing to retry.
@@ -1286,40 +1351,13 @@ impl ProtocolHandler for MessagingProtocolHandler {
 							};
 							serde_json::to_vec(&ack).unwrap_or_default()
 						}
-						Message::Library(lib_msg) => {
-							// Handle library message - need to derive device_id from node_id
-							// For now, use a placeholder (TODO: proper mapping)
-							// Map node_id to device_id using registry
-							let device_id_opt = {
-								let registry = self.device_registry.read().await;
-								registry.get_device_by_node(remote_node_id)
-							};
-
-							let resp = match device_id_opt {
-								Some(device_id) => {
-									match self
-										.handle_library_message(device_id, lib_msg.clone())
-										.await
-									{
-										Ok(resp) => resp,
-										Err(e) => {
-											tracing::error!(
-												"Failed to handle library message: {}",
-												e
-											);
-											Vec::new()
-										}
-									}
-								}
-								None => {
-									tracing::warn!(
-										"Received library message from unknown node {}",
-										remote_node_id
-									);
-									Vec::new()
-								}
-							};
-							resp
+						Message::Library(_) | Message::Access(_) => {
+							let who = self
+								.device_registry
+								.read()
+								.await
+								.paired_peer_by_node(remote_node_id);
+							self.answer_about_libraries(who, message.clone()).await
 						}
 						Message::Wingdrop(drop_msg) => {
 							let peer = self
@@ -1418,7 +1456,10 @@ impl ProtocolHandler for MessagingProtocolHandler {
 				self.handle_ack(from_device, message_id, success, error)
 					.await
 			}
-			Message::Library(lib_msg) => self.handle_library_message(from_device, lib_msg).await,
+			message @ (Message::Library(_) | Message::Access(_)) => {
+				let who = self.device_registry.read().await.paired_peer(from_device);
+				Ok(self.answer_about_libraries(who, message).await)
+			}
 			Message::Wingdrop(drop_msg) => {
 				let peer = self.device_registry.read().await.paired_peer(from_device);
 				Ok(self.handle_wingdrop_message(peer, drop_msg).await)
@@ -1451,14 +1492,15 @@ impl ProtocolHandler for MessagingProtocolHandler {
 	}
 }
 
-/// Whether paired devices may learn about a library and join it.
-async fn check_shared(
+/// Whether a device may do this with an open library.
+async fn check(
+	context: &crate::context::CoreContext,
+	who: &PairedPeer,
+	action: Action,
 	library: &crate::library::Library,
-) -> std::result::Result<(), crate::library::SharingDenied> {
-	library
-		.sharing_gate()
-		.check(crate::library::sharing::ShareTarget::PairedDevice)
-		.await
+) -> std::result::Result<(), Refused> {
+	let gate = library.sharing_gate();
+	authorize(context, who, action, Resource::Library(library.id(), &gate)).await
 }
 
 fn wingdrop_id(message: &WingdropMessage) -> Uuid {
@@ -2248,7 +2290,7 @@ mod tests {
 				.is_empty());
 		}
 
-		// Library requests need the core context.
+		// Without the core nobody knows who may see a library.
 		assert!(handler
 			.handle_request(
 				from,
@@ -2257,7 +2299,8 @@ mod tests {
 				})),
 			)
 			.await
-			.is_err());
+			.unwrap()
+			.is_empty());
 		// Responses that arrive as requests are ignored.
 		assert!(handler
 			.handle_request(

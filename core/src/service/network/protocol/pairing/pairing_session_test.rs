@@ -271,6 +271,20 @@ async fn pairing_completes_over_a_framed_stream() {
 	else {
 		panic!("expected a challenge frame")
 	};
+	// A longer "challenge" could be an access record, and the joiner would sign it.
+	let record = crate::library::access::record::Record::new(
+		Uuid::nil(),
+		crate::library::access::record::Statement::Root {
+			manager: crate::library::access::record::Key::ed25519(&[1; 32]),
+			first_way: crate::library::access::record::Key::ed25519(&[2; 32]),
+			name: String::new(),
+		},
+	);
+	let forged = record.to_sign().unwrap();
+	assert!(joiner
+		.handle_pairing_challenge(id, forged, device_info.clone())
+		.await
+		.is_err());
 	let response = joiner
 		.handle_pairing_challenge(id, challenge, device_info)
 		.await

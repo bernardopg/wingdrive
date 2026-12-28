@@ -671,6 +671,11 @@ impl LibraryManager {
 			}
 		}
 
+		// Before another device can ask for the library.
+		if let Err(error) = context.access.open(&library).await {
+			error!(library_id = %config.id, %error, "Could not read who has access to a library; no other device gets an answer from it");
+		}
+
 		// Register library
 		{
 			let mut libraries = self.libraries.write().await;

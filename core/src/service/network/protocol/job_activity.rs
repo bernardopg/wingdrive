@@ -2,6 +2,7 @@
 
 use super::{ProtocolEvent, ProtocolHandler};
 use crate::{
+	context::CoreContext,
 	infra::{
 		event::{Event, EventBus},
 		job::{
@@ -9,7 +10,11 @@ use crate::{
 			types::JobStatus,
 		},
 	},
-	library::sharing::ShareTarget,
+	library::{
+		access::{authorize, Action, Resource},
+		sharing::ShareTarget,
+		SharingGate,
+	},
 	service::network::{
 		device::DeviceRegistry,
 		utils::{self, get_or_create_connection},
@@ -183,6 +188,10 @@ pub struct JobActivityProtocolHandler {
 	/// Says which library a job works for, as events name files and paths.
 	/// `None` forwards every event.
 	job_owners: Option<Arc<JobOwners>>,
+
+	/// Says which device may use the library of a job. `None` asks only the
+	/// library.
+	context: Option<Arc<CoreContext>>,
 }
 
 impl JobActivityProtocolHandler {
@@ -195,6 +204,7 @@ impl JobActivityProtocolHandler {
 		device_id: Uuid,
 		library_id: Option<Uuid>,
 		job_owners: Option<Arc<JobOwners>>,
+		context: Option<Arc<CoreContext>>,
 	) -> Self {
 		let handler = Self {
 			event_bus,
@@ -208,6 +218,7 @@ impl JobActivityProtocolHandler {
 				500,
 			)))),
 			job_owners,
+			context,
 		};
 
 		// Start listening to event bus for job events
@@ -224,6 +235,8 @@ impl JobActivityProtocolHandler {
 		let library_id = self.library_id;
 		let throttle = self.throttle.clone();
 		let job_owners = self.job_owners.clone();
+		let context = self.context.clone();
+		let device_registry = self.device_registry.clone();
 
 		tokio::spawn(async move {
 			let mut subscriber = event_bus.subscribe();
@@ -236,9 +249,9 @@ impl JobActivityProtocolHandler {
 							continue;
 						}
 
-						if !Self::may_leave(job_owners.as_deref(), &event).await {
+						let Ok(gate) = Self::may_leave(job_owners.as_deref(), &event).await else {
 							continue;
-						}
+						};
 
 						// Convert to remote job event
 						let remote_event =
@@ -254,7 +267,32 @@ impl JobActivityProtocolHandler {
 							event: remote_event.clone(),
 						};
 
-						Self::broadcast_to_subscribers(subscriptions.clone(), library_id, message)
+						// Which of them may know about this library.
+						let mut allowed = Vec::new();
+						let nodes: Vec<_> = subscriptions
+							.read()
+							.await
+							.iter()
+							.map(|(device, subscription)| (*device, subscription.node_id))
+							.collect();
+						for (device, node) in nodes {
+							let who = device_registry.read().await.paired_peer_by_node(node);
+							let may = match (&context, &gate, who) {
+								(None, ..) => true,
+								(Some(context), Some(gate), Some(who)) => {
+									let resource = Resource::Library(gate.library_id().await, gate);
+									authorize(context, &who, Action::Read, resource)
+										.await
+										.is_ok()
+								}
+								_ => false,
+							};
+							if may {
+								allowed.push(device);
+							}
+						}
+
+						Self::broadcast_to_subscribers(subscriptions.clone(), &allowed, message)
 							.await;
 
 						// Cleanup throttle for completed/failed/cancelled jobs
@@ -281,13 +319,16 @@ impl JobActivityProtocolHandler {
 		});
 	}
 
-	/// Whether the library a job works for shares with paired devices.
+	/// The library a job works for, when it shares with paired devices.
 	///
 	/// A job nobody claims is not forwarded: its event may name files of a
 	/// library that shares nothing.
-	async fn may_leave(owners: Option<&JobOwners>, event: &Event) -> bool {
+	async fn may_leave(
+		owners: Option<&JobOwners>,
+		event: &Event,
+	) -> std::result::Result<Option<SharingGate>, ()> {
 		let Some(owners) = owners else {
-			return true;
+			return Ok(None);
 		};
 		let (Event::JobQueued { job_id, .. }
 		| Event::JobStarted { job_id, .. }
@@ -298,12 +339,13 @@ impl JobActivityProtocolHandler {
 		| Event::JobPaused { job_id, .. }
 		| Event::JobResumed { job_id, .. }) = event
 		else {
-			return false;
+			return Err(());
 		};
-		match owners.gate_of(job_id) {
-			Some(gate) => gate.check(ShareTarget::PairedDevice).await.is_ok(),
-			None => false,
-		}
+		let gate = owners.gate_of(job_id).ok_or(())?;
+		gate.check(ShareTarget::PairedDevice)
+			.await
+			.map(|()| Some(gate.clone()))
+			.map_err(|_| ())
 	}
 
 	/// Check if an event is a job event
@@ -404,12 +446,15 @@ impl JobActivityProtocolHandler {
 	/// Broadcast a message to all subscribed devices
 	async fn broadcast_to_subscribers(
 		subscriptions: Arc<RwLock<HashMap<Uuid, Subscription>>>,
-		library_filter: Option<Uuid>,
+		allowed: &[Uuid],
 		message: JobActivityMessage,
 	) {
 		let subs = subscriptions.read().await;
 
 		for (device_id, subscription) in subs.iter() {
+			if !allowed.contains(device_id) {
+				continue;
+			}
 			// Apply library filter if subscription has one
 			if let (Some(sub_lib), JobActivityMessage::JobEvent { library_id, .. }) =
 				(subscription.library_filter, &message)
@@ -487,8 +532,8 @@ impl ProtocolHandler for JobActivityProtocolHandler {
 				// Get device_id from node_id
 				let device_id = {
 					let registry = self.device_registry.read().await;
-					match registry.get_device_by_node(remote_node_id) {
-						Some(id) => id,
+					match registry.paired_peer_by_node(remote_node_id) {
+						Some(peer) => peer.device_id,
 						None => {
 							warn!("Unknown device for node {}", remote_node_id);
 							return;
@@ -636,6 +681,7 @@ mod tests {
 			Arc::default(),
 			Uuid::new_v4(),
 			Some(library_id),
+			None,
 			None,
 		));
 		Fixture {
@@ -812,7 +858,9 @@ mod tests {
 		] {
 			let event = queued(job);
 			assert_eq!(
-				JobActivityProtocolHandler::may_leave(Some(&owners), &event).await,
+				JobActivityProtocolHandler::may_leave(Some(&owners), &event)
+					.await
+					.is_ok(),
 				leaves,
 				"{job}"
 			);
@@ -828,6 +876,7 @@ mod tests {
 			Uuid::new_v4(),
 			Some(f.library_id),
 			Some(Arc::new(owners)),
+			None,
 		));
 		let (mut stream, _task) = subscribe(&f, None).await;
 		f.bus.emit(queued("protected"));

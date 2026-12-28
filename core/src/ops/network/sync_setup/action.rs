@@ -1,8 +1,15 @@
 //! Library sync setup action
 
 use super::{input::LibrarySyncSetupInput, output::LibrarySyncSetupOutput, LibrarySyncAction};
+use crate::context::CoreContext;
 use crate::infra::action::{error::ActionError, CoreAction};
-use crate::library::sharing::ShareTarget;
+use crate::library::{access::Role, sharing::ShareTarget, Library};
+use crate::ops::access::{give_at_least, paired_peer};
+use crate::service::network::{
+	device::PairedPeer,
+	protocol::{access::exchange, library_messages::LibraryMessage},
+	NetworkingService,
+};
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -83,7 +90,6 @@ impl CoreAction for LibrarySyncSetupAction {
 			} => {
 				self.execute_join_remote(
 					context.clone(),
-					&local_library,
 					*remote_library_id,
 					remote_library_name.clone(),
 				)
@@ -273,8 +279,11 @@ impl LibrarySyncSetupAction {
 			.await
 			.ok_or_else(|| ActionError::Internal("Networking not available".to_string()))?;
 
+		// The user of this device lets the other one in by sharing.
+		let who = paired_peer(&context, self.input.remote_device_id).await?;
+		give_at_least(&context, local_library, &who, Role::Editor).await?;
+
 		// Send CreateSharedLibraryRequest to remote device
-		use crate::service::network::protocol::library_messages::LibraryMessage;
 
 		// Get full device information including hardware specs
 		let local_device = context
@@ -350,74 +359,11 @@ impl LibrarySyncSetupAction {
 					remote_slug
 				);
 
-				// Send RegisterDeviceRequest to remote device
-				// Remote will register us, then send RegisterDeviceRequest back to register themselves
-				// This bidirectional exchange ensures both devices have full hardware specs
-				let networking = context
-					.get_networking()
-					.await
-					.ok_or_else(|| ActionError::Internal("Networking not available".to_string()))?;
-
-				// Get full device information including hardware specs
-				let local_device = context.device_manager.to_device().map_err(|e| {
-					ActionError::Internal(format!("Failed to get device info: {}", e))
-				})?;
-
-				// Get library-specific slug (uses override if set, otherwise global slug)
-				let local_device_slug = context
-					.device_manager
-					.slug_for_library(library_id)
-					.map_err(|e| {
-						ActionError::Internal(format!("Failed to get device slug: {}", e))
-					})?;
-
-				let register_request = LibraryMessage::RegisterDeviceRequest {
-					request_id: Uuid::new_v4(),
-					library_id: Some(library_id),
-					device_id: self.input.local_device_id,
-					device_name: local_device.name,
-					device_slug: local_device_slug,
-					os_name: local_device.os.to_string(),
-					os_version: local_device.os_version,
-					hardware_model: local_device.hardware_model,
-					cpu_model: local_device.cpu_model,
-					cpu_architecture: local_device.cpu_architecture,
-					cpu_cores_physical: local_device.cpu_cores_physical,
-					cpu_cores_logical: local_device.cpu_cores_logical,
-					cpu_frequency_mhz: local_device.cpu_frequency_mhz,
-					memory_total_bytes: local_device.memory_total_bytes,
-					form_factor: local_device.form_factor.map(|f| f.to_string()),
-					manufacturer: local_device.manufacturer,
-					gpu_models: local_device.gpu_models,
-					boot_disk_type: local_device.boot_disk_type,
-					boot_disk_capacity_bytes: local_device.boot_disk_capacity_bytes,
-					swap_total_bytes: local_device.swap_total_bytes,
-				};
-
-				match networking
-					.send_library_request(self.input.remote_device_id, register_request)
-					.await
-				{
-					Ok(LibraryMessage::RegisterDeviceResponse { success: true, .. }) => {
-						info!("Successfully registered local device on remote device");
-					}
-					Ok(LibraryMessage::RegisterDeviceResponse {
-						success: false,
-						message,
-						..
-					}) => {
-						warn!(
-							"Remote device failed to register local device: {}",
-							message.unwrap_or_else(|| "Unknown error".to_string())
-						);
-					}
-					Err(e) => {
-						warn!("Failed to send register request to remote device: {}", e);
-					}
-					_ => {
-						warn!("Unexpected response from remote device for register request");
-					}
+				// The other device learns who manages the library before anything else.
+				if let Err(error) = exchange(&context, local_library, &who).await {
+					info!(%error, "The other device does not know access records yet");
 				}
+				register_here(&context, &networking, &who, library_id).await?;
 
 				Ok(LibrarySyncSetupOutput {
 					success: true,
@@ -448,135 +394,148 @@ impl LibrarySyncSetupAction {
 	/// Execute JoinRemoteLibrary action - join an existing remote library
 	async fn execute_join_remote(
 		&self,
-		context: Arc<crate::context::CoreContext>,
-		_local_library: &Arc<crate::library::Library>,
+		context: Arc<CoreContext>,
 		remote_library_id: Uuid,
 		remote_library_name: String,
 	) -> Result<LibrarySyncSetupOutput, ActionError> {
-		info!(
-			"Joining remote library: remote_library={}, remote_device={}",
-			remote_library_id, self.input.remote_device_id
-		);
-
-		// Get library manager to create the library locally with remote's UUID
-		let library_manager = context.libraries().await;
-
-		// Create library with remote's UUID
-		let local_library = library_manager
-			.create_library_with_id(
-				remote_library_id,
-				remote_library_name.clone(),
-				None,
-				context.clone(),
-			)
-			.await
-			.map_err(|e| ActionError::Internal(format!("Failed to create local library: {}", e)))?;
-
-		info!(
-			"Created local library {} with remote UUID {}",
-			remote_library_name, remote_library_id
-		);
-
-		// Get remote device's slug from DeviceInfo and register it
-		let networking = context
-			.get_networking()
-			.await
-			.ok_or_else(|| ActionError::Internal("Networking not available".to_string()))?;
-
-		let device_registry = networking.device_registry();
-		let remote_device_slug = {
-			let registry = device_registry.read().await;
-			match registry.get_device_state(self.input.remote_device_id) {
-				Some(crate::service::network::device::DeviceState::Paired { info, .. })
-				| Some(crate::service::network::device::DeviceState::Connected { info, .. }) => {
-					info.device_slug.clone()
-				}
-				_ => {
-					return Err(ActionError::Internal(
-						"Could not get remote device info".to_string(),
-					));
-				}
-			}
+		let who = paired_peer(&context, self.input.remote_device_id).await?;
+		let library = join(&context, &who, remote_library_id, &remote_library_name).await?;
+		let has_manager = context
+			.access
+			.overview(library.id())
+			.await?
+			.decision
+			.is_some();
+		let next = if has_manager {
+			""
+		} else {
+			". The other device does not say who manages it, so nothing syncs until you name \
+			 this computer with `wing access manage`"
 		};
-
-		// Register remote device in the newly created local library
-		// Send RegisterDeviceRequest to remote device
-		// Remote will register us, then send RegisterDeviceRequest back to register themselves
-		// This bidirectional exchange ensures both devices have full hardware specs
-
-		// Get full device information including hardware specs
-		let local_device = context
-			.device_manager
-			.to_device()
-			.map_err(|e| ActionError::Internal(format!("Failed to get device info: {}", e)))?;
-
-		// Get library-specific slug (uses override if set, otherwise global slug)
-		let local_device_slug = context
-			.device_manager
-			.slug_for_library(remote_library_id)
-			.map_err(|e| ActionError::Internal(format!("Failed to get device slug: {}", e)))?;
-
-		use crate::service::network::protocol::library_messages::LibraryMessage;
-
-		let register_request = LibraryMessage::RegisterDeviceRequest {
-			request_id: Uuid::new_v4(),
-			library_id: Some(remote_library_id),
-			device_id: self.input.local_device_id,
-			device_name: local_device.name,
-			device_slug: local_device_slug,
-			os_name: local_device.os.to_string(),
-			os_version: local_device.os_version,
-			hardware_model: local_device.hardware_model,
-			cpu_model: local_device.cpu_model,
-			cpu_architecture: local_device.cpu_architecture,
-			cpu_cores_physical: local_device.cpu_cores_physical,
-			cpu_cores_logical: local_device.cpu_cores_logical,
-			cpu_frequency_mhz: local_device.cpu_frequency_mhz,
-			memory_total_bytes: local_device.memory_total_bytes,
-			form_factor: local_device.form_factor.map(|f| f.to_string()),
-			manufacturer: local_device.manufacturer,
-			gpu_models: local_device.gpu_models,
-			boot_disk_type: local_device.boot_disk_type,
-			boot_disk_capacity_bytes: local_device.boot_disk_capacity_bytes,
-			swap_total_bytes: local_device.swap_total_bytes,
-		};
-
-		match networking
-			.send_library_request(self.input.remote_device_id, register_request)
-			.await
-		{
-			Ok(LibraryMessage::RegisterDeviceResponse { success: true, .. }) => {
-				info!("Successfully registered local device on remote device");
-			}
-			Ok(LibraryMessage::RegisterDeviceResponse {
-				success: false,
-				message,
-				..
-			}) => {
-				warn!(
-					"Remote device failed to register local device: {}",
-					message.unwrap_or_else(|| "Unknown error".to_string())
-				);
-			}
-			Err(e) => {
-				warn!("Failed to send register request to remote device: {}", e);
-			}
-			_ => {
-				warn!("Unexpected response from remote device for register request");
-			}
-		}
-
 		Ok(LibrarySyncSetupOutput {
 			success: true,
 			local_library_id: remote_library_id,
 			remote_library_id: Some(remote_library_id),
 			devices_registered: true,
-			message: format!(
-				"Successfully joined remote library '{}'",
-				remote_library_name
-			),
+			message: format!("Successfully joined remote library '{remote_library_name}'{next}"),
 		})
 	}
+}
+
+/// Makes a copy of a library of another device here and signs up there.
+///
+/// Asks first whether the other device lets this one in. Without that, a refusal
+/// would leave an empty library behind.
+pub(crate) async fn join(
+	context: &Arc<CoreContext>,
+	who: &PairedPeer,
+	library_id: Uuid,
+	name: &str,
+) -> Result<Arc<Library>, ActionError> {
+	info!(%library_id, device_id = %who.device_id, "Joining a library of another device");
+	let networking = context
+		.get_networking()
+		.await
+		.ok_or_else(|| ActionError::Internal("Networking not available".to_string()))?;
+	let request = LibraryMessage::LibraryStateRequest {
+		request_id: Uuid::new_v4(),
+		library_id,
+	};
+	match networking
+		.send_library_request(who.device_id, request)
+		.await
+	{
+		Ok(LibraryMessage::LibraryStateResponse { .. }) => {}
+		other => {
+			info!(answer = ?other, "The other device did not describe the library");
+			return Err(ActionError::PermissionDenied {
+				action: "join".to_string(),
+				reason: format!(
+					"{} does not give this device access to the library, or cannot be reached. \
+					 Allow it there first",
+					who.device_name
+				),
+			});
+		}
+	}
+
+	let libraries = context.libraries().await;
+	let library = match libraries.get_library(library_id).await {
+		Some(library) => library,
+		None => {
+			let library = libraries
+				.create_library_with_id(library_id, name.to_string(), None, context.clone())
+				.await
+				.map_err(|e| {
+					ActionError::Internal(format!("Failed to create local library: {}", e))
+				})?;
+			context.access.joined(&library, who).await?;
+			library
+		}
+	};
+	if let Err(error) = exchange(context, &library, who).await {
+		info!(%error, "The other device does not know access records yet");
+	}
+	register_here(context, &networking, who, library_id).await?;
+	Ok(library)
+}
+
+/// Registers this device in a library on another one, which registers itself back.
+///
+/// The exchange gives both devices the full hardware description of the other.
+/// Sync carries the same record, so a failure is not the end of the setup.
+async fn register_here(
+	context: &CoreContext,
+	networking: &NetworkingService,
+	who: &PairedPeer,
+	library_id: Uuid,
+) -> Result<(), ActionError> {
+	let device = context
+		.device_manager
+		.to_device()
+		.map_err(|e| ActionError::Internal(format!("Failed to get device info: {}", e)))?;
+	// Library-specific slug (uses override if set, otherwise global slug)
+	let device_slug = context
+		.device_manager
+		.slug_for_library(library_id)
+		.map_err(|e| ActionError::Internal(format!("Failed to get device slug: {}", e)))?;
+	let request = LibraryMessage::RegisterDeviceRequest {
+		request_id: Uuid::new_v4(),
+		library_id: Some(library_id),
+		device_id: device.id,
+		device_name: device.name,
+		device_slug,
+		os_name: device.os.to_string(),
+		os_version: device.os_version,
+		hardware_model: device.hardware_model,
+		cpu_model: device.cpu_model,
+		cpu_architecture: device.cpu_architecture,
+		cpu_cores_physical: device.cpu_cores_physical,
+		cpu_cores_logical: device.cpu_cores_logical,
+		cpu_frequency_mhz: device.cpu_frequency_mhz,
+		memory_total_bytes: device.memory_total_bytes,
+		form_factor: device.form_factor.map(|f| f.to_string()),
+		manufacturer: device.manufacturer,
+		gpu_models: device.gpu_models,
+		boot_disk_type: device.boot_disk_type,
+		boot_disk_capacity_bytes: device.boot_disk_capacity_bytes,
+		swap_total_bytes: device.swap_total_bytes,
+	};
+	match networking
+		.send_library_request(who.device_id, request)
+		.await
+	{
+		Ok(LibraryMessage::RegisterDeviceResponse { success: true, .. }) => {
+			info!("Successfully registered local device on remote device");
+		}
+		Ok(LibraryMessage::RegisterDeviceResponse { message, .. }) => warn!(
+			"Remote device failed to register local device: {}",
+			message.unwrap_or_else(|| "Unknown error".to_string())
+		),
+		Ok(_) => warn!("Unexpected response from remote device for register request"),
+		Err(e) => warn!("Failed to send register request to remote device: {}", e),
+	}
+	Ok(())
 }
 
 crate::register_core_action!(LibrarySyncSetupAction, "network.sync_setup");

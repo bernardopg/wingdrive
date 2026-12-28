@@ -27,6 +27,10 @@ impl PairingProtocolHandler {
 		))
 		.await;
 
+		// A signature on anything the other device likes would be one on an access
+		// record. A challenge is too short to be one.
+		super::security::PairingSecurity::validate_challenge(&challenge)?;
+
 		// Sign the challenge
 		self.log_debug("About to sign challenge...").await;
 		let signature = match self.identity.sign(&challenge) {
