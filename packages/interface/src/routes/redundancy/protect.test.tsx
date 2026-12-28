@@ -7,7 +7,7 @@ import type {
 	ProtectTarget
 } from '@wingdrive/ts-client';
 import {mountApp} from '../../__tests__/appHarness';
-import {allByRole, button, cleanup, click, fileFixture, waitFor, waitForText} from '../../__tests__/harness';
+import {allByRole, button, byText, cleanup, click, fileFixture, waitFor, waitForText} from '../../__tests__/harness';
 import {deriveTitleFromPath} from '../../components/TabManager/deriveTitle';
 import {getJobDisplayName, type JobListItem} from '../../components/JobManager/types';
 import {protectSelection, protectUrl} from './status';
@@ -79,6 +79,19 @@ const protectRun = (overrides: Partial<ProtectRun>): ProtectRun => ({
 	retried_count: 0,
 	failures: [],
 	...overrides
+});
+
+const searchResult = () => ({
+	files: [fileFixture({id: 'file-7', name: 'thesis'})],
+	results: [],
+	total_found: 1,
+	search_id: 'search-1',
+	facets: {},
+	suggestions: [],
+	pagination: {current_page: 1, total_pages: 1, has_next: false, has_previous: false, limit: 100, offset: 0},
+	execution_time_ms: 1,
+	index_type: 'Persistent',
+	available_filters: []
 });
 
 const radios = () => [...document.querySelectorAll<HTMLInputElement>('input[type=radio]')];
@@ -252,23 +265,11 @@ describe('second copies', () => {
 		expect(previews(app).at(-1)).toEqual({selection: {Run: 'run-1'}, target: '/mnt/backup', limit: 100});
 	});
 
-	test('the at-risk list hands over its volume or the selected files', async () => {
-		const found = [fileFixture({id: 'file-7', name: 'thesis'})];
+	test('the at-risk list hands over its volume', async () => {
 		const app = await mountApp({
 			url: '/redundancy/at-risk?status=AtRisk&volume=volume-root',
 			answers: {
-				'query:search.files': {
-					files: found,
-					results: [],
-					total_found: 1,
-					search_id: 'search-1',
-					facets: {},
-					suggestions: [],
-					pagination: {current_page: 1, total_pages: 1, has_next: false, has_previous: false, limit: 100, offset: 0},
-					execution_time_ms: 1,
-					index_type: 'Persistent',
-					available_filters: []
-				},
+				'query:search.files': searchResult(),
 				'query:redundancy.protect_targets': targets,
 				'query:redundancy.protect_runs': {runs: []}
 			}
@@ -279,5 +280,43 @@ describe('second copies', () => {
 		expect(app.daemon.callsTo('query:redundancy.protect_targets')).toEqual([{selection: {Volume: 'volume-root'}}]);
 		await click(button('Back to Redundancy'));
 		await waitFor(() => app.url() === '/redundancy', 'the dashboard');
+	});
+
+	test('selected files go alone, and the other lists offer no copy', async () => {
+		const app = await mountApp({
+			url: '/redundancy/at-risk?status=AtRisk&volume=volume-root',
+			answers: {'query:search.files': searchResult(), 'query:redundancy.protect_targets': targets, 'query:redundancy.protect_runs': {runs: []}}
+		});
+		await waitForText('thesis');
+		await click(byText(/^thesis/));
+		await click(button('Copy 1 selected file to another disk'));
+		await waitFor(() => app.url() === '/redundancy/protect?files=file-7', 'the selected file');
+		expect(app.daemon.callsTo('query:redundancy.protect_targets')).toEqual([{selection: {Files: ['file-7']}}]);
+		app.unmount();
+
+		await mountApp({
+			url: '/redundancy/at-risk?status=Redundant',
+			answers: {'query:search.files': searchResult()}
+		});
+		await waitForText('thesis');
+		expect(allByRole('button', /another disk/)).toEqual([]);
+	});
+
+	test('the dashboard opens the page for every file at risk', async () => {
+		const app = await mountApp({
+			url: '/redundancy',
+			answers: {
+				'query:redundancy.summary': {
+					volumes: [],
+					library_totals: {at_risk_file_count: 3, total_at_risk_bytes: 9, replication_score: 0}
+				},
+				'query:redundancy.protect_targets': targets,
+				'query:redundancy.protect_runs': {runs: []}
+			}
+		});
+		await waitForText('3 files at risk');
+		await click(button('Copy to another disk'));
+		await waitFor(() => app.url() === '/redundancy/protect', 'the page');
+		expect(app.daemon.callsTo('query:redundancy.protect_targets')).toEqual([{selection: 'AtRisk'}]);
 	});
 });

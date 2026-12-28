@@ -115,7 +115,7 @@ A file is protected when its content is `Redundant`: on two known physical disks
 
 The job makes one copy for each content. Two paths with the same content on one disk need one copy, and both paths leave the list with it.
 
-A copy is a normal file. If you change the original later, the copy keeps the old content and the original is at risk again.
+A copy is a normal file, and nothing keeps it in step with the original. If you change the original later, the copy keeps the old content. [What is missing](#what-is-missing) says why WingDrive does not notice that yet.
 
 ### When a disk is independent
 
@@ -195,6 +195,7 @@ The job uses the inner loop of the [copy job](/docs/core/file-copy-operations): 
 
 ### What is missing
 
+- **An edited file still counts as redundant.** The index keeps the content hash of a file that changes, also after a rescan. If you edit one of two equal files, both stay `Redundant` although the new content is on one disk. The protect job hashes the file again before it copies, so it does not copy by the old hash, but the summary and the lists do not know it.
 - Extended attributes, ACLs and owners are not copied. The content, the modification time and the Unix permissions are.
 - Nothing reads an old copy again. `Redundant` says that the copy matched when it was made, not that it is readable today.
 - A run cannot be undone with **Undo**. Taking a second copy away puts the file at risk again, so delete the copy yourself if you do not want it.
