@@ -21,6 +21,8 @@ Found on 2026-12-27 with 3.19.0, two Linux computers and a Samba server (kernel 
 
 The same test on NFS 4 is correct in both directions: the second computer is refused, and it can open the library after the first one ends or crashes.
 
+The databases of a library use SQLite's write-ahead log on a network folder too (`core/src/infra/db/mod.rs`, `crates/archive/src/registry.rs`, and a backup turns it on for a source: `core/src/library/backup.rs`). Two computers share no memory for that log, so each can damage the database without an error. #861 solves this for the databases of the sources only (`crates/archive/src/network_folder.rs`).
+
 ## Direction
 
 The owner decided on 2026-12-27 that several computers must be able to change one library at the same time, so a refusal alone is not enough. A better lock is not the way either: it would make people wait for each other, and SQLite does not support this use. Each computer keeps its own copy of the library, and the copies synchronize. The files stay on the share. Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.

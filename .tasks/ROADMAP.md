@@ -54,7 +54,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 4 | 0 | 8 | 33% |
 | M7 — Recovery, privacy and controlled sharing | Next | 4 | 0 | 29 | 12% |
-| M8 — Storage providers and source imports | Later | 2 | 0 | 41 | 5% |
+| M8 — Storage providers and source imports | Later | 2 | 0 | 43 | 4% |
 | M9 — Derivatives, extensions and local assistance | Later | 4 | 0 | 14 | 22% |
 | M10 — Wingdrop between all paired devices | Now | 13 | 1 | 8 | 59% |
 | M11 — Brand, themes and customization | Done | 15 | 0 | 0 | 100% |
@@ -79,7 +79,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | [S16](sprints/S16.md) | 2027-04-15 to 2027-04-28 | 0/13 | 0 | 0% |
 | [S17](sprints/S17.md) | 2027-04-29 to 2027-05-12 | 0/10 | 0 | 0% |
 | [S18](sprints/S18.md) | 2027-05-13 to 2027-05-26 | 4/18 | 0 | 22% |
-| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 2/20 | 0 | 10% |
+| [S19](sprints/S19.md) | 2027-05-27 to 2027-06-09 | 2/22 | 0 | 9% |
 <!-- board:end progress -->
 
 ## Done — M0: Inherited foundations
