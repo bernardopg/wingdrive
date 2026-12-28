@@ -12,10 +12,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use crate::{
-	infra::daemon::address::{Hold, INSTANCES_DIR, RECORD_FILE},
-	library::LibraryLock,
-};
+use crate::{infra::daemon::address::Hold, library::LibraryLock};
 
 /// Files and folders that WingDrive writes for one instance.
 ///
@@ -79,7 +76,12 @@ pub fn own_data(folder: &Path) -> Vec<String> {
 /// Deletes the data of the instance whose folder is held. The hold keeps a daemon from opening
 /// what is about to go.
 pub fn remove_data(hold: &Hold) -> Vec<(String, Outcome)> {
-	let folder = hold.data_dir();
+	remove_own_data(hold.data_dir())
+}
+
+/// Deletes the data in `folder` without a hold, for the daemon that has the lock itself. Goes on
+/// after what it cannot delete.
+pub(super) fn remove_own_data(folder: &Path) -> Vec<(String, Outcome)> {
 	own_data(folder)
 		.into_iter()
 		.filter_map(|name| {
@@ -89,14 +91,8 @@ pub fn remove_data(hold: &Hold) -> Vec<(String, Outcome)> {
 		.collect()
 }
 
-/// Whether the entry `name` of a data folder is not the instance's to delete, when it clears
-/// everything: its own lock, and the folders of the other instances.
-pub(super) fn is_of_others(name: &std::ffi::OsStr) -> bool {
-	name == RECORD_FILE || name == INSTANCES_DIR
-}
-
 /// Deletes `path` and what is in it, without following a link. `None` when nothing is there.
-pub(super) fn remove(path: &Path) -> io::Result<Option<Outcome>> {
+fn remove(path: &Path) -> io::Result<Option<Outcome>> {
 	let kind = match fs::symlink_metadata(path) {
 		Ok(metadata) => metadata.file_type(),
 		Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -183,7 +179,7 @@ mod tests {
 		assert_eq!(removed.len(), gone.len(), "{removed:?}");
 		assert!(gone.iter().all(|path| !path.exists()));
 		assert!(kept.iter().all(|path| path.exists()));
-		assert!(at(RECORD_FILE).exists());
+		assert!(at("daemon.lock").exists());
 		assert!(remove_data(&hold).is_empty());
 	}
 

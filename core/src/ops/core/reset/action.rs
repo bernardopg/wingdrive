@@ -1,4 +1,8 @@
-use super::{data, input::ResetDataInput, output::ResetDataOutput};
+use super::{
+	data::{self, Outcome},
+	input::ResetDataInput,
+	output::ResetDataOutput,
+};
 use crate::infra::action::{error::ActionError, CoreAction};
 use std::sync::Arc;
 use tracing::{error, info, warn};
@@ -34,6 +38,7 @@ impl CoreAction for ResetDataAction {
 			return Ok(ResetDataOutput {
 				success: false,
 				message: "Data directory does not exist".to_string(),
+				remaining: Vec::new(),
 			});
 		}
 
@@ -60,30 +65,39 @@ impl CoreAction for ResetDataAction {
 		// Give services time to shut down
 		tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-		// The named instances have their folders inside the one of the default instance, and the lock
-		// of this daemon is how its clients find it.
-		info!("Removing contents of data directory");
-		let entries = std::fs::read_dir(data_dir).map_err(|e| {
-			error!("Failed to read data directory: {}", e);
-			ActionError::Internal(format!("Failed to read data directory: {}", e))
-		})?;
-		for entry in entries
-			.flatten()
-			.filter(|entry| !data::is_of_others(&entry.file_name()))
-		{
-			let path = entry.path();
-			info!("Removing: {:?}", path);
-			data::remove(&path).map_err(|e| {
-				error!("Failed to remove {:?}: {}", path, e);
-				ActionError::Internal(format!("Failed to remove {:?}: {}", path, e))
-			})?;
+		info!("Deleting the data of this instance");
+		let folder = data_dir.clone();
+		let outcomes = tokio::task::spawn_blocking(move || data::remove_own_data(&folder))
+			.await
+			.map_err(|e| ActionError::Internal(format!("Failed to delete the data: {e}")))?;
+		let mut remaining = Vec::new();
+		for (name, outcome) in outcomes {
+			match outcome {
+				Outcome::Failed(e) => {
+					error!("Failed to delete {name}: {e}");
+					remaining.push(name);
+				}
+				outcome => info!("Deleted {name}: {outcome:?}"),
+			}
 		}
 
+		if !remaining.is_empty() {
+			return Ok(ResetDataOutput {
+				success: false,
+				message: format!(
+					"The data has been reset, except for what is in use: {}. \
+					 Run `wing stop --reset` to delete it too.",
+					remaining.join(", ")
+				),
+				remaining,
+			});
+		}
 		info!("Data reset completed successfully");
 
 		Ok(ResetDataOutput {
 			success: true,
 			message: "All data has been reset. Please restart the app.".to_string(),
+			remaining,
 		})
 	}
 
