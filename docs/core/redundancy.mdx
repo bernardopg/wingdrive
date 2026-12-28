@@ -30,21 +30,42 @@ A few cases that are easy to get wrong:
 
 ## The physical disk
 
-`volumes.physical_disk` names the disk that holds a volume. Two volumes with the same value share a disk, even when two computers indexed it. NULL means unknown.
+`volumes.physical_disk` names the disks that hold a volume, by what they say about themselves. NULL means unknown. Linux, macOS and Windows read it. The rules are the same for all three (`core/src/volume/physical_disk.rs`), and only the reading differs:
 
-On Linux the value is a digest of the hardware identity that the disk reports in sysfs: the serial number of an NVMe drive, the CID of a card, the WWID of a SATA or SAS disk, or the USB serial number of a stick. Partitions, LUKS and LVM resolve to the disk below them. The digest leaves the computer with the volume row, and the serial number does not.
+| Name, the strongest first | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| CID of an SD card or eMMC | sysfs | no | no |
+| World wide name (NAA) | sysfs `wwid` | `StorageDeviceIdProperty` | no |
+| Serial number over NVMe, SATA or SAS | sysfs `serial`, `vpd_pg80` | Identify Controller for NVMe, `StorageDeviceProperty` | I/O registry |
+| Identifier of an NVMe namespace | sysfs `wwid` | `StorageDeviceIdProperty` | no |
+| Vendor, product and serial number of the USB device | sysfs | the device above the disk | I/O registry |
 
-The disk stays unknown when nothing can name a single one:
+A disk keeps every name that the system could read, and two disks are compared by the strongest name that both have. So a USB disk is one disk on a Linux and a Mac, although the Mac knows fewer names. Two disks in one USB dock are two disks wherever the dock passes their names on.
 
-- RAID, and a btrfs filesystem with more than one device
+Partitions, LUKS and LVM resolve to the disk below them, a Windows volume to the disks of its extents, and an APFS container to its physical stores. The disk that macOS makes up for a container never counts.
+
+**A volume can be on several disks:** RAID, a btrfs filesystem with several devices, a spanned Windows volume, a Fusion drive. It has all of their names, and shares a disk with every volume on one of them. Volumes that share a disk count as one place, also through a third one: with one volume on disk 1, one on disk 2 and one on both, all three are one place. That can hide a copy that is safe. It never promises one that is not.
+
+### What leaves the computer
+
+The value reaches paired devices with the volume row, and the serial number does not. Each name is stored as an Argon2id digest of 128 bits with 32 MiB of memory, two passes and a fixed public salt. There is no secret key, because two computers must give a disk the same name without talking to each other: the only input can be what the disk says. A key of the library would not hide more, since everyone who reads the value has the library.
+
+The slow hash is what protects the serial number. Serial numbers are short and follow a pattern, so 3.20.0, which used a fast hash, could be turned back by trying all of them. Each try now takes about 50 ms and 32 MiB, so the 2^36 numbers that one maker can put into a world wide name take a century of processor time. Someone who already knows a serial number can still check whether a library has that disk.
+
+Values from 3.20.0 and earlier are never compared with new ones. The update protects them with the slow hash, and their disks are unknown until each one is connected again. The disks of a paired device are unknown until that device is updated.
+
+### When the disk stays unknown
+
 - ZFS, network shares, iSCSI and cloud volumes
-- virtual machines, where two virtual disks can be files on one real disk
-- sticks and card readers without a serial number
-- macOS, Windows, Android and iOS, which do not detect it yet
+- virtual machines, disk images and Storage Spaces, where two disks can be files on one real disk
+- sticks, card readers and USB adapters without a serial number, or with a placeholder such as `0123456789ABCDEF` that every unit has
+- SD cards on Windows and macOS, which do not show the CID
+- one unknown disk among several
+- Android and iOS
 
 `device_model` and `disk_type` do not answer this question. The first holds a device path such as `/dev/sdb1`, which moves between disks. The second is the [medium](/docs/core/volumes#disk-types), and two SSDs are as independent as an SSD and a hard disk.
 
-A device can still hide what it is. A hardware RAID controller presents each logical volume as a disk, and some USB enclosures report their own serial number instead of the disk's. The first can make one set of disks look like two. The second makes two disks look like one, which only raises a false alarm.
+A device can still hide what it is. A hardware RAID controller presents each logical volume as a disk, and some USB enclosures report their own serial number instead of the disk's. The first can make one set of disks look like two. The second makes two disks look like one, which only raises a false alarm. A disk that moves from inside a computer into a USB enclosure can have no name in common with its old self, and counts as another disk until the old volume is removed.
 
 The daemon writes the disk on the next volume check, at most 30 seconds after it starts. Until then a library from an earlier version reports `UnknownDisk` for content on several volumes.
 
