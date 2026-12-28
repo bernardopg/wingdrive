@@ -154,13 +154,13 @@ async fn choose_port(
 	let others = ports_of_other_instances(data_dir);
 	let is_first_start = last_port.is_none();
 
-	if let Some(port) = last_port.filter(|port| *port != preferred && !others.contains(port)) {
-		if let Some(reserved) = take_from_predecessor(data_dir, port, is_first_start).await? {
-			return Ok(reserved);
-		}
-	}
-	if !others.contains(&preferred) {
-		if let Some(reserved) = take_from_predecessor(data_dir, preferred, is_first_start).await? {
+	for port in last_port
+		.filter(|port| *port != preferred)
+		.into_iter()
+		.chain([preferred])
+	{
+		let is_free = !others.contains(&port);
+		if let Some(reserved) = take_known_port(data_dir, port, is_free, is_first_start).await? {
 			return Ok(reserved);
 		}
 	}
@@ -176,21 +176,28 @@ async fn choose_port(
 	Err(ClaimError::NoFreePort)
 }
 
-/// Takes `port`, unless somebody else keeps it.
+/// Takes a port that this instance has or had, unless somebody else keeps it. `is_free` says that
+/// no other instance had it.
 ///
 /// A daemon of this very folder can be there: one of version 3.20 or earlier, which has no lock
 /// on the folder, or any daemon where the filesystem has no locks. It must not get a second one
 /// beside it. On the first start with this version, silence at the port can be such a daemon
 /// that shuts down, so it is waited for.
-async fn take_from_predecessor(
+async fn take_known_port(
 	data_dir: &Path,
 	port: u16,
+	is_free: bool,
 	is_first_start: bool,
 ) -> Result<Option<Reserved>, ClaimError> {
 	let address = loopback(port);
 	let deadline = Instant::now() + PREDECESSOR_PATIENCE;
 	loop {
-		let source = match reserve(&address).await {
+		let taken = if is_free {
+			reserve(&address).await
+		} else {
+			Err(io::ErrorKind::AddrInUse.into())
+		};
+		let source = match taken {
 			Ok(reserved) => return Ok(Some(reserved)),
 			Err(source) => source,
 		};
@@ -205,11 +212,11 @@ async fn take_from_predecessor(
 					address,
 				});
 			}
-			Answer::Silence if is_first_start && Instant::now() < deadline => {
+			Answer::Silence if is_free && is_first_start => {
+				if Instant::now() >= deadline {
+					return Err(ClaimError::Address { address, source });
+				}
 				tokio::time::sleep(Duration::from_millis(100)).await;
-			}
-			Answer::Silence if is_first_start => {
-				return Err(ClaimError::Address { address, source });
 			}
 			_ => return Ok(None),
 		}

@@ -202,6 +202,14 @@ async fn a_daemon_without_a_record_is_found_by_its_device_id() {
 	assert!(error.contains("already runs on"), "{error}");
 	let other = claim(&base, &ved).await.unwrap();
 	assert_ne!(other.address(), address);
+	drop(other);
+
+	// Also when the other instance had that port before.
+	let record = serde_json::json!({ "instance": ved, "port": preferred_port(&ved) });
+	let folder = instance_data_dir(base.path(), Some(&ved));
+	std::fs::write(folder.join("daemon.lock"), record.to_string()).unwrap();
+	let error = claim(&base, &dev).await.err().unwrap().to_string();
+	assert!(error.contains("already runs on"), "{error}");
 	older.abort();
 }
 
