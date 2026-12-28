@@ -175,13 +175,17 @@ impl Engine {
 			.clone()
 	}
 
-	fn with_progress(&self, mut source: SourceInfo) -> SourceInfo {
-		source.progress = self
-			.running
+	/// How far the sync of a source is; `None` when none runs.
+	pub fn progress(&self, source_id: &str) -> Option<SyncProgress> {
+		self.running
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.get(&source.id)
-			.copied();
+			.get(source_id)
+			.copied()
+	}
+
+	fn with_progress(&self, mut source: SourceInfo) -> SourceInfo {
+		source.progress = self.progress(&source.id);
 		source
 	}
 
@@ -507,13 +511,14 @@ impl Engine {
 			tokio::select! {
 				report = &mut sync => return report,
 				_ = tick.tick() => {
-					// Best effort: the sync counts again when it ends.
-					match db.item_count().await {
-						Ok(items) => {
-							running.set(SyncPhase::Importing, items as u64, None);
-							self.registry.set_item_count(&running.source_id, items).await?;
-						}
-						Err(e) => tracing::debug!(error = %e, "items not counted during the sync"),
+					// Best effort, no reason to stop the import: the sync counts again when it ends.
+					let counted = async {
+						let items = db.item_count().await?;
+						running.set(SyncPhase::Importing, items as u64, None);
+						self.registry.set_item_count(&running.source_id, items).await
+					};
+					if let Err(e) = counted.await {
+						tracing::debug!(error = %e, "items not counted during the sync");
 					}
 				}
 			}

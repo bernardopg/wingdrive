@@ -2,7 +2,28 @@
 
 use crate::infra::job::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use wing_archive::{SyncPhase, SyncProgress};
+
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+
+/// What a job list shows of a running sync. An import has no end that is known, so only the
+/// screening fills a bar.
+fn describe(source: &str, progress: SyncProgress) -> Progress {
+	let SyncProgress { phase, done, total } = progress;
+	match (phase, total) {
+		(SyncPhase::Screening, Some(total)) if total > 0 => Progress::Generic(
+			GenericProgress::new(
+				done as f32 / total as f32,
+				"Checking",
+				format!("Checking what {source} imported"),
+			)
+			.with_completion(done, total),
+		),
+		_ if done == 0 => Progress::indeterminate(format!("Syncing {source}...")),
+		_ => Progress::indeterminate(format!("Syncing {source}: {done} items")),
+	}
+}
 
 /// Job that syncs an archive data source via its adapter script.
 #[derive(Debug, Serialize, Deserialize, Job)]
@@ -75,11 +96,21 @@ impl JobHandler for SourceSyncJob {
 			.source_manager()
 			.ok_or_else(|| JobError::ExecutionFailed("Source manager not available".to_string()))?;
 
-		// Run the sync
-		let report = source_manager
-			.sync_source(&self.source_id)
-			.await
-			.map_err(|e| JobError::ExecutionFailed(format!("Sync failed: {e}")))?;
+		// Run the sync, and say how far it is while it runs
+		let sync = source_manager.sync_source(&self.source_id);
+		tokio::pin!(sync);
+		let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+		let report = loop {
+			tokio::select! {
+				report = &mut sync => break report,
+				_ = tick.tick() => {
+					if let Some(progress) = source_manager.progress(&self.source_id) {
+						ctx.progress(describe(&self.source_name, progress));
+					}
+				}
+			}
+		}
+		.map_err(|e| JobError::ExecutionFailed(format!("Sync failed: {e}")))?;
 
 		let duration_ms = self.started_at.elapsed().as_millis() as u64;
 
@@ -102,5 +133,41 @@ impl JobHandler for SourceSyncJob {
 			duration_ms,
 			error: report.error,
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_sync_says_how_far_it_is() {
+		let importing = |done| {
+			let progress = SyncProgress {
+				phase: SyncPhase::Importing,
+				done,
+				total: None,
+			};
+			describe("Vault", progress)
+		};
+		assert_eq!(importing(0).to_string(), "Syncing Vault...");
+		assert_eq!(importing(1234).to_string(), "Syncing Vault: 1234 items");
+		assert_eq!(importing(1234).as_percentage(), None);
+
+		let screening = describe(
+			"Vault",
+			SyncProgress {
+				phase: SyncPhase::Screening,
+				done: 50,
+				total: Some(200),
+			},
+		);
+		assert_eq!(screening.as_percentage(), Some(0.25));
+		let Progress::Generic(progress) = screening else {
+			panic!("not a bar");
+		};
+		assert_eq!(progress.message, "Checking what Vault imported");
+		assert_eq!(progress.completion.completed, 50);
+		assert_eq!(progress.completion.total, 200);
 	}
 }
