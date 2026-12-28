@@ -170,7 +170,7 @@ async fn malformed_pairing_codes_are_refused() -> Result<()> {
 	let alice = node("Alice").await?;
 	let core = &alice.core;
 	for (code, node_id, expected) in [
-		("one two three", None, "Invalid pairing code"),
+		("one two three", None, "A code has 12 words, and this one has 3"),
 		("{ not json", None, "Invalid QR code"),
 		(r#"{"version":2}"#, None, "Invalid QR code"),
 		(
