@@ -27,7 +27,7 @@ Only one process can have a library open. A second daemon, server or app that tr
 
 The operating system keeps this lock, on the file `.winglibrary.lock` in the library folder: `flock` on Linux, macOS, Android and iOS, and a share mode on Windows. The system releases the lock when the process ends, also after a crash, `kill -9` or `docker kill`. The library then opens again at once. A lock file that stays behind after a crash locks nothing, and you do not have to delete it.
 
-A daemon that finds a library of its libraries folder in use opens it by itself when the other process lets go of it. That is when the process ends, crashes or closes the library. The daemon asks again after one second, and then after longer pauses of up to 30 seconds. The log says once that the library is in use. When it opens, clients get the `LibraryOpened` event and the app shows it. These libraries do not open by themselves:
+A daemon that finds a library of its libraries folder in use opens it by itself when the other process lets go of it. That is when the process ends, crashes or closes the library. The daemon asks again after one second, and then after longer pauses of up to 30 seconds. The log says once that the library is in use. When it opens, clients get the `LibraryOpened` event and the app shows it. If you restart the first daemon, the one that waits can be faster, and then the first one waits. These libraries do not open by themselves:
 
 - One with a password. You enter the password when the library is free.
 - One that you opened and closed again on this daemon in the meantime.
