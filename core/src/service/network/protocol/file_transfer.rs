@@ -2925,6 +2925,7 @@ mod tests {
 				transfer_id,
 				metadata,
 				destination.to_string_lossy().to_string(),
+				None,
 			)
 			.await
 			.unwrap();

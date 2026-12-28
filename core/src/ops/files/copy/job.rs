@@ -1259,16 +1259,13 @@ impl Tally {
 				..self.item
 			});
 		}
-		let bytes = self.bytes + done;
-		self.total_bytes = self.total_bytes.max(bytes);
-		bytes
+		self.bytes + done
 	}
 
 	fn file_done(&mut self, size: u64) {
 		self.file_progress(size, size);
 		self.bytes += size;
 		self.files += 1;
-		self.total_files = self.total_files.max(self.files);
 	}
 
 	/// The item is there, with these files and bytes.
@@ -1289,10 +1286,15 @@ impl Tally {
 		}
 	}
 
-	/// Zero stands for a size that is not known.
-	fn known_total_bytes(&self) -> u64 {
+	/// All files, which are at least those that are done: a folder can grow during its copy.
+	fn all_files(&self) -> usize {
+		self.total_files.max(self.files)
+	}
+
+	/// All bytes, of which `done` are there. Zero stands for a size that is not known.
+	fn all_bytes(&self, done: u64) -> u64 {
 		if self.unsized_items == 0 {
-			self.total_bytes
+			self.total_bytes.max(done)
 		} else {
 			0
 		}
@@ -1380,8 +1382,6 @@ impl<'a> ProgressAggregator<'a> {
 		let mut tally = self.tally.lock().unwrap();
 		tally.files += files;
 		tally.bytes += bytes;
-		tally.total_files = tally.total_files.max(tally.files);
-		tally.total_bytes = tally.total_bytes.max(tally.bytes);
 	}
 
 	/// Says which item is on its way now.
@@ -1396,9 +1396,9 @@ impl<'a> ProgressAggregator<'a> {
 			current_file: self.current_file_path.clone(),
 			current_source_path: self.current_source_path.lock().unwrap().clone(),
 			files_copied: tally.files,
-			total_files: tally.total_files,
+			total_files: tally.all_files(),
 			bytes_copied: tally.bytes,
-			total_bytes: tally.known_total_bytes(),
+			total_bytes: tally.all_bytes(tally.bytes),
 			current_operation: self.current_operation.clone(),
 			estimated_remaining: None,
 			preparation_complete: true,
@@ -1421,10 +1421,7 @@ impl<'a> ProgressAggregator<'a> {
 			files_copied: files,
 			total_files: tally.total_files.max(files),
 			bytes_copied: bytes,
-			total_bytes: match tally.known_total_bytes() {
-				0 => 0,
-				total => total.max(bytes),
-			},
+			total_bytes: tally.all_bytes(bytes),
 			current_operation: summary,
 			estimated_remaining: Some(Duration::ZERO),
 			preparation_complete: true,
@@ -1462,9 +1459,9 @@ impl<'a> ProgressAggregator<'a> {
 				};
 				(
 					tally.files,
-					tally.total_files,
+					tally.all_files(),
 					bytes,
-					tally.known_total_bytes(),
+					tally.all_bytes(bytes),
 				)
 			};
 
@@ -2484,12 +2481,13 @@ mod tests {
 		);
 	}
 
-	/// Checks that what is done never passes a total, and returns both.
+	/// What a report says: files and bytes that are done, each with its total.
 	fn told(tally: &Tally) -> ((usize, usize), (u64, u64)) {
-		let total = tally.known_total_bytes();
-		assert!(tally.files <= tally.total_files, "{tally:?}");
-		assert!(total == 0 || tally.bytes <= total, "{tally:?}");
-		((tally.files, tally.total_files), (tally.bytes, total))
+		let (files, total_files) = (tally.files, tally.all_files());
+		let (bytes, total_bytes) = (tally.bytes, tally.all_bytes(tally.bytes));
+		assert!(files <= total_files, "{tally:?}");
+		assert!(total_bytes == 0 || bytes <= total_bytes, "{tally:?}");
+		((files, total_files), (bytes, total_bytes))
 	}
 
 	#[test]
@@ -2555,7 +2553,7 @@ mod tests {
 		tally.file_done(9);
 		assert_eq!(told(&tally), ((1, 3), (9, 9)));
 		tally.item_done(1, 9);
-		assert_eq!(told(&tally).0, (1, 1));
+		assert_eq!(told(&tally), ((1, 1), (9, 9)));
 		// An empty folder holds nothing at all.
 		let item = Expected {
 			files: 1,
