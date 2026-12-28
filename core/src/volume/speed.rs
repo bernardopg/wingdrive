@@ -255,6 +255,8 @@ fn spread_files(root: &Path, deadline: Instant) -> Vec<(PathBuf, u64)> {
 		return Vec::new();
 	};
 	let deadline = deadline.min(Instant::now() + SPREAD_TIME);
+	// SAFETY: geteuid has no preconditions.
+	let user = unsafe { libc::geteuid() };
 	let mut folders = std::collections::VecDeque::from([root.to_owned()]);
 	let mut files = Vec::new();
 	let mut names = 0;
@@ -274,9 +276,12 @@ fn spread_files(root: &Path, deadline: Instant) -> Vec<(PathBuf, u64)> {
 			let is_here = info.dev() == top.dev();
 			// The empty parts of a sparse file are on no disk.
 			let is_stored = info.blocks() * 512 >= info.len();
+			// Only the owner of a file may read it without changing its access time.
+			let is_mine = user == 0 || info.uid() == user;
+			let is_large = info.len() >= MIB as u64;
 			if info.is_dir() && is_here {
 				folders.push_back(entry.path());
-			} else if info.is_file() && is_here && is_stored && info.len() >= MIB as u64 {
+			} else if info.is_file() && is_here && is_stored && is_mine && is_large {
 				files.push((entry.path(), info.len()));
 			}
 		}
@@ -314,7 +319,6 @@ fn spread_reads(root: &Path, least: u64, deadline: Instant) -> Vec<Duration> {
 		let Some((path, _)) = place else {
 			continue;
 		};
-		// Only the owner of a file may read it without leaving a trace. Others are left alone.
 		let file = std::fs::OpenOptions::new()
 			.read(true)
 			.custom_flags(libc::O_NOATIME | libc::O_NONBLOCK)

@@ -50,7 +50,7 @@ Partitions, LUKS and LVM resolve to the disk below them, a Windows volume to the
 
 The value reaches paired devices with the volume row, and the serial number does not. Each name is stored as an Argon2id digest of 128 bits with 32 MiB of memory, two passes and a fixed public salt. There is no secret key, because two computers must give a disk the same name without talking to each other: the only input can be what the disk says. A key of the library would not hide more, since everyone who reads the value has the library.
 
-The slow hash is what protects the serial number. Serial numbers are short and follow a pattern, so 3.20.0, which used a fast hash, could be turned back by trying all of them. Each try now takes about 50 ms and 32 MiB, so the 2^36 numbers that one maker can put into a world wide name take a century of processor time. Someone who already knows a serial number can still check whether a library has that disk.
+The slow hash is what protects the serial number. Serial numbers are short and follow a pattern, so 3.20.0, which used a fast hash, could be turned back by trying all of them. Each try now takes about 50 ms and 32 MiB, so the 2^36 numbers that one maker can put into a world wide name take a century of processor time. The protection is as good as the serial number is long: with only six unknown digits it takes half a day. Someone who already knows a serial number can still check whether a library has that disk.
 
 Values from 3.20.0 and earlier are never compared with new ones. The update protects them with the slow hash, and their disks are unknown until each one is connected again. The disks of a paired device are unknown until that device is updated.
 

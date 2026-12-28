@@ -17,8 +17,8 @@
 //! Serial numbers are short and follow a pattern, so a fast hash could be turned back by trying all
 //! of them. Argon2id makes each try cost [`MEMORY_KIB`] of memory and about 50 ms on a server
 //! processor of 2026. The 2^36 numbers that one maker can put into a world wide name take a century
-//! of that. This is a cost and not a proof: someone who already knows a serial number can check
-//! whether a library has that disk.
+//! of that. This is a cost and not a proof. Six unknown digits take half a day, and someone who
+//! already knows a serial number can check whether a library has that disk.
 //!
 //! ## Several names for one disk
 //!
