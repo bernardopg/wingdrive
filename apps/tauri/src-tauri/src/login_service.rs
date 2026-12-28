@@ -8,7 +8,9 @@
 //! Versions up to 3.20 passed the folder of the instance alone, under the name of the default
 //! instance. Such a service took the port and the name of the default one, so it is replaced.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "macos", test))]
+use std::path::PathBuf;
 
 #[cfg(any(target_os = "macos", test))]
 use crate::scheduled_task::xml_escape;

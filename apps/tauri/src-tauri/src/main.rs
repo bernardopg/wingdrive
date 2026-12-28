@@ -17,13 +17,14 @@ mod files;
 mod gvfs;
 mod keybinds;
 mod launch;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod login_service;
 mod nearby;
 #[cfg(target_os = "linux")]
 mod network_discovery;
-// Off Windows only the tests use it.
-#[cfg(any(target_os = "windows", test))]
+// Off Windows only the tests use it, and the LaunchAgent its escaping.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-mod login_service;
 mod scheduled_task;
 // The Notify and portal builders serve only the Linux sender; Windows sends a toast.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

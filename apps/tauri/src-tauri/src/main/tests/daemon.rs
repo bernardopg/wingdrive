@@ -837,9 +837,8 @@ async fn installing_the_service_stops_the_daemon_this_app_started() {
 		seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 	});
 
-	let (data_dir, socket_addr) = prepare_service_install(app.handle(), &state).await;
+	let socket_addr = prepare_service_install(app.handle(), &state).await;
 
-	assert_eq!(data_dir, PathBuf::from("/nonexistent/wingdrive-test"));
 	assert_eq!(socket_addr, "127.0.0.1:9");
 	// The child was stopped and reaped, not merely forgotten.
 	assert!(process.lock().await.is_none());
@@ -856,33 +855,55 @@ async fn bundled_daemon_commands_hand_off_to_a_private_service() {
 	// sidecar and the service manager private to a single test process.
 	let exe = std::env::current_exe().unwrap();
 	if exe.file_name().unwrap() != "wing-service-test" {
-		let dir = tempfile::tempdir().unwrap();
-		let runner = dir.path().join("wing-service-test");
-		std::fs::copy(&exe, &runner).unwrap();
-		script(
-			dir.path(),
-			"wing-daemon",
-			r#": > "$HOME/ready"
+		for (instance, unit, argument) in [
+			(None, "wingdrive-daemon.service", ""),
+			(
+				Some("dev"),
+				"wingdrive-daemon@dev.service",
+				" --instance dev",
+			),
+		] {
+			let dir = tempfile::tempdir().unwrap();
+			let runner = dir.path().join("wing-service-test");
+			std::fs::copy(&exe, &runner).unwrap();
+			script(
+				dir.path(),
+				"wing-daemon",
+				r#": > "$HOME/ready"
 exec /bin/sleep 30"#,
-		);
-		script(dir.path(), "systemctl", r#"echo "$*" >> "$HOME/calls""#);
-		let result = std::process::Command::new(runner)
-			.env("PATH", dir.path())
-			.env("HOME", dir.path())
-			.arg("--exact")
-			.arg("command_tests::daemon::bundled_daemon_commands_hand_off_to_a_private_service")
-			.status()
-			.unwrap();
-		assert!(result.success());
-		let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
-		assert_eq!(
-			calls.lines().collect::<Vec<_>>(),
-			[
-				"--user daemon-reload",
-				"--user enable wingdrive-daemon.service",
-				"--user start wingdrive-daemon.service",
-			]
-		);
+			);
+			script(dir.path(), "systemctl", r#"echo "$*" >> "$HOME/calls""#);
+			let mut command = std::process::Command::new(&runner);
+			command
+				.env("PATH", dir.path())
+				.env("HOME", dir.path())
+				.env("WINGDRIVE_DATA_DIR", dir.path())
+				.env_remove("WINGDRIVE_INSTANCE");
+			if let Some(instance) = instance {
+				command.env("WINGDRIVE_INSTANCE", instance);
+			}
+			let result = command
+				.arg("--exact")
+				.arg("command_tests::daemon::bundled_daemon_commands_hand_off_to_a_private_service")
+				.status()
+				.unwrap();
+			assert!(result.success());
+			let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+			assert_eq!(
+				calls.lines().collect::<Vec<_>>(),
+				[
+					"--user daemon-reload".to_string(),
+					format!("--user enable {unit}"),
+					format!("--user start {unit}"),
+				]
+			);
+			// What `wing start` looks for, and what the app itself passes to a daemon.
+			let unit = dir.path().join(".config/systemd/user").join(unit);
+			let text = std::fs::read_to_string(unit).unwrap();
+			let folder = dir.path().display();
+			let command = format!(" --data-dir \"{folder}\"{argument}\n");
+			assert!(text.contains(&command), "{text}");
+		}
 		return;
 	}
 
@@ -892,8 +913,10 @@ exec /bin/sleep 30"#,
 	let marker = home.join("ready");
 	let address = pong_when_ready(move || marker.exists()).await;
 	let state = super::daemon_state(&address, None, None);
+	let runtime = crate::daemon_runtime_config().unwrap();
 	state.write().await.base_data_dir = home.to_owned();
-	state.write().await.data_dir = home.to_owned();
+	state.write().await.data_dir = runtime.data_dir;
+	state.write().await.instance = runtime.instance;
 	let app = super::app_with_daemon(state.clone());
 	let mut pool = super::app_state();
 	pool.connection_pool = Arc::new(crate::DaemonConnectionPool::new(address));
@@ -908,7 +931,4 @@ exec /bin/sleep 30"#,
 		.unwrap();
 	assert!(child.lock().await.is_none());
 	assert!(!state.read().await.started_by_us);
-	assert!(home
-		.join(".config/systemd/user/wingdrive-daemon.service")
-		.is_file());
 }

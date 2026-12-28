@@ -94,7 +94,7 @@ fn instance_names_are_limited_in_length() {
 	let error = crate::daemon_runtime_config_for("/d".into(), Some(String::new()))
 		.err()
 		.unwrap();
-	assert!(error.contains("cannot be empty"), "{error}");
+	assert!(error.contains("is empty"), "{error}");
 }
 
 #[cfg(target_os = "linux")]
