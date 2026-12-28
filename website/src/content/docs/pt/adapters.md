@@ -62,7 +62,7 @@ Para mudar uma fonte depois, abra-a e escolha **Editar fonte** no menu dela. Um 
 
 A busca com o escopo **Biblioteca** encontra os itens das suas fontes junto com os seus arquivos. No Explorador, digite na caixa de busca e escolha **Biblioteca** em *Pesquisar em*. Os resultados das fontes aparecem acima dos arquivos, agrupados por fonte, com as palavras buscadas destacadas. *Esta pasta* e *Local* listam só arquivos, com um link que diz quantos itens correspondem nas suas fontes.
 
-Abaixo do nome de cada fonte aparece quando ela sincronizou pela última vez. Se a última sincronização falhou, a linha avisa e mantém a data da última concluída, porque itens mais novos podem faltar. Uma busca aberta se atualiza quando uma sincronização termina.
+Abaixo do nome de cada fonte aparece quando ela sincronizou pela última vez. Se a última sincronização falhou, a linha avisa e mantém a data da última concluída, porque itens mais novos podem faltar. Uma busca aberta se atualiza quando uma sincronização termina. Durante a primeira importação, a fonte diz quantos itens já tem, e você já pode buscar nas outras.
 
 <figure class="shot">
 <a href="/img/adapters/search-pt.webp"><img src="/img/adapters/search-pt.webp" width="1960" height="1350" loading="lazy" alt="Uma busca por garden na biblioteca: resultados de uma fonte do GitHub e de um cofre do Obsidian acima dos arquivos encontrados"></a>
@@ -78,7 +78,7 @@ Abaixo do texto, um item lista os registros relacionados a ele: os comentários 
 <figcaption>Um item aberto pela busca.</figcaption>
 </figure>
 
-Todas as palavras digitadas precisam aparecer, e o começo de uma palavra basta: `tomat` encontra *tomatoes*. Itens que a verificação de segurança pôs em quarentena nunca aparecem.
+Todas as palavras digitadas precisam aparecer, e o começo de uma palavra basta: `tomat` encontra *tomatoes*. Itens que a verificação de segurança pôs em quarentena nunca aparecem. Na lista da fonte, eles levam a marca *Em quarentena*.
 
 ## O que os adaptadores podem acessar
 

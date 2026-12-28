@@ -11,8 +11,9 @@ This crate provides the core archival engine that powers WingDrive's data source
 - Schema-driven SQLite databases generated from TOML schemas
 - Script-based adapter runtime (stdin/stdout JSONL protocol)
 - Hybrid search (FTS5 + LanceDB vector search + RRF merging)
-- Safety screening (Prompt Guard 2 for injection detection)
-- Portable sources (copy folder, it works)
+- Safety screening of every record the app opens (the classifier is a stub, see `src/safety.rs`)
+- Imports in batches that searches can read meanwhile (`src/writer.rs`)
+- Portable sources: copy the folder while nothing writes to it, with `data.db-wal` when it exists
 
 ## Usage
 
@@ -72,7 +73,8 @@ See `core/src/data/` for the WingDrive integration wrapper that adds:
 - **Registry** - Source metadata management
 - **Adapter** - Script subprocess runtime
 - **Search** - Hybrid search router (FTS + vector)
-- **Safety** - Prompt Guard 2 screening
+- **SourceWriter** - Stores an import in batches
+- **Safety** - Screening of untrusted text
 - **Embedding** - FastEmbed vector generation
 
 ### Data Flow
@@ -82,7 +84,7 @@ Adapter (script)
     ↓ JSONL
 ScriptAdapter
     ↓ Records
-SourceDb (upsert/delete)
+SourceWriter (batches of upserts, deletes, links and cursors)
     ↓
 Safety Screening
     ↓
