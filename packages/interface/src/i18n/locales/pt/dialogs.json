@@ -83,6 +83,7 @@
 		"movingCount_one": "Movendo {{count}} item",
 		"movingCount_other": "Movendo {{count}} itens",
 		"durationMinutesOnly": "{{minutes}}min",
+		"protectingFiles": "Copiando para outro disco",
 		"wingdropSend": "Enviando com Wingdrop",
 		"wingdropSending": "Enviando {{file}} para {{name}}",
 		"waiting": "Aguardando"
@@ -166,6 +167,7 @@
 			"daemon": "Daemon",
 			"redundancy": "Redundância",
 			"compare": "Comparar volumes",
+			"protect": "Segundas cópias",
 			"trash": "Lixeira",
 			"wingbot": "Wingbot"
 		}

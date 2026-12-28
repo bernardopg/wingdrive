@@ -1,4 +1,9 @@
-import type {RedundancyStatus, SearchFilters, VolumeRedundancySummary} from '@wingdrive/ts-client';
+import type {
+	ProtectSelection,
+	RedundancyStatus,
+	SearchFilters,
+	VolumeRedundancySummary
+} from '@wingdrive/ts-client';
 
 type SummaryField = keyof VolumeRedundancySummary;
 
@@ -30,6 +35,34 @@ export function statusFromUrl(params: URLSearchParams): RedundancyStatus {
 /** Files with a status, on one volume or in the whole library. */
 export function statusFilters(status: RedundancyStatus, volume: string | null): SearchFilters {
 	return {redundancy: [status], volumes: volume ? [volume] : null};
+}
+
+/** Address of the page that copies files to another disk. Without a choice it offers every at-risk file. */
+export function protectUrl(choice: {
+	volume?: string | null;
+	files?: string[];
+	/** An earlier run, for the files that it left at risk. */
+	run?: string;
+	/** Folder that is chosen when the page opens. */
+	target?: string;
+}): string {
+	const params = new URLSearchParams();
+	if (choice.run) params.set('run', choice.run);
+	else if (choice.files?.length) params.set('files', choice.files.join(','));
+	else if (choice.volume) params.set('volume', choice.volume);
+	if (choice.target) params.set('to', choice.target);
+	const query = params.toString();
+	return `/redundancy/protect${query && `?${query}`}`;
+}
+
+/** The files that an address of `protectUrl` asks for. */
+export function protectSelection(params: URLSearchParams): ProtectSelection {
+	const run = params.get('run');
+	if (run) return {Run: run};
+	const files = params.get('files')?.split(',').filter(Boolean);
+	if (files?.length) return {Files: files};
+	const volume = params.get('volume');
+	return volume ? {Volume: volume} : 'AtRisk';
 }
 
 export type CompareMode = 'unique_a' | 'shared' | 'unique_b';

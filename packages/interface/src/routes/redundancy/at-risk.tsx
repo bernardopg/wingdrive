@@ -10,11 +10,12 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router";
 import { ArrowLeft, ShieldWarning } from "@phosphor-icons/react";
-import { CircleButton } from "@wingdrive/primitives";
+import { Button, CircleButton } from "@wingdrive/primitives";
 import { TopBarPortal, TopBarItem } from "../../TopBar";
 import { ExplorerView, useExplorer } from "../explorer";
+import { useSelection } from "../explorer/SelectionContext";
 import { useTranslation } from "../../i18n";
-import { statusFilters, statusFromUrl } from "./status";
+import { protectUrl, statusFilters, statusFromUrl } from "./status";
 
 export function AtRiskFiles() {
 	const { t } = useTranslation("navigation");
@@ -24,6 +25,7 @@ export function AtRiskFiles() {
 	const status = statusFromUrl(searchParams);
 
 	const { enterFilteredMode, exitFilteredMode, sortBy, setSortBy } = useExplorer();
+	const { selectedFiles } = useSelection();
 
 	const label = t(`redundancy.files.${status}`);
 
@@ -69,9 +71,38 @@ export function AtRiskFiles() {
 		[navigate, label, t],
 	);
 
+	const protectLabel =
+		selectedFiles.length > 0
+			? t("redundancy.protect.openSelected", { count: selectedFiles.length })
+			: t("redundancy.protect.open");
+
 	return (
 		<>
 			<TopBarPortal
+				right={
+					status === "AtRisk" ? (
+						<TopBarItem
+							id="redundancy-protect"
+							label={protectLabel}
+							priority="high"
+						>
+							<Button
+								variant="accent"
+								size="sm"
+								onClick={() =>
+									navigate(
+										protectUrl({
+											volume: volumeFilter,
+											files: selectedFiles.map((file) => file.id),
+										}),
+									)
+								}
+							>
+								{protectLabel}
+							</Button>
+						</TopBarItem>
+					) : undefined
+				}
 				center={
 					<TopBarItem
 						id="redundancy-at-risk-title"
