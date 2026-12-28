@@ -37,28 +37,56 @@ export function statusFilters(status: RedundancyStatus, volume: string | null): 
 	return {redundancy: [status], volumes: volume ? [volume] : null};
 }
 
-/** Address of the page that copies files to another disk. Without a choice it offers every at-risk file. */
-export function protectUrl(choice: {
+/**
+ * Most selected files that fit in an address. It is saved with the tab and its history, and a
+ * browser has its own limit, so a longer selection travels in the state of the navigation.
+ */
+export const MAX_FILES_IN_ADDRESS = 20;
+
+/** State of a navigation with a long selection. */
+export interface ProtectState {
+	files: string[];
+}
+
+/**
+ * Where to go to copy files to another disk, for `navigate(link.to, {state: link.state})`.
+ * Without a choice the page offers every at-risk file.
+ */
+export function protectLink(choice: {
 	volume?: string | null;
 	files?: string[];
 	/** An earlier run, for the files that it left at risk. */
 	run?: string;
 	/** Folder that is chosen when the page opens. */
 	target?: string;
-}): string {
+}): {to: string; state?: ProtectState} {
 	const params = new URLSearchParams();
+	const files = choice.files ?? [];
+	const isLong = !choice.run && files.length > MAX_FILES_IN_ADDRESS;
 	if (choice.run) params.set('run', choice.run);
-	else if (choice.files?.length) params.set('files', choice.files.join(','));
+	// The number says that a selection belongs to this address, also after its state is gone.
+	else if (isLong) params.set('selected', String(files.length));
+	else if (files.length) params.set('files', files.join(','));
 	else if (choice.volume) params.set('volume', choice.volume);
 	if (choice.target) params.set('to', choice.target);
 	const query = params.toString();
-	return `/redundancy/protect${query && `?${query}`}`;
+	return {
+		to: `/redundancy/protect${query && `?${query}`}`,
+		...(isLong && {state: {files}})
+	};
 }
 
-/** The files that an address of `protectUrl` asks for. */
-export function protectSelection(params: URLSearchParams): ProtectSelection {
+/**
+ * The files that a `protectLink` asks for. Null when they were in the state of a navigation that is
+ * over, for example after a restart. The caller must not take that for every file.
+ */
+export function protectSelection(params: URLSearchParams, state: unknown): ProtectSelection | null {
 	const run = params.get('run');
 	if (run) return {Run: run};
+	if (params.has('selected')) {
+		const files = (state as Partial<ProtectState> | null)?.files;
+		return files?.length ? {Files: files} : null;
+	}
 	const files = params.get('files')?.split(',').filter(Boolean);
 	if (files?.length) return {Files: files};
 	const volume = params.get('volume');

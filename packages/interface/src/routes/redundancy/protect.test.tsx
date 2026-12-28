@@ -7,10 +7,10 @@ import type {
 	ProtectTarget
 } from '@wingdrive/ts-client';
 import {mountApp} from '../../__tests__/appHarness';
-import {allByRole, button, byText, cleanup, click, fileFixture, waitFor, waitForText} from '../../__tests__/harness';
+import {allByRole, button, byText, cleanup, click, fileFixture, press, waitFor, waitForText} from '../../__tests__/harness';
 import {deriveTitleFromPath} from '../../components/TabManager/deriveTitle';
 import {getJobDisplayName, type JobListItem} from '../../components/JobManager/types';
-import {protectSelection, protectUrl} from './status';
+import {MAX_FILES_IN_ADDRESS, protectLink, protectSelection} from './status';
 
 afterEach(cleanup);
 
@@ -100,17 +100,46 @@ const previews = (app: Awaited<ReturnType<typeof mountApp>>) =>
 
 describe('second copies', () => {
 	test('an address names one selection', () => {
-		const read = (url: string) => protectSelection(new URL(url, 'http://app').searchParams);
-		expect(protectUrl({})).toBe('/redundancy/protect');
-		expect(read(protectUrl({}))).toBe('AtRisk');
-		expect(read(protectUrl({volume: 'v'}))).toEqual({Volume: 'v'});
-		expect(read(protectUrl({volume: 'v', files: []}))).toEqual({Volume: 'v'});
-		expect(read(protectUrl({volume: 'v', files: ['a', 'b']}))).toEqual({Files: ['a', 'b']});
-		const retry = protectUrl({run: 'r', files: ['a'], target: '/mnt/a b'});
+		const params = (link: {to: string}) => new URL(link.to, 'http://app').searchParams;
+		const read = (link: {to: string; state?: unknown}) => protectSelection(params(link), link.state);
+		expect(protectLink({}).to).toBe('/redundancy/protect');
+		expect(read(protectLink({}))).toBe('AtRisk');
+		expect(read(protectLink({volume: 'v'}))).toEqual({Volume: 'v'});
+		expect(read(protectLink({volume: 'v', files: []}))).toEqual({Volume: 'v'});
+		expect(read(protectLink({volume: 'v', files: ['a', 'b']}))).toEqual({Files: ['a', 'b']});
+		const retry = protectLink({run: 'r', files: ['a'], target: '/mnt/a b'});
 		expect(read(retry)).toEqual({Run: 'r'});
-		expect(new URL(retry, 'http://app').searchParams.get('to')).toBe('/mnt/a b');
+		expect(params(retry).get('to')).toBe('/mnt/a b');
 		expect(deriveTitleFromPath('/redundancy/protect', '')).toBe('Second Copies');
 		expect(getJobDisplayName({name: 'redundancy_protect'} as JobListItem)).toBe('Copying to another disk');
+	});
+
+	test('a long selection stays out of the address and never becomes every file', () => {
+		const files = Array.from({length: 5000}, () => crypto.randomUUID());
+		const link = protectLink({volume: 'v', files});
+		expect(link.to).toBe('/redundancy/protect?selected=5000');
+		const params = new URL(link.to, 'http://app').searchParams;
+		expect(protectSelection(params, link.state)).toEqual({Files: files});
+		// A restarted app has the address of the tab and nothing else.
+		expect(protectSelection(params, null)).toBeNull();
+		expect(protectSelection(params, {files: []})).toBeNull();
+
+		const short = protectLink({files: files.slice(0, MAX_FILES_IN_ADDRESS)});
+		expect(short.state).toBeUndefined();
+		expect(short.to.length).toBeLessThan(1000);
+	});
+
+	test('a tab that lost its selection says so and asks for nothing', async () => {
+		const app = await mountApp({
+			url: '/redundancy/protect?selected=1200&to=%2Fmnt%2Fbackup',
+			answers: {'query:redundancy.protect_runs': {runs: []}, 'query:search.files': searchResult()}
+		});
+		await waitForText('The selection of 1,200 files is gone.');
+		expect(app.daemon.callsTo('query:redundancy.protect_targets')).toEqual([]);
+		expect(previews(app)).toEqual([]);
+		expect(allByRole('button', /^Make/)).toEqual([]);
+		await click(button('View At-Risk Files'));
+		await waitFor(() => app.url() === '/redundancy/at-risk?status=AtRisk', 'the list');
 	});
 
 	test('copies start only from the preview that was shown', async () => {
@@ -303,6 +332,26 @@ describe('second copies', () => {
 		});
 		await waitForText('thesis');
 		expect(allByRole('button', /another disk/)).toEqual([]);
+	});
+
+	test('many selected files reach the page without the address', async () => {
+		const files = Array.from({length: MAX_FILES_IN_ADDRESS + 1}, (_, i) => fileFixture({id: `file-${i}`, name: `photo ${i}`}));
+		const app = await mountApp({
+			url: '/redundancy/at-risk?status=AtRisk',
+			answers: {
+				'query:search.files': {...searchResult(), files, total_found: files.length},
+				'query:redundancy.protect_targets': targets,
+				'query:redundancy.protect_runs': {runs: []}
+			}
+		});
+		await waitForText('photo 0');
+		await click(byText(/^photo 0/));
+		await press(document, 'a', {ctrlKey: true});
+		await click(button(`Copy ${files.length} selected files to another disk`));
+		await waitFor(() => app.url() === `/redundancy/protect?selected=${files.length}`, 'the short address');
+		await waitForText('Where the copies go');
+		const [input] = app.daemon.callsTo('query:redundancy.protect_targets') as {selection: {Files: string[]}}[];
+		expect(input!.selection.Files.toSorted()).toEqual(files.map(file => file.id).toSorted());
 	});
 
 	test('the dashboard opens the page for every file at risk', async () => {

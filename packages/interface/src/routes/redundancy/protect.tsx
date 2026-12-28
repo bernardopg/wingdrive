@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ArrowLeft, ShieldPlus } from "@phosphor-icons/react";
 import { Button, CircleButton } from "@wingdrive/primitives";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,7 +18,7 @@ import { useTranslation } from "../../i18n";
 import { ProtectPreview } from "./components/ProtectPreview";
 import { isActive, ProtectRunCard } from "./components/ProtectRunCard";
 import { ProtectTargets } from "./components/ProtectTargets";
-import { protectSelection, protectUrl } from "./status";
+import { protectLink, protectSelection, statusUrl } from "./status";
 
 /** How often a run that is not over is read again. */
 const POLL_MS = 1000;
@@ -29,17 +29,21 @@ export function ProtectFiles() {
 	const queries = useQueryClient();
 	const jobs = useJobsContext();
 	const [searchParams] = useSearchParams();
-	const selection = useMemo(() => protectSelection(searchParams), [searchParams]);
+	const { state } = useLocation();
+	const selection = useMemo(
+		() => protectSelection(searchParams, state),
+		[searchParams, state],
+	);
 
 	const address = searchParams.toString();
 	const [choice, setChoice] = useState({ address, target: searchParams.get("to") });
 	// Another address is another selection, and the folder that goes with it.
 	const target = choice.address === address ? choice.target : searchParams.get("to");
 
-	const { data: targets, error: targetsError } = useLibraryQuery({
-		type: "redundancy.protect_targets",
-		input: { selection },
-	});
+	const { data: targets, error: targetsError } = useLibraryQuery(
+		{ type: "redundancy.protect_targets", input: { selection: selection ?? "AtRisk" } },
+		{ enabled: !!selection },
+	);
 	const {
 		data: preview,
 		error: previewError,
@@ -47,10 +51,10 @@ export function ProtectFiles() {
 	} = useLibraryQuery(
 		{
 			type: "redundancy.protect_preview",
-			input: { selection, target: target ?? "", limit: 100 },
+			input: { selection: selection ?? "AtRisk", target: target ?? "", limit: 100 },
 		},
 		// An old preview would be refused by the core.
-		{ enabled: !!target, staleTime: 0, gcTime: 0 },
+		{ enabled: !!selection && !!target, staleTime: 0, gcTime: 0 },
 	);
 	const { data: history, error: historyError } = useLibraryQuery(
 		{ type: "redundancy.protect_runs", input: { limit: 5 } },
@@ -81,7 +85,7 @@ export function ProtectFiles() {
 	}, [activeRuns, queries]);
 
 	const start = async () => {
-		if (!target || !preview) return;
+		if (!selection || !target || !preview) return;
 		try {
 			await protect.mutateAsync({ selection, target, plan: preview.plan });
 			// The preview was about these files, and the run below has them now.
@@ -93,6 +97,7 @@ export function ProtectFiles() {
 	};
 
 	const loadError = targetsError ?? previewError ?? historyError;
+	const lostFiles = Number(searchParams.get("selected")) || 0;
 	const isUsable = targets?.targets.some((item) => !item.problem);
 
 	const titleItem = useMemo(
@@ -137,6 +142,23 @@ export function ProtectFiles() {
 					</p>
 				)}
 
+				{!selection && (
+					<div className="space-y-3 rounded-lg border border-app-line bg-app-box/50 p-3 text-sm text-ink">
+						<p>
+							{t("redundancy.protect.selectionLost", {
+								count: lostFiles,
+								formattedCount: lostFiles.toLocaleString(),
+							})}
+						</p>
+						<Button
+							variant="accent"
+							size="sm"
+							onClick={() => navigate(statusUrl("AtRisk"))}
+						>
+							{t("redundancy.viewAtRisk")}
+						</Button>
+					</div>
+				)}
 				{targets && (
 					<ProtectTargets
 						targets={targets.targets}
@@ -152,7 +174,7 @@ export function ProtectFiles() {
 				)}
 
 				{target && preview && <ProtectPreview preview={preview} />}
-				{target && (
+				{selection && target && (
 					<Button
 						variant="accent"
 						disabled={!preview?.can_start || isFetching || protect.isPending}
@@ -188,7 +210,7 @@ export function ProtectFiles() {
 										onResume={control(jobs.resume)}
 										onCancel={control(jobs.cancel)}
 										onRetry={() =>
-											navigate(protectUrl({ run: run.run_id, target: run.target }))
+											navigate(protectLink({ run: run.run_id, target: run.target }).to)
 										}
 									/>
 								);

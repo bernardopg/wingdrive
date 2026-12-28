@@ -454,6 +454,8 @@
 			"title": "Segundas cópias",
 			"intro": "Copia para outro disco os arquivos que existem em um só disco físico. Cada cópia é lida de volta e comparada antes de contar, e nada que já está no disco de destino é substituído.",
 			"failed": "Nada foi iniciado: {{error}}",
+			"selectionLost_one": "A seleção de {{formattedCount}} arquivo se perdeu. Ela só valia enquanto a página estava aberta. Selecione o arquivo de novo na lista.",
+			"selectionLost_other": "A seleção de {{formattedCount}} arquivos se perdeu. Ela só valia enquanto a página estava aberta. Selecione os arquivos de novo na lista.",
 			"start_one": "Fazer {{formattedCount}} cópia",
 			"start_other": "Fazer {{formattedCount}} cópias",
 			"target": {
@@ -506,6 +508,7 @@
 				"NoSpace": "não há espaço livre suficiente no disco de destino",
 				"TargetUnavailable": "o disco de destino foi desconectado",
 				"FolderTaken": "outra coisa tem o nome de uma pasta de que a cópia precisa",
+				"NameRefused": "o disco de destino não aceita o nome deste arquivo ou da pasta dele",
 				"WriteFailed": "o disco de destino não aceitou a cópia",
 				"VerificationFailed": "a cópia não era igual ao arquivo e foi apagada",
 				"NotIndexed": "copiado e verificado, mas ainda fora do índice"

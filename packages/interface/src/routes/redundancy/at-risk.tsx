@@ -15,7 +15,7 @@ import { TopBarPortal, TopBarItem } from "../../TopBar";
 import { ExplorerView, useExplorer } from "../explorer";
 import { useSelection } from "../explorer/SelectionContext";
 import { useTranslation } from "../../i18n";
-import { protectUrl, statusFilters, statusFromUrl } from "./status";
+import { protectLink, statusFilters, statusFromUrl } from "./status";
 
 export function AtRiskFiles() {
 	const { t } = useTranslation("navigation");
@@ -89,14 +89,13 @@ export function AtRiskFiles() {
 							<Button
 								variant="accent"
 								size="sm"
-								onClick={() =>
-									navigate(
-										protectUrl({
-											volume: volumeFilter,
-											files: selectedFiles.map((file) => file.id),
-										}),
-									)
-								}
+								onClick={() => {
+									const link = protectLink({
+										volume: volumeFilter,
+										files: selectedFiles.map((file) => file.id),
+									});
+									navigate(link.to, { state: link.state });
+								}}
 							>
 								{protectLabel}
 							</Button>
