@@ -79,8 +79,9 @@ export function useFileActions() {
 		},
 		onJobFailed: (_id, type, error) => {
 			invalidateListings();
+			// A rename and a move are jobs of this type too.
 			if (type === "file_copy" && focused) {
-				Alert.alert(t("Could not copy"), error.replace(/^Job execution failed: /, ""));
+				Alert.alert(t("Error"), error.replace(/^Job execution failed: /, ""));
 			}
 		},
 		onJobCancelled: invalidateListings,

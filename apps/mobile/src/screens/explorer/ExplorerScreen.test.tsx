@@ -184,7 +184,7 @@ describe("Explorer screen", () => {
 			});
 			expect(alert).toHaveBeenLastCalledWith("Copied: 2. Failed: 1.", "locked.db: permission denied");
 			jobsHook.mock.lastCall?.[0].onJobFailed?.("copy-2", "file_copy", "Job execution failed: um.txt: no space left");
-			expect(alert).toHaveBeenLastCalledWith("Could not copy", "um.txt: no space left");
+			expect(alert).toHaveBeenLastCalledWith("Error", "um.txt: no space left");
 		} finally {
 			invalidate.mockRestore();
 		}
