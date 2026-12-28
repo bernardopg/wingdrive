@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 
 use crate::infra::daemon::event_buffer::EventBuffer;
-use crate::infra::daemon::types::{DaemonError, DaemonRequest, DaemonResponse, EventFilter};
+use crate::infra::daemon::types::{DaemonError, DaemonRequest, DaemonResponse, EventSubscription};
 use crate::infra::event::log_emitter::{set_global_log_bus, LogMessage};
 use crate::infra::event::{Event, EventSubscriber};
 use crate::Core;
@@ -96,14 +96,37 @@ fn socket_owner(
 	})
 }
 
-/// Connection information for event and log streaming
+/// A connection that follows events
 #[derive(Debug)]
 struct Connection {
-	id: Uuid,
 	response_tx: mpsc::UnboundedSender<DaemonResponse>,
-	event_types: Vec<String>,
-	filter: Option<EventFilter>,
-	log_filter: Option<crate::infra::daemon::types::LogFilter>,
+	subscriptions: Vec<EventSubscription>,
+	/// Whether the client told its subscriptions apart and wants their ids with each event
+	tagged: bool,
+}
+
+impl Connection {
+	/// Sends `event` once if one of `subscriptions` matches it.
+	fn send(&self, event: &Event, subscriptions: &[EventSubscription]) {
+		let matching: Vec<u64> = subscriptions
+			.iter()
+			.filter(|subscription| subscription.matches(event))
+			.map(|subscription| subscription.id)
+			.collect();
+		if matching.is_empty() {
+			return;
+		}
+		let event = event.clone();
+		// Ignore errors if connection is closed
+		let _ = self.response_tx.send(if self.tagged {
+			DaemonResponse::SubscriptionEvent {
+				subscriptions: matching,
+				event,
+			}
+		} else {
+			DaemonResponse::Event(event)
+		});
+	}
 }
 
 /// Takes `address` without accepting connections on it.
@@ -306,18 +329,7 @@ impl RpcServer {
 
 				// Broadcast event to all subscribed connections
 				for connection in connections_read.values() {
-					let should_forward = Self::should_forward_event(
-						&event,
-						&connection.event_types,
-						&connection.filter,
-					);
-
-					if should_forward {
-						// Ignore errors if connection is closed
-						let _ = connection
-							.response_tx
-							.send(DaemonResponse::Event(event.clone()));
-					}
+					connection.send(&event, &connection.subscriptions);
 				}
 			}
 		});
@@ -385,68 +397,6 @@ impl RpcServer {
 		Err(format!("Unknown method: {}", method))
 	}
 
-	/// Check if an event should be forwarded to a connection based on filters
-	fn should_forward_event(
-		event: &Event,
-		event_types: &[String],
-		filter: &Option<EventFilter>,
-	) -> bool {
-		// If event_types is empty, forward all events
-		// Otherwise, treat event_types as an INCLUSION list (only forward these)
-		if !event_types.is_empty() {
-			let event_type = event.variant_name();
-
-			if !event_types.contains(&event_type.to_string()) {
-				return false;
-			}
-		}
-
-		// Apply additional filters if specified
-		if let Some(filter) = filter {
-			// Filter by resource type
-			if let Some(filter_resource_type) = &filter.resource_type {
-				if let Some(event_resource_type) = event.resource_type() {
-					if event_resource_type != filter_resource_type {
-						return false;
-					}
-				} else {
-					return false;
-				}
-			}
-
-			// Filter by path scope (for resource events)
-			if let Some(path_scope) = &filter.path_scope {
-				let include_descendants = filter.include_descendants.unwrap_or(false);
-				if !event.affects_path(path_scope, include_descendants) {
-					return false;
-				}
-			}
-
-			match event {
-				Event::JobProgress { job_id, .. }
-				| Event::JobStarted { job_id, .. }
-				| Event::JobCompleted { job_id, .. }
-				| Event::JobFailed { job_id, .. }
-				| Event::JobCancelled { job_id, .. } => {
-					if let Some(filter_job_id) = &filter.job_id {
-						return job_id == filter_job_id;
-					}
-				}
-				Event::SearchResultsReady { library_id: id, .. }
-				| Event::LibraryCreated { id, .. }
-				| Event::LibraryOpened { id, .. }
-				| Event::LibraryClosed { id, .. } => {
-					if let Some(filter_library_id) = &filter.library_id {
-						return id == filter_library_id;
-					}
-				}
-				_ => {}
-			}
-		}
-
-		true
-	}
-
 	/// Handle individual client connection concurrently
 	async fn handle_connection(
 		stream: tokio::net::TcpStream,
@@ -458,8 +408,9 @@ impl RpcServer {
 	) -> Result<(), String> {
 		let connection_id = Uuid::new_v4();
 		let (mut reader, mut writer) = stream.into_split();
-		let mut buf_reader = BufReader::new(reader);
-		let mut line = String::new();
+		// A request can arrive in parts while events go out. `next_line` keeps the first part
+		// when the event branch wins, where `read_line` would lose it.
+		let mut requests = BufReader::new(reader).lines();
 
 		// Channel for sending events/logs to this connection
 		let (response_tx, mut response_rx) = mpsc::unbounded_channel::<DaemonResponse>();
@@ -467,13 +418,13 @@ impl RpcServer {
 		loop {
 			tokio::select! {
 				// Handle incoming requests from client
-				result = buf_reader.read_line(&mut line) => {
+				result = requests.next_line() => {
 					match result {
-						Ok(0) => {
+						Ok(None) => {
 							// EOF - client closed connection
 							break;
 						}
-						Ok(_) => {
+						Ok(Some(line)) => {
 							// Parse request
 							match serde_json::from_str::<DaemonRequest>(&line.trim()) {
 								Ok(request) => {
@@ -508,7 +459,9 @@ impl RpcServer {
 											// Close connection after unsubscribe
 											break;
 										}
-										DaemonResponse::Event(_) | DaemonResponse::LogMessage(_) => {
+										DaemonResponse::Event(_)
+										| DaemonResponse::SubscriptionEvent { .. }
+										| DaemonResponse::LogMessage(_) => {
 											// This shouldn't happen in request processing
 										}
 										_ => {
@@ -531,7 +484,6 @@ impl RpcServer {
 									break; // Close connection after error
 								}
 							}
-							line.clear();
 						}
 						Err(_) => break, // Connection error
 					}
@@ -616,13 +568,43 @@ impl RpcServer {
 				registered.insert(
 					connection_id,
 					Connection {
-						id: connection_id,
 						response_tx: response_tx.clone(),
-						event_types: event_types.clone(),
-						filter: filter.clone(),
-						log_filter: None,
+						subscriptions: vec![EventSubscription {
+							id: 0,
+							event_types,
+							filter,
+						}],
+						tagged: false,
 					},
 				);
+				drop(registered);
+
+				DaemonResponse::Subscribed
+			}
+
+			DaemonRequest::SetSubscriptions { subscriptions } => {
+				// Under the connections lock for the same reason as `Subscribe`.
+				let mut registered = connections.write().await;
+				let connection = registered
+					.entry(connection_id)
+					.or_insert_with(|| Connection {
+						response_tx: response_tx.clone(),
+						subscriptions: Vec::new(),
+						tagged: true,
+					});
+				connection.tagged = true;
+				// The ones that stay already got what is in the buffer.
+				let added: Vec<_> = subscriptions
+					.iter()
+					.filter(|new| connection.subscriptions.iter().all(|old| old.id != new.id))
+					.cloned()
+					.collect();
+				if !added.is_empty() {
+					for event in event_buffer.recent().await {
+						connection.send(&event, &added);
+					}
+				}
+				connection.subscriptions = subscriptions;
 				drop(registered);
 
 				DaemonResponse::Subscribed
