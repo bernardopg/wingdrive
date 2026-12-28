@@ -40,6 +40,7 @@ Copy, overwrite, move, rename, trash and new folders, files and links are journa
 - **Copy preflight** checks free space and conflicts before anything is written.
 - **Atomic copies**: files are written under a temporary name and renamed into place. A cancelled or failed copy leaves no truncated file behind and never destroys the file it was replacing.
 - **No copies into themselves**: a folder can't be copied into its own subtree.
+- **No file lost to its own copy**: `a.txt` and `A.txt` are one name on Windows, macOS and most memory cards. A folder that holds both arrives there with both files, and the second gets a name such as `a (1).txt`.
 - **Timestamps** of files and folders are preserved.
 - **Symbolic links** are copied, moved and renamed as links.
 - **Secure delete** refuses copy-on-write filesystems (btrfs, ZFS, APFS, ReFS, bcachefs), where overwriting in place can't be guaranteed.
