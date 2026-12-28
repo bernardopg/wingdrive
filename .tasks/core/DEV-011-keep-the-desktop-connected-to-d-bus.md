@@ -1,13 +1,13 @@
 ---
 id: DEV-011
 title: "Keep the desktop connected to D-Bus after an unknown header field"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: DEV-000
 priority: Medium
 milestone: M3
 sprint: S11
-tags: [dependencies, security, linux]
+tags: [dependencies, security, linux, partial]
 related_tasks: [DEV-010]
 last_updated: 2026-12-27
 ---
@@ -26,3 +26,7 @@ last_updated: 2026-12-27
 
 - [x] `cargo deny check advisories` passes, and the tests of the desktop crate that use a private bus pass (381 passed on 2026-12-27)
 - [ ] No zbus older than 6.9 is left in `Cargo.lock`
+
+## Waiting for
+
+A stable `keyring` and `tauri-plugin-single-instance` on zbus 6. WingDrive itself moved in #845. Look again with every round of dependency updates ([DEV-010](DEV-010-update-what-the-cooldown-held-back.md)).

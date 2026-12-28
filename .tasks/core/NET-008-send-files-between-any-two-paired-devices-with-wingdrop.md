@@ -8,7 +8,7 @@ priority: High
 milestone: M10
 sprint: S09
 tags: [epic, networking, wingdrop, desktop, mobile, cli, server]
-last_updated: 2026-12-22
+last_updated: 2026-12-27
 whitepaper: Section 4.5
 depends_on: [NET-005]
 ---
@@ -27,7 +27,13 @@ Prerequisites: [NET-005](NET-005-wingdrop-paired-devices.md).
 ## Current state
 
 [NET-005](NET-005-wingdrop-paired-devices.md) delivered the paired protocol and the desktop prompt, and [NET-003](NET-003-wingdrop-protocol.md) the one-time transfer between unpaired
-computers. Version 3.17.0 has no Wingdrop screen in the mobile app, so a drop to a phone can only expire.
+computers. Version 3.17.0 had no Wingdrop screen in the mobile app, so a drop to a phone could only expire.
+
+Since 3.18.0 both phones send, accept and decline. On 3.19.0 the four directions between the iPhone and the two Linux
+devices passed. 3.20.0 adds empty files, pairing by the words alone and received files in the Files app of the iPhone. Still
+open: the six directions with the Android phone and the two between the Linux devices on one current version, then all
+twelve with a trusted sender ([NET-017](NET-017-verify-wingdrop-in-twelve-directions-on-four-devices.md)), the return from the background ([MOB-023](../mobile/MOB-023-recover-drops-when-the-app-leaves-and-returns-to-the.md)) and
+the speed ([NET-016](NET-016-measure-wingdrop-throughput-and-remove-the-largest-cost.md)).
 
 Runtime check of 3.17.0 on 2026-12-22, reported by the coordinating session (one small file per direction; the
 completed files matched by SHA-256):

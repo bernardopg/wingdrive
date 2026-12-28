@@ -1,13 +1,13 @@
 ---
 id: VOL-010
 title: "Keep a location and its disk together when a path changes"
-status: In Progress
+status: To Do
 assignee: bernardopg
 parent: VOL-000
 priority: High
 milestone: M3
 sprint: S11
-tags: [volume, location, macos, ios, bug]
+tags: [volume, location, macos, ios, bug, partial]
 related_tasks: [VOL-007, VOL-008, WATCH-010]
 last_updated: 2026-12-27
 ---
@@ -48,4 +48,6 @@ Found on 2026-12-27 with 3.19.0. The stored path of a disk and the disk of a loc
 
 2026-12-27, iPhone XS with iOS 18.7.12: a reinstall gave the app another container folder. Two locations followed it, their files open, and the paired Thinkpad has the new paths as well.
 
-macOS and Windows were not checked with this change.
+A location inside another one follows the disk as well, which a unit test covers (#847).
+
+macOS and Windows were not checked with this change. On 2026-12-27 the owner decided to release 3.20.0 without a check on macOS. The three open criteria need a macOS and a Windows computer with a removable disk, so do them together with [WATCH-010](WATCH-010-prove-disk-removal-on-real-hardware-and-other-systems.md).
