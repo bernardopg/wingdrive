@@ -167,7 +167,8 @@ function MediaGallery({ files }: { files: File[] }) {
 
 			rafId = requestAnimationFrame(() => {
 				rafId = null;
-				const newWidth = element.offsetWidth;
+				// Without the vertical scrollbar, which takes room on Windows
+				const newWidth = element.clientWidth;
 
 				if (newWidth > 0) {
 					setContainerWidth(newWidth);
@@ -189,7 +190,7 @@ function MediaGallery({ files }: { files: File[] }) {
 		window.addEventListener("resize", handleWindowResize);
 
 		// Set initial width immediately
-		setContainerWidth(element.offsetWidth);
+		setContainerWidth(element.clientWidth);
 
 		return () => {
 			if (rafId) cancelAnimationFrame(rafId);
@@ -409,7 +410,9 @@ function MediaGallery({ files }: { files: File[] }) {
 	return (
 		<div
 			ref={parentRef}
-			className="absolute inset-0 overflow-auto"
+			// The gutter stays without a scrollbar. If it did not, a gallery that only fits beside
+			// a scrollbar would add and remove it forever, because the tiles follow the width.
+			className="absolute inset-0 overflow-auto [scrollbar-gutter:stable]"
 			style={{
 				contain: "strict",
 			}}

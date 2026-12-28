@@ -72,7 +72,9 @@ against them. The theme editor uses the same rules to warn and to repair a color
 ## Add a built-in theme
 
 1. Create `packages/wingdrive-tokens/src/css/themes/<id>.css` with a value for each token. The file can leave out
-   `link`, `symbol`, `icon-*` and `accent-ink`: `defaults.css` derives them.
+   `link`, `symbol`, `icon-*` and `accent-ink`: `defaults.css` derives them. Start it with `color-scheme: dark` or
+   `color-scheme: light`, whichever fits `app`. The browser draws scrollbars, the list of a `<select>` and other native
+   controls with it.
 2. Import it in `apps/tauri/src/index.css` and `apps/web/src/index.css`, and export it in the `package.json` of the
    tokens.
 3. Add the id to `THEME_GROUPS` and `THEME_CLASSES` (`packages/interface/src/theme/themes.ts`), to `BUILT_IN_THEMES`
@@ -94,6 +96,7 @@ A person makes a theme in **Settings > Appearance > New theme**. The core stores
 ```
 
 - `base` is `dark` or `light`. `colors` holds only what differs from that brand theme.
+- A theme with its own `app` color gets the `color-scheme` of that color, not the one of its `base`.
 - A color is `#rrggbb` in lower case. The `icon-*` tokens also take `original`.
 - The preference `theme` is `custom:<id>` while a custom theme is in use. Deleting it goes back to its `base`.
 - `config.themes.save` creates or changes a theme and `config.themes.delete` removes it. Both refuse an unknown token

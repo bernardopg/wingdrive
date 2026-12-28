@@ -140,6 +140,19 @@ test('the same photos stay at the top after a resize that passes through a short
 	expect(view.scroller.scrollTop).toBe(0);
 });
 
+test('the tiles fit beside a scrollbar that takes room', async () => {
+	// Restored with the layout.
+	Object.defineProperty(HTMLElement.prototype, 'clientWidth', {configurable: true, get: () => 768});
+	await openMedia();
+	const right = Math.max(
+		...photos.map((_, index) => parseFloat(cell(index)!.style.left) + parseFloat(cell(index)!.style.width))
+	);
+	expect(right).toBeLessThanOrEqual(768);
+	expect(right).toBeGreaterThan(760);
+	// happy-dom has no scrollbars. Without the gutter some window heights never settle in a browser.
+	expect(document.querySelector('.overflow-auto')!.className).toContain('scrollbar-gutter:stable');
+});
+
 describe('scroll position of a folder', () => {
 	const openTrip = async ({explorer}: Awaited<ReturnType<typeof openMedia>>) => {
 		await explorer.run((handles) => handles.explorer.navigateToPath(laptopPath('/home/user/Trip')));
