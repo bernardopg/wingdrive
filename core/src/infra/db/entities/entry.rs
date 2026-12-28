@@ -604,6 +604,21 @@ impl Model {
 			}
 		}
 
+		// A row without a UUID is the file that the owner has under this name. Nothing else could
+		// ever name that row, so a file that is new here takes it over.
+		let holder = match (EntryKind::from(kind), parent_id) {
+			(EntryKind::File, Some(parent_id)) => {
+				Self::name_holder(entry_uuid, parent_id, &name, extension.as_deref())
+					.one(db)
+					.await?
+			}
+			_ => None,
+		};
+		let (existing, holder) = match (existing, holder) {
+			(None, Some(holder)) if holder.uuid.is_none() => (Some(holder), None),
+			rows => rows,
+		};
+
 		let now = crate::timestamp::Timestamp::now();
 		let moved = existing
 			.as_ref()
@@ -638,20 +653,16 @@ impl Model {
 			parent_id: Set(parent_id),
 			volume_id: Set(volume_id),
 		};
-		let holder = match (EntryKind::from(kind), parent_id) {
-			(EntryKind::File, Some(parent_id)) => {
-				Self::files_named(parent_id, &name, extension.as_deref())
-					.filter(Column::Uuid.ne(entry_uuid))
-					.one(db)
-					.await?
-			}
-			_ => None,
-		};
 		let entry_id = match holder {
 			None => active.save(db).await?.id.unwrap(),
 			Some(holder) => {
 				let txn = crate::infra::db::begin_write(db).await?;
-				Self::set_aside(holder.id, &txn).await?;
+				match &active.id {
+					Set(entry_id) if holder.uuid.is_none() => {
+						Self::absorb(holder.id, *entry_id, &txn).await?
+					}
+					_ => Self::set_aside(holder.id, &txn).await?,
+				}
 				let entry_id = active.save(&txn).await?.id.unwrap();
 				txn.commit().await?;
 				entry_id
@@ -719,17 +730,44 @@ impl Model {
 		Ok(())
 	}
 
-	/// The files with one name in a folder, of which the unique indexes allow one.
-	fn files_named(parent_id: i32, name: &str, extension: Option<&str>) -> Select<Entity> {
+	/// The row other than `uuid` that has this name in a folder. The unique indexes allow one.
+	fn name_holder(
+		uuid: Uuid,
+		parent_id: i32,
+		name: &str,
+		extension: Option<&str>,
+	) -> Select<Entity> {
 		let extension = match extension {
 			Some(extension) => Column::Extension.eq(extension),
 			None => Column::Extension.is_null(),
 		};
 		Entity::find()
-			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
 			.filter(Column::ParentId.eq(parent_id))
 			.filter(Column::Name.eq(name))
+			.filter(Column::Kind.eq(i32::from(EntryKind::File)))
 			.filter(extension)
+			// `uuid <> ?` alone leaves out the rows without one.
+			.filter(
+				sea_orm::Condition::any()
+					.add(Column::Uuid.is_null())
+					.add(Column::Uuid.ne(uuid)),
+			)
+	}
+
+	/// Moves what belongs to the row of a file to another row of the same file, and deletes it.
+	async fn absorb<C: ConnectionTrait>(from: i32, to: i32, db: &C) -> Result<(), sea_orm::DbErr> {
+		for statement in [
+			"UPDATE OR IGNORE collection_entry SET entry_id = ? WHERE entry_id = ?",
+			"UPDATE sidecar SET source_entry_id = ? WHERE source_entry_id = ?",
+		] {
+			db.execute_raw(Statement::from_sql_and_values(
+				DbBackend::Sqlite,
+				statement,
+				[to.into(), from.into()],
+			))
+			.await?;
+		}
+		crate::ops::indexing::DatabaseStorage::delete_entries_by_id(&[from], db).await
 	}
 
 	/// Takes a file out of its folder, so that another one can have its name.
@@ -954,9 +992,8 @@ mod tests {
 			.unwrap();
 		database.migrate().await.unwrap();
 		for extension in [Some("txt"), None] {
-			let mut query = Model::files_named(1, "a", extension)
-				.filter(Column::Uuid.ne(Uuid::nil()))
-				.build(DbBackend::Sqlite);
+			let mut query =
+				Model::name_holder(Uuid::nil(), 1, "a", extension).build(DbBackend::Sqlite);
 			query.sql = format!("EXPLAIN QUERY PLAN {}", query.sql);
 			let plan = database.conn().query_all_raw(query).await.unwrap();
 			let plan: Vec<String> = plan

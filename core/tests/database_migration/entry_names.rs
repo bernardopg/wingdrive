@@ -27,12 +27,13 @@ const SECOND: u128 = 0x10;
 /// above it.
 const FILES: &str = "SELECT COALESCE(p.name, '(no folder)') || '/' || e.name ||
 	COALESCE('.' || e.extension, '') || ' ' || ltrim(hex(e.uuid), '0') ||
-	COALESCE((SELECT ' ' || c.name FROM collection_entry l JOIN collection c ON c.id = l.collection_id
-		WHERE l.entry_id = e.id), '') ||
+	COALESCE((SELECT ' ' || group_concat(c.name, ' ' ORDER BY c.name) FROM collection_entry l
+		JOIN collection c ON c.id = l.collection_id WHERE l.entry_id = e.id), '') ||
 	COALESCE((SELECT ' ' || t.canonical_name FROM user_metadata m
 		JOIN user_metadata_tag l ON l.user_metadata_id = m.id JOIN tag t ON t.id = l.tag_id
 		WHERE m.entry_uuid = e.uuid), '') ||
-	COALESCE((SELECT ' ' || s.variant FROM sidecar s WHERE s.source_entry_id = e.id), '') || ' ' ||
+	COALESCE((SELECT ' ' || group_concat(s.variant, ' ' ORDER BY s.variant) FROM sidecar s
+		WHERE s.source_entry_id = e.id), '') || ' ' ||
 	(SELECT COUNT(*) FROM entry_closure c WHERE c.descendant_id = e.id AND c.depth > 0)
 	FROM entries e LEFT JOIN entries p ON p.id = e.parent_id WHERE e.kind = 0 ORDER BY 1";
 
@@ -247,4 +248,48 @@ async fn an_owner_that_holds_a_name_twice_does_not_stop_the_sync() {
 		rows(&db, FILES).await,
 		["docs/Makefile 20 first-collection first-tag first-thumb 1"]
 	);
+}
+
+/// The column allows a row without a UUID. No state, deletion or comparison can name such a row,
+/// so it would wait without a folder forever. It is the file that the owner has under that name:
+/// a file that is new here takes the row over, and one that has a row takes what belongs to it.
+#[tokio::test]
+async fn a_row_without_a_uuid_becomes_the_file_that_has_its_name() {
+	for extension in EXTENSIONS {
+		for second_known in [true, false] {
+			let context = format!("{extension:?}, second known: {second_known}");
+			let dir = TempDir::new().unwrap();
+			let mut files = vec![(FIRST, "a", extension)];
+			if second_known {
+				files.push((SECOND, "b", extension));
+			}
+			let db = peer(&dir, &files).await;
+			let conn = db.conn();
+			// Tags belong to a UUID, so this row has none.
+			conn.execute_unprepared(&format!(
+				"DELETE FROM user_metadata WHERE entry_uuid = {first};
+				 UPDATE entries SET uuid = NULL WHERE uuid = {first};",
+				first = id(FIRST)
+			))
+			.await
+			.unwrap();
+
+			for _ in 0..2 {
+				entry::Model::apply_state_change(state(SECOND, DOCS, "a", extension), conn)
+					.await
+					.unwrap_or_else(|error| panic!("{context}: {error}"));
+			}
+
+			let belongings = match second_known {
+				true => "first-collection second-collection second-tag first-thumb second-thumb",
+				false => "first-collection first-thumb",
+			};
+			assert_eq!(
+				rows(&db, FILES).await,
+				[format!("docs/{} 10 {belongings} 1", full("a", extension))],
+				"{context}"
+			);
+			assert_foreign_keys_clean(conn).await;
+		}
+	}
 }
