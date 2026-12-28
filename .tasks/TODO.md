@@ -43,6 +43,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 [S11](sprints/S11.md) lists the smaller ones by area.
 
 - [CLI-014](core/CLI-014-keep-each-instance-apart-in-every-command.md) Keep each instance apart in every command
+- [CORE-039](core/CORE-039-address-the-right-device-when-two-share-a-slug.md) Address the right device when two of them share a slug
 - [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
 - [FILE-016](core/FILE-016-keep-every-file-of-a-cloud-folder.md) Keep every file of a cloud folder that is copied to a disk
 - [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
@@ -55,5 +56,6 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 - [FILE-012](core/FILE-012-count-every-file-of-a-folder-from-another-device.md) Count every file of a folder that comes from another device
 - [FILE-017](core/FILE-017-finish-a-move-to-an-unknown-disk-and-stop-a-pull-at-once.md) Finish a move to an unknown disk and stop a pull at once
 - [FILE-011](core/FILE-011-replace-a-file-with-a-folder-on-another-device.md) Replace a file with a folder on another device
+- [CLI-015](core/CLI-015-finish-the-details-of-named-instances.md) Finish the details of named instances and small CLI defects
 
 The other open tasks wait in their sprint, S10 to S19. See [AUDIT.md](AUDIT.md) before updating completion counts.
