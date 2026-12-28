@@ -58,6 +58,10 @@ It removes a folder only when it can take the lock, so never one that another pr
 
 If the library folder is a symbolic link, a deletion removes the link and leaves the files behind it where they are. If a disk is mounted on the library folder, a deletion removes the files on that disk and leaves the empty folder.
 
+You can also put a library into the libraries folder yourself while the daemon runs. It opens when nothing in its folder changed for two seconds, so a copy that takes a while is not opened halfway. If the copy stops for longer than that, the daemon can still try too early. Then open the library yourself, or restart the daemon.
+
+**Reset All Data** in the settings deletes the data folder of this computer. In a shared libraries folder it deletes only the libraries that nobody else has open. The answer names the ones that stay. If the libraries folder itself is a link, only the link goes.
+
 ### Libraries on Network Folders and Other Filesystems
 
 | Where the library is | Who is refused |
@@ -294,7 +298,7 @@ Mirror schedules stay out so that a restored copy never writes to folders the or
 
 ### When a Restore Is Refused
 
-WingDrive copies the backup to a hidden `.wing-restore-` folder beside your libraries. There it checks each digest, opens every database with the password, reads every page and upgrades the schema. Only then does it rename the folder into place. The rename fails if something has that name.
+WingDrive copies the backup to the new folder of the library, which does not count as one yet. See [Creating and Deleting](#creating-and-deleting). There it checks each digest, opens every database with the password, reads every page and upgrades the schema. Only then does the folder become a library.
 
 | Problem | Result |
 | --- | --- |
@@ -304,7 +308,7 @@ WingDrive copies the backup to a hidden `.wing-restore-` folder beside your libr
 | This profile already has the library, open or closed | Refused |
 | Another library has the same name | Restored under the next free name |
 
-A refused restore does not change the backup, the original library or any library in the profile. If the computer loses power, a `.wing-restore-` or `.wing-backup-` folder can stay behind. WingDrive never opens it, and you can delete it when no backup or restore is running.
+A refused restore does not change the backup, the original library or any library in the profile. If the daemon crashes or the computer loses power, the next start of the daemon removes the half restored library, and the hidden `.wing-backup-` folder of a half written backup. If the disk of the backup is not connected then, a later start removes it. Up to 3.20.0 these folders stayed, and a restore used a hidden `.wing-restore-` folder. WingDrive does not remove those old ones, because it cannot know whether another computer still writes them. You can delete them when no backup or restore is running.
 
 The digests detect damage. They do not prove who wrote a backup without a password. SQLCipher also authenticates each page of a protected database.
 
