@@ -14,7 +14,12 @@ mod folding_disk;
 use std::{
 	collections::{BTreeMap, HashMap},
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex},
+	pin::Pin,
+	sync::{
+		atomic::{AtomicBool, Ordering},
+		Arc, Mutex,
+	},
+	task::Poll,
 	time::Duration,
 };
 
@@ -77,18 +82,72 @@ struct Rules {
 	old: bool,
 	/// Refuse to send or take the file with this name.
 	refused: Option<&'static str>,
+	/// Do what `CopyStep::Begin` asks, and never answer it.
+	silent: bool,
 }
 
 /// Stands before the file transfer handler of a device.
 struct Gate {
 	inner: Arc<dyn ProtocolHandler>,
 	rules: Arc<Mutex<Rules>>,
+	/// The steps of copies that arrived
+	steps: Arc<Mutex<Vec<String>>>,
+	/// Streams without an answer. The other side would see the end of one that is dropped.
+	unanswered: Arc<Mutex<Vec<Box<dyn AsyncWrite + Send + Unpin>>>>,
+}
+
+/// Loses what is written while `muted` is set, and keeps the stream open.
+struct Mutable {
+	inner: Option<Box<dyn AsyncWrite + Send + Unpin>>,
+	muted: Arc<AtomicBool>,
+	unanswered: Arc<Mutex<Vec<Box<dyn AsyncWrite + Send + Unpin>>>>,
+}
+
+impl AsyncWrite for Mutable {
+	fn poll_write(
+		mut self: Pin<&mut Self>,
+		cx: &mut std::task::Context<'_>,
+		bytes: &[u8],
+	) -> Poll<std::io::Result<usize>> {
+		if self.muted.load(Ordering::SeqCst) {
+			return Poll::Ready(Ok(bytes.len()));
+		}
+		Pin::new(self.inner.as_mut().unwrap()).poll_write(cx, bytes)
+	}
+
+	fn poll_flush(
+		mut self: Pin<&mut Self>,
+		cx: &mut std::task::Context<'_>,
+	) -> Poll<std::io::Result<()>> {
+		Pin::new(self.inner.as_mut().unwrap()).poll_flush(cx)
+	}
+
+	fn poll_shutdown(
+		mut self: Pin<&mut Self>,
+		cx: &mut std::task::Context<'_>,
+	) -> Poll<std::io::Result<()>> {
+		Pin::new(self.inner.as_mut().unwrap()).poll_shutdown(cx)
+	}
+}
+
+impl Drop for Mutable {
+	fn drop(&mut self) {
+		if self.muted.load(Ordering::SeqCst) {
+			let mut unanswered = self.unanswered.lock().unwrap();
+			unanswered.extend(self.inner.take());
+		}
+	}
 }
 
 impl Gate {
 	/// What reaches the handler of the message that arrived.
-	fn pass(&self, frame: Vec<u8>) -> Option<Vec<u8>> {
+	fn pass(&self, frame: Vec<u8>, muted: &AtomicBool) -> Option<Vec<u8>> {
 		let rules = self.rules.lock().unwrap().clone();
+		if let Ok(FileTransferMessage::Copy { step, .. }) = rmp_serde::from_slice(&frame) {
+			let step = format!("{step:?}");
+			muted.store(rules.silent && step.starts_with("Begin"), Ordering::SeqCst);
+			self.steps.lock().unwrap().push(step);
+		}
 		let name = rmp_serde::from_slice::<HashMap<String, serde::de::IgnoredAny>>(&frame)
 			.ok()
 			.and_then(|message| message.into_keys().next())
@@ -134,6 +193,12 @@ impl ProtocolHandler for Gate {
 		node: EndpointId,
 	) {
 		let (mut forward, arrives) = tokio::io::duplex(1 << 20);
+		let muted = Arc::new(AtomicBool::new(false));
+		let send = Box::new(Mutable {
+			inner: Some(send),
+			muted: muted.clone(),
+			unanswered: self.unanswered.clone(),
+		});
 		let pump = async {
 			while let Ok(kind) = recv.read_u8().await {
 				let Ok(size) = recv.read_u32().await else {
@@ -143,7 +208,7 @@ impl ProtocolHandler for Gate {
 				if recv.read_exact(&mut frame).await.is_err() {
 					break;
 				}
-				if let Some(frame) = self.pass(frame) {
+				if let Some(frame) = self.pass(frame, &muted) {
 					let mut bytes = vec![kind];
 					bytes.extend_from_slice(&(frame.len() as u32).to_be_bytes());
 					bytes.extend_from_slice(&frame);
@@ -227,6 +292,7 @@ struct Devices {
 	there: Node,
 	library: Arc<Library>,
 	rules: Arc<Mutex<Rules>>,
+	steps: Arc<Mutex<Vec<String>>>,
 	dir: TempDir,
 }
 
@@ -241,6 +307,7 @@ async fn pair_two_devices() -> Result<Devices> {
 	let there = node("There").await?;
 	// Before the devices pair: an open connection keeps the registry to itself.
 	let rules = Arc::new(Mutex::new(Rules::default()));
+	let steps = Arc::new(Mutex::new(Vec::new()));
 	{
 		let registry = there.core.networking().unwrap().protocol_registry();
 		let mut registry = registry.write().await;
@@ -249,6 +316,8 @@ async fn pair_two_devices() -> Result<Devices> {
 		registry.register_handler(Arc::new(Gate {
 			inner,
 			rules: rules.clone(),
+			steps: steps.clone(),
+			unanswered: Default::default(),
 		}))?;
 	}
 	there
@@ -289,6 +358,7 @@ async fn pair_two_devices() -> Result<Devices> {
 		there,
 		library,
 		rules,
+		steps,
 		dir,
 	};
 	let root = devices.dir.path().canonicalize()?;
@@ -1129,6 +1199,118 @@ async fn a_stopped_copy_keeps_the_old_item() -> Result<()> {
 		ended.never_passes_its_total();
 		assert!(files(&new) == files(&folder), "{way:?}: other files");
 	}
+	Ok(())
+}
+
+/// The other device sets the old file aside, and its answer is lost. The sender takes back
+/// what it began, or says where the old file is.
+#[tokio::test]
+async fn an_item_without_an_answer_is_taken_back() -> Result<()> {
+	let devices = devices().await?;
+	let root = devices.folder("unanswered");
+	let folder = root.join("photos");
+	write(&folder.join("a.txt"), "a");
+	devices.set(Rules {
+		silent: true,
+		..Default::default()
+	});
+
+	let destination = devices.folder("unanswered-back");
+	write(&destination.join("photos"), "the old file");
+	let ended = devices
+		.run(Way::Push.job(&[&folder], &destination, REPLACE))
+		.await;
+	assert!(ended.error().contains("did not answer"), "{ended:?}");
+	assert_eq!(contents(&destination), ["the old file"]);
+	assert!(destination.join("photos").is_file());
+	assert_eq!(std::fs::read_dir(&destination)?.count(), 1);
+
+	// Somebody took the place in the meantime, so the old file cannot come back.
+	let destination = devices.folder("unanswered-taken");
+	let place = destination.join("photos");
+	write(&place, "the old file");
+	let (_, ended) = devices
+		.start(Way::Push.job(&[&folder], &destination, REPLACE))
+		.await;
+	tokio::time::timeout(LIMIT, async {
+		while place.exists() {
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await?;
+	write(&place, "from somebody else");
+	let ended = ended.await?;
+	assert!(ended.error().contains("undo history"), "{ended:?}");
+	assert_eq!(contents(&destination), ["from somebody else"]);
+	Ok(())
+}
+
+/// The other device forgets a copy when its job is over, and not while it is paused.
+#[tokio::test]
+async fn a_job_that_ends_closes_its_copy() -> Result<()> {
+	const FILES: usize = 100;
+
+	let devices = devices().await?;
+	let folder = devices.folder("closing").join("photos");
+	for file in 0..FILES {
+		let content = format!("{file} ").repeat(16 * 1024);
+		write(&folder.join(format!("{file:03}")), &content);
+	}
+	let small = devices.folder("closing").join("small.txt");
+	write(&small, "small");
+	let closed = || {
+		let steps = devices.steps.lock().unwrap();
+		steps
+			.iter()
+			.filter(|step| step.starts_with("Close"))
+			.count()
+	};
+	let closes = async |count: usize| {
+		tokio::time::timeout(Duration::from_secs(20), async {
+			while closed() < count {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.map_err(|_| anyhow!("{} of {count} copies were closed", closed()))
+	};
+
+	// Done, failed and cancelled.
+	let destination = devices.folder("closing-done");
+	let ended = devices
+		.run(Way::Push.job(&[&small], &destination, None))
+		.await;
+	assert_eq!(ended.counts(), (1, 0, 0));
+	closes(1).await?;
+	devices.set(Rules {
+		refused: Some("small.txt"),
+		..Default::default()
+	});
+	let ended = devices
+		.run(Way::Push.job(&[&small], &destination, REPLACE))
+		.await;
+	ended.error();
+	closes(2).await?;
+	devices.set(Rules::default());
+	let destination = devices.folder("closing-cancelled");
+	let (id, ended) = devices
+		.start(Way::Push.job(&[&folder], &destination, None))
+		.await;
+	wait_for_files(&destination, 3).await;
+	devices.library.jobs().cancel_job(id).await?;
+	ended.await?.error();
+	closes(3).await?;
+
+	// Paused, resumed and done.
+	let destination = devices.folder("closing-paused");
+	let (id, ended) = devices
+		.start(Way::Push.job(&[&folder], &destination, None))
+		.await;
+	pause_after(&devices, id, &destination, 3).await;
+	assert_eq!(closed(), 3, "a paused job goes on later");
+	devices.library.jobs().resume_job(id).await?;
+	assert_eq!(ended.await?.counts(), (FILES, 0, 0));
+	closes(4).await?;
 	Ok(())
 }
 

@@ -8,7 +8,10 @@
 use std::{
 	collections::HashSet,
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex},
+	sync::{
+		atomic::{AtomicU64, Ordering},
+		Arc, Mutex,
+	},
 	time::{Duration, SystemTime},
 };
 
@@ -38,6 +41,9 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a device may take to put back what a failed copy was to replace.
 const PUT_BACK_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long to wait for the end of an item that the device did not answer about before.
+const GIVE_UP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Sends requests to a paired device on one stream and returns its answer. `None` when it
 /// closes the stream without one: its version does not know the request.
@@ -113,6 +119,8 @@ pub(super) struct Receiver {
 	follows: bool,
 	/// The names of the items that arrived whole
 	landed: Mutex<Vec<String>>,
+	/// The number of the item that is on its way
+	item: AtomicU64,
 	/// Keys of everything that this copy wrote there, for a device that does not follow it
 	written: Mutex<HashSet<String>>,
 	notes: Mutex<Vec<String>>,
@@ -142,6 +150,7 @@ impl Receiver {
 			folder: folder.to_path_buf(),
 			follows: true,
 			landed: Mutex::new(landed),
+			item: AtomicU64::new(0),
 			written: Mutex::new(written),
 			notes: Mutex::default(),
 		};
@@ -151,15 +160,15 @@ impl Receiver {
 
 	/// Says which copy comes, and whether the device follows it.
 	async fn reopen(&self) -> Result<bool> {
-		let step = CopyStep::Open {
-			folder: self.folder.to_string_lossy().into_owned(),
-			landed: self.landed.lock().unwrap().clone(),
-		};
-		match self.step(step, ANSWER_TIMEOUT).await? {
-			Some(CopyAnswer::Refused { reason }) => anyhow::bail!("{reason}"),
-			Some(_) => Ok(true),
-			None => Ok(false),
+		let landed = self.landed.lock().unwrap().clone();
+		for step in opening(&self.folder, &landed) {
+			match self.step(step, ANSWER_TIMEOUT).await? {
+				Some(CopyAnswer::Refused { reason }) => anyhow::bail!("{reason}"),
+				Some(_) => {}
+				None => return Ok(false),
+			}
 		}
+		Ok(true)
 	}
 
 	async fn step(&self, step: CopyStep, patience: Duration) -> Result<Option<CopyAnswer>> {
@@ -189,28 +198,48 @@ impl Receiver {
 			return self.begin_there(path, folder, replace).await;
 		}
 		let step = CopyStep::Begin {
+			item: self.item.fetch_add(1, Ordering::Relaxed) + 1,
 			path: path.to_string_lossy().into_owned(),
 			folder,
 			replace,
 		};
-		let mut answer = self.step(step.clone(), ANSWER_TIMEOUT).await?;
-		if answer == Some(CopyAnswer::Unknown) {
-			// It restarted since the copy began.
-			self.reopen().await?;
-			answer = self.step(step, ANSWER_TIMEOUT).await?;
-		}
-		match answer {
-			Some(CopyAnswer::Ready { path: place }) => {
-				let place = PathBuf::from(place);
+		match self.ask_to_begin(step).await {
+			Ok(Some(place)) => {
 				if place != path {
 					self.note(renamed_note(path, &place));
 				}
 				Ok(Begun::Ready(place))
 			}
-			Some(CopyAnswer::Taken) => Ok(Begun::Taken),
+			Ok(None) => Ok(Begun::Taken),
+			Err(error) => Err(self.give_up(error, replace).await),
+		}
+	}
+
+	/// The place that the device gives to an item, or `None` when something has it and stays.
+	async fn ask_to_begin(&self, step: CopyStep) -> Result<Option<PathBuf>> {
+		let mut answer = self.step(step.clone(), ANSWER_TIMEOUT).await?;
+		if answer == Some(CopyAnswer::Unknown) {
+			// It restarted since the copy began, or forgot the copy.
+			self.reopen().await?;
+			answer = self.step(step, ANSWER_TIMEOUT).await?;
+		}
+		match answer {
+			Some(CopyAnswer::Ready { path }) => Ok(Some(PathBuf::from(path))),
+			Some(CopyAnswer::Taken) => Ok(None),
 			Some(CopyAnswer::Refused { reason }) => anyhow::bail!("{reason}"),
 			answer => anyhow::bail!("Unexpected answer: {answer:?}"),
 		}
+	}
+
+	/// Ends an item that did not begin. The device may have set the old one aside before its
+	/// answer was lost or late. Returns what to tell the person.
+	async fn give_up(&self, error: anyhow::Error, replace: bool) -> anyhow::Error {
+		let where_it_is = match self.end_item(false, GIVE_UP_TIMEOUT).await {
+			Ok(Ended::InHistory) => IN_HISTORY,
+			Err(_) if replace => "What it was to replace may be in the undo history of that device",
+			Ok(_) | Err(_) => return error,
+		};
+		anyhow::anyhow!("{error:#}. {where_it_is}")
 	}
 
 	/// As [`Self::begin`], on a device that does not follow the copy.
@@ -274,25 +303,44 @@ impl Receiver {
 		Ok(names[free].clone())
 	}
 
-	/// Ends an item. When a folder did not arrive whole, what it was to replace comes back
-	/// there. A single file ends with its transfer, so the device is not asked about it.
-	pub(super) async fn end(&self, path: &Path, folder: bool, arrived: bool) -> Result<Ended> {
-		if arrived {
-			let name = path.file_name().unwrap_or_default().to_string_lossy();
-			self.landed.lock().unwrap().push(name.into_owned());
+	/// The item at `path` arrived whole. The transfer of a single file says so itself.
+	pub(super) async fn arrived(&self, path: &Path, folder: bool) -> Result<()> {
+		let name = name_in(&self.folder, path);
+		self.landed.lock().unwrap().push(name);
+		if folder {
+			self.end_item(true, PUT_BACK_TIMEOUT).await?;
 		}
-		if !self.follows || !folder {
+		Ok(())
+	}
+
+	/// The item did not arrive whole. What it was to replace comes back.
+	pub(super) async fn failed(&self) -> Result<Ended> {
+		self.end_item(false, PUT_BACK_TIMEOUT).await
+	}
+
+	async fn end_item(&self, arrived: bool, patience: Duration) -> Result<Ended> {
+		if !self.follows {
 			return Ok(Ended::Partial);
 		}
 		let step = CopyStep::End {
-			path: path.to_string_lossy().into_owned(),
+			item: self.item.load(Ordering::Relaxed),
 			arrived,
 		};
-		Ok(match self.step(step, PUT_BACK_TIMEOUT).await? {
+		Ok(match self.step(step, patience).await? {
 			Some(CopyAnswer::PutBack) => Ended::AsItWas,
 			Some(CopyAnswer::InHistory) => Ended::InHistory,
 			_ => Ended::Partial,
 		})
+	}
+
+	/// The job is over. The device forgets the copy, and nothing depends on whether it hears
+	/// this.
+	pub(super) async fn close(self) {
+		if self.follows {
+			if let Err(error) = self.step(CopyStep::Close, ANSWER_TIMEOUT).await {
+				tracing::debug!(device = %self.slug, %error, "Could not close a copy");
+			}
+		}
 	}
 
 	/// Makes `destination` and the folders of `tree` below it.
@@ -345,6 +393,33 @@ impl Receiver {
 	pub(super) fn take_notes(&self) -> Vec<String> {
 		std::mem::take(&mut self.notes.lock().unwrap())
 	}
+}
+
+/// Where the old item is when it does not come back.
+pub(super) const IN_HISTORY: &str = "What it was to replace is in the undo history of that device";
+
+/// The messages that open a copy into `folder`. One takes only so many names.
+fn opening(folder: &Path, landed: &[String]) -> Vec<CopyStep> {
+	let mut batches = landed.chunks(PATHS_PER_REQUEST).map(<[String]>::to_vec);
+	let open = CopyStep::Open {
+		folder: folder.to_string_lossy().into_owned(),
+		landed: batches.next().unwrap_or_default(),
+	};
+	std::iter::once(open)
+		.chain(batches.map(|names| CopyStep::Landed { names }))
+		.collect()
+}
+
+/// The name of the item at `path` in `folder`, both on the other device. This one may not know
+/// how that one writes a path: here `C:\photos\a.txt` is a single name.
+pub(super) fn name_in(folder: &Path, path: &Path) -> String {
+	let (folder, path) = (folder.to_string_lossy(), path.to_string_lossy());
+	let is_separator = |c: char| c == '/' || c == '\\';
+	let folder = folder.trim_end_matches(is_separator);
+	path.strip_prefix(folder)
+		.and_then(|rest| rest.strip_prefix(is_separator))
+		.unwrap_or_else(|| path.rsplit(is_separator).next().unwrap_or_default())
+		.to_string()
 }
 
 /// Names that a disk may treat as one have one key.
@@ -414,7 +489,7 @@ async fn follows_copies(library: &Library, peer: Uuid) -> Option<bool> {
 	let request = FileTransferMessage::Copy {
 		copy_id: Uuid::nil(),
 		step: CopyStep::End {
-			path: String::new(),
+			item: 0,
 			arrived: true,
 		},
 	};
@@ -548,6 +623,52 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// The longest names that a filesystem takes, for more items than one message has.
+	#[test]
+	fn every_message_of_a_long_copy_fits() {
+		let names: Vec<String> = (0..4500).map(|n| format!("{n:0>255}")).collect();
+		let steps = opening(Path::new("/place"), &names);
+		assert_eq!(steps.len(), 3);
+		let mut told = Vec::new();
+		for step in steps {
+			let message = FileTransferMessage::Copy {
+				copy_id: Uuid::nil(),
+				step: step.clone(),
+			};
+			assert!(rmp_serde::to_vec(&message).unwrap().len() < MAX_FRAME_SIZE);
+			match step {
+				CopyStep::Open { landed: names, .. } | CopyStep::Landed { names } => {
+					told.extend(names)
+				}
+				step => panic!("unexpected {step:?}"),
+			}
+		}
+		assert_eq!(told, names);
+		assert_eq!(opening(Path::new("/place"), &[]).len(), 1);
+
+		// The answer for as many folders as one request takes, each with the longest path.
+		let path = "x".repeat(4096);
+		let folders = vec![(path.clone(), path); PATHS_PER_REQUEST];
+		let message = FileTransferMessage::CopyAnswer(CopyAnswer::Merged { folders });
+		assert!(rmp_serde::to_vec(&message).unwrap().len() < MAX_FRAME_SIZE);
+	}
+
+	#[test]
+	fn a_name_is_found_in_the_paths_of_every_system() {
+		for (folder, path, name) in [
+			("/place", "/place/a.txt", "a.txt"),
+			("/", "/a.txt", "a.txt"),
+			("/place", "/place/\\odd", "\\odd"),
+			("C:\\place", "C:\\place/a.txt", "a.txt"),
+			("C:\\place", "C:\\place\\a (1).txt", "a (1).txt"),
+			("C:\\", "C:\\a.txt", "a.txt"),
+			("/link", "/real/a.txt", "a.txt"),
+			("/place", "/place 2/a.txt", "a.txt"),
+		] {
+			assert_eq!(name_in(Path::new(folder), Path::new(path)), name, "{path}");
+		}
+	}
 
 	#[tokio::test]
 	async fn a_moved_source_goes_only_when_all_of_it_was_sent() {

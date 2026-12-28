@@ -7,7 +7,7 @@ use super::{
 	database::CopyDatabaseQuery,
 	input::CopyMethod,
 	landing::{merged_note, renamed_note, Landing},
-	peer::{Begun, Ended, Receiver},
+	peer::{name_in, Begun, Ended, Receiver, IN_HISTORY},
 	routing::CopyStrategyRouter,
 	strategy::CopyRequest,
 };
@@ -206,6 +206,26 @@ impl JobHandler for FileCopyJob {
 	type Output = FileCopyOutput;
 
 	async fn run(&mut self, ctx: JobContext<'_>) -> JobResult<Self::Output> {
+		let mut receiver = None;
+		let result = self.copy_items(&ctx, &mut receiver).await;
+		let paused = matches!(result, Err(JobError::Interrupted))
+			&& *ctx.status().borrow() == JobStatus::Paused;
+		if let Some(receiver) = receiver.filter(|_| !paused) {
+			// A device that is gone must not hold up the end of the job.
+			tokio::spawn(receiver.close());
+		}
+		result
+	}
+}
+
+impl FileCopyJob {
+	/// Does the work of the job. `receiver` becomes the device that the items go to, when it
+	/// is another one.
+	async fn copy_items(
+		&mut self,
+		ctx: &JobContext<'_>,
+		receiver: &mut Option<Receiver>,
+	) -> JobResult<FileCopyOutput> {
 		let validate_layout = |sources: &WingPathBatch, destination: &WingPath| -> JobResult<()> {
 			let errors = super::safety::recursive_copy_errors(sources, destination);
 			if errors.is_empty() {
@@ -456,7 +476,6 @@ impl JobHandler for FileCopyJob {
 
 		// The selected items never replace each other either. One item alone cannot.
 		let mut selection: Option<Landing> = None;
-		let mut receiver: Option<Receiver> = None;
 		let mut notes: Vec<String> = Vec::new();
 		// Where the items of this copy are, whole or not.
 		let mut own: Vec<PathBuf> = self.landed.iter().map(|item| item.path.clone()).collect();
@@ -622,8 +641,8 @@ impl JobHandler for FileCopyJob {
 			let is_resumed = resumed(&final_destination);
 			let decision = if final_destination.as_local_path().is_none() {
 				self.decide_there(
-					&ctx,
-					&mut receiver,
+					ctx,
+					receiver,
 					&final_destination,
 					resolved_source.as_local_path().is_some_and(|p| p.is_dir()),
 					is_resumed,
@@ -850,9 +869,9 @@ impl JobHandler for FileCopyJob {
 					});
 					self.begun = None;
 					own.push(goes_to.clone());
-					if let Some(receiver) = receiver.as_ref().filter(|_| crosses_devices) {
+					if let Some(there) = receiver.as_ref().filter(|_| crosses_devices) {
 						let folder = resolved_source.as_local_path().is_some_and(|p| p.is_dir());
-						if let Err(e) = receiver.end(&goes_to, folder, true).await {
+						if let Err(e) = there.arrived(&goes_to, folder).await {
 							ctx.log(format!(
 								"Could not end the copy of {}: {e}",
 								goes_to.display()
@@ -1026,15 +1045,12 @@ impl JobHandler for FileCopyJob {
 							error.push_str(". What it was to replace is in the undo history");
 						}
 					}
-					if let Some(receiver) = receiver.as_ref().filter(|_| crosses_devices && !paused)
-					{
-						match receiver.end(&goes_to, folder, false).await {
+					if let Some(there) = receiver.as_ref().filter(|_| crosses_devices && !paused) {
+						match there.failed().await {
 							Ok(Ended::AsItWas) => arrived = 0,
 							Ok(Ended::Partial) => {}
 							Ok(Ended::InHistory) => {
-								error.push_str(
-									". What it was to replace is in the undo history of that device",
-								);
+								error.push_str(&format!(". {IN_HISTORY}"));
 							}
 							Err(e) => ctx.log(format!("Could not end the copy: {e}")),
 						}
@@ -1829,8 +1845,7 @@ impl FileCopyJob {
 			let landed = self
 				.landed
 				.iter()
-				.filter_map(|item| item.path.file_name())
-				.map(|name| name.to_string_lossy().into_owned())
+				.map(|item| name_in(folder, &item.path))
 				.collect();
 			let opened = Receiver::open(ctx.library.clone(), slug, ctx.id().0, folder, landed)
 				.await

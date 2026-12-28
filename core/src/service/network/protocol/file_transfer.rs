@@ -36,7 +36,11 @@ pub(crate) const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 const ACCESS_CHECK_CHUNKS: u32 = 256;
 
 /// Why a file of a copy is refused that this device forgot.
-const COPY_UNKNOWN: &str = "This device restarted during the copy. Start the copy again";
+const COPY_UNKNOWN: &str = "This device does not know the copy any more. Start the copy again";
+
+/// Why nothing can be set aside without a library.
+const NO_HISTORY: &str =
+	"What is there cannot be set aside, because no library is open on that device to remember it";
 
 /// Offset between chunks of a push.
 const PUSH_CHUNK_SIZE: u64 = 64 * 1024;
@@ -280,21 +284,27 @@ pub enum FileTransferMessage {
 /// What a device that copies something here says about the copy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CopyStep {
-	/// Starts a copy into `folder`, or goes on with it. `landed` names the items that an
-	/// earlier run finished.
+	/// Starts a copy into `folder`, or goes on with it. `landed` names the items in there that
+	/// an earlier run finished.
 	Open { folder: String, landed: Vec<String> },
+	/// More names for `Open`, which takes only so many.
+	Landed { names: Vec<String> },
 	/// Asks for the place of a selected item. With `replace`, an item that is there goes, also
-	/// one of another kind.
+	/// one of another kind. `item` is a number that grows with every item.
 	Begin {
+		item: u64,
 		path: String,
 		folder: bool,
 		replace: bool,
 	},
 	/// What follows on this stream belongs to the item that began. Has no answer.
 	Continue,
-	/// The folder arrived whole, or what it was to replace has to come back. A single file ends
-	/// with its transfer.
-	End { path: String, arrived: bool },
+	/// The item arrived whole, or what it was to replace has to come back. A single file that
+	/// arrived ends with its transfer. An item whose `Begin` got no answer ends with this as
+	/// well, and a `Begin` that comes later is refused.
+	End { item: u64, arrived: bool },
+	/// The job is over, and nothing more of the copy comes.
+	Close,
 }
 
 /// The answer to a [`CopyStep`], and to `CreateFolders` when folders became one.
@@ -306,7 +316,7 @@ pub enum CopyAnswer {
 	},
 	/// Something from before the copy is there and stays.
 	Taken,
-	/// This device restarted, or never heard of the copy.
+	/// This device restarted, forgot the copy or never heard of it.
 	Unknown,
 	Refused {
 		reason: String,
@@ -316,9 +326,11 @@ pub enum CopyAnswer {
 	Merged {
 		folders: Vec<(String, String)>,
 	},
-	/// What was set aside is back, and nothing of the item is left.
+	/// The item, or the copy, is over.
+	Ended,
+	/// As `Ended`. What was set aside is back, and nothing of the item is left.
 	PutBack,
-	/// What was set aside could not come back. The undo history has it.
+	/// As `Ended`. What was set aside is not back. The undo history has it.
 	InHistory,
 }
 
@@ -486,6 +498,7 @@ impl FileTransferProtocolHandler {
 			FileTransferMessage::Copy { copy_id, step } => {
 				let step = match step {
 					CopyStep::Open { landed, .. } => format!("Open {{ landed: {} }}", landed.len()),
+					CopyStep::Landed { names } => format!("Landed {{ names: {} }}", names.len()),
 					step => format!("{step:?}"),
 				};
 				format!("Copy {{ copy_id: {copy_id}, step: {step} }}")
@@ -669,9 +682,9 @@ impl FileTransferProtocolHandler {
 		};
 		if let (None, Some(copy)) = (&wingdrop, &session.copy) {
 			let mut copy = copy.lock().await;
-			let journal = self.journal_for(&destination, copy.id());
+			let aside = self.journal_for_aside(session.source_device, &destination, copy.id());
 			let landed = copy
-				.land(staged, &destination, journal)
+				.land(staged, &destination, aside)
 				.await
 				.map_err(not_moved)?;
 			let renamed = landed.file_name() != destination.file_name();
@@ -853,19 +866,18 @@ impl FileTransferProtocolHandler {
 	/// copies here. Folders that exist stay as they are.
 	async fn create_folders(
 		&self,
+		device: Uuid,
 		landing: &mut Landing,
 		root: &Path,
 		folders: &[String],
 	) -> Result<()> {
-		let refused = |path: &Path| {
-			NetworkingError::Protocol(format!("Destination path not allowed: {}", path.display()))
-		};
+		let refused = |path: &Path| NetworkingError::Protocol(not_allowed(path));
 		let failed = |e: std::io::Error| {
 			NetworkingError::file_system_error(format!("Could not make the folder {e}"))
 		};
-		if !self.is_path_allowed(root).await {
-			return Err(refused(root));
-		}
+		self.check_copy(device, CopyAccess::Write, root)
+			.await
+			.map_err(NetworkingError::Protocol)?;
 		landing.open(root).await.map_err(failed)?;
 		let real_root = root.canonicalize().map_err(|_| refused(root))?;
 		for relative in folders {
@@ -897,10 +909,11 @@ impl FileTransferProtocolHandler {
 		let copy = match copy {
 			Some(copy) => copy.clone(),
 			None => {
-				if tokio::fs::metadata(root_path)
-					.await
-					.is_ok_and(|meta| !meta.is_dir())
-					&& self.is_path_allowed(root_path).await
+				let allowed = self.check_copy(device, CopyAccess::Write, root_path).await;
+				if allowed.is_ok()
+					&& tokio::fs::metadata(root_path)
+						.await
+						.is_ok_and(|meta| !meta.is_dir())
 				{
 					return FileTransferMessage::CreateFoldersResponse {
 						error: Some(older_sender(root_path, "file", "folder")),
@@ -918,7 +931,8 @@ impl FileTransferProtocolHandler {
 		let error = match copy.folder(root_path) {
 			Some(landing) => {
 				let known = landing.merged().len();
-				match self.create_folders(landing, root_path, folders).await {
+				let made = self.create_folders(device, landing, root_path, folders);
+				match made.await {
 					// An older sender does not know this answer.
 					Ok(()) if is_named && landing.merged().len() > known => {
 						let text = |path: &Path| path.to_string_lossy().into_owned();
@@ -944,14 +958,24 @@ impl FileTransferProtocolHandler {
 	async fn copy_step(&self, device: Uuid, copy_id: Uuid, step: CopyStep) -> CopyAnswer {
 		let key = CopyKey::Named(device, copy_id);
 		let refused = |reason: String| CopyAnswer::Refused { reason };
+		// The words of the system stay here: they would tell what is there.
+		let unreadable = |folder: &Path, error: std::io::Error| {
+			tracing::warn!(%device, folder = %folder.display(), %error, "Could not open a copy");
+			refused(format!("{} cannot be opened as a folder", folder.display()))
+		};
 		let known = self.copies.get(&key);
 		match (step, known) {
 			(CopyStep::Open { folder, landed }, earlier) => {
-				let folder = Path::new(&folder);
-				let landed = landed.iter().map(|name| folder.join(name)).collect();
-				let mut copy = match IncomingCopy::open(copy_id, folder, landed).await {
+				let folder = PathBuf::from(folder);
+				if let Err(reason) = self.check_copy(device, CopyAccess::Write, &folder).await {
+					return refused(reason);
+				}
+				let Some(landed) = items_in(&folder, &landed) else {
+					return refused(NO_NAME.into());
+				};
+				let mut copy = match IncomingCopy::open(copy_id, &folder, landed).await {
 					Ok(copy) => copy,
-					Err(e) => return refused(format!("{}: {e}", folder.display())),
+					Err(e) => return unreadable(&folder, e),
 				};
 				if let Some(earlier) = earlier {
 					copy.continue_from(&mut *earlier.lock().await);
@@ -962,43 +986,104 @@ impl FileTransferProtocolHandler {
 				}
 			}
 			(_, None) => CopyAnswer::Unknown,
+			(CopyStep::Landed { names }, Some(copy)) => {
+				let mut copy = copy.lock().await;
+				let folder = copy.folder_of_items().to_path_buf();
+				if let Err(reason) = self.check_copy(device, CopyAccess::Write, &folder).await {
+					return refused(reason);
+				}
+				let Some(landed) = items_in(&folder, &names) else {
+					return refused(NO_NAME.into());
+				};
+				match copy.add_landed(landed).await {
+					Ok(()) => CopyAnswer::Ready {
+						path: folder.to_string_lossy().into_owned(),
+					},
+					Err(e) => unreadable(&folder, e),
+				}
+			}
 			(
 				CopyStep::Begin {
+					item,
 					path,
 					folder,
 					replace,
 				},
 				Some(copy),
 			) => {
+				// Before anything else, so that the end of the item waits for all of this.
+				let mut copy = copy.lock().await;
 				let path = PathBuf::from(path);
-				if !self.is_path_allowed(&path).await {
-					return refused(format!("Destination path not allowed: {}", path.display()));
+				let access = if replace && !folder {
+					CopyAccess::SetAside
+				} else {
+					CopyAccess::Write
+				};
+				if let Err(reason) = self.check_copy(device, access, &path).await {
+					return refused(reason);
 				}
-				if !folder && replace && self.is_shared_root(&path).await {
-					return refused(format!(
-						"{} is a location of this device, and a file cannot replace it",
-						path.display()
-					));
-				}
-				let journal = self.journal_for(&path, copy_id);
-				copy.lock()
-					.await
-					.begin(path.clone(), folder, replace, journal)
+				let aside = self.journal_for_aside(Some(device), &path, copy_id);
+				copy.begin(item, path.clone(), folder, replace, aside)
 					.await
 					.unwrap_or_else(|e| refused(format!("{}: {e}", path.display())))
 			}
-			(CopyStep::End { path, arrived }, Some(copy)) => {
-				copy.lock().await.end(PathBuf::from(path), arrived).await
+			// Without a look at the access: what this device set aside has to come back also
+			// when the other one may not write here any more.
+			(CopyStep::End { item, arrived }, Some(copy)) => {
+				copy.lock().await.end(item, arrived).await
+			}
+			(CopyStep::Close, Some(_)) => {
+				self.copies.close(&key);
+				self.clean_up_histories().await;
+				CopyAnswer::Ended
 			}
 			(CopyStep::Continue, Some(_)) => refused("Nothing follows".into()),
 		}
+	}
+
+	/// Decides what `device` may do at `path` with a copy. Every step of a copy, the folders of
+	/// it and what it sets aside ask here and nowhere else.
+	///
+	/// The reason goes to the device. It says the same whatever is at the path.
+	async fn check_copy(
+		&self,
+		device: Uuid,
+		access: CopyAccess,
+		path: &Path,
+	) -> std::result::Result<(), String> {
+		if !self.is_path_allowed(path).await {
+			tracing::warn!(%device, path = %path.display(), "Refused a copy to a place that is not shared");
+			return Err(not_allowed(path));
+		}
+		if access == CopyAccess::SetAside && self.is_shared_root(path).await {
+			return Err(format!(
+				"{} is a location of this device, and nothing can replace it",
+				path.display()
+			));
+		}
+		Ok(())
+	}
+
+	/// The undo journal for something at `path` that a copy of `device` sets aside, or why it
+	/// has to stay.
+	async fn journal_for_aside(
+		&self,
+		device: Option<Uuid>,
+		path: &Path,
+		copy_id: Uuid,
+	) -> std::result::Result<Journal, String> {
+		let device = device.ok_or_else(|| not_allowed(path))?;
+		self.check_copy(device, CopyAccess::SetAside, path).await?;
+		self.journal_for(path, copy_id)
+			.await
+			.ok_or_else(|| format!("{}: {NO_HISTORY}", path.display()))
 	}
 
 	/// The undo journal of the library that `path` belongs to, or of any open one, for what a
 	/// copy replaces here. It lists the copy under the id that the sender gave it.
 	async fn journal_for(&self, path: &Path, copy_id: Uuid) -> Option<Journal> {
 		let context = self.core_context.as_ref()?;
-		let libraries = context.library_manager.read().await.as_ref()?.list().await;
+		let libraries = self.open_libraries().await;
 		let mut chosen = libraries.first()?;
 		for library in &libraries {
 			let locations = crate::location::LocationManager::new((*context.events).clone())
@@ -1014,6 +1099,24 @@ impl FileTransferProtocolHandler {
 			}
 		}
 		Some(Journal::of_copy(chosen.jobs().database().conn(), copy_id).await)
+	}
+
+	async fn open_libraries(&self) -> Vec<Arc<crate::library::Library>> {
+		let Some(context) = &self.core_context else {
+			return Vec::new();
+		};
+		match context.library_manager.read().await.as_ref() {
+			Some(manager) => manager.list().await,
+			None => Vec::new(),
+		}
+	}
+
+	/// Lets the undo histories forget what expired. A device that only receives has no file job
+	/// of its own that would do it.
+	async fn clean_up_histories(&self) {
+		for library in self.open_libraries().await {
+			crate::ops::files::journal::clean_up(library.jobs().database().conn());
+		}
 	}
 
 	/// Whether `path` is itself one of the folders that paired devices may write to.
@@ -2748,6 +2851,38 @@ fn older_sender(path: &Path, there: &str, arriving: &str) -> String {
 	)
 }
 
+/// What a copy wants to do at a path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CopyAccess {
+	/// Look at what is there, and write
+	Write,
+	/// Move what is there out of the way as well
+	SetAside,
+}
+
+const NO_NAME: &str = "A copy can only name the items in its own folder";
+
+/// Where the items called `names` are in `folder`. `None` when one is not a plain name: it
+/// comes from another device, and `join` would follow it to another place.
+fn items_in(folder: &Path, names: &[String]) -> Option<Vec<PathBuf>> {
+	let is_plain = |name: &str| {
+		let mut parts = Path::new(name).components();
+		// The comparison finds what `components` leaves out, as in `name/`.
+		matches!(
+			(parts.next(), parts.next()),
+			(Some(std::path::Component::Normal(only)), None) if only == name
+		)
+	};
+	names
+		.iter()
+		.map(|name| is_plain(name).then(|| folder.join(name)))
+		.collect()
+}
+
+fn not_allowed(path: &Path) -> String {
+	format!("Destination path not allowed: {}", path.display())
+}
+
 /// Whether `path` is a folder, and not a link to one.
 async fn is_folder(path: &Path) -> bool {
 	tokio::fs::symlink_metadata(path)
@@ -2820,6 +2955,14 @@ struct StreamReceives {
 
 impl Drop for StreamReceives {
 	fn drop(&mut self) {
+		// The record of a transfer stays, and would keep the names of a whole folder with it.
+		if let Ok(mut sessions) = self.sessions.write() {
+			for id in &self.transfer_ids {
+				if let Some(session) = sessions.get_mut(id) {
+					session.copy = None;
+				}
+			}
+		}
 		let abandoned: Vec<StagedReceive> = {
 			let Ok(mut staged) = self.staged.lock() else {
 				return;
