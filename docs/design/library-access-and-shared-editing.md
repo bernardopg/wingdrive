@@ -91,6 +91,30 @@ Grants must reach all devices of the owner, and a stolen phone must be removable
 
 A device that is offline does not know of a revocation until it connects again. Until then it still serves the removed device. The interface shows which devices have not confirmed yet. Every system without a central server has this limit.
 
+### How records are read
+
+The code is `core/src/library/access/`. `decide` is a function of the records and of the root that the device trusts, and of nothing else: no clock, no order of arrival. Two rules cover every case that the text above leaves open. **What gives access counts only when it is certain. What takes access away counts as soon as it is possible.** Where the records allow two readings, somebody loses access and nobody gains any.
+
+| Case | Rule |
+|---|---|
+| What is signed | The text of the record, byte by byte, after a line that names this format. A signature is therefore worth nothing elsewhere, and a pairing challenge is never a record. |
+| A version, kind or field that is not known | The record is stored and passed on as it came, and gives nothing. A field may be a limit, so a grant with an unknown one does not count. A revocation or a removal of a manager with an unknown field counts. |
+| Kinds of key | Ed25519 and P-256 are checked. Another kind can be named and proves nothing. |
+| Who can revoke or remove | Every key that was ever a manager in this epoch, also a removed one. Records cannot show whether a revocation is older than the removal of its signer. |
+| Several removals of one manager | A grant stays when all of them list it. |
+| Grants *to* a removed manager | They end with the removal. A later grant names the removals that it knows, and then counts, as viewer or editor. The key is not a manager again before a recovery. |
+| "Every paired device" | Reaches devices that were paired directly. Not one that was introduced and that nobody here answered for, and not a removed manager. |
+| A manager together with a recovery way | Counts also after that manager was removed, whatever the list says. Nobody can add such a record later without the way. Otherwise a thief could remove the device that they hold with an empty list, and undo the phrase of the owner. |
+| Two managers without a way | Only as long as neither is removed, or the removal lists the record. |
+| The first recovery way | "There never was one" cannot be read from a set: a second first way with an old date looks the same. So the root names a key that is used once. The device signs the first way with it and destroys it in the same step. Two records with that signature mean that the key was copied, and none of them counts. |
+| The end of a way | Lists what stays of the records that needed it, like the removal of a manager. Ways that end each other are both over. |
+| An ended phrase and a manager | Whoever has both can end that phrase once more without the new one on the list. Then no way is left, and they gain none. |
+| Two recoveries with the same phrase | The records cannot show who used it first. All devices take the same one. SEC-016 decides whether a device also remembers the one it saw first. |
+| An old phrase after a recovery | A recovery with a way that was ended after another recovery does not count. |
+| Limits | Records that somebody signed who had a say are never dropped. Of the others, 256 are kept per library. |
+
+A device keeps the records in two places: in its key store, and in the library, so that a backup has them. It reads both. A library that was restored from an older backup therefore knows every revocation that the device knew. On another computer the restored library has the records and no rights: a device answers others only when it has access to the library itself.
+
 ### Recovery
 
 Losing every manager must not end a library, and finding one device must not be enough to take it. So there are several independent ways, and the owner chooses which ones to have:
