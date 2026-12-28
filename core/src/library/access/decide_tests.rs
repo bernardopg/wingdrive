@@ -930,6 +930,96 @@ fn a_stranger_brings_only_records_that_somebody_here_signed() {
 	assert_eq!(ledger.get(&signed.id()).unwrap().signers().count(), 1);
 }
 
+/// The owner removed the laptop. Whoever has it signs as much as they like, and
+/// that takes no place from anybody else.
+#[test]
+fn a_flood_by_one_key_blocks_no_other_one() {
+	let Pair {
+		root,
+		way,
+		server,
+		phone,
+		tv,
+	} = pair();
+	let out = remove(&root, "laptop", &[&way, &server, &phone, &tv], &["server"]);
+	let no_tv = revoke(&root, &tv, &["server"]);
+	let paper = phrase("paper");
+	let anew = recover(&root, &paper, &["desk"], &[], &[&phone, &tv], &["paper"]);
+	let no_phone = revoke(&anew, &phone, &["desk"]);
+	let owner = [&way, &server, &phone, &tv, &out, &no_tv, &anew, &no_phone];
+	let expected = after(&root, &owner, false);
+	assert_eq!(expected.recoveries, 1);
+	assert_eq!(
+		roles(&expected, &["desk", "laptop", "server", "phone"]),
+		"desk:manager laptop:- server:- phone:-"
+	);
+
+	let text = "x".repeat(400);
+	let flood: Vec<Record> = (0..21_000)
+		.map(|number| {
+			let statement = match number % 3 {
+				0 => Statement::Revoke {
+					base: root.id(),
+					grant: root.id(),
+				},
+				_ => Statement::Grant {
+					base: root.id(),
+					subject: device("thief"),
+					resource: Resource::Library,
+					role: Role::Editor,
+					name: text.clone(),
+					despite: Vec::new(),
+				},
+			};
+			say(statement, &["laptop"])
+		})
+		.collect();
+	// As much as finds a place: a part that is refused is tried again in halves.
+	let fill = |ledger: &mut Ledger| {
+		let (mut at, mut size) = (0, flood.len());
+		while size > 0 && at < flood.len() {
+			let part = &flood[at..flood.len().min(at + size)];
+			match ledger.take(part.iter().cloned(), true) {
+				true => at += size,
+				false => size /= 2,
+			}
+		}
+	};
+	// The flood comes before, between and after the records of the owner, which
+	// come in a random order. Devices compare again when they connect again.
+	// The grant of the phone has only the signature of the laptop, and stays
+	// because the owner listed it.
+	let mut random = StdRng::seed_from_u64(3);
+	for at in (0..=owner.len()).step_by(2) {
+		let mut order = owner.to_vec();
+		order.shuffle(&mut random);
+		let mut ledger = Ledger::new(LIBRARY);
+		ledger.trust(root.clone());
+		for (number, record) in order.iter().enumerate() {
+			if number == at {
+				fill(&mut ledger);
+			}
+			ledger.take([(*record).clone()], true);
+		}
+		fill(&mut ledger);
+		ledger.take(order.into_iter().cloned(), true);
+		let decision = ledger.decision().unwrap();
+		assert_eq!(decision.recoveries, 1, "flood at {at}");
+		assert_eq!(decision.managers, expected.managers);
+		assert_eq!(decision.grants, expected.grants);
+		for record in owner {
+			assert!(ledger.get(&record.id()).is_some(), "flood at {at}");
+		}
+		// And it stays a small set, also after a restart.
+		let bytes: usize = ledger.texts().map(|text| text.len()).sum();
+		assert!(bytes < 10_000_000, "{bytes} bytes");
+		let stored = ledger.store();
+		let again = Ledger::load(LIBRARY, &stored);
+		assert_eq!(again.store().records, stored.records);
+		assert_eq!(again.decision(), Some(decision));
+	}
+}
+
 /// Random histories of an owner with two computers and of a thief who has one of
 /// them. Whatever they sign, and in whatever order it arrives, the thief ends up
 /// with no access after the owner removed that computer.

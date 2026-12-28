@@ -2,10 +2,14 @@
 //!
 //! A set that only grows. Taking a record that is known changes nothing, and a
 //! record comes with its own proof, so it does not matter which device brings it.
-//! What keeps the set small is not allowed to matter either: a record that takes
-//! access away is never dropped for a limit.
+//!
+//! What keeps the set small must not decide anything either. A manager that was
+//! removed still has a say, because it may take access away, so a thief can sign
+//! as many records as they like. Each key therefore fills a share of its own and
+//! never the one of another key, and what gives access takes no place from what
+//! ends it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -15,12 +19,17 @@ use super::{
 	record::{Key, Record, RecordId, Statement},
 };
 
-/// How many records without a known signer are kept. Most come from a later
-/// version, or from a manager whose own grant is still on its way.
+/// How many records without a known signer are kept, together with the bytes of
+/// one share. Most come from a later version, or from a manager whose own grant is
+/// still on its way.
 const MAX_UNKNOWN: usize = 256;
 
-/// Records of managers beyond this are refused. Each costs a signature check.
-const MAX_RECORDS: usize = 20_000;
+/// The share of one key: this many records that end something, and as many others.
+/// Each costs a signature check at every start.
+const MAX_OF_ONE: usize = 4_000;
+
+/// The same share in bytes. One recovery may be 128 KiB long.
+const MAX_BYTES_OF_ONE: usize = 4 * 1024 * 1024;
 
 /// What a device remembers about the access to one library.
 #[derive(Clone, Debug, Default)]
@@ -37,6 +46,41 @@ pub struct Ledger {
 pub struct Stored {
 	pub root: Option<RecordId>,
 	pub records: Vec<String>,
+}
+
+/// What each key signed so far, apart for what ends something and for the rest.
+#[derive(Default)]
+struct Shares(BTreeMap<(Key, bool), (usize, usize)>);
+
+impl Shares {
+	/// Counts a record for every key in `signers`. Returns whether one of them has
+	/// room for it. With `in_any_case` it does not need any.
+	fn add(
+		&mut self,
+		record: &Record,
+		ends_something: bool,
+		signers: &[&Key],
+		in_any_case: bool,
+	) -> bool {
+		let size = record.text().len();
+		let shares: Vec<_> = signers
+			.iter()
+			.map(|key| ((*key).clone(), ends_something))
+			.collect();
+		let has_room = shares.iter().any(|share| {
+			let (records, bytes) = self.0.get(share).copied().unwrap_or_default();
+			records < MAX_OF_ONE && bytes + size <= MAX_BYTES_OF_ONE
+		});
+		if !has_room && !in_any_case {
+			return false;
+		}
+		for share in shares {
+			let (records, bytes) = self.0.entry(share).or_default();
+			*records += 1;
+			*bytes += size;
+		}
+		true
+	}
 }
 
 /// The manager that a root record names, if the record is one.
@@ -58,10 +102,12 @@ impl Ledger {
 	pub fn load(library: Uuid, stored: &Stored) -> Self {
 		let mut ledger = Self::new(library);
 		ledger.root = stored.root;
-		ledger.take(
-			stored.records.iter().filter_map(|text| Record::read(text)),
-			true,
-		);
+		let records = stored.records.iter().filter_map(|text| Record::read(text));
+		// All of them had a place already.
+		ledger.records = records.map(|record| (record.id(), record)).collect();
+		ledger.decision = ledger
+			.root
+			.and_then(|root| decide(library, root, &ledger.records));
 		ledger
 	}
 
@@ -124,18 +170,55 @@ impl Ledger {
 				record.shed_signatures(|key| decision.voices.contains(key));
 			}
 		}
-		let backed = |id: &RecordId| decision.as_ref().is_some_and(|d| d.backed.contains(id));
 		let is_known = |id: &RecordId| self.records.contains_key(id);
-		let (mut kept, strangers): (BTreeSet<RecordId>, BTreeSet<RecordId>) =
-			next.keys().partition(|id| backed(id));
-		if kept.len() > MAX_RECORDS {
-			tracing::error!(library = %self.library, "Too many access records; new ones are refused");
-			kept.retain(is_known);
-		}
+		let voices = decision.as_ref().map(|decision| &decision.voices);
 		// Known ones first, so that new ones cannot push them out.
-		let (known, new): (Vec<_>, Vec<_>) = strangers.into_iter().partition(is_known);
-		let new = if welcome { new } else { Vec::new() };
-		kept.extend(known.into_iter().chain(new).take(MAX_UNKNOWN));
+		let mut all: Vec<_> = next
+			.values()
+			.map(|record| (!record.ends_something(self.library), record))
+			.collect();
+		all.sort_by_key(|(gives, record)| (*gives, !is_known(&record.id())));
+		let mut kept = BTreeSet::new();
+		// Who listed a record to stay. The owner lists the good grants of a stolen
+		// device, and what its thief signed must not keep them out.
+		let mut listed: BTreeMap<RecordId, BTreeSet<&Key>> = BTreeMap::new();
+		let mut shares = Shares::default();
+		let mut strangers = (0, 0);
+		let mut refused = 0;
+		for (gives, record) in all {
+			let id = record.id();
+			let signers: Vec<_> = record
+				.signers()
+				.filter(|key| voices.is_some_and(|voices| voices.contains(*key)))
+				.collect();
+			let has_place = if Some(id) == self.root {
+				true
+			} else if signers.is_empty() {
+				let (count, bytes) = (strangers.0 + 1, strangers.1 + record.text().len());
+				let has_place =
+					(welcome || is_known(&id)) && count <= MAX_UNKNOWN && bytes <= MAX_BYTES_OF_ONE;
+				if has_place {
+					strangers = (count, bytes);
+				}
+				has_place
+			} else {
+				let by_another = |keys: &BTreeSet<&Key>| keys.iter().any(|k| !signers.contains(k));
+				let in_any_case = is_known(&id) || listed.get(&id).is_some_and(by_another);
+				let has_place = shares.add(record, !gives, &signers, in_any_case);
+				refused += usize::from(!has_place);
+				has_place
+			};
+			if !has_place {
+				continue;
+			}
+			kept.insert(id);
+			for stays in record.keeps(self.library) {
+				listed.entry(*stays).or_default().extend(&signers);
+			}
+		}
+		if refused > 0 {
+			tracing::warn!(library = %self.library, refused, "A key signed more access records than it has room for");
+		}
 		next.retain(|id, _| kept.contains(id));
 
 		let changed = next.len() != self.records.len()

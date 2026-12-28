@@ -234,11 +234,13 @@ fn with_library(current: &DeviceAccess, library: Uuid, role: Option<Role>) -> De
 	let mut libraries: Vec<LibraryRole> = current
 		.libraries
 		.iter()
-		.filter(|known| known.library_id != library && known.can_change && known.given)
+		.filter(|known| known.library_id != library && known.can_change)
 		.filter_map(|known| {
+			// What every paired device has was not given to this one.
+			let role = known.given.filter(|role| *role < Role::Manager)?;
 			Some(LibraryRole {
 				library_id: known.library_id,
-				role: known.role?,
+				role,
 			})
 		})
 		.collect();
@@ -369,12 +371,19 @@ fn describe_library(library: &DeviceLibrary) -> String {
 	let role = library
 		.role
 		.map_or("no access".into(), |role| role.to_string());
-	match &library.manager_name {
-		Some(manager) if !library.can_change => {
-			format!("{}: {role} (managed by {manager})", library.library_name)
-		}
-		_ => format!("{}: {role}", library.library_name),
+	let mut notes = Vec::new();
+	if library.role.is_some() && library.given < library.role {
+		notes.push("as every paired device".to_string());
 	}
+	match &library.manager_name {
+		Some(manager) if !library.can_change => notes.push(format!("managed by {manager}")),
+		_ => {}
+	}
+	let notes = match notes.is_empty() {
+		true => String::new(),
+		false => format!(" ({})", notes.join(", ")),
+	};
+	format!("{}: {role}{notes}", library.library_name)
 }
 
 fn print_devices(devices: &Vec<DeviceAccess>) {

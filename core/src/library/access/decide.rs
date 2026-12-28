@@ -58,10 +58,8 @@ pub struct Decision {
 	pub grants: Vec<Grant>,
 	/// Removals per key that was a manager. A new grant to it has to name them.
 	pub removed: BTreeMap<Key, Vec<RecordId>>,
-	/// Records with the signature of somebody who had a say. They are kept
-	/// whatever the limits are, because one of them may take access away.
-	pub backed: BTreeSet<RecordId>,
-	/// Every key that had a say at some time.
+	/// Every key that had a say at some time. What they signed is kept, because it
+	/// may take access away.
 	pub voices: BTreeSet<Key>,
 	/// Ways that ended here or in a recovery that led here.
 	ended: BTreeSet<WayId>,
@@ -76,21 +74,39 @@ impl Decision {
 	}
 
 	/// The role with the grant that gives it. A manager has none.
+	///
+	/// The larger role counts. A smaller one that names the device is no limit to
+	/// what every paired device has: ending it would give more, and other devices
+	/// of the library would see it differently.
 	pub fn role_and_grant(&self, key: &Key, paired: bool) -> Option<(Role, Option<RecordId>)> {
 		if self.managers.contains(key) {
 			return Some((Role::Manager, None));
 		}
+		let named = self.largest(|subject| matches!(subject, Subject::Device(of) if of == key));
+		let by_switch = self.by_switch(key, paired);
+		named.max(by_switch).map(|(role, id)| (role, Some(id)))
+	}
+
+	/// What a grant that names the device gives it.
+	pub fn named(&self, key: &Key) -> Option<Role> {
+		self.largest(|subject| matches!(subject, Subject::Device(of) if of == key))
+			.map(|(role, _)| role)
+	}
+
+	/// What the grant for every paired device gives this one. `paired` says whether
+	/// it covers it.
+	pub fn by_switch(&self, key: &Key, paired: bool) -> Option<(Role, RecordId)> {
 		// A manager that was removed gets nothing by being paired.
-		let paired = paired && !self.removed.contains_key(key);
+		(paired && !self.removed.contains_key(key))
+			.then(|| self.largest(|subject| *subject == Subject::EveryPaired))
+			.flatten()
+	}
+
+	fn largest(&self, subject: impl Fn(&Subject) -> bool) -> Option<(Role, RecordId)> {
 		self.grants
 			.iter()
-			.filter(|grant| grant.resource == Resource::Library)
-			.filter(|grant| match &grant.subject {
-				Subject::Device(device) => device == key,
-				Subject::EveryPaired => paired,
-				Subject::Person(_) => false,
-			})
-			.map(|grant| (grant.role, Some(grant.id)))
+			.filter(|grant| grant.resource == Resource::Library && subject(&grant.subject))
+			.map(|grant| (grant.role, grant.id))
 			.max()
 	}
 }
@@ -345,14 +361,6 @@ impl<'a> Epoch<'a> {
 		let mut voices = ever.managers.clone();
 		voices.extend(ever.ways.values().flat_map(|way| way.keys.iter().cloned()));
 		voices.extend(self.first_way.cloned());
-		let mut backed = BTreeSet::from([self.base]);
-		backed.extend(self.kept.iter().map(|(record, _)| record.id()));
-		backed.extend(
-			self.said
-				.iter()
-				.filter(|(record, _)| record.signers().any(|key| voices.contains(key)))
-				.map(|(record, _)| record.id()),
-		);
 
 		// The way that wins is looked at last. It loses only against a recovery
 		// after which it was replaced: then somebody found the old phrase.
@@ -400,12 +408,10 @@ impl<'a> Epoch<'a> {
 			}
 			.settle(records, recoveries + 1);
 			if let Some(other) = taken_over.replace(next) {
-				backed.extend(other.backed);
 				voices.extend(other.voices);
 			}
 		}
 		if let Some(mut decision) = taken_over {
-			decision.backed.extend(backed);
 			decision.voices.extend(voices);
 			decision.ended.extend(ended);
 			return decision;
@@ -465,7 +471,6 @@ impl<'a> Epoch<'a> {
 			ways,
 			grants,
 			removed,
-			backed,
 			voices,
 			ended,
 		}

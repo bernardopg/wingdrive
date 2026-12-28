@@ -16,7 +16,8 @@ fn device() -> Value {
 			"library_id": TAG,
 			"library_name": "Photos",
 			"role": "viewer",
-			"given": true,
+			"given": "viewer",
+			"every_paired_device": null,
 			"can_change": true,
 			"manager_name": "Desk",
 		}],
@@ -59,7 +60,8 @@ fn done() -> Step {
 		"action:access.set_device.input",
 		None,
 		json!({"access": device(), "unchanged": [
-			{"library_id": TAG, "library_name": "Photos", "reason": "Only the manager"},
+			{"library_id": TAG, "library_name": "Photos", "reason": "Only the manager",
+			 "cause": {"type": "not_manager", "manager_name": "Desk"}},
 		]}),
 	)
 }

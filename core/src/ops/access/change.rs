@@ -61,7 +61,7 @@ pub struct SetDeviceAccessInput {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct SetDeviceAccessOutput {
 	pub access: DeviceAccess,
-	/// Libraries that keep what they had, because this computer cannot decide.
+	/// Libraries in which the device has another role than the one that was chosen.
 	pub unchanged: Vec<UnchangedLibrary>,
 }
 
@@ -69,7 +69,42 @@ pub struct SetDeviceAccessOutput {
 pub struct UnchangedLibrary {
 	pub library_id: Uuid,
 	pub library_name: String,
+	pub cause: UnchangedCause,
+	/// The cause as a sentence, for the command line.
 	pub reason: String,
+}
+
+/// Why a choice does not count in a library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UnchangedCause {
+	/// Another computer manages the library.
+	NotManager { manager_name: String },
+	/// The library is on several devices, and its first manager has to be named.
+	NoManagerYet,
+	/// The device manages the library itself.
+	Manager,
+	/// The library gives this role to every paired device, and the larger one
+	/// counts.
+	EveryPairedDevice { role: Role },
+}
+
+impl std::fmt::Display for UnchangedCause {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::NotManager { manager_name } => {
+				AccessError::NotManager(manager_name.clone()).fmt(f)
+			}
+			Self::NoManagerYet => AccessError::NoManagerYet.fmt(f),
+			Self::Manager => f.write_str("The device manages this library itself"),
+			Self::EveryPairedDevice { role } => write!(
+				f,
+				"In this library every paired device has the role {role}, and the larger role \
+				 counts. End that with `wing access everyone off`, or give this device nothing at \
+				 all"
+			),
+		}
+	}
 }
 
 /// Decides what a paired device may see on this one.
@@ -105,11 +140,15 @@ impl CoreAction for SetDeviceAccessAction {
 			}
 			DeviceChoice::Nothing => StandingChoice::Nothing,
 		};
+		let mut before = Vec::with_capacity(open.len());
+		for library in &open {
+			before.push(context.access.role(&who, library.id()).await);
+		}
 		// First, so that "nothing" holds from this moment on.
 		context.access.choose(&who, standing).await?;
 
 		let mut unchanged = Vec::new();
-		for library in &open {
+		for (library, before) in open.iter().zip(before) {
 			let role = match &choice {
 				DeviceChoice::Everything { role } => Some(*role),
 				DeviceChoice::Libraries { libraries } => libraries
@@ -118,24 +157,46 @@ impl CoreAction for SetDeviceAccessAction {
 					.map(|wanted| wanted.role),
 				DeviceChoice::Nothing => None,
 			};
-			let before = context.access.overview(library.id()).await?;
-			if role.is_none() && before.decision.is_none() {
+			let overview = context.access.overview(library.id()).await?;
+			if role.is_none() && overview.decision.is_none() {
 				continue;
 			}
-			match set_role(&context, library, &who, role).await {
-				Ok(()) => {}
-				Err(error @ (AccessError::NotManager(_) | AccessError::NoManagerYet)) => {
-					// Nothing to take away is no failure.
-					if context.access.role(&who, library.id()).await != role {
-						unchanged.push(UnchangedLibrary {
-							library_id: library.id(),
-							library_name: library.name().await,
-							reason: error.to_string(),
-						});
-					}
+			let mut told = false;
+			let obstacle = match set_role(&context, library, &who, role).await {
+				Ok(is_new) => {
+					told = is_new;
+					None
 				}
+				Err(AccessError::NotManager(manager_name)) => {
+					Some(UnchangedCause::NotManager { manager_name })
+				}
+				Err(AccessError::NoManagerYet) => Some(UnchangedCause::NoManagerYet),
 				Err(error) => return Err(error.into()),
+			};
+			let now = context.access.role(&who, library.id()).await;
+			if before.is_none() && now.is_some() && !told {
+				// Only the choice of this device was in the way, so no record tells the
+				// other one that it may come in again.
+				changed(&context, library);
 			}
+			// Nothing to take away is no failure.
+			if now == role {
+				continue;
+			}
+			let given = context.access.given(&who, library.id()).await?;
+			let cause = match (obstacle, given.by_switch) {
+				(Some(obstacle), _) => obstacle,
+				(None, Some(role)) if now == Some(role) => {
+					UnchangedCause::EveryPairedDevice { role }
+				}
+				(None, _) => UnchangedCause::Manager,
+			};
+			unchanged.push(UnchangedLibrary {
+				library_id: library.id(),
+				library_name: library.name().await,
+				reason: cause.to_string(),
+				cause,
+			});
 		}
 		Ok(SetDeviceAccessOutput {
 			access: device_access(&context, &who).await?,

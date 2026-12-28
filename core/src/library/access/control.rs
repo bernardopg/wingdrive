@@ -66,6 +66,8 @@ pub enum AccessError {
 	Database(#[from] sea_orm::DbErr),
 	#[error("This request is no longer open")]
 	RequestGone,
+	#[error("This computer changed the access to this library too often. No more changes fit")]
+	Full,
 }
 
 fn by(name: &str) -> String {
@@ -212,6 +214,15 @@ impl Book {
 	fn manager_name(&self) -> String {
 		self.ledger.manager_name().unwrap_or_default().to_string()
 	}
+}
+
+/// Where a role comes from. The larger one counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Given {
+	/// The library names this device.
+	pub by_name: Option<Role>,
+	/// The library has a role for every paired device, and that covers this one.
+	pub by_switch: Option<Role>,
 }
 
 /// What one library looks like for the screens.
@@ -746,11 +757,16 @@ impl AccessControl {
 						despite: despite.unwrap_or_default(),
 					});
 				}
-				let records = statements
+				let records: Vec<_> = statements
 					.into_iter()
-					.map(|s| Record::new(library.id(), s).signed(&signer));
-				book.ledger.take(records, true);
-				Ok(())
+					.map(|s| Record::new(library.id(), s).signed(&signer))
+					.collect();
+				book.ledger.take(records.iter().cloned(), true);
+				let has_place = |record: &Record| book.ledger.get(&record.id()).is_some();
+				match records.iter().all(has_place) {
+					true => Ok(()),
+					false => Err(AccessError::Full),
+				}
 			})
 			.await?;
 		Ok(changed)
@@ -989,18 +1005,27 @@ impl AccessControl {
 			.collect())
 	}
 
-	/// The devices that this library names, without the managers.
-	pub async fn granted(&self, library: Uuid) -> Result<BTreeSet<Key>, AccessError> {
+	/// Where the role of a paired device in a library comes from.
+	pub async fn given(&self, who: &PairedPeer, library: Uuid) -> Result<Given, AccessError> {
+		let choice = self.choice(who).await?;
+		let covered = match choice {
+			Some(StandingChoice::Nothing) => false,
+			Some(_) => true,
+			None => !who.introduced,
+		};
+		let key = Key::of_node(&who.node_id);
 		let book = self.read_book(library).await?;
-		let grants = book.ledger.decision().map(|d| d.grants.clone());
-		Ok(grants
-			.unwrap_or_default()
-			.into_iter()
-			.filter_map(|grant| match grant.subject {
-				Subject::Device(key) => Some(key),
-				_ => None,
-			})
-			.collect())
+		let Some(decision) = book.ledger.decision() else {
+			return Ok(Given::default());
+		};
+		let manages = decision.managers.contains(&key);
+		Ok(Given {
+			by_name: match manages {
+				true => Some(Role::Manager),
+				false => decision.named(&key),
+			},
+			by_switch: decision.by_switch(&key, covered).map(|(role, _)| role),
+		})
 	}
 }
 

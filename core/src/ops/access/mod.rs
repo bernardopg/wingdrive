@@ -70,29 +70,30 @@ pub(crate) async fn take_back(
 	library: &Arc<Library>,
 	who: &PairedPeer,
 ) -> Result<(), AccessError> {
-	set_role(context, library, who, None).await
+	set_role(context, library, who, None).await.map(|_| ())
 }
 
-/// Changes the grants of one device in one library, and tells the others.
+/// Changes the grants of one device in one library, and tells the others. Returns
+/// whether anything changed.
 async fn set_role(
 	context: &Arc<CoreContext>,
 	library: &Arc<Library>,
 	who: &PairedPeer,
 	role: Option<Role>,
-) -> Result<(), AccessError> {
+) -> Result<bool, AccessError> {
 	if role.is_some() {
 		context.access.manage(library, true).await?;
 	}
 	let subject = Subject::Device(Key::of_node(&who.node_id));
-	if context
+	let is_new = context
 		.access
 		.set_role(library, subject, &who.device_name, role)
-		.await?
-	{
+		.await?;
+	if is_new {
 		changed(context, library);
 		if context.access.role(who, library.id()).await.is_none() {
 			tell_ended(context, library.id(), who);
 		}
 	}
-	Ok(())
+	Ok(is_new)
 }

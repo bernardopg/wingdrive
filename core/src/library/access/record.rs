@@ -307,6 +307,11 @@ impl Statement {
 	fn only_takes(&self) -> bool {
 		matches!(self, Self::Revoke { .. } | Self::RemoveManager { .. })
 	}
+
+	/// Whether something from before does not count after it.
+	fn ends_something(&self) -> bool {
+		self.only_takes() || matches!(self, Self::EndWay { .. } | Self::Recover { .. })
+	}
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -487,6 +492,26 @@ impl Record {
 			} if body.library == library => Some(&body.statement),
 			_ => None,
 		}
+	}
+
+	/// Whether something from before does not count after it.
+	pub fn ends_something(&self, library: Uuid) -> bool {
+		self.statement(library)
+			.is_some_and(Statement::ends_something)
+	}
+
+	/// The records that it lists to stay when it ends others.
+	pub(super) fn keeps(&self, library: Uuid) -> impl Iterator<Item = &RecordId> {
+		match self.statement(library) {
+			Some(
+				Statement::RemoveManager { keeps, .. }
+				| Statement::EndWay { keeps, .. }
+				| Statement::Recover { keeps, .. },
+			) => Some(keeps),
+			_ => None,
+		}
+		.into_iter()
+		.flatten()
 	}
 
 	/// When it was made, by the clock of its signer. Never decides anything.

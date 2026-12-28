@@ -1,12 +1,14 @@
 use super::*;
 use wing_core::timestamp::Timestamp;
 
-fn library(id: u128, role: Option<Role>, given: bool, can_change: bool) -> DeviceLibrary {
+/// A library that gives `given` to the device and `switch` to every paired one.
+fn library(id: u128, given: Option<Role>, switch: Option<Role>, can_change: bool) -> DeviceLibrary {
 	DeviceLibrary {
 		library_id: Uuid::from_u128(id),
 		library_name: format!("Library {id}"),
-		role,
+		role: given.max(switch),
 		given,
+		every_paired_device: switch,
 		can_change,
 		manager_name: (!can_change).then(|| "Laptop".into()),
 	}
@@ -35,12 +37,13 @@ fn chosen(choice: DeviceChoice) -> Vec<(u128, Role)> {
 #[test]
 fn one_library_changes_and_the_others_keep_their_role() {
 	let current = access(vec![
-		library(1, Some(Role::Viewer), true, true),
-		library(2, Some(Role::Editor), true, true),
-		library(3, None, false, true),
+		// Every paired device is more here, and that is no choice for this one.
+		library(1, Some(Role::Viewer), Some(Role::Editor), true),
+		library(2, Some(Role::Editor), None, true),
+		library(3, None, None, true),
 		// Every paired device has it, or another computer decides about it.
-		library(4, Some(Role::Viewer), false, true),
-		library(5, Some(Role::Editor), true, false),
+		library(4, None, Some(Role::Viewer), true),
+		library(5, Some(Role::Editor), None, false),
 	]);
 	let with = |id: u128, role| chosen(with_library(&current, Uuid::from_u128(id), role));
 	assert_eq!(
@@ -180,11 +183,20 @@ fn a_choice_and_a_role_have_words() {
 		assert_eq!(describe_choice(&device), words);
 	}
 	assert_eq!(
-		describe_library(&library(1, None, false, true)),
+		describe_library(&library(1, None, None, true)),
 		"Library 1: no access"
 	);
 	assert_eq!(
-		describe_library(&library(1, Some(Role::Editor), true, false)),
+		describe_library(&library(1, Some(Role::Editor), None, false)),
 		"Library 1: editor (managed by Laptop)"
+	);
+	let viewer = Some(Role::Viewer);
+	assert_eq!(
+		describe_library(&library(1, viewer, Some(Role::Editor), false)),
+		"Library 1: editor (as every paired device, managed by Laptop)"
+	);
+	assert_eq!(
+		describe_library(&library(1, viewer, viewer, true)),
+		"Library 1: viewer"
 	);
 }

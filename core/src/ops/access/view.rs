@@ -41,10 +41,14 @@ pub struct DeviceAccess {
 pub struct DeviceLibrary {
 	pub library_id: Uuid,
 	pub library_name: String,
-	/// What it may do now, or null.
+	/// What it may do now, or null. The larger one of the next two roles, and null
+	/// when the user of this device chose nothing for it.
 	pub role: Option<Role>,
-	/// The role was given to this device. Otherwise every paired device has it.
-	pub given: bool,
+	/// The role that was given to this device, or null.
+	pub given: Option<Role>,
+	/// The role that this device has because every paired device has it, or null.
+	/// It ends with the switch of the library or with the choice "nothing".
+	pub every_paired_device: Option<Role>,
 	/// This computer can change it. Otherwise another one manages the library, or
 	/// its first manager has to be named.
 	pub can_change: bool,
@@ -94,15 +98,16 @@ pub(super) async fn device_access(
 	context: &CoreContext,
 	who: &PairedPeer,
 ) -> Result<DeviceAccess, AccessError> {
-	let key = Key::of_node(&who.node_id);
 	let mut libraries = Vec::new();
 	for library in context.libraries().await.list().await {
 		let overview = context.access.overview(library.id()).await?;
+		let given = context.access.given(who, library.id()).await?;
 		libraries.push(DeviceLibrary {
 			library_id: library.id(),
 			library_name: library.name().await,
 			role: context.access.role(who, library.id()).await,
-			given: context.access.granted(library.id()).await?.contains(&key),
+			given: given.by_name,
+			every_paired_device: given.by_switch,
 			can_change: context.access.may_manage(&library).await.is_ok(),
 			manager_name: overview.decision.map(|_| overview.manager_name),
 		});
