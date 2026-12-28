@@ -1432,6 +1432,45 @@ async fn reset_requires_confirmation_and_empties_the_data_directory() -> Result<
 	Ok(())
 }
 
+/// The folder of the default instance has the ones of the named instances inside, and a daemon that
+/// loses its lock file cannot be found any more.
+#[tokio::test]
+async fn a_reset_in_the_app_keeps_the_other_instances_and_what_a_link_leads_to() -> Result<()> {
+	let harness = harness("ops_reset_others").await?;
+	let data_dir = harness.core.context.data_dir.clone();
+	let elsewhere = harness.core.context.data_dir.with_file_name("elsewhere");
+	let kept = [
+		data_dir.join("daemon.lock"),
+		data_dir.join("instances").join("dev").join("device.json"),
+		elsewhere.join("library.db"),
+	];
+	for file in &kept {
+		std::fs::create_dir_all(file.parent().unwrap())?;
+		std::fs::write(file, "keep")?;
+	}
+	#[cfg(unix)]
+	std::os::unix::fs::symlink(&elsewhere, data_dir.join("linked"))?;
+
+	let output = RpcServer::execute_json_operation(
+		"action:core.reset.input",
+		None,
+		json!({ "confirm": true }),
+		&harness.core,
+	)
+	.await
+	.map_err(anyhow::Error::msg)?;
+	assert_eq!(output["success"], true);
+	for file in &kept {
+		assert_eq!(std::fs::read_to_string(file)?, "keep", "{file:?}");
+	}
+	let mut left: Vec<_> = std::fs::read_dir(&data_dir)?
+		.map(|entry| entry.unwrap().file_name())
+		.collect();
+	left.sort();
+	assert_eq!(left, ["daemon.lock", "instances"]);
+	Ok(())
+}
+
 /// Runs the job a receipt names and returns the path its output reports.
 /// A job started through RPC. The event subscription is opened before the call, so a
 /// job that finishes before the test looks at it still reports its outcome.

@@ -1,4 +1,4 @@
-use super::{input::ResetDataInput, output::ResetDataOutput};
+use super::{data, input::ResetDataInput, output::ResetDataOutput};
 use crate::infra::action::{error::ActionError, CoreAction};
 use std::sync::Arc;
 use tracing::{error, info, warn};
@@ -60,35 +60,23 @@ impl CoreAction for ResetDataAction {
 		// Give services time to shut down
 		tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 
-		// Delete all files and directories in the data directory
+		// The named instances have their folders inside the one of the default instance, and the lock
+		// of this daemon is how its clients find it.
 		info!("Removing contents of data directory");
-		match std::fs::read_dir(data_dir) {
-			Ok(entries) => {
-				for entry in entries.flatten() {
-					let path = entry.path();
-					info!("Removing: {:?}", path);
-					let result = if path.is_dir() {
-						std::fs::remove_dir_all(&path)
-					} else {
-						std::fs::remove_file(&path)
-					};
-
-					if let Err(e) = result {
-						error!("Failed to remove {:?}: {}", path, e);
-						return Err(ActionError::Internal(format!(
-							"Failed to remove {:?}: {}",
-							path, e
-						)));
-					}
-				}
-			}
-			Err(e) => {
-				error!("Failed to read data directory: {}", e);
-				return Err(ActionError::Internal(format!(
-					"Failed to read data directory: {}",
-					e
-				)));
-			}
+		let entries = std::fs::read_dir(data_dir).map_err(|e| {
+			error!("Failed to read data directory: {}", e);
+			ActionError::Internal(format!("Failed to read data directory: {}", e))
+		})?;
+		for entry in entries
+			.flatten()
+			.filter(|entry| !data::is_of_others(&entry.file_name()))
+		{
+			let path = entry.path();
+			info!("Removing: {:?}", path);
+			data::remove(&path).map_err(|e| {
+				error!("Failed to remove {:?}: {}", path, e);
+				ActionError::Internal(format!("Failed to remove {:?}: {}", path, e))
+			})?;
 		}
 
 		info!("Data reset completed successfully");
