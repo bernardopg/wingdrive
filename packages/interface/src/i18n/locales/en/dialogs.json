@@ -99,6 +99,10 @@
 		"updated": "Updated {{when}}",
 		"itemCount_one": "{{formattedCount}} item",
 		"itemCount_other": "{{formattedCount}} items",
+		"importing": "Importing…",
+		"importingCount_one": "Importing: {{formattedCount}} item so far",
+		"importingCount_other": "Importing: {{formattedCount}} items so far",
+		"checking": "Checking items: {{done}} of {{total}}",
 		"syncing": "syncing",
 		"error": "error",
 		"idle": "idle"
