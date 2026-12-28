@@ -9,6 +9,10 @@
 //! middle of the file is cut out: the first quarter of the limit says how the job began, the
 //! newest quarter what it does now, and a line between them how many lines are missing. The
 //! other half is room for the lines until the next cut, so each byte is copied about once.
+//!
+//! A cut needs room on the disk for a moment. When it fails, the job is not told: its lines are
+//! dropped and counted, and the next cut is tried a minute later. A full disk is when a job
+//! logs most errors, and a try for each of them would read the whole file every time.
 
 use super::types::JobId;
 use crate::config::JobLoggingConfig;
@@ -17,10 +21,16 @@ use std::{
 	io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	sync::Mutex,
+	time::{Duration, Instant},
 };
 
-/// A lower limit would not hold the line about the cut and a line of the job on each side.
-const SMALLEST_LIMIT: u64 = 1024;
+use tracing::warn;
+
+/// A lower limit would not hold two lines about cuts next to the three quarters of a cut file
+/// and its next line.
+const SMALLEST_LIMIT: u64 = 2048;
+/// How long lines are dropped after a cut that failed.
+const RETRY_CUT_AFTER: Duration = Duration::from_secs(60);
 
 /// Appends timestamped lines to a job's log file and keeps the file below its limit.
 pub struct FileJobLogger {
@@ -36,15 +46,28 @@ struct LogFile {
 	/// `None` only while the file is being replaced, and after that failed.
 	file: Option<File>,
 	size: u64,
+	/// Set while the file cannot be cut.
+	blocked: Option<Blocked>,
+}
+
+struct Blocked {
+	until: Instant,
+	dropped: u64,
 }
 
 impl LogFile {
+	#[cfg(test)]
+	fn try_again_now(&mut self) {
+		self.blocked.as_mut().unwrap().until = Instant::now();
+	}
+
 	fn open(path: &Path) -> std::io::Result<Self> {
 		let file = OpenOptions::new().create(true).append(true).open(path)?;
 		let size = file.metadata()?.len();
 		Ok(Self {
 			file: Some(file),
 			size,
+			blocked: None,
 		})
 	}
 }
@@ -54,7 +77,7 @@ impl FileJobLogger {
 	///
 	/// Appending keeps the lines of earlier runs, so a resumed job's file shows the
 	/// whole history of the job. `max_file_size` is the limit in bytes. 0 means none, and
-	/// anything below 1 KiB means 1 KiB.
+	/// anything below 2 KiB means 2 KiB.
 	pub fn new(
 		job_id: JobId,
 		log_path: PathBuf,
@@ -89,8 +112,9 @@ impl FileJobLogger {
 
 		let mut log = self.file.lock().unwrap_or_else(|e| e.into_inner());
 		if let Some(limit) = self.limit {
-			if log.size + line.len() as u64 > limit {
-				self.cut(&mut log, limit)?;
+			let is_full = log.blocked.is_some() || log.size + line.len() as u64 > limit;
+			if is_full && !self.make_room(&mut log, limit) {
+				return Ok(());
 			}
 		}
 		if log.file.is_none() {
@@ -99,16 +123,44 @@ impl FileJobLogger {
 		let Some(file) = &mut log.file else {
 			return Ok(());
 		};
-		file.write_all(line.as_bytes())?;
-		log.size += line.len() as u64;
-		Ok(())
+		let written = file.write_all(line.as_bytes());
+		log.size = match &written {
+			Ok(()) => log.size + line.len() as u64,
+			// A part of the line can be in the file.
+			Err(_) => file.metadata()?.len(),
+		};
+		written
+	}
+
+	/// Cuts the file, unless that failed a moment ago. When it returns `false`, the next line
+	/// must not be written and is counted.
+	fn make_room(&self, log: &mut LogFile, limit: u64) -> bool {
+		if let Some(blocked) = &mut log.blocked {
+			if Instant::now() < blocked.until {
+				blocked.dropped += 1;
+				return false;
+			}
+		}
+		let dropped = log.blocked.as_ref().map_or(0, |blocked| blocked.dropped);
+		let Err(error) = self.cut(log, limit, dropped) else {
+			return true;
+		};
+		if log.blocked.is_none() {
+			warn!(job = %self.job_id, "A job log reached its limit and cannot be cut. Its next lines are dropped: {error}");
+		}
+		log.blocked = Some(Blocked {
+			until: Instant::now() + RETRY_CUT_AFTER,
+			dropped: dropped + 1,
+		});
+		false
 	}
 
 	/// Takes the middle out of the file.
 	///
 	/// The new file is written next to the old one and takes its place in one step, so a
-	/// daemon that stops here leaves one of them whole.
-	fn cut(&self, log: &mut LogFile, limit: u64) -> std::io::Result<()> {
+	/// daemon that stops here leaves one of them whole. `dropped` lines followed the last one of
+	/// the file and are not in it.
+	fn cut(&self, log: &mut LogFile, limit: u64, dropped: u64) -> std::io::Result<()> {
 		let part = limit / 4;
 		let mut old = BufReader::new(File::open(&self.path)?);
 		let size = old.get_ref().metadata()?.len();
@@ -154,14 +206,16 @@ impl FileJobLogger {
 			position += length;
 			removed += lines_cut_before(&line).unwrap_or(1);
 		}
-		writeln!(
-			new,
-			"{} {CUT} {}: {removed} {CUT_REASON} {limit} bytes",
-			timestamp(),
-			self.job_id
-		)?;
+		let gap = |lines: u64| {
+			let (now, job) = (timestamp(), self.job_id);
+			format!("{now} {CUT} {job}: {lines} {CUT_REASON} {limit} bytes\n")
+		};
+		new.write_all(gap(removed).as_bytes())?;
 		old.seek(SeekFrom::Start(position))?;
 		std::io::copy(&mut old.take(size - position), &mut new)?;
+		if dropped > 0 {
+			new.write_all(gap(dropped).as_bytes())?;
+		}
 		new.flush()?;
 
 		// Windows does not replace a file that this process has open.
@@ -375,6 +429,48 @@ mod tests {
 			})
 			.sum();
 		assert_eq!(total, THREADS * LINES);
+	}
+
+	/// A full disk is when jobs log most errors, and each try to cut copies a part of the file.
+	#[test]
+	fn a_failed_cut_is_not_tried_again_for_every_line() {
+		const LIMIT: u64 = 4096;
+		let dir = tempfile::tempdir().unwrap();
+		let (folder, away) = (dir.path().join("logs"), dir.path().join("away"));
+		let path = folder.join("job.log");
+		let logger = FileJobLogger::new(JobId::new(), path.clone(), limited(LIMIT)).unwrap();
+		let mut written = 0;
+		let mut log = |lines: u64| {
+			for _ in 0..lines {
+				let _ = logger.log("INFO", &format!("line {written}"));
+				written += 1;
+			}
+		};
+		log(30);
+		// Nothing can be made in a folder that is not there. The open file still takes lines.
+		std::fs::rename(&folder, &away).unwrap();
+		log(100);
+		let full = std::fs::read(away.join("job.log")).unwrap();
+		assert!(full.len() as u64 <= LIMIT, "{} bytes", full.len());
+		std::fs::rename(&away, &folder).unwrap();
+		log(100);
+		assert_eq!(std::fs::read(&path).unwrap(), full, "it was tried again");
+
+		// Later it is, and the lines that were dropped meanwhile are counted.
+		logger.file.lock().unwrap().try_again_now();
+		log(50);
+		let size = std::fs::metadata(&path).unwrap().len();
+		assert!(size <= LIMIT, "{size} bytes");
+		let entries = entries(&path);
+		assert_eq!(entries.last(), Some(&Entry::Line(279)), "{entries:?}");
+		let total: u64 = entries
+			.iter()
+			.map(|entry| match entry {
+				Entry::Line(_) => 1,
+				Entry::Cut(removed) => *removed,
+			})
+			.sum();
+		assert_eq!(total, 280, "{entries:?}");
 	}
 
 	#[test]

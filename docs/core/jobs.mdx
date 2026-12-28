@@ -444,11 +444,11 @@ Every job with a row writes a plain-text log to `<library>/logs/<job id>.log`: i
 
 | Setting | Default | Effect |
 |---|---|---|
-| `max_file_size` | 10 MiB | The limit of one file in bytes. 0 means none, and anything below 1 KiB means 1 KiB. |
+| `max_file_size` | 10 MiB | The limit of one file in bytes. 0 means none, and anything below 2 KiB means 2 KiB. |
 | `include_debug` | off | Writes what a job says with `ctx.log_debug` too. |
 | `log_ephemeral_jobs` | off | Gives jobs without a row a log. |
 
-A file never passes its limit, however long its job runs. When the next line would, the middle is cut out. What is left is the beginning, up to a quarter of the limit, then a line that says how many lines are missing, then the newest quarter. The rest is room until the next cut. The new file replaces the old one in one step, so no line is lost without being counted, and a daemon that stops during a cut leaves a whole file. A single line that needs more than a quarter of the limit is shortened and says so.
+A file never passes its limit, however long its job runs. When the next line would, the middle is cut out. What is left is the beginning, up to a quarter of the limit, then a line that says how many lines are missing, then the newest quarter. The rest is room until the next cut. The new file replaces the old one in one step, so no line is lost without being counted, and a daemon that stops during a cut leaves a whole file. A single line that needs more than a quarter of the limit is shortened and says so. A cut needs room on the disk for a moment. When it fails, the daemon log says so once, the next lines of the job are dropped and counted, and the cut is tried again a minute later. A full disk is when jobs log most errors, and trying again for each of them would read the file every time.
 
 A log that nothing wrote to for 7 days is deleted when its library opens, also that of a job that is still paused.
 
