@@ -35,7 +35,7 @@ Design: [Library access and shared editing](../../docs/design/library-access-and
 - [ ] A device that was introduced by another one gets nothing until a manager chooses
 - [ ] With the policy "off" no write from another device arrives
 - [ ] Grants and revocations give the same result in any order, repeated and after a restored backup
-- [ ] One manager alone cannot name another manager once the library had a second manager or a recovery method
+- [ ] One manager alone cannot name another manager. That needs a recovery method that exists already, or a second manager
 - [ ] Two managers who remove each other are both out. A grant of either one stays only when the removal of its signer lists it, in any order of arrival, and the app fills the list with every grant it knows
 - [ ] A manager who removes the others with an empty list, or revokes every grant, takes access away and gives nobody any. No device loses its copy of the library or its files
 - [ ] A test lists every entry of the network and fails when one does not ask

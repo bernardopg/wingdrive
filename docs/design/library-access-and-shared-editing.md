@@ -97,7 +97,7 @@ Losing every manager must not end a library, and finding one device must not be 
 
 | Way | What it needs | Good for | Risk |
 |---|---|---|---|
-| **Second manager** | Another computer or server that is a manager | A device that broke or was lost and that nobody uses. The other one removes it, and nothing else is needed | Alone it does not help against a thief who uses the stolen device: both can remove each other |
+| **Second manager** | Another computer or server that is a manager. First a recovery way must exist: approvals, a phrase, a file or a security key | A device that broke or was lost and that nobody uses. The other one removes it and works on alone. The recovery way names the next second manager | Alone it would not help against a thief who uses the stolen device: both can remove each other |
 | **Phone as manager** | The phone, with fingerprint, face or its code for each change | People who have one computer | A phone is lost more often. Off until the owner turns it on |
 | **Approvals** | A number of chosen devices or people agree, for example 2 of 3: phone, tablet, a relative | A phone that helps and cannot act alone | The chosen ones must be reachable |
 | **Recovery phrase** | 24 words on paper or in a password manager | Everything is lost or stolen | Who finds the words can take over |
@@ -110,14 +110,15 @@ Rules:
 - Each way is a set of keys and the number of them that must sign. The phrase is a set of one, and "2 of 3 devices" is a set of three. So there is one check for all of them, and no secret is split into parts.
 - A recovery names the new managers and lists the grants that stay. It starts a new epoch: older records that are not on its list no longer count. This also undoes what a thief signed. For access that a thief took away, the recovery signs new grants: the app shows who had access without the records of the removed managers, and the owner confirms the list once.
 - Three changes decide who controls the library: naming a manager, adding a recovery way, and removing or replacing one. Each needs two managers, or one manager with an existing way. A thief with one manager device can therefore not cut off the owner, plant a phrase of their own, or name a second device to get the second signature.
-- The exception is the start: while a library has never had a second manager nor a recovery way, its only manager adds the first one of the two alone. From then on the rule above holds, so with two managers and no phrase both sign the first phrase. What counts is that there never was one. A thief who removes the others does not become the only manager in this sense.
-- Removing a manager is the one step that a single manager can take, because it takes rights away and gives none. If the thief and the owner remove each other, a recovery way decides. Without one, only a new library from a copy is left, also for the access that the thief took from others. So the app asks for a recovery way as soon as a second manager is named, and says why.
+- There is one exception: the only manager of a library that never had a recovery way adds the first one alone. So a recovery way always comes before the second manager, and the app makes both in one flow. A library with two managers and no recovery way cannot exist. If it could, and one of the two broke, the other one could never name a new manager.
+- Removing a manager is the one step that a single manager can take, because it takes rights away and gives none. If the thief and the owner remove each other, a recovery way decides.
+- The last recovery way can be replaced, not removed. Two managers can replace a phrase that was lost. One manager without the phrase cannot, and then only a new library from a copy is left. So when a manager is removed, the app says this and asks to name the next one with the phrase.
 - Whoever has two unlocked manager devices, or one and the phrase, controls the library. The phrase therefore does not belong in the same bag as the laptop.
 - Two recoveries at the same time: the way that stands first in the list wins on every device. The phrase and the file stand first.
 - Every device shows a recovery, with the device, the way and the time. After the phrase or the file was used, the app asks for a new one.
 - A backup of a library contains the records and no secret of a recovery. Whoever finds a backup gets no rights in the running library.
 - The phrase is made on the device, shown once and checked by asking for some of its words. It is never written to a log, an event, a synchronized record or a crash report. The words differ from a pairing code in number, and each field refuses the other kind with a clear message.
-- The library page says how many ways exist. It warns when the loss of one device would leave none, and when a second manager is the only protection.
+- The library page says how many ways exist. It warns when the loss of one device or one paper would leave none.
 
 **Phones.** A phone is an approver by default when the owner turns recovery on for it. The owner can make it a manager. Its key is protected by the hardware of the phone and asks for the owner at each signature. The records carry the kind of key, because the Secure Enclave of an iPhone signs with P-256 and not with the Ed25519 keys that WingDrive uses for connections. Which protection an Android phone gives has to be read from the phone, not assumed.
 
@@ -126,7 +127,7 @@ An example with two computers and two phones: laptop and home server are manager
 ### Existing installations
 
 - The devices that are in a library stay in it as editors. Nothing changes for them.
-- The first manager device is named once, by a click on one computer. The app then offers a second manager and a recovery phrase.
+- The first manager device is named once, by a click on one computer. The app then offers a recovery way, and after it a second manager.
 - A paired device that is in no library loses the access that it had without anybody choosing it. The app says so once, with a button that opens the choice.
 - An older version on the other side needs no change: it asks, and gets a refusal or a pending request, because the check is on the receiving side.
 
@@ -192,7 +193,7 @@ It needs a condition on each write: the client sends which version it saw (size,
 | Step | Task | Why here |
 |---|---|---|
 | 1 | SEC-014: library access, the pairing question, one check at every entry | Everything else relies on it |
-| 2 | SEC-016: recovery | Before people rely on managers. The records of step 1 already know the recovery methods |
+| 2 | SEC-016: recovery | Before people rely on managers. Until this step a library has one manager, because a second one needs a recovery way. The records of step 1 already know the recovery methods |
 | 3 | FILE-015: deliver a delete to another device and report its real result | Only after step 1, or any paired device could delete |
 | 4 | FILE-014 and LSYNC-028: no lost content, no lost field | Protects people who already share a library |
 | 5 | CORE-036: offer a local copy instead of opening a library on a share | Removes the case that damages a database |
