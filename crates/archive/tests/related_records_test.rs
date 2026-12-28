@@ -506,3 +506,102 @@ async fn a_library_reads_only_the_sources_it_registered() {
 	assert!(absolute.join("data.db").exists());
 	assert!(home.get_item(&source.id, &note).await.is_err());
 }
+
+/// `null` says that a record has no parent, in both kinds of relation: the first message of a
+/// thread is stored, and an update takes a record away from its parent. A parent that is left out
+/// stays.
+#[tokio::test]
+async fn a_null_parent_is_no_parent() {
+	let tracker = Tracker::new().await;
+	let issue = tracker.add("issue", "1", json!({"title": "Crash"})).await;
+	let orphan = tracker
+		.add(
+			"comment",
+			"c1",
+			json!({"body": "first", "issue_id": null, "reply_to": null}),
+		)
+		.await;
+	assert!(tracker.related(&orphan).await.is_empty());
+
+	let attached = json!({"body": "first", "issue_id": "1"});
+	assert_eq!(tracker.add("comment", "c1", attached).await, orphan);
+	let answer = json!({"body": "second", "issue_id": "1", "reply_to": "c1"});
+	let answer = tracker.add("comment", "c2", answer).await;
+	assert_eq!(
+		summary(&tracker.related(&answer).await),
+		["Parent Issue: Crash", "Parent Comment: first"]
+	);
+
+	tracker
+		.add("comment", "c2", json!({"body": "changed"}))
+		.await;
+	assert_eq!(tracker.related(&answer).await.len(), 2, "left out, so kept");
+	tracker
+		.add("comment", "c2", json!({"reply_to": null}))
+		.await;
+	assert_eq!(
+		summary(&tracker.related(&answer).await),
+		["Parent Issue: Crash"]
+	);
+	tracker
+		.add("comment", "c2", json!({"issue_id": null}))
+		.await;
+	assert!(tracker.related(&answer).await.is_empty());
+	assert_eq!(
+		summary(&tracker.related(&issue).await),
+		["Child Comments: first"]
+	);
+}
+
+/// Detaching a record also works from a parent that was deleted, and only text or `null` names
+/// a parent.
+#[tokio::test]
+async fn a_deleted_parent_can_be_left_and_a_number_is_none() {
+	let tracker = Tracker::new().await;
+	tracker.add("issue", "1", json!({"title": "Crash"})).await;
+	let comment = json!({"body": "me too", "issue_id": "1"});
+	let comment = tracker.add("comment", "c1", comment).await;
+	tracker.db.delete("issue", "1").await.unwrap();
+	assert!(tracker.related(&comment).await[0].parent_deleted);
+	tracker
+		.add("comment", "c1", json!({"issue_id": null}))
+		.await;
+	assert!(tracker.related(&comment).await.is_empty());
+
+	for parent in [json!(1), json!(["1"]), json!("missing")] {
+		let refused = tracker
+			.db
+			.upsert("comment", "c9", &json!({"issue_id": parent}))
+			.await;
+		assert!(refused.is_err(), "{parent}");
+	}
+	assert_eq!(tracker.db.count("comment").await.unwrap(), 1);
+}
+
+/// A message that answers another belongs to its own model: `belongs_to = ["comment"]`.
+#[tokio::test]
+async fn a_model_that_belongs_to_itself_takes_null_too() {
+	let toml = TRACKER.replace(
+		r#"belongs_to = ["issue"]"#,
+		r#"belongs_to = ["issue", "comment"]"#,
+	);
+	let dir = tempfile::tempdir().unwrap();
+	let sources = SourceManager::new(dir.path().to_path_buf());
+	sources.create("tracker", &schema(&toml)).await.unwrap();
+	let db = sources.open("tracker").await.unwrap();
+	db.upsert(
+		"comment",
+		"c1",
+		&json!({"body": "first", "comment_id": null}),
+	)
+	.await
+	.unwrap();
+	let answer = json!({"body": "second", "comment_id": "c1"});
+	let answer = db.upsert("comment", "c2", &answer).await.unwrap();
+	let parents = || async { db.related(&answer, 10, None).await.unwrap().unwrap().len() };
+	assert_eq!(parents().await, 1);
+	db.upsert("comment", "c2", &json!({"comment_id": null}))
+		.await
+		.unwrap();
+	assert_eq!(parents().await, 0);
+}
