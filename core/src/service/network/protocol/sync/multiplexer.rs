@@ -101,7 +101,7 @@ impl SyncMultiplexer {
 		peer_sync: Arc<PeerSync>,
 		backfill_manager: Arc<BackfillManager>,
 	) {
-		let mut handler = SyncProtocolHandler::new(library_id, self.device_registry.clone());
+		let mut handler = SyncProtocolHandler::new(library_id);
 		handler.set_peer_sync(peer_sync);
 		handler.set_backfill_manager(backfill_manager.clone());
 		handler.set_metrics(backfill_manager.metrics().clone());

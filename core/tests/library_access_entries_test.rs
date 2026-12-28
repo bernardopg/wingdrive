@@ -1299,6 +1299,202 @@ async fn a_copy_finds_its_device_while_another_one_connects() {
 }
 
 #[tokio::test]
+async fn what_every_paired_device_has_does_not_stay_in_silence() {
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	let id = f.library.id();
+	let switch = async |role: Value| {
+		let payload = json!({ "library_id": id, "role": role });
+		let method = "action:access.set_every_paired_device.input";
+		rpc(&f.core, None, method, payload).await
+	};
+	let only = async |role: Option<&str>| {
+		let libraries: Vec<Value> = role
+			.iter()
+			.map(|role| json!({ "library_id": id, "role": role }))
+			.collect();
+		let choice = json!({ "type": "libraries", "libraries": libraries });
+		f.choose(friend, choice).await
+	};
+	// The default library is listed too.
+	let shown = |answer: &Value| {
+		let libraries = answer["access"]["libraries"].as_array().unwrap();
+		let library = libraries.iter().find(|l| l["library_id"] == json!(id));
+		library.unwrap().clone()
+	};
+	switch(json!("editor")).await;
+
+	// Not on the list, and it still sees the library: that has to be said.
+	let left_out = only(None).await;
+	assert!(f.can_read(friend).await);
+	assert_eq!(left_out["unchanged"][0]["library_id"], json!(id));
+	let cause = json!({ "type": "every_paired_device", "role": "editor" });
+	assert_eq!(left_out["unchanged"][0]["cause"], cause, "{left_out}");
+	let reason = left_out["unchanged"][0]["reason"].as_str().unwrap();
+	assert!(reason.contains("every paired device"), "{reason}");
+	let library = shown(&left_out);
+	assert_eq!(library["role"], "editor");
+	assert_eq!(library["given"], json!(null), "{library}");
+	assert_eq!(library["every_paired_device"], "editor");
+
+	// The smaller role is written down, and the larger one counts.
+	let viewer = only(Some("viewer")).await;
+	assert_eq!(viewer["unchanged"][0]["cause"], cause, "{viewer}");
+	let library = shown(&viewer);
+	assert_eq!(library["role"], "editor");
+	assert_eq!(library["given"], "viewer");
+
+	// Nothing is left to report when the choice and the switch agree.
+	assert_eq!(only(Some("editor")).await["unchanged"], json!([]));
+	assert_eq!(shown(&only(Some("viewer")).await)["given"], "viewer");
+	switch(json!(null)).await;
+	let viewer = only(Some("viewer")).await;
+	assert_eq!(viewer["unchanged"], json!([]));
+	let library = shown(&viewer);
+	assert_eq!(library["role"], "viewer");
+	assert_eq!(library["every_paired_device"], json!(null));
+
+	// "Nothing" is stronger than the switch.
+	switch(json!("viewer")).await;
+	let nothing = f.choose(friend, json!({ "type": "nothing" })).await;
+	assert_eq!(nothing["unchanged"], json!([]));
+	assert_eq!(shown(&nothing)["role"], json!(null));
+	assert!(!f.can_read(friend).await);
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_library_that_cannot_be_made_here_says_nothing_about_this_device() {
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	// No file system takes a folder with such a name.
+	let message = json!({
+		"type": "create_shared_library_request",
+		"request_id": Uuid::nil(),
+		"library_id": Uuid::new_v4(),
+		"library_name": "x".repeat(4000),
+		"requesting_device_id": friend.id,
+		"requesting_device_name": "Visitor",
+		"requesting_device_slug": "visitor",
+		"requesting_device_os": "Linux",
+	});
+	let frame = library_frame(serde_json::from_value(message).unwrap());
+	let answer = f.send(friend, "messaging", vec![frame]).await;
+	let answer = String::from_utf8(answer[4..].to_vec()).unwrap();
+	let answer: Value = serde_json::from_str(&answer).unwrap();
+	let answer = &answer["Library"];
+	assert_eq!(answer["success"], false, "{answer}");
+	assert_eq!(
+		answer["message"], "The other device could not make the library",
+		"no path and no error of the system"
+	);
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_device_that_registers_again_takes_no_address_of_another_one() {
+	use sea_orm::EntityTrait;
+	use wing_core::infra::db::entities::device;
+	let f = fixture().await;
+	let laptop = f.pair(PairingType::Direct).await;
+	let thief = f.pair(PairingType::Direct).await;
+	for peer in [laptop, thief] {
+		f.give(peer, "editor").await;
+	}
+	let register = async |peer: Peer, slug: &str| {
+		let message = json!({
+			"type": "register_device_request",
+			"request_id": Uuid::nil(),
+			"library_id": f.library.id(),
+			"device_id": peer.id,
+			"device_name": slug,
+			"device_slug": slug,
+			"os_name": "Linux",
+		});
+		let frame = library_frame(serde_json::from_value(message).unwrap());
+		let answer = f.send(peer, "messaging", vec![frame]).await;
+		assert!(contains(&answer, br#""success":true"#));
+	};
+	let slugs = async || {
+		let rows = device::Entity::find().all(f.library.db().conn()).await;
+		let rows = rows.unwrap().into_iter().map(|row| (row.uuid, row.slug));
+		rows.collect::<std::collections::HashMap<_, _>>()
+	};
+	register(laptop, "laptop").await;
+	register(thief, "phone").await;
+	let own = f.core.device.device_id().unwrap();
+	let mut expected = slugs().await;
+	assert_eq!(expected[&laptop.id], "laptop");
+
+	register(thief, "laptop").await;
+	expected.insert(thief.id, "laptop-2".into());
+	assert_eq!(slugs().await, expected);
+	let taken = expected[&own].clone();
+	register(thief, &taken).await;
+	expected.insert(thief.id, format!("{taken}-2"));
+	assert_eq!(slugs().await, expected);
+	// Its own address is not taken from it.
+	register(laptop, "laptop").await;
+	register(thief, &taken).await;
+	assert_eq!(slugs().await, expected);
+	f.library.reload_device_cache().await.unwrap();
+	assert_eq!(f.library.resolve_device_slug("laptop"), Some(laptop.id));
+	f.core.shutdown().await.unwrap();
+}
+
+/// Collects what is logged on this thread.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+		self.0.lock().unwrap().extend(bytes);
+		Ok(bytes.len())
+	}
+
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
+	}
+}
+
+#[tokio::test]
+async fn no_part_of_a_session_key_is_logged() {
+	use wing_core::service::network::protocol::FileTransferProtocolHandler;
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	let registry = f.core.networking().unwrap().protocol_registry();
+	let handler = registry.read().await.get_handler("file_transfer").unwrap();
+	let handler = handler
+		.as_any()
+		.downcast_ref::<FileTransferProtocolHandler>()
+		.unwrap();
+
+	let log = Log::default();
+	let writer = log.clone();
+	let everything = tracing_subscriber::fmt()
+		.with_max_level(tracing::Level::TRACE)
+		.with_writer(move || writer.clone())
+		.finish();
+	let listening = tracing::subscriber::set_default(everything);
+	tracing::debug!("the log is on");
+	let keys = handler
+		.get_session_keys_for_device(friend.id)
+		.await
+		.unwrap();
+	drop(listening);
+
+	let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+	assert!(log.contains("the log is on"));
+	for key in [&keys.send_key, &keys.receive_key] {
+		let start = &key[..3];
+		assert!(!log.contains(&hex::encode(start)), "{log}");
+		let numbers = format!("{start:?}");
+		assert!(!log.contains(numbers.trim_matches(['[', ']'])), "{log}");
+	}
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn no_operation_names_a_second_manager() {
 	let f = fixture().await;
 	let friend = f.pair(PairingType::Direct).await;

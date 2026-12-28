@@ -347,6 +347,31 @@ impl MessagingProtocolHandler {
 				for library in libraries {
 					let db = library.db();
 
+					// An address leads to one device, so nobody gets the one of another
+					// device, also not later under a new name.
+					let taken: Vec<String> = match entities::device::Entity::find()
+						.filter(entities::device::Column::Uuid.ne(device_id))
+						.all(db.conn())
+						.await
+					{
+						Ok(others) => others.into_iter().map(|other| other.slug).collect(),
+						Err(e) => {
+							success = false;
+							error_msg = Some(format!("Database error: {}", e));
+							break;
+						}
+					};
+					let unique_slug =
+						crate::library::Library::ensure_unique_slug(&device_slug, &taken);
+					if unique_slug != device_slug {
+						tracing::info!(
+							"Device slug collision in library {}. Registering device as '{}' instead of '{}'",
+							library.id(),
+							unique_slug,
+							device_slug
+						);
+					}
+
 					// Check if device already exists
 					let existing = entities::device::Entity::find()
 						.filter(entities::device::Column::Uuid.eq(device_id))
@@ -361,7 +386,7 @@ impl MessagingProtocolHandler {
 
 							// Update all fields with data from message
 							device_model.name = Set(device_name.clone());
-							device_model.slug = Set(device_slug.clone());
+							device_model.slug = Set(unique_slug);
 							device_model.os = Set(os_name.clone());
 							device_model.os_version = Set(os_version.clone());
 							device_model.hardware_model = Set(hardware_model.clone());
@@ -395,32 +420,6 @@ impl MessagingProtocolHandler {
 							);
 						}
 						Ok(None) => {
-							// Get existing slugs for collision detection
-							let existing_slugs: Vec<String> =
-								match entities::device::Entity::find().all(db.conn()).await {
-									Ok(devices) => devices.iter().map(|d| d.slug.clone()).collect(),
-									Err(e) => {
-										success = false;
-										error_msg = Some(format!("Database error: {}", e));
-										break;
-									}
-								};
-
-							// Check if the device's slug conflicts and rename if needed
-							let unique_slug = crate::library::Library::ensure_unique_slug(
-								&device_slug,
-								&existing_slugs,
-							);
-
-							if unique_slug != device_slug {
-								tracing::info!(
-									"Device slug collision in library {}. Registering device as '{}' instead of '{}'",
-									library.id(),
-									unique_slug,
-									device_slug
-								);
-							}
-
 							// Register remote device with full hardware specs
 							let device_model = entities::device::ActiveModel {
 								id: sea_orm::ActiveValue::NotSet,
@@ -698,8 +697,9 @@ impl MessagingProtocolHandler {
 						serde_json::to_vec(&response).map_err(|e| NetworkingError::Serialization(e))
 					}
 					Err(e) => {
+						// That it is here, and where, is not for every device. The log has
+						// the reason.
 						tracing::error!("Failed to create library: {}", e);
-						// That it is here, and where, is not for every device.
 						match e {
 							LibraryError::AlreadyExists(_)
 								if context.access.role(who, library_id).await.is_some() =>
@@ -709,7 +709,7 @@ impl MessagingProtocolHandler {
 								)
 							}
 							LibraryError::AlreadyExists(_) => refuse(Refused::NO_ACCESS),
-							other => refuse(&other.to_string()),
+							_ => refuse("The other device could not make the library"),
 						}
 					}
 				}
