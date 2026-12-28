@@ -294,16 +294,17 @@ impl FileSyncService {
 	}
 
 	async fn run_remaining_steps(&self, plans: &[DirectionPlan]) -> Result<()> {
+		// Every copy has to end first. The conduit is free after this, and another
+		// sync would then write to the same folders.
+		let mut outcome = Ok(());
 		for plan in plans {
 			for handle in &plan.copy_handles {
-				handle
-					.wait()
-					.await
-					.map_err(|e| anyhow::anyhow!("{}: copy failed: {e}", plan.label))?;
+				if let Err(e) = handle.wait().await {
+					outcome = outcome.and(Err(anyhow::anyhow!("{}: copy failed: {e}", plan.label)));
+				}
 			}
 		}
-
-		Ok(())
+		outcome
 	}
 
 	async fn record_outcome(
