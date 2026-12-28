@@ -513,7 +513,10 @@ function toWireMethod(query: string): string {
 function comparablePath(path: WingPath | undefined): { volume: string; path: string } | null {
 	if (!path) return null;
 	if ("Physical" in path) {
-		const normalized = path.Physical.path.replace(/\\/g, "/").replace(/\/+$/, "");
+		const slashed = path.Physical.path.replace(/\\/g, "/");
+		let end = slashed.length;
+		while (end > 0 && slashed[end - 1] === "/") end--;
+		const normalized = slashed.slice(0, end);
 		// Windows paths do not tell upper from lower case.
 		const isWindowsPath = /^[a-zA-Z]:(\/|$)/.test(normalized) || normalized.startsWith("//?/");
 		return { volume: "", path: isWindowsPath ? normalized.toLowerCase() : normalized };
