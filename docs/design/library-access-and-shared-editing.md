@@ -111,7 +111,8 @@ The code is `core/src/library/access/`. `decide` is a function of the records an
 | An ended phrase and a manager | Whoever has both can end that phrase once more without the new one on the list. Then no way is left, and they gain none. |
 | Two recoveries with the same phrase | The records cannot show who used it first. All devices take the same one. SEC-016 decides whether a device also remembers the one it saw first. |
 | An old phrase after a recovery | A recovery with a way that was ended after another recovery does not count. |
-| Limits | Records that somebody signed who had a say are never dropped. Of the others, 256 are kept per library. |
+| Limits | Every key that has or had a say fills a share of its own: 4,000 records and 4 MiB that end something (revocations, removals, ends of ways, recoveries), and as much of the rest. A thief with a removed manager can therefore fill only that manager's share, and what gives access takes no place from what ends it. A record with several signatures needs room in one of the shares. A record that another key with a say lists to stay needs none: the good grants of a stolen device find their place also after its thief filled the share. Of the records without a known signer, 256 are kept per library, with 4 MiB. Known records are never pushed out. |
+| A large set | Travels in parts. What ends something goes first. Records that find no place are not sent again in the same exchange. |
 
 A device keeps the records in two places: in its key store, and in the library, so that a backup has them. It reads both. A library that was restored from an older backup therefore knows every revocation that the device knew. On another computer the restored library has the records and no rights: a device answers others only when it has access to the library itself.
 
@@ -126,9 +127,10 @@ The records say what a library allows. Some answers belong to one device and sta
 | Root of a library | A device trusts one, which it learned when it joined or when its user answered. Another root is a question that says it replaces the present one. It is never taken by itself. |
 | "Everything" | Kept on the device that gave it, for one pairing. It applies to libraries that this device manages, also later ones. It never brings back a role that somebody took away in one library. |
 | "Nothing" | A veto of this device. It holds whatever the records of a library say. |
+| The switch for every paired device and a smaller answer | The larger role counts. A library that is not on the list of a device, or that is on it with a smaller role, stays as the switch says, and the operation names it with the reason. The other rule, that the answer about one device wins, would give more access in the end: to take back a viewer's role would make an editor of it wherever the switch is on. To except one device, end the switch or choose "nothing". |
 | Nobody answered yet | A device that was paired directly may put a copy of its own library here, because that shows nothing of this device. One that was only introduced waits for an answer. |
 | Questions | Kept in memory. They end with a restart, and the other device asks again. |
-| Who synchronizes | Two devices that let each other in. One that is let in and has not allowed the other side sends nothing. |
+| Who synchronizes | Two devices that let each other in. One that is let in and has not allowed the other side sends nothing. They find out when they connect, when the records change, when a library opens, when its sharing policy lets devices in again, and when a veto ends. |
 | Changes of the time before | After both have answered, each one asks the other for everything once. The marks of the ordinary catch-up cannot be trusted across a time in which requests were refused. A viewer is not asked, because its changes do not count. |
 | Removing a device | Ends its grants in the libraries that this device manages. Ending only the pairing does not, because the key then has no connection. |
 

@@ -39,6 +39,7 @@ wing access library Photos                     # the manager, the code, and the 
 - "Everything" is remembered on this device and applies to libraries that are created here later. It belongs to one pairing: a device that is paired again is asked about again. Access to single libraries belongs to the key of the device and stays.
 - "Nothing" holds on this device whatever a library says.
 - "Every paired device" covers devices that somebody paired with the device that is asked. A device that was only [introduced](/docs/core/proxy-pairing) gets nothing before you answer for it.
+- The larger role counts. While every paired device is an editor in a library, you cannot make one of them a viewer or leave the library out for it. `wing access grant` and `revoke` say so. Turn the switch off first, or give the device nothing at all.
 - Removing a device from your libraries (`wing devices remove`) ends its access to those that this computer manages. Unpairing alone does not: the grants stay, and the device cannot connect.
 - A library whose [sharing policy](/docs/core/library#sharing-policy) is `off` answers nobody, whatever its grants say. A protected library starts that way.
 - What a device copied before stays there after you take its access back.
@@ -83,9 +84,11 @@ Paired devices with an older version of WingDrive need no update. They ask, and 
 
 Each choice is a small record, signed with the network key of the manager. A record is never changed: a revocation is another record that names a grant and ends it for good. The first record of a library, its root, names the first manager. Each device trusts one root per library, which it learned by joining the library or by the answer of its user.
 
+Each key that has or had a say can sign 4,000 records that end something and 4,000 others, with 4 MiB each. So nobody can fill the place of another manager or of a recovery with junk.
+
 A device keeps the records in its [key store](/docs/core/key-manager) and a copy in the library (`library_access_records`), and reads both when the library opens. A backup that is older than a revocation therefore brings no access back. On another computer a restored library shows who had access, and gives none, because that computer has none itself.
 
-Devices with access compare their records when they connect and after a change, and pass on what is missing. A record proves itself, so it can come from any device, also from the one that it lets in. A device that is offline learns of a revocation when it connects, and lets the removed device in until then.
+Devices with access compare their records when they connect and after a change, and pass on what is missing. They do so again when a library opens, when its sharing policy lets devices in again, and when you let a device in that had "nothing". Large sets go in parts of about 2 MiB, revocations first. A record proves itself, so it can come from any device, also from the one that it lets in. A device that is offline learns of a revocation when it connects, and lets the removed device in until then.
 
 `core/src/library/access/` has four parts: `record.rs` is the format, `decide.rs` says what a set of records means, `ledger.rs` is the set, and `control.rs` holds the sets, choices and questions of this device.
 
@@ -121,8 +124,8 @@ authorize(context, who, Action::Read, Resource::Path(&path)).await?;
 
 | Operation | What it does |
 | --- | --- |
-| `access.devices` | What one or every paired device may see, with the answer so far |
-| `access.set_device` | Everything, a list of libraries with roles, or nothing |
+| `access.devices` | What one or every paired device may see, with the answer so far. Each library has the role that counts, the role that was given to this device, and the one that it has as every paired device |
+| `access.set_device` | Everything, a list of libraries with roles, or nothing. `unchanged` lists the libraries in which another role counts, each with a `cause` |
 | `access.library` | Manager, code, the switch for every paired device, and the registered devices |
 | `access.manage_library` | Names this computer the first manager and confirms devices |
 | `access.set_every_paired_device` | The switch of a library |
