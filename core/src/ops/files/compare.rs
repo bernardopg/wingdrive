@@ -185,6 +185,15 @@ pub fn compare_folders(left: &Path, right: &Path) -> Result<CompareFoldersOutput
 	Ok(out)
 }
 
+fn ensure_absolute(folder: &Path) -> QueryResult<()> {
+	if folder.is_absolute() {
+		return Ok(());
+	}
+	Err(QueryError::InvalidInput(
+		"folders must be absolute paths".to_string(),
+	))
+}
+
 pub struct CompareFoldersQuery {
 	input: CompareFoldersInput,
 }
@@ -194,6 +203,13 @@ impl CoreQuery for CompareFoldersQuery {
 	type Output = CompareFoldersOutput;
 
 	fn from_input(input: Self::Input) -> QueryResult<Self> {
+		// Which folder an address names is known only with the library.
+		let is_address = |path: &Path| path.to_string_lossy().contains("://");
+		for folder in [&input.left, &input.right] {
+			if !is_address(folder) {
+				ensure_absolute(folder)?;
+			}
+		}
 		Ok(Self { input })
 	}
 
@@ -217,11 +233,8 @@ impl CoreQuery for CompareFoldersQuery {
 				}
 			}
 		}
-		if !left.is_absolute() || !right.is_absolute() {
-			return Err(QueryError::InvalidInput(
-				"folders must be absolute paths".to_string(),
-			));
-		}
+		ensure_absolute(&left)?;
+		ensure_absolute(&right)?;
 		tokio::task::spawn_blocking(move || compare_folders(&left, &right))
 			.await
 			.map_err(|e| QueryError::Internal(e.to_string()))?
