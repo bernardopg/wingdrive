@@ -164,6 +164,71 @@ pub mod verified_copy {
 	impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub mod protect_run {
+	use super::*;
+
+	/// One start of `redundancy.protect`: the files it was allowed to copy and where to.
+	///
+	/// It names folders and disks of this device, so it belongs to the local database.
+	#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+	#[sea_orm(table_name = "protect_run")]
+	pub struct Model {
+		#[sea_orm(primary_key, auto_increment = false)]
+		pub id: String,
+		pub job_id: Option<String>,
+		/// Folder that receives the copies.
+		pub target: String,
+		/// Physical disk of the target when the run was approved.
+		pub disk: String,
+		pub created_at: crate::timestamp::Timestamp,
+		pub finished_at: Option<crate::timestamp::Timestamp>,
+	}
+
+	#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+	pub enum Relation {}
+
+	impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub mod protect_file {
+	use super::*;
+
+	/// A file of a [`protect_run`](super::protect_run) and how far its copy got.
+	#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+	#[sea_orm(table_name = "protect_file")]
+	pub struct Model {
+		#[sea_orm(primary_key)]
+		pub id: i64,
+		pub run_id: String,
+		/// UUID of the entry in the library.
+		pub entry: String,
+		/// Path of the source when the run was approved, for the report.
+		pub source: String,
+		/// Where the copy goes below the target folder, if the name is free.
+		pub place: String,
+		/// What the index knew about the source when the run was approved.
+		pub content_hash: String,
+		pub size: i64,
+		pub modified_ms: i64,
+		/// `waiting`, `copying`, `protected`, `failed`, or `retried` when a later run took the
+		/// file over.
+		pub state: String,
+		/// Temporary file of a copy that was started. It may still be on the disk.
+		pub partial: Option<String>,
+		/// Path of the verified copy.
+		pub copy: Option<String>,
+		/// JSON form of `ProtectProblem`.
+		pub problem: Option<String>,
+		/// What the system said about the problem.
+		pub detail: Option<String>,
+	}
+
+	#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+	pub enum Relation {}
+
+	impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod journal {
 	use super::*;
 
@@ -241,6 +306,20 @@ async fn create_tables(db: &DatabaseConnection) -> JobResult<()> {
 	receipts.if_not_exists();
 	db.execute_raw(db.get_database_backend().build(&receipts))
 		.await?;
+
+	let mut runs = schema.create_table_from_entity(protect_run::Entity);
+	runs.if_not_exists();
+	db.execute_raw(db.get_database_backend().build(&runs))
+		.await?;
+	let mut files = schema.create_table_from_entity(protect_file::Entity);
+	files.if_not_exists();
+	db.execute_raw(db.get_database_backend().build(&files))
+		.await?;
+	db.execute_unprepared(
+		"CREATE INDEX IF NOT EXISTS idx_protect_file_run ON protect_file(run_id, state); \
+		 CREATE INDEX IF NOT EXISTS idx_protect_file_entry ON protect_file(entry);",
+	)
+	.await?;
 
 	// Create the file journal table if not exists
 	let mut journal_statement = schema.create_table_from_entity(journal::Entity);

@@ -155,7 +155,7 @@ fn no_answer(error: anyhow::Error) -> std::io::Error {
 }
 
 /// `path` itself, then `name (1).ext`, `name (2).ext`, ...
-fn names_like(path: &Path) -> std::io::Result<impl Iterator<Item = PathBuf> + '_> {
+pub(crate) fn names_like(path: &Path) -> std::io::Result<impl Iterator<Item = PathBuf> + '_> {
 	let parent = path
 		.parent()
 		.ok_or_else(|| std::io::Error::other("Could not get parent directory"))?;

@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use sea_orm::{ConnectionTrait, DbErr, EntityTrait, QueryOrder};
+use sea_orm::{
+	ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryOrder, Statement,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -152,12 +154,56 @@ impl CopyIndex {
 	/// The unary plus keeps SQLite on `idx_entries_content_volume`, which returns the groups in
 	/// order. Without it, the planner reads the entries by volume and sorts them.
 	pub fn copies_from_sql(&self) -> String {
+		self.copies_of_sql("e.content_id IS NOT NULL")
+	}
+
+	fn copies_of_sql(&self, contents: &str) -> String {
 		format!(
-			"FROM entries e WHERE e.content_id IS NOT NULL AND e.volume_id IS NOT NULL \
+			"FROM entries e WHERE {contents} AND e.volume_id IS NOT NULL \
 			 AND +e.volume_id IN ({volumes}) AND +e.kind = {file} GROUP BY e.content_id",
 			volumes = self.volume_ids_sql(),
 			file = entry::EntryKind::File as i32,
 		)
+	}
+
+	/// Status of each of these contents, by the row ID of the content identity. One that no
+	/// tracked volume holds is not in the answer.
+	///
+	/// It costs an index lookup for each content, so a caller that needs a few does not read
+	/// the copies of the whole library.
+	pub async fn statuses(
+		&self,
+		db: &impl ConnectionTrait,
+		contents: &[i32],
+	) -> Result<HashMap<i32, RedundancyStatus>, DbErr> {
+		#[derive(FromQueryResult)]
+		struct Row {
+			content_id: i32,
+			status: i32,
+		}
+		let mut statuses = HashMap::with_capacity(contents.len());
+		for chunk in contents.chunks(500) {
+			let ids = chunk
+				.iter()
+				.map(i32::to_string)
+				.collect::<Vec<_>>()
+				.join(",");
+			let rows = Row::find_by_statement(Statement::from_string(
+				DbBackend::Sqlite,
+				format!(
+					"SELECT e.content_id AS content_id, {status} AS status {copies}",
+					status = self.status_sql(),
+					copies = self.copies_of_sql(&format!("e.content_id IN ({ids})")),
+				),
+			))
+			.all(db)
+			.await?;
+			statuses.extend(rows.iter().filter_map(|row| {
+				let status = RedundancyStatus::ALL.get(usize::try_from(row.status).ok()?)?;
+				Some((row.content_id, *status))
+			}));
+		}
+		Ok(statuses)
 	}
 
 	/// Condition on `entries` for the files that have one of these statuses.
