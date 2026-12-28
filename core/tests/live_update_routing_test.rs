@@ -567,25 +567,36 @@ async fn a_new_file_is_not_indexed_into_the_folder_of_another_device() -> Result
 		.one(db)
 		.await?
 		.context("location")?;
-	let job = IndexerJob::from_location(
-		location.uuid,
-		WingPath::local(&on_disk),
-		IndexMode::Shallow.into(),
-	);
-	let handle = library.jobs().dispatch(job).await?;
-	tokio::time::timeout(Duration::from_secs(60), handle.wait())
-		.await
-		.context("the second scan did not end within 60 s")??;
+	let scan = |folder: std::path::PathBuf| {
+		let mode = IndexMode::Shallow.into();
+		let job = IndexerJob::from_location(location.uuid, WingPath::local(folder), mode);
+		let library = library.clone();
+		async move {
+			let handle = library.jobs().dispatch(job).await?;
+			let outcome = tokio::time::timeout(Duration::from_secs(60), handle.wait()).await;
+			anyhow::Ok(outcome.context("a scan did not end within 60 s")?)
+		}
+	};
+	let files_in = |folder: i32| async move {
+		let rows = entry::Entity::find()
+			.filter(entry::Column::ParentId.eq(folder))
+			.all(db)
+			.await?;
+		anyhow::Ok(rows.into_iter().map(|row| row.name).collect::<Vec<_>>())
+	};
+	// The scan may refuse a folder that is not in the index yet. It may not take another one.
+	let _ = scan(on_disk).await?;
+	assert_eq!(files_in(album_there).await?, Vec::<String>::new());
 
-	let new = entry::Entity::find()
-		.filter(entry::Column::Name.eq("new"))
-		.all(db)
-		.await?;
-	assert!(!new.is_empty(), "the scan recorded the file");
-	assert!(
-		new.iter().all(|entry| entry.parent_id != Some(album_there)),
-		"{new:?}"
-	);
+	scan(photos.clone().into()).await??;
+	assert_eq!(files_in(album_there).await?, Vec::<String>::new());
+	let album_here = entry::Entity::find()
+		.filter(entry::Column::ParentId.eq(location.entry_id))
+		.filter(entry::Column::Name.eq("album"))
+		.one(db)
+		.await?
+		.context("the album of this device")?;
+	assert_eq!(files_in(album_here.id).await?, ["new"]);
 	core.shutdown().await.map_err(|e| anyhow::anyhow!("{e}"))
 }
 
