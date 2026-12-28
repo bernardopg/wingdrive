@@ -1,6 +1,6 @@
 //! `sources.related` through the daemon's RPC entry point, over records that a fixture adapter
-//! wrote: a cyclic thread, a parent that was deleted, and a source of a library that the caller
-//! did not open.
+//! wrote: a cyclic thread, a parent that was deleted, a source of a library that the caller did not
+//! open, and records that the safety screening quarantined or never read.
 //!
 //! The adapter prints the lines of a file in the test's own folder, so nothing uses the network.
 //! Every case starts its own `Core`, which sets the process-wide device ID, so the file runs one
@@ -307,6 +307,109 @@ async fn a_cyclic_thread_and_a_deleted_parent_are_plain_answers() {
 			.collect();
 		assert_eq!(titles, others);
 	}
+	daemon.core.shutdown().await.unwrap();
+}
+
+/// Runs one statement on a source's database, which the test's daemon may have open.
+async fn run_sql(database: &Path, sql: &'static str) -> Vec<String> {
+	let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}", database.display()))
+		.await
+		.unwrap();
+	let rows = sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap();
+	pool.close().await;
+	rows
+}
+
+/// A quarantined record says so in every query that returns it. A daemon that starts screens
+/// the attachments that 3.20 stored without a verdict, although the adapter is gone.
+#[tokio::test]
+async fn quarantined_records_are_marked_and_unread_ones_are_read_after_a_start() {
+	let dir = TempDir::new().unwrap();
+	let data = dir.path().join("data");
+	let daemon = Daemon::start(&data).await;
+	let attachment = json!({ "upsert": "attachment", "external_id": "f",
+		"fields": { "name": "plan.pdf", "message_id": "a" } });
+	let source = daemon
+		.add_source(
+			"Mail",
+			&dir.path().join("mail.jsonl"),
+			&[message("a", None), message("b", Some("a")), attachment],
+		)
+		.await;
+	let page = json!({ "source_id": source, "limit": 50, "offset": 0 });
+	let marks = |list: &Value| -> Vec<(String, bool)> {
+		let items = list.as_array().unwrap().iter();
+		items
+			.map(|item| {
+				let id = item["external_id"].as_str().unwrap().to_string();
+				(id, item["quarantined"].as_bool().unwrap())
+			})
+			.collect()
+	};
+	let mark = |id: &str, quarantined| (id.to_string(), quarantined);
+	let items = daemon.rpc("query:sources.list_items", page.clone()).await;
+	assert_eq!(marks(&items), [mark("b", false), mark("a", false)]);
+	let info = daemon
+		.rpc("query:sources.get", json!({ "source_id": source }))
+		.await;
+	assert_eq!(info["item_count"], 2, "the attachment is no item: {info}");
+	assert_eq!(info["progress"], Value::Null);
+
+	let library = daemon.core.libraries.get_library(daemon.library).await;
+	let database = library
+		.unwrap()
+		.path()
+		.join("archive")
+		.join("sources")
+		.join(source.as_str().unwrap())
+		.join("data.db");
+	let verdict = "SELECT _safety_verdict FROM attachments";
+	assert_eq!(run_sql(&database, verdict).await, ["safe"]);
+	run_sql(
+		&database,
+		"UPDATE messages SET _safety_verdict = 'quarantined' WHERE external_id = 'b' RETURNING id",
+	)
+	.await;
+	run_sql(
+		&database,
+		"UPDATE attachments SET _safety_verdict = 'unscreened' RETURNING id",
+	)
+	.await;
+
+	let items = daemon.rpc("query:sources.list_items", page).await;
+	assert_eq!(marks(&items), [mark("b", true), mark("a", false)]);
+	let (a, b) = (
+		daemon.message(&source, "a").await,
+		daemon.message(&source, "b").await,
+	);
+	for (item, quarantined) in [(&a, false), (&b, true)] {
+		let input = json!({ "source_id": source, "item_id": item });
+		let opened = daemon.rpc("query:sources.get_item", input).await;
+		assert_eq!(opened["quarantined"], quarantined);
+	}
+	let related = daemon.related(&source, &a).await;
+	let groups = related["groups"].as_array().unwrap();
+	let related: Vec<_> = groups.iter().flat_map(|g| marks(&g["items"])).collect();
+	assert_eq!(related, [mark("f", false), mark("b", true)]);
+
+	let library = daemon.library;
+	daemon.core.shutdown().await.unwrap();
+	drop(daemon);
+	std::fs::remove_dir_all(data.join("adapters")).unwrap();
+	let core = Arc::new(Core::new(data).await.unwrap());
+	let daemon = Daemon { core, library };
+	daemon
+		.rpc("query:sources.list", json!({ "data_type": null }))
+		.await;
+	tokio::time::timeout(Duration::from_secs(60), async {
+		while run_sql(&database, verdict).await != ["safe"] {
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await
+	.expect("the attachment is screened");
+	let quarantined = "SELECT external_id FROM messages WHERE _safety_verdict = 'quarantined'";
+	assert_eq!(run_sql(&database, quarantined).await, ["b"]);
 	daemon.core.shutdown().await.unwrap();
 }
 

@@ -1,7 +1,11 @@
 //! SourceManager: library-scoped wrapper around wing-archive Engine.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+	path::PathBuf,
+	sync::{Arc, Mutex, PoisonError},
+};
 
+use tokio::task::JoinHandle;
 use tracing::{info, warn};
 use uuid::Uuid;
 use wing_archive::{Engine, EngineConfig};
@@ -31,10 +35,20 @@ impl ConfigProblem {
 /// archive registry, which stores config as plain JSON: they live in the encrypted secret
 /// store under [`SourceManager::secret_key`] and join the config only while a sync runs.
 pub struct SourceManager {
-	engine: Engine,
+	engine: Arc<Engine>,
 	installed_dir: PathBuf,
 	secrets: Arc<KeyManager>,
 	library_id: Uuid,
+	/// The task of [`Self::screen_pending`].
+	screening: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Drop for SourceManager {
+	fn drop(&mut self) {
+		if let Some(task) = self.screening_task() {
+			task.abort();
+		}
+	}
 }
 
 /// Points at a folder of adapters under development, loaded next to the installed ones.
@@ -78,14 +92,59 @@ impl SourceManager {
 			.map_err(|e| format!("Failed to initialize archive engine: {e}"))?;
 
 		let manager = Self {
-			engine,
+			engine: Arc::new(engine),
 			installed_dir,
 			secrets,
 			library_id,
+			screening: Mutex::new(None),
 		};
 		manager.reload_installed();
 		info!("Source manager initialized at {}", library_path.display());
 		Ok(manager)
+	}
+
+	/// Screens, in the background, the records that earlier syncs stored without a verdict: those
+	/// that WingDrive 3.20 and earlier never screened, and those of a sync that was cut short.
+	/// Ends with [`Self::stop`]; the next call goes on where it stopped.
+	pub fn screen_pending(&self) {
+		let engine = self.engine.clone();
+		let library_id = self.library_id;
+		let task = tokio::spawn(async move {
+			match engine.screen_pending().await {
+				Ok(0) => {}
+				Ok(screened) => info!(%library_id, screened, "Screened stored source records"),
+				Err(e) => warn!(%library_id, error = %e, "Stored source records not screened"),
+			}
+		});
+		let earlier = self
+			.screening
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.replace(task);
+		if let Some(earlier) = earlier {
+			earlier.abort();
+		}
+	}
+
+	fn screening_task(&self) -> Option<JoinHandle<()>> {
+		self.screening
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.take()
+	}
+
+	/// Ends the background work and closes the registry, before the library closes.
+	pub async fn stop(&self) {
+		if let Some(task) = self.screening_task() {
+			task.abort();
+			let _ = task.await;
+		}
+		self.engine.registry().pool().close().await;
+	}
+
+	/// How far the sync of a source is; `None` when none runs.
+	pub fn progress(&self, source_id: &str) -> Option<wing_archive::SyncProgress> {
+		self.engine.progress(source_id)
 	}
 
 	/// Registers the adapters the store installed, and the ones in `WINGDRIVE_DEV_ADAPTERS` when

@@ -19,7 +19,8 @@ use wing_core::ops::sources::{
 	CreateSourceInput, CreateSourceOutput, DeleteSourceInput, DeleteSourceOutput,
 	GetSourceConfigInput, GetSourceInput, GetSourceItemInput, ListSourceItemsInput,
 	ListSourcesInput, SearchSourcesInput, SearchSourcesOutput, SourceConfig, SourceInfo,
-	SourceItem, SyncSourceInput, UpdateSourceInput, UpdateSourceOutput,
+	SourceItem, SourceSyncPhase, SourceSyncProgress, SyncSourceInput, UpdateSourceInput,
+	UpdateSourceOutput,
 };
 
 #[derive(Subcommand, Debug)]
@@ -296,13 +297,14 @@ pub async fn run(ctx: &Context, cmd: SourcesCmd) -> Result<()> {
 
 fn print_source(s: &SourceInfo) {
 	println!(
-		"{}  {}  {} via {}, {} item(s), {}{}{}",
+		"{}  {}  {} via {}, {} item(s), {}{}{}{}",
 		s.id,
 		s.name,
 		s.data_type,
 		s.adapter_id,
 		s.item_count,
 		s.status,
+		s.progress.map(describe_progress).unwrap_or_default(),
 		s.last_synced
 			.as_deref()
 			.map(|d| format!(", synced {d}"))
@@ -315,10 +317,25 @@ fn print_source(s: &SourceInfo) {
 	);
 }
 
+/// What `status` leaves out while a source syncs.
+fn describe_progress(progress: SourceSyncProgress) -> String {
+	match (progress.phase, progress.total) {
+		(SourceSyncPhase::Screening, Some(total)) => {
+			format!(" (checked {} of {total})", progress.done)
+		}
+		_ => String::new(),
+	}
+}
+
 fn print_item(item: &SourceItem) {
 	println!(
-		"{}  {}{}",
+		"{}  {}{}{}",
 		item.id,
+		if item.quarantined {
+			"[quarantined] "
+		} else {
+			""
+		},
 		item.title,
 		item.date
 			.as_deref()
@@ -351,6 +368,22 @@ mod tests {
 		};
 		assert_eq!(args.config, serde_json::json!({}));
 		assert!(Cli::try_parse_from(["wing", "add", "mail"]).is_err());
+	}
+
+	#[test]
+	fn a_syncing_source_says_what_was_checked() {
+		let progress = |phase, total| {
+			describe_progress(SourceSyncProgress {
+				phase,
+				done: 40,
+				total,
+			})
+		};
+		assert_eq!(
+			progress(SourceSyncPhase::Screening, Some(90)),
+			" (checked 40 of 90)"
+		);
+		assert_eq!(progress(SourceSyncPhase::Importing, None), "");
 	}
 
 	#[test]
