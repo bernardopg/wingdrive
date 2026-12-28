@@ -2165,7 +2165,26 @@ impl LibraryManager {
 			return;
 		}
 
-		match self.open_library(path, context.clone()).await {
+		let lock = folder::lock(path).await;
+		// Once more, because the lock can take a while. The user may have closed the library
+		// meanwhile, or this process itself has the lock and is opening it.
+		if self.changed_here(path, event_time).await {
+			debug!("Library {:?} was changed here meanwhile", path);
+			return;
+		}
+		let lock = match lock {
+			Ok(lock) => lock,
+			Err(LibraryError::AlreadyInUse) => {
+				info!("{:?} opens here when no other process uses it", path);
+				self.waiting.add(key, path);
+				return;
+			}
+			Err(e) => {
+				warn!("Failed to auto-open library from {:?}: {}", path, e);
+				return;
+			}
+		};
+		match self.open_locked(path, lock, context.clone(), None).await {
 			Ok(library) => {
 				self.attach(&library, context).await;
 				info!(
@@ -2176,14 +2195,6 @@ impl LibraryManager {
 			}
 			Err(LibraryError::AlreadyOpen(id)) => {
 				debug!("Library {} already open", id);
-			}
-			// Unless this process has the lock itself, because it closes the library.
-			Err(LibraryError::AlreadyInUse) if !self.changed_here(path, event_time).await => {
-				info!(
-					"The library at {:?} opens here when no other process uses it",
-					path
-				);
-				self.waiting.add(key, path);
 			}
 			Err(e) => {
 				warn!("Failed to auto-open library from {:?}: {}", path, e);
