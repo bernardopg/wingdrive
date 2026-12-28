@@ -590,7 +590,7 @@ mod tests {
 			(9, "", "iSCSI target"),
 			(14, "Msft", "Disk"),
 			(15, "", "VHD"),
-			(16, "", "Storage Space"),
+			(16, "", "Pool of disks"),
 			(20, "", "Remote NVMe"),
 			(12, "", "SD card"),
 			(13, "", "eMMC"),
