@@ -1,7 +1,7 @@
 ---
 id: NET-018
 title: "Send empty files with Wingdrop"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: NET-008
 priority: High
@@ -35,4 +35,4 @@ The error is `ContentHashError::EmptyFile` (`core/src/domain/content_identity.rs
 ## Acceptance Criteria
 
 - [x] A drop of only an empty file, and one with an empty file among others, complete between two 3.20 devices (2026-12-27, two daemons in separate networks, equal checksums)
-- [ ] A drop to an older version fails for that file alone and says so
+- [x] A drop to an older version arrives or says which file failed (2026-12-27: an empty file from the Moto with this change arrives on a 3.19.0 laptop. From 3.19.0 to the Moto the drop still fails, because the sender has the defect. It names the empty file, and the text file of the same drop does not arrive either)

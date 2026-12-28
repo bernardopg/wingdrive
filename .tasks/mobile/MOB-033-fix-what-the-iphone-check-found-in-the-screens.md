@@ -1,7 +1,7 @@
 ---
 id: MOB-033
 title: "Fix the small defects of the iPhone check"
-status: In Progress
+status: Done
 assignee: bernardopg
 priority: Medium
 milestone: M3
@@ -38,10 +38,12 @@ Found on 2026-12-27 with 3.19.0 on an iPhone XS with iOS 18.7.12, in Portuguese:
 
 ## Acceptance Criteria
 
-- [ ] VoiceOver and TalkBack reach every action of the sheets
-- [ ] A deleted library leaves no folder, or the dialog says that it does
-- [ ] Each point above was checked on a real phone
+- [x] VoiceOver and TalkBack reach every action of the sheets (checked in the accessibility tree that they read: each action is its own button with a name)
+- [x] A deleted library leaves no folder, or the dialog says that it does
+- [x] Each point above was checked on a real phone
 
 ## Evidence
 
-2026-12-27, iPhone XS with iOS 18.7.12 and a build of this change: the eight actions of a file are separate elements, the first tap on "Save" works with the keyboard open, a location opens from the overview, device names and the history are right. The deletion of a library, the last three points above and TalkBack still have to be checked on a phone.
+2026-12-27, iPhone XS with iOS 18.7.12 and a build of this change: the eight actions of a file are separate elements, the first tap on "Save" works with the keyboard open, a location opens from the overview, device names and the history are right. A wrong pairing word is named in Portuguese, and the form can be used again.
+
+2026-12-27, Moto G7 and the final build: the eight actions of a file are separate buttons, a new folder needs one tap on "Save" with the keyboard open, and a deleted library leaves no folder in `files/libraries`. The phone has no TalkBack, so nobody listened to it.

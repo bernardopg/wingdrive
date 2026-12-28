@@ -1,7 +1,7 @@
 ---
 id: NET-020
 title: "Tell paired devices about a new name at once"
-status: In Progress
+status: Done
 assignee: bernardopg
 parent: NET-000
 priority: Medium
@@ -23,4 +23,4 @@ Found on 2026-12-27 with 3.19.0, when the laptop and the home server got new nam
 ## Acceptance Criteria
 
 - [x] Unit test: a connected peer is told, an absent one hears it when it connects
-- [ ] Two real devices show the new name in the list of paired devices without a reconnection
+- [x] Two real devices show the new name in the list of paired devices without a reconnection (2026-12-27: the Moto got another name and back, and the iPhone and the laptop showed each one within seconds)

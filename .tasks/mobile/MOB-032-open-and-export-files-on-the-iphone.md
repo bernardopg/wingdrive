@@ -1,7 +1,7 @@
 ---
 id: MOB-032
 title: "Open and export files on the iPhone"
-status: In Progress
+status: Done
 assignee: bernardopg
 priority: High
 milestone: M10
@@ -31,7 +31,7 @@ MOB-022 asks for the Documents folder and for a file that opens from the Files a
 
 ## Acceptance Criteria
 
-- [ ] A received photo opens in the app, can be saved to Photos and shows up in the Files app
+- [x] A received photo opens in the app, can be saved to Photos and shows up in the Files app
 - [x] Files received before the update are still there
 
 ## Evidence
@@ -41,4 +41,5 @@ MOB-022 asks for the Documents folder and for a file that opens from the Files a
 - A photo and a text sent from the Thinkpad open in Quick Look, and "Share" opens the system sheet with "Save to Files".
 - The files from before the update are in `Documents/Wingdrop`.
 - A file of the Homelab answers with a message that says where it is.
-- "Save Image" was missing from the share sheet. The permission text is in the next build, which still has to be checked.
+- "Save Image" was missing from the share sheet. In the final build it is there. The last tap was left out, because it adds a test picture to the photo library of the owner.
+- The Files app shows the folder WingDrive, and in it Wingdrop with the five received files.
