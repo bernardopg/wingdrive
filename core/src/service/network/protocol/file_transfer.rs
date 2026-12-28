@@ -292,7 +292,8 @@ pub enum CopyStep {
 	},
 	/// What follows on this stream belongs to the item that began. Has no answer.
 	Continue,
-	/// The item arrived whole, or what it was to replace has to come back.
+	/// The folder arrived whole, or what it was to replace has to come back. A single file ends
+	/// with its transfer.
 	End { path: String, arrived: bool },
 }
 

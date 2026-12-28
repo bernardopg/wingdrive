@@ -851,7 +851,8 @@ impl JobHandler for FileCopyJob {
 					self.begun = None;
 					own.push(goes_to.clone());
 					if let Some(receiver) = receiver.as_ref().filter(|_| crosses_devices) {
-						if let Err(e) = receiver.end(&goes_to, true).await {
+						let folder = resolved_source.as_local_path().is_some_and(|p| p.is_dir());
+						if let Err(e) = receiver.end(&goes_to, folder, true).await {
 							ctx.log(format!(
 								"Could not end the copy of {}: {e}",
 								goes_to.display()
@@ -1027,7 +1028,7 @@ impl JobHandler for FileCopyJob {
 					}
 					if let Some(receiver) = receiver.as_ref().filter(|_| crosses_devices && !paused)
 					{
-						match receiver.end(&goes_to, false).await {
+						match receiver.end(&goes_to, folder, false).await {
 							Ok(Ended::AsItWas) => arrived = 0,
 							Ok(Ended::Partial) => {}
 							Ok(Ended::InHistory) => {

@@ -240,18 +240,21 @@ impl IncomingCopy {
 			item.aside = Some((journal, stash));
 		}
 		let landed = staged.land(&mut self.selection, destination).await;
-		match &landed {
-			Ok(place) => self.landed.push(place.clone()),
-			Err(_) => {
-				if let Some((journal, stash)) = item.aside.take() {
-					journal.unstash(stash).await;
-				}
+		let aside = item.aside.take();
+		match (&landed, aside) {
+			(Ok(place), Some((journal, _))) => record_new(&journal, place).await,
+			(Err(_), Some((journal, stash))) => {
+				journal.unstash(stash).await;
 			}
+			(_, None) => {}
+		}
+		if let Ok(place) = &landed {
+			self.landed.push(place.clone());
 		}
 		landed
 	}
 
-	/// Ends an item. When it did not arrive, what it was to replace comes back.
+	/// Ends a folder. When it did not arrive whole, what it was to replace comes back.
 	pub(super) async fn end(&mut self, path: PathBuf, arrived: bool) -> CopyAnswer {
 		self.used = Instant::now();
 		let nothing_aside = CopyAnswer::Ready {
@@ -271,16 +274,22 @@ impl IncomingCopy {
 				CopyAnswer::InHistory
 			};
 		}
-		// With this, undo removes the new item and brings back the old one.
-		match seal_of(&path).await {
-			Ok(seal) => {
-				journal.record(&Effect::Created { path, seal }).await;
-			}
-			Err(error) => {
-				tracing::warn!(path = %path.display(), %error, "Could not seal a received item; it cannot be undone");
-			}
-		}
+		record_new(&journal, &path).await;
 		nothing_aside
+	}
+}
+
+/// Tells the undo history what came in the place of an item that was set aside. Undo then
+/// removes it and brings back the old one.
+async fn record_new(journal: &Journal, path: &Path) {
+	match seal_of(path).await {
+		Ok(seal) => {
+			let path = path.to_path_buf();
+			journal.record(&Effect::Created { path, seal }).await;
+		}
+		Err(error) => {
+			tracing::warn!(path = %path.display(), %error, "Could not seal a received item; it cannot be undone");
+		}
 	}
 }
 

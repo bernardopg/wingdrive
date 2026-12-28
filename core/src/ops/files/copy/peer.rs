@@ -274,13 +274,14 @@ impl Receiver {
 		Ok(names[free].clone())
 	}
 
-	/// Ends an item. When it did not arrive, what it was to replace comes back there.
-	pub(super) async fn end(&self, path: &Path, arrived: bool) -> Result<Ended> {
+	/// Ends an item. When a folder did not arrive whole, what it was to replace comes back
+	/// there. A single file ends with its transfer, so the device is not asked about it.
+	pub(super) async fn end(&self, path: &Path, folder: bool, arrived: bool) -> Result<Ended> {
 		if arrived {
 			let name = path.file_name().unwrap_or_default().to_string_lossy();
 			self.landed.lock().unwrap().push(name.into_owned());
 		}
-		if !self.follows {
+		if !self.follows || !folder {
 			return Ok(Ended::Partial);
 		}
 		let step = CopyStep::End {

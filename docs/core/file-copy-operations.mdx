@@ -91,7 +91,7 @@ Network transfers report progress through the same callback system as local copi
 
 Links and special files stay behind, as in a Wingdrop, and the job lists how many. So do names that are not valid UTF-8, which only exist on Linux.
 
-**A copy has a name.** Before the first item, the sender opens the copy on the other device with `CopyStep::Open`. For each selected item it asks for a place (`Begin`), sends the files, and says how the item ended (`End`). Every stream with a file of the copy starts with `Continue`. The receiver knows by this what the copy wrote before, and what it set aside (`service::network::protocol::incoming_copy`).
+**A copy has a name.** Before the first item, the sender opens the copy on the other device with `CopyStep::Open`. For each selected item it asks for a place (`Begin`), sends the files, and says how a folder ended (`End`). Every stream with a file of the copy starts with `Continue`. The receiver knows by this what the copy wrote before, and what it set aside (`service::network::protocol::incoming_copy`).
 
 **Existing files.** `Begin` tells whether something is at the destination. The conflict policy then works as on this device: `Ask` keeps the file and reports the item as failed, and `AutoModifyName` asks for the first free name. The other device only answers about places where the sender may write. When it does not answer within 10 seconds, the item fails.
 
