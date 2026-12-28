@@ -154,9 +154,10 @@ const ERROR_FIXTURE: &str = concat!(
 async fn a_daemon_that_has_no_core_yet_accepts_no_connection() -> TestResult {
 	const STARTS: usize = 200;
 	let temp = TempDir::new()?;
-	// A file in place of the data folder ends each start right after it took its address.
+	// Damaged settings end each start right after it took its address.
 	let data_dir = temp.path().join("core");
-	tokio::fs::write(&data_dir, "").await?;
+	tokio::fs::create_dir(&data_dir).await?;
+	tokio::fs::write(data_dir.join("wingdrive.json"), "{").await?;
 	let address = {
 		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 		listener.local_addr()?
