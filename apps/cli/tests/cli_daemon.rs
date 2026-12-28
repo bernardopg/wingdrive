@@ -33,14 +33,20 @@ impl Daemon {
 	fn start() -> Self {
 		let data_dir = test_tempdir();
 		let instance = unique_instance();
-		let mut child = spawn_daemon(data_dir.path(), &instance);
-		let address = wait_for_address(data_dir.path(), &instance, &mut child);
-		Self {
-			child,
+		let base = data_dir.path().to_path_buf();
+		Self::start_in(&base, instance, data_dir)
+	}
+
+	/// Starts `instance` below `base`. `data_dir` goes with the daemon.
+	fn start_in(base: &Path, instance: String, data_dir: tempfile::TempDir) -> Self {
+		let mut daemon = Self {
+			child: spawn_daemon(base, &instance),
 			data_dir,
 			instance,
-			address,
-		}
+			address: String::new(),
+		};
+		daemon.address = wait_for_address(base, &daemon.instance, &mut daemon.child);
+		daemon
 	}
 
 	fn data_dir(&self) -> &Path {
@@ -1093,16 +1099,8 @@ fn instances_with_the_same_letters_have_a_daemon_each() {
 			.output()
 			.expect("run wing")
 	};
-	let running = |instance: &str| {
-		let mut child = spawn_daemon(data_dir.path(), instance);
-		let address = wait_for_address(data_dir.path(), instance, &mut child);
-		Daemon {
-			child,
-			data_dir: test_tempdir(),
-			instance: instance.to_string(),
-			address,
-		}
-	};
+	let running =
+		|instance: &str| Daemon::start_in(data_dir.path(), instance.to_string(), test_tempdir());
 	// Every data folder has a random device ID, which its daemon reports.
 	let reaches_its_daemon = |instance: &str| {
 		let status = assert_success(&wing(instance, &["status"]));
