@@ -1803,3 +1803,175 @@ async fn device_file_of_the_daemon_sets_this_process_identity() {
 		.has("No locations found");
 	}
 }
+
+// --- second copies ----------------------------------------------------------------------------
+
+const RUN: &str = "550e8400-e29b-41d4-a716-4466554400aa";
+
+fn protect_preview() -> Value {
+	json!({
+		"plan": "plan-1", "can_start": true, "problem": null, "target": "/mnt/backup",
+		"file_count": 3, "total_bytes": 3072, "covered_count": 2, "left_out_count": 7,
+		"available_bytes": 1_073_741_824u64, "reserve_bytes": 268_435_456u64,
+		"files": [
+			{ "file_id": TAG, "source": "/home/sam/Photos/a.jpg",
+			  "destination": "/mnt/backup/Photos/a.jpg", "is_name_taken": true, "size": 1024 },
+		],
+		"blocked": [{
+			"problem": "SameDisk", "file_count": 4, "total_bytes": 2048,
+			"files": [{ "file_id": TAG, "path": "/mnt/backup/old.txt", "size": 1024 }],
+		}],
+	})
+}
+
+#[tokio::test]
+async fn a_dry_run_shows_the_plan_and_starts_nothing() {
+	let args = [
+		"wing",
+		"redundancy",
+		"protect",
+		"--to",
+		"/mnt/backup",
+		"--dry-run",
+	];
+	let daemon = Script::with_library()
+		.ok("query:redundancy.protect_preview", protect_preview())
+		.start()
+		.await;
+	let printed = human(&daemon, &args).await;
+	printed.ok();
+	for text in [
+		"3 files, 3.0 KB",
+		"2 more files",
+		"7 files",
+		"1.0 GB, of which 256.0 MB stay free",
+		"/mnt/backup/Photos/a.jpg (name taken)",
+		"and 2 more",
+		"4 files not copied, 2.0 KB: on the same physical disk as the target",
+		"/mnt/backup/old.txt",
+		"and 3 more",
+	] {
+		printed.has(text);
+	}
+	printed.lacks("Cannot start");
+	assert_eq!(
+		daemon.payload("query:redundancy.protect_preview"),
+		json!({ "selection": "AtRisk", "target": "/mnt/backup", "limit": 20 })
+	);
+	assert!(daemon
+		.payloads("action:redundancy.protect.input")
+		.is_empty());
+}
+
+#[tokio::test]
+async fn protect_sends_back_the_plan_that_it_showed() {
+	let daemon = Script::with_library()
+		.ok("query:redundancy.protect_preview", protect_preview())
+		.ok(
+			"action:redundancy.protect.input",
+			json!({ "run_id": RUN, "job_id": TAG, "file_count": 3, "total_bytes": 3072 }),
+		)
+		.start()
+		.await;
+	human(
+		&daemon,
+		&[
+			"wing",
+			"redundancy",
+			"protect",
+			"--to",
+			"/mnt/backup",
+			"--retry",
+			LIBRARY,
+			"--yes",
+		],
+	)
+	.await
+	.ok()
+	.has(&format!("Started run {RUN} as job {TAG}"));
+	assert_eq!(
+		daemon.payload("action:redundancy.protect.input"),
+		json!({ "selection": { "Run": LIBRARY }, "target": "/mnt/backup", "plan": "plan-1" })
+	);
+}
+
+#[tokio::test]
+async fn protect_explains_why_nothing_can_be_copied() {
+	for (problem, message) in [
+		(
+			json!("DiskUnknown"),
+			"an unknown disk is never counted as independent",
+		),
+		(Value::Null, "no selected file can be copied to it"),
+	] {
+		let mut preview = protect_preview();
+		preview["can_start"] = json!(false);
+		preview["problem"] = problem;
+		preview["files"] = json!([]);
+		preview["covered_count"] = json!(0);
+		preview["left_out_count"] = json!(0);
+		preview["available_bytes"] = Value::Null;
+		let daemon = Script::with_library()
+			.ok("query:redundancy.protect_preview", preview)
+			.start()
+			.await;
+		human(
+			&daemon,
+			&[
+				"wing",
+				"redundancy",
+				"protect",
+				"--to",
+				"/mnt/backup",
+				"--yes",
+			],
+		)
+		.await
+		.failed_with("Nothing was copied to /mnt/backup")
+		.failed_with(message);
+		assert!(daemon
+			.payloads("action:redundancy.protect.input")
+			.is_empty());
+	}
+}
+
+#[tokio::test]
+async fn runs_name_the_files_that_are_still_at_risk() {
+	let run = json!({
+		"run_id": RUN, "job_id": TAG, "job_status": "failed", "target": "/mnt/backup",
+		"created_at": "2026-12-28T10:00:00Z", "finished_at": "2026-12-28T10:05:00Z",
+		"file_count": 5, "total_bytes": 5120, "protected_count": 1, "protected_bytes": 1024,
+		"waiting_count": 1, "failed_count": 2, "retried_count": 1,
+		"failures": [{
+			"file_id": TAG, "path": "/home/sam/a.jpg", "size": 1024,
+			"problem": "VerificationFailed", "detail": "one bad byte",
+		}],
+	});
+	let daemon = Script::with_library()
+		.ok("query:redundancy.protect_runs", json!({ "runs": [run] }))
+		.start()
+		.await;
+	let printed = human(&daemon, &["wing", "redundancy", "runs", "--run", RUN]).await;
+	printed.ok();
+	for text in [
+		"failed",
+		"1 of 5 files, 1.0 KB",
+		"/home/sam/a.jpg: the copy did not match the file and was deleted (one bad byte)",
+		"and 1 more",
+		&format!("wing redundancy protect --to /mnt/backup --retry {RUN}"),
+	] {
+		printed.has(text);
+	}
+	assert_eq!(
+		daemon.payload("query:redundancy.protect_runs"),
+		json!({ "run_id": RUN, "limit": 10 })
+	);
+	let daemon = Script::with_library()
+		.ok("query:redundancy.protect_runs", json!({ "runs": [] }))
+		.start()
+		.await;
+	human(&daemon, &["wing", "redundancy", "runs"])
+		.await
+		.ok()
+		.has("No protect runs found.");
+}

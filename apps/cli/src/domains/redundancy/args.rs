@@ -1,7 +1,11 @@
+use std::path::PathBuf;
+
 use clap::Args;
 use uuid::Uuid;
 
-use wing_core::ops::redundancy::{copies::RedundancyStatus, summary::RedundancySummaryInput};
+use wing_core::ops::redundancy::{
+	copies::RedundancyStatus, protect::ProtectSelection, summary::RedundancySummaryInput,
+};
 
 #[derive(Args, Debug)]
 pub struct SummaryArgs {
@@ -123,10 +127,72 @@ pub enum CompareMode {
 	Shared,
 }
 
+#[derive(Args, Debug)]
+pub struct ProtectArgs {
+	/// Folder on another physical disk that receives the copies. It has to be in a location of
+	/// this device, and it is created when it does not exist
+	#[arg(long = "to", value_name = "FOLDER")]
+	pub target: PathBuf,
+
+	/// Only at-risk files stored on this volume (UUID). Without a selection, every at-risk file
+	#[arg(long, value_name = "VOLUME_UUID", conflicts_with_all = ["files", "retry"])]
+	pub volume: Option<Uuid>,
+
+	/// Only this file (UUID, can be specified multiple times)
+	#[arg(long = "file", value_name = "FILE_UUID", conflicts_with = "retry")]
+	pub files: Vec<Uuid>,
+
+	/// Only the files that this earlier run left at risk
+	#[arg(long, value_name = "RUN_UUID")]
+	pub retry: Option<Uuid>,
+
+	/// Show what would be copied, and what cannot be copied and why, and stop
+	#[arg(long)]
+	pub dry_run: bool,
+
+	/// Start without asking
+	#[arg(long, short = 'y')]
+	pub yes: bool,
+
+	/// Max number of files to list for each part of the preview
+	#[arg(long, default_value = "20")]
+	pub limit: u32,
+}
+
+impl ProtectArgs {
+	pub fn selection(&self) -> ProtectSelection {
+		if let Some(run) = self.retry {
+			ProtectSelection::Run(run)
+		} else if !self.files.is_empty() {
+			ProtectSelection::Files(self.files.clone())
+		} else if let Some(volume) = self.volume {
+			ProtectSelection::Volume(volume)
+		} else {
+			ProtectSelection::AtRisk
+		}
+	}
+}
+
+#[derive(Args, Debug)]
+pub struct RunsArgs {
+	/// Only this run
+	#[arg(long, value_name = "RUN_UUID")]
+	pub run: Option<Uuid>,
+
+	/// Max number of runs to show
+	#[arg(long, default_value = "10")]
+	pub limit: u32,
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use clap::Parser;
+	#[derive(Parser)]
+	struct Protect {
+		#[command(flatten)]
+		args: ProtectArgs,
+	}
 	#[derive(Parser)]
 	struct Summary {
 		#[command(flatten)]
@@ -145,6 +211,38 @@ mod tests {
 	const A: &str = "550e8400-e29b-41d4-a716-446655440000";
 	const B: &str = "550e8400-e29b-41d4-a716-446655440001";
 
+	#[test]
+	fn protect_takes_one_selection_and_defaults_to_every_at_risk_file() {
+		let selection = |more: &[&str]| {
+			let args = ["wing", "--to", "/mnt/backup"].iter().chain(more);
+			Protect::try_parse_from(args).map(|cli| cli.args.selection())
+		};
+		let (a, b) = (Uuid::parse_str(A).unwrap(), Uuid::parse_str(B).unwrap());
+		assert_eq!(selection(&[]).unwrap(), ProtectSelection::AtRisk);
+		assert_eq!(
+			selection(&["--volume", A]).unwrap(),
+			ProtectSelection::Volume(a)
+		);
+		assert_eq!(
+			selection(&["--file", A, "--file", B]).unwrap(),
+			ProtectSelection::Files(vec![a, b])
+		);
+		assert_eq!(
+			selection(&["--retry", B]).unwrap(),
+			ProtectSelection::Run(b)
+		);
+		for two in [
+			["--volume", A, "--file", B],
+			["--volume", A, "--retry", B],
+			["--file", A, "--retry", B],
+		] {
+			assert!(selection(&two).is_err(), "{two:?}");
+		}
+		assert!(
+			Protect::try_parse_from(["wing"]).is_err(),
+			"nothing chooses a folder for the person"
+		);
+	}
 	#[test]
 	fn summary_default_covers_library() {
 		let input: RedundancySummaryInput = Summary::try_parse_from(["wing"]).unwrap().args.into();
