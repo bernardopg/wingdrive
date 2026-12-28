@@ -14,6 +14,7 @@ use std::{
 };
 
 use anyhow::{bail, Context as _, Result};
+use tokio::time::timeout;
 use wing_core::{
 	common::utils::strip_windows_extended_prefix,
 	infra::daemon::address::{find_daemon, instance_data_dir, Hold, HoldError, INSTANCES_DIR},
@@ -83,17 +84,19 @@ pub async fn reset(base: &Path, instance: Option<&str>, limit: Duration) -> Resu
 	let address = find_daemon(&folder, instance)
 		.await
 		.map_err(anyhow::Error::msg)?;
+	let deadline = Instant::now() + limit;
 	match address {
 		Some(address) => {
 			// One that is just starting or ending does not answer. The lock tells when it is gone.
-			if let Err(error) = crate::request_shutdown(Some(address)).await {
-				println!("The daemon did not answer: {error}");
+			match timeout(limit, crate::request_shutdown(Some(address))).await {
+				Ok(Ok(())) => println!("Waiting until the daemon has ended..."),
+				Ok(Err(error)) => println!("The daemon did not answer: {error}"),
+				Err(_) => println!("The daemon did not answer."),
 			}
-			println!("Waiting until the daemon has ended...");
 		}
 		None => println!("It is not running."),
 	}
-	let hold = wait_for_the_end(&folder, limit)
+	let hold = wait_for_the_end(&folder, deadline.saturating_duration_since(Instant::now()))
 		.await
 		.context("Nothing was deleted")?;
 

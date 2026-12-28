@@ -362,11 +362,18 @@ async fn run() -> Result<()> {
 				reset_instance(&data_dir, instance.as_deref(), timeout).await?;
 			} else {
 				println!("Stopping daemon...");
-				match request_shutdown(daemon_address().await?).await {
+				let deadline = std::time::Instant::now() + timeout;
+				let request = request_shutdown(daemon_address().await?);
+				// One that does not answer in time still runs, which shows below.
+				match tokio::time::timeout(timeout, request)
+					.await
+					.unwrap_or(Ok(()))
+				{
 					Ok(()) => {
 						println!("Daemon shutdown initiated.");
 						println!("Waiting for daemon to fully shut down before restart...");
-						match wait_for_the_end(&daemon_dir, timeout).await {
+						let left = deadline.saturating_duration_since(std::time::Instant::now());
+						match wait_for_the_end(&daemon_dir, left).await {
 							Ok(_) => {}
 							// Nothing shows here when a daemon has ended.
 							Err(HoldError::NoLocks { .. }) => {

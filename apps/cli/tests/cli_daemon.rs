@@ -1448,7 +1448,21 @@ async fn a_reset_deletes_nothing_while_a_daemon_uses_the_folder() {
 		.unwrap();
 	refused("stop");
 	refused("restart");
-	drop(daemon);
+
+	// It takes the request and does nothing. The listener ends by itself if `wing` waits for it.
+	let (reserved, running) = daemon.split();
+	let listener = reserved.listen(8).unwrap();
+	let (done, end) = std::sync::mpsc::channel::<()>();
+	let listening = thread::spawn(move || {
+		let _ = end.recv_timeout(Duration::from_secs(20));
+		drop(listener);
+	});
+	let start = Instant::now();
+	refused("stop");
+	assert!(start.elapsed() < Duration::from_secs(15));
+	drop(done);
+	listening.join().unwrap();
+	drop(running);
 
 	// One of version 3.20 or earlier has no lock on the folder, but one on every open library.
 	let open = LibraryLock::acquire(&library).unwrap();
@@ -1563,22 +1577,15 @@ fn an_address_from_the_list_works_when_the_library_renamed_this_device() {
 	let job = json(&["file", "duplicates", &left, &right])["id"].to_string();
 	let job = job.trim_matches('"');
 	let deadline = Instant::now() + Duration::from_secs(30);
-	let ended = loop {
+	// What it finds is not in this answer. `files_rpc_e2e_test` looks at it.
+	loop {
 		let info = json(&["job", "info", job]);
-		if info["status"]
-			.to_string()
-			.to_lowercase()
-			.contains("completed")
-		{
-			break info;
+		if info["status"] == "completed" {
+			break;
 		}
 		assert!(Instant::now() < deadline, "{info}");
 		thread::sleep(Duration::from_millis(50));
-	};
-	assert!(
-		ended.to_string().contains("\"total_duplicates\":1"),
-		"{ended}"
-	);
+	}
 	let deadline = Instant::now() + Duration::from_secs(30);
 	while !json(&["index", "verify", &left])["is_valid"]
 		.as_bool()
