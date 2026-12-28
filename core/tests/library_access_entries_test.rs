@@ -1064,50 +1064,64 @@ async fn jobs_of_a_library_are_told_only_to_devices_with_access() {
 			client
 		}
 	};
-	let mut friend_hears = subscribe(friend).await;
-	let mut stranger_hears = subscribe(stranger).await;
+	// A task of its own reads each stream, so that no wait cuts a frame in two.
+	let hears = async |peer: Peer| {
+		let mut stream = subscribe(peer).await;
+		let (heard, hears) = tokio::sync::mpsc::unbounded_channel();
+		tokio::spawn(async move {
+			let mut size = [0; 4];
+			while stream.read_exact(&mut size).await.is_ok() {
+				let mut body = vec![0; u32::from_be_bytes(size) as usize];
+				if stream.read_exact(&mut body).await.is_err() || heard.send(body).is_err() {
+					return;
+				}
+			}
+		});
+		hears
+	};
+	let mut friend_hears = hears(friend).await;
+	let mut stranger_hears = hears(stranger).await;
 
 	f.core
 		.context
 		.job_owners
 		.record("job", f.library.sharing_gate());
-	let next = async |stream: &mut tokio::io::DuplexStream| {
-		let mut size = [0; 4];
-		stream.read_exact(&mut size).await.unwrap();
-		let mut body = vec![0; u32::from_be_bytes(size) as usize];
-		stream.read_exact(&mut body).await.unwrap();
-		body
+	let tell = |job_type: &str| {
+		f.core.events.emit(Event::JobQueued {
+			job_id: "job".into(),
+			job_type: job_type.into(),
+			device_id: Uuid::nil(),
+		})
 	};
 	// Repeated until the subscription is stored.
-	let heard = tokio::time::timeout(LIMIT, async {
+	tokio::time::timeout(LIMIT, async {
 		loop {
-			f.core.events.emit(Event::JobQueued {
-				job_id: "job".into(),
-				job_type: "indexer".into(),
-				device_id: Uuid::nil(),
-			});
+			tell("indexer");
 			let wait = Duration::from_millis(200);
-			if let Ok(body) = tokio::time::timeout(wait, next(&mut friend_hears)).await {
-				break body;
+			if let Ok(heard) = tokio::time::timeout(wait, friend_hears.recv()).await {
+				assert!(contains(&heard.unwrap(), b"indexer"));
+				break;
 			}
 		}
 	})
 	.await
 	.unwrap();
-	assert!(contains(&heard, b"indexer"));
+	// Events keep their order, so nothing from before is on its way after this one.
+	tell("the last one");
+	tokio::time::timeout(LIMIT, async {
+		while !contains(&friend_hears.recv().await.unwrap(), b"the last one") {}
+	})
+	.await
+	.unwrap();
 
 	// The stranger is let in now. The first job that it hears of is a later one.
 	f.give(stranger, "viewer").await;
 	let heard = tokio::time::timeout(LIMIT, async {
 		loop {
-			f.core.events.emit(Event::JobQueued {
-				job_id: "job".into(),
-				job_type: "later".into(),
-				device_id: Uuid::nil(),
-			});
+			tell("later");
 			let wait = Duration::from_millis(200);
-			if let Ok(body) = tokio::time::timeout(wait, next(&mut stranger_hears)).await {
-				break body;
+			if let Ok(heard) = tokio::time::timeout(wait, stranger_hears.recv()).await {
+				break heard.unwrap();
 			}
 		}
 	})
