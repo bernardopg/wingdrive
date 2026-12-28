@@ -5,12 +5,17 @@
 //! Databases are written by SQLite itself, so a backup of an open library is
 //! consistent per database and a protected one keeps its password.
 //!
-//! Both directions build the result in a hidden folder beside the destination.
-//! A backup is renamed into place at the end. A restored library moves into a
-//! new folder that is locked, as `folder` describes, so another daemon never
-//! opens half of it. A wrong password, a damaged backup or a crash therefore
-//! never leaves a half-written library or backup that looks whole, and nothing
-//! that exists is ever overwritten.
+//! A backup is built in a hidden folder beside the destination and renamed into
+//! place at the end. A library is restored in its own new folder, which stays
+//! locked and marked as unfinished until everything is checked, as `folder`
+//! describes. A wrong password, a damaged backup or a crash therefore never
+//! leaves a half-written library or backup that looks whole, and nothing that
+//! exists is ever overwritten.
+//!
+//! A crash leaves the hidden folder or the marked one behind. The lock tells
+//! about the second. The first can be anywhere, so a note in the data folder
+//! names it. Only one daemon at a time uses a data folder, so at the start of
+//! the next one the writer of every note there is gone.
 
 use std::{
 	collections::HashSet,
@@ -19,6 +24,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
@@ -37,6 +43,11 @@ const FORMAT_VERSION: u32 = 1;
 pub(super) const CONFIG_FILENAME: &str = "library.json";
 const JOBS_DB_FILENAME: &str = "jobs.db";
 const SYNC_DB_FILENAME: &str = "sync.db";
+/// The `library.json` of a restored library until everything else is checked.
+pub(super) const RESTORED_CONFIG_FILENAME: &str = "restored.json";
+const STAGING_PREFIX: &str = ".wing-backup-";
+/// Folder in the data folder with one note for each backup that is being written.
+const NOTES_DIR: &str = "unfinished-backups";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupFile {
@@ -94,6 +105,86 @@ pub(super) async fn sync_dir(path: &Path) {
 	// Windows cannot open a folder for this; the rename is still atomic there.
 	if let Ok(dir) = tokio::fs::File::open(path).await {
 		let _ = dir.sync_all().await;
+	}
+}
+
+/// Says where the hidden folder of a backup is, for as long as it is there.
+struct Note(PathBuf);
+
+impl Note {
+	async fn write(data_dir: &Path, staging: &Path) -> std::io::Result<Self> {
+		let notes = data_dir.join(NOTES_DIR);
+		tokio::fs::create_dir_all(&notes).await?;
+		let name = staging.file_name().unwrap_or_default();
+		let note = Self(notes.join(name).with_extension("json"));
+		let mut file = tokio::fs::File::create_new(&note.0).await?;
+		file.write_all(&serde_json::to_vec(staging)?).await?;
+		file.flush().await?;
+		file.sync_all().await?;
+		Ok(note)
+	}
+}
+
+impl Drop for Note {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_file(&self.0);
+	}
+}
+
+/// Removes the hidden folders of backups that a crash cut.
+///
+/// For the start of the daemon, when it has the data folder and has not written a
+/// backup yet. A folder on a disk that is not there keeps its note.
+pub(crate) async fn remove_unfinished(data_dir: &Path) {
+	let Ok(mut notes) = tokio::fs::read_dir(data_dir.join(NOTES_DIR)).await else {
+		return;
+	};
+	while let Ok(Some(note)) = notes.next_entry().await {
+		let note = note.path();
+		let staging: Option<PathBuf> = tokio::fs::read(&note)
+			.await
+			.ok()
+			.and_then(|contents| serde_json::from_slice(&contents).ok());
+		let removed = match staging {
+			Some(staging) => remove_staging(&staging).await,
+			// Cut before it had the path, and the folder comes after the note.
+			None => Ok(true),
+		};
+		match removed {
+			Ok(true) => {
+				let _ = tokio::fs::remove_file(&note).await;
+			}
+			Ok(false) => {}
+			Err(e) => warn!(
+				"Failed to remove the unfinished backup of {:?}: {}",
+				note, e
+			),
+		}
+	}
+}
+
+/// Returns `false` while nobody can say whether the folder is still there.
+async fn remove_staging(staging: &Path) -> std::io::Result<bool> {
+	let is_ours = staging
+		.file_name()
+		.and_then(|name| name.to_str())
+		.is_some_and(|name| name.starts_with(STAGING_PREFIX));
+	if !is_ours {
+		return Ok(true);
+	}
+	match tokio::fs::remove_dir_all(staging).await {
+		Ok(()) => {
+			info!(
+				"Removed {:?}, a backup that was not completely written",
+				staging
+			);
+			Ok(true)
+		}
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+			let parent = staging.parent().unwrap_or(staging);
+			tokio::fs::try_exists(parent).await
+		}
+		Err(e) => Err(e),
 	}
 }
 
@@ -283,8 +374,16 @@ impl Library {
 			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
 			Err(e) => return Err(e.into()),
 		}
+		let name = format!("{STAGING_PREFIX}{}", Uuid::new_v4().simple());
+		let hidden = std::path::absolute(parent)?.join(&name);
+		// Before the folder, and dropped after it. A full data disk must not stop a backup
+		// to another one.
+		let _note = Note::write(&self.core_context.data_dir, &hidden)
+			.await
+			.inspect_err(|e| warn!("A crash would leave {:?} behind: {}", hidden, e));
 		let staging = tempfile::Builder::new()
-			.prefix(".wing-backup-")
+			.prefix(&name)
+			.rand_bytes(0)
 			.tempdir_in(parent)?;
 		let root = staging.path();
 		let password = self.db().password.as_ref();
@@ -352,7 +451,10 @@ pub(super) async fn read_manifest(backup: &Path) -> Result<BackupManifest> {
 	};
 	let manifest: BackupManifest = serde_json::from_slice(&bytes)
 		.map_err(|e| invalid(format!("{MANIFEST_FILENAME} is damaged: {e}")))?;
-	if manifest.format != FORMAT || manifest.library_id.is_nil() {
+	if manifest.format != FORMAT
+		|| manifest.library_id.is_nil()
+		|| manifest.library_name.trim().is_empty()
+	{
 		return Err(invalid(format!("{MANIFEST_FILENAME} is damaged")));
 	}
 	if manifest.version != FORMAT_VERSION {
@@ -380,16 +482,19 @@ pub(super) async fn read_manifest(backup: &Path) -> Result<BackupManifest> {
 	Ok(manifest)
 }
 
-/// Copies a backup into `staging` and proves that the copy opens.
+/// Copies a backup into the new folder of a library and proves that the copy opens.
+///
+/// The config gets the name `RESTORED_CONFIG_FILENAME`, because its own would make the
+/// folder a library.
 ///
 /// The backup itself is only read. Opening its databases in place would write
 /// to them, so every check that needs SQLite runs on the copy.
 pub(super) async fn stage(
 	backup: &Path,
 	manifest: &BackupManifest,
-	staging: &Path,
+	folder: &Path,
 	password: Option<&LibraryPassword>,
-) -> Result<LibraryConfig> {
+) -> Result<()> {
 	match (manifest.protected, password) {
 		(true, None) => return Err(invalid("Library password required")),
 		(false, Some(_)) => return Err(invalid("This backup has no password")),
@@ -407,13 +512,17 @@ pub(super) async fn stage(
 			}
 			Err(e) => return Err(e.into()),
 		}
-		let (size, digest) = copy_hashed(&source, &staging.join(&file.path)).await?;
+		let name = match file.path.as_str() {
+			CONFIG_FILENAME => RESTORED_CONFIG_FILENAME,
+			path => path,
+		};
+		let (size, digest) = copy_hashed(&source, &folder.join(name)).await?;
 		if size != file.size || digest != file.blake3 {
 			return Err(damaged("does not match the digest the backup recorded"));
 		}
 	}
 
-	let config = LibraryConfig::load(&staging.join(CONFIG_FILENAME)).await?;
+	let config = LibraryConfig::load(&folder.join(RESTORED_CONFIG_FILENAME)).await?;
 	if config.id != manifest.library_id {
 		return Err(invalid("library.json belongs to another library"));
 	}
@@ -421,20 +530,20 @@ pub(super) async fn stage(
 		return Err(invalid("The backup comes from a newer WingDrive"));
 	}
 	for file in manifest.files.iter().filter(|f| is_database(&f.path)) {
-		check_database(&staging.join(&file.path), &file.path, password).await?;
+		check_database(&folder.join(&file.path), &file.path, password).await?;
 	}
 	// Migrating here keeps a schema this version cannot upgrade out of the
 	// libraries folder.
-	let db = Database::open_with_password(&staging.join(LIBRARY_DB_FILENAME), password).await?;
+	let db = Database::open_with_password(&folder.join(LIBRARY_DB_FILENAME), password).await?;
 	let migrated = db.migrate().await;
 	let closed = close_with_timeout(db.conn().clone()).await;
 	migrated?;
 	closed?;
-	for folder in ["previews", "exports", "sidecars"] {
-		tokio::fs::create_dir_all(staging.join(folder)).await?;
+	for name in ["previews", "exports", "sidecars"] {
+		tokio::fs::create_dir_all(folder.join(name)).await?;
 	}
-	sync_dir(staging).await;
-	Ok(config)
+	sync_dir(folder).await;
+	Ok(())
 }
 
 /// Reads every page, which also makes SQLCipher authenticate every page.

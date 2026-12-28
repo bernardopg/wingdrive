@@ -212,6 +212,7 @@ impl Core {
 		// Every protected library is locked at this point. A crash or a kill can
 		// have left readable copies that locking would have removed.
 		library::remove_plain_copies(&library::protected_cache_root(&data_dir)).await;
+		library::backup::remove_unfinished(&data_dir).await;
 
 		// Auto-load all libraries with context for job manager initialization
 		info!("Loading existing libraries...");

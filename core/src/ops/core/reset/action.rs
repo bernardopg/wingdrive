@@ -34,6 +34,7 @@ impl CoreAction for ResetDataAction {
 			return Ok(ResetDataOutput {
 				success: false,
 				message: "Data directory does not exist".to_string(),
+				kept_libraries: Vec::new(),
 			});
 		}
 
@@ -47,18 +48,13 @@ impl CoreAction for ResetDataAction {
 			}
 		}
 
-		// Close all libraries
+		// Each library goes under its lock, because another daemon can have some of them.
 		let library_manager = context.libraries().await;
 		if let Err(e) = library_manager.stop_watching().await {
 			warn!("Failed to stop the library watcher: {}", e);
 		}
-		let libraries = library_manager.list().await;
-		for library in libraries {
-			info!("Closing library: {}", library.id());
-			if let Err(e) = library_manager.close_library(library.id()).await {
-				warn!("Failed to close library {}: {}", library.id(), e);
-			}
-		}
+		let libraries_dir = library_manager.default_location();
+		let kept_libraries = library_manager.delete_everything(data_dir).await?;
 
 		// Give services time to shut down
 		tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
@@ -69,6 +65,10 @@ impl CoreAction for ResetDataAction {
 			Ok(entries) => {
 				for entry in entries.flatten() {
 					let path = entry.path();
+					// Done above, and what is left of it has to stay. Only a link is not.
+					if path == libraries_dir && !path.is_symlink() {
+						continue;
+					}
 					info!("Removing: {:?}", path);
 					let result = if path.is_dir() {
 						std::fs::remove_dir_all(&path)
@@ -96,9 +96,19 @@ impl CoreAction for ResetDataAction {
 
 		info!("Data reset completed successfully");
 
+		let message = if kept_libraries.is_empty() {
+			"All data has been reset. Please restart the app.".to_string()
+		} else {
+			format!(
+				"All data has been reset, except for libraries that another WingDrive has open: {}. \
+				 Please restart the app.",
+				kept_libraries.join(", ")
+			)
+		};
 		Ok(ResetDataOutput {
 			success: true,
-			message: "All data has been reset. Please restart the app.".to_string(),
+			message,
+			kept_libraries,
 		})
 	}
 

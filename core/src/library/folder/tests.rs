@@ -134,7 +134,7 @@ async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
 			while !done.load(Ordering::SeqCst) {
 				let is_locked = LibraryLock::is_locked(&path);
 				// Later than the question about the lock, so a file here was there then.
-				let files = contents(&path).unwrap_or_default();
+				let files = leftovers(&path).unwrap_or_default();
 				if !files.is_empty() {
 					assert!(is_locked, "{files:?} without a lock");
 				}
@@ -215,27 +215,17 @@ async fn a_leftover_that_became_a_library_stays() {
 #[tokio::test]
 async fn a_restored_library_appears_whole_in_its_locked_folder() {
 	let dir = TempDir::new().unwrap();
-	let staging = dir.path().join("staging");
-	fs::create_dir_all(staging.join("previews")).unwrap();
-	config("Back")
-		.save(&staging.join(CONFIG_FILENAME))
-		.await
-		.unwrap();
-	fs::write(staging.join("library.db"), "rows").unwrap();
 	let (path, _lock) = create(dir.path(), "Back").await.unwrap();
-	move_in(&path, &staging).await.unwrap();
-	assert_eq!(
-		names(&path),
-		[LOCK_FILENAME, "library.db", CONFIG_FILENAME, "previews"]
-	);
+	config("Back").save(&path.join("restored")).await.unwrap();
+	fs::write(path.join("library.db"), "rows").unwrap();
+	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+	publish_file(&path, "restored").await.unwrap();
+	assert_eq!(names(&path), [LOCK_FILENAME, "library.db", CONFIG_FILENAME]);
 	assert!(LibraryLock::is_locked(&path));
 
 	// Without a config it is no library, and the folder stays a leftover.
-	let empty = dir.path().join("empty");
-	fs::create_dir(&empty).unwrap();
 	let (path, _lock) = create(dir.path(), "Nothing").await.unwrap();
-	fs::remove_file(path.join(CREATING)).unwrap();
-	move_in(&path, &empty).await.unwrap_err();
+	publish_file(&path, "restored").await.unwrap_err();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
 }
 
@@ -314,4 +304,36 @@ async fn a_library_on_a_mount_point_leaves_an_empty_folder() {
 	let held = lock(&path).await.unwrap();
 	remove_with(&path, held, |_| Err(io::ErrorKind::PermissionDenied.into())).unwrap_err();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
+}
+
+#[tokio::test]
+async fn a_copy_that_goes_on_changes_the_contents() {
+	let (_dir, path) = folder_with(&[CONFIG_FILENAME, "sidecars/a/b"]);
+	let mut before = contents(&path).await.unwrap();
+	assert_eq!(contents(&path).await.unwrap(), before);
+	// Another daemon asks for the lock.
+	fs::write(path.join(LOCK_FILENAME), "").unwrap();
+	assert_eq!(contents(&path).await.unwrap(), before);
+
+	let deep = path.join("sidecars").join("a");
+	let steps: [&dyn Fn(); 4] = [
+		&|| fs::write(deep.join("c"), "").unwrap(),
+		&|| fs::write(deep.join("c"), "more").unwrap(),
+		&|| fs::create_dir(deep.join("d")).unwrap(),
+		// The same size, as when a tool sets the size first and then writes.
+		&|| {
+			let file = fs::File::options()
+				.write(true)
+				.open(deep.join("c"))
+				.unwrap();
+			file.set_modified(SystemTime::now() + Duration::from_secs(60))
+				.unwrap();
+		},
+	];
+	for step in steps {
+		step();
+		let after = contents(&path).await.unwrap();
+		assert_ne!(after, before);
+		before = after;
+	}
 }

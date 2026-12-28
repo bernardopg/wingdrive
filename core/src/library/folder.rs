@@ -28,7 +28,7 @@ use super::{
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 /// In a library that is not finished. It becomes the `library.json`.
@@ -37,7 +37,7 @@ const CREATING: &str = ".winglibrary.creating";
 const DELETING: &str = ".winglibrary.deleting";
 
 /// In the root folder of an ext4 disk. Only root can delete it, and it belongs to the disk.
-const LOST_AND_FOUND: &str = "lost+found";
+pub(super) const LOST_AND_FOUND: &str = "lost+found";
 
 /// How long a file that cannot be deleted is tried again. A task that is about to end can
 /// still add one, and on Windows a virus scanner can keep one open for a moment.
@@ -81,6 +81,43 @@ pub(super) async fn state(path: &Path) -> io::Result<State> {
 		(false, false, false) => State::Empty,
 		(false, _, true) => State::Library,
 	})
+}
+
+/// How much is in a folder. If it is not the same a moment later, somebody still copies
+/// the library there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Contents {
+	entries: u64,
+	bytes: u64,
+	newest: Option<SystemTime>,
+}
+
+pub(super) async fn contents(path: &Path) -> io::Result<Contents> {
+	let path = path.to_path_buf();
+	tokio::task::spawn_blocking(move || {
+		let mut found = Contents::default();
+		let mut pending = vec![path];
+		while let Some(folder) = pending.pop() {
+			for entry in fs::read_dir(folder)? {
+				let entry = entry?;
+				// Others take the lock for a moment to see whether it is free.
+				if entry.file_name() == LOCK_FILENAME {
+					continue;
+				}
+				let metadata = entry.metadata()?;
+				found.entries += 1;
+				found.newest = found.newest.max(metadata.modified().ok());
+				if metadata.is_dir() {
+					pending.push(entry.path());
+				} else {
+					found.bytes += metadata.len();
+				}
+			}
+		}
+		Ok(found)
+	})
+	.await
+	.map_err(io::Error::other)?
 }
 
 /// Takes the library lock, which can wait for the server of a network filesystem.
@@ -143,19 +180,10 @@ pub(super) async fn publish(path: &Path, config: &LibraryConfig) -> Result<()> {
 	finish(path).await
 }
 
-/// Fills a new folder with the complete library in `staging`, which is on the same
-/// filesystem, and publishes it.
-pub(super) async fn move_in(path: &Path, staging: &Path) -> Result<()> {
-	let mut entries = tokio::fs::read_dir(staging).await?;
-	while let Some(entry) = entries.next_entry().await? {
-		let name = entry.file_name();
-		let to = if name == CONFIG_FILENAME {
-			path.join(CREATING)
-		} else {
-			path.join(name)
-		};
-		tokio::fs::rename(entry.path(), to).await?;
-	}
+/// Like `publish`, with a config that is already written, under a name of its own in the
+/// folder.
+pub(super) async fn publish_file(path: &Path, config: &str) -> Result<()> {
+	tokio::fs::rename(path.join(config), path.join(CREATING)).await?;
 	finish(path).await
 }
 
@@ -283,7 +311,7 @@ fn ignore_missing(removed: io::Result<()>) -> io::Result<()> {
 
 /// A folder where a disk is mounted cannot be deleted. Without its files it is not a
 /// library any more, so it can stay.
-fn unless_gone_or_mounted(removed: io::Result<()>) -> io::Result<()> {
+pub(super) fn unless_gone_or_mounted(removed: io::Result<()>) -> io::Result<()> {
 	match ignore_missing(removed) {
 		Err(e) if e.kind() == io::ErrorKind::ResourceBusy => Ok(()),
 		removed => removed,
@@ -291,7 +319,7 @@ fn unless_gone_or_mounted(removed: io::Result<()>) -> io::Result<()> {
 }
 
 fn remove_contents(path: &Path) -> io::Result<()> {
-	for entry in contents(path)? {
+	for entry in leftovers(path)? {
 		let path = entry.path();
 		let removed = if entry.file_type()?.is_dir() {
 			fs::remove_dir_all(&path)
@@ -301,7 +329,7 @@ fn remove_contents(path: &Path) -> io::Result<()> {
 		};
 		ignore_missing(removed)?;
 	}
-	if contents(path)?.is_empty() {
+	if leftovers(path)?.is_empty() {
 		Ok(())
 	} else {
 		Err(io::ErrorKind::DirectoryNotEmpty.into())
@@ -309,7 +337,7 @@ fn remove_contents(path: &Path) -> io::Result<()> {
 }
 
 /// Everything except the files that keep others out until the end, and what is of the disk.
-fn contents(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
+fn leftovers(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
 	let mut found = Vec::new();
 	let entries = match fs::read_dir(path) {
 		Ok(entries) => entries,

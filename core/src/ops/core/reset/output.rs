@@ -7,4 +7,7 @@ pub struct ResetDataOutput {
 	pub success: bool,
 	/// Message describing the result
 	pub message: String,
+	/// Names of the libraries that another WingDrive has open. They were not deleted
+	#[serde(default)]
+	pub kept_libraries: Vec<String>,
 }
