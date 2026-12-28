@@ -667,3 +667,71 @@ async fn nothing_works_on_a_library_that_is_gone() -> TestResult {
 	core.shutdown().await?;
 	Ok(())
 }
+
+/// Somebody keeps a library on another disk and has only a link to it in the libraries
+/// folder. The files on that disk are not part of what the deletion removes.
+#[cfg(unix)]
+#[tokio::test]
+async fn deleting_a_linked_library_keeps_the_files_behind_the_link() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	core.libraries.stop_watching().await?;
+	let library = create(&core, "Linked").await?;
+	let (id, link) = (library.id(), library.path().to_path_buf());
+	drop(library);
+	core.libraries.close_library(id).await?;
+	let target = temp.path().join("other disk");
+	std::fs::rename(&link, &target)?;
+	std::fs::write(target.join("sidecars").join("kept"), "mine")?;
+	std::os::unix::fs::symlink(&target, &link)?;
+	let files = |folder: &Path| -> Vec<_> {
+		let mut names: Vec<_> = std::fs::read_dir(folder)
+			.unwrap()
+			.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+			.collect();
+		names.sort();
+		names
+	};
+	let before = files(&target);
+
+	let mut events = core.events.subscribe();
+	core.libraries
+		.open_library(&link, core.context.clone())
+		.await?;
+	core.libraries.delete_library(id, true).await?;
+	let deleted_data = next_event(&mut events, |event| match event {
+		Event::LibraryDeleted {
+			id: deleted,
+			deleted_data,
+			..
+		} if deleted == id => Some(deleted_data),
+		_ => None,
+	})
+	.await;
+	assert!(deleted_data);
+	assert!(std::fs::symlink_metadata(&link).is_err(), "the link stays");
+	assert_eq!(files(&target), before);
+	assert_eq!(
+		std::fs::read(target.join("sidecars").join("kept"))?,
+		b"mine"
+	);
+
+	// Nothing is left for the next start, and the library opens at its own place.
+	let shown = core.libraries.scan_for_libraries().await?;
+	assert!(shown.iter().all(|library| library.config.id != id));
+	core.libraries.load_all(core.context.clone()).await?;
+	assert!(core.libraries.get_library(id).await.is_none());
+	while let Ok(event) = events.try_recv() {
+		assert!(
+			!matches!(event, Event::LibraryLoadFailed { .. }),
+			"{event:?}"
+		);
+	}
+	let kept = target.with_extension("winglibrary");
+	std::fs::rename(&target, &kept)?;
+	core.libraries
+		.open_library(&kept, core.context.clone())
+		.await?;
+	core.shutdown().await?;
+	Ok(())
+}
