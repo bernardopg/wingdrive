@@ -6,9 +6,12 @@
 //! device may learn does matter: records name devices, so they go only to
 //! devices with access, and everybody else gets the same short answer.
 //!
+//! Large sets travel in parts. The records that end something go first, so that
+//! somebody who signs a lot does not delay a revocation.
+//!
 //! A version without this message closes the stream. Nothing else depends on it.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -43,6 +46,9 @@ pub enum AccessMessage {
 		root: Option<String>,
 		records: Vec<String>,
 		lacks: Vec<RecordId>,
+		/// There are more records than fit. Another offer gets the next ones.
+		#[serde(default)]
+		more: bool,
 	},
 	Records {
 		library_id: Uuid,
@@ -65,12 +71,40 @@ fn read(records: Vec<String>) -> Vec<Record> {
 		.collect()
 }
 
-fn texts(records: &[Record], wanted: impl Fn(&RecordId) -> bool) -> Vec<String> {
-	records
-		.iter()
-		.filter(|record| wanted(&record.digest()))
-		.map(Record::text)
-		.collect()
+/// Largest message about access. It holds one part of the records and the digests
+/// of 80,000, which is ten keys that signed all they can.
+pub(super) const MAX_ACCESS: usize = 12 * 1024 * 1024;
+
+/// Text of records in one message. As JSON it takes at most twice as much, which
+/// leaves room for the digests below [`MAX_ACCESS`].
+const PART: usize = 2 * 1024 * 1024;
+
+/// Offers to one device in a row. Each one moves at least one part.
+const MAX_PARTS: usize = 64;
+
+/// The wanted records in parts of about [`PART`] bytes, without an empty one.
+fn parts(
+	library: Uuid,
+	records: &[Record],
+	wanted: impl Fn(&RecordId) -> bool,
+) -> Vec<Vec<String>> {
+	let mut wanted: Vec<_> = records.iter().filter(|r| wanted(&r.digest())).collect();
+	wanted.sort_by_key(|record| !record.ends_something(library));
+	let mut parts: Vec<Vec<String>> = Vec::new();
+	let mut size = PART;
+	for record in wanted {
+		let text = record.text();
+		size += text.len();
+		if size > PART {
+			size = text.len();
+			parts.push(Vec::new());
+		}
+		parts
+			.last_mut()
+			.expect("the first record opens a part")
+			.push(text);
+	}
+	parts
 }
 
 /// Answers a message about access from a paired device.
@@ -111,11 +145,14 @@ pub async fn answer(
 	}
 	meet(context, &library, who);
 	let (root, records) = context.access.records(library_id).await?;
-	let known: Vec<_> = records.iter().map(Record::digest).collect();
+	let known: HashSet<_> = records.iter().map(Record::digest).collect();
+	let have: HashSet<_> = have.into_iter().collect();
+	let mut parts = parts(library_id, &records, |digest| !have.contains(digest)).into_iter();
 	Ok(AccessMessage::Answer {
 		root: root.map(|root| root.text()),
-		records: texts(&records, |digest| !have.contains(digest)),
+		records: parts.next().unwrap_or_default(),
 		lacks: have.into_iter().filter(|d| !known.contains(d)).collect(),
+		more: parts.next().is_some(),
 	})
 }
 
@@ -132,12 +169,39 @@ async fn learn(
 	Ok(())
 }
 
-/// Compares the records of a library with one device.
+/// Compares the records of a library with one device, until each has seen all
+/// records of the other one.
 pub async fn exchange(
 	context: &Arc<CoreContext>,
 	library: &Arc<Library>,
 	who: &PairedPeer,
 ) -> Result<()> {
+	let mut seen = HashSet::new();
+	for _ in 0..MAX_PARTS {
+		match exchange_part(context, library, who, &mut seen).await? {
+			None => return Ok(()),
+			Some(More(true)) => {}
+			Some(More(false)) => break,
+		}
+	}
+	meet(context, library, who);
+	Ok(())
+}
+
+/// Whether another offer gets more records.
+struct More(bool);
+
+/// Sends one offer with what follows from the answer. `None` when the two devices
+/// do not use the library together.
+///
+/// `seen` has what came before. A record that found no place here would
+/// otherwise come again, and hold up the ones behind it.
+async fn exchange_part(
+	context: &Arc<CoreContext>,
+	library: &Arc<Library>,
+	who: &PairedPeer,
+	seen: &mut HashSet<RecordId>,
+) -> Result<Option<More>> {
 	let id = library.id();
 	let gate = library.sharing_gate();
 	// To a device from which this library came, also before its manager is known.
@@ -146,14 +210,16 @@ pub async fn exchange(
 		.await
 		.is_err()
 	{
-		return Ok(());
+		return Ok(None);
 	}
 	let (root, records) = context.access.records(id).await?;
 	let had_root = root.is_some();
+	let mut have = seen.clone();
+	have.extend(records.iter().map(Record::digest));
 	let offer = AccessMessage::Offer {
 		library_id: id,
 		root: root.map(|root| root.text()),
-		have: records.iter().map(Record::digest).collect(),
+		have: have.into_iter().collect(),
 	};
 	let answer = send(context, who, offer).await;
 	if answer.is_err() && had_root {
@@ -165,38 +231,48 @@ pub async fn exchange(
 			root,
 			records: new,
 			lacks,
+			more,
 		} => {
 			let root = root.and_then(|text| Record::read(&text));
 			if !context.access.meet(library, who, root).await? {
-				return Ok(());
+				return Ok(None);
 			}
-			learn(context, library, who, read(new)).await?;
-			if !lacks.is_empty() {
-				let records = texts(&records, |digest| lacks.contains(digest));
-				let message = AccessMessage::Records {
-					library_id: id,
-					records,
-				};
-				send(context, who, message).await?;
-			}
+			let new = read(new);
+			seen.extend(new.iter().map(Record::digest));
+			learn(context, library, who, new).await?;
+			let lacks: HashSet<_> = lacks.into_iter().collect();
+			send_records(context, library, who, &records, |d| lacks.contains(d)).await?;
 			if !had_root {
 				changed(context, library);
 			}
-			meet(context, library, who);
-			Ok(())
+			Ok(Some(More(more)))
 		}
 		// The other device may not know yet that this one has access. The grant is
 		// among the records.
 		_ if had_root => {
 			context.access.set_met(who, id, false);
-			let message = AccessMessage::Records {
-				library_id: id,
-				records: texts(&records, |_| true),
-			};
-			send(context, who, message).await.map(|_| ())
+			send_records(context, library, who, &records, |_| true).await?;
+			Ok(None)
 		}
-		_ => Ok(()),
+		_ => Ok(None),
 	}
+}
+
+async fn send_records(
+	context: &CoreContext,
+	library: &Library,
+	who: &PairedPeer,
+	records: &[Record],
+	wanted: impl Fn(&RecordId) -> bool,
+) -> Result<()> {
+	for records in parts(library.id(), records, wanted) {
+		let message = AccessMessage::Records {
+			library_id: library.id(),
+			records,
+		};
+		send(context, who, message).await?;
+	}
+	Ok(())
 }
 
 async fn send(
@@ -238,7 +314,8 @@ async fn connected_peers(context: &CoreContext) -> Vec<PairedPeer> {
 ///
 /// The first time under these grants it fetches everything. Until then each
 /// side refused the changes of the other one, and a catch-up that asks only for
-/// newer ones would skip them.
+/// newer ones would skip them. Later it asks for what is newer: the library may
+/// have been closed or not shared since the devices connected.
 fn meet(context: &Arc<CoreContext>, library: &Arc<Library>, who: &PairedPeer) {
 	let (context, library, who) = (context.clone(), library.clone(), who.clone());
 	tokio::spawn(async move {
@@ -253,7 +330,13 @@ fn meet(context: &Arc<CoreContext>, library: &Arc<Library>, who: &PairedPeer) {
 			return;
 		}
 		let fetched = async {
-			if !context.access.has_fetched(&who, library.id()).await? {
+			if context.access.has_fetched(&who, library.id()).await? {
+				let peer_sync = sync.peer_sync();
+				return peer_sync
+					.exchange_watermarks_and_catchup(who.device_id)
+					.await;
+			}
+			{
 				// A viewer sends nothing. When it becomes an editor, that is another
 				// grant, and this runs again.
 				if role >= Role::Editor {
@@ -266,7 +349,7 @@ fn meet(context: &Arc<CoreContext>, library: &Arc<Library>, who: &PairedPeer) {
 		let fetched = fetched.await;
 		context.access.set_fetching(&who, library.id(), false);
 		if let Err(error) = fetched {
-			tracing::debug!(device_id = %who.device_id, %error, "Could not fetch the earlier changes of a device; the next connection tries again");
+			tracing::debug!(device_id = %who.device_id, %error, "Could not fetch the earlier changes of a device; the next comparison tries again");
 		}
 	});
 }
@@ -277,11 +360,14 @@ pub(crate) fn tell_ended(context: &Arc<CoreContext>, library: Uuid, who: &Paired
 	tokio::spawn(async move {
 		let told = async {
 			let records = context.access.revocations_of(&who, library).await?;
-			let message = AccessMessage::Records {
-				library_id: library,
-				records: texts(&records, |_| true),
-			};
-			send(&context, &who, message).await
+			for records in parts(library, &records, |_| true) {
+				let message = AccessMessage::Records {
+					library_id: library,
+					records,
+				};
+				send(&context, &who, message).await?;
+			}
+			Result::Ok(())
 		};
 		if let Err(error) = told.await {
 			tracing::debug!(device_id = %who.device_id, %error, "A device was not told that its access ended");
@@ -289,7 +375,10 @@ pub(crate) fn tell_ended(context: &Arc<CoreContext>, library: Uuid, who: &Paired
 	});
 }
 
-/// Tells the connected devices about a change.
+/// Compares the records of a library with the connected devices, because they
+/// changed or because the library can be used only now. A device that connected
+/// earlier has not met it, and without this both stay silent until they connect
+/// again.
 pub fn changed(context: &Arc<CoreContext>, library: &Arc<Library>) {
 	let (context, library) = (context.clone(), library.clone());
 	tokio::spawn(async move {
@@ -327,5 +416,60 @@ pub async fn greet(context: &Arc<CoreContext>, device_id: Uuid) {
 		if let Err(error) = exchange(context, &library, &peer).await {
 			tracing::debug!(%device_id, %error, "Access records were not compared");
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::library::access::record::{Key, Statement, Subject};
+
+	const LIBRARY: Uuid = Uuid::from_u128(5);
+
+	fn grant(name: String) -> Record {
+		let base = Record::read(r#"{"version":7}"#).unwrap().id();
+		let statement = Statement::Grant {
+			base,
+			subject: Subject::Device(Key::ed25519(&[1; 32])),
+			resource: crate::library::access::record::Resource::Library,
+			role: Role::Viewer,
+			name,
+			despite: Vec::new(),
+		};
+		Record::new(LIBRARY, statement)
+	}
+
+	#[test]
+	fn a_large_set_goes_in_parts_that_fit_and_what_ends_access_goes_first() {
+		// Quotes and backslashes take the most room in JSON.
+		let mut records: Vec<_> = (0..45).map(|_| grant("\"\\".repeat(12_000))).collect();
+		let base = records[0].id();
+		let revoke = |grant: &Record| {
+			let grant = grant.id();
+			Record::new(LIBRARY, Statement::Revoke { base, grant })
+		};
+		let revocations: Vec<_> = records[..3].iter().map(revoke).collect();
+		records.extend(revocations.iter().cloned());
+		let parts = parts(LIBRARY, &records, |_| true);
+		assert!(parts.len() > 1, "{} parts", parts.len());
+		let texts = |records: &[Record]| records.iter().map(Record::text).collect::<HashSet<_>>();
+		let first: HashSet<_> = parts[0][..3].iter().cloned().collect();
+		assert_eq!(first, texts(&revocations));
+		let all: Vec<_> = parts.concat();
+		assert_eq!(all.len(), records.len());
+		assert_eq!(all.into_iter().collect::<HashSet<_>>(), texts(&records));
+		// With the digests of ten keys that signed all they can.
+		let lacks = vec![base; 80_000];
+		for records in parts {
+			let message = AccessMessage::Answer {
+				root: None,
+				records,
+				lacks: lacks.clone(),
+				more: true,
+			};
+			let size = serde_json::to_vec(&message).unwrap().len();
+			assert!(size < MAX_ACCESS, "{size} bytes");
+		}
+		assert!(super::parts(LIBRARY, &records, |_| false).is_empty());
 	}
 }

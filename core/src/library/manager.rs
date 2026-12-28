@@ -811,6 +811,9 @@ impl LibraryManager {
 			path: path.to_path_buf(),
 		});
 
+		// Devices that connected before the library was open asked for it in vain.
+		crate::service::network::protocol::access::changed(&context, &library);
+
 		crate::ops::sync::mirror::start(&library).await;
 		let _ = library.recovery.library.set(Arc::downgrade(&library));
 		if let Err(error) = crate::service::Service::start(&library.recovery).await {

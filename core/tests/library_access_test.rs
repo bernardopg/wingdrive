@@ -25,7 +25,7 @@ use wing_core::{
 	config::{app_config::NetworkTransport, AppConfig},
 	domain::addressing::WingPath,
 	infra::daemon::rpc::RpcServer,
-	library::Library,
+	library::{access::record::Record, Library},
 	service::network::{
 		core::{FILE_TRANSFER_ALPN, MESSAGING_ALPN, SYNC_ALPN},
 		protocol::{
@@ -899,6 +899,162 @@ async fn sharing_owner_process() {
 	publish("end.json", &true);
 }
 
+/// The devices that a library syncs with, on both sides.
+async fn partners(core: &Arc<Core>, library: Uuid) -> [Vec<String>; 2] {
+	let method = "query:sync.partners";
+	let here = rpc(core, Some(library), method, json!({})).await;
+	let there = visitor_rpc(Some(library), method, json!({})).await;
+	[here, there].map(|found| {
+		let Ok(found) = found else { return Vec::new() };
+		let partners = found["partners"].as_array().unwrap();
+		let names = partners.iter().map(|p| p["device_name"].as_str().unwrap());
+		names.map(str::to_string).collect()
+	})
+}
+
+/// A library may start to share long after two devices connected. Each of the
+/// three ways here has to reach the other device without a new connection.
+#[tokio::test]
+#[ignore = "runs in a process of its own, started by the test below"]
+async fn late_owner_process() {
+	let core = start("owner").await;
+	let networking = core.networking().unwrap();
+	let (code, _) = networking.start_pairing_as_initiator(false).await.unwrap();
+	publish("code.json", &code);
+	let (visitor, _) = paired_with(&core, "visitor").await;
+	let own = core.device.device_id().unwrap();
+	let choose = |core: &Arc<Core>, choice: serde_json::Value| {
+		let payload = json!({ "device_id": visitor, "choice": choice });
+		let core = core.clone();
+		async move {
+			rpc(&core, None, "action:access.set_device.input", payload)
+				.await
+				.unwrap()
+		}
+	};
+	let mut ids = Vec::new();
+	for name in ["Vetoed", "Off", "Closed"] {
+		let context = core.context.clone();
+		let library = core.libraries.create_library(name, None, context).await;
+		let library = library.unwrap();
+		let id = library.id();
+		let payload = json!({
+			"localDeviceId": own,
+			"remoteDeviceId": visitor,
+			"localLibraryId": id,
+			"remoteLibraryId": null,
+			"action": { "type": "shareLocalLibrary", "libraryName": name },
+			"leaderDeviceId": own,
+		});
+		let shared = rpc(&core, None, "action:network.sync_setup.input", payload).await;
+		assert_eq!(shared.unwrap()["success"], true);
+		let everybody = json!({ "library_id": id, "role": "editor" });
+		let method = "action:access.set_every_paired_device.input";
+		rpc(&core, None, method, everybody).await.unwrap();
+		until(name, || async {
+			(partners(&core, id).await == [["visitor"], ["owner"]]).then_some(())
+		})
+		.await;
+		ids.push(id);
+	}
+	let [vetoed, off, closed] = ids[..] else {
+		unreachable!()
+	};
+
+	// Everything closes, and both devices connect again only after that.
+	choose(&core, json!({ "type": "nothing" })).await;
+	let policy = |policy: &str| (Some(off), json!({ "policy": policy }));
+	let set_sharing = "action:libraries.set_sharing.input";
+	let (library, payload) = policy("off");
+	rpc(&core, library, set_sharing, payload).await.unwrap();
+	let folder = core.libraries.get_library(closed).await.unwrap();
+	let folder = folder.path().to_path_buf();
+	core.shutdown().await.unwrap();
+	drop(core);
+	let elsewhere = shared().join("Closed.winglibrary");
+	std::fs::rename(&folder, &elsewhere).unwrap();
+	let core = start("owner").await;
+	assert!(core.libraries.get_library(closed).await.is_none());
+	// Both greet each other when they connect. That is over when nobody asks any
+	// more, and then nothing but the three changes below can start sync.
+	let registry = core.networking().unwrap().device_registry();
+	until("the devices to connect", || async {
+		registry.read().await.is_connected(visitor).then_some(())
+	})
+	.await;
+	let access = &core.context.access;
+	until("the greeting to end", || async {
+		let before = access.times_asked();
+		tokio::time::sleep(Duration::from_secs(2)).await;
+		(before > 0 && access.times_asked() == before).then_some(())
+	})
+	.await;
+	for id in &ids {
+		until("the visitor to ask in vain", || async {
+			partners(&core, *id).await[1].is_empty().then_some(())
+		})
+		.await;
+		let tag = json!({ "canonical_name": "from the visitor", "aliases": [] });
+		visitor_rpc(Some(*id), "action:tags.create.input", tag)
+			.await
+			.unwrap();
+	}
+	create_tag(&core, vetoed, "from the owner").await;
+	create_tag(&core, off, "from the owner").await;
+
+	let mut silent = Vec::new();
+	let mut check = async |name: &str, id: Uuid| {
+		let library = core.libraries.get_library(id).await.unwrap();
+		let open = async {
+			let both = async || partners(&core, id).await == [["visitor"], ["owner"]];
+			while !both().await {
+				tokio::time::sleep(Duration::from_millis(100)).await;
+			}
+			while !has_tag(&library, "from the visitor").await {
+				tokio::time::sleep(Duration::from_millis(100)).await;
+			}
+			while id != closed && !visitor_has_tag(id, "from the owner").await {
+				tokio::time::sleep(Duration::from_millis(100)).await;
+			}
+		};
+		if tokio::time::timeout(LIMIT / 2, open).await.is_err() {
+			silent.push(name.to_string());
+		}
+	};
+	// The choice of this device changes, and no record does.
+	let nobody = json!({ "type": "libraries", "libraries": [] });
+	choose(&core, nobody).await;
+	check("the veto ends", vetoed).await;
+	// The policy of the library changes.
+	let (library, payload) = policy("paired_devices");
+	rpc(&core, library, set_sharing, payload).await.unwrap();
+	check("the policy shares again", off).await;
+	// The library opens.
+	let context = core.context.clone();
+	core.libraries
+		.open_library(&elsewhere, context)
+		.await
+		.unwrap();
+	check("the library opens", closed).await;
+	assert!(silent.is_empty(), "no sync after: {silent:?}");
+
+	// More records than fit in one message, as from a later version.
+	let library = core.libraries.get_library(closed).await.unwrap();
+	let who = core.networking().unwrap().device_registry();
+	let who = who.read().await.paired_peer(visitor).unwrap();
+	let long = "x".repeat(100_000);
+	let later: Vec<_> = (0..40)
+		.map(|number| format!(r#"{{"version":7,"number":{number},"text":"{long}"}}"#))
+		.filter_map(|text| Record::read(&text))
+		.collect();
+	assert_eq!(later.len(), 40);
+	assert!(access.take(&library, &who, later.clone()).await.unwrap());
+	wing_core::service::network::protocol::access::changed(&core.context, &library);
+	publish("records-of.json", &(closed, later.len()));
+	let _: bool = receive("records-there.json").await;
+	publish("end.json", &true);
+}
+
 #[tokio::test]
 #[ignore = "runs in a process of its own, started by the test below"]
 async fn sharing_visitor_process() {
@@ -937,6 +1093,34 @@ async fn chosen_visitor_process() {
 	let (_, owner) = paired_with(&core, "owner").await;
 	let wire = Wire { networking, owner };
 	serve(&core, &wire).await;
+}
+
+#[tokio::test]
+#[ignore = "runs in a process of its own, started by the test below"]
+async fn late_visitor_process() {
+	let core = start("visitor").await;
+	let networking = core.networking().unwrap();
+	let code: String = receive("code.json").await;
+	networking
+		.start_pairing_as_joiner(&code, false)
+		.await
+		.unwrap();
+	let (_, owner) = paired_with(&core, "owner").await;
+	let wire = Wire { networking, owner };
+	let count = async {
+		while !shared().join("records-of.json").exists() {
+			tokio::time::sleep(Duration::from_millis(100)).await;
+		}
+		let (library, expected): (Uuid, usize) = receive("records-of.json").await;
+		until("the records of a later version", || async {
+			let (_, records) = core.context.access.records(library).await.unwrap();
+			let unknown = records.iter().filter(|r| r.statement(library).is_none());
+			(unknown.count() == expected).then_some(())
+		})
+		.await;
+		publish("records-there.json", &true);
+	};
+	tokio::join!(serve(&core, &wire), count);
 }
 
 /// Does what the owner writes down, until the owner is done.
@@ -985,9 +1169,10 @@ async fn between_two_devices(owner: &str, visitor: &str) {
 		.expect("the owner finds what it expects");
 }
 
-/// Both cases, one after the other: the folder of a case is in the environment.
+/// All cases, one after the other: the folder of a case is in the environment.
 #[tokio::test]
 async fn a_paired_device_gets_only_what_the_owner_chose() {
 	between_two_devices("chosen_owner_process", "chosen_visitor_process").await;
 	between_two_devices("sharing_owner_process", "sharing_visitor_process").await;
+	between_two_devices("late_owner_process", "late_visitor_process").await;
 }
