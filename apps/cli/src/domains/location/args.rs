@@ -316,7 +316,7 @@ mod tests {
 		assert!(!a.is_interactive());
 		assert_eq!(
 			a.build_wing_path().unwrap().as_local_path().unwrap(),
-			std::path::Path::new("folder")
+			std::path::absolute("folder").unwrap()
 		);
 	}
 	#[test]

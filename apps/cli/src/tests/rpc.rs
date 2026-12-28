@@ -881,7 +881,10 @@ async fn index_start_dispatches_to_selected_library() {
 	.await;
 	result.unwrap();
 	assert_eq!(requests[1]["library_id"], LIBRARY);
-	assert_eq!(requests[1]["paths"], json!(["folder"]));
+	assert_eq!(
+		requests[1]["paths"],
+		json!([std::path::absolute("folder").unwrap()])
+	);
 	assert_eq!(requests[1]["persistence"], "Persistent");
 }
 
@@ -1861,7 +1864,10 @@ async fn location_export_forwards_output_and_renders_statistics() {
 	)
 	.await;
 	result.unwrap();
-	assert_eq!(req[1]["export_path"], "fixture.sql");
+	assert_eq!(
+		req[1]["export_path"],
+		json!(std::path::absolute("fixture.sql").unwrap())
+	);
 }
 
 #[tokio::test]

@@ -17,7 +17,7 @@ macro_rules! case {
 				args.push("--skip-existing");
 			}
 			let input: LocationImportInput = Cli::try_parse_from(args).unwrap().args.into();
-			assert_eq!(input.import_path, PathBuf::from($path));
+			assert_eq!(input.import_path, std::path::absolute($path).unwrap());
 			assert_eq!(input.new_name.as_deref(), $new_name);
 			assert_eq!(input.skip_existing, $skip);
 		}
