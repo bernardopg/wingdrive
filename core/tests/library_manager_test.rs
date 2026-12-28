@@ -10,6 +10,7 @@ use uuid::Uuid;
 use wing_core::{
 	infra::{db::entities, event::Event},
 	library::{Library, LibraryError, LibraryLock},
+	ops::indexing::{handlers::LocationMeta, rules::RuleToggles},
 	Core,
 };
 
@@ -599,4 +600,70 @@ async fn a_creation_that_fails_leaves_no_folder() -> TestResult {
 		}
 	}
 	panic!("the creation was always faster");
+}
+
+/// The statistics, the folder watcher and the readable copies end with the library,
+/// whether it is closed, deleted or only taken off the list.
+#[tokio::test]
+async fn nothing_works_on_a_library_that_is_gone() -> TestResult {
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let watcher = &core.services.fs_watcher;
+	let folder = temp.path().join("files");
+	std::fs::create_dir(&folder)?;
+	let password = serde_json::from_value(serde_json::json!("the password"))?;
+	for way in ["closed", "taken off the list", "deleted"] {
+		let library = core
+			.libraries
+			.create_library_with_password(way, None, core.context.clone(), Some(&password))
+			.await?;
+		let id = library.id();
+		watcher
+			.watch_location(LocationMeta {
+				id: Uuid::new_v4(),
+				library_id: id,
+				root_path: folder.clone(),
+				rule_toggles: RuleToggles::default(),
+			})
+			.await?;
+		let copies = temp
+			.path()
+			.join("core")
+			.join("cache")
+			.join("protected")
+			.join(id.to_string());
+		std::fs::create_dir_all(copies.join("readable"))?;
+		let held = Arc::downgrade(&library);
+		drop(library);
+		// The service hears of a new library through an event.
+		let started = tokio::time::Instant::now();
+		while held.strong_count() < 2 {
+			assert!(
+				started.elapsed() < Duration::from_secs(60),
+				"nobody but the manager has the library"
+			);
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+
+		match way {
+			"closed" => core.libraries.close_library(id).await?,
+			way => core.libraries.delete_library(id, way == "deleted").await?,
+		}
+		let watched = watcher.watched_locations().await;
+		assert!(
+			watched.iter().all(|location| location.library_id != id),
+			"{way}: its folders are still watched"
+		);
+		assert!(!copies.exists(), "{way}: its readable copies are left");
+		let ended = tokio::time::Instant::now();
+		while held.upgrade().is_some() {
+			assert!(
+				ended.elapsed() < Duration::from_secs(20),
+				"{way}: something still works on it"
+			);
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	}
+	core.shutdown().await?;
+	Ok(())
 }

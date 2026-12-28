@@ -1119,3 +1119,73 @@ async fn a_second_daemon_never_sees_half_of_a_deleted_library() {
 		survivor.terminate();
 	}
 }
+
+/// Reported from a phone: a deleted library failed its statistics every five seconds
+/// until the app was started again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_library_is_not_heard_of_again() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path().canonicalize().unwrap();
+	let daemon = Daemon::start_with(&root, |command| {
+		command.env(
+			"RUST_LOG",
+			"info,wing_core::service::statistics_listener=debug",
+		);
+	});
+	let client = daemon.client();
+	let (_, kept) = client.only_library().await;
+	let deleted = protected_library(&client, &root).await;
+	let recalculated = |library: Uuid, after: usize| {
+		let log = daemon.log();
+		log[after..]
+			.lines()
+			.filter(|line| {
+				line.contains("Triggered periodic") && line.contains(&library.to_string())
+			})
+			.count()
+	};
+	until("the library never had statistics", async || {
+		recalculated(deleted.id, 0) > 0
+	})
+	.await;
+
+	client
+		.call(
+			None,
+			"action:libraries.delete.input",
+			json!({ "library_id": deleted.id, "delete_data": true }),
+		)
+		.await
+		.unwrap();
+	let after = daemon.log().len();
+	// The other library gets its statistics on the same beat, and only while something
+	// changes. Files change in the folder that the deleted one had watched, too.
+	let mut change = 0;
+	until("the other library has no statistics", async || {
+		change += 1;
+		std::fs::write(deleted.folder.join(format!("{change}.txt")), "new").unwrap();
+		client
+			.call(
+				Some(kept),
+				"action:tags.create.input",
+				json!({ "canonical_name": format!("change {change}"), "aliases": [] }),
+			)
+			.await
+			.unwrap();
+		recalculated(kept, after) >= 3
+	})
+	.await;
+
+	let log = daemon.log();
+	assert!(
+		!log.contains("Failed to calculate library statistics"),
+		"the statistics of a closed database"
+	);
+	let heard: Vec<_> = log[after..]
+		.lines()
+		.filter(|line| line.contains(&deleted.id.to_string()))
+		.filter(|line| !line.contains("statistics listener stopped"))
+		.collect();
+	assert!(heard.is_empty(), "{heard:#?}");
+	daemon.terminate();
+}
