@@ -45,8 +45,9 @@ async fn move_locations(
 	old: &str,
 	new: &str,
 ) -> Result<Vec<Uuid>, DbErr> {
-	// The system disk holds the paths of every other disk too, and never moves.
-	if old == new || Path::new(old).parent().is_none() {
+	// The disk at `/` holds the paths of every other disk too, and never moves. A drive of
+	// Windows such as `E:\` holds only its own.
+	if old == new || old == "/" {
 		return Ok(Vec::new());
 	}
 	let mut moved = Vec::new();
@@ -59,14 +60,8 @@ async fn move_locations(
 			continue;
 		};
 		let from = PathResolver::get_directory_path(db, entry_id).await?;
-		let Ok(inside) = Path::new(&from).strip_prefix(old) else {
+		let Some(to) = path_after(&from, old, new) else {
 			continue;
-		};
-		// Joining an empty path would add a separator.
-		let to = if inside.as_os_str().is_empty() {
-			PathBuf::from(new)
-		} else {
-			Path::new(new).join(inside)
 		};
 		if !to.is_dir() || is_same_folder(Path::new(&from), &to) {
 			continue;
@@ -97,6 +92,17 @@ async fn move_locations(
 	Ok(moved)
 }
 
+/// Where `path` is after its disk moved from the mount point `old` to `new`.
+fn path_after(path: &str, old: &str, new: &str) -> Option<PathBuf> {
+	let inside = Path::new(path).strip_prefix(old).ok()?;
+	// Joining an empty path would add a separator.
+	Some(if inside.as_os_str().is_empty() {
+		PathBuf::from(new)
+	} else {
+		Path::new(new).join(inside)
+	})
+}
+
 /// Whether the location is still where it was, because its disk is mounted in two places.
 fn is_same_folder(old: &Path, new: &Path) -> bool {
 	#[cfg(unix)]
@@ -116,6 +122,15 @@ fn is_same_folder(old: &Path, new: &Path) -> bool {
 mod tests {
 	use super::*;
 	use crate::infra::db::Database;
+
+	#[test]
+	#[cfg(windows)]
+	fn a_disk_with_another_drive_letter_takes_its_paths_along() {
+		let after = |path| path_after(path, r"E:\", r"F:\");
+		assert_eq!(after(r"E:\photos\2026"), Some(r"F:\photos\2026".into()));
+		assert_eq!(after(r"E:\"), Some(r"F:\".into()));
+		assert_eq!(after(r"C:\photos"), None);
+	}
 
 	#[tokio::test]
 	async fn locations_follow_their_disk_and_the_others_stay() {
