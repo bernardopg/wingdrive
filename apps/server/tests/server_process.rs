@@ -224,6 +224,52 @@ fn server_starts_its_own_daemon_in_the_home_folder_and_stops_on_sigterm() {
 	assert!(server.log().contains("Received SIGTERM"));
 }
 
+/// The device ID in `data_dir`, which its daemon reports.
+fn device_id(data_dir: &Path) -> serde_json::Value {
+	let config = std::fs::read(data_dir.join("device.json")).expect("device.json");
+	serde_json::from_slice::<serde_json::Value>(&config).unwrap()["id"].clone()
+}
+
+fn served_device_id(server: &Server) -> serde_json::Value {
+	answer(server.port, "query:core.status", serde_json::Value::Null)["device_info"]["id"].clone()
+}
+
+/// Both names stand for one port up to version 3.20, and the second server served the data of the
+/// first.
+#[test]
+fn servers_of_instances_with_the_same_letters_serve_their_own_data() {
+	let data = tempfile::tempdir().unwrap();
+	let start = |instance: &str| {
+		Server::start_with(false, |command, _| {
+			command.arg("--data-dir").arg(data.path());
+			command.args(["--instance", instance]);
+		})
+	};
+	let number = std::process::id();
+	let names = [format!("dev{number}"), format!("ved{number}")];
+	let servers = names.each_ref().map(|name| start(name));
+	for (name, server) in names.iter().zip(&servers) {
+		let own = device_id(&data.path().join("instances").join(name));
+		assert!(own.is_string());
+		assert_eq!(served_device_id(server), own, "{name}");
+	}
+}
+
+/// The daemon of a folder can be on another port than the one that this server was told.
+#[test]
+fn a_second_server_uses_the_daemon_that_its_folder_has() {
+	let data = tempfile::tempdir().unwrap();
+	let start = || {
+		Server::start_with(false, |command, _| {
+			command.arg("--data-dir").arg(data.path());
+		})
+	};
+	let (first, second) = (start(), start());
+	assert!(first.log().contains("Starting embedded daemon"));
+	assert!(second.log().contains("Daemon already running"));
+	assert_eq!(served_device_id(&second), device_id(data.path()));
+}
+
 #[test]
 fn a_second_interrupt_ends_a_shutdown_held_open_by_an_event_stream() {
 	let mut server = Server::start(true);

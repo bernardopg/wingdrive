@@ -507,6 +507,42 @@ async fn paths_resolve_through_dotted_folders_and_sibling_locations() -> anyhow:
 	harness.shutdown().await
 }
 
+/// Lists show `local://<device>/<path>`, and that address names the same file as the path.
+#[tokio::test]
+async fn an_address_of_this_device_answers_like_its_path() -> anyhow::Result<()> {
+	let harness = IndexingHarnessBuilder::new("path_addresses")
+		.disable_watcher()
+		.build()
+		.await?;
+	let folder = harness.temp_path().join("wt");
+	let notes = write(&folder, "notes.txt", b"hello");
+	harness
+		.add_and_index_location(&folder, "wt", IndexMode::Deep)
+		.await?;
+	let lookup = |path: PathBuf| async { run(&harness, FileByPathQuery::new(path)).await };
+	let address = |slug: &str| PathBuf::from(WingPath::physical(slug.into(), &notes).to_uri());
+	let json = |file: Option<File>| serde_json::to_value(file).unwrap();
+
+	let expected = json(lookup(notes.clone()).await?);
+	assert_eq!(expected["name"], "notes");
+	let own_slug = wing_core::device::get_current_device_slug();
+	let own_id = wing_core::device::get_current_device_id().to_string();
+	for slug in ["local", &own_slug, &own_id] {
+		assert_eq!(json(lookup(address(slug)).await?), expected, "{slug}");
+	}
+
+	// A library gives this device another slug when a member already had the same one.
+	assert!(lookup(address("renamed-here")).await?.is_none());
+	sea_orm::ConnectionTrait::execute_unprepared(
+		harness.library.db().conn(),
+		"UPDATE devices SET slug = 'renamed-here'",
+	)
+	.await?;
+	assert_eq!(json(lookup(address("renamed-here")).await?), expected);
+
+	harness.shutdown().await
+}
+
 #[tokio::test]
 async fn scan_review_is_scoped_to_the_location_and_approved_patterns() -> anyhow::Result<()> {
 	use wing_core::ops::locations::history::{

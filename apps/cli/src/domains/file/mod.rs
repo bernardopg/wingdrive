@@ -470,9 +470,7 @@ async fn get_file_info(
 ) -> Result<Option<wing_core::domain::File>> {
 	use wing_core::ops::files::query::FileByPathQuery;
 
-	// Create the query with the local path
-	let query =
-		FileByPathQuery::new(std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+	let query = FileByPathQuery::new(self::args::plain_path(path.to_path_buf()));
 
 	// Execute the query using the core client
 	let json_response = ctx.core.query(&query, ctx.library_id).await?;

@@ -66,8 +66,9 @@ WINGDRIVE_DEV_INSTANCE=file-operations \
 ./scripts/dev-isolated.sh
 ```
 
-The instance determines the TCP port with the same rule as `wing-daemon`. Do not
-run two launchers with the same instance name at once.
+Each instance has its own TCP port, which its daemon records in the instance's data
+folder. Instances with any two names can run at the same time. Do not run two
+launchers with the same instance name at once.
 
 ## Inspect and remove development state
 
