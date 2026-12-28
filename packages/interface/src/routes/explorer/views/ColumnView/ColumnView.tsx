@@ -43,7 +43,7 @@ export function ColumnView() {
 	const { files: collectionFiles, source } = useExplorerFiles();
 	const isCollectionSource = source !== "directory" && source !== "virtual";
 	const scrollRef = useRef<HTMLDivElement>(null);
-	useTabScroll(scrollRef, Math.max(1, columnStack.length));
+	useTabScroll(scrollRef, true);
 
 	const {
 		selectedFiles,

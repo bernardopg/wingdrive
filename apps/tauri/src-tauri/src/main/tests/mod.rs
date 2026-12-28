@@ -189,7 +189,9 @@ async fn daemon_status_reflects_the_ping_and_state() {
 		Some("http://127.0.0.1:1"),
 		Some("t"),
 	));
-	let status = get_daemon_status(app.state()).await.unwrap();
+	let status = get_daemon_status(app.handle().clone(), app.state())
+		.await
+		.unwrap();
 	assert!(status.is_running);
 	assert_eq!(status.socket_addr, address);
 	assert_eq!(status.server_url.as_deref(), Some("http://127.0.0.1:1"));
@@ -197,7 +199,12 @@ async fn daemon_status_reflects_the_ping_and_state() {
 	assert!(!status.started_by_us);
 
 	let app = app_with_daemon(daemon_state(&closed_address().await, None, None));
-	assert!(!get_daemon_status(app.state()).await.unwrap().is_running);
+	assert!(
+		!get_daemon_status(app.handle().clone(), app.state())
+			.await
+			.unwrap()
+			.is_running
+	);
 }
 
 #[tokio::test]

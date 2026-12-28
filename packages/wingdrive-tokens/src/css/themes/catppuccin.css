@@ -1,5 +1,6 @@
 /* Catppuccin Latte / Mocha. Follows the system light/dark preference. */
 .catppuccin-theme {
+	color-scheme: light;
 	--color-accent: #8839ef;
 	--color-accent-faint: #9a57f1;
 	--color-accent-deep: #7430cb;
@@ -50,6 +51,7 @@
 }
 @media (prefers-color-scheme: dark) {
 	.catppuccin-theme {
+		color-scheme: dark;
 		--color-accent: #957ab5;
 		--color-accent-faint: #a58ec0;
 		--color-accent-deep: #7f689a;

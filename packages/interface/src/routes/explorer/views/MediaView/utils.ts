@@ -1,36 +1,15 @@
 import type { File } from "@wingdrive/ts-client";
+import { uiLocale } from "../../../../i18n";
 
-export function formatDate(
-	date: Date | { from: Date; to: Date },
-	locale = "en-US",
-): string {
-	if (date instanceof Date) {
-		return date.toLocaleDateString(locale, {
-			year: "numeric",
-			month: "long",
-			day: "numeric",
-		});
-	}
-
-	const sameMonth = date.from.getMonth() === date.to.getMonth();
-	const sameYear = date.from.getFullYear() === date.to.getFullYear();
-
-	const fromOptions: Intl.DateTimeFormatOptions = {
-		day: "numeric",
-		...(sameMonth ? {} : { month: "short" }),
-		...(sameYear ? {} : { year: "numeric" }),
-	};
-
-	const toOptions: Intl.DateTimeFormatOptions = {
-		day: "numeric",
-		month: "long",
+/** A day, or the first and the last of several days, in the language of the interface. */
+export function formatDays(one: Date, other: Date): string {
+	const days = new Intl.DateTimeFormat(uiLocale(), {
 		year: "numeric",
-	};
-
-	const fromStr = date.from.toLocaleDateString(locale, fromOptions);
-	const toStr = date.to.toLocaleDateString(locale, toOptions);
-
-	return `${fromStr} - ${toStr}`;
+		month: "long",
+		day: "numeric",
+	});
+	// The view can be sorted either way, and a range reads from the older day.
+	return one <= other ? days.formatRange(one, other) : days.formatRange(other, one);
 }
 
 export function getItemDate(file: File): string | null {

@@ -1,5 +1,6 @@
 import type { CustomTheme } from "@wingdrive/ts-client";
 import type { CSSProperties } from "react";
+import { isDarkColor } from "./derive";
 import { DEFAULT_THEME, THEME_CLASSES, resolveTheme } from "./themes";
 import { cssVariable, THEME_TOKENS, type ThemeColors, type ThemeToken } from "./tokens";
 
@@ -15,9 +16,20 @@ export function findCustom(preference: string, themes: readonly CustomTheme[] = 
 const known = (colors: Record<string, string>) =>
 	Object.entries(colors).filter(([token]) => (THEME_TOKENS as readonly string[]).includes(token)) as [ThemeToken, string][];
 
+/**
+ * The `color-scheme` of a custom theme with its own background. The browser draws scrollbars and native controls
+ * in it. A built-in theme sets it in its style sheet, which a custom one on the same background inherits.
+ */
+const colorScheme = ({ app }: ThemeColors) => app && (isDarkColor(app) ? "dark" : "light");
+
 /** Inline variables that draw a subtree in these colors, over the class of its base theme. */
-export const themeStyle = (colors: ThemeColors) =>
-	Object.fromEntries(known(colors).map(([token, value]) => [cssVariable(token), value])) as CSSProperties;
+export const themeStyle = (colors: ThemeColors) => {
+	const scheme = colorScheme(colors);
+	return {
+		...Object.fromEntries(known(colors).map(([token, value]) => [cssVariable(token), value])),
+		...(scheme && { colorScheme: scheme }),
+	} as CSSProperties;
+};
 
 /** Class that scopes a subtree to the colors of a built-in theme, for previews. */
 export function themePreviewClass(theme: string) {
@@ -37,6 +49,9 @@ export function applyTheme(preference: string, themes: readonly CustomTheme[] = 
 		if (value) style.setProperty(cssVariable(token), value);
 		else style.removeProperty(cssVariable(token));
 	}
+	const scheme = colorScheme(custom?.colors ?? {});
+	if (scheme) style.setProperty("color-scheme", scheme);
+	else style.removeProperty("color-scheme");
 }
 
 /** The colors that a theme gives to an element: `<html>` for the active one, or a preview. */

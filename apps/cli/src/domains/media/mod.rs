@@ -10,7 +10,7 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 
 use crate::context::Context;
-use crate::domains::file::more::resolve_entry;
+use crate::domains::file::{args::plain_path, more::resolve_entry};
 use crate::util::prelude::*;
 
 use wing_core::infra::job::handle::JobReceipt;
@@ -84,11 +84,7 @@ pub struct ThumbnailsArgs {
 impl From<ThumbnailsArgs> for ThumbnailInput {
 	fn from(args: ThumbnailsArgs) -> Self {
 		Self {
-			paths: args
-				.paths
-				.into_iter()
-				.map(|p| std::path::absolute(&p).unwrap_or(p))
-				.collect(),
+			paths: args.paths.into_iter().map(plain_path).collect(),
 			size: args.size,
 			quality: args.quality,
 		}

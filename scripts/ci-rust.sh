@@ -145,6 +145,7 @@ if [ "$(uname -s)" = Linux ]; then
 		job_manager_test
 		library_manager_test
 		daemon_rpc_test
+		daemon_instances_test
 		sync_resilience_test
 		sync_peer_test
 		volume_detection_test
@@ -276,7 +277,7 @@ run_full_tests() {
 		cargo_test "${build_args[@]}"
 	fi
 	# Small crates with their own dependency trees; building them apart costs seconds.
-	cargo test --locked --no-run -p wing-branding
+	cargo test --locked --no-run -p wing-branding -p wing-daemon-address
 	cargo test --locked --no-run -p "$file_opening_crate"
 	cargo test --locked --no-run -p file-clipboard-windows
 
@@ -294,8 +295,8 @@ run_full_tests() {
 	cargo test --locked -p wing-archive --test search_migration_test --test related_records_test \
 		--test delete_source_test
 
-	step "Test branding, key storage and legacy path resolution"
-	cargo test --locked -p wing-branding
+	step "Test branding, daemon addresses, key storage and legacy path resolution"
+	cargo test --locked -p wing-branding -p wing-daemon-address
 	cargo_test --test branding_legacy_paths
 
 	step "Test core and developer tool units"

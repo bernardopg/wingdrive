@@ -208,7 +208,7 @@ const DEFAULT_DAEMON_ADDRESS: &str = "127.0.0.1:6969";
 
 /// Where this app's daemon listens when a daemon of another installation holds
 /// `DEFAULT_DAEMON_ADDRESS`. The list is fixed so the next launch finds a daemon left there.
-/// Named instances use the ports from 6970 up.
+/// Named instances use the ports from 6970 up (`wing-daemon-address`).
 const FALLBACK_DAEMON_ADDRESSES: &[&str] = &["127.0.0.1:6968", "127.0.0.1:6967", "127.0.0.1:6966"];
 
 struct DaemonRuntimeConfig {
@@ -268,15 +268,16 @@ fn daemon_runtime_config_for(
 		validate_instance_name(instance)?;
 	}
 
-	let (data_dir, socket_addr) = match instance.as_deref() {
+	let data_dir = wing_daemon_address::instance_data_dir(&base_data_dir, instance.as_deref());
+	// The daemon of a named instance can take another port; its record tells which.
+	let socket_addr = match instance.as_deref() {
 		Some(instance) => {
-			let port = 6970 + (instance.bytes().map(u16::from).sum::<u16>() % 1000);
-			(
-				base_data_dir.join("instances").join(instance),
-				format!("127.0.0.1:{port}"),
+			format!(
+				"127.0.0.1:{}",
+				wing_daemon_address::preferred_port(instance)
 			)
 		}
-		None => (base_data_dir.clone(), DEFAULT_DAEMON_ADDRESS.to_string()),
+		None => DEFAULT_DAEMON_ADDRESS.to_string(),
 	};
 
 	Ok(DaemonRuntimeConfig {
@@ -1282,11 +1283,23 @@ async fn update_menu_items<R: Runtime>(
 
 /// Get daemon status
 #[tauri::command]
-async fn get_daemon_status(
+async fn get_daemon_status<R: Runtime>(
+	app: AppHandle<R>,
 	state: tauri::State<'_, Arc<RwLock<DaemonState>>>,
 ) -> Result<DaemonStatusResponse, String> {
+	let mut is_running = is_own_daemon_running(&*state.read().await).await;
+	if !is_running {
+		// It can have come back on another port, when somebody took the old one meanwhile.
+		let moved = {
+			let state = state.read().await;
+			own_daemon_address(&state.socket_addr, &state.data_dir).await
+		};
+		if let Some(address) = moved {
+			use_daemon_address(&app, &state, &address).await;
+			is_running = true;
+		}
+	}
 	let daemon_state = state.read().await;
-	let is_running = is_own_daemon_running(&daemon_state).await;
 	let exit = if is_running {
 		None
 	} else {
@@ -1349,12 +1362,18 @@ async fn start_daemon_process<R: Runtime>(
 	let fallbacks = fallback_addresses(instance.as_deref());
 
 	// Check if already running
-	let socket_addr = match locate_daemon(&primary, fallbacks, &data_dir).await {
+	let located = locate_daemon(&primary, fallbacks, instance.as_deref(), &data_dir).await;
+	let socket_addr = match located {
 		DaemonAddress::Running(address) => {
 			use_daemon_address(&app, &state, &address).await;
 			return Err("Daemon is already running".to_string());
 		}
-		DaemonAddress::Free(address) => address,
+		// One that this app started and that hangs is replaced below.
+		DaemonAddress::Starting(address) if state.read().await.daemon_process.is_none() => {
+			use_daemon_address(&app, &state, &address).await;
+			return Err("Daemon is still starting".to_string());
+		}
+		DaemonAddress::Starting(address) | DaemonAddress::Free(address) => address,
 		DaemonAddress::Blocked => return Err(blocked_message(&primary)),
 	};
 
@@ -1367,20 +1386,21 @@ async fn start_daemon_process<R: Runtime>(
 			terminate_daemon(&mut child, &primary);
 		}
 	}
-	use_daemon_address(&app, &state, &socket_addr).await;
 
 	// Emit starting event
 	let _ = app.emit("daemon-starting", ());
 
 	// Start the daemon
 	let base_data_dir = state.read().await.base_data_dir.clone();
-	let child = match start_daemon(&base_data_dir, instance.as_deref(), &socket_addr).await {
-		Ok(child) => child,
+	let started = start_daemon(&base_data_dir, instance.as_deref(), &socket_addr).await;
+	let (child, socket_addr) = match started {
+		Ok(started) => started,
 		Err(error) => {
 			state.write().await.startup_exit = error.exit;
 			return Err(error.into());
 		}
 	};
+	use_daemon_address(&app, &state, &socket_addr).await;
 
 	// Store the process handle
 	let mut daemon_state = state.write().await;
@@ -1896,21 +1916,50 @@ async fn is_own_daemon_running(state: &DaemonState) -> bool {
 	ours
 }
 
+/// Where the daemon of `data_dir` answers now.
+///
+/// Its record names the port. A daemon of version 3.20 or earlier has none and listens at
+/// `expected`, where a daemon of another folder can be too.
+async fn own_daemon_address(expected: &str, data_dir: &Path) -> Option<String> {
+	if let Some(address) = wing_daemon_address::recorded_address(data_dir) {
+		return is_daemon_running(&address).await.then_some(address);
+	}
+	(daemon_owner(expected, data_dir).await == DaemonOwner::Ours).then(|| expected.to_string())
+}
+
 /// Where this app's daemon is, or where it can start.
 #[derive(Debug, PartialEq, Eq)]
 enum DaemonAddress {
 	Running(String),
+	/// It runs and still opens its libraries.
+	Starting(String),
 	Free(String),
 	/// Daemons of other installations hold every address.
 	Blocked,
 }
 
-/// Looks for the daemon of `data_dir` at `primary`. Only when a daemon of another installation
-/// answers there does it look at `fallbacks`.
-async fn locate_daemon(primary: &str, fallbacks: &[&str], data_dir: &Path) -> DaemonAddress {
+/// Looks for the daemon of `data_dir` where its record says, then at `primary`. Only when a
+/// daemon of another installation answers there does it look at `fallbacks`.
+async fn locate_daemon(
+	primary: &str,
+	fallbacks: &[&str],
+	instance: Option<&str>,
+	data_dir: &Path,
+) -> DaemonAddress {
+	if let Some(address) = wing_daemon_address::recorded_address(data_dir) {
+		return if is_daemon_running(&address).await {
+			DaemonAddress::Running(address)
+		} else {
+			DaemonAddress::Starting(address)
+		};
+	}
 	match daemon_owner(primary, data_dir).await {
 		DaemonOwner::Ours => return DaemonAddress::Running(primary.to_string()),
 		DaemonOwner::Nobody => return DaemonAddress::Free(primary.to_string()),
+		// The daemon of a named instance looks for a free port itself.
+		DaemonOwner::Other if instance.is_some() => {
+			return DaemonAddress::Free(primary.to_string())
+		}
 		DaemonOwner::Other => tracing::warn!(
 			socket_addr = primary,
 			?data_dir,
@@ -1933,8 +1982,8 @@ async fn locate_daemon(primary: &str, fallbacks: &[&str], data_dir: &Path) -> Da
 	free.map_or(DaemonAddress::Blocked, DaemonAddress::Free)
 }
 
-/// The addresses an instance may use besides its own. The daemon takes another port only
-/// without an instance name.
+/// The addresses this app may give its daemon besides its own. The daemon of a named instance
+/// finds another port without help.
 fn fallback_addresses(instance: Option<&str>) -> &'static [&'static str] {
 	match instance {
 		None => FALLBACK_DAEMON_ADDRESSES,
@@ -2013,7 +2062,7 @@ fn build_daemon_command(
 	file_opening_linux::use_host_environment(&mut command);
 	command.arg("--data-dir").arg(base_data_dir);
 	if let Some(instance) = instance {
-		// The daemon derives the port from the name.
+		// The daemon chooses the port and records it.
 		command.arg("--instance").arg(instance);
 	} else if let Some((_, port)) = socket_addr.rsplit_once(':') {
 		command.env("WING_DAEMON_PORT", port);
@@ -2226,6 +2275,7 @@ async fn reconnect_to_service_daemon<R: Runtime>(
 	let mut state = daemon_state.write().await;
 	state.started_by_us = false;
 	state.daemon_process = None;
+	let data_dir = state.data_dir.clone();
 	tracing::info!("Updated daemon state: started_by_us = false");
 	drop(state);
 
@@ -2237,8 +2287,10 @@ async fn reconnect_to_service_daemon<R: Runtime>(
 	tracing::info!("Waiting for daemon to become available...");
 	for i in 0..polls {
 		tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-		if is_daemon_running(socket_addr).await {
+		if let Some(address) = own_daemon_address(socket_addr, &data_dir).await {
 			tracing::info!("Daemon is running after {} attempts", i + 1);
+			daemon_state.write().await.use_address(&address);
+			app_state.connection_pool.set_address(&address);
 			break;
 		}
 		if i + 1 == polls {
@@ -2251,12 +2303,12 @@ async fn reconnect_to_service_daemon<R: Runtime>(
 	app_state.connection_pool.ensure_connected(app).await
 }
 
-/// Start the daemon as a background process
+/// Start the daemon as a background process. Returns it with the address it took.
 async fn start_daemon(
 	base_data_dir: &PathBuf,
 	instance: Option<&str>,
 	socket_addr: &str,
-) -> Result<std::process::Child, DaemonStartError> {
+) -> Result<(std::process::Child, String), DaemonStartError> {
 	let daemon_path = find_daemon_binary().map_err(DaemonStartError::new)?;
 	spawn_daemon(
 		&daemon_path,
@@ -2268,15 +2320,17 @@ async fn start_daemon(
 	.await
 }
 
-/// Spawns `daemon_path` and waits up to `timeout` for it to answer a ping.
+/// Spawns `daemon_path` and waits up to `timeout` for it to answer a ping. Returns it with the
+/// address it took, which is `socket_addr` unless a named instance had to look for another one.
 async fn spawn_daemon(
 	daemon_path: &Path,
 	base_data_dir: &PathBuf,
 	instance: Option<&str>,
 	socket_addr: &str,
 	timeout: std::time::Duration,
-) -> Result<std::process::Child, DaemonStartError> {
+) -> Result<(std::process::Child, String), DaemonStartError> {
 	tracing::info!(?daemon_path, ?base_data_dir, ?instance, "Starting daemon");
+	let data_dir = wing_daemon_address::instance_data_dir(base_data_dir, instance);
 
 	let mut child = build_daemon_command(daemon_path, base_data_dir, instance, socket_addr)
 		.stdout(std::process::Stdio::inherit())
@@ -2299,13 +2353,12 @@ async fn spawn_daemon(
 			});
 		}
 		tokio::time::sleep(tokio::time::Duration::from_millis(25)).await;
-		if is_daemon_running(socket_addr).await {
+		if let Some(address) = own_daemon_address(socket_addr, &data_dir).await {
 			tracing::info!(
 				elapsed_ms = started.elapsed().as_millis() as u64,
-				"Daemon ready at {}",
-				socket_addr
+				"Daemon ready at {address}"
 			);
-			return Ok(child);
+			return Ok((child, address));
 		}
 		if !warned && started.elapsed() > std::time::Duration::from_secs(1) {
 			warned = true;
@@ -2328,22 +2381,25 @@ async fn spawn_daemon(
 /// locations. A shorter limit kills a healthy daemon midway.
 const DAEMON_STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Waits up to `timeout` for a daemon this app did not spawn to accept
-/// connections.
-async fn wait_for_daemon_within(socket_addr: &str, timeout: std::time::Duration) -> bool {
+/// Waits up to `timeout` for a daemon of `data_dir` that this app did not spawn to accept
+/// connections. Returns its address.
+async fn wait_for_daemon_within(
+	socket_addr: &str,
+	data_dir: &Path,
+	timeout: std::time::Duration,
+) -> Option<String> {
 	let started = std::time::Instant::now();
 	while started.elapsed() < timeout {
-		if is_daemon_running(socket_addr).await {
+		if let Some(address) = own_daemon_address(socket_addr, data_dir).await {
 			tracing::info!(
 				elapsed_ms = started.elapsed().as_millis() as u64,
-				"Daemon ready at {}",
-				socket_addr
+				"Daemon ready at {address}"
 			);
-			return true;
+			return Some(address);
 		}
 		tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
 	}
-	false
+	None
 }
 
 /// Whether the login service is running a daemon for the default instance.
@@ -2448,6 +2504,48 @@ mod start_daemon_integration_tests {
 			std::thread::sleep(Duration::from_millis(100));
 		}
 		false
+	}
+
+	/// Stops its daemon when a test fails, too.
+	struct Spawned(std::process::Child);
+
+	impl Drop for Spawned {
+		fn drop(&mut self) {
+			let _ = self.0.kill();
+			let _ = self.0.wait();
+		}
+	}
+
+	/// `dev` and `ved` stand for one port, so the second daemon takes another one.
+	#[tokio::test]
+	async fn instances_with_the_same_letters_reach_their_own_daemons() {
+		let daemon_path = workspace_daemon_binary();
+		let base_data_dir = tempfile::tempdir().expect("tempdir");
+		let base = base_data_dir.path().to_path_buf();
+		let number = std::process::id();
+		let mut running = Vec::new();
+		for instance in [format!("dev{number}"), format!("ved{number}")] {
+			let config = daemon_runtime_config_for(base.clone(), Some(instance.clone()))
+				.expect("valid runtime configuration");
+			let (child, address) = spawn_daemon(
+				&daemon_path,
+				&base,
+				Some(&instance),
+				&config.socket_addr,
+				Duration::from_secs(60),
+			)
+			.await
+			.unwrap_or_else(|error| panic!("{instance}: {error}"));
+			running.push((Spawned(child), address, config.data_dir));
+		}
+		for (_, address, data_dir) in &running {
+			let owner = daemon_owner(address, data_dir).await;
+			assert_eq!(owner, DaemonOwner::Ours, "{data_dir:?} at {address}");
+		}
+		assert_ne!(running[0].1, running[1].1);
+		for (child, address, _) in &mut running {
+			terminate_daemon(&mut child.0, address);
+		}
 	}
 
 	#[test]
@@ -3310,29 +3408,42 @@ async fn acquire_daemon(
 ) -> Result<(bool, Option<std::process::Child>), Option<DaemonExit>> {
 	let data_dir = state.read().await.data_dir.clone();
 	let primary = socket_addr;
-	let located = locate_daemon(primary, launch.fallback_addresses, &data_dir).await;
-	let (DaemonAddress::Running(address) | DaemonAddress::Free(address)) = &located else {
-		tracing::error!("{}", blocked_message(primary));
-		return Err(None);
-	};
-	let socket_addr = address.as_str();
-	if socket_addr != primary {
-		state.write().await.use_address(socket_addr);
-	}
-	if matches!(located, DaemonAddress::Running(_)) {
-		tracing::info!(
-			socket_addr,
-			"Daemon already running, connecting to existing instance"
-		);
-		return Ok((false, None));
-	}
-	// The service only listens on the primary address, which is taken when they differ.
-	if socket_addr == primary && (launch.service_active)(instance) {
-		tracing::info!("Daemon service is starting, waiting for it");
-		if !wait_for_daemon_within(socket_addr, launch.startup_timeout).await {
-			tracing::error!("Daemon service did not become available");
+	let located = locate_daemon(primary, launch.fallback_addresses, instance, &data_dir).await;
+	let socket_addr = match &located {
+		DaemonAddress::Blocked => {
+			tracing::error!("{}", blocked_message(primary));
 			return Err(None);
 		}
+		DaemonAddress::Running(address) => {
+			tracing::info!(
+				socket_addr = address,
+				"Daemon already running, connecting to existing instance"
+			);
+			remember_address(state, address).await;
+			return Ok((false, None));
+		}
+		DaemonAddress::Starting(address) => {
+			remember_address(state, address).await;
+			address
+		}
+		DaemonAddress::Free(address) => {
+			// The daemon of a named instance can still take another one.
+			if instance.is_none() {
+				remember_address(state, address).await;
+			}
+			address
+		}
+	};
+	let is_starting = matches!(located, DaemonAddress::Starting(_));
+	// The service only listens on the primary address, which is taken when they differ.
+	if is_starting || (socket_addr == primary && (launch.service_active)(instance)) {
+		tracing::info!("The daemon is starting, waiting for it");
+		let ready = wait_for_daemon_within(socket_addr, &data_dir, launch.startup_timeout).await;
+		let Some(address) = ready else {
+			tracing::error!("The daemon that was starting did not become available");
+			return Err(None);
+		};
+		remember_address(state, &address).await;
 		return Ok((false, None));
 	}
 
@@ -3351,19 +3462,33 @@ async fn acquire_daemon(
 		Err(error) => Err(DaemonStartError::new(error.clone())),
 	};
 	match started {
-		Ok(child) => Ok((true, Some(child))),
+		Ok((child, address)) => {
+			remember_address(state, &address).await;
+			Ok((true, Some(child)))
+		}
 		// A daemon started elsewhere (the CLI, another launch) may
 		// still be opening the library, which makes ours exit on
-		// the library lock. Connect to that one once it is ready.
+		// the data folder's lock. Connect to that one once it is ready.
 		Err(e) => {
 			tracing::warn!("Failed to start daemon: {}; waiting for a running one", e);
 			state.write().await.startup_exit = e.exit;
-			if !wait_for_daemon_within(socket_addr, launch.startup_timeout).await {
+			let ready =
+				wait_for_daemon_within(socket_addr, &data_dir, launch.startup_timeout).await;
+			let Some(address) = ready else {
 				tracing::error!("No daemon became available");
 				return Err(e.exit);
-			}
+			};
+			remember_address(state, &address).await;
 			Ok((false, None))
 		}
+	}
+}
+
+/// Points the app's state at the daemon at `address`.
+async fn remember_address(state: &RwLock<DaemonState>, address: &str) {
+	let mut state = state.write().await;
+	if state.socket_addr != address {
+		state.use_address(address);
 	}
 }
 

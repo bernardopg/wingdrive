@@ -27,6 +27,18 @@ pub fn local_path(path: PathBuf) -> WingPath {
 	WingPath::local(std::path::absolute(&path).unwrap_or(path))
 }
 
+/// `path` for the actions that take a path instead of a WingPath.
+///
+/// `wing location list` prints `local://<this device>/path`, which names the same file as
+/// `/path`. The address of another device stays an address, so that the daemon can say what it
+/// knows about it.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+	match local_path(path.clone()).as_local_path() {
+		Some(local) => local.to_path_buf(),
+		None => path,
+	}
+}
+
 #[derive(Args, Debug, Clone)]
 pub struct FileCopyArgs {
 	/// Source files or directories to copy (one or more)
@@ -265,6 +277,17 @@ mod tests {
 			relative.as_local_path().unwrap(),
 			std::path::absolute("folder/file").unwrap()
 		);
+	}
+
+	#[test]
+	fn both_forms_of_a_path_on_this_device_are_the_same_path() {
+		let file = std::path::absolute("folder/file").unwrap();
+		let address = WingPath::physical("local".into(), &file).to_uri();
+		assert_eq!(plain_path(PathBuf::from("folder/file")), file);
+		assert_eq!(plain_path(PathBuf::from(address)), file);
+
+		let elsewhere = PathBuf::from("local://other-device/folder/file");
+		assert_eq!(plain_path(elsewhere.clone()), elsewhere);
 	}
 
 	#[test]

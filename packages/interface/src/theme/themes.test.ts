@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTRAST_RULES, measureContrast } from "./contrast";
 import { readThemeCss } from "./css";
+import { isDarkColor } from "./derive";
 import { ADAPTIVE_THEMES, BUILT_IN_THEMES, DEFAULT_THEME, THEME_CLASSES } from "./themes";
 import { THEME_TOKENS } from "./tokens";
 
@@ -32,6 +33,14 @@ describe("built-in themes", () => {
 			});
 		}
 	}
+
+	test("scrollbars and native controls get the light or dark look of each background", () => {
+		for (const id of drawn) {
+			const declared = [...css(id).matchAll(/^\t+color-scheme: (\w+);$/gm)].map((match) => match[1]);
+			const drawnAs = Object.values(readThemeCss(css(id), defaults)).map((colors) => (isDarkColor(colors!.app!) ? "dark" : "light"));
+			expect([id, declared]).toEqual([id, drawnAs]);
+		}
+	});
 
 	test("each file is a theme that the interface offers and both apps import", () => {
 		const files = readdirSync(join(root, "packages/wingdrive-tokens/src/css/themes"))
