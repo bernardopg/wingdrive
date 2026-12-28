@@ -18,7 +18,7 @@ Two computers that are never on at the same time, with a file server that cannot
 
 Build it only when people have this case. A server that runs WingDrive solves it already.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 

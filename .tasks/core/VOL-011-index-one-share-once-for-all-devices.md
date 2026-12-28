@@ -16,7 +16,7 @@ last_updated: 2026-12-27
 
 Two computers that add the same network share get two locations, with two entries per file. The entries of a location belong to one device. That fits a disk and not a share.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 

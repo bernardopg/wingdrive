@@ -23,7 +23,7 @@ The same test on NFS 4 is correct in both directions: the second computer is ref
 
 ## Direction
 
-The owner decided on 2026-12-27 that several computers must be able to change one library at the same time, so a refusal alone is not enough. A better lock is not the way either: it would make people wait for each other, and SQLite does not support this use. Each computer keeps its own copy of the library, and the copies synchronize. The files stay on the share. Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+The owner decided on 2026-12-27 that several computers must be able to change one library at the same time, so a refusal alone is not enough. A better lock is not the way either: it would make people wait for each other, and SQLite does not support this use. Each computer keeps its own copy of the library, and the copies synchronize. The files stay on the share. Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 

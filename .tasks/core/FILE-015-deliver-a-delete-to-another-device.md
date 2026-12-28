@@ -18,7 +18,7 @@ A delete of a file on another device is never delivered. The network answers `Un
 
 The receiver does not check which device asks. So SEC-014 has to come first: repaired alone, this would let any paired device delete files.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 

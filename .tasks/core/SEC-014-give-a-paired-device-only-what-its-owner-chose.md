@@ -8,8 +8,8 @@ priority: High
 milestone: M7
 sprint: S10
 tags: [security, network, pairing, sharing]
-related_tasks: [SEC-012, SEC-015, SEC-004, SHARE-002]
-last_updated: 2026-12-27
+related_tasks: [SEC-016, SEC-012, SEC-015, SEC-004, SHARE-002]
+last_updated: 2026-12-28
 ---
 
 ## Description
@@ -18,16 +18,15 @@ Pairing is the permission today. A paired device that is in no library of the ot
 
 This task separates the two: pairing proves which device it is, and a grant says what it may do. It covers whole libraries. Single folders are SEC-015.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 
 - [ ] Write one function that decides about device, action and resource, and call it from every entry of the network: file read, list, write, folders and delete, sync, library discovery and registration, and job activity
-- [ ] Store grants and revocations as signed records that are only added, with final revocations
+- [ ] Store grants and revocations as signed records that are only added, with final revocations. Give them a version, a kind of key and the recovery methods of SEC-016 from the start
 - [ ] Ask at the end of a pairing what the device may see: everything, a choice, or only Wingdrop. Show the same choice on the device page
 - [ ] Add a fast switch per library for every paired device, and `wing access list`, `grant` and `revoke`
 - [ ] Keep the devices that are in a library today as editors, and tell the owner once about paired devices that lose access
-- [ ] Decide how the root of a library is replaced when its device is lost
 
 ## Acceptance Criteria
 
@@ -36,4 +35,5 @@ Design: [Library access and shared editing](../../docs/design/library-access-and
 - [ ] A device that was introduced by another one gets nothing until a manager chooses
 - [ ] With the policy "off" no write from another device arrives
 - [ ] Grants and revocations give the same result in any order, repeated and after a restored backup
+- [ ] Two managers who remove each other leave the access of everybody else as it was
 - [ ] A test lists every entry of the network and fails when one does not ask

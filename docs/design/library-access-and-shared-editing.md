@@ -1,6 +1,6 @@
 # Library access and shared editing
 
-Status: proposed on 2026-12-27, waits for the approval of the author. Tasks: SEC-014, SEC-015, SEC-004, CORE-036, VOL-011, LSYNC-028, LSYNC-029, FILE-014 and FILE-015.
+Status: approved by the author on 2026-12-28, with several ways to recover a library. Tasks: SEC-014, SEC-015, SEC-016, SEC-004, CORE-036, VOL-011, LSYNC-028, LSYNC-029, FILE-014 and FILE-015.
 
 Two questions, one answer each:
 
@@ -84,16 +84,45 @@ Grants must reach all devices of the owner, and a stolen phone must be removable
 
 - Each grant and each revocation is a small record signed with the key of the manager who made it. A device checks the signature and the chain up to the root of the library before it uses the record.
 - Records are only added. A revocation names one grant and is final, whatever its clock says. New access needs a new grant. Public shares already merge this way (SHARE-002), so any order and any repetition give the same result.
-- A grant is valid while its issuer is a manager. Who removes a manager signs the grants of that manager again that should stay.
-- Two managers who remove each other at the same time are both out. The root stays, so the library never becomes unmanageable.
-- Phones are editors by default, not managers.
+- One manager can remove another one, and it works at once, because a lost laptop cannot wait. The removal lists the grants of the removed manager that stay. Grants that are not on the list are void, so a stolen device cannot sign one with an old date.
+- A removal counts even when its signer is removed too. Two managers who remove each other are both out, everybody else keeps the access they had, and nothing can be changed until a recovery. A stolen device can therefore stop changes, and can never keep the library.
+- The recovery methods stand above the managers, see below.
 
 A device that is offline does not know of a revocation until it connects again. Until then it still serves the removed device. The interface shows which devices have not confirmed yet. Every system without a central server has this limit.
+
+### Recovery
+
+Losing every manager must not end a library, and finding one device must not be enough to take it. So there are several independent ways, and the owner chooses which ones to have:
+
+| Way | What it needs | Good for | Risk |
+|---|---|---|---|
+| **Second manager** | Another computer or server that is a manager | The usual case. The other one removes the lost device, and nothing else is needed | Both in the same house |
+| **Phone as manager** | The phone, with fingerprint, face or its code for each change | People who have one computer | A phone is lost more often. Off until the owner turns it on |
+| **Approvals** | A number of chosen devices or people agree, for example 2 of 3: phone, tablet, a relative | A phone that helps and cannot act alone | The chosen ones must be reachable |
+| **Recovery phrase** | 24 words on paper or in a password manager | Everything is lost or stolen | Who finds the words can take over |
+| **Recovery file** | The same kind of secret as a file or a printed QR code, with an optional password | USB stick, safe, password manager | As the phrase |
+| **Security key or passkey** | A hardware key, or a passkey of the system | People who have one. Comes later | Depends on the vendor for synchronized passkeys |
+| **Start again from a copy** | A device that still has the library | The last resort, always there, needs no secret | It is a new library with the same tags, notes and file records. Every other device joins again |
+
+Rules:
+
+- Each way is a set of keys and the number of them that must sign. The phrase is a set of one, and "2 of 3 devices" is a set of three. So there is one check for all of them, and no secret is split into parts.
+- A recovery names the new managers and lists the grants that stay. It starts a new epoch: older records that are not on its list no longer count. This also undoes what a thief signed.
+- One manager can add a way. Removing or replacing one needs that way itself, or two managers. A thief with one device can therefore not cut off the owner.
+- Two recoveries at the same time: the way that stands first in the list wins on every device. The phrase and the file stand first.
+- Every device shows a recovery, with the device, the way and the time. After the phrase or the file was used, the app asks for a new one.
+- A backup of a library contains the records and no secret of a recovery. Whoever finds a backup gets no rights in the running library.
+- The phrase is made on the device, shown once and checked by asking for some of its words. It is never written to a log, an event, a synchronized record or a crash report. The words differ from a pairing code in number, and each field refuses the other kind with a clear message.
+- The library page says how many ways exist, and warns when the loss of one device would leave none.
+
+**Phones.** A phone is an approver by default when the owner turns recovery on for it. The owner can make it a manager. Its key is protected by the hardware of the phone and asks for the owner at each signature. The records carry the kind of key, because the Secure Enclave of an iPhone signs with P-256 and not with the Ed25519 keys that WingDrive uses for connections. Which protection an Android phone gives has to be read from the phone, not assumed.
+
+An example with two computers and two phones: laptop and home server are managers, both phones together can approve, and the phrase is on paper. Losing any one of them costs nothing. Losing both computers is solved by the phones or by the paper.
 
 ### Existing installations
 
 - The devices that are in a library stay in it as editors. Nothing changes for them.
-- The first manager device is named once, by a click on one computer. That creates the root.
+- The first manager device is named once, by a click on one computer. The app then offers a second manager and a recovery phrase.
 - A paired device that is in no library loses the access that it had without anybody choosing it. The app says so once, with a button that opens the choice.
 - An older version on the other side needs no change: it asks, and gets a refusal or a pending request, because the check is on the receiving side.
 
@@ -159,23 +188,25 @@ It needs a condition on each write: the client sends which version it saw (size,
 | Step | Task | Why here |
 |---|---|---|
 | 1 | SEC-014: library access, the pairing question, one check at every entry | Everything else relies on it |
-| 2 | FILE-015: deliver a delete to another device and report its real result | Only after step 1, or any paired device could delete |
-| 3 | FILE-014 and LSYNC-028: no lost content, no lost field | Protects people who already share a library |
-| 4 | CORE-036: offer a local copy instead of opening a library on a share | Removes the case that damages a database |
-| 5 | VOL-008, then VOL-011: one share, one index | Makes case B comfortable |
-| 6 | SEC-015 and SEC-004: folders for guests, accounts in the browser | The example of the father |
-| 7 | LSYNC-029: the mailbox | Only if case C is real |
+| 2 | SEC-016: recovery | Before people rely on managers. The records of step 1 already know the recovery methods |
+| 3 | FILE-015: deliver a delete to another device and report its real result | Only after step 1, or any paired device could delete |
+| 4 | FILE-014 and LSYNC-028: no lost content, no lost field | Protects people who already share a library |
+| 5 | CORE-036: offer a local copy instead of opening a library on a share | Removes the case that damages a database |
+| 6 | VOL-008, then VOL-011: one share, one index | Makes case B comfortable |
+| 7 | SEC-015 and SEC-004: folders for guests, accounts in the browser | The example of the father |
+| 8 | LSYNC-029: the mailbox | Only if case C is real |
 
 ## Proof
 
 - Four cores: owner, second device of the owner, guest with one folder, paired device without a grant. For each entry of the network the test tries each role, and the names of other folders must not appear in any byte that the guest receives.
-- Records of grants and revocations in every order, repeated, and from a restored backup give the same result.
+- Recovery: each way alone after all managers are gone, a thief with one manager device who removes everybody, two recoveries at the same time, and a phrase that was replaced before. The owner ends in control on every device.
+- Records of grants, revocations and recoveries in every order, repeated, and from a restored backup give the same result.
 - Two devices change one library while separated, 1,000 random operations, then connect: the same state on both, and every content that was written still exists.
 - Two computers and a Samba server without WingDrive: a library is created from the share, both change it, and no database file appears on the server.
 - On the real network: a phone gets one folder of the home server, and loses it while a copy runs.
 
 ## Open points
 
-- What replaces the root when its device is lost: a recovery phrase, or a second root that the app asks for.
+- How long the approvers have to answer, and how they are asked while the app is closed on a phone.
 - Whether favorites and notes belong to the library, as today, or to each person. With several people the second is more natural, and it is a change of its own.
 - Encryption on the server for a device that stores a copy but may not read it. Not part of this design.

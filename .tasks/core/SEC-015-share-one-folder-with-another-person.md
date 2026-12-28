@@ -16,7 +16,7 @@ last_updated: 2026-12-27
 
 The owner of a home server gives one folder to another person, who sees nothing else. That person is a guest: the device that has the folder answers each request, and no copy of the library database leaves it. Reuse the folder scope of public shares.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 

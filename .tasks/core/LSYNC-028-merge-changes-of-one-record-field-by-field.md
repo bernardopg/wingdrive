@@ -16,7 +16,7 @@ last_updated: 2026-12-27
 
 The last change of a shared record replaces the whole record. When one person writes a note and another one marks the same file as a favorite before the devices synchronize, one of the two changes is lost.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 

@@ -16,7 +16,7 @@ last_updated: 2026-12-27
 
 When two devices replace the same file at the same time, the second one replaces the work of the first without a word. No write checks that the file is still the version that the user saw.
 
-Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), proposed on 2026-12-27.
+Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
 
 ## Implementation Steps
 
