@@ -1938,7 +1938,7 @@ async fn protect_explains_why_nothing_can_be_copied() {
 #[tokio::test]
 async fn runs_name_the_files_that_are_still_at_risk() {
 	let run = json!({
-		"run_id": RUN, "job_id": TAG, "job_status": "failed", "target": "/mnt/backup",
+		"run_id": RUN, "job_id": TAG, "job_status": "failed", "target": "/mnt/My Backup",
 		"created_at": "2026-12-28T10:00:00Z", "finished_at": "2026-12-28T10:05:00Z",
 		"file_count": 5, "total_bytes": 5120, "protected_count": 1, "protected_bytes": 1024,
 		"waiting_count": 1, "failed_count": 2, "retried_count": 1,
@@ -1958,7 +1958,7 @@ async fn runs_name_the_files_that_are_still_at_risk() {
 		"1 of 5 files, 1.0 KB",
 		"/home/sam/a.jpg: the copy did not match the file and was deleted (one bad byte)",
 		"and 1 more",
-		&format!("wing redundancy protect --to /mnt/backup --retry {RUN}"),
+		&format!("wing redundancy protect --to '/mnt/My Backup' --retry {RUN}"),
 	] {
 		printed.has(text);
 	}

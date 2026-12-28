@@ -3,8 +3,11 @@
 //! The preview decides everything: the start sends back the plan that was shown, and the daemon
 //! refuses it when the files changed in between.
 
+use std::path::Path;
+
 use anyhow::Result;
 use comfy_table::{presets::UTF8_BORDERS_ONLY, Attribute, Cell, Table};
+use uuid::Uuid;
 
 use wing_core::ops::redundancy::protect::{
 	ProtectInput, ProtectOutput, ProtectPreviewInput, ProtectPreviewOutput, ProtectRun,
@@ -232,11 +235,102 @@ fn render_run(run: &ProtectRun) {
 	}
 	print_rest(run.failed_count, run.failures.len());
 	if run.failed_count > 0 {
-		println!(
-			"Try again with `wing redundancy protect --to {} --retry {}`",
-			run.target.display(),
-			run.run_id
-		);
+		println!("{}", retry_hint(&run.target, run.run_id, cfg!(windows)));
 	}
 	println!();
+}
+
+/// How to retry a run: a command to paste, or words when no quoting is safe in every shell.
+fn retry_hint(target: &Path, run: Uuid, is_windows: bool) -> String {
+	let target = target.display().to_string();
+	match quoted(&target, is_windows) {
+		Some(target) => {
+			format!("Try again with `wing redundancy protect --to {target} --retry {run}`")
+		}
+		None => format!(
+			"Try again with `wing redundancy protect --retry {run}` and this folder for `--to`: {target}"
+		),
+	}
+}
+
+/// A path as one argument of a command line. None when that depends on the shell.
+fn quoted(path: &str, is_windows: bool) -> Option<String> {
+	let is_plain = |c: char| {
+		c.is_alphanumeric()
+			|| matches!(c, '/' | '.' | '_' | '-' | '+' | ',' | '=' | '@')
+			|| (is_windows && matches!(c, '\\' | ':'))
+	};
+	if !path.is_empty() && path.chars().all(is_plain) {
+		return Some(path.to_string());
+	}
+	if path.chars().any(char::is_control) {
+		return None;
+	}
+	if !is_windows {
+		return Some(format!("'{}'", path.replace('\'', r"'\''")));
+	}
+	// cmd and PowerShell agree on double quotes, except for these: `%` starts a variable in one,
+	// `$` and the backtick in the other, and a backslash before the last quote escapes it.
+	let is_unsafe = path.contains(['"', '%', '$', '`', '!']) || path.ends_with('\\');
+	(!is_unsafe).then(|| format!("\"{path}\""))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_folder_is_one_argument_of_the_shell() {
+		for (path, unix) in [
+			("/mnt/backup-1/a_b.c", "/mnt/backup-1/a_b.c"),
+			("/mnt/cópias", "/mnt/cópias"),
+			("/run/media/sam/My Drive", "'/run/media/sam/My Drive'"),
+			("/mnt/Sam's $HOME `x`", r"'/mnt/Sam'\''s $HOME `x`'"),
+			("/mnt/a;rm -rf b", "'/mnt/a;rm -rf b'"),
+			("/mnt/~", "'/mnt/~'"),
+		] {
+			assert_eq!(quoted(path, false).as_deref(), Some(unix));
+		}
+		for (path, windows) in [
+			(r"D:\backup", Some(r"D:\backup")),
+			(r"D:\", Some(r"D:\")),
+			(r"D:\My Backup", Some(r#""D:\My Backup""#)),
+			(r"D:\My Backup\", None),
+			(r"D:\100% mine", None),
+			(r"D:\cash $x", None),
+		] {
+			assert_eq!(quoted(path, true).as_deref(), windows, "{path}");
+		}
+		assert_eq!(quoted("/mnt/two\nlines", false), None);
+	}
+
+	/// The shell reads the hint back as the folder that the run used.
+	#[cfg(unix)]
+	#[test]
+	fn the_hint_works_in_a_real_shell() {
+		let folder = "/run/media/sam/It's 100% \"mine\" $HOME";
+		let hint = retry_hint(Path::new(folder), Uuid::nil(), false);
+		let command = hint.split('`').nth(1).unwrap();
+		let arguments = command.strip_prefix("wing ").unwrap();
+		let output = std::process::Command::new("sh")
+			.arg("-c")
+			.arg(format!("printf '%s\\n' {arguments}"))
+			.output()
+			.unwrap();
+		let nil = Uuid::nil().to_string();
+		assert_eq!(
+			String::from_utf8(output.stdout)
+				.unwrap()
+				.lines()
+				.collect::<Vec<_>>(),
+			["redundancy", "protect", "--to", folder, "--retry", &nil]
+		);
+	}
+
+	#[test]
+	fn a_folder_that_no_quoting_covers_is_said_in_words() {
+		let hint = retry_hint(Path::new(r"D:\100% mine"), Uuid::nil(), true);
+		assert!(!hint.contains("--to D:"), "{hint}");
+		assert!(hint.ends_with(r"D:\100% mine"), "{hint}");
+	}
 }
