@@ -448,6 +448,19 @@ const rnPlatform: Platform = {
 };
 ```
 
+### Style Sheets
+
+`packages/interface/src/styles.css` has the rules of the interface that both clients share, such as the colors of checkboxes and the transparent overlay window. Each app imports it in its `main.tsx`. An import inside the interface package does not reach a build: the package declares that it has no side effects, so the bundler drops it.
+
+What differs between the clients goes in the `index.css` of the app. Scrollbars are the one difference:
+
+| Client | Scrollbars | Reason |
+|---|---|---|
+| Desktop | Visible, in the colors of the theme | It is a file manager with long lists. A scrollbar shows the position and can be dragged with a mouse. |
+| Browser | Hidden by `apps/web/src/index.css` | The browser client has always looked like this. |
+
+Give a view the width that is left beside a scrollbar (`clientWidth`), because only the desktop has one. `apps/tauri/src/styles.test.js` builds both apps and fails when a shared rule is missing in a bundle.
+
 ## Error Handling
 
 ```tsx
