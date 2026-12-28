@@ -43,7 +43,6 @@ pub struct CoreContext {
 	pub file_type_registry: Arc<FileTypeRegistry>,
 	// Job logging configuration
 	pub job_logging_config: Option<JobLoggingConfig>,
-	pub job_logs_dir: Option<PathBuf>,
 	// Data directory path (for reset and cleanup operations)
 	pub data_dir: PathBuf,
 	/// Serialize partial updates so independent settings pages cannot overwrite each other.
@@ -85,7 +84,6 @@ impl CoreContext {
 			remote_job_cache: Arc::new(RemoteJobCache::new()),
 			file_type_registry: Arc::new(FileTypeRegistry::new()),
 			job_logging_config: None,
-			job_logs_dir: None,
 			integrations: Arc::new(crate::service::integrations::IntegrationService::new(
 				data_dir.clone(),
 			)),
@@ -143,9 +141,10 @@ impl CoreContext {
 	}
 
 	/// Set job logging configuration
-	pub fn set_job_logging(&mut self, config: JobLoggingConfig, logs_dir: Option<PathBuf>) {
+	///
+	/// The log files are in the folder of the library that a job belongs to.
+	pub fn set_job_logging(&mut self, config: JobLoggingConfig) {
 		self.job_logging_config = Some(config);
-		self.job_logs_dir = logs_dir;
 	}
 
 	/// Helper method for services to get the networking service

@@ -1,22 +1,22 @@
-//! Job executor that wraps jobs for task system integration
+//! # Job Executor
+//!
+//! Runs one job as a task of the task system. `Lifecycle` decides whether a job that a worker
+//! took may run, and records what its result means; this module only does the work in between.
 
 use super::{
 	context::{CheckpointHandler, JobContext},
-	database::{self, JobDb},
-	error::{JobError, JobResult},
-	handle::JobHandle,
-	output::JobOutput,
+	error::JobError,
+	lifecycle::Lifecycle,
 	progress::Progress,
-	registry::REGISTRY,
-	traits::{DynJob, Job, JobHandler},
-	types::{ErasedJob, JobId, JobMetrics, JobStatus},
+	traits::JobHandler,
+	types::{JobId, JobMetrics},
 };
-use crate::{config::JobLoggingConfig, library::Library};
+use crate::library::Library;
 use async_trait::async_trait;
-use std::{path::PathBuf, sync::Arc};
-use tokio::sync::{broadcast, mpsc, watch, Mutex};
-use tracing::{debug, error, info, span, Level};
-use wing_task_system::{ExecStatus, Interrupter, Task, TaskId};
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
+use tracing::debug;
+use wing_task_system::{ExecStatus, Interrupter, Task, TaskId, TaskOutput};
 
 /// Executor that wraps a job for task system execution
 pub struct JobExecutor<J: JobHandler> {
@@ -24,130 +24,40 @@ pub struct JobExecutor<J: JobHandler> {
 	state: JobExecutorState,
 }
 
+/// What a job needs to run, made by the job manager for each launch.
 pub struct JobExecutorState {
-	pub job_id: JobId,
-	pub job_name: String,
-	pub library: Arc<Library>,
-	pub job_db: Arc<JobDb>,
-	pub status_tx: watch::Sender<super::types::JobStatus>,
-	pub progress_tx: mpsc::UnboundedSender<Progress>,
-	pub broadcast_tx: broadcast::Sender<Progress>,
-	pub checkpoint_handler: Arc<dyn CheckpointHandler>,
-	pub metrics: JobMetrics,
-	pub output: Arc<Mutex<Option<JobResult<JobOutput>>>>,
-	pub networking: Option<Arc<crate::service::network::NetworkingService>>,
-	pub volume_manager: Option<Arc<crate::volume::VolumeManager>>,
-	pub latest_progress: Arc<Mutex<Option<Progress>>>,
-	pub job_logging_config: Option<JobLoggingConfig>,
-	pub job_logs_dir: Option<PathBuf>,
-	pub file_logger: Option<Arc<super::logger::FileJobLogger>>,
-	pub persistence_complete_tx: Option<tokio::sync::oneshot::Sender<()>>,
-	pub should_persist: bool,
+	pub(super) job_id: JobId,
+	pub(super) job_name: String,
+	pub(super) life: Arc<Lifecycle>,
+	pub(super) library: Arc<Library>,
+	pub(super) progress_tx: mpsc::UnboundedSender<Progress>,
+	pub(super) checkpoint_handler: Arc<dyn CheckpointHandler>,
+	pub(super) networking: Option<Arc<crate::service::network::NetworkingService>>,
+	pub(super) volume_manager: Option<Arc<crate::volume::VolumeManager>>,
 }
 
 impl<J: JobHandler> JobExecutor<J> {
-	pub fn new(
-		job: J,
-		job_id: JobId,
-		job_name: String,
-		library: Arc<Library>,
-		job_db: Arc<JobDb>,
-		status_tx: watch::Sender<super::types::JobStatus>,
-		progress_tx: mpsc::UnboundedSender<Progress>,
-		broadcast_tx: broadcast::Sender<Progress>,
-		checkpoint_handler: Arc<dyn CheckpointHandler>,
-		output_handle: Arc<Mutex<Option<JobResult<JobOutput>>>>,
-		networking: Option<Arc<crate::service::network::NetworkingService>>,
-		volume_manager: Option<Arc<crate::volume::VolumeManager>>,
-		job_logging_config: Option<JobLoggingConfig>,
-		job_logs_dir: Option<PathBuf>,
-		persistence_complete_tx: Option<tokio::sync::oneshot::Sender<()>>,
-		should_persist: bool,
-	) -> Self {
-		// Create file logger if job logging is enabled
-		let file_logger = if let (Some(config), Some(logs_dir)) =
-			(&job_logging_config, &job_logs_dir)
-		{
-			info!(
-				"Creating job logger at: {:?}",
-				logs_dir.join(format!("{}.log", job_id))
-			);
-			let log_file = logs_dir.join(format!("{}.log", job_id));
-			match super::logger::FileJobLogger::new(job_id, log_file.clone(), config.clone()) {
-				Ok(logger) => {
-					info!("Job logger created successfully at: {:?}", log_file);
-					let _ = logger.log("INFO", &format!("Job {} ({}) starting", job_id, &job_name));
-					Some(Arc::new(logger))
-				}
-				Err(e) => {
-					error!("Failed to create job logger at {:?}: {}", log_file, e);
-					None
-				}
-			}
-		} else {
-			info!(
-				"Job logging disabled - config: {:?}, logs_dir: {:?}",
-				job_logging_config.is_some(),
-				job_logs_dir.is_some()
-			);
-			None
-		};
-
-		Self {
-			job,
-			state: JobExecutorState {
-				job_id,
-				job_name,
-				library,
-				job_db,
-				status_tx,
-				progress_tx,
-				broadcast_tx,
-				checkpoint_handler,
-				metrics: Default::default(),
-				output: output_handle,
-				networking,
-				volume_manager,
-				latest_progress: Arc::new(Mutex::new(None)),
-				job_logging_config,
-				job_logs_dir,
-				file_logger,
-				persistence_complete_tx,
-				should_persist,
-			},
-		}
+	/// A task that runs `job`.
+	pub fn new(job: J, state: JobExecutorState) -> Self {
+		Self { job, state }
 	}
 
-	/// Update job status in the database
-	async fn update_job_status_in_db(&self, status: super::types::JobStatus) -> JobResult<()> {
-		use super::database;
-
-		use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-
-		let mut job = database::jobs::ActiveModel {
-			id: Set(self.state.job_id.to_string()),
-			status: Set(status.to_string()),
-			..Default::default()
-		};
-
-		// Update timestamps based on status
-		match status {
-			super::types::JobStatus::Running => {
-				job.started_at = Set(Some(crate::timestamp::Timestamp::now()));
-			}
-			super::types::JobStatus::Paused => {
-				job.paused_at = Set(Some(crate::timestamp::Timestamp::now()));
-			}
-			super::types::JobStatus::Completed
-			| super::types::JobStatus::Failed
-			| super::types::JobStatus::Cancelled => {
-				job.completed_at = Set(Some(crate::timestamp::Timestamp::now()));
-			}
-			_ => {}
+	async fn work(&mut self, ctx: JobContext<'_>) -> Result<J::Output, JobError> {
+		// Whether there is something to continue is known to the job only.
+		if self.job.is_resuming() {
+			debug!(job = %self.state.job_id, "Calling on_resume");
+			self.job.on_resume(&ctx).await?;
 		}
-
-		job.update(self.state.job_db.conn()).await?;
-		Ok(())
+		if matches!(
+			self.state.job_name.as_str(),
+			"indexer" | "file_copy" | "move_files"
+		) {
+			super::budget::CURRENT
+				.scope(super::budget::Budget::start().await, self.job.run(ctx))
+				.await
+		} else {
+			self.job.run(ctx).await
+		}
 	}
 }
 
@@ -163,371 +73,41 @@ impl<J: JobHandler> Task<JobError> for JobExecutor<J> {
 	}
 
 	async fn run(&mut self, interrupter: &Interrupter) -> Result<ExecStatus, JobError> {
-		// Log job start
-		if let Some(logger) = &self.state.file_logger {
-			let _ = logger.log(
-				"INFO",
-				&format!(
-					"Starting job {}: {}",
-					self.state.job_id, self.state.job_name
-				),
-			);
+		let life = Arc::clone(&self.state.life);
+		if let Err(status) = life.start().await {
+			return Ok(status);
 		}
-
-		let result = self.run_inner(interrupter).await;
-
-		// Log job completion
-		if let Some(logger) = &self.state.file_logger {
-			match &result {
-				Ok(ExecStatus::Done(_)) => {
-					let _ = logger.log(
-						"INFO",
-						&format!("Job {} completed successfully", self.state.job_id),
-					);
-				}
-				Ok(ExecStatus::Canceled) => {
-					let _ = logger.log("INFO", &format!("Job {} was cancelled", self.state.job_id));
-				}
-				Ok(ExecStatus::Paused) => {
-					let _ = logger.log("INFO", &format!("Job {} was paused", self.state.job_id));
-				}
-				Err(e) => {
-					let _ =
-						logger.log("ERROR", &format!("Job {} failed: {}", self.state.job_id, e));
-				}
-			}
-		}
-
-		result
-	}
-}
-
-impl<J: JobHandler> JobExecutor<J> {
-	async fn run_inner(&mut self, interrupter: &Interrupter) -> Result<ExecStatus, JobError> {
-		info!(
-			"Starting job {}: {}",
-			self.state.job_id, self.state.job_name
-		);
-
-		// Update status to running
-		let _ = self.state.status_tx.send(super::types::JobStatus::Running);
-
-		// Ephemeral jobs have no row in the jobs database, so only persisted jobs record it
-		if self.state.should_persist {
-			if let Err(e) = self
-				.update_job_status_in_db(super::types::JobStatus::Running)
-				.await
-			{
-				error!("Failed to update job status in database: {}", e);
-			}
-		}
-
-		// Create job context
 		let ctx = JobContext {
 			id: self.state.job_id,
 			library: self.state.library.clone(),
-			interrupter: interrupter,
+			interrupter,
 			progress_tx: self.state.progress_tx.clone(),
-			metrics: Arc::new(Mutex::new(self.state.metrics.clone())),
+			metrics: Arc::new(Mutex::new(JobMetrics::default())),
 			checkpoint_handler: self.state.checkpoint_handler.clone(),
 			child_handles: Arc::new(Mutex::new(Vec::new())),
 			networking: self.state.networking.clone(),
 			volume_manager: self.state.volume_manager.clone(),
-			file_logger: self.state.file_logger.clone(),
-			status: self.state.status_tx.subscribe(),
+			file_logger: life.log(),
+			status: life.status(),
 		};
-
-		// Progress forwarding is handled by JobManager
-
-		// Check if we're resuming by checking if the job has existing state
-		// This is a heuristic - if the job implements resumable logic, it should have state
-		let is_resuming = self.job.is_resuming();
-		debug!("Job {} is_resuming: {}", self.state.job_id, is_resuming);
-
-		if is_resuming {
-			debug!("Calling on_resume for job {}", self.state.job_id);
-			if let Err(e) = self.job.on_resume(&ctx).await {
-				error!("Job {} on_resume failed: {}", self.state.job_id, e);
-				return Err(e);
+		let result = tokio::select! {
+			// A job that is done keeps its result, also when a cancel arrives in the same moment.
+			biased;
+			result = self.work(ctx) => result,
+			() = life.cancelled(), if J::CANCEL_BY_DROP => Err(JobError::Interrupted),
+		};
+		match result {
+			Ok(output) => {
+				life.set_output(output.into()).await;
+				Ok(ExecStatus::Done(TaskOutput::Empty))
 			}
-		}
-
-		debug!("Starting job {}", self.state.job_id);
-
-		// Store metrics reference for later update
-		let metrics_ref = ctx.metrics.clone();
-
-		// Run the job
-		let result = if matches!(
-			self.state.job_name.as_str(),
-			"indexer" | "file_copy" | "move_files"
-		) {
-			super::budget::CURRENT
-				.scope(super::budget::Budget::start().await, self.job.run(ctx))
+			Err(e) if e.is_interrupted() => {
+				life.stopped(|| {
+					rmp_serde::to_vec(&self.job).map_err(|e| JobError::serialization(e))
+				})
 				.await
-		} else {
-			self.job.run(ctx).await
-		}
-		.map(|o| o.into());
-
-		// Store the final result in the handle for the manager to retrieve
-		*self.state.output.lock().await = Some(result.clone());
-
-		// The task system acts on this status: a pause must come back as Paused so a
-		// resume runs the task again, not as the job's raw interruption error.
-		let status = match result {
-			Ok(ref output) => {
-				// Update metrics
-				self.state.metrics = metrics_ref.lock().await.clone();
-
-				// Update status with final progress
-				info!("Job {} sending Completed status", self.state.job_id);
-				if let Err(e) = self.state.status_tx.send(JobStatus::Completed) {
-					error!(
-						"Failed to send Completed status for job {}: {:?}",
-						self.state.job_id, e
-					);
-				}
-
-				// Persist final status and progress to database atomically
-				if self.state.should_persist {
-					let final_progress =
-						if let Some(Ok(ref output)) = *self.state.output.lock().await {
-							output.as_progress()
-						} else {
-							Some(Progress::percentage(1.0))
-						};
-
-					if let Err(e) = self
-						.state
-						.job_db
-						.update_status_and_progress(
-							self.state.job_id,
-							JobStatus::Completed,
-							final_progress.as_ref(),
-							None,
-						)
-						.await
-					{
-						error!("Failed to update job completion status in database: {}", e);
-					}
-				}
-
-				info!(
-					"Job {} completed successfully - status sent{}",
-					self.state.job_id,
-					if self.state.should_persist {
-						" and DB updated"
-					} else {
-						" (ephemeral, no DB)"
-					},
-				);
-				Ok(ExecStatus::Done(wing_task_system::TaskOutput::Empty))
 			}
-			Err(ref e) => {
-				if e.is_interrupted() {
-					debug!("Job {} interrupted", self.state.job_id);
-
-					// Check current status to determine if this is a pause or cancel
-					let current_status = *self.state.status_tx.borrow();
-
-					if current_status == JobStatus::Paused {
-						// Job was paused, don't update status (already set by pause_job)
-						debug!("Job {} paused", self.state.job_id);
-
-						if self.state.should_persist {
-							// Save job state for resume
-							use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-							let job_state = rmp_serde::to_vec(&self.job)
-								.map_err(|e| JobError::serialization(format!("{}", e)))?;
-
-							info!(
-								"PAUSE_STATE_SAVE: Job {} serialized {} bytes of state for pause",
-								self.state.job_id,
-								job_state.len()
-							);
-
-							let mut job_model = super::database::jobs::ActiveModel {
-								id: Set(self.state.job_id.to_string()),
-								state: Set(job_state.clone()),
-								..Default::default()
-							};
-
-							match job_model.update(self.state.job_db.conn()).await {
-								Ok(_) => {
-									info!("PAUSE_STATE_SAVE: Job {} successfully saved {} bytes to database",
-										self.state.job_id, job_state.len());
-								}
-								Err(e) => {
-									error!(
-										"PAUSE_STATE_SAVE: Failed to save paused job state for {}: {}",
-										self.state.job_id, e
-									);
-								}
-							}
-						}
-
-						// Signal that persistence is complete
-						if let Some(tx) = self.state.persistence_complete_tx.take() {
-							let _ = tx.send(());
-							info!(
-								"PAUSE_STATE_SAVE: Job {} signaled persistence completion",
-								self.state.job_id
-							);
-						}
-
-						Ok(ExecStatus::Paused)
-					} else {
-						// Job was cancelled
-						let _ = self.state.status_tx.send(JobStatus::Cancelled);
-
-						// Persist cancellation status with latest progress
-						if self.state.should_persist {
-							let latest_progress = self.state.latest_progress.lock().await.clone();
-							if let Err(e) = self
-								.state
-								.job_db
-								.update_status_and_progress(
-									self.state.job_id,
-									JobStatus::Cancelled,
-									latest_progress.as_ref(),
-									None,
-								)
-								.await
-							{
-								error!(
-									"Failed to update job cancellation status in database: {}",
-									e
-								);
-							}
-						}
-
-						Ok(ExecStatus::Canceled)
-					}
-				} else {
-					error!("Job {} failed: {}", self.state.job_id, e);
-
-					// Persist failure status with latest progress and error message
-					if self.state.should_persist {
-						let latest_progress = self.state.latest_progress.lock().await.clone();
-						if let Err(e_db) = self
-							.state
-							.job_db
-							.update_status_and_progress(
-								self.state.job_id,
-								JobStatus::Failed,
-								latest_progress.as_ref(),
-								Some(e.to_string()),
-							)
-							.await
-						{
-							error!("Failed to update job failure status in database: {}", e_db);
-						}
-					}
-
-					// Publish the failure after the history row can report its cause.
-					let _ = self.state.status_tx.send(JobStatus::Failed);
-					Err(e.clone())
-				}
-			}
-		};
-
-		// A paused job resumes from its checkpoint, so only a finished job drops it.
-		if matches!(status, Ok(ExecStatus::Done(_)) | Ok(ExecStatus::Canceled)) {
-			let _ = self
-				.state
-				.checkpoint_handler
-				.delete_checkpoint(self.state.job_id)
-				.await;
+			Err(e) => Err(e),
 		}
-		if let Some(tx) = self.state.persistence_complete_tx.take() {
-			let _ = tx.send(());
-		}
-
-		status
-	}
-}
-
-impl<J: JobHandler + std::fmt::Debug> std::fmt::Debug for JobExecutor<J> {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("JobExecutor")
-			.field("job", &self.job)
-			.field("job_id", &self.state.job_id)
-			.finish()
-	}
-}
-
-impl<J: JobHandler + std::fmt::Debug> ErasedJob for JobExecutor<J> {
-	fn create_executor(
-		self: Box<Self>,
-		job_id: JobId,
-		job_name: String,
-		library: std::sync::Arc<crate::library::Library>,
-		job_db: std::sync::Arc<crate::infra::job::database::JobDb>,
-		status_tx: tokio::sync::watch::Sender<JobStatus>,
-		progress_tx: tokio::sync::mpsc::UnboundedSender<Progress>,
-		broadcast_tx: tokio::sync::broadcast::Sender<Progress>,
-		checkpoint_handler: std::sync::Arc<dyn CheckpointHandler>,
-		output_handle: Arc<Mutex<Option<JobResult<JobOutput>>>>,
-		networking: Option<std::sync::Arc<crate::service::network::NetworkingService>>,
-		volume_manager: Option<std::sync::Arc<crate::volume::VolumeManager>>,
-		job_logging_config: Option<crate::config::JobLoggingConfig>,
-		job_logs_dir: Option<std::path::PathBuf>,
-		persistence_complete_tx: Option<tokio::sync::oneshot::Sender<()>>,
-		should_persist: bool,
-	) -> Box<dyn wing_task_system::Task<JobError>> {
-		// Update the executor's state with the new parameters
-		let mut executor = *self;
-		// Create file logger if job logging is enabled
-		let file_logger =
-			if let (Some(config), Some(logs_dir)) = (&job_logging_config, &job_logs_dir) {
-				let log_file = logs_dir.join(format!("{}.log", job_id));
-				match super::logger::FileJobLogger::new(job_id, log_file, config.clone()) {
-					Ok(logger) => {
-						let _ = logger.log(
-							"INFO",
-							&format!("Job {} starting (via create_executor)", job_id),
-						);
-						Some(Arc::new(logger))
-					}
-					Err(e) => {
-						error!("Failed to create job logger: {}", e);
-						None
-					}
-				}
-			} else {
-				None
-			};
-
-		executor.state = JobExecutorState {
-			job_id,
-			job_name,
-			library,
-			job_db,
-			status_tx,
-			progress_tx,
-			broadcast_tx,
-			checkpoint_handler,
-			metrics: Default::default(),
-			output: output_handle,
-			networking,
-			volume_manager,
-			latest_progress: Arc::new(Mutex::new(None)),
-			job_logging_config,
-			job_logs_dir,
-			file_logger,
-			persistence_complete_tx,
-			should_persist,
-		};
-
-		Box::new(executor)
-	}
-
-	fn serialize_state(&self) -> Result<Vec<u8>, JobError> {
-		rmp_serde::to_vec(&self.job).map_err(|e| JobError::serialization(format!("{}", e)))
-	}
-
-	fn location_scope(&self) -> Option<uuid::Uuid> {
-		self.job.location_scope()
 	}
 }

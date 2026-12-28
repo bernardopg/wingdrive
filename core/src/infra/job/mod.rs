@@ -9,12 +9,14 @@ pub mod error;
 pub mod executor;
 pub mod generic_progress;
 pub mod handle;
+mod lifecycle;
 pub mod logger;
 pub mod manager;
 pub mod output;
 pub mod owners;
 pub mod progress;
 pub mod registry;
+mod reporter;
 pub mod traits;
 pub mod types;
 

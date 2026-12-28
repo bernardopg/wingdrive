@@ -18,6 +18,14 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
 	/// Whether this job can be resumed after interruption
 	const RESUMABLE: bool = true;
 
+	/// Whether a cancel drops the running job, wherever it waits, and with it the file it works on.
+	///
+	/// Any other job stops where it next calls `JobContext::check_interrupt`, which can be a long
+	/// way off for a job that hands a whole file to an encoder. Set this when dropping the job
+	/// leaves nothing half done that a user could see: child processes end, and unfinished files
+	/// go away. A pause never drops a job, because its state has to be whole.
+	const CANCEL_BY_DROP: bool = false;
+
 	/// Schema version for migrations
 	const VERSION: u32 = 1;
 

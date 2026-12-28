@@ -143,6 +143,7 @@ if [ "$(uname -s)" = Linux ]; then
 		job_lifecycle_test
 		job_resumption_integration_test
 		job_manager_test
+		job_transitions_test
 		library_manager_test
 		daemon_rpc_test
 		sync_resilience_test
@@ -194,6 +195,7 @@ core_serial_tests=(
 	google_integration_test
 	indexing_database_reconciliation_test
 	indexing_test
+	job_transitions_test
 	library_encryption_test
 	library_lifecycle_rpc_test
 	library_lock_test
@@ -243,6 +245,8 @@ non_linux_lib_tests=(
 	ops::files::create_entry
 	domain::content_identity::tests
 	library::lock::tests
+	# Replaces a file that was open a moment before, which each platform does in its own way.
+	infra::job::logger::tests
 	recipe::
 )
 
@@ -298,6 +302,8 @@ run_full_tests() {
 	step "Test core and developer tool units"
 	if [ "$(uname -s)" = Linux ]; then
 		cargo_test --lib
+		# Pause, resume and cancel of tasks, which every job goes through.
+		cargo test --locked -p wing-task-system --test integration_test
 	else
 		cargo_test --lib -- "${non_linux_lib_tests[@]}"
 	fi

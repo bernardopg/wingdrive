@@ -164,8 +164,7 @@ impl Core {
 		if !app_config.job_logging.enabled {
 			app_config.job_logging.enabled = true;
 		}
-		// Job logs are now stored per-library, not globally
-		context_inner.set_job_logging(app_config.job_logging.clone(), None);
+		context_inner.set_job_logging(app_config.job_logging.clone());
 		drop(app_config);
 
 		// Create the shared context

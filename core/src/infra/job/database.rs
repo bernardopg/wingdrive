@@ -308,6 +308,59 @@ impl JobDb {
 		Ok(())
 	}
 
+	/// Records a pause: the state that the job continues from, and the progress it had.
+	/// Without a state the row keeps the one it has.
+	pub(super) async fn record_pause(
+		&self,
+		id: JobId,
+		state: Option<Vec<u8>>,
+		progress: Option<&Progress>,
+	) -> JobResult<()> {
+		let mut job = jobs::ActiveModel {
+			id: Set(id.to_string()),
+			status: Set(JobStatus::Paused.to_string()),
+			paused_at: Set(Some(crate::timestamp::Timestamp::now())),
+			..Default::default()
+		};
+		if let Some(state) = state {
+			job.state = Set(state);
+		}
+		if let Some(progress) = progress {
+			let progress = rmp_serde::to_vec(progress).map_err(JobError::serialization)?;
+			job.progress_data = Set(Some(progress));
+		}
+		job.update(&self.conn).await?;
+		Ok(())
+	}
+
+	/// Records that a paused job waits for a worker again.
+	pub(super) async fn record_resume(&self, id: JobId) -> JobResult<()> {
+		let job = jobs::ActiveModel {
+			id: Set(id.to_string()),
+			status: Set(JobStatus::Queued.to_string()),
+			paused_at: Set(None),
+			..Default::default()
+		};
+		job.update(&self.conn).await?;
+		Ok(())
+	}
+
+	/// Deletes the row and the checkpoint of a job that will never continue.
+	pub(super) async fn delete_job(&self, id: JobId) -> JobResult<()> {
+		self.delete_checkpoint(id).await?;
+		jobs::Entity::delete_by_id(id.to_string())
+			.exec(&self.conn)
+			.await?;
+		Ok(())
+	}
+
+	pub(super) async fn delete_checkpoint(&self, id: JobId) -> JobResult<()> {
+		checkpoint::Entity::delete_by_id(id.to_string())
+			.exec(&self.conn)
+			.await?;
+		Ok(())
+	}
+
 	/// Close a row the process cannot continue: failed, with the reason.
 	pub async fn mark_failed(&self, id: JobId, reason: &str) -> JobResult<()> {
 		let job = jobs::ActiveModel {

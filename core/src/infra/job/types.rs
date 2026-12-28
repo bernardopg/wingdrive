@@ -126,32 +126,10 @@ pub struct JobRegistration {
 
 /// Type-erased job for dynamic dispatch
 pub trait ErasedJob: Send + Sync + std::fmt::Debug + 'static {
+	/// The task that runs this job.
 	fn create_executor(
 		self: Box<Self>,
-		job_id: JobId,
-		job_name: String,
-		library: std::sync::Arc<crate::library::Library>,
-		job_db: std::sync::Arc<crate::infra::job::database::JobDb>,
-		status_tx: tokio::sync::watch::Sender<JobStatus>,
-		progress_tx: tokio::sync::mpsc::UnboundedSender<crate::infra::job::progress::Progress>,
-		broadcast_tx: tokio::sync::broadcast::Sender<crate::infra::job::progress::Progress>,
-		checkpoint_handler: std::sync::Arc<dyn crate::infra::job::context::CheckpointHandler>,
-		output_handle: std::sync::Arc<
-			tokio::sync::Mutex<
-				Option<
-					Result<
-						crate::infra::job::output::JobOutput,
-						crate::infra::job::error::JobError,
-					>,
-				>,
-			>,
-		>,
-		networking: Option<std::sync::Arc<crate::service::network::NetworkingService>>,
-		volume_manager: Option<std::sync::Arc<crate::volume::VolumeManager>>,
-		job_logging_config: Option<crate::config::JobLoggingConfig>,
-		job_logs_dir: Option<std::path::PathBuf>,
-		persistence_complete_tx: Option<tokio::sync::oneshot::Sender<()>>,
-		should_persist: bool,
+		state: crate::infra::job::executor::JobExecutorState,
 	) -> Box<dyn wing_task_system::Task<crate::infra::job::error::JobError>>;
 
 	fn serialize_state(&self) -> Result<Vec<u8>, crate::infra::job::error::JobError>;
