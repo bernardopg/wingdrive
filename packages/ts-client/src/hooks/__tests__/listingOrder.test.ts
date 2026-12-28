@@ -20,8 +20,8 @@ const options: UseNormalizedQueryOptions<DirectoryListingInput> = {
 };
 const queryKey = ['query:files.directory_listing', 'library-id', input];
 
-/** A folder on the daemon, listed by name. `answer` holds a fetch back until the test lets it go. */
-function openFolder(names: string[], {held = false, overrides = {}} = {}) {
+/** A folder on the daemon, listed by name. A `held` answer waits for `release`, any other takes `answerMs`. */
+function openFolder(names: string[], {held = false, answerMs = 0, overrides = {}} = {}) {
 	const queryClient = new QueryClient();
 	const daemon = {names, fetches: 0, release: () => {}};
 	const observer = new QueryObserver(queryClient, {
@@ -30,6 +30,7 @@ function openFolder(names: string[], {held = false, overrides = {}} = {}) {
 			daemon.fetches += 1;
 			const files = [...daemon.names].sort().map(file);
 			if (held) await new Promise<void>((resolve) => { daemon.release = resolve; });
+			else if (answerMs) await new Promise((resolve) => setTimeout(resolve, answerMs));
 			return {files, total_count: files.length, has_more: false};
 		}
 	});
@@ -90,28 +91,47 @@ describe('the order of a listing that merges live updates', () => {
 		open.close();
 	});
 
-	it('fetches less often while files keep coming, and once more after the last one', async () => {
+	it.each([
+		['ten files a second', 100],
+		['one file a second', 1000]
+	])('fetches less often while files keep coming (%s), and once more after the last one', async (_, gap) => {
 		jest.useFakeTimers();
 		const open = openFolder([]);
 		await advance(20);
-		// Ten files a second for a minute, as during indexing.
-		for (let i = 0; i < 600; i++) {
-			open.create(`file-${String((i * 7) % 600).padStart(3, '0')}`);
-			await advance(90);
+		const files = 60_000 / gap;
+		// A minute of indexing. The names come in no order.
+		for (let i = 0; i < files; i++) {
+			open.create(`file-${String((i * 7) % files).padStart(3, '0')}`);
+			await advance(gap - 10);
 		}
-		expect(open.listed()).toHaveLength(600);
-		expect(open.daemon.fetches).toBeLessThanOrEqual(12);
-		await advance(10_000);
+		expect(open.listed()).toHaveLength(files);
+		expect(open.daemon.fetches).toBeLessThanOrEqual(17);
+		await advance(5_000);
 		expect(open.listed()).toEqual([...open.daemon.names].sort());
-		expect(open.daemon.fetches).toBeLessThanOrEqual(13);
+		expect(open.daemon.fetches).toBeLessThanOrEqual(18);
 
-		// A file that comes much later does not wait for as long.
-		await advance(30_000);
+		// A file that comes after a quiet time does not wait for as long.
+		await advance(5_000);
 		const before = open.daemon.fetches;
-		open.create('file-0505');
+		open.create('file-0005');
 		await advance(400);
 		expect(open.daemon.fetches).toBe(before + 1);
-		expect(open.listed()!.indexOf('file-0505')).toBe(51);
+		expect(open.listed()!.indexOf('file-0005')).toBe(1);
+		open.close();
+	}, 30_000);
+
+	it('leaves a pause after a fetch that takes longer than the pause', async () => {
+		jest.useFakeTimers();
+		const open = openFolder([], {answerMs: 6_000});
+		await advance(6_100);
+		for (let i = 0; i < 120; i++) {
+			open.create(`file-${String((i * 7) % 120).padStart(3, '0')}`);
+			await advance(490);
+		}
+		// Back to back it would be ten in this minute.
+		expect(open.daemon.fetches).toBeLessThanOrEqual(8);
+		await advance(20_000);
+		expect(open.listed()).toEqual([...open.daemon.names].sort());
 		open.close();
 	}, 30_000);
 

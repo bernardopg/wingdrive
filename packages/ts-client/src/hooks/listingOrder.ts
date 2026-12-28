@@ -8,15 +8,20 @@
 
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 
-/** Wait before the first fetch. It gathers the events of one copy or one save. */
-const FIRST_WAIT_MS = 250;
-/** Rows that keep coming, as during indexing, double the wait up to this. */
-const LONGEST_WAIT_MS = 10_000;
+/** Wait before a fetch. It gathers the events of one copy or one save. */
+const SHORTEST_MS = 250;
+/**
+ * Rows that keep coming, as during indexing, double the time between two fetches up to this. A listing
+ * without new rows for as long starts over, so a person who adds files one by one does not wait.
+ */
+const LONGEST_MS = 5_000;
 
 interface Refresh {
 	timer?: ReturnType<typeof setTimeout>;
-	wait: number;
-	fetchedAt: number;
+	/** Time to leave between the end of the last fetch and the next one. */
+	pause: number;
+	/** End of that fetch. Missing until it ends. */
+	fetchedAt?: number;
 }
 
 const refreshes = new WeakMap<object, Refresh>();
@@ -25,28 +30,23 @@ const findQuery = (queryClient: QueryClient, queryKey: QueryKey) =>
 	queryClient.getQueryCache().find({ queryKey, exact: true });
 
 /** Fetches a listing again after new rows, and less often the longer they keep coming. */
-export function scheduleOrderRefetch(
-	queryClient: QueryClient,
-	queryKey: QueryKey,
-	{ first = FIRST_WAIT_MS, longest = LONGEST_WAIT_MS } = {},
-) {
+export function scheduleOrderRefetch(queryClient: QueryClient, queryKey: QueryKey) {
 	const query = findQuery(queryClient, queryKey);
 	// After a fetch that is running, `repeatAfterFetch` adds the row again if the answer lacks it.
 	if (!query || query.state.fetchStatus === "fetching") return;
 	const last = refreshes.get(query);
 	// The fetch to come is newer than this row.
 	if (last?.timer) return;
-	const stillComing = last && Date.now() - last.fetchedAt < last.wait * 2;
-	const refresh: Refresh = {
-		wait: stillComing ? Math.min(last.wait * 2, longest) : first,
-		fetchedAt: 0,
-	};
+	const elapsed = last?.fetchedAt === undefined ? 0 : Date.now() - last.fetchedAt;
+	const pause = last && elapsed < LONGEST_MS ? Math.min(last.pause * 2, LONGEST_MS) : SHORTEST_MS;
+	const refresh: Refresh = { pause };
 	refresh.timer = setTimeout(() => {
 		refresh.timer = undefined;
-		refresh.fetchedAt = Date.now();
 		// A view that closed meanwhile fetches when it opens again.
-		void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false });
-	}, refresh.wait);
+		void queryClient.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false }).finally(() => {
+			refresh.fetchedAt = Date.now();
+		});
+	}, Math.max(SHORTEST_MS, pause - elapsed));
 	refreshes.set(query, refresh);
 }
 
