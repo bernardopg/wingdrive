@@ -775,6 +775,56 @@ async fn an_empty_mount_point_never_empties_a_location() -> Result<()> {
 	harness.shutdown().await
 }
 
+/// Formats such as exFAT number their folders anew with each mount. The identity file that
+/// WingDrive keeps on external disks still tells that the folder is the one that was indexed, for
+/// the root of the location. A folder inside it could belong to another disk.
+#[tokio::test]
+async fn the_identity_of_a_disk_proves_that_its_empty_folder_was_emptied() -> Result<()> {
+	if !can_mount() {
+		return Ok(());
+	}
+	let disk = Disk::new()?;
+	write(&disk.mount_point, &FILES)?;
+	let identity = wing_core::domain::volume::WingDriveVolumeId {
+		id: Uuid::new_v4(),
+		created: wing_core::timestamp::Timestamp::now(),
+		device_name: None,
+		volume_name: "disk".into(),
+		device_id: Uuid::new_v4(),
+		library_id: Uuid::nil(),
+	};
+	std::fs::write(
+		wing_core::branding::volume_id_file(&disk.mount_point),
+		serde_json::to_vec(&identity)?,
+	)?;
+	let root = disk.mount_point.join("album");
+	let harness = IndexingHarnessBuilder::new("disk_identity")
+		.disable_watcher()
+		.build()
+		.await?;
+	let handle = harness
+		.add_and_index_location(&root, "Album", IndexMode::Shallow)
+		.await?;
+	let db = harness.library.db().conn();
+	assert!(has_entry(db, "three").await?);
+	db.execute_unprepared("UPDATE entries SET inode = inode + 1 WHERE kind = 1")
+		.await?;
+
+	std::fs::remove_file(root.join("deep").join("three.txt"))?;
+	let error = reindex(&harness.library, handle.uuid, &root.join("deep"))
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("is empty"), "{error}");
+	assert!(has_entry(db, "three").await?);
+
+	std::fs::remove_dir_all(root.join("deep"))?;
+	std::fs::remove_file(root.join("one.txt"))?;
+	std::fs::remove_file(root.join("two.txt"))?;
+	reindex(&harness.library, handle.uuid, &root).await?;
+	assert_eq!(entries(db).await?.len(), 1, "only the root folder stays");
+	harness.shutdown().await
+}
+
 /// Two external disks with the same name take turns at one mount point.
 #[tokio::test]
 async fn another_disk_at_the_same_mount_point_is_not_the_location() -> Result<()> {

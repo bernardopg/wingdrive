@@ -137,8 +137,9 @@ async fn correct_location_volume(
 /// Whether an empty folder is the one that was indexed, so that its files were deleted.
 ///
 /// A missing disk leaves an empty folder too, and [`Presence`] only notices when the disk is on
-/// record. The identity file of a disk settles it. Otherwise the folder must have the inode that
-/// was indexed, on the volume of the location: the folder below a mount point has another one.
+/// record. The identity file of its disk settles it for the root of the location. Otherwise the
+/// folder must have the inode that was indexed, on the volume of the location: the folder below a
+/// mount point has another one.
 async fn is_indexed_folder(
 	ctx: &JobContext<'_>,
 	location: &entities::location::Model,
@@ -146,7 +147,7 @@ async fn is_indexed_folder(
 	folder: &Path,
 	entry_id: i32,
 ) -> Result<bool, JobError> {
-	if presence.recorded() == Recorded::Identity {
+	if presence.recorded() == Recorded::Identity && location.entry_id == Some(entry_id) {
 		return Ok(true);
 	}
 	let entry = entities::entry::Entity::find_by_id(entry_id)
@@ -182,7 +183,7 @@ async fn is_indexed_folder(
 	};
 	Ok(match (stored, holder) {
 		(Some(stored), Some(holder)) => stored.fingerprint == holder.fingerprint.0,
-		_ => presence.recorded() == Recorded::Place,
+		_ => presence.recorded() != Recorded::No,
 	})
 }
 

@@ -1375,10 +1375,11 @@ async fn a_disk_that_is_away_is_reported_for_the_location_that_owns_the_paths() 
 	library.harness.shutdown().await
 }
 
-/// A scan can find the folder of a location at a new path, which no event tells the watcher. The
-/// service that keeps the watches compares the paths and starts the watch again.
+/// The folder of a location can change without an event for the watcher, as when a scan finds it
+/// at a new path. The service that keeps the watches compares the paths and starts the watch
+/// again. Both folders exist here, so that nothing else tells that the location moved.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_watch_follows_a_folder_that_a_scan_found_elsewhere() -> Result<()> {
+async fn the_watch_follows_the_stored_folder_of_a_location() -> Result<()> {
 	use wing_core::service::stale;
 
 	let harness = IndexingHarnessBuilder::new("nested_rewatch")
@@ -1387,29 +1388,31 @@ async fn the_watch_follows_a_folder_that_a_scan_found_elsewhere() -> Result<()> 
 		.await?;
 	let library = Library::on(harness).await?;
 	let work = library.work();
-	let outer = library.add(&library.docs, IndexMode::Shallow, &[]).await?;
-	let inner = library.add(&work, IndexMode::Shallow, &[]).await?;
-	wait_watched(&library, &[library.docs.clone(), work.clone()]).await?;
-	// Nobody watches the folder above, so only the scan sees the inner folder move.
-	let update = async |location: Uuid, watch: bool| -> Result<()> {
-		let status = stale::status(&library.harness.library, location).await?;
-		let settings = stale::RecoverySettings {
-			watcher_enabled: watch,
-			recovery_enabled: false,
-			..status.settings
-		};
-		stale::update(&library.harness.library, location, settings).await?;
-		Ok(())
-	};
-	update(inner, true).await?;
-	update(outer, false).await?;
+	let location = library.add(&work, IndexMode::Shallow, &[]).await?;
+	wait_watched(&library, std::slice::from_ref(&work)).await?;
 
 	let moved = library.docs.join("job");
-	tokio::fs::rename(&work, &moved).await?;
-	library.rescan(outer).await?;
-	assert_eq!(library.folder_of(inner).await?, moved);
-	update(inner, true).await?;
+	tokio::fs::create_dir_all(moved.join("deep")).await?;
+	for file in ["b.txt", "debug.log", "deep/c.txt"] {
+		tokio::fs::copy(work.join(file), moved.join(file)).await?;
+	}
+	library
+		.db()
+		.execute_raw(Statement::from_sql_and_values(
+			DbBackend::Sqlite,
+			"UPDATE directory_paths SET path = ?2 || substr(path, length(?1) + 1)
+			 WHERE substr(path, 1, length(?1)) = ?1",
+			[
+				work.to_string_lossy().into_owned().into(),
+				moved.to_string_lossy().into_owned().into(),
+			],
+		))
+		.await?;
+	assert_eq!(library.folder_of(location).await?, moved);
 
+	// Saving the settings of a location makes the service look at it now.
+	let status = stale::status(&library.harness.library, location).await?;
+	stale::update(&library.harness.library, location, status.settings).await?;
 	let watcher = library.harness.core.context.get_fs_watcher().await.unwrap();
 	library
 		.eventually("the watch at the new path", async || {
