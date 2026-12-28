@@ -1463,12 +1463,15 @@ async fn reset_leaves_a_library_that_another_daemon_has_open() -> Result<()> {
 		.map_err(anyhow::Error::msg)
 	};
 	let output = reset().await?;
+	assert!(
+		std::fs::read(used.join("library.db")).is_ok_and(|now| now == database)
+			&& used.join("library.json").exists(),
+		"the library of the other daemon is gone"
+	);
+	assert!(!closed.exists());
 	assert_eq!(output["success"], true);
 	assert_eq!(output["kept_libraries"], json!(["Used"]));
 	assert!(output["message"].as_str().unwrap().contains("Used"));
-	assert_eq!(std::fs::read(used.join("library.db"))?, database);
-	assert!(used.join("library.json").exists());
-	assert!(!closed.exists());
 	let left: Vec<_> = std::fs::read_dir(&data_dir)?
 		.map(|entry| entry.unwrap().path())
 		.collect();
