@@ -300,23 +300,40 @@ export class TcpSocketTransport extends LineSocketTransport {
 	}
 }
 
+/** A subscription as wing-server passes it to the daemon. */
+interface StreamSubscription {
+	id: number;
+	event_types: string[];
+	filter: EventFilter | null;
+}
+
+/** How long the first retry waits after wing-server refused the subscriptions of a stream. */
+const REGISTER_RETRY_MS = 500;
+
 /**
  * HTTP transport for browser environments talking to wing-server.
  *
- * RPC requests are POSTed to `${baseUrl}/rpc` as JSON. Subscriptions open
- * an EventSource against `${baseUrl}/events` — wing-server bridges the
- * daemon's event stream into SSE messages so the browser receives Event
- * and LogMessage payloads in real time.
+ * RPC requests are POSTed to `${baseUrl}/rpc` as JSON. Events arrive over one
+ * EventSource on `${baseUrl}/events/stream`, whatever the number of
+ * subscriptions: browsers cap HTTP/1.1 connections at 6 per origin, and one
+ * stream per subscription would leave none for RPC. The first message names the
+ * stream. The transport then POSTs the filters of its subscribers to
+ * `${baseUrl}/events/stream/{id}`, and the daemon sends an event only if one of
+ * them matches, with the ids of those that do.
  */
 export class HttpTransport implements Transport {
 	private baseUrl: string;
-	// Single shared EventSource for all subscribers. Browsers cap HTTP/1.1
-	// connections at 6 per origin; opening one EventSource per subscription
-	// exhausts the pool and stalls RPC POSTs. The daemon's `/events` stream
-	// is already a broadcast of every event, so we multiplex here and let
-	// subscribers filter client-side.
-	private sharedSource: EventSource | null = null;
-	private sharedCallbacks = new Set<(event: any) => void>();
+	private source: EventSource | null = null;
+	/** Set once the stream has said its name; a reconnected stream has a new one. */
+	private streamId: string | null = null;
+	private subscribers = new Map<
+		number,
+		{ subscription: StreamSubscription; callback: (event: any) => void }
+	>();
+	private nextId = 1;
+	private registering = false;
+	/** The subscribers changed since the last list that wing-server took. */
+	private changed = false;
 
 	constructor(baseUrl: string = "") {
 		// Strip trailing slash so `${baseUrl}/rpc` is well-formed.
@@ -342,65 +359,113 @@ export class HttpTransport implements Transport {
 
 	async subscribe(
 		callback: (event: any) => void,
-		_options?: SubscriptionOptions,
+		options?: SubscriptionOptions,
 	): Promise<() => void> {
-		this.sharedCallbacks.add(callback);
-		this.ensureSharedSource();
+		const id = this.nextId++;
+		this.subscribers.set(id, {
+			subscription: {
+				id,
+				event_types: options?.event_types ?? DEFAULT_EVENT_SUBSCRIPTION,
+				filter: options?.filter ?? null,
+			},
+			callback,
+		});
+		this.openStream();
+		this.register();
 
 		return () => {
-			this.sharedCallbacks.delete(callback);
-			if (this.sharedCallbacks.size === 0 && this.sharedSource) {
-				this.sharedSource.close();
-				this.sharedSource = null;
+			if (!this.subscribers.delete(id)) return;
+			if (this.subscribers.size === 0) {
+				this.source?.close();
+				this.source = null;
+				this.streamId = null;
+			} else {
+				this.register();
 			}
 		};
 	}
 
-	private ensureSharedSource() {
-		if (this.sharedSource) return;
+	private openStream() {
+		if (this.source) return;
 
-		const source = new EventSource(`${this.baseUrl}/events`);
+		const source = new EventSource(`${this.baseUrl}/events/stream`);
 
 		source.onmessage = (e) => {
-			let parsed: any;
+			let message: any;
 			try {
-				parsed = JSON.parse(e.data);
+				message = JSON.parse(e.data);
 			} catch (err) {
 				console.error("[HttpTransport] Failed to parse SSE event:", err);
 				return;
 			}
 
-			if (!parsed || typeof parsed !== "object") return;
-
-			// Match the shape the existing transports forward: callback gets
-			// the inner Event payload (or LogMessage payload), not the
-			// DaemonResponse envelope.
-			let payload: any | undefined;
-			if (parsed.Event !== undefined) {
-				payload = parsed.Event;
-			} else if (parsed.LogMessage !== undefined) {
-				payload = parsed.LogMessage;
-			} else {
-				return;
-			}
-
-			for (const cb of this.sharedCallbacks) {
-				try {
-					cb(payload);
-				} catch (err) {
-					console.error("[HttpTransport] Subscriber callback threw:", err);
+			if (message?.Stream) {
+				this.streamId = message.Stream.id;
+				this.register();
+			} else if (message?.SubscriptionEvent) {
+				const { subscriptions, event } = message.SubscriptionEvent;
+				for (const id of subscriptions) {
+					try {
+						this.subscribers.get(id)?.callback(event);
+					} catch (err) {
+						console.error("[HttpTransport] Subscriber callback threw:", err);
+					}
 				}
 			}
 		};
 
 		source.onerror = (e) => {
-			// EventSource auto-reconnects on transient failures. We log once
-			// and let the browser retry — there's nothing useful to do at
-			// this layer beyond surfacing it.
+			// EventSource reconnects by itself, to a stream that knows no
+			// subscription until it has said its new name.
+			this.streamId = null;
 			console.warn("[HttpTransport] SSE connection error", e);
 		};
 
-		this.sharedSource = source;
+		this.source = source;
+	}
+
+	/**
+	 * Sends the whole list of subscriptions, one request at a time.
+	 *
+	 * Opening a folder drops some subscriptions and adds others in one turn, so
+	 * the list waits for the end of the turn. A list is complete by itself: the
+	 * order of two of them would matter, so the next one waits for the last.
+	 */
+	private register() {
+		this.changed = true;
+		if (this.registering) return;
+		this.registering = true;
+		void this.sendSubscriptions();
+	}
+
+	private async sendSubscriptions() {
+		let delay = REGISTER_RETRY_MS;
+		await Promise.resolve();
+		while (this.changed && this.streamId) {
+			const stream = this.streamId;
+			this.changed = false;
+			const taken = await fetch(`${this.baseUrl}/events/stream/${stream}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(
+					Array.from(this.subscribers.values(), ({ subscription }) => subscription),
+				),
+			}).then(
+				(response) => response.ok,
+				() => false,
+			);
+			if (taken) {
+				delay = REGISTER_RETRY_MS;
+				continue;
+			}
+			this.changed = true;
+			// A stream that wing-server does not know is about to end; its successor registers anew.
+			if (this.streamId !== stream) continue;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			delay = Math.min(delay * 2, RESUBSCRIBE_MAX_DELAY_MS);
+		}
+		// In the same turn as the last look at `changed`, so that no change falls in between.
+		this.registering = false;
 	}
 }
 

@@ -160,10 +160,29 @@ pub struct ResourceMetadata {
 ```
 
 Path matching supports:
-- **Physical paths**: Match by device slug + path prefix
+- **Physical paths**: Match by device + path prefix. The device answers to its slug, its UUID and, for the current device, `local`. A scope whose device name nobody has, such as a tab from before a rename, matches by path alone.
 - **Content IDs**: Match by content identifier
 - **Cloud paths**: Match by service + bucket + path
 - **Sidecar paths**: Match by content ID
+
+Paths in file events come from `PathResolver::wing_paths`, the same function that the file queries use. It takes the device from the volume of the entry and returns a cloud address for an entry of a cloud volume. Two devices with the same folder path therefore get separate events.
+
+### Several Filters on One Connection
+
+`DaemonRequest::Subscribe` follows one filter per connection. A client that has many filters sends `SetSubscriptions` instead, with the complete list each time:
+
+```json
+{"SetSubscriptions": {"subscriptions": [
+  {"id": 1, "event_types": ["ResourceChanged"], "filter": {"resource_type": "tag"}},
+  {"id": 2, "event_types": ["JobCompleted"], "filter": null}
+]}}
+```
+
+The daemon sends each event once, with the ids of the subscriptions it matches: `{"SubscriptionEvent": {"subscriptions": [1], "event": {...}}}`. A subscription with a new id also gets the matching events of the last five seconds.
+
+`wing-server` uses this for browsers. `GET /events/stream` opens an SSE stream whose first message is its name, `{"Stream": {"id": "..."}}`. `POST /events/stream/{id}` sets the list. `GET /events` still carries every event, for scripts and monitors.
+
+A `Refresh` event passes every resource and path filter, because it stands for events that were lost.
 
 ## Client Integration
 

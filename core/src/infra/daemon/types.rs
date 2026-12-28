@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::infra::event::Event;
+
 /// Action/Query envelopes for JSON-based RPC
 #[derive(Debug, Serialize, Deserialize)]
 pub enum DaemonRequest {
@@ -20,6 +22,10 @@ pub enum DaemonRequest {
 		event_types: Vec<String>,
 		/// Optional filter for specific library/job/etc
 		filter: Option<EventFilter>,
+	},
+	/// Follow several filters on this connection, in place of the ones it followed before
+	SetSubscriptions {
+		subscriptions: Vec<EventSubscription>,
 	},
 	/// Unsubscribe from events
 	Unsubscribe,
@@ -49,6 +55,60 @@ pub struct EventFilter {
 	/// Whether to include descendants (recursive) or only exact path matches (direct children)
 	/// Default: false (exact match only for directory listings)
 	pub include_descendants: Option<bool>,
+}
+
+impl EventFilter {
+	fn matches(&self, event: &Event) -> bool {
+		// It stands for events that were lost, and those could have matched.
+		if matches!(event, Event::Refresh) {
+			return true;
+		}
+		if self.resource_type.is_some() && self.resource_type.as_deref() != event.resource_type() {
+			return false;
+		}
+		if let Some(path_scope) = &self.path_scope {
+			if !event.affects_path(path_scope, self.include_descendants.unwrap_or(false)) {
+				return false;
+			}
+		}
+		match event {
+			Event::JobProgress { job_id, .. }
+			| Event::JobStarted { job_id, .. }
+			| Event::JobCompleted { job_id, .. }
+			| Event::JobFailed { job_id, .. }
+			| Event::JobCancelled { job_id, .. } => {
+				self.job_id.as_ref().is_none_or(|wanted| wanted == job_id)
+			}
+			Event::SearchResultsReady { library_id: id, .. }
+			| Event::LibraryCreated { id, .. }
+			| Event::LibraryOpened { id, .. }
+			| Event::LibraryClosed { id, .. } => self.library_id.as_ref().is_none_or(|wanted| wanted == id),
+			_ => true,
+		}
+	}
+}
+
+/// One of the filters that a connection follows
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventSubscription {
+	/// Chosen by the client, and sent back with each event that matches
+	pub id: u64,
+	/// Event types to subscribe to (empty = all events)
+	pub event_types: Vec<String>,
+	/// Optional filter for specific library/job/etc
+	pub filter: Option<EventFilter>,
+}
+
+impl EventSubscription {
+	/// Whether the subscriber gets this event, live or replayed from the buffer.
+	pub fn matches(&self, event: &Event) -> bool {
+		let name = event.variant_name();
+		(self.event_types.is_empty() || self.event_types.iter().any(|wanted| wanted == name))
+			&& self
+				.filter
+				.as_ref()
+				.is_none_or(|filter| filter.matches(event))
+	}
 }
 
 /// Filter criteria for log subscriptions
@@ -121,7 +181,12 @@ pub enum DaemonResponse {
 	JsonOk(serde_json::Value),
 	Error(DaemonError),
 	/// Real-time event from the core event bus
-	Event(crate::infra::event::Event),
+	Event(Event),
+	/// The same for a connection that follows several filters, with the ids of those that match
+	SubscriptionEvent {
+		subscriptions: Vec<u64>,
+		event: Event,
+	},
 	/// Subscription acknowledgment
 	Subscribed,
 	/// Unsubscription acknowledgment

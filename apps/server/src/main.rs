@@ -40,6 +40,8 @@ use wing_core::infra::daemon::{
 	types::{DaemonRequest, DaemonResponse},
 };
 
+mod event_stream;
+
 /// Embedded web UI assets, built from `apps/web` via `bun run build`.
 /// In debug builds, files are read from disk at request time, so editing
 /// `apps/web/dist/` after a rebuild of the frontend is picked up live.
@@ -55,6 +57,7 @@ struct AppState {
 	auth: HashMap<String, SecStr>,
 	socket_addr: String,
 	data_dir: PathBuf,
+	event_streams: event_stream::EventStreams,
 }
 
 /// Basic auth middleware
@@ -106,6 +109,8 @@ fn app_router(state: AppState) -> Router {
 	let protected = Router::new()
 		.route("/rpc", post(daemon_rpc))
 		.route("/events", get(events_sse))
+		.route("/events/stream", get(event_stream::open))
+		.route("/events/stream/{id}", post(event_stream::subscribe))
 		.route(
 			"/sidecar/{library_id}/{content_uuid}/{kind}/{*variant}",
 			get(serve_sidecar),
@@ -341,7 +346,19 @@ async fn serve_sidecar(
 		.expect("sidecar response is well-formed")
 }
 
-/// Bridge the daemon's event stream to a browser SSE connection.
+/// The messages of `receiver` as an SSE response.
+fn sse(receiver: mpsc::Receiver<String>) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+	let messages = ReceiverStream::new(receiver)
+		.map(|line| Ok::<SseEvent, Infallible>(SseEvent::default().data(line)));
+	Sse::new(messages).keep_alive(
+		KeepAlive::new()
+			.interval(Duration::from_secs(15))
+			.text("keep-alive"),
+	)
+}
+
+/// Bridge every event of the daemon to an SSE connection, for scripts and monitors.
+/// The web UI follows filters on [`event_stream`] instead.
 ///
 /// Opens a dedicated TCP connection to the daemon, sends a Subscribe request
 /// covering the full set of broadcast events, and forwards each Event /
@@ -362,14 +379,7 @@ async fn events_sse(
 		}
 	});
 
-	let stream = ReceiverStream::new(rx)
-		.map(|line| Ok::<SseEvent, Infallible>(SseEvent::default().data(line)));
-
-	Sse::new(stream).keep_alive(
-		KeepAlive::new()
-			.interval(Duration::from_secs(15))
-			.text("keep-alive"),
-	)
+	sse(rx)
 }
 
 /// Connect to the daemon socket, subscribe to its event stream, and forward
@@ -600,6 +610,7 @@ async fn build_server(args: Args) -> Result<Server, Box<dyn std::error::Error>> 
 		auth,
 		socket_addr,
 		data_dir,
+		event_streams: Default::default(),
 	};
 
 	Ok(Server {
@@ -871,6 +882,7 @@ mod tests {
 			auth,
 			socket_addr,
 			data_dir,
+			event_streams: Default::default(),
 		}
 	}
 

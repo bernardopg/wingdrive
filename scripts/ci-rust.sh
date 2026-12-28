@@ -139,6 +139,7 @@ if [ "$(uname -s)" = Linux ]; then
 		source_related_test
 		file_structure_test
 		resource_events_test
+		live_update_routing_test
 		phase_snapshot_test
 		job_lifecycle_test
 		job_resumption_integration_test
@@ -164,6 +165,7 @@ if [ "$(uname -s)" = Linux ]; then
 		volume_rpc_e2e_test
 		sync_rpc_e2e_test
 		network_rpc_test
+		peer_frame_limits_test
 		volume_cloud_add_test
 		files_cloud_delete_test
 		metadata_manager_test
@@ -203,11 +205,13 @@ core_serial_tests=(
 	library_restore_test
 	library_sharing_test
 	library_test
+	live_update_routing_test
 	location_unmount_test
 	metadata_manager_test
 	microsoft_integration_test
 	nested_locations_test
 	network_rpc_test
+	peer_frame_limits_test
 	public_share_test
 	redundancy_test
 	sidecar_address_contract_test

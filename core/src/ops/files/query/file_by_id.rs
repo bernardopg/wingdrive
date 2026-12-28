@@ -5,16 +5,14 @@ use crate::{
 	context::CoreContext,
 	domain::{addressing::WingPath, File},
 	infra::db::entities::{
-		audio_media_data, content_identity, device, directory_paths, entry, image_media_data,
-		location, sidecar, tag, user_metadata, user_metadata_tag, video_media_data,
+		audio_media_data, content_identity, entry, image_media_data, sidecar, tag, user_metadata,
+		user_metadata_tag, video_media_data,
 	},
 	infra::query::LibraryQuery,
+	ops::indexing::PathResolver,
 };
 use sea_orm::ExprTrait;
-use sea_orm::{
-	ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, JoinType, QueryFilter,
-	QuerySelect, RelationTrait,
-};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::sync::Arc;
@@ -69,8 +67,25 @@ impl LibraryQuery for FileByIdQuery {
 		if let Some(entry_with_relations) = entry_with_relations {
 			let (entry_model, content_identity_model_opt) = entry_with_relations;
 
-			// Resolve the full absolute path for this file
-			let wing_path = self.resolve_file_path(&entry_model, db.conn()).await?;
+			// The path of this file and of the other instances of its content
+			let copies = match entry_model.content_id {
+				Some(content_id) => {
+					entry::Entity::find()
+						.filter(entry::Column::ContentId.eq(content_id))
+						.filter(entry::Column::Id.ne(entry_model.id))
+						.all(db.conn())
+						.await?
+				}
+				None => Vec::new(),
+			};
+			let mut paths = PathResolver::wing_paths(
+				db.conn(),
+				std::iter::once(&entry_model).chain(copies.iter()),
+			)
+			.await?;
+			let wing_path = paths.remove(&entry_model.id).ok_or_else(|| {
+				QueryError::Internal(format!("No stored path for entry {}", entry_model.id))
+			})?;
 
 			// Process content identity and load media data
 			let (content_identity_domain, sidecars, image_media, video_media, audio_media) =
@@ -168,7 +183,7 @@ impl LibraryQuery for FileByIdQuery {
 				};
 
 			// Convert to File using from_entity_model
-			let mut file = File::from_entity_model(entry_model.clone(), wing_path.clone());
+			let mut file = File::from_entity_model(entry_model.clone(), wing_path);
 			file.sidecars = sidecars;
 			file.content_identity = content_identity_domain;
 			file.image_media_data = image_media;
@@ -179,12 +194,10 @@ impl LibraryQuery for FileByIdQuery {
 				file.content_kind = ci.kind;
 			}
 
-			// Populate alternate paths (other instances of same content)
-			if let Some(content_id) = entry_model.content_id {
-				file.alternate_paths = self
-					.get_alternate_paths(content_id, entry_model.id, db.conn())
-					.await?;
-			}
+			file.alternate_paths = copies
+				.iter()
+				.filter_map(|copy| paths.remove(&copy.id))
+				.collect();
 
 			// Load tags for this entry
 			if let Some(entry_uuid) = entry_model.uuid {
@@ -261,111 +274,6 @@ impl LibraryQuery for FileByIdQuery {
 		}
 
 		Ok(None)
-	}
-}
-
-impl FileByIdQuery {
-	/// Get alternate paths for all other entries with the same content_id
-	async fn get_alternate_paths(
-		&self,
-		content_id: i32,
-		current_entry_id: i32,
-		db: &DatabaseConnection,
-	) -> QueryResult<Vec<WingPath>> {
-		// Find all entries with the same content_id (excluding current entry)
-		let alternate_entries = entry::Entity::find()
-			.filter(entry::Column::ContentId.eq(content_id))
-			.filter(entry::Column::Id.ne(current_entry_id))
-			.all(db)
-			.await?;
-
-		let mut alternate_paths = Vec::new();
-
-		// Resolve path for each alternate entry
-		for alt_entry in alternate_entries {
-			if let Ok(alt_path) = self.resolve_file_path(&alt_entry, db).await {
-				alternate_paths.push(alt_path);
-			}
-		}
-
-		Ok(alternate_paths)
-	}
-
-	/// Resolve the full absolute WingPath for a file entry
-	async fn resolve_file_path(
-		&self,
-		entry: &entry::Model,
-		db: &DatabaseConnection,
-	) -> QueryResult<WingPath> {
-		// Walk up the entry hierarchy to build the full path
-		let mut path_components = Vec::new();
-
-		// Add the file name with extension
-		let file_name = if let Some(ext) = &entry.extension {
-			format!("{}.{}", entry.name, ext)
-		} else {
-			entry.name.clone()
-		};
-		path_components.push(file_name);
-
-		// Walk up parent chain
-		let mut current_parent_id = entry.parent_id;
-		let mut location_entry_id = None;
-
-		while let Some(parent_id) = current_parent_id {
-			let parent = entry::Entity::find_by_id(parent_id)
-				.one(db)
-				.await?
-				.ok_or_else(|| QueryError::Internal("Parent entry not found".to_string()))?;
-
-			// Check if this is the location root (no parent)
-			if parent.parent_id.is_none() {
-				location_entry_id = Some(parent.id);
-				break;
-			}
-
-			// Add parent directory name to path
-			path_components.push(parent.name.clone());
-			current_parent_id = parent.parent_id;
-		}
-
-		// Reverse to get correct order (root -> file)
-		path_components.reverse();
-
-		// Get location info
-		let location_entry_id = location_entry_id
-			.ok_or_else(|| QueryError::Internal("Could not find location root".to_string()))?;
-
-		let location_model = location::Entity::find()
-			.filter(location::Column::EntryId.eq(location_entry_id))
-			.one(db)
-			.await?
-			.ok_or_else(|| QueryError::Internal("Location not found for entry".to_string()))?;
-
-		// Get device slug
-		let device_model = device::Entity::find_by_id(location_model.device_id)
-			.one(db)
-			.await?
-			.ok_or_else(|| QueryError::Internal("Device not found".to_string()))?;
-
-		// Get location root absolute path
-		let location_root_path = directory_paths::Entity::find()
-			.filter(directory_paths::Column::EntryId.eq(location_entry_id))
-			.one(db)
-			.await?
-			.ok_or_else(|| QueryError::Internal("Location root path not found".to_string()))?;
-
-		// Build absolute path: location_root + relative components
-		let absolute_path = path_components
-			.into_iter()
-			.fold(location_root_path.path, |parent, name| {
-				crate::domain::addressing::join_entry_path(&parent, &name)
-			});
-
-		Ok(WingPath::Physical {
-			device_slug: device_model.slug,
-			path: absolute_path.into(),
-		})
 	}
 }
 

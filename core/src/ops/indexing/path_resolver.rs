@@ -5,16 +5,170 @@
 //! are resolved by joining their parent's cached path with the filename. This table is updated during
 //! indexing and move operations to keep paths in sync with the entry hierarchy.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use sea_orm::{prelude::*, Condition, ConnectionTrait, QuerySelect, Statement};
-
-use crate::{
-	domain::addressing::WingPath,
-	infra::db::entities::{device, directory_paths, entry, location, DirectoryPaths, Entry},
+use sea_orm::{
+	prelude::*, Condition, ConnectionTrait, JoinType, QueryOrder, QuerySelect, Statement,
 };
 
+use crate::{
+	domain::addressing::{join_entry_path, WingPath},
+	infra::db::entities::{
+		device, directory_paths,
+		entry::{self, EntryKind},
+		location, DirectoryPaths, Entry,
+	},
+};
+
+/// How many ids go into one `IN` list; SQLite limits the variables of a statement.
+const ID_CHUNK: usize = 900;
+
 pub struct PathResolver;
+
+/// SQL for the device that holds the entry with this table alias, by the same rule as
+/// [`PathResolver::wing_paths`]: the device of the volume, else the one of the location.
+///
+/// A lookup by path text needs it, because another device can have a folder at the same path.
+pub(crate) fn owner_sql(entry: &str) -> String {
+	format!(
+		"COALESCE(
+			(SELECT v.device_id FROM volumes v WHERE v.id = {entry}.volume_id),
+			(SELECT d.uuid FROM entry_closure c
+			 JOIN locations l ON l.entry_id = c.ancestor_id
+			 JOIN devices d ON d.id = l.device_id
+			 WHERE c.descendant_id = {entry}.id LIMIT 1))"
+	)
+}
+
+/// A folder of the index, with the device that holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedFolder {
+	pub entry_id: i32,
+	/// The path as `directory_paths` stores it, a service URI for a cloud folder.
+	pub path: String,
+	device: String,
+}
+
+impl IndexedFolder {
+	/// The path of the item `name` in this folder.
+	pub fn join(&self, name: &str) -> WingPath {
+		WingPath::from_stored_location(&self.device, &join_entry_path(&self.path, name))
+	}
+}
+
+/// The columns of an entry that say where it is.
+struct Place {
+	id: i32,
+	folder: bool,
+	/// The name on disk. The index stores the extension of a file apart.
+	name: String,
+	parent: Option<i32>,
+	volume: Option<i32>,
+}
+
+impl Place {
+	fn new(id: i32, kind: i32, name: &str, extension: Option<&str>) -> Self {
+		Self {
+			id,
+			folder: EntryKind::from(kind) == EntryKind::Directory,
+			name: match extension {
+				Some(extension) if !extension.is_empty() => format!("{name}.{extension}"),
+				_ => name.to_string(),
+			},
+			parent: None,
+			volume: None,
+		}
+	}
+}
+
+/// The devices of a library, by their slugs and by the volumes that are theirs.
+struct Devices {
+	current: Uuid,
+	slugs: HashMap<Uuid, String>,
+	volumes: HashMap<i32, Uuid>,
+}
+
+impl Devices {
+	async fn load<C: ConnectionTrait>(db: &C) -> Result<Self, DbErr> {
+		let rows = db
+			.query_all_raw(Statement::from_string(
+				db.get_database_backend(),
+				"SELECT d.uuid, d.slug, v.id AS volume_id
+				 FROM devices d LEFT JOIN volumes v ON v.device_id = d.uuid",
+			))
+			.await?;
+		let mut devices = Self {
+			current: crate::device::get_current_device_id(),
+			slugs: HashMap::new(),
+			volumes: HashMap::new(),
+		};
+		for row in rows {
+			let device: Uuid = row.try_get("", "uuid")?;
+			if let Some(volume) = row.try_get::<Option<i32>>("", "volume_id")? {
+				devices.volumes.insert(volume, device);
+			}
+			if !devices.slugs.contains_key(&device) {
+				let slug: String = row.try_get("", "slug")?;
+				crate::device::remember_device_slug(&slug, device);
+				devices.slugs.insert(device, slug);
+			}
+		}
+		Ok(devices)
+	}
+
+	/// The device that holds each entry: the one of its volume.
+	///
+	/// A location that was never scanned has no volume yet, so its device counts instead.
+	async fn owners<C: ConnectionTrait>(
+		&self,
+		db: &C,
+		entries: impl Iterator<Item = (i32, Option<i32>)>,
+	) -> Result<HashMap<i32, Uuid>, DbErr> {
+		let mut owners = HashMap::new();
+		let mut unknown = Vec::new();
+		for (id, volume) in entries {
+			match volume.and_then(|volume| self.volumes.get(&volume)) {
+				Some(device) => {
+					owners.insert(id, *device);
+				}
+				None => unknown.push(id),
+			}
+		}
+		for chunk in unknown.chunks(ID_CHUNK) {
+			let ids = chunk.iter().map(i32::to_string).collect::<Vec<_>>();
+			let rows = db
+				.query_all_raw(Statement::from_string(
+					db.get_database_backend(),
+					format!(
+						"SELECT c.descendant_id AS entry_id, d.uuid
+						 FROM entry_closure c
+						 JOIN locations l ON l.entry_id = c.ancestor_id
+						 JOIN devices d ON d.id = l.device_id
+						 WHERE c.descendant_id IN ({})",
+						ids.join(",")
+					),
+				))
+				.await?;
+			for row in rows {
+				owners.insert(row.try_get("", "entry_id")?, row.try_get("", "uuid")?);
+			}
+		}
+		Ok(owners)
+	}
+
+	/// The name paths use for a device. An entry that nothing ties to a device was indexed here.
+	fn name(&self, device: Option<Uuid>) -> String {
+		let device = device.unwrap_or(self.current);
+		let slug = self.slugs.get(&device).map(String::as_str);
+		WingPath::device_name(device, slug.unwrap_or("local"))
+	}
+
+	/// The device a slug names; loading the devices has recorded all their slugs.
+	fn find(&self, slug: &str) -> Option<Uuid> {
+		WingPath::device_named(slug)
+	}
+}
 
 impl PathResolver {
 	/// Resolves the absolute path by looking up directories in the cache or reconstructing file paths.
@@ -107,84 +261,158 @@ impl PathResolver {
 		}
 	}
 
-	/// Resolves paths for multiple entries in batched queries to minimize database round-trips.
-	pub async fn get_paths_batch<C: ConnectionTrait>(
+	/// Where each entry is, for every query and event that names one.
+	///
+	/// The device comes from the volume that holds the entry, and an entry of a cloud volume
+	/// gets its cloud address. A file of another computer, or of a drive, is then never taken
+	/// for the local file at the same path. An entry whose folder has no stored path is missing
+	/// from the result.
+	///
+	/// Events call this for a thousand entries at a time, so the folders and the devices are
+	/// read in batches: the number of queries grows by one or two per 900 folders, and not
+	/// with the entries.
+	pub async fn wing_paths<'a, C: ConnectionTrait>(
 		db: &C,
-		entry_ids: Vec<i32>,
-	) -> Result<Vec<(i32, PathBuf)>, DbErr> {
-		let mut entries: Vec<entry::Model> = Vec::new();
-		let chunk_size: usize = 900;
-		for chunk in entry_ids.chunks(chunk_size) {
-			let mut batch = Entry::find()
-				.filter(entry::Column::Id.is_in(chunk.to_vec()))
+		entries: impl IntoIterator<Item = &'a entry::Model>,
+	) -> Result<HashMap<i32, WingPath>, DbErr> {
+		let places = entries.into_iter().map(|entry| Place {
+			parent: entry.parent_id,
+			volume: entry.volume_id,
+			..Place::new(
+				entry.id,
+				entry.kind,
+				&entry.name,
+				entry.extension.as_deref(),
+			)
+		});
+		Self::locate(db, places.collect()).await
+	}
+
+	/// [`wing_paths`](Self::wing_paths) for the rows of a query that selects the columns
+	/// `entry_id`, `entry_kind`, `entry_name`, `entry_extension`, `entry_parent_id` and
+	/// `entry_volume_id`.
+	pub async fn wing_paths_of_rows<C: ConnectionTrait>(
+		db: &C,
+		rows: &[sea_orm::QueryResult],
+	) -> Result<HashMap<i32, WingPath>, DbErr> {
+		let places = rows.iter().map(|row| {
+			let name: String = row.try_get("", "entry_name")?;
+			let extension: Option<String> = row.try_get("", "entry_extension")?;
+			Ok(Place {
+				parent: row.try_get("", "entry_parent_id")?,
+				volume: row.try_get("", "entry_volume_id")?,
+				..Place::new(
+					row.try_get("", "entry_id")?,
+					row.try_get("", "entry_kind")?,
+					&name,
+					extension.as_deref(),
+				)
+			})
+		});
+		Self::locate(db, places.collect::<Result<_, DbErr>>()?).await
+	}
+
+	async fn locate<C: ConnectionTrait>(
+		db: &C,
+		places: Vec<Place>,
+	) -> Result<HashMap<i32, WingPath>, DbErr> {
+		if places.is_empty() {
+			return Ok(HashMap::new());
+		}
+
+		let mut folders: Vec<i32> = places
+			.iter()
+			.flat_map(|place| [place.folder.then_some(place.id), place.parent])
+			.flatten()
+			.collect();
+		folders.sort_unstable();
+		folders.dedup();
+		let mut stored: HashMap<i32, String> = HashMap::with_capacity(folders.len());
+		for chunk in folders.chunks(ID_CHUNK) {
+			let rows = DirectoryPaths::find()
+				.filter(directory_paths::Column::EntryId.is_in(chunk.iter().copied()))
 				.all(db)
 				.await?;
-			entries.append(&mut batch);
+			stored.extend(rows.into_iter().map(|row| (row.entry_id, row.path)));
 		}
 
-		let mut results = Vec::with_capacity(entries.len());
+		let devices = Devices::load(db).await?;
+		let owners = devices
+			.owners(db, places.iter().map(|place| (place.id, place.volume)))
+			.await?;
 
-		let mut directory_ids = Vec::new();
-		let mut file_entries = Vec::new();
+		let mut paths = HashMap::with_capacity(places.len());
+		for place in places {
+			let own = place.folder.then(|| stored.get(&place.id).cloned());
+			let Some(path) = own.flatten().or_else(|| {
+				let folder = stored.get(&place.parent?)?;
+				Some(join_entry_path(folder, &place.name))
+			}) else {
+				continue;
+			};
+			let device = devices.name(owners.get(&place.id).copied());
+			paths.insert(place.id, WingPath::from_stored_location(&device, &path));
+		}
+		Ok(paths)
+	}
 
-		for entry in entries {
-			match entry.entry_kind() {
-				crate::infra::db::entities::entry::EntryKind::Directory => {
-					directory_ids.push(entry.id);
-				}
-				_ => {
-					file_entries.push(entry);
-				}
-			}
+	/// Finds the indexed folder at `path` on the device, or the cloud volume, that it names.
+	///
+	/// Two devices can have a folder at the same path, so the text alone does not say which
+	/// one is meant. It is all there is when no device has the name, as in a tab from before a
+	/// rename; the folder of this device is then the first guess.
+	pub async fn find_folder<C: ConnectionTrait>(
+		db: &C,
+		path: &WingPath,
+	) -> Result<Option<IndexedFolder>, DbErr> {
+		let forms = path.stored_forms();
+		if forms.is_empty() {
+			return Ok(None);
+		}
+		let rows: Vec<(i32, String, Option<i32>)> = DirectoryPaths::find()
+			.select_only()
+			.column(directory_paths::Column::EntryId)
+			.column(directory_paths::Column::Path)
+			.column(entry::Column::VolumeId)
+			.join(JoinType::InnerJoin, directory_paths::Relation::Entry.def())
+			.filter(directory_paths::Column::Path.is_in(forms))
+			.order_by_asc(directory_paths::Column::EntryId)
+			.into_tuple()
+			.all(db)
+			.await?;
+		if rows.is_empty() {
+			return Ok(None);
 		}
 
-		if !directory_ids.is_empty() {
-			let mut dir_paths: Vec<directory_paths::Model> = Vec::new();
-			for chunk in directory_ids.chunks(chunk_size) {
-				let mut batch = DirectoryPaths::find()
-					.filter(directory_paths::Column::EntryId.is_in(chunk.to_vec()))
-					.all(db)
-					.await?;
-				dir_paths.append(&mut batch);
-			}
+		let devices = Devices::load(db).await?;
+		let owners = devices
+			.owners(db, rows.iter().map(|(id, _, volume)| (*id, *volume)))
+			.await?;
+		let owner = |id: &i32| owners.get(id).copied();
+		let row = match path.device_slug().and_then(|slug| devices.find(slug)) {
+			Some(wanted) => rows
+				.iter()
+				.find(|(id, ..)| owner(id).unwrap_or(devices.current) == wanted),
+			// A cloud address names no device, and each device that connects the account
+			// indexes it for itself.
+			None => rows
+				.iter()
+				.find(|(id, ..)| owner(id) == Some(devices.current))
+				.or(rows.first()),
+		};
+		Ok(row.map(|(entry_id, path, _)| IndexedFolder {
+			entry_id: *entry_id,
+			device: devices.name(owner(entry_id)),
+			path: path.clone(),
+		}))
+	}
 
-			for dir_path in dir_paths {
-				results.push((dir_path.entry_id, PathBuf::from(dir_path.path)));
-			}
-		}
-
-		if !file_entries.is_empty() {
-			let parent_ids: Vec<i32> = file_entries.iter().filter_map(|e| e.parent_id).collect();
-
-			let mut parent_paths: Vec<directory_paths::Model> = Vec::new();
-			for chunk in parent_ids.chunks(chunk_size) {
-				let mut batch = DirectoryPaths::find()
-					.filter(directory_paths::Column::EntryId.is_in(chunk.to_vec()))
-					.all(db)
-					.await?;
-				parent_paths.append(&mut batch);
-			}
-
-			let parent_map: std::collections::HashMap<i32, String> = parent_paths
-				.into_iter()
-				.map(|dp| (dp.entry_id, dp.path))
-				.collect();
-
-			for file_entry in file_entries {
-				let path = if let Some(parent_id) = file_entry.parent_id {
-					if let Some(parent_path) = parent_map.get(&parent_id) {
-						PathBuf::from(parent_path).join(&file_entry.name)
-					} else {
-						PathBuf::from(&file_entry.name)
-					}
-				} else {
-					PathBuf::from(&file_entry.name)
-				};
-				results.push((file_entry.id, path));
-			}
-		}
-
-		Ok(results)
+	/// The device of this library that a slug in a path names, by any of its names.
+	pub(crate) async fn find_device<C: ConnectionTrait>(
+		db: &C,
+		slug: &str,
+	) -> Result<Option<Uuid>, DbErr> {
+		Ok(Devices::load(db).await?.find(slug))
 	}
 
 	/// Rewrites the stored path of a moved directory and of every directory below it.
@@ -273,17 +501,19 @@ impl PathResolver {
 				path: local_path,
 			} => {
 				// The `local` placeholder and the device UUID name this device too
-				let device = if path.is_local() {
-					device::Entity::find()
-						.filter(device::Column::Uuid.eq(crate::device::get_current_device_id()))
-						.one(db)
-						.await?
+				let named = if path.is_local() {
+					Condition::all()
+						.add(device::Column::Uuid.eq(crate::device::get_current_device_id()))
 				} else {
-					device::Entity::find()
-						.filter(device::Column::Slug.eq(device_slug.as_str()))
-						.one(db)
-						.await?
+					Condition::any()
+						.add(device::Column::Slug.eq(device_slug.as_str()))
+						.add_option(
+							Uuid::parse_str(device_slug)
+								.ok()
+								.map(|id| device::Column::Uuid.eq(id)),
+						)
 				};
+				let device = device::Entity::find().filter(named).one(db).await?;
 				match device {
 					Some(device) => Self::resolve_physical_to_entry(db, &device, local_path).await,
 					None => Ok(None),

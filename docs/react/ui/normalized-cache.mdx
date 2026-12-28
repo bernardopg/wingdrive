@@ -282,7 +282,9 @@ Result: YES → Forward event
 
 Even with server-side filtering, the client checks each file of an event against `pathScope`, in exact and in recursive mode, and then against `resourceFilter`. A file that fails is not added, and is removed if it was listed.
 
-This is the only path filter of the web client: its `/events` stream carries every event of the daemon.
+The check covers the device too. Two devices can have the same folder path, and one batch can hold files of both. The hook compares names with the `devices.list` result in the cache, because the current device answers to its slug, its id and `local`. `File.is_local` settles the rest. A name that no listed device has, such as the one from before a rename, never removes a file.
+
+The web client sends its filters to the server like the desktop app does. One EventSource carries all of them, and `HttpTransport` sends the list to `wing-server` again when a hook subscribes or unsubscribes.
 
 ```tsx
 // Server forwards batch if ANY file matches

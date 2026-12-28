@@ -28,7 +28,7 @@ import invariant from "tiny-invariant";
 import type { Simplify } from "type-fest";
 import * as v from "valibot";
 import type { WingDriveClient } from "../client";
-import type { Event, WingPath } from "../generated/types";
+import type { Device, Event, WingPath } from "../generated/types";
 import { repeatAfterFetch, rowIds, scheduleOrderRefetch } from "./listingOrder";
 import { useWingDriveClient } from "./useClient";
 
@@ -376,6 +376,28 @@ export function scheduleCoalescedRefetch(
 	timers.set(key, setTimeout(run, delay));
 }
 
+const pendingRefreshes = new WeakSet<QueryClient>();
+
+/**
+ * Marks every query stale at once and refetches the active ones one time.
+ *
+ * The daemon sends `Refresh` to each subscription, since it stands for events
+ * that were lost. A window with thirty live queries would otherwise fetch all
+ * thirty of them thirty times.
+ */
+function scheduleRefresh(queryClient: QueryClient) {
+	void queryClient.invalidateQueries({ refetchType: "none" });
+	if (pendingRefreshes.has(queryClient)) return;
+	pendingRefreshes.add(queryClient);
+	setTimeout(() => {
+		pendingRefreshes.delete(queryClient);
+		void queryClient.refetchQueries({
+			type: "active",
+			predicate: (query) => query.state.isInvalidated,
+		});
+	}, REFETCH_COALESCE_MS);
+}
+
 /**
  * Event handler dispatcher with runtime validation
  *
@@ -394,7 +416,7 @@ export function handleResourceEvent(
 		if (debug) {
 			console.log(`[useNormalizedQuery] ${wireMethod} processing Refresh`);
 		}
-		void queryClient.invalidateQueries();
+		scheduleRefresh(queryClient);
 		return;
 	}
 	// Skip string events (like "CoreStarted", "CoreShutdown")
@@ -537,8 +559,45 @@ function toWireMethod(query: string): string {
 
 // Batch Filtering
 
-/** A path as the daemon compares it: whole segments, inside one volume. */
-function comparablePath(path: WingPath | undefined): { volume: string; path: string } | null {
+type KnownDevice = Pick<Device, "id" | "slug" | "is_current">;
+
+/** The devices of the query's library, as far as a `devices.list` query has loaded them. */
+function knownDevices(queryClient: QueryClient, queryKey: readonly unknown[]): KnownDevice[] {
+	return queryClient
+		.getQueriesData<KnownDevice[]>({ queryKey: ["query:devices.list", queryKey[1]] })
+		.flatMap(([, devices]) => (Array.isArray(devices) ? devices : []));
+}
+
+/**
+ * Which device a path is on: `current`, a device id, `other` for one that is only
+ * known not to be the current device, or null when nothing tells.
+ *
+ * The daemon calls its own device by its slug, by its id, `local` and, in older
+ * tabs, `unknown-device`. A tab can also hold the slug from before a rename, which
+ * no device answers to any more.
+ */
+function deviceOf(slug: string, devices: KnownDevice[], isLocal?: boolean): string | null {
+	if (isLocal || slug === "local" || slug === "unknown-device") return "current";
+	const device = devices.find((known) => known.slug === slug || known.id === slug);
+	// The name and the daemon disagree on whether this is the current device.
+	if (device?.is_current) return isLocal === false ? null : "current";
+	return device?.id ?? (isLocal === false ? "other" : null);
+}
+
+/** Whether two paths are on different devices for certain. A name that tells nothing never rules a file out. */
+function onDifferentDevices(a: string | null, b: string | null): boolean {
+	if (a === null || b === null || a === b) return false;
+	return a === "current" || b === "current" || (a !== "other" && b !== "other");
+}
+
+type ComparablePath = { device: string | null; volume: string; path: string };
+
+/** A path as the daemon compares it: whole segments, inside one volume of one device. */
+function comparablePath(
+	path: WingPath | undefined,
+	devices: KnownDevice[],
+	isLocal?: boolean,
+): ComparablePath | null {
 	if (!path) return null;
 	if ("Physical" in path) {
 		const slashed = path.Physical.path.replace(/\\/g, "/");
@@ -547,12 +606,16 @@ function comparablePath(path: WingPath | undefined): { volume: string; path: str
 		const normalized = slashed.slice(0, end);
 		// Windows paths do not tell upper from lower case.
 		const isWindowsPath = /^[a-zA-Z]:(\/|$)/.test(normalized) || normalized.startsWith("//?/");
-		return { volume: "", path: isWindowsPath ? normalized.toLowerCase() : normalized };
+		return {
+			device: deviceOf(path.Physical.device_slug, devices, isLocal),
+			volume: "",
+			path: isWindowsPath ? normalized.toLowerCase() : normalized,
+		};
 	}
 	if ("Cloud" in path) {
 		const { service, identifier } = path.Cloud;
 		const segments = path.Cloud.path.split("/").filter(Boolean);
-		return { volume: `${service}:${identifier}`, path: ["", ...segments].join("/") };
+		return { device: null, volume: `${service}:${identifier}`, path: ["", ...segments].join("/") };
 	}
 	return null;
 }
@@ -563,15 +626,23 @@ function comparablePath(path: WingPath | undefined): { volume: string; path: str
  * The file's own path decides. `alternate_paths` lists copies that can be in
  * other folders, so they only count when the file has a content address.
  */
-function isInScope(file: any, scope: WingPath, includeDescendants: boolean): boolean {
-	const folder = comparablePath(scope);
+function isInScope(
+	file: any,
+	scope: WingPath,
+	includeDescendants: boolean,
+	devices: KnownDevice[],
+): boolean {
+	const folder = comparablePath(scope, devices);
 	if (!folder) return false;
-	const own = comparablePath(file.wing_path);
-	const candidates = own ? [own] : (file.alternate_paths ?? []).map(comparablePath);
-	return candidates.some((candidate: typeof own) => {
+	const own = comparablePath(file.wing_path, devices, file.is_local);
+	const candidates: (ComparablePath | null)[] = own
+		? [own]
+		: (file.alternate_paths ?? []).map((path: WingPath) => comparablePath(path, devices));
+	return candidates.some((candidate) => {
 		if (candidate?.volume !== folder.volume || !candidate.path.startsWith(`${folder.path}/`)) {
 			return false;
 		}
+		if (onDifferentDevices(candidate.device, folder.device)) return false;
 		return includeDescendants || !candidate.path.slice(folder.path.length + 1).includes("/");
 	});
 }
@@ -583,6 +654,7 @@ function isInScope(file: any, scope: WingPath, includeDescendants: boolean): boo
  *
  * Server-side filtering reduces events by 90%+, but can't split atomic batches.
  * If a batch has 100 files and 1 belongs to our scope, the entire batch is sent.
+ * A batch can also hold files of several devices, some at the same path.
  * This client-side filter ensures only relevant resources are cached.
  *
  * ## The Critical Bug This Prevents
@@ -598,6 +670,7 @@ function isInScope(file: any, scope: WingPath, includeDescendants: boolean): boo
  *
  * @param resources - Resources from batch event
  * @param options - Query options
+ * @param devices - Devices of the library, to tell the same folder of two devices apart
  * @returns Filtered resources for this query scope
  *
  * Exported for testing
@@ -605,6 +678,7 @@ function isInScope(file: any, scope: WingPath, includeDescendants: boolean): boo
 export function filterBatchResources(
 	resources: any[],
 	options: UseNormalizedQueryOptions<any>,
+	devices: KnownDevice[] = [],
 ): any[] {
 	const { resourceId, resourceType, resourceFilter, pathScope, includeDescendants } = options;
 	let filtered = resources;
@@ -615,7 +689,9 @@ export function filterBatchResources(
 	}
 
 	if (pathScope && resourceType === "file") {
-		filtered = filtered.filter((r: any) => isInScope(r, pathScope, includeDescendants ?? false));
+		filtered = filtered.filter((r: any) =>
+			isInScope(r, pathScope, includeDescendants ?? false, devices),
+		);
 	}
 
 	return resourceFilter ? filtered.filter(resourceFilter) : filtered;
@@ -641,7 +717,11 @@ export function updateSingleResource<O>(
 	// Apply client-side filtering if options provided (same as batch)
 	let resourcesToUpdate = [resource];
 	if (options) {
-		resourcesToUpdate = filterBatchResources(resourcesToUpdate, options);
+		resourcesToUpdate = filterBatchResources(
+			resourcesToUpdate,
+			options,
+			knownDevices(queryClient, queryKey),
+		);
 		if (resourcesToUpdate.length === 0) {
 			// Resource was filtered out - may have moved out of scope, remove from cache
 			for (const id of [resource.id, ...alternateIds]) {
@@ -692,7 +772,11 @@ export function updateBatchResources<O>(
 	const noMergeFields = metadata?.no_merge_fields || [];
 
 	// Apply client-side filtering (safety fallback)
-	const filteredResources = filterBatchResources(resources, options);
+	const filteredResources = filterBatchResources(
+		resources,
+		options,
+		knownDevices(queryClient, queryKey),
+	);
 
 	const wireMethod = toWireMethod(options.query);
 	if (options.debug) {

@@ -262,6 +262,56 @@ impl WingPath {
 		}
 	}
 
+	/// The device a slug in a path stands for, by any of its names; `None` when no device
+	/// that this process knows has or had it.
+	pub(crate) fn device_named(device_slug: &str) -> Option<Uuid> {
+		if Self::is_current_device(device_slug) {
+			return Some(get_current_device_id());
+		}
+		Uuid::parse_str(device_slug)
+			.ok()
+			.or_else(|| crate::device::device_with_slug(device_slug))
+	}
+
+	/// The name that paths of this library use for a device, whose record has `slug`.
+	///
+	/// Two devices can come to a library with the same slug. The slug of the other one then
+	/// means this device here, and an operation on its files would run on this disk, so it goes
+	/// by its UUID.
+	pub(crate) fn device_name(id: Uuid, slug: &str) -> String {
+		if id == get_current_device_id() {
+			let current = get_current_device_slug();
+			if current.is_empty() {
+				slug.to_string()
+			} else {
+				current
+			}
+		} else if Self::is_current_device(slug) {
+			id.to_string()
+		} else {
+			slug.to_string()
+		}
+	}
+
+	/// Whether a path on `device_slug` is outside a subscription to a folder on `scope_slug`.
+	///
+	/// Paths in events carry the names of today. The scope can be older: a tab restored after a
+	/// restart holds a slug from before a rename. A slug that no device has cannot rule a path
+	/// out, or that tab would get no live updates at all.
+	pub(crate) fn is_outside_scope_device(scope_slug: &str, device_slug: &str) -> bool {
+		if scope_slug == device_slug {
+			return false;
+		}
+		match (
+			Self::device_named(scope_slug),
+			Self::device_named(device_slug),
+		) {
+			(Some(scope), Some(device)) => scope != device,
+			(None, Some(_)) => false,
+			(_, None) => true,
+		}
+	}
+
 	/// Whether two physical paths live on different devices.
 	///
 	/// The current device answers to its slug, its UUID and the `local`
@@ -494,10 +544,10 @@ impl WingPath {
 		}
 	}
 
-	/// The path of a location root as stored in `directory_paths`.
+	/// The path of an entry from its text in `directory_paths`.
 	///
-	/// Cloud locations store a service URI such as `gdrive://me@x.com/`; every
-	/// other location stores a filesystem path on `device_slug`.
+	/// Folders of a cloud volume store a service URI such as `gdrive://me@x.com/a`; every
+	/// other folder stores a filesystem path on `device_slug`.
 	pub fn from_stored_location(device_slug: &str, stored: &str) -> Self {
 		if let Some((scheme, rest)) = stored.split_once("://") {
 			if let Some(service) = crate::volume::backend::CloudServiceType::from_scheme(scheme) {
@@ -512,6 +562,30 @@ impl WingPath {
 		Self::Physical {
 			device_slug: device_slug.to_string(),
 			path: stored.into(),
+		}
+	}
+
+	/// The texts that `directory_paths` can hold for this folder, the inverse of
+	/// [`from_stored_location`](Self::from_stored_location).
+	///
+	/// Cloud backends list some folders with a slash at the end and others without. Paths
+	/// that are not folders of a volume have no stored form.
+	pub fn stored_forms(&self) -> Vec<String> {
+		match self {
+			Self::Physical { path, .. } => vec![path.to_string_lossy().into_owned()],
+			Self::Cloud {
+				service,
+				identifier,
+				path,
+			} => {
+				let root = format!("{}://{}", service.scheme(), identifier);
+				let folder = match path.trim_matches('/') {
+					"" => root,
+					path => format!("{root}/{path}"),
+				};
+				vec![format!("{folder}/"), folder]
+			}
+			Self::Content { .. } | Self::Sidecar { .. } => Vec::new(),
 		}
 	}
 
@@ -784,15 +858,10 @@ impl WingPath {
 			Self::Physical { .. } => Ok(self.clone()),
 			Self::Cloud { .. } => Ok(self.clone()), // Cloud paths are already resolved
 			Self::Content { content_id } => {
-				use crate::infra::db::entities::{
-					content_identity, device, entry_closure, location, ContentIdentity, Device,
-					DirectoryPaths, Entry, EntryClosure, Location,
-				};
-				use sea_orm::{ColumnTrait, EntityTrait, ModelTrait, QueryFilter};
+				use crate::infra::db::entities::{content_identity, ContentIdentity, Entry};
+				use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 				let db = job_ctx.library_db();
-				let current_device_id = get_current_device_id();
-				let current_device_slug = get_current_device_slug();
 
 				let ci = ContentIdentity::find()
 					.filter(content_identity::Column::Uuid.eq(Some(*content_id)))
@@ -807,63 +876,13 @@ impl WingPath {
 					.await
 					.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?;
 
-				for entry in entries {
-					// The location's root is the entry itself or one of its ancestors.
-					let mut roots: Vec<i32> = EntryClosure::find()
-						.filter(entry_closure::Column::DescendantId.eq(entry.id))
-						.all(db)
-						.await
-						.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?
-						.into_iter()
-						.map(|row| row.ancestor_id)
-						.collect();
-					roots.push(entry.id);
-					let locations = Location::find()
-						.filter(location::Column::EntryId.is_in(roots))
-						.all(db)
-						.await
-						.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?;
-
-					for loc in locations {
-						let dev = Device::find_by_id(loc.device_id)
-							.one(db)
-							.await
-							.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?;
-
-						if dev.map(|d| d.uuid) == Some(current_device_id) {
-							// Build path from directory_paths cache
-							let path = if let Some(parent_id) = entry.parent_id {
-								let parent = DirectoryPaths::find_by_id(parent_id)
-									.one(db)
-									.await
-									.map_err(|e| PathResolutionError::DatabaseError(e.to_string()))?
-									.ok_or_else(|| {
-										PathResolutionError::DatabaseError(format!(
-											"Parent path not found for entry {}",
-											entry.id
-										))
-									})?;
-								let filename = match &entry.extension {
-									Some(ext) => format!("{}.{}", entry.name, ext),
-									None => entry.name.clone(),
-								};
-								std::path::PathBuf::from(parent.path).join(filename)
-							} else {
-								return Err(PathResolutionError::DatabaseError(format!(
-									"Entry {} has no parent_id, cannot build absolute path",
-									entry.id
-								)));
-							};
-
-							return Ok(WingPath::Physical {
-								device_slug: current_device_slug,
-								path,
-							});
-						}
-					}
-				}
-
-				Err(PathResolutionError::NoOnlineInstancesFound(*content_id))
+				let paths = crate::ops::indexing::PathResolver::wing_paths(db, &entries).await?;
+				entries
+					.iter()
+					.filter_map(|entry| paths.get(&entry.id))
+					.find(|path| path.is_local())
+					.cloned()
+					.ok_or(PathResolutionError::NoOnlineInstancesFound(*content_id))
 			}
 			Self::Sidecar { content_id, .. } => {
 				// TODO: Implement sidecar resolution
@@ -1024,6 +1043,45 @@ mod tests {
 		assert_eq!(legacy.as_local_path(), Some(Path::new("/a/dir")));
 		assert!(WingPath::new("peer-a".to_string(), "/x")
 			.is_cross_device(&WingPath::new("peer-b".to_string(), "/x")));
+	}
+
+	#[test]
+	fn a_device_that_shares_this_slug_goes_by_its_uuid() {
+		let other = Uuid::new_v4();
+		assert_eq!(WingPath::device_name(other, "studio-pc"), "studio-pc");
+		// Any name of this device would do for the collision; `local` needs no global state.
+		assert_eq!(WingPath::device_name(other, "local"), other.to_string());
+		assert_eq!(WingPath::device_named(&other.to_string()), Some(other));
+	}
+
+	#[test]
+	fn stored_forms_find_what_from_stored_location_reads() {
+		for (uri, folder) in [
+			("gdrive://me@x.com/", ""),
+			("gdrive://me@x.com/a/b", "a/b"),
+			("gdrive://me@x.com/a/b", "/a/b/"),
+		] {
+			let path = WingPath::cloud(
+				crate::volume::backend::CloudServiceType::GoogleDrive,
+				"me@x.com".into(),
+				folder,
+			);
+			let forms = path.stored_forms();
+			assert!(forms.contains(&uri.to_string()), "{forms:?}");
+			for stored in &forms {
+				let read = WingPath::from_stored_location("pc", stored);
+				assert_eq!(
+					read.cloud_path(),
+					Some(folder.trim_matches('/')),
+					"{stored}"
+				);
+			}
+		}
+		assert_eq!(
+			WingPath::physical("pc".into(), "/home/u").stored_forms(),
+			["/home/u"]
+		);
+		assert!(WingPath::content(Uuid::nil()).stored_forms().is_empty());
 	}
 
 	#[test]

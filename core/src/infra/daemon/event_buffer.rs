@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-use crate::infra::daemon::types::EventFilter;
+use crate::infra::daemon::types::{EventFilter, EventSubscription};
 use crate::infra::event::Event;
 
 /// A buffered event with timestamp for time-based eviction
@@ -70,17 +70,24 @@ impl EventBuffer {
 		event_types: &[String],
 		filter: &Option<EventFilter>,
 	) -> Vec<Arc<Event>> {
-		let events = self.events.read().await;
+		let subscription = EventSubscription {
+			id: 0,
+			event_types: event_types.to_vec(),
+			filter: filter.clone(),
+		};
+		self.recent()
+			.await
+			.into_iter()
+			.filter(|event| subscription.matches(event))
+			.collect()
+	}
 
+	/// Every buffered event, oldest first.
+	pub async fn recent(&self) -> Vec<Arc<Event>> {
+		let events = self.events.read().await;
 		events
 			.iter()
-			.filter_map(|buffered| {
-				if Self::matches_filter(&buffered.event, event_types, filter) {
-					Some(Arc::clone(&buffered.event))
-				} else {
-					None
-				}
-			})
+			.map(|buffered| Arc::clone(&buffered.event))
 			.collect()
 	}
 
@@ -93,71 +100,6 @@ impl EventBuffer {
 		let now = Instant::now();
 
 		events.retain(|buffered| now.duration_since(buffered.timestamp) < self.retention_duration);
-	}
-
-	/// Check if an event matches the subscription filter
-	///
-	/// This is a copy of RpcServer::should_forward_event to avoid module coupling.
-	/// The logic must stay in sync with the main filtering implementation.
-	fn matches_filter(event: &Event, event_types: &[String], filter: &Option<EventFilter>) -> bool {
-		// If event_types is empty, forward all events
-		// Otherwise, treat event_types as an INCLUSION list (only forward these)
-		if !event_types.is_empty() {
-			let event_type = event.variant_name();
-
-			if !event_types.contains(&event_type.to_string()) {
-				return false;
-			}
-		}
-
-		// Apply additional filters if specified
-		if let Some(filter) = filter {
-			// Filter by resource type
-			if let Some(filter_resource_type) = &filter.resource_type {
-				if let Some(event_resource_type) = event.resource_type() {
-					if event_resource_type != filter_resource_type {
-						return false;
-					}
-				} else {
-					// Event is not a resource event, but filter expects one
-					return false;
-				}
-			}
-
-			// Filter by path scope (for resource events)
-			if let Some(path_scope) = &filter.path_scope {
-				let include_descendants = filter.include_descendants.unwrap_or(false);
-				let affects = event.affects_path(path_scope, include_descendants);
-
-				if !affects {
-					return false;
-				}
-			}
-
-			// Filter by job_id
-			match event {
-				Event::JobProgress { job_id, .. }
-				| Event::JobStarted { job_id, .. }
-				| Event::JobCompleted { job_id, .. }
-				| Event::JobFailed { job_id, .. }
-				| Event::JobCancelled { job_id, .. } => {
-					if let Some(filter_job_id) = &filter.job_id {
-						return job_id == filter_job_id;
-					}
-				}
-				Event::SearchResultsReady { library_id: id, .. }
-				| Event::LibraryCreated { id, .. }
-				| Event::LibraryOpened { id, .. }
-				| Event::LibraryClosed { id, .. } => {
-					if let Some(filter_library_id) = &filter.library_id {
-						return id == filter_library_id;
-					}
-				}
-				_ => {}
-			}
-		}
-
-		true
 	}
 }
 

@@ -37,7 +37,10 @@ use iroh::{endpoint::Connection, Endpoint, EndpointAddr, EndpointId, Watcher};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use super::{ProtocolEvent, ProtocolHandler};
+use super::{
+	frame::{self, FrameError},
+	ProtocolEvent, ProtocolHandler,
+};
 use crate::{
 	config::app_config::ProxyPairingConfig,
 	infra::event::{Event, EventBus, ResourceMetadata},
@@ -1924,8 +1927,6 @@ impl PairingProtocolHandler {
 		node_id: EndpointId,
 		message: &PairingMessage,
 	) -> Result<Option<PairingMessage>> {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		let conn = utils::get_or_create_connection(
 			self.connections.clone(),
 			endpoint,
@@ -1942,48 +1943,23 @@ impl PairingProtocolHandler {
 		let msg_data =
 			serde_json::to_vec(message).map_err(|e| NetworkingError::Serialization(e))?;
 
-		let len = msg_data.len() as u32;
-		send.write_all(&len.to_be_bytes())
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to write length: {}", e)))?;
-
-		send.write_all(&msg_data)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to write message: {}", e)))?;
-
-		// Flush to ensure message is sent, but DON'T call finish() to keep stream open for response
-		send.flush()
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to flush stream: {}", e)))?;
+		// DON'T call finish(): the stream stays open for the response.
+		frame::write_frame(&mut send, &msg_data, MAX_MESSAGE_SIZE).await?;
 
 		// For PairingRequest from joiner, handle the full handshake on this stream
 		if matches!(message, PairingMessage::PairingRequest { .. }) {
 			return self.handle_joiner_pairing_stream(send, recv, node_id).await;
 		}
 
-		let mut len_buf = [0u8; 4];
-		match recv.read_exact(&mut len_buf).await {
-			Ok(_) => {
-				let resp_len = u32::from_be_bytes(len_buf) as usize;
-
-				if resp_len > MAX_MESSAGE_SIZE {
-					return Err(NetworkingError::Protocol(format!(
-						"Message too large: {} bytes (max: {} bytes)",
-						resp_len, MAX_MESSAGE_SIZE
-					)));
-				}
-
-				let mut resp_buf = vec![0u8; resp_len];
-				recv.read_exact(&mut resp_buf).await.map_err(|e| {
-					NetworkingError::Transport(format!("Failed to read response: {}", e))
-				})?;
-
-				let response: PairingMessage = serde_json::from_slice(&resp_buf)
-					.map_err(|e| NetworkingError::Serialization(e))?;
-
+		match frame::read_frame(&mut recv, MAX_MESSAGE_SIZE).await {
+			Ok(Some(response)) => {
+				let response: PairingMessage =
+					serde_json::from_slice(&response).map_err(NetworkingError::Serialization)?;
 				Ok(Some(response))
 			}
-			Err(_) => Ok(None),
+			// The peer closed the stream or the connection: there is no answer.
+			Ok(None) | Err(FrameError::Io(_)) => Ok(None),
+			Err(e) => Err(e.into()),
 		}
 	}
 
@@ -1994,26 +1970,8 @@ impl PairingProtocolHandler {
 		mut recv: impl tokio::io::AsyncRead + Unpin,
 		initiator_node_id: EndpointId,
 	) -> Result<Option<PairingMessage>> {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		// Read Challenge from initiator
-		let mut len_buf = [0u8; 4];
-		recv.read_exact(&mut len_buf).await.map_err(|e| {
-			NetworkingError::Transport(format!("Failed to read challenge length: {}", e))
-		})?;
-		let challenge_len = u32::from_be_bytes(len_buf) as usize;
-
-		if challenge_len > MAX_MESSAGE_SIZE {
-			return Err(NetworkingError::Protocol(format!(
-				"Challenge too large: {} bytes",
-				challenge_len
-			)));
-		}
-
-		let mut challenge_buf = vec![0u8; challenge_len];
-		recv.read_exact(&mut challenge_buf)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to read challenge: {}", e)))?;
+		let challenge_buf = Self::next_message(&mut recv, "challenge").await?;
 
 		let challenge_msg: PairingMessage = serde_json::from_slice(&challenge_buf)
 			.map_err(|e| NetworkingError::Serialization(e))?;
@@ -2043,20 +2001,7 @@ impl PairingProtocolHandler {
 		};
 
 		// Send Response back on same stream
-		let response_len = response_data.len() as u32;
-		send.write_all(&response_len.to_be_bytes())
-			.await
-			.map_err(|e| {
-				NetworkingError::Transport(format!("Failed to write response length: {}", e))
-			})?;
-
-		send.write_all(&response_data)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to write response: {}", e)))?;
-
-		send.flush()
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to flush response: {}", e)))?;
+		frame::write_frame(&mut send, &response_data, MAX_MESSAGE_SIZE).await?;
 
 		self.log_info(&format!(
 			"Sent Response for session {} on stream, waiting for Complete",
@@ -2065,22 +2010,7 @@ impl PairingProtocolHandler {
 		.await;
 
 		// Read Complete message
-		recv.read_exact(&mut len_buf).await.map_err(|e| {
-			NetworkingError::Transport(format!("Failed to read complete length: {}", e))
-		})?;
-		let complete_len = u32::from_be_bytes(len_buf) as usize;
-
-		if complete_len > MAX_MESSAGE_SIZE {
-			return Err(NetworkingError::Protocol(format!(
-				"Complete message too large: {} bytes",
-				complete_len
-			)));
-		}
-
-		let mut complete_buf = vec![0u8; complete_len];
-		recv.read_exact(&mut complete_buf)
-			.await
-			.map_err(|e| NetworkingError::Transport(format!("Failed to read complete: {}", e)))?;
+		let complete_buf = Self::next_message(&mut recv, "complete").await?;
 
 		let complete_msg: PairingMessage =
 			serde_json::from_slice(&complete_buf).map_err(|e| NetworkingError::Serialization(e))?;
@@ -2120,6 +2050,19 @@ impl PairingProtocolHandler {
 		}
 	}
 
+	/// Reads the message that the handshake waits for. A stream that ends without it
+	/// broke the handshake off.
+	async fn next_message(
+		recv: &mut (impl tokio::io::AsyncRead + Unpin),
+		what: &str,
+	) -> Result<Vec<u8>> {
+		frame::read_frame(recv, MAX_MESSAGE_SIZE)
+			.await?
+			.ok_or_else(|| {
+				NetworkingError::Transport(format!("The stream ended before the {what} message"))
+			})
+	}
+
 	pub async fn send_pairing_message_fire_and_forget(
 		&self,
 		node_id: EndpointId,
@@ -2155,8 +2098,6 @@ impl ProtocolHandler for PairingProtocolHandler {
 		mut recv: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
 		remote_node_id: EndpointId,
 	) {
-		use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 		self.logger
 			.info(&format!(
 				"handle_stream called from node {}",
@@ -2166,46 +2107,17 @@ impl ProtocolHandler for PairingProtocolHandler {
 
 		// Keep the stream alive for multiple message exchanges
 		loop {
-			// Read the message length (4 bytes)
-			let mut len_buf = [0u8; 4];
-			match recv.read_exact(&mut len_buf).await {
-				Ok(_) => {}
+			let msg_buf = match frame::read_frame(&mut recv, MAX_MESSAGE_SIZE).await {
+				Ok(Some(message)) => message,
+				// This is normal when the other side closes.
+				Ok(None) | Err(FrameError::Io(_)) => break,
 				Err(e) => {
-					// Connection closed or error - this is normal when the other side closes
 					self.logger
-						.debug(&format!(
-							"Stream closed or error reading message length: {}",
-							e
-						))
+						.error(&format!("Closing the pairing stream: {}", e))
 						.await;
 					break;
 				}
-			}
-			let msg_len = u32::from_be_bytes(len_buf) as usize;
-
-			// Validate message size to prevent DoS attacks
-			if msg_len > MAX_MESSAGE_SIZE {
-				self.logger
-					.error(&format!(
-						"Rejecting oversized message: {} bytes (max: {} bytes)",
-						msg_len, MAX_MESSAGE_SIZE
-					))
-					.await;
-				break;
-			}
-
-			self.logger
-				.info(&format!("Read message length: {} bytes", msg_len))
-				.await;
-
-			// Read the message
-			let mut msg_buf = vec![0u8; msg_len];
-			if let Err(e) = recv.read_exact(&mut msg_buf).await {
-				self.logger
-					.error(&format!("Failed to read message: {}", e))
-					.await;
-				break;
-			}
+			};
 
 			// Deserialize and handle the message
 			let message: PairingMessage = match serde_json::from_slice(&msg_buf) {
@@ -2252,27 +2164,11 @@ impl ProtocolHandler for PairingProtocolHandler {
 
 			// Send response if any
 			if let Some(response_data) = response {
-				// Write message length
-				let len = response_data.len() as u32;
-				if let Err(e) = send.write_all(&len.to_be_bytes()).await {
-					self.logger
-						.error(&format!("Failed to write response length: {}", e))
-						.await;
-					break;
-				}
-
-				// Write message
-				if let Err(e) = send.write_all(&response_data).await {
+				if let Err(e) =
+					frame::write_frame(&mut send, &response_data, MAX_MESSAGE_SIZE).await
+				{
 					self.logger
 						.error(&format!("Failed to write response: {}", e))
-						.await;
-					break;
-				}
-
-				// Flush the stream
-				if let Err(e) = send.flush().await {
-					self.logger
-						.error(&format!("Failed to flush stream: {}", e))
 						.await;
 					break;
 				}
