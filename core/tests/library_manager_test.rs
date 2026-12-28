@@ -568,3 +568,35 @@ async fn a_change_from_before_a_close_does_not_reopen_the_library() -> TestResul
 	core.shutdown().await?;
 	Ok(())
 }
+
+/// Something already stands where the database goes, so the creation fails halfway.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creation_that_fails_leaves_no_folder() -> TestResult {
+	use std::sync::atomic::{AtomicBool, Ordering};
+
+	let temp = TempDir::new()?;
+	let core = new_core(&temp.path().join("core")).await?;
+	let known = core.libraries.list().await;
+	let base = known[0].path().parent().unwrap().to_path_buf();
+	let path = base.join("Blocked.winglibrary");
+	// The other thread can be too late, and then the library is there.
+	for _ in 0..50 {
+		let (done, database) = (Arc::new(AtomicBool::new(false)), path.join("library.db"));
+		let is_done = done.clone();
+		let blocker = std::thread::spawn(move || {
+			while !is_done.load(Ordering::SeqCst) && std::fs::create_dir(&database).is_err() {}
+		});
+		let created = create(&core, "Blocked").await;
+		done.store(true, Ordering::SeqCst);
+		blocker.join().unwrap();
+		match created {
+			Err(_) => {
+				assert!(!path.exists(), "half a library stays behind");
+				core.shutdown().await?;
+				return Ok(());
+			}
+			Ok(library) => core.libraries.delete_library(library.id(), true).await?,
+		}
+	}
+	panic!("the creation was always faster");
+}

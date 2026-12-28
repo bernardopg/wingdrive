@@ -969,10 +969,10 @@ async fn a_second_daemon_never_sees_half_of_a_new_library() {
 
 	let mut cut = Vec::new();
 	for (name, step) in [
+		("Whole", "library.json"),
 		("Folder", ".winglibrary.lock"),
 		("Marker", ".winglibrary.creating"),
 		("Database", "library.db"),
-		("Whole", "library.json"),
 	] {
 		let first = Daemon::start(&root);
 		let path = libraries.join(format!("{name}.winglibrary"));
