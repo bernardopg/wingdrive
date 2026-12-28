@@ -3,17 +3,18 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
+use tokio::time::Instant;
 
 use crate::adapter::{sandbox, Adapter, AdapterKind, SyncReport};
 use crate::db::SourceDb;
 use crate::error::{Error, Result};
 use crate::safety::TrustTier;
 use crate::schema::{DataTypeMeta, DataTypeSchema, SearchContract};
+use crate::writer::SourceWriter;
 
 /// A parsed `adapter.toml` manifest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -777,6 +778,82 @@ fn contract_input(
 	})
 }
 
+/// Applies the lines an adapter prints until it closes its output. Returns `false` when `stop_at`
+/// came first.
+///
+/// A line that cannot be applied, such as a comment of an issue that does not exist, is skipped
+/// with a warning. A database that cannot be written ends the import instead: going on would store
+/// the cursor of records that were lost.
+async fn store_output(
+	stdout: tokio::process::ChildStdout,
+	writer: &mut SourceWriter<'_>,
+	stop_at: Instant,
+) -> Result<bool> {
+	let mut lines = BufReader::new(stdout).lines();
+	loop {
+		if Instant::now() >= stop_at {
+			return Ok(false);
+		}
+		let wake = writer.due().map_or(stop_at, |due| due.min(stop_at));
+		// Only the reading is cut short here, never a write.
+		let Ok(line) = tokio::time::timeout_at(wake, lines.next_line()).await else {
+			writer.commit().await?;
+			continue;
+		};
+		let Some(line) = line? else {
+			return Ok(true);
+		};
+		let operation = match SyncOperation::parse_line(&line) {
+			Ok(operation) => operation,
+			Err(e) => {
+				tracing::warn!(line = %line, error = %e, "failed to parse JSONL line");
+				continue;
+			}
+		};
+		match apply(operation, writer).await {
+			Err(e @ Error::Database(_)) => return Err(e),
+			Err(e) => tracing::warn!(error = %e, "a line of the adapter was not applied"),
+			Ok(()) => {}
+		}
+	}
+}
+
+async fn apply(operation: SyncOperation, writer: &mut SourceWriter<'_>) -> Result<()> {
+	match operation {
+		SyncOperation::Upsert {
+			upsert: model,
+			external_id,
+			fields,
+		} => writer.upsert(&model, &external_id, &fields).await,
+		SyncOperation::Delete {
+			delete: model,
+			external_id,
+		} => writer.delete(&model, &external_id).await,
+		SyncOperation::Link {
+			link,
+			id,
+			to,
+			to_id,
+		} => writer.link((&link, &id), (&to, &to_id)).await,
+		SyncOperation::Unlink {
+			unlink,
+			id,
+			to,
+			to_id,
+		} => writer.unlink((&unlink, &id), (&to, &to_id)).await,
+		SyncOperation::Cursor { cursor } => writer.set_cursor("default", &cursor).await,
+		SyncOperation::Log { log, message } => {
+			match log.as_str() {
+				"info" => tracing::info!("{message}"),
+				"warn" => tracing::warn!("{message}"),
+				"error" => tracing::error!("{message}"),
+				_ => tracing::debug!("{message}"),
+			}
+			Ok(())
+		}
+	}
+}
+
 impl Adapter for ScriptAdapter {
 	fn id(&self) -> &str {
 		&self.manifest.adapter.id
@@ -902,92 +979,22 @@ impl Adapter for ScriptAdapter {
 
 			let limit =
 				std::time::Duration::from_secs(self.manifest.adapter.runtime.timeout.max(1));
-			let process = async {
-				let mut reader = BufReader::new(stdout).lines();
-				while let Some(line) = reader.next_line().await? {
-					match SyncOperation::parse_line(&line) {
-						Ok(op) => match op {
-							SyncOperation::Upsert {
-								upsert: model,
-								external_id,
-								fields,
-							} => {
-								if let Err(e) = db.upsert(&model, &external_id, &fields).await {
-									tracing::warn!(error = %e, "upsert failed");
-								} else {
-									report.records_upserted += 1;
-								}
-							}
-							SyncOperation::Delete {
-								delete: model,
-								external_id,
-							} => {
-								if let Err(e) = db.delete(&model, &external_id).await {
-									tracing::warn!(error = %e, "delete failed");
-								} else {
-									report.records_deleted += 1;
-								}
-							}
-							SyncOperation::Link {
-								link: model_a,
-								id: ext_id_a,
-								to: model_b,
-								to_id: ext_id_b,
-							} => {
-								if let Err(e) =
-									db.link(&model_a, &ext_id_a, &model_b, &ext_id_b).await
-								{
-									tracing::warn!(error = %e, "link failed");
-								} else {
-									report.links_created += 1;
-								}
-							}
-							SyncOperation::Unlink {
-								unlink: model_a,
-								id: ext_id_a,
-								to: model_b,
-								to_id: ext_id_b,
-							} => {
-								if let Err(e) =
-									db.unlink(&model_a, &ext_id_a, &model_b, &ext_id_b).await
-								{
-									tracing::warn!(error = %e, "unlink failed");
-								} else {
-									report.links_removed += 1;
-								}
-							}
-							SyncOperation::Cursor { cursor } => {
-								if let Err(e) = db.set_cursor("default", &cursor).await {
-									tracing::warn!(error = %e, "cursor update failed");
-								}
-							}
-							SyncOperation::Log {
-								log: level,
-								message,
-							} => match level.as_str() {
-								"info" => tracing::info!("{message}"),
-								"warn" => tracing::warn!("{message}"),
-								"error" => tracing::error!("{message}"),
-								_ => tracing::debug!("{message}"),
-							},
-						},
-						Err(e) => {
-							tracing::warn!(line = %line, error = %e, "failed to parse JSONL line");
-						}
-					}
-				}
-				Ok::<(), Error>(())
-			};
-			let timed_out = match tokio::time::timeout(limit, process).await {
-				Ok(result) => {
-					result?;
-					false
-				}
-				Err(_) => {
-					let _ = child.start_kill();
-					true
-				}
-			};
+			let mut writer = db.writer().await?;
+			let read = store_output(stdout, &mut writer, start + limit).await;
+			if !matches!(read, Ok(true)) {
+				let _ = child.start_kill();
+			}
+			// A run that failed keeps what it had printed, like one that finished.
+			let committed = writer.commit().await;
+			let stored = writer.stored();
+			let finished = writer.finish().await;
+			report.records_upserted = stored.upserted;
+			report.records_deleted = stored.deleted;
+			report.links_created = stored.linked;
+			report.links_removed = stored.unlinked;
+			let timed_out = !read?;
+			committed?;
+			finished?;
 
 			let status = child.wait().await?;
 			report.duration_ms = start.elapsed().as_millis() as u64;

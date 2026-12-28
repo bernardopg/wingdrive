@@ -20,6 +20,7 @@ pub struct SourceInfo {
 	pub data_type: String,
 	pub adapter_id: String,
 	pub config: serde_json::Value,
+	/// Follows an import while it runs.
 	pub item_count: i64,
 	/// When the last sync that finished without an error ended.
 	pub last_synced: Option<String>,
@@ -30,6 +31,29 @@ pub struct SourceInfo {
 	pub safety_mode: SafetyMode,
 	pub quarantine_threshold: u8,
 	pub flag_threshold: u8,
+	/// What the sync that runs now is doing; `None` when none runs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub progress: Option<SyncProgress>,
+}
+
+/// The part of a sync that runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncPhase {
+	/// The adapter prints records and the source stores them.
+	Importing,
+	/// The safety screening reads the stored records, and lets them into the search.
+	Screening,
+}
+
+/// How far a sync is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncProgress {
+	pub phase: SyncPhase,
+	/// Items the source holds while it imports, records read while it screens.
+	pub done: u64,
+	/// `None` while importing: an adapter does not say how much is left.
+	pub total: Option<u64>,
 }
 
 impl SourceInfo {
@@ -183,6 +207,16 @@ impl Registry {
 		.await?;
 
 		self.get_source(&id).await
+	}
+
+	/// Store how many items a source holds.
+	pub async fn set_item_count(&self, id: &str, count: i64) -> Result<()> {
+		sqlx::query("UPDATE sources SET item_count = ? WHERE id = ?")
+			.bind(count)
+			.bind(id)
+			.execute(&self.pool)
+			.await?;
+		Ok(())
 	}
 
 	/// Update a source's mutable fields.
@@ -339,6 +373,7 @@ impl SourceRow {
 			quarantine_threshold: self.quarantine_threshold as u8,
 			flag_threshold: self.flag_threshold as u8,
 			created_at: self.created_at,
+			progress: None,
 		}
 	}
 }

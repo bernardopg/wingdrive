@@ -39,6 +39,7 @@ pub mod embed;
 pub mod engine;
 pub mod error;
 pub mod harness;
+mod network_folder;
 pub mod registry;
 pub mod related;
 pub mod safety;
@@ -46,13 +47,14 @@ pub mod schema;
 pub mod search;
 pub mod source;
 pub mod store;
+pub mod writer;
 
 // Re-export primary types at crate root
 pub use adapter::script::ConfigField;
 pub use adapter::{AdapterInfo, AdapterUpdateResult, SyncReport};
 pub use engine::{Engine, EngineConfig};
 pub use error::{Error, Result};
-pub use registry::{DataTypeInfo, NewSource, Registry, SourceInfo};
+pub use registry::{DataTypeInfo, NewSource, Registry, SourceInfo, SyncPhase, SyncProgress};
 pub use related::{RelatedGroup, RelationDirection};
 pub use safety::{SafetyMode, SafetyPolicy, SafetyVerdict, TrustTier};
 pub use schema::{DataTypeSchema, FieldType, ModelDef};

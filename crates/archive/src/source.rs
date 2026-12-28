@@ -82,8 +82,17 @@ impl SourceManager {
 		Ok(())
 	}
 
-	/// Open a source database.
+	/// Open a source database, after bringing it to what this version needs.
 	pub async fn open(&self, source_id: &str) -> Result<SourceDb> {
+		let db = self.open_as_stored(source_id).await?;
+		db.ensure_system_columns().await?;
+		self.refresh_indexes(source_id, &db, db.schema()).await?;
+
+		Ok(db)
+	}
+
+	/// Open a source database without upgrading it, for a question that every version answers.
+	async fn open_as_stored(&self, source_id: &str) -> Result<SourceDb> {
 		let source_dir = self.source_dir(source_id)?;
 		if !source_dir.exists() {
 			return Err(Error::SourceNotFound(source_id.to_string()));
@@ -100,12 +109,7 @@ impl SourceManager {
 			Some((toml_str,)) => crate::schema::parser::parse(&toml_str)?,
 			None => return Err(Error::Other("source missing schema metadata".to_string())),
 		};
-
-		let db = SourceDb::new(pool, schema);
-		db.ensure_system_columns().await?;
-		self.refresh_indexes(source_id, &db, db.schema()).await?;
-
-		Ok(db)
+		Ok(SourceDb::new(pool, schema))
 	}
 
 	/// Open a source database with migration check.
@@ -138,9 +142,9 @@ impl SourceManager {
 					// for adding new tables, so we run the full DDL and let it no-op for existing tables
 					// The search indexes are left out: created here they would be empty, and
 					// look complete to the check below.
-					let search = search_ddl(current_schema);
+					let later = search_ddl(current_schema);
 					let ddl = generate_ddl(current_schema);
-					for sql in ddl.iter().filter(|sql| !search.contains(sql)) {
+					for sql in ddl.iter().filter(|sql| !later.contains(sql)) {
 						sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
 							.execute(&pool)
 							.await?;
