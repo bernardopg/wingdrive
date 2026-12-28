@@ -35,7 +35,7 @@ Design: [Library access and shared editing](../../docs/design/library-access-and
 - [ ] After all managers are gone, each way alone gives the owner control on every remaining device
 - [ ] A thief with one manager device who removes everybody loses control after the recovery
 - [ ] A recovery gives back, with one confirmed list, the access that a removed manager took from other devices and people
-- [ ] One manager alone cannot add, replace or remove a recovery method or name another manager, also not after it removed the other managers. Only the first of each, in a library that never had one, needs a single manager
+- [ ] One manager alone cannot add, replace or remove a recovery method or name another manager, also not after it removed the other managers. One manager alone may do this only while the library has never had a second manager nor a recovery method
 - [ ] The app asks for a recovery way when a second manager is named
 - [ ] A phrase that was replaced no longer works, also on a device that was offline
 - [ ] No phrase, file content or key appears in a log, an event, a synchronized record, a backup or a crash report
