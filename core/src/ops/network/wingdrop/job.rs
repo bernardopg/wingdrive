@@ -917,6 +917,7 @@ impl JobHandler for WingdropSendJob {
 					self.device_id,
 					target.clone(),
 					offset,
+					None,
 					Some(&report),
 				);
 				// The receiver's cancel arrives as a message; stop mid-file then

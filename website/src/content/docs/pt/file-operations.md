@@ -40,6 +40,7 @@ Cópias, substituições, movimentações, renomeações, envios à lixeira e no
 - **Verificação prévia de cópia** verifica espaço livre e conflitos antes de qualquer gravação.
 - **Cópias atômicas**: os arquivos são gravados com um nome temporário e renomeados para o destino. Uma cópia cancelada ou com falha não deixa um arquivo truncado nem destrói o arquivo que estava substituindo.
 - **Sem cópias dentro de si mesmas**: uma pasta não pode ser copiada para uma subpasta dela própria.
+- **Nenhum arquivo perdido para a própria cópia**: `a.txt` e `A.txt` são um nome só no Windows, no macOS e na maioria dos cartões de memória. Uma pasta que tem os dois chega lá com os dois arquivos, e o segundo recebe um nome como `a (1).txt`.
 - **Datas e horários** de arquivos e pastas são preservados.
 - **Links simbólicos** são copiados, movidos e renomeados como links.
 - **Exclusão segura** recusa sistemas de arquivos copy-on-write (btrfs, ZFS, APFS, ReFS, bcachefs), nos quais não é possível garantir a sobrescrita no mesmo local.
