@@ -93,6 +93,10 @@ Links and special files stay behind, as in a Wingdrop, and the job lists how man
 
 **A copy has a name.** Before the first item, the sender opens the copy on the other device with `CopyStep::Open`. For each selected item it asks for a place (`Begin`), sends the files, and says how a folder ended (`End`). Every stream with a file of the copy starts with `Continue`. The receiver knows by this what the copy wrote before, and what it set aside (`service::network::protocol::incoming_copy`).
 
+When `Begin` gets no answer in time, the sender ends that item as well. The receiver may have set the old item aside by then, and puts it back. A `Begin` that arrives after its `End` is refused. The job closes the copy with `Close` when it is done, failed or cancelled, and not when it is paused. The receiver keeps at most 16 copies of one device open and forgets each after a day without use.
+
+The receiver answers only about folders where the sender may write. For every other path it gives the same refusal, whatever is there.
+
 **Existing files.** `Begin` tells whether something is at the destination. The conflict policy then works as on this device: `Ask` keeps the file and reports the item as failed, and `AutoModifyName` asks for the first free name. The other device only answers about places where the sender may write. When it does not answer within 10 seconds, the item fails.
 
 **An item of another kind.** With `Overwrite`, a folder can take the place of a file, and a file that of a folder. The device that writes sets the old item aside before it writes the new one. For a file from another device that is when all of it is there. When the copy fails or is cancelled, the files that arrived are removed and the old item comes back. When it is paused, or the connection is lost, the old item is in the undo history of the device that writes. `Skip` and `AutoModifyName` leave the old item alone.
@@ -270,8 +274,8 @@ wing file undo <JOB_ID>    # a specific one
 | A folder was written into an existing folder | Nothing: reported as not undoable |
 
 **Replaced files are kept, not deleted.** A job that overwrites a file first moves it to a hidden
-`.wing-undo-<job>/` folder next to it. Records and kept files expire after 7 days; they are removed
-when the next file job starts. If the copy fails or is cancelled, the previous file goes straight
+`.wing-undo-<job>/` folder next to it. Records and kept files expire after 7 days; a task of its own
+removes them when the next file job starts, or when a copy from another device ends. If the copy fails or is cancelled, the previous file goes straight
 back.
 
 A copy from another device that replaces an item of another kind is recorded on the device that
