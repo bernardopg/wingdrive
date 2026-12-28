@@ -277,6 +277,7 @@ impl NetworkTransport for MockNetworkTransport {
 					has_more: false,
 					position: None,
 					deleted: vec![],
+					start_over: false,
 				})
 			}
 			_ => Err(anyhow::anyhow!("Mock: unexpected request type")),

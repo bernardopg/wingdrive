@@ -1048,7 +1048,19 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_log_of_3_20_is_upgraded_once_and_keeps_its_changes() {
-		use crate::infra::sync::{log_exchange::LogCursor, time_source::FakeTimeSource};
+		use crate::{
+			infra::sync::{
+				log_exchange::{LogCursor, LogPage},
+				time_source::FakeTimeSource,
+			},
+			service::network::protocol::frame::Room,
+		};
+
+		async fn read_page(log: &PeerLog, peer: Uuid) -> (LogPage, bool) {
+			let start = log.start_page(peer, LogCursor::Start).await.unwrap();
+			let page = log.fill_page(start, 10, Room::new(1024 * 1024)).await;
+			(page.unwrap(), start.needs_state)
+		}
 
 		let dir = TempDir::new().unwrap();
 		let (device, bob, carol) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -1099,10 +1111,10 @@ mod tests {
 			// So can the old acknowledgement of Bob.
 			assert_eq!(log.prune_acked().await.unwrap(), 0);
 
-			let page = log.page_for(carol, LogCursor::Start, 10).await.unwrap();
+			let (page, state) = read_page(&log, carol).await;
 			let order: Vec<_> = page.entries.iter().map(|entry| entry.hlc).collect();
 			assert_eq!(order, logged, "run {run}");
-			assert_eq!((page.position.seq, page.needs_state), (3, true));
+			assert_eq!((page.position.seq, state), (3, true));
 
 			let generator = HLCGenerator::new(device, Arc::new(FakeTimeSource::new(now)));
 			log.resume_clock(&generator).await.unwrap();
@@ -1122,7 +1134,7 @@ mod tests {
 			))
 			.await
 			.unwrap();
-		let page = log.page_for(carol, LogCursor::Start, 10).await.unwrap();
+		let (page, _) = read_page(&log, carol).await;
 		assert_eq!((page.entries.len(), page.position.seq), (4, 4));
 	}
 }

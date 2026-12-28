@@ -1,7 +1,7 @@
 //! LSYNC-026: a catch-up loses no change of a peer.
 //!
-//! The devices talk through a hub that hands each message to the production protocol handler as
-//! JSON, so a request, its answer and an acknowledgement take the path they take over the network.
+//! The devices talk through a hub that gives each request to the production protocol handler on a
+//! stream, so the request and its answer are framed and limited as they are over the network.
 //! The sync loop is off: each case decides who is connected and who catches up with whom.
 //!
 //! ```bash
@@ -13,16 +13,20 @@ mod helpers;
 use std::{
 	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex},
+	sync::{
+		atomic::{AtomicUsize, Ordering},
+		Arc, Mutex,
+	},
 	time::Duration,
 };
 
 use helpers::register_device;
 use sea_orm::{
 	ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-	ModelTrait, NotSet, QueryFilter, Set, Statement,
+	ModelTrait, NotSet, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
 };
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 use wing_core::{
 	config::AppConfig,
@@ -39,10 +43,12 @@ use wing_core::{
 	ops::tags::manager::TagManager,
 	service::{
 		network::{
+			device::{DeviceInfo, DeviceType, PairingType, SessionKeys},
 			protocol::{
 				sync::{messages::SyncMessage, SyncProtocolHandler},
 				ProtocolHandler,
 			},
+			utils::identity::NetworkFingerprint,
 			DeviceRegistry, SilentLogger,
 		},
 		sync::{state::DeviceSyncState, SyncService},
@@ -53,6 +59,8 @@ use wing_core::{
 };
 
 const LIMIT: Duration = Duration::from_secs(120);
+/// For the cases that move more than a frame of 256 MiB, which takes a debug build a while.
+const LARGE_LIMIT: Duration = Duration::from_secs(400);
 
 /// What one answer to a shared change request carried.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -70,10 +78,17 @@ impl std::ops::AddAssign for Sent {
 	}
 }
 
+/// The largest answer that a device reads: to a request that can get the full state, and to
+/// any other. Both sides know it from the request.
+const MAX_STATE: usize = 2048 * 1024 * 1024;
+const MAX_PAGE: usize = 256 * 1024 * 1024;
+
+type Registry = Arc<tokio::sync::RwLock<DeviceRegistry>>;
+
 /// Connects the devices of a case.
 #[derive(Default)]
 struct Hub {
-	handlers: Mutex<HashMap<Uuid, Arc<SyncProtocolHandler>>>,
+	handlers: Mutex<HashMap<Uuid, (Arc<SyncProtocolHandler>, Registry)>>,
 	connected: Mutex<HashSet<(Uuid, Uuid)>>,
 	/// Shared changes answered to each device
 	sent: Mutex<HashMap<Uuid, Sent>>,
@@ -83,6 +98,10 @@ struct Hub {
 	extra_state: Mutex<Option<(String, serde_json::Value)>>,
 	/// How often each device looked who is connected
 	looked: Mutex<HashMap<Uuid, usize>>,
+	/// Bytes of the largest answer since the last look
+	largest: AtomicUsize,
+	/// Deletions that came in lists, and in how many answers
+	deletions: Mutex<Vec<usize>>,
 }
 
 impl Hub {
@@ -103,8 +122,66 @@ impl Hub {
 			self.connected.lock().unwrap().contains(&(from, to)),
 			"device {to} not connected"
 		);
-		let handler = self.handlers.lock().unwrap().get(&to).cloned();
+		let handlers = self.handlers.lock().unwrap();
+		let handler = handlers.get(&to).map(|(handler, _)| handler.clone());
 		handler.ok_or_else(|| anyhow::anyhow!("device {to} does not run"))
+	}
+
+	/// The key of a device on the network, which `to` knows once the two are paired.
+	async fn node(&self, from: Uuid, to: Uuid) -> iroh::EndpointId {
+		let key = [from.as_bytes().as_slice(), from.as_bytes()].concat();
+		let node = iroh::SecretKey::from_bytes(&key.try_into().unwrap()).public();
+		let registry = self.handlers.lock().unwrap()[&to].1.clone();
+		let mut registry = registry.write().await;
+		if registry.get_device_by_node(node).is_none() {
+			let info = DeviceInfo {
+				device_id: from,
+				device_name: from.to_string(),
+				device_slug: from.to_string(),
+				device_type: DeviceType::Desktop,
+				os_version: "linux".into(),
+				app_version: "3.21.0".into(),
+				network_fingerprint: NetworkFingerprint {
+					node_id: node.to_string(),
+					public_key_hash: "hash".into(),
+				},
+				last_seen: Timestamp::now(),
+			};
+			let keys = SessionKeys::from_shared_secret(vec![9; 32]);
+			let pairing =
+				registry.complete_pairing(from, info, keys, None, PairingType::Direct, None, None);
+			pairing.await.unwrap();
+		}
+		node
+	}
+
+	/// Sends a request on a stream of its own and reads the answer up to its limit.
+	async fn ask(&self, from: Uuid, to: Uuid, request: &[u8]) -> anyhow::Result<Vec<u8>> {
+		let handler = self.handler(from, to)?;
+		let node = self.node(from, to).await;
+		let fields: serde_json::Value = serde_json::from_slice(request)?;
+		let limit = match fields.get("SharedChangeRequest") {
+			Some(fields) if fields["since_hlc"].is_null() => MAX_STATE,
+			_ => MAX_PAGE,
+		};
+
+		let (mut send, received) = tokio::io::duplex(64 * 1024);
+		let (answering, mut answer) = tokio::io::duplex(64 * 1024);
+		let asking = async {
+			send.write_u32(request.len() as u32).await?;
+			send.write_all(request).await?;
+			let length = answer.read_u32().await? as usize;
+			anyhow::ensure!(length <= limit, "an answer of {length} bytes is refused");
+			self.largest.fetch_max(length, Ordering::Relaxed);
+			let mut body = vec![0; length];
+			answer.read_exact(&mut body).await?;
+			Ok(body)
+		};
+		let (body, ()) = tokio::join!(
+			asking,
+			handler.handle_stream(Box::new(answering), Box::new(received), node)
+		);
+		body
 	}
 
 	/// A message as it is after it went over the network between two versions.
@@ -118,7 +195,7 @@ impl Hub {
 			let Some(fields) = fields.1.as_object_mut() else {
 				continue;
 			};
-			for later in ["cursor", "position", "deleted"] {
+			for later in ["cursor", "position", "deleted", "start_over"] {
 				fields.remove(later);
 			}
 			let state = fields.get_mut("current_state");
@@ -162,18 +239,21 @@ impl NetworkTransport for Link {
 		target: Uuid,
 		request: SyncMessage,
 	) -> anyhow::Result<SyncMessage> {
-		let handler = self.hub.handler(self.from, target)?;
 		let request = serde_json::to_vec(&request)?;
 		let request = self.hub.over_the_wire(self.from, target, &request);
-		let answer = handler.handle_request(self.from, request).await?;
+		let answer = self.hub.ask(self.from, target, &request).await?;
 		let answer = self.hub.over_the_wire(self.from, target, &answer);
 		let mut answer = serde_json::from_slice(&answer)?;
 		if let SyncMessage::SharedChangeResponse {
 			entries,
 			current_state,
+			deleted,
 			..
 		} = &mut answer
 		{
+			if !deleted.is_empty() {
+				self.hub.deletions.lock().unwrap().push(deleted.len());
+			}
 			if let (Some(state), Some((model, rows))) =
 				(&mut *current_state, &*self.hub.extra_state.lock().unwrap())
 			{
@@ -288,17 +368,15 @@ impl Device {
 		);
 		let manager = Arc::new(DeviceManager::init(&path, keys.clone(), None).unwrap());
 		let registry = DeviceRegistry::new(manager, keys, Arc::new(SilentLogger));
-		let mut handler = SyncProtocolHandler::new(
-			self.library.id(),
-			Arc::new(tokio::sync::RwLock::new(registry)),
-		);
+		let registry = Arc::new(tokio::sync::RwLock::new(registry));
+		let mut handler = SyncProtocolHandler::new(self.library.id(), registry.clone());
 		handler.set_peer_sync(sync.peer_sync().clone());
 		handler.set_backfill_manager(sync.backfill_manager().clone());
 		self.hub
 			.handlers
 			.lock()
 			.unwrap()
-			.insert(self.id, Arc::new(handler));
+			.insert(self.id, (Arc::new(handler), registry));
 	}
 
 	async fn close(&self) -> PathBuf {
@@ -473,7 +551,11 @@ where
 
 /// Runs a case with a limit, so that a stuck sync ends as a failure.
 async fn within_limit(case: impl std::future::Future<Output = ()>) {
-	tokio::time::timeout(LIMIT, case)
+	within(LIMIT, case).await;
+}
+
+async fn within(limit: Duration, case: impl std::future::Future<Output = ()>) {
+	tokio::time::timeout(limit, case)
 		.await
 		.expect("the case ends in time");
 }
@@ -1014,13 +1096,22 @@ async fn a_device_on_3_20_reads_this_version_as_before() {
 		let second = alice.create_tag("second").await;
 
 		// Bob runs 3.20 from here on: his handler is gone, and these are his messages.
-		let handler = hub.handler(bob.id, alice.id).unwrap();
+		let (handler, hub, bob_id, alice_id) = (
+			hub.handler(bob.id, alice.id).unwrap(),
+			&hub,
+			bob.id,
+			alice.id,
+		);
 		let ask = |message: Old| {
 			let handler = handler.clone();
 			async move {
 				let bytes = serde_json::to_vec(&message).unwrap();
-				let answer = handler.handle_request(bob.id, bytes).await.unwrap();
-				(!answer.is_empty()).then(|| serde_json::from_slice::<Old>(&answer).unwrap())
+				if !matches!(message, Old::SharedChangeRequest { .. }) {
+					handler.handle_request(bob_id, bytes).await.unwrap();
+					return None;
+				}
+				let answer = hub.ask(bob_id, alice_id, &bytes).await.unwrap();
+				Some(serde_json::from_slice::<Old>(&answer).unwrap())
 			}
 		};
 		let request = |since_hlc| Old::SharedChangeRequest {
@@ -1087,6 +1178,7 @@ async fn a_device_on_3_20_reads_this_version_as_before() {
 				epoch: Uuid::new_v4(),
 				seq: 1,
 				state_seq: 0,
+				deletions_after: None,
 			}),
 		};
 		let read = serde_json::from_slice(&serde_json::to_vec(&ours).unwrap()).unwrap();
@@ -1287,6 +1379,117 @@ async fn a_catch_up_sends_only_what_is_missing() {
 			[0, 0, CHANGES, CHANGES, CHANGES + 1, 0, CHANGES + 1],
 			"{costs:?}"
 		);
+	})
+	.await;
+}
+
+#[tokio::test]
+async fn a_page_over_the_frame_limit_arrives_in_parts() {
+	within(LARGE_LIMIT, async {
+		let dir = TempDir::new().unwrap();
+		let (_, [alice, bob]) = devices(&dir, false).await;
+		alice.create_tag("small").await;
+		let small = alice.log().await.pop().unwrap();
+		let text = "x".repeat(MAX_PAGE / 50);
+		let mut sent = Vec::new();
+		// Together a little more than one answer may take.
+		for n in 0..52 {
+			let mut large = small.clone();
+			large.hlc.counter += 1 + n;
+			large.record_uuid = Uuid::new_v4();
+			large.data["uuid"] = serde_json::json!(large.record_uuid);
+			large.data["canonical_name"] = serde_json::json!(format!("large {n}"));
+			large.data["description"] = serde_json::json!(text);
+			sent.push(large.record_uuid);
+			alice.log_change(large).await;
+		}
+
+		bob.catch_up(&alice).await;
+		bob.catch_up(&alice).await;
+		let received: Vec<Uuid> = tag::Entity::find()
+			.select_only()
+			.column(tag::Column::Uuid)
+			.filter(tag::Column::CanonicalName.starts_with("large "))
+			.order_by_asc(tag::Column::Id)
+			.into_tuple()
+			.all(bob.library.db().conn())
+			.await
+			.unwrap();
+		assert_eq!(received.len(), sent.len(), "every change arrives");
+		assert_eq!(received, sent, "in the order of the log");
+	})
+	.await;
+}
+
+#[tokio::test]
+async fn a_full_state_over_the_page_limit_arrives_for_every_cursor() {
+	within(LARGE_LIMIT, async {
+		let dir = TempDir::new().unwrap();
+		let (hub, [alice, bob]) = devices(&dir, false).await;
+		// The log dropped what Bob misses, and he comes with his position.
+		let dropped = alice.create_tag("dropped").await;
+		let log = alice.sync().peer_sync().peer_log().clone();
+		let empty = "DELETE FROM shared_changes";
+		log.conn().execute_unprepared(empty).await.unwrap();
+		bob.catch_up(&alice).await;
+		assert!(bob.tag(dropped).await.is_some());
+		assert!(hub.take_sent(&bob).rows > 0);
+
+		// Alice ran 3.20 at the last catch-up, so Bob knows a clock of hers and no position.
+		// The state is larger than the answer to a request with a clock may be.
+		let mut last = Uuid::nil();
+		for n in 0..52 {
+			let tag = alice.create_quiet_tag(&format!("large {n}")).await;
+			last = tag.uuid;
+			let mut tag: tag::ActiveModel = tag.into();
+			tag.description = Set(Some("x".repeat(MAX_PAGE / 50)));
+			tag.update(alice.library.db().conn()).await.unwrap();
+		}
+		let bobs = bob.sync().peer_sync().peer_log().clone();
+		bobs.forget_cursor(alice.id).await.unwrap();
+		bob.catch_up(&alice).await;
+		assert!(bob.tag(last).await.is_some());
+		assert!(hub.largest.swap(0, Ordering::Relaxed) > MAX_PAGE);
+
+		// From here on he asks by position again, and gets small answers.
+		hub.take_sent(&bob);
+		bob.catch_up(&alice).await;
+		assert_eq!(hub.take_sent(&bob), Sent::default());
+		assert!(hub.largest.load(Ordering::Relaxed) < 10_000);
+	})
+	.await;
+}
+
+#[tokio::test]
+async fn a_library_with_a_long_life_of_deletions_catches_up() {
+	const GONE: usize = 25_000;
+	within_limit(async {
+		let dir = TempDir::new().unwrap();
+		let (hub, [alice, bob]) = devices(&dir, false).await;
+		// Bob has a tag that Alice deleted so long ago that her log forgot it.
+		let zombie = bob.create_quiet_tag("zombie").await;
+		let clock = clock_in(&alice, 0);
+		let gone = (0..GONE - 1).map(|_| Uuid::new_v4()).chain([zombie.uuid]);
+		let log = alice.sync().peer_sync().peer_log().clone();
+		log.remember_clocks(gone.map(|uuid| (uuid, clock, Some("tag".into()))))
+			.await
+			.unwrap();
+		let after = alice.create_tag("after").await;
+
+		// An incremental catch-up does not carry them.
+		bob.catch_up(&alice).await;
+		assert!(bob.tag(after).await.is_some());
+		assert!(hub.deletions.lock().unwrap().is_empty());
+
+		let manager = bob.sync().backfill_manager().clone();
+		manager.reconcile_with_peer(alice.id).await.unwrap();
+		assert!(bob.tag(zombie.uuid).await.is_none());
+		// In answers of the usual size, 10,000 records each.
+		assert_eq!(*hub.deletions.lock().unwrap(), [10_000, 10_000, 5_000]);
+		assert!(hub.largest.load(Ordering::Relaxed) < 4 * 1024 * 1024);
+
+		bob.catch_up(&alice).await;
+		assert_eq!(hub.deletions.lock().unwrap().len(), 3, "and only once");
 	})
 	.await;
 }

@@ -1041,6 +1041,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 				has_more: false,
 				position: None,
 				deleted: vec![],
+				start_over: false,
 			},
 		)
 		.await?;
@@ -1381,6 +1382,7 @@ async fn protocol_handler_routes_every_message_to_peer_sync() -> Result<()> {
 			has_more: false,
 			position: None,
 			deleted: vec![],
+			start_over: false,
 		},
 		SyncMessage::EventLogResponse {
 			library_id,
@@ -1683,6 +1685,7 @@ async fn a_peer_that_asks_for_everything_gets_it_in_pages() -> Result<()> {
 				library_id: library.id(),
 				since_hlc: Some(since),
 				limit: usize::MAX,
+				cursor: None,
 			},
 		)
 		.await?;

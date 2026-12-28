@@ -14,7 +14,9 @@
 //! gets the full state.
 //!
 //! A position is also the acknowledgement. A device moves it only after it wrote every
-//! entry up to there to its own disk, so the owner of the log can drop them.
+//! entry up to there to its own disk, so the owner of the log can drop them. It must
+//! therefore never be ahead of what was sent. [`PeerLog::fill_page`] reads entries only as
+//! long as they fit in the answer and takes the position from the last one.
 
 use std::collections::HashMap;
 
@@ -26,6 +28,10 @@ use super::{
 	peer_log::{read_entries, ENTRY_COLUMNS},
 	PeerLog, PeerLogError, SharedChangeEntry, HLC,
 };
+use crate::service::network::protocol::frame::{Fit, Room};
+
+/// Changes of a page that are in memory at once before they are measured
+const READ_AT_ONCE: usize = 8 * 1024 * 1024;
 
 /// A place in the log of one device
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
@@ -34,10 +40,14 @@ pub struct LogPosition {
 	pub epoch: Uuid,
 	/// Counts up in the order in which the device logged its entries
 	pub seq: i64,
-	/// The full state came with the entries, and it was this new. What the log dropped
-	/// up to here is not missing.
+	/// The full state came, and the log had dropped entries up to here before. They are
+	/// not missing.
 	#[serde(default)]
 	pub state_seq: i64,
+	/// The list of deletions that belongs to the full state came up to this record, and
+	/// the rest of it comes before any entry
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub deletions_after: Option<Uuid>,
 }
 
 /// Where a peer wants to go on reading
@@ -49,16 +59,25 @@ pub enum LogCursor {
 	After(LogPosition),
 }
 
-/// What a peer gets for a [`LogCursor`]
-#[derive(Debug, Clone)]
-pub struct LogPage {
-	/// In the order of arrival
-	pub entries: Vec<SharedChangeEntry>,
-	/// The peer has everything up to here once it wrote the entries down
-	pub position: LogPosition,
-	pub has_more: bool,
+/// Where an answer to a [`LogCursor`] starts
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PageStart {
+	after: LogPosition,
+	/// Where the log ends. What is logged later is not in this answer.
+	last_seq: i64,
 	/// The log alone does not have everything the peer misses
 	pub needs_state: bool,
+}
+
+/// What a peer gets for a [`LogCursor`]
+#[derive(Debug, Clone)]
+pub(crate) struct LogPage {
+	pub deleted: Vec<DeletedRecord>,
+	/// In the order of arrival
+	pub entries: Vec<SharedChangeEntry>,
+	/// The peer has everything up to here once it wrote this page down
+	pub position: LogPosition,
+	pub has_more: bool,
 }
 
 /// A record that is gone, for a peer that gets the full state
@@ -66,7 +85,24 @@ pub struct LogPage {
 pub struct DeletedRecord {
 	pub model_type: String,
 	pub record_uuid: Uuid,
+	/// As text, because a list of small objects takes many times its size in memory
+	#[serde(with = "clock_text")]
 	pub hlc: HLC,
+}
+
+mod clock_text {
+	use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+	use super::HLC;
+
+	pub fn serialize<S: Serializer>(hlc: &HLC, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(hlc)
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HLC, D::Error> {
+		let text = String::deserialize(deserializer)?;
+		HLC::from_string(&text).map_err(D::Error::custom)
+	}
 }
 
 fn query_error(error: impl std::fmt::Display) -> PeerLogError {
@@ -79,6 +115,10 @@ fn parse_uuid(text: &str) -> Result<Uuid, PeerLogError> {
 
 fn parse_hlc(text: &str) -> Result<HLC, PeerLogError> {
 	HLC::from_string(text).map_err(|e| PeerLogError::ParseError(e.to_string()))
+}
+
+fn to_json(part: &impl Serialize) -> Result<Vec<u8>, PeerLogError> {
+	serde_json::to_vec(part).map_err(|e| PeerLogError::SerializationError(e.to_string()))
 }
 
 fn now() -> String {
@@ -136,6 +176,7 @@ impl PeerLog {
 			epoch: parse_uuid(&epoch)?,
 			seq,
 			state_seq: 0,
+			deletions_after: None,
 		})
 	}
 
@@ -182,21 +223,22 @@ impl PeerLog {
 		let Some(row) = row else { return Ok(None) };
 		let first: i64 = row.try_get("", "first_seq").map_err(query_error)?;
 		let last: i64 = row.try_get("", "last_seq").map_err(query_error)?;
-		Ok((position.seq >= first).then(|| LogPosition {
+		// The epoch is that of the newer of the two, see `position_after`.
+		let newest = position.seq.max(position.state_seq);
+		Ok((newest >= first).then(|| LogPosition {
 			seq: position.seq.min(last),
 			state_seq: position.state_seq.min(last),
 			..position
 		}))
 	}
 
-	/// Reads the log for a peer, which confirms with `cursor` what it already has.
-	pub async fn page_for(
+	/// Finds where a peer goes on, which confirms with `cursor` what it already has.
+	pub(crate) async fn start_page(
 		&self,
 		peer: Uuid,
 		cursor: LogCursor,
-		limit: usize,
-	) -> Result<LogPage, PeerLogError> {
-		let mut shared = match cursor {
+	) -> Result<PageStart, PeerLogError> {
+		let shared = match cursor {
 			LogCursor::Start => None,
 			LogCursor::After(position) => self.shared_history(position).await?,
 		};
@@ -207,40 +249,177 @@ impl PeerLog {
 		let (last_seq, pruned_seq) = self.bounds().await?;
 		// The log drops an entry only once each reader has it, so this peer went back in
 		// time itself or left the readers for a while. It misses entries that are gone.
-		if shared.is_some_and(|p| p.seq.max(p.state_seq) < pruned_seq) {
-			shared = None;
-			self.set_receipt(peer, 0).await?;
+		if let Some(after) = shared.filter(|p| p.seq.max(p.state_seq) >= pruned_seq) {
+			return Ok(PageStart {
+				after,
+				last_seq,
+				needs_state: false,
+			});
 		}
-		let needs_state = shared.is_none();
-		let after = shared.map_or(0, |position| position.seq);
+		self.set_receipt(peer, 0).await?;
+		Ok(PageStart {
+			after: LogPosition {
+				epoch: Uuid::nil(),
+				seq: 0,
+				state_seq: pruned_seq,
+				deletions_after: Some(Uuid::nil()),
+			},
+			last_seq,
+			needs_state: true,
+		})
+	}
 
+	/// Reads up to `limit` deletions or entries for a peer, as long as they fit in `room`.
+	///
+	/// An entry that no answer has room for would stop the log for ever. It is left out and
+	/// reported here, and the position moves over it. The peer gets that version of the
+	/// record with the next reconciliation, whose answer can be larger, or a newer version.
+	pub(crate) async fn fill_page(
+		&self,
+		start: PageStart,
+		limit: usize,
+		mut room: Room,
+	) -> Result<LogPage, PeerLogError> {
+		let mut page = LogPage {
+			deleted: Vec::new(),
+			entries: Vec::new(),
+			position: start.after,
+			has_more: false,
+		};
+
+		// The deletions before the log: an entry can bring a deleted record back.
+		while let (Some(after), false) = (page.position.deletions_after, page.has_more) {
+			let missing = limit - page.deleted.len();
+			let found = self.pruned_deletions(after, missing.min(1000)).await?;
+			if found.is_empty() {
+				page.position.deletions_after = None;
+			}
+			for record in found {
+				if room.take(&to_json(&record)?) != Fit::Taken {
+					page.has_more = true;
+					break;
+				}
+				page.position.deletions_after = Some(record.record_uuid);
+				page.deleted.push(record);
+			}
+			page.has_more |= page.deleted.len() == limit;
+		}
+
+		if !page.has_more {
+			self.fill_entries(&mut page, start.last_seq, limit, room)
+				.await?;
+		}
+		page.position = self.position_after(page.position).await?;
+		Ok(page)
+	}
+
+	async fn fill_entries(
+		&self,
+		page: &mut LogPage,
+		last_seq: i64,
+		limit: usize,
+		mut room: Room,
+	) -> Result<(), PeerLogError> {
+		// Sizes first, so that a page of large changes is never in memory as a whole.
 		let fetch = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
 		let rows = self
 			.all(
-				&format!(
-					"SELECT {ENTRY_COLUMNS}, seq FROM shared_changes
-					WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?"
-				),
-				[after.into(), last_seq.into(), fetch.into()],
+				"SELECT seq, length(CAST(data AS BLOB)) AS size FROM shared_changes
+				WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?",
+				[page.position.seq.into(), last_seq.into(), fetch.into()],
 			)
 			.await?;
-		let has_more = rows.len() > limit;
-		let rows = &rows[..rows.len().min(limit)];
-		let end = match rows.last() {
-			Some(last) if has_more => last.try_get("", "seq").map_err(query_error)?,
-			_ => last_seq,
-		};
-		Ok(LogPage {
-			entries: read_entries(rows)?,
-			position: LogPosition {
-				state_seq: match shared {
-					Some(position) => position.state_seq,
-					None => last_seq,
-				},
-				..self.position(end).await?
-			},
-			has_more,
-			needs_state,
+		let mut sizes = Vec::with_capacity(rows.len());
+		for row in &rows {
+			let seq: i64 = row.try_get("", "seq").map_err(query_error)?;
+			let size: i64 = row.try_get("", "size").map_err(query_error)?;
+			sizes.push((seq, usize::try_from(size).unwrap_or(usize::MAX)));
+		}
+		let more_rows = sizes.len() > limit;
+		sizes.truncate(limit);
+
+		let mut rest = sizes.as_slice();
+		while let Some((first, size)) = rest.first().copied() {
+			if room.never_fits(size) {
+				self.report_left_out(first, size).await?;
+				page.position.seq = first;
+				rest = &rest[1..];
+				continue;
+			}
+			let mut bytes = 0usize;
+			let count = rest
+				.iter()
+				.take_while(|(_, size)| {
+					bytes = bytes.saturating_add(*size);
+					bytes <= READ_AT_ONCE
+				})
+				.count()
+				.max(1);
+			let (part, after) = rest.split_at(count);
+			rest = after;
+			let rows = self
+				.all(
+					&format!(
+						"SELECT {ENTRY_COLUMNS} FROM shared_changes
+						WHERE seq >= ? AND seq <= ? ORDER BY seq"
+					),
+					[first.into(), part[count - 1].0.into()],
+				)
+				.await?;
+			let entries = read_entries(&rows)?;
+			// Nothing after the receipt of this peer is dropped, so both reads agree.
+			if entries.len() != count {
+				return Err(query_error("the log changed while it was read"));
+			}
+			for (entry, (seq, _)) in entries.into_iter().zip(part) {
+				let json = to_json(&entry)?;
+				match room.take(&json) {
+					Fit::Taken => page.entries.push(entry),
+					Fit::Never => self.report_left_out(*seq, json.len()).await?,
+					Fit::Full => {
+						page.has_more = true;
+						return Ok(());
+					}
+				}
+				page.position.seq = *seq;
+			}
+		}
+		page.has_more = more_rows;
+		if !more_rows {
+			page.position.seq = last_seq;
+		}
+		Ok(())
+	}
+
+	async fn report_left_out(&self, seq: i64, size: usize) -> Result<(), PeerLogError> {
+		let row = self
+			.one(
+				"SELECT model_type, record_uuid, hlc FROM shared_changes WHERE seq = ?",
+				[seq.into()],
+			)
+			.await?;
+		if let Some(row) = row {
+			let text = |column| row.try_get::<String>("", column).unwrap_or_default();
+			tracing::error!(
+				model_type = %text("model_type"),
+				record_uuid = %text("record_uuid"),
+				hlc = %text("hlc"),
+				size,
+				"A change is too large for a sync message, so the other devices do not get it from the log"
+			);
+		}
+		Ok(())
+	}
+
+	/// The same place with the epoch that the peer has to name for it.
+	///
+	/// The peer knows this log up to the newer of the two numbers, so a log that was put
+	/// back to before that has another history.
+	async fn position_after(&self, place: LogPosition) -> Result<LogPosition, PeerLogError> {
+		let known = self.position(place.seq.max(place.state_seq)).await?;
+		Ok(LogPosition {
+			epoch: known.epoch,
+			..place
 		})
 	}
 
@@ -293,7 +472,7 @@ impl PeerLog {
 	pub async fn cursor(&self, peer: Uuid) -> Result<Option<LogPosition>, PeerLogError> {
 		let row = self
 			.one(
-				"SELECT epoch, seq, state_seq FROM peer_log_cursors
+				"SELECT epoch, seq, state_seq, deletions_after FROM peer_log_cursors
 				WHERE device_uuid = ? AND peer_device_uuid = ?",
 				[self.device_id().to_string().into(), peer.to_string().into()],
 			)
@@ -304,6 +483,11 @@ impl PeerLog {
 			epoch: parse_uuid(&epoch)?,
 			seq: row.try_get("", "seq").map_err(query_error)?,
 			state_seq: row.try_get("", "state_seq").map_err(query_error)?,
+			deletions_after: row
+				.try_get::<Option<String>>("", "deletions_after")
+				.map_err(query_error)?
+				.map(|uuid| parse_uuid(&uuid))
+				.transpose()?,
 		}))
 	}
 
@@ -311,14 +495,15 @@ impl PeerLog {
 	pub async fn set_cursor(&self, peer: Uuid, position: LogPosition) -> Result<(), PeerLogError> {
 		self.run(
 			"INSERT OR REPLACE INTO peer_log_cursors
-			(device_uuid, peer_device_uuid, epoch, seq, state_seq, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?)",
+			(device_uuid, peer_device_uuid, epoch, seq, state_seq, deletions_after, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)",
 			[
 				self.device_id().to_string().into(),
 				peer.to_string().into(),
 				position.epoch.to_string().into(),
 				position.seq.into(),
 				position.state_seq.into(),
+				position.deletions_after.map(|uuid| uuid.to_string()).into(),
 				now().into(),
 			],
 		)
@@ -381,15 +566,23 @@ impl PeerLog {
 			.collect()
 	}
 
-	/// Every deletion this device knows, which the rows of the full state cannot show.
-	pub async fn deletions(&self) -> Result<Vec<DeletedRecord>, PeerLogError> {
+	/// The deletions that the log no longer has, in the order of the records.
+	///
+	/// Neither the log nor the rows of the full state can show them.
+	async fn pruned_deletions(
+		&self,
+		after: Uuid,
+		limit: usize,
+	) -> Result<Vec<DeletedRecord>, PeerLogError> {
 		let rows = self
 			.all(
 				"SELECT record_uuid, hlc, deleted_model FROM pruned_record_clocks
-				WHERE deleted_model IS NOT NULL
-				UNION ALL SELECT record_uuid, hlc, model_type FROM shared_changes
-				WHERE change_type = 'delete' AND pending = 0",
-				[],
+				WHERE deleted_model IS NOT NULL AND record_uuid > ?
+				ORDER BY record_uuid LIMIT ?",
+				[
+					after.to_string().into(),
+					i64::try_from(limit).unwrap_or(i64::MAX).into(),
+				],
 			)
 			.await?;
 		rows.iter()
@@ -467,6 +660,14 @@ mod tests {
 		page.entries.iter().map(|e| e.hlc.timestamp).collect()
 	}
 
+	/// Reads one page for a peer, and whether it comes with the full state.
+	async fn page(log: &PeerLog, peer: Uuid, cursor: LogCursor, limit: usize) -> (LogPage, bool) {
+		let start = log.start_page(peer, cursor).await.unwrap();
+		let room = Room::new(1024 * 1024);
+		let page = log.fill_page(start, limit, room).await.unwrap();
+		(page, start.needs_state)
+	}
+
 	/// Reads everything for a peer, `limit` entries at a time.
 	async fn read(
 		log: &PeerLog,
@@ -476,9 +677,9 @@ mod tests {
 	) -> (Vec<u64>, usize, LogPosition) {
 		let (mut all, mut states) = (Vec::new(), 0);
 		for _ in 0..20 {
-			let page = log.page_for(peer, cursor, limit).await.unwrap();
+			let (page, state) = page(log, peer, cursor, limit).await;
 			all.extend(times(&page));
-			states += usize::from(page.needs_state);
+			states += usize::from(state);
 			cursor = LogCursor::After(page.position);
 			if !page.has_more {
 				return (all, states, page.position);
@@ -508,12 +709,12 @@ mod tests {
 
 		// Carol starts now. Her first page confirms nothing, so nothing is dropped.
 		log.append(change(30)).await.unwrap();
-		let page = log.page_for(carol, LogCursor::Start, 10).await.unwrap();
-		assert!(page.needs_state);
+		let (first, state) = page(&log, carol, LogCursor::Start, 10).await;
+		assert!(state);
 		let (_, _, end) = read(&log, bob, LogCursor::After(end), 10).await;
 		read(&log, bob, LogCursor::After(end), 10).await;
 		assert_eq!(log.prune_acked().await.unwrap(), 0);
-		read(&log, carol, LogCursor::After(page.position), 10).await;
+		read(&log, carol, LogCursor::After(first.position), 10).await;
 		assert_eq!(log.prune_acked().await.unwrap(), 1);
 	}
 
@@ -578,8 +779,7 @@ mod tests {
 		read(&log, bob, LogCursor::After(end), 10).await;
 		log.prune_acked().await.unwrap();
 		for _ in 0..2 {
-			let page = log.page_for(bob, LogCursor::After(old), 10).await.unwrap();
-			assert!(page.needs_state);
+			assert!(page(&log, bob, LogCursor::After(old), 10).await.1);
 		}
 	}
 
@@ -592,6 +792,7 @@ mod tests {
 			epoch: Uuid::from_u128(epoch),
 			seq,
 			state_seq: 0,
+			deletions_after: None,
 		};
 		log.advance_cursor(peer, at(1, 1)).await.unwrap();
 		assert_eq!(log.cursor(peer).await.unwrap(), None);
@@ -627,7 +828,7 @@ mod tests {
 		assert_eq!(left, [5, 30]);
 
 		// A peer that confirms positions is not taken at its clock.
-		log.page_for(new, LogCursor::Start, 10).await.unwrap();
+		page(&log, new, LogCursor::Start, 10).await;
 		log.record_ack(new, change(99).hlc).await.unwrap();
 		log.record_ack(old, change(99).hlc).await.unwrap();
 		assert_eq!(log.prune_acked().await.unwrap(), 0);
@@ -658,11 +859,14 @@ mod tests {
 			record_uuid: gone.record_uuid,
 			hlc: gone.hlc,
 		};
-		assert_eq!(log.deletions().await.unwrap(), [deletion.clone()]);
+		// As long as the entry is in the log, it says so itself.
+		let (first, _) = page(&log, peer, LogCursor::Start, 10).await;
+		assert!(first.deleted.is_empty() && first.entries.contains(&gone));
 		let (_, _, end) = read(&log, peer, LogCursor::Start, 10).await;
 		read(&log, peer, LogCursor::After(end), 10).await;
 		assert_eq!(log.prune_acked().await.unwrap(), 2);
-		assert_eq!(log.deletions().await.unwrap(), [deletion]);
+		let (first, _) = page(&log, peer, LogCursor::Start, 10).await;
+		assert_eq!(first.deleted, [deletion]);
 		let clocks = log.record_clocks().await.unwrap();
 		assert_eq!(clocks[&edited.record_uuid], edited.hlc);
 		assert!(
@@ -681,7 +885,8 @@ mod tests {
 		])
 		.await
 		.unwrap();
-		assert!(log.deletions().await.unwrap().is_empty());
+		let (first, _) = page(&log, peer, LogCursor::Start, 10).await;
+		assert!(first.deleted.is_empty());
 		let clock = log.record_clock(gone.record_uuid).await.unwrap().unwrap();
 		assert_eq!((clock.hlc, clock.deleted), (newer, false));
 	}
@@ -747,5 +952,69 @@ mod tests {
 		assert_eq!(entries.len(), 1_201);
 		assert!(entries.windows(2).all(|pair| pair[0].hlc < pair[1].hlc));
 		assert_eq!(log.get_since(None, None).await.unwrap(), entries);
+	}
+
+	#[tokio::test]
+	async fn a_long_list_of_deletions_comes_in_pages_before_the_log() {
+		let dir = TempDir::new().unwrap();
+		let log = open(dir.path()).await;
+		let peer = Uuid::new_v4();
+		let mut gone: Vec<Uuid> = (0..2_500).map(|_| Uuid::new_v4()).collect();
+		let clocks = gone
+			.iter()
+			.map(|uuid| (*uuid, change(1).hlc, Some("tag".into())));
+		log.remember_clocks(clocks).await.unwrap();
+		gone.sort_unstable();
+		log.append(change(2)).await.unwrap();
+
+		let (mut received, mut cursor, mut pages) = (Vec::new(), LogCursor::Start, 0);
+		let last = loop {
+			let (page, state) = page(&log, peer, cursor, 1_100).await;
+			assert_eq!(state, pages == 0, "the state comes once");
+			received.extend(page.deleted.iter().map(|record| record.record_uuid));
+			pages += 1;
+			// The peer stores where it is and goes on from there, also after a restart.
+			log.set_cursor(peer, page.position).await.unwrap();
+			let stored = log.cursor(peer).await.unwrap().unwrap();
+			assert_eq!(stored, page.position);
+			if !page.has_more {
+				break page;
+			}
+			assert!(page.entries.is_empty(), "the log waits for the deletions");
+			// Nothing of the log is confirmed yet.
+			assert_eq!(log.prune_acked().await.unwrap(), 0);
+			cursor = LogCursor::After(stored);
+		};
+		assert_eq!((pages, received), (3, gone));
+		assert_eq!(times(&last), [2]);
+		assert_eq!(
+			(last.position.seq, last.position.deletions_after),
+			(1, None)
+		);
+	}
+
+	#[tokio::test]
+	async fn a_change_that_waits_does_not_make_a_peer_start_over_again() {
+		let dir = TempDir::new().unwrap();
+		let (bob, carol) = (Uuid::new_v4(), Uuid::new_v4());
+		// A change that waits stays in the log when the ones after it are dropped, here in
+		// a later run.
+		let log = open(dir.path()).await;
+		for at in [1, 2] {
+			log.append_pending(&change(at)).await.unwrap();
+		}
+		let log = open(dir.path()).await;
+		for at in [3, 4] {
+			log.append(change(at)).await.unwrap();
+		}
+		let (_, _, end) = read(&log, bob, LogCursor::Start, 10).await;
+		read(&log, bob, LogCursor::After(end), 10).await;
+		assert_eq!(log.prune_acked().await.unwrap(), 2);
+		log.append(change(5)).await.unwrap();
+
+		let (seen, states, end) = read(&log, carol, LogCursor::Start, 1).await;
+		assert_eq!((seen, states), (vec![1, 2, 5], 1));
+		let (seen, states, _) = read(&log, carol, LogCursor::After(end), 1).await;
+		assert_eq!((seen, states), (vec![], 0));
 	}
 }

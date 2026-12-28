@@ -87,7 +87,7 @@ use crate::{
 		},
 	},
 	library::{public_share, Library, SharingGate},
-	service::network::protocol::sync::messages::SyncMessage,
+	service::network::protocol::sync::{frames, messages::SyncMessage},
 };
 use anyhow::Result;
 
@@ -3035,6 +3035,9 @@ impl PeerSync {
 	/// With a cursor the peer gets what it has not received from this device, and the
 	/// cursor confirms the rest, so the log can drop it. Without one it runs 3.20 or older
 	/// and gets what is newer than its clock.
+	///
+	/// An answer to a cursor is filled within its frame, never cut to it afterwards: its
+	/// position confirms everything it holds.
 	pub async fn answer_shared_request(
 		&self,
 		peer: Uuid,
@@ -3056,29 +3059,47 @@ impl PeerSync {
 				has_more,
 				position: None,
 				deleted: Vec::new(),
+				start_over: false,
 			});
 		};
 
 		if limit == 0 {
 			return Err(anyhow::anyhow!("shared changes limit must be > 0"));
 		}
-		// The page comes before the state: a change in between is then in the state and is
+		// The start comes before the state: a change in between is then in the state and is
 		// sent again later, not left out.
-		let page = self.peer_log.page_for(peer, cursor, limit).await?;
-		let (mut current_state, mut deleted) = (None, Vec::new());
-		if page.needs_state {
+		let start = self.peer_log.start_page(peer, cursor).await?;
+		let mut current_state = None;
+		if start.needs_state {
 			info!(%peer, "A peer needs the full shared state");
+			if since_hlc.is_some() {
+				// The peer reads no more than a page now, and the state can be larger.
+				return Ok(SyncMessage::SharedChangeResponse {
+					library_id: self.library_id,
+					entries: Vec::new(),
+					current_state: None,
+					has_more: true,
+					position: None,
+					deleted: Vec::new(),
+					start_over: true,
+				});
+			}
 			current_state = Some(self.get_full_shared_state().await?);
-			for record in self.peer_log.deletions().await? {
-				if !registry::joins_versions(&record.model_type).await {
-					deleted.push(record);
-				}
+		}
+		let room = frames::shared_room(since_hlc, current_state.as_ref())?;
+		let page = self.peer_log.fill_page(start, limit, room).await?;
+		// The model decides itself what a deletion means, and never drops a row.
+		let mut deleted = Vec::with_capacity(page.deleted.len());
+		for record in page.deleted {
+			if !registry::joins_versions(&record.model_type).await {
+				deleted.push(record);
 			}
 		}
 		let pruned = self.peer_log.prune_acked().await?;
 		debug!(
 			%peer,
 			entries = page.entries.len(),
+			deleted = deleted.len(),
 			has_more = page.has_more,
 			pruned,
 			"Read the log for a peer"
@@ -3090,6 +3111,7 @@ impl PeerSync {
 			has_more: page.has_more,
 			position: Some(page.position),
 			deleted,
+			start_over: false,
 		})
 	}
 
@@ -3179,7 +3201,8 @@ impl PeerSync {
 						"data": data
 					});
 					if let Some(hlc) = clocks.get(&uuid) {
-						row["hlc"] = serde_json::json!(hlc);
+						// As text: one more object in each row costs far more memory.
+						row["hlc"] = serde_json::json!(hlc.to_string());
 					}
 					row
 				})

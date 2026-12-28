@@ -20,7 +20,6 @@ use crate::{
 	service::network::protocol::sync::messages::{StateRecord, SyncMessage},
 };
 use anyhow::Result;
-use serde::Deserialize;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1131,15 +1130,19 @@ impl BackfillManager {
 	/// by clocks.
 	async fn backfill_shared_resources(&self, peer: Uuid, full: bool) -> Result<Option<HLC>> {
 		let log = self.peer_sync.peer_log().clone();
-		let position = if full { None } else { log.cursor(peer).await? };
-		let mut cursor = position.map_or(LogCursor::Start, LogCursor::After);
-		let mut since_hlc = None;
-		if !full && position.is_none() {
+		let (mut cursor, mut since_hlc) = (LogCursor::Start, None);
+		if !full {
 			since_hlc = PeerWatermarkStore::new(self.device_id)
 				.get(log.conn(), peer)
 				.await?;
+			if let Some(position) = log.cursor(peer).await? {
+				cursor = LogCursor::After(position);
+				// The clock is for a peer that went back to 3.20. It also says that the
+				// answer cannot have the full state.
+				since_hlc = Some(since_hlc.unwrap_or(HLC::ZERO));
+			}
 		}
-		let whole_log = position.is_none() && since_hlc.is_none();
+		let whole_log = since_hlc.is_none();
 		// Even a peer without a single change must not send its full state every time.
 		let mut watermark = since_hlc.unwrap_or(HLC::ZERO);
 		let horizon = self.peer_sync.hlc_generator().lock().await.horizon();
@@ -1165,12 +1168,24 @@ impl BackfillManager {
 				has_more,
 				position,
 				deleted,
+				start_over,
 				..
 			} = response
 			else {
 				break;
 			};
 			let batch_size = entries.len();
+
+			if start_over {
+				debug!(%peer, "The log of the peer no longer has everything after our position");
+				anyhow::ensure!(
+					since_hlc.is_some(),
+					"peer {peer} refuses to send its full shared state"
+				);
+				log.forget_cursor(peer).await?;
+				(cursor, since_hlc) = (LogCursor::Start, None);
+				continue;
+			}
 
 			// IMPORTANT: Apply current_state snapshot FIRST (before HLC entries)
 			// The snapshot contains base data that peer log entries may depend on
@@ -1196,7 +1211,12 @@ impl BackfillManager {
 				// Everything up to here is on our disk now. The next request says so, and
 				// the peer can then drop it.
 				log.set_cursor(peer, position).await?;
-				cursor = LogCursor::After(position);
+				let next = LogCursor::After(position);
+				anyhow::ensure!(
+					!has_more || next != cursor,
+					"peer {peer} has more shared changes but does not send them"
+				);
+				(cursor, since_hlc) = (next, Some(watermark));
 			} else {
 				log.forget_cursor(peer).await?;
 				since_hlc = entries.last().map(|entry| entry.hlc).or(since_hlc);
@@ -1230,8 +1250,9 @@ impl BackfillManager {
 				last_progress_log = total_applied;
 			}
 
-			// Continue if there are more entries
-			if !has_more || batch_size == 0 {
+			// Continue if there are more entries. An answer with a position can be without any,
+			// when the full state or the deletions leave no room.
+			if !has_more || (batch_size == 0 && position.is_none()) {
 				break;
 			}
 		}
@@ -1518,7 +1539,7 @@ fn state_row(model_type: &str, mut row: serde_json::Value) -> Option<SharedChang
 	Some(SharedChangeEntry {
 		hlc: row
 			.get("hlc")
-			.and_then(|hlc| HLC::deserialize(hlc).ok())
+			.and_then(|hlc| hlc.as_str()?.parse().ok())
 			.unwrap_or(HLC::ZERO),
 		model_type: model_type.to_string(),
 		record_uuid: Uuid::parse_str(row.get("uuid")?.as_str()?).ok()?,

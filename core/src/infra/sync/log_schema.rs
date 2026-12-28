@@ -35,6 +35,7 @@ const TABLES: &[&str] = &[
 		epoch TEXT NOT NULL,
 		seq INTEGER NOT NULL,
 		state_seq INTEGER NOT NULL,
+		deletions_after TEXT,
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (device_uuid, peer_device_uuid)
 	)",

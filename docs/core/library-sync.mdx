@@ -167,13 +167,14 @@ For large datasets, the peer answers in batches. Each request includes the posit
 
 A clock cannot say what a device is missing. A tag that Carol made offline on Monday reaches Bob on Friday, with a clock from Monday. If Alice asks Bob for what is newer than the last clock she saw, she never gets it. The place in Bob's log can say it, because the tag is at its end on Friday.
 
-A `LogPosition` has three parts:
+A `LogPosition` has four parts:
 
 | Part | Meaning |
 | --- | --- |
 | `epoch` | The run of the daemon that gave the number. Each start begins a new one |
 | `seq` | The number of the last entry that the peer has |
-| `state_seq` | How new the full state was, if one came with the entries |
+| `state_seq` | What the log had dropped before the full state came. It is not missing |
+| `deletions_after` | How far the list of deletions came, while it is not complete |
 
 The epoch covers a device that was set up again and a library that came back from a backup. Both give old numbers to new changes. The device that owns the log knows its epochs and where each of them ended:
 
@@ -185,7 +186,17 @@ The epoch covers a device that was set up again and a library that came back fro
 | An unknown epoch, because this log was started again | The full state and the log |
 | A position before entries that the log dropped, because the peer was put back in time after it confirmed them | The full state and the log |
 
-The full state has each record with the clock of its last change, so the receiver keeps its own version when that is newer. It also has a list of the deleted records, which the rows cannot show.
+The full state has each record with the clock of its last change, so the receiver keeps its own version when that is newer. The rows cannot show what is gone, so a list of the deleted records follows. It has every deletion that the log dropped, over the whole life of the library, and comes in pages of the usual size. The entries of the log come after it.
+
+Only a request without `since_hlc` gets the full state, because both sides decide from the request how large the answer may be (see [Frame limits](/docs/core/networking#frame-limits)). A peer that needs the state and sent a clock gets an empty answer with `start_over`. It then asks again with `LogCursor::Start` and no clock. This happens when the log dropped something after its position, and at the first catch-up after a device on 3.20 or older was updated.
+
+#### Size of an Answer
+
+An answer ends after the number of records that was asked for, or when its frame is full. The position is that of the last entry in the answer. `PeerLog::fill_page` measures each entry as it is sent and stops before the first one that does not fit, so no answer is cut after it got its position. `encode_answer` refuses to do that and sends an error instead.
+
+An entry that fits no answer (256 MB) would stop the log for ever. The device that has it leaves it out, logs an error with the record and its size, and goes on. The other devices keep their version of that record until the next reconciliation, whose answer has 2 GB of room for the full state, or until a smaller change.
+
+The full state is sent whole or not at all. With 100,000 full rows in each table that grows with the files, it takes 1.2 GB. A state over 2 GB is an error that names the reason, and the catch-up fails.
 
 A device moves its position only after it wrote every entry of the batch to its own disk. A change that arrives live moves the position too, if it is the next one. After a gap, the next catch-up fetches from the gap on.
 
@@ -424,6 +435,7 @@ CREATE TABLE peer_log_cursors (
     epoch TEXT NOT NULL,
     seq INTEGER NOT NULL,
     state_seq INTEGER NOT NULL,
+    deletions_after TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (device_uuid, peer_device_uuid)
 );
@@ -986,9 +998,10 @@ SharedChangeResponse {
         content_identity: [...],
         collection: [...],
     },
-    deleted: [...],              // Records that are gone
+    deleted: [...],              // Records that are gone, one page of them
     position: Some(position),    // Up to where the receiver has the log now
-    has_more: bool,              // True if the log exceeds the batch limit
+    has_more: bool,              // True if deletions or entries are left
+    start_over: bool,            // Ask for the full state instead
 }
 ```
 
@@ -1065,7 +1078,7 @@ LIMIT {configured_batch_size}
 ```rust
 SharedChangeRequest {
     cursor: Some(LogCursor::After(position)),  // Resume after this entry
-    since_hlc: None,                           // What 3.20 and older go by
+    since_hlc: Some(last_hlc),                 // What 3.20 and older go by
     limit: config.batching.backfill_batch_size,
 }
 ```

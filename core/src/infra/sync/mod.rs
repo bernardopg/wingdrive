@@ -50,7 +50,7 @@ pub use fk_mapper::{
 	map_sync_json_to_local, BatchFkMapResult, FKMapping,
 };
 pub use hlc::{HLCGenerator, HLC, MAX_CLOCK_AHEAD_MS};
-pub use log_exchange::{DeletedRecord, LogCursor, LogPage, LogPosition};
+pub use log_exchange::{DeletedRecord, LogCursor, LogPosition};
 pub use peer_log::{ChangeType, PeerLog, PeerLogError, RecordClock, SharedChangeEntry};
 pub use peer_watermarks::PeerWatermarkStore;
 pub use registry::{
