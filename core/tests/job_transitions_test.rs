@@ -582,7 +582,8 @@ async fn pause_followed_at_once_by_resume_continues_the_job() {
 	f.finish().await;
 }
 
-/// Pause against the end of the job: the job reaches its end before its next check.
+/// Pause against the end of the job, and a resume that waits for that pause: the job reaches its
+/// end before its next check.
 #[tokio::test]
 async fn a_job_that_ends_during_a_pause_is_not_paused() {
 	let f = Fixture::new("end during pause").await;
@@ -594,12 +595,16 @@ async fn a_job_that_ends_during_a_pause_is_not_paused() {
 		let id = handle.id();
 		let pause = f.request(id, Request::Pause);
 		settle().await;
+		let resume = f.request(id, Request::Resume);
+		settle().await;
 		stage.order(order);
-		let refused = answer("the pause", pause).await;
-		assert!(
-			matches!(refused, Err(JobError::InvalidState(_))),
-			"{refused:?}"
-		);
+		for (request, waiting) in [("the pause", pause), ("the resume", resume)] {
+			let refused = answer(request, waiting).await;
+			assert!(
+				matches!(refused, Err(JobError::InvalidState(_))),
+				"{request}: {refused:?}"
+			);
+		}
 		let seen = f.events.until(id, event).await;
 		settle().await;
 		assert_eq!(f.events.of(id), seen, "something came after the end");
