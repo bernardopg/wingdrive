@@ -449,7 +449,8 @@ impl LibraryManager {
 			)
 		})?;
 		let password = new.password;
-		let (path, lock) = folder::create(&base_path, &sanitize_filename(&new.name)).await?;
+		let (path, lock) =
+			folder::create(&base_path, &sanitize_filename(&new.name), &context.data_dir).await?;
 		let _changing = self.mark_changing(&path).await;
 
 		if let Err(e) = Self::build(&path, new, &context).await {
@@ -523,7 +524,7 @@ impl LibraryManager {
 		password: Option<&crate::infra::db::cipher::LibraryPassword>,
 	) -> Result<Arc<Library>> {
 		// Under the lock, so that it cannot open once more after somebody closes it.
-		self.waiting.remove(&waiting::key(path).await);
+		self.waiting.forget(&waiting::key(path).await, path);
 
 		// Load config
 		let config_path = path.join("library.json");
@@ -812,8 +813,12 @@ impl LibraryManager {
 			.or_else(crate::branding::libraries_dir)
 			.ok_or_else(|| LibraryError::Other("No libraries folder".to_string()))?;
 		tokio::fs::create_dir_all(&base_path).await?;
-		let (library_path, lock) =
-			folder::create(&base_path, &sanitize_filename(&manifest.library_name)).await?;
+		let (library_path, lock) = folder::create(
+			&base_path,
+			&sanitize_filename(&manifest.library_name),
+			&context.data_dir,
+		)
+		.await?;
 		let _changing = self.mark_changing(&library_path).await;
 		let restored = async {
 			super::backup::stage(backup, &manifest, &library_path, password).await?;
@@ -1005,10 +1010,15 @@ impl LibraryManager {
 						if is_library_directory(&path) {
 							info!("Entry is a library directory: {:?}", path);
 							match folder::state(&path).await {
-								Ok(State::Missing) => continue,
+								Ok(State::Nothing) => {
+									info!("Nothing in {:?}", path);
+									continue;
+								}
 								Ok(State::Empty) => {
-									info!("Nothing in {:?} yet, looking again later", path);
-									self.waiting.add(waiting::key(&path).await, &path);
+									let key = waiting::key(&path).await;
+									self.waiting.add_arriving(key, &path, Default::default());
+									let error = LibraryError::EmptyFolder(path.clone());
+									self.report_load_failure(&path, &error).await;
 									continue;
 								}
 								Ok(State::Unfinished) => {
@@ -1060,19 +1070,20 @@ impl LibraryManager {
 			LibraryError::ConfigError(_) | LibraryError::JsonError(_) => "ConfigError",
 			LibraryError::NotALibrary(_) => "NotALibrary",
 			LibraryError::AlreadyInUse => "AlreadyInUse",
+			LibraryError::EmptyFolder(_) => "EmptyFolder",
 			_ => "Unknown",
 		};
-		if matches!(error, LibraryError::AlreadyInUse) {
-			warn!(
+		match error {
+			LibraryError::AlreadyInUse => warn!(
 				"The library at {:?} is in use by another process. It opens here when that one ends.",
 				path
-			);
-		} else {
-			error!(
+			),
+			LibraryError::EmptyFolder(_) => warn!("{}. The library then opens by itself.", error),
+			_ => error!(
 				"Failed to load library from {:?}: {}. It stays closed until you open it or \
 				 the next start.",
 				path, error
-			);
+			),
 		}
 		self.event_bus.emit(Event::LibraryLoadFailed {
 			id,
@@ -1113,7 +1124,7 @@ impl LibraryManager {
 					// Another daemon is creating or deleting it, or is about to.
 					if matches!(
 						folder::state(&path).await,
-						Ok(State::Missing | State::Empty | State::Unfinished)
+						Ok(State::Nothing | State::Empty | State::Unfinished)
 					) {
 						continue;
 					}
@@ -1157,8 +1168,10 @@ impl LibraryManager {
 
 	/// Count .winglibrary directories in search paths without attempting to load them
 	///
-	/// An empty one does not count: a crash right at the start of a creation leaves
-	/// it, and the first start would never make its default library.
+	/// An empty one counts, because it can belong to a disk that is not there. The
+	/// first library would otherwise be replaced by a new, empty default one. What a
+	/// crash of the first start leaves of the default library does not get here: the
+	/// start removes it before, through its [`super::note::Note`].
 	pub async fn count_library_directories(&self) -> usize {
 		let mut count = 0;
 
@@ -1172,7 +1185,7 @@ impl LibraryManager {
 					while let Some(entry) = entries.next_entry().await.ok().flatten() {
 						let path = entry.path();
 						if is_library_directory(&path)
-							&& !matches!(folder::state(&path).await, Ok(State::Empty))
+							&& !matches!(folder::state(&path).await, Ok(State::Nothing))
 						{
 							count += 1;
 						}
@@ -2154,7 +2167,7 @@ impl LibraryManager {
 			return;
 		}
 		match folder::state(path).await {
-			Ok(State::Missing) => return,
+			Ok(State::Nothing) => return,
 			Ok(State::Unfinished) => {
 				debug!("Library {:?} is not complete, looking again later", path);
 				self.waiting.add(key, path);

@@ -22,6 +22,7 @@ use super::{
 	config::LibraryConfig,
 	error::{LibraryError, Result},
 	lock::{LibraryLock, LOCK_FILENAME},
+	note::Note,
 	LIBRARY_EXTENSION,
 };
 
@@ -47,9 +48,11 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// What a folder with the extension of a library is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum State {
-	Missing,
-	/// A library that somebody is about to create, or the mount point of a disk that is
-	/// not there. It is never deleted, because nothing says that WingDrive made it.
+	/// No folder, or one whose disk is mounted and has nothing on it.
+	Nothing,
+	/// The mount point of a disk that is not there, a link to one, or a library that
+	/// another process is about to create. Nothing in it tells which, so it is never
+	/// deleted. Only a [`Note`] knows that a crash of this daemon left it.
 	Empty,
 	/// Somebody creates or deletes it, or a crash ended that.
 	Unfinished,
@@ -60,7 +63,13 @@ pub(super) enum State {
 pub(super) async fn state(path: &Path) -> io::Result<State> {
 	let mut entries = match tokio::fs::read_dir(path).await {
 		Ok(entries) => entries,
-		Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::Missing),
+		Err(e) if e.kind() == io::ErrorKind::NotFound => {
+			// A link to nowhere is there, although nothing is behind it.
+			return Ok(match tokio::fs::symlink_metadata(path).await {
+				Ok(metadata) if metadata.is_symlink() => State::Empty,
+				_ => State::Nothing,
+			});
+		}
 		Err(e) => return Err(e),
 	};
 	let (mut has_marker, mut has_lock, mut has_other) = (false, false, false);
@@ -78,9 +87,27 @@ pub(super) async fn state(path: &Path) -> io::Result<State> {
 	}
 	Ok(match (has_marker, has_lock, has_other) {
 		(true, ..) | (_, true, false) => State::Unfinished,
+		(false, false, false) if is_mounted(path) => State::Nothing,
 		(false, false, false) => State::Empty,
 		(false, _, true) => State::Library,
 	})
+}
+
+/// Whether a disk is mounted on the folder. A bind mount of the same disk looks like none.
+#[cfg(unix)]
+fn is_mounted(path: &Path) -> bool {
+	use std::os::unix::fs::MetadataExt;
+	let device = |path: &Path| fs::metadata(path).map(|metadata| metadata.dev()).ok();
+	path.parent()
+		.and_then(device)
+		.zip(device(path))
+		.is_some_and(|(parent, own)| parent != own)
+}
+
+/// Windows mounts a disk on a folder through a link, and only a link to nowhere is empty.
+#[cfg(not(unix))]
+fn is_mounted(_path: &Path) -> bool {
+	false
 }
 
 /// How much is in a folder. If it is not the same a moment later, somebody still copies
@@ -139,11 +166,22 @@ fn numbered(base: &Path, name: &str, number: usize) -> PathBuf {
 /// Creates the folder of a new library and locks it before anything else is in it.
 ///
 /// Only one process can create a folder, so two daemons that share the libraries folder
-/// never build in the same one.
-pub(super) async fn create(base: &Path, name: &str) -> Result<(PathBuf, LibraryLock)> {
+/// never build in the same one. Until its marker is there, a note in `data_dir` says that
+/// the empty folder is ours.
+pub(super) async fn create(
+	base: &Path,
+	name: &str,
+	data_dir: &Path,
+) -> Result<(PathBuf, LibraryLock)> {
 	let mut number = 0;
 	for _ in 0..1000 {
 		let path = numbered(base, name, number);
+		// `create_dir` decides, but a note must not name a folder that was there before.
+		if tokio::fs::symlink_metadata(&path).await.is_ok() {
+			number += 1;
+			continue;
+		}
+		let _note = Note::write(data_dir, &path).await;
 		match tokio::fs::create_dir(&path).await {
 			Ok(()) => {}
 			Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {

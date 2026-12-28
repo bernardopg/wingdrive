@@ -605,7 +605,7 @@ async fn unprotected_backup_keeps_generated_files_and_never_overwrites() -> Resu
 async fn the_next_start_removes_an_unfinished_backup() -> Result<()> {
 	let dir = TempDir::new()?;
 	let data = dir.path().join("a");
-	let notes = data.join("unfinished-backups");
+	let notes = data.join("unfinished");
 	let target = dir.path().join("target");
 	std::fs::create_dir(&target)?;
 

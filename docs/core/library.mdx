@@ -51,10 +51,12 @@ A crash can cut a creation or a deletion. The next daemon that finds the folder 
 | `.winglibrary.creating` | A library that was never finished | Removes the folder |
 | `.winglibrary.deleting` | A library that you deleted | Finishes the deletion |
 | Only `.winglibrary.lock` | The first or the last moment of the two above | Removes the folder |
-| Nothing | The same, or the mount point of a disk that is not there | Leaves it alone |
+| Nothing | The mount point of a disk that is not there | Leaves it alone, says so in the log, and waits for the disk |
 | Other files, but no `library.json` and no marker | A damaged library | Reports it and changes nothing |
 
-It removes a folder only when it can take the lock, so never one that another process still works on.
+It removes a folder only when it can take the lock, so never one that another process still works on. A new library is empty for a moment before it gets its marker. The daemon first writes a note about it into its data folder, so its next start knows that this empty folder is no disk.
+
+If a library is on a disk that is not connected when the daemon starts, its folder is empty, or its link leads nowhere. The daemon then does not create a new default library in its place. The log says that the folder is empty and may belong to a disk, and clients get a `LibraryLoadFailed` event with the type `EmptyFolder`. Connect the disk, and the library opens within half a minute. The daemon looks for it every 30 seconds, which reads one folder.
 
 If the library folder is a symbolic link, a deletion removes the link and leaves the files behind it where they are. If a disk is mounted on the library folder, a deletion removes the files on that disk and leaves the empty folder.
 

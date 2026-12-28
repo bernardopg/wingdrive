@@ -11,6 +11,7 @@ mod error;
 mod folder;
 mod lock;
 mod manager;
+pub(crate) mod note;
 pub mod public_share;
 pub mod reset;
 pub mod sharing;

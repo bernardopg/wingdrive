@@ -60,13 +60,24 @@ async fn a_folder_is_a_library_only_with_its_config() {
 		assert_eq!(state(&path).await.unwrap(), expected, "{files:?}");
 	}
 	let (_dir, path) = folder_with(&[]);
-	assert_eq!(state(&path.join("gone")).await.unwrap(), State::Missing);
+	assert_eq!(state(&path.join("gone")).await.unwrap(), State::Nothing);
+	// A link to a disk that is not there.
+	#[cfg(unix)]
+	{
+		let link = path.join("Away.winglibrary");
+		std::os::unix::fs::symlink("/nowhere/library", &link).unwrap();
+		assert_eq!(state(&link).await.unwrap(), State::Empty);
+		// A disk that is there. Every Linux has one that is empty for this process.
+		assert!(!is_mounted(&path));
+		#[cfg(target_os = "linux")]
+		assert!(is_mounted(Path::new("/proc")));
+	}
 }
 
 #[tokio::test]
 async fn a_new_library_is_locked_before_it_has_a_file_and_whole_when_it_appears() {
 	let dir = TempDir::new().unwrap();
-	let (path, lock) = create(dir.path(), "Taxes").await.unwrap();
+	let (path, lock) = create(dir.path(), "Taxes", dir.path()).await.unwrap();
 	assert_eq!(path, dir.path().join("Taxes.winglibrary"));
 	assert!(LibraryLock::is_locked(&path));
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
@@ -97,7 +108,7 @@ async fn creators_with_the_same_name_never_share_a_folder() {
 	let creators: Vec<_> = (0..8)
 		.map(|_| {
 			let base = base.clone();
-			tokio::spawn(async move { create(&base, "Same").await.unwrap() })
+			tokio::spawn(async move { create(&base, "Same", &base).await.unwrap() })
 		})
 		.collect();
 	let mut created = Vec::new();
@@ -117,7 +128,7 @@ async fn creators_with_the_same_name_never_share_a_folder() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
 	let dir = TempDir::new().unwrap();
-	let (path, lock) = create(dir.path(), "Large").await.unwrap();
+	let (path, lock) = create(dir.path(), "Large", dir.path()).await.unwrap();
 	for folder in 0..20 {
 		let folder = path.join("sidecars").join(folder.to_string());
 		fs::create_dir_all(&folder).unwrap();
@@ -159,7 +170,7 @@ async fn the_lock_stays_until_the_last_file_of_a_deleted_library_is_gone() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_file_does_not_stop_a_deletion() {
 	let dir = TempDir::new().unwrap();
-	let (path, lock) = create(dir.path(), "Busy").await.unwrap();
+	let (path, lock) = create(dir.path(), "Busy", dir.path()).await.unwrap();
 	publish(&path, &config("Busy")).await.unwrap();
 	let late = path.join("logs");
 	// Without a pause, so that some come after the folder was empty and before it is gone.
@@ -215,7 +226,7 @@ async fn a_leftover_that_became_a_library_stays() {
 #[tokio::test]
 async fn a_restored_library_appears_whole_in_its_locked_folder() {
 	let dir = TempDir::new().unwrap();
-	let (path, _lock) = create(dir.path(), "Back").await.unwrap();
+	let (path, _lock) = create(dir.path(), "Back", dir.path()).await.unwrap();
 	config("Back").save(&path.join("restored")).await.unwrap();
 	fs::write(path.join("library.db"), "rows").unwrap();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
@@ -224,7 +235,7 @@ async fn a_restored_library_appears_whole_in_its_locked_folder() {
 	assert!(LibraryLock::is_locked(&path));
 
 	// Without a config it is no library, and the folder stays a leftover.
-	let (path, _lock) = create(dir.path(), "Nothing").await.unwrap();
+	let (path, _lock) = create(dir.path(), "Nothing", dir.path()).await.unwrap();
 	publish_file(&path, "restored").await.unwrap_err();
 	assert_eq!(state(&path).await.unwrap(), State::Unfinished);
 }

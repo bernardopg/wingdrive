@@ -13,9 +13,7 @@
 //! exists is ever overwritten.
 //!
 //! A crash leaves the hidden folder or the marked one behind. The lock tells
-//! about the second. The first can be anywhere, so a note in the data folder
-//! names it. Only one daemon at a time uses a data folder, so at the start of
-//! the next one the writer of every note there is gone.
+//! about the second. The first can be anywhere, so a [`Note`] names it.
 
 use std::{
 	collections::HashSet,
@@ -24,12 +22,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
 	config::LibraryConfig,
 	error::{LibraryError, Result},
+	note::Note,
 	Library, LIBRARY_CONFIG_VERSION, LIBRARY_DB_FILENAME,
 };
 use crate::{
@@ -45,9 +43,7 @@ const JOBS_DB_FILENAME: &str = "jobs.db";
 const SYNC_DB_FILENAME: &str = "sync.db";
 /// The `library.json` of a restored library until everything else is checked.
 pub(super) const RESTORED_CONFIG_FILENAME: &str = "restored.json";
-const STAGING_PREFIX: &str = ".wing-backup-";
-/// Folder in the data folder with one note for each backup that is being written.
-const NOTES_DIR: &str = "unfinished-backups";
+pub(super) const STAGING_PREFIX: &str = ".wing-backup-";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupFile {
@@ -105,86 +101,6 @@ pub(super) async fn sync_dir(path: &Path) {
 	// Windows cannot open a folder for this; the rename is still atomic there.
 	if let Ok(dir) = tokio::fs::File::open(path).await {
 		let _ = dir.sync_all().await;
-	}
-}
-
-/// Says where the hidden folder of a backup is, for as long as it is there.
-struct Note(PathBuf);
-
-impl Note {
-	async fn write(data_dir: &Path, staging: &Path) -> std::io::Result<Self> {
-		let notes = data_dir.join(NOTES_DIR);
-		tokio::fs::create_dir_all(&notes).await?;
-		let name = staging.file_name().unwrap_or_default();
-		let note = Self(notes.join(name).with_extension("json"));
-		let mut file = tokio::fs::File::create_new(&note.0).await?;
-		file.write_all(&serde_json::to_vec(staging)?).await?;
-		file.flush().await?;
-		file.sync_all().await?;
-		Ok(note)
-	}
-}
-
-impl Drop for Note {
-	fn drop(&mut self) {
-		let _ = std::fs::remove_file(&self.0);
-	}
-}
-
-/// Removes the hidden folders of backups that a crash cut.
-///
-/// For the start of the daemon, when it has the data folder and has not written a
-/// backup yet. A folder on a disk that is not there keeps its note.
-pub(crate) async fn remove_unfinished(data_dir: &Path) {
-	let Ok(mut notes) = tokio::fs::read_dir(data_dir.join(NOTES_DIR)).await else {
-		return;
-	};
-	while let Ok(Some(note)) = notes.next_entry().await {
-		let note = note.path();
-		let staging: Option<PathBuf> = tokio::fs::read(&note)
-			.await
-			.ok()
-			.and_then(|contents| serde_json::from_slice(&contents).ok());
-		let removed = match staging {
-			Some(staging) => remove_staging(&staging).await,
-			// Cut before it had the path, and the folder comes after the note.
-			None => Ok(true),
-		};
-		match removed {
-			Ok(true) => {
-				let _ = tokio::fs::remove_file(&note).await;
-			}
-			Ok(false) => {}
-			Err(e) => warn!(
-				"Failed to remove the unfinished backup of {:?}: {}",
-				note, e
-			),
-		}
-	}
-}
-
-/// Returns `false` while nobody can say whether the folder is still there.
-async fn remove_staging(staging: &Path) -> std::io::Result<bool> {
-	let is_ours = staging
-		.file_name()
-		.and_then(|name| name.to_str())
-		.is_some_and(|name| name.starts_with(STAGING_PREFIX));
-	if !is_ours {
-		return Ok(true);
-	}
-	match tokio::fs::remove_dir_all(staging).await {
-		Ok(()) => {
-			info!(
-				"Removed {:?}, a backup that was not completely written",
-				staging
-			);
-			Ok(true)
-		}
-		Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-			let parent = staging.parent().unwrap_or(staging);
-			tokio::fs::try_exists(parent).await
-		}
-		Err(e) => Err(e),
 	}
 }
 
@@ -376,11 +292,8 @@ impl Library {
 		}
 		let name = format!("{STAGING_PREFIX}{}", Uuid::new_v4().simple());
 		let hidden = std::path::absolute(parent)?.join(&name);
-		// Before the folder, and dropped after it. A full data disk must not stop a backup
-		// to another one.
-		let _note = Note::write(&self.core_context.data_dir, &hidden)
-			.await
-			.inspect_err(|e| warn!("A crash would leave {:?} behind: {}", hidden, e));
+		// Before the folder, and dropped after it.
+		let _note = Note::write(&self.core_context.data_dir, &hidden).await;
 		let staging = tempfile::Builder::new()
 			.prefix(&name)
 			.rand_bytes(0)

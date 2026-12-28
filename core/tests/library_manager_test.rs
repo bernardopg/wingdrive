@@ -507,7 +507,7 @@ async fn loading_removes_only_what_was_never_or_is_no_longer_a_library() -> Test
 	let damaged = leave("Damaged", &["library.db", "jobs.db"]);
 	assert_eq!(
 		core.libraries.count_library_directories().await,
-		existing + 4
+		existing + 5
 	);
 	// Somebody still deletes this one.
 	let busy = leave("Busy", &[".winglibrary.deleting", "library.db"]);
@@ -529,7 +529,7 @@ async fn loading_removes_only_what_was_never_or_is_no_longer_a_library() -> Test
 	assert!(busy.join("library.db").exists(), "taken from its owner");
 	assert_eq!(
 		core.libraries.count_library_directories().await,
-		existing + 2
+		existing + 3
 	);
 
 	drop(owner);
@@ -539,6 +539,104 @@ async fn loading_removes_only_what_was_never_or_is_no_longer_a_library() -> Test
 		assert!(asked < 1200, "the rest of a deletion stays");
 		tokio::time::sleep(Duration::from_millis(50)).await;
 	}
+	core.shutdown().await?;
+	Ok(())
+}
+
+/// The only library of a computer, whose disk is not there when the daemon starts.
+///
+/// A new default library in its place would look like the old one without its files.
+#[tokio::test]
+async fn a_library_without_its_disk_is_not_replaced_and_opens_later() -> TestResult {
+	let temp = TempDir::new()?;
+	let data = temp.path().join("core");
+	let core = new_core(&data).await?;
+	let library = create(&core, "On A Disk").await?;
+	let (id, path) = (library.id(), library.path().to_path_buf());
+	drop(library);
+	core.shutdown().await?;
+	drop(core);
+	let libraries = path.parent().unwrap().to_path_buf();
+	let disk = temp.path().join("disk");
+	std::fs::rename(&path, &disk)?;
+	for entry in std::fs::read_dir(&libraries)? {
+		std::fs::remove_dir_all(entry?.path())?;
+	}
+
+	for linked in [false, true] {
+		if linked {
+			#[cfg(unix)]
+			std::os::unix::fs::symlink(temp.path().join("connected"), &path)?;
+			#[cfg(not(unix))]
+			continue;
+		} else {
+			std::fs::create_dir(&path)?;
+		}
+		let core = new_core(&data).await?;
+		assert!(
+			core.libraries.list().await.is_empty(),
+			"a new library took its place"
+		);
+		assert_eq!(std::fs::read_dir(&libraries)?.count(), 1);
+		// What a client hears, which was not there yet during the start.
+		let mut events = core.events.subscribe();
+		core.libraries.load_all(core.context.clone()).await?;
+		let (error, error_type) = next_event(&mut events, |event| match event {
+			Event::LibraryLoadFailed {
+				error, error_type, ..
+			} => Some((error, error_type)),
+			_ => None,
+		})
+		.await;
+		assert_eq!(error_type, "EmptyFolder");
+		assert!(error.contains("disk that is not connected"), "{error}");
+
+		// The disk comes. For a folder its files appear, for a link its target does.
+		if linked {
+			std::fs::rename(&disk, temp.path().join("connected"))?;
+		} else {
+			for entry in std::fs::read_dir(&disk)? {
+				let entry = entry?;
+				std::fs::rename(entry.path(), path.join(entry.file_name()))?;
+			}
+		}
+		next_event(&mut events, |event| match event {
+			Event::LibraryOpened { id: opened, .. } if opened == id => Some(()),
+			_ => None,
+		})
+		.await;
+		// Closed by the user, it is not on the list any more under any name.
+		core.libraries.close_library(id).await?;
+		assert_stay_closed(&core, &[id]).await;
+		core.shutdown().await?;
+		if !linked {
+			std::fs::rename(&path, &disk)?;
+		}
+	}
+	Ok(())
+}
+
+/// The first start of all died right after it created the folder of the default library.
+#[tokio::test]
+async fn an_empty_folder_of_our_own_does_not_stop_the_default_library() -> TestResult {
+	let temp = TempDir::new()?;
+	let data = temp.path().join("core");
+	let folder = data.join("libraries").join("My Library.winglibrary");
+	let notes = data.join("unfinished");
+	std::fs::create_dir_all(&folder)?;
+	std::fs::create_dir_all(&notes)?;
+	std::fs::write(notes.join("one.json"), serde_json::to_vec(&folder)?)?;
+
+	let core = new_core(&data).await?;
+	let open = core.libraries.list().await;
+	assert_eq!(open.len(), 1, "no default library");
+	assert_eq!(open[0].path(), folder);
+	assert_eq!(
+		std::fs::read_dir(&notes)?.count(),
+		0,
+		"a note outlives its folder"
+	);
+	drop(open);
 	core.shutdown().await?;
 	Ok(())
 }

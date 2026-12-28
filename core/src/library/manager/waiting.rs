@@ -9,6 +9,8 @@
 //! still be copying the library there. It opens when nothing in it changed for two
 //! seconds.
 //!
+//! An empty folder waits as well, because it can be where a disk belongs that is not there.
+//!
 //! Only `load_all` and the watcher of the libraries folder put a library on the list.
 //! They open libraries nobody asked for by hand. Whoever opens a library takes it off the
 //! list while it has the lock, and the task gives up when it gets the lock and the library
@@ -97,6 +99,13 @@ impl Waiting {
 	/// Whether the library was on the list.
 	pub(super) fn remove(&self, key: &Path) -> bool {
 		self.list().remove(key).is_some()
+	}
+
+	/// Takes a library that opens off the list. While its disk was not there, a link had
+	/// itself as the key and not its target.
+	pub(super) fn forget(&self, key: &Path, path: &Path) {
+		self.list()
+			.retain(|listed, wait| listed != key && wait.path != path);
 	}
 
 	pub(super) fn contains(&self, key: &Path) -> bool {
@@ -193,10 +202,15 @@ impl LibraryManager {
 	/// `key` is the one of the list. A link that is gone has another one by now.
 	async fn lock_waiting(&self, key: &Path, path: &Path) -> Option<LibraryLock> {
 		match folder::state(path).await {
-			// Also still empty: whoever made the folder did not go on.
-			Ok(State::Missing | State::Empty) => {
+			Ok(State::Nothing) => {
 				debug!("{:?} is no library anymore", path);
 				self.waiting.remove(key);
+				return None;
+			}
+			// Its disk can come at any time, and no event says so. A look reads one folder, so
+			// it can go on for ever.
+			Ok(State::Empty) => {
+				debug!("{:?} is still empty", path);
 				return None;
 			}
 			Ok(State::Unfinished | State::Library) => {}
