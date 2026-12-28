@@ -31,6 +31,9 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 ## Protect what is already shared and copied (S10)
 
 - [SEC-012](core/SEC-012-limit-what-a-paired-device-can-ask-for.md) Limit what a paired device can ask for
+- [SEC-014](core/SEC-014-give-a-paired-device-only-what-its-owner-chose.md) Give a paired device only what its owner chose
+- [SEC-016](core/SEC-016-recover-a-library-when-its-managers-are-lost.md) Recover a library when its managers are lost
+- [FILE-015](core/FILE-015-deliver-a-delete-to-another-device.md) Deliver a delete to another device and report its result
 - [LSYNC-026](core/LSYNC-026-lose-no-change-of-a-peer-during-a-catch-up.md) Lose no change of a peer during a catch-up
 - [RED-001](core/RED-001-verified-second-copy.md) Protect a single-copy file on another volume
 
@@ -38,8 +41,10 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 
 [S11](sprints/S11.md) lists the smaller ones by area.
 
-- [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
 - [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
+- [FILE-014](core/FILE-014-never-replace-a-version-nobody-saw.md) Never replace a version that nobody saw
+- [LSYNC-028](core/LSYNC-028-merge-changes-of-one-record-field-by-field.md) Merge changes of one record field by field
+- [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
 - [VOL-010](core/VOL-010-keep-a-location-and-its-disk-together.md) Keep a location and its disk together when a path changes
 - [CORE-035](core/CORE-035-close-the-gaps-around-opening-and-deleting-a-library.md) Close the gaps around opening and deleting a library
 - [FILE-012](core/FILE-012-count-every-file-of-a-folder-from-another-device.md) Count every file of a folder that comes from another device

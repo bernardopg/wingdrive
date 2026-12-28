@@ -8,8 +8,8 @@ priority: High
 milestone: M3
 sprint: S11
 tags: [core, library, network, bug]
-related_tasks: [CORE-033, CORE-035, VOL-008]
-last_updated: 2026-12-27
+related_tasks: [CORE-033, CORE-035, VOL-008, VOL-011, LSYNC-029]
+last_updated: 2026-12-28
 ---
 
 ## Description
@@ -21,15 +21,24 @@ Found on 2026-12-27 with 3.19.0, two Linux computers and a Samba server (kernel 
 
 The same test on NFS 4 is correct in both directions: the second computer is refused, and it can open the library after the first one ends or crashes.
 
+## Direction
+
+The owner decided on 2026-12-27 that several computers must be able to change one library at the same time, so a refusal alone is not enough. A better lock is not the way either: it would make people wait for each other, and SQLite does not support this use. Each computer keeps its own copy of the library, and the copies synchronize. The files stay on the share. Design: [Library access and shared editing](../../docs/design/library-access-and-shared-editing.md), approved on 2026-12-28.
+
 ## Implementation Steps
 
-- [ ] Decide with the owner: refuse a library on SMB, or prove a lock that both computers see
-- [ ] Detect the filesystem before the first file is written, and leave no folder behind after a failure
-- [ ] Say in the message that the share is the cause and what to do
-- [ ] Run the two-computer check again on SMB, with and without `nobrl`
+- [ ] Detect a network filesystem before the first file is written, and leave no folder behind after a failure
+- [ ] When somebody creates or opens a library on a share, offer to keep it on this computer and to use the files of the share
+- [ ] Copy an existing library from the share once and mark the original as moved. Do not rely on the lock: ask for a confirmation that the library is closed on every other computer, and name the ones that opened it last
+- [ ] Copy the database with its log files, throw the copy away when one of them changed meanwhile, and run the integrity check of SQLite before the copy is used
+- [ ] Compare the original at each start while the share is reachable, and tell the user about a later write from an older version
+- [ ] On the second computer, offer to join the library through the first one
+- [ ] Run the two-computer check again on SMB, with and without `nobrl`, and on NFS
 
 ## Acceptance Criteria
 
-- [ ] Two computers never have one library of an SMB share open at the same time
-- [ ] A library that cannot live on a share is refused with the reason, and no folder stays
-- [ ] `docs/core/library.mdx` says what happens on SMB, as measured
+- [ ] No database file of a library is opened on a network share
+- [ ] Two computers change one library at the same time while its files are on an SMB share, and both show both changes
+- [ ] A library that was on a share keeps its tags, notes and UUIDs after the move, and the original stays readable
+- [ ] With `nobrl`, a copy that starts while another computer writes to the library is refused, and a write after the copy is reported and not lost without a word
+- [ ] `docs/core/library.mdx` says how to use a library from several computers
