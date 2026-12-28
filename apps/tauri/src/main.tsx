@@ -7,6 +7,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { configureRendering } from './lib/rendering';
 import './index.css';
+import '@wingdrive/interface/styles.css';
 import './rendering.css';
 
 configureRendering(

@@ -1,9 +1,10 @@
 import {afterEach, beforeEach, describe, expect, test} from 'bun:test';
 import {laptopPath, mountExplorer} from '../../../../__tests__/explorerHarness';
 import type {File, MediaListingInput} from '@wingdrive/ts-client';
-import {act, cleanup, fakeDaemon, fakeLayout, fileFixture, settle, waitFor} from '../../../../__tests__/harness';
+import {act, cleanup, fakeDaemon, fakeLayout, fileFixture, i18n, settle, waitFor} from '../../../../__tests__/harness';
 
 const {MediaView} = await import('./MediaView');
+const {formatDays} = await import('./utils');
 
 const photo = (id: string, path: string, overrides: Partial<File> = {}) =>
 	fileFixture({id, name: id, extension: 'jpg', content_kind: 'image', wing_path: laptopPath(path), ...overrides});
@@ -153,9 +154,22 @@ test('the tiles fit beside a scrollbar that takes room', async () => {
 	);
 	expect(right).toBeLessThanOrEqual(768);
 	expect(right).toBeGreaterThan(760);
-	// happy-dom has no scrollbars. Without these classes some window heights never settle in a browser,
-	// and a horizontal scrollbar flashes while the window gets narrower.
-	expect(document.querySelector('.overflow-y-auto')!.className).toMatch(/overflow-x-hidden .*scrollbar-gutter:stable/);
+	// happy-dom has no layout. Without these classes some window heights never settle in a browser, a
+	// horizontal scrollbar flashes while the window gets narrower, and the gallery runs under the status bar.
+	expect(document.querySelector('.overflow-y-auto')!.className).toMatch(/^h-full overflow-x-hidden .*scrollbar-gutter:stable/);
+});
+
+test('days read as a range from the older one in each language', async () => {
+	const spaced = (text: string) => text.replace(/\s/g, ' ');
+	const [october, november, january] = [new Date(2025, 9, 15), new Date(2025, 10, 14), new Date(2026, 0, 2)];
+	await i18n.changeLanguage('en');
+	expect(spaced(formatDays(november, november))).toBe('November 14, 2025');
+	expect(spaced(formatDays(november, october))).toBe('October 15 – November 14, 2025');
+	expect(spaced(formatDays(november, january))).toBe('November 14, 2025 – January 2, 2026');
+	await i18n.changeLanguage('pt');
+	expect(spaced(formatDays(november, november))).toBe('14 de novembro de 2025');
+	expect(spaced(formatDays(november, october))).toBe('15 de outubro – 14 de novembro de 2025');
+	await i18n.changeLanguage('en');
 });
 
 describe('scroll position of a folder', () => {
@@ -211,16 +225,21 @@ describe('scroll position of a folder', () => {
 		expect(scroller().scrollTop).toBe(250);
 	});
 
-	test('the date follows the scroll', async () => {
+	test('the date follows the scroll and the language of the interface', async () => {
 		const opened = await openMedia();
 		await openTrip(opened);
-		const dates = () => document.querySelector('.sticky')!.textContent;
-		// The header names the days of the rows in view, newest first.
+		const dates = () => document.querySelector('.sticky')!.textContent!.replace(/\s/g, ' ');
+		// The newest photo is of June 30 and each one is a day older than the one before.
+		expect(dates()).toMatch(/^\w+ \d+ – June 30, 2026$/);
+		await act(async () => {
+			await i18n.changeLanguage('pt');
+		});
+		expect(dates()).toMatch(/^\d+ de \w+ – 30 de junho de 2026$/);
+
 		const first = dates();
-		expect(first).toContain('Jun 30');
 		await scrollTo(HEADER + 6 * 129);
 		expect(dates()).not.toBe(first);
-		expect(dates()).not.toContain('Jun 30');
+		expect(dates()).not.toContain('30 de junho');
 	});
 
 	test('a change of width keeps the photos of the folder that is open', async () => {
