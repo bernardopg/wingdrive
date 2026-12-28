@@ -39,6 +39,7 @@ Use the [device matrix](../docs/ci/wingdrop-device-matrix.md).
 [S11](sprints/S11.md) lists the smaller ones by area.
 
 - [CORE-036](core/CORE-036-make-a-library-on-an-smb-share-safe-or-refuse-it.md) Make a library on an SMB share safe, or refuse it
+- [FILE-013](core/FILE-013-report-names-that-differ-only-in-case-when-a-folder-is-copied.md) Report names that differ only in case when a folder is copied
 - [VOL-010](core/VOL-010-keep-a-location-and-its-disk-together.md) Keep a location and its disk together when a path changes
 - [CORE-035](core/CORE-035-close-the-gaps-around-opening-and-deleting-a-library.md) Close the gaps around opening and deleting a library
 - [FILE-012](core/FILE-012-count-every-file-of-a-folder-from-another-device.md) Count every file of a folder that comes from another device

@@ -49,7 +49,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | M0 — Inherited foundations | Done | 78 | 0 | 0 | 100% |
 | M1 — Linux desktop file manager | Done | 22 | 0 | 0 | 100% |
 | M2 — Linux desktop integration | Done | 75 | 0 | 0 | 100% |
-| M3 — Reliable clients and distribution | Next | 60 | 0 | 45 | 57% |
+| M3 — Reliable clients and distribution | Next | 60 | 0 | 46 | 57% |
 | M4 — Verified file recovery and synchronization | Done | 17 | 0 | 0 | 100% |
 | M5 — Bounded indexing and useful search | Done | 64 | 0 | 0 | 100% |
 | M6 — Independent copies and storage policy | Next | 4 | 0 | 8 | 33% |
@@ -71,7 +71,7 @@ _Generated from the task front matter by the board (`just board-sync`). Do not e
 | **[S08](sprints/S08.md)** (current) | 2026-12-24 to 2027-01-06 | 25/31 | 1 | 81% |
 | [S09](sprints/S09.md) | 2027-01-07 to 2027-01-20 | 12/18 | 0 | 67% |
 | [S10](sprints/S10.md) | 2027-01-21 to 2027-02-03 | 6/18 | 0 | 33% |
-| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 32/50 | 0 | 64% |
+| [S11](sprints/S11.md) | 2027-02-04 to 2027-02-17 | 32/51 | 0 | 63% |
 | [S12](sprints/S12.md) | 2027-02-18 to 2027-03-03 | 1/9 | 0 | 11% |
 | [S13](sprints/S13.md) | 2027-03-04 to 2027-03-17 | 6/11 | 0 | 55% |
 | [S14](sprints/S14.md) | 2027-03-18 to 2027-03-31 | 2/13 | 0 | 15% |
@@ -217,7 +217,7 @@ Store packaging and coverage are delivery requirements of this project.
 
 | Date | Change |
 |---|---|
-| 2026-12-27 | Release 3.20.0 in preparation (#847): a copy to another device asks before it replaces a file, whole folders arrive, received files open on the iPhone, and pairing works by the words alone. All tasks reviewed: the pull orders, [TODO.md](TODO.md) and this roadmap name open work again. M11 is Done. New tasks FILE-011 and FILE-012 |
+| 2026-12-27 | Release 3.20.0 in preparation (#847): a copy to another device asks before it replaces a file, whole folders arrive, received files open on the iPhone, and pairing works by the words alone. All tasks reviewed: the pull orders, [TODO.md](TODO.md) and this roadmap name open work again. M11 is Done. New tasks FILE-011 to FILE-013 |
 | 2026-12-26 | Release `v3.19.0`: a password for each library (#820), backup and restore of a whole library (#805), locations that survive an unplugged disk (#819) |
 | 2026-12-24 | Release `v3.18.0`: WingDrive Dark and the theme editor, Wingdrop on the phones with consent for each device (#776), settings for notifications (#778), one connection state for each device (#781, #782) |
 | 2026-12-24 | Brand, themes and customization become M11, with child tasks under CUSTOM-000 in S08, S09 and S11. It runs beside M10 because it needs no phone. |

@@ -7,7 +7,7 @@ work of M10. It is a review of records. No feature was run for it, and no task w
 
 ## Follow-up, 2026-12-27
 
-Reviewed again at `82914fc1d` (3.20.0 before its tag, #847). There are 495 tasks: 357 Done, 1 In Progress and 137 To Do. Every open
+Reviewed again at `82914fc1d` (3.20.0 before its tag, #847). There are 496 tasks: 357 Done, 1 In Progress and 138 To Do. Every open
 task has a sprint and a milestone. The probes and corrections below still describe 2026-12-22.
 
 | Record | Correction |
@@ -19,7 +19,7 @@ task has a sprint and a milestone. The probes and corrections below still descri
 | S08 to S11, S15, S18, S19 | Pull orders with finished tasks, and 31 open tasks that no text of their sprint named |
 | TODO.md | 24 of its 34 tasks were Done. Written again with open work only |
 | ROADMAP.md | Named S07 as the current window, kept M11 in Now and had no entry for 3.15.0 to 3.19.0 |
-| FILE-011, FILE-012 | New, from the review of #847 |
+| FILE-011 to FILE-013 | New, from the review of #847 |
 
 The 24 Done tasks without a checklist, the 14 Done parents with open children and the 18 cited paths that do not exist were
 left as they are. The first two are explained in [Known gaps](#known-gaps). The paths belong to files that a task plans to create, or to
