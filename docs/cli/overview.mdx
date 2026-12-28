@@ -202,7 +202,13 @@ wing location rescan <location-id> --force  # Full rescan, ignore change detecti
 Without `--name`, a location has the name of its folder. `wing location list` prints addresses such as
 `local://macbook/home/ana/Documents`. The file commands take that form too:
 `wing file info local://macbook/home/ana/Documents/notes.txt` is the same as
-`wing file info ~/Documents/notes.txt` on that computer.
+`wing file info ~/Documents/notes.txt` on that computer. `wing file compare`, `wing file duplicates`,
+`wing index` and `wing sync mirror create` take it as well.
+
+A library can give a computer another name than its own, when a second computer already had it. The
+address in the list has the name of the library, and the daemon knows which computer that is.
+
+A path without an address starts at the current folder of the shell, in every command.
 
 ### Enhanced Indexing
 
