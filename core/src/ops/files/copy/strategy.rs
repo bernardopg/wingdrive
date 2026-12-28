@@ -569,6 +569,10 @@ impl RemoteTransferStrategy {
 				let err_msg = error.unwrap_or_else(|| "Unknown error".to_string());
 				return Err(anyhow::anyhow!("Pull request rejected: {}", err_msg));
 			}
+			crate::service::network::protocol::file_transfer::FileTransferMessage::TransferError {
+				message,
+				..
+			} => anyhow::bail!("Pull request failed: {message}"),
 			crate::service::network::protocol::file_transfer::FileTransferMessage::FolderContents {
 				folders,
 				files,
@@ -899,7 +903,7 @@ async fn push_folder_to_device<'a>(
 
 fn not_sent(count: usize, folder: &Path) -> String {
 	format!(
-		"{count} links or special files of {} were not sent",
+		"{count} links, special files or unreadable names of {} were not sent",
 		folder.display()
 	)
 }

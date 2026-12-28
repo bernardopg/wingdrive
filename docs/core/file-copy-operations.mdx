@@ -89,11 +89,11 @@ Network transfers report progress through the same callback system as local copi
 - To another device: `CreateFolders` makes the folder and everything below it, empty folders included. Each file follows as its own transfer.
 - From another device: a `PullRequest` for a folder is answered with `FolderContents`, the list of its folders and files. The requester then pulls each file.
 
-Links and special files stay behind, as in a Wingdrop, and the job lists how many.
+Links and special files stay behind, as in a Wingdrop, and the job lists how many. So do names that are not valid UTF-8, which only exist on Linux.
 
 **Existing files.** Before it writes, a copy sends `TargetsRequest` and learns which destinations exist. The conflict policy then works as on this device: `Ask` keeps the file and reports the item as failed, and `AutoModifyName` asks for the first free name. The other device only answers about places where the sender may write. When it does not answer within 10 seconds, the item fails, unless the policy is to overwrite.
 
-**Moves.** The source on this device is deleted after the receiver confirmed every file, and only when the source is still what was sent. It stays when it holds links that were not sent, when it changed in between, and when it is on the other device. The item then counts as failed, with the reason.
+**Moves.** The source on this device is deleted after the receiver confirmed every file, and only when the source is still what was sent. It stays when it holds links that were not sent, when two names in it differ only in case, when it changed in between, and when it is on the other device. The item then counts as failed, with the reason.
 
 A device with WingDrive 3.19 or older refuses folders and cannot be asked about existing files, so a copy to it replaces a file of the same name.
 

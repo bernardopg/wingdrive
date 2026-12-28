@@ -250,7 +250,7 @@ pub enum FileTransferMessage {
 		/// Relative to the folder, with `/`, each after the one that holds it
 		folders: Vec<String>,
 		files: Vec<String>,
-		/// Links and special files in it, which are not sent
+		/// Links, special files and names that are not valid UTF-8, which are not sent
 		#[serde(default)]
 		left_out: usize,
 	},
@@ -1667,7 +1667,7 @@ impl FileTransferProtocolHandler {
 		if let Ok(folder) = source_path.canonicalize() {
 			if folder.is_dir() && self.may_leave(&folder).await.is_ok() {
 				let tree = FolderTree::read(&folder).await.map_err(|e| {
-					NetworkingError::file_system_error(format!("Failed to read folder: {e}"))
+					NetworkingError::file_system_error(format!("Could not read the folder {e}"))
 				})?;
 				let names = |paths: &[PathBuf]| paths.iter().map(|p| portable(p)).collect();
 				let contents = FileTransferMessage::FolderContents {
@@ -2222,6 +2222,14 @@ impl super::ProtocolHandler for FileTransferProtocolHandler {
 									self.logger
 										.error(&format!("Failed to handle PULL request: {}", e))
 										.await;
+									// Without an answer the other device would wait forever.
+									let failure = FileTransferMessage::TransferError {
+										transfer_id,
+										error_type: TransferErrorType::FileSystemError,
+										message: e.to_string(),
+										recoverable: false,
+									};
+									let _ = Self::answer(&mut *send, &failure).await;
 								}
 							}
 							FileTransferMessage::DigestRequest { source_path } => {

@@ -8,7 +8,8 @@ pub(crate) struct FolderTree {
 	/// Every folder inside, each after the one that holds it
 	pub folders: Vec<PathBuf>,
 	pub files: Vec<PathBuf>,
-	/// Links and special files, which another device may not be able to recreate
+	/// What another device may not be able to recreate: links, special files, and names
+	/// that are not valid UTF-8. Two of those can read the same after the conversion.
 	pub left_out: usize,
 }
 
@@ -25,13 +26,18 @@ impl FolderTree {
 		let mut tree = Self::default();
 		let mut pending = vec![PathBuf::new()];
 		while let Some(folder) = pending.pop() {
-			let mut children =
-				std::fs::read_dir(root.join(&folder))?.collect::<Result<Vec<_>, _>>()?;
+			let mut children = std::fs::read_dir(root.join(&folder))
+				.and_then(|children| children.collect::<Result<Vec<_>, _>>())
+				.map_err(|e| {
+					std::io::Error::new(e.kind(), format!("{}: {e}", root.join(&folder).display()))
+				})?;
 			children.sort_by_key(|child| child.file_name());
 			for child in children {
 				let relative = folder.join(child.file_name());
 				let kind = child.file_type()?;
-				if kind.is_dir() {
+				if child.file_name().to_str().is_none() {
+					tree.left_out += 1;
+				} else if kind.is_dir() {
 					tree.folders.push(relative.clone());
 					pending.push(relative);
 				} else if kind.is_file() {
@@ -42,6 +48,15 @@ impl FolderTree {
 			}
 		}
 		Ok(tree)
+	}
+
+	/// Whether two names differ only in case. Windows and macOS keep one of them.
+	pub(crate) fn has_names_that_differ_only_in_case(&self) -> bool {
+		let mut seen = std::collections::HashSet::new();
+		self.folders
+			.iter()
+			.chain(&self.files)
+			.any(|path| !seen.insert(portable(path).to_lowercase()))
 	}
 }
 
@@ -83,6 +98,25 @@ mod tests {
 		assert_eq!(names(&tree.folders), ["a", "a/b", "a/b/hollow"]);
 		assert_eq!(names(&tree.files), ["top.txt", "a/b/deep.txt"]);
 		assert_eq!(tree.left_out, usize::from(cfg!(unix)));
+	}
+
+	#[cfg(target_os = "linux")]
+	#[tokio::test]
+	async fn names_that_could_replace_each_other_are_found() {
+		use std::os::unix::ffi::OsStrExt;
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		for name in [b"caf\xe9.txt".as_slice(), b"caf\xe8.txt", b"plain.txt"] {
+			std::fs::write(root.join(std::ffi::OsStr::from_bytes(name)), "x").unwrap();
+		}
+		let tree = FolderTree::read(root).await.unwrap();
+		assert_eq!(tree.files, [PathBuf::from("plain.txt")]);
+		assert_eq!(tree.left_out, 2);
+		assert!(!tree.has_names_that_differ_only_in_case());
+
+		std::fs::write(root.join("Plain.txt"), "y").unwrap();
+		let tree = FolderTree::read(root).await.unwrap();
+		assert!(tree.has_names_that_differ_only_in_case());
 	}
 
 	#[test]

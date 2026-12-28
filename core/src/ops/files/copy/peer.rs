@@ -152,6 +152,8 @@ pub(crate) async fn taken(
 pub(super) struct Snapshot {
 	files: Vec<(PathBuf, u64, Option<SystemTime>)>,
 	left_out: usize,
+	/// The receiver may keep only one of two names that differ in case.
+	may_collide: bool,
 }
 
 impl Snapshot {
@@ -164,6 +166,7 @@ impl Snapshot {
 				..Default::default()
 			}
 		};
+		let may_collide = tree.has_names_that_differ_only_in_case();
 		let mut files = Vec::with_capacity(tree.files.len());
 		for relative in tree.files {
 			// Joining nothing would add a separator to the name of a file.
@@ -178,16 +181,23 @@ impl Snapshot {
 		Ok(Self {
 			files,
 			left_out: tree.left_out,
+			may_collide,
 		})
 	}
 
 	/// The error says why the source has to stay.
 	pub(super) async fn is_still(&self, path: &Path) -> std::result::Result<(), String> {
+		if path.to_str().is_none() {
+			return Err("its name is not valid UTF-8 and was changed on the way".into());
+		}
 		if self.left_out > 0 {
 			return Err(format!(
-				"{} links or special files in it were not sent",
+				"{} links, special files or unreadable names in it were not sent",
 				self.left_out
 			));
+		}
+		if self.may_collide {
+			return Err("two names in it differ only in case, and the other device may have kept one of them".into());
 		}
 		let now = Self::of(path).await.map_err(|e| e.to_string())?;
 		if now.left_out > 0 || now.files != self.files {
@@ -220,6 +230,16 @@ mod tests {
 		#[cfg(unix)]
 		{
 			std::os::unix::fs::symlink("a.jpg", folder.join("link")).unwrap();
+			let before = Snapshot::of(&folder).await.unwrap();
+			assert!(before.is_still(&folder).await.is_err());
+		}
+
+		#[cfg(target_os = "linux")]
+		{
+			let folder = dir.path().join("case");
+			std::fs::create_dir(&folder).unwrap();
+			std::fs::write(folder.join("a.txt"), "1").unwrap();
+			std::fs::write(folder.join("A.txt"), "2").unwrap();
 			let before = Snapshot::of(&folder).await.unwrap();
 			assert!(before.is_still(&folder).await.is_err());
 		}

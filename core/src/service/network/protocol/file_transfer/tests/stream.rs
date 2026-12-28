@@ -602,6 +602,24 @@ async fn a_pull_of_a_folder_answers_with_what_is_in_it() {
 	assert_eq!(folders, ["2026"]);
 	assert_eq!(files, ["2026/a.jpg"]);
 
+	// What cannot be read gets an answer with the reason, not silence.
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		let locked = allowed.join("photos/lost+found");
+		std::fs::create_dir(&locked).unwrap();
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+		// Root reads everything.
+		if std::fs::read_dir(&locked).is_err() {
+			let answer = pull(allowed.join("photos")).await;
+			let Some(FileTransferMessage::TransferError { message, .. }) = answer else {
+				panic!("unexpected answer {answer:?}");
+			};
+			assert!(message.contains("lost+found"), "{message}");
+		}
+		std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+	}
+
 	assert!(matches!(
 		pull(base.join("private")).await,
 		Some(FileTransferMessage::PullResponse {
