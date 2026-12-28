@@ -762,7 +762,8 @@ async fn an_empty_mount_point_never_empties_a_location() -> Result<()> {
 	disk.mount()?;
 	reindex(&harness.library, handle.uuid, &root).await?;
 	assert_kept(db, handle.uuid, &before).await?;
-	// Now the files are really deleted.
+	// Now the files are really deleted. mkfs gave one folder to root alone.
+	root_command(&["rmdir", arg(&root.join("lost+found"))])?;
 	for entry in std::fs::read_dir(&root)? {
 		let path = entry?.path();
 		match path.is_dir() {
