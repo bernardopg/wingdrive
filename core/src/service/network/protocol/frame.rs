@@ -212,7 +212,7 @@ pub(crate) const MAX_TREE_FACTOR: u64 = 16;
 ///
 /// The allowance on top is for a list of small items that is no tree at all, such as
 /// the empty folders of a Wingdrop. With it, a message nobody asked for takes 512 MiB
-/// at most, where `{"":0}` over and over would take 1.6 GiB.
+/// at most, where `{"":0}` over and over would take 1.5 GiB.
 pub(crate) fn parse_json<'de, T: Deserialize<'de>>(json: &'de [u8]) -> serde_json::Result<T> {
 	const ALLOWANCE: u64 = 256 * MIB as u64;
 
