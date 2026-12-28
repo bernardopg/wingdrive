@@ -3,7 +3,7 @@
 All notable changes to WingDrive are recorded here. Versions follow the product
 version in the workspace manifests and the matching `v*` git tag.
 
-## 3.20.0 — 2026-12-27
+## 3.20.0 — 2026-12-28
 
 Copying between your devices is now safe and complete, and the iPhone app does what the other apps do. A copy to another device used to replace a file of the same name without asking. Update every device: an older version on the other side cannot answer that question or receive a folder.
 
