@@ -7,9 +7,11 @@ use sqlx::sqlite::SqliteConnectOptions;
 
 use crate::db::SourceDb;
 use crate::error::{Error, Result};
+use crate::network_folder::is_network_folder;
 use crate::schema::codegen::{generate_ddl, screening_ddl, search_ddl};
 use crate::schema::migration::{diff_schemas, MigrationResult};
 use crate::schema::DataTypeSchema;
+use crate::writer::set_journal;
 
 /// Manages source folders on disk.
 pub struct SourceManager {
@@ -55,6 +57,8 @@ impl SourceManager {
 		std::fs::create_dir_all(&source_dir)?;
 
 		let pool = self.connect(&source_dir, "rwc").await?;
+		// Now, while nobody else reads it: later the change may have to wait.
+		set_journal(&pool, !is_network_folder(&source_dir)).await?;
 
 		// Apply DDL
 		let ddl = generate_ddl(schema);

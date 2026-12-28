@@ -42,7 +42,8 @@ const MAX_CHARS: usize = 8 * 1024 * 1024;
 /// should be readable soon after.
 const MAX_AGE: Duration = Duration::from_millis(500);
 /// Pages of 4 KiB in the write-ahead log after which the writer waits for readers to let go of
-/// it, so that it starts over: 64 MiB.
+/// it, so that it starts over: 64 MiB. A reader that never does, such as a backup of the library,
+/// lets the log grow; the writer waits again only each time it doubled.
 const MAX_LOG_PAGES: i64 = 16 * 1024;
 
 /// A verdict of the safety screening for one record.
@@ -80,6 +81,8 @@ pub struct SourceWriter<'a> {
 	batch: Option<Batch>,
 	stored: Stored,
 	write_ahead: bool,
+	/// Pages after which the log has to start over, see [`MAX_LOG_PAGES`].
+	log_limit: i64,
 }
 
 impl<'a> SourceWriter<'a> {
@@ -123,6 +126,7 @@ impl<'a> SourceWriter<'a> {
 			batch: None,
 			stored: Stored::default(),
 			write_ahead,
+			log_limit: MAX_LOG_PAGES,
 		})
 	}
 
@@ -267,23 +271,34 @@ impl<'a> SourceWriter<'a> {
 		self.stored.deleted += batch.changes.deleted;
 		self.stored.linked += batch.changes.linked;
 		self.stored.unlinked += batch.changes.unlinked;
-		if self.write_ahead && self.empty_log("PASSIVE").await? > MAX_LOG_PAGES {
-			self.empty_log("TRUNCATE").await?;
+		if self.write_ahead {
+			self.shorten_log().await?;
 		}
 		Ok(())
 	}
 
-	/// Moves the write-ahead log into the database and returns the pages the log still has.
+	/// Moves what readers no longer need from the log into the database, so that the log starts
+	/// over instead of growing for the whole import.
+	async fn shorten_log(&mut self) -> Result<()> {
+		let (_, pages) = self.checkpoint("PASSIVE").await?;
+		if pages > self.log_limit {
+			let (busy, _) = self.checkpoint("TRUNCATE").await?;
+			self.log_limit = if busy { pages * 2 } else { MAX_LOG_PAGES };
+		}
+		Ok(())
+	}
+
+	/// Returns whether a reader or another writer was in the way, and the pages in the log.
 	///
 	/// `PASSIVE` waits for nobody and stops at the first page a reader still needs. `TRUNCATE`
 	/// waits for readers as long as a locked database does, and empties the file.
-	async fn empty_log(&self, mode: &'static str) -> Result<i64> {
-		let (_, pages, _): (i64, i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+	async fn checkpoint(&self, mode: &'static str) -> Result<(bool, i64)> {
+		let (busy, pages, _): (i64, i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"PRAGMA wal_checkpoint({mode})"
 		)))
 		.fetch_one(&self.pool)
 		.await?;
-		Ok(pages)
+		Ok((busy != 0, pages))
 	}
 
 	/// Commit what is left and close. The log is emptied first, so that the database file alone
@@ -291,8 +306,13 @@ impl<'a> SourceWriter<'a> {
 	pub async fn finish(mut self) -> Result<()> {
 		self.commit().await?;
 		if self.write_ahead {
-			if let Err(e) = self.empty_log("TRUNCATE").await {
-				tracing::warn!(error = %e, "the write-ahead log of a source was not emptied");
+			match self.checkpoint("TRUNCATE").await {
+				Ok((false, _)) => {}
+				// SQLite does it when the last connection closes.
+				Ok((true, _)) => tracing::debug!("a reader kept the write-ahead log of a source"),
+				Err(e) => {
+					tracing::warn!(error = %e, "the write-ahead log of a source was not emptied")
+				}
 			}
 		}
 		self.pool.close().await;
@@ -304,7 +324,7 @@ impl<'a> SourceWriter<'a> {
 ///
 /// Changing the journal needs the database for a moment without readers, and SQLite does not wait
 /// for that. A source that stays busy keeps the journal it has: the import is slower, not wrong.
-async fn set_journal(pool: &SqlitePool, write_ahead: bool) -> Result<bool> {
+pub(crate) async fn set_journal(pool: &SqlitePool, write_ahead: bool) -> Result<bool> {
 	let wanted = if write_ahead { "wal" } else { "delete" };
 	let give_up = Instant::now() + Duration::from_secs(5);
 	loop {
@@ -345,4 +365,217 @@ fn text_length(fields: &serde_json::Value) -> usize {
 			.map(str::len)
 			.sum()
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::source::SourceManager;
+	use serde_json::json;
+
+	async fn source(dir: &tempfile::TempDir) -> SourceDb {
+		let schema = crate::schema::parser::parse(
+			r#"
+[data_type]
+id = "note"
+name = "Note"
+[models.note]
+fields.title = "string"
+fields.body = "text"
+[search]
+primary_model = "note"
+title = "title"
+preview = "body"
+search_fields = ["title", "body"]
+"#,
+		)
+		.unwrap();
+		let sources = SourceManager::new(dir.path().to_path_buf());
+		sources.create("notes", &schema).await.unwrap();
+		sources.open("notes").await.unwrap()
+	}
+
+	async fn write(writer: &mut SourceWriter<'_>, notes: std::ops::Range<usize>) {
+		for note in notes {
+			let fields = json!({ "title": format!("Note {note}"), "body": "word ".repeat(400) });
+			writer
+				.upsert("note", &note.to_string(), &fields)
+				.await
+				.unwrap();
+		}
+	}
+
+	async fn journal(db: &SourceDb) -> String {
+		// An open connection notices the new journal the next time it reads.
+		let mut conn = db.pool().acquire().await.unwrap();
+		let _: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM notes")
+			.fetch_one(&mut *conn)
+			.await
+			.unwrap();
+		let (mode,): (String,) = sqlx::query_as("PRAGMA journal_mode")
+			.fetch_one(&mut *conn)
+			.await
+			.unwrap();
+		mode
+	}
+
+	fn log_size(dir: &tempfile::TempDir) -> u64 {
+		std::fs::metadata(dir.path().join("notes").join("data.db-wal")).map_or(0, |log| log.len())
+	}
+
+	/// Others see a batch when it is committed and nothing of one that was dropped.
+	#[tokio::test]
+	async fn a_batch_is_stored_whole_or_not_at_all() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = source(&dir).await;
+		let mut writer = db.writer().await.unwrap();
+		write(&mut writer, 0..3).await;
+		assert!(writer.due().is_some());
+		assert_eq!(writer.stored(), Stored::default());
+		writer.commit().await.unwrap();
+		assert_eq!(db.item_count().await.unwrap(), 3);
+		assert_eq!(writer.stored().upserted, 3);
+		assert!(writer.due().is_none());
+
+		write(&mut writer, 3..5).await;
+		writer.set_cursor("default", "5").await.unwrap();
+		drop(writer);
+		assert_eq!(db.item_count().await.unwrap(), 3);
+		assert_eq!(db.get_cursor("default").await.unwrap(), None);
+		// The transaction it left behind keeps nobody from writing.
+		let mut writer = db.writer().await.unwrap();
+		write(&mut writer, 3..5).await;
+		writer.finish().await.unwrap();
+		assert_eq!(db.item_count().await.unwrap(), 5);
+	}
+
+	/// The database file alone holds the source after an import, and the log stays short during
+	/// one although somebody reads all the time.
+	#[tokio::test]
+	async fn the_log_starts_over_while_others_read() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = source(&dir).await;
+		let mut writer = db.writer().await.unwrap();
+		assert_eq!(journal(&db).await, "wal");
+		let mut largest = 0;
+		for step in 0..20 {
+			let read = db.pool().begin().await.unwrap();
+			write(&mut writer, step * 100..(step + 1) * 100).await;
+			writer.commit().await.unwrap();
+			read.rollback().await.unwrap();
+			largest = largest.max(log_size(&dir));
+		}
+		let whole = std::fs::metadata(dir.path().join("notes").join("data.db")).unwrap();
+		assert!(
+			largest < whole.len() / 2,
+			"the log took {largest} bytes of {}",
+			whole.len()
+		);
+		writer.finish().await.unwrap();
+		assert_eq!(log_size(&dir), 0);
+
+		let copied = tempfile::tempdir().unwrap();
+		std::fs::create_dir(copied.path().join("notes")).unwrap();
+		let from = dir.path().join("notes").join("data.db");
+		std::fs::copy(from, copied.path().join("notes").join("data.db")).unwrap();
+		let copy = SourceManager::new(copied.path().to_path_buf());
+		let copy = copy.open("notes").await.unwrap();
+		assert_eq!(copy.item_count().await.unwrap(), 2000);
+	}
+
+	/// A library backup reads each database with `VACUUM INTO`. In the middle of an import it
+	/// gets the committed batches and a cursor that covers no more than those.
+	#[tokio::test]
+	async fn a_backup_during_an_import_is_consistent() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = source(&dir).await;
+		let mut writer = db.writer().await.unwrap();
+		write(&mut writer, 0..40).await;
+		writer.set_cursor("default", "40").await.unwrap();
+		writer.commit().await.unwrap();
+		write(&mut writer, 40..60).await;
+		writer.set_cursor("default", "60").await.unwrap();
+
+		let copied = tempfile::tempdir().unwrap();
+		std::fs::create_dir(copied.path().join("notes")).unwrap();
+		let target = copied.path().join("notes").join("data.db");
+		sqlx::query("VACUUM INTO ?")
+			.bind(target.to_str().unwrap())
+			.execute(db.pool())
+			.await
+			.unwrap();
+		writer.finish().await.unwrap();
+		let copy = SourceManager::new(copied.path().to_path_buf());
+		let copy = copy.open("notes").await.unwrap();
+		assert_eq!(copy.item_count().await.unwrap(), 40);
+		assert_eq!(
+			copy.get_cursor("default").await.unwrap().as_deref(),
+			Some("40")
+		);
+		// The copy takes the next import like the original.
+		let mut writer = copy.writer().await.unwrap();
+		write(&mut writer, 40..60).await;
+		writer.finish().await.unwrap();
+		assert_eq!(copy.item_count().await.unwrap(), 60);
+	}
+
+	/// A reader that never ends, such as a long backup, does not stop the import: the writer
+	/// waits for it once and then lets the log grow.
+	#[tokio::test]
+	async fn a_reader_that_never_ends_delays_the_import_once() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = source(&dir).await;
+		let mut writer = db.writer().await.unwrap();
+		write(&mut writer, 0..100).await;
+		writer.commit().await.unwrap();
+
+		let mut read = db.pool().begin().await.unwrap();
+		let count = "SELECT COUNT(*) FROM notes";
+		let (seen,): (i64,) = sqlx::query_as(count).fetch_one(&mut *read).await.unwrap();
+		writer.log_limit = 1;
+		sqlx::raw_sql("PRAGMA busy_timeout = 50")
+			.execute(&writer.pool)
+			.await
+			.unwrap();
+		write(&mut writer, 100..200).await;
+		writer.commit().await.unwrap();
+		let waits_again_at = writer.log_limit;
+		assert!(waits_again_at > 100, "{waits_again_at} pages");
+		assert_eq!(db.item_count().await.unwrap(), 200);
+		// It still reads what was there when it began.
+		let (still,): (i64,) = sqlx::query_as(count).fetch_one(&mut *read).await.unwrap();
+		assert_eq!((seen, still), (100, 100));
+
+		read.rollback().await.unwrap();
+		write(&mut writer, 200..1000).await;
+		writer.commit().await.unwrap();
+		assert_eq!(writer.log_limit, MAX_LOG_PAGES, "the log started over");
+		writer.finish().await.unwrap();
+	}
+
+	/// The journal of a source on a network folder, also one that a library brought there with
+	/// the log turned on.
+	#[tokio::test]
+	async fn a_source_on_a_network_folder_keeps_the_rollback_journal() {
+		let dir = tempfile::tempdir().unwrap();
+		let db = source(&dir).await;
+		db.writer().await.unwrap().finish().await.unwrap();
+		assert_eq!(journal(&db).await, "wal");
+		// The log cannot be turned off while another connection is open.
+		let options = db.pool().connect_options();
+		db.pool().close().await;
+		let pool = SqlitePool::connect_with(options.as_ref().clone())
+			.await
+			.unwrap();
+		let db = SourceDb::new(pool, db.schema().clone());
+
+		let mut writer = SourceWriter::with_journal(&db, false).await.unwrap();
+		assert_eq!(journal(&db).await, "delete");
+		write(&mut writer, 0..1200).await;
+		// Two full batches are committed, and a reader is not locked out by the third.
+		assert_eq!(db.item_count().await.unwrap(), 1000);
+		writer.finish().await.unwrap();
+		assert_eq!(db.item_count().await.unwrap(), 1200);
+		assert_eq!(log_size(&dir), 0);
+	}
 }
