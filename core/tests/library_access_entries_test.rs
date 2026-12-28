@@ -1028,6 +1028,14 @@ async fn access_that_ends_stops_a_file_on_its_way() {
 	client_read.read_to_end(&mut answer).await.unwrap();
 	tokio::time::timeout(LIMIT, stream).await.unwrap().unwrap();
 	assert!(contains(&answer, b"Access denied"));
+	// The partial is deleted in the background.
+	tokio::time::timeout(LIMIT, async {
+		while names(&f.folder).len() > 1 {
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await
+	.unwrap();
 	assert_eq!(names(&f.folder), BTreeSet::from(["report.txt".into()]));
 	f.core.shutdown().await.unwrap();
 }
@@ -1262,6 +1270,17 @@ async fn a_device_that_is_removed_from_the_library_has_no_grant_left() {
 	// Paired again with the same key, it starts from nothing.
 	f.pair_as(friend.id, friend.node, PairingType::Direct).await;
 	assert!(!f.can_read(friend).await);
+	f.core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_copy_finds_its_device_while_another_one_connects() {
+	let f = fixture().await;
+	let friend = f.pair(PairingType::Direct).await;
+	let registry = f.core.networking().unwrap().device_registry();
+	let connecting = registry.write().await;
+	assert_eq!(f.library.resolve_device_slug("visitor"), Some(friend.id));
+	drop(connecting);
 	f.core.shutdown().await.unwrap();
 }
 

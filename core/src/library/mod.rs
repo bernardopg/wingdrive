@@ -414,6 +414,12 @@ impl Library {
 			}
 		}
 
+		// The registry below cannot be read while a device connects, and a copy that
+		// starts in that moment must find its device.
+		if let Some(device_id) = self.core_context.device_manager.resolve_by_slug(slug) {
+			return Some(device_id);
+		}
+
 		// Priority 3: Fall back to paired devices from networking layer
 		// This allows file transfers between paired devices even if they're not in the library DB
 		if let Ok(networking_guard) = self.core_context.networking.try_read() {

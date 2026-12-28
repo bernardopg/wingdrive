@@ -1004,11 +1004,13 @@ impl AccessControl {
 	}
 }
 
-async fn has_other_devices(library: &Library) -> Result<bool, sea_orm::DbErr> {
+async fn has_other_devices(library: &Library) -> Result<bool, AccessError> {
 	use crate::infra::db::entities::device;
 	use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+	let own = library.core_context().device_manager.device_id();
+	let own = own.map_err(|error| AccessError::Identity(error.to_string()))?;
 	let others = device::Entity::find()
-		.filter(device::Column::Uuid.ne(crate::device::get_current_device_id()))
+		.filter(device::Column::Uuid.ne(own))
 		.count(library.db().conn())
 		.await?;
 	Ok(others > 0)

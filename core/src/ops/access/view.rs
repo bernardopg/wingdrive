@@ -169,7 +169,10 @@ pub(super) async fn library_access(
 			_ => (None, None),
 		}
 	};
-	let this_device = crate::device::get_current_device_id();
+	let this_device = context
+		.device_manager
+		.device_id()
+		.map_err(|error| ActionError::Internal(error.to_string()))?;
 	let mut listed = Vec::new();
 	let mut devices = Vec::new();
 	let rows = registered(context, library)
