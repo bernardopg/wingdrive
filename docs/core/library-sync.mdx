@@ -693,6 +693,14 @@ After all acknowledgments:
 </Step>
 </Steps>
 
+### Who Takes Part
+
+Only devices with [access](/docs/core/library-access) synchronize a library. Being listed in its `devices` table gives none. A viewer receives changes and cannot send any: records count only when they arrive over the connection of an editor or a manager, also in the answer to a request.
+
+Two devices start when both let the other one in. Each of them then asks the other for its whole state once, because it refused the changes of the time before, and the normal catch-up asks only for newer ones. A device that still waits for its user is left out, so its refusals do not hold up the others.
+
+A request about a library that the peer has no access to is answered like one about a library that is not there (`SyncMessage::Error`). Every version backs off after it.
+
 ### New Device Joins
 
 <Steps>

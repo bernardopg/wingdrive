@@ -107,6 +107,9 @@ wing network nearby send --bind 192.168.1.10 "<invite>" ./file
 wing settings set --network-transport tailscale --tailscale-peers 100.64.0.2
 wing network sync libraries "iPhone"      # bibliotecas de um dispositivo pareado
 wing network sync setup "iPhone"          # compartilha a biblioteca atual com ele
+wing access list                          # o que cada dispositivo pareado pode ver
+wing access grant "iPhone" --library Fotos --role viewer
+wing access revoke "iPhone"               # nada, só Wingdrop
 wing devices rename "Desktop do escritório"
 wing volume list
 wing cloud                       # configuração interativa da nuvem

@@ -79,6 +79,7 @@
               "core/networking",
               "core/pairing",
               "core/proxy-pairing",
+              "core/library-access",
               "core/library-sync",
               "core/file-sync",
               "core/cloud-integration",

@@ -128,8 +128,8 @@ Each library has a policy for content that leaves it. A password does not decide
 
 | Policy | What it allows |
 | --- | --- |
-| `off` | Nothing leaves this device |
-| `paired_devices` | Copies and moves to paired devices, Wingdrop, files that paired devices read, library sync, job progress |
+| `off` | Nothing leaves this device, and no other device writes into the library |
+| `paired_devices` | Copies and moves to paired devices, Wingdrop, and library sync, files and job progress for the devices that [have access](/docs/core/library-access) |
 | `unrestricted` | Also cloud services, unencrypted exports and public links |
 
 Until you choose a policy, a protected library uses `off` and any other library uses `unrestricted`.
@@ -162,6 +162,7 @@ The core checks the policy at each of these points. A client cannot skip the che
 | Library sync | `paired_devices` | The transport of the library, and each message received |
 | Library list, state and joining for paired devices | `paired_devices` | The library message handler. The library is not listed |
 | Job progress on paired devices | `paired_devices` | Before an event is forwarded |
+| A paired device writes a file or makes a folder | `paired_devices` | The file transfer handler, and again before the file takes its place |
 | Upload to a cloud volume (`files.copy`) | `unrestricted` | The action and the job |
 | Creating a public share grant, and each check of one | `unrestricted` | `PublicShares::create` and `PublicShares::check` in the core. No operation or route uses them yet |
 | Cloud folder sync that uploads (`cloud_sync.*`) | `unrestricted` | The action and each run |

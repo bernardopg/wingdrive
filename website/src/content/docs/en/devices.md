@@ -82,6 +82,21 @@ Revoking tells the other device, which drops the pairing too. A device that is o
 
 If only one of two devices remembers a pairing, WingDrive marks that device and offers **Pair Again**. Pairing once more repairs it. The device then has to ask again before it sends you files.
 
+## What a paired device may see
+
+Pairing proves which device is speaking. It gives no access: a paired device sees no library, file or name until you choose what it may see. It can still offer you a Wingdrop.
+
+```bash
+wing access list                            # each paired device, and questions that wait
+wing access grant "Laptop" --everything     # every library, also later ones
+wing access grant "Tablet" --library Photos --role viewer
+wing access revoke "Tablet"                 # nothing, only Wingdrop
+```
+
+A **viewer** reads. An **editor** also adds, changes and deletes. Sharing a library with a device makes it an editor.
+
+After an update from version 3.20 or older, a library that is on several devices waits for two answers. On one computer, run `wing access manage <library> --all` to manage it and confirm the devices that are yours. On each of the others, compare the code and run `wing access accept`. Until then the devices do not sync and do not open files of each other. Nothing is lost, and the changes of that time travel afterwards.
+
 ## Library sync
 
 Library sync shares the **index**, tags and metadata between paired devices, so every device can browse and search what the others have. File contents stay where they are.
@@ -90,6 +105,8 @@ Library sync shares the **index**, tags and metadata between paired devices, so 
 wing library sync-setup setup --action share-local   # on the device that has the library
 wing library sync-setup setup --action join-remote   # on the device that joins
 ```
+
+To join a library, the device that has it must give access first.
 
 The setup offers three actions: `share-local` (share this library), `join-remote` (join a library from the other device) and `merge`.
 
