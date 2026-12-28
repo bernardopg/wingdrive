@@ -157,7 +157,10 @@ export function GeneralSettings() {
           { confirm: true },
           {
             onSuccess: (result) => {
-              if (result.success) toast.success(t("general.reset.done"));
+              const kept = result.kept_libraries ?? [];
+              if (result.success && kept.length > 0) {
+                toast.warning(t("general.reset.kept", { count: kept.length, names: kept.join(", ") }));
+              } else if (result.success) toast.success(t("general.reset.done"));
               else toast.error(t("general.reset.failed", { error: result.message }));
             },
             onError: (error) => {

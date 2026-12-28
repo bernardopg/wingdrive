@@ -137,3 +137,17 @@ test('only sends reset after the platform confirmation', async () => {
 	await waitForText('Could not reset the data: database is busy');
 	expect(daemon.callsTo('action:core.reset.input')).toEqual([{confirm: true}]);
 }, 15_000);
+
+test('names the libraries that a reset had to leave', async () => {
+	const daemon = fakeDaemon({'query:config.app.get': null});
+	await settings({daemon, platform: {confirm: (_message, callback) => callback(true)}});
+	for (const [kept, message] of [
+		[['Taxes'], 'The library Taxes stays, because another WingDrive has it open'],
+		[['Photos', 'Taxes'], 'another WingDrive has them open: Photos, Taxes.'],
+		[[], 'Data has been reset. Please restart the application.']
+	] as const) {
+		daemon.answer('action:core.reset.input', {success: true, message: 'done', kept_libraries: kept});
+		await click(button('Reset'));
+		await waitForText(message);
+	}
+}, 15_000);

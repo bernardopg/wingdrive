@@ -69,6 +69,8 @@
 			"hint": "Excluir permanentemente todas as bibliotecas e configurações",
 			"confirm": "Redefinir todos os dados\n\nIsso excluirá permanentemente todas as bibliotecas, configurações e dados em cache. O aplicativo precisará ser reiniciado. Tem certeza?",
 			"done": "Os dados foram redefinidos. Reinicie o aplicativo.",
+			"kept_one": "Os dados foram redefinidos. A biblioteca {{names}} continua no lugar, porque outro WingDrive está com ela aberta. Reinicie o aplicativo.",
+			"kept_other": "Os dados foram redefinidos. Estas bibliotecas continuam no lugar, porque outro WingDrive está com elas abertas: {{names}}. Reinicie o aplicativo.",
 			"failed": "Não foi possível redefinir os dados: {{error}}",
 			"button": "Redefinir",
 			"pending": "Redefinindo...",

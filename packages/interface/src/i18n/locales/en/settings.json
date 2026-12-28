@@ -69,6 +69,8 @@
 			"hint": "Permanently delete all libraries and settings",
 			"confirm": "Reset All Data\n\nThis will permanently delete all libraries, settings, and cached data. The app will need to be restarted. Are you sure?",
 			"done": "Data has been reset. Please restart the application.",
+			"kept_one": "Data has been reset. The library {{names}} stays, because another WingDrive has it open. Please restart the application.",
+			"kept_other": "Data has been reset. These libraries stay, because another WingDrive has them open: {{names}}. Please restart the application.",
 			"failed": "Could not reset the data: {{error}}",
 			"button": "Reset",
 			"pending": "Resetting...",
