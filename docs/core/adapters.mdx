@@ -327,12 +327,13 @@ Import speed, measured with 20,000 generated notes (31 MB) on a virtual machine 
 
 | | 3.20 | Now |
 |---|---|---|
-| Import until every note is found | 86 s | 10 s |
-| Search during the import, median | 130 ms | 11 ms |
+| Import until every note is found | 86 to 101 s | 10 s |
+| Search during the import, median | 113 to 130 ms | 11 ms |
 | Size of `data.db` | 3.9 times the notes | 2.9 times the notes |
 
 A disk that takes 4 ms to confirm a write, as many laptops do, made 3.20 take 56 s for 1,000 notes,
-with five seconds for a search. The same disk now takes 13 s for all 20,000. Repeat the measurement
+with five seconds for a search. The same disk now takes 14 s for all 20,000. The batches save the
+time. The log saves little of it, but without it a reader stops the import. Repeat the measurement
 with `crates/archive/examples/import_bench.rs`.
 
 The database is larger than the notes because it holds the text once in the records, with the
