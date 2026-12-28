@@ -5,6 +5,10 @@ use comfy_table::{presets::UTF8_BORDERS_ONLY, Attribute, Cell, Table};
 use std::path::Path;
 use wing_core::client::CoreClient;
 
+// First, so that its macros reach everything below.
+#[macro_use]
+mod stdio;
+
 fn format_bytes(bytes: u64) -> String {
 	const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
 	let mut size = bytes as f64;
@@ -269,7 +273,11 @@ enum Commands {
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
 	match run().await {
-		Ok(()) => std::process::ExitCode::SUCCESS,
+		Ok(()) => {
+			// The standard library drops what it cannot write at exit.
+			stdio::flush();
+			std::process::ExitCode::SUCCESS
+		}
 		Err(error) => {
 			crate::util::exit::report(&error);
 			crate::util::exit::code_of(&error).into()
