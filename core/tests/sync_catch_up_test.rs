@@ -1125,9 +1125,34 @@ async fn this_version_catches_up_with_a_device_on_3_20() {
 		let sent = hub.take_sent(&alice);
 		assert_eq!((sent.entries, sent.rows), (1, 0));
 
-		// With nothing new, and with a log that is empty, no catch-up sends anything.
-		carol.catch_up(&bob).await;
-		assert!(bob.log().await.is_empty(), "both acknowledged");
+		// With nothing new, no catch-up sends anything.
+		for _ in 0..3 {
+			alice.catch_up(&bob).await;
+		}
+		assert_eq!(hub.take_sent(&alice), Sent::default());
+
+		// An edit that Carol made before that reaches Bob late. His clock cannot say so, but
+		// he still has it when Alice reads his whole log.
+		hub.disconnect(&alice, &carol);
+		hub.disconnect(&bob, &carol);
+		carol.rename(newer, "late").await;
+		let after = bob.create_tag("after the edit").await;
+		alice.catch_up(&bob).await;
+		assert!(alice.tag(after).await.is_some());
+		hub.connect(&bob, &carol);
+		bob.catch_up(&carol).await;
+		alice.catch_up(&bob).await;
+		assert_eq!(alice.label(newer).await, None);
+		let manager = alice.sync().backfill_manager().clone();
+		manager.reconcile_with_peer(bob.id).await.unwrap();
+		assert_eq!(alice.label(newer).await.as_deref(), Some("late"));
+
+		// A log that is empty after everybody acknowledged it sends no full state either.
+		manager.reconcile_with_peer(bob.id).await.unwrap();
+		let carols = carol.sync().backfill_manager().clone();
+		carols.reconcile_with_peer(bob.id).await.unwrap();
+		assert!(bob.log().await.is_empty());
+		hub.take_sent(&alice);
 		for _ in 0..3 {
 			alice.catch_up(&bob).await;
 		}

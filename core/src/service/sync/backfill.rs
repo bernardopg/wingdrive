@@ -1124,7 +1124,8 @@ impl BackfillManager {
 	///
 	/// Asks by the position in the log of the peer. A peer on 3.20 or older ignores it and
 	/// goes by the greatest clock received from it, which misses a change of a third device
-	/// that reached the peer late; the next reconciliation brings that one.
+	/// that reached the peer late. The next reconciliation reads its whole log and brings
+	/// that one, so the peer must keep it until then.
 	///
 	/// With `full`, everything is fetched again. Returns the watermark for a peer that goes
 	/// by clocks.
@@ -1138,6 +1139,7 @@ impl BackfillManager {
 				.get(log.conn(), peer)
 				.await?;
 		}
+		let whole_log = position.is_none() && since_hlc.is_none();
 		// Even a peer without a single change must not send its full state every time.
 		let mut watermark = since_hlc.unwrap_or(HLC::ZERO);
 		let horizon = self.peer_sync.hlc_generator().lock().await.horizon();
@@ -1198,7 +1200,9 @@ impl BackfillManager {
 			} else {
 				log.forget_cursor(peer).await?;
 				since_hlc = entries.last().map(|entry| entry.hlc).or(since_hlc);
-				self.acknowledge_by_clock(peer, &entries).await;
+				if whole_log {
+					self.acknowledge_by_clock(peer, &entries).await;
+				}
 			}
 
 			// Record metrics
@@ -1244,8 +1248,9 @@ impl BackfillManager {
 
 	/// Lets a peer on 3.20 or older prune the page it just sent.
 	///
-	/// It drops everything up to that clock, so only a complete page is acknowledged and
-	/// never a single change that came live: one before it may still be missing.
+	/// It drops everything up to that clock. So this device only acknowledges when it read
+	/// the log from the start, and never a change that came live: one before it may still
+	/// be missing.
 	async fn acknowledge_by_clock(&self, peer: Uuid, entries: &[SharedChangeEntry]) {
 		// Our own changes come back with the page. We need not confirm those.
 		let others = entries
