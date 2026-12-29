@@ -1,8 +1,12 @@
 //! SourceManager: library-scoped wrapper around wing-archive Engine.
 
 use std::{
+	future::Future,
 	path::PathBuf,
-	sync::{Arc, Mutex, PoisonError},
+	sync::{
+		atomic::{AtomicBool, Ordering},
+		Arc, Mutex, PoisonError,
+	},
 };
 
 use tokio::task::JoinHandle;
@@ -41,6 +45,8 @@ pub struct SourceManager {
 	library_id: Uuid,
 	/// The task of [`Self::screen_pending`].
 	screening: Mutex<Option<JoinHandle<()>>>,
+	/// Set by [`Self::stop`]: a sync that ends with the library starts no work after it.
+	stopped: AtomicBool,
 }
 
 impl Drop for SourceManager {
@@ -97,6 +103,7 @@ impl SourceManager {
 			secrets,
 			library_id,
 			screening: Mutex::new(None),
+			stopped: AtomicBool::new(false),
 		};
 		manager.reload_installed();
 		info!("Source manager initialized at {}", library_path.display());
@@ -107,6 +114,9 @@ impl SourceManager {
 	/// that WingDrive 3.20 and earlier never screened, and those of a sync that was cut short.
 	/// Ends with [`Self::stop`]; the next call goes on where it stopped.
 	pub fn screen_pending(&self) {
+		if self.stopped.load(Ordering::Acquire) {
+			return;
+		}
 		let engine = self.engine.clone();
 		let library_id = self.library_id;
 		let task = tokio::spawn(async move {
@@ -135,6 +145,7 @@ impl SourceManager {
 
 	/// Ends the background work and closes the registry, before the library closes.
 	pub async fn stop(&self) {
+		self.stopped.store(true, Ordering::Release);
 		if let Some(task) = self.screening_task() {
 			task.abort();
 			let _ = task.await;
@@ -291,6 +302,21 @@ impl SourceManager {
 
 	/// Sync a source, with its secrets read from the secret store for this run.
 	pub async fn sync_source(&self, source_id: &str) -> Result<wing_archive::SyncReport, String> {
+		let report = self
+			.sync_source_until(source_id, std::future::pending())
+			.await?;
+		report.ok_or_else(|| "The sync was stopped".to_string())
+	}
+
+	/// Like [`Self::sync_source`], but ends as soon as `stop` completes, and then returns `None`.
+	///
+	/// The source keeps what was stored and says that its last sync did not finish. The stored
+	/// records are screened in the background, so whoever stops a sync does not wait for that.
+	pub async fn sync_source_until(
+		&self,
+		source_id: &str,
+		stop: impl Future<Output = ()> + Send,
+	) -> Result<Option<wing_archive::SyncReport>, String> {
 		let source = self.get_source(source_id).await?;
 
 		// Sources created before secrets left the registry still hold them in plain text.
@@ -322,10 +348,14 @@ impl SourceManager {
 			}
 		}
 
-		self.engine
-			.sync_with(source_id, secrets)
-			.await
-			.map_err(|e| format!("Failed to sync source: {e}"))
+		match self.engine.sync_until(source_id, secrets, stop).await {
+			Err(wing_archive::Error::Stopped) => {
+				self.screen_pending();
+				Ok(None)
+			}
+			Ok(report) => Ok(Some(report)),
+			Err(e) => Err(format!("Failed to sync source: {e}")),
+		}
 	}
 
 	/// A source's adapter, its config without secrets (legacy plain-text ones are hidden too)

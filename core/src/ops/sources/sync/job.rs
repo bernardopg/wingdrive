@@ -96,21 +96,25 @@ impl JobHandler for SourceSyncJob {
 			.source_manager()
 			.ok_or_else(|| JobError::ExecutionFailed("Source manager not available".to_string()))?;
 
-		// Run the sync, and say how far it is while it runs
-		let sync = source_manager.sync_source(&self.source_id);
-		tokio::pin!(sync);
-		let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
-		let report = loop {
-			tokio::select! {
-				report = &mut sync => break report,
-				_ = tick.tick() => {
-					if let Some(progress) = source_manager.progress(&self.source_id) {
-						ctx.progress(describe(&self.source_name, progress));
-					}
+		// Once a second, say how far the sync is and see whether the person paused or cancelled
+		// it. An import takes minutes, and nothing in it is worth waiting for.
+		let interrupted = async {
+			let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+			loop {
+				tick.tick().await;
+				if ctx.check_interrupt().await.is_err() {
+					return;
+				}
+				if let Some(progress) = source_manager.progress(&self.source_id) {
+					ctx.progress(describe(&self.source_name, progress));
 				}
 			}
-		}
-		.map_err(|e| JobError::ExecutionFailed(format!("Sync failed: {e}")))?;
+		};
+		let report = source_manager
+			.sync_source_until(&self.source_id, interrupted)
+			.await
+			.map_err(|e| JobError::ExecutionFailed(format!("Sync failed: {e}")))?
+			.ok_or(JobError::Interrupted)?;
 
 		let duration_ms = self.started_at.elapsed().as_millis() as u64;
 
